@@ -1,4 +1,4 @@
-export const GITHUB_URL = "https://github.com/Masih-Awam";
+export const GITHUB_URL = "https://github.com/Masih-Awam/Masih-Awam-Workspace";
 
 // Flip to true once the installer is live; until then the command is shown
 // disabled with a "Coming soon" badge.

@@ -333,11 +333,11 @@ function ServeView({ play }: { play: boolean }) {
           <p className="mb-3 text-sm font-semibold">Invoices</p>
           {(
             [
-              ["INV-1042", "$1,280", "Approved"],
-              ["INV-1043", "$7,450", approved ? "Approved" : "Needs finance"],
-              ["INV-1044", "$320", "Approved"],
-              ["INV-1045", "$2,150", "Approved"],
-              ["INV-1046", "$890", "Approved"],
+              ["INV-1042", "$1,280", "Passed"],
+              ["INV-1043", "$7,450", approved ? "Passed" : "Needs finance"],
+              ["INV-1044", "$320", "Passed"],
+              ["INV-1045", "$2,150", "Passed"],
+              ["INV-1046", "$890", "Passed"],
             ] as const
           ).map(([id, amt, st]) => (
             <div
@@ -349,7 +349,7 @@ function ServeView({ play }: { play: boolean }) {
               <span
                 className={cn(
                   "rounded px-2 py-0.5 transition-colors duration-500",
-                  st === "Approved" ? "bg-accent/15 text-accent" : "bg-white/8 text-muted",
+                  st === "Passed" ? "bg-accent/15 text-accent" : "bg-white/8 text-muted",
                 )}
               >
                 {st}
