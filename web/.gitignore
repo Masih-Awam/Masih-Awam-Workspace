@@ -1,0 +1,7 @@
+node_modules
+dist
+.env
+.env.local
+*.tsbuildinfo
+.agents
+skills-lock.json

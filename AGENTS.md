@@ -1,0 +1,36 @@
+# Masih Awam Workspace — Repository Rules
+
+Rules for all agents working in **Masih Awam Workspace** (the agentic AI coding workspace sub-app of **Masih Awam**, part of the ecosystem unified by `Masih Awam Hub`).
+
+## 1. Mandatory Asset Generation Engine (Molab Only)
+
+- **ALL image and video asset generation MUST run on Molab** (`marimo-pair`).
+- **NEVER** fall back to the built-in `image-generator` subagent or skill.
+- **Two Dedicated Notebooks**: Always use the dedicated Molab notebook for each media type:
+  1. **Image Generation Notebook** — for all still images, illustrations, key visuals, thumbnails, and posters.
+  2. **Video Generation Notebook** — for all generated video clips and motion assets.
+  Never assume a single notebook handles both, and never run an image pipeline on the video notebook or vice versa.
+- **Image-First Gate Before Video Generation (Mandatory)**: NEVER generate a video directly on the Video Generation Notebook (MiniMax H3) without prior user confirmation. Because video generation is slow and regenerating mismatched clips wastes time, you MUST always follow this sequence:
+  1. Generate the still image / keyframe first using the Image Generation Notebook.
+  2. Mount it in the UI and/or show it to the user for visual review.
+  3. **Wait for explicit user approval** before running the Video Generation Notebook.
+- **Rotating URLs & Tokens**: Molab notebook URLs and tokens **rotate regularly** across sessions. Never assume a previously used URL or token is still valid, never guess or fabricate credentials, and never commit Molab URLs or tokens into the repository.
+- **Blocker Protocol**: If a Molab notebook cannot be reached or fails to generate an asset — including **expired/invalid token**, **dead/unreachable link or URL**, VRAM full, gated model `403`, missing pipeline, or server unavailable — **STOP immediately and report the exact blocker** to the user (clearly stating which notebook — Image or Video — failed and the exact error/symptom) so the user can supply a fresh URL/token or resolve the blocker. Never silently switch engines or substitute placeholder assets.
+- **Notebook Integrity**: Never edit `/marimo/notebook.py` on Molab unless explicitly instructed by the user.
+
+## 2. Strict Scope & Visual Discipline
+
+- **Do NOT modify UI layout, component structure, brand logos, or typography** unless the user explicitly asks for UI/layout changes. When asked to replace assets, replace only the asset files.
+- **Hard Visual Bans**:
+  - NEVER use generic purple/cyan neon mesh gradients, floating glowing blobs, or decorative glassmorphism.
+  - NEVER use raw Unicode emoji icons in UI.
+  - NEVER allow gibberish text, fake runes, or illegible scribbles inside generated illustrations.
+
+## 3. Mandatory Pre-Push Quality Gates
+
+Before running any `git push`, ALL four gates below MUST pass cleanly with zero exceptions:
+
+1. **Zero Vulnerabilities (`npm audit`)**: Run `npm audit` and resolve every vulnerability or security warning before pushing.
+2. **Zero Linter & TypeScript Warnings/Errors (`npm run lint` & `npm run build`)**: Run `npm run lint` (`--max-warnings 0`) and `npm run build` (`tsc -b && vite build`, or the project's equivalent typecheck and build command). Fix every warning and error before pushing.
+3. **Zero Unused Code, Files, Assets, or Dependencies**: Audit and delete any unused code, exports, imports, files, `public/` assets, legacy folders, or npm packages before pushing.
+4. **Zero OWASP Security Violations**: Perform a security review of all changed and existing code against **OWASP Top 10** risks before every push — verify zero XSS/injection sinks (`dangerouslySetInnerHTML`, `innerHTML`, `document.write`, `eval`, `new Function`, unvalidated `javascript:` URLs), zero hardcoded secrets/tokens/Molab URLs/API keys/credentials, safe external link attributes (`rel="noopener noreferrer"` with `target="_blank"`), strict input validation, and no broken access control or insecure data exposure. Fix every security finding before pushing.

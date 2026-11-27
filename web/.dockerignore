@@ -1,0 +1,14 @@
+node_modules
+dist
+.git
+.gitignore
+.agents
+.env
+.env.*
+!.env.example
+skills-lock.json
+*.tsbuildinfo
+Dockerfile
+.dockerignore
+AGENTS.md
+README.md
