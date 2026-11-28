@@ -1,33 +1,29 @@
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { ENTITY_ACTIONS, entityActions } from "@/domain/attributes";
 import { scopeFor } from "@/domain/expression-catalog";
 import {
   addAssignment,
-  assignableParameters,
+  assignableTargets,
+  callsReach,
+  serverActionCalls,
   NODE_DEFS,
   patchNode,
   type FieldDef,
   type NodePatch,
 } from "@/domain/flow";
-import type { FlowNode, ServerActionElement } from "@/domain/model";
+import type { FlowNode, FlowElement } from "@/domain/model";
 import { entitiesFor, entityChoices } from "@/domain/sharing";
 import type { Project } from "@/domain/project";
+import { SearchableSelect } from "@/components/searchable-select";
 import { useProjectsStore } from "@/store/projects-store";
 import { ExpressionField } from "../expression/ExpressionField";
 
 interface Props {
   project: Project;
-  action: ServerActionElement;
+  action: FlowElement;
   node: FlowNode;
 }
 
@@ -45,18 +41,13 @@ function PickOne({
   onChange: (id: string) => void;
 }) {
   return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger size="sm" className="w-full" aria-label={label}>
-        <SelectValue placeholder={placeholder} />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map((option) => (
-          <SelectItem key={option.id} value={option.id}>
-            {option.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <SearchableSelect
+      label={label}
+      value={value || undefined}
+      placeholder={placeholder}
+      options={options.map((option) => ({ value: option.id, label: option.name }))}
+      onChange={onChange}
+    />
   );
 }
 
@@ -70,7 +61,7 @@ export function NodeProperties({ project, action, node }: Props) {
   const updateElement = useProjectsStore((state) => state.updateElement);
   const projects = useProjectsStore((state) => state.projects);
   const patch = (change: NodePatch) =>
-    updateElement<ServerActionElement>(project.id, action.id, (current) =>
+    updateElement<FlowElement>(project.id, action.id, (current) =>
       patchNode(current, node.id, change),
     );
   const scope = scopeFor(project, action);
@@ -92,12 +83,46 @@ export function NodeProperties({ project, action, node }: Props) {
             onChange={(e) => set(e.target.value)}
           />
         );
+      case "externalService":
+        return (
+          <PickOne
+            label={field.label}
+            value={value}
+            options={ofKind("externalService")}
+            placeholder="Select service"
+            // Another service has other operations, so the chosen one no longer applies.
+            onChange={(id) => patch({ props: { serviceId: id, operationId: "" } })}
+          />
+        );
+      case "externalOperation": {
+        const service = project.elements.find((element) => element.id === node.props.serviceId);
+        return (
+          <PickOne
+            label={field.label}
+            value={value}
+            options={service?.kind === "externalService" ? service.operations : []}
+            placeholder={service ? "Select operation" : "Pick a service first"}
+            onChange={set}
+          />
+        );
+      }
+      case "repositoryAction":
+        return (
+          <PickOne
+            label={field.label}
+            value={value}
+            options={ofKind("repositoryAction")}
+            placeholder="Select repository action"
+            onChange={set}
+          />
+        );
       case "serverAction":
         return (
           <PickOne
             label={field.label}
             value={value}
-            options={ofKind("serverAction").filter((a) => a.id !== action.id)}
+            // An action that already runs this one is left out: choosing it would make a loop.
+            options={ofKind("serverAction").filter((a) => a.id !== action.id && !callsReach(serverActionCalls(project.elements), a.id, action.id))}
             placeholder="Select action"
             onChange={set}
           />
@@ -141,7 +166,7 @@ export function NodeProperties({ project, action, node }: Props) {
                   <PickOne
                     label="Variable"
                     value={assignment.variableId}
-                    options={assignableParameters(action)}
+                    options={assignableTargets(action, project.elements)}
                     placeholder="Variable"
                     onChange={(id) =>
                       patch({

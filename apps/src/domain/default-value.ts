@@ -28,6 +28,10 @@ const KINDS: Record<DataTypeId, DefaultKind> = {
   // A binary file or a reference to another row cannot have a typed-in default.
   binary: "none",
   identifier: "none",
+  structure: "none",
+  record: "none",
+  list: "none",
+  environment: "none",
 };
 
 export function defaultKind(dataType: DataTypeId): DefaultKind {

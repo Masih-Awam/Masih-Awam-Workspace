@@ -24,13 +24,19 @@ import { SOFT_DELETE_COLUMN, setDeleteMode } from "../../src/domain/delete-mode"
 import { upgradeProjects } from "../../src/domain/migrate";
 import { entityActions } from "../../src/domain/attributes";
 import { insertAtCursor } from "../../src/domain/expression-catalog";
-import { addMethod, patchMethod, removeMethod } from "../../src/domain/rest";
+import { addOperation, addressProblem, changeProtocol, changeTlsMode, defaultTls, patchOperation, setTlsFile, tlsProblems, protocolProblem, protocolsFor, removeOperation, routeProblem } from "../../src/domain/services";
+import type { ExposedServiceElement, ExternalServiceElement } from "../../src/domain/model";
 import { autoLayout, withPosition } from "../../src/domain/diagram";
 import { buildElement, createElement, createProject, uniqueName } from "../../src/domain/factories";
-import type { EntityElement, ModelElement, ServerActionElement, StructureElement, VariableElement } from "../../src/domain/model";
+import { VARIABLE_TITLES, type FlowNode } from "../../src/domain/model";
+import type { EntityElement, ModelElement, RepositoryActionElement, ServerActionElement, StructureElement, VariableElement } from "../../src/domain/model";
 import { seedProjects } from "../../src/domain/seed";
 import { defaultFrameworkId, frameworkLabel, frameworksFor, stackDisplay, stacksFor } from "../../src/domain/stacks";
-import { foldersFor, tabOfKind, tabsFor } from "../../src/domain/tree";
+import { NODE_DEFS, addNode as addFlowNode, assignableTargets, callsReach, retypeParameter, nodeTarget, nodesFor, serverActionCalls } from "../../src/domain/flow";
+import { addField, blockedSources, blockedStructures, containsItself, layerOf, mixesSources, patchField, removeField, retype, retypeField, structuresIn, typeLabel, typeProblem } from "../../src/domain/types";
+import type { Parameter, TypeRef } from "../../src/domain/model";
+import { addFolder, canAddFolder, childFolders, depthOf, folderChoices, folderOfElement, MAX_FOLDER_DEPTH, moveElement, removeFolder, renameFolder } from "../../src/domain/folders";
+import { folderScope, foldersFor, tabOfKind, tabsFor } from "../../src/domain/tree";
 import { validateProject } from "../../src/domain/validate";
 import {
   canImport,
@@ -72,15 +78,17 @@ describe("stacks and tree", () => {
   });
   it("shows different tabs for frontend and backend", () => {
     expect(tabsFor("frontend")).toEqual(["interface", "logic", "data"]);
-    expect(tabsFor("backend")).toEqual(["processes", "logic", "data"]);
-    expect(tabsFor("fullstack")).toEqual(["processes", "interface", "logic", "data"]);
+    expect(tabsFor("backend")).toEqual(["handlers", "logic", "repository", "data"]);
+    expect(tabsFor("fullstack")).toEqual(["handlers", "interface", "logic", "repository", "data"]);
   });
   it("only offers server actions on backend", () => {
     const kinds = (k: "frontend" | "backend" | "fullstack") => foldersFor("logic", k).map((f) => f.kind);
     expect(kinds("backend")).toContain("serverAction");
     expect(kinds("frontend")).not.toContain("serverAction");
     expect(kinds("frontend")).toContain("clientAction");
-    expect(kinds("fullstack")).toEqual(expect.arrayContaining(["clientAction", "serverAction", "restExposed"]));
+    expect(kinds("fullstack")).toEqual(expect.arrayContaining(["clientAction", "serverAction"]));
+    // Services are not Logic: what we expose is a Handler and what we call is Data.
+    expect(kinds("fullstack").some((kind) => /Service/.test(kind))).toBe(false);
   });
   it("maps an element kind to its tab", () => {
     expect(tabOfKind("screen", "frontend")).toBe("interface");
@@ -310,9 +318,11 @@ describe("flow editing", () => {
     let a = addParameter(action(), "inputs");
     a = addParameter(a, "inputs");
     expect(a.inputs.map((p) => p.name)).toEqual(["Input1", "Input2"]);
-    a = patchParameter(a, "inputs", a.inputs[0].id, { dataType: "identifier", refEntityId: "x" });
-    a = patchParameter(a, "inputs", a.inputs[0].id, { dataType: "integer" });
+    a = retypeParameter(a, "inputs", a.inputs[0].id, { dataType: "identifier", refEntityId: "x" });
+    a = retypeParameter(a, "inputs", a.inputs[0].id, { dataType: "integer" });
     expect(a.inputs[0].refEntityId).toBeUndefined();
+    a = patchParameter(a, "inputs", a.inputs[0].id, { name: "Count" });
+    expect(a.inputs[0]).toMatchObject({ name: "Count", dataType: "integer" });
   });
   it("adds an empty assignment", () => {
     const a = addNode(action(), "assign", 0, 0);
@@ -346,17 +356,16 @@ describe("TrueChange for backend logic", () => {
     const issues = validateProject(project);
     expect(issues.some((i) => /needs a condition/.test(i.message) && i.nodeId)).toBe(true);
   });
-  it("flags timers and REST methods without a Server Action", () => {
+  it("flags timers and exposed operations without a Server Action", () => {
     const project = backend();
     const timer = buildElement("timer", "T");
-    const api = buildElement("restExposed", "Api");
-    if (api.kind !== "restExposed") throw new Error("unexpected kind");
-    api.methods = [{ id: "m", name: "List", httpMethod: "GET", path: "invoices", actionId: "" }];
+    const api = buildElement("exposedService", "Api") as ExposedServiceElement;
+    api.operations = [{ id: "m", name: "List", httpMethod: "GET", route: "invoices", actionId: "" }];
     project.elements = [timer, api];
     const messages = validateProject(project).map((i) => i.message);
     expect(messages.some((m) => /Timer "T" needs a Server Action/.test(m))).toBe(true);
-    expect(messages.some((m) => /URL path starting with/.test(m))).toBe(true);
-    expect(messages.some((m) => /needs a Server Action\./.test(m) && /Method/.test(m))).toBe(true);
+    expect(messages.some((m) => /path starting with/.test(m))).toBe(true);
+    expect(messages.some((m) => /Operation "List" needs a Server Action/.test(m))).toBe(true);
   });
 });
 
@@ -367,15 +376,166 @@ describe("expression helpers", () => {
   });
 });
 
-describe("REST methods", () => {
-  it("adds, edits, and removes methods", () => {
-    const api = buildElement("restExposed", "Api");
-    if (api.kind !== "restExposed") throw new Error("unexpected kind");
-    let next = addMethod(addMethod(api));
-    expect(next.methods.map((m) => m.name)).toEqual(["Method1", "Method2"]);
-    next = patchMethod(next, next.methods[0].id, { httpMethod: "POST", path: "/x" });
-    expect(next.methods[0]).toMatchObject({ httpMethod: "POST", path: "/x" });
-    expect(removeMethod(next, next.methods[0].id).methods).toHaveLength(1);
+const backendProject = () => createProject({ name: "P", description: "", kind: "backend", stackId: "go", colorId: "amber" });
+
+describe("services in several protocols", () => {
+  const exposed = () => buildElement("exposedService", "Api") as ExposedServiceElement;
+  const external = () => buildElement("externalService", "Mailer") as ExternalServiceElement;
+
+  it("adds, edits, and removes operations", () => {
+    let next = addOperation(addOperation(exposed()));
+    expect(next.operations.map((o) => o.name)).toEqual(["Operation1", "Operation2"]);
+    next = patchOperation(next, next.operations[0].id, { httpMethod: "POST", route: "/x" });
+    expect(next.operations[0]).toMatchObject({ httpMethod: "POST", route: "/x" });
+    expect(removeOperation(next, next.operations[0].id).operations).toHaveLength(1);
+  });
+  it("starts a service as REST and resets addresses and routes when the protocol changes", () => {
+    const api = addOperation(exposed());
+    expect([api.protocol, api.address, api.operations[0].route]).toEqual(["rest", "/api", "/"]);
+    const grpc = changeProtocol(api, "grpc");
+    expect([grpc.protocol, grpc.address, grpc.operations[0].route]).toEqual(["grpc", "", ""]);
+    expect(changeProtocol(external(), "mqtt").address).toBe("mqtts://");
+    expect(changeProtocol(external(), "amqp").address).toBe("amqps://");
+    expect(changeProtocol(api, "rest")).toBe(api);
+  });
+  it("checks an address against its protocol, for a service we expose and one we call", () => {
+    expect(addressProblem("rest", true, "/api")).toBeNull();
+    expect(addressProblem("rest", true, "api")).toMatch(/base path/);
+    expect(addressProblem("rest", false, "https://x.test")).toBeNull();
+    expect(addressProblem("rest", false, "ftp://x")).toMatch(/https/);
+    // The way around TLS is closed: plain http, ws, mqtt and amqp are refused.
+    expect(addressProblem("rest", false, "http://x.test")).toMatch(/Plain http:\/\/ is not allowed/);
+    expect(addressProblem("websocket", false, "ws://live.test")).toMatch(/Plain ws:\/\/ is not allowed/);
+    expect(addressProblem("mqtt", false, "mqtt://broker")).toMatch(/Plain mqtt:\/\/ is not allowed/);
+    expect(addressProblem("amqp", false, "amqp://broker")).toMatch(/Plain amqp:\/\/ is not allowed/);
+    expect(addressProblem("httpStream", false, "http://s.test")).toMatch(/https/);
+    expect(addressProblem("grpc", false, "billing.internal:50051")).toBeNull();
+    expect(addressProblem("grpc", false, "billing")).toMatch(/host and port/);
+    expect(addressProblem("grpc", true, "invoices.InvoiceService")).toBeNull();
+    expect(addressProblem("mqtt", false, "mqtts://broker:8883")).toBeNull();
+    expect(addressProblem("mqtt", false, "wss://broker/mqtt")).toBeNull();
+    expect(addressProblem("mqtt", false, "broker")).toMatch(/mqtts:\/\//);
+    expect(addressProblem("amqp", false, "amqps://broker:5671")).toBeNull();
+    expect(addressProblem("amqp", false, "http://broker")).toMatch(/amqps:\/\//);
+    expect(addressProblem("mcp", true, "/mcp")).toBeNull();
+    expect(addressProblem("mcp", true, "mcp")).toMatch(/endpoint path/);
+    expect(addressProblem("mcp", false, "https://tools.test/mcp")).toBeNull();
+    expect(addressProblem("httpStream", true, "/stream")).toBeNull();
+    expect(addressProblem("httpStream", false, "ftp://x")).toMatch(/http/);
+    expect(addressProblem("websocket", true, "/ws")).toBeNull();
+    expect(addressProblem("websocket", false, "wss://live.test")).toBeNull();
+    expect(addressProblem("websocket", false, "https://live.test")).toMatch(/wss:\/\//);
+  });
+  it("needs a path for REST, a topic for MQTT, a queue for AMQP, and nothing for gRPC", () => {
+    expect(routeProblem("rest", "/x")).toBeNull();
+    expect(routeProblem("rest", "x")).toMatch(/starting with/);
+    expect(routeProblem("mqtt", "")).toMatch(/topic/);
+    expect(routeProblem("amqp", " ")).toMatch(/queue/);
+    expect(routeProblem("grpc", "")).toBeNull();
+    // An MCP operation is a tool named by the operation, so it has no route either.
+    expect(routeProblem("mcp", "")).toBeNull();
+    expect(routeProblem("httpStream", "events")).toMatch(/starting with/);
+    expect(routeProblem("httpStream", "/events")).toBeNull();
+    expect(routeProblem("websocket", "")).toMatch(/message type/);
+  });
+  it("exposes only HTTP based protocols, but can call every one", () => {
+    expect(protocolsFor(true).map((p) => p.id)).toEqual(["rest", "grpc", "mcp", "httpStream", "websocket"]);
+    expect(protocolsFor(false).map((p) => p.id)).toEqual(["rest", "grpc", "mcp", "httpStream", "websocket", "mqtt", "amqp"]);
+    expect(protocolProblem("mqtt", true)).toMatch(/broker/);
+    expect(protocolProblem("amqp", true)).toMatch(/External Service/);
+    expect(protocolProblem("mqtt", false)).toBeNull();
+    expect(protocolProblem("websocket", true)).toBeNull();
+  });
+  it("flags a service saved as exposed over a broker protocol", () => {
+    const project = backendProject();
+    project.elements = [{ ...exposed(), protocol: "mqtt" as const, address: "/x" }];
+    expect(validateProject(project).some((i) => /cannot be exposed over MQTT/.test(i.message))).toBe(true);
+  });
+  it("starts each protocol with a fitting address", () => {
+    expect(changeProtocol(exposed(), "mcp").address).toBe("/mcp");
+    expect(changeProtocol(exposed(), "websocket").address).toBe("/ws");
+    expect(changeProtocol(external(), "websocket").address).toBe("wss://");
+    expect(changeProtocol(external(), "grpc").address).toBe("");
+  });
+  it("validates a service address and operations in TrueChange", () => {
+    const project = backendProject();
+    const api = { ...exposed(), address: "api" };
+    const mailer = { ...external(), protocol: "mqtt" as const, address: "broker", operations: [{ id: "o", name: "Send", httpMethod: "GET" as const, route: "", actionId: "" }] };
+    project.elements = [api, mailer];
+    const messages = validateProject(project).map((i) => i.message);
+    expect(messages.some((m) => /Exposed Service "Api" needs a base path/.test(m))).toBe(true);
+    expect(messages.some((m) => /External Service "Mailer" needs a broker URL/.test(m))).toBe(true);
+    expect(messages.some((m) => /Operation "Send" needs a topic/.test(m))).toBe(true);
+  });
+  it("lets only a Repository Action call an external service, and needs a real operation", () => {
+    expect(nodesFor("repositoryAction").some((def) => def.type === "callExternalService")).toBe(true);
+    expect(nodesFor("serverAction").some((def) => def.type === "callExternalService")).toBe(false);
+    const project = backendProject();
+    const mailer = { ...external(), address: "https://mail.test", operations: [{ id: "op1", name: "Send", httpMethod: "POST" as const, route: "/send", actionId: "" }] };
+    let repo = buildElement("repositoryAction", "Mail") as RepositoryActionElement;
+    repo = insertOnEdge(repo, repo.edges[0].id, "callExternalService", 200, 100);
+    const node = repo.nodes[repo.nodes.length - 1];
+    project.elements = [mailer, repo];
+    expect(validateProject(project).some((i) => /needs an external service and one of its operations/.test(i.message))).toBe(true);
+    repo = { ...repo, nodes: repo.nodes.map((n) => (n.id === node.id ? { ...n, props: { serviceId: mailer.id, operationId: "op1" } } : n)) };
+    project.elements = [mailer, repo];
+    expect(validateProject(project)).toEqual([]);
+    let logic = buildElement("serverAction", "L") as ServerActionElement;
+    logic = insertOnEdge(logic, logic.edges[0].id, "callExternalService", 200, 100);
+    project.elements = [mailer, logic];
+    expect(validateProject(project).some((i) => /called from a Repository Action, not a Server Action/.test(i.message))).toBe(true);
+  });
+  it("leads a call node to its service and describes it", () => {
+    const mailer = { ...external(), operations: [{ id: "op1", name: "Send", httpMethod: "POST" as const, route: "/send", actionId: "" }] };
+    const node: FlowNode = { id: "n", type: "callExternalService", name: "N", x: 0, y: 0, props: { serviceId: mailer.id, operationId: "op1" }, assignments: [] };
+    expect(nodeTarget(node, [mailer])).toEqual({ elementId: mailer.id });
+    expect(describeNode(node, [mailer])).toBe("Mailer.Send");
+  });
+  it("always uses TLS: a service starts with TLS and there is no plain mode", () => {
+    expect(exposed().tls).toEqual({ mode: "tls", files: {} });
+    expect(external().tls).toEqual({ mode: "tls", files: {} });
+    expect(defaultTls().mode).toBe("tls");
+  });
+  it("needs nothing embedded for TLS, and certificates for mutual TLS", () => {
+    expect(tlsProblems(defaultTls(), false)).toEqual([]);
+    expect(tlsProblems(defaultTls(), true)).toEqual([]);
+    const mtls = changeTlsMode(defaultTls(), "mtls");
+    expect(tlsProblems(mtls, false)).toEqual([expect.stringMatching(/client certificate/), expect.stringMatching(/client key/)]);
+    expect(tlsProblems(mtls, true)).toEqual([expect.stringMatching(/CA certificate that signs/)]);
+    const ready = setTlsFile(setTlsFile(mtls, "cert", { name: "c.pem", content: "" }), "key", { name: "k.pem", content: "" });
+    expect(tlsProblems(ready, false)).toEqual([]);
+    expect(tlsProblems(setTlsFile(mtls, "ca", { name: "ca.pem", content: "" }), true)).toEqual([]);
+  });
+  it("keeps a private key's name but never its content", () => {
+    const tls = setTlsFile(defaultTls(), "key", { name: "client.key", content: "-----BEGIN PRIVATE KEY-----secret" });
+    expect(tls.files.key).toEqual({ name: "client.key", content: "" });
+    expect(setTlsFile(tls, "ca", { name: "ca.pem", content: "pem" }).files.ca?.content).toBe("pem");
+    expect(setTlsFile(tls, "key", undefined).files.key).toBeUndefined();
+  });
+  it("drops the client certificate and key when going back to TLS, but keeps a CA", () => {
+    let tls = changeTlsMode(defaultTls(), "mtls");
+    tls = setTlsFile(setTlsFile(setTlsFile(tls, "ca", { name: "ca.pem", content: "" }), "cert", { name: "c.pem", content: "" }), "key", { name: "k.pem", content: "" });
+    expect(changeTlsMode(tls, "tls").files).toEqual({ ca: { name: "ca.pem", content: "" } });
+    expect(changeTlsMode(defaultTls(), "tls").files).toEqual({});
+  });
+  it("flags missing mutual TLS files in TrueChange", () => {
+    const project = backendProject();
+    project.elements = [
+      { ...external(), address: "https://mail.test", tls: changeTlsMode(defaultTls(), "mtls") },
+      { ...exposed(), tls: changeTlsMode(defaultTls(), "mtls") },
+    ];
+    const messages = validateProject(project).map((i) => i.message);
+    expect(messages.some((m) => /External Service "Mailer" needs a client certificate/.test(m))).toBe(true);
+    expect(messages.some((m) => /Exposed Service "Api" needs the CA certificate that signs/.test(m))).toBe(true);
+  });
+  it("gives a saved service without TLS settings plain TLS", () => {
+    const old = { ...backendProject(), elements: [{ ...external(), tls: undefined }] } as unknown as Parameters<typeof upgradeProjects>[0][number];
+    const upgraded = upgradeProjects([old])[0].elements[0];
+    expect(upgraded.kind === "externalService" && upgraded.tls).toEqual({ mode: "tls", files: {} });
+  });
+  it("drops the old REST-only elements from saved projects", () => {
+    const project = { ...backendProject(), elements: [{ id: "x", name: "Old", kind: "restExposed" }, { id: "y", name: "Old2", kind: "restConsumed" }] } as unknown as Parameters<typeof upgradeProjects>[0][number];
+    expect(upgradeProjects([project])[0].elements.some((e) => String(e.kind).startsWith("rest"))).toBe(false);
   });
 });
 
@@ -608,9 +768,12 @@ describe("OutSystems-style data modeling", () => {
     if (mainDiagram?.kind !== "entityDiagram") throw new Error("missing main diagram");
     mainDiagram.positions = { retainedTable: { x: 140, y: 220 } };
     old.elements.push(buildElement("entityDiagram", "ExtraDiagram"));
-    old.elements.push(buildElement("structure", "LegacyStructure") as StructureElement);
+    // A structure from before structures had a layer: the old table-like shape.
+    const { layer: _layer, ...legacy } = buildElement("structure", "LegacyStructure") as StructureElement;
+    void _layer;
+    old.elements.push(legacy as unknown as StructureElement);
     for (const el of old.elements) {
-      if (el.kind === "entity" || el.kind === "structure") {
+      if (el.kind === "entity") {
         for (const a of el.attributes) {
           delete (a as Partial<typeof a>).autoNumber;
           delete (a as Partial<typeof a>).deleteRule;
@@ -618,7 +781,7 @@ describe("OutSystems-style data modeling", () => {
       }
     }
     const [migrated] = upgradeProjects([old]);
-    expect(migrated.elements.some((element) => element.kind === "structure")).toBe(false);
+    expect(migrated.elements.some((element) => element.name === "LegacyStructure")).toBe(false);
     expect(migrated.elements.filter((element) => element.kind === "entityDiagram")).toHaveLength(1);
     expect(migrated.elements.find((element) => element.kind === "entityDiagram")).toMatchObject({
       id: mainDiagram.id,
@@ -674,7 +837,7 @@ describe("soft delete", () => {
   it("flags a Table Action that uses an action its table does not support", () => {
     const project = createProject({ name: "P", description: "", kind: "backend", stackId: "go", colorId: "amber" });
     const invoice = table();
-    let a = buildElement("serverAction", "Act") as ServerActionElement;
+    let a = buildElement("repositoryAction", "Act") as RepositoryActionElement;
     a = insertOnEdge(a, a.edges[0].id, "entityAction", 200, 100);
     const node = a.nodes[a.nodes.length - 1];
     a = { ...a, nodes: a.nodes.map((n) => (n.id === node.id ? { ...n, props: { entityId: invoice.id, action: "Restore" } } : n)) };
@@ -1041,12 +1204,6 @@ describe("reordering columns", () => {
     expect(moveAttribute(soft, lockedId, 0)).toBe(soft);
     expect(names(moveAttribute(soft, a, 99))).toEqual(["Column2", "Column3", "Column1", "DeletedAt"]);
   });
-  it("works for structures too", () => {
-    let structure = buildElement("structure", "S") as StructureElement;
-    structure = addAttribute(addAttribute(structure));
-    const second = structure.attributes[1].id;
-    expect(moveAttribute(structure, second, 0).attributes.map((a) => a.name)).toEqual(["Column2", "Column1"]);
-  });
 });
 
 describe("locked columns stay last (after the implicit Id)", () => {
@@ -1262,5 +1419,598 @@ describe("unsaved edits", () => {
   });
   it("ignores a project that does not exist", () => {
     expect(snapshotProject({}, [], "missing")).toEqual({});
+  });
+});
+
+describe("Repository layer", () => {
+  const backend = () => createProject({ name: "P", description: "", kind: "backend", stackId: "go", colorId: "amber" });
+  const types = (kind: "serverAction" | "repositoryAction") => nodesFor(kind).map((def) => def.type);
+
+  it("has a Repository tab of its own for Backend and Full-stack only", () => {
+    expect(foldersFor("repository", "backend").map((f) => f.kind)).toEqual(["repositoryAction", "externalService", "structure"]);
+    expect(foldersFor("repository", "fullstack").map((f) => f.kind)).toEqual(["repositoryAction", "externalService", "structure"]);
+    // The clients Repository Actions call sit beside them, not in Data.
+    expect(tabOfKind("externalService", "backend")).toBe("repository");
+    expect(foldersFor("data", "backend").some((f) => f.kind === "externalService")).toBe(false);
+    expect(tabsFor("frontend")).not.toContain("repository");
+    expect(tabsFor("database")).not.toContain("repository");
+    expect(tabOfKind("repositoryAction", "backend")).toBe("repository");
+  });
+  it("keeps table access in Repository Actions and the calls in Server Actions", () => {
+    expect(types("serverAction")).not.toContain("entityAction");
+    expect(types("serverAction")).toEqual(expect.arrayContaining(["runServerAction", "runRepositoryAction"]));
+    expect(types("repositoryAction")).toContain("entityAction");
+    expect(types("repositoryAction")).not.toContain("runServerAction");
+    expect(types("repositoryAction")).not.toContain("runRepositoryAction");
+  });
+  it("creates a Repository Action with a start and an end", () => {
+    const action = createElement("repositoryAction", []) as RepositoryActionElement;
+    expect(action.name).toBe("RepositoryAction1");
+    expect(action.nodes.map((n) => n.type)).toEqual(["start", "end"]);
+    expect(createElement("repositoryAction", [action]).name).toBe("RepositoryAction2");
+  });
+  it("flags a Table Action left in a Server Action", () => {
+    const project = backend();
+    const table = { ...(createElement("entity", []) as EntityElement), name: "T" };
+    let action = buildElement("serverAction", "Act") as ServerActionElement;
+    action = addFlowNode(action, "entityAction", 200, 100);
+    project.elements = [table, action];
+    expect(validateProject(project).some((i) => /belong in a Repository Action/.test(i.message))).toBe(true);
+  });
+  it("needs a target for Run Repository Action and accepts a real one", () => {
+    const project = backend();
+    const repo = buildElement("repositoryAction", "GetThings") as RepositoryActionElement;
+    let action = buildElement("serverAction", "Act") as ServerActionElement;
+    action = insertOnEdge(action, action.edges[0].id, "runRepositoryAction", 200, 100);
+    const node = action.nodes[action.nodes.length - 1];
+    project.elements = [repo, action];
+    expect(validateProject(project).some((i) => /needs a Repository Action to run/.test(i.message))).toBe(true);
+    action = { ...action, nodes: action.nodes.map((n) => (n.id === node.id ? { ...n, props: { actionId: repo.id } } : n)) };
+    project.elements = [repo, action];
+    expect(validateProject(project)).toEqual([]);
+  });
+  it("counts a Table Action inside a Repository Action as a use of the table", () => {
+    const table = { ...(createElement("entity", []) as EntityElement), name: "T" };
+    const project = backend();
+    let repo = buildElement("repositoryAction", "GetT") as RepositoryActionElement;
+    repo = addFlowNode(repo, "entityAction", 200, 100);
+    const node = repo.nodes[repo.nodes.length - 1];
+    repo = { ...repo, nodes: repo.nodes.map((n) => (n.id === node.id ? { ...n, props: { entityId: table.id } } : n)) };
+    project.elements = [repo];
+    expect(usesOfTable(project, table.id)).toEqual([`Node "${node.name}" of GetT`]);
+  });
+  it("runs the seeded Server Actions through Repository Actions", () => {
+    const api = seedProjects().find((p) => p.id === "invoice-api")!;
+    const repos = api.elements.filter((e) => e.kind === "repositoryAction");
+    expect(repos.length).toBeGreaterThan(0);
+    const serverNodes = api.elements.flatMap((e) => (e.kind === "serverAction" ? e.nodes : []));
+    expect(serverNodes.some((n) => n.type === "entityAction")).toBe(false);
+    expect(serverNodes.some((n) => n.type === "runRepositoryAction")).toBe(true);
+    expect(validateProject(api)).toEqual([]);
+  });
+});
+
+describe("Variables: Environments, Server Variables, Client Variables", () => {
+  const folders = (kind: "frontend" | "backend" | "fullstack" | "database") =>
+    foldersFor("data", kind).filter((f) => f.group === "Variables").map((f) => f.label);
+  const backend = () => createProject({ name: "P", description: "", kind: "backend", stackId: "go", colorId: "amber" });
+  const variable = (kind: "siteProperty" | "serverVariable" | "clientVariable", name: string) => ({ ...(buildElement(kind, name) as VariableElement), name });
+
+  it("groups the three kinds under Variables by where they live", () => {
+    expect(folders("backend")).toEqual(["Environments", "Server Variables"]);
+    expect(folders("frontend")).toEqual(["Client Variables"]);
+    expect(folders("fullstack")).toEqual(["Environments", "Server Variables", "Client Variables"]);
+    expect(folders("database")).toEqual([]);
+    expect(foldersFor("data", "backend").filter((f) => f.group).every((f) => f.list)).toBe(true);
+    expect(VARIABLE_TITLES.serverVariable).toBe("Server Variables");
+  });
+  it("offers Server Variables, labelled, as Assign targets next to the action's own", () => {
+    const sv = variable("serverVariable", "Counter");
+    const action = { ...(buildElement("serverAction", "A") as ServerActionElement), locals: [{ id: "l1", name: "Local1", dataType: "text" as const }] };
+    expect(assignableTargets(action, [sv, variable("clientVariable", "Ui")])).toEqual([
+      { id: "l1", name: "Local1" },
+      { id: sv.id, name: "Counter (server variable)" },
+    ]);
+  });
+  it("accepts an Assign to a Server Variable and flags one whose variable was deleted", () => {
+    const project = backend();
+    const shape = { ...(createElement("structure", [], "logic") as StructureElement), name: "CounterShape" };
+    const sv = { ...variable("serverVariable", "Counter"), dataType: "structure" as const, refStructureId: shape.id };
+    let action = buildElement("serverAction", "Act") as ServerActionElement;
+    action = insertOnEdge(action, action.edges[0].id, "assign", 200, 100);
+    const node = action.nodes[action.nodes.length - 1];
+    const assigned = { ...action, nodes: action.nodes.map((n) => (n.id === node.id ? { ...n, assignments: [{ id: "a1", variableId: sv.id, value: "1" }] } : n)) };
+    project.elements = [shape, sv, assigned];
+    expect(validateProject(project)).toEqual([]);
+    project.elements = [assigned];
+    expect(validateProject(project).some((i) => /needs a variable and a value/.test(i.message))).toBe(true);
+  });
+  it("leads a node to what it uses, finding a variable by id so a rename keeps the link", () => {
+    const sv = variable("serverVariable", "Counter");
+    const other = variable("serverVariable", "Second");
+    const repo = buildElement("repositoryAction", "R");
+    const table = createElement("entity", []) as EntityElement;
+    const node = (type: FlowNode["type"], props: Record<string, string> = {}, assignments: FlowNode["assignments"] = []): FlowNode => ({ id: "n", type, name: "N", x: 0, y: 0, props, assignments });
+    const elements = [sv, other, repo, table];
+    expect(nodeTarget(node("assign", {}, [{ id: "a", variableId: other.id, value: "1" }]), elements)).toEqual({ elementId: sv.id, focusId: other.id });
+    expect(nodeTarget(node("assign", {}, [{ id: "a", variableId: "local", value: "1" }]), elements)).toBeNull();
+    expect(nodeTarget(node("runRepositoryAction", { actionId: repo.id }), elements)).toEqual({ elementId: repo.id });
+    expect(nodeTarget(node("entityAction", { entityId: table.id }), elements)).toEqual({ elementId: table.id });
+    expect(nodeTarget(node("runRepositoryAction", { actionId: "gone" }), elements)).toBeNull();
+    expect(nodeTarget(node("if"), elements)).toBeNull();
+    const renamed = [{ ...sv, name: "Renamed" }, other, repo, table];
+    expect(nodeTarget(node("assign", {}, [{ id: "a", variableId: sv.id, value: "1" }]), renamed)?.focusId).toBe(sv.id);
+  });
+});
+
+describe("a frontend project has no tables", () => {
+  it("shows only Client Variables in its Data tab", () => {
+    expect(foldersFor("data", "frontend").map((f) => f.kind)).toEqual(["clientVariable"]);
+    expect(foldersFor("data", "backend").map((f) => f.kind)).toEqual(expect.arrayContaining(["entity", "entityDiagram"]));
+    expect(tabOfKind("entity", "frontend")).toBeNull();
+  });
+  it("drops tables an older save kept in a frontend project, and keeps them elsewhere", () => {
+    const base = { name: "P", description: "", colorId: "amber" };
+    const table = (name: string) => ({ ...(createElement("entity", []) as EntityElement), name });
+    const frontend = { ...createProject({ ...base, kind: "frontend", stackId: "react" }), elements: [table("Old")] };
+    const backend = { ...createProject({ ...base, kind: "backend", stackId: "go" }), elements: [table("Kept")] };
+    const [fe, be] = upgradeProjects([frontend, backend]);
+    expect(fe.elements.some((e) => e.kind === "entity")).toBe(false);
+    expect(be.elements.some((e) => e.kind === "entity" && e.name === "Kept")).toBe(true);
+  });
+});
+
+describe("dependencies flow one way: Interface, Logic, Repository, Data", () => {
+  const backend = () => createProject({ name: "P", description: "", kind: "backend", stackId: "go", colorId: "amber" });
+  /** A Server Action that runs the given ones. */
+  const calling = (name: string, targets: ServerActionElement[]) => {
+    let action = buildElement("serverAction", name) as ServerActionElement;
+    for (const target of targets) {
+      action = insertOnEdge(action, action.edges[0].id, "runServerAction", 200, 100);
+      const node = action.nodes[action.nodes.length - 1];
+      action = { ...action, nodes: action.nodes.map((n) => (n.id === node.id ? { ...n, props: { actionId: target.id } } : n)) };
+    }
+    return action;
+  };
+
+  it("offers a Repository Action no node that reaches back up into Logic", () => {
+    expect(nodesFor("repositoryAction").every((def) => def.group !== "Logic")).toBe(true);
+    const reachesUp = (type: keyof typeof NODE_DEFS) => NODE_DEFS[type].fields.some((f) => f.kind === "serverAction" || f.kind === "repositoryAction");
+    expect(nodesFor("repositoryAction").filter((def) => reachesUp(def.type))).toEqual([]);
+  });
+  it("keeps Table Actions out of Logic, so Logic reaches data only through a Repository", () => {
+    expect(nodesFor("serverAction").some((def) => def.fields.some((f) => f.kind === "entity"))).toBe(false);
+  });
+  it("finds whether one Server Action ends up running another", () => {
+    const c = buildElement("serverAction", "C") as ServerActionElement;
+    const b = calling("B", [c]);
+    const a = calling("A", [b]);
+    const calls = serverActionCalls([a, b, c]);
+    expect(callsReach(calls, a.id, c.id)).toBe(true);
+    expect(callsReach(calls, c.id, a.id)).toBe(false);
+  });
+  it("accepts logic that calls logic in one direction", () => {
+    const c = buildElement("serverAction", "C") as ServerActionElement;
+    const b = calling("B", [c]);
+    const a = calling("A", [b, c]);
+    const project = backend();
+    project.elements = [a, b, c];
+    expect(validateProject(project).filter((i) => /Logic must flow one way/.test(i.message))).toEqual([]);
+  });
+  it("refuses a call that would loop back, however many actions it passes through", () => {
+    const c = buildElement("serverAction", "C") as ServerActionElement;
+    const b = calling("B", [c]);
+    const a = calling("A", [b]);
+    // C now runs A: A, B and C form a circle.
+    const looped = { ...calling("C", [a]), id: c.id };
+    const project = backend();
+    project.elements = [a, b, looped];
+    expect(validateProject(project).some((i) => /Logic must flow one way/.test(i.message))).toBe(true);
+  });
+});
+
+describe("folders in the Interface, Logic and Repository sections", () => {
+  const scope = "server-actions";
+  const build = () => {
+    const top = addFolder([], scope)!;
+    const inner = addFolder(top.folders, scope, top.folder.id)!;
+    return { folders: inner.folders, top: top.folder, inner: inner.folder };
+  };
+
+  it("lets the tree sections for screens, logic and repository group elements, but not data", () => {
+    const nested = (tab: "interface" | "logic" | "repository" | "data", kind: "fullstack" | "database") => foldersFor(tab, kind).filter((f) => f.nested).map((f) => f.kind);
+    expect(nested("interface", "fullstack")).toEqual(["screen", "block"]);
+    expect(nested("logic", "fullstack")).toEqual(expect.arrayContaining(["serverAction", "clientAction", "role", "exception"]));
+    expect(nested("repository", "fullstack")).toEqual(["repositoryAction", "externalService", "structure"]);
+    expect(nested("data", "fullstack")).toEqual([]);
+    expect(folderScope("repositoryAction")).toBe("repository-actions");
+  });
+  it("allows two levels and no more", () => {
+    const { folders, top, inner } = build();
+    expect(MAX_FOLDER_DEPTH).toBe(2);
+    expect([depthOf(folders, top.id), depthOf(folders, inner.id)]).toEqual([1, 2]);
+    expect(canAddFolder(folders, top.id)).toBe(true);
+    expect(canAddFolder(folders, inner.id)).toBe(false);
+    expect(addFolder(folders, scope, inner.id)).toBeNull();
+  });
+  it("names new folders uniquely among their siblings, and lists them by level", () => {
+    const first = addFolder([], scope)!;
+    const second = addFolder(first.folders, scope)!;
+    expect([first.folder.name, second.folder.name]).toEqual(["Folder1", "Folder2"]);
+    expect(childFolders(second.folders, scope).map((f) => f.name)).toEqual(["Folder1", "Folder2"]);
+    expect(childFolders(second.folders, "roles")).toEqual([]);
+    expect(renameFolder(second.folders, first.folder.id, "Users").find((f) => f.id === first.folder.id)?.name).toBe("Users");
+  });
+  it("moves an element into a folder of its own section only", () => {
+    const { folders, top } = build();
+    const action = buildElement("serverAction", "Act");
+    const inFolder = moveElement(folders, [action], action.id, top.id, scope);
+    expect(folderOfElement(folders, inFolder[0], scope)).toBe(top.id);
+    expect(moveElement(folders, inFolder, action.id, undefined, scope)[0].folderId).toBeUndefined();
+    expect(moveElement(folders, [action], action.id, top.id, "roles")[0].folderId).toBeUndefined();
+    expect(folderOfElement(folders, { ...action, folderId: "gone" }, scope)).toBeUndefined();
+  });
+  it("keeps what is inside when a folder is deleted, moving it up one level", () => {
+    const { folders, top, inner } = build();
+    const action = { ...buildElement("serverAction", "Act"), folderId: inner.id };
+    const removedInner = removeFolder(folders, [action], inner.id);
+    expect(removedInner.folders.map((f) => f.id)).toEqual([top.id]);
+    expect(removedInner.elements[0].folderId).toBe(top.id);
+    const removedTop = removeFolder(folders, [action], top.id);
+    expect(removedTop.folders.find((f) => f.id === inner.id)?.parentId).toBeUndefined();
+    expect(removedTop.elements[0].folderId).toBe(inner.id);
+  });
+  it("names each folder for a Move to menu by its path", () => {
+    const { folders, top, inner } = build();
+    const named = renameFolder(renameFolder(folders, top.id, "Users"), inner.id, "Admin");
+    expect(folderChoices(named, scope).map((c) => c.label)).toEqual(["Users", "Users / Admin"]);
+  });
+  it("shows a folder whose parent is gone at the top level instead of losing it", () => {
+    const { folders, inner } = build();
+    const orphaned = folders.filter((f) => f.id === inner.id);
+    expect(childFolders(orphaned, scope).map((f) => f.id)).toEqual([inner.id]);
+  });
+});
+
+describe("structures, records and lists as types", () => {
+  const backend = () => createProject({ name: "P", description: "", kind: "backend", stackId: "go", colorId: "amber" });
+  const structure = (name: string, layer: "logic" | "repository") => ({ ...(createElement("structure", [], layer) as StructureElement), name });
+
+  it("keeps Logic and Repository structures apart in the tree, each in its own section", () => {
+    expect(foldersFor("logic", "backend").filter((f) => f.kind === "structure").map((f) => f.layer)).toEqual(["logic"]);
+    expect(foldersFor("repository", "backend").filter((f) => f.kind === "structure").map((f) => f.layer)).toEqual(["repository"]);
+    expect(folderScope("structure", "logic")).toBe("logic-structures");
+    expect(folderScope("structure", "repository")).toBe("repository-structures");
+    expect(foldersFor("data", "backend").some((f) => f.kind === "structure")).toBe(false);
+  });
+  it("makes a new structure in the layer asked for", () => {
+    expect((createElement("structure", [], "repository") as StructureElement).layer).toBe("repository");
+    expect((createElement("structure", []) as StructureElement).layer).toBe("logic");
+    expect(structuresIn([structure("A", "logic"), structure("B", "repository")], "repository").map((x) => x.name)).toEqual(["B"]);
+  });
+  it("names a type the way a person reads it", () => {
+    const structures = [{ id: "s1", name: "Address" }];
+    const entities = [{ id: "t1", name: "Invoice" }];
+    expect(typeLabel({ dataType: "text" }, structures, entities)).toBe("Text");
+    expect(typeLabel({ dataType: "identifier", refEntityId: "t1" }, structures, entities)).toBe("Invoice Identifier");
+    expect(typeLabel({ dataType: "structure", refStructureId: "s1" }, structures, entities)).toBe("Address");
+    expect(typeLabel({ dataType: "record", refEntityId: "t1" }, structures, entities)).toBe("Invoice Record");
+    expect(typeLabel({ dataType: "list", item: { dataType: "structure", refStructureId: "s1" } }, structures, entities)).toBe("Address List");
+  });
+  it("drops what belonged to the old type when a type changes", () => {
+    const field = { id: "f", name: "F", dataType: "list" as const, item: { dataType: "integer" as const }, refEntityId: "x" };
+    expect(retype(field, { dataType: "text" })).toEqual({ id: "f", name: "F", dataType: "text" });
+    expect(retype<Parameter>({ id: "f", name: "F", dataType: "text" }, { dataType: "structure", refStructureId: "s" }).refStructureId).toBe("s");
+  });
+  it("lets a layer use only its own structures", () => {
+    const logic = structure("Address", "logic");
+    const repo = structure("Row", "repository");
+    const context = { structures: [logic, repo], entityIds: new Set(["t1"]) };
+    expect(typeProblem({ dataType: "structure", refStructureId: logic.id }, "logic", context)).toBeNull();
+    expect(typeProblem({ dataType: "structure", refStructureId: repo.id }, "logic", context)).toMatch(/Repository structure. Logic can only use its own/);
+    expect(typeProblem({ dataType: "structure", refStructureId: logic.id }, "repository", context)).toMatch(/Logic structure/);
+    expect(typeProblem({ dataType: "structure" }, "logic", context)).toMatch(/no structure selected/);
+    expect(typeProblem({ dataType: "structure", refStructureId: "gone" }, "logic", context)).toMatch(/no longer exists/);
+  });
+  it("lets only the Repository work with the rows of tables", () => {
+    const context = { structures: [], entityIds: new Set(["t1"]) };
+    expect(typeProblem({ dataType: "record", refEntityId: "t1" }, "repository", context)).toBeNull();
+    expect(typeProblem({ dataType: "record", refEntityId: "t1" }, "logic", context)).toMatch(/Only a Repository/);
+    expect(typeProblem({ dataType: "record", refEntityId: "gone" }, "repository", context)).toMatch(/no longer exists/);
+  });
+  it("checks the items of a list, and refuses a list of lists", () => {
+    const logic = structure("Address", "logic");
+    const context = { structures: [logic], entityIds: new Set<string>() };
+    expect(typeProblem({ dataType: "list", item: { dataType: "structure", refStructureId: logic.id } }, "logic", context)).toBeNull();
+    expect(typeProblem({ dataType: "list", item: { dataType: "record", refEntityId: "t" } }, "logic", context)).toMatch(/Only a Repository/);
+    expect(typeProblem({ dataType: "list" }, "logic", context)).toMatch(/no item type/);
+    expect(typeProblem({ dataType: "list", item: { dataType: "list", item: { dataType: "text" } } as TypeRef }, "logic", context)).toMatch(/list of lists/);
+  });
+  it("finds a structure that ends up containing itself", () => {
+    const a = structure("A", "logic");
+    const b = structure("B", "logic");
+    // A holds a B, and B holds a list of A: filling in either one never ends.
+    const withB = { ...a, attributes: [{ id: "fa", name: "B", dataType: "structure" as const, refStructureId: b.id }] };
+    const withA = { ...b, attributes: [{ id: "fb", name: "As", dataType: "list" as const, item: { dataType: "structure" as const, refStructureId: a.id } }] };
+    expect(containsItself([withB, withA], a.id)).toBe(true);
+    expect(containsItself([withB, structure("C", "logic")], a.id)).toBe(false);
+  });
+  it("adds, renames, retypes, and removes fields", () => {
+    let s = addField(addField(structure("S", "logic")));
+    expect(s.attributes.map((f) => f.name)).toEqual(["Field1", "Field2"]);
+    s = patchField(s, s.attributes[0].id, { name: "Street" });
+    s = retypeField(s, s.attributes[0].id, { dataType: "integer" });
+    expect(s.attributes[0]).toMatchObject({ name: "Street", dataType: "integer" });
+    expect(removeField(s, s.attributes[0].id).attributes).toHaveLength(1);
+  });
+  it("flags a structure field and a parameter whose type does not fit the layer", () => {
+    const project = backend();
+    const repoStructure = structure("Row", "repository");
+    const logicStructure = { ...structure("Wrapper", "logic"), attributes: [{ id: "f", name: "Rows", dataType: "structure" as const, refStructureId: repoStructure.id }] };
+    let action = buildElement("serverAction", "Act") as ServerActionElement;
+    action = { ...action, inputs: [{ id: "p", name: "Row", dataType: "record" as const, refEntityId: "t" }] };
+    project.elements = [repoStructure, logicStructure, action];
+    const messages = validateProject(project).map((i) => i.message);
+    expect(messages.some((m) => /Field "Rows" of Wrapper uses Row, a Repository structure/.test(m))).toBe(true);
+    expect(messages.some((m) => /Parameter "Row" of Act must be a Structure/.test(m))).toBe(true);
+  });
+  it("flags a structure that contains itself", () => {
+    const project = backend();
+    const loop = structure("Loop", "logic");
+    project.elements = [{ ...loop, attributes: [{ id: "f", name: "Next", dataType: "structure" as const, refStructureId: loop.id }] }];
+    expect(validateProject(project).some((i) => /ends up containing itself/.test(i.message))).toBe(true);
+  });
+  it("counts a Record field, or a list of records, as a use of the table", () => {
+    const table = { ...(createElement("entity", []) as EntityElement), name: "T" };
+    const project = backend();
+    const rows = { ...structure("Rows", "repository"), attributes: [{ id: "f", name: "Items", dataType: "list" as const, item: { dataType: "record" as const, refEntityId: table.id } }] };
+    project.elements = [rows];
+    expect(usesOfTable(project, table.id)).toEqual(['Field "Items" of Rows']);
+  });
+  it("drops a structure saved in the old table-like shape", () => {
+    const old = { ...backendProject(), elements: [{ id: "x", name: "Old", kind: "structure", attributes: [] }, structure("Kept", "logic")] } as unknown as Parameters<typeof upgradeProjects>[0][number];
+    expect(upgradeProjects([old])[0].elements.filter((e) => e.kind === "structure").map((e) => e.name)).toEqual(["Kept"]);
+  });
+  it("knows the layer of an action and of a structure", () => {
+    expect(layerOf(buildElement("serverAction", "A"))).toBe("logic");
+    expect(layerOf(buildElement("repositoryAction", "A"))).toBe("repository");
+    expect(layerOf(structure("S", "repository"))).toBe("repository");
+    expect(layerOf(buildElement("role", "R"))).toBeNull();
+  });
+});
+
+describe("inputs and outputs are always structures, and table rows enter only through a structure", () => {
+  const structure = (name: string, layer: "logic" | "repository") => ({ ...(createElement("structure", [], layer) as StructureElement), name });
+  const logic = structure("Request", "logic");
+  const context = { structures: [logic], entityIds: new Set(["t"]) };
+
+  it("accepts a structure, or a list of a structure, as an input or output", () => {
+    expect(typeProblem({ dataType: "structure", refStructureId: logic.id }, "logic", context, "parameter")).toBeNull();
+    expect(typeProblem({ dataType: "list", item: { dataType: "structure", refStructureId: logic.id } }, "logic", context, "parameter")).toBeNull();
+  });
+  it("refuses anything else as an input or output, even a single identifier", () => {
+    for (const type of [{ dataType: "text" as const }, { dataType: "identifier" as const, refEntityId: "t" }, { dataType: "record" as const, refEntityId: "t" }, { dataType: "list" as const, item: { dataType: "text" as const } }]) {
+      expect(typeProblem(type, "repository", context, "parameter")).toMatch(/must be a Structure, or a List of a Structure, even for a single value/);
+    }
+  });
+  it("makes a local variable a structure too, with no basic type or row of a table", () => {
+    expect(typeProblem({ dataType: "structure", refStructureId: logic.id }, "logic", context, "local")).toBeNull();
+    for (const type of [{ dataType: "text" as const }, { dataType: "identifier" as const, refEntityId: "t" }, { dataType: "record" as const, refEntityId: "t" }]) {
+      expect(typeProblem(type, "repository", context, "local")).toMatch(/must be a Structure/);
+    }
+  });
+  it("makes a Server or Client Variable a structure, and leaves an Environment a basic value", () => {
+    expect(typeProblem({ dataType: "structure", refStructureId: logic.id }, "logic", context, "variable")).toBeNull();
+    expect(typeProblem({ dataType: "integer" }, "logic", context, "variable")).toMatch(/must be a Structure/);
+  });
+  it("lets only a Repository structure's field hold table rows", () => {
+    expect(typeProblem({ dataType: "record", refEntityId: "t" }, "repository", context, "field")).toBeNull();
+    expect(typeProblem({ dataType: "record", refEntityId: "t" }, "logic", context, "field")).toMatch(/Only a Repository/);
+  });
+  it("starts a new input or output as a structure to pick, and a local variable as text", () => {
+    const action = buildElement("serverAction", "A") as ServerActionElement;
+    expect(addParameter(action, "inputs").inputs[0].dataType).toBe("structure");
+    expect(addParameter(action, "outputs").outputs[0].dataType).toBe("structure");
+    expect(addParameter(action, "locals").locals[0].dataType).toBe("structure");
+  });
+  it("flags an input of a basic type and a local Record in TrueChange", () => {
+    const project = createProject({ name: "P", description: "", kind: "backend", stackId: "go", colorId: "amber" });
+    const action = { ...(buildElement("repositoryAction", "R") as RepositoryActionElement), inputs: [{ id: "i", name: "InvoiceId", dataType: "identifier" as const, refEntityId: "t" }], locals: [{ id: "l", name: "Row", dataType: "record" as const, refEntityId: "t" }] };
+    const table = { ...(createElement("entity", []) as EntityElement), id: "t", name: "T" };
+    project.elements = [table, action];
+    const messages = validateProject(project).map((i) => i.message);
+    expect(messages.some((m) => /Parameter "InvoiceId" of R must be a Structure/.test(m))).toBe(true);
+    expect(messages.some((m) => /Parameter "Row" of R must be a Structure/.test(m))).toBe(true);
+  });
+  it("shapes every input and output of the seeded actions as a structure, with rows only inside one", () => {
+    for (const project of seedProjects()) {
+      for (const element of project.elements) {
+        if (element.kind !== "serverAction" && element.kind !== "repositoryAction") continue;
+        for (const parameter of [...element.inputs, ...element.outputs]) {
+          expect(["structure", "list"]).toContain(parameter.dataType);
+        }
+        for (const parameter of [...element.inputs, ...element.outputs, ...element.locals]) {
+          expect(parameter.dataType === "record" || parameter.item?.dataType === "record").toBe(false);
+        }
+      }
+    }
+    const api = seedProjects().find((p) => p.id === "invoice-api")!;
+    const rows = api.elements.find((e) => e.kind === "structure" && e.name === "InvoiceRows");
+    expect(rows?.kind === "structure" && rows.layer === "repository" && rows.attributes[0].item?.dataType === "record").toBe(true);
+  });
+});
+
+describe("structures take values from Environments, and variables are structures", () => {
+  const structure = (name: string, layer: "logic" | "repository") => ({ ...(createElement("structure", [], layer) as StructureElement), name });
+  const backend = () => createProject({ name: "P", description: "", kind: "backend", stackId: "go", colorId: "amber" });
+  const env = (name: string) => ({ ...(buildElement("siteProperty", name) as VariableElement), name });
+
+  it("lets a field take its value from an Environment variable", () => {
+    const limit = env("ApprovalLimit");
+    const context = { structures: [], entityIds: new Set<string>(), environmentIds: new Set([limit.id]) };
+    expect(typeProblem({ dataType: "environment", refEnvironmentId: limit.id }, "logic", context, "field")).toBeNull();
+    expect(typeProblem({ dataType: "environment" }, "logic", context, "field")).toMatch(/no environment variable selected/);
+    expect(typeProblem({ dataType: "environment", refEnvironmentId: "gone" }, "logic", context, "field")).toMatch(/no longer exists/);
+    expect(typeProblem({ dataType: "list", item: { dataType: "environment", refEnvironmentId: limit.id } }, "logic", context, "field")).toMatch(/list of environment values/);
+    expect(typeProblem({ dataType: "environment", refEnvironmentId: limit.id }, "logic", context, "parameter")).toMatch(/must be a Structure/);
+  });
+  it("names an environment field and clears it when the type changes", () => {
+    expect(typeLabel({ dataType: "environment", refEnvironmentId: "e" }, [], [], [{ id: "e", name: "ApprovalLimit" }])).toBe("ApprovalLimit Environment");
+    expect(retype<Parameter>({ id: "f", name: "F", dataType: "environment", refEnvironmentId: "e" }, { dataType: "text" })).toEqual({ id: "f", name: "F", dataType: "text" });
+  });
+  it("flags a structure field whose Environment variable was deleted", () => {
+    const project = backend();
+    const limit = env("Limit");
+    const holder = { ...structure("Policy", "logic"), attributes: [{ id: "f", name: "Max", dataType: "environment" as const, refEnvironmentId: limit.id }] };
+    project.elements = [limit, holder];
+    expect(validateProject(project)).toEqual([]);
+    project.elements = [holder];
+    expect(validateProject(project).some((i) => /Field "Max" of Policy uses an environment variable that no longer exists/.test(i.message))).toBe(true);
+  });
+  it("starts a new Server or Client Variable as a structure and an Environment as text", () => {
+    expect((buildElement("serverVariable", "S") as VariableElement).dataType).toBe("structure");
+    expect((buildElement("clientVariable", "C") as VariableElement).dataType).toBe("structure");
+    expect((buildElement("siteProperty", "E") as VariableElement).dataType).toBe("text");
+  });
+  it("flags a Server or Client Variable that is not a structure, but not an Environment of a basic type", () => {
+    const project = backend();
+    const server = { ...(buildElement("serverVariable", "Counter") as VariableElement), dataType: "integer" as const };
+    const client = { ...(buildElement("clientVariable", "Mode") as VariableElement), dataType: "text" as const };
+    project.elements = [server, client, { ...env("Limit"), dataType: "integer" as const, value: "5" }];
+    const messages = validateProject(project).map((i) => i.message);
+    expect(messages.some((m) => /Server Variable "Counter" must be a Structure/.test(m))).toBe(true);
+    expect(messages.some((m) => /Client Variable "Mode" must be a Structure/.test(m))).toBe(true);
+    expect(messages.some((m) => /Environment Variable "Limit"/.test(m))).toBe(false);
+  });
+  it("accepts a variable that uses a Logic structure, and refuses one of the Repository", () => {
+    const project = backend();
+    const logic = structure("Paging", "logic");
+    const repo = structure("Rows", "repository");
+    const ok = { ...(buildElement("clientVariable", "Paging") as VariableElement), dataType: "structure" as const, refStructureId: logic.id };
+    project.elements = [logic, ok];
+    expect(validateProject(project)).toEqual([]);
+    project.elements = [repo, { ...ok, refStructureId: repo.id }];
+    expect(validateProject(project).some((i) => /Repository structure. Logic can only use its own/.test(i.message))).toBe(true);
+  });
+  it("lets a frontend project define Logic structures for its Client Variables", () => {
+    expect(foldersFor("logic", "frontend").some((f) => f.kind === "structure" && f.layer === "logic")).toBe(true);
+    expect(foldersFor("repository", "frontend")).toEqual([]);
+  });
+  it("seeds the Client Variable as a structure, and the approval limit as an Environment field", () => {
+    for (const project of seedProjects()) {
+      for (const element of project.elements) {
+        if (element.kind === "clientVariable" || element.kind === "serverVariable") expect(element.dataType).toBe("structure");
+      }
+    }
+    const api = seedProjects().find((p) => p.id === "invoice-api")!;
+    const request = api.elements.find((e) => e.kind === "structure" && e.name === "ApproveRequest");
+    expect(request?.kind === "structure" && request.attributes.some((a) => a.dataType === "environment")).toBe(true);
+  });
+});
+
+describe("a structure takes values from an Environment or from table rows, never both", () => {
+  const backend = () => createProject({ name: "P", description: "", kind: "backend", stackId: "go", colorId: "amber" });
+  const make = (name: string, attributes: Parameter[]) => ({ ...(createElement("structure", [], "repository") as StructureElement), name, attributes });
+  const record: Parameter = { id: "r", name: "Rows", dataType: "list", item: { dataType: "record", refEntityId: "t" } };
+  const single: Parameter = { id: "s", name: "Row", dataType: "record", refEntityId: "t" };
+  const environment: Parameter = { id: "e", name: "Limit", dataType: "environment", refEnvironmentId: "env" };
+  const plain: Parameter = { id: "p", name: "Name", dataType: "text" };
+
+  it("blocks Record next to an Environment field, and Environment next to a Record field", () => {
+    expect(Object.keys(blockedSources([environment, plain], "p"))).toEqual(["record"]);
+    expect(Object.keys(blockedSources([record, plain], "p"))).toEqual(["environment"]);
+    expect(Object.keys(blockedSources([single, plain], "p"))).toEqual(["environment"]);
+  });
+  it("blocks nothing for a structure with only basic fields, and ignores the field being edited", () => {
+    expect(blockedSources([plain], "p")).toEqual({});
+    expect(blockedSources([environment, plain], "e")).toEqual({});
+    expect(blockedSources([record], "r")).toEqual({});
+  });
+  it("tells a mixed structure from a clean one", () => {
+    const mixed = make("Mixed", [record, environment]);
+    const rows = make("Rows", [record, single, plain]);
+    const settings = make("Settings", [environment, plain]);
+    expect(mixesSources(mixed, [mixed])).toBe(true);
+    expect(mixesSources(rows, [rows])).toBe(false);
+    expect(mixesSources(settings, [settings])).toBe(false);
+  });
+  it("flags a mixed structure in TrueChange and accepts the split ones", () => {
+    const project = backend();
+    const table = { ...(createElement("entity", []) as EntityElement), id: "t", name: "T" };
+    const env = { ...(buildElement("siteProperty", "Limit") as VariableElement), id: "env", name: "Limit" };
+    project.elements = [table, env, make("Mixed", [record, environment])];
+    expect(validateProject(project).some((i) => /Mixed takes values from both an Environment and table rows. Split it into two structures/.test(i.message))).toBe(true);
+    project.elements = [table, env, make("Rows", [record]), make("Settings", [environment])];
+    expect(validateProject(project).filter((i) => /Split it/.test(i.message))).toEqual([]);
+  });
+
+  it("counts the sources of the structures inside, however deep", () => {
+    const rows = make("Rows", [record]);
+    const settings = make("Settings", [environment]);
+    const inner = { ...make("Inner", []), attributes: [{ id: "i", name: "Rows", dataType: "structure" as const, refStructureId: rows.id }] };
+    const outer = { ...make("Outer", []), attributes: [{ id: "o", name: "Inner", dataType: "list" as const, item: { dataType: "structure" as const, refStructureId: inner.id } }, environment] };
+    const all = [rows, settings, inner, outer];
+    // Outer holds Settings' kind of value itself and, two levels down, table rows.
+    expect(mixesSources(outer, all)).toBe(true);
+    expect(mixesSources(inner, all)).toBe(false);
+  });
+  it("blocks a field and a structure choice that would mix the sources through another structure", () => {
+    const rows = make("Rows", [record]);
+    const settings = make("Settings", [environment]);
+    const all = [rows, settings];
+    const holder: Parameter[] = [{ id: "h", name: "Settings", dataType: "structure", refStructureId: settings.id }, plain];
+    // A structure that already holds Settings (an Environment) cannot add table rows, directly or inside another structure.
+    expect(Object.keys(blockedSources(holder, "p", all))).toEqual(["record"]);
+    const blocked = blockedStructures(holder, "p", all);
+    expect(Object.keys(blocked)).toEqual([rows.id]);
+    expect(blocked[rows.id]).toMatch(/table rows/);
+    // And the other way around.
+    const rowHolder: Parameter[] = [{ id: "h", name: "Rows", dataType: "structure", refStructureId: rows.id }, plain];
+    expect(Object.keys(blockedStructures(rowHolder, "p", all))).toEqual([settings.id]);
+  });
+  it("flags the outer structure when an inner one brings in a source that clashes", () => {
+    const project = backend();
+    const table = { ...(createElement("entity", []) as EntityElement), id: "t", name: "T" };
+    const env = { ...(buildElement("siteProperty", "Limit") as VariableElement), id: "env", name: "Limit" };
+    const rows = make("Rows", [record]);
+    const outer = { ...make("Outer", []), attributes: [environment, { id: "o", name: "Rows", dataType: "structure" as const, refStructureId: rows.id }] };
+    project.elements = [table, env, rows, outer];
+    const messages = validateProject(project).map((i) => i.message);
+    expect(messages.some((m) => /Outer takes values from both an Environment and table rows/.test(m))).toBe(true);
+    expect(messages.some((m) => /Rows takes values from both/.test(m))).toBe(false);
+  });
+});
+
+describe("structure JSON", () => {
+  it("shows placeholders, nested structures, lists and stops on a structure that contains itself", async () => {
+    const { structureJson } = await import("../../src/domain/structure-json");
+    const inner = { ...(buildElement("structure", "Inner") as StructureElement), attributes: [{ id: "a", name: "City", dataType: "text" as const }] };
+    const outer = {
+      ...(buildElement("structure", "Outer") as StructureElement),
+      attributes: [
+        { id: "b", name: "Home", dataType: "structure" as const, refStructureId: inner.id },
+        { id: "c", name: "Visits", dataType: "list" as const, item: { dataType: "integer" as const } },
+        { id: "d", name: "Me", dataType: "structure" as const, refStructureId: "self" },
+      ],
+    };
+    const self = { ...outer, id: "self" };
+    const json = JSON.parse(structureJson(self, { structures: [inner, self], entities: [], environments: [] }));
+    expect(json).toEqual({ Home: { City: "text" }, Visits: [0], Me: {} });
+  });
+});
+
+describe("external service parameters", () => {
+  it("takes inputs, outputs and locals as structures, and rejects a plain type", async () => {
+    const { validateProject } = await import("../../src/domain/validate");
+    const { addParameter, retypeParameter } = await import("../../src/domain/flow");
+    const { seedProjects } = await import("../../src/domain/seed");
+    const project = seedProjects().find((entry) => entry.kind === "backend")!;
+    const service = buildElement("externalService", "Mailer") as ExternalServiceElement;
+    const withInput = addParameter(service, "inputs");
+    expect(withInput.inputs).toHaveLength(1);
+    expect(withInput.inputs[0].dataType).toBe("structure");
+    const plain = retypeParameter(withInput, "inputs", withInput.inputs[0].id, { dataType: "text" });
+    const issues = validateProject({ ...project, elements: [...project.elements, plain] });
+    expect(issues.some((issue) => issue.message.includes('Parameter "Input1" of Mailer'))).toBe(true);
   });
 });

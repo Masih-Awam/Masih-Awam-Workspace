@@ -58,7 +58,7 @@ export function ProjectsPage() {
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-5xl px-4 py-8">
           <div className="mb-6 flex flex-wrap items-center gap-3">
-            <h1 className="mr-auto text-2xl font-semibold">Projects</h1>
+            <h1 className="mr-auto text-xl font-semibold sm:text-2xl">Projects</h1>
             <Button onClick={() => setWizardOpen(true)}>
               <Plus className="size-4" /> New Project
             </Button>
@@ -75,13 +75,13 @@ export function ProjectsPage() {
                 onChange={(e) => setQuery(e.target.value)}
               />
             </div>
-            <Tabs value={filter} onValueChange={(value) => setFilter(value as Filter)}>
-              <TabsList>
-                <TabsTrigger value="all">All</TabsTrigger>
-                <TabsTrigger value="frontend">Frontend</TabsTrigger>
-                <TabsTrigger value="backend">Backend</TabsTrigger>
-                <TabsTrigger value="fullstack">Full-stack</TabsTrigger>
-                <TabsTrigger value="database">Database</TabsTrigger>
+            <Tabs value={filter} onValueChange={(value) => setFilter(value as Filter)} className="max-w-full">
+              <TabsList className="h-auto flex-wrap justify-start gap-1 p-1 group-data-[orientation=horizontal]/tabs:h-auto">
+                <TabsTrigger value="all" className="h-7 min-w-fit">All</TabsTrigger>
+                <TabsTrigger value="frontend" className="h-7 min-w-fit">Frontend</TabsTrigger>
+                <TabsTrigger value="backend" className="h-7 min-w-fit">Backend</TabsTrigger>
+                <TabsTrigger value="fullstack" className="h-7 min-w-fit">Full-stack</TabsTrigger>
+                <TabsTrigger value="database" className="h-7 min-w-fit">Database</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>

@@ -61,7 +61,7 @@ export function CertInput({ slot, required, file, error, onChange }: Props) {
         )}
         {file && (
           <>
-            <span className="truncate text-xs">
+            <span className="min-w-0 text-xs break-all">
               {file.name}
               {file.content === "" && (
                 <span className="text-muted-foreground"> (not saved, select it again to test)</span>
@@ -98,7 +98,7 @@ export function CertInput({ slot, required, file, error, onChange }: Props) {
       {pasting && canPaste && (
         <Textarea
           aria-label={`${label} PEM text`}
-          className="h-28 font-mono text-xs"
+          className="h-28 text-xs"
           placeholder="-----BEGIN ...-----"
           value={file?.content ?? ""}
           onChange={(e) =>

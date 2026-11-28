@@ -69,11 +69,11 @@ export function UnsavedBar({ project }: { project: Project }) {
       <div
         role="status"
         title={names.join(", ")}
-        className="absolute right-4 bottom-4 z-10 flex items-center gap-3 rounded-lg border bg-popover py-2 pr-2 pl-3 text-sm shadow-lg"
+        className="flex shrink-0 items-center gap-2 border-t bg-muted/60 px-3 py-2 text-sm min-[400px]:gap-3"
       >
         <span aria-hidden className="size-2 rounded-full bg-warning" />
-        <span className="font-medium">Unsaved changes</span>
-        <span className="text-xs text-muted-foreground">{count}</span>
+        <span className="mr-auto min-w-0 truncate font-medium min-[400px]:mr-0">Unsaved changes</span>
+        <span className="mr-auto hidden text-xs whitespace-nowrap text-muted-foreground min-[400px]:inline md:mr-0">{count}</span>
         <Button variant="ghost" size="sm" onClick={() => setConfirming(true)}>
           Discard
         </Button>

@@ -1,0 +1,114 @@
+import { Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { addParameter, removeParameter } from "@/domain/flow";
+import type { ParameterGroup, ParameterOwner } from "@/domain/model";
+import type { Project } from "@/domain/project";
+import { entityChoices } from "@/domain/sharing";
+import { layerOf, structuresIn, typeLabel } from "@/domain/types";
+import { cn } from "@/lib/utils";
+import { useProjectsStore } from "@/store/projects-store";
+import { useStudioStore } from "@/store/studio-store";
+import { PARAMETER_KINDS } from "./parameter-kinds";
+
+function useAddParameter(project: Project, action: ParameterOwner) {
+  const updateElement = useProjectsStore((state) => state.updateElement);
+  const selectParameter = useStudioStore((state) => state.selectParameter);
+  return (group: ParameterGroup) => {
+    let created = "";
+    updateElement<ParameterOwner>(project.id, action.id, (current) => {
+      const next = addParameter(current, group);
+      created = next[group][next[group].length - 1].id;
+      return next;
+    });
+    selectParameter(action.id, group, created);
+  };
+}
+
+/** The "+" at the end of an action's row: adds an input, an output, or a local variable. */
+export function AddParameterButton({ project, action }: { project: Project; action: ParameterOwner }) {
+  const add = useAddParameter(project, action);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-xs" className="mt-0.5" aria-label={`Add to ${action.name}`}>
+          <Plus className="size-3.5" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {PARAMETER_KINDS.map(({ group, label, icon: Icon, tone }) => (
+          <DropdownMenuItem key={group} onSelect={() => add(group)}>
+            <Icon className={cn("size-4", tone)} /> Add {label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** The same choices in the action's right-click menu. */
+export function AddParameterMenuItems({ project, action }: { project: Project; action: ParameterOwner }) {
+  const add = useAddParameter(project, action);
+  return (
+    <>
+      {PARAMETER_KINDS.map(({ group, label, icon: Icon, tone }) => (
+        <ContextMenuItem key={group} onSelect={() => add(group)}>
+          <Icon className={cn("size-4", tone)} /> Add {label}
+        </ContextMenuItem>
+      ))}
+    </>
+  );
+}
+
+/**
+ * What an action takes in, hands back, and keeps, listed straight under it in the tree: inputs, then outputs,
+ * then local variables. A row is the icon and the name. The type is on hover and in Properties.
+ */
+export function ActionParameters({ project, action }: { project: Project; action: ParameterOwner }) {
+  const projects = useProjectsStore((state) => state.projects);
+  const updateElement = useProjectsStore((state) => state.updateElement);
+  const selected = useStudioStore((state) => state.selectedParameter);
+  const selectParameter = useStudioStore((state) => state.selectParameter);
+  const structures = structuresIn(project.elements, layerOf(action) ?? "logic");
+  const entities = entityChoices(project, projects);
+
+  return (
+    // Pushed in past the action's own icon (the chevron before it is as wide as the ml), so they read as its children.
+    <ul className="ml-9 border-l pl-1">
+      {PARAMETER_KINDS.flatMap(({ group, icon: Icon, tone, label }) =>
+        action[group].map((parameter) => (
+          <li key={parameter.id}>
+            <ContextMenu>
+              <ContextMenuTrigger asChild>
+                <button
+                  type="button"
+                  title={`${label}: ${typeLabel(parameter, structures, entities)}`}
+                  onClick={() => selectParameter(action.id, group, parameter.id)}
+                  className={cn(
+                    "flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+                    selected?.parameterId === parameter.id && "bg-accent",
+                  )}
+                >
+                  <Icon className={cn("size-3.5 shrink-0", tone)} />
+                  <span className="min-w-0 break-words">{parameter.name || "(unnamed)"}</span>
+                </button>
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                <ContextMenuItem
+                  variant="destructive"
+                  onSelect={() => updateElement<ParameterOwner>(project.id, action.id, (current) => removeParameter(current, group, parameter.id))}
+                >
+                  Delete
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
+          </li>
+        )),
+      )}
+      {PARAMETER_KINDS.every(({ group }) => action[group].length === 0) && (
+        <li className="px-2 py-1 text-xs text-muted-foreground">No parameters.</li>
+      )}
+    </ul>
+  );
+}

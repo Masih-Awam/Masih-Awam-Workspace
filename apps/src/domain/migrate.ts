@@ -1,7 +1,8 @@
 import { lockedLast } from "./attributes";
 import { redactConnection } from "./database";
+import { defaultTls } from "./services";
 import { buildStaticEntity } from "./factories";
-import type { Attribute, EntityElement, ModelElement, StaticRecord, VariableElement } from "./model";
+import { isVariableKind, type Attribute, type EntityElement, type ModelElement, type StaticRecord, type VariableElement } from "./model";
 import type { Project } from "./project";
 
 type OldAttribute = Omit<Attribute, "autoNumber" | "deleteRule" | "system"> &
@@ -75,8 +76,16 @@ export function upgradeProjects(projects: readonly Project[]): Project[] {
   return projects.map((project) => {
     const diagrams = project.elements.filter((element) => element.kind === "entityDiagram");
     const diagram = diagrams.find((element) => element.name === "MainDiagram") ?? diagrams[0];
+    // A frontend project cannot reach tables, so any that an older save kept are dropped with it.
     const elements: ModelElement[] = project.elements.filter(
-      (element) => element.kind !== "structure" && element.kind !== "entityDiagram",
+      (element) =>
+        // The old REST-only elements are gone: services now cover several protocols, so they start over.
+        String(element.kind) !== "restExposed" &&
+        String(element.kind) !== "restConsumed" &&
+        // A structure saved before structures had a layer was a leftover table-like shape: drop it.
+        !(element.kind === "structure" && !("layer" in element)) &&
+        element.kind !== "entityDiagram" &&
+        !(element.kind === "entity" && project.kind === "frontend"),
     );
     if (project.kind !== "frontend") {
       elements.push(
@@ -104,7 +113,12 @@ export function upgradeProjects(projects: readonly Project[]): Project[] {
           };
           return upgraded.isStatic ? normalizeStatic(upgraded) : upgraded;
         }
-        if (element.kind === "siteProperty" || element.kind === "clientVariable") return withValue(element);
+        if (isVariableKind(element.kind)) return withValue(element as VariableElement);
+        // Services saved before TLS settings existed start with plain TLS, which needs no certificate.
+        if (element.kind === "externalService") {
+          return { ...element, tls: element.tls ?? defaultTls(), inputs: element.inputs ?? [], outputs: element.outputs ?? [], locals: element.locals ?? [] };
+        }
+        if (element.kind === "exposedService") return { ...element, tls: element.tls ?? defaultTls() };
         return element;
       }),
     };

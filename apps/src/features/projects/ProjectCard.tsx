@@ -28,7 +28,7 @@ export function ProjectCard({ project, onOpen, onRename, onDelete }: Props) {
           <button
             type="button"
             onClick={onOpen}
-            className="block max-w-full truncate text-left font-medium after:absolute after:inset-0 focus-visible:outline-none"
+            className="block max-w-full text-left break-words font-medium after:absolute after:inset-0 focus-visible:outline-none"
           >
             {project.name}
           </button>

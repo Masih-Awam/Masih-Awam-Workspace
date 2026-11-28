@@ -1,4 +1,5 @@
 import { engineOf, type DbConnection, type DbEngineId } from "./database";
+import type { ProjectFolder } from "./folders";
 import type { ModelElement } from "./model";
 import { stackDisplay } from "./stacks";
 
@@ -61,6 +62,8 @@ export interface Project {
   database?: DbConnection;
   /** Tables of Database projects this project uses. Only Backend and Full-stack projects have them. */
   imports?: TableImport[];
+  /** Folders the user made in the Interface, Logic and Repository sections. */
+  folders?: ProjectFolder[];
   updatedAt: number;
   elements: ModelElement[];
 }

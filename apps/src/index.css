@@ -4,7 +4,6 @@
 
 @theme inline {
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -86,6 +85,24 @@
   html {
     font-family: var(--font-sans);
   }
+  /* Everything is sized in rem, so shrinking the root scales the text and spacing down on small screens. */
+  @media (max-width: 479.98px) {
+    html {
+      font-size: 15px;
+    }
+  }
+  @media (max-width: 359.98px) {
+    html {
+      font-size: 14px;
+    }
+  }
+  /* One typeface everywhere: form controls and buttons follow the page font. */
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
   body {
     @apply bg-background text-foreground;
     overflow: hidden;
@@ -131,5 +148,62 @@
     .select-scroll-viewport {
       scrollbar-width: thin !important;
     }
+  }
+}
+
+/*
+ * On a phone a wide table becomes a stack of cards, one per row, with each cell labelled by its column,
+ * so nothing has to be swiped sideways. A table opts in with the data-stack attribute and labels its cells
+ * with data-label.
+ */
+/* 767.98px, not 767px: on a fractional-width viewport 767px would miss the last pixel below the md breakpoint. */
+@media (max-width: 767.98px) {
+  table[data-stack] thead {
+    display: none;
+  }
+  table[data-stack],
+  table[data-stack] tbody,
+  table[data-stack] tr,
+  table[data-stack] td {
+    display: block;
+    width: auto;
+    min-width: 0;
+  }
+  table[data-stack] tr {
+    border-bottom: 1px solid var(--border);
+    padding: 0.5rem 0;
+  }
+  table[data-stack] td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.25rem 0.5rem;
+    text-align: left;
+    white-space: normal;
+  }
+  table[data-stack] td:empty {
+    display: none;
+  }
+  table[data-stack] td[data-label]::before {
+    content: attr(data-label);
+    flex: 0 0 6.5rem;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+  table[data-stack] td > * {
+    min-width: 0;
+  }
+  /* Controls fill what the label leaves, instead of their own full width pushing past the edge. */
+  table[data-stack] td > input,
+  table[data-stack] td > button:not([role="checkbox"]) {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: 100%;
+  }
+  /* A checkbox keeps its own size; only text fields and buttons stretch. */
+  table[data-stack] td > button[role="checkbox"] {
+    flex: none;
   }
 }

@@ -11,11 +11,14 @@ interface Props {
   project: Project;
   issues: readonly Issue[];
   publishLog: readonly string[];
+  /** A full pane of its own (phones): always open, with no collapse button. */
+  embedded?: boolean;
 }
 
-export function BottomPanel({ project, issues, publishLog }: Props) {
+export function BottomPanel({ project, issues, publishLog, embedded = false }: Props) {
   const bottomTab = useStudioStore((state) => state.bottomTab);
-  const open = useStudioStore((state) => state.bottomOpen);
+  const storeOpen = useStudioStore((state) => state.bottomOpen);
+  const open = embedded || storeOpen;
   const showBottom = useStudioStore((state) => state.showBottom);
   const toggleBottom = useStudioStore((state) => state.toggleBottom);
   const openElement = useStudioStore((state) => state.openElement);
@@ -37,7 +40,7 @@ export function BottomPanel({ project, issues, publishLog }: Props) {
 
   return (
     <section aria-label="Output" className="flex h-full min-h-0 flex-col">
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1">
         <Tabs value={bottomTab} onValueChange={(value) => showBottom(value as BottomTab)}>
           <TabsList className="h-7">
             <TabsTrigger value="truechange" className="text-xs">
@@ -64,15 +67,17 @@ export function BottomPanel({ project, issues, publishLog }: Props) {
         <span className="text-xs text-muted-foreground">
           {errors} error{errors === 1 ? "" : "s"}, {warnings} warning{warnings === 1 ? "" : "s"}
         </span>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="ml-auto"
-          aria-label={open ? "Hide Output" : "Show Output"}
-          onClick={toggleBottom}
-        >
-          {open ? <ChevronDown className="size-4" /> : <ChevronUp className="size-4" />}
-        </Button>
+        {!embedded && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="ml-auto"
+            aria-label={open ? "Hide Output" : "Show Output"}
+            onClick={toggleBottom}
+          >
+            {open ? <ChevronDown className="size-4" /> : <ChevronUp className="size-4" />}
+          </Button>
+        )}
       </div>
 
       {open && (
@@ -113,7 +118,7 @@ export function BottomPanel({ project, issues, publishLog }: Props) {
                 Press 1-Click Publish to validate this project.
               </p>
             ) : (
-              <ol className="grid gap-1 p-1 font-mono text-xs">
+              <ol className="grid gap-1 p-1 text-xs">
                 {publishLog.map((line) => (
                   <li key={line}>{line}</li>
                 ))}

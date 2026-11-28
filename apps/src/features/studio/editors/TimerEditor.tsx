@@ -1,4 +1,5 @@
 import { Input } from "@/components/ui/input";
+import { SearchableSelect } from "@/components/searchable-select";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -34,18 +35,13 @@ export function TimerEditor({ project, element }: { project: Project; element: T
       <div className="grid gap-4">
         <div className="grid gap-2">
           <Label>Server Action</Label>
-          <Select value={element.actionId} onValueChange={(actionId) => update({ actionId })}>
-            <SelectTrigger size="sm" className="w-full" aria-label="Server Action">
-              <SelectValue placeholder="Select action" />
-            </SelectTrigger>
-            <SelectContent>
-              {actions.map((action) => (
-                <SelectItem key={action.id} value={action.id}>
-                  {action.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <SearchableSelect
+            label="Server Action"
+            value={element.actionId || undefined}
+            placeholder="Select action"
+            options={actions.map((action) => ({ value: action.id, label: action.name }))}
+            onChange={(actionId) => update({ actionId })}
+          />
         </div>
         <div className="grid gap-2">
           <Label>Schedule</Label>
@@ -81,7 +77,7 @@ export function TimerEditor({ project, element }: { project: Project; element: T
             <Label htmlFor="timer-cron">Cron expression</Label>
             <Input
               id="timer-cron"
-              className="font-mono"
+             
               placeholder="0 8 * * *"
               value={element.cron}
               onChange={(e) => update({ cron: e.target.value })}

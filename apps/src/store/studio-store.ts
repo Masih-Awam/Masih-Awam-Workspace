@@ -1,9 +1,12 @@
 import { create } from "zustand";
 import type { StudioTab } from "@/domain/tree";
 import { createId } from "@/domain/ids";
+import type { ParameterGroup } from "@/domain/model";
 import type { DraftRow } from "@/domain/pending";
 
 export type BottomTab = "truechange" | "debugger" | "publish";
+/** The one pane shown at a time on a phone. */
+export type MobilePane = "elements" | "editor" | "properties" | "toolbox" | "output";
 const DATA_TAB_PREFIX = "data:";
 export const dataTabId = (elementId: string) => `${DATA_TAB_PREFIX}${elementId}`;
 export const elementIdForTab = (tabId: string) => tabId.startsWith(DATA_TAB_PREFIX) ? tabId.slice(DATA_TAB_PREFIX.length) : tabId;
@@ -21,6 +24,14 @@ interface StudioState {
   cursor: number;
   bottomTab: BottomTab;
   bottomOpen: boolean;
+  /** The parameter selected under an action in the tree, shown in Properties. */
+  selectedParameter: { elementId: string; group: ParameterGroup; parameterId: string } | null;
+  selectParameter: (elementId: string, group: ParameterGroup, parameterId: string) => void;
+  /** A variable to scroll to and highlight in its list, set when a node leads to it. */
+  focusedVariableId: string | null;
+  focusVariable: (id: string | null) => void;
+  mobilePane: MobilePane;
+  setMobilePane: (pane: MobilePane) => void;
   dataDrafts: Record<string, DraftRow[]>;
   /** The Data rows as they were when last saved, so unsaved ones can be told apart and discarded. */
   savedDataDrafts: Record<string, DraftRow[]>;
@@ -57,6 +68,12 @@ export const useStudioStore = create<StudioState>()((set) => ({
   cursor: -1,
   bottomTab: "truechange",
   bottomOpen: true,
+  selectedParameter: null,
+  selectParameter: (elementId, group, parameterId) => set({ selectedId: elementId, selectedNodeId: null, selectedParameter: { elementId, group, parameterId } }),
+  focusedVariableId: null,
+  focusVariable: (focusedVariableId) => set({ focusedVariableId }),
+  mobilePane: "elements",
+  setMobilePane: (mobilePane) => set({ mobilePane }),
   dataDrafts: {},
   savedDataDrafts: {},
   saveDataDrafts: (entityIds) =>
@@ -78,6 +95,7 @@ export const useStudioStore = create<StudioState>()((set) => ({
       activeId: null,
       selectedId: null,
       selectedNodeId: null,
+      mobilePane: "elements",
       dataDrafts: {},
       savedDataDrafts: {},
       history: [],
@@ -92,6 +110,9 @@ export const useStudioStore = create<StudioState>()((set) => ({
         activeId: elementId,
         selectedId: elementId,
         selectedNodeId: null,
+        // On a phone, opening an element from the tree shows it.
+        mobilePane: "editor" as const,
+        selectedParameter: null,
         history,
         cursor: history.length - 1,
       };
@@ -99,7 +120,7 @@ export const useStudioStore = create<StudioState>()((set) => ({
   openData: (elementId) => set((state) => {
     const tabId = dataTabId(elementId);
     const history = [...state.history.slice(0, state.cursor + 1), tabId];
-    return { openIds: state.openIds.includes(tabId) ? state.openIds : [...state.openIds, tabId], activeId: tabId, selectedId: elementId, selectedNodeId: null, history, cursor: history.length - 1 };
+    return { openIds: state.openIds.includes(tabId) ? state.openIds : [...state.openIds, tabId], activeId: tabId, selectedId: elementId, selectedNodeId: null, mobilePane: "editor" as const, history, cursor: history.length - 1 };
   }),
   closeElement: (elementId) =>
     set((state) => {
@@ -117,7 +138,7 @@ export const useStudioStore = create<StudioState>()((set) => ({
       };
     }),
   activate: (elementId) => set({ activeId: elementId, selectedId: elementIdForTab(elementId), selectedNodeId: null }),
-  select: (elementId) => set({ selectedId: elementId, selectedNodeId: null }),
+  select: (elementId) => set({ selectedId: elementId, selectedNodeId: null, selectedParameter: null }),
   selectNode: (selectedNodeId) => set({ selectedNodeId }),
   back: () =>
     set((state) => {

@@ -50,7 +50,7 @@ export function TableDataEditor({ entity, project }: { entity: EntityElement; pr
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
         <div className="min-w-0">
-          <h1 className="truncate text-base font-semibold">{entity.name} <span className="font-normal text-muted-foreground">/ Data</span></h1>
+          <h1 className="text-base font-semibold break-words">{entity.name} <span className="font-normal text-muted-foreground">/ Data</span></h1>
           <p className="mt-0.5 text-xs text-muted-foreground">Browse rows in this table</p>
         </div>
         <div className="flex items-center gap-2">
@@ -70,7 +70,7 @@ export function TableDataEditor({ entity, project }: { entity: EntityElement; pr
       </div>
       {rows.length > 0 && <div role="status" className="border-b bg-muted/30 px-4 py-2 text-xs text-muted-foreground">Draft rows are kept in this session only. Save keeps them for now; Database is not connected, so they are not stored.</div>}
       <div className="min-h-0 flex-1 overflow-auto">
-        <Table>
+        <Table data-stack>
           <TableHeader>
             <TableRow>
               {["Id", ...entity.attributes.map((attribute) => attribute.name || "(unnamed)")].map((name, index) => (
@@ -81,11 +81,11 @@ export function TableDataEditor({ entity, project }: { entity: EntityElement; pr
           </TableHeader>
           {rows.length > 0 && <TableBody>{rows.map((row, index) => (
             <TableRow key={row.id}>
-              <TableCell className="text-xs text-muted-foreground">Auto-generated</TableCell>
+              <TableCell data-label="Id" className="text-xs text-muted-foreground">Auto-generated</TableCell>
               {entity.attributes.map((attribute) => {
                 const locked = !canWrite || attribute.autoNumber || (attribute.system !== undefined && attribute.system !== "staticStandard");
                 const label = `${attribute.name} in draft row ${index + 1}`;
-                return <TableCell key={attribute.id}>
+                return <TableCell key={attribute.id} data-label={attribute.name || "(unnamed)"}>
                   {attribute.dataType === "identifier" ? (
                     <ReferencePicker
                       label={label}

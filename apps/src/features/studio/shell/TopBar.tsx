@@ -1,10 +1,16 @@
-import { ArrowLeft, ChevronLeft, ChevronRight, Redo2, Undo2 } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, MoreVertical, Redo2, Undo2 } from "lucide-react";
 import { useStore } from "zustand";
 import { Link } from "react-router-dom";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { kindLabel, techLabel, type Project } from "@/domain/project";
@@ -44,38 +50,63 @@ export function TopBar({ project, onPublish }: { project: Project; onPublish: ()
   const canRedo = useStore(temporal, (state) => state.futureStates.length > 0);
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
-      <Button variant="ghost" size="sm" asChild>
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2 md:px-3">
+      <Button variant="ghost" size="sm" asChild aria-label="Projects">
         <Link to="/projects">
-          <ArrowLeft className="size-4" /> Projects
+          <ArrowLeft className="size-4" /> <span className="hidden md:inline">Projects</span>
         </Link>
       </Button>
-      <Separator orientation="vertical" className="mx-1 h-5" />
-      <IconButton label="Back" disabled={!canGoBack} onClick={back}>
-        <ChevronLeft className="size-4" />
-      </IconButton>
-      <IconButton label="Forward" disabled={!canGoForward} onClick={forward}>
-        <ChevronRight className="size-4" />
-      </IconButton>
-      <Separator orientation="vertical" className="mx-1 h-5" />
-      <IconButton label="Undo" disabled={!canUndo} onClick={() => temporal.getState().undo()}>
-        <Undo2 className="size-4" />
-      </IconButton>
-      <IconButton label="Redo" disabled={!canRedo} onClick={() => temporal.getState().redo()}>
-        <Redo2 className="size-4" />
-      </IconButton>
-      <Separator orientation="vertical" className="mx-1 h-5" />
-      <span className="truncate font-medium">{project.name}</span>
-      <Badge variant="secondary">{kindLabel(project.kind)}</Badge>
-      <Badge variant="outline">{techLabel(project)}</Badge>
-      <div className="ml-auto flex items-center gap-2">
+      <div className="hidden items-center gap-2 md:flex">
+        <Separator orientation="vertical" className="mx-1 h-5" />
+        <IconButton label="Back" disabled={!canGoBack} onClick={back}>
+          <ChevronLeft className="size-4" />
+        </IconButton>
+        <IconButton label="Forward" disabled={!canGoForward} onClick={forward}>
+          <ChevronRight className="size-4" />
+        </IconButton>
+        <Separator orientation="vertical" className="mx-1 h-5" />
+        <IconButton label="Undo" disabled={!canUndo} onClick={() => temporal.getState().undo()}>
+          <Undo2 className="size-4" />
+        </IconButton>
+        <IconButton label="Redo" disabled={!canRedo} onClick={() => temporal.getState().redo()}>
+          <Redo2 className="size-4" />
+        </IconButton>
+        <Separator orientation="vertical" className="mx-1 h-5" />
+      </div>
+      <span className="min-w-0 truncate font-medium" title={project.name}>{project.name}</span>
+      <Badge variant="secondary" className="hidden lg:inline-flex">{kindLabel(project.kind)}</Badge>
+      <Badge variant="outline" className="hidden lg:inline-flex">{techLabel(project)}</Badge>
+      <div className="ml-auto flex shrink-0 items-center gap-1 md:gap-2">
+        {/* Back, Forward, Undo and Redo fit in a menu where the bar has no room for them. */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-sm" className="md:hidden" aria-label="More actions">
+              <MoreVertical className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem disabled={!canGoBack} onSelect={back}>
+              <ChevronLeft className="size-4" /> Back
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!canGoForward} onSelect={forward}>
+              <ChevronRight className="size-4" /> Forward
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!canUndo} onSelect={() => temporal.getState().undo()}>
+              <Undo2 className="size-4" /> Undo
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!canRedo} onSelect={() => temporal.getState().redo()}>
+              <Redo2 className="size-4" /> Redo
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         {/* Flat, text-only and green, like the 1-Click Publish button in Service Studio. */}
         <Button
           size="sm"
           onClick={onPublish}
-          className="rounded-sm bg-emerald-600 px-4 font-semibold text-white shadow-none hover:bg-emerald-700"
+          className="rounded-sm bg-emerald-600 px-3 font-semibold sm:px-4 text-white shadow-none hover:bg-emerald-700"
         >
-          1-Click Publish
+          <span className="sm:hidden">Publish</span>
+          <span className="hidden sm:inline">1-Click Publish</span>
         </Button>
         <ThemeToggle />
         <UserMenu />

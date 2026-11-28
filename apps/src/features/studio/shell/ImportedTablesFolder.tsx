@@ -67,7 +67,7 @@ export function ImportedTablesFolder({ project }: { project: Project }) {
           className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
         >
           <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")} />
-          <span className="truncate">Imported Tables</span>
+          <span className="min-w-0 break-words">Imported Tables</span>
         </button>
         <Button variant="ghost" size="icon-xs" aria-label="Import tables" onClick={() => setImporting(true)}>
           <Plus className="size-4" />
@@ -89,8 +89,8 @@ export function ImportedTablesFolder({ project }: { project: Project }) {
                     className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
                   >
                     <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{table.entity.name}</span>
-                    <span className="ml-auto truncate text-xs text-muted-foreground">{table.source.name}</span>
+                    <span className="min-w-0 break-words">{table.entity.name}</span>
+                    <span className="ml-auto min-w-0 text-right text-xs break-words text-muted-foreground">{table.source.name}</span>
                   </button>
                 </ContextMenuTrigger>
                 <ContextMenuContent>
