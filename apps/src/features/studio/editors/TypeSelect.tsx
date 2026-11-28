@@ -19,7 +19,7 @@ const TARGET: Partial<Record<Kind, { prompt: string; use: "entities" | "structur
 };
 
 /** Which types a place accepts. "structured" is for inputs, outputs and variables: structures only, so every shape is defined once. */
-export type TypeMode = "basic" | "structured" | "field";
+type TypeMode = "basic" | "structured" | "field";
 
 /** The first choice is the kind of type. The ones that need more (a table, a structure, the items of a list) ask for it next. */
 function kindOptions(mode: TypeMode, records: boolean, isItem: boolean, environments: boolean) {

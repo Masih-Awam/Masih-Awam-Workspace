@@ -1,9 +1,9 @@
 import { setTrackTimes } from "./audit";
 import { createAttribute } from "./attributes";
-import { newServerActionFlow } from "./flow";
+import { newServerActionFlow, newServiceFlow } from "./flow";
 import { defaultFrameworkId, frameworksFor } from "./stacks";
 import { createId, uniqueName } from "./ids";
-import { defaultTls } from "./services";
+import { defaultAuth, defaultTls } from "./services";
 import { ELEMENT_LABELS, type Attribute, type ElementKind, type EntityElement, type ModelElement } from "./model";
 import { redactConnection, type DbConnection } from "./database";
 import type { Project, ProjectKind } from "./project";
@@ -45,7 +45,8 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
     ...newServerActionFlow(),
   }),
   clientAction: (id, name) => ({ id, name, kind: "clientAction" }),
-  externalService: (id, name) => ({ id, name, kind: "externalService", protocol: "rest", tls: defaultTls(), address: "https://", operations: [], inputs: [], outputs: [], locals: [] }),
+  // Starts as Start and End only: the protocol node is dragged in from the toolbox.
+  externalService: (id, name) => ({ id, name, kind: "externalService", protocol: "rest", tls: defaultTls(), auth: defaultAuth(), address: "https://", operations: [], inputs: [], outputs: [], locals: [], ...newServiceFlow() }),
   exposedService: (id, name) => ({ id, name, kind: "exposedService", protocol: "rest", tls: defaultTls(), address: "/api", operations: [] }),
   role: (id, name) => ({ id, name, kind: "role" }),
   exception: (id, name) => ({ id, name, kind: "exception" }),

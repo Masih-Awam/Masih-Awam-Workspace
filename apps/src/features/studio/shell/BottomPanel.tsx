@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
+import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, Trash2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Project } from "@/domain/project";
@@ -6,6 +6,7 @@ import { tabOfKind } from "@/domain/tree";
 import type { Issue } from "@/domain/validate";
 import { cn } from "@/lib/utils";
 import { useStudioStore, type BottomTab } from "@/store/studio-store";
+import { DebuggerPanel } from "./DebuggerPanel";
 
 interface Props {
   project: Project;
@@ -23,6 +24,10 @@ export function BottomPanel({ project, issues, publishLog, embedded = false }: P
   const toggleBottom = useStudioStore((state) => state.toggleBottom);
   const openElement = useStudioStore((state) => state.openElement);
   const setTab = useStudioStore((state) => state.setTab);
+
+  const debugLines = useStudioStore((state) => state.debugLines);
+  const debugRunning = useStudioStore((state) => state.debugRunning);
+  const clearDebug = useStudioStore((state) => state.clearDebug);
 
   const errors = issues.filter((issue) => issue.severity === "error").length;
   const warnings = issues.length - errors;
@@ -67,17 +72,18 @@ export function BottomPanel({ project, issues, publishLog, embedded = false }: P
         <span className="text-xs text-muted-foreground">
           {errors} error{errors === 1 ? "" : "s"}, {warnings} warning{warnings === 1 ? "" : "s"}
         </span>
-        {!embedded && (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="ml-auto"
-            aria-label={open ? "Hide Output" : "Show Output"}
-            onClick={toggleBottom}
-          >
-            {open ? <ChevronDown className="size-4" /> : <ChevronUp className="size-4" />}
-          </Button>
-        )}
+        <div className="ml-auto flex items-center gap-1">
+          {bottomTab === "debugger" && debugLines.length > 0 && (
+            <Button variant="ghost" size="xs" className="text-xs" disabled={debugRunning} onClick={clearDebug}>
+              <Trash2 className="size-3.5" /> Clear
+            </Button>
+          )}
+          {!embedded && (
+            <Button variant="ghost" size="icon-xs" aria-label={open ? "Hide Output" : "Show Output"} onClick={toggleBottom}>
+              {open ? <ChevronDown className="size-4" /> : <ChevronUp className="size-4" />}
+            </Button>
+          )}
+        </div>
       </div>
 
       {open && (
@@ -108,9 +114,7 @@ export function BottomPanel({ project, issues, publishLog, embedded = false }: P
               </ul>
             ))}
 
-          {bottomTab === "debugger" && (
-            <p className="p-1 text-muted-foreground">Available after the backend is connected.</p>
-          )}
+          {bottomTab === "debugger" && <DebuggerPanel project={project} showRun={embedded} />}
 
           {bottomTab === "publish" &&
             (publishLog.length === 0 ? (

@@ -207,3 +207,12 @@
     flex: none;
   }
 }
+
+/* Flow lines are black on the light theme and white on the dark one, so they stand out on the canvas. */
+.react-flow .react-flow__edge .react-flow__edge-path {
+  stroke: var(--foreground);
+  stroke-width: 1.75;
+}
+.react-flow .react-flow__edge.selected .react-flow__edge-path {
+  stroke-width: 3.5;
+}

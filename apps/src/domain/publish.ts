@@ -1,6 +1,6 @@
 import type { Issue } from "./validate";
 
-export interface PublishResult {
+interface PublishResult {
   ok: boolean;
   steps: string[];
 }

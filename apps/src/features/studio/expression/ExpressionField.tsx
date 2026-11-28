@@ -1,9 +1,7 @@
-import { useState } from "react";
-import { Ellipsis } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { useRef } from "react";
 import { Input } from "@/components/ui/input";
-import type { ScopeGroup } from "@/domain/expression-catalog";
-import { ExpressionEditorDialog } from "./ExpressionEditorDialog";
+import { insertAtCursor, type ScopeGroup } from "@/domain/expression-catalog";
+import { InsertPicker } from "./InsertPicker";
 
 interface Props {
   label: string;
@@ -12,36 +10,31 @@ interface Props {
   onChange: (value: string) => void;
 }
 
+/**
+ * An expression you can type, such as a condition or a message. The button beside it lists what is there to use at
+ * this point of the flow, and one click puts the choice in where the cursor was.
+ */
 export function ExpressionField({ label, value, scope, onChange }: Props) {
-  const [open, setOpen] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const selection = useRef<[number, number]>([value.length, value.length]);
   return (
     <div className="flex gap-1">
-      <Input
-        aria-label={label}
-        className="h-7 text-xs"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
+      <Input ref={input} aria-label={label} className="h-7 text-xs" value={value} onChange={(e) => onChange(e.target.value)} />
+      <InsertPicker
+        label={label}
+        scope={scope}
+        onOpen={() => {
+          selection.current = [input.current?.selectionStart ?? value.length, input.current?.selectionEnd ?? value.length];
+        }}
+        onPick={(insert) => {
+          const result = insertAtCursor(value, selection.current[0], selection.current[1], insert);
+          onChange(result.text);
+          requestAnimationFrame(() => {
+            input.current?.focus();
+            input.current?.setSelectionRange(result.cursor, result.cursor);
+          });
+        }}
       />
-      <Button
-        variant="outline"
-        size="icon-sm"
-        className="size-7 shrink-0"
-        aria-label={`Open expression editor for ${label}`}
-        onClick={() => setOpen(true)}
-      >
-        <Ellipsis className="size-4" />
-      </Button>
-      {open && (
-        <ExpressionEditorDialog
-          initial={value}
-          scope={scope}
-          onClose={() => setOpen(false)}
-          onApply={(next) => {
-            onChange(next);
-            setOpen(false);
-          }}
-        />
-      )}
     </div>
   );
 }

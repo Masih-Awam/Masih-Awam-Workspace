@@ -60,7 +60,7 @@ const LAYER_NAMES: Record<StructureLayer, string> = { logic: "Logic", repository
  * and client variables) is a structure, so the shapes are defined once and kept in one place. Only a
  * structure's own field can be anything its layer allows, which is how table rows come in.
  */
-export type TypeRole = "parameter" | "local" | "variable" | "field";
+type TypeRole = "parameter" | "local" | "variable" | "field";
 
 const isStructure = (type: TypeRef & { item?: TypeRef }) => type.dataType === "structure" || (type.dataType === "list" && type.item?.dataType === "structure");
 
@@ -100,7 +100,7 @@ export function typeProblem(type: TypeRef & { item?: TypeRef }, layer: Structure
 }
 
 /** Where a structure's values come from, other than being typed in: an Environment variable, or table rows. */
-export type FieldSource = "environment" | "record";
+type FieldSource = "environment" | "record";
 
 /** The structure a field holds, on its own or as the items of a list. */
 function nestedStructureId(field: Parameter): string | undefined {

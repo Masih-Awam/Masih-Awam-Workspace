@@ -1,8 +1,8 @@
 import { entityActions } from "./attributes";
 import { validateDefaultValue } from "./default-value";
-import { NODE_DEFS, callsReach, reachableNodeIds, serverActionCalls } from "./flow";
+import { NODE_DEFS, callsReach, isServiceNode, reachableNodeIds, serverActionCalls } from "./flow";
 import { containsItself, layerOf, mixesSources, structuresIn, typeProblem } from "./types";
-import { addressProblem, protocolOf, protocolProblem, routeProblem, tlsProblems } from "./services";
+import { addressProblem, authProblems, pathNames, protocolOf, protocolProblem, routeProblem, sendsBody, tlsProblems } from "./services";
 import {
   ELEMENT_LABELS,
   type Attribute,
@@ -10,7 +10,9 @@ import {
   type ModelElement,
   type FlowElement,
   type StructureElement,
+  type ExternalServiceElement,
   type FlowKind,
+  type ServiceOperation,
   type NodeType,
   isFlowElement,
   isVariableKind,
@@ -215,7 +217,10 @@ const variableRule: Rule = (element, context) => {
 
 /** Why a node is refused in a kind of action, so the message tells where it belongs. */
 const LAYER_MESSAGES: Partial<Record<NodeType, Partial<Record<FlowKind, string>>>> = {
-  entityAction: { serverAction: "Table Actions belong in a Repository Action, not a Server Action. Run a Repository Action instead." },
+  entityAction: {
+    serverAction: "Table Actions belong in a Repository Action, not a Server Action. Run a Repository Action instead.",
+    externalService: "An External Service cannot reach tables. Table Actions belong in a Repository Action.",
+  },
   runServerAction: { repositoryAction: "A Repository Action cannot run a Server Action." },
   callExternalService: { serverAction: "External services are called from a Repository Action, not a Server Action. Run a Repository Action instead." },
   runRepositoryAction: { repositoryAction: "A Repository Action cannot run another Repository Action." },
@@ -299,6 +304,7 @@ const flowRule: Rule = (element, context) => {
       const service = context.elements.find((element) => element.id === node.props.serviceId);
       const found = service?.kind === "externalService" && service.operations.some((operation) => operation.id === node.props.operationId);
       if (!found) issues.push(nodeError(action, node.id, "service", `${where} needs an external service and one of its operations.`));
+      else if (service.id === action.id) issues.push(nodeError(action, node.id, "self", `${where} would call ${action.name} from itself.`));
     }
     if (node.type === "entityAction") {
       if (!node.props.entityId || !context.entityIds.has(node.props.entityId)) {
@@ -312,6 +318,19 @@ const flowRule: Rule = (element, context) => {
         issues.push(
           nodeError(action, node.id, "entityAction", `${where} uses ${chosen}, which ${table.name} does not support.`),
         );
+      }
+    }
+    if (node.type === "jsonSerialize") {
+      const readable = [...action.inputs, ...action.outputs, ...action.locals];
+      if (!readable.some((parameter) => parameter.id === node.props.data)) {
+        issues.push(nodeError(action, node.id, "data", `${where} needs the variable to turn into JSON.`));
+      }
+    }
+    if (node.type === "jsonDeserialize") {
+      if (!node.props.json?.trim()) issues.push(nodeError(action, node.id, "json", `${where} needs the JSON text to read.`));
+      // An input is only read, so the result goes into an output or a local variable.
+      if (![...action.outputs, ...action.locals].some((parameter) => parameter.id === node.props.target)) {
+        issues.push(nodeError(action, node.id, "target", `${where} needs an output or local variable to put the data in.`));
       }
     }
     if (node.type === "raiseException") {
@@ -346,6 +365,42 @@ const timerRule: Rule = (element, context) => {
   return issues;
 };
 
+/** What is wrong with the parameters and the body of an operation of a service we call. */
+function externalOperationIssues(service: ExternalServiceElement, operation: ServiceOperation): Issue[] {
+  const issues: Issue[] = [];
+  const label = `Operation "${operation.name}" of ${service.name}`;
+  const def = protocolOf(service.protocol);
+  const seen = new Set<string>();
+  const params = operation.params ?? [];
+  for (const param of params) {
+    const name = param.name.trim();
+    const where = `${label}: parameter "${param.name}"`;
+    if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(name)) {
+      issues.push(error(service.id, `${param.id}:name`, `${where} needs a name made of letters, digits, "_", "-" or ".", starting with a letter.`));
+    } else if (seen.has(`${param.in}:${name}`)) {
+      issues.push(error(service.id, `${param.id}:dup`, `${where} is already used in the ${param.in}.`));
+    }
+    seen.add(`${param.in}:${name}`);
+    if ((param.required || param.in === "path") && !param.value?.trim()) {
+      issues.push(error(service.id, `${param.id}:value`, `${where} needs a value: an expression such as Key.id, from the service's inputs.`));
+    }
+    if (param.in === "path" && !pathNames(operation.route).includes(name)) {
+      issues.push(error(service.id, `${param.id}:path`, `${where} is a path parameter, so the path needs {${name}} in it.`));
+    }
+  }
+  if (def.usesParams) {
+    for (const name of pathNames(operation.route)) {
+      if (!params.some((param) => param.in === "path" && param.name.trim() === name)) {
+        issues.push(error(service.id, `${operation.id}:path:${name}`, `${label}: the path has {${name}} but no path parameter by that name.`));
+      }
+    }
+  }
+  if (operation.body?.trim() && !sendsBody(service.protocol, operation)) {
+    issues.push(error(service.id, `${operation.id}:body`, `${label}: ${def.usesHttpMethod ? `a ${operation.httpMethod} cannot send a body` : "nothing is sent over this protocol"}.`));
+  }
+  return issues;
+}
+
 const serviceRule: Rule = (element, context) => {
   if (element.kind !== "exposedService" && element.kind !== "externalService") return [];
   const exposed = element.kind === "exposedService";
@@ -359,21 +414,22 @@ const serviceRule: Rule = (element, context) => {
   const names = new Set<string>();
   const routes = new Set<string>();
   if (!exposed) {
-    const seen = new Set<string>();
-    for (const group of ["inputs", "outputs", "locals"] as const) {
-      for (const parameter of element[group]) {
-        issues.push(...nameIssues(element, `Parameter of ${element.name}`, parameter.id, parameter.name, seen));
-        const parameterLabel = `Parameter "${parameter.name}" of ${element.name}`;
-        issues.push(...identifierIssue(element, parameter.id, parameterLabel, parameter, context));
-        const typeIssue = typeProblem(parameter, "repository", context, group === "locals" ? "local" : "parameter");
-        if (typeIssue) issues.push(error(element.id, `${parameter.id}:type`, `${parameterLabel} ${typeIssue}`));
-      }
+    // An External Service is drawn as a flow, and its settings live in the one node that stands for its protocol.
+    for (const authIssue of authProblems(element.auth, element.protocol, context.environmentIds)) {
+      issues.push(error(element.id, `auth:${authIssue}`, `${label} ${authIssue}`));
+    }
+    const holders = element.nodes.filter(isServiceNode);
+    if (holders.length === 0) {
+      issues.push(error(element.id, "node", `${label} needs a protocol node. Drag REST, gRPC or another protocol from the Toolbox into the flow.`));
+    } else if (holders.length > 1) {
+      issues.push(error(element.id, "node-many", `${label} can have only one protocol node.`));
     }
   }
   for (const operation of element.operations) {
     issues.push(...nameIssues(element, `Operation of ${element.name}`, operation.id, operation.name, names));
-    const routeIssue = routeProblem(element.protocol, operation.route);
+    const routeIssue = routeProblem(element.protocol, operation.route, exposed);
     if (routeIssue) issues.push(error(element.id, `${operation.id}:route`, `Operation "${operation.name}" ${routeIssue}`));
+    if (!exposed) issues.push(...externalOperationIssues(element, operation));
     if (exposed) {
       // An exposed operation runs a Server Action, whose inputs and outputs are its request and response.
       if (!context.actionIds.has(operation.actionId)) {

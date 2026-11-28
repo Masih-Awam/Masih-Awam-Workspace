@@ -24,7 +24,7 @@ function structureParameter(name: string, structure: StructureElement, kind: "In
  * The shapes the Invoice seed passes around. Table rows reach an action only inside a structure, so the
  * Repository has one with a Record list, and a single identifier is wrapped in a structure too.
  */
-export interface InvoiceStructures {
+interface InvoiceStructures {
   /** Repository: the id of one invoice, to look it up. */
   key: StructureElement;
   /** Repository: the invoice rows read from the table. */
@@ -61,7 +61,7 @@ function tableStep(
 ): RepositoryActionElement {
   const base = buildElement("repositoryAction", name) as RepositoryActionElement;
   const [start, end] = base.nodes;
-  const [withNode, id] = step({ ...base, inputs, outputs, edges: [] }, "entityAction", 200, 120, {
+  const [withNode, id] = step({ ...base, inputs, outputs, edges: [] }, "entityAction", 200, 150, {
     name: node.name,
     props: { entityId: invoice.id, ...node.props },
   });
@@ -70,7 +70,7 @@ function tableStep(
 }
 
 /** The data access of the Invoice seed: Logic never touches the table itself. */
-export interface InvoiceRepository {
+interface InvoiceRepository {
   getInvoices: RepositoryActionElement;
   getInvoice: RepositoryActionElement;
   approveInvoice: RepositoryActionElement;
@@ -112,7 +112,7 @@ export function createGetInvoicesAction(repository: InvoiceRepository, summary: 
     outputs: [{ ...createParameter([], "Output"), name: "Invoices", dataType: "list" as const, item: { dataType: "structure" as const, refStructureId: summary.id } }],
   };
   const [start, end] = base.nodes;
-  const [withRun, run] = step({ ...base, edges: [] }, "runRepositoryAction", 200, 120, {
+  const [withRun, run] = step({ ...base, edges: [] }, "runRepositoryAction", 200, 150, {
     name: "GetInvoices",
     props: { actionId: repository.getInvoices.id },
   });
@@ -138,7 +138,7 @@ export function createApproveInvoiceAction(
     action = next;
     return id;
   };
-  const get = add("runRepositoryAction", 200, 120, {
+  const get = add("runRepositoryAction", 200, 150, {
     name: "GetInvoice",
     props: { actionId: repository.getInvoice.id },
   });
@@ -171,7 +171,7 @@ export function createOverdueRemindersAction(repository: InvoiceRepository): Ser
     action = next;
     return id;
   };
-  const query = add("runRepositoryAction", 200, 120, {
+  const query = add("runRepositoryAction", 200, 150, {
     name: "GetOverdueInvoices",
     props: { actionId: repository.getOverdueInvoices.id },
   });
@@ -187,7 +187,7 @@ export function createOverdueRemindersAction(repository: InvoiceRepository): Ser
 export function createSendReminderEmailAction(service: ExternalServiceElement): RepositoryActionElement {
   const base = buildElement("repositoryAction", "SendReminderEmail") as RepositoryActionElement;
   const [start, end] = base.nodes;
-  const [withNode, id] = step({ ...base, edges: [] }, "callExternalService", 200, 120, {
+  const [withNode, id] = step({ ...base, edges: [] }, "callExternalService", 200, 150, {
     name: "SendEmail",
     props: { serviceId: service.id, operationId: service.operations[0].id },
   });

@@ -66,7 +66,7 @@ export function changeEngine(connection: DbConnection, engine: DbEngineId): DbCo
 }
 
 export type ConnectionField = "host" | "port" | "database" | "username" | SslField;
-export type ConnectionErrors = Partial<Record<ConnectionField, string>>;
+type ConnectionErrors = Partial<Record<ConnectionField, string>>;
 
 const HOST = /^[A-Za-z0-9._:-]+$/;
 

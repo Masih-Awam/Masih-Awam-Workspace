@@ -1,4 +1,4 @@
-import { Plus, Trash2 } from "lucide-react";
+import { Play, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InfoTip } from "@/components/info-tip";
@@ -22,17 +22,25 @@ import {
 } from "@/domain/services";
 import { CertInput } from "@/features/projects/CertInput";
 import { useProjectsStore } from "@/store/projects-store";
+import { useStudioStore } from "@/store/studio-store";
+import { startRun } from "../debug";
 import { EditableTitle } from "./EditableTitle";
+import { ExternalOperations } from "./ExternalOperations";
+import { ServiceAuthSection } from "./ServiceAuthSection";
 
 type Service = ExposedServiceElement | ExternalServiceElement;
 
 /**
- * One editor for both kinds of service. An exposed service is something we offer: each operation runs a
+ * One editor for both kinds of service. An External Service is drawn as a flow, and this form is what its
+ * protocol node opens (`embedded`): the name and the protocol are already on the canvas, so they are left out.
+ *
+ *  An exposed service is something we offer: each operation runs a
  * Server Action, and that action's inputs and outputs are the request and the response, so the structure is
  * set there. An external service is something we call from a Repository Action.
  */
-export function ServiceEditor({ project, element }: { project: Project; element: Service }) {
+export function ServiceEditor({ project, element, embedded = false }: { project: Project; element: Service; embedded?: boolean }) {
   const updateElement = useProjectsStore((state) => state.updateElement);
+  const running = useStudioStore((state) => state.debugRunning);
   const update = (change: (current: Service) => Service) => updateElement<Service>(project.id, element.id, change);
   const exposed = element.kind === "exposedService";
   const def = protocolOf(element.protocol);
@@ -53,13 +61,16 @@ export function ServiceEditor({ project, element }: { project: Project; element:
       : "Checks the server certificate against the platform's trusted authorities, so nothing needs to be embedded. Add a CA certificate only if the server uses a private CA.";
 
   return (
-    <div className="h-full overflow-y-auto p-4">
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <EditableTitle projectId={project.id} elementId={element.id} name={element.name} className="text-base" />
-        <span className="text-xs text-muted-foreground">{exposed ? "Exposed Service" : "External Service"}</span>
-      </div>
+    <div className={embedded ? "p-1" : "h-full overflow-y-auto p-4"}>
+      {!embedded && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <EditableTitle projectId={project.id} elementId={element.id} name={element.name} className="text-base" />
+          <span className="text-xs text-muted-foreground">{exposed ? "Exposed Service" : "External Service"}</span>
+        </div>
+      )}
 
-      <div className="mb-4 grid max-w-xl gap-4 sm:grid-cols-[10rem_minmax(0,1fr)]">
+      <div className={embedded ? "mb-4 grid gap-4" : "mb-4 grid max-w-xl gap-4 sm:grid-cols-[10rem_minmax(0,1fr)]"}>
+        {!embedded && (
         <div className="grid gap-2">
           <Label>Protocol</Label>
           <Select value={element.protocol} onValueChange={(value) => update((current) => changeProtocol(current, value as ServiceProtocol))}>
@@ -76,6 +87,7 @@ export function ServiceEditor({ project, element }: { project: Project; element:
             </SelectContent>
           </Select>
         </div>
+        )}
         <div className="grid gap-2">
           <Label htmlFor="service-address">{def.addressLabel[side]}</Label>
           <Input
@@ -87,7 +99,7 @@ export function ServiceEditor({ project, element }: { project: Project; element:
         </div>
       </div>
 
-      <section aria-label="Security" className="mb-6 grid max-w-xl gap-3">
+      <section aria-label="Security" className={embedded ? "mb-6 grid gap-3" : "mb-6 grid max-w-xl gap-3"}>
         <div className="flex items-center gap-1.5">
           <h3 className="text-sm font-semibold">Security</h3>
           <InfoTip label="About security">Connections are always encrypted. Plain, non-TLS connections are not supported.</InfoTip>
@@ -118,6 +130,14 @@ export function ServiceEditor({ project, element }: { project: Project; element:
         )}
       </section>
 
+      {element.kind === "externalService" && (
+        <>
+          <ServiceAuthSection project={project} service={element} update={(change) => update((current) => change(current as ExternalServiceElement))} />
+          <ExternalOperations project={project} service={element} update={(change) => update((current) => change(current as ExternalServiceElement))} />
+        </>
+      )}
+      {exposed && (
+        <>
       <div className="mb-2 flex items-center">
         <h3 className="text-sm font-semibold">Operations</h3>
         <Button variant="outline" size="sm" className="ml-auto" onClick={() => update(addOperation)}>
@@ -131,6 +151,7 @@ export function ServiceEditor({ project, element }: { project: Project; element:
             {def.usesHttpMethod && <TableHead className="w-28">HTTP</TableHead>}
             {route && <TableHead>{route}</TableHead>}
             {exposed && <TableHead>Server Action</TableHead>}
+            {exposed && <TableHead className="w-10" />}
             <TableHead className="w-10" />
           </TableRow>
         </TableHeader>
@@ -187,6 +208,24 @@ export function ServiceEditor({ project, element }: { project: Project; element:
                   />
                 </TableCell>
               )}
+              {exposed && (
+                <TableCell>
+                  {/* A handler is where a call comes in, so running it runs its Server Action and everything that action runs. */}
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Run ${operation.name}`}
+                    title={operation.actionId ? `Run ${operation.name}` : "Pick a Server Action first"}
+                    disabled={running || !actions.some((action) => action.id === operation.actionId)}
+                    onClick={() => {
+                      const action = actions.find((entry) => entry.id === operation.actionId);
+                      if (action) void startRun(project, action);
+                    }}
+                  >
+                    <Play className="size-4" />
+                  </Button>
+                </TableCell>
+              )}
               <TableCell>
                 <Button
                   variant="ghost"
@@ -202,6 +241,8 @@ export function ServiceEditor({ project, element }: { project: Project; element:
         </TableBody>
       </Table>
       {element.operations.length === 0 && <p className="mt-3 text-sm text-muted-foreground">No operations yet.</p>}
+        </>
+      )}
     </div>
   );
 }

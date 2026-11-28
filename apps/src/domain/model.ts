@@ -164,12 +164,18 @@ export type NodeType =
   | "callExternalService"
   | "entityAction"
   | "raiseException"
-  | "comment";
+  | "jsonSerialize"
+  | "jsonDeserialize"
+  | "log"
+  | "comment"
+  | ServiceNodeType;
 
 export interface Assignment {
   id: string;
   /** Parameter id of the variable being assigned. */
   variableId: string;
+  /** A field inside it, written as a path such as data.year, when only that part is set. */
+  field?: string;
   value: string;
 }
 
@@ -210,11 +216,11 @@ export interface RepositoryActionElement extends ActionBody {
 }
 
 /** An element edited in the flow editor. */
-export type FlowElement = ServerActionElement | RepositoryActionElement;
+export type FlowElement = ServerActionElement | RepositoryActionElement | ExternalServiceElement;
 export type FlowKind = FlowElement["kind"];
 
 export function isFlowElement(element: { kind: ElementKind } | null | undefined): element is FlowElement {
-  return element?.kind === "serverAction" || element?.kind === "repositoryAction";
+  return element?.kind === "serverAction" || element?.kind === "repositoryAction" || element?.kind === "externalService";
 }
 
 export type Schedule = "whenPublished" | "daily" | "weekly" | "cron";
@@ -233,6 +239,23 @@ export interface TimerElement extends Base {
 /** HTTP based: rest, grpc, mcp, httpStream, websocket. Broker based: mqtt, amqp. */
 export type ServiceProtocol = "rest" | "grpc" | "mcp" | "httpStream" | "websocket" | "mqtt" | "amqp";
 
+/** The node that holds an External Service's connection settings. Its type is the protocol: a REST node, a gRPC node, and so on. */
+export type ServiceNodeType = `${ServiceProtocol}Service`;
+
+/** Where an operation's parameter travels: in the path as {name}, after the "?", or in a header. */
+export type ParamLocation = "path" | "query" | "header";
+
+export interface OperationParam {
+  id: string;
+  name: string;
+  in: ParamLocation;
+  /** A basic type: a parameter is a single value, not a structure. */
+  dataType: DataTypeId;
+  required: boolean;
+  /** An expression for what is sent, read from the service's own inputs, such as Key.id. */
+  value?: string;
+}
+
 export interface ServiceOperation {
   id: string;
   name: string;
@@ -242,6 +265,13 @@ export interface ServiceOperation {
   route: string;
   /** The Server Action an exposed operation runs. Its inputs and outputs are the request and the response. */
   actionId: string;
+  /** For a service we call: the values sent in the path, the query or the headers. */
+  params?: OperationParam[];
+  /**
+   * For a service we call: what is sent as the body (or as the arguments, message or payload, by protocol), which is
+   * the result of a JSON Serialize node in the service's flow, such as JSONSerialize1.JSON.
+   */
+  body?: string;
 }
 
 /**
@@ -256,6 +286,24 @@ export interface ServiceTls {
   files: Partial<Record<"ca" | "cert" | "key", CertFile>>;
 }
 
+/** How we prove who we are to a service we call. */
+export type ServiceAuthType = "none" | "basic" | "bearer" | "apiKey" | "oauth2";
+
+/** What a credential is: each is one Environment variable, so no secret is ever kept in the project. */
+export type CredentialSlot = "username" | "password" | "token" | "key" | "clientId" | "clientSecret";
+
+export interface ServiceAuth {
+  type: ServiceAuthType;
+  /** The Environment variable that holds each secret. */
+  secrets: Partial<Record<CredentialSlot, string>>;
+  /** API key: the name of the header, query parameter or metadata entry, and where it is sent. */
+  keyName: string;
+  keyIn: "header" | "query";
+  /** OAuth 2.0 client credentials: where to get a token, and what it may do. */
+  tokenUrl: string;
+  scope: string;
+}
+
 /** A service this project offers to others over an HTTP based protocol. Each operation runs a Server Action. */
 export interface ExposedServiceElement extends Base {
   kind: "exposedService";
@@ -266,22 +314,22 @@ export interface ExposedServiceElement extends Base {
   operations: ServiceOperation[];
 }
 
-/** A service outside this project that its Repository Actions call. */
-export interface ExternalServiceElement extends Base {
+/**
+ * A service outside this project that its Repository Actions call. It is drawn as a flow like an action:
+ * Start, one node for the protocol (which holds the address, security and operations), and End.
+ */
+export interface ExternalServiceElement extends ActionBody {
   kind: "externalService";
   protocol: ServiceProtocol;
   tls: ServiceTls;
+  auth: ServiceAuth;
   /** A base URL, a WebSocket URL, a gRPC host and port, or a broker URL. */
   address: string;
   operations: ServiceOperation[];
-  /** What a Repository Action hands it, what it gives back, and what it keeps. All are structures, like an action's. */
-  inputs: Parameter[];
-  outputs: Parameter[];
-  locals: Parameter[];
 }
 
 /** Elements that list inputs, outputs and local variables under them in the tree. */
-export type ParameterOwner = FlowElement | ExternalServiceElement;
+export type ParameterOwner = FlowElement;
 
 export function hasParameters(element: { kind: ElementKind } | null | undefined): element is ParameterOwner {
   return isFlowElement(element) || element?.kind === "externalService";

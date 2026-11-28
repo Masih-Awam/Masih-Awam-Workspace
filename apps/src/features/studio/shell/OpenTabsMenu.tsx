@@ -10,7 +10,7 @@ import {
 import { isDataTab } from "@/store/studio-store";
 import { ElementIcon } from "./ElementIcon";
 
-export interface OpenTab {
+interface OpenTab {
   id: string;
   element: ModelElement;
 }

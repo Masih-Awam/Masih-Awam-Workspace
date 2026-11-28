@@ -1,7 +1,7 @@
 import { dataTypeLabel, type DataTypeId } from "./data-types";
 
 /** Which kind of input suits a data type's default value. */
-export type DefaultKind =
+type DefaultKind =
   | "none"
   | "text"
   | "email"

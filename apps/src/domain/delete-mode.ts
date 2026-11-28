@@ -22,7 +22,7 @@ function softDeleteColumn(): Attribute {
   };
 }
 
-export interface DeleteModeResult {
+interface DeleteModeResult {
   entity: EntityElement;
   /** Set when the change was refused; the table is returned unchanged. */
   error: string | null;

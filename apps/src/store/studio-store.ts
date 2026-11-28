@@ -3,6 +3,7 @@ import type { StudioTab } from "@/domain/tree";
 import { createId } from "@/domain/ids";
 import type { ParameterGroup } from "@/domain/model";
 import type { DraftRow } from "@/domain/pending";
+import type { RunLine } from "@/domain/run";
 
 export type BottomTab = "truechange" | "debugger" | "publish";
 /** The one pane shown at a time on a phone. */
@@ -50,8 +51,20 @@ interface StudioState {
   activate: (elementId: string) => void;
   select: (elementId: string | null) => void;
   selectNode: (nodeId: string | null) => void;
+  /** Whether the settings of the open External Service's protocol node are showing. */
+  configuringService: boolean;
+  setConfiguringService: (open: boolean) => void;
   back: () => void;
   forward: () => void;
+  /** What the last run of a flow wrote, shown in the Debugger. */
+  debugLines: RunLine[];
+  debugRunning: boolean;
+  /** What a run is called, such as "TryRestfulApi", while it is the last one. */
+  debugTitle: string;
+  startDebug: (title: string) => void;
+  pushDebugLine: (line: RunLine) => void;
+  finishDebug: () => void;
+  clearDebug: () => void;
   showBottom: (tab: BottomTab) => void;
   toggleBottom: () => void;
   setBottomOpen: (open: boolean) => void;
@@ -140,6 +153,8 @@ export const useStudioStore = create<StudioState>()((set) => ({
   activate: (elementId) => set({ activeId: elementId, selectedId: elementIdForTab(elementId), selectedNodeId: null }),
   select: (elementId) => set({ selectedId: elementId, selectedNodeId: null, selectedParameter: null }),
   selectNode: (selectedNodeId) => set({ selectedNodeId }),
+  configuringService: false,
+  setConfiguringService: (configuringService) => set({ configuringService }),
   back: () =>
     set((state) => {
       if (state.cursor <= 0) return state;
@@ -154,6 +169,13 @@ export const useStudioStore = create<StudioState>()((set) => ({
       const id = state.history[cursor];
       return { cursor, activeId: id, selectedId: elementIdForTab(id), selectedNodeId: null };
     }),
+  debugLines: [],
+  debugRunning: false,
+  debugTitle: "",
+  startDebug: (debugTitle) => set({ debugTitle, debugLines: [], debugRunning: true, bottomTab: "debugger", bottomOpen: true }),
+  pushDebugLine: (line) => set((state) => ({ debugLines: [...state.debugLines, line] })),
+  finishDebug: () => set({ debugRunning: false }),
+  clearDebug: () => set({ debugLines: [], debugTitle: "" }),
   showBottom: (bottomTab) => set({ bottomTab, bottomOpen: true }),
   toggleBottom: () => set((state) => ({ bottomOpen: !state.bottomOpen })),
   setBottomOpen: (bottomOpen) => set({ bottomOpen }),

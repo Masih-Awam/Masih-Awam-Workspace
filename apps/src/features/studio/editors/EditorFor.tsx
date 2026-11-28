@@ -31,8 +31,9 @@ export function EditorFor({ project, element }: { project: Project; element: Mod
     case "timer":
       return <TimerEditor project={project} element={element} />;
     case "exposedService":
-    case "externalService":
       return <ServiceEditor project={project} element={element} />;
+    // An External Service is drawn as a flow, like a Repository Action.
+    case "externalService":
     case "serverAction":
     case "repositoryAction":
       return (
