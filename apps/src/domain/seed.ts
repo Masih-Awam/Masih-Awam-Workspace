@@ -1,19 +1,19 @@
 import { addRecord, createAttribute, patchRecordName, patchRecordValue } from "./attributes";
-import { addNode, connect, createParameter, patchNode, type NodePatch } from "./flow";
 import { setTrackTimes } from "./audit";
 import { setDeleteMode } from "./delete-mode";
 import { buildElement, buildStaticEntity } from "./factories";
+import {
+  createApproveInvoiceAction,
+  createGetInvoicesAction,
+  createOverdueRemindersAction,
+} from "./invoice-workflows";
 import type {
   Attribute,
   ElementKind,
   EntityElement,
   ModelElement,
-  NodeType,
-  Parameter,
   RestConsumedElement,
   RestMethod,
-  ServerActionElement,
-  StructureElement,
   TimerElement,
   VariableElement,
 } from "./model";
@@ -33,11 +33,11 @@ type AttrSpec = [
   deleteRule?: Attribute["deleteRule"],
 ];
 
-function withAttributes<T extends EntityElement | StructureElement>(
-  element: T,
+function withAttributes(
+  element: EntityElement,
   specs: readonly AttrSpec[],
   idOf: (entityName: string) => string,
-): T {
+): EntityElement {
   const attributes: Attribute[] = [];
   for (const [name, dataType, target, mandatory, deleteRule] of specs) {
     attributes.push({
@@ -55,14 +55,10 @@ function withAttributes<T extends EntityElement | StructureElement>(
 function variable(
   kind: VariableElement["kind"],
   name: string,
-  defaultValue: string,
+  value: string,
   dataType: VariableElement["dataType"] = "text",
 ): VariableElement {
-  return { ...(buildElement(kind, name) as VariableElement), dataType, defaultValue };
-}
-
-function structure(name: string, specs: readonly AttrSpec[]): StructureElement {
-  return withAttributes(buildElement("structure", name) as StructureElement, specs, () => "");
+  return { ...(buildElement(kind, name) as VariableElement), dataType, value };
 }
 
 interface DataModel {
@@ -113,6 +109,7 @@ function dataModel(): DataModel {
       ["Number", "text", undefined, true],
       ["Total", "currency", undefined, true],
       ["IssuedOn", "date"],
+      ["DueOn", "date", undefined, true],
       // Protect: a customer who still has invoices cannot be deleted.
       ["CustomerId", "identifier", "Customer", true, "protect"],
       ["StatusId", "identifier", "InvoiceStatus", true, "protect"],
@@ -168,94 +165,11 @@ function dataModel(): DataModel {
   };
 }
 
-/** Adds a node, applies its settings, and returns the updated action with the new node's id. */
-type StepArgs = [type: NodeType, x: number, y: number, patch?: NodePatch];
-
-function step(
-  action: ServerActionElement,
-  type: NodeType,
-  x: number,
-  y: number,
-  patch: NodePatch = {},
-): [ServerActionElement, string] {
-  const added = addNode(action, type, x, y);
-  const id = added.nodes[added.nodes.length - 1].id;
-  return [patchNode(added, id, patch), id];
-}
-
-function getInvoicesAction(invoice: EntityElement): ServerActionElement {
-  const base = buildElement("serverAction", "GetInvoices") as ServerActionElement;
-  const [start, end] = base.nodes;
-  let action: ServerActionElement = { ...base, edges: [] };
-  const add = (...args: StepArgs) => {
-    const [next, id] = step(action, ...args);
-    action = next;
-    return id;
-  };
-  const get = add("entityAction", 200, 120, {
-    name: "GetInvoices",
-    props: { entityId: invoice.id, action: "Get" },
-  });
-  action = connect(action, start.id, "out", get);
-  action = connect(action, get, "out", end.id);
-  return { ...action, nodes: action.nodes.map((n) => (n.id === end.id ? { ...n, y: 240 } : n)) };
-}
-
-function approveInvoiceAction(invoice: EntityElement, approvalRequiredId: string): ServerActionElement {
-  const base = buildElement("serverAction", "ApproveInvoice") as ServerActionElement;
-  const [start, end] = base.nodes;
-  const invoiceIdParam: Parameter = {
-    ...createParameter([], "Input"),
-    name: "InvoiceId",
-    dataType: "identifier",
-    refEntityId: invoice.id,
-  };
-  const approved: Parameter = { ...createParameter([], "Local"), name: "Approved", dataType: "boolean" };
-  let action: ServerActionElement = {
-    ...base,
-    inputs: [invoiceIdParam],
-    locals: [approved],
-    edges: [],
-    nodes: [start, { ...end, x: 200, y: 560 }],
-  };
-  const add = (...args: StepArgs) => {
-    const [next, id] = step(action, ...args);
-    action = next;
-    return id;
-  };
-  const get = add("entityAction", 200, 120, {
-    name: "GetInvoice",
-    props: { entityId: invoice.id, action: "Get" },
-  });
-  const check = add("if", 200, 220, {
-    name: "TooBig",
-    props: { condition: "GetInvoice.Total > ApprovalLimit" },
-  });
-  const raise = add("raiseException", 0, 330, {
-    name: "NeedsFinance",
-    props: { exceptionId: approvalRequiredId, message: '"Invoice is above the approval limit"' },
-  });
-  const assign = add("assign", 330, 330, {
-    name: "MarkApproved",
-    assignments: [{ id: createId(), variableId: approved.id, value: "True" }],
-  });
-  const update = add("entityAction", 330, 440, {
-    name: "UpdateInvoice",
-    props: { entityId: invoice.id, action: "Update" },
-  });
-  action = connect(action, start.id, "out", get);
-  action = connect(action, get, "out", check);
-  action = connect(action, check, "true", raise);
-  action = connect(action, check, "false", assign);
-  action = connect(action, assign, "out", update);
-  action = connect(action, update, "out", end.id);
-  return action;
-}
-
 function serverSide(invoice: EntityElement, extra: ModelElement[]): ModelElement[] {
   const approvalRequired = buildElement("exception", "ApprovalRequired");
-  const getInvoices = getInvoicesAction(invoice);
-  const approve = approveInvoiceAction(invoice, approvalRequired.id);
+  const getInvoices = createGetInvoicesAction(invoice);
+  const approve = createApproveInvoiceAction(invoice, approvalRequired.id);
+  const reminders = createOverdueRemindersAction(invoice);
 
   const method = (
     name: string,
@@ -273,7 +187,7 @@ function serverSide(invoice: EntityElement, extra: ModelElement[]): ModelElement
   } as ModelElement;
   const timer: TimerElement = {
     ...(buildElement("timer", "SendReminders") as TimerElement),
-    actionId: getInvoices.id,
+    actionId: reminders.id,
     schedule: "daily",
     time: "08:00",
   };
@@ -281,6 +195,7 @@ function serverSide(invoice: EntityElement, extra: ModelElement[]): ModelElement
   return [
     getInvoices,
     approve,
+    reminders,
     api,
     timer,
     approvalRequired,
@@ -298,19 +213,32 @@ const POSTGRES_SEED: DbConnection = {
 
 const SQLITE_SEED: DbConnection = { ...defaultConnection(), database: "data/invoices.db" };
 
+const SHARED_SEED: DbConnection = { ...defaultConnection("postgres"), database: "shared" };
+
+/** A Database project with one table, so importing tables can be tried right away. */
+function sharedDataElements(): ModelElement[] {
+  const country = buildElement("entity", "Country") as EntityElement;
+  return [
+    withAttributes(
+      country,
+      [
+        ["Name", "text", undefined, true],
+        ["IsoCode", "text", undefined, true],
+      ],
+      () => "",
+    ),
+    buildElement("entityDiagram", "MainDiagram"),
+  ];
+}
+
 export function seedProjects(): Project[] {
   const now = Date.now();
   const backendModel = dataModel();
   const fullstackModel = dataModel();
-  const filter = structure("InvoiceFilter", [
-    ["Search", "text"],
-    ["OnlyUnpaid", "boolean"],
-  ]);
-  const summary = structure("InvoiceSummary", [
-    ["Number", "text"],
-    ["Total", "currency"],
-  ]);
-
+  const backendElements = backendModel.elements;
+  const backendInvoice = backendElements.find(
+    (element): element is EntityElement => element.kind === "entity" && element.name === "Invoice",
+  ) ?? backendModel.invoice;
   return [
     {
       // Fixed ids so a refresh on a seed project's URL keeps working before anything is saved.
@@ -334,7 +262,6 @@ export function seedProjects(): Project[] {
         },
         ...elements("role", ["Customer", "Finance"]),
         ...elements("exception", ["InvoiceNotFound"]),
-        filter,
         variable("clientVariable", "PageSize", "20", "integer"),
       ],
     },
@@ -348,7 +275,7 @@ export function seedProjects(): Project[] {
       colorId: "blue",
       database: POSTGRES_SEED,
       updatedAt: now - 86_400_000,
-      elements: [...backendModel.elements, summary, ...serverSide(backendModel.invoice, [])],
+      elements: [...backendElements, ...serverSide(backendInvoice, [])],
     },
     {
       id: "invoice-suite",
@@ -367,6 +294,17 @@ export function seedProjects(): Project[] {
         variable("clientVariable", "PageSize", "20", "integer"),
         ...serverSide(fullstackModel.invoice, []),
       ],
+    },
+    {
+      id: "shared-data",
+      name: "Shared Data",
+      description: "Tables that Backend and Full-stack projects can import.",
+      kind: "database",
+      stackId: SHARED_SEED.engine,
+      colorId: "green",
+      database: SHARED_SEED,
+      updatedAt: now - 3 * 86_400_000,
+      elements: sharedDataElements(),
     },
   ];
 }

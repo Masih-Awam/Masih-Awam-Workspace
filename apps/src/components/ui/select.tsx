@@ -71,7 +71,7 @@ function SelectContent({
         <SelectPrimitive.Viewport
           className={cn(
             // The component hides the scrollbar by default; show our thin one so a long list reads as scrollable.
-            "p-1 [scrollbar-width:auto]! [&::-webkit-scrollbar]:block!",
+            "select-scroll-viewport p-1 [&::-webkit-scrollbar]:block!",
             position === "popper" && "w-full min-w-[var(--radix-select-trigger-width)] scroll-my-1"
           )}
         >

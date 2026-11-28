@@ -5,6 +5,7 @@ import { AttributesEditor } from "./AttributesEditor";
 import { RestEditor } from "./RestEditor";
 import { TimerEditor } from "./TimerEditor";
 import { VariableEditor } from "./VariableEditor";
+import { EnvironmentEditor } from "./EnvironmentEditor";
 
 const DiagramEditor = lazy(() =>
   import("./DiagramEditor").then((module) => ({ default: module.DiagramEditor })),
@@ -23,6 +24,7 @@ export function EditorFor({ project, element }: { project: Project; element: Mod
     case "structure":
       return <AttributesEditor project={project} element={element} />;
     case "siteProperty":
+      return <EnvironmentEditor project={project} />;
     case "clientVariable":
       return <VariableEditor project={project} element={element} />;
     case "timer":

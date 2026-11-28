@@ -77,7 +77,7 @@ export function scopeFor(project: Project, action: ServerActionElement | null): 
     groups.push({ title: "Local Variables", items: names(action.locals) });
   }
   groups.push({
-    title: "Site Properties",
+    title: "Environment",
     items: names(project.elements.filter((element) => element.kind === "siteProperty")),
   });
   groups.push({

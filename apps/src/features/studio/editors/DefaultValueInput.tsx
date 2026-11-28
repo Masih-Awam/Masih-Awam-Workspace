@@ -7,7 +7,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { DataTypeId } from "@/domain/data-types";
-import { BOOLEAN_VALUES, defaultKind, validateDefaultValue } from "@/domain/default-value";
+import { BOOLEAN_VALUES, defaultKind, validateDefaultValue, type ValueNoun } from "@/domain/default-value";
 
 interface Props {
   dataType: DataTypeId;
@@ -17,6 +17,8 @@ interface Props {
   /** A column that numbers itself cannot have a default. */
   disabled?: boolean;
   label: string;
+  /** What the field is called: a column has a default value, a variable has a value. */
+  noun?: ValueNoun;
   /** Wording for the empty choice of a True/False value. */
   emptyLabel?: string;
   onChange: (value: string) => void;
@@ -32,16 +34,17 @@ export function DefaultValueInput({
   length,
   disabled,
   label,
-  emptyLabel = "No default",
+  noun = "default value",
+  emptyLabel = noun === "value" ? "No value" : "No default",
   onChange,
 }: Props) {
   const kind = defaultKind(dataType);
-  const problem = validateDefaultValue(dataType, value, length);
+  const problem = validateDefaultValue(dataType, value, length, noun);
 
   if (kind === "none" || disabled) {
     return (
       <p className="text-xs text-muted-foreground">
-        {disabled ? "An auto number column fills itself." : "This data type has no default value."}
+        {disabled ? "An auto number column fills itself." : `This data type has no ${noun}.`}
       </p>
     );
   }

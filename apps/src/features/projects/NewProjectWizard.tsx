@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Globe, Layers, Server, Upload, X } from "lucide-react";
+import { Database, Globe, Layers, Server, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,7 +21,7 @@ import { DatabaseForm } from "./DatabaseForm";
 import { ProjectIcon } from "./ProjectIcon";
 import { BrandLogo } from "./BrandLogo";
 
-const KIND_ICONS = { frontend: Globe, backend: Server, fullstack: Layers } as const;
+const KIND_ICONS = { frontend: Globe, backend: Server, fullstack: Layers, database: Database } as const;
 
 interface Props {
   onCreate: (input: NewProjectInput) => void;
@@ -81,9 +81,15 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
   };
 
   const hasDatabase = kind !== null && kind !== "frontend";
-  const steps = hasDatabase
-    ? (["Type", "Stack", "Database", "Details"] as const)
-    : (["Type", "Stack", "Details"] as const);
+  // A Database project has no language or framework, so it skips the Stack step.
+  const steps =
+    kind === "database"
+      ? (["Type", "Database", "Details"] as const)
+      : hasDatabase
+        ? (["Type", "Stack", "Database", "Details"] as const)
+        : (["Type", "Stack", "Details"] as const);
+  // The engine stands in for the stack of a Database project.
+  const chosenStackId = kind === "database" ? database.engine : stackId;
   const current = steps[step];
 
   const canContinue =
@@ -106,12 +112,12 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
   const next = () => {
     if (step < steps.length - 1) {
       setStep(step + 1);
-    } else if (kind && stackId) {
+    } else if (kind && chosenStackId) {
       onCreate({
         name,
         description,
         kind,
-        stackId,
+        stackId: chosenStackId,
         frameworkId,
         colorId,
         logo,
@@ -133,7 +139,7 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
         <DialogBody>
 
         {current === "Type" && (
-          <div role="radiogroup" aria-label="Project type" className="grid gap-3 sm:grid-cols-3">
+          <div role="radiogroup" aria-label="Project type" className="grid gap-3 sm:grid-cols-2">
             {PROJECT_KINDS.map((entry) => {
               const Icon = KIND_ICONS[entry.id];
               return (

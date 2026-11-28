@@ -31,6 +31,7 @@ export function createAttribute(existing: readonly Attribute[]): Attribute {
     defaultValue: "",
     autoNumber: false,
     deleteRule: "protect",
+    unique: false,
   };
 }
 
@@ -58,7 +59,13 @@ export function patchAttribute<T extends WithAttributes>(
   attributeId: string,
   patch: AttributePatch,
 ): T {
-  return {
+  const currentAttribute = element.attributes.find((attribute) => attribute.id === attributeId);
+  const clearSampleValue = Boolean(
+    currentAttribute &&
+    ((patch.dataType !== undefined && patch.dataType !== currentAttribute.dataType) ||
+      (patch.refEntityId !== undefined && patch.refEntityId !== currentAttribute.refEntityId)),
+  );
+  const next: T = {
     ...element,
     attributes: element.attributes.map((attribute) => {
       if (attribute.id !== attributeId || attribute.system) return attribute;
@@ -68,6 +75,10 @@ export function patchAttribute<T extends WithAttributes>(
         if (patch.dataType !== "identifier") {
           next.refEntityId = undefined;
           next.deleteRule = "protect";
+          next.unique = false;
+          next.relationshipSideMode = undefined;
+          next.sourceSide = undefined;
+          next.targetSide = undefined;
         }
         if (patch.dataType !== "integer" && patch.dataType !== "longInteger") next.autoNumber = false;
         // A default value typed for the old data type is dropped if it no longer fits.
@@ -78,6 +89,17 @@ export function patchAttribute<T extends WithAttributes>(
       return next;
     }),
   };
+  if (element.kind === "entity" && clearSampleValue) {
+    return {
+      ...next,
+      sampleRecords: element.sampleRecords?.map((record) => {
+        const values = { ...record.values };
+        delete values[attributeId];
+        return { ...record, values };
+      }),
+    } as T;
+  }
+  return next;
 }
 
 /**
@@ -159,6 +181,15 @@ export function removeAttribute<T extends WithAttributes>(element: T, attributeI
       delete values[attributeId];
       return { ...record, values };
     }),
+    ...(next.sampleRecords
+      ? {
+          sampleRecords: next.sampleRecords.map((record) => {
+            const values = { ...record.values };
+            delete values[attributeId];
+            return { ...record, values };
+          }),
+        }
+      : {}),
   };
 }
 

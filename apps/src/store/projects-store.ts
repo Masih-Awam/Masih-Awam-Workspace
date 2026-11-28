@@ -9,19 +9,32 @@ import {
 } from "@/domain/factories";
 import type { ElementKind, ModelElement } from "@/domain/model";
 import { redactConnection, type DbConnection } from "@/domain/database";
-import type { Project } from "@/domain/project";
+import type { Project, TableImport } from "@/domain/project";
+import { canImport, importersOfProject, importersOfTable, usesOfTable } from "@/domain/sharing";
 import { upgradeProjects } from "@/domain/migrate";
+import { revertPending, snapshotProject, withoutPending, type PendingEdits } from "@/domain/pending";
 import { seedProjects } from "@/domain/seed";
 import { leadingThrottle } from "@/lib/throttle";
 
 interface ProjectsState {
   projects: Project[];
+  /** Projects with edits that are not saved yet, as they were when last saved. Cancel restores them. */
+  pending: PendingEdits;
+  /** Keeps the edits of a project. */
+  saveProject: (projectId: string) => void;
+  /** Puts a project back the way it was when last saved. */
+  cancelProject: (projectId: string) => void;
   createProject: (input: NewProjectInput) => Project;
   renameProject: (projectId: string, name: string) => void;
   setDatabase: (projectId: string, database: DbConnection) => void;
+  /** Does nothing while another project imports tables of this one. */
   deleteProject: (projectId: string) => void;
+  addImport: (projectId: string, table: TableImport) => void;
+  /** Returns where the table is still used and keeps the import in that case. */
+  removeImport: (projectId: string, table: TableImport) => string[];
   addElement: (projectId: string, kind: ElementKind, variant?: ElementVariant) => ModelElement | null;
   renameElement: (projectId: string, elementId: string, name: string) => void;
+  /** Does nothing while another project imports the table. */
   deleteElement: (projectId: string, elementId: string) => void;
   /** The caller must pass a change that matches the element's kind. */
   updateElement: <T extends ModelElement>(
@@ -31,14 +44,18 @@ interface ProjectsState {
   ) => void;
 }
 
-function updateProject(
-  projects: Project[],
+/** Applies an edit to one project and remembers its saved state, so the edit can be cancelled. */
+function edit(
+  state: ProjectsState,
   projectId: string,
   change: (project: Project) => Project,
-): Project[] {
-  return projects.map((project) =>
-    project.id === projectId ? { ...change(project), updatedAt: Date.now() } : project,
-  );
+): Pick<ProjectsState, "projects" | "pending"> {
+  return {
+    pending: snapshotProject(state.pending, state.projects, projectId),
+    projects: state.projects.map((project) =>
+      project.id === projectId ? { ...change(project), updatedAt: Date.now() } : project,
+    ),
+  };
 }
 
 export const useProjectsStore = create<ProjectsState>()(
@@ -46,58 +63,83 @@ export const useProjectsStore = create<ProjectsState>()(
     persist(
     (set, get) => ({
       projects: seedProjects(),
+      pending: {},
+      saveProject: (projectId) => set((state) => ({ pending: withoutPending(state.pending, [projectId]) })),
+      cancelProject: (projectId) =>
+        set((state) => ({
+          projects: revertPending(state.projects, state.pending, [projectId]),
+          pending: withoutPending(state.pending, [projectId]),
+        })),
       createProject: (input) => {
         const project = createProject(input);
         set((state) => ({ projects: [project, ...state.projects] }));
         return project;
       },
       renameProject: (projectId, name) =>
-        set((state) => ({
-          projects: updateProject(state.projects, projectId, (p) => ({ ...p, name })),
-        })),
+        set((state) => edit(state, projectId, (p) => ({ ...p, name }))),
       setDatabase: (projectId, database) =>
-        set((state) => ({
-          projects: updateProject(state.projects, projectId, (p) => ({ ...p, database: redactConnection(database) })),
-        })),
+        set((state) => edit(state, projectId, (p) => ({ ...p, database: redactConnection(database) }))),
       deleteProject: (projectId) =>
-        set((state) => ({ projects: state.projects.filter((p) => p.id !== projectId) })),
+        set((state) =>
+          importersOfProject(state.projects, projectId).length > 0
+            ? state
+            : {
+                projects: state.projects.filter((p) => p.id !== projectId),
+                pending: withoutPending(state.pending, [projectId]),
+              },
+        ),
+      addImport: (projectId, table) =>
+        set((state) => {
+          const source = state.projects.find((p) => p.id === table.projectId);
+          const target = state.projects.find((p) => p.id === projectId);
+          if (!source || !target || !canImport(source.kind, target.kind)) return state;
+          if (target.imports?.some((i) => i.projectId === table.projectId && i.entityId === table.entityId)) return state;
+          return edit(state, projectId, (p) => ({ ...p, imports: [...(p.imports ?? []), table] }));
+        }),
+      removeImport: (projectId, table) => {
+        const project = get().projects.find((p) => p.id === projectId);
+        if (!project) return [];
+        const uses = usesOfTable(project, table.entityId);
+        if (uses.length > 0) return uses;
+        set((state) =>
+          edit(state, projectId, (p) => ({
+            ...p,
+            imports: (p.imports ?? []).filter((i) => !(i.projectId === table.projectId && i.entityId === table.entityId)),
+          })),
+        );
+        return [];
+      },
       addElement: (projectId, kind, variant) => {
         const project = get().projects.find((p) => p.id === projectId);
         if (!project) return null;
         const element = createElement(kind, project.elements, variant);
-        set((state) => ({
-          projects: updateProject(state.projects, projectId, (p) => ({
-            ...p,
-            elements: [...p.elements, element],
-          })),
-        }));
+        set((state) => edit(state, projectId, (p) => ({ ...p, elements: [...p.elements, element] })));
         return element;
       },
       renameElement: (projectId, elementId, name) =>
-        set((state) => ({
-          projects: updateProject(state.projects, projectId, (p) => ({
+        set((state) =>
+          edit(state, projectId, (p) => ({
             ...p,
             elements: p.elements.map((e) => (e.id === elementId ? { ...e, name } : e)),
           })),
-        })),
+        ),
       updateElement: (projectId, elementId, change) =>
-        set((state) => ({
-          projects: updateProject(state.projects, projectId, (p) => ({
+        set((state) =>
+          edit(state, projectId, (p) => ({
             ...p,
             elements: p.elements.map((e) => (e.id === elementId ? change(e as never) : e)),
           })),
-        })),
+        ),
       deleteElement: (projectId, elementId) =>
-        set((state) => ({
-          projects: updateProject(state.projects, projectId, (p) => ({
-            ...p,
-            elements: p.elements.filter((e) => e.id !== elementId),
-          })),
-        })),
+        set((state) =>
+          importersOfTable(state.projects, projectId, elementId).length > 0
+            ? state
+            : edit(state, projectId, (p) => ({ ...p, elements: p.elements.filter((e) => e.id !== elementId) })),
+        ),
     }),
     {
       name: "mawam.projects",
-      version: 12,
+      version: 17,
       // Older versions stored elements in shapes that no longer match; start over from the seed.
       migrate: (persisted, version) => {
         // Versions 4 and 5 only lacked newer settings, so keep their projects.
@@ -107,7 +149,8 @@ export const useProjectsStore = create<ProjectsState>()(
         }
         return { projects: seedProjects() };
       },
-      partialize: (state) => ({ projects: state.projects }),
+      // Only saved edits are stored: a project with unsaved edits is written as it was before them.
+      partialize: (state) => ({ projects: revertPending(state.projects, state.pending) }),
     },
     ),
     {

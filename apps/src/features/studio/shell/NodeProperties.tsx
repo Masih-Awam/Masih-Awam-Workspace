@@ -19,7 +19,8 @@ import {
   type FieldDef,
   type NodePatch,
 } from "@/domain/flow";
-import { entitiesOf, type FlowNode, type ServerActionElement } from "@/domain/model";
+import type { FlowNode, ServerActionElement } from "@/domain/model";
+import { entitiesFor, entityChoices } from "@/domain/sharing";
 import type { Project } from "@/domain/project";
 import { useProjectsStore } from "@/store/projects-store";
 import { ExpressionField } from "../expression/ExpressionField";
@@ -60,13 +61,14 @@ function PickOne({
 }
 
 /** The actions a Table Action node may use: those of the table it points at. */
-function tableActions(project: Project, tableId: string | undefined): readonly string[] {
-  const table = entitiesOf(project.elements).find((entity) => entity.id === tableId);
+function tableActions(project: Project, projects: readonly Project[], tableId: string | undefined): readonly string[] {
+  const table = entitiesFor(project, projects).find((entity) => entity.id === tableId);
   return table ? entityActions(table) : ENTITY_ACTIONS;
 }
 
 export function NodeProperties({ project, action, node }: Props) {
   const updateElement = useProjectsStore((state) => state.updateElement);
+  const projects = useProjectsStore((state) => state.projects);
   const patch = (change: NodePatch) =>
     updateElement<ServerActionElement>(project.id, action.id, (current) =>
       patchNode(current, node.id, change),
@@ -105,7 +107,7 @@ export function NodeProperties({ project, action, node }: Props) {
           <PickOne
             label={field.label}
             value={value}
-            options={entitiesOf(project.elements)}
+            options={entityChoices(project, projects)}
             placeholder="Select table"
             onChange={set}
           />
@@ -115,7 +117,7 @@ export function NodeProperties({ project, action, node }: Props) {
           <PickOne
             label={field.label}
             value={value}
-            options={tableActions(project, node.props.entityId).map((name) => ({ id: name, name }))}
+            options={tableActions(project, projects, node.props.entityId).map((name) => ({ id: name, name }))}
             placeholder="Select action"
             onChange={set}
           />
@@ -188,6 +190,12 @@ export function NodeProperties({ project, action, node }: Props) {
   };
 
   const def = NODE_DEFS[node.type];
+  const fields = def.fields.filter((field) => {
+    if (node.type !== "entityAction" || (field.key !== "filter" && field.key !== "values")) return true;
+    const selected = node.props.action ?? "";
+    if (field.key === "filter") return ["Get", "GetForUpdate", "Update", "Delete", "Restore", "DeletePermanently"].includes(selected);
+    return ["Create", "CreateOrUpdate", "Update"].includes(selected);
+  });
   return (
     <>
       <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 border-b px-3 py-1.5 text-sm">
@@ -203,7 +211,7 @@ export function NodeProperties({ project, action, node }: Props) {
         <span className="text-muted-foreground">Type</span>
         <span>{def.label}</span>
       </div>
-      {def.fields.map((field) => (
+      {fields.map((field) => (
         <div
           key={field.key}
           className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-2 border-b px-3 py-1.5 text-sm"

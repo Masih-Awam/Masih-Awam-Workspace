@@ -1,0 +1,135 @@
+import { entitiesOf, type EntityElement, type ModelElement } from "./model";
+import type { Project, ProjectKind, TableImport } from "./project";
+
+/**
+ * Only a Database project shares tables, and only Backend and Full-stack projects can use them.
+ * Backend and Full-stack data stays private to the project that owns it.
+ */
+export function canImport(source: ProjectKind, target: ProjectKind): boolean {
+  return source === "database" && (target === "backend" || target === "fullstack");
+}
+
+/** A table of another project, used here by reference. */
+export interface SharedTable {
+  ref: TableImport;
+  entity: EntityElement;
+  source: Project;
+}
+
+function sharedTable(ref: TableImport, projects: readonly Project[]): SharedTable | null {
+  const source = projects.find((project) => project.id === ref.projectId);
+  const entity = source ? entitiesOf(source.elements).find((table) => table.id === ref.entityId) : undefined;
+  return source && entity ? { ref, entity, source } : null;
+}
+
+/** The imports of a project that still lead to a table and are allowed. */
+export function importedTables(project: Project, projects: readonly Project[]): SharedTable[] {
+  return (project.imports ?? []).flatMap((ref) => {
+    const table = sharedTable(ref, projects);
+    return table && canImport(table.source.kind, project.kind) ? [table] : [];
+  });
+}
+
+/** Every table the project could import: the tables of all Database projects, when it may import. */
+export function importableTables(project: Project, projects: readonly Project[]): SharedTable[] {
+  return projects
+    .filter((source) => canImport(source.kind, project.kind))
+    .flatMap((source) =>
+      entitiesOf(source.elements).map((entity) => ({
+        ref: { projectId: source.id, entityId: entity.id },
+        entity,
+        source,
+      })),
+    );
+}
+
+/** Own tables followed by the imported ones. Imported tables keep their id, so references to them work. */
+export function entitiesFor(project: Project, projects: readonly Project[]): EntityElement[] {
+  return [...entitiesOf(project.elements), ...importedTables(project, projects).map((table) => table.entity)];
+}
+
+/** Elements that can be named in a flow: the project's own and the imported tables. */
+export function elementsFor(project: Project, projects: readonly Project[]): ModelElement[] {
+  return [...project.elements, ...importedTables(project, projects).map((table) => table.entity)];
+}
+
+/** Tables to pick from, with the source project named on imported ones so same-named tables stay apart. */
+export function entityChoices(project: Project, projects: readonly Project[]): { id: string; name: string }[] {
+  return [
+    ...entitiesOf(project.elements).map(({ id, name }) => ({ id, name })),
+    ...importedTables(project, projects).map(({ entity, source }) => ({
+      id: entity.id,
+      name: `${entity.name} (${source.name})`,
+    })),
+  ];
+}
+
+/** Projects that import something from the given project. */
+export function importersOfProject(projects: readonly Project[], projectId: string): Project[] {
+  return projects.filter((project) => project.imports?.some((ref) => ref.projectId === projectId));
+}
+
+/** Projects that import the given table. */
+export function importersOfTable(projects: readonly Project[], projectId: string, entityId: string): Project[] {
+  return projects.filter((project) =>
+    project.imports?.some((ref) => ref.projectId === projectId && ref.entityId === entityId),
+  );
+}
+
+/** Where the project uses a table: columns, parameters, variables, and Table Action nodes. */
+export function usesOfTable(project: Project, entityId: string): string[] {
+  const uses: string[] = [];
+  for (const element of project.elements) {
+    if (element.kind === "entity" || element.kind === "structure") {
+      for (const column of element.attributes) {
+        if (column.dataType === "identifier" && column.refEntityId === entityId) {
+          uses.push(`Column "${column.name}" of ${element.name}`);
+        }
+      }
+    } else if (element.kind === "siteProperty" || element.kind === "clientVariable") {
+      if (element.dataType === "identifier" && element.refEntityId === entityId) uses.push(`Variable "${element.name}"`);
+    } else if (element.kind === "serverAction") {
+      for (const parameter of [...element.inputs, ...element.outputs, ...element.locals]) {
+        if (parameter.dataType === "identifier" && parameter.refEntityId === entityId) {
+          uses.push(`Parameter "${parameter.name}" of ${element.name}`);
+        }
+      }
+      for (const node of element.nodes) {
+        if (node.type === "entityAction" && node.props.entityId === entityId) {
+          uses.push(`Node "${node.name}" of ${element.name}`);
+        }
+      }
+    }
+  }
+  return uses;
+}
+
+/** Problems with the imports of a project, for the validation list. */
+export function importProblems(project: Project, projects: readonly Project[]): string[] {
+  return (project.imports ?? []).flatMap((ref) => {
+    const source = projects.find((candidate) => candidate.id === ref.projectId);
+    if (!source) return ["An imported Database project no longer exists."];
+    if (!canImport(source.kind, project.kind)) {
+      return [`${source.name} is a ${source.kind} project, and its tables cannot be imported into a ${project.kind} project.`];
+    }
+    const table = entitiesOf(source.elements).find((entity) => entity.id === ref.entityId);
+    return table ? [] : [`An imported table of ${source.name} no longer exists.`];
+  });
+}
+
+export function importKey(ref: TableImport): string {
+  return `${ref.projectId}:${ref.entityId}`;
+}
+
+/** What saving a new set of imports changes, compared with the current one. */
+export function diffImports(
+  current: readonly TableImport[],
+  next: ReadonlySet<string>,
+  known: readonly TableImport[],
+): { add: TableImport[]; remove: TableImport[] } {
+  const have = new Set(current.map(importKey));
+  return {
+    add: known.filter((ref) => next.has(importKey(ref)) && !have.has(importKey(ref))),
+    remove: current.filter((ref) => !next.has(importKey(ref))),
+  };
+}

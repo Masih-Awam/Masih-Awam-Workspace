@@ -3,12 +3,14 @@ import { validateDefaultValue } from "./default-value";
 import { NODE_DEFS, reachableNodeIds } from "./flow";
 import {
   ELEMENT_LABELS,
-  entitiesOf,
   type Attribute,
+  type EntityElement,
   type ModelElement,
   type ServerActionElement,
+  type VariableElement,
 } from "./model";
 import type { Project } from "./project";
+import { entitiesFor, importProblems } from "./sharing";
 
 type IssueSeverity = "error" | "warning";
 
@@ -25,6 +27,8 @@ const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
 
 interface Context {
   elements: readonly ModelElement[];
+  /** Own tables and imported ones. */
+  entities: readonly EntityElement[];
   entityIds: ReadonlySet<string>;
   actionIds: ReadonlySet<string>;
   exceptionIds: ReadonlySet<string>;
@@ -75,6 +79,11 @@ function defaultIssue(
 ): Issue[] {
   const problem = validateDefaultValue(attribute.dataType, attribute.defaultValue, attribute.length);
   return problem ? [error(owner.id, `${id}:default`, `${label}: ${problem}`)] : [];
+}
+
+function valueIssue(element: VariableElement, label: string): Issue[] {
+  const problem = validateDefaultValue(element.dataType, element.value, 0, "value");
+  return problem ? [error(element.id, "value", `${label}: ${problem}`)] : [];
 }
 
 function identifierIssue(
@@ -164,7 +173,7 @@ const variableRule: Rule = (element, context) => {
   const label = `${ELEMENT_LABELS[element.kind]} "${element.name}"`;
   return [
     ...identifierIssue(element, "target", label, element, context),
-    ...defaultIssue(element, "default", label, element),
+    ...valueIssue(element, label),
   ];
 };
 
@@ -229,7 +238,7 @@ const serverActionRule: Rule = (element, context) => {
       if (!node.props.entityId || !context.entityIds.has(node.props.entityId)) {
         issues.push(nodeError(action, node.id, "entity", `${where} needs a table.`));
       }
-      const table = entitiesOf(context.elements).find((entity) => entity.id === node.props.entityId);
+      const table = context.entities.find((entity) => entity.id === node.props.entityId);
       const chosen = node.props.action ?? "";
       if (chosen === "") {
         issues.push(nodeError(action, node.id, "entityAction", `${where} needs an action.`));
@@ -316,17 +325,22 @@ const RULES: readonly Rule[] = [
   restConsumedRule,
 ];
 
-export function validateProject(project: Project): Issue[] {
+/** `projects` is every project, so imported tables can be found. A project on its own has no imports to resolve. */
+export function validateProject(project: Project, projects: readonly Project[] = [project]): Issue[] {
   const ids = (kind: ModelElement["kind"]) =>
     project.elements.filter((element) => element.kind === kind).map((element) => element.id);
+  const entities = entitiesFor(project, projects);
   const context: Context = {
     elements: project.elements,
-    entityIds: new Set(entitiesOf(project.elements).map((entity) => entity.id)),
+    entities,
+    entityIds: new Set(entities.map((entity) => entity.id)),
     actionIds: new Set(ids("serverAction")),
     exceptionIds: new Set(ids("exception")),
   };
   const seen = new Map<string, Set<string>>();
-  const issues: Issue[] = [];
+  const issues: Issue[] = importProblems(project, projects).map((message, index) =>
+    error(project.id, `import:${index}`, message),
+  );
 
   for (const element of project.elements) {
     const names = seen.get(element.kind) ?? new Set<string>();

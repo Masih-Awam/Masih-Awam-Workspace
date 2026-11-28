@@ -83,6 +83,8 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     fields: [
       { key: "entityId", label: "Table", kind: "entity" },
       { key: "action", label: "Action", kind: "entityAction" },
+      { key: "filter", label: "Record filter", kind: "expression" },
+      { key: "values", label: "Values to set", kind: "expression" },
     ],
     inPalette: true,
   },
@@ -338,7 +340,10 @@ export function describeNode(node: FlowNode, elements: readonly ModelElement[]):
       return node.assignments.length === 0 ? "" : `${node.assignments.length} assignment(s)`;
     case "entityAction": {
       const entity = nameOf(node.props.entityId);
-      return entity && node.props.action ? `${entity}.${node.props.action}` : "";
+      if (!entity || !node.props.action) return "";
+      const filter = node.props.filter ? ` · ${node.props.filter}` : "";
+      const values = node.props.values ? ` · ${node.props.values}` : "";
+      return `${entity}.${node.props.action}${filter}${values}`;
     }
     case "runServerAction":
       return nameOf(node.props.actionId) ?? "";

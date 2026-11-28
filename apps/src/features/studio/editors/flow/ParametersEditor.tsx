@@ -2,7 +2,8 @@ import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { addParameter, patchParameter, removeParameter } from "@/domain/flow";
-import { entitiesOf, type ParameterGroup, type ServerActionElement } from "@/domain/model";
+import type { ParameterGroup, ServerActionElement } from "@/domain/model";
+import { entityChoices } from "@/domain/sharing";
 import type { Project } from "@/domain/project";
 import { useProjectsStore } from "@/store/projects-store";
 import { DataTypeSelect } from "../DataTypeSelect";
@@ -23,7 +24,8 @@ export function ParametersEditor({
   const updateElement = useProjectsStore((state) => state.updateElement);
   const update = (change: (a: ServerActionElement) => ServerActionElement) =>
     updateElement<ServerActionElement>(project.id, action.id, change);
-  const entities = entitiesOf(project.elements);
+  const projects = useProjectsStore((state) => state.projects);
+  const entities = entityChoices(project, projects);
 
   return (
     <div className="h-full overflow-y-auto p-4">

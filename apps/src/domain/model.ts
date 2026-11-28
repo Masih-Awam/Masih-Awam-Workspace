@@ -24,6 +24,18 @@ export type DeleteMode = "hard" | "soft";
 
 /** What happens to rows that reference a deleted record. */
 export type DeleteRule = "protect" | "delete" | "ignore";
+export type TableAccess = "read-only" | "read-write";
+
+/** Side of a table card where a relationship connector attaches. */
+export type RelationshipSide = "left" | "right";
+type RelationshipSideMode = "auto" | "manual";
+type RelationshipRouteAxis = "x" | "y";
+
+/** Visual-only relationship routing, stored on a diagram instead of the table relationship. */
+export interface RelationshipRoute {
+  axis: RelationshipRouteAxis;
+  offset: number;
+}
 
 export interface Attribute {
   id: string;
@@ -38,6 +50,13 @@ export interface Attribute {
   autoNumber: boolean;
   /** Only for Identifier (reference) attributes. */
   deleteRule: DeleteRule;
+  /** A unique foreign key limits a target to at most one referencing row (1:1). */
+  unique?: boolean;
+  /** How ERD connector sides are chosen. Legacy/missing values use the automatic closest sides. */
+  relationshipSideMode?: RelationshipSideMode;
+  /** Optional manual ERD connector anchor sides. */
+  sourceSide?: RelationshipSide;
+  targetSide?: RelationshipSide;
   /** Added and managed by the platform (for example by soft delete): read-only for the user. */
   system?: SystemColumn;
 }
@@ -58,11 +77,15 @@ interface Base {
 export interface EntityElement extends Base {
   kind: "entity";
   isStatic: boolean;
+  /** Design-time access setting. Enforcement is provided by the eventual runtime. */
+  access?: TableAccess;
   deleteMode: DeleteMode;
   /** Whether the table keeps CreatedAt and UpdatedAt columns, filled in by the platform. */
   trackTimes: boolean;
   attributes: Attribute[];
   records: StaticRecord[];
+  /** Editable example rows for regular tables, used to preview a seeded application. */
+  sampleRecords?: StaticRecord[];
 }
 
 export interface StructureElement extends Base {
@@ -74,12 +97,13 @@ export interface VariableElement extends Base {
   kind: "siteProperty" | "clientVariable";
   dataType: DataTypeId;
   refEntityId?: string;
-  defaultValue: string;
+  value: string;
 }
 
 export interface DiagramElement extends Base {
   kind: "entityDiagram";
   positions: Record<string, { x: number; y: number }>;
+  relationshipRoutes?: Record<string, RelationshipRoute>;
 }
 
 export interface Parameter {
@@ -202,7 +226,7 @@ export const ELEMENT_LABELS: Record<ElementKind, string> = {
   entity: "Table",
   entityDiagram: "Table Diagram",
   structure: "Structure",
-  siteProperty: "Site Property",
+  siteProperty: "Environment Variable",
   clientVariable: "Client Variable",
   serverAction: "Server Action",
   clientAction: "Client Action",

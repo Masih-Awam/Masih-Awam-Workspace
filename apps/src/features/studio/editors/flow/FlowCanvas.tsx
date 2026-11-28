@@ -27,6 +27,7 @@ import {
 } from "@/domain/flow";
 import type { NodeType, ServerActionElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { elementsFor } from "@/domain/sharing";
 import { validateProject } from "@/domain/validate";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
@@ -38,6 +39,7 @@ export function FlowCanvas({ project, action }: { project: Project; action: Serv
   const dark = useIsDark();
   const { screenToFlowPosition } = useReactFlow();
   const updateElement = useProjectsStore((state) => state.updateElement);
+  const projects = useProjectsStore((state) => state.projects);
   const selectedNodeId = useStudioStore((state) => state.selectedNodeId);
   const selectNode = useStudioStore((state) => state.selectNode);
 
@@ -47,12 +49,14 @@ export function FlowCanvas({ project, action }: { project: Project; action: Serv
   const invalidNodeIds = useMemo(
     () =>
       new Set(
-        validateProject(project)
+        validateProject(project, projects)
           .filter((issue) => issue.severity === "error" && issue.elementId === action.id && issue.nodeId)
           .map((issue) => issue.nodeId),
       ),
-    [project, action.id],
+    [project, projects, action.id],
   );
+
+  const nameables = useMemo(() => elementsFor(project, projects), [project, projects]);
 
   const nodes = useMemo<FlowCanvasNode[]>(
     () =>
@@ -65,11 +69,11 @@ export function FlowCanvas({ project, action }: { project: Project; action: Serv
         data: {
           type: node.type,
           name: node.name,
-          detail: describeNode(node, project.elements),
+          detail: describeNode(node, nameables),
           invalid: invalidNodeIds.has(node.id),
         },
       })),
-    [action.nodes, project.elements, selectedNodeId, invalidNodeIds],
+    [action.nodes, nameables, selectedNodeId, invalidNodeIds],
   );
 
   const edges = useMemo<Edge[]>(
@@ -136,6 +140,7 @@ export function FlowCanvas({ project, action }: { project: Project; action: Serv
       onDragOver={(event) => event.preventDefault()}
       onDrop={onDrop}
       colorMode={dark ? "dark" : "light"}
+      proOptions={{ hideAttribution: true }}
       fitView
     >
       <Background />

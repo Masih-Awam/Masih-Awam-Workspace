@@ -1,6 +1,7 @@
 import { Input } from "@/components/ui/input";
 import { ELEMENT_LABELS } from "@/domain/model";
 import { kindLabel, type Project } from "@/domain/project";
+import { importersOfProject } from "@/domain/sharing";
 import { frameworkLabel, stackLabel } from "@/domain/stacks";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
@@ -10,6 +11,11 @@ import { Button } from "@/components/ui/button";
 import { connectionSummary } from "@/domain/database";
 import { DatabaseDialog } from "./DatabaseDialog";
 import { NodeProperties } from "./NodeProperties";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import type { EntityElement, TableAccess } from "@/domain/model";
+import { setTrackTimes } from "@/domain/audit";
+import { setDeleteMode } from "@/domain/delete-mode";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -29,7 +35,10 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
   const renameElement = useProjectsStore((state) => state.renameElement);
   const renameProject = useProjectsStore((state) => state.renameProject);
   const setDatabase = useProjectsStore((state) => state.setDatabase);
+  const updateElement = useProjectsStore((state) => state.updateElement);
+  const projects = useProjectsStore((state) => state.projects);
   const [editingDatabase, setEditingDatabase] = useState(false);
+  const [tableSettingsError, setTableSettingsError] = useState<string | null>(null);
   const activeId = useStudioStore((state) => state.activeId);
   const selectedNodeId = useStudioStore((state) => state.selectedNodeId);
   const element = project.elements.find((entry) => entry.id === selectedId) ?? null;
@@ -52,14 +61,18 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
           <NodeProperties project={project} action={activeElement} node={node} />
         ) : element ? (
           <>
-            <Row label="Name">
-              <Input
-                aria-label="Name"
-                className="h-7"
-                value={element.name}
-                onChange={(e) => renameElement(project.id, element.id, e.target.value)}
-              />
-            </Row>
+            {element.kind === "entityDiagram" ? (
+              <Row label="Name"><ReadOnly>{element.name}</ReadOnly></Row>
+            ) : (
+              <Row label="Name">
+                <Input
+                  aria-label="Name"
+                  className="h-7"
+                  value={element.name}
+                  onChange={(e) => renameElement(project.id, element.id, e.target.value)}
+                />
+              </Row>
+            )}
             <Row label="Type">
               <ReadOnly>{ELEMENT_LABELS[element.kind]}</ReadOnly>
             </Row>
@@ -71,6 +84,48 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
             <Row label="Id">
               <ReadOnly mono>{element.id}</ReadOnly>
             </Row>
+            {element.kind === "entity" && (
+              <Row label="Access">
+                <Select value={element.access ?? (element.isStatic ? "read-only" : "read-write")} onValueChange={(access: TableAccess) => updateElement<EntityElement>(project.id, element.id, (current) => ({ ...current, access }))}>
+                  <SelectTrigger aria-label="Table access" size="sm" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="read-only">Read-only</SelectItem>
+                    <SelectItem value="read-write">Read and write</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Row>
+            )}
+            {element.kind === "entity" && !element.isStatic && (
+              <div className="grid gap-1 border-b px-3 py-2 text-sm">
+                <label className="flex min-h-8 cursor-pointer items-center justify-between gap-3">
+                  <span>Soft delete</span>
+                  <Checkbox
+                    aria-label="Soft delete"
+                    checked={element.deleteMode === "soft"}
+                    onCheckedChange={(checked) => {
+                      const result = setDeleteMode(element, checked === true ? "soft" : "hard");
+                      setTableSettingsError(result.error);
+                      if (!result.error) updateElement(project.id, element.id, () => result.entity);
+                    }}
+                  />
+                </label>
+                <label className="flex min-h-8 cursor-pointer items-center justify-between gap-3">
+                  <span>Track timestamps</span>
+                  <Checkbox
+                    aria-label="Track timestamps"
+                    checked={element.trackTimes}
+                    onCheckedChange={(checked) => {
+                      const result = setTrackTimes(element, checked === true);
+                      setTableSettingsError(result.error);
+                      if (!result.error) updateElement(project.id, element.id, () => result.entity);
+                    }}
+                  />
+                </label>
+                {tableSettingsError && (
+                  <p role="alert" className="pt-1 text-xs text-destructive">{tableSettingsError}</p>
+                )}
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -85,9 +140,11 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
             <Row label="Type">
               <ReadOnly>{kindLabel(project.kind)}</ReadOnly>
             </Row>
-            <Row label="Stack">
-              <ReadOnly>{stackLabel(project.stackId)}</ReadOnly>
-            </Row>
+            {project.kind !== "database" && (
+              <Row label="Stack">
+                <ReadOnly>{stackLabel(project.stackId)}</ReadOnly>
+              </Row>
+            )}
             {frameworkLabel(project.stackId, project.frameworkId) && (
               <Row label="Framework">
                 <ReadOnly>{frameworkLabel(project.stackId, project.frameworkId)}</ReadOnly>
@@ -103,6 +160,15 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
                     {project.database ? "Edit" : "Set up"}
                   </Button>
                 </div>
+              </Row>
+            )}
+            {project.kind === "database" && (
+              <Row label="Used by">
+                <ReadOnly>
+                  {importersOfProject(projects, project.id)
+                    .map((user) => user.name)
+                    .join(", ") || "No project yet"}
+                </ReadOnly>
               </Row>
             )}
           </>

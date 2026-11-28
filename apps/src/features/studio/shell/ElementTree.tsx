@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { ChevronRight, PanelRightClose, Plus } from "lucide-react";
 import { InlineNameInput } from "@/components/inline-name-input";
+import { NoticeDialog } from "@/components/notice-dialog";
 import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
@@ -25,12 +26,14 @@ import {
   type StructureElement,
 } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { canImport, importersOfTable } from "@/domain/sharing";
 import { foldersFor, tabsFor, TAB_LABELS, type FolderDef, type StudioTab } from "@/domain/tree";
 import type { Issue } from "@/domain/validate";
 import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { dataTabId, useStudioStore } from "@/store/studio-store";
 import { ElementIcon } from "./ElementIcon";
+import { ImportedTablesFolder } from "./ImportedTablesFolder";
 
 function Folder({
   project,
@@ -43,19 +46,23 @@ function Folder({
 }) {
   const [expanded, setExpanded] = useState(true);
   const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState<{ name: string; users: string[] } | null>(null);
+  const projects = useProjectsStore((state) => state.projects);
   const renameElement = useProjectsStore((state) => state.renameElement);
   const selectedId = useStudioStore((state) => state.selectedId);
   const select = useStudioStore((state) => state.select);
   const openElement = useStudioStore((state) => state.openElement);
+  const openData = useStudioStore((state) => state.openData);
   const addElement = useProjectsStore((state) => state.addElement);
   const deleteElement = useProjectsStore((state) => state.deleteElement);
   const updateElement = useProjectsStore((state) => state.updateElement);
   const closeElement = useStudioStore((state) => state.closeElement);
-  const items = project.elements.filter((element) => element.kind === folder.kind);
+  const allItems = project.elements.filter((element) => element.kind === folder.kind);
+  const items = folder.id === "environment" ? allItems.slice(0, 1) : allItems;
 
   // The same choices serve the + button and the folder's right-click menu.
-  const choices = [
-    { key: "plain", label: `Add ${ELEMENT_LABELS[folder.kind]}`, variant: undefined },
+  const choices = folder.fixed ? [] : [
+    { key: "plain", label: folder.id === "environment" ? "Add variable" : `Add ${ELEMENT_LABELS[folder.kind]}`, variant: undefined },
     ...(folder.variants ?? []).map((variant) => ({
       key: variant.id,
       label: `Add ${variant.label}`,
@@ -84,6 +91,9 @@ function Folder({
             </button>
           </ContextMenuTrigger>
           <ContextMenuContent>
+            {folder.fixed && items[0] && (
+              <ContextMenuItem onSelect={() => openElement(items[0].id)}>Open diagram</ContextMenuItem>
+            )}
             {choices.map((choice) => (
               <ContextMenuItem key={choice.key} onSelect={() => add(choice.variant)}>
                 {choice.label}
@@ -92,7 +102,7 @@ function Folder({
           </ContextMenuContent>
         </ContextMenu>
 
-        {choices.length === 1 ? (
+        {choices.length === 0 ? null : choices.length === 1 ? (
           <Button
             variant="ghost"
             size="icon-xs"
@@ -121,7 +131,7 @@ function Folder({
 
       {expanded && (
         <ul className="ml-3 border-l pl-1">
-          {items.length === 0 && (
+          {items.length === 0 && !folder.fixed && (
             <li className="px-2 py-1 text-xs text-muted-foreground">
               Use + to add one.
             </li>
@@ -151,7 +161,7 @@ function Folder({
                     onDoubleClick={() => openElement(element.id)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") openElement(element.id);
-                      if (event.key === "F2") setRenamingId(element.id);
+                      if (event.key === "F2" && !folder.fixed) setRenamingId(element.id);
                     }}
                     className={cn(
                       "flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
@@ -159,7 +169,7 @@ function Folder({
                     )}
                   >
                     <ElementIcon element={element} className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{element.name || "(unnamed)"}</span>
+                    <span className="truncate">{folder.id === "environment" ? "Environment" : element.name || "(unnamed)"}</span>
                     {errorIds.has(element.id) && (
                       <span
                         role="img"
@@ -172,8 +182,9 @@ function Folder({
                 {/* Keep focus off the row so the rename field can take it. */}
                 <ContextMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>
                   <ContextMenuItem onSelect={() => openElement(element.id)}>Open</ContextMenuItem>
-                  <ContextMenuItem onSelect={() => setRenamingId(element.id)}>Rename</ContextMenuItem>
-                  {(element.kind === "structure" || (element.kind === "entity" && !element.isStatic)) && (
+                  {element.kind === "entity" && <ContextMenuItem onSelect={() => openData(element.id)}>View data</ContextMenuItem>}
+                  {!folder.fixed && <ContextMenuItem onSelect={() => setRenamingId(element.id)}>Rename</ContextMenuItem>}
+                  {!folder.fixed && (element.kind === "structure" || (element.kind === "entity" && !element.isStatic)) && (
                     <ContextMenuItem
                       onSelect={() => {
                         updateElement<EntityElement | StructureElement>(project.id, element.id, addAttribute);
@@ -184,22 +195,37 @@ function Folder({
                       Add {element.kind === "entity" ? "Column" : "Field"}
                     </ContextMenuItem>
                   )}
-                  <ContextMenuSeparator />
-                  <ContextMenuItem
+                  {!folder.fixed && <ContextMenuSeparator />}
+                  {!folder.fixed && <ContextMenuItem
                     variant="destructive"
                     onSelect={() => {
+                      // A table other projects import cannot go until they stop using it.
+                      const users = importersOfTable(projects, project.id, element.id).map((user) => user.name);
+                      if (users.length > 0) {
+                        setBlocked({ name: element.name, users });
+                        return;
+                      }
                       closeElement(element.id);
+                      closeElement(dataTabId(element.id));
                       deleteElement(project.id, element.id);
                     }}
                   >
                     Delete
-                  </ContextMenuItem>
+                  </ContextMenuItem>}
                 </ContextMenuContent>
               </ContextMenu>
               )}
             </li>
           ))}
         </ul>
+      )}
+      {blocked && (
+        <NoticeDialog
+          title={`Cannot delete ${blocked.name}`}
+          description="These projects import this table. Remove the import there first:"
+          items={blocked.users}
+          onClose={() => setBlocked(null)}
+        />
       )}
     </li>
   );
@@ -239,7 +265,12 @@ export function ElementTree({
       <ScrollArea className="min-h-0 flex-1">
         <ul className="px-2 pb-2">
           {foldersFor(tab, project.kind).map((folder) => (
-            <Folder key={folder.id} project={project} folder={folder} errorIds={errorIds} />
+            <Fragment key={folder.id}>
+              <Folder project={project} folder={folder} errorIds={errorIds} />
+              {folder.id === "entities" && canImport("database", project.kind) && (
+                <ImportedTablesFolder project={project} />
+              )}
+            </Fragment>
           ))}
         </ul>
       </ScrollArea>

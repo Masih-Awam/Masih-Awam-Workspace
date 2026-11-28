@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { validateCredentials } from "./auth";
-import { validateLogoFile } from "./logo";
-import { addAttribute, addRecord, addReference, moveAttribute, referencePatch, incomingReferences, moveRecord, patchRecordName, patchAttribute, patchRecordValue, removeAttribute, removeRecord } from "./attributes";
+import { validateCredentials } from "../../src/domain/auth";
+import { validateLogoFile } from "../../src/domain/logo";
+import { addAttribute, addRecord, addReference, moveAttribute, referencePatch, incomingReferences, moveRecord, patchRecordName, patchAttribute, patchRecordValue, removeAttribute, removeRecord } from "../../src/domain/attributes";
 import {
   addAssignment,
   describeNode,
@@ -14,24 +14,37 @@ import {
   patchParameter,
   reachableNodeIds,
   removeNode,
-} from "./flow";
-import { changeEngine, connectionSummary, defaultConnection, redactConnection, validateConnection } from "./database";
-import { acceptedExtensions, defaultSsl, redactSsl, slotsToReselect, sslModeDef, validateCertFileMeta, validatePemContent } from "./database-ssl";
-import { testConnection } from "../adapters/connection-tester";
-import { defaultKind, resetIfInvalid, validateDefaultValue } from "./default-value";
-import { setTrackTimes } from "./audit";
-import { SOFT_DELETE_COLUMN, setDeleteMode } from "./delete-mode";
-import { upgradeProjects } from "./migrate";
-import { entityActions } from "./attributes";
-import { insertAtCursor } from "./expression-catalog";
-import { addMethod, patchMethod, removeMethod } from "./rest";
-import { autoLayout, withPosition } from "./diagram";
-import { buildElement, createElement, createProject, uniqueName } from "./factories";
-import type { EntityElement, ModelElement, ServerActionElement, StructureElement, VariableElement } from "./model";
-import { seedProjects } from "./seed";
-import { defaultFrameworkId, frameworkLabel, frameworksFor, stackDisplay, stacksFor } from "./stacks";
-import { foldersFor, tabOfKind, tabsFor } from "./tree";
-import { validateProject } from "./validate";
+} from "../../src/domain/flow";
+import { changeEngine, connectionSummary, defaultConnection, redactConnection, validateConnection } from "../../src/domain/database";
+import { acceptedExtensions, defaultSsl, redactSsl, slotsToReselect, sslModeDef, validateCertFileMeta, validatePemContent } from "../../src/domain/database-ssl";
+import { testConnection } from "../../src/adapters/connection-tester";
+import { defaultKind, resetIfInvalid, validateDefaultValue } from "../../src/domain/default-value";
+import { setTrackTimes } from "../../src/domain/audit";
+import { SOFT_DELETE_COLUMN, setDeleteMode } from "../../src/domain/delete-mode";
+import { upgradeProjects } from "../../src/domain/migrate";
+import { entityActions } from "../../src/domain/attributes";
+import { insertAtCursor } from "../../src/domain/expression-catalog";
+import { addMethod, patchMethod, removeMethod } from "../../src/domain/rest";
+import { autoLayout, withPosition } from "../../src/domain/diagram";
+import { buildElement, createElement, createProject, uniqueName } from "../../src/domain/factories";
+import type { EntityElement, ModelElement, ServerActionElement, StructureElement, VariableElement } from "../../src/domain/model";
+import { seedProjects } from "../../src/domain/seed";
+import { defaultFrameworkId, frameworkLabel, frameworksFor, stackDisplay, stacksFor } from "../../src/domain/stacks";
+import { foldersFor, tabOfKind, tabsFor } from "../../src/domain/tree";
+import { validateProject } from "../../src/domain/validate";
+import {
+  canImport,
+  entitiesFor,
+  diffImports,
+  entityChoices,
+  importableTables,
+  importKey,
+  importersOfProject,
+  importersOfTable,
+  usesOfTable,
+} from "../../src/domain/sharing";
+import { changedElementIds, changesSince, revertPending, snapshotProject, withoutPending } from "../../src/domain/pending";
+import type { ProjectKind } from "../../src/domain/project";
 
 describe("auth", () => {
   it("rejects a malformed email", () => {
@@ -126,7 +139,7 @@ describe("validateProject (TrueChange)", () => {
 
 describe("simulatePublish", () => {
   it("stops when there are errors", async () => {
-    const { simulatePublish } = await import("./publish");
+    const { simulatePublish } = await import("../../src/domain/publish");
     const result = simulatePublish("Go", [
       { id: "x", severity: "error", message: "bad", elementId: "1" },
     ]);
@@ -134,7 +147,7 @@ describe("simulatePublish", () => {
     expect(result.steps[0]).toMatch(/1 error found/);
   });
   it("succeeds when only warnings remain", async () => {
-    const { simulatePublish } = await import("./publish");
+    const { simulatePublish } = await import("../../src/domain/publish");
     const result = simulatePublish("Go", [
       { id: "x", severity: "warning", message: "meh", elementId: "1" },
     ]);
@@ -245,7 +258,7 @@ describe("diagram", () => {
 
 describe("seed", () => {
   it("includes one project of each kind", () => {
-    expect(seedProjects().map((p) => p.kind)).toEqual(["frontend", "backend", "fullstack"]);
+    expect(seedProjects().map((p) => p.kind)).toEqual(["frontend", "backend", "fullstack", "database"]);
   });
 });
 
@@ -589,8 +602,13 @@ describe("OutSystems-style data modeling", () => {
     expect(e.attributes[0]).toMatchObject({ deleteRule: "protect", refEntityId: undefined });
   });
   it("migrates saved projects that lack the new attribute settings", () => {
-    const [project] = seedProjects();
+    const project = seedProjects()[1];
     const old = structuredClone(project);
+    const mainDiagram = old.elements.find((element) => element.kind === "entityDiagram");
+    if (mainDiagram?.kind !== "entityDiagram") throw new Error("missing main diagram");
+    mainDiagram.positions = { retainedTable: { x: 140, y: 220 } };
+    old.elements.push(buildElement("entityDiagram", "ExtraDiagram"));
+    old.elements.push(buildElement("structure", "LegacyStructure") as StructureElement);
     for (const el of old.elements) {
       if (el.kind === "entity" || el.kind === "structure") {
         for (const a of el.attributes) {
@@ -600,9 +618,13 @@ describe("OutSystems-style data modeling", () => {
       }
     }
     const [migrated] = upgradeProjects([old]);
-    const structure = migrated.elements.find((el) => el.kind === "structure");
-    if (structure?.kind !== "structure") throw new Error("missing structure");
-    expect(structure.attributes[0]).toMatchObject({ autoNumber: false, deleteRule: "protect" });
+    expect(migrated.elements.some((element) => element.kind === "structure")).toBe(false);
+    expect(migrated.elements.filter((element) => element.kind === "entityDiagram")).toHaveLength(1);
+    expect(migrated.elements.find((element) => element.kind === "entityDiagram")).toMatchObject({
+      id: mainDiagram.id,
+      name: "MainDiagram",
+      positions: { retainedTable: { x: 140, y: 220 } },
+    });
   });
 });
 
@@ -714,6 +736,8 @@ describe("typed default values", () => {
   it("refuses a default for binary and reference columns", () => {
     expect(validateDefaultValue("binary", "x")).toMatch(/cannot have a default/);
     expect(validateDefaultValue("identifier", "1")).toMatch(/cannot have a default/);
+    expect(validateDefaultValue("integer", "x", 0, "value")).toBe("The value is not a whole number.");
+    expect(validateDefaultValue("binary", "x", 0, "value")).toMatch(/variables cannot have a value/);
   });
   it("keeps a default only while it still fits", () => {
     expect(resetIfInvalid("integer", "5")).toBe("5");
@@ -737,11 +761,11 @@ describe("typed default values", () => {
     let table = addAttribute(buildElement("entity", "T") as EntityElement);
     table = patchAttribute(table, table.attributes[0].id, { dataType: "integer" });
     table = { ...table, attributes: [{ ...table.attributes[0], defaultValue: "abc" }] };
-    const setting = { ...(buildElement("siteProperty", "Limit") as VariableElement), dataType: "integer" as const, defaultValue: "x" };
+    const setting = { ...(buildElement("siteProperty", "Limit") as VariableElement), dataType: "integer" as const, value: "x" };
     project.elements = [table, setting];
     const messages = validateProject(project).map((i) => i.message);
     expect(messages.some((m) => /Column "Column1" of T: .*whole number/.test(m))).toBe(true);
-    expect(messages.some((m) => /Site Property "Limit": .*whole number/.test(m))).toBe(true);
+    expect(messages.some((m) => /Environment Variable "Limit": .*whole number/.test(m))).toBe(true);
   });
 });
 
@@ -1116,5 +1140,127 @@ describe("created and updated times", () => {
     for (const e of old.elements) if (e.kind === "entity") delete (e as Partial<typeof e>).trackTimes;
     const migrated = upgradeProjects([old])[0].elements.filter((e): e is EntityElement => e.kind === "entity");
     expect(migrated.every((e) => e.trackTimes === false)).toBe(true);
+  });
+});
+
+describe("Database projects and shared tables", () => {
+  const base = { name: "P", description: "", colorId: "amber" };
+  const KINDS: ProjectKind[] = ["frontend", "backend", "fullstack", "database"];
+
+  function setup() {
+    const db = createProject({ ...base, name: "Shared", kind: "database", stackId: "postgres" });
+    const country = { ...(createElement("entity", []) as EntityElement), name: "Country" };
+    db.elements.push(country);
+    const backend = createProject({ ...base, name: "Api", kind: "backend", stackId: "go" });
+    backend.imports = [{ projectId: db.id, entityId: country.id }];
+    return { db, backend, country, projects: [db, backend] };
+  }
+
+  it("allows importing only from a Database project into Backend or Full-stack", () => {
+    const allowed = KINDS.flatMap((source) => KINDS.map((target) => [source, target] as const)).filter(([source, target]) =>
+      canImport(source, target),
+    );
+    expect(allowed).toEqual([
+      ["database", "backend"],
+      ["database", "fullstack"],
+    ]);
+  });
+  it("gives a Database project only the Data tab with Tables and the diagram", () => {
+    expect(tabsFor("database")).toEqual(["data"]);
+    expect(foldersFor("data", "database").map((folder) => folder.kind)).toEqual(["entity", "entityDiagram"]);
+  });
+  it("creates a Database project with a diagram, no screen, and its connection", () => {
+    const db = createProject({ ...base, kind: "database", stackId: "postgres", database: defaultConnection("postgres") });
+    expect(db.elements.map((e) => e.kind)).toEqual(["entityDiagram"]);
+    expect(db.database?.engine).toBe("postgres");
+  });
+  it("lets a project use an imported table as a reference target without errors", () => {
+    const { backend, country, projects } = setup();
+    const own = addAttribute(createElement("entity", backend.elements) as EntityElement);
+    backend.elements.push(addReference(own, country));
+    expect(entitiesFor(backend, projects).map((t) => t.name)).toContain("Country");
+    expect(validateProject(backend, projects)).toEqual([]);
+  });
+  it("names the source project on imported tables in pick lists", () => {
+    const { backend, projects } = setup();
+    expect(entityChoices(backend, projects).map((choice) => choice.name)).toEqual(["Country (Shared)"]);
+  });
+  it("reports an import whose table or project is gone", () => {
+    const { backend, db, projects } = setup();
+    db.elements = db.elements.filter((e) => e.kind !== "entity");
+    expect(validateProject(backend, projects).map((i) => i.message)).toEqual(["An imported table of Shared no longer exists."]);
+    expect(validateProject(backend).map((i) => i.message)).toEqual(["An imported Database project no longer exists."]);
+  });
+  it("rejects an import from a project that may not share tables", () => {
+    const { backend } = setup();
+    const other = createProject({ ...base, name: "Other", kind: "backend", stackId: "go" });
+    other.elements.push({ ...createElement("entity", []), id: "t1", name: "Thing" } as EntityElement);
+    backend.imports = [{ projectId: other.id, entityId: "t1" }];
+    expect(validateProject(backend, [backend, other]).map((i) => i.message)[0]).toMatch(/cannot be imported/);
+    expect(importableTables(backend, [backend, other])).toEqual([]);
+  });
+  it("lists the projects that import a Database project or one of its tables", () => {
+    const { db, backend, country, projects } = setup();
+    expect(importersOfProject(projects, db.id).map((p) => p.name)).toEqual(["Api"]);
+    expect(importersOfTable(projects, db.id, country.id).map((p) => p.name)).toEqual(["Api"]);
+    expect(importersOfTable(projects, db.id, "other")).toEqual([]);
+    expect(importersOfProject(projects, backend.id)).toEqual([]);
+  });
+  it("finds where an imported table is still used", () => {
+    const { backend, country } = setup();
+    const own = addAttribute(createElement("entity", backend.elements) as EntityElement);
+    backend.elements.push({ ...addReference(own, country), name: "Order" });
+    expect(usesOfTable(backend, country.id)).toEqual([`Column "CountryId" of Order`]);
+    expect(usesOfTable(backend, "none")).toEqual([]);
+  });
+  it("works out what saving a changed selection adds and removes", () => {
+    const a = { projectId: "d", entityId: "a" };
+    const b = { projectId: "d", entityId: "b" };
+    const c = { projectId: "d", entityId: "c" };
+    const next = new Set([importKey(b), importKey(c)]);
+    expect(diffImports([a, b], next, [a, b, c])).toEqual({ add: [c], remove: [a] });
+    expect(diffImports([a], new Set([importKey(a)]), [a, b])).toEqual({ add: [], remove: [] });
+  });
+});
+
+describe("unsaved edits", () => {
+  function setup() {
+    const project = createProject({ name: "P", description: "", kind: "backend", stackId: "go", colorId: "amber" });
+    const table = { ...(createElement("entity", []) as EntityElement), name: "Saved" };
+    project.elements.push(table);
+    return { project, table };
+  }
+  it("keeps the first snapshot and restores it on cancel", () => {
+    const { project, table } = setup();
+    let pending = snapshotProject({}, [project], project.id);
+    const edited = { ...project, elements: project.elements.map((e) => (e.id === table.id ? { ...e, name: "Changed" } : e)) };
+    pending = snapshotProject(pending, [edited], project.id);
+    expect(pending[project.id]).toBe(project);
+    const [restored] = revertPending([edited], pending);
+    expect(restored.elements.find((e) => e.id === table.id)?.name).toBe("Saved");
+    expect(revertPending([edited], pending, [])).toEqual([edited]);
+    expect(withoutPending(pending, [project.id])).toEqual({});
+  });
+  it("names what changed: edited, added, and removed elements, and project settings", () => {
+    const { project, table } = setup();
+    const added = createElement("entity", project.elements) as EntityElement;
+    const changed = {
+      ...project,
+      name: "Renamed",
+      elements: [...project.elements.filter((e) => e.id !== table.id), added],
+    };
+    expect(changesSince(project, changed)).toEqual([added.name, "Saved", "Project settings"]);
+    expect(changesSince(project, { ...project, updatedAt: 1 })).toEqual([]);
+    expect(changesSince(project, { ...project, elements: project.elements.map((e) => ({ ...e, name: "X" })) })).toEqual(["X", "X"]);
+  });
+  it("lists the ids of new and edited elements for the tab dots", () => {
+    const { project, table } = setup();
+    const added = createElement("entity", project.elements) as EntityElement;
+    const current = { ...project, elements: [...project.elements.map((e) => (e.id === table.id ? { ...e, name: "New" } : e)), added] };
+    expect(changedElementIds(project, current)).toEqual([table.id, added.id]);
+    expect(changedElementIds(project, project)).toEqual([]);
+  });
+  it("ignores a project that does not exist", () => {
+    expect(snapshotProject({}, [], "missing")).toEqual({});
   });
 });

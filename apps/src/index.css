@@ -96,8 +96,8 @@
 @layer base {
   /* Chrome, Edge and Safari: a slim bar with no arrow buttons. */
   *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 5px;
+    height: 5px;
   }
   *::-webkit-scrollbar-thumb {
     border-radius: 9999px;
@@ -114,12 +114,22 @@
     display: none;
   }
 
+  /* Radix Select hides its viewport scrollbar inline. */
+  @supports selector(::-webkit-scrollbar) {
+    .select-scroll-viewport {
+      scrollbar-width: auto !important;
+    }
+  }
+
   /* Firefox has no pseudo-elements, so it gets the standard properties. Chrome would
      ignore the rules above if it saw these, which is why they sit behind a feature check. */
   @supports not selector(::-webkit-scrollbar) {
     * {
       scrollbar-width: thin;
       scrollbar-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent) transparent;
+    }
+    .select-scroll-viewport {
+      scrollbar-width: thin !important;
     }
   }
 }

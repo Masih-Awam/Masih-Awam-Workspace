@@ -25,15 +25,26 @@ export function CollapsedRail({
           : "flex h-full flex-col items-center gap-3 py-2"
       }
     >
-      <Button variant="ghost" size="icon-xs" aria-label={`Show ${label}`} onClick={onExpand}>
-        <Icon className="size-4" />
-      </Button>
-      <span
-        className="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
-        style={horizontal ? undefined : { writingMode: "vertical-rl" }}
-      >
-        {label}
-      </span>
+      {horizontal ? (
+        <>
+          <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{label}</span>
+          <Button variant="ghost" size="icon-xs" className="ml-auto" aria-label={`Show ${label}`} onClick={onExpand}>
+            <Icon className="size-4" />
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button variant="ghost" size="icon-xs" aria-label={`Show ${label}`} onClick={onExpand}>
+            <Icon className="size-4" />
+          </Button>
+          <span
+            className="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+            style={{ writingMode: "vertical-rl" }}
+          >
+            {label}
+          </span>
+        </>
+      )}
     </div>
   );
 }

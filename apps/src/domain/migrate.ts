@@ -1,7 +1,7 @@
 import { lockedLast } from "./attributes";
 import { redactConnection } from "./database";
 import { buildStaticEntity } from "./factories";
-import type { Attribute, EntityElement, ModelElement, StaticRecord } from "./model";
+import type { Attribute, EntityElement, ModelElement, StaticRecord, VariableElement } from "./model";
 import type { Project } from "./project";
 
 type OldAttribute = Omit<Attribute, "autoNumber" | "deleteRule" | "system"> &
@@ -13,6 +13,7 @@ function withDefaults(attribute: OldAttribute): Attribute {
     ...rest,
     autoNumber: attribute.autoNumber ?? false,
     deleteRule: attribute.deleteRule ?? "protect",
+    unique: attribute.unique ?? false,
     // Older saves used true for the soft-delete column, the only locked column then.
     ...(system === true ? { system: "softDelete" as const } : typeof system === "string" ? { system: system as Attribute["system"] } : {}),
   };
@@ -21,6 +22,14 @@ function withDefaults(attribute: OldAttribute): Attribute {
 function toIdentifier(text: string, fallback: string): string {
   const cleaned = text.replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
   return /^[A-Za-z]/.test(cleaned) ? cleaned : fallback;
+}
+
+/** Older saves kept a variable's value under the name defaultValue. */
+type OldVariable = Omit<VariableElement, "value"> & { value?: string; defaultValue?: string };
+
+function withValue(variable: VariableElement): VariableElement {
+  const { defaultValue, ...rest } = variable as OldVariable;
+  return { ...rest, value: (variable as OldVariable).value ?? defaultValue ?? "" };
 }
 
 type OldRecord = Omit<StaticRecord, "name"> & { name?: string };
@@ -63,25 +72,42 @@ function normalizeStatic(entity: EntityElement): EntityElement {
 
 /** Fills settings added later into projects saved by an older version. */
 export function upgradeProjects(projects: readonly Project[]): Project[] {
-  return projects.map((project) => ({
-    ...project,
-    ...(project.database ? { database: redactConnection(project.database) } : {}),
-    elements: project.elements.map((element): ModelElement => {
-      if (element.kind === "entity") {
-        const upgraded: EntityElement = {
-          ...element,
-          deleteMode: element.deleteMode ?? "hard",
-          trackTimes: element.trackTimes ?? false,
-          // Columns added after DeletedAt used to land below it; keep locked columns last.
-          attributes: lockedLast(element.attributes.map(withDefaults)),
-          records: withRecordNames(element),
-        };
-        return upgraded.isStatic ? normalizeStatic(upgraded) : upgraded;
-      }
-      if (element.kind === "structure") {
-        return { ...element, attributes: element.attributes.map(withDefaults) };
-      }
-      return element;
-    }),
-  }));
+  return projects.map((project) => {
+    const diagrams = project.elements.filter((element) => element.kind === "entityDiagram");
+    const diagram = diagrams.find((element) => element.name === "MainDiagram") ?? diagrams[0];
+    const elements: ModelElement[] = project.elements.filter(
+      (element) => element.kind !== "structure" && element.kind !== "entityDiagram",
+    );
+    if (project.kind !== "frontend") {
+      elements.push(
+        diagram ?? {
+          id: `diagram-${project.id}`,
+          name: "MainDiagram",
+          kind: "entityDiagram",
+          positions: {},
+        },
+      );
+    }
+
+    const upgraded: Project = {
+      ...project,
+      ...(project.database ? { database: redactConnection(project.database) } : {}),
+      elements: elements.map((element): ModelElement => {
+        if (element.kind === "entity") {
+          const upgraded: EntityElement = {
+            ...element,
+            deleteMode: element.deleteMode ?? "hard",
+            trackTimes: element.trackTimes ?? false,
+            // Columns added after DeletedAt used to land below it; keep locked columns last.
+            attributes: lockedLast(element.attributes.map(withDefaults)),
+            records: withRecordNames(element),
+          };
+          return upgraded.isStatic ? normalizeStatic(upgraded) : upgraded;
+        }
+        if (element.kind === "siteProperty" || element.kind === "clientVariable") return withValue(element);
+        return element;
+      }),
+    };
+    return upgraded;
+  });
 }
