@@ -4,7 +4,7 @@ import { Navigate, useParams } from "react-router-dom";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { simulatePublish } from "@/domain/publish";
-import { stackDisplay } from "@/domain/stacks";
+import { techLabel } from "@/domain/project";
 import { tabsFor } from "@/domain/tree";
 import { validateProject } from "@/domain/validate";
 import { useProjectsStore } from "@/store/projects-store";
@@ -20,26 +20,34 @@ import { TopBar } from "./shell/TopBar";
 
 export function StudioPage() {
   const { projectId = "" } = useParams();
-  const project = useProjectsStore((state) => state.projects.find((p) => p.id === projectId));
+  const projects = useProjectsStore((state) => state.projects);
+  const project = projects.find((p) => p.id === projectId);
   const enter = useStudioStore((state) => state.enter);
   const activeId = useStudioStore((state) => state.activeId);
   const showBottom = useStudioStore((state) => state.showBottom);
   const ready = useStudioStore((state) => state.projectId === projectId);
   const [publishLog, setPublishLog] = useState<string[]>([]);
-  const toolbox = useCollapsiblePanel();
-  const side = useCollapsiblePanel();
-  const properties = useCollapsiblePanel();
+  const toolbox = useCollapsiblePanel("18%");
+  const side = useCollapsiblePanel("32%");
+  const properties = useCollapsiblePanel("45%");
   const bottom = usePanelRef();
   const bottomOpen = useStudioStore((state) => state.bottomOpen);
   const setBottomOpen = useStudioStore((state) => state.setBottomOpen);
 
   const kind = project?.kind;
+  const activeElement = project?.elements.find((element) => element.id === activeId) ?? null;
   useEffect(() => {
     if (!kind) return;
     enter(projectId, tabsFor(kind)[0]);
     // Undo history starts fresh for each project session.
     useProjectsStore.temporal.getState().clear();
   }, [enter, projectId, kind]);
+
+  useEffect(() => {
+    if (activeElement?.kind === "entityDiagram" && !toolbox.collapsed) {
+      toolbox.ref.current?.collapse();
+    }
+  }, [activeElement?.kind, toolbox.collapsed, toolbox.ref]);
 
   // The store says whether the bottom panel should be open (Publish opens it); keep the panel in step.
   useEffect(() => {
@@ -49,13 +57,13 @@ export function StudioPage() {
     else panel.collapse();
   }, [bottom, bottomOpen]);
 
-  const issues = useMemo(() => (project ? validateProject(project) : []), [project]);
+  const issues = useMemo(() => (project ? validateProject(project, projects) : []), [project, projects]);
 
   if (!project) return <Navigate to="/projects" replace />;
   if (!ready) return null;
 
   const publish = () => {
-    const result = simulatePublish(stackDisplay(project.stackId, project.frameworkId), issues);
+    const result = simulatePublish(techLabel(project), issues);
     setPublishLog(result.steps);
     showBottom(result.ok ? "publish" : "truechange");
   };
@@ -78,9 +86,9 @@ export function StudioPage() {
                 minSize="150px"
               >
                 {toolbox.collapsed ? (
-                  <CollapsedRail label="Toolbox" edge="left" onExpand={toolbox.toggle} />
+                  <CollapsedRail label="Toolbox" edge="left" onExpand={toolbox.expand} />
                 ) : (
-                  <Toolbox project={project} active={active} onCollapse={toolbox.toggle} />
+                  <Toolbox project={project} active={active} onCollapse={toolbox.collapse} />
                 )}
               </ResizablePanel>
               <ResizableHandle />
@@ -97,11 +105,11 @@ export function StudioPage() {
                 minSize="240px"
               >
                 {side.collapsed ? (
-                  <CollapsedRail label="Elements" edge="right" onExpand={side.toggle} />
+                  <CollapsedRail label="Elements" edge="right" onExpand={side.expand} />
                 ) : (
                   <ResizablePanelGroup orientation="vertical">
                     <ResizablePanel defaultSize="55%" minSize="25%">
-                      <ElementTree project={project} issues={issues} onCollapse={side.toggle} />
+                      <ElementTree project={project} issues={issues} onCollapse={side.collapse} />
                     </ResizablePanel>
                     <ResizableHandle />
                     <ResizablePanel
@@ -113,9 +121,9 @@ export function StudioPage() {
                       minSize="120px"
                     >
                       {properties.collapsed ? (
-                        <CollapsedRail label="Properties" edge="bottom" onExpand={properties.toggle} />
+                        <CollapsedRail label="Properties" edge="bottom" onExpand={properties.expand} />
                       ) : (
-                        <PropertiesPanel project={project} onCollapse={properties.toggle} />
+                        <PropertiesPanel project={project} onCollapse={properties.collapse} />
                       )}
                     </ResizablePanel>
                   </ResizablePanelGroup>

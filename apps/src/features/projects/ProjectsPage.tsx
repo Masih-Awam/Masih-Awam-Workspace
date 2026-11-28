@@ -9,6 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Project, ProjectKind } from "@/domain/project";
 import { useProjectsStore } from "@/store/projects-store";
+import { NoticeDialog } from "@/components/notice-dialog";
+import { importersOfProject } from "@/domain/sharing";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { NameDialog } from "./NameDialog";
 import { ProjectCard } from "./ProjectCard";
@@ -79,6 +81,7 @@ export function ProjectsPage() {
                 <TabsTrigger value="frontend">Frontend</TabsTrigger>
                 <TabsTrigger value="backend">Backend</TabsTrigger>
                 <TabsTrigger value="fullstack">Full-stack</TabsTrigger>
+                <TabsTrigger value="database">Database</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
@@ -128,7 +131,15 @@ export function ProjectsPage() {
           }}
         />
       )}
-      {deleting && (
+      {deleting && importersOfProject(projects, deleting.id).length > 0 && (
+        <NoticeDialog
+          title={`Cannot delete ${deleting.name}`}
+          description="These projects import its tables. Remove the imports there first:"
+          items={importersOfProject(projects, deleting.id).map((user) => user.name)}
+          onClose={() => setDeleting(null)}
+        />
+      )}
+      {deleting && importersOfProject(projects, deleting.id).length === 0 && (
         <ConfirmDeleteDialog
           projectName={deleting.name}
           onClose={() => setDeleting(null)}

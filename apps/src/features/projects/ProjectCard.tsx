@@ -9,8 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { kindLabel, type Project } from "@/domain/project";
-import { stackDisplay } from "@/domain/stacks";
+import { kindLabel, techLabel, type Project } from "@/domain/project";
 import { ProjectIcon } from "./ProjectIcon";
 
 interface Props {
@@ -60,7 +59,7 @@ export function ProjectCard({ project, onOpen, onRename, onDelete }: Props) {
       </div>
       <div className="flex items-center gap-2">
         <Badge variant="secondary">{kindLabel(project.kind)}</Badge>
-        <Badge variant="outline">{stackDisplay(project.stackId, project.frameworkId)}</Badge>
+        <Badge variant="outline">{techLabel(project)}</Badge>
         <span className="ml-auto text-xs text-muted-foreground">
           {new Date(project.updatedAt).toLocaleDateString("en-US", {
             month: "short",

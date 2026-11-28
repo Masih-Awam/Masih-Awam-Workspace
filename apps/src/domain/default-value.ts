@@ -60,39 +60,47 @@ function validTime(value: string): boolean {
   return Number(hours) < 24 && Number(minutes) < 60 && (seconds === undefined || Number(seconds) < 60);
 }
 
-/** Returns what is wrong with a default value, or null when it fits the data type. */
-export function validateDefaultValue(dataType: DataTypeId, value: string, length = 0): string | null {
+/** What the value is called: a column has a default value, a variable has a value. */
+export type ValueNoun = "default value" | "value";
+
+/** Returns what is wrong with a value, or null when it fits the data type. */
+export function validateDefaultValue(
+  dataType: DataTypeId,
+  value: string,
+  length = 0,
+  noun: ValueNoun = "default value",
+): string | null {
   if (value === "") return null;
   const label = dataTypeLabel(dataType, undefined, []);
   switch (defaultKind(dataType)) {
     case "none":
-      return `${label} columns cannot have a default value.`;
+      return `${label} ${noun === "value" ? "variables" : "columns"} cannot have a ${noun}.`;
     case "text":
       return length > 0 && value.length > length
-        ? `The default value is longer than the column length (${length}).`
+        ? `The ${noun} is longer than the column length (${length}).`
         : null;
     case "email":
-      return EMAIL.test(value) ? null : "The default value is not a valid email address.";
+      return EMAIL.test(value) ? null : `The ${noun} is not a valid email address.`;
     case "phone":
-      return PHONE.test(value) ? null : "The default value is not a valid phone number.";
+      return PHONE.test(value) ? null : `The ${noun} is not a valid phone number.`;
     case "integer":
-      return INTEGER.test(value) ? null : `The default value is not a whole number.`;
+      return INTEGER.test(value) ? null : `The ${noun} is not a whole number.`;
     case "decimal":
-      return DECIMAL.test(value) ? null : `The default value is not a number.`;
+      return DECIMAL.test(value) ? null : `The ${noun} is not a number.`;
     case "boolean":
-      return (BOOLEAN_VALUES as readonly string[]).includes(value) ? null : "The default value must be True or False.";
+      return (BOOLEAN_VALUES as readonly string[]).includes(value) ? null : `The ${noun} must be True or False.`;
     case "date":
-      return validDate(value) ? null : "The default value is not a valid date.";
+      return validDate(value) ? null : `The ${noun} is not a valid date.`;
     case "time":
-      return validTime(value) ? null : "The default value is not a valid time.";
+      return validTime(value) ? null : `The ${noun} is not a valid time.`;
     case "dateTime": {
       const match = DATE_TIME.exec(value);
-      return match && validDate(match[1]) && validTime(match[2]) ? null : "The default value is not a valid date and time.";
+      return match && validDate(match[1]) && validTime(match[2]) ? null : `The ${noun} is not a valid date and time.`;
     }
   }
 }
 
-/** Keeps a default value only if it still fits (used when the data type changes). */
-export function resetIfInvalid(dataType: DataTypeId, value: string, length = 0): string {
-  return validateDefaultValue(dataType, value, length) === null ? value : "";
+/** Keeps a value only if it still fits (used when the data type changes). */
+export function resetIfInvalid(dataType: DataTypeId, value: string, length = 0, noun: ValueNoun = "default value"): string {
+  return validateDefaultValue(dataType, value, length, noun) === null ? value : "";
 }

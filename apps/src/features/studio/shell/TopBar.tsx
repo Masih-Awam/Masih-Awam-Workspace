@@ -7,8 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { kindLabel, type Project } from "@/domain/project";
-import { stackDisplay } from "@/domain/stacks";
+import { kindLabel, techLabel, type Project } from "@/domain/project";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 
@@ -68,7 +67,7 @@ export function TopBar({ project, onPublish }: { project: Project; onPublish: ()
       <Separator orientation="vertical" className="mx-1 h-5" />
       <span className="truncate font-medium">{project.name}</span>
       <Badge variant="secondary">{kindLabel(project.kind)}</Badge>
-      <Badge variant="outline">{stackDisplay(project.stackId, project.frameworkId)}</Badge>
+      <Badge variant="outline">{techLabel(project)}</Badge>
       <div className="ml-auto flex items-center gap-2">
         {/* Flat, text-only and green, like the 1-Click Publish button in Service Studio. */}
         <Button

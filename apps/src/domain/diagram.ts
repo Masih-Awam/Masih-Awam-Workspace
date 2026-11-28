@@ -1,4 +1,4 @@
-import type { DiagramElement, EntityElement } from "./model";
+import type { DiagramElement, EntityElement, RelationshipRoute } from "./model";
 
 export interface Position {
   x: number;
@@ -8,8 +8,8 @@ export interface Position {
 const COLUMN_WIDTH = 330;
 const GAP = 36;
 const MARGIN = 40;
-const ROW_HEIGHT = 17;
-const HEADER_HEIGHT = 48;
+const ROW_HEIGHT = 24;
+const HEADER_HEIGHT = 58;
 
 /** Roughly how tall a table box is: its header plus the Id row and one row per column. */
 function boxHeight(table: EntityElement): number {
@@ -70,4 +70,19 @@ export function withPosition(
   position: Position,
 ): DiagramElement {
   return { ...diagram, positions: { ...diagram.positions, [entityId]: position } };
+}
+
+/** Store diagram-only routing preferences without changing the table relationship itself. */
+export function withRelationshipRoute(
+  diagram: DiagramElement,
+  attributeId: string,
+  route: RelationshipRoute,
+): DiagramElement {
+  return {
+    ...diagram,
+    relationshipRoutes: {
+      ...diagram.relationshipRoutes,
+      [attributeId]: route,
+    },
+  };
 }

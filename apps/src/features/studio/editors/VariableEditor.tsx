@@ -1,7 +1,8 @@
 import { Label } from "@/components/ui/label";
 import { resetIfInvalid } from "@/domain/default-value";
-import { entitiesOf, ELEMENT_LABELS, type VariableElement } from "@/domain/model";
+import { ELEMENT_LABELS, type VariableElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { entityChoices } from "@/domain/sharing";
 import { useProjectsStore } from "@/store/projects-store";
 import { DataTypeSelect } from "./DataTypeSelect";
 import { DefaultValueInput } from "./DefaultValueInput";
@@ -9,14 +10,15 @@ import { EditableTitle } from "./EditableTitle";
 
 export function VariableEditor({ project, element }: { project: Project; element: VariableElement }) {
   const updateElement = useProjectsStore((state) => state.updateElement);
+  const projects = useProjectsStore((state) => state.projects);
   const update = (patch: Partial<VariableElement>) =>
     updateElement<VariableElement>(project.id, element.id, (current) => ({
       ...current,
       ...patch,
       ...(patch.dataType && patch.dataType !== "identifier" ? { refEntityId: undefined } : {}),
-      // A default typed for the old data type is dropped if it no longer fits.
+      // A value typed for the old data type is dropped if it no longer fits.
       ...(patch.dataType
-        ? { defaultValue: resetIfInvalid(patch.dataType, patch.defaultValue ?? current.defaultValue) }
+        ? { value: resetIfInvalid(patch.dataType, patch.value ?? current.value, 0, "value") }
         : {}),
     }));
 
@@ -33,17 +35,18 @@ export function VariableEditor({ project, element }: { project: Project; element
             label={element.name}
             dataType={element.dataType}
             refEntityId={element.refEntityId}
-            entities={entitiesOf(project.elements)}
+            entities={entityChoices(project, projects)}
             onChange={update}
           />
         </div>
         <div className="grid gap-2">
-          <Label>Default Value</Label>
+          <Label>Value</Label>
           <DefaultValueInput
             dataType={element.dataType}
-            value={element.defaultValue}
-            label="Default value"
-            onChange={(defaultValue) => update({ defaultValue })}
+            value={element.value}
+            label="Value"
+            noun="value"
+            onChange={(value) => update({ value })}
           />
         </div>
       </div>

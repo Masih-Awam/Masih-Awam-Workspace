@@ -18,9 +18,12 @@ export interface FolderDef {
   projectKinds: readonly ProjectKind[];
   /** Extra "Add ..." choices in the folder menu, besides the plain element. */
   variants?: readonly { id: ElementVariant; label: string }[];
+  fixed?: boolean;
 }
 
 const ALL: readonly ProjectKind[] = ["frontend", "backend", "fullstack"];
+const WITH_DATA: readonly ProjectKind[] = ["frontend", "backend", "fullstack", "database"];
+const WITH_DIAGRAM: readonly ProjectKind[] = ["backend", "fullstack", "database"];
 const WITH_UI: readonly ProjectKind[] = ["frontend", "fullstack"];
 const WITH_SERVER: readonly ProjectKind[] = ["backend", "fullstack"];
 
@@ -43,12 +46,11 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
       id: "entities",
       label: "Tables",
       kind: "entity",
-      projectKinds: ALL,
+      projectKinds: WITH_DATA,
       variants: [{ id: "static", label: "Static Table" }],
     },
-    { id: "diagrams", label: "Table Diagrams", kind: "entityDiagram", projectKinds: WITH_SERVER },
-    { id: "structures", label: "Structures", kind: "structure", projectKinds: ALL },
-    { id: "site-properties", label: "Site Properties", kind: "siteProperty", projectKinds: WITH_SERVER },
+    { id: "diagrams", label: "Table Diagram", kind: "entityDiagram", projectKinds: WITH_DIAGRAM, fixed: true },
+    { id: "environment", label: "Environment", kind: "siteProperty", projectKinds: WITH_SERVER },
     { id: "client-variables", label: "Client Variables", kind: "clientVariable", projectKinds: WITH_UI },
   ],
 };
@@ -57,6 +59,7 @@ const TABS_BY_PROJECT_KIND: Record<ProjectKind, readonly StudioTab[]> = {
   frontend: ["interface", "logic", "data"],
   backend: ["processes", "logic", "data"],
   fullstack: ["processes", "interface", "logic", "data"],
+  database: ["data"],
 };
 
 export function tabsFor(kind: ProjectKind): readonly StudioTab[] {

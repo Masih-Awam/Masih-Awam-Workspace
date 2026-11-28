@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, ChevronDown, GripVertical, Info, Link2, Lock, Plus, Trash2 } from "lucide-react";
+import { ArrowRight, ChevronDown, GripVertical, Info, Link2, Lock, Minus, Plus, ShieldCheck, Table2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -30,6 +30,7 @@ import {
 import {
   DELETE_RULES,
   addAttribute,
+  addRecord,
   addReference,
   moveAttribute,
   referencePatch,
@@ -48,15 +49,15 @@ import {
   type StructureElement,
 } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { entitiesFor, entityChoices } from "@/domain/sharing";
 import { useProjectsStore } from "@/store/projects-store";
-import { setTrackTimes } from "@/domain/audit";
-import { DELETE_MODES, setDeleteMode } from "@/domain/delete-mode";
 import { dataTypeLabel } from "@/domain/data-types";
 import { defaultKind } from "@/domain/default-value";
 import { DataTypeSelect } from "./DataTypeSelect";
 import { DefaultValueInput } from "./DefaultValueInput";
 import { EditableTitle } from "./EditableTitle";
 import { RecordsEditor } from "./RecordsEditor";
+import { useStudioStore } from "@/store/studio-store";
 import { useRowReorder } from "./use-row-reorder";
 
 type Props = { project: Project; element: EntityElement | StructureElement };
@@ -95,8 +96,7 @@ function OnDeleteSelect({
   onChange: (rule: DeleteRule) => void;
 }) {
   return (
-    <div className="flex items-center gap-1">
-      <Select value={value} onValueChange={(rule) => onChange(rule as DeleteRule)}>
+    <Select value={value} onValueChange={(rule) => onChange(rule as DeleteRule)}>
         <SelectTrigger size="sm" className="w-24" aria-label={`${name} on delete`}>
           <SelectValue />
         </SelectTrigger>
@@ -107,17 +107,7 @@ function OnDeleteSelect({
             </SelectItem>
           ))}
         </SelectContent>
-      </Select>
-      <InfoTip label={`About on delete for ${name}`}>
-        <ul className="grid gap-1">
-          {DELETE_RULES.map((rule) => (
-            <li key={rule.id}>
-              <span className="font-medium">{rule.label}:</span> {rule.hint}
-            </li>
-          ))}
-        </ul>
-      </InfoTip>
-    </div>
+    </Select>
   );
 }
 
@@ -148,11 +138,6 @@ function ColumnRows({ reorder, tableId, tableName, attribute, entities, open, on
   return (
     <>
       <TableRow data-state={open ? "selected" : undefined} {...reorder.row}>
-        <TableCell className="pr-0">
-          <button {...reorder.handle}>
-            <GripVertical className="size-4" />
-          </button>
-        </TableCell>
         <TableCell>
           <Input
             aria-label="Column name"
@@ -170,7 +155,7 @@ function ColumnRows({ reorder, tableId, tableName, attribute, entities, open, on
             onChange={changeType}
           />
         </TableCell>
-        <TableCell>
+        <TableCell className="text-center">
           <Checkbox
             aria-label={`${attribute.name} is mandatory`}
             checked={attribute.mandatory}
@@ -178,27 +163,33 @@ function ColumnRows({ reorder, tableId, tableName, attribute, entities, open, on
           />
         </TableCell>
         <TableCell>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`Settings for ${attribute.name}`}
-            aria-expanded={open}
-            onClick={onToggle}
-          >
-            <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} />
-          </Button>
-        </TableCell>
-        <TableCell>
-          <Button variant="ghost" size="icon-sm" aria-label={`Delete ${attribute.name}`} onClick={onRemove}>
-            <Trash2 className="size-4" />
-          </Button>
+          <div className="flex items-center justify-end gap-1">
+            <button {...reorder.handle}><GripVertical className="size-4" /></button>
+            <Button variant="ghost" size="icon-sm" aria-label={`Delete ${attribute.name}`} onClick={onRemove}>
+              <Trash2 className="size-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`Settings for ${attribute.name}`}
+              aria-expanded={open}
+              onClick={onToggle}
+            >
+              <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} />
+            </Button>
+          </div>
         </TableCell>
       </TableRow>
 
       {open && (
         <TableRow className="bg-muted/30 hover:bg-muted/30">
-          <TableCell colSpan={6}>
-            <div className="grid gap-3 py-1 sm:grid-cols-2">
+          <TableCell colSpan={4} className="whitespace-normal">
+            <div className={cn(
+              "gap-3 py-1",
+              attribute.dataType === "identifier"
+                ? "flex flex-wrap items-start gap-x-10"
+                : "grid sm:grid-cols-[28%_32%_15%_25%] sm:gap-2",
+            )}>
               {defaultKind(attribute.dataType) !== "none" && (
                 <div className="grid gap-1.5">
                   <Label className="text-xs">Default value</Label>
@@ -229,7 +220,7 @@ function ColumnRows({ reorder, tableId, tableName, attribute, entities, open, on
                 </div>
               )}
               {isInteger && (
-                <label className="flex items-center gap-2 self-end text-sm">
+                <label className="col-start-3 flex items-center gap-2 self-end text-sm">
                   <Checkbox
                     aria-label={`${attribute.name} is auto number`}
                     checked={attribute.autoNumber}
@@ -240,18 +231,43 @@ function ColumnRows({ reorder, tableId, tableName, attribute, entities, open, on
               )}
               {attribute.dataType === "identifier" && (
                 <>
-                  <div className="grid gap-1.5">
-                    <Label className="text-xs">Relationship</Label>
-                    <p className="flex items-center gap-1.5 text-sm">
-                      <span className="font-medium">{tableName}</span>
-                      <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                      <span className={cn("font-medium", !target && "text-destructive")}>
-                        {target ? target.name : "No table selected"}
+                  <div className="grid min-w-0 max-w-full gap-1.5">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <Label className="text-xs">Relationship</Label>
+                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <label className="flex cursor-pointer items-center gap-1.5">
+                          <Checkbox
+                            aria-label={`${attribute.name} is a unique reference`}
+                            checked={attribute.unique === true}
+                            onCheckedChange={(checked) => onPatch({ unique: checked === true })}
+                          />
+                          Unique
+                        </label>
+                        <InfoTip label={`About unique values for ${attribute.name}`}>
+                          Each referenced row can be used by at most one row in this table. The diagram updates the relationship automatically.
+                        </InfoTip>
+                      </div>
+                    </div>
+                    <p className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm">
+                      <span className="min-w-0 break-all font-medium">{tableName}.{attribute.name}</span>
+                      <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className={cn("min-w-0 break-all font-medium", !target && "text-destructive")}>
+                        {target ? `${target.name}.Id` : "No table selected"}
                       </span>
                     </p>
                   </div>
-                  <div className="grid gap-1.5">
-                    <Label className="text-xs">When the row it points to is deleted</Label>
+                  <div className="grid min-w-0 gap-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <Label className="text-xs">On delete</Label>
+                      <InfoTip label={`About on delete for ${attribute.name}`}>
+                        <p className="mb-1">When the referenced row is deleted:</p>
+                        <ul className="grid gap-1">
+                          {DELETE_RULES.map((rule) => (
+                            <li key={rule.id}><span className="font-medium">{rule.label}:</span> {rule.hint}</li>
+                          ))}
+                        </ul>
+                      </InfoTip>
+                    </div>
                     <OnDeleteSelect
                       name={attribute.name}
                       value={attribute.deleteRule}
@@ -269,12 +285,16 @@ function ColumnRows({ reorder, tableId, tableName, attribute, entities, open, on
 }
 
 export function AttributesEditor({ project, element }: Props) {
+  const openData = useStudioStore((state) => state.openData);
   const updateElement = useProjectsStore((state) => state.updateElement);
   const update = (change: (e: typeof element) => typeof element) =>
     updateElement<typeof element>(project.id, element.id, change);
-  const entities = entitiesOf(project.elements);
+  const projects = useProjectsStore((state) => state.projects);
+  const ownEntities = entitiesOf(project.elements);
+  const targets = entitiesFor(project, projects);
+  const choices = entityChoices(project, projects);
   const isStatic = element.kind === "entity" && element.isStatic;
-  const incoming = element.kind === "entity" ? incomingReferences(entities, element) : [];
+  const incoming = element.kind === "entity" ? incomingReferences(ownEntities, element) : [];
   const movable = element.attributes.filter((attribute) => !attribute.system);
   const reorder = useRowReorder((id, to) => update((current) => moveAttribute(current, id, to)));
   const reorderFor = (attribute: Attribute) => {
@@ -284,7 +304,6 @@ export function AttributesEditor({ project, element }: Props) {
       handle: reorder.handleProps(attribute.id, index, attribute.name),
     };
   };
-  const [modeError, setModeError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const toggle = (id: string) =>
     setExpanded((current) => {
@@ -298,16 +317,26 @@ export function AttributesEditor({ project, element }: Props) {
 
   return (
     <div className="h-full overflow-y-auto p-4">
-      <div className="mb-3 flex items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         <EditableTitle projectId={project.id} elementId={element.id} name={element.name} className="text-base" />
         <span className="text-xs text-muted-foreground">
           {element.kind === "entity" && element.isStatic
             ? "Static Table"
             : ELEMENT_LABELS[element.kind]}
         </span>
+        {element.kind === "entity" && (
+          <Button variant="outline" size="sm" onClick={() => openData(element.id)}>
+            <Table2 className="size-4" /> View data
+          </Button>
+        )}
+        {element.kind === "entity" && element.isStatic && (
+          <Button variant="outline" size="sm" className="ml-auto" onClick={() => updateElement<EntityElement>(project.id, element.id, addRecord)}>
+            <Plus className="size-4" /> Add record
+          </Button>
+        )}
         {!isStatic && (
           <div className="ml-auto flex gap-2">
-            {element.kind === "entity" && entities.length > 0 && (
+            {element.kind === "entity" && targets.length > 0 && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="sm">
@@ -315,12 +344,12 @@ export function AttributesEditor({ project, element }: Props) {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {entities.map((table) => (
+                  {targets.map((table) => (
                     <DropdownMenuItem
                       key={table.id}
                       onSelect={() => update((current) => addReference(current as EntityElement, table))}
                     >
-                      {table.id === element.id ? `${table.name} (itself)` : table.name}
+                      {table.id === element.id ? `${table.name} (itself)` : (choices.find((choice) => choice.id === table.id)?.name ?? table.name)}
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuContent>
@@ -333,90 +362,32 @@ export function AttributesEditor({ project, element }: Props) {
         )}
       </div>
 
-      {element.kind === "entity" && !element.isStatic && (
-        <section className="mb-4 grid gap-2" aria-label="Table behavior">
-          <div className="flex items-center gap-2">
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                aria-label="Soft delete"
-                checked={element.deleteMode === "soft"}
-                onCheckedChange={(checked) => {
-                  const result = setDeleteMode(element, checked === true ? "soft" : "hard");
-                  setModeError(result.error);
-                  if (!result.error) update(() => result.entity);
-                }}
-              />
-              Soft delete
-            </label>
-            <InfoTip label="About soft delete">
-              <ul className="grid gap-1">
-                {DELETE_MODES.map((mode) => (
-                  <li key={mode.id}>
-                    <span className="font-medium">{mode.id === "soft" ? "On" : "Off"}:</span> {mode.hint}
-                  </li>
-                ))}
-              </ul>
-            </InfoTip>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                aria-label="Record created and updated times"
-                checked={element.trackTimes}
-                onCheckedChange={(checked) => {
-                  const result = setTrackTimes(element, checked === true);
-                  setModeError(result.error);
-                  if (!result.error) update(() => result.entity);
-                }}
-              />
-              Record created and updated times
-            </label>
-            <InfoTip label="About timestamps">
-              Adds CreatedAt (set when the row is created) and UpdatedAt (set every time it changes). Both are
-              filled in automatically and cannot be edited.
-            </InfoTip>
-          </div>
-
-          {modeError && (
-            <p role="alert" className="text-xs text-destructive">
-              {modeError}
-            </p>
-          )}
-        </section>
-      )}
-
       {!isStatic && (
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="w-8" />
-            <TableHead className="min-w-32">Name</TableHead>
-            <TableHead className="min-w-[17rem]">Data Type</TableHead>
-            <TableHead className="w-24">Mandatory</TableHead>
-            <TableHead className="w-10" />
-            <TableHead className="w-10" />
+            <TableHead className="w-[28%] min-w-32">Name</TableHead>
+            <TableHead className="w-[32%] min-w-[17rem]">Data Type</TableHead>
+            <TableHead className="w-[15%] text-center">Mandatory</TableHead>
+            <TableHead className="w-[25%]" />
           </TableRow>
         </TableHeader>
         <TableBody>
           {element.kind === "entity" && (
             <TableRow className="text-muted-foreground">
-              <TableCell />
               <TableCell>Id</TableCell>
               <TableCell>
                 {element.name} Identifier <span className="text-xs">(auto number)</span>
               </TableCell>
-              <TableCell>
+              <TableCell className="text-center">
                 <Checkbox checked disabled aria-label="Id is mandatory" />
               </TableCell>
-              <TableCell />
               <TableCell />
             </TableRow>
           )}
           {element.attributes.map((attribute) =>
             attribute.system ? (
               <TableRow key={attribute.id} className="text-muted-foreground">
-                <TableCell />
                 <TableCell>
                   <span className="flex items-center gap-1.5">
                     <Lock className="size-3.5 shrink-0" aria-hidden="true" />
@@ -424,14 +395,18 @@ export function AttributesEditor({ project, element }: Props) {
                   </span>
                 </TableCell>
                 <TableCell>{dataTypeLabel(attribute.dataType, undefined, [])}</TableCell>
-                <TableCell>
+                <TableCell className="text-center">
                   <Checkbox disabled checked={attribute.mandatory} aria-label={`${attribute.name} is mandatory`} />
                 </TableCell>
-                <TableCell />
                 <TableCell>
-                  <span title={SYSTEM_REASON[attribute.system]} className="flex justify-center">
-                    <Lock className="size-4" aria-label={SYSTEM_REASON[attribute.system]} />
-                  </span>
+                  <div className="flex justify-end">
+                    <span
+                      title={SYSTEM_REASON[attribute.system]}
+                      className="flex size-7 items-center justify-center"
+                    >
+                      <Lock className="size-4" aria-label={SYSTEM_REASON[attribute.system]} />
+                    </span>
+                  </div>
                 </TableCell>
               </TableRow>
             ) : (
@@ -441,7 +416,7 @@ export function AttributesEditor({ project, element }: Props) {
                 tableId={element.id}
                 tableName={element.name}
                 attribute={attribute}
-                entities={entities}
+                entities={choices}
                 open={expanded.has(attribute.id)}
                 onToggle={() => toggle(attribute.id)}
                 onPatch={(value) => patch(attribute.id, value)}
@@ -458,20 +433,39 @@ export function AttributesEditor({ project, element }: Props) {
       )}
 
       {element.kind === "entity" && incoming.length > 0 && (
-        <section className="mt-6" aria-label="Referenced by">
-          <h3 className="mb-2 text-sm font-semibold">Referenced by</h3>
-          <ul className="grid gap-1 text-sm">
-            {incoming.map(({ table, column }) => (
-              <li key={column.id} className="flex items-center gap-2">
-                <span className="font-medium">
-                  {table.name}.{column.name}
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  {DELETE_RULES.find((rule) => rule.id === column.deleteRule)?.label} on delete
-                  {column.mandatory ? "" : ", optional"}
-                </span>
-              </li>
-            ))}
+        <section className="mt-6" aria-label="Where this table is used">
+          <h3 className="mb-2 text-sm font-semibold">Where this table is used</h3>
+          <ul className="flex flex-wrap items-start gap-2 text-sm">
+            {incoming.map(({ table, column }) => {
+              const behavior = column.deleteRule === "protect"
+                ? "Block deletion if linked"
+                : column.deleteRule === "delete"
+                  ? `Delete linked ${table.name} rows`
+                  : `Keep linked ${table.name} rows`;
+              const BehaviorIcon = column.deleteRule === "protect" ? ShieldCheck : column.deleteRule === "delete" ? Trash2 : Minus;
+              return (
+                <li key={column.id} className="w-fit max-w-full rounded-md border bg-card">
+                  <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
+                    <div className="min-w-0 rounded border bg-muted/40 px-2.5 py-1.5">
+                      <div className="flex items-center gap-1.5 font-medium"><Table2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />{table.name}</div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">{column.name}</div>
+                    </div>
+                    <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-label="links to" />
+                    <div className="min-w-0 rounded border bg-muted/40 px-2.5 py-1.5">
+                      <div className="flex items-center gap-1.5 font-medium"><Table2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />{element.name}</div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">Id</div>
+                    </div>
+                    {!column.mandatory && <span className="text-xs text-muted-foreground">Optional</span>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 border-t px-3 py-2 text-xs text-muted-foreground">
+                    <span>Deleting a {element.name} row</span>
+                    <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+                    <BehaviorIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="font-medium text-foreground">{behavior}</span>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

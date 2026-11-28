@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
+import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Project } from "@/domain/project";
@@ -64,8 +64,14 @@ export function BottomPanel({ project, issues, publishLog }: Props) {
         <span className="text-xs text-muted-foreground">
           {errors} error{errors === 1 ? "" : "s"}, {warnings} warning{warnings === 1 ? "" : "s"}
         </span>
-        <Button variant="ghost" size="xs" className="ml-auto" onClick={toggleBottom}>
-          {open ? "Hide" : "Show"}
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="ml-auto"
+          aria-label={open ? "Hide Output" : "Show Output"}
+          onClick={toggleBottom}
+        >
+          {open ? <ChevronDown className="size-4" /> : <ChevronUp className="size-4" />}
         </Button>
       </div>
 

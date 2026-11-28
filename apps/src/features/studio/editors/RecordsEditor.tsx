@@ -1,4 +1,4 @@
-import { GripVertical, Plus, Trash2 } from "lucide-react";
+import { GripVertical, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -9,7 +9,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { addRecord, moveRecord, patchRecordName, patchRecordValue, removeRecord } from "@/domain/attributes";
+import { moveRecord, patchRecordName, patchRecordValue, removeRecord } from "@/domain/attributes";
 import type { EntityElement } from "@/domain/model";
 import { useProjectsStore } from "@/store/projects-store";
 import { DefaultValueInput } from "./DefaultValueInput";
@@ -24,19 +24,12 @@ export function RecordsEditor({ projectId, entity }: { projectId: string; entity
 
   return (
     <section aria-label="Records">
-      <div className="mb-2 flex items-center">
-        <h3 className="text-sm font-semibold">Records</h3>
-        <Button variant="outline" size="sm" className="ml-auto" onClick={() => change(addRecord)}>
-          <Plus className="size-4" /> Add record
-        </Button>
-      </div>
       {entity.records.length === 0 ? (
         <p className="text-sm text-muted-foreground">No records yet.</p>
       ) : (
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-8" />
               <TableHead className="min-w-32">Name</TableHead>
               {entity.attributes.map((column) => (
                 <TableHead key={column.id}>{column.name}</TableHead>
@@ -47,11 +40,6 @@ export function RecordsEditor({ projectId, entity }: { projectId: string; entity
           <TableBody>
             {entity.records.map((record, index) => (
               <TableRow key={record.id} {...reorder.rowProps(record.id, index)}>
-                <TableCell className="pr-0">
-                  <button {...reorder.handleProps(record.id, index, record.name)}>
-                    <GripVertical className="size-4" />
-                  </button>
-                </TableCell>
                 <TableCell>
                   <Input
                     aria-label="Record name"
@@ -75,14 +63,19 @@ export function RecordsEditor({ projectId, entity }: { projectId: string; entity
                   </TableCell>
                 ))}
                 <TableCell>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Delete ${record.name}`}
-                    onClick={() => change((current) => removeRecord(current, record.id))}
-                  >
-                    <Trash2 className="size-4" />
-                  </Button>
+                  <div className="flex items-center justify-end gap-1">
+                    <button {...reorder.handleProps(record.id, index, record.name)}>
+                      <GripVertical className="size-4" />
+                    </button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Delete ${record.name}`}
+                      onClick={() => change((current) => removeRecord(current, record.id))}
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </div>
                 </TableCell>
               </TableRow>
             ))}

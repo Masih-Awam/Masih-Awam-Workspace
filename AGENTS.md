@@ -1,5 +1,11 @@
 # Masih Awam Workspace — Repository Rules
 
+## Test Organization
+
+- Put all automated tests, including unit, integration, and end-to-end tests, in a `test/` directory at the root of the application they cover. For an application at the repository root, use the repository's root `test/` directory. For applications in subdirectories, place `test/` inside that application directory.
+- Mirror the relevant source structure under `test/` where practical. Keep test files out of source directories.
+- Update test-runner and type-checker configuration when moving or adding tests so they remain discoverable and checked.
+
 Rules for all agents working in **Masih Awam Workspace** (the agentic AI coding workspace sub-app of **Masih Awam**, part of the ecosystem unified by `Masih Awam Hub`).
 
 ## 1. Mandatory Asset Generation Engine (Molab Only)

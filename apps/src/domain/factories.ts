@@ -21,8 +21,8 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
     records: [],
   }),
   structure: (id, name) => ({ id, name, kind: "structure", attributes: [] }),
-  siteProperty: (id, name) => ({ id, name, kind: "siteProperty", dataType: "text", defaultValue: "" }),
-  clientVariable: (id, name) => ({ id, name, kind: "clientVariable", dataType: "text", defaultValue: "" }),
+  siteProperty: (id, name) => ({ id, name, kind: "siteProperty", dataType: "text", value: "" }),
+  clientVariable: (id, name) => ({ id, name, kind: "clientVariable", dataType: "text", value: "" }),
   entityDiagram: (id, name) => ({ id, name, kind: "entityDiagram", positions: {} }),
   serverAction: (id, name) => ({
     id,
@@ -103,7 +103,7 @@ function frameworkFor(input: NewProjectInput): string | undefined {
 
 export function createProject(input: NewProjectInput): Project {
   const elements: ModelElement[] = [];
-  if (input.kind !== "backend") elements.push(buildElement("screen", "Home"));
+  if (input.kind === "frontend" || input.kind === "fullstack") elements.push(buildElement("screen", "Home"));
   if (input.kind !== "frontend") elements.push(buildElement("entityDiagram", "MainDiagram"));
   return {
     id: createId(),

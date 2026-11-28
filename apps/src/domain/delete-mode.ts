@@ -8,15 +8,6 @@ import type { Attribute, DeleteMode, EntityElement } from "./model";
  */
 export const SOFT_DELETE_COLUMN = "DeletedAt";
 
-export const DELETE_MODES: readonly { id: DeleteMode; label: string; hint: string }[] = [
-  { id: "hard", label: "Hard delete", hint: "Delete removes the row for good." },
-  {
-    id: "soft",
-    label: "Soft delete",
-    hint: `Delete only fills ${SOFT_DELETE_COLUMN} and keeps the row. Queries skip those rows, and they can be restored.`,
-  },
-];
-
 function softDeleteColumn(): Attribute {
   return {
     id: createId(),
