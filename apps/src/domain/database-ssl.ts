@@ -1,7 +1,7 @@
 import type { DbEngineId } from "./database";
 
 export type SslSlot = "ca" | "cert" | "key" | "wallet";
-export type SslExtra = "trustServerCertificate" | "hostNameInCertificate" | "serverDn";
+type SslExtra = "trustServerCertificate" | "hostNameInCertificate" | "serverDn";
 export type SslField = "sslCa" | "sslCert" | "sslKey" | "sslWallet";
 
 export interface CertFile {
@@ -18,7 +18,7 @@ export interface SslSettings {
   serverDn: string;
 }
 
-export interface SslModeDef {
+interface SslModeDef {
   id: string;
   label: string;
   hint: string;

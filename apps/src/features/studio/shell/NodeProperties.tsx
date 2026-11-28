@@ -1,5 +1,6 @@
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Settings2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ENTITY_ACTIONS, entityActions } from "@/domain/attributes";
@@ -8,17 +9,20 @@ import {
   addAssignment,
   assignableTargets,
   callsReach,
+  isServiceNode,
   serverActionCalls,
   NODE_DEFS,
   patchNode,
   type FieldDef,
   type NodePatch,
 } from "@/domain/flow";
-import type { FlowNode, FlowElement } from "@/domain/model";
+import { isFlowElement, type FlowNode, type FlowElement } from "@/domain/model";
 import { entitiesFor, entityChoices } from "@/domain/sharing";
 import type { Project } from "@/domain/project";
 import { SearchableSelect } from "@/components/searchable-select";
 import { useProjectsStore } from "@/store/projects-store";
+import { useStudioStore } from "@/store/studio-store";
+import { DataSelect } from "../expression/DataSelect";
 import { ExpressionField } from "../expression/ExpressionField";
 
 interface Props {
@@ -60,11 +64,13 @@ function tableActions(project: Project, projects: readonly Project[], tableId: s
 export function NodeProperties({ project, action, node }: Props) {
   const updateElement = useProjectsStore((state) => state.updateElement);
   const projects = useProjectsStore((state) => state.projects);
+  const setConfiguring = useStudioStore((state) => state.setConfiguringService);
   const patch = (change: NodePatch) =>
     updateElement<FlowElement>(project.id, action.id, (current) =>
       patchNode(current, node.id, change),
     );
-  const scope = scopeFor(project, action);
+  // Only what the nodes before this one made, since the flow runs from top to bottom.
+  const scope = scopeFor(project, action, node.id);
   const ofKind = (kind: string) =>
     project.elements.filter((element) => element.kind === kind);
 
@@ -74,6 +80,17 @@ export function NodeProperties({ project, action, node }: Props) {
     switch (field.kind) {
       case "expression":
         return <ExpressionField label={field.label} value={value} scope={scope} onChange={set} />;
+      case "toggle":
+        return (
+          <label className="flex items-center gap-2 pt-1 text-xs">
+            <Checkbox checked={value === "true"} onCheckedChange={(checked) => set(checked === true ? "true" : "false")} />
+            Keep going, and check Status
+          </label>
+        );
+      case "dataText":
+        return <DataSelect label={field.label} value={value} scope={scope} groups={["Node Results"]} type="text" placeholder="Select the JSON" onChange={set} />;
+      case "dataList":
+        return <DataSelect label={field.label} value={value} scope={scope} type="list" placeholder="Select a list" onChange={set} />;
       case "text":
         return (
           <Textarea
@@ -88,7 +105,8 @@ export function NodeProperties({ project, action, node }: Props) {
           <PickOne
             label={field.label}
             value={value}
-            options={ofKind("externalService")}
+            // A service never calls itself.
+            options={ofKind("externalService").filter((service) => service.id !== action.id)}
             placeholder="Select service"
             // Another service has other operations, so the chosen one no longer applies.
             onChange={(id) => patch({ props: { serviceId: id, operationId: "" } })}
@@ -104,6 +122,46 @@ export function NodeProperties({ project, action, node }: Props) {
             placeholder={service ? "Select operation" : "Pick a service first"}
             onChange={set}
           />
+        );
+      }
+      case "calleeInputs":
+      case "calleeOutputs": {
+        // The thing this node runs: the service it calls, or the action it runs.
+        const callee = project.elements.find((element) => element.id === (node.props.serviceId || node.props.actionId));
+        const found = isFlowElement(callee) ? callee : undefined;
+        const parameters = found ? (field.kind === "calleeInputs" ? found.inputs : found.outputs) : [];
+        if (parameters.length === 0) {
+          const what = found?.kind === "externalService" ? "service" : "action";
+          const none = field.kind === "calleeInputs" ? `This ${what} takes no inputs.` : `This ${what} gives back no outputs.`;
+          return <p className="pt-1 text-xs text-muted-foreground">{found ? none : `Pick ${node.type === "callExternalService" ? "a service" : "an action"} first.`}</p>;
+        }
+        return (
+          <div className="grid gap-2">
+            {parameters.map((parameter) => (
+              <div key={parameter.id} className="grid gap-1">
+                <span className="text-xs text-muted-foreground">{parameter.name}</span>
+                {field.kind === "calleeInputs" ? (
+                  <DataSelect
+                    label={`${parameter.name} input`}
+                    value={node.props[`in:${parameter.id}`] ?? ""}
+                    scope={scope}
+                    groups={["Input Parameters", "Output Parameters", "Local Variables", "Server Variables"]}
+                    placeholder="Select data"
+                    onChange={(next) => patch({ props: { [`in:${parameter.id}`]: next } })}
+                  />
+                ) : (
+                  <PickOne
+                    label={`${parameter.name} output`}
+                    value={node.props[`out:${parameter.id}`] ?? ""}
+                    // A result is written to an output or a local variable of this action, never to an input.
+                    options={[...action.outputs, ...action.locals]}
+                    placeholder="Put it in…"
+                    onChange={(id) => patch({ props: { [`out:${parameter.id}`]: id } })}
+                  />
+                )}
+              </div>
+            ))}
+          </div>
         );
       }
       case "repositoryAction":
@@ -144,6 +202,18 @@ export function NodeProperties({ project, action, node }: Props) {
             value={value}
             options={tableActions(project, projects, node.props.entityId).map((name) => ({ id: name, name }))}
             placeholder="Select action"
+            onChange={set}
+          />
+        );
+      case "readVariable":
+      case "writeVariable":
+        return (
+          <PickOne
+            label={field.label}
+            value={value}
+            // A result is written to an output or a local variable; an input is only read.
+            options={[...(field.kind === "readVariable" ? action.inputs : []), ...action.outputs, ...action.locals]}
+            placeholder="Select variable"
             onChange={set}
           />
         );
@@ -188,6 +258,15 @@ export function NodeProperties({ project, action, node }: Props) {
                     <Trash2 className="size-4" />
                   </Button>
                 </div>
+                <Input
+                  aria-label="Field"
+                  className="h-7 text-xs"
+                  placeholder="Field, such as data.year (optional)"
+                  value={assignment.field ?? ""}
+                  onChange={(e) =>
+                    patch({ assignments: node.assignments.map((a) => (a.id === assignment.id ? { ...a, field: e.target.value } : a)) })
+                  }
+                />
                 <ExpressionField
                   label="Value"
                   value={assignment.value}
@@ -236,6 +315,14 @@ export function NodeProperties({ project, action, node }: Props) {
         <span className="text-muted-foreground">Type</span>
         <span>{def.label}</span>
       </div>
+      {isServiceNode(node) && (
+        <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 border-b px-3 py-1.5 text-sm">
+          <span className="text-muted-foreground">Settings</span>
+          <Button variant="outline" size="sm" className="justify-self-start" onClick={() => setConfiguring(true)}>
+            <Settings2 className="size-4" /> Open settings
+          </Button>
+        </div>
+      )}
       {fields.map((field) => (
         <div
           key={field.key}

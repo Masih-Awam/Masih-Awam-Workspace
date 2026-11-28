@@ -1,7 +1,8 @@
-import { useMemo, type DragEvent } from "react";
+import { useEffect, useMemo, type DragEvent } from "react";
 import {
   Background,
   Controls,
+  MarkerType,
   ReactFlow,
   useReactFlow,
   type Edge,
@@ -15,14 +16,14 @@ import {
   nodeTarget,
   nodesFor,
   NODE_DRAG_TYPE,
-  NODE_HEIGHT,
   NODE_WIDTH,
-  addNode,
   connect,
   describeNode,
-  insertOnEdge,
+  isServiceNode,
   moveNode,
+  nodeHeight,
   nearestEdge,
+  placeNode,
   removeEdge,
   removeNode,
 } from "@/domain/flow";
@@ -34,8 +35,16 @@ import { validateProject } from "@/domain/validate";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { FlowNodeView, type FlowCanvasNode } from "./FlowNodeView";
+import { ServiceConfigDialog } from "./ServiceConfigDialog";
 
 const NODE_TYPES = { flow: FlowNodeView };
+
+// Lines run in right angles and end in an arrowhead, as in a flowchart. Their color (black, or white in the
+// dark theme) and thickness are set in index.css, which also thickens a selected line.
+const EDGE_OPTIONS = {
+  type: "smoothstep",
+  markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color: "var(--foreground)" },
+} as const;
 
 export function FlowCanvas({ project, action }: { project: Project; action: FlowElement }) {
   const dark = useIsDark();
@@ -44,6 +53,10 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
   const projects = useProjectsStore((state) => state.projects);
   const selectedNodeId = useStudioStore((state) => state.selectedNodeId);
   const selectNode = useStudioStore((state) => state.selectNode);
+  const configuring = useStudioStore((state) => state.configuringService);
+  const setConfiguring = useStudioStore((state) => state.setConfiguringService);
+  // The settings belong to the service that is open, so leaving it closes them.
+  useEffect(() => () => setConfiguring(false), [action.id, setConfiguring]);
 
   const update = (change: (a: FlowElement) => FlowElement) =>
     updateElement<FlowElement>(project.id, action.id, change);
@@ -62,8 +75,13 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
   const setTab = useStudioStore((state) => state.setTab);
   const focusVariable = useStudioStore((state) => state.focusVariable);
   // Double-clicking a node goes to what it uses: the variable, action, table, or exception behind it.
+  // A service's protocol node has nothing behind it but its own settings.
   const openTarget = (nodeId: string) => {
     const node = action.nodes.find((entry) => entry.id === nodeId);
+    if (node && isServiceNode(node)) {
+      setConfiguring(true);
+      return;
+    }
     const target = node && nodeTarget(node, project.elements);
     const element = target && project.elements.find((entry) => entry.id === target.elementId);
     if (!target || !element) return;
@@ -86,11 +104,11 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
         data: {
           type: node.type,
           name: node.name,
-          detail: describeNode(node, nameables),
+          detail: describeNode(node, nameables, action),
           invalid: invalidNodeIds.has(node.id),
         },
       })),
-    [action.nodes, nameables, selectedNodeId, invalidNodeIds],
+    [action, nameables, selectedNodeId, invalidNodeIds],
   );
 
   const edges = useMemo<Edge[]>(
@@ -138,14 +156,12 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
     if (!nodesFor(action.kind).some((def) => def.type === type)) return;
     const point = screenToFlowPosition({ x: event.clientX, y: event.clientY });
     const x = point.x - NODE_WIDTH / 2;
-    const y = point.y - NODE_HEIGHT / 2;
-    update((current) => {
-      const edgeId = nearestEdge(current, point);
-      return edgeId ? insertOnEdge(current, edgeId, type, x, y) : addNode(current, type, x, y);
-    });
+    const y = point.y - nodeHeight(type) / 2;
+    update((current) => placeNode(current, type, x, y, nearestEdge(current, point)));
   };
 
   return (
+    <>
     <ReactFlow
       nodes={nodes}
       edges={edges}
@@ -159,11 +175,19 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
       onDragOver={(event) => event.preventDefault()}
       onDrop={onDrop}
       colorMode={dark ? "dark" : "light"}
+      defaultEdgeOptions={EDGE_OPTIONS}
+      // Delete removes the selected node or line. Backspace is for typing, so it does nothing here.
+      deleteKeyCode="Delete"
       proOptions={{ hideAttribution: true }}
       fitView
+      fitViewOptions={{ maxZoom: 1, padding: 0.3 }}
     >
-      <Background />
+      <Background gap={20} size={1.2} />
       <Controls showInteractive={false} />
     </ReactFlow>
+    {configuring && action.kind === "externalService" && (
+      <ServiceConfigDialog project={project} service={action} onClose={() => setConfiguring(false)} />
+    )}
+    </>
   );
 }

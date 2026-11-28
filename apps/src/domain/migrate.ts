@@ -1,7 +1,10 @@
 import { lockedLast } from "./attributes";
 import { redactConnection } from "./database";
-import { defaultTls } from "./services";
+import { defaultAuth, defaultTls } from "./services";
 import { buildStaticEntity } from "./factories";
+import { newServiceFlow } from "./flow";
+import { PROTOCOLS_DEMO_ACTION, createProtocolsDemo } from "./protocols-demo";
+import { RESTFUL_DEMO_NAMES, createRestfulDemo, withRestfulHandler } from "./restful-demo";
 import { isVariableKind, type Attribute, type EntityElement, type ModelElement, type StaticRecord, type VariableElement } from "./model";
 import type { Project } from "./project";
 
@@ -98,6 +101,23 @@ export function upgradeProjects(projects: readonly Project[]): Project[] {
       );
     }
 
+    // The Invoice example has a service to try with Run. A copy saved before it existed gets it, and one saved
+    // with the first version (a service with no inputs of its own) gets the finished one in its place.
+    if (project.id === "invoice-api") {
+      const stale = elements.find((element) => element.kind === "externalService" && element.name === "RestfulApi" && element.inputs.length === 0);
+      if (stale || !elements.some((element) => element.name === "RestfulApi")) {
+        for (let at = elements.length - 1; at >= 0; at -= 1) {
+          if ((RESTFUL_DEMO_NAMES as readonly string[]).includes(elements[at].name)) elements.splice(at, 1);
+        }
+        elements.push(...createRestfulDemo());
+      }
+      // A place to try each of the other protocols, added once.
+      if (!elements.some((element) => element.name === PROTOCOLS_DEMO_ACTION)) elements.push(...createProtocolsDemo());
+      // And the way in from the API, to try Run from the top.
+      const handled = withRestfulHandler(elements);
+      elements.splice(0, elements.length, ...handled);
+    }
+
     const upgraded: Project = {
       ...project,
       ...(project.database ? { database: redactConnection(project.database) } : {}),
@@ -116,7 +136,8 @@ export function upgradeProjects(projects: readonly Project[]): Project[] {
         if (isVariableKind(element.kind)) return withValue(element as VariableElement);
         // Services saved before TLS settings existed start with plain TLS, which needs no certificate.
         if (element.kind === "externalService") {
-          return { ...element, tls: element.tls ?? defaultTls(), inputs: element.inputs ?? [], outputs: element.outputs ?? [], locals: element.locals ?? [] };
+          const flow = element.nodes?.length ? { nodes: element.nodes, edges: element.edges ?? [] } : newServiceFlow(element.protocol);
+          return { ...element, tls: element.tls ?? defaultTls(), auth: element.auth ?? defaultAuth(), inputs: element.inputs ?? [], outputs: element.outputs ?? [], locals: element.locals ?? [], ...flow };
         }
         if (element.kind === "exposedService") return { ...element, tls: element.tls ?? defaultTls() };
         return element;

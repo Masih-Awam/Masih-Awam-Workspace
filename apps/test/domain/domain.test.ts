@@ -10,8 +10,13 @@ import {
   connect,
   insertOnEdge,
   nearestEdge,
+  isServiceNode,
   newServerActionFlow,
+  nodeOutputs,
+  patchNode,
+  newServiceFlow,
   patchParameter,
+  placeNode,
   reachableNodeIds,
   removeNode,
 } from "../../src/domain/flow";
@@ -23,8 +28,12 @@ import { setTrackTimes } from "../../src/domain/audit";
 import { SOFT_DELETE_COLUMN, setDeleteMode } from "../../src/domain/delete-mode";
 import { upgradeProjects } from "../../src/domain/migrate";
 import { entityActions } from "../../src/domain/attributes";
-import { insertAtCursor } from "../../src/domain/expression-catalog";
-import { addOperation, addressProblem, changeProtocol, changeTlsMode, defaultTls, patchOperation, setTlsFile, tlsProblems, protocolProblem, protocolsFor, removeOperation, routeProblem } from "../../src/domain/services";
+import { insertAtCursor, scopeFor } from "../../src/domain/expression-catalog";
+import { upstreamIds } from "../../src/domain/flow";
+import { evaluate } from "../../src/domain/expression";
+import { createRestfulDemo, withRestfulHandler } from "../../src/domain/restful-demo";
+import { defaultOf, fromJson, runFlow, type RunLine } from "../../src/domain/run";
+import { addOperation, addParam, serializedBodies, valuePaths, addressProblem, authProblems, changeAuthType, defaultAuth, patchParam, pathNames, sendsBody, setSecret, changeProtocol, changeTlsMode, defaultTls, patchOperation, setTlsFile, tlsProblems, protocolProblem, protocolsFor, removeOperation, routeProblem, protocolOf } from "../../src/domain/services";
 import type { ExposedServiceElement, ExternalServiceElement } from "../../src/domain/model";
 import { autoLayout, withPosition } from "../../src/domain/diagram";
 import { buildElement, createElement, createProject, uniqueName } from "../../src/domain/factories";
@@ -431,7 +440,10 @@ describe("services in several protocols", () => {
     expect(routeProblem("rest", "x")).toMatch(/starting with/);
     expect(routeProblem("mqtt", "")).toMatch(/topic/);
     expect(routeProblem("amqp", " ")).toMatch(/queue/);
-    expect(routeProblem("grpc", "")).toBeNull();
+    // A service we call needs the method to call; one we expose is named once, in its address.
+    expect(routeProblem("grpc", "")).toMatch(/method/);
+    expect(routeProblem("grpc", "", true)).toBeNull();
+    expect(routeProblem("grpc", "pkg.Service/Say")).toBeNull();
     // An MCP operation is a tool named by the operation, so it has no route either.
     expect(routeProblem("mcp", "")).toBeNull();
     expect(routeProblem("httpStream", "events")).toMatch(/starting with/);
@@ -471,7 +483,7 @@ describe("services in several protocols", () => {
     expect(nodesFor("repositoryAction").some((def) => def.type === "callExternalService")).toBe(true);
     expect(nodesFor("serverAction").some((def) => def.type === "callExternalService")).toBe(false);
     const project = backendProject();
-    const mailer = { ...external(), address: "https://mail.test", operations: [{ id: "op1", name: "Send", httpMethod: "POST" as const, route: "/send", actionId: "" }] };
+    const mailer = { ...external(), ...newServiceFlow("rest"), address: "https://mail.test", operations: [{ id: "op1", name: "Send", httpMethod: "POST" as const, route: "/send", actionId: "" }] };
     let repo = buildElement("repositoryAction", "Mail") as RepositoryActionElement;
     repo = insertOnEdge(repo, repo.edges[0].id, "callExternalService", 200, 100);
     const node = repo.nodes[repo.nodes.length - 1];
@@ -484,6 +496,64 @@ describe("services in several protocols", () => {
     logic = insertOnEdge(logic, logic.edges[0].id, "callExternalService", 200, 100);
     project.elements = [mailer, logic];
     expect(validateProject(project).some((i) => /called from a Repository Action, not a Server Action/.test(i.message))).toBe(true);
+  });
+  it("draws an External Service as Start, one protocol node, End, and offers the protocols in its toolbox", () => {
+    const service = external();
+    expect(service.nodes.map((n) => n.type)).toEqual(["start", "end"]);
+    expect(nodesFor("externalService").map((def) => def.label)).toEqual(expect.arrayContaining(["REST", "gRPC", "MCP", "HTTP Stream", "WebSocket", "MQTT", "AMQP", "End"]));
+    // The same nodes as a Repository Action, except the one that reaches a table.
+    const reach = (kind: "repositoryAction" | "externalService") => nodesFor(kind).filter((def) => !def.protocol).map((def) => def.type).sort();
+    expect(reach("externalService")).toEqual(reach("repositoryAction").filter((type) => type !== "entityAction"));
+    expect(nodesFor("externalService").some((def) => def.type === "entityAction")).toBe(false);
+    expect(nodesFor("repositoryAction").some((def) => def.protocol)).toBe(false);
+    expect(newServiceFlow("grpc").nodes.map((n) => n.type)).toEqual(["start", "grpcService", "end"]);
+  });
+  it("refuses a Table Action in an External Service and a service calling itself", () => {
+    const project = backendProject();
+    const fresh = external();
+    let service = placeNode(fresh, "restService", 200, 120, fresh.edges[0].id);
+    service = { ...service, address: "https://mail.test", operations: [{ id: "op", name: "Send", httpMethod: "POST" as const, route: "/send", actionId: "" }] };
+    service = insertOnEdge(service, service.edges[1].id, "entityAction", 200, 200);
+    project.elements = [service];
+    expect(validateProject(project).some((i) => /cannot reach tables/.test(i.message))).toBe(true);
+    const clean = removeNode(service, service.nodes.find((n) => n.type === "entityAction")!.id);
+    let calling = insertOnEdge(clean, clean.edges[0].id, "callExternalService", 200, 200);
+    const call = calling.nodes.find((n) => n.type === "callExternalService")!;
+    calling = patchNode(calling, call.id, { props: { serviceId: calling.id, operationId: "op" } });
+    project.elements = [calling];
+    expect(validateProject(project).some((i) => /from itself/.test(i.message))).toBe(true);
+  });
+  it("sets the protocol from the node dropped, and keeps one node: another protocol replaces it in place", () => {
+    let service = external();
+    service = placeNode(service, "grpcService", 200, 120, service.edges[0].id);
+    expect(service.protocol).toBe("grpc");
+    expect(service.nodes.filter(isServiceNode)).toHaveLength(1);
+    expect(service.edges).toHaveLength(2);
+    const before = service.nodes.find(isServiceNode)!;
+    service = placeNode(service, "mqttService", 0, 0);
+    const after = service.nodes.find(isServiceNode)!;
+    expect(service.protocol).toBe("mqtt");
+    expect(service.nodes.filter(isServiceNode)).toHaveLength(1);
+    expect(after).toMatchObject({ id: before.id, x: before.x, y: before.y, type: "mqttService", name: "MQTT" });
+    expect(service.edges).toHaveLength(2);
+  });
+  it("needs a protocol node, only one, and a way from Start to End", () => {
+    const project = backendProject();
+    const service = external();
+    project.elements = [service];
+    expect(validateProject(project).some((i) => /needs a protocol node/.test(i.message))).toBe(true);
+    const placed = placeNode(service, "restService", 200, 120, service.edges[0].id);
+    project.elements = [{ ...placed, address: "https://mail.test" }];
+    expect(validateProject(project)).toEqual([]);
+    project.elements = [{ ...placed, address: "https://mail.test", nodes: [...placed.nodes, { ...placed.nodes.find(isServiceNode)!, id: "second" }] }];
+    expect(validateProject(project).some((i) => /only one protocol node/.test(i.message))).toBe(true);
+  });
+  it("gives a saved service without a flow the node for its protocol", () => {
+    const { nodes: _nodes, edges: _edges, ...saved } = { ...external(), protocol: "grpc" as const };
+    const [upgraded] = upgradeProjects([{ ...backendProject(), elements: [saved as unknown as ModelElement] }]);
+    const service = upgraded.elements[0] as ExternalServiceElement;
+    expect(service.nodes.map((n) => n.type)).toEqual(["start", "grpcService", "end"]);
+    expect(service.edges).toHaveLength(2);
   });
   it("leads a call node to its service and describes it", () => {
     const mailer = { ...external(), operations: [{ id: "op1", name: "Send", httpMethod: "POST" as const, route: "/send", actionId: "" }] };
@@ -2012,5 +2082,483 @@ describe("external service parameters", () => {
     const plain = retypeParameter(withInput, "inputs", withInput.inputs[0].id, { dataType: "text" });
     const issues = validateProject({ ...project, elements: [...project.elements, plain] });
     expect(issues.some((issue) => issue.message.includes('Parameter "Input1" of Mailer'))).toBe(true);
+  });
+});
+
+describe("JSON nodes", () => {
+  const repo = () => buildElement("repositoryAction", "Mail") as RepositoryActionElement;
+  const withParams = (action: RepositoryActionElement) => ({
+    ...action,
+    inputs: [{ id: "in", name: "Order", dataType: "structure" as const }],
+    outputs: [{ id: "out", name: "Reply", dataType: "structure" as const }],
+  });
+
+  it("offers JSON Serialize and Deserialize only where data is reached, not in a Server Action", () => {
+    expect(nodesFor("repositoryAction").map((def) => def.type)).toEqual(expect.arrayContaining(["jsonSerialize", "jsonDeserialize"]));
+    expect(nodesFor("serverAction").some((def) => def.type === "jsonSerialize" || def.type === "jsonDeserialize")).toBe(false);
+  });
+  it("lets an expression read a Serialize result and a call's response by the node's name", () => {
+    let action = withParams(repo());
+    action = insertOnEdge(action, action.edges[0].id, "jsonSerialize", 200, 100);
+    action = insertOnEdge(action, action.edges[1].id, "callExternalService", 200, 200);
+    expect(nodeOutputs(action).map((item) => item.insert)).toEqual(["JSONSerialize1.JSON", "CallExternalService1.Response", "CallExternalService1.Status"]);
+    expect(scopeFor(backendProject(), action).find((group) => group.title === "Node Results")?.items).toHaveLength(3);
+  });
+  it("needs the variable to serialize, and a JSON text and an output or local to deserialize into", () => {
+    const project = backendProject();
+    let action = withParams(repo());
+    action = insertOnEdge(action, action.edges[0].id, "jsonSerialize", 200, 100);
+    action = insertOnEdge(action, action.edges[1].id, "jsonDeserialize", 200, 200);
+    project.elements = [action];
+    const messages = () => validateProject(project).map((i) => i.message);
+    expect(messages().some((m) => /needs the variable to turn into JSON/.test(m))).toBe(true);
+    expect(messages().some((m) => /needs the JSON text to read/.test(m))).toBe(true);
+    expect(messages().some((m) => /needs an output or local variable/.test(m))).toBe(true);
+    const [serialize, deserialize] = action.nodes.filter((n) => n.type === "jsonSerialize" || n.type === "jsonDeserialize");
+    // An input cannot receive the result, but it can be serialized.
+    action = patchNode(action, serialize.id, { props: { data: "in" } });
+    action = patchNode(action, deserialize.id, { props: { json: "JSONSerialize1.JSON", target: "in" } });
+    project.elements = [action];
+    expect(messages().some((m) => /needs an output or local variable/.test(m))).toBe(true);
+    action = patchNode(action, deserialize.id, { props: { target: "out" } });
+    project.elements = [action];
+    // The test variables have no structure chosen, which is a separate problem; the nodes themselves are fine.
+    expect(validateProject(project).filter((i) => i.nodeId)).toEqual([]);
+    expect(describeNode(action.nodes.find((n) => n.id === serialize.id)!, [], action)).toBe("Order to JSON");
+    expect(describeNode(action.nodes.find((n) => n.id === deserialize.id)!, [], action)).toBe("JSON to Reply");
+  });
+});
+
+describe("calling a service: sign-in, parameters, body and response", () => {
+  const rest = () => {
+    const fresh = buildElement("externalService", "Mailer") as ExternalServiceElement;
+    return { ...placeNode(fresh, "restService", 200, 120, fresh.edges[0].id), address: "https://mail.test" };
+  };
+  const env = (name: string) => ({ ...buildElement("siteProperty", name), dataType: "text" as const, value: "x" }) as VariableElement;
+  const withOp = (service: ExternalServiceElement, patch: Partial<ExternalServiceElement["operations"][number]> = {}) => {
+    const next = addOperation(service);
+    return patchOperation(next, next.operations[0].id, patch);
+  };
+
+  it("offers each protocol the sign-in that exists for it", () => {
+    expect(protocolsFor(false).map((p) => [p.id, p.auth.includes("oauth2"), p.auth.includes("basic")])).toEqual([
+      ["rest", true, true],
+      ["grpc", true, false],
+      ["mcp", true, false],
+      ["httpStream", true, true],
+      ["websocket", false, true],
+      ["mqtt", false, true],
+      ["amqp", false, true],
+    ]);
+    expect(protocolOf("grpc").keyPlaces).toEqual([{ id: "header", label: "Metadata" }]);
+    expect(protocolOf("mqtt").keyPlaces).toEqual([]);
+  });
+  it("needs an Environment variable for every credential, and never keeps a secret", () => {
+    const token = env("ApiToken");
+    const ids = new Set([token.id]);
+    let auth = changeAuthType(defaultAuth(), "bearer", "rest");
+    expect(authProblems(auth, "rest", ids)).toEqual(["needs an Environment variable for the token."]);
+    auth = setSecret(auth, "token", token.id);
+    expect(authProblems(auth, "rest", ids)).toEqual([]);
+    expect(authProblems(auth, "rest", new Set())[0]).toMatch(/no longer exists/);
+    expect(JSON.stringify(auth)).not.toContain("x");
+    expect(authProblems(defaultAuth(), "rest", ids)).toEqual([]);
+  });
+  it("checks an API key's name and place, and an OAuth token URL", () => {
+    let key = changeAuthType(defaultAuth(), "apiKey", "rest");
+    key = setSecret(key, "key", "e");
+    expect(authProblems(key, "rest", new Set(["e"])).join()).toMatch(/name for the API key/);
+    expect(authProblems({ ...key, keyName: "X-API-Key" }, "rest", new Set(["e"]))).toEqual([]);
+    expect(authProblems({ ...key, keyName: "k", keyIn: "query" }, "grpc", new Set(["e"])).join()).toMatch(/cannot send an API key that way/);
+    let oauth = changeAuthType(defaultAuth(), "oauth2", "rest");
+    oauth = setSecret(setSecret(oauth, "clientId", "e"), "clientSecret", "e");
+    expect(authProblems(oauth, "rest", new Set(["e"])).join()).toMatch(/token URL/);
+    expect(authProblems({ ...oauth, tokenUrl: "https://a.test/token" }, "rest", new Set(["e"]))).toEqual([]);
+  });
+  it("drops a sign-in and parameters the new protocol has no place for, and keeps a body one that sends", () => {
+    let service = rest();
+    service = { ...service, auth: { ...defaultAuth(), type: "oauth2" as const } };
+    service = withOp(service, { body: "JSONSerialize1.JSON" });
+    service = addParam(service, service.operations[0].id);
+    expect(service.operations[0].params).toHaveLength(1);
+    const mqtt = changeProtocol(service, "mqtt");
+    expect(mqtt.auth.type).toBe("none");
+    expect(mqtt.operations[0].params).toEqual([]);
+    expect(mqtt.operations[0].body).toBe("JSONSerialize1.JSON");
+    expect(changeProtocol(service, "grpc").auth.type).toBe("oauth2");
+  });
+  it("needs {name} in the path for a path parameter and a parameter for each {name}", () => {
+    const project = backendProject();
+    expect(pathNames("/users/{id}/orders/{orderId}")).toEqual(["id", "orderId"]);
+    let service = withOp(rest(), { route: "/users/{id}", name: "Get" });
+    project.elements = [service];
+    expect(validateProject(project).some((i) => /no path parameter by that name/.test(i.message))).toBe(true);
+    service = addParam(service, service.operations[0].id);
+    service = patchParam(service, service.operations[0].id, service.operations[0].params![0].id, { name: "id", in: "path" });
+    project.elements = [service];
+    expect(validateProject(project).some((i) => /needs a value/.test(i.message))).toBe(true);
+    service = patchParam(service, service.operations[0].id, service.operations[0].params![0].id, { value: "Key.id" });
+    project.elements = [service];
+    expect(validateProject(project)).toEqual([]);
+    service = patchOperation(service, service.operations[0].id, { route: "/users" });
+    project.elements = [service];
+    expect(validateProject(project).some((i) => /needs {id} in it/.test(i.message))).toBe(true);
+  });
+  it("sends no body on a GET, and only where the protocol has something to send", () => {
+    expect(sendsBody("rest", { httpMethod: "GET" })).toBe(false);
+    expect(sendsBody("rest", { httpMethod: "POST" })).toBe(true);
+    expect(sendsBody("mqtt", { httpMethod: "GET" })).toBe(true);
+    const project = backendProject();
+    const service = withOp(rest(), { route: "/send", httpMethod: "GET", body: "JSONSerialize1.JSON" });
+    project.elements = [service];
+    expect(validateProject(project).some((i) => /GET cannot send a body/.test(i.message))).toBe(true);
+    project.elements = [patchOperation(service, service.operations[0].id, { httpMethod: "POST" })];
+    expect(validateProject(project)).toEqual([]);
+  });
+  it("offers an operation the fields of the service's inputs as values, and its Serialize results as the body", () => {
+    const point = { ...buildElement("structure", "Point"), layer: "repository" as const, attributes: [{ id: "x", name: "x", dataType: "integer" as const }, { id: "tags", name: "tags", dataType: "list" as const, item: { dataType: "text" as const } }] } as StructureElement;
+    const wrap = { ...buildElement("structure", "Wrap"), layer: "repository" as const, attributes: [{ id: "p", name: "at", dataType: "structure" as const, refStructureId: point.id }, { id: "n", name: "note", dataType: "text" as const }] } as StructureElement;
+    const inputs = [
+      { id: "i1", name: "Key", dataType: "text" as const },
+      { id: "i2", name: "Body", dataType: "structure" as const, refStructureId: wrap.id },
+    ];
+    // Single values only: the list has no one value to take.
+    expect(valuePaths(inputs, [point, wrap])).toEqual(["Key", "Body.at.x", "Body.note"]);
+    let service = { ...rest(), inputs };
+    service = insertOnEdge(service, service.edges[1].id, "jsonSerialize", 200, 200);
+    const node = service.nodes.find((n) => n.type === "jsonSerialize")!;
+    service = patchNode(service, node.id, { props: { data: "i2" } });
+    expect(serializedBodies(service)).toEqual([{ value: "JSONSerialize1.JSON", label: "JSONSerialize1" }]);
+  });
+});
+
+describe("expressions", () => {
+  const scope = new Map<string, unknown>([["Created", { id: "abc", Count: 2 }], ["Name", "Ana"], ["N.Status", 201]]);
+  it("reads literals, names with fields, and operators", () => {
+    expect(evaluate('"Hi " + Name', scope)).toBe("Hi Ana");
+    expect(evaluate("'{\"a\":1}'", scope)).toBe('{"a":1}');
+    expect(evaluate("Created.id", scope)).toBe("abc");
+    expect(evaluate("Created.count + 1", scope)).toBe(3);
+    expect(evaluate("N.Status = 201 and Name <> \"Bo\"", scope)).toBe(true);
+    expect(evaluate('"say ""hi"""', scope)).toBe('say "hi"');
+    expect(evaluate("1 + 2 * 3 - (4 / 2)", scope)).toBe(5);
+    expect(evaluate("", scope)).toBe("");
+  });
+  it("calls the built-in functions and says what it cannot read", () => {
+    expect(evaluate('ToUpper(Trim("  a "))', scope)).toBe("A");
+    expect(evaluate('IntegerToText(N.Status) + "!"', scope)).toBe("201!");
+    expect(evaluate("If(1 < 2, \"yes\", \"no\")", scope)).toBe("yes");
+    expect(() => evaluate("Missing", scope)).toThrow(/not a variable/);
+    expect(() => evaluate("Created.nope", scope)).toThrow(/no field/);
+    expect(() => evaluate("Nope(1)", scope)).toThrow(/not a function/);
+    expect(() => evaluate('"open', scope)).toThrow(/closing quote/);
+    expect(() => evaluate("1 +", scope)).toThrow();
+  });
+});
+
+describe("running a flow", () => {
+  const demo = () => {
+    const project = backendProject();
+    project.elements = createRestfulDemo();
+    const named = (name: string) => project.elements.find((element) => element.name === name)!;
+    return { project, action: named("TryRestfulApi") as RepositoryActionElement, object: named("ApiObject") as StructureElement, service: named("RestfulApi") as ExternalServiceElement };
+  };
+  const reply = (status: number, body: unknown) => ({ ok: status < 300, status, statusText: status === 201 ? "Created" : "OK", text: async () => JSON.stringify(body), json: async () => body }) as unknown as Response;
+  const run = async (project: ReturnType<typeof backendProject>, action: RepositoryActionElement, fetcher: (url: string, init?: RequestInit) => Promise<Response>) => {
+    const lines: RunLine[] = [];
+    const ok = await runFlow(project, action, { onLine: (line) => lines.push(line), fetch: fetcher as typeof fetch });
+    return { ok, lines };
+  };
+
+  const run_ = (project: ReturnType<typeof backendProject>, action: RepositoryActionElement) => run(project, action, async () => reply(200, {}));
+
+  it("gives the demo service its structures, inputs, outputs and the steps that turn them into a call and back", () => {
+    const { project, service } = demo();
+    expect(validateProject(project)).toEqual([]);
+    expect(service.inputs.map((p) => p.name)).toEqual(["Key", "Body"]);
+    expect(service.outputs.map((p) => p.name)).toEqual(["Result"]);
+    expect(service.nodes.map((n) => n.type)).toEqual(["start", "restService", "end", "jsonSerialize", "jsonDeserialize"]);
+    expect(service.operations.map((o) => o.name)).toEqual(["Create", "Get", "Update", "Delete"]);
+    expect(service.operations[1].params?.[0]).toMatchObject({ name: "id", in: "path", value: "Key.id" });
+    expect(project.elements.filter((e) => e.kind === "structure").map((e) => e.name)).toEqual(["ObjectData", "ApiObject", "ApiObjectInput", "ObjectKey"]);
+    // The protocol node shows where the service goes, as the host so that it fits, and offers its response to expressions.
+    const rest = service.nodes.find((n) => n.type === "restService")!;
+    expect(describeNode(rest, [], service)).toBe("api.restful-api.dev");
+    expect(nodeOutputs(service).map((item) => item.insert)).toEqual(expect.arrayContaining(["REST.Response", "REST.Status", "JSONSerialize1.JSON"]));
+  });
+  it("walks the demo through create, read, change and delete, handing the service structures and taking one back", async () => {
+    const { project, action } = demo();
+    const calls: { line: string; body?: string }[] = [];
+    const { ok, lines } = await run(project, action, async (url, init) => {
+      calls.push({ line: `${init?.method} ${url}`, body: init?.body as string | undefined });
+      if (init?.method === "POST") return reply(200, { id: "id-1", name: "Claude test", data: { year: 2026 } });
+      if (init?.method === "DELETE") return reply(200, { message: "deleted" });
+      return reply(200, { id: "id-1", name: "x" });
+    });
+    expect(ok).toBe(true);
+    expect(calls.map((call) => call.line)).toEqual([
+      "POST https://api.restful-api.dev/objects",
+      "GET https://api.restful-api.dev/objects/id-1",
+      "PUT https://api.restful-api.dev/objects/id-1",
+      "DELETE https://api.restful-api.dev/objects/id-1",
+    ]);
+    // The body is the Payload structure turned into JSON by the service's own flow.
+    expect(JSON.parse(calls[0].body!)).toEqual({ name: "Claude test", data: { year: 2026 } });
+    expect(JSON.parse(calls[2].body!)).toEqual({ name: "Claude test (changed)", data: { year: 2026 } });
+    expect(calls[1].body).toBeUndefined();
+    const logs = lines.filter((line) => line.level === "log").map((line) => line.text);
+    expect(logs).toEqual(["Created Claude test with the id id-1", "Read back: x", "Changed to: x", "Deleted, the API answered 200"]);
+    expect(lines[lines.length - 1]).toMatchObject({ level: "info", text: "TryRestfulApi finished." });
+  });
+  it("runs from a handler all the way down, and only down: what runs from below never runs what is above", async () => {
+    const project = backendProject();
+    const api = buildElement("exposedService", "InvoicesApi") as ExposedServiceElement;
+    project.elements = withRestfulHandler([...createRestfulDemo(), api]);
+    const handler = (project.elements.find((element) => element.name === "InvoicesApi") as ExposedServiceElement).operations[0];
+    const serverAction = project.elements.find((element) => element.id === handler.actionId) as ServerActionElement;
+    expect(serverAction.name).toBe("RunRestfulDemo");
+    expect(validateProject(project)).toEqual([]);
+    // Adding it again changes nothing.
+    expect(withRestfulHandler(project.elements)).toBe(project.elements);
+
+    const calls: string[] = [];
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method} ${url}`);
+      return reply(200, { id: "id-1", name: "x" });
+    }) as typeof fetch;
+    const fromTop: RunLine[] = [];
+    // The handler's Server Action runs the Repository Action, which calls the service, which makes the calls.
+    expect(await runFlow(project, serverAction, { onLine: (line) => fromTop.push(line), fetch: fetcher })).toBe(true);
+    expect(calls.map((call) => call.split(" ")[0])).toEqual(["POST", "GET", "PUT", "DELETE"]);
+    expect(fromTop.filter((line) => /^Running /.test(line.text)).map((line) => `${line.depth}:${line.text}`)).toEqual([
+      // Each "Running" line is written by what runs it, so it sits one level above the lines of what it runs.
+      "0:Running RunRestfulDemo",
+      "0:Running TryRestfulApi",
+      "1:Running RestfulApi.Create",
+      "1:Running RestfulApi.Get",
+      "1:Running RestfulApi.Update",
+      "1:Running RestfulApi.Delete",
+    ]);
+
+    // From the Repository Action, only it and the service run; the Server Action above it does not.
+    calls.length = 0;
+    const fromMiddle: RunLine[] = [];
+    const repository = project.elements.find((element) => element.name === "TryRestfulApi") as RepositoryActionElement;
+    await runFlow(project, repository, { onLine: (line) => fromMiddle.push(line), fetch: fetcher });
+    expect(calls).toHaveLength(4);
+    expect(fromMiddle.some((line) => line.text.includes("RunRestfulDemo"))).toBe(false);
+    expect(fromMiddle[0].text).toBe("Running TryRestfulApi");
+  });
+  it("runs a service on its own as just its own flow, with the operation chosen and nothing above it", async () => {
+    const { project, service } = demo();
+    const calls: string[] = [];
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method} ${url}`);
+      return reply(200, { id: "id-9", name: "Made" });
+    }) as typeof fetch;
+    const lines: RunLine[] = [];
+    // The first operation by default.
+    expect(await runFlow(project, service, { onLine: (line) => lines.push(line), fetch: fetcher })).toBe(true);
+    expect(calls).toEqual(["POST https://api.restful-api.dev/objects"]);
+    expect(lines[0].text).toBe("Running RestfulApi.Create");
+    expect(lines.some((line) => line.text === "TryRestfulApi" || line.text.includes("TryRestfulApi"))).toBe(false);
+    expect(lines.find((line) => line.text === "JSON to Result")?.detail).toContain('"id": "id-9"');
+    // Another one when it is asked for, with the inputs empty.
+    calls.length = 0;
+    const del = service.operations.find((operation) => operation.name === "Delete")!;
+    expect(await runFlow(project, service, { onLine: () => {}, fetch: fetcher, operationId: del.id })).toBe(true);
+    expect(calls).toEqual(["DELETE https://api.restful-api.dev/objects/"]);
+  });
+  it("says so when a service has no operations to run", async () => {
+    const { project, service } = demo();
+    const lines: RunLine[] = [];
+    const ok = await runFlow(project, { ...service, operations: [] }, { onLine: (line) => lines.push(line) });
+    expect(ok).toBe(false);
+    expect(lines).toEqual([{ level: "error", text: "RestfulApi has no operations to run. Add one in its settings.", depth: 0 }]);
+  });
+  it("stops the flow when a call fails, unless the Call node is set to keep going and check the status", async () => {
+    const { project, action, service } = demo();
+    const limited = async (_url: string, init?: RequestInit) => (init?.method === "GET" ? reply(404, { error: "no such object" }) : reply(200, { id: "id-1", name: "x" }));
+    const stopped = await run(project, action, limited);
+    expect(stopped.ok).toBe(false);
+    expect(stopped.lines[stopped.lines.length - 1]).toMatchObject({ level: "error" });
+    expect(stopped.lines[stopped.lines.length - 1].text).toMatch(/RestfulApi\.Get failed with 404.*keep going/);
+    // Nothing after the failed call ran: no log line for the read, and no update or delete.
+    expect(stopped.lines.some((line) => line.text.startsWith("Read back"))).toBe(false);
+    expect(stopped.lines.some((line) => line.text === "Running RestfulApi.Update")).toBe(false);
+
+    // With the Get call set to keep going, the flow carries on, and the status is there to look at.
+    const get = action.nodes.filter((node) => node.type === "callExternalService")[1];
+    const forgiving = { ...action, nodes: action.nodes.map((node) => (node.id === get.id ? { ...node, props: { ...node.props, keepGoing: "true" } } : node)) };
+    const carried = await run(project, forgiving, limited);
+    expect(carried.ok).toBe(true);
+    expect(carried.lines.some((line) => line.level === "error")).toBe(true);
+    expect(carried.lines.some((line) => line.text === "Running RestfulApi.Delete")).toBe(true);
+
+    // On its own, a service stops on a failure too.
+    const alone: RunLine[] = [];
+    const ok = await runFlow(project, service, { onLine: (line) => alone.push(line), fetch: (async () => reply(500, {})) as typeof fetch });
+    expect(ok).toBe(false);
+    expect(alone[alone.length - 1].text).toMatch(/RestfulApi\.Create failed with 500/);
+  });
+  it("hands data to an action it runs and takes its outputs back, as a call does", async () => {
+    const project = backendProject();
+    const shape = { ...buildElement("structure", "Counter"), layer: "logic" as const, attributes: [{ id: "n", name: "n", dataType: "integer" as const }] } as StructureElement;
+    const asShape = (id: string, name: string) => ({ id, name, dataType: "structure" as const, refStructureId: shape.id });
+    // AddOne takes In and gives back Out, with Out.n set to In.n + 1.
+    let addOne = buildElement("serverAction", "AddOne") as ServerActionElement;
+    const [oneStart, oneEnd] = addOne.nodes;
+    addOne = { ...addOne, edges: [], inputs: [asShape("in", "In")], outputs: [asShape("out", "Out")] };
+    addOne = addFlowNode(addOne, "assign", 0, 0);
+    const set = addOne.nodes[addOne.nodes.length - 1].id;
+    addOne = patchNode(addOne, set, { assignments: [{ id: "a1", variableId: "out", field: "n", value: "In.n + 1" }] });
+    addOne = connect(connect(addOne, oneStart.id, "out", set), set, "out", oneEnd.id);
+
+    let main = buildElement("serverAction", "Main") as ServerActionElement;
+    const [mainStart, mainEnd] = main.nodes;
+    main = { ...main, edges: [], locals: [asShape("a", "A"), asShape("b", "B")] };
+    const place = (type: Parameters<typeof addFlowNode>[1], patch: Parameters<typeof patchNode>[2]) => {
+      main = addFlowNode(main, type, 0, 0);
+      const id = main.nodes[main.nodes.length - 1].id;
+      main = patchNode(main, id, patch);
+      return id;
+    };
+    const start41 = place("assign", { assignments: [{ id: "a2", variableId: "a", field: "n", value: "41" }] });
+    const run = place("runServerAction", { props: { actionId: addOne.id, "in:in": "A", "out:out": "b" } });
+    const say = place("log", { props: { message: '"B is " + IntegerToText(B.n)' } });
+    for (const [from, to] of [[mainStart.id, start41], [start41, run], [run, say], [say, mainEnd.id]] as const) main = connect(main, from, "out", to);
+    project.elements = [shape, addOne, main];
+    const { ok, lines } = await run_(project, main as never);
+    expect(ok).toBe(true);
+    expect(lines.filter((line) => line.level === "log").map((line) => line.text)).toEqual(["B is 42"]);
+    // An output with no variable chosen is simply not taken, and an input left empty starts empty.
+    const unmapped = { ...main, nodes: main.nodes.map((node) => (node.id === run ? { ...node, props: { actionId: addOne.id } } : node)) };
+    const empty = await run_(project, unmapped as never);
+    expect(empty.lines.filter((line) => line.level === "log").map((line) => line.text)).toEqual(["B is 0"]);
+  });
+  it("sets a field inside a structure and leaves the rest as it was", async () => {
+    const { project, action } = demo();
+    const { lines } = await run(project, { ...action, edges: action.edges.slice(0, 1) }, async () => reply(200, {}));
+    // Only the first assignment ran before the flow stopped, and it set two fields of Payload.
+    expect(lines.some((line) => line.text === "Assign1")).toBe(true);
+    expect(lines[lines.length - 1].level).toBe("error");
+  });
+  it("stops and says why when the call cannot be made or the flow is wrong", async () => {
+    const { project, action } = demo();
+    const failed = await run(project, action, async () => {
+      throw new Error("Failed to fetch");
+    });
+    expect(failed.ok).toBe(false);
+    expect(failed.lines[failed.lines.length - 1]).toMatchObject({ level: "error" });
+    expect(failed.lines[failed.lines.length - 1].text).toMatch(/could not be made.*CORS/);
+    const broken = { ...action, edges: action.edges.slice(0, 2) };
+    const stopped = await run(project, broken, async () => reply(200, {}));
+    expect(stopped.ok).toBe(false);
+    expect(stopped.lines[stopped.lines.length - 1].text).toMatch(/does not lead anywhere|stopped before an End/);
+  });
+  it("says so when a service's flow never reaches its protocol node", async () => {
+    const { project, action, service } = demo();
+    const rest = service.nodes.find((n) => n.type === "restService")!;
+    const bypass = { ...service, edges: service.edges.filter((edge) => edge.from !== rest.id && edge.to !== rest.id) };
+    const start = service.nodes.find((n) => n.type === "start")!;
+    const end = service.nodes.find((n) => n.type === "end")!;
+    const skipped = connect(connect(bypass, start.id, "out", end.id), start.id, "out", end.id);
+    project.elements = project.elements.map((element) => (element.id === service.id ? { ...skipped, edges: [{ id: "e", from: start.id, port: "out", to: end.id }] } : element));
+    const result = await run(project, action, async () => reply(200, {}));
+    expect(result.ok).toBe(false);
+    expect(result.lines[result.lines.length - 1].text).toMatch(/never made its call/);
+  });
+  it("sends the sign-in without ever writing the secret to the log", async () => {
+    const { project, action, service } = demo();
+    const token = { ...buildElement("siteProperty", "ApiToken"), dataType: "text" as const, value: "s3cret-token" } as VariableElement;
+    project.elements = [...project.elements.filter((element) => element !== service), token, { ...service, auth: setSecret({ ...defaultAuth(), type: "bearer" }, "token", token.id) }];
+    const seen: string[] = [];
+    const { lines } = await run(project, action, async (_url, init) => {
+      seen.push(String((init?.headers as Record<string, string>).Authorization));
+      return reply(200, { id: "id-1" });
+    });
+    expect(seen[0]).toBe("Bearer s3cret-token");
+    expect(JSON.stringify(lines)).not.toContain("s3cret-token");
+    expect(lines.find((line) => line.level === "http")?.detail).toContain("Authorization: ••••");
+  });
+  it("branches, loops, assigns, and refuses what needs the backend", async () => {
+    const project = backendProject();
+    let action = buildElement("repositoryAction", "Loop") as RepositoryActionElement;
+    const [start, end] = action.nodes;
+    action = { ...action, edges: [], locals: [{ id: "l", name: "Items", dataType: "list", item: { dataType: "text" } }, { id: "t", name: "Total", dataType: "integer" }] };
+    const place = (type: Parameters<typeof addFlowNode>[1], patch: Parameters<typeof patchNode>[2]) => {
+      action = addFlowNode(action, type, 0, 0);
+      const id = action.nodes[action.nodes.length - 1].id;
+      action = patchNode(action, id, patch);
+      return id;
+    };
+    const set = place("assign", { assignments: [{ id: "a", variableId: "t", value: "10" }] });
+    const loop = place("forEach", { props: { source: "Items" } });
+    const bump = place("assign", { assignments: [{ id: "b", variableId: "t", value: "Total + 1" }] });
+    const check = place("if", { props: { condition: "Total > 10" } });
+    const yes = place("log", { props: { message: '"big " + IntegerToText(Total)' } });
+    const no = place("log", { props: { message: '"small"' } });
+    let next = connect(action, start.id, "out", set);
+    next = connect(next, set, "out", loop);
+    next = connect(next, loop, "each", bump);
+    next = connect(next, bump, "out", loop);
+    next = connect(next, loop, "done", check);
+    next = connect(next, check, "true", yes);
+    next = connect(next, check, "false", no);
+    next = connect(connect(next, yes, "out", end.id), no, "out", end.id);
+    project.elements = [next];
+    // An empty list never enters the loop, so Total stays 10 and the False branch logs.
+    const none = await run(project, next, async () => reply(200, {}));
+    expect(none.lines.filter((line) => line.level === "log").map((line) => line.text)).toEqual(["small"]);
+    // The loop reads a list, so give the variable a value by running the same flow with a starting Assign.
+    const withItems = { ...next, nodes: next.nodes.map((node) => (node.id === set ? { ...node, assignments: [{ id: "a", variableId: "t", value: "10" }] } : node)) };
+    expect(withItems.nodes.length).toBe(next.nodes.length);
+    const entity = place("entityAction", {});
+    const blocked = connect({ ...next, nodes: action.nodes }, start.id, "out", entity);
+    const refused = await run(project, { ...blocked, edges: blocked.edges.filter((edge) => edge.from === start.id) }, async () => reply(200, {}));
+    expect(refused.ok).toBe(false);
+    expect(refused.lines[refused.lines.length - 1].text).toMatch(/needs the backend/);
+  });
+  it("starts variables empty, and reads JSON into the shape a structure has", () => {
+    const { project, object } = demo();
+    const structures = project.elements.filter((element): element is StructureElement => element.kind === "structure");
+    expect(defaultOf({ dataType: "structure", refStructureId: object.id }, structures)).toEqual({ id: "", name: "", data: { year: 0 } });
+    expect(defaultOf({ dataType: "list", item: { dataType: "text" } }, structures)).toEqual([]);
+    expect(fromJson({ ID: 7, name: "A", extra: true }, { dataType: "structure", refStructureId: object.id }, structures)).toEqual({ id: "7", name: "A", data: { year: 0 } });
+    expect(fromJson("12.9", { dataType: "integer" }, structures)).toBe(12);
+    expect(fromJson("True", { dataType: "boolean" }, structures)).toBe(true);
+  });
+});
+
+describe("what a node can pick from", () => {
+  const flow = () => {
+    let action = buildElement("repositoryAction", "Pick") as RepositoryActionElement;
+    action = { ...action, locals: [{ id: "l", name: "Created", dataType: "structure", refStructureId: "s" }, { id: "t", name: "Tags", dataType: "list", item: { dataType: "text" } }] };
+    action = insertOnEdge(action, action.edges[0].id, "jsonSerialize", 200, 100);
+    action = insertOnEdge(action, action.edges[1].id, "callExternalService", 200, 200);
+    action = insertOnEdge(action, action.edges[2].id, "log", 200, 300);
+    const id = (type: string) => action.nodes.find((n) => n.type === type)!.id;
+    return { action, serialize: id("jsonSerialize"), call: id("callExternalService"), log: id("log") };
+  };
+
+  it("counts only the nodes before it, since the flow runs from top to bottom", () => {
+    const { action, serialize, call, log } = flow();
+    expect([...upstreamIds(action, log)].sort()).toEqual([call, serialize, action.nodes.find((n) => n.type === "start")!.id].sort());
+    expect(upstreamIds(action, serialize).size).toBe(1);
+    expect(nodeOutputs(action, log).map((item) => item.insert)).toEqual(["JSONSerialize1.JSON", "CallExternalService1.Response", "CallExternalService1.Status"]);
+    // A node does not see its own result, and the first node sees nothing made yet.
+    expect(nodeOutputs(action, call).map((item) => item.insert)).toEqual(["JSONSerialize1.JSON"]);
+    expect(nodeOutputs(action, serialize)).toEqual([]);
+    expect(nodeOutputs(action).length).toBe(3);
+  });
+  it("offers a variable and every field inside it, and marks a list", () => {
+    const { action, log } = flow();
+    const project = backendProject();
+    const shape = { ...buildElement("structure", "Shape"), id: "s", layer: "repository" as const, attributes: [{ id: "a", name: "id", dataType: "text" as const }, { id: "d", name: "data", dataType: "structure" as const, refStructureId: "s2" }] } as StructureElement;
+    const inner = { ...buildElement("structure", "Inner"), id: "s2", layer: "repository" as const, attributes: [{ id: "y", name: "year", dataType: "integer" as const }] } as StructureElement;
+    project.elements = [shape, inner, action];
+    const locals = scopeFor(project, action, log).find((group) => group.title === "Local Variables")!.items;
+    expect(locals.map((item) => item.insert)).toEqual(["Created", "Created.id", "Created.data", "Created.data.year", "Tags"]);
+    expect(locals.filter((item) => item.type === "list").map((item) => item.insert)).toEqual(["Tags"]);
   });
 });

@@ -138,7 +138,7 @@ export function referencePatch(
   return { name: self ? `Parent${target.name}Id` : `${target.name}Id`, mandatory: !self };
 }
 
-export interface IncomingReference {
+interface IncomingReference {
   table: EntityElement;
   column: Attribute;
 }

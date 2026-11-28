@@ -176,7 +176,13 @@ export const useProjectsStore = create<ProjectsState>()(
     }),
     {
       name: "mawam.projects",
-      version: 23,
+      // 24: an External Service is a flow, so saved ones get Start, a protocol node and End.
+      // 25: an External Service says how it signs in, so saved ones start with no authentication.
+      // 26: the Invoice example gained the RestfulApi service and a flow to try it in the Debugger.
+      // 27: a service has its own inputs, outputs and serialize/deserialize steps, and a call hands it structures.
+      // 28: the Invoice example has an API operation that runs the RestfulApi demo from the top.
+      // 29: the Invoice example has a service for each protocol and an action that tries them from the browser.
+      version: 29,
       // Older versions stored elements in shapes that no longer match; start over from the seed.
       migrate: (persisted, version) => {
         // Versions up to 22 kept parameters and variables of any type. Now they are structures, which older

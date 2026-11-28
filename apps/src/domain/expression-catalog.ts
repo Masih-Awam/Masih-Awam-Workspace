@@ -1,13 +1,17 @@
 import type { Project } from "./project";
-import type { FlowElement } from "./model";
+import { nodeOutputs } from "./flow";
+import type { FlowElement, Parameter, StructureElement } from "./model";
+import { structuresIn } from "./types";
 
 export interface CatalogItem {
   label: string;
   /** Text inserted into the expression. */
   insert: string;
+  /** What it holds, when that is known: a list, text, a number, or the record a loop is on. */
+  type?: "list" | "text" | "number" | "item";
 }
 
-export interface CatalogGroup {
+interface CatalogGroup {
   title: string;
   items: CatalogItem[];
 }
@@ -56,33 +60,46 @@ export const BUILT_IN_FUNCTIONS: readonly CatalogGroup[] = [
   },
 ];
 
-export const OPERATORS: readonly CatalogItem[] = [
-  "+", "-", "*", "/", "=", "<>", "<", ">", "<=", ">=", "and", "or", "not",
-].map((operator) => ({ label: operator, insert: ` ${operator} ` }));
-
 export interface ScopeGroup {
   title: string;
   items: CatalogItem[];
 }
 
-const names = (list: readonly { name: string }[]): CatalogItem[] =>
-  list.map((entry) => ({ label: entry.name, insert: entry.name }));
+type Typed = Pick<Parameter, "name" | "dataType" | "refStructureId">;
 
-/** What an expression inside a Server or Repository Action can refer to. */
-export function scopeFor(project: Project, action: FlowElement | null): ScopeGroup[] {
+/** A variable and, for a structure, every field inside it as a path: Created, Created.id, Created.data.year. */
+function dataItems(list: readonly Typed[], structures: readonly StructureElement[]): CatalogItem[] {
+  const items: CatalogItem[] = [];
+  const walk = (path: string, type: Pick<Parameter, "dataType" | "refStructureId">, depth: number) => {
+    items.push({ label: path, insert: path, ...(type.dataType === "list" ? { type: "list" as const } : {}) });
+    if (type.dataType !== "structure" || depth >= 4) return;
+    const structure = structures.find((entry) => entry.id === type.refStructureId);
+    for (const field of structure?.attributes ?? []) walk(`${path}.${field.name}`, field, depth + 1);
+  };
+  for (const entry of list) walk(entry.name, entry, 0);
+  return items;
+}
+
+/**
+ * What an expression inside a Server or Repository Action can refer to. With a node given, the results of the nodes
+ * before it only, since the flow runs from top to bottom and a node cannot read what comes after it.
+ */
+export function scopeFor(project: Project, action: FlowElement | null, nodeId?: string): ScopeGroup[] {
+  const structures = structuresIn(project.elements);
   const groups: ScopeGroup[] = [];
   if (action) {
-    groups.push({ title: "Input Parameters", items: names(action.inputs) });
-    groups.push({ title: "Output Parameters", items: names(action.outputs) });
-    groups.push({ title: "Local Variables", items: names(action.locals) });
+    groups.push({ title: "Input Parameters", items: dataItems(action.inputs, structures) });
+    groups.push({ title: "Output Parameters", items: dataItems(action.outputs, structures) });
+    groups.push({ title: "Local Variables", items: dataItems(action.locals, structures) });
+    groups.push({ title: "Node Results", items: nodeOutputs(action, nodeId) });
   }
   groups.push({
     title: "Server Variables",
-    items: names(project.elements.filter((element) => element.kind === "serverVariable")),
+    items: dataItems(project.elements.filter((element) => element.kind === "serverVariable") as unknown as Typed[], structures),
   });
   groups.push({
     title: "Environments",
-    items: names(project.elements.filter((element) => element.kind === "siteProperty")),
+    items: project.elements.filter((element) => element.kind === "siteProperty").map((entry) => ({ label: entry.name, insert: entry.name, type: "text" as const })),
   });
   groups.push({
     title: "Roles",

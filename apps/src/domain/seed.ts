@@ -23,7 +23,9 @@ import type {
   TimerElement,
   VariableElement,
 } from "./model";
-import { createParameter } from "./flow";
+import { createParameter, newServiceFlow } from "./flow";
+import { createProtocolsDemo } from "./protocols-demo";
+import { createRestfulDemo, withRestfulHandler } from "./restful-demo";
 import { createId } from "./ids";
 import { defaultConnection, type DbConnection } from "./database";
 import type { Project } from "./project";
@@ -212,6 +214,7 @@ function serverSide(invoice: EntityElement, extra: ModelElement[]): ModelElement
     protocol: "rest",
     address: "https://mail.example.com",
     operations: [operation("Send", "POST", "/send", "")],
+    ...newServiceFlow("rest"),
   };
   const sendEmail = createSendReminderEmailAction(mailer);
   const timer: TimerElement = {
@@ -221,11 +224,13 @@ function serverSide(invoice: EntityElement, extra: ModelElement[]): ModelElement
     time: "08:00",
   };
 
-  return [
+  return withRestfulHandler([
     ...Object.values(structures),
     ...Object.values(repository),
     sendEmail,
     mailer,
+    ...createRestfulDemo(),
+    ...createProtocolsDemo(),
     getInvoices,
     approve,
     reminders,
@@ -235,7 +240,7 @@ function serverSide(invoice: EntityElement, extra: ModelElement[]): ModelElement
     ...elements("role", ["Finance"]),
     approvalLimit,
     ...extra,
-  ];
+  ]);
 }
 
 const POSTGRES_SEED: DbConnection = {

@@ -1,3 +1,5 @@
+import { Play } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/searchable-select";
 import { Label } from "@/components/ui/label";
@@ -11,6 +13,8 @@ import {
 import type { Schedule, TimerElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { useProjectsStore } from "@/store/projects-store";
+import { useStudioStore } from "@/store/studio-store";
+import { startRun } from "../debug";
 import { EditableTitle } from "./EditableTitle";
 
 const SCHEDULES: readonly { id: Schedule; label: string }[] = [
@@ -25,12 +29,18 @@ export function TimerEditor({ project, element }: { project: Project; element: T
   const update = (patch: Partial<TimerElement>) =>
     updateElement<TimerElement>(project.id, element.id, (current) => ({ ...current, ...patch }));
   const actions = project.elements.filter((entry) => entry.kind === "serverAction");
+  const running = useStudioStore((state) => state.debugRunning);
+  const action = actions.find((entry) => entry.id === element.actionId);
 
   return (
     <div className="h-full max-w-lg overflow-y-auto p-4">
       <div className="mb-4 flex items-center gap-2">
         <EditableTitle projectId={project.id} elementId={element.id} name={element.name} className="text-base" />
         <span className="text-xs text-muted-foreground">Timer</span>
+        {/* Runs its Server Action now, and everything that action runs, as the schedule would. */}
+        <Button variant="outline" size="xs" className="ml-auto" disabled={running || !action} title={action ? undefined : "Pick a Server Action first"} onClick={() => action && void startRun(project, action)}>
+          <Play className="size-3.5" /> Run
+        </Button>
       </div>
       <div className="grid gap-4">
         <div className="grid gap-2">

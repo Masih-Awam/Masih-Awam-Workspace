@@ -1,4 +1,5 @@
 import { createId, uniqueName } from "./ids";
+import { PROTOCOLS, changeProtocol } from "./services";
 import { retype } from "./types";
 import type {
   Assignment,
@@ -10,6 +11,9 @@ import type {
   ParameterGroup,
   ParameterOwner,
   FlowElement,
+  ExternalServiceElement,
+  ServiceNodeType,
+  ServiceProtocol,
   TypeRef,
 } from "./model";
 
@@ -23,6 +27,17 @@ type FieldKind =
   | "entity"
   | "entityAction"
   | "exception"
+  /** A parameter or local variable the node reads, or one it writes into (never an input). */
+  | "readVariable"
+  | "writeVariable"
+  /** A yes or no, kept as "true" or "false". */
+  | "toggle"
+  /** Picked from what the nodes before it made, never typed: JSON text, or a list. */
+  | "dataText"
+  | "dataList"
+  /** What the action or service chosen on the node takes in and gives back: a piece of data for each input, a variable for each output. */
+  | "calleeInputs"
+  | "calleeOutputs"
   | "assignments";
 
 export interface FieldDef {
@@ -31,10 +46,10 @@ export interface FieldDef {
   kind: FieldKind;
 }
 
-export interface NodeDef {
+interface NodeDef {
   type: NodeType;
   label: string;
-  group: "Control" | "Data" | "Logic" | "Other";
+  group: "Control" | "Data" | "Logic" | "Service" | "Other";
   /** Output ports, in display order. */
   ports: readonly string[];
   hasInput: boolean;
@@ -43,11 +58,49 @@ export interface NodeDef {
   inPalette: boolean;
   /** The kinds of action this node may appear in. Logic and data access are kept apart. */
   layers: readonly FlowKind[];
+  /** Set on the nodes that hold a service's connection settings: the protocol they stand for. */
+  protocol?: ServiceProtocol;
 }
 
 const BOTH: readonly FlowKind[] = ["serverAction", "repositoryAction"];
 const LOGIC_ONLY: readonly FlowKind[] = ["serverAction"];
 const DATA_ONLY: readonly FlowKind[] = ["repositoryAction"];
+const SERVICE_ONLY: readonly FlowKind[] = ["externalService"];
+/**
+ * Every kind of flow. An External Service is drawn like a Repository Action and has the same nodes, except
+ * the ones that reach a table: it talks to the outside world, never to the database.
+ */
+const EVERY_FLOW: readonly FlowKind[] = [...BOTH, "externalService"];
+const ENDS = EVERY_FLOW;
+/** Everything but a Server Action: the layers that handle data, not business logic. */
+const OUTSIDE_LOGIC: readonly FlowKind[] = ["repositoryAction", "externalService"];
+
+/** One node per protocol. A service holds exactly one of them, and it carries the address, security and operations. */
+const SERVICE_NODES = Object.fromEntries(
+  PROTOCOLS.map((protocol): [ServiceNodeType, NodeDef] => [
+    serviceNodeType(protocol.id),
+    {
+      type: serviceNodeType(protocol.id),
+      label: protocol.label,
+      group: "Service",
+      ports: ["out"],
+      hasInput: true,
+      fields: [],
+      inPalette: true,
+      layers: SERVICE_ONLY,
+      protocol: protocol.id,
+    },
+  ]),
+) as Record<ServiceNodeType, NodeDef>;
+
+function serviceNodeType(protocol: ServiceProtocol): ServiceNodeType {
+  return `${protocol}Service`;
+}
+
+/** Whether a node is the one that holds a service's settings. */
+export function isServiceNode(node: Pick<FlowNode, "type">): boolean {
+  return NODE_DEFS[node.type].protocol !== undefined;
+}
 
 export const PORT_LABELS: Record<string, string> = {
   out: "",
@@ -58,8 +111,9 @@ export const PORT_LABELS: Record<string, string> = {
 };
 
 export const NODE_DEFS: Record<NodeType, NodeDef> = {
-  start: { type: "start", label: "Start", group: "Control", ports: ["out"], hasInput: false, fields: [], inPalette: false, layers: BOTH },
-  end: { type: "end", label: "End", group: "Control", ports: [], hasInput: true, fields: [], inPalette: true, layers: BOTH },
+  ...SERVICE_NODES,
+  start: { type: "start", label: "Start", group: "Control", ports: ["out"], hasInput: false, fields: [], inPalette: false, layers: ENDS },
+  end: { type: "end", label: "End", group: "Control", ports: [], hasInput: true, fields: [], inPalette: true, layers: ENDS },
   if: {
     type: "if",
     label: "If",
@@ -68,7 +122,7 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     hasInput: true,
     fields: [{ key: "condition", label: "Condition", kind: "expression" }],
     inPalette: true,
-    layers: BOTH,
+    layers: EVERY_FLOW,
   },
   forEach: {
     type: "forEach",
@@ -76,9 +130,9 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     group: "Control",
     ports: ["each", "done"],
     hasInput: true,
-    fields: [{ key: "source", label: "Record List", kind: "expression" }],
+    fields: [{ key: "source", label: "Record List", kind: "dataList" }],
     inPalette: true,
-    layers: BOTH,
+    layers: EVERY_FLOW,
   },
   assign: {
     type: "assign",
@@ -88,7 +142,7 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     hasInput: true,
     fields: [{ key: "assignments", label: "Assignments", kind: "assignments" }],
     inPalette: true,
-    layers: BOTH,
+    layers: EVERY_FLOW,
   },
   entityAction: {
     type: "entityAction",
@@ -111,7 +165,12 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     group: "Logic",
     ports: ["out"],
     hasInput: true,
-    fields: [{ key: "actionId", label: "Action", kind: "serverAction" }],
+    // What the action takes in and gives back goes through the node, kept as "in:<id>" and "out:<id>" like a call.
+    fields: [
+      { key: "actionId", label: "Action", kind: "serverAction" },
+      { key: "inputs", label: "Inputs", kind: "calleeInputs" },
+      { key: "outputs", label: "Outputs", kind: "calleeOutputs" },
+    ],
     inPalette: true,
     layers: LOGIC_ONLY,
   },
@@ -121,7 +180,11 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     group: "Logic",
     ports: ["out"],
     hasInput: true,
-    fields: [{ key: "actionId", label: "Action", kind: "repositoryAction" }],
+    fields: [
+      { key: "actionId", label: "Action", kind: "repositoryAction" },
+      { key: "inputs", label: "Inputs", kind: "calleeInputs" },
+      { key: "outputs", label: "Outputs", kind: "calleeOutputs" },
+    ],
     inPalette: true,
     layers: LOGIC_ONLY,
   },
@@ -134,9 +197,40 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     fields: [
       { key: "serviceId", label: "Service", kind: "externalService" },
       { key: "operationId", label: "Operation", kind: "externalOperation" },
+      // What the service takes in and gives back. The service's own flow turns them into the call and back, so the
+      // caller only hands over structures. Kept as "in:<id>" (an expression) and "out:<id>" (a variable).
+      { key: "inputs", label: "Inputs", kind: "calleeInputs" },
+      { key: "outputs", label: "Outputs", kind: "calleeOutputs" },
+      // A call that fails (a status of 400 or more) stops the flow, unless this is on and the flow looks at the status.
+      { key: "keepGoing", label: "On failure", kind: "toggle" },
     ],
     inPalette: true,
-    layers: DATA_ONLY,
+    layers: OUTSIDE_LOGIC,
+  },
+  jsonSerialize: {
+    type: "jsonSerialize",
+    label: "JSON Serialize",
+    group: "Data",
+    ports: ["out"],
+    hasInput: true,
+    // Builds the JSON text of a structure. Its result is used as NodeName.JSON, for the Request of a call.
+    fields: [{ key: "data", label: "Data", kind: "readVariable" }],
+    inPalette: true,
+    layers: OUTSIDE_LOGIC,
+  },
+  jsonDeserialize: {
+    type: "jsonDeserialize",
+    label: "JSON Deserialize",
+    group: "Data",
+    ports: ["out"],
+    hasInput: true,
+    // Fills a structure from JSON text, such as NodeName.Response of a call. The variable's structure says what to expect.
+    fields: [
+      { key: "json", label: "JSON", kind: "dataText" },
+      { key: "target", label: "Result", kind: "writeVariable" },
+    ],
+    inPalette: true,
+    layers: OUTSIDE_LOGIC,
   },
   raiseException: {
     type: "raiseException",
@@ -149,7 +243,18 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
       { key: "message", label: "Message", kind: "expression" },
     ],
     inPalette: true,
-    layers: BOTH,
+    layers: EVERY_FLOW,
+  },
+  log: {
+    type: "log",
+    label: "Log Message",
+    group: "Other",
+    ports: ["out"],
+    hasInput: true,
+    // Writes a line to the log that the Debugger shows while a flow runs.
+    fields: [{ key: "message", label: "Message", kind: "expression" }],
+    inPalette: true,
+    layers: EVERY_FLOW,
   },
   comment: {
     type: "comment",
@@ -159,15 +264,24 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     hasInput: false,
     fields: [{ key: "text", label: "Text", kind: "text" }],
     inPalette: true,
-    layers: BOTH,
+    layers: EVERY_FLOW,
   },
 };
 
 /** Drag-and-drop data type used when dragging a node from the toolbox. */
 export const NODE_DRAG_TYPE = "application/x-mawam-node";
 
+/** Every node is drawn centered in a column this wide, so nodes of different shapes line up under each other. */
 export const NODE_WIDTH = 180;
-export const NODE_HEIGHT = 44;
+const NODE_HEIGHT = 52;
+
+/** How tall a node is drawn, by the flowchart symbol it is: a pill, a diamond, a cylinder, or a plain shape. */
+export function nodeHeight(type: NodeType): number {
+  if (type === "start" || type === "end") return 40;
+  if (type === "if") return 84;
+  if (type === "entityAction") return 64;
+  return NODE_HEIGHT;
+}
 
 export interface Point {
   x: number;
@@ -181,7 +295,8 @@ function createFlowNode(
   existing: readonly FlowNode[],
 ): FlowNode {
   const label = NODE_DEFS[type].label;
-  const unique = type === "start" || type === "end" ? false : true;
+  // A service holds one protocol node, so it never needs a number to tell it from another.
+  const unique = !(type === "start" || type === "end" || NODE_DEFS[type].protocol);
   const names = existing.filter((node) => node.type === type).map((node) => node.name);
   const name = unique ? uniqueName(label.replace(/\s+/g, ""), names) : label;
   return { id: createId(), type, name, x, y, props: {}, assignments: [] };
@@ -189,9 +304,27 @@ function createFlowNode(
 
 type Flow = Pick<FlowElement, "nodes" | "edges">;
 
+/** An External Service as it is first drawn, and after it is given a protocol: Start, the protocol's node, End. */
+export function newServiceFlow(protocol?: ServiceProtocol): Flow {
+  const start = createFlowNode("start", 200, 40, []);
+  if (!protocol) {
+    const end = createFlowNode("end", 200, 220, [start]);
+    return { nodes: [start, end], edges: [{ id: createId(), from: start.id, port: "out", to: end.id }] };
+  }
+  const service = createFlowNode(serviceNodeType(protocol), 200, 160, [start]);
+  const end = createFlowNode("end", 200, 270, [start, service]);
+  return {
+    nodes: [start, service, end],
+    edges: [
+      { id: createId(), from: start.id, port: "out", to: service.id },
+      { id: createId(), from: service.id, port: "out", to: end.id },
+    ],
+  };
+}
+
 export function newServerActionFlow(): Flow {
   const start = createFlowNode("start", 200, 40, []);
-  const end = createFlowNode("end", 200, 200, [start]);
+  const end = createFlowNode("end", 200, 220, [start]);
   return {
     nodes: [start, end],
     edges: [{ id: createId(), from: start.id, port: "out", to: end.id }],
@@ -200,6 +333,30 @@ export function newServerActionFlow(): Flow {
 
 export function addNode<T extends Flow>(action: T, type: NodeType, x: number, y: number): T {
   return { ...action, nodes: [...action.nodes, createFlowNode(type, x, y, action.nodes)] };
+}
+
+/**
+ * Puts a node from the toolbox into a flow. A service holds exactly one protocol node, so dropping another
+ * one changes the one it has: the node stays where it is, joined as before, and the service takes the new protocol.
+ */
+export function placeNode<T extends FlowElement>(action: T, type: NodeType, x: number, y: number, edgeId: string | null = null): T {
+  const protocol = NODE_DEFS[type].protocol;
+  if (!protocol) return edgeId ? insertOnEdge(action, edgeId, type, x, y) : addNode(action, type, x, y);
+  if (action.kind !== "externalService") return action;
+  const service: ExternalServiceElement = action;
+  const existing = service.nodes.find(isServiceNode);
+  const label = NODE_DEFS[type].label;
+  const placed: ExternalServiceElement = existing
+    ? {
+        ...service,
+        nodes: service.nodes.map((node) =>
+          node === existing ? { ...node, type, name: node.name === NODE_DEFS[node.type].label ? label : node.name } : node,
+        ),
+      }
+    : edgeId
+      ? insertOnEdge(service, edgeId, type, x, y)
+      : addNode(service, type, x, y);
+  return changeProtocol(placed, protocol) as unknown as T;
 }
 
 export function insertOnEdge<T extends Flow>(
@@ -275,7 +432,7 @@ export function patchNode<T extends Flow>(action: T, nodeId: string, patch: Node
 
 export function nextPosition(action: Flow): Point {
   const lowest = Math.max(...action.nodes.map((node) => node.y));
-  return { x: 200, y: lowest + 100 };
+  return { x: 200, y: lowest + 130 };
 }
 
 function distanceToSegment(point: Point, a: Point, b: Point): number {
@@ -298,7 +455,7 @@ export function nearestEdge(action: Flow, point: Point, maxDistance = 40): strin
     if (!from || !to) continue;
     const distance = distanceToSegment(
       point,
-      { x: from.x + NODE_WIDTH / 2, y: from.y + NODE_HEIGHT },
+      { x: from.x + NODE_WIDTH / 2, y: from.y + nodeHeight(from.type) },
       { x: to.x + NODE_WIDTH / 2, y: to.y },
     );
     if (distance <= maxDistance && (!best || distance < best.distance)) {
@@ -374,7 +531,7 @@ export function assignableTargets(action: FlowElement, elements: readonly ModelE
 }
 
 /** Where a node leads when it is opened: the thing it uses. A variable is found by its id, so renaming it never breaks the link. */
-export interface NodeTarget {
+interface NodeTarget {
   /** The element to open. For variables this is the list that holds them. */
   elementId: string;
   /** The variable to highlight in that list. */
@@ -412,8 +569,17 @@ export function nodeTarget(node: FlowNode, elements: readonly ModelElement[]): N
 }
 
 /** A short summary shown under a node's name on the canvas. */
-export function describeNode(node: FlowNode, elements: readonly ModelElement[]): string {
+export function describeNode(node: FlowNode, elements: readonly ModelElement[], owner?: FlowElement): string {
   const nameOf = (id: string | undefined) => elements.find((element) => element.id === id)?.name;
+  if (isServiceNode(node)) {
+    if (owner?.kind !== "externalService") return "";
+    // The host says where it goes, and it fits on the node; the scheme is the same everywhere (always secure).
+    try {
+      return new URL(owner.address).host || owner.address;
+    } catch {
+      return owner.address;
+    }
+  }
   switch (node.type) {
     case "if":
       return node.props.condition ?? "";
@@ -438,11 +604,62 @@ export function describeNode(node: FlowNode, elements: readonly ModelElement[]):
     }
     case "raiseException":
       return nameOf(node.props.exceptionId) ?? "";
+    case "jsonSerialize": {
+      const data = owner && [...owner.inputs, ...owner.outputs, ...owner.locals].find((entry) => entry.id === node.props.data);
+      return data ? `${data.name} to JSON` : "";
+    }
+    case "jsonDeserialize": {
+      const target = owner && [...owner.outputs, ...owner.locals].find((entry) => entry.id === node.props.target);
+      return target ? `JSON to ${target.name}` : "";
+    }
+    case "log":
+      return node.props.message ?? "";
     case "comment":
       return node.props.text ?? "";
     default:
       return "";
   }
+}
+
+/** The nodes that run before this one: every node that has a path of lines leading to it. */
+export function upstreamIds(action: Pick<FlowElement, "edges">, nodeId: string): Set<string> {
+  const found = new Set<string>();
+  const queue = [nodeId];
+  while (queue.length > 0) {
+    const at = queue.shift() as string;
+    for (const edge of action.edges) {
+      if (edge.to === at && !found.has(edge.from)) {
+        found.add(edge.from);
+        queue.push(edge.from);
+      }
+    }
+  }
+  found.delete(nodeId);
+  return found;
+}
+
+interface NodeResult {
+  label: string;
+  insert: string;
+  /** What it holds, so a field can offer only the kind it takes. */
+  type: "text" | "number" | "item";
+}
+
+/**
+ * What a flow has made by the time it reaches a node: a JSON Serialize result, the response text and status of a
+ * call (the protocol node in a service's own flow, the Call node where it is used), and the position in a loop.
+ * The flow runs from top to bottom, so with a node given only the nodes before it count; without one, all do.
+ */
+export function nodeOutputs(action: Pick<FlowElement, "nodes" | "edges">, nodeId?: string): NodeResult[] {
+  const before = nodeId ? upstreamIds(action, nodeId) : null;
+  return action.nodes.flatMap((node): NodeResult[] => {
+    if (before && !before.has(node.id)) return [];
+    const result = (part: string, type: NodeResult["type"]): NodeResult => ({ label: `${node.name}.${part}`, insert: `${node.name}.${part}`, type });
+    if (isServiceNode(node) || node.type === "callExternalService") return [result("Response", "text"), result("Status", "number")];
+    if (node.type === "jsonSerialize") return [result("JSON", "text")];
+    if (node.type === "forEach") return [result("Current", "item"), result("Index", "number")];
+    return [];
+  });
 }
 
 /** The nodes the toolbox offers for a kind of action. */

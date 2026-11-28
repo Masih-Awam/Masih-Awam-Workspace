@@ -20,7 +20,7 @@ function auditColumn(name: string): Attribute {
   };
 }
 
-export interface TrackTimesResult {
+interface TrackTimesResult {
   entity: EntityElement;
   /** Set when the change was refused; the table is returned unchanged. */
   error: string | null;
