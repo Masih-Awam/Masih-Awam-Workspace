@@ -1,0 +1,87 @@
+import { lockedLast } from "./attributes";
+import { redactConnection } from "./database";
+import { buildStaticEntity } from "./factories";
+import type { Attribute, EntityElement, ModelElement, StaticRecord } from "./model";
+import type { Project } from "./project";
+
+type OldAttribute = Omit<Attribute, "autoNumber" | "deleteRule" | "system"> &
+  Partial<Pick<Attribute, "autoNumber" | "deleteRule">> & { system?: unknown };
+
+function withDefaults(attribute: OldAttribute): Attribute {
+  const { system, ...rest } = attribute;
+  return {
+    ...rest,
+    autoNumber: attribute.autoNumber ?? false,
+    deleteRule: attribute.deleteRule ?? "protect",
+    // Older saves used true for the soft-delete column, the only locked column then.
+    ...(system === true ? { system: "softDelete" as const } : typeof system === "string" ? { system: system as Attribute["system"] } : {}),
+  };
+}
+
+function toIdentifier(text: string, fallback: string): string {
+  const cleaned = text.replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+  return /^[A-Za-z]/.test(cleaned) ? cleaned : fallback;
+}
+
+type OldRecord = Omit<StaticRecord, "name"> & { name?: string };
+
+/** Older saves had records without a name: take it from the first value, or number them. */
+function withRecordNames(entity: EntityElement): StaticRecord[] {
+  const labelId = entity.attributes[0]?.id;
+  return (entity.records as OldRecord[]).map((record, index) => ({
+    ...record,
+    name: record.name ?? toIdentifier(labelId ? (record.values[labelId] ?? "") : "", `Record${index + 1}`),
+  }));
+}
+
+/**
+ * A static table only has Label and Is_Active, and they stay fixed. Older saves let people change
+ * them or add more (including an Order column), so rebuild the columns from the standard ones and keep
+ * each record's values. Records that had Order values are put in that order first.
+ */
+function normalizeStatic(entity: EntityElement): EntityElement {
+  const attributes = buildStaticEntity(entity.name).attributes.map((standard) => {
+    const old = entity.attributes.find((a) => a.name.toLowerCase() === standard.name.toLowerCase());
+    return old ? { ...standard, id: old.id } : standard;
+  });
+  const kept = new Set(attributes.map((attribute) => attribute.id));
+  const oldOrder = entity.attributes.find((a) => a.name.toLowerCase() === "order");
+  const orderOf = (record: StaticRecord) => Number(oldOrder ? record.values[oldOrder.id] : NaN);
+  const sortable = oldOrder !== undefined && entity.records.every((record) => Number.isFinite(orderOf(record)));
+  const ordered = sortable ? [...entity.records].sort((a, b) => orderOf(a) - orderOf(b)) : entity.records;
+  const records = ordered.map((record) => {
+    const values = Object.fromEntries(Object.entries(record.values).filter(([id]) => kept.has(id)));
+    for (const attribute of attributes) {
+      if (values[attribute.id] !== undefined) continue;
+      if (attribute.name === "Label") values[attribute.id] = record.name;
+      if (attribute.name === "Is_Active") values[attribute.id] = "True";
+    }
+    return { ...record, values };
+  });
+  return { ...entity, attributes, records };
+}
+
+/** Fills settings added later into projects saved by an older version. */
+export function upgradeProjects(projects: readonly Project[]): Project[] {
+  return projects.map((project) => ({
+    ...project,
+    ...(project.database ? { database: redactConnection(project.database) } : {}),
+    elements: project.elements.map((element): ModelElement => {
+      if (element.kind === "entity") {
+        const upgraded: EntityElement = {
+          ...element,
+          deleteMode: element.deleteMode ?? "hard",
+          trackTimes: element.trackTimes ?? false,
+          // Columns added after DeletedAt used to land below it; keep locked columns last.
+          attributes: lockedLast(element.attributes.map(withDefaults)),
+          records: withRecordNames(element),
+        };
+        return upgraded.isStatic ? normalizeStatic(upgraded) : upgraded;
+      }
+      if (element.kind === "structure") {
+        return { ...element, attributes: element.attributes.map(withDefaults) };
+      }
+      return element;
+    }),
+  }));
+}

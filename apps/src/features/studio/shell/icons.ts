@@ -1,0 +1,35 @@
+import {
+  AppWindow,
+  Blocks,
+  Braces,
+  CloudDownload,
+  CloudUpload,
+  MousePointerClick,
+  Network,
+  Settings2,
+  Table2,
+  ShieldCheck,
+  Timer,
+  TriangleAlert,
+  Variable,
+  Workflow,
+  type LucideIcon,
+} from "lucide-react";
+import type { ElementKind } from "@/domain/model";
+
+export const ELEMENT_ICONS: Record<ElementKind, LucideIcon> = {
+  entity: Table2,
+  entityDiagram: Network,
+  structure: Braces,
+  siteProperty: Settings2,
+  clientVariable: Variable,
+  serverAction: Workflow,
+  clientAction: MousePointerClick,
+  restConsumed: CloudDownload,
+  restExposed: CloudUpload,
+  role: ShieldCheck,
+  exception: TriangleAlert,
+  screen: AppWindow,
+  block: Blocks,
+  timer: Timer,
+};

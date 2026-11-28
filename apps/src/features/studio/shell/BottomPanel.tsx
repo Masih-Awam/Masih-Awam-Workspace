@@ -1,0 +1,120 @@
+import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { Project } from "@/domain/project";
+import { tabOfKind } from "@/domain/tree";
+import type { Issue } from "@/domain/validate";
+import { cn } from "@/lib/utils";
+import { useStudioStore, type BottomTab } from "@/store/studio-store";
+
+interface Props {
+  project: Project;
+  issues: readonly Issue[];
+  publishLog: readonly string[];
+}
+
+export function BottomPanel({ project, issues, publishLog }: Props) {
+  const bottomTab = useStudioStore((state) => state.bottomTab);
+  const open = useStudioStore((state) => state.bottomOpen);
+  const showBottom = useStudioStore((state) => state.showBottom);
+  const toggleBottom = useStudioStore((state) => state.toggleBottom);
+  const openElement = useStudioStore((state) => state.openElement);
+  const setTab = useStudioStore((state) => state.setTab);
+
+  const errors = issues.filter((issue) => issue.severity === "error").length;
+  const warnings = issues.length - errors;
+
+  const selectNode = useStudioStore((state) => state.selectNode);
+
+  const goTo = (elementId: string, nodeId?: string) => {
+    const element = project.elements.find((entry) => entry.id === elementId);
+    if (!element) return;
+    const tab = tabOfKind(element.kind, project.kind);
+    if (tab) setTab(tab);
+    openElement(elementId);
+    if (nodeId) selectNode(nodeId);
+  };
+
+  return (
+    <section aria-label="Output" className="flex h-full min-h-0 flex-col">
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2">
+        <Tabs value={bottomTab} onValueChange={(value) => showBottom(value as BottomTab)}>
+          <TabsList className="h-7">
+            <TabsTrigger value="truechange" className="text-xs">
+              TrueChange
+              {issues.length > 0 && (
+                <span
+                  className={cn(
+                    "ml-1 rounded-full px-1.5 text-[10px] font-semibold",
+                    errors > 0 ? "bg-destructive text-white" : "bg-warning text-background",
+                  )}
+                >
+                  {issues.length}
+                </span>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="debugger" className="text-xs">
+              Debugger
+            </TabsTrigger>
+            <TabsTrigger value="publish" className="text-xs">
+              1-Click Publish
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <span className="text-xs text-muted-foreground">
+          {errors} error{errors === 1 ? "" : "s"}, {warnings} warning{warnings === 1 ? "" : "s"}
+        </span>
+        <Button variant="ghost" size="xs" className="ml-auto" onClick={toggleBottom}>
+          {open ? "Hide" : "Show"}
+        </Button>
+      </div>
+
+      {open && (
+        <div className="min-h-0 flex-1 overflow-y-auto p-2 text-sm">
+          {bottomTab === "truechange" &&
+            (issues.length === 0 ? (
+              <p className="flex items-center gap-2 p-1 text-muted-foreground">
+                <CircleCheck className="size-4 text-success" /> No errors or warnings.
+              </p>
+            ) : (
+              <ul>
+                {issues.map((issue) => (
+                  <li key={issue.id}>
+                    <button
+                      type="button"
+                      onClick={() => goTo(issue.elementId, issue.nodeId)}
+                      className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                    >
+                      {issue.severity === "error" ? (
+                        <CircleAlert className="size-4 shrink-0 text-destructive" />
+                      ) : (
+                        <TriangleAlert className="size-4 shrink-0 text-warning" />
+                      )}
+                      {issue.message}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ))}
+
+          {bottomTab === "debugger" && (
+            <p className="p-1 text-muted-foreground">Available after the backend is connected.</p>
+          )}
+
+          {bottomTab === "publish" &&
+            (publishLog.length === 0 ? (
+              <p className="p-1 text-muted-foreground">
+                Press 1-Click Publish to validate this project.
+              </p>
+            ) : (
+              <ol className="grid gap-1 p-1 font-mono text-xs">
+                {publishLog.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ol>
+            ))}
+        </div>
+      )}
+    </section>
+  );
+}

@@ -34,3 +34,18 @@ Before running any `git push`, ALL four gates below MUST pass cleanly with zero 
 2. **Zero Linter & TypeScript Warnings/Errors (`npm run lint` & `npm run build`)**: Run `npm run lint` (`--max-warnings 0`) and `npm run build` (`tsc -b && vite build`, or the project's equivalent typecheck and build command). Fix every warning and error before pushing.
 3. **Zero Unused Code, Files, Assets, or Dependencies**: Audit and delete any unused code, exports, imports, files, `public/` assets, legacy folders, or npm packages before pushing.
 4. **Zero OWASP Security Violations**: Perform a security review of all changed and existing code against **OWASP Top 10** risks before every push — verify zero XSS/injection sinks (`dangerouslySetInnerHTML`, `innerHTML`, `document.write`, `eval`, `new Function`, unvalidated `javascript:` URLs), zero hardcoded secrets/tokens/Molab URLs/API keys/credentials, safe external link attributes (`rel="noopener noreferrer"` with `target="_blank"`), strict input validation, and no broken access control or insecure data exposure. Fix every security finding before pushing.
+
+## 4. Mandatory Code Architecture
+
+- **Clean Architecture**: dependencies point inward only: `components (UI) -> store/hooks -> domain`. `domain/` holds types and **pure functions** with no React or Zustand imports, so it can be tested without rendering and later ported to Go.
+- **SOLID**: one responsibility per component or function. Extend through **registries** (a new node, widget, or stack is one new entry, never a scattered `switch`). Keep props small and specific.
+- **YAGNI**: no abstraction, config, or feature for a need that does not exist yet. Do NOT build the backend or any AI feature until the user asks.
+- **DRY**: one source of truth per concept (model types in one place, one registry file each for nodes, widgets, and stacks, theme tokens in one place).
+
+## 5. Frontend Rules (`apps/`)
+
+- **UI is shadcn/ui only** (style `new-york`) + Tailwind v4 + lucide. Do NOT add another UI kit.
+- **State is Zustand.** One store per domain; components read the store through selectors.
+- **UI language is English only.** No i18n library. The app supports **dark and light** mode.
+- `web/` is the landing page and docs. Product code lives in `apps/`, never in `web/`.
+- Go rules (`gofmt`, `go vet`, `golangci-lint`, `govulncheck`, `go test -race`) are added to the pre-push gates when the backend phase starts.

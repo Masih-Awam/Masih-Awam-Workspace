@@ -1,0 +1,60 @@
+import type { DbConnection } from "./database";
+import type { ModelElement } from "./model";
+
+export type ProjectKind = "frontend" | "backend" | "fullstack";
+
+export const PROJECT_KINDS: readonly {
+  id: ProjectKind;
+  label: string;
+  description: string;
+}[] = [
+  {
+    id: "frontend",
+    label: "Frontend",
+    description: "Screens, client logic, and calls to APIs.",
+  },
+  {
+    id: "backend",
+    label: "Backend",
+    description: "Database, server logic, and exposed APIs.",
+  },
+  {
+    id: "fullstack",
+    label: "Full-stack",
+    description: "Screens and server logic together in one project.",
+  },
+];
+
+export const PROJECT_COLORS: readonly { id: string; label: string; hex: string }[] = [
+  { id: "amber", label: "Amber", hex: "#d97706" },
+  { id: "blue", label: "Blue", hex: "#2563eb" },
+  { id: "green", label: "Green", hex: "#16a34a" },
+  { id: "rose", label: "Rose", hex: "#e11d48" },
+  { id: "teal", label: "Teal", hex: "#0d9488" },
+  { id: "slate", label: "Slate", hex: "#64748b" },
+];
+
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  kind: ProjectKind;
+  stackId: string;
+  /** Backend framework within the stack, when the stack has several. */
+  frameworkId?: string;
+  colorId: string;
+  /** Optional uploaded logo as an image data URL. */
+  logo?: string;
+  /** Database of a Backend or Full-stack project. The password is never stored. */
+  database?: DbConnection;
+  updatedAt: number;
+  elements: ModelElement[];
+}
+
+export function projectColor(colorId: string): string {
+  return PROJECT_COLORS.find((color) => color.id === colorId)?.hex ?? PROJECT_COLORS[0].hex;
+}
+
+export function kindLabel(kind: ProjectKind): string {
+  return PROJECT_KINDS.find((entry) => entry.id === kind)?.label ?? kind;
+}

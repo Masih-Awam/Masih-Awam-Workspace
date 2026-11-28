@@ -2,7 +2,7 @@
 
 An agentic AI workspace that takes you from **prompt to low-code to code**, in the spirit of OutSystems but driven by AI agents and orchestration.
 
-This repository currently contains the marketing landing page in [`web/`](web/). The workspace app itself will live alongside it.
+This repository contains the marketing landing page and docs in [`web/`](web/), and the workspace product in [`apps/`](apps/). The product is UI-only for now; the Go Fiber backend comes after the UI is verified.
 
 ## Masih Awam ecosystem
 
@@ -23,6 +23,16 @@ cd web
 npm ci
 npm run dev
 ```
+
+## Workspace app
+
+```bash
+cd apps
+npm ci
+npm run dev
+```
+
+Log in with any valid email and a non-empty password (demo mode, no backend yet).
 
 ## Scripts
 
