@@ -1,4 +1,4 @@
-import { entitiesOf, type EntityElement, type ModelElement } from "./model";
+import { entitiesOf, isVariableKind, type EntityElement, type ModelElement, type VariableElement } from "./model";
 import type { Project, ProjectKind, TableImport } from "./project";
 
 /**
@@ -76,23 +76,31 @@ export function importersOfTable(projects: readonly Project[], projectId: string
   );
 }
 
+/** Whether a type names the table, as an Identifier or a Record, on its own or as the items of a list. */
+function typeUsesTable(type: { dataType: string; refEntityId?: string; item?: { dataType: string; refEntityId?: string } }, entityId: string): boolean {
+  const named = (ref: { dataType: string; refEntityId?: string } | undefined) => (ref?.dataType === "identifier" || ref?.dataType === "record") && ref.refEntityId === entityId;
+  return named(type) || (type.dataType === "list" && named(type.item));
+}
+
 /** Where the project uses a table: columns, parameters, variables, and Table Action nodes. */
 export function usesOfTable(project: Project, entityId: string): string[] {
   const uses: string[] = [];
   for (const element of project.elements) {
-    if (element.kind === "entity" || element.kind === "structure") {
+    if (element.kind === "entity") {
       for (const column of element.attributes) {
         if (column.dataType === "identifier" && column.refEntityId === entityId) {
           uses.push(`Column "${column.name}" of ${element.name}`);
         }
       }
-    } else if (element.kind === "siteProperty" || element.kind === "clientVariable") {
-      if (element.dataType === "identifier" && element.refEntityId === entityId) uses.push(`Variable "${element.name}"`);
-    } else if (element.kind === "serverAction") {
+    } else if (element.kind === "structure") {
+      for (const field of element.attributes) {
+        if (typeUsesTable(field, entityId)) uses.push(`Field "${field.name}" of ${element.name}`);
+      }
+    } else if (isVariableKind(element.kind)) {
+      if ((element as VariableElement).dataType === "identifier" && (element as VariableElement).refEntityId === entityId) uses.push(`Variable "${element.name}"`);
+    } else if (element.kind === "serverAction" || element.kind === "repositoryAction") {
       for (const parameter of [...element.inputs, ...element.outputs, ...element.locals]) {
-        if (parameter.dataType === "identifier" && parameter.refEntityId === entityId) {
-          uses.push(`Parameter "${parameter.name}" of ${element.name}`);
-        }
+        if (typeUsesTable(parameter, entityId)) uses.push(`Parameter "${parameter.name}" of ${element.name}`);
       }
       for (const node of element.nodes) {
         if (node.type === "entityAction" && node.props.entityId === entityId) {

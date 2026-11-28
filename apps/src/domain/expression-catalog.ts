@@ -1,5 +1,5 @@
 import type { Project } from "./project";
-import type { ServerActionElement } from "./model";
+import type { FlowElement } from "./model";
 
 export interface CatalogItem {
   label: string;
@@ -68,8 +68,8 @@ export interface ScopeGroup {
 const names = (list: readonly { name: string }[]): CatalogItem[] =>
   list.map((entry) => ({ label: entry.name, insert: entry.name }));
 
-/** What an expression inside a Server Action can refer to. */
-export function scopeFor(project: Project, action: ServerActionElement | null): ScopeGroup[] {
+/** What an expression inside a Server or Repository Action can refer to. */
+export function scopeFor(project: Project, action: FlowElement | null): ScopeGroup[] {
   const groups: ScopeGroup[] = [];
   if (action) {
     groups.push({ title: "Input Parameters", items: names(action.inputs) });
@@ -77,7 +77,11 @@ export function scopeFor(project: Project, action: ServerActionElement | null): 
     groups.push({ title: "Local Variables", items: names(action.locals) });
   }
   groups.push({
-    title: "Environment",
+    title: "Server Variables",
+    items: names(project.elements.filter((element) => element.kind === "serverVariable")),
+  });
+  groups.push({
+    title: "Environments",
     items: names(project.elements.filter((element) => element.kind === "siteProperty")),
   });
   groups.push({

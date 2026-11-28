@@ -37,7 +37,7 @@ function Group({ group, onInsert }: { group: CatalogGroup; onInsert: (item: Cata
               type="button"
               onDoubleClick={() => onInsert(item)}
               onKeyDown={(event) => event.key === "Enter" && onInsert(item)}
-              className="w-full rounded px-2 py-0.5 text-left font-mono text-xs hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+              className="w-full rounded px-2 py-0.5 text-left text-xs hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
             >
               {item.label}
             </button>
@@ -71,13 +71,13 @@ export function ExpressionEditorDialog({ initial, scope, onApply, onClose }: Pro
           <DialogTitle>Expression Editor</DialogTitle>
           <DialogDescription>Double-click an item on the right to insert it.</DialogDescription>
         </DialogHeader>
-        <div className="grid h-80 grid-cols-[1fr_16rem] gap-3">
+        <div className="grid h-[28rem] grid-rows-[10rem_minmax(0,1fr)] gap-3 sm:h-80 sm:grid-cols-[1fr_16rem] sm:grid-rows-1">
           <Textarea
             ref={area}
             aria-label="Expression"
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            className="h-full resize-none font-mono text-sm"
+            className="h-full resize-none text-sm"
             autoFocus
           />
           <ScrollArea className="h-full rounded-md border p-2">

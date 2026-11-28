@@ -7,6 +7,7 @@ import { simulatePublish } from "@/domain/publish";
 import { techLabel } from "@/domain/project";
 import { tabsFor } from "@/domain/tree";
 import { validateProject } from "@/domain/validate";
+import { useLayout } from "@/lib/use-layout";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { CollapsedRail } from "./shell/CollapsedRail";
@@ -17,9 +18,11 @@ import { ElementTree } from "./shell/ElementTree";
 import { PropertiesPanel } from "./shell/PropertiesPanel";
 import { Toolbox } from "./shell/Toolbox";
 import { TopBar } from "./shell/TopBar";
+import { StudioMobile } from "./StudioMobile";
 
 export function StudioPage() {
   const { projectId = "" } = useParams();
+  const layout = useLayout();
   const projects = useProjectsStore((state) => state.projects);
   const project = projects.find((p) => p.id === projectId);
   const enter = useStudioStore((state) => state.enter);
@@ -27,8 +30,10 @@ export function StudioPage() {
   const showBottom = useStudioStore((state) => state.showBottom);
   const ready = useStudioStore((state) => state.projectId === projectId);
   const [publishLog, setPublishLog] = useState<string[]>([]);
-  const toolbox = useCollapsiblePanel("18%");
-  const side = useCollapsiblePanel("32%");
+  // On a tablet the side panels get what they need to show their tabs; the toolbox is collapsed on arrival.
+  const sizes = layout === "tablet" ? { toolbox: "5%", editor: "53%", side: "42%" } : { toolbox: "18%", editor: "50%", side: "32%" };
+  const toolbox = useCollapsiblePanel(sizes.toolbox === "5%" ? "18%" : sizes.toolbox);
+  const side = useCollapsiblePanel(sizes.side);
   const properties = useCollapsiblePanel("45%");
   const bottom = usePanelRef();
   const bottomOpen = useStudioStore((state) => state.bottomOpen);
@@ -57,6 +62,17 @@ export function StudioPage() {
     else panel.collapse();
   }, [bottom, bottomOpen]);
 
+  // On a tablet the side panels start as slim rails so the editor keeps the width.
+  useEffect(() => {
+    if (layout !== "tablet") return;
+    // The panels register with the group a moment after mount, so wait for that.
+    const timer = setTimeout(() => {
+      toolbox.ref.current?.collapse();
+      properties.ref.current?.collapse();
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [layout, toolbox.ref, properties.ref]);
+
   const issues = useMemo(() => (project ? validateProject(project, projects) : []), [project, projects]);
 
   if (!project) return <Navigate to="/projects" replace />;
@@ -70,9 +86,17 @@ export function StudioPage() {
 
   const active = project.elements.find((element) => element.id === activeId) ?? null;
 
+  if (layout === "mobile") {
+    return (
+      <TooltipProvider>
+        <StudioMobile project={project} issues={issues} publishLog={publishLog} onPublish={publish} />
+      </TooltipProvider>
+    );
+  }
+
   return (
     <TooltipProvider>
-      <div className="flex h-screen flex-col">
+      <div className="flex h-dvh flex-col">
         <TopBar project={project} onPublish={publish} />
         <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1">
           <ResizablePanel defaultSize="78%" minSize="30%">
@@ -82,7 +106,7 @@ export function StudioPage() {
                 onResize={toolbox.onResize}
                 collapsible
                 collapsedSize="36px"
-                defaultSize="18%"
+                defaultSize={sizes.toolbox}
                 minSize="150px"
               >
                 {toolbox.collapsed ? (
@@ -92,7 +116,7 @@ export function StudioPage() {
                 )}
               </ResizablePanel>
               <ResizableHandle />
-              <ResizablePanel defaultSize="50%" minSize="25%">
+              <ResizablePanel defaultSize={sizes.editor} minSize="25%">
                 <EditorArea project={project} />
               </ResizablePanel>
               <ResizableHandle />
@@ -101,7 +125,7 @@ export function StudioPage() {
                 onResize={side.onResize}
                 collapsible
                 collapsedSize="36px"
-                defaultSize="32%"
+                defaultSize={sizes.side}
                 minSize="240px"
               >
                 {side.collapsed ? (

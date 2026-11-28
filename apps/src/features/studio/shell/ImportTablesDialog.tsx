@@ -123,7 +123,7 @@ export function ImportTablesDialog({ project, onClose }: { project: Project; onC
           ) : listed.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nothing matches your search.</p>
           ) : (
-            <div className="grid h-72 grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] gap-3">
+            <div className="grid h-[26rem] grid-rows-[8rem_minmax(0,1fr)] gap-3 sm:h-72 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] sm:grid-rows-1">
               <ul aria-label="Databases" className="min-h-0 overflow-y-auto rounded-md border p-1">
                 {listed.map((group) => (
                   <li key={group.source.id}>
@@ -139,7 +139,7 @@ export function ImportTablesDialog({ project, onClose }: { project: Project; onC
                         active?.source.id === group.source.id && "bg-accent",
                       )}
                     >
-                      <span className="truncate">{group.source.name}</span>
+                      <span className="min-w-0 break-words">{group.source.name}</span>
                       <span className="shrink-0 text-xs text-muted-foreground">
                         {selectedIn(group.tables)}/{group.tables.length}
                       </span>
@@ -149,7 +149,7 @@ export function ImportTablesDialog({ project, onClose }: { project: Project; onC
               </ul>
               <div className="flex min-h-0 flex-col rounded-md border">
                 <div className="flex items-center justify-between border-b px-2 py-1">
-                  <span className="truncate text-xs text-muted-foreground">
+                  <span className="min-w-0 text-xs break-words text-muted-foreground">
                     {active?.tables.length} table{active?.tables.length === 1 ? "" : "s"}
                   </span>
                   <span className="flex gap-1">
@@ -170,7 +170,7 @@ export function ImportTablesDialog({ project, onClose }: { project: Project; onC
                           checked={draft.has(importKey(ref))}
                           onCheckedChange={(checked) => toggle(importKey(ref), checked === true)}
                         />
-                        <span className="truncate">{entity.name}</span>
+                        <span className="min-w-0 break-words">{entity.name}</span>
                         {entity.isStatic && <span className="text-xs text-muted-foreground">Static</span>}
                       </label>
                     </li>

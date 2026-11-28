@@ -1,12 +1,19 @@
 import { entityActions } from "./attributes";
 import { validateDefaultValue } from "./default-value";
-import { NODE_DEFS, reachableNodeIds } from "./flow";
+import { NODE_DEFS, callsReach, reachableNodeIds, serverActionCalls } from "./flow";
+import { containsItself, layerOf, mixesSources, structuresIn, typeProblem } from "./types";
+import { addressProblem, protocolOf, protocolProblem, routeProblem, tlsProblems } from "./services";
 import {
   ELEMENT_LABELS,
   type Attribute,
   type EntityElement,
   type ModelElement,
-  type ServerActionElement,
+  type FlowElement,
+  type StructureElement,
+  type FlowKind,
+  type NodeType,
+  isFlowElement,
+  isVariableKind,
   type VariableElement,
 } from "./model";
 import type { Project } from "./project";
@@ -31,6 +38,12 @@ interface Context {
   entities: readonly EntityElement[];
   entityIds: ReadonlySet<string>;
   actionIds: ReadonlySet<string>;
+  repositoryIds: ReadonlySet<string>;
+  serverVariableIds: ReadonlySet<string>;
+  structures: readonly StructureElement[];
+  environmentIds: ReadonlySet<string>;
+  /** Which Server Actions each one runs, to refuse a call that would loop back. */
+  calls: ReadonlyMap<string, readonly string[]>;
   exceptionIds: ReadonlySet<string>;
 }
 
@@ -130,7 +143,7 @@ function referenceAdvice(table: ModelElement, column: Attribute): Issue[] {
 }
 
 const attributeRule: Rule = (element, context) => {
-  if (element.kind !== "entity" && element.kind !== "structure") return [];
+  if (element.kind !== "entity") return [];
   const seen = new Set<string>();
   return element.attributes.flatMap((attribute) => [
     ...nameIssues(element, `Column of ${element.name}`, attribute.id, attribute.name, seen),
@@ -144,6 +157,25 @@ const attributeRule: Rule = (element, context) => {
     ...defaultIssue(element, attribute.id, `Column "${attribute.name}" of ${element.name}`, attribute),
     ...referenceAdvice(element, attribute),
   ]);
+};
+
+const structureRule: Rule = (element, context) => {
+  if (element.kind !== "structure") return [];
+  const issues: Issue[] = [];
+  const seen = new Set<string>();
+  for (const field of element.attributes) {
+    issues.push(...nameIssues(element, `Field of ${element.name}`, field.id, field.name, seen));
+    issues.push(...identifierIssue(element, field.id, `Field "${field.name}" of ${element.name}`, field, context));
+    const problem = typeProblem(field, element.layer, context);
+    if (problem) issues.push(error(element.id, `${field.id}:type`, `Field "${field.name}" of ${element.name} ${problem}`));
+  }
+  if (mixesSources(element, context.structures)) {
+    issues.push(error(element.id, "mixed", `${element.name} takes values from both an Environment and table rows. Split it into two structures.`));
+  }
+  if (containsItself(context.structures, element.id)) {
+    issues.push(error(element.id, "cycle", `${element.name} ends up containing itself, so it can never be filled in. Remove the loop.`));
+  }
+  return issues;
 };
 
 const recordRule: Rule = (element) => {
@@ -169,20 +201,32 @@ const recordRule: Rule = (element) => {
 };
 
 const variableRule: Rule = (element, context) => {
-  if (element.kind !== "siteProperty" && element.kind !== "clientVariable") return [];
+  if (!isVariableKind(element.kind)) return [];
   const label = `${ELEMENT_LABELS[element.kind]} "${element.name}"`;
+  const variable = element as VariableElement;
+  // A Server or Client Variable is a structure; an Environment is a basic value, so it has no structure to check.
+  const problem = element.kind === "siteProperty" ? null : typeProblem(variable, "logic", context, "variable");
   return [
-    ...identifierIssue(element, "target", label, element, context),
-    ...valueIssue(element, label),
+    ...identifierIssue(element, "target", label, variable, context),
+    ...(problem ? [error(element.id, "type", `${label} ${problem}`)] : []),
+    ...valueIssue(variable, label),
   ];
 };
 
-function nodeError(action: ServerActionElement, nodeId: string, key: string, message: string): Issue {
+/** Why a node is refused in a kind of action, so the message tells where it belongs. */
+const LAYER_MESSAGES: Partial<Record<NodeType, Partial<Record<FlowKind, string>>>> = {
+  entityAction: { serverAction: "Table Actions belong in a Repository Action, not a Server Action. Run a Repository Action instead." },
+  runServerAction: { repositoryAction: "A Repository Action cannot run a Server Action." },
+  callExternalService: { serverAction: "External services are called from a Repository Action, not a Server Action. Run a Repository Action instead." },
+  runRepositoryAction: { repositoryAction: "A Repository Action cannot run another Repository Action." },
+};
+
+function nodeError(action: FlowElement, nodeId: string, key: string, message: string): Issue {
   return { ...error(action.id, `${nodeId}:${key}`, message), nodeId };
 }
 
-const serverActionRule: Rule = (element, context) => {
-  if (element.kind !== "serverAction") return [];
+const flowRule: Rule = (element, context) => {
+  if (!isFlowElement(element)) return [];
   const action = element;
   const issues: Issue[] = [];
 
@@ -190,18 +234,26 @@ const serverActionRule: Rule = (element, context) => {
   for (const group of ["inputs", "outputs", "locals"] as const) {
     for (const parameter of action[group]) {
       issues.push(...nameIssues(action, `Parameter of ${action.name}`, parameter.id, parameter.name, seen));
-      issues.push(
-        ...identifierIssue(action, parameter.id, `Parameter "${parameter.name}" of ${action.name}`, parameter, context),
-      );
+      const label = `Parameter "${parameter.name}" of ${action.name}`;
+      issues.push(...identifierIssue(action, parameter.id, label, parameter, context));
+      const problem = typeProblem(parameter, layerOf(action) ?? "logic", context, group === "locals" ? "local" : "parameter");
+      if (problem) issues.push(error(action.id, `${parameter.id}:type`, `${label} ${problem}`));
     }
   }
 
   const reachable = reachableNodeIds(action);
-  const parameterIds = new Set(
-    [...action.outputs, ...action.locals].map((parameter) => parameter.id),
-  );
+  // An Assign node may write to the action's own variables or to a Server Variable defined once for all.
+  const parameterIds = new Set([
+    ...[...action.outputs, ...action.locals].map((parameter) => parameter.id),
+    ...context.serverVariableIds,
+  ]);
   for (const node of action.nodes) {
     const def = NODE_DEFS[node.type];
+    const where = `${node.name} in ${action.name}`;
+    // Checked before reachability: a node in the wrong kind of action is wrong wherever it sits.
+    if (!def.layers.includes(action.kind)) {
+      issues.push(nodeError(action, node.id, "layer", LAYER_MESSAGES[node.type]?.[action.kind] ?? `${where} is not allowed here.`));
+    }
     if (node.type === "comment") continue;
     if (!reachable.has(node.id)) {
       issues.push({
@@ -221,7 +273,6 @@ const serverActionRule: Rule = (element, context) => {
         break;
       }
     }
-    const where = `${node.name} in ${action.name}`;
     if (node.type === "if" && !node.props.condition?.trim()) {
       issues.push(nodeError(action, node.id, "condition", `${where} needs a condition.`));
     }
@@ -232,7 +283,22 @@ const serverActionRule: Rule = (element, context) => {
       const target = node.props.actionId;
       if (!target || !context.actionIds.has(target) || target === action.id) {
         issues.push(nodeError(action, node.id, "action", `${where} needs another Server Action to run.`));
+      } else if (callsReach(context.calls, target, action.id)) {
+        // Logic flows one way. A call that comes back to where it started is a cycle.
+        const callee = context.elements.find((element) => element.id === target)?.name ?? "it";
+        issues.push(nodeError(action, node.id, "cycle", `${where} would make ${action.name} run itself again through ${callee}. Logic must flow one way.`));
       }
+    }
+    if (node.type === "runRepositoryAction") {
+      const target = node.props.actionId;
+      if (!target || !context.repositoryIds.has(target)) {
+        issues.push(nodeError(action, node.id, "repository", `${where} needs a Repository Action to run.`));
+      }
+    }
+    if (node.type === "callExternalService") {
+      const service = context.elements.find((element) => element.id === node.props.serviceId);
+      const found = service?.kind === "externalService" && service.operations.some((operation) => operation.id === node.props.operationId);
+      if (!found) issues.push(nodeError(action, node.id, "service", `${where} needs an external service and one of its operations.`));
     }
     if (node.type === "entityAction") {
       if (!node.props.entityId || !context.entityIds.has(node.props.entityId)) {
@@ -280,49 +346,55 @@ const timerRule: Rule = (element, context) => {
   return issues;
 };
 
-const restExposedRule: Rule = (element, context) => {
-  if (element.kind !== "restExposed") return [];
+const serviceRule: Rule = (element, context) => {
+  if (element.kind !== "exposedService" && element.kind !== "externalService") return [];
+  const exposed = element.kind === "exposedService";
+  const label = `${ELEMENT_LABELS[element.kind]} "${element.name}"`;
   const issues: Issue[] = [];
+  const unsupported = protocolProblem(element.protocol, exposed);
+  if (unsupported) issues.push(error(element.id, "protocol", `${label} ${unsupported}`));
+  const problem = addressProblem(element.protocol, exposed, element.address);
+  if (problem) issues.push(error(element.id, "address", `${label} ${problem}`));
+  for (const tlsIssue of tlsProblems(element.tls, exposed)) issues.push(error(element.id, `tls:${tlsIssue}`, `${label} ${tlsIssue}`));
   const names = new Set<string>();
   const routes = new Set<string>();
-  for (const method of element.methods) {
-    issues.push(...nameIssues(element, `Method of ${element.name}`, method.id, method.name, names));
-    if (!method.path.startsWith("/")) {
-      issues.push(error(element.id, `${method.id}:path`, `Method "${method.name}" needs a URL path starting with "/".`));
+  if (!exposed) {
+    const seen = new Set<string>();
+    for (const group of ["inputs", "outputs", "locals"] as const) {
+      for (const parameter of element[group]) {
+        issues.push(...nameIssues(element, `Parameter of ${element.name}`, parameter.id, parameter.name, seen));
+        const parameterLabel = `Parameter "${parameter.name}" of ${element.name}`;
+        issues.push(...identifierIssue(element, parameter.id, parameterLabel, parameter, context));
+        const typeIssue = typeProblem(parameter, "repository", context, group === "locals" ? "local" : "parameter");
+        if (typeIssue) issues.push(error(element.id, `${parameter.id}:type`, `${parameterLabel} ${typeIssue}`));
+      }
     }
-    if (!context.actionIds.has(method.actionId)) {
-      issues.push(error(element.id, `${method.id}:action`, `Method "${method.name}" needs a Server Action.`));
-    }
-    const route = `${method.httpMethod} ${method.path}`;
-    if (routes.has(route)) {
-      issues.push(error(element.id, `${method.id}:route`, `${route} is already used in ${element.name}.`));
-    }
-    routes.add(route);
   }
-  return issues;
-};
-
-const restConsumedRule: Rule = (element) => {
-  if (element.kind !== "restConsumed") return [];
-  const issues: Issue[] = [];
-  if (!/^https?:\/\/\S+/.test(element.baseUrl)) {
-    issues.push(error(element.id, "url", `${element.name} needs a base URL starting with http:// or https://.`));
-  }
-  const names = new Set<string>();
-  for (const method of element.methods) {
-    issues.push(...nameIssues(element, `Method of ${element.name}`, method.id, method.name, names));
+  for (const operation of element.operations) {
+    issues.push(...nameIssues(element, `Operation of ${element.name}`, operation.id, operation.name, names));
+    const routeIssue = routeProblem(element.protocol, operation.route);
+    if (routeIssue) issues.push(error(element.id, `${operation.id}:route`, `Operation "${operation.name}" ${routeIssue}`));
+    if (exposed) {
+      // An exposed operation runs a Server Action, whose inputs and outputs are its request and response.
+      if (!context.actionIds.has(operation.actionId)) {
+        issues.push(error(element.id, `${operation.id}:action`, `Operation "${operation.name}" needs a Server Action.`));
+      }
+      const key = protocolOf(element.protocol).usesHttpMethod ? `${operation.httpMethod} ${operation.route}` : operation.route || operation.name;
+      if (routes.has(key)) issues.push(error(element.id, `${operation.id}:route-used`, `${key} is already used in ${element.name}.`));
+      routes.add(key);
+    }
   }
   return issues;
 };
 
 const RULES: readonly Rule[] = [
   attributeRule,
+  structureRule,
   recordRule,
   variableRule,
-  serverActionRule,
+  flowRule,
   timerRule,
-  restExposedRule,
-  restConsumedRule,
+  serviceRule,
 ];
 
 /** `projects` is every project, so imported tables can be found. A project on its own has no imports to resolve. */
@@ -335,6 +407,11 @@ export function validateProject(project: Project, projects: readonly Project[] =
     entities,
     entityIds: new Set(entities.map((entity) => entity.id)),
     actionIds: new Set(ids("serverAction")),
+    repositoryIds: new Set(ids("repositoryAction")),
+    serverVariableIds: new Set(ids("serverVariable")),
+    structures: structuresIn(project.elements),
+    environmentIds: new Set(ids("siteProperty")),
+    calls: serverActionCalls(project.elements),
     exceptionIds: new Set(ids("exception")),
   };
   const seen = new Map<string, Set<string>>();

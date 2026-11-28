@@ -46,7 +46,6 @@ import {
   type SystemColumn,
   type DeleteRule,
   type EntityElement,
-  type StructureElement,
 } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { entitiesFor, entityChoices } from "@/domain/sharing";
@@ -60,7 +59,7 @@ import { RecordsEditor } from "./RecordsEditor";
 import { useStudioStore } from "@/store/studio-store";
 import { useRowReorder } from "./use-row-reorder";
 
-type Props = { project: Project; element: EntityElement | StructureElement };
+type Props = { project: Project; element: EntityElement };
 
 const SYSTEM_REASON: Record<SystemColumn, string> = {
   softDelete: "Managed by soft delete",
@@ -138,7 +137,7 @@ function ColumnRows({ reorder, tableId, tableName, attribute, entities, open, on
   return (
     <>
       <TableRow data-state={open ? "selected" : undefined} {...reorder.row}>
-        <TableCell>
+        <TableCell data-label="Name">
           <Input
             aria-label="Column name"
             className="h-7"
@@ -146,7 +145,7 @@ function ColumnRows({ reorder, tableId, tableName, attribute, entities, open, on
             onChange={(e) => onPatch({ name: e.target.value })}
           />
         </TableCell>
-        <TableCell>
+        <TableCell data-label="Data Type">
           <DataTypeSelect
             label={attribute.name}
             dataType={attribute.dataType}
@@ -155,7 +154,7 @@ function ColumnRows({ reorder, tableId, tableName, attribute, entities, open, on
             onChange={changeType}
           />
         </TableCell>
-        <TableCell className="text-center">
+        <TableCell data-label="Mandatory" className="text-center">
           <Checkbox
             aria-label={`${attribute.name} is mandatory`}
             checked={attribute.mandatory}
@@ -363,7 +362,7 @@ export function AttributesEditor({ project, element }: Props) {
       </div>
 
       {!isStatic && (
-      <Table>
+      <Table data-stack>
         <TableHeader>
           <TableRow>
             <TableHead className="w-[28%] min-w-32">Name</TableHead>
@@ -375,11 +374,11 @@ export function AttributesEditor({ project, element }: Props) {
         <TableBody>
           {element.kind === "entity" && (
             <TableRow className="text-muted-foreground">
-              <TableCell>Id</TableCell>
-              <TableCell>
+              <TableCell data-label="Name">Id</TableCell>
+              <TableCell data-label="Data Type">
                 {element.name} Identifier <span className="text-xs">(auto number)</span>
               </TableCell>
-              <TableCell className="text-center">
+              <TableCell data-label="Mandatory" className="text-center">
                 <Checkbox checked disabled aria-label="Id is mandatory" />
               </TableCell>
               <TableCell />
@@ -388,14 +387,14 @@ export function AttributesEditor({ project, element }: Props) {
           {element.attributes.map((attribute) =>
             attribute.system ? (
               <TableRow key={attribute.id} className="text-muted-foreground">
-                <TableCell>
+                <TableCell data-label="Name">
                   <span className="flex items-center gap-1.5">
                     <Lock className="size-3.5 shrink-0" aria-hidden="true" />
                     {attribute.name}
                   </span>
                 </TableCell>
-                <TableCell>{dataTypeLabel(attribute.dataType, undefined, [])}</TableCell>
-                <TableCell className="text-center">
+                <TableCell data-label="Data Type">{dataTypeLabel(attribute.dataType, undefined, [])}</TableCell>
+                <TableCell data-label="Mandatory" className="text-center">
                   <Checkbox disabled checked={attribute.mandatory} aria-label={`${attribute.name} is mandatory`} />
                 </TableCell>
                 <TableCell>
@@ -444,7 +443,7 @@ export function AttributesEditor({ project, element }: Props) {
                   : `Keep linked ${table.name} rows`;
               const BehaviorIcon = column.deleteRule === "protect" ? ShieldCheck : column.deleteRule === "delete" ? Trash2 : Minus;
               return (
-                <li key={column.id} className="w-fit max-w-full rounded-md border bg-card">
+                <li key={column.id} className="w-full max-w-full rounded-md border bg-card lg:w-fit">
                   <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
                     <div className="min-w-0 rounded border bg-muted/40 px-2.5 py-1.5">
                       <div className="flex items-center gap-1.5 font-medium"><Table2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />{table.name}</div>

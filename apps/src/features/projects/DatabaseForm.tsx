@@ -246,7 +246,7 @@ export function DatabaseForm({ value, password, onChange, onPasswordChange }: Pr
                   <Label htmlFor="db-server-dn">{EXTRA_LABELS.serverDn} (optional)</Label>
                   <Input
                     id="db-server-dn"
-                    className="font-mono text-xs"
+                    className="text-xs"
                     placeholder="CN=db.example.com,O=Example"
                     value={value.ssl.serverDn}
                     onChange={(e) => setSsl({ serverDn: e.target.value })}

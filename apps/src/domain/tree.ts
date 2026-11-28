@@ -1,13 +1,14 @@
 import type { ElementVariant } from "./factories";
-import type { ElementKind } from "./model";
+import { VARIABLE_TITLES, type ElementKind } from "./model";
 import type { ProjectKind } from "./project";
 
-export type StudioTab = "processes" | "interface" | "logic" | "data";
+export type StudioTab = "handlers" | "interface" | "logic" | "repository" | "data";
 
 export const TAB_LABELS: Record<StudioTab, string> = {
-  processes: "Processes",
+  handlers: "Handlers",
   interface: "Interface",
   logic: "Logic",
+  repository: "Repository",
   data: "Data",
 };
 
@@ -16,49 +17,67 @@ export interface FolderDef {
   label: string;
   kind: ElementKind;
   projectKinds: readonly ProjectKind[];
+  /** For structures: which layer's structures this section lists, and creates. */
+  layer?: "logic" | "repository";
+  /** Elements here can be grouped into folders, up to MAX_FOLDER_DEPTH deep. */
+  nested?: boolean;
+  /** Shown inside a collapsible group of folders in the tree, like the three kinds of variables. */
+  group?: string;
+  /** One tree entry opens an editor that lists every element of the kind (variables), instead of one entry each. */
+  list?: boolean;
   /** Extra "Add ..." choices in the folder menu, besides the plain element. */
   variants?: readonly { id: ElementVariant; label: string }[];
   fixed?: boolean;
 }
 
 const ALL: readonly ProjectKind[] = ["frontend", "backend", "fullstack"];
-const WITH_DATA: readonly ProjectKind[] = ["frontend", "backend", "fullstack", "database"];
-const WITH_DIAGRAM: readonly ProjectKind[] = ["backend", "fullstack", "database"];
+/** Tables and their diagram belong to the server side. A frontend project has no access to them. */
+const WITH_TABLES: readonly ProjectKind[] = ["backend", "fullstack", "database"];
 const WITH_UI: readonly ProjectKind[] = ["frontend", "fullstack"];
 const WITH_SERVER: readonly ProjectKind[] = ["backend", "fullstack"];
 
 const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
-  processes: [{ id: "timers", label: "Timers", kind: "timer", projectKinds: WITH_SERVER }],
+  // What starts work in the project: a schedule, or a call from outside. Each leads into a Server Action.
+  handlers: [
+    { id: "timers", label: "Timers", kind: "timer", projectKinds: WITH_SERVER },
+    { id: "exposed-services", label: "Exposed Services", kind: "exposedService", projectKinds: WITH_SERVER },
+  ],
   interface: [
-    { id: "screens", label: "Screens", kind: "screen", projectKinds: WITH_UI },
-    { id: "blocks", label: "Blocks", kind: "block", projectKinds: WITH_UI },
+    { id: "screens", label: "Screens", kind: "screen", projectKinds: WITH_UI, nested: true },
+    { id: "blocks", label: "Blocks", kind: "block", projectKinds: WITH_UI, nested: true },
   ],
   logic: [
-    { id: "client-actions", label: "Client Actions", kind: "clientAction", projectKinds: WITH_UI },
-    { id: "server-actions", label: "Server Actions", kind: "serverAction", projectKinds: WITH_SERVER },
-    { id: "rest-consumed", label: "REST (Consume)", kind: "restConsumed", projectKinds: ALL },
-    { id: "rest-exposed", label: "REST (Expose)", kind: "restExposed", projectKinds: WITH_SERVER },
-    { id: "roles", label: "Roles", kind: "role", projectKinds: ALL },
-    { id: "exceptions", label: "Exceptions", kind: "exception", projectKinds: ALL },
+    { id: "client-actions", label: "Client Actions", kind: "clientAction", projectKinds: WITH_UI, nested: true },
+    { id: "server-actions", label: "Server Actions", kind: "serverAction", projectKinds: WITH_SERVER, nested: true },
+    { id: "roles", label: "Roles", kind: "role", projectKinds: ALL, nested: true },
+    { id: "exceptions", label: "Exceptions", kind: "exception", projectKinds: ALL, nested: true },
+    { id: "logic-structures", label: "Structures", kind: "structure", layer: "logic", projectKinds: ALL, nested: true },
+  ],
+  repository: [
+    { id: "repository-actions", label: "Repository Actions", kind: "repositoryAction", projectKinds: WITH_SERVER, nested: true },
+    // The clients that Repository Actions call outside the project, defined beside the actions that use them.
+    { id: "external-services", label: "External Services", kind: "externalService", projectKinds: WITH_SERVER, nested: true },
+    { id: "repository-structures", label: "Structures", kind: "structure", layer: "repository", projectKinds: WITH_SERVER, nested: true },
   ],
   data: [
     {
       id: "entities",
       label: "Tables",
       kind: "entity",
-      projectKinds: WITH_DATA,
+      projectKinds: WITH_TABLES,
       variants: [{ id: "static", label: "Static Table" }],
     },
-    { id: "diagrams", label: "Table Diagram", kind: "entityDiagram", projectKinds: WITH_DIAGRAM, fixed: true },
-    { id: "environment", label: "Environment", kind: "siteProperty", projectKinds: WITH_SERVER },
-    { id: "client-variables", label: "Client Variables", kind: "clientVariable", projectKinds: WITH_UI },
+    { id: "diagrams", label: "Table Diagram", kind: "entityDiagram", projectKinds: WITH_TABLES, fixed: true },
+    { id: "environment", label: VARIABLE_TITLES.siteProperty, kind: "siteProperty", projectKinds: WITH_SERVER, group: "Variables", list: true },
+    { id: "server-variables", label: VARIABLE_TITLES.serverVariable, kind: "serverVariable", projectKinds: WITH_SERVER, group: "Variables", list: true },
+    { id: "client-variables", label: VARIABLE_TITLES.clientVariable, kind: "clientVariable", projectKinds: WITH_UI, group: "Variables", list: true },
   ],
 };
 
 const TABS_BY_PROJECT_KIND: Record<ProjectKind, readonly StudioTab[]> = {
   frontend: ["interface", "logic", "data"],
-  backend: ["processes", "logic", "data"],
-  fullstack: ["processes", "interface", "logic", "data"],
+  backend: ["handlers", "logic", "repository", "data"],
+  fullstack: ["handlers", "interface", "logic", "repository", "data"],
   database: ["data"],
 };
 
@@ -75,4 +94,13 @@ export function tabOfKind(elementKind: ElementKind, kind: ProjectKind): StudioTa
     tabsFor(kind).find((tab) => foldersFor(tab, kind).some((folder) => folder.kind === elementKind)) ??
     null
   );
+}
+
+/** The tree section an element kind lives in, which is also the scope of the folders that hold it. */
+export function folderScope(kind: ElementKind, layer?: "logic" | "repository"): string | null {
+  for (const folders of Object.values(FOLDERS)) {
+    const found = folders.find((folder) => folder.kind === kind && (!folder.layer || folder.layer === layer));
+    if (found) return found.id;
+  }
+  return null;
 }

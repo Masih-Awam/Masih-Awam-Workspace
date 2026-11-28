@@ -3,6 +3,7 @@ import { createAttribute } from "./attributes";
 import { newServerActionFlow } from "./flow";
 import { defaultFrameworkId, frameworksFor } from "./stacks";
 import { createId, uniqueName } from "./ids";
+import { defaultTls } from "./services";
 import { ELEMENT_LABELS, type Attribute, type ElementKind, type EntityElement, type ModelElement } from "./model";
 import { redactConnection, type DbConnection } from "./database";
 import type { Project, ProjectKind } from "./project";
@@ -20,9 +21,10 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
     attributes: [],
     records: [],
   }),
-  structure: (id, name) => ({ id, name, kind: "structure", attributes: [] }),
+  structure: (id, name) => ({ id, name, kind: "structure", layer: "logic", attributes: [] }),
   siteProperty: (id, name) => ({ id, name, kind: "siteProperty", dataType: "text", value: "" }),
-  clientVariable: (id, name) => ({ id, name, kind: "clientVariable", dataType: "text", value: "" }),
+  serverVariable: (id, name) => ({ id, name, kind: "serverVariable", dataType: "structure", value: "" }),
+  clientVariable: (id, name) => ({ id, name, kind: "clientVariable", dataType: "structure", value: "" }),
   entityDiagram: (id, name) => ({ id, name, kind: "entityDiagram", positions: {} }),
   serverAction: (id, name) => ({
     id,
@@ -33,9 +35,18 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
     locals: [],
     ...newServerActionFlow(),
   }),
+  repositoryAction: (id, name) => ({
+    id,
+    name,
+    kind: "repositoryAction",
+    inputs: [],
+    outputs: [],
+    locals: [],
+    ...newServerActionFlow(),
+  }),
   clientAction: (id, name) => ({ id, name, kind: "clientAction" }),
-  restConsumed: (id, name) => ({ id, name, kind: "restConsumed", baseUrl: "https://", methods: [] }),
-  restExposed: (id, name) => ({ id, name, kind: "restExposed", basePath: "/api", methods: [] }),
+  externalService: (id, name) => ({ id, name, kind: "externalService", protocol: "rest", tls: defaultTls(), address: "https://", operations: [], inputs: [], outputs: [], locals: [] }),
+  exposedService: (id, name) => ({ id, name, kind: "exposedService", protocol: "rest", tls: defaultTls(), address: "/api", operations: [] }),
   role: (id, name) => ({ id, name, kind: "role" }),
   exception: (id, name) => ({ id, name, kind: "exception" }),
   screen: (id, name) => ({ id, name, kind: "screen" }),
@@ -57,7 +68,8 @@ export function buildElement(kind: ElementKind, name: string): ModelElement {
 }
 
 /** Variants of an element kind that the tree offers separately, like Add Static Entity. */
-export type ElementVariant = "static";
+/** "static" is a static table; "logic" and "repository" say which layer a new structure belongs to. */
+export type ElementVariant = "static" | "logic" | "repository";
 
 /** A static table starts with Label and Is_Active, which stay fixed. The row order is the record order. */
 export function buildStaticEntity(name: string): EntityElement {
@@ -81,6 +93,7 @@ export function createElement(
   const name = uniqueName(base, names);
   if (isStatic) return buildStaticEntity(name);
   const element = buildElement(kind, name);
+  if (element.kind === "structure") return { ...element, layer: variant === "repository" ? "repository" : "logic" };
   // New tables keep created and updated times by default, as most frameworks do.
   return element.kind === "entity" ? setTrackTimes(element, true).entity : element;
 }

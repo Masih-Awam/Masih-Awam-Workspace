@@ -1,6 +1,8 @@
 import { resetIfInvalid } from "./default-value";
 import { createId, uniqueName } from "./ids";
-import type { Attribute, DeleteRule, EntityElement, WithAttributes } from "./model";
+import type { Attribute, DeleteRule, EntityElement } from "./model";
+
+type WithAttributes = EntityElement;
 
 export const ENTITY_ACTIONS = ["Create", "CreateOrUpdate", "Update", "Get", "GetForUpdate", "Delete"] as const;
 const STATIC_ENTITY_ACTIONS = ["Get"] as const;

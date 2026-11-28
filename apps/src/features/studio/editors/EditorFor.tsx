@@ -2,10 +2,10 @@ import { lazy, Suspense } from "react";
 import { ELEMENT_LABELS, type ModelElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { AttributesEditor } from "./AttributesEditor";
-import { RestEditor } from "./RestEditor";
+import { ServiceEditor } from "./ServiceEditor";
+import { StructureEditor } from "./StructureEditor";
 import { TimerEditor } from "./TimerEditor";
-import { VariableEditor } from "./VariableEditor";
-import { EnvironmentEditor } from "./EnvironmentEditor";
+import { VariablesEditor } from "./VariablesEditor";
 
 const DiagramEditor = lazy(() =>
   import("./DiagramEditor").then((module) => ({ default: module.DiagramEditor })),
@@ -21,18 +21,20 @@ const SELF_EXPLANATORY = new Set(["role", "exception"]);
 export function EditorFor({ project, element }: { project: Project; element: ModelElement }) {
   switch (element.kind) {
     case "entity":
-    case "structure":
       return <AttributesEditor project={project} element={element} />;
+    case "structure":
+      return <StructureEditor project={project} element={element} />;
     case "siteProperty":
-      return <EnvironmentEditor project={project} />;
+    case "serverVariable":
     case "clientVariable":
-      return <VariableEditor project={project} element={element} />;
+      return <VariablesEditor project={project} kind={element.kind} />;
     case "timer":
       return <TimerEditor project={project} element={element} />;
-    case "restExposed":
-    case "restConsumed":
-      return <RestEditor project={project} element={element} />;
+    case "exposedService":
+    case "externalService":
+      return <ServiceEditor project={project} element={element} />;
     case "serverAction":
+    case "repositoryAction":
       return (
         <Suspense fallback={null}>
           <ServerActionEditor project={project} element={element} />

@@ -26,8 +26,8 @@ export function FlowNodeView({ data, selected }: NodeProps<FlowCanvasNode>) {
       )}
     >
       {def.hasInput && <Handle type="target" position={Position.Top} />}
-      <div className="truncate text-sm font-medium">{data.name || "(unnamed)"}</div>
-      <div className="truncate text-[11px] text-muted-foreground">
+      <div className="text-sm font-medium break-words">{data.name || "(unnamed)"}</div>
+      <div className="text-[11px] break-words text-muted-foreground">
         {data.detail || (terminal || data.type === "comment" ? "" : def.label)}
       </div>
       {def.ports.map((port, index) => (

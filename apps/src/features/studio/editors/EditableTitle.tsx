@@ -20,7 +20,7 @@ export function EditableTitle({ projectId, elementId, name, className }: Props) 
       <InlineNameInput
         value={name}
         label="Rename"
-        className={cn("h-8 w-64 font-semibold", className)}
+        className={cn("h-8 w-full max-w-64 font-semibold", className)}
         onCommit={(next) => {
           renameElement(projectId, elementId, next);
           setEditing(false);

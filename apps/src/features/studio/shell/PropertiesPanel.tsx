@@ -1,5 +1,5 @@
 import { Input } from "@/components/ui/input";
-import { ELEMENT_LABELS } from "@/domain/model";
+import { ELEMENT_LABELS, hasParameters, isFlowElement } from "@/domain/model";
 import { kindLabel, type Project } from "@/domain/project";
 import { importersOfProject } from "@/domain/sharing";
 import { frameworkLabel, stackLabel } from "@/domain/stacks";
@@ -11,26 +11,15 @@ import { Button } from "@/components/ui/button";
 import { connectionSummary } from "@/domain/database";
 import { DatabaseDialog } from "./DatabaseDialog";
 import { NodeProperties } from "./NodeProperties";
+import { ParameterProperties } from "./ParameterProperties";
+import { ReadOnly, Row } from "./PropertyRow";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { EntityElement, TableAccess } from "@/domain/model";
 import { setTrackTimes } from "@/domain/audit";
 import { setDeleteMode } from "@/domain/delete-mode";
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 border-b px-3 py-1.5 text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      {children}
-    </div>
-  );
-}
-
-function ReadOnly({ children, mono }: { children: React.ReactNode; mono?: boolean }) {
-  return <span className={mono ? "truncate font-mono text-xs" : "truncate"}>{children}</span>;
-}
-
-export function PropertiesPanel({ project, onCollapse }: { project: Project; onCollapse: () => void }) {
+export function PropertiesPanel({ project, onCollapse }: { project: Project; onCollapse?: () => void }) {
   const selectedId = useStudioStore((state) => state.selectedId);
   const renameElement = useProjectsStore((state) => state.renameElement);
   const renameProject = useProjectsStore((state) => state.renameProject);
@@ -43,8 +32,10 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
   const selectedNodeId = useStudioStore((state) => state.selectedNodeId);
   const element = project.elements.find((entry) => entry.id === selectedId) ?? null;
   const activeElement = project.elements.find((entry) => entry.id === activeId);
+  const selectedParameter = useStudioStore((state) => state.selectedParameter);
+  const parameterOwner = selectedParameter ? project.elements.find((entry) => entry.id === selectedParameter.elementId) : undefined;
   const node =
-    activeElement?.kind === "serverAction" && selectedNodeId
+    isFlowElement(activeElement) && selectedNodeId
       ? activeElement.nodes.find((entry) => entry.id === selectedNodeId)
       : undefined;
 
@@ -52,12 +43,16 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
     <section aria-label="Properties" className="flex h-full min-h-0 flex-col">
       <div className="flex items-center border-b py-1 pr-1 pl-3">
         <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Properties</h2>
-        <Button variant="ghost" size="icon-xs" className="ml-auto" aria-label="Hide Properties" onClick={onCollapse}>
-          <ChevronDown className="size-4" />
-        </Button>
+        {onCollapse && (
+          <Button variant="ghost" size="icon-xs" className="ml-auto" aria-label="Hide Properties" onClick={onCollapse}>
+            <ChevronDown className="size-4" />
+          </Button>
+        )}
       </div>
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-        {activeElement?.kind === "serverAction" && node ? (
+        {selectedParameter && hasParameters(parameterOwner) ? (
+          <ParameterProperties project={project} action={parameterOwner} group={selectedParameter.group} parameterId={selectedParameter.parameterId} />
+        ) : isFlowElement(activeElement) && node ? (
           <NodeProperties project={project} action={activeElement} node={node} />
         ) : element ? (
           <>
@@ -153,7 +148,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
             {project.kind !== "frontend" && (
               <Row label="Database">
                 <div className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-xs" title={project.database ? connectionSummary(project.database) : undefined}>
+                  <span className="min-w-0 flex-1 text-sm break-words" title={project.database ? connectionSummary(project.database) : undefined}>
                     {project.database ? connectionSummary(project.database) : "Not configured"}
                   </span>
                   <Button variant="outline" size="xs" onClick={() => setEditingDatabase(true)}>

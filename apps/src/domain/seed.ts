@@ -5,18 +5,25 @@ import { buildElement, buildStaticEntity } from "./factories";
 import {
   createApproveInvoiceAction,
   createGetInvoicesAction,
+  createInvoiceStructures,
+  createInvoiceRepository,
   createOverdueRemindersAction,
+  createSendReminderEmailAction,
 } from "./invoice-workflows";
 import type {
   Attribute,
   ElementKind,
   EntityElement,
   ModelElement,
-  RestConsumedElement,
-  RestMethod,
+  ExposedServiceElement,
+  ExternalServiceElement,
+  Parameter,
+  ServiceOperation,
+  StructureElement,
   TimerElement,
   VariableElement,
 } from "./model";
+import { createParameter } from "./flow";
 import { createId } from "./ids";
 import { defaultConnection, type DbConnection } from "./database";
 import type { Project } from "./project";
@@ -59,6 +66,17 @@ function variable(
   dataType: VariableElement["dataType"] = "text",
 ): VariableElement {
   return { ...(buildElement(kind, name) as VariableElement), dataType, value };
+}
+
+/** A Logic structure for the paging of a list, and the Client Variable that holds one: the structure comes first. */
+function pagingElements(): ModelElement[] {
+  const field = (name: string): Parameter => ({ ...createParameter([], "Field"), name, dataType: "integer" });
+  const paging: StructureElement = {
+    ...(buildElement("structure", "Paging") as StructureElement),
+    layer: "logic",
+    attributes: [field("PageSize"), field("PageNumber")],
+  };
+  return [paging, { ...(buildElement("clientVariable", "Paging") as VariableElement), dataType: "structure", refStructureId: paging.id }];
 }
 
 interface DataModel {
@@ -167,24 +185,35 @@ function dataModel(): DataModel {
 
 function serverSide(invoice: EntityElement, extra: ModelElement[]): ModelElement[] {
   const approvalRequired = buildElement("exception", "ApprovalRequired");
-  const getInvoices = createGetInvoicesAction(invoice);
-  const approve = createApproveInvoiceAction(invoice, approvalRequired.id);
-  const reminders = createOverdueRemindersAction(invoice);
+  const approvalLimit = variable("siteProperty", "ApprovalLimit", "5000", "currency");
+  const structures = createInvoiceStructures(invoice, approvalLimit.id);
+  const repository = createInvoiceRepository(invoice, structures);
+  const getInvoices = createGetInvoicesAction(repository, structures.summary);
+  const approve = createApproveInvoiceAction(structures.request, approvalRequired.id, repository);
+  const reminders = createOverdueRemindersAction(repository);
 
-  const method = (
+  const operation = (
     name: string,
-    httpMethod: RestMethod["httpMethod"],
-    path: string,
+    httpMethod: ServiceOperation["httpMethod"],
+    route: string,
     actionId: string,
-  ): RestMethod => ({ id: createId(), name, httpMethod, path, actionId });
-  const api = {
-    ...(buildElement("restExposed", "InvoicesApi") as ModelElement),
-    basePath: "/api",
-    methods: [
-      method("List", "GET", "/invoices", getInvoices.id),
-      method("Approve", "POST", "/invoices/approve", approve.id),
+  ): ServiceOperation => ({ id: createId(), name, httpMethod, route, actionId });
+  const api: ExposedServiceElement = {
+    ...(buildElement("exposedService", "InvoicesApi") as ExposedServiceElement),
+    protocol: "rest",
+    address: "/api",
+    operations: [
+      operation("List", "GET", "/invoices", getInvoices.id),
+      operation("Approve", "POST", "/invoices/approve", approve.id),
     ],
-  } as ModelElement;
+  };
+  const mailer: ExternalServiceElement = {
+    ...(buildElement("externalService", "Mailer") as ExternalServiceElement),
+    protocol: "rest",
+    address: "https://mail.example.com",
+    operations: [operation("Send", "POST", "/send", "")],
+  };
+  const sendEmail = createSendReminderEmailAction(mailer);
   const timer: TimerElement = {
     ...(buildElement("timer", "SendReminders") as TimerElement),
     actionId: reminders.id,
@@ -193,6 +222,10 @@ function serverSide(invoice: EntityElement, extra: ModelElement[]): ModelElement
   };
 
   return [
+    ...Object.values(structures),
+    ...Object.values(repository),
+    sendEmail,
+    mailer,
     getInvoices,
     approve,
     reminders,
@@ -200,7 +233,7 @@ function serverSide(invoice: EntityElement, extra: ModelElement[]): ModelElement
     timer,
     approvalRequired,
     ...elements("role", ["Finance"]),
-    variable("siteProperty", "ApprovalLimit", "5000", "currency"),
+    approvalLimit,
     ...extra,
   ];
 }
@@ -253,16 +286,9 @@ export function seedProjects(): Project[] {
         ...elements("screen", ["Login", "Invoices", "InvoiceDetail"]),
         ...elements("block", ["Header"]),
         ...elements("clientAction", ["LoadInvoices", "ApproveInvoice"]),
-        {
-          ...(buildElement("restConsumed", "InvoiceApi") as RestConsumedElement),
-          baseUrl: "https://api.example.com",
-          methods: [
-            { id: createId(), name: "List", httpMethod: "GET", path: "/invoices", actionId: "" },
-          ],
-        },
         ...elements("role", ["Customer", "Finance"]),
         ...elements("exception", ["InvoiceNotFound"]),
-        variable("clientVariable", "PageSize", "20", "integer"),
+        ...pagingElements(),
       ],
     },
     {
@@ -291,7 +317,7 @@ export function seedProjects(): Project[] {
         ...elements("screen", ["Invoices", "InvoiceDetail"]),
         ...elements("block", ["Header"]),
         ...elements("clientAction", ["OpenInvoice"]),
-        variable("clientVariable", "PageSize", "20", "integer"),
+        ...pagingElements(),
         ...serverSide(fullstackModel.invoice, []),
       ],
     },

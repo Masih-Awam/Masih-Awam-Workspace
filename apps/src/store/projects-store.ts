@@ -10,6 +10,8 @@ import {
 import type { ElementKind, ModelElement } from "@/domain/model";
 import { redactConnection, type DbConnection } from "@/domain/database";
 import type { Project, TableImport } from "@/domain/project";
+import { addFolder, moveElement, removeFolder, renameFolder, type ProjectFolder } from "@/domain/folders";
+import { folderScope } from "@/domain/tree";
 import { canImport, importersOfProject, importersOfTable, usesOfTable } from "@/domain/sharing";
 import { upgradeProjects } from "@/domain/migrate";
 import { revertPending, snapshotProject, withoutPending, type PendingEdits } from "@/domain/pending";
@@ -32,7 +34,15 @@ interface ProjectsState {
   addImport: (projectId: string, table: TableImport) => void;
   /** Returns where the table is still used and keeps the import in that case. */
   removeImport: (projectId: string, table: TableImport) => string[];
-  addElement: (projectId: string, kind: ElementKind, variant?: ElementVariant) => ModelElement | null;
+  /** `folderId` puts the new element straight into a folder of its section. */
+  addElement: (projectId: string, kind: ElementKind, variant?: ElementVariant, folderId?: string) => ModelElement | null;
+  /** Returns null when the folder would sit more than two levels deep. */
+  addFolder: (projectId: string, scope: string, parentId?: string) => ProjectFolder | null;
+  renameFolder: (projectId: string, folderId: string, name: string) => void;
+  /** What was inside moves up one level. Elements are never deleted with a folder. */
+  deleteFolder: (projectId: string, folderId: string) => void;
+  /** `folderId` undefined moves it to the top level of its section. */
+  moveElement: (projectId: string, elementId: string, folderId?: string) => void;
   renameElement: (projectId: string, elementId: string, name: string) => void;
   /** Does nothing while another project imports the table. */
   deleteElement: (projectId: string, elementId: string) => void;
@@ -109,10 +119,37 @@ export const useProjectsStore = create<ProjectsState>()(
         );
         return [];
       },
-      addElement: (projectId, kind, variant) => {
+      addFolder: (projectId, scope, parentId) => {
+        const project = get().projects.find((p) => p.id === projectId);
+        const added = project && addFolder(project.folders ?? [], scope, parentId);
+        if (!added) return null;
+        set((state) => edit(state, projectId, (p) => ({ ...p, folders: added.folders })));
+        return added.folder;
+      },
+      renameFolder: (projectId, folderId, name) =>
+        set((state) => edit(state, projectId, (p) => ({ ...p, folders: renameFolder(p.folders ?? [], folderId, name) }))),
+      deleteFolder: (projectId, folderId) =>
+        set((state) =>
+          edit(state, projectId, (p) => {
+            const next = removeFolder(p.folders ?? [], p.elements, folderId);
+            return { ...p, folders: next.folders, elements: next.elements };
+          }),
+        ),
+      moveElement: (projectId, elementId, folderId) =>
+        set((state) =>
+          edit(state, projectId, (p) => {
+            const element = p.elements.find((e) => e.id === elementId);
+            const scope = element ? folderScope(element.kind, element.kind === "structure" ? element.layer : undefined) : null;
+            return scope ? { ...p, elements: moveElement(p.folders ?? [], p.elements, elementId, folderId, scope) } : p;
+          }),
+        ),
+      addElement: (projectId, kind, variant, folderId) => {
         const project = get().projects.find((p) => p.id === projectId);
         if (!project) return null;
-        const element = createElement(kind, project.elements, variant);
+        const created = createElement(kind, project.elements, variant);
+        const scope = folderScope(kind, created.kind === "structure" ? created.layer : undefined);
+        const inFolder = folderId && scope && (project.folders ?? []).some((f) => f.id === folderId && f.scope === scope);
+        const element = inFolder ? { ...created, folderId } : created;
         set((state) => edit(state, projectId, (p) => ({ ...p, elements: [...p.elements, element] })));
         return element;
       },
@@ -139,9 +176,12 @@ export const useProjectsStore = create<ProjectsState>()(
     }),
     {
       name: "mawam.projects",
-      version: 17,
+      version: 23,
       // Older versions stored elements in shapes that no longer match; start over from the seed.
       migrate: (persisted, version) => {
+        // Versions up to 22 kept parameters and variables of any type. Now they are structures, which older
+        // projects do not have. The saved projects are demo data at this stage, so they are replaced, not patched.
+        if (version < 22) return { projects: seedProjects() };
         // Versions 4 and 5 only lacked newer settings, so keep their projects.
         if (version >= 4) {
           const old = persisted as { projects: Project[] };

@@ -12,7 +12,8 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useIsDark } from "@/components/use-is-dark";
 import {
-  NODE_DEFS,
+  nodeTarget,
+  nodesFor,
   NODE_DRAG_TYPE,
   NODE_HEIGHT,
   NODE_WIDTH,
@@ -25,9 +26,10 @@ import {
   removeEdge,
   removeNode,
 } from "@/domain/flow";
-import type { NodeType, ServerActionElement } from "@/domain/model";
+import type { NodeType, FlowElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { elementsFor } from "@/domain/sharing";
+import { tabOfKind } from "@/domain/tree";
 import { validateProject } from "@/domain/validate";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
@@ -35,7 +37,7 @@ import { FlowNodeView, type FlowCanvasNode } from "./FlowNodeView";
 
 const NODE_TYPES = { flow: FlowNodeView };
 
-export function FlowCanvas({ project, action }: { project: Project; action: ServerActionElement }) {
+export function FlowCanvas({ project, action }: { project: Project; action: FlowElement }) {
   const dark = useIsDark();
   const { screenToFlowPosition } = useReactFlow();
   const updateElement = useProjectsStore((state) => state.updateElement);
@@ -43,8 +45,8 @@ export function FlowCanvas({ project, action }: { project: Project; action: Serv
   const selectedNodeId = useStudioStore((state) => state.selectedNodeId);
   const selectNode = useStudioStore((state) => state.selectNode);
 
-  const update = (change: (a: ServerActionElement) => ServerActionElement) =>
-    updateElement<ServerActionElement>(project.id, action.id, change);
+  const update = (change: (a: FlowElement) => FlowElement) =>
+    updateElement<FlowElement>(project.id, action.id, change);
 
   const invalidNodeIds = useMemo(
     () =>
@@ -55,6 +57,21 @@ export function FlowCanvas({ project, action }: { project: Project; action: Serv
       ),
     [project, projects, action.id],
   );
+
+  const openElement = useStudioStore((state) => state.openElement);
+  const setTab = useStudioStore((state) => state.setTab);
+  const focusVariable = useStudioStore((state) => state.focusVariable);
+  // Double-clicking a node goes to what it uses: the variable, action, table, or exception behind it.
+  const openTarget = (nodeId: string) => {
+    const node = action.nodes.find((entry) => entry.id === nodeId);
+    const target = node && nodeTarget(node, project.elements);
+    const element = target && project.elements.find((entry) => entry.id === target.elementId);
+    if (!target || !element) return;
+    const tab = tabOfKind(element.kind, project.kind);
+    if (tab) setTab(tab);
+    openElement(target.elementId);
+    focusVariable(target.focusId ?? null);
+  };
 
   const nameables = useMemo(() => elementsFor(project, projects), [project, projects]);
 
@@ -117,7 +134,8 @@ export function FlowCanvas({ project, action }: { project: Project; action: Serv
   const onDrop = (event: DragEvent) => {
     event.preventDefault();
     const type = event.dataTransfer.getData(NODE_DRAG_TYPE) as NodeType;
-    if (!(type in NODE_DEFS)) return;
+    // A node the toolbox does not offer for this kind of action cannot be dropped either.
+    if (!nodesFor(action.kind).some((def) => def.type === type)) return;
     const point = screenToFlowPosition({ x: event.clientX, y: event.clientY });
     const x = point.x - NODE_WIDTH / 2;
     const y = point.y - NODE_HEIGHT / 2;
@@ -136,6 +154,7 @@ export function FlowCanvas({ project, action }: { project: Project; action: Serv
       onEdgesChange={onEdgesChange}
       onConnect={onConnect}
       onNodeClick={(_, node) => selectNode(node.id)}
+      onNodeDoubleClick={(_, node) => openTarget(node.id)}
       onPaneClick={() => selectNode(null)}
       onDragOver={(event) => event.preventDefault()}
       onDrop={onDrop}

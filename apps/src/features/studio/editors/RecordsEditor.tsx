@@ -27,7 +27,7 @@ export function RecordsEditor({ projectId, entity }: { projectId: string; entity
       {entity.records.length === 0 ? (
         <p className="text-sm text-muted-foreground">No records yet.</p>
       ) : (
-        <Table>
+        <Table data-stack>
           <TableHeader>
             <TableRow>
               <TableHead className="min-w-32">Name</TableHead>
@@ -40,7 +40,7 @@ export function RecordsEditor({ projectId, entity }: { projectId: string; entity
           <TableBody>
             {entity.records.map((record, index) => (
               <TableRow key={record.id} {...reorder.rowProps(record.id, index)}>
-                <TableCell>
+                <TableCell data-label="Name">
                   <Input
                     aria-label="Record name"
                     className="h-7"
@@ -49,7 +49,7 @@ export function RecordsEditor({ projectId, entity }: { projectId: string; entity
                   />
                 </TableCell>
                 {entity.attributes.map((column) => (
-                  <TableCell key={column.id}>
+                  <TableCell key={column.id} data-label={column.name}>
                     <DefaultValueInput
                       dataType={column.dataType}
                       value={record.values[column.id] ?? ""}

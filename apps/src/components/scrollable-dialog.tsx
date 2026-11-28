@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 
 /** A dialog whose header and footer stay in place while only the body scrolls. */
 export function ScrollableDialogContent({ className, ...props }: ComponentProps<typeof DialogContent>) {
-  return <DialogContent className={cn("flex max-h-[90vh] flex-col gap-0 p-0", className)} {...props} />;
+  return <DialogContent className={cn("flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0", className)} {...props} />;
 }
 
 export function DialogBody({ children }: { children: ReactNode }) {

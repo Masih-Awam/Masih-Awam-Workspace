@@ -18,7 +18,7 @@ export function ExpressionField({ label, value, scope, onChange }: Props) {
     <div className="flex gap-1">
       <Input
         aria-label={label}
-        className="h-7 font-mono text-xs"
+        className="h-7 text-xs"
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
