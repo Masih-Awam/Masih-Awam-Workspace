@@ -1,5 +1,6 @@
 import type { ElementVariant } from "./factories";
 import { VARIABLE_TITLES, type ElementKind } from "./model";
+import { COMPONENT_BASES, WIDGET_DEFS } from "./widgets";
 import type { ProjectKind } from "./project";
 
 export type StudioTab = "handlers" | "interface" | "logic" | "repository" | "data";
@@ -27,6 +28,8 @@ export interface FolderDef {
   list?: boolean;
   /** Extra "Add ..." choices in the folder menu, besides the plain element. */
   variants?: readonly { id: ElementVariant; label: string }[];
+  /** The folder has no plain "Add" of its own: what is added is always one of the variants. */
+  variantsOnly?: boolean;
   fixed?: boolean;
 }
 
@@ -45,6 +48,19 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
   interface: [
     { id: "screens", label: "Screens", kind: "screen", projectKinds: WITH_UI, nested: true },
     { id: "blocks", label: "Blocks", kind: "block", projectKinds: WITH_UI, nested: true },
+    // What a Design System decides for the projects that use it: one entry, which opens its editor.
+    { id: "design-tokens", label: "Tokens", kind: "designTokens", projectKinds: ["design"], fixed: true },
+    // A component is one widget with its look decided once, so it is made from the widget it is a version of. They belong
+    // to a Design System: a project that uses one sees them but cannot change them.
+    {
+      id: "ui-components",
+      label: "UI Components",
+      kind: "uiComponent",
+      projectKinds: ["design"],
+      nested: true,
+      variantsOnly: true,
+      variants: COMPONENT_BASES.map((type) => ({ id: type, label: `${WIDGET_DEFS[type].label} component` })),
+    },
   ],
   logic: [
     { id: "client-actions", label: "Client Actions", kind: "clientAction", projectKinds: WITH_UI, nested: true },
@@ -79,6 +95,7 @@ const TABS_BY_PROJECT_KIND: Record<ProjectKind, readonly StudioTab[]> = {
   backend: ["handlers", "logic", "repository", "data"],
   fullstack: ["handlers", "interface", "logic", "repository", "data"],
   database: ["data"],
+  design: ["interface"],
 };
 
 export function tabsFor(kind: ProjectKind): readonly StudioTab[] {

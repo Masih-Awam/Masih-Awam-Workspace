@@ -3,7 +3,10 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { ThemeProvider } from "@/components/theme-provider";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { RequireAuth } from "@/features/auth/RequireAuth";
-import { ProjectsPage } from "@/features/projects/ProjectsPage";
+
+const ProjectsPage = lazy(() =>
+  import("@/features/projects/ProjectsPage").then((module) => ({ default: module.ProjectsPage })),
+);
 
 const StudioPage = lazy(() =>
   import("@/features/studio/StudioPage").then((module) => ({ default: module.StudioPage })),
@@ -16,7 +19,14 @@ export function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route element={<RequireAuth />}>
-            <Route path="/projects" element={<ProjectsPage />} />
+            <Route
+              path="/projects"
+              element={
+                <Suspense fallback={null}>
+                  <ProjectsPage />
+                </Suspense>
+              }
+            />
             <Route
               path="/projects/:projectId"
               element={

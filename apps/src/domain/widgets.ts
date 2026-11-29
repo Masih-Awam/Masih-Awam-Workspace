@@ -1,6 +1,9 @@
 import { expressionProblem } from "./expression";
 import { createId, uniqueName } from "./ids";
-import type { BlockElement, ClientActionElement, ModelElement, Parameter, UiElement, Widget, WidgetType } from "./model";
+import type { BlockElement, BlockStyle, ClientActionElement, ModelElement, Parameter, UiComponentElement, UiElement, Widget, WidgetType } from "./model";
+import type { Project } from "./project";
+import { applyStyleToClasses, styleFromClasses, type TailwindTheme } from "./tailwind-style";
+import { effectiveStyle, mergeStyles } from "./ui-styles";
 
 /** How a widget setting is chosen in Properties. */
 export type WidgetFieldKind = "text" | "expression" | "variable" | "clientAction" | "screen" | "block" | "choice";
@@ -12,6 +15,8 @@ export interface WidgetField {
   /** For a choice: what it offers. The first is what the widget does when it is left alone. */
   options?: readonly { id: string; label: string }[];
   placeholder?: string;
+  /** Only means something while the look is set with the visual controls, so a widget in code mode hides it. */
+  manualOnly?: boolean;
 }
 
 export type WidgetGroup = "Structure" | "Content" | "Input" | "Logic" | "Reuse";
@@ -25,9 +30,21 @@ export interface WidgetDef {
   fields: readonly WidgetField[];
   /** What a new one starts with. */
   defaults: Readonly<Record<string, string>>;
+  /** The Tailwind classes a new one looks like. */
+  classes: string;
+  /** What a widget saved without classes looked like before there were any, so that it still does. */
+  legacyClasses: (props: Readonly<Record<string, string>>) => string;
+  /** The visual controls this widget can render. Logic widgets leave these to their visual children. */
+  styleSupports: readonly (keyof BlockStyle)[];
 }
 
 const VISIBLE: WidgetField = { key: "visible", label: "Visible", kind: "expression", placeholder: "Always, unless an expression says no" };
+/** How the three text styles looked before widgets had classes. */
+const TEXT_LOOK: Record<string, string> = {
+  body: "text-sm",
+  heading: "text-lg font-semibold",
+  muted: "text-sm text-muted-foreground",
+};
 const TEXT_STYLES = [
   { id: "body", label: "Body" },
   { id: "heading", label: "Heading" },
@@ -41,11 +58,23 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     label: "Container",
     group: "Structure",
     container: true,
-    fields: [
-      { key: "layout", label: "Layout", kind: "choice", options: [{ id: "column", label: "Column" }, { id: "row", label: "Row" }] },
-      VISIBLE,
-    ],
+    fields: [VISIBLE],
     defaults: { layout: "column" },
+    classes: "flex flex-col gap-3",
+    legacyClasses: (props) => `min-w-0 flex ${props.layout === "row" ? "flex-row flex-wrap items-start" : "flex-col"}`,
+    styleSupports: ["padding", "margin", "gap", "width", "maxWidth", "layout", "columns", "wrap", "alignItems", "justifyContent", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
+  },
+  folder: {
+    type: "folder",
+    label: "Folder",
+    group: "Structure",
+    container: true,
+    // Only for keeping the List View tidy: what is inside is drawn as if the folder were not there.
+    fields: [],
+    defaults: {},
+    classes: "",
+    legacyClasses: () => "",
+    styleSupports: [],
   },
   form: {
     type: "form",
@@ -54,6 +83,9 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     container: true,
     fields: [{ key: "onSubmit", label: "On Submit", kind: "clientAction" }, VISIBLE],
     defaults: {},
+    classes: "grid gap-3 rounded-lg border border-gray-200 p-3",
+    legacyClasses: () => "grid",
+    styleSupports: ["padding", "margin", "gap", "width", "maxWidth", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   text: {
     type: "text",
@@ -62,10 +94,13 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     container: false,
     fields: [
       { key: "text", label: "Text", kind: "text" },
-      { key: "style", label: "Style", kind: "choice", options: TEXT_STYLES },
+      { key: "style", label: "Style", kind: "choice", options: TEXT_STYLES, manualOnly: true },
       VISIBLE,
     ],
     defaults: { text: "Text", style: "body" },
+    classes: "text-base",
+    legacyClasses: (props) => TEXT_LOOK[props.style] ?? TEXT_LOOK.body,
+    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign"],
   },
   expression: {
     type: "expression",
@@ -74,10 +109,13 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     container: false,
     fields: [
       { key: "value", label: "Value", kind: "expression" },
-      { key: "style", label: "Style", kind: "choice", options: TEXT_STYLES },
+      { key: "style", label: "Style", kind: "choice", options: TEXT_STYLES, manualOnly: true },
       VISIBLE,
     ],
     defaults: { style: "body" },
+    classes: "text-base",
+    legacyClasses: (props) => TEXT_LOOK[props.style] ?? TEXT_LOOK.body,
+    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign"],
   },
   image: {
     type: "image",
@@ -90,6 +128,9 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
       VISIBLE,
     ],
     defaults: {},
+    classes: "max-w-full rounded-md",
+    legacyClasses: () => "max-h-full max-w-full",
+    styleSupports: ["padding", "margin", "width", "maxWidth", "maxHeight", "borderColor", "borderWidth", "borderStyle", "borderRadius", "objectFit", "aspectRatio"],
   },
   button: {
     type: "button",
@@ -98,12 +139,15 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     container: false,
     fields: [
       { key: "label", label: "Label", kind: "text" },
-      { key: "variant", label: "Look", kind: "choice", options: [{ id: "primary", label: "Primary" }, { id: "outline", label: "Outline" }] },
+      { key: "variant", label: "Look", kind: "choice", options: [{ id: "primary", label: "Primary" }, { id: "outline", label: "Outline" }], manualOnly: true },
       { key: "onClick", label: "On Click", kind: "clientAction" },
       { key: "enabled", label: "Enabled", kind: "expression", placeholder: "Always, unless an expression says no" },
       VISIBLE,
     ],
     defaults: { label: "Button", variant: "primary" },
+    classes: "inline-flex items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700",
+    legacyClasses: (props) => `inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap ${props.variant === "outline" ? "border border-border bg-background shadow-xs hover:bg-accent" : "bg-primary text-primary-foreground hover:bg-primary/90"}`,
+    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   link: {
     type: "link",
@@ -112,6 +156,9 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     container: false,
     fields: [{ key: "label", label: "Label", kind: "text" }, { key: "screenId", label: "Screen", kind: "screen" }, VISIBLE],
     defaults: { label: "Link" },
+    classes: "text-sm text-blue-600 underline underline-offset-4 hover:text-blue-700",
+    legacyClasses: () => "text-sm text-primary underline underline-offset-4",
+    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   input: {
     type: "input",
@@ -132,6 +179,9 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
       VISIBLE,
     ],
     defaults: { label: "Label", inputType: "text", required: "false" },
+    classes: "h-9 w-full rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-900 placeholder:text-gray-400",
+    legacyClasses: () => "h-8 w-full rounded-md border border-input bg-transparent px-3 text-sm",
+    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   list: {
     type: "list",
@@ -141,6 +191,9 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     // What is inside is drawn once for each item, and can read it as Current and its place as Index.
     fields: [{ key: "source", label: "Source", kind: "expression", placeholder: "A list variable" }, { key: "emptyText", label: "When empty", kind: "text" }, VISIBLE],
     defaults: { emptyText: "Nothing to show." },
+    classes: "grid gap-2",
+    legacyClasses: () => "grid",
+    styleSupports: ["margin", "width", "maxWidth"],
   },
   if: {
     type: "if",
@@ -149,6 +202,9 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     container: true,
     fields: [{ key: "condition", label: "Condition", kind: "expression" }],
     defaults: {},
+    classes: "",
+    legacyClasses: () => "",
+    styleSupports: ["margin", "width", "maxWidth"],
   },
   blockInstance: {
     type: "blockInstance",
@@ -158,12 +214,18 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     // The block's inputs ("in:<id>") and what runs for its events ("on:<id>") are added once a block is chosen.
     fields: [{ key: "blockId", label: "Block", kind: "block" }, VISIBLE],
     defaults: {},
+    classes: "",
+    legacyClasses: () => "",
+    styleSupports: ["padding", "margin", "width", "maxWidth", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
 };
 
 export const WIDGET_GROUPS: readonly WidgetGroup[] = ["Structure", "Content", "Input", "Logic", "Reuse"];
 
 export const widgetsIn = (group: WidgetGroup): WidgetDef[] => Object.values(WIDGET_DEFS).filter((def) => def.group === group);
+
+/** The widgets a UI Component can be a version of: all of them but a use of a Block, which has its own place in the toolbox. */
+export const COMPONENT_BASES: readonly WidgetType[] = WIDGET_GROUPS.flatMap((group) => widgetsIn(group).map((def) => def.type)).filter((type) => type !== "blockInstance");
 
 // ---- The tree
 
@@ -193,7 +255,68 @@ function mapWidgets(widgets: readonly Widget[], change: (widget: Widget) => Widg
 
 export function createWidget(type: WidgetType, existing: readonly Widget[]): Widget {
   const names = walkWidgets(existing).map((entry) => entry.widget.name);
-  return { id: createId(), type, name: uniqueName(WIDGET_DEFS[type].label.replace(/\s+/g, ""), names), props: { ...WIDGET_DEFS[type].defaults }, children: [] };
+  const def = WIDGET_DEFS[type];
+  // A new widget looks as Tailwind says it does. Only one with nothing to style has no look to set.
+  const look: Pick<Widget, "classes"> = def.styleSupports.length > 0 ? { classes: def.classes } : {};
+  return { id: createId(), type, name: uniqueName(def.label.replace(/\s+/g, ""), names), props: { ...def.defaults }, children: [], ...look };
+}
+
+/**
+ * What a widget looks like, in Tailwind classes. One saved before widgets had classes gets them from what it was
+ * drawn with: the look of its type, the project's defaults for the type, and its own style, in that order.
+ */
+export function classesOf(widget: Widget, project: Project, theme: TailwindTheme): string {
+  if (widget.classes !== undefined) return widget.classes;
+  // A use of a component looks as the component does, until it is given a look of its own.
+  if (widget.componentId) return componentOf(widget, project.elements)?.classes ?? WIDGET_DEFS[widget.type].classes;
+  const base = WIDGET_DEFS[widget.type].legacyClasses(widget.props);
+  const legacy = effectiveStyle(project, widget.type, undefined, widget.style);
+  // A layout that was only said as "grid" or a direction is the layout the classes use.
+  const layout = legacy.layout ?? (legacy.display?.desktop === "grid" ? { desktop: "grid" } : legacy.flexDirection ? Object.fromEntries(Object.entries(legacy.flexDirection).map(([viewport, direction]) => [viewport, direction === "column" ? "stack" : "row"])) : undefined);
+  const rest: BlockStyle = { ...legacy };
+  delete rest.display;
+  delete rest.flexDirection;
+  return applyStyleToClasses(base, mergeStyles(styleFromClasses(base, theme), { ...rest, ...(layout ? { layout } : {}) }), theme);
+}
+
+// ---- UI Components
+
+/** The UI Component a widget is a use of, or nothing when it is not one, or when the component is gone. */
+export const componentOf = (widget: Widget, elements: readonly ModelElement[]): UiComponentElement | undefined =>
+  widget.componentId ? elements.find((element): element is UiComponentElement => element.kind === "uiComponent" && element.id === widget.componentId) : undefined;
+
+/** A widget's settings: what its component starts with, and over that what it set itself. */
+export function propsOf(widget: Widget, elements: readonly ModelElement[]): Record<string, string> {
+  const component = componentOf(widget, elements);
+  return component ? { ...component.props, ...widget.props } : widget.props;
+}
+
+/** The settings of a widget that a UI Component can start with: the plain ones, not an expression or an action. */
+export const componentFields = (type: WidgetType): WidgetField[] => WIDGET_DEFS[type].fields.filter((field) => (field.kind === "text" || field.kind === "choice") && !field.manualOnly);
+
+/** A new use of a component, at an exact place. It sets nothing itself, so it is the component until it is changed. */
+export function addComponentAt<T extends UiElement>(owner: T, component: UiComponentElement, parentId: string | null, index: number): { owner: T; widget: Widget } {
+  const names = walkWidgets(owner.widgets).map((entry) => entry.widget.name);
+  const widget: Widget = { id: createId(), type: component.widget, name: uniqueName(component.name, names), props: {}, children: [], componentId: component.id };
+  return { owner: { ...owner, widgets: insertAt(owner.widgets, parentId, widget, index) }, widget };
+}
+
+/** Takes away what a use of a component set itself, so it is the component again. */
+export function resetToComponent<T extends UiElement>(owner: T, id: string): T {
+  return { ...owner, widgets: mapWidgets(owner.widgets, (entry) => (entry.id === id ? { ...entry, props: {}, classes: undefined } : entry)) };
+}
+
+/** Every Tailwind class the widgets of a project use, so the preview can have the CSS for them. */
+export function codeClasses(project: Project, theme: TailwindTheme): string[] {
+  const classes = new Set<string>();
+  for (const element of project.elements) {
+    if (element.kind === "uiComponent") for (const name of element.classes.split(/\s+/)) if (name) classes.add(name);
+    if (element.kind !== "screen" && element.kind !== "block") continue;
+    for (const { widget } of walkWidgets(element.widgets)) {
+      for (const name of classesOf(widget, project, theme).split(/\s+/)) if (name) classes.add(name);
+    }
+  }
+  return [...classes].sort();
 }
 
 /**
@@ -210,6 +333,27 @@ export function addWidget<T extends UiElement>(owner: T, type: WidgetType, intoI
   return { owner: { ...owner, widgets: insertAfter(owner.widgets, target.id, widget) }, widget };
 }
 
+/** Inserts a new widget at an exact sibling position, or at the end of a container when `index` is omitted. */
+export function addWidgetAt<T extends UiElement>(owner: T, type: WidgetType, parentId: string | null, index: number): { owner: T; widget: Widget } {
+  const widget = createWidget(type, owner.widgets);
+  const widgets = insertAt(owner.widgets, parentId, widget, index);
+  return { owner: { ...owner, widgets }, widget };
+}
+
+/** Copies a widget subtree with fresh ids and names, inserting it after its source. */
+export function duplicateWidget<T extends UiElement>(owner: T, id: string): { owner: T; widget?: Widget } {
+  const source = findWidget(owner.widgets, id);
+  if (!source) return { owner };
+  const names = walkWidgets(owner.widgets).map(({ widget }) => widget.name);
+  const clone = (widget: Widget): Widget => {
+    const name = uniqueName(widget.name, names);
+    names.push(name);
+    return { ...widget, id: createId(), name, children: widget.children.map(clone) };
+  };
+  const widget = clone(source);
+  return { owner: { ...owner, widgets: insertAfter(owner.widgets, id, widget) }, widget };
+}
+
 function insertAfter(widgets: readonly Widget[], id: string, widget: Widget): Widget[] {
   return widgets.flatMap((entry) => (entry.id === id ? [entry, widget] : [{ ...entry, children: insertAfter(entry.children, id, widget) }]));
 }
@@ -218,10 +362,24 @@ export function removeWidget<T extends UiElement>(owner: T, id: string): T {
   return { ...owner, widgets: mapWidgets(owner.widgets, (entry) => (entry.id === id ? null : entry)) };
 }
 
-export function patchWidget<T extends UiElement>(owner: T, id: string, patch: { name?: string; props?: Record<string, string> }): T {
+export function patchWidget<T extends UiElement>(
+  owner: T,
+  id: string,
+  patch: { name?: string; props?: Record<string, string>; style?: BlockStyle; classes?: string },
+): T {
   return {
     ...owner,
-    widgets: mapWidgets(owner.widgets, (entry) => (entry.id === id ? { ...entry, name: patch.name ?? entry.name, props: patch.props ? { ...entry.props, ...patch.props } : entry.props } : entry)),
+    widgets: mapWidgets(owner.widgets, (entry) =>
+      entry.id === id
+        ? {
+            ...entry,
+            name: patch.name ?? entry.name,
+            props: patch.props ? { ...entry.props, ...patch.props } : entry.props,
+            ...(patch.style ? { style: patch.style } : {}),
+            ...(patch.classes !== undefined ? { classes: patch.classes } : {}),
+          }
+        : entry,
+    ),
   };
 }
 
@@ -235,12 +393,18 @@ export function moveWidget<T extends UiElement>(owner: T, id: string, intoId: st
   const into = intoId ? findWidget(owner.widgets, intoId) : undefined;
   if (intoId && (!into || !WIDGET_DEFS[into.type].container || findWidget(moving.children, intoId) || intoId === id)) return owner;
   const without = mapWidgets(owner.widgets, (entry) => (entry.id === id ? null : entry));
-  const place = (list: readonly Widget[]): Widget[] => {
+  return { ...owner, widgets: insertAt(without, intoId, moving, index) };
+}
+
+function insertAt(widgets: readonly Widget[], parentId: string | null, widget: Widget, index: number): Widget[] {
+  const place = (list: readonly Widget[]) => {
     const at = Math.max(0, Math.min(index, list.length));
-    return [...list.slice(0, at), moving, ...list.slice(at)];
+    return [...list.slice(0, at), widget, ...list.slice(at)];
   };
-  const widgets = into ? mapWidgets(without, (entry) => (entry.id === into.id ? { ...entry, children: place(entry.children) } : entry)) : place(without);
-  return { ...owner, widgets };
+  if (!parentId) return place(widgets);
+  const parent = findWidget(widgets, parentId);
+  if (!parent || !WIDGET_DEFS[parent.type].container) return [...widgets];
+  return mapWidgets(widgets, (entry) => (entry.id === parentId ? { ...entry, children: place(entry.children) } : entry));
 }
 
 /** Moves a widget one place up or down among its siblings. */
@@ -304,7 +468,10 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
   const uses = blockUses(elements);
   const report = (widget: Widget, key: string, message: string) => problems.push({ widgetId: widget.id, key, message: `${widget.name} in ${owner.name}: ${message}` });
 
-  for (const { widget } of walkWidgets(owner.widgets)) {
+  for (const { widget: used } of walkWidgets(owner.widgets)) {
+    // A use of a component has the component's settings besides its own.
+    const widget: Widget = { ...used, props: propsOf(used, elements) };
+    if (used.componentId && !componentOf(used, elements)) report(used, "component", "is a use of a UI Component that is gone.");
     const def = WIDGET_DEFS[widget.type];
     for (const field of def.fields) {
       const value = (widget.props[field.key] ?? "").trim();

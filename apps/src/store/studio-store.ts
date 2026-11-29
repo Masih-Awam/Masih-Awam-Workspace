@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { StudioTab } from "@/domain/tree";
 import { createId } from "@/domain/ids";
-import type { ParameterGroup } from "@/domain/model";
+import type { ParameterGroup, Viewport } from "@/domain/model";
 import type { DraftRow } from "@/domain/pending";
 import type { RunLine } from "@/domain/run";
 
@@ -33,6 +33,10 @@ interface StudioState {
   focusVariable: (id: string | null) => void;
   mobilePane: MobilePane;
   setMobilePane: (pane: MobilePane) => void;
+  treePanel: "elements" | "widgets";
+  setTreePanel: (panel: "elements" | "widgets") => void;
+  viewport: Viewport;
+  setViewport: (viewport: Viewport) => void;
   dataDrafts: Record<string, DraftRow[]>;
   /** The Data rows as they were when last saved, so unsaved ones can be told apart and discarded. */
   savedDataDrafts: Record<string, DraftRow[]>;
@@ -89,6 +93,10 @@ export const useStudioStore = create<StudioState>()((set) => ({
   focusVariable: (focusedVariableId) => set({ focusedVariableId }),
   mobilePane: "elements",
   setMobilePane: (mobilePane) => set({ mobilePane }),
+  treePanel: "elements",
+  setTreePanel: (treePanel) => set({ treePanel }),
+  viewport: "desktop",
+  setViewport: (viewport) => set({ viewport }),
   dataDrafts: {},
   savedDataDrafts: {},
   saveDataDrafts: (entityIds) =>
@@ -111,6 +119,8 @@ export const useStudioStore = create<StudioState>()((set) => ({
       selectedId: null,
       selectedNodeId: null,
       mobilePane: "elements",
+      treePanel: "elements",
+      viewport: "desktop",
       dataDrafts: {},
       savedDataDrafts: {},
       debugRoleId: null,
@@ -155,7 +165,7 @@ export const useStudioStore = create<StudioState>()((set) => ({
     }),
   activate: (elementId) => set({ activeId: elementId, selectedId: elementIdForTab(elementId), selectedNodeId: null }),
   select: (elementId) => set({ selectedId: elementId, selectedNodeId: null, selectedParameter: null }),
-  selectNode: (selectedNodeId) => set({ selectedNodeId }),
+  selectNode: (selectedNodeId) => set({ selectedNodeId, selectedParameter: null }),
   configuringService: false,
   setConfiguringService: (configuringService) => set({ configuringService }),
   back: () =>

@@ -1,9 +1,9 @@
 import { engineOf, type DbConnection, type DbEngineId } from "./database";
 import type { ProjectFolder } from "./folders";
-import type { ModelElement } from "./model";
+import type { ModelElement, ProjectDesign } from "./model";
 import { stackDisplay } from "./stacks";
 
-export type ProjectKind = "frontend" | "backend" | "fullstack" | "database";
+export type ProjectKind = "frontend" | "backend" | "fullstack" | "database" | "design";
 
 export const PROJECT_KINDS: readonly {
   id: ProjectKind;
@@ -29,6 +29,11 @@ export const PROJECT_KINDS: readonly {
     id: "database",
     label: "Database",
     description: "Shared tables that Backend and Full-stack projects can import.",
+  },
+  {
+    id: "design",
+    label: "Design System",
+    description: "Colors, fonts and UI Components that Frontend and Full-stack projects can use.",
   },
 ];
 
@@ -64,12 +69,16 @@ export interface Project {
   colorId: string;
   /** Optional uploaded logo as an image data URL. */
   logo?: string;
+  /** Optional design tokens and defaults, added without changing older project data. */
+  design?: ProjectDesign;
   /** Database of a Backend or Full-stack project. The password is never stored. */
   database?: DbConnection;
   /** Tables of Database projects this project uses. Only Backend and Full-stack projects have them. */
   imports?: TableImport[];
   /** Exposed Services of other projects this project calls, for its Client Actions. Frontend and Full-stack projects have them. */
   serviceImports?: ServiceImport[];
+  /** The Design System this project uses: the id of a Design System project. Frontend and Full-stack projects have one. */
+  designSystemId?: string;
   /** Folders the user made in the Interface, Logic and Repository sections. */
   folders?: ProjectFolder[];
   updatedAt: number;
@@ -84,8 +93,9 @@ export function kindLabel(kind: ProjectKind): string {
   return PROJECT_KINDS.find((entry) => entry.id === kind)?.label ?? kind;
 }
 
-/** The technology shown in badges: the stack, or the database engine for a Database project. */
+/** The technology shown in badges: the stack, the database engine for a Database project, or Tailwind for a Design System. */
 export function techLabel(project: Pick<Project, "kind" | "stackId" | "frameworkId">): string {
+  if (project.kind === "design") return "Tailwind";
   return project.kind === "database"
     ? engineOf(project.stackId as DbEngineId).label
     : stackDisplay(project.stackId, project.frameworkId);

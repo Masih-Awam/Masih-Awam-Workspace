@@ -3,6 +3,8 @@ import {
   Archive,
   Blocks,
   Braces,
+  Component,
+  Palette,
   CloudDownload,
   CloudUpload,
   MousePointerClick,
@@ -33,5 +35,7 @@ export const ELEMENT_ICONS: Record<ElementKind, LucideIcon> = {
   role: ShieldCheck,
   screen: AppWindow,
   block: Blocks,
+  uiComponent: Component,
+  designTokens: Palette,
   timer: Timer,
 };

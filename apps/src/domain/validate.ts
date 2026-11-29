@@ -8,6 +8,7 @@ import { addressProblem, authProblems, pathNames, protocolOf, protocolProblem, r
 import { cookieProblems, readCookies } from "./cookies";
 import { laterProblems } from "./later";
 import { lifecycleFor, screenRouteProblem } from "./ui";
+import { withDesignSystem } from "./design-system";
 import { widgetProblems } from "./widgets";
 import { scheduleProblem } from "./timers";
 import {
@@ -612,7 +613,8 @@ export function validateProject(project: Project, projects: readonly Project[] =
     project.elements.filter((element) => element.kind === kind).map((element) => element.id);
   const entities = entitiesFor(project, projects);
   const context: Context = {
-    elements: project.elements,
+    // The components of the project's Design System are as good as its own: a screen may use them.
+    elements: withDesignSystem(project, projects).elements,
     entities,
     entityIds: new Set(entities.map((entity) => entity.id)),
     actionIds: new Set(ids("serverAction")),

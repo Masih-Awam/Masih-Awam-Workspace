@@ -6,6 +6,7 @@ import {
   createProject,
   type ElementVariant,
   type NewProjectInput,
+  withDefaultUiComponents,
 } from "@/domain/factories";
 import type { ElementKind, ModelElement } from "@/domain/model";
 import { redactConnection, type DbConnection } from "@/domain/database";
@@ -16,7 +17,7 @@ import { canImport, importersOfProject, importersOfTable, usesOfTable } from "@/
 import { canImportService, usesOfService } from "@/domain/service-imports";
 import { upgradeProjects } from "@/domain/migrate";
 import { revertPending, snapshotProject, withoutPending, type PendingEdits } from "@/domain/pending";
-import { seedProjects } from "@/domain/seed";
+import { seedDesignSystem, seedProjects } from "@/domain/seed";
 import { leadingThrottle } from "@/lib/throttle";
 
 interface ProjectsState {
@@ -30,6 +31,8 @@ interface ProjectsState {
   createProject: (input: NewProjectInput) => Project;
   renameProject: (projectId: string, name: string) => void;
   setDatabase: (projectId: string, database: DbConnection) => void;
+  /** The Design System a Frontend or Full-stack project uses, or none. */
+  setDesignSystem: (projectId: string, systemId: string | undefined) => void;
   /** Does nothing while another project imports tables of this one. */
   deleteProject: (projectId: string) => void;
   addImport: (projectId: string, table: TableImport) => void;
@@ -93,6 +96,8 @@ export const useProjectsStore = create<ProjectsState>()(
         set((state) => edit(state, projectId, (p) => ({ ...p, name }))),
       setDatabase: (projectId, database) =>
         set((state) => edit(state, projectId, (p) => ({ ...p, database: redactConnection(database) }))),
+      setDesignSystem: (projectId, systemId) =>
+        set((state) => edit(state, projectId, (p) => ({ ...p, designSystemId: systemId }))),
       deleteProject: (projectId) =>
         set((state) =>
           importersOfProject(state.projects, projectId).length > 0
@@ -226,7 +231,10 @@ export const useProjectsStore = create<ProjectsState>()(
       // 45: a Timer is When published, Daily or Custom (cron); a saved Weekly or repeating one becomes cron.
       // 46: Client Actions are flows, a project can import the services of a backend, and the Invoice examples use them.
       // 47: Screens and Blocks have an address, parameters, lifecycle handlers, events and widgets, and own Client Actions.
-      version: 47,
+      // 51: UI Components belong to a Design System, so a project with screens keeps none of its own.
+      // 50: there is a Design System project to try.
+      // 49: the toolbox lists the project's UI Components, so a saved project with screens gets one for each widget.
+      version: 51,
       // Older versions stored elements in shapes that no longer match; start over from the seed.
       migrate: (persisted, version) => {
         // Versions up to 22 kept parameters and variables of any type. Now they are structures, which older
@@ -235,7 +243,13 @@ export const useProjectsStore = create<ProjectsState>()(
         // Versions 4 and 5 only lacked newer settings, so keep their projects.
         if (version >= 4) {
           const old = persisted as { projects: Project[] };
-          return { projects: upgradeProjects(old.projects, version < 41) };
+          const upgraded = upgradeProjects(old.projects, version < 41).map((project) => {
+            const current = version < 49 ? withDefaultUiComponents(project) : project;
+            return version < 51 && current.kind !== "design" ? { ...current, elements: current.elements.filter((element) => element.kind !== "uiComponent") } : current;
+          });
+          // A saved set of projects has no Design System until it is given the one to try.
+          const hasSystem = upgraded.some((project) => project.kind === "design");
+          return { projects: version < 50 && !hasSystem ? [...upgraded, withDefaultUiComponents(seedDesignSystem(Date.now()))] : upgraded };
         }
         return { projects: seedProjects() };
       },

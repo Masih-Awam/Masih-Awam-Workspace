@@ -11,6 +11,7 @@ import { PROTOCOLS_DEMO_ACTION, createProtocolsDemo } from "./protocols-demo";
 import { RESTFUL_DEMO_NAMES, createRestfulDemo, withRestfulHandler } from "./restful-demo";
 import { isVariableKind, type Attribute, type EntityElement, type ModelElement, type ServerActionElement, type StaticRecord, type VariableElement } from "./model";
 import type { Project } from "./project";
+import { createDefaultDesign } from "./ui-styles";
 
 type OldAttribute = Omit<Attribute, "autoNumber" | "deleteRule" | "system"> &
   Partial<Pick<Attribute, "autoNumber" | "deleteRule">> & { system?: unknown };
@@ -130,7 +131,7 @@ export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceF
         // Roles are defined on the server side, so a frontend keeps none of its own.
         !(element.kind === "role" && project.kind === "frontend"),
     );
-    if (project.kind !== "frontend") {
+    if (project.kind !== "frontend" && project.kind !== "design") {
       elements.push(
         diagram ?? {
           id: `diagram-${project.id}`,
@@ -160,6 +161,7 @@ export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceF
 
     const upgraded: Project = {
       ...project,
+      design: project.design ?? createDefaultDesign(),
       ...(project.database ? { database: redactConnection(project.database) } : {}),
       ...(project.folders ? { folders: project.folders.filter((folder) => folder.scope !== "exceptions") } : {}),
       elements: elements.map((element): ModelElement => {

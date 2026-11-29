@@ -1,37 +1,53 @@
+import { Contrast, Settings2 } from "lucide-react";
+import { WIDGET_ICONS } from "../editors/ui/widget-style";
 import { InfoTip } from "@/components/info-tip";
 import { SearchableSelect } from "@/components/searchable-select";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { scopeForWidget } from "@/domain/expression-catalog";
 import type { BlockElement, UiElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { handlerChoices } from "@/domain/ui";
-import { WIDGET_DEFS, blockReaches, blockUses, instanceHandler, instanceInput, patchWidget, type WidgetField } from "@/domain/widgets";
+import { WIDGET_DEFS, blockReaches, blockUses, classesOf, componentOf, instanceHandler, instanceInput, patchWidget, propsOf, resetToComponent, type WidgetField } from "@/domain/widgets";
+import { withDesignSystem } from "@/domain/design-system";
+import { tailwindTheme } from "@/lib/tailwind-theme";
 import { useProjectsStore } from "@/store/projects-store";
 import { DataSelect } from "../expression/DataSelect";
 import { ExpressionField } from "../expression/ExpressionField";
 import { Row } from "./PropertyRow";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PANEL_TAB, PANEL_TABS_LIST } from "./panel-tabs";
+import { ClassStyleEditor } from "./ClassStyleEditor";
 
 const NONE = "__none__";
 
 /** The settings of the widget selected in a screen or block, as its type declares them. */
-export function WidgetProperties({ project, owner, widget }: { project: Project; owner: UiElement; widget: Widget }) {
+export function WidgetProperties({ project: own, owner, widget }: { project: Project; owner: UiElement; widget: Widget }) {
   const updateElement = useProjectsStore((state) => state.updateElement);
   const projects = useProjectsStore((state) => state.projects);
+  // A use of a component of the project's Design System finds it as if it were the project's own.
+  const project = withDesignSystem(own, projects);
   const def = WIDGET_DEFS[widget.type];
+  const styled = def.styleSupports.length > 0;
+  // A use of a UI Component shows what the component sets, besides what it set itself.
+  const component = componentOf(widget, project.elements);
+  const props = propsOf(widget, project.elements);
+  const classes = classesOf(widget, project, tailwindTheme);
+  const Icon = WIDGET_ICONS[widget.type];
   const scope = scopeForWidget(project, owner, widget.id, projects);
-  const patch = (change: { name?: string; props?: Record<string, string> }) => updateElement<UiElement>(project.id, owner.id, (current) => patchWidget(current, widget.id, change));
+  const patch = (change: Parameters<typeof patchWidget>[2]) => updateElement<UiElement>(project.id, owner.id, (current) => patchWidget(current, widget.id, change));
   const setProp = (key: string, value: string) => patch({ props: { [key]: value } });
   const actions = handlerChoices(project.elements, owner).map((choice) => ({ value: choice.id, label: choice.own ? `${choice.name} (own)` : choice.name }));
   const screens = project.elements.filter((element) => element.kind === "screen");
   const uses = blockUses(project.elements);
   // A block cannot hold itself, and one that holds this one cannot be put inside it.
   const blocks = project.elements.filter((element): element is BlockElement => element.kind === "block" && element.id !== owner.id && !blockReaches(uses, element.id, owner.id));
-  const chosenBlock = widget.type === "blockInstance" ? project.elements.find((element): element is BlockElement => element.kind === "block" && element.id === widget.props.blockId) : undefined;
+  const chosenBlock = widget.type === "blockInstance" ? project.elements.find((element): element is BlockElement => element.kind === "block" && element.id === props.blockId) : undefined;
 
   const actionPicker = (key: string, label: string) => (
     <SearchableSelect
       label={label}
-      value={widget.props[key] || NONE}
+      value={props[key] || NONE}
       placeholder="Nothing"
       options={[{ value: NONE, label: "Nothing" }, ...actions]}
       onChange={(id) => setProp(key, id === NONE ? "" : id)}
@@ -39,7 +55,7 @@ export function WidgetProperties({ project, owner, widget }: { project: Project;
   );
 
   const control = (field: WidgetField) => {
-    const value = widget.props[field.key] ?? "";
+    const value = props[field.key] ?? "";
     switch (field.kind) {
       case "text":
         return <Input aria-label={field.label} className="h-7 text-xs" value={value} onChange={(event) => setProp(field.key, event.target.value)} />;
@@ -77,19 +93,57 @@ export function WidgetProperties({ project, owner, widget }: { project: Project;
   };
 
   return (
-    <>
+    <Tabs defaultValue="settings" className="min-h-full gap-0">
+      <div className="flex items-center gap-2 border-b px-3 py-2 text-sm font-semibold"><Icon className="size-4" />{def.label}</div>
+      <div className="p-2">
+        <TabsList className={`${PANEL_TABS_LIST} grid ${styled ? "grid-cols-2" : "grid-cols-1"}`}>
+          <TabsTrigger value="settings" className={PANEL_TAB}><Settings2 className="size-3.5" /> Settings</TabsTrigger>
+          {styled && <TabsTrigger value="styles" className={PANEL_TAB}><Contrast className="size-3.5" /> Styles</TabsTrigger>}
+        </TabsList>
+      </div>
+      <TabsContent value="settings" className="mt-0">
       <Row label="Name">
         <Input aria-label="Widget name" className="h-7" value={widget.name} onChange={(event) => patch({ name: event.target.value })} />
       </Row>
       <Row label="Type">
         <span className="text-sm">{def.label}</span>
       </Row>
-      {def.fields.map((field) => (
+      {widget.componentId && (
+        <Row label="Component">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-sm">{component ? component.name : "Gone"}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={widget.classes === undefined && Object.keys(widget.props).length === 0}
+              onClick={() => updateElement<UiElement>(project.id, owner.id, (current) => resetToComponent(current, widget.id))}
+            >
+              Reset
+            </Button>
+          </div>
+        </Row>
+      )}
+      {widget.type === "image" && <label className="grid gap-2 border-b px-3 py-2 text-sm">Upload image
+        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={async event => {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => setProp("src", JSON.stringify(reader.result));
+          reader.readAsDataURL(file);
+        }}/>
+      </label>}
+      {def.fields.filter((field) => !(field.manualOnly && (widget.classes !== undefined || widget.componentId))).map((field) => (
         <div key={field.key} className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-2 border-b px-3 py-1.5 text-sm">
           <span className="pt-1 text-muted-foreground">{field.label}</span>
           {control(field)}
         </div>
       ))}
+      {widget.type === "blockInstance" && props.blockId && !chosenBlock && (
+        <p role="status" className="border-b px-3 py-2 text-xs text-muted-foreground">
+          This Block source is missing. Choose another source above or remove this instance from List View.
+        </p>
+      )}
       {chosenBlock && chosenBlock.inputs.length > 0 && (
         <div className="grid gap-2 border-b px-3 py-2">
           <div className="flex items-center gap-1 text-sm font-medium">
@@ -99,7 +153,7 @@ export function WidgetProperties({ project, owner, widget }: { project: Project;
           {chosenBlock.inputs.map((input) => (
             <div key={input.id} className="grid gap-1">
               <span className="text-xs text-muted-foreground">{input.name}</span>
-              <ExpressionField label={`${input.name} input`} value={widget.props[instanceInput(input)] ?? ""} scope={scope} onChange={(next) => setProp(instanceInput(input), next)} />
+              <ExpressionField label={`${input.name} input`} value={props[instanceInput(input)] ?? ""} scope={scope} onChange={(next) => setProp(instanceInput(input), next)} />
             </div>
           ))}
         </div>
@@ -121,6 +175,17 @@ export function WidgetProperties({ project, owner, widget }: { project: Project;
           ))}
         </div>
       )}
-    </>
+      </TabsContent>
+      {styled && <TabsContent value="styles" className="mt-0">
+        <ClassStyleEditor
+          project={project}
+          type={widget.type}
+          classes={classes}
+          defaultClasses={component?.classes ?? def.classes}
+          layoutFallback={widget.type === "container" ? props.layout : undefined}
+          onChange={(next) => patch({ classes: next })}
+        />
+      </TabsContent>}
+    </Tabs>
   );
 }

@@ -5,9 +5,12 @@ import { defaultFrameworkId, frameworksFor } from "./stacks";
 import { createId, uniqueName } from "./ids";
 import { defaultAuth, defaultTls } from "./services";
 import { newBlock, newScreen } from "./ui";
-import { ELEMENT_LABELS, type Attribute, type ElementKind, type EntityElement, type ModelElement } from "./model";
+import { ELEMENT_LABELS, type Attribute, type ElementKind, type EntityElement, type ModelElement, type UiComponentElement, type WidgetType } from "./model";
+import { buildDesignTokens } from "./design-system";
+import { COMPONENT_BASES, WIDGET_DEFS } from "./widgets";
 import { redactConnection, type DbConnection } from "./database";
 import type { Project, ProjectKind } from "./project";
+import { createDefaultDesign } from "./ui-styles";
 
 export {  uniqueName };
 
@@ -60,6 +63,8 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
   role: (id, name) => ({ id, name, kind: "role" }),
   screen: newScreen,
   block: newBlock,
+  uiComponent: (id, name) => buildUiComponent(id, name, "button"),
+  designTokens: buildDesignTokens,
   timer: (id, name) => ({
     id,
     name,
@@ -72,13 +77,27 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
   }),
 };
 
+/** A component of one kind of widget, starting with that widget's own look and settings. */
+export function buildUiComponent(id: string, name: string, widget: WidgetType): UiComponentElement {
+  const def = WIDGET_DEFS[widget];
+  return { id, name, kind: "uiComponent", widget, props: { ...def.defaults }, classes: def.classes };
+}
+
+/** The UI Components a Design System starts with: one for each kind of widget, which is what the toolbox of its projects offers. */
+export const defaultUiComponents = (): UiComponentElement[] => COMPONENT_BASES.map((widget) => buildUiComponent(createId(), WIDGET_DEFS[widget].label, widget));
+
+/** The Design System with the starting UI Components, if it has none yet. Only a Design System has them. */
+export function withDefaultUiComponents(project: Project): Project {
+  return project.kind === "design" && !project.elements.some((element) => element.kind === "uiComponent") ? { ...project, elements: [...project.elements, ...defaultUiComponents()] } : project;
+}
+
 export function buildElement(kind: ElementKind, name: string): ModelElement {
   return BUILDERS[kind](createId(), name);
 }
 
 /** Variants of an element kind that the tree offers separately, like Add Static Entity. */
 /** "static" is a static table; "logic" and "repository" say which layer a new structure belongs to. */
-export type ElementVariant = "static" | "logic" | "repository";
+export type ElementVariant = "static" | "logic" | "repository" | WidgetType;
 
 /** A static table starts with Label and Is_Active, which stay fixed. The row order is the record order. */
 export function buildStaticEntity(name: string): EntityElement {
@@ -97,6 +116,11 @@ export function createElement(
   variant?: ElementVariant,
 ): ModelElement {
   const isStatic = kind === "entity" && variant === "static";
+  if (kind === "uiComponent") {
+    const widget = variant && variant in WIDGET_DEFS ? (variant as WidgetType) : "button";
+    const names = existing.filter((element) => element.kind === kind).map((element) => element.name);
+    return buildUiComponent(createId(), uniqueName(WIDGET_DEFS[widget].label.replace(/\s+/g, ""), names), widget);
+  }
   const base = isStatic ? "StaticTable" : ELEMENT_LABELS[kind].replace(/\s+/g, "");
   const names = existing.filter((element) => element.kind === kind).map((element) => element.name);
   const name = uniqueName(base, names);
@@ -126,7 +150,9 @@ function frameworkFor(input: NewProjectInput): string | undefined {
 export function createProject(input: NewProjectInput): Project {
   const elements: ModelElement[] = [];
   if (input.kind === "frontend" || input.kind === "fullstack") elements.push(buildElement("screen", "Home"));
-  if (input.kind !== "frontend") elements.push(buildElement("entityDiagram", "MainDiagram"));
+  // A Design System is its tokens and the UI Components that go with them.
+  if (input.kind === "design") elements.push(buildElement("designTokens", "Tokens"), ...defaultUiComponents());
+  if (input.kind !== "frontend" && input.kind !== "design") elements.push(buildElement("entityDiagram", "MainDiagram"));
   return {
     id: createId(),
     name: input.name.trim(),
@@ -136,6 +162,7 @@ export function createProject(input: NewProjectInput): Project {
     frameworkId: frameworkFor(input),
     colorId: input.colorId,
     logo: input.logo,
+    design: createDefaultDesign(),
     database: input.kind === "frontend" || !input.database ? undefined : redactConnection(input.database),
     updatedAt: Date.now(),
     elements,

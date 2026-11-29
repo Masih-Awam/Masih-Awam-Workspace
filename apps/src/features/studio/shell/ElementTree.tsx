@@ -28,6 +28,7 @@ import {
   type EntityElement,
 } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { canImportDesignSystem } from "@/domain/design-system";
 import { canImportService } from "@/domain/service-imports";
 import { canImport, importersOfTable } from "@/domain/sharing";
 import { foldersFor, tabsFor, TAB_LABELS, type FolderDef, type StudioTab } from "@/domain/tree";
@@ -38,9 +39,11 @@ import { useProjectsStore } from "@/store/projects-store";
 import { dataTabId, useStudioStore } from "@/store/studio-store";
 import { ElementIcon } from "./ElementIcon";
 import { ActionParameters, AddParameterButton, AddParameterMenuItems } from "./ActionParameters";
+import { ImportedDesignSystemFolder } from "./ImportedDesignSystemFolder";
 import { ImportedServicesFolder } from "./ImportedServicesFolder";
 import { OwnedActions } from "./OwnedActions";
 import { ImportedTablesFolder } from "./ImportedTablesFolder";
+import { PANEL_TAB, PANEL_TABS_LIST } from "./panel-tabs";
 import { ELEMENT_DRAG_TYPE, scopeDragType } from "./tree-dnd";
 
 function Folder({
@@ -86,7 +89,7 @@ function Folder({
 
   // The same choices serve the + button and the folder's right-click menu.
   const addChoices = folder.fixed ? [] : [
-    { key: "plain", label: folder.list ? "Add variable" : `Add ${ELEMENT_LABELS[folder.kind]}`, variant: undefined },
+    ...(folder.variantsOnly ? [] : [{ key: "plain", label: folder.list ? "Add variable" : `Add ${ELEMENT_LABELS[folder.kind]}`, variant: undefined }]),
     ...(folder.variants ?? []).map((variant) => ({
       key: variant.id,
       label: `Add ${variant.label}`,
@@ -437,6 +440,71 @@ function FolderGroup({ label, children }: { label: string; children: React.React
   );
 }
 
+/** The project's main tabs (Logic, Interface, ...), with the button that hides the panel. */
+export function ElementTreeTabs({ project, onCollapse }: { project: Project; onCollapse?: () => void }) {
+  const tab = useStudioStore((state) => state.tab) as StudioTab;
+  const setTab = useStudioStore((state) => state.setTab);
+  return (
+    <div className="flex items-center gap-1 p-2">
+      <Tabs value={tab} onValueChange={(value) => setTab(value as StudioTab)} className="min-w-0 flex-1">
+        {/* Tabs wrap onto a second row when the panel is narrow, so none is hidden and nothing scrolls. */}
+        <TabsList className={cn(PANEL_TABS_LIST, "flex-wrap")}>
+          {tabsFor(project.kind).map((value) => (
+            <TabsTrigger key={value} value={value} className={cn(PANEL_TAB, "min-w-fit px-1 xl:px-2")}>
+              {TAB_LABELS[value]}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+      {onCollapse && (
+        <Button variant="ghost" size="icon-xs" aria-label="Hide Elements" onClick={onCollapse}>
+          <PanelRightClose className="size-4" />
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** The folders and elements of the main tab that is open. */
+export function ElementTreeList({ project, issues }: { project: Project; issues: readonly Issue[] }) {
+  const tab = useStudioStore((state) => state.tab) as StudioTab;
+  const folders = foldersFor(tab, project.kind);
+  const errorIds = new Set(
+    issues.filter((issue) => issue.severity === "error").map((issue) => issue.elementId),
+  );
+  return (
+    <ScrollArea className="min-h-0 flex-1">
+      <ul className="px-2 pb-2">
+        {folders.map((folder) => {
+          if (folder.group) {
+            // The folders of a group are drawn together, where the first of them appears.
+            if (folders.find((entry) => entry.group === folder.group) !== folder) return null;
+            return (
+              <FolderGroup key={folder.group} label={folder.group}>
+                {folders
+                  .filter((entry) => entry.group === folder.group)
+                  .map((entry) => (
+                    <Folder key={entry.id} project={project} folder={entry} errorIds={errorIds} />
+                  ))}
+              </FolderGroup>
+            );
+          }
+          return (
+            <Fragment key={folder.id}>
+              <Folder project={project} folder={folder} errorIds={errorIds} />
+              {folder.id === "entities" && canImport("database", project.kind) && (
+                <ImportedTablesFolder project={project} />
+              )}
+              {folder.id === "client-actions" && canImportService("backend", project.kind) && <ImportedServicesFolder project={project} />}
+              {folder.id === "blocks" && canImportDesignSystem("design", project.kind) && <ImportedDesignSystemFolder project={project} />}
+            </Fragment>
+          );
+        })}
+      </ul>
+    </ScrollArea>
+  );
+}
+
 export function ElementTree({
   project,
   issues,
@@ -446,60 +514,10 @@ export function ElementTree({
   issues: readonly Issue[];
   onCollapse?: () => void;
 }) {
-  const tab = useStudioStore((state) => state.tab) as StudioTab;
-  const setTab = useStudioStore((state) => state.setTab);
-  const folders = foldersFor(tab, project.kind);
-  const errorIds = new Set(
-    issues.filter((issue) => issue.severity === "error").map((issue) => issue.elementId),
-  );
-
   return (
     <section aria-label="Element tree" className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-1 p-2">
-        <Tabs value={tab} onValueChange={(value) => setTab(value as StudioTab)} className="min-w-0 flex-1">
-          {/* Tabs wrap onto a second row when the panel is narrow, so none is hidden and nothing scrolls. */}
-          <TabsList className="h-auto w-full flex-wrap gap-1 p-1 group-data-[orientation=horizontal]/tabs:h-auto">
-            {tabsFor(project.kind).map((value) => (
-              <TabsTrigger key={value} value={value} className="h-7 min-w-fit px-1 text-xs xl:px-2">
-                {TAB_LABELS[value]}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        {onCollapse && (
-          <Button variant="ghost" size="icon-xs" aria-label="Hide Elements" onClick={onCollapse}>
-            <PanelRightClose className="size-4" />
-          </Button>
-        )}
-      </div>
-      <ScrollArea className="min-h-0 flex-1">
-        <ul className="px-2 pb-2">
-          {folders.map((folder) => {
-            if (folder.group) {
-              // The folders of a group are drawn together, where the first of them appears.
-              if (folders.find((entry) => entry.group === folder.group) !== folder) return null;
-              return (
-                <FolderGroup key={folder.group} label={folder.group}>
-                  {folders
-                    .filter((entry) => entry.group === folder.group)
-                    .map((entry) => (
-                      <Folder key={entry.id} project={project} folder={entry} errorIds={errorIds} />
-                    ))}
-                </FolderGroup>
-              );
-            }
-            return (
-              <Fragment key={folder.id}>
-                <Folder project={project} folder={folder} errorIds={errorIds} />
-                {folder.id === "entities" && canImport("database", project.kind) && (
-                  <ImportedTablesFolder project={project} />
-                )}
-                {folder.id === "client-actions" && canImportService("backend", project.kind) && <ImportedServicesFolder project={project} />}
-              </Fragment>
-            );
-          })}
-        </ul>
-      </ScrollArea>
+      <ElementTreeTabs project={project} onCollapse={onCollapse} />
+      <ElementTreeList project={project} issues={issues} />
     </section>
   );
 }

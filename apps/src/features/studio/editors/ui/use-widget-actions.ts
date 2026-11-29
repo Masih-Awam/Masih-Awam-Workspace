@@ -1,12 +1,16 @@
-import { addWidget, moveWidget, nudgeWidget, removeWidget, WIDGET_DEFS } from "@/domain/widgets";
-import type { UiElement, WidgetType } from "@/domain/model";
+import { addComponentAt, addWidget, addWidgetAt, duplicateWidget, findWidget, moveWidget, nudgeWidget, patchWidget, removeWidget, resetToComponent, widgetPath, WIDGET_DEFS } from "@/domain/widgets";
+import type { UiComponentElement, UiElement, Widget, WidgetType } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 
-/** Drag-and-drop data types: a new widget from the toolbox, and one already in the tree being moved. */
-export const WIDGET_DRAG_TYPE = "application/x-mawam-widget";
+/** Drag-and-drop data types: a Block or a UI Component from the toolbox, and a widget already in the tree being moved. */
 export const WIDGET_MOVE_TYPE = "application/x-mawam-widget-move";
+export const BLOCK_DRAG_TYPE = "application/x-mawam-block";
+export const COMPONENT_DRAG_TYPE = "application/x-mawam-component";
+
+/** Whether a drag carries something that can be dropped among the widgets: a Block or component, or a widget being moved. */
+export const isWidgetDrag = (data: DataTransfer): boolean => [BLOCK_DRAG_TYPE, COMPONENT_DRAG_TYPE, WIDGET_MOVE_TYPE].some((type) => data.types.includes(type));
 
 /** What can be done to the widgets of a screen or block, each as one change the undo history keeps. */
 export function useWidgetActions(project: Project, owner: UiElement) {
@@ -14,21 +18,86 @@ export function useWidgetActions(project: Project, owner: UiElement) {
   const selectedId = useStudioStore((state) => state.selectedNodeId);
   const select = useStudioStore((state) => state.selectNode);
   const change = (next: (current: UiElement) => UiElement) => updateElement<UiElement>(project.id, owner.id, next);
+
+  /** Makes one change that adds a widget, and selects the widget it added. */
+  const addBuilt = (build: (current: UiElement) => { owner: UiElement; widget: Widget }): string => {
+    let created = "";
+    change((current) => {
+      const result = build(current);
+      created = result.widget.id;
+      return result.owner;
+    });
+    select(created);
+    return created;
+  };
+  const addBlockAt = (blockId: string, parentId: string | null, index: number) =>
+    addBuilt((current) => {
+      const result = addWidgetAt(current, "blockInstance", parentId, index);
+      return { owner: patchWidget(result.owner, result.widget.id, { props: { blockId } }), widget: result.widget };
+    });
+  const addComponentTo = (componentId: string, parentId: string | null, index: number) => {
+    const component = project.elements.find((element): element is UiComponentElement => element.kind === "uiComponent" && element.id === componentId);
+    if (component) addBuilt((current) => addComponentAt(current, component, parentId, index));
+  };
+  /** Where something chosen from the toolbox lands: inside the selected container, or after the selected widget. */
+  const selectionPoint = (): { parentId: string | null; index: number } => {
+    const path = selectedId ? widgetPath(owner.widgets, selectedId) : [];
+    const chosen = path.at(-1);
+    if (chosen && !WIDGET_DEFS[chosen.type].container) {
+      const parent = path.at(-2);
+      const siblings = parent?.children ?? owner.widgets;
+      return { parentId: parent?.id ?? null, index: siblings.findIndex((widget) => widget.id === chosen.id) + 1 };
+    }
+    return { parentId: chosen?.id ?? null, index: (chosen?.children ?? owner.widgets).length };
+  };
+
   return {
     /** Adds into the container chosen (or after the widget chosen), or at the top level when `into` is null. */
-    add: (type: WidgetType, into: string | null = selectedId) => {
-      let created = "";
-      change((current) => {
-        const result = addWidget(current, type, into);
-        created = result.widget.id;
-        return result.owner;
-      });
-      select(created);
+    add: (type: WidgetType, into: string | null = selectedId): string => addBuilt((current) => addWidget(current, type, into)),
+    /** Adds an instance of an existing Block at an exact sibling position. */
+    addBlock: addBlockAt,
+    /** Adds a use of a UI Component at an exact sibling position. */
+    addComponent: addComponentTo,
+    /** Puts what a drag carries at an exact sibling position: something from the toolbox, or a widget being moved. */
+    place: (data: DataTransfer, parentId: string | null, index: number) => {
+      const blockId = data.getData(BLOCK_DRAG_TYPE);
+      const componentId = data.getData(COMPONENT_DRAG_TYPE);
+      const movingId = data.getData(WIDGET_MOVE_TYPE);
+      if (blockId) addBlockAt(blockId, parentId, index);
+      else if (componentId) addComponentTo(componentId, parentId, index);
+      else if (movingId) {
+        // Taking it out of its place first moves everything after it up one.
+        const siblings = parentId ? findWidget(owner.widgets, parentId)?.children ?? [] : owner.widgets;
+        const movingIndex = siblings.findIndex((widget) => widget.id === movingId);
+        const at = movingIndex >= 0 && movingIndex < index ? index - 1 : index;
+        change((current) => moveWidget(current, movingId, parentId, Math.max(0, at)));
+      }
+    },
+    /** Adds a Block where `add` would put a widget: into the selected container, or after the selected widget. */
+    addBlockAtSelection: (blockId: string) => {
+      const point = selectionPoint();
+      addBlockAt(blockId, point.parentId, point.index);
+    },
+    /** Adds a use of a UI Component where `add` would put a widget. */
+    addComponentAtSelection: (componentId: string) => {
+      const point = selectionPoint();
+      addComponentTo(componentId, point.parentId, point.index);
     },
     remove: (id: string) => {
       change((current) => removeWidget(current, id));
       if (selectedId === id) select(null);
     },
+    duplicate: (id: string) => {
+      let created: string | undefined;
+      change((current) => {
+        const result = duplicateWidget(current, id);
+        created = result.widget?.id;
+        return result.owner;
+      });
+      if (created) select(created);
+    },
+    /** Takes away what a use of a UI Component set itself. */
+    resetToComponent: (id: string) => change((current) => resetToComponent(current, id)),
     nudge: (id: string, by: -1 | 1) => change((current) => nudgeWidget(current, id, by)),
     move: (id: string, into: string | null, index: number) => change((current) => moveWidget(current, id, into, index)),
     canHold: (type: WidgetType) => WIDGET_DEFS[type].container,
