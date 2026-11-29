@@ -1,7 +1,8 @@
 import type { FlowTelemetry } from "@/domain/flow-telemetry";
-import type { FlowElement } from "@/domain/model";
+import { isUiElement, type FlowElement, type UiElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import { runFlow } from "@/domain/run";
+import { runFlow, runLifecycle } from "@/domain/run";
+import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 
 let running: AbortController | null = null;
@@ -18,7 +19,7 @@ function loadTelemetry(): Promise<FlowTelemetry> | undefined {
  * Runs a flow and writes to the Debugger while it goes. Another run waits until the one before is over. A service is
  * run on its own, with the operation given, and nothing above it runs: only an action that calls it runs the service.
  */
-export async function startRun(project: Project, action: FlowElement, operationId?: string): Promise<void> {
+export async function startRun(project: Project, action: FlowElement | UiElement, operationId?: string): Promise<void> {
   if (running) return;
   const studio = useStudioStore.getState();
   const role = studio.projectId === project.id && project.elements.find(
@@ -33,7 +34,10 @@ export async function startRun(project: Project, action: FlowElement, operationI
       studio.pushDebugLine({ level: "info", text: "OpenTelemetry could not start. Check the OTLP endpoint configuration.", depth: 0 });
       return undefined;
     });
-    await runFlow(project, action, { onLine: studio.pushDebugLine, signal: running.signal, operationId, telemetry: exporter, roleIds: role ? [role.id] : [] });
+    const options = { onLine: studio.pushDebugLine, signal: running.signal, operationId, telemetry: exporter, roleIds: role ? [role.id] : [], projects: useProjectsStore.getState().projects };
+    // A screen or block runs what its lifecycle events run, in order; anything else is a flow.
+    if (isUiElement(action)) await runLifecycle(project, action, options);
+    else await runFlow(project, action, options);
   } finally {
     running = null;
     useStudioStore.getState().finishDebug();

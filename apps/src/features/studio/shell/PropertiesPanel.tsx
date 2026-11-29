@@ -1,5 +1,6 @@
 import { Input } from "@/components/ui/input";
-import { ELEMENT_LABELS, hasParameters, isFlowElement } from "@/domain/model";
+import { ELEMENT_LABELS, hasParameters, isFlowElement, isUiElement } from "@/domain/model";
+import { findWidget } from "@/domain/widgets";
 import { kindLabel, type Project } from "@/domain/project";
 import { importersOfProject } from "@/domain/sharing";
 import { frameworkLabel, stackLabel } from "@/domain/stacks";
@@ -12,6 +13,8 @@ import { connectionSummary } from "@/domain/database";
 import { DatabaseDialog } from "./DatabaseDialog";
 import { NodeProperties } from "./NodeProperties";
 import { ParameterProperties } from "./ParameterProperties";
+import { UiProperties } from "./UiProperties";
+import { WidgetProperties } from "./WidgetProperties";
 import { ReadOnly, Row } from "./PropertyRow";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -39,6 +42,8 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
       ? activeElement.nodes.find((entry) => entry.id === selectedNodeId)
       : undefined;
 
+  const widget = isUiElement(activeElement) && selectedNodeId ? findWidget(activeElement.widgets, selectedNodeId) : undefined;
+
   return (
     <section aria-label="Properties" className="flex h-full min-h-0 flex-col">
       <div className="flex items-center border-b py-1 pr-1 pl-3">
@@ -54,6 +59,8 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
           <ParameterProperties project={project} action={parameterOwner} group={selectedParameter.group} parameterId={selectedParameter.parameterId} />
         ) : isFlowElement(activeElement) && node ? (
           <NodeProperties project={project} action={activeElement} node={node} />
+        ) : isUiElement(activeElement) && widget ? (
+          <WidgetProperties project={project} owner={activeElement} widget={widget} />
         ) : element ? (
           <>
             {element.kind === "entityDiagram" ? (
@@ -79,6 +86,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
             <Row label="Id">
               <ReadOnly mono>{element.id}</ReadOnly>
             </Row>
+            {isUiElement(element) && <UiProperties project={project} element={element} />}
             {element.kind === "entity" && (
               <Row label="Access">
                 <Select value={element.access ?? (element.isStatic ? "read-only" : "read-write")} onValueChange={(access: TableAccess) => updateElement<EntityElement>(project.id, element.id, (current) => ({ ...current, access }))}>

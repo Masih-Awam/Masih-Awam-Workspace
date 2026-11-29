@@ -26,6 +26,9 @@ import {
   moveNode,
   nodeHeight,
   nearestEdge,
+  owningBlock,
+  portLabel,
+  portsOf,
   placeNode,
   removeEdge,
   removeNode,
@@ -110,6 +113,7 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
           detail: describeNode(node, nameables, action),
           invalid: invalidNodeIds.has(node.id),
           flipped: node.flipped === true,
+          ports: portsOf(node).map((port) => ({ id: port, label: portLabel(node, port) })),
         },
       })),
     [action, nameables, selectedNodeId, invalidNodeIds],
@@ -160,7 +164,7 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
     event.preventDefault();
     const type = event.dataTransfer.getData(NODE_DRAG_TYPE) as NodeType;
     // A node the toolbox does not offer for this kind of action cannot be dropped either.
-    if (!nodesFor(action.kind).some((def) => def.type === type)) return;
+    if (!nodesFor(action.kind, project.kind, !!owningBlock(action, project.elements)).some((def) => def.type === type)) return;
     const point = screenToFlowPosition({ x: event.clientX, y: event.clientY });
     const x = point.x - NODE_WIDTH / 2;
     const y = point.y - nodeHeight(type) / 2;

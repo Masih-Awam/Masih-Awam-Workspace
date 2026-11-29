@@ -1,4 +1,5 @@
 import { withDefaultExceptionHandler } from "./flow";
+import { withInvoiceFrontend } from "./screens-demo";
 import { addRecord, createAttribute, patchRecordName, patchRecordValue } from "./attributes";
 import { setTrackTimes } from "./audit";
 import { setDeleteMode } from "./delete-mode";
@@ -277,7 +278,7 @@ export function seedProjects(): Project[] {
   const backendInvoice = backendElements.find(
     (element): element is EntityElement => element.kind === "entity" && element.name === "Invoice",
   ) ?? backendModel.invoice;
-  return [
+  const projects: Project[] = [
     {
       // Fixed ids so a refresh on a seed project's URL keeps working before anything is saved.
       id: "invoice-portal",
@@ -291,7 +292,6 @@ export function seedProjects(): Project[] {
         ...elements("screen", ["Login", "Invoices", "InvoiceDetail"]),
         ...elements("block", ["Header"]),
         ...elements("clientAction", ["LoadInvoices", "ApproveInvoice"]),
-        ...elements("role", ["Customer", "Finance"]),
         ...pagingElements(),
       ],
     },
@@ -337,4 +337,5 @@ export function seedProjects(): Project[] {
       elements: sharedDataElements(),
     },
   ];
+  return withInvoiceFrontend(projects);
 }

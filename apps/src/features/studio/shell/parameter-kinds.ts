@@ -10,3 +10,7 @@ export const PARAMETER_KINDS: readonly { group: ParameterGroup; label: string; i
   { group: "outputs", label: "Output Parameter", icon: LogOut, tone: "text-emerald-500" },
   { group: "locals", label: "Local Variable", icon: Variable, tone: "text-muted-foreground" },
 ];
+
+/** The kinds an owner has: a screen or block gives nothing back, so it has no outputs. */
+export const parameterKindsFor = (owner: { kind: string }) =>
+  owner.kind === "screen" || owner.kind === "block" ? PARAMETER_KINDS.filter(({ group }) => group !== "outputs") : PARAMETER_KINDS;

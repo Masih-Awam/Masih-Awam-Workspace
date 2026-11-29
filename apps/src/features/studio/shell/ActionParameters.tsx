@@ -3,14 +3,16 @@ import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { addParameter, removeParameter } from "@/domain/flow";
-import type { ParameterGroup, ParameterOwner } from "@/domain/model";
+import { isUiElement, type ParameterGroup, type ParameterOwner } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { entityChoices } from "@/domain/sharing";
-import { layerOf, structuresIn, typeLabel } from "@/domain/types";
+import { structuresFor } from "@/domain/service-imports";
+import { layerOf, typeLabel } from "@/domain/types";
 import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
-import { PARAMETER_KINDS } from "./parameter-kinds";
+import { AddOwnedActionDropdownItem, AddOwnedActionMenuItem } from "./OwnedActions";
+import { parameterKindsFor } from "./parameter-kinds";
 
 function useAddParameter(project: Project, action: ParameterOwner) {
   const updateElement = useProjectsStore((state) => state.updateElement);
@@ -37,11 +39,12 @@ export function AddParameterButton({ project, action }: { project: Project; acti
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {PARAMETER_KINDS.map(({ group, label, icon: Icon, tone }) => (
+        {parameterKindsFor(action).map(({ group, label, icon: Icon, tone }) => (
           <DropdownMenuItem key={group} onSelect={() => add(group)}>
             <Icon className={cn("size-4", tone)} /> Add {label}
           </DropdownMenuItem>
         ))}
+        {isUiElement(action) && <AddOwnedActionDropdownItem project={project} owner={action} />}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -52,11 +55,12 @@ export function AddParameterMenuItems({ project, action }: { project: Project; a
   const add = useAddParameter(project, action);
   return (
     <>
-      {PARAMETER_KINDS.map(({ group, label, icon: Icon, tone }) => (
+      {parameterKindsFor(action).map(({ group, label, icon: Icon, tone }) => (
         <ContextMenuItem key={group} onSelect={() => add(group)}>
           <Icon className={cn("size-4", tone)} /> Add {label}
         </ContextMenuItem>
       ))}
+      {isUiElement(action) && <AddOwnedActionMenuItem project={project} owner={action} />}
     </>
   );
 }
@@ -70,13 +74,14 @@ export function ActionParameters({ project, action }: { project: Project; action
   const updateElement = useProjectsStore((state) => state.updateElement);
   const selected = useStudioStore((state) => state.selectedParameter);
   const selectParameter = useStudioStore((state) => state.selectParameter);
-  const structures = structuresIn(project.elements, layerOf(action) ?? "logic");
+  const layer = layerOf(action) ?? "logic";
+  const structures = structuresFor(project, projects).filter((entry) => entry.layer === layer);
   const entities = entityChoices(project, projects);
 
   return (
     // Pushed in past the action's own icon (the chevron before it is as wide as the ml), so they read as its children.
     <ul className="ml-9 border-l pl-1">
-      {PARAMETER_KINDS.flatMap(({ group, icon: Icon, tone, label }) =>
+      {parameterKindsFor(action).flatMap(({ group, icon: Icon, tone, label }) =>
         action[group].map((parameter) => (
           <li key={parameter.id}>
             <ContextMenu>
@@ -106,7 +111,7 @@ export function ActionParameters({ project, action }: { project: Project; action
           </li>
         )),
       )}
-      {PARAMETER_KINDS.every(({ group }) => action[group].length === 0) && (
+      {parameterKindsFor(action).every(({ group }) => action[group].length === 0) && (
         <li className="px-2 py-1 text-xs text-muted-foreground">No parameters.</li>
       )}
     </ul>

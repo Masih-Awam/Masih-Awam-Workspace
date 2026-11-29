@@ -2,10 +2,14 @@ import { HTTP_STATUSES, needsLocation, readValidationErrors, supportsValidationE
 import { entityActions } from "./attributes";
 import { isLogSeverity, readLogAttributes, validLogAttributes } from "./flow-telemetry";
 import { validateDefaultValue } from "./default-value";
-import { NODE_DEFS, callsReach, isServiceNode, reachableNodeIds, serverActionCalls } from "./flow";
-import { containsItself, layerOf, mixesSources, structuresIn, typeProblem } from "./types";
+import { NODE_DEFS, actionCalls, callsReach, isServiceNode, portsOf, reachableNodeIds, readCases } from "./flow";
+import { containsItself, layerOf, mixesSources, typeProblem } from "./types";
 import { addressProblem, authProblems, pathNames, protocolOf, protocolProblem, routeProblem, sendsBody, serviceValueProblems, tlsProblems } from "./services";
 import { cookieProblems, readCookies } from "./cookies";
+import { laterProblems } from "./later";
+import { lifecycleFor, screenRouteProblem } from "./ui";
+import { widgetProblems } from "./widgets";
+import { scheduleProblem } from "./timers";
 import {
   ELEMENT_LABELS,
   type Attribute,
@@ -23,6 +27,7 @@ import {
 } from "./model";
 import type { Project } from "./project";
 import { entitiesFor, importProblems } from "./sharing";
+import { operationTarget, serviceImportProblems, structuresFor } from "./service-imports";
 
 type IssueSeverity = "error" | "warning";
 
@@ -47,6 +52,12 @@ interface Context {
   serverVariableIds: ReadonlySet<string>;
   structures: readonly StructureElement[];
   environmentIds: ReadonlySet<string>;
+  project: Project;
+  projects: readonly Project[];
+  /** Each Client Action and the screen or block that owns it, if one does. */
+  clientActions: ReadonlyMap<string, string | undefined>;
+  clientVariableIds: ReadonlySet<string>;
+  screenIds: ReadonlySet<string>;
   /** Which Server Actions each one runs, to refuse a call that would loop back. */
   calls: ReadonlyMap<string, readonly string[]>;
 }
@@ -226,6 +237,10 @@ const LAYER_MESSAGES: Partial<Record<NodeType, Partial<Record<FlowKind, string>>
   runServerAction: { repositoryAction: "A Repository Action cannot run a Server Action." },
   callExternalService: { serverAction: "External services are called from a Repository Action, not a Server Action. Run a Repository Action instead." },
   runRepositoryAction: { repositoryAction: "A Repository Action cannot run another Repository Action." },
+  runLater: {
+    repositoryAction: "Scheduling follow-up work is business logic. Run Later belongs in a Server Action.",
+    externalService: "Scheduling follow-up work is business logic. Run Later belongs in a Server Action.",
+  },
   checkRole: {
     repositoryAction: "Who may do something is business logic. Check the role in a Server Action.",
     externalService: "Who may do something is business logic. Check the role in a Server Action.",
@@ -251,7 +266,7 @@ const flowRule: Rule = (element, context) => {
     }
   }
 
-  if (action.kind !== "serverAction") {
+  if (action.kind !== "serverAction" && action.kind !== "clientAction") {
     const handlers = action.nodes.filter((node) => node.type === "exceptionHandler");
     const raises = action.nodes.filter((node) => node.type === "raiseException");
     if (handlers.length !== 1 || raises.length !== 1) {
@@ -272,9 +287,15 @@ const flowRule: Rule = (element, context) => {
 
   const reachable = reachableNodeIds(action);
   // An Assign node may write to the action's own variables or to a Server Variable defined once for all.
+  const owner = action.kind === "clientAction" && action.ownerId ? context.elements.find((element) => element.id === action.ownerId) : undefined;
+  if (action.kind === "clientAction" && action.ownerId && owner?.kind !== "screen" && owner?.kind !== "block") {
+    issues.push(error(action.id, "owner", `${action.name} belongs to a screen or block that is gone.`));
+  }
+  const ownerLocals = owner?.kind === "screen" || owner?.kind === "block" ? owner.locals : [];
+  // In the browser an Assign writes to the Client Variables and to what its screen or block keeps; on the server, to the Server Variables.
   const parameterIds = new Set([
     ...[...action.outputs, ...action.locals].map((parameter) => parameter.id),
-    ...context.serverVariableIds,
+    ...(action.kind === "clientAction" ? [...context.clientVariableIds, ...ownerLocals.map((parameter) => parameter.id)] : context.serverVariableIds),
   ]);
   for (const node of action.nodes) {
     const def = NODE_DEFS[node.type];
@@ -295,7 +316,7 @@ const flowRule: Rule = (element, context) => {
       continue;
     }
     if (node.type === "exceptionHandler") continue;
-    for (const port of def.ports) {
+    for (const port of portsOf(node)) {
       if (!action.edges.some((edge) => edge.from === node.id && edge.port === port)) {
         issues.push(
           nodeError(action, node.id, `open:${port}`, `${node.name} in ${action.name} does not lead to an End.`),
@@ -309,7 +330,9 @@ const flowRule: Rule = (element, context) => {
     if (node.type === "forEach" && !node.props.source?.trim()) {
       issues.push(nodeError(action, node.id, "source", `${where} needs a record list.`));
     }
-    if (node.type === "runServerAction") {
+    if (node.type === "runServerAction" && action.kind === "clientAction" && context.project.kind === "frontend") {
+      issues.push(nodeError(action, node.id, "frontend-server", `${where} cannot run a Server Action: a frontend reaches the backend through a service. Use Call Service Operation instead.`));
+    } else if (node.type === "runServerAction") {
       const target = node.props.actionId;
       if (!target || !context.actionIds.has(target) || target === action.id) {
         issues.push(nodeError(action, node.id, "action", `${where} needs another Server Action to run.`));
@@ -318,6 +341,40 @@ const flowRule: Rule = (element, context) => {
         const callee = context.elements.find((element) => element.id === target)?.name ?? "it";
         issues.push(nodeError(action, node.id, "cycle", `${where} would make ${action.name} run itself again through ${callee}. Logic must flow one way.`));
       }
+    }
+    if (node.type === "runClientAction") {
+      const target = node.props.actionId ?? "";
+      // Another screen's own action is out of reach: only a shared one, or one of this action's own screen or block.
+      const reachable = context.clientActions.has(target) && (!context.clientActions.get(target) || context.clientActions.get(target) === (action.kind === "clientAction" ? action.ownerId : undefined));
+      if (!reachable || target === action.id) {
+        issues.push(nodeError(action, node.id, "client-action", `${where} needs another Client Action to run.`));
+      } else if (callsReach(context.calls, target, action.id)) {
+        const callee = context.elements.find((element) => element.id === target)?.name ?? "it";
+        issues.push(nodeError(action, node.id, "cycle", `${where} would make ${action.name} run itself again through ${callee}. Logic must flow one way.`));
+      }
+    }
+    if (node.type === "triggerEvent") {
+      const block = owner?.kind === "block" ? owner : undefined;
+      if (!block) issues.push(nodeError(action, node.id, "trigger-owner", `${where} only works in an action of a block.`));
+      else if (!block.events.some((event) => event.id === node.props.eventId)) issues.push(nodeError(action, node.id, "trigger-event", `${where} needs one of the events of ${block.name}.`));
+    }
+    if (node.type === "navigate" && !context.screenIds.has(node.props.screenId ?? "")) {
+      issues.push(nodeError(action, node.id, "screen", `${where} needs a screen to go to.`));
+    }
+    if (node.type === "feedbackMessage" && !node.props.message?.trim()) {
+      issues.push(nodeError(action, node.id, "message", `${where} needs a message.`));
+    }
+    if (node.type === "switch") {
+      const cases = readCases(node.props);
+      if (cases.length === 0) issues.push(nodeError(action, node.id, "cases", `${where} needs at least one case.`));
+      else if (cases.some((entry) => !entry.condition.trim())) issues.push(nodeError(action, node.id, "case-condition", `${where} needs a condition for each case.`));
+    }
+    if (node.type === "callServiceOperation" && !operationTarget(context.project, context.projects, node.props.serviceId, node.props.operationId)) {
+      issues.push(nodeError(action, node.id, "service-operation", `${where} needs a service and one of its operations.`));
+    }
+    if (node.type === "runLater") {
+      if (!context.actionIds.has(node.props.actionId ?? "")) issues.push(nodeError(action, node.id, "later-action", `${where} needs a Server Action to run later.`));
+      for (const problem of laterProblems(node.props)) issues.push(nodeError(action, node.id, `later:${problem}`, `${where}: ${problem}`));
     }
     if (node.type === "checkRole" && !context.elements.some((element) => element.kind === "role" && element.id === node.props.roleId)) {
       issues.push(nodeError(action, node.id, "role", `${where} needs a role to check.`));
@@ -408,9 +465,8 @@ const timerRule: Rule = (element, context) => {
   if (!context.actionIds.has(element.actionId)) {
     issues.push(error(element.id, "action", `Timer "${element.name}" needs a Server Action to run.`));
   }
-  if (element.schedule === "cron" && !element.cron.trim()) {
-    issues.push(error(element.id, "cron", `Timer "${element.name}" needs a cron expression.`));
-  }
+  const schedule = scheduleProblem(element);
+  if (schedule) issues.push(error(element.id, "schedule", `Timer "${element.name}": ${schedule}`));
   if (!(element.timeoutMinutes > 0)) {
     issues.push(error(element.id, "timeout", `Timer "${element.name}" needs a timeout above zero.`));
   }
@@ -496,12 +552,56 @@ const serviceRule: Rule = (element, context) => {
   return issues;
 };
 
+/** Screens and blocks: their parameters, their address, what their lifecycle events run, their events, and their widgets. */
+const uiRule: Rule = (element, context) => {
+  if (element.kind !== "screen" && element.kind !== "block") return [];
+  const label = `${ELEMENT_LABELS[element.kind]} "${element.name}"`;
+  const issues: Issue[] = [];
+  const seen = new Set<string>();
+  for (const group of ["inputs", "locals"] as const) {
+    for (const parameter of element[group]) {
+      issues.push(...nameIssues(element, `Parameter of ${element.name}`, parameter.id, parameter.name, seen));
+      const problem = typeProblem(parameter, "logic", context, group === "locals" ? "local" : "parameter");
+      if (problem) issues.push(error(element.id, `${parameter.id}:type`, `Parameter "${parameter.name}" of ${element.name} ${problem}`));
+    }
+  }
+  if (element.kind === "screen") {
+    const problem = screenRouteProblem(element.route);
+    if (problem) issues.push(error(element.id, "route", `${label} ${problem}`));
+    const other = context.elements.find((entry) => entry.kind === "screen" && entry.id !== element.id && entry.route.toLowerCase() === element.route.toLowerCase());
+    if (!problem && other) issues.push(error(element.id, "route-used", `${label} has the address ${element.route}, which ${other.name} has too.`));
+  }
+  const runnable = new Set([...context.clientActions].filter(([, owner]) => !owner || owner === element.id).map(([id]) => id));
+  for (const [event, actionId] of Object.entries(element.handlers)) {
+    const known = lifecycleFor(element.kind).find((entry) => entry.id === event);
+    if (!known) issues.push(error(element.id, `handler:${event}`, `${label} has a handler for ${event}, which ${element.kind === "screen" ? "a screen" : "a block"} does not have.`));
+    else if (!runnable.has(actionId)) issues.push(error(element.id, `handler:${event}`, `${label}: ${known.label} runs a Client Action that is gone.`));
+  }
+  if (element.kind === "block") {
+    const names = new Set<string>();
+    for (const event of element.events) {
+      issues.push(...nameIssues(element, `Event of ${element.name}`, event.id, event.name, names));
+      const params = new Set<string>();
+      for (const parameter of event.params) {
+        issues.push(...nameIssues(element, `Parameter of ${event.name}`, parameter.id, parameter.name, params));
+        const problem = typeProblem(parameter, "logic", context, "parameter");
+        if (problem) issues.push(error(element.id, `${parameter.id}:type`, `Parameter "${parameter.name}" of ${event.name} ${problem}`));
+      }
+    }
+  }
+  for (const problem of widgetProblems(element, context.elements)) {
+    issues.push({ ...error(element.id, `widget:${problem.widgetId}:${problem.key}`, problem.message), nodeId: problem.widgetId });
+  }
+  return issues;
+};
+
 const RULES: readonly Rule[] = [
   attributeRule,
   structureRule,
   recordRule,
   variableRule,
   flowRule,
+  uiRule,
   timerRule,
   serviceRule,
 ];
@@ -518,12 +618,17 @@ export function validateProject(project: Project, projects: readonly Project[] =
     actionIds: new Set(ids("serverAction")),
     repositoryIds: new Set(ids("repositoryAction")),
     serverVariableIds: new Set(ids("serverVariable")),
-    structures: structuresIn(project.elements),
+    structures: structuresFor(project, projects),
     environmentIds: new Set(ids("siteProperty")),
-    calls: serverActionCalls(project.elements),
+    project,
+    projects,
+    clientActions: new Map(project.elements.flatMap((element) => (element.kind === "clientAction" ? [[element.id, element.ownerId] as const] : []))),
+    clientVariableIds: new Set(ids("clientVariable")),
+    screenIds: new Set(ids("screen")),
+    calls: actionCalls(project.elements),
   };
   const seen = new Map<string, Set<string>>();
-  const issues: Issue[] = importProblems(project, projects).map((message, index) =>
+  const issues: Issue[] = [...importProblems(project, projects), ...serviceImportProblems(project, projects)].map((message, index) =>
     error(project.id, `import:${index}`, message),
   );
 

@@ -5,7 +5,8 @@ import { patchParameter, removeParameter, retypeParameter } from "@/domain/flow"
 import type { ParameterGroup, ParameterOwner } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { entityChoices } from "@/domain/sharing";
-import { layerOf, structuresIn } from "@/domain/types";
+import { structuresFor } from "@/domain/service-imports";
+import { layerOf } from "@/domain/types";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { TypeSelect } from "../editors/TypeSelect";
@@ -55,7 +56,7 @@ export function ParameterProperties({
           value={parameter}
           layer={layer}
           mode="structured"
-          structures={structuresIn(project.elements, layer).map(({ id, name }) => ({ id, name }))}
+          structures={structuresFor(project, projects).filter((entry) => entry.layer === layer).map(({ id, name }) => ({ id, name }))}
           entities={entityChoices(project, projects)}
           onChange={(type) => update((current) => retypeParameter(current, group, parameterId, type))}
         />

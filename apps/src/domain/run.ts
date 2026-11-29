@@ -1,12 +1,15 @@
 import { HTTP_STATUSES, forbidsBody, needsLocation, readValidationErrors, supportsValidationErrors, validValidationErrors } from "./http-status";
 import { asText, evaluate, truthy, type Scope } from "./expression";
 import { cookieProblems, readCookies, setCookieHeader } from "./cookies";
-import { isServiceNode } from "./flow";
+import { formatSeconds, laterProblems, laterWaitSeconds, nextAttempt, readLater } from "./later";
+import { casePort, isServiceNode, portLabel, readCases } from "./flow";
 import { errorType, isLogSeverity, readLogAttributes, traceHttp, type FlowSpan, type FlowTelemetry, type LogSeverity, type SpanOutcome, type TelemetryAttributes } from "./flow-telemetry";
-import type { ExternalServiceElement, FlowElement, FlowNode, Parameter, ServiceOperation, ServiceProtocol, StructureElement, TypeRef, VariableElement } from "./model";
+import type { ClientActionElement, ExternalServiceElement, FlowElement, FlowNode, LifecycleEvent, Parameter, ServerActionElement, UiElement, ServiceOperation, ServiceProtocol, StructureElement, TypeRef, VariableElement } from "./model";
 import type { Project } from "./project";
 import { amqpSimulated, fetchUpstream, httpExchange, mcpExchange, mqttExchange, readUpstreamBody, RunError, streamExchange, UpstreamError, websocketExchange, type Outgoing, type Wire } from "./transports";
 import { authLabel, protocolOf, sendsBody } from "./services";
+import { operationTarget, structuresFor } from "./service-imports";
+import { LIFECYCLE_EVENTS } from "./ui";
 
 /** What a run writes: a step through a node, a Log Message, an HTTP call, how it ended, or what went wrong. */
 export type RunLevel = "step" | "log" | "http" | "info" | "error" | "response";
@@ -32,6 +35,10 @@ interface RunOptions {
   telemetry?: FlowTelemetry;
   /** Roles of the caller supplied by the Debugger session. Empty by default. */
   roleIds?: readonly string[];
+  /** Every project, so a Client Action can find the services it imports. Only the project itself when left out. */
+  projects?: readonly Project[];
+  /** What Client Variables, and a screen's or block's variables, hold, kept by whoever runs several actions one after another. */
+  state?: Map<string, unknown>;
 }
 
 class SimulatedResponse extends Error {
@@ -70,6 +77,8 @@ function failureType(error: unknown): string {
 
 const MAX_STEPS = 2000;
 const MAX_DEPTH = 8;
+/** A scheduled run that schedules another has to stop somewhere, or a Debugger run would never end. */
+const MAX_SCHEDULED_RUNS = 200;
 
 type Typed = TypeRef & { item?: TypeRef };
 
@@ -152,12 +161,19 @@ function setField(target: Record<string, unknown>, path: string, value: unknown)
  * true when the flow reaches an End.
  */
 export async function runFlow(project: Project, action: FlowElement, options: RunOptions): Promise<boolean> {
-  const structures = project.elements.filter((element): element is StructureElement => element.kind === "structure");
+  const projects = options.projects ?? [project];
+  const structures = structuresFor(project, projects);
   const assignedRoles = new Set(options.roleIds);
   const emit = (level: RunLevel, text: string, depth: number, detail?: string) => options.onLine({ level, text, depth, ...(detail ? { detail } : {}) });
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args));
   let steps = 0;
   let informationalSent = false;
+  /** Runs queued by Run Later, and how long into the run the simulated clock is. Nothing waits: the clock jumps. */
+  interface ScheduledRun { action: ServerActionElement; inputs: ReadonlyMap<string, unknown>; attempt: number; max: number; at: number }
+  const scheduled: ScheduledRun[] = [];
+  let clock = 0;
+  /** What Client Variables hold. They last for the whole run, from one Client Action to the next, as they do in the browser. */
+  const clientState = options.state ?? new Map<string, unknown>();
 
   const secretOf = (service: ExternalServiceElement, slot: keyof ExternalServiceElement["auth"]["secrets"]): string => {
     const found = project.elements.find((element) => element.id === service.auth.secrets[slot]) as VariableElement | undefined;
@@ -309,6 +325,8 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     inputs: ReadonlyMap<string, unknown>;
     /** For an upstream 4xx: whether the caller handles the status in its own flow. */
     keepGoing?: boolean;
+    /** Which scheduled run this is. Absent for a run that was not started by Run Later. */
+    attempt?: number;
   }
 
   interface ActionResult {
@@ -341,11 +359,21 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     let pendingUpstreamFailure: UpstreamError | undefined;
     let handlingException = false;
     for (const element of project.elements) {
-      if (element.kind === "siteProperty") scope.set(element.name, (element as VariableElement).value);
-      if (element.kind === "serverVariable") scope.set(element.name, defaultOf(element as VariableElement, structures));
+      // Environments and Server Variables stay on the server: the browser never sees them.
+      if (element.kind === "siteProperty" && current.kind !== "clientAction") scope.set(element.name, (element as VariableElement).value);
+      if (element.kind === "serverVariable" && current.kind !== "clientAction") scope.set(element.name, defaultOf(element as VariableElement, structures));
+      if (element.kind === "clientVariable" && current.kind === "clientAction") {
+        scope.set(element.name, clientState.has(element.id) ? clientState.get(element.id) : defaultOf(element as VariableElement, structures));
+      }
     }
     const params: Parameter[] = [...current.inputs, ...current.outputs, ...current.locals];
     for (const parameter of params) scope.set(parameter.name, defaultOf(parameter, structures));
+    // A Screen Action or Block Action also has what its screen or block keeps. That lasts for the run, like a Client Variable.
+    const owner = current.kind === "clientAction" && current.ownerId ? project.elements.find((element) => element.id === current.ownerId) : undefined;
+    const ownerParams: Parameter[] = owner?.kind === "screen" || owner?.kind === "block" ? [...owner.inputs, ...owner.locals] : [];
+    for (const parameter of ownerParams) scope.set(parameter.name, clientState.has(parameter.id) ? clientState.get(parameter.id) : defaultOf(parameter, structures));
+    // The count of a run that Run Later started, so a poll can see how many times it has tried. 0 for any other run.
+    if (current.kind === "serverAction") scope.set("Attempt", binding?.attempt ?? 0);
     for (const [name, value] of binding?.inputs ?? []) scope.set(name, value);
     /** The values a node hands to what it runs: what its Inputs say, by the name of the input. */
     const inputsFor = (node: FlowNode, callee: FlowElement): Map<string, unknown> => {
@@ -432,7 +460,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
           }
           case "assign":
             for (const assignment of node.assignments) {
-              const variable = params.find((entry) => entry.id === assignment.variableId) ?? project.elements.find((entry) => entry.id === assignment.variableId);
+              const variable = params.find((entry) => entry.id === assignment.variableId) ?? ownerParams.find((entry) => entry.id === assignment.variableId) ?? project.elements.find((entry) => entry.id === assignment.variableId);
               if (!variable) throw new RunError(`${node.name}: an assignment has no variable.`);
               const value = withContext(node, () => evaluate(assignment.value, scope));
               const field = assignment.field?.trim();
@@ -444,6 +472,8 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
                 withContext(node, () => setField(copy, field, value));
                 scope.set(variable.name, copy);
               }
+              // A Client Variable keeps what it was given for the Client Actions that run after this one.
+              if ((variable as { kind?: string }).kind === "clientVariable" || ownerParams.some((entry) => entry.id === variable.id)) clientState.set(variable.id, scope.get(variable.name));
             }
             next = target(node, "out");
             break;
@@ -512,14 +542,86 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             next = target(node, "out");
             break;
           }
+          case "switch": {
+            let port = "otherwise";
+            for (const entry of readCases(node.props)) {
+              if (withContext(node, () => truthy(evaluate(entry.condition, scope)))) {
+                port = casePort(entry.id);
+                break;
+              }
+            }
+            emit("info", `${node.name}: ${port === "otherwise" ? "Otherwise" : portLabel(node, port)}`, depth);
+            next = target(node, port);
+            break;
+          }
+          case "triggerEvent": {
+            const block = owner?.kind === "block" ? owner : undefined;
+            const event = block?.events.find((entry) => entry.id === node.props.eventId);
+            if (!block || !event) throw new RunError(`${node.name} has no event to trigger.`);
+            const carried = event.params.flatMap((param) => {
+              const expression = node.props[`arg:${param.id}`] ?? "";
+              return expression.trim() ? [[param.name, withContext(node, () => evaluate(expression, scope))] as const] : [];
+            });
+            emit("info", `${block.name} triggered ${event.name}`, depth, carried.length > 0 ? JSON.stringify(Object.fromEntries(carried), null, 2) : undefined);
+            next = target(node, "out");
+            break;
+          }
+          case "navigate": {
+            const screen = project.elements.find((entry) => entry.kind === "screen" && entry.id === node.props.screenId);
+            if (!screen) throw new RunError(`${node.name} has no screen to go to.`);
+            emit("info", `Navigate to ${screen.name}`, depth);
+            return "end";
+          }
+          case "feedbackMessage": {
+            const kind = node.props.messageType || "info";
+            const text = withContext(node, () => evalText(node, "message"));
+            emit(kind === "error" ? "error" : "info", `${kind[0].toUpperCase()}${kind.slice(1)} message: ${text}`, depth);
+            next = target(node, "out");
+            break;
+          }
+          case "callServiceOperation": {
+            const found = operationTarget(project, projects, node.props.serviceId, node.props.operationId);
+            if (!found) throw new RunError(`${node.name} has no operation to call.`);
+            const verb = protocolOf(found.service.protocol).usesHttpMethod ? `${found.operation.httpMethod} ` : "";
+            const where = `${verb}${found.service.address}${found.operation.route}`;
+            if (found.own && found.action) {
+              emit("info", `Calling ${found.service.name}.${found.operation.name} (${where})`, depth);
+              const done = await runAction(found.action, depth + 1, { inputs: inputsFor(node, found.action) }, span);
+              takeOutputs(node, found.action, done.scope);
+            } else {
+              // The service belongs to another project, and nothing here runs it. The call is shown and the outputs keep their defaults.
+              emit("info", `Would call ${found.service.name}.${found.operation.name} (${where}) of ${found.source.name}. That backend is not connected here, so the outputs keep their defaults.`, depth);
+            }
+            next = target(node, "out");
+            break;
+          }
           case "runServerAction":
+          case "runClientAction":
           case "runRepositoryAction": {
             const callee = project.elements.find((entry) => entry.id === node.props.actionId);
-            if (callee?.kind !== "serverAction" && callee?.kind !== "repositoryAction") throw new RunError(`${node.name} has no action to run.`);
+            if (callee?.kind !== "serverAction" && callee?.kind !== "repositoryAction" && callee?.kind !== "clientAction") throw new RunError(`${node.name} has no action to run.`);
             emit("info", `Running ${callee.name}`, depth);
             const done = await runAction(callee, depth + 1, { inputs: inputsFor(node, callee) }, span);
             takeOutputs(node, callee, done.scope);
             next = target(node, "out");
+            break;
+          }
+          case "runLater": {
+            const callee = project.elements.find((entry) => entry.id === node.props.actionId);
+            if (callee?.kind !== "serverAction") throw new RunError(`${node.name} has no Server Action to run later.`);
+            const problems = laterProblems(node.props);
+            if (problems.length > 0) throw new RunError(`${node.name}: ${problems[0]}`);
+            const settings = readLater(node.props);
+            const attempt = nextAttempt(binding?.attempt ?? 0, callee.id === current.id);
+            if (attempt > settings.attempts) {
+              emit("info", `${node.name} is out of attempts: ${callee.name} was tried ${settings.attempts} times`, depth);
+              next = target(node, "exhausted");
+              break;
+            }
+            const wait = laterWaitSeconds(settings, attempt);
+            scheduled.push({ action: callee, inputs: inputsFor(node, callee), attempt, max: settings.attempts, at: clock + wait });
+            emit("info", `Scheduled ${callee.name} in ${formatSeconds(wait)} (attempt ${attempt} of ${settings.attempts})`, depth);
+            next = target(node, "scheduled");
             break;
           }
           case "httpInformational": {
@@ -542,6 +644,10 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             throw new SimulatedResponse(status, body, { ...(location ? { Location: location } : {}), ...(setCookies.length > 0 ? { "Set-Cookie": setCookies } : {}) });
           }
           case "raiseException": {
+            if (current.kind === "clientAction") {
+              // There is no response to send from the browser: the flow stops with the message.
+              throw new RunError(node.props.message?.trim() ? withContext(node, () => evalText(node, "message")) : `${node.name}: an exception was raised.`);
+            }
             if (current.kind !== "serverAction") {
               // Reached from a node that sends a failure here, with no Exception Handler on the way. It fails the same.
               if (!handlingException) {
@@ -601,7 +707,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       const result = await runFrom(start?.id);
       if (result === "open") throw new RunError(`${current.name} stopped before an End: a node does not lead anywhere.`);
     } catch (error) {
-      if (current.kind === "serverAction" || handlingException || options.signal?.aborted) throw error;
+      if (current.kind === "serverAction" || current.kind === "clientAction" || handlingException || options.signal?.aborted) throw error;
       const handler = current.nodes.find((node) => node.type === "exceptionHandler");
       if (handler) {
         caughtError = error;
@@ -613,6 +719,30 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       emit("info", `${current.name} output`, depth, current.outputs.map((output) => `${output.name} = ${JSON.stringify(scope.get(output.name), null, 2)}`).join("\n"));
     }
     return { scope, last };
+  };
+
+  /** Runs what Run Later queued, soonest first, as if the waits had passed. A run that fails is logged and the rest go on. */
+  const runScheduled = async (root?: FlowSpan) => {
+    if (scheduled.length === 0) return;
+    emit("info", "Scheduled runs, with the waits skipped:", 0);
+    for (let count = 0; scheduled.length > 0; count += 1) {
+      if (count >= MAX_SCHEDULED_RUNS) {
+        emit("error", `Stopped after ${MAX_SCHEDULED_RUNS} scheduled runs. Does something schedule itself without end?`, 0);
+        return;
+      }
+      scheduled.sort((a, b) => a.at - b.at);
+      const next = scheduled.shift() as ScheduledRun;
+      clock = next.at;
+      emit("info", `After ${formatSeconds(clock)}: running ${next.action.name} (attempt ${next.attempt} of ${next.max})`, 0);
+      try {
+        await runAction(next.action, 0, { inputs: next.inputs, attempt: next.attempt }, root);
+      } catch (error) {
+        if (options.signal?.aborted) return;
+        if (error instanceof SimulatedResponse) continue;
+        const cause = error instanceof RepositoryFailure ? error.original : error;
+        emit("error", cause instanceof Error ? cause.message : String(cause), 0);
+      }
+    }
   };
 
   // A service run directly uses the chosen operation and has no caller to supply input values.
@@ -650,16 +780,18 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     await runAction(action, 0, binding, root);
     if (informationalSent) emit("response", "HTTP 200 OK", 0, JSON.stringify({ headers: {} }, null, 2));
     emit("info", `${action.name} finished.`, 0);
+    await runScheduled(root);
     return true;
   } catch (error) {
     if (error instanceof SimulatedResponse) {
       outcome = { attributes: { "mawam.flow.response.status_code": error.status } };
       emit("response", `HTTP ${error.status} ${HTTP_STATUSES[error.status]}`, 0, JSON.stringify({ headers: error.headers, ...(error.body !== undefined ? { body: error.body } : {}) }, null, 2));
+      if (!error.failed) await runScheduled(root);
       return !error.failed;
     }
     let original = error;
     let responseStatus: number | undefined;
-    if (!options.signal?.aborted && (error instanceof RepositoryFailure || action.kind !== "serverAction")) {
+    if (!options.signal?.aborted && (error instanceof RepositoryFailure || (action.kind !== "serverAction" && action.kind !== "clientAction"))) {
       const { status, original: cause } = repositoryFailure(error);
       original = cause;
       responseStatus = status;
@@ -672,4 +804,25 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
   } finally {
     root?.end(outcome);
   }
+}
+
+/** The order a screen or block goes through its lifecycle in when it opens, and leaves. */
+const LIFECYCLE_ORDER: readonly LifecycleEvent[] = ["onInitialize", "onAfterFetch", "onReady", "onRender", "onDestroy"];
+
+/**
+ * Runs what a screen or block's lifecycle events run, in the order they happen, as if it opened and then closed.
+ * What the handlers set stays set for the ones after, as it does in the browser. Stops at the first that fails.
+ */
+export async function runLifecycle(project: Project, owner: UiElement, options: RunOptions): Promise<boolean> {
+  const state = options.state ?? new Map<string, unknown>();
+  const label = (event: LifecycleEvent) => LIFECYCLE_EVENTS.find((entry) => entry.id === event)?.label ?? event;
+  options.onLine({ level: "info", text: `Opening ${owner.name}`, depth: 0 });
+  for (const event of LIFECYCLE_ORDER) {
+    const action = project.elements.find((element): element is ClientActionElement => element.kind === "clientAction" && element.id === owner.handlers[event]);
+    if (!action) continue;
+    options.onLine({ level: "info", text: `${owner.name}: ${label(event)}`, depth: 0 });
+    if (!(await runFlow(project, action, { ...options, state }))) return false;
+  }
+  options.onLine({ level: "info", text: `${owner.name} is done.`, depth: 0 });
+  return true;
 }

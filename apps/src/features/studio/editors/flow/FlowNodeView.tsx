@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import { NODE_DEFS, NODE_WIDTH, PORT_LABELS, nodeHeight, nodeWidth, portsOf } from "@/domain/flow";
+import { NODE_DEFS, NODE_WIDTH, nodeHeight, nodeWidth } from "@/domain/flow";
 import type { NodeType } from "@/domain/model";
 import { cn } from "@/lib/utils";
 import { NODE_ICONS, NODE_SHAPES, nodeStroke, nodeTint, type NodeShape } from "./node-style";
@@ -10,12 +10,24 @@ type FlowNodeData = {
   detail: string;
   invalid: boolean;
   flipped: boolean;
+  /** The exits from left to right, with what each is called. */
+  ports: { id: string; label: string }[];
 };
 
 export type FlowCanvasNode = Node<FlowNodeData, "flow">;
 
 const HANDLE_STYLE = { width: 9, height: 9, background: "var(--card)", border: "1.5px solid var(--muted-foreground)" } as const;
 const I = 1.5;
+
+/**
+ * Where an exit's label sits, as style for a label placed under the node's box. With two exits the labels stay inside
+ * the box, one against each side, so a long one never runs past the edge or into the other. With any other number
+ * each is centered under its connection point.
+ */
+function labelPlace(index: number, count: number): { left?: string; right?: string; transform?: string } {
+  if (count === 2) return index === 0 ? { left: "4px" } : { right: "4px" };
+  return { left: `${((index + 1) / (count + 1)) * 100}%`, transform: "translateX(-50%)" };
+}
 
 /** The outline of a flowchart symbol, drawn to fill a width by height box. */
 function outline(shape: NodeShape, w: number, h: number) {
@@ -66,14 +78,14 @@ export function FlowNodeView({ data, selected }: NodeProps<FlowCanvasNode>) {
   // A hexagon holds a service's address, so it is wider than the column it is centered in.
   const width = nodeWidth(data.type);
   const height = nodeHeight(data.type);
-  const ports = portsOf({ type: data.type, flipped: data.flipped });
+  const ports = data.ports;
 
   // The connection points stay out of sight so the arrowheads show, and appear to drag a line from or to.
   const dot = cn("transition-opacity group-hover:opacity-100", selected ? "opacity-100" : "opacity-0");
   const handles = (
     <>
       {def.hasInput && <Handle type="target" position={Position.Top} style={HANDLE_STYLE} className={dot} />}
-      {ports.map((port, index) => (
+      {ports.map(({ id: port }, index) => (
         <Handle
           key={port}
           id={port}
@@ -82,14 +94,15 @@ export function FlowNodeView({ data, selected }: NodeProps<FlowCanvasNode>) {
           position={Position.Bottom}
           className={dot}
           style={{ ...HANDLE_STYLE, left: `${((index + 1) / (ports.length + 1)) * 100}%` }}
-        >
-          {PORT_LABELS[port] && (
-            <span className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 text-[10px] font-medium text-muted-foreground">
-              {PORT_LABELS[port]}
-            </span>
-          )}
-        </Handle>
+        />
       ))}
+      {ports.map(({ id: port, label }, index) =>
+        label ? (
+          <span key={`label-${port}`} className={cn("pointer-events-none absolute top-full mt-1.5 text-[10px] font-medium whitespace-nowrap text-muted-foreground", ports.length > 2 && "max-w-24 truncate", dot)} style={labelPlace(index, ports.length)}>
+            {label}
+          </span>
+        ) : null,
+      )}
     </>
   );
 

@@ -1,11 +1,14 @@
 import { HTTP_STATUSES } from "./http-status";
 import { createId, uniqueName } from "./ids";
+import type { ProjectKind } from "./project";
+import { formatSeconds, laterWaitSeconds, readLater } from "./later";
 import { PROTOCOLS, changeProtocol } from "./services";
 import { retype } from "./types";
 import type {
   Assignment,
   FlowNode,
   FlowKind,
+  BlockElement,
   ModelElement,
   NodeType,
   Parameter,
@@ -26,6 +29,26 @@ type FieldKind =
   | "serverAction"
   | "repositoryAction"
   | "role"
+  /** Any Server Action, this one too: a poll schedules itself again, which is not a call that comes back. */
+  | "laterAction"
+  /** A Client Action of the project. */
+  | "clientAction"
+  /** One of the events of the block this action belongs to, and what it carries (each argument is "arg:<id>"). */
+  | "blockEvent"
+  | "eventArgs"
+  /** A Screen of the project, to go to. */
+  | "screen"
+  /** What the message is: information, success, warning or an error. */
+  | "messageType"
+  /** The conditions of a Switch, each with its own exit. */
+  | "cases"
+  /** A backend service the client reaches through an Exposed Service, and one of its operations. */
+  | "backendService"
+  | "backendOperation"
+  /** A length of time: the number in the field, and its unit in the field named with "Unit" after it. */
+  | "duration"
+  | "count"
+  | "backoff"
   | "externalService"
   | "externalOperation"
   | "entity"
@@ -62,19 +85,26 @@ interface NodeDef {
   inPalette: boolean;
   /** The kinds of action this node may appear in. Logic and data access are kept apart. */
   layers: readonly FlowKind[];
+  /** In a Client Action, only when the action belongs to a block. */
+  blockOnly?: boolean;
+  /** In a Client Action, only where the project has server logic of its own: a frontend reaches the backend through a service. */
+  needsServerLogic?: boolean;
   /** Set on the nodes that hold a service's connection settings: the protocol they stand for. */
   protocol?: ServiceProtocol;
 }
 
 const BOTH: readonly FlowKind[] = ["serverAction", "repositoryAction"];
 const LOGIC_ONLY: readonly FlowKind[] = ["serverAction"];
+const CLIENT_ONLY: readonly FlowKind[] = ["clientAction"];
+/** Logic of either side: it decides and calls, and never touches a table. */
+const ANY_LOGIC: readonly FlowKind[] = ["serverAction", "clientAction"];
 const DATA_ONLY: readonly FlowKind[] = ["repositoryAction"];
 const SERVICE_ONLY: readonly FlowKind[] = ["externalService"];
 /**
  * Every kind of flow. An External Service is drawn like a Repository Action and has the same nodes, except
  * the ones that reach a table: it talks to the outside world, never to the database.
  */
-const EVERY_FLOW: readonly FlowKind[] = [...BOTH, "externalService"];
+const EVERY_FLOW: readonly FlowKind[] = [...BOTH, "externalService", "clientAction"];
 const ENDS = EVERY_FLOW;
 /** Everything but a Server Action: the layers that handle data, not business logic. */
 const OUTSIDE_LOGIC: readonly FlowKind[] = ["repositoryAction", "externalService"];
@@ -114,6 +144,9 @@ export const PORT_LABELS: Record<string, string> = {
   done: "Done",
   denied: "Denied",
   granted: "Allowed",
+  scheduled: "Scheduled",
+  exhausted: "Out of attempts",
+  otherwise: "Otherwise",
 };
 
 export const NODE_DEFS: Record<NodeType, NodeDef> = {
@@ -180,7 +213,89 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
       { key: "outputs", label: "Outputs", kind: "calleeOutputs" },
     ],
     inPalette: true,
-    layers: LOGIC_ONLY,
+    // The browser runs one too, but only where the client and the server are one project. A frontend goes through a service.
+    layers: ANY_LOGIC,
+    needsServerLogic: true,
+  },
+  runClientAction: {
+    type: "runClientAction",
+    label: "Run Client Action",
+    group: "Logic",
+    ports: ["out"],
+    hasInput: true,
+    fields: [
+      { key: "actionId", label: "Action", kind: "clientAction" },
+      { key: "inputs", label: "Inputs", kind: "calleeInputs" },
+      { key: "outputs", label: "Outputs", kind: "calleeOutputs" },
+    ],
+    inPalette: true,
+    layers: CLIENT_ONLY,
+  },
+  triggerEvent: {
+    type: "triggerEvent",
+    label: "Trigger Event",
+    group: "Logic",
+    ports: ["out"],
+    hasInput: true,
+    // Only in an action of a block: it tells whatever holds the block that something happened.
+    fields: [
+      { key: "eventId", label: "Event", kind: "blockEvent" },
+      { key: "args", label: "Arguments", kind: "eventArgs" },
+    ],
+    inPalette: true,
+    layers: CLIENT_ONLY,
+    blockOnly: true,
+  },
+  callServiceOperation: {
+    type: "callServiceOperation",
+    label: "Call Service Operation",
+    group: "Logic",
+    ports: ["out"],
+    hasInput: true,
+    // What the operation takes in and gives back is what its Server Action takes in and gives back.
+    fields: [
+      { key: "serviceId", label: "Service", kind: "backendService" },
+      { key: "operationId", label: "Operation", kind: "backendOperation" },
+      { key: "inputs", label: "Inputs", kind: "calleeInputs" },
+      { key: "outputs", label: "Outputs", kind: "calleeOutputs" },
+    ],
+    inPalette: true,
+    layers: CLIENT_ONLY,
+  },
+  switch: {
+    type: "switch",
+    label: "Switch",
+    group: "Control",
+    // The exits are the cases the node has, one each, and Otherwise. See portsOf.
+    ports: ["otherwise"],
+    hasInput: true,
+    fields: [{ key: "cases", label: "Cases", kind: "cases" }],
+    inPalette: true,
+    layers: EVERY_FLOW,
+  },
+  navigate: {
+    type: "navigate",
+    label: "Navigate",
+    group: "Control",
+    // It ends the flow, like an End: the browser leaves for the screen.
+    ports: [],
+    hasInput: true,
+    fields: [{ key: "screenId", label: "Screen", kind: "screen" }],
+    inPalette: true,
+    layers: CLIENT_ONLY,
+  },
+  feedbackMessage: {
+    type: "feedbackMessage",
+    label: "Feedback Message",
+    group: "Other",
+    ports: ["out"],
+    hasInput: true,
+    fields: [
+      { key: "message", label: "Message", kind: "expression" },
+      { key: "messageType", label: "Type", kind: "messageType" },
+    ],
+    inPalette: true,
+    layers: CLIENT_ONLY,
   },
   runRepositoryAction: {
     type: "runRepositoryAction",
@@ -192,6 +307,24 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
       { key: "actionId", label: "Action", kind: "repositoryAction" },
       { key: "inputs", label: "Inputs", kind: "calleeInputs" },
       { key: "outputs", label: "Outputs", kind: "calleeOutputs" },
+    ],
+    inPalette: true,
+    layers: LOGIC_ONLY,
+  },
+  runLater: {
+    type: "runLater",
+    label: "Run Later",
+    group: "Logic",
+    // The run is queued and the flow goes on at once. Out of attempts is where it goes when the attempts have run out.
+    ports: ["scheduled", "exhausted"],
+    hasInput: true,
+    fields: [
+      { key: "actionId", label: "Action", kind: "laterAction" },
+      { key: "inputs", label: "Inputs", kind: "calleeInputs" },
+      { key: "wait", label: "First wait", kind: "duration" },
+      { key: "backoff", label: "Backoff", kind: "backoff" },
+      { key: "maxWait", label: "Longest wait", kind: "duration" },
+      { key: "attempts", label: "Max attempts", kind: "count" },
     ],
     inPalette: true,
     layers: LOGIC_ONLY,
@@ -268,7 +401,7 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     hasInput: true,
     fields: [
       { key: "status", label: "Status", kind: "httpStatus", layers: LOGIC_ONLY },
-      { key: "message", label: "Message", kind: "expression", layers: LOGIC_ONLY },
+      { key: "message", label: "Message", kind: "expression", layers: ANY_LOGIC },
       { key: "challenge", label: "WWW-Authenticate", kind: "text", layers: LOGIC_ONLY },
     ],
     inPalette: true,
@@ -309,7 +442,7 @@ const NODE_HEIGHT = 52;
 /** How tall a node is drawn, by the flowchart symbol it is: a pill, a diamond, a cylinder, or a plain shape. */
 export function nodeHeight(type: NodeType): number {
   if (type === "start" || type === "end") return 40;
-  if (type === "if" || type === "checkRole") return 84;
+  if (type === "if" || type === "checkRole" || type === "switch") return 84;
   if (type === "entityAction") return 64;
   return NODE_HEIGHT;
 }
@@ -326,14 +459,47 @@ export interface Point {
   y: number;
 }
 
-/** A node's exits from left to right. A flipped node has them the other way round. */
-export function portsOf(node: Pick<FlowNode, "type" | "flipped">): readonly string[] {
-  const ports = NODE_DEFS[node.type].ports;
+/** One case of a Switch: the condition that sends the flow down its own exit. */
+export interface SwitchCase {
+  id: string;
+  condition: string;
+}
+
+/** The cases saved on a Switch, in order. What is saved wrongly reads as none. */
+export function readCases(props: Readonly<Record<string, string>>): SwitchCase[] {
+  try {
+    const parsed: unknown = JSON.parse(props.cases ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((entry): entry is SwitchCase => entry !== null && typeof entry === "object" && typeof entry.id === "string" && typeof entry.condition === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export const casePort = (id: string): string => `case:${id}`;
+
+/** A node's exits from left to right. A Switch has one for each case, and Otherwise. A flipped node has them the other way round. */
+export function portsOf(node: Pick<FlowNode, "type" | "flipped" | "props">): readonly string[] {
+  const ports = node.type === "switch" ? [...readCases(node.props).map((entry) => casePort(entry.id)), "otherwise"] : NODE_DEFS[node.type].ports;
   return node.flipped ? [...ports].reverse() : ports;
 }
 
+/** What an exit is called on the canvas: its fixed name, or for a case of a Switch, its condition. */
+export function portLabel(node: Pick<FlowNode, "type" | "props">, port: string): string {
+  if (!port.startsWith("case:")) return PORT_LABELS[port] ?? "";
+  return readCases(node.props).find((entry) => casePort(entry.id) === port)?.condition.trim() || "Case";
+}
+
+/** Sets the cases of a Switch. The line of a case that is gone goes with it. */
+export function setCases<T extends Flow>(action: T, nodeId: string, cases: SwitchCase[]): T {
+  const kept = new Set(cases.map((entry) => casePort(entry.id)));
+  return {
+    ...patchNode(action, nodeId, { props: { cases: JSON.stringify(cases) } }),
+    edges: action.edges.filter((edge) => edge.from !== nodeId || !edge.port.startsWith("case:") || kept.has(edge.port)),
+  };
+}
+
 /** Whether a node has more than one exit, so that it can be flipped. */
-export const canFlip = (node: Pick<FlowNode, "type">): boolean => NODE_DEFS[node.type].ports.length > 1;
+export const canFlip = (node: Pick<FlowNode, "type" | "props">): boolean => portsOf({ ...node, flipped: false }).length > 1;
 
 /** Swaps the sides of a node's exits, such as the True and False of an If. What each leads to is unchanged. */
 export function flipNode<T extends Flow>(action: T, nodeId: string): T {
@@ -422,7 +588,8 @@ export const isRequiredEdge = (flow: Flow, edge: FlowEdge) =>
  * the handler, or had more than one of either, is mended to this.
  */
 export function withDefaultExceptionHandler<T extends EditableFlow>(action: T): T {
-  if (action.kind === "serverAction") return action;
+  // Logic, on the server or in the browser, has no automatic exception path: only the layers that call out do.
+  if (action.kind === "serverAction" || action.kind === "clientAction") return action;
   const handlers = action.nodes.filter((node) => node.type === "exceptionHandler");
   const raises = action.nodes.filter((node) => node.type === "raiseException");
   const handler = handlers[0] ?? createFlowNode("exceptionHandler", Math.max(200, ...action.nodes.map((node) => node.x)) + 280, 40, action.nodes);
@@ -528,7 +695,7 @@ export function connect<T extends EditableFlow>(action: T, from: string, port: s
   const source = action.nodes.find((node) => node.id === from);
   const target = action.nodes.find((node) => node.id === to);
   if (!source || !target) return action;
-  if (!NODE_DEFS[source.type].ports.includes(port) || !NODE_DEFS[target.type].hasInput) return action;
+  if (!portsOf(source).includes(port) || !NODE_DEFS[target.type].hasInput) return action;
   if (source.type === "exceptionHandler") return action;
   const edges = action.edges.filter((edge) => !(edge.from === from && edge.port === port));
   edges.push({ id: createId(), from, port, to });
@@ -672,11 +839,16 @@ export function addAssignment(node: FlowNode): Assignment[] {
   return [...node.assignments, { id: createId(), variableId: "", value: "" }];
 }
 
-/** What an Assign node may write to: the action's outputs and locals, and the project's Server Variables. */
+/** What an Assign node may write to: the action's outputs and locals, and the project's Server Variables, or in the browser its Client Variables. */
 export function assignableTargets(action: FlowElement, elements: readonly ModelElement[]): { id: string; name: string }[] {
+  const owner = action.kind === "clientAction" && action.ownerId ? elements.find((element) => element.id === action.ownerId) : undefined;
+  const ownerLocals = owner?.kind === "screen" || owner?.kind === "block" ? owner.locals : [];
   return [
     ...[...action.outputs, ...action.locals].map(({ id, name }) => ({ id, name })),
-    ...elements.filter((element) => element.kind === "serverVariable").map(({ id, name }) => ({ id, name: `${name} (server variable)` })),
+    ...ownerLocals.map(({ id, name }) => ({ id, name: `${name} (${owner?.kind} variable)` })),
+    ...(action.kind === "clientAction"
+      ? elements.filter((element) => element.kind === "clientVariable").map(({ id, name }) => ({ id, name: `${name} (client variable)` }))
+      : elements.filter((element) => element.kind === "serverVariable").map(({ id, name }) => ({ id, name: `${name} (server variable)` }))),
   ];
 }
 
@@ -692,15 +864,24 @@ export function nodeTarget(node: FlowNode, elements: readonly ModelElement[]): N
   const exists = (id: string | undefined) => (id && elements.some((element) => element.id === id) ? id : undefined);
   switch (node.type) {
     case "assign": {
-      const used = node.assignments.map((a) => elements.find((element) => element.id === a.variableId && element.kind === "serverVariable")).find(Boolean);
-      const list = used && elements.find((element) => element.kind === "serverVariable");
+      const shared = (element: ModelElement) => element.kind === "serverVariable" || element.kind === "clientVariable";
+      const used = node.assignments.map((a) => elements.find((element) => element.id === a.variableId && shared(element))).find(Boolean);
+      const list = used && elements.find((element) => element.kind === used.kind);
       return used && list ? { elementId: list.id, focusId: used.id } : null;
     }
     case "runServerAction":
-    case "runRepositoryAction": {
+    case "runRepositoryAction":
+    case "runClientAction":
+    case "runLater": {
       const id = exists(node.props.actionId);
       return id ? { elementId: id } : null;
     }
+    case "navigate": {
+      const id = exists(node.props.screenId);
+      return id ? { elementId: id } : null;
+    }
+    case "triggerEvent":
+      return null;
     case "entityAction": {
       const id = exists(node.props.entityId);
       return id ? { elementId: id } : null;
@@ -747,6 +928,30 @@ export function describeNode(node: FlowNode, elements: readonly ModelElement[], 
     case "runServerAction":
     case "runRepositoryAction":
       return nameOf(node.props.actionId) ?? "";
+    case "runClientAction":
+      return nameOf(node.props.actionId) ?? "";
+    case "navigate":
+      return nameOf(node.props.screenId) ? `Go to ${nameOf(node.props.screenId)}` : "";
+    case "feedbackMessage":
+      return node.props.message ?? "";
+    case "triggerEvent": {
+      const block = owner && owningBlock(owner, elements);
+      return block?.events.find((event) => event.id === node.props.eventId)?.name ?? "";
+    }
+    case "switch": {
+      const count = readCases(node.props).length;
+      return count === 0 ? "Which case?" : `${count} ${count === 1 ? "case" : "cases"}`;
+    }
+    case "callServiceOperation": {
+      const service = nameOf(node.props.serviceId);
+      const operation = elements.find((element) => element.id === node.props.serviceId && element.kind === "exposedService");
+      const name = operation && "operations" in operation ? operation.operations.find((entry) => entry.id === node.props.operationId)?.name : undefined;
+      return service && name ? `${service}.${name}` : (service ?? "");
+    }
+    case "runLater": {
+      const action = nameOf(node.props.actionId);
+      return action ? `${action} in ${formatSeconds(laterWaitSeconds(readLater(node.props), 1))}` : "";
+    }
     case "checkRole": {
       const role = nameOf(node.props.roleId);
       return role ? `Has role ${role}?` : "Which role?";
@@ -820,18 +1025,28 @@ export function nodeOutputs(action: Pick<FlowElement, "nodes" | "edges">, nodeId
 }
 
 /** The nodes the toolbox offers for a kind of action. */
-export function nodesFor(kind: FlowKind): NodeDef[] {
-  return Object.values(NODE_DEFS).filter((def) => def.inPalette && def.layers.includes(kind));
+export function nodesFor(kind: FlowKind, projectKind?: ProjectKind, ownedByBlock = false): NodeDef[] {
+  const frontend = kind === "clientAction" && projectKind === "frontend";
+  return Object.values(NODE_DEFS).filter((def) => def.inPalette && def.layers.includes(kind) && !(frontend && def.needsServerLogic) && !(def.blockOnly && !ownedByBlock));
 }
 
-/** Server Action id to the Server Actions it runs. Logic may call logic, but never in a circle. */
-export function serverActionCalls(elements: readonly ModelElement[]): Map<string, string[]> {
+/** The block an action belongs to, if it is a Block Action. */
+export function owningBlock(action: FlowElement, elements: readonly ModelElement[]): BlockElement | undefined {
+  const owner = action.kind === "clientAction" && action.ownerId ? elements.find((element) => element.id === action.ownerId) : undefined;
+  return owner?.kind === "block" ? owner : undefined;
+}
+
+/**
+ * Action id to the actions it runs. Logic may call logic, but never in a circle. A Server Action runs Server
+ * Actions; a Client Action runs Client Actions and Server Actions, and nothing on the server runs one in the browser.
+ */
+export function actionCalls(elements: readonly ModelElement[]): Map<string, string[]> {
   const calls = new Map<string, string[]>();
   for (const element of elements) {
-    if (element.kind !== "serverAction") continue;
+    if (element.kind !== "serverAction" && element.kind !== "clientAction") continue;
     calls.set(
       element.id,
-      element.nodes.flatMap((node) => (node.type === "runServerAction" && node.props.actionId ? [node.props.actionId] : [])),
+      element.nodes.flatMap((node) => ((node.type === "runServerAction" || node.type === "runClientAction") && node.props.actionId ? [node.props.actionId] : [])),
     );
   }
   return calls;

@@ -6,7 +6,8 @@ import { Label } from "@/components/ui/label";
 import { resetIfInvalid } from "@/domain/default-value";
 import { VARIABLE_TITLES, type VariableElement, type VariableKind } from "@/domain/model";
 import { entityChoices } from "@/domain/sharing";
-import { retype, structuresIn } from "@/domain/types";
+import { structuresFor } from "@/domain/service-imports";
+import { retype } from "@/domain/types";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
@@ -31,7 +32,7 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
   const title = VARIABLE_TITLES[kind];
   // Server and Client Variables are structures. Only an Environment holds a basic value.
   const structured = kind !== "siteProperty";
-  const structures = structuresIn(project.elements, "logic").map(({ id, name }) => ({ id, name }));
+  const structures = structuresFor(project, projects).filter((entry) => entry.layer === "logic").map(({ id, name }) => ({ id, name }));
   const variables = project.elements.filter((entry): entry is VariableElement => entry.kind === kind);
   const update = (variable: VariableElement, patch: Partial<VariableElement>) =>
     updateElement<VariableElement>(project.id, variable.id, (current) => ({

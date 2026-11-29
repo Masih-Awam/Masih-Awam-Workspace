@@ -1,5 +1,6 @@
 import { entitiesOf, isVariableKind, type EntityElement, type ModelElement, type VariableElement } from "./model";
 import type { Project, ProjectKind, TableImport } from "./project";
+import { importedServices } from "./service-imports";
 
 /**
  * Only a Database project shares tables, and only Backend and Full-stack projects can use them.
@@ -50,7 +51,7 @@ export function entitiesFor(project: Project, projects: readonly Project[]): Ent
 
 /** Elements that can be named in a flow: the project's own and the imported tables. */
 export function elementsFor(project: Project, projects: readonly Project[]): ModelElement[] {
-  return [...project.elements, ...importedTables(project, projects).map((table) => table.entity)];
+  return [...project.elements, ...importedTables(project, projects).map((table) => table.entity), ...importedServices(project, projects).map(({ service }) => service)];
 }
 
 /** Tables to pick from, with the source project named on imported ones so same-named tables stay apart. */
@@ -129,15 +130,11 @@ export function importKey(ref: TableImport): string {
   return `${ref.projectId}:${ref.entityId}`;
 }
 
-/** What saving a new set of imports changes, compared with the current one. */
-export function diffImports(
-  current: readonly TableImport[],
-  next: ReadonlySet<string>,
-  known: readonly TableImport[],
-): { add: TableImport[]; remove: TableImport[] } {
-  const have = new Set(current.map(importKey));
+/** What saving a new set of imports changes, compared with the current one. `known` is everything that could be imported. */
+export function diffKeys(current: readonly string[], next: ReadonlySet<string>, known: readonly string[]): { add: string[]; remove: string[] } {
+  const have = new Set(current);
   return {
-    add: known.filter((ref) => next.has(importKey(ref)) && !have.has(importKey(ref))),
-    remove: current.filter((ref) => !next.has(importKey(ref))),
+    add: known.filter((key) => next.has(key) && !have.has(key)),
+    remove: current.filter((key) => !next.has(key)),
   };
 }

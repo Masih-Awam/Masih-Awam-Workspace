@@ -4,6 +4,7 @@ import { newServerActionFlow, newServiceFlow, withDefaultExceptionHandler } from
 import { defaultFrameworkId, frameworksFor } from "./stacks";
 import { createId, uniqueName } from "./ids";
 import { defaultAuth, defaultTls } from "./services";
+import { newBlock, newScreen } from "./ui";
 import { ELEMENT_LABELS, type Attribute, type ElementKind, type EntityElement, type ModelElement } from "./model";
 import { redactConnection, type DbConnection } from "./database";
 import type { Project, ProjectKind } from "./project";
@@ -44,13 +45,21 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
     locals: [],
     ...newServerActionFlow(),
   }),
-  clientAction: (id, name) => ({ id, name, kind: "clientAction" }),
+  clientAction: (id, name) => ({
+    id,
+    name,
+    kind: "clientAction",
+    inputs: [],
+    outputs: [],
+    locals: [],
+    ...newServerActionFlow(),
+  }),
   // The protocol node is dragged in from the toolbox.
   externalService: (id, name) => ({ id, name, kind: "externalService", protocol: "rest", tls: defaultTls(), auth: defaultAuth(), headers: [], cookies: [], address: "https://", operations: [], inputs: [], outputs: [], locals: [], ...newServiceFlow() }),
   exposedService: (id, name) => ({ id, name, kind: "exposedService", protocol: "rest", auth: defaultAuth(), address: "/api", operations: [] }),
   role: (id, name) => ({ id, name, kind: "role" }),
-  screen: (id, name) => ({ id, name, kind: "screen" }),
-  block: (id, name) => ({ id, name, kind: "block" }),
+  screen: newScreen,
+  block: newBlock,
   timer: (id, name) => ({
     id,
     name,

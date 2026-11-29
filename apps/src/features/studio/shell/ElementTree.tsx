@@ -24,9 +24,11 @@ import type { ElementVariant } from "@/domain/factories";
 import {
   ELEMENT_LABELS,
   hasParameters,
+  isUiElement,
   type EntityElement,
 } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { canImportService } from "@/domain/service-imports";
 import { canImport, importersOfTable } from "@/domain/sharing";
 import { foldersFor, tabsFor, TAB_LABELS, type FolderDef, type StudioTab } from "@/domain/tree";
 import type { Issue } from "@/domain/validate";
@@ -36,6 +38,8 @@ import { useProjectsStore } from "@/store/projects-store";
 import { dataTabId, useStudioStore } from "@/store/studio-store";
 import { ElementIcon } from "./ElementIcon";
 import { ActionParameters, AddParameterButton, AddParameterMenuItems } from "./ActionParameters";
+import { ImportedServicesFolder } from "./ImportedServicesFolder";
+import { OwnedActions } from "./OwnedActions";
 import { ImportedTablesFolder } from "./ImportedTablesFolder";
 import { ELEMENT_DRAG_TYPE, scopeDragType } from "./tree-dnd";
 
@@ -75,7 +79,7 @@ function Folder({
   const userFolders = project.folders ?? [];
   // Logic and Repository each list their own structures, though both are structures.
   const allItems = project.elements.filter(
-    (element) => element.kind === folder.kind && (!folder.layer || (element.kind === "structure" && element.layer === folder.layer)),
+    (element) => element.kind === folder.kind && (!folder.layer || (element.kind === "structure" && element.layer === folder.layer)) && !(element.kind === "clientAction" && element.ownerId),
   );
   // A list folder (variables) has one entry that opens the editor listing them all.
   const items = folder.list ? allItems.slice(0, 1) : allItems;
@@ -254,6 +258,7 @@ function Folder({
           <AddParameterButton project={project} action={element} />
         </div>
         {shown && <ActionParameters project={project} action={element} />}
+        {shown && isUiElement(element) && <OwnedActions project={project} owner={element} />}
       </li>
     );
   };
@@ -489,6 +494,7 @@ export function ElementTree({
                 {folder.id === "entities" && canImport("database", project.kind) && (
                   <ImportedTablesFolder project={project} />
                 )}
+                {folder.id === "client-actions" && canImportService("backend", project.kind) && <ImportedServicesFolder project={project} />}
               </Fragment>
             );
           })}

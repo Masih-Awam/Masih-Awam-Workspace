@@ -5,6 +5,7 @@ import { AttributesEditor } from "./AttributesEditor";
 import { ServiceEditor } from "./ServiceEditor";
 import { StructureEditor } from "./StructureEditor";
 import { TimerEditor } from "./TimerEditor";
+import { UiEditor } from "./ui/UiEditor";
 import { VariablesEditor } from "./VariablesEditor";
 
 const DiagramEditor = lazy(() =>
@@ -36,11 +37,15 @@ export function EditorFor({ project, element }: { project: Project; element: Mod
     case "externalService":
     case "serverAction":
     case "repositoryAction":
+    case "clientAction":
       return (
         <Suspense fallback={null}>
           <ServerActionEditor project={project} element={element} />
         </Suspense>
       );
+    case "screen":
+    case "block":
+      return <UiEditor project={project} element={element} />;
     case "entityDiagram":
       return (
         <Suspense fallback={null}>

@@ -2,7 +2,10 @@ import { lockedLast } from "./attributes";
 import { redactConnection } from "./database";
 import { defaultAuth, defaultTls } from "./services";
 import { buildStaticEntity } from "./factories";
-import { newServiceFlow, withDefaultExceptionHandler } from "./flow";
+import { newServerActionFlow, newServiceFlow, withDefaultExceptionHandler } from "./flow";
+import { withInvoiceFrontend } from "./screens-demo";
+import { legacyCron } from "./timers";
+import { newBlock, newScreen, routeFor } from "./ui";
 import { alignInvoiceRepositoryFlow, withInvoiceFinanceApproval } from "./invoice-workflows";
 import { PROTOCOLS_DEMO_ACTION, createProtocolsDemo } from "./protocols-demo";
 import { RESTFUL_DEMO_NAMES, createRestfulDemo, withRestfulHandler } from "./restful-demo";
@@ -108,7 +111,7 @@ function inlineNamedExceptions(action: ServerActionElement, definitions: Readonl
 
 /** Fills settings added later into projects saved by an older version. */
 export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceFlows = false): Project[] {
-  return projects.map((project) => {
+  const upgradedProjects = projects.map((project) => {
     const definitions = new Map(project.elements.flatMap((element) =>
       element.kind === "exception" ? [[element.id, element] as const] : []));
     const diagrams = project.elements.filter((element) => element.kind === "entityDiagram");
@@ -123,7 +126,9 @@ export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceF
         // A structure saved before structures had a layer was a leftover table-like shape: drop it.
         !(element.kind === "structure" && !("layer" in element)) &&
         element.kind !== "entityDiagram" &&
-        !(element.kind === "entity" && project.kind === "frontend"),
+        !(element.kind === "entity" && project.kind === "frontend") &&
+        // Roles are defined on the server side, so a frontend keeps none of its own.
+        !(element.kind === "role" && project.kind === "frontend"),
     );
     if (project.kind !== "frontend") {
       elements.push(
@@ -159,6 +164,14 @@ export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceF
       ...(project.folders ? { folders: project.folders.filter((folder) => folder.scope !== "exceptions") } : {}),
       elements: elements.map((element): ModelElement => {
         if (element.kind === "serverAction") return inlineNamedExceptions(element, definitions);
+        // A screen or block saved when it was only a name gets what it has now: an address, parameters, handlers and widgets.
+        if (element.kind === "screen") return { ...newScreen(element.id, element.name), ...element, route: element.route ?? routeFor(element.name), access: element.access ?? "anyone", inputs: element.inputs ?? [], outputs: [], locals: element.locals ?? [], handlers: element.handlers ?? {}, widgets: element.widgets ?? [] };
+        if (element.kind === "block") return { ...newBlock(element.id, element.name), ...element, inputs: element.inputs ?? [], outputs: [], locals: element.locals ?? [], handlers: element.handlers ?? {}, widgets: element.widgets ?? [], events: element.events ?? [] };
+        // A client action saved when it was only a name becomes a flow, with Start and End and no parameters.
+        if (element.kind === "clientAction") {
+          const flow = element.nodes?.length ? { nodes: element.nodes, edges: element.edges ?? [] } : newServerActionFlow();
+          return { ...element, inputs: element.inputs ?? [], outputs: element.outputs ?? [], locals: element.locals ?? [], ...flow };
+        }
         if (element.kind === "entity") {
           const upgraded: EntityElement = {
             ...element,
@@ -175,6 +188,14 @@ export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceF
         if (element.kind === "externalService") {
           const flow = element.nodes?.length ? { nodes: element.nodes, edges: element.edges ?? [] } : newServiceFlow(element.protocol);
           return { ...element, tls: element.tls ?? defaultTls(), auth: element.auth ?? defaultAuth(), headers: element.headers ?? [], cookies: element.cookies ?? [], inputs: element.inputs ?? [], outputs: element.outputs ?? [], locals: element.locals ?? [], ...flow };
+        }
+        // A timer saved before repeating intervals existed gets the default, which it does not use.
+        // A timer saved with a schedule that was taken out becomes the cron expression that does the same.
+        if (element.kind === "timer") {
+          const { every, unit, skipIfRunning, ...timer } = element as typeof element & { every?: number; unit?: string; skipIfRunning?: boolean };
+          const cron = legacyCron({ schedule: element.schedule, time: element.time, every, unit });
+          void skipIfRunning;
+          return cron ? { ...timer, schedule: "cron", cron } : timer;
         }
         if (element.kind === "exposedService") {
           // TLS belongs to the reverse proxy in front of the app, so a service we offer no longer keeps any.
@@ -193,4 +214,6 @@ export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceF
     if (project.id === "invoice-api") upgraded.elements = withInvoiceFinanceApproval(upgraded.elements);
     return upgraded;
   });
+  // The Invoice examples' Client Actions, in the copies that have not had them edited yet. They look across projects, so they come last.
+  return withInvoiceFrontend(upgradedProjects);
 }

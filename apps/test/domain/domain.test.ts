@@ -42,7 +42,7 @@ import { VARIABLE_TITLES, type FlowNode } from "../../src/domain/model";
 import type { EntityElement, ModelElement, RepositoryActionElement, ServerActionElement, StructureElement, VariableElement } from "../../src/domain/model";
 import { seedProjects } from "../../src/domain/seed";
 import { defaultFrameworkId, frameworkLabel, frameworksFor, stackDisplay, stacksFor } from "../../src/domain/stacks";
-import { NODE_DEFS, addNode as addFlowNode, assignableTargets, callsReach, retypeParameter, nodeTarget, nodesFor, serverActionCalls } from "../../src/domain/flow";
+import { NODE_DEFS, addNode as addFlowNode, assignableTargets, callsReach, retypeParameter, nodeTarget, nodesFor, actionCalls } from "../../src/domain/flow";
 import { addField, blockedSources, blockedStructures, containsItself, layerOf, mixesSources, patchField, removeField, retype, retypeField, structuresIn, typeLabel, typeProblem } from "../../src/domain/types";
 import type { Parameter, TypeRef } from "../../src/domain/model";
 import { addFolder, canAddFolder, childFolders, depthOf, folderChoices, folderOfElement, MAX_FOLDER_DEPTH, moveElement, removeFolder, renameFolder } from "../../src/domain/folders";
@@ -51,7 +51,7 @@ import { validateProject } from "../../src/domain/validate";
 import {
   canImport,
   entitiesFor,
-  diffImports,
+  diffKeys,
   entityChoices,
   importableTables,
   importKey,
@@ -127,8 +127,9 @@ describe("factories", () => {
 });
 
 describe("validateProject (TrueChange)", () => {
-  it("passes for the seed projects", () => {
-    for (const project of seedProjects()) expect(validateProject(project)).toEqual([]);
+  it("passes for the seed projects, checked together since the portal imports the API's service", () => {
+    const projects = seedProjects();
+    for (const project of projects) expect(validateProject(project, projects)).toEqual([]);
   });
   it("flags empty, invalid, and duplicate names", () => {
     const project = createProject({
@@ -1465,8 +1466,9 @@ describe("Database projects and shared tables", () => {
     const b = { projectId: "d", entityId: "b" };
     const c = { projectId: "d", entityId: "c" };
     const next = new Set([importKey(b), importKey(c)]);
-    expect(diffImports([a, b], next, [a, b, c])).toEqual({ add: [c], remove: [a] });
-    expect(diffImports([a], new Set([importKey(a)]), [a, b])).toEqual({ add: [], remove: [] });
+    const keys = (...refs: (typeof a)[]) => refs.map(importKey);
+    expect(diffKeys(keys(a, b), next, keys(a, b, c))).toEqual({ add: keys(c), remove: keys(a) });
+    expect(diffKeys(keys(a), new Set(keys(a)), keys(a, b))).toEqual({ add: [], remove: [] });
   });
 });
 
@@ -1675,7 +1677,7 @@ describe("dependencies flow one way: Interface, Logic, Repository, Data", () => 
     const c = buildElement("serverAction", "C") as ServerActionElement;
     const b = calling("B", [c]);
     const a = calling("A", [b]);
-    const calls = serverActionCalls([a, b, c]);
+    const calls = actionCalls([a, b, c]);
     expect(callsReach(calls, a.id, c.id)).toBe(true);
     expect(callsReach(calls, c.id, a.id)).toBe(false);
   });
@@ -1706,6 +1708,23 @@ describe("folders in the Interface, Logic and Repository sections", () => {
     const inner = addFolder(top.folders, scope, top.folder.id)!;
     return { folders: inner.folders, top: top.folder, inner: inner.folder };
   };
+
+  it("defines Roles on the server side only, and a frontend keeps none", () => {
+    const kinds = (kind: "frontend" | "backend" | "fullstack") => foldersFor("logic", kind).map((f) => f.kind);
+    expect(kinds("frontend")).not.toContain("role");
+    expect(kinds("backend")).toContain("role");
+    expect(kinds("fullstack")).toContain("role");
+    const seeded = seedProjects();
+    expect(seeded.filter((project) => project.kind === "frontend").flatMap((project) => project.elements).some((element) => element.kind === "role")).toBe(false);
+    expect(seeded.find((project) => project.kind === "backend")!.elements.some((element) => element.kind === "role")).toBe(true);
+    // A frontend saved with roles loses them, and a server project keeps its own.
+    const role = buildElement("role", "Finance");
+    const frontend = { ...createProject({ name: "F", description: "", kind: "frontend", stackId: "react", colorId: "amber" }), elements: [role] };
+    const backend = { ...backendProject(), elements: [role] };
+    const [cleaned, kept] = upgradeProjects([frontend, backend]);
+    expect(cleaned.elements.some((element) => element.kind === "role")).toBe(false);
+    expect(kept.elements.some((element) => element.kind === "role")).toBe(true);
+  });
 
   it("lets the tree sections for screens, logic and repository group elements, but not data", () => {
     const nested = (tab: "interface" | "logic" | "repository" | "data", kind: "fullstack" | "database") => foldersFor(tab, kind).filter((f) => f.nested).map((f) => f.kind);
