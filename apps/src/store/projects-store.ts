@@ -9,10 +9,11 @@ import {
 } from "@/domain/factories";
 import type { ElementKind, ModelElement } from "@/domain/model";
 import { redactConnection, type DbConnection } from "@/domain/database";
-import type { Project, TableImport } from "@/domain/project";
+import type { Project, ServiceImport, TableImport } from "@/domain/project";
 import { addFolder, moveElement, removeFolder, renameFolder, type ProjectFolder } from "@/domain/folders";
 import { folderScope } from "@/domain/tree";
 import { canImport, importersOfProject, importersOfTable, usesOfTable } from "@/domain/sharing";
+import { canImportService, usesOfService } from "@/domain/service-imports";
 import { upgradeProjects } from "@/domain/migrate";
 import { revertPending, snapshotProject, withoutPending, type PendingEdits } from "@/domain/pending";
 import { seedProjects } from "@/domain/seed";
@@ -34,6 +35,9 @@ interface ProjectsState {
   addImport: (projectId: string, table: TableImport) => void;
   /** Returns where the table is still used and keeps the import in that case. */
   removeImport: (projectId: string, table: TableImport) => string[];
+  addServiceImport: (projectId: string, service: ServiceImport) => void;
+  /** Returns where the service is still called and keeps the import in that case. */
+  removeServiceImport: (projectId: string, service: ServiceImport) => string[];
   /** `folderId` puts the new element straight into a folder of its section. */
   addElement: (projectId: string, kind: ElementKind, variant?: ElementVariant, folderId?: string) => ModelElement | null;
   /** Returns null when the folder would sit more than two levels deep. */
@@ -119,6 +123,27 @@ export const useProjectsStore = create<ProjectsState>()(
         );
         return [];
       },
+      addServiceImport: (projectId, service) =>
+        set((state) => {
+          const source = state.projects.find((p) => p.id === service.projectId);
+          const target = state.projects.find((p) => p.id === projectId);
+          if (!source || !target || source.id === target.id || !canImportService(source.kind, target.kind)) return state;
+          if (target.serviceImports?.some((i) => i.projectId === service.projectId && i.serviceId === service.serviceId)) return state;
+          return edit(state, projectId, (p) => ({ ...p, serviceImports: [...(p.serviceImports ?? []), service] }));
+        }),
+      removeServiceImport: (projectId, service) => {
+        const project = get().projects.find((p) => p.id === projectId);
+        if (!project) return [];
+        const uses = usesOfService(project, service.serviceId);
+        if (uses.length > 0) return uses;
+        set((state) =>
+          edit(state, projectId, (p) => ({
+            ...p,
+            serviceImports: (p.serviceImports ?? []).filter((i) => !(i.projectId === service.projectId && i.serviceId === service.serviceId)),
+          })),
+        );
+        return [];
+      },
       addFolder: (projectId, scope, parentId) => {
         const project = get().projects.find((p) => p.id === projectId);
         const added = project && addFolder(project.folders ?? [], scope, parentId);
@@ -171,7 +196,8 @@ export const useProjectsStore = create<ProjectsState>()(
         set((state) =>
           importersOfTable(state.projects, projectId, elementId).length > 0
             ? state
-            : edit(state, projectId, (p) => ({ ...p, elements: p.elements.filter((e) => e.id !== elementId) })),
+            // A screen or block takes its own actions with it, since nothing else can reach them.
+            : edit(state, projectId, (p) => ({ ...p, elements: p.elements.filter((e) => e.id !== elementId && !(e.kind === "clientAction" && e.ownerId === elementId)) })),
         ),
     }),
     {
@@ -195,7 +221,12 @@ export const useProjectsStore = create<ProjectsState>()(
       // 40: an Exposed Service keeps no TLS settings, since the reverse proxy ends TLS.
       // 41: the Exception Handler stands on its own at the top, with nothing leading into it.
       // 42: an External Service can send headers and cookies with every call.
-      version: 42,
+      // 43: Roles belong to the server side, so a frontend project keeps none.
+      // 44: a Timer can repeat every few seconds, minutes or hours, and skips a run while the last is still going.
+      // 45: a Timer is When published, Daily or Custom (cron); a saved Weekly or repeating one becomes cron.
+      // 46: Client Actions are flows, a project can import the services of a backend, and the Invoice examples use them.
+      // 47: Screens and Blocks have an address, parameters, lifecycle handlers, events and widgets, and own Client Actions.
+      version: 47,
       // Older versions stored elements in shapes that no longer match; start over from the seed.
       migrate: (persisted, version) => {
         // Versions up to 22 kept parameters and variables of any type. Now they are structures, which older

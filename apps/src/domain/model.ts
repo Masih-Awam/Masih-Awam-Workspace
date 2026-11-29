@@ -161,6 +161,13 @@ export type NodeType =
   | "forEach"
   | "runServerAction"
   | "runRepositoryAction"
+  | "runLater"
+  | "runClientAction"
+  | "triggerEvent"
+  | "callServiceOperation"
+  | "switch"
+  | "navigate"
+  | "feedbackMessage"
   | "checkRole"
   | "callExternalService"
   | "entityAction"
@@ -220,15 +227,91 @@ export interface RepositoryActionElement extends ActionBody {
   kind: "repositoryAction";
 }
 
+/**
+ * Logic that runs in the browser: it changes client variables, goes to a screen, and asks the backend for what it
+ * needs. One with an owner is a Screen Action or a Block Action: it reads and writes that screen's or block's own
+ * inputs and local variables, which a shared one cannot see.
+ */
+export interface ClientActionElement extends ActionBody {
+  kind: "clientAction";
+  /** The Screen or Block this action belongs to. Absent for a shared Client Action. */
+  ownerId?: string;
+}
+
+/** The moments in the life of a screen or block where a Client Action can run. On Parameters Changed is for blocks only. */
+export type LifecycleEvent = "onInitialize" | "onReady" | "onRender" | "onAfterFetch" | "onDestroy" | "onParametersChanged";
+
+/** What a block tells its parent: the event, and what it carries. A mandatory one must be handled wherever the block is used. */
+export interface BlockEventDef {
+  id: string;
+  name: string;
+  mandatory: boolean;
+  params: Parameter[];
+}
+
+/** One piece of a screen: its type says what it is, its props what it shows and does, and it may hold others. */
+export type WidgetType =
+  | "container"
+  | "text"
+  | "expression"
+  | "button"
+  | "link"
+  | "form"
+  | "input"
+  | "list"
+  | "if"
+  | "image"
+  | "blockInstance";
+
+export interface Widget {
+  id: string;
+  type: WidgetType;
+  name: string;
+  /** Settings, keyed by the field keys the widget's type declares. A bound value is an expression, kept as text. */
+  props: Record<string, string>;
+  children: Widget[];
+}
+
+/** What a Screen and a Block share. Neither gives anything back, so `outputs` stays empty. */
+interface UiBody extends Base {
+  inputs: Parameter[];
+  outputs: Parameter[];
+  locals: Parameter[];
+  /** The Client Action each lifecycle event runs. */
+  handlers: Partial<Record<LifecycleEvent, string>>;
+  widgets: Widget[];
+}
+
+/** A page: it has an address, can be navigated to, and takes its inputs from the address. */
+export interface ScreenElement extends UiBody {
+  kind: "screen";
+  route: string;
+  access: "anyone" | "signedIn";
+}
+
+/** A reusable part of a screen: no address of its own. Data goes in as inputs and out as events. */
+export interface BlockElement extends UiBody {
+  kind: "block";
+  events: BlockEventDef[];
+}
+
+export type UiElement = ScreenElement | BlockElement;
+
+export function isUiElement(element: { kind: ElementKind } | null | undefined): element is UiElement {
+  return element?.kind === "screen" || element?.kind === "block";
+}
+
 /** An element edited in the flow editor. */
-export type FlowElement = ServerActionElement | RepositoryActionElement | ExternalServiceElement;
+export type FlowElement = ServerActionElement | RepositoryActionElement | ExternalServiceElement | ClientActionElement;
 export type FlowKind = FlowElement["kind"];
 
 export function isFlowElement(element: { kind: ElementKind } | null | undefined): element is FlowElement {
-  return element?.kind === "serverAction" || element?.kind === "repositoryAction" || element?.kind === "externalService";
+  return element?.kind === "serverAction" || element?.kind === "repositoryAction" || element?.kind === "externalService" || element?.kind === "clientAction";
 }
 
-export type Schedule = "whenPublished" | "daily" | "weekly" | "cron";
+export type Schedule = "whenPublished" | "daily" | "cron";
+/** A wait in seconds, minutes or hours, for Run Later. */
+export type IntervalUnit = "seconds" | "minutes" | "hours";
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface TimerElement extends Base {
@@ -352,10 +435,10 @@ export interface ExternalServiceElement extends ActionBody {
 }
 
 /** Elements that list inputs, outputs and local variables under them in the tree. */
-export type ParameterOwner = FlowElement;
+export type ParameterOwner = FlowElement | UiElement;
 
 export function hasParameters(element: { kind: ElementKind } | null | undefined): element is ParameterOwner {
-  return isFlowElement(element) || element?.kind === "externalService";
+  return isFlowElement(element) || isUiElement(element);
 }
 
 interface SimpleElement extends Base {
@@ -369,6 +452,9 @@ interface SimpleElement extends Base {
     | "entityDiagram"
     | "serverAction"
     | "repositoryAction"
+    | "clientAction"
+    | "screen"
+    | "block"
     | "timer"
     | "exposedService"
     | "externalService"
@@ -382,6 +468,9 @@ export type ModelElement =
   | DiagramElement
   | ServerActionElement
   | RepositoryActionElement
+  | ClientActionElement
+  | ScreenElement
+  | BlockElement
   | TimerElement
   | ExposedServiceElement
   | ExternalServiceElement

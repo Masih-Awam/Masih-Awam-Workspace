@@ -1,6 +1,6 @@
 import { Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isFlowElement } from "@/domain/model";
+import { isFlowElement, isUiElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import type { RunLevel } from "@/domain/run";
 import { cn } from "@/lib/utils";
@@ -28,7 +28,7 @@ export function DebuggerPanel({ project, showRun = false }: { project: Project; 
   const running = useStudioStore((state) => state.debugRunning);
   const activeId = useStudioStore((state) => state.activeId);
   const active = project.elements.find((element) => element.id === activeId);
-  const runnable = isFlowElement(active) ? active : null;
+  const runnable = isFlowElement(active) || isUiElement(active) ? active : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col">

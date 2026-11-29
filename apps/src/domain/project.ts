@@ -47,6 +47,12 @@ export interface TableImport {
   entityId: string;
 }
 
+/** An Exposed Service of a Backend or Full-stack project that another project calls by reference. */
+export interface ServiceImport {
+  projectId: string;
+  serviceId: string;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -62,6 +68,8 @@ export interface Project {
   database?: DbConnection;
   /** Tables of Database projects this project uses. Only Backend and Full-stack projects have them. */
   imports?: TableImport[];
+  /** Exposed Services of other projects this project calls, for its Client Actions. Frontend and Full-stack projects have them. */
+  serviceImports?: ServiceImport[];
   /** Folders the user made in the Interface, Logic and Repository sections. */
   folders?: ProjectFolder[];
   updatedAt: number;

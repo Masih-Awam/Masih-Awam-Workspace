@@ -4,7 +4,8 @@ import type { ElementKind, ModelElement, Parameter, StructureElement, StructureL
 
 /** Which layer an element belongs to, for the kinds that carry data types. Null for the others. */
 export function layerOf(element: ModelElement | { kind: ElementKind }): StructureLayer | null {
-  if (element.kind === "serverAction") return "logic";
+  // Logic that runs in the browser uses the same structures as the server logic it hands data to.
+  if (element.kind === "serverAction" || element.kind === "clientAction" || element.kind === "screen" || element.kind === "block") return "logic";
   if (element.kind === "repositoryAction" || element.kind === "externalService") return "repository";
   if (element.kind === "structure" && "layer" in element) return element.layer;
   return null;

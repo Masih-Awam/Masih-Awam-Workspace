@@ -1,7 +1,9 @@
 import type { Project } from "./project";
 import { nodeOutputs } from "./flow";
-import type { FlowElement, Parameter, StructureElement } from "./model";
-import { structuresIn } from "./types";
+import type { FlowElement, Parameter, StructureElement, UiElement } from "./model";
+import { listItemType } from "./preview";
+import { widgetPath } from "./widgets";
+import { structuresFor } from "./service-imports";
 
 export interface CatalogItem {
   label: string;
@@ -93,14 +95,29 @@ function dataItems(list: readonly Typed[], structures: readonly StructureElement
  * What an expression inside a Server or Repository Action can refer to. With a node given, the results of the nodes
  * before it only, since the flow runs from top to bottom and a node cannot read what comes after it.
  */
-export function scopeFor(project: Project, action: FlowElement | null, nodeId?: string): ScopeGroup[] {
-  const structures = structuresIn(project.elements);
+export function scopeFor(project: Project, action: FlowElement | null, nodeId?: string, projects: readonly Project[] = [project]): ScopeGroup[] {
+  const structures = structuresFor(project, projects);
+  // In the browser: the Client Variables, and never the Server Variables or the Environments, which stay on the server.
+  const inBrowser = action?.kind === "clientAction";
   const groups: ScopeGroup[] = [];
   if (action) {
     groups.push({ title: "Input Parameters", items: dataItems(action.inputs, structures) });
     groups.push({ title: "Output Parameters", items: dataItems(action.outputs, structures) });
     groups.push({ title: "Local Variables", items: dataItems(action.locals, structures) });
     groups.push({ title: "Node Results", items: nodeOutputs(action, nodeId) });
+    // Which scheduled run this is, so a poll can look at how many times it has tried.
+    if (action.kind === "serverAction") groups.push({ title: "Scheduled run", items: [{ label: "Attempt", insert: "Attempt", type: "number" }] });
+  }
+  if (inBrowser) {
+    // A Screen Action or Block Action reads what its screen or block keeps, which a shared one cannot see.
+    const owner = action?.kind === "clientAction" && action.ownerId ? project.elements.find((element) => element.id === action.ownerId) : undefined;
+    if (owner?.kind === "screen" || owner?.kind === "block") {
+      const label = owner.kind === "screen" ? "Screen" : "Block";
+      groups.push({ title: `${label} Inputs`, items: dataItems(owner.inputs, structures) });
+      groups.push({ title: `${label} Variables`, items: dataItems(owner.locals, structures) });
+    }
+    groups.push({ title: "Client Variables", items: dataItems(project.elements.filter((element) => element.kind === "clientVariable") as unknown as Typed[], structures) });
+    return groups.filter((group) => group.items.length > 0);
   }
   groups.push({
     title: "Server Variables",
@@ -126,4 +143,26 @@ export function insertAtCursor(
   const before = text.slice(0, selectionStart);
   const placed = /(^|[\s(])$/.test(before) ? insert.replace(/^ +/, "") : /[\w"')]$/.test(before) && /^[\w"'(]/.test(insert) ? ` ${insert}` : insert;
   return { text: before + placed + text.slice(selectionEnd), cursor: selectionStart + placed.length };
+}
+
+/**
+ * What an expression of a widget can read: the screen's or block's inputs and variables, the Client Variables, and
+ * inside a List the item it is on, as Current and Index, with the fields of its type when the list is a variable.
+ */
+export function scopeForWidget(project: Project, owner: UiElement, widgetId: string, projects: readonly Project[] = [project]): ScopeGroup[] {
+  const structures = structuresFor(project, projects);
+  const label = owner.kind === "screen" ? "Screen" : "Block";
+  const groups: ScopeGroup[] = [
+    { title: `${label} Inputs`, items: dataItems(owner.inputs, structures) },
+    { title: `${label} Variables`, items: dataItems(owner.locals, structures) },
+    { title: "Client Variables", items: dataItems(project.elements.filter((element) => element.kind === "clientVariable") as unknown as Typed[], structures) },
+  ];
+  // Every List above the widget gives it an item: the closest one is what Current means.
+  const lists = widgetPath(owner.widgets, widgetId).filter((widget) => widget.type === "list" && widget.id !== widgetId).reverse();
+  if (lists.length > 0) {
+    const item = listItemType(project, owner, lists[0].props.source ?? "");
+    const typed = item ? dataItems([{ name: "Current", dataType: item.dataType, refStructureId: item.refStructureId }], structures) : [{ label: "Current", insert: "Current" }];
+    groups.push({ title: "List Item", items: [...typed, { label: "Index", insert: "Index", type: "number" as const }] });
+  }
+  return groups.filter((group) => group.items.length > 0);
 }

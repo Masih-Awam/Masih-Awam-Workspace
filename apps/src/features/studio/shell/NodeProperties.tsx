@@ -10,6 +10,10 @@ import { statusesIn, needsLocation, forbidsBody, readValidationErrors, supportsV
 import { ENTITY_ACTIONS, entityActions } from "@/domain/attributes";
 import { SAME_SITE, newCookie, readCookies, type ResponseCookie, type SameSite } from "@/domain/cookies";
 import { scopeFor } from "@/domain/expression-catalog";
+import { BACKOFFS, describeLater, laterSetting, type LaterKey } from "@/domain/later";
+import { INTERVAL_UNITS } from "@/domain/durations";
+import { createId } from "@/domain/ids";
+import { operationTarget, servicesFor } from "@/domain/service-imports";
 import { LOG_SEVERITIES, readLogAttributes, type LogAttributeExpression } from "@/domain/flow-telemetry";
 import {
   addAssignment,
@@ -17,14 +21,18 @@ import {
   callsReach,
   canFlip,
   flipNode,
+  owningBlock,
+  readCases,
+  setCases,
+  type SwitchCase,
   isServiceNode,
-  serverActionCalls,
+  actionCalls,
   NODE_DEFS,
   patchNode,
   type FieldDef,
   type NodePatch,
 } from "@/domain/flow";
-import { isFlowElement, type FlowNode, type FlowElement } from "@/domain/model";
+import { isFlowElement, type ClientActionElement, type FlowNode, type FlowElement } from "@/domain/model";
 import { entitiesFor, entityChoices } from "@/domain/sharing";
 import type { Project } from "@/domain/project";
 import { SearchableSelect } from "@/components/searchable-select";
@@ -38,6 +46,13 @@ interface Props {
   action: FlowElement;
   node: FlowNode;
 }
+
+const MESSAGE_TYPES = [
+  { id: "info", name: "Information" },
+  { id: "success", name: "Success" },
+  { id: "warning", name: "Warning" },
+  { id: "error", name: "Error" },
+] as const;
 
 function PickOne({
   label,
@@ -78,7 +93,7 @@ export function NodeProperties({ project, action, node }: Props) {
       patchNode(current, node.id, change),
     );
   // Only what the nodes before this one made, since the flow runs from top to bottom.
-  const scope = scopeFor(project, action, node.id);
+  const scope = scopeFor(project, action, node.id, projects);
   const ofKind = (kind: string) =>
     project.elements.filter((element) => element.kind === kind);
 
@@ -144,12 +159,16 @@ export function NodeProperties({ project, action, node }: Props) {
       case "calleeOutputs": {
         // The thing this node runs: the service it calls, or the action it runs.
         const callee = project.elements.find((element) => element.id === (node.props.serviceId || node.props.actionId));
-        const found = isFlowElement(callee) ? callee : undefined;
+        // A service operation runs a Server Action of the backend, and that action's inputs and outputs are what it takes and gives.
+        const found = node.type === "callServiceOperation"
+          ? operationTarget(project, projects, node.props.serviceId, node.props.operationId)?.action
+          : isFlowElement(callee) ? callee : undefined;
         const parameters = found ? (field.kind === "calleeInputs" ? found.inputs : found.outputs) : [];
         if (parameters.length === 0) {
           const what = found?.kind === "externalService" ? "service" : "action";
           const none = field.kind === "calleeInputs" ? `This ${what} takes no inputs.` : `This ${what} gives back no outputs.`;
-          return <p className="pt-1 text-xs text-muted-foreground">{found ? none : `Pick ${node.type === "callExternalService" ? "a service" : "an action"} first.`}</p>;
+          const first = node.type === "callExternalService" ? "a service" : node.type === "callServiceOperation" ? "an operation" : "an action";
+          return <p className="pt-1 text-xs text-muted-foreground">{found ? none : `Pick ${first} first.`}</p>;
         }
         return (
           <div className="grid gap-2">
@@ -161,7 +180,7 @@ export function NodeProperties({ project, action, node }: Props) {
                     label={`${parameter.name} input`}
                     value={node.props[`in:${parameter.id}`] ?? ""}
                     scope={scope}
-                    groups={["Input Parameters", "Output Parameters", "Local Variables", "Server Variables"]}
+                    groups={action.kind === "clientAction" ? scope.map((group) => group.title).filter((title) => title !== "Node Results") : ["Input Parameters", "Output Parameters", "Local Variables", "Server Variables"]}
                     placeholder="Select data"
                     onChange={(next) => patch({ props: { [`in:${parameter.id}`]: next } })}
                   />
@@ -180,6 +199,105 @@ export function NodeProperties({ project, action, node }: Props) {
           </div>
         );
       }
+      case "clientAction":
+        return (
+          <PickOne
+            label={field.label}
+            value={value}
+            // An action that already runs this one is left out: choosing it would make a loop. So is another screen's own action.
+            options={project.elements.filter((element): element is ClientActionElement => element.kind === "clientAction").filter((a) => a.id !== action.id && !callsReach(actionCalls(project.elements), a.id, action.id) && (!a.ownerId || a.ownerId === (action.kind === "clientAction" ? action.ownerId : undefined)))}
+            placeholder="Select action"
+            onChange={set}
+          />
+        );
+      case "screen":
+        return <PickOne label={field.label} value={value} options={ofKind("screen")} placeholder="Select screen" onChange={set} />;
+      case "blockEvent": {
+        const block = owningBlock(action, project.elements);
+        return <PickOne label={field.label} value={value} options={block?.events ?? []} placeholder={block ? "Select event" : "Only in an action of a block"} onChange={set} />;
+      }
+      case "eventArgs": {
+        const event = owningBlock(action, project.elements)?.events.find((entry) => entry.id === node.props.eventId);
+        if (!event || event.params.length === 0) return <p className="pt-1 text-xs text-muted-foreground">{event ? "This event carries nothing." : "Pick an event first."}</p>;
+        return (
+          <div className="grid gap-2">
+            {event.params.map((param) => (
+              <div key={param.id} className="grid gap-1">
+                <span className="text-xs text-muted-foreground">{param.name}</span>
+                <ExpressionField label={`${param.name} argument`} value={node.props[`arg:${param.id}`] ?? ""} scope={scope} onChange={(next) => patch({ props: { [`arg:${param.id}`]: next } })} />
+              </div>
+            ))}
+          </div>
+        );
+      }
+      case "messageType":
+        return <PickOne label={field.label} value={value || "info"} options={MESSAGE_TYPES} placeholder="Information" onChange={set} />;
+      case "cases": {
+        const cases = readCases(node.props);
+        const change = (next: SwitchCase[]) => updateElement<FlowElement>(project.id, action.id, (current) => setCases(current, node.id, next));
+        return (
+          <div className="grid gap-2">
+            {cases.map((entry, index) => (
+              <div key={entry.id} className="flex items-start gap-1">
+                <div className="min-w-0 flex-1">
+                  <ExpressionField label={`Case ${index + 1} condition`} value={entry.condition} scope={scope} onChange={(condition) => change(cases.map((other) => (other.id === entry.id ? { ...other, condition } : other)))} />
+                </div>
+                <Button variant="ghost" size="icon-sm" aria-label={`Remove case ${index + 1}`} onClick={() => change(cases.filter((other) => other.id !== entry.id))}>
+                  <Trash2 className="size-4" />
+                </Button>
+              </div>
+            ))}
+            <p className="text-xs text-muted-foreground">The first case that holds is taken. If none does, Otherwise.</p>
+            <Button variant="outline" size="sm" onClick={() => change([...cases, { id: createId(), condition: "" }])}>
+              <Plus className="size-4" /> Add case
+            </Button>
+          </div>
+        );
+      }
+      case "backendService":
+        return (
+          <PickOne
+            label={field.label}
+            value={value}
+            options={servicesFor(project, projects).map(({ service, source, own }) => ({ id: service.id, name: own ? service.name : `${service.name} (${source.name})` }))}
+            placeholder={servicesFor(project, projects).length === 0 ? "Import a service first" : "Select service"}
+            // Another service has other operations, so the chosen one no longer applies.
+            onChange={(id) => patch({ props: { serviceId: id, operationId: "" } })}
+          />
+        );
+      case "backendOperation": {
+        const service = servicesFor(project, projects).find((entry) => entry.service.id === node.props.serviceId)?.service;
+        return <PickOne label={field.label} value={value} options={service?.operations ?? []} placeholder={service ? "Select operation" : "Pick a service first"} onChange={set} />;
+      }
+      case "laterAction":
+        // Any Server Action, this one too: a poll schedules itself again.
+        return <PickOne label={field.label} value={value} options={ofKind("serverAction")} placeholder="Select action" onChange={set} />;
+      case "duration": {
+        const key = field.key as LaterKey;
+        const unitKey = `${field.key}Unit` as LaterKey;
+        return (
+          <div className="flex items-center gap-2">
+            <Input aria-label={field.label} type="number" min={1} className="h-7 w-20 text-xs" value={laterSetting(node.props, key)} onChange={(event) => set(event.target.value)} />
+            <Select value={laterSetting(node.props, unitKey)} onValueChange={(unit) => patch({ props: { [unitKey]: unit } })}>
+              <SelectTrigger size="sm" className="w-28" aria-label={`${field.label} unit`}><SelectValue /></SelectTrigger>
+              <SelectContent>{INTERVAL_UNITS.map((unit) => <SelectItem key={unit.id} value={unit.id}>{unit.label}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+        );
+      }
+      case "count":
+        return <Input aria-label={field.label} type="number" min={1} className="h-7 w-20 text-xs" value={laterSetting(node.props, field.key as LaterKey)} onChange={(event) => set(event.target.value)} />;
+      case "backoff":
+        return (
+          <div className="flex items-center gap-1">
+            <div className="min-w-0 flex-1">
+              <PickOne label={field.label} value={laterSetting(node.props, "backoff")} options={BACKOFFS.map((id) => ({ id, name: id === "fixed" ? "Fixed" : "Exponential" }))} placeholder="Exponential" onChange={set} />
+            </div>
+            <InfoTip label="About the waits">
+              {describeLater(node.props) || "Fix the settings to see the waits."} In the action it runs, Attempt is which run this is. When the attempts run out, the flow takes Out of attempts.
+            </InfoTip>
+          </div>
+        );
       case "role":
         return <PickOne label={field.label} value={value} options={ofKind("role")} placeholder="Select role" onChange={set} />;
       case "repositoryAction":
@@ -198,7 +316,7 @@ export function NodeProperties({ project, action, node }: Props) {
             label={field.label}
             value={value}
             // An action that already runs this one is left out: choosing it would make a loop.
-            options={ofKind("serverAction").filter((a) => a.id !== action.id && !callsReach(serverActionCalls(project.elements), a.id, action.id))}
+            options={ofKind("serverAction").filter((a) => a.id !== action.id && !callsReach(actionCalls(project.elements), a.id, action.id))}
             placeholder="Select action"
             onChange={set}
           />
@@ -315,6 +433,8 @@ export function NodeProperties({ project, action, node }: Props) {
   const fields = def.fields.filter((field) => {
     if (field.layers && !field.layers.includes(action.kind)) return false;
     if (node.type === "raiseException" && field.key === "challenge") return exceptionStatus === 401;
+    // A fixed wait has no longest wait: it never grows.
+    if (node.type === "runLater" && field.key === "maxWait") return laterSetting(node.props, "backoff") === "exponential";
     if (node.type === "httpResponse" && field.key === "location") return needsLocation(Number(node.props.status));
     if (node.type === "httpResponse" && field.key === "body") return !forbidsBody(Number(node.props.status));
     if (node.type !== "entityAction" || (field.key !== "filter" && field.key !== "values")) return true;
