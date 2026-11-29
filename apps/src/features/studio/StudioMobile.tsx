@@ -3,7 +3,7 @@ import type { Issue } from "@/domain/validate";
 import { useStudioStore } from "@/store/studio-store";
 import { BottomPanel } from "./shell/BottomPanel";
 import { EditorArea } from "./shell/EditorArea";
-import { ElementTree } from "./shell/ElementTree";
+import { SideTreePanel } from "./shell/SideTreePanel";
 import { MobileNav } from "./shell/MobileNav";
 import { PropertiesPanel } from "./shell/PropertiesPanel";
 import { Toolbox } from "./shell/Toolbox";
@@ -27,7 +27,7 @@ export function StudioMobile({ project, issues, publishLog, onPublish }: Props) 
     <div className="flex h-dvh flex-col">
       <TopBar project={project} onPublish={onPublish} />
       <div className="relative min-h-0 flex-1">
-        {pane === "elements" && <ElementTree project={project} issues={issues} />}
+        {pane === "elements" && <SideTreePanel project={project} issues={issues} />}
         {pane === "editor" && <EditorArea project={project} />}
         {pane === "properties" && <PropertiesPanel project={project} />}
         {pane === "toolbox" && <Toolbox project={project} active={active} />}

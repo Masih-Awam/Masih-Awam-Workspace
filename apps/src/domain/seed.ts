@@ -3,7 +3,7 @@ import { withInvoiceFrontend } from "./screens-demo";
 import { addRecord, createAttribute, patchRecordName, patchRecordValue } from "./attributes";
 import { setTrackTimes } from "./audit";
 import { setDeleteMode } from "./delete-mode";
-import { buildElement, buildStaticEntity } from "./factories";
+import { buildElement, buildStaticEntity, withDefaultUiComponents } from "./factories";
 import {
   createApproveInvoiceAction,
   createGetInvoicesAction,
@@ -29,9 +29,11 @@ import type {
 import { createParameter, newServiceFlow } from "./flow";
 import { createProtocolsDemo } from "./protocols-demo";
 import { createRestfulDemo, withRestfulHandler } from "./restful-demo";
+import { buildDesignTokens } from "./design-system";
 import { createId } from "./ids";
 import { defaultConnection, type DbConnection } from "./database";
 import type { Project } from "./project";
+import { createDefaultDesign } from "./ui-styles";
 
 function elements(kind: ElementKind, names: readonly string[]): ModelElement[] {
   return names.map((name) => buildElement(kind, name));
@@ -270,6 +272,21 @@ function sharedDataElements(): ModelElement[] {
   ];
 }
 
+/** A Design System to try: the studio's colors, with a teal of its own, and a UI Component for every widget. */
+export function seedDesignSystem(updatedAt: number): Project {
+  const tokens = buildDesignTokens(createId(), "Tokens");
+  return {
+    id: "masih-awam-ui",
+    name: "Masih Awam UI",
+    description: "Colors, fonts and UI Components that Frontend and Full-stack projects can use.",
+    kind: "design",
+    stackId: "tailwind",
+    colorId: "teal",
+    updatedAt,
+    elements: [{ ...tokens, colors: { ...tokens.colors, primary: "#0f766e", ring: "#0f766e" } }],
+  };
+}
+
 export function seedProjects(): Project[] {
   const now = Date.now();
   const backendModel = dataModel();
@@ -336,6 +353,7 @@ export function seedProjects(): Project[] {
       updatedAt: now - 3 * 86_400_000,
       elements: sharedDataElements(),
     },
+    seedDesignSystem(now - 2 * 86_400_000),
   ];
-  return withInvoiceFrontend(projects);
+  return withInvoiceFrontend(projects).map((project) => withDefaultUiComponents({ ...project, design: createDefaultDesign() }));
 }

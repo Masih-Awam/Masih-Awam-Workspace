@@ -1,5 +1,5 @@
 import { Input } from "@/components/ui/input";
-import { ELEMENT_LABELS, hasParameters, isFlowElement, isUiElement } from "@/domain/model";
+import { ELEMENT_LABELS, hasParameters, isFlowElement, isUiElement, type BlockStyle } from "@/domain/model";
 import { findWidget } from "@/domain/widgets";
 import { kindLabel, type Project } from "@/domain/project";
 import { importersOfProject } from "@/domain/sharing";
@@ -21,6 +21,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { EntityElement, TableAccess } from "@/domain/model";
 import { setTrackTimes } from "@/domain/audit";
 import { setDeleteMode } from "@/domain/delete-mode";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PANEL_TAB, PANEL_TABS_LIST } from "./panel-tabs";
+import { StyleInspector } from "./StyleInspector";
 
 export function PropertiesPanel({ project, onCollapse }: { project: Project; onCollapse?: () => void }) {
   const selectedId = useStudioStore((state) => state.selectedId);
@@ -33,6 +36,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
   const [tableSettingsError, setTableSettingsError] = useState<string | null>(null);
   const activeId = useStudioStore((state) => state.activeId);
   const selectedNodeId = useStudioStore((state) => state.selectedNodeId);
+  const viewport = useStudioStore((state) => state.viewport);
   const element = project.elements.find((entry) => entry.id === selectedId) ?? null;
   const activeElement = project.elements.find((entry) => entry.id === activeId);
   const selectedParameter = useStudioStore((state) => state.selectedParameter);
@@ -86,7 +90,25 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
             <Row label="Id">
               <ReadOnly mono>{element.id}</ReadOnly>
             </Row>
-            {isUiElement(element) && <UiProperties project={project} element={element} />}
+            {isUiElement(element) && (
+              <Tabs defaultValue="settings" className="gap-0 pb-2">
+                <div className="p-2">
+                  <TabsList className={`${PANEL_TABS_LIST} grid grid-cols-2`}>
+                    <TabsTrigger value="settings" className={PANEL_TAB}>Settings</TabsTrigger>
+                    <TabsTrigger value="styles" className={PANEL_TAB}>Styles</TabsTrigger>
+                  </TabsList>
+                </div>
+                <TabsContent value="settings" className="mt-0"><UiProperties project={project} element={element} /></TabsContent>
+                <TabsContent value="styles" className="mt-0">
+                  <StyleInspector
+                    project={project}
+                    style={element.style ?? {}}
+                    viewport={viewport}
+                    onChange={(style: BlockStyle) => updateElement<typeof element>(project.id, element.id, (current) => ({ ...current, style }))}
+                  />
+                </TabsContent>
+              </Tabs>
+            )}
             {element.kind === "entity" && (
               <Row label="Access">
                 <Select value={element.access ?? (element.isStatic ? "read-only" : "read-write")} onValueChange={(access: TableAccess) => updateElement<EntityElement>(project.id, element.id, (current) => ({ ...current, access }))}>
@@ -143,7 +165,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
             <Row label="Type">
               <ReadOnly>{kindLabel(project.kind)}</ReadOnly>
             </Row>
-            {project.kind !== "database" && (
+            {project.kind !== "database" && project.kind !== "design" && (
               <Row label="Stack">
                 <ReadOnly>{stackLabel(project.stackId)}</ReadOnly>
               </Row>
@@ -153,7 +175,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
                 <ReadOnly>{frameworkLabel(project.stackId, project.frameworkId)}</ReadOnly>
               </Row>
             )}
-            {project.kind !== "frontend" && (
+            {project.kind !== "frontend" && project.kind !== "design" && (
               <Row label="Database">
                 <div className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 text-sm break-words" title={project.database ? connectionSummary(project.database) : undefined}>
@@ -165,7 +187,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
                 </div>
               </Row>
             )}
-            {project.kind === "database" && (
+            {(project.kind === "database" || project.kind === "design") && (
               <Row label="Used by">
                 <ReadOnly>
                   {importersOfProject(projects, project.id)

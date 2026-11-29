@@ -2,9 +2,11 @@ import { lazy, Suspense } from "react";
 import { ELEMENT_LABELS, type ModelElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { AttributesEditor } from "./AttributesEditor";
+import { DesignTokensEditor } from "./DesignTokensEditor";
 import { ServiceEditor } from "./ServiceEditor";
 import { StructureEditor } from "./StructureEditor";
 import { TimerEditor } from "./TimerEditor";
+import { UiComponentEditor } from "./ui/UiComponentEditor";
 import { UiEditor } from "./ui/UiEditor";
 import { VariablesEditor } from "./VariablesEditor";
 
@@ -46,6 +48,10 @@ export function EditorFor({ project, element }: { project: Project; element: Mod
     case "screen":
     case "block":
       return <UiEditor project={project} element={element} />;
+    case "designTokens":
+      return <DesignTokensEditor project={project} element={element} />;
+    case "uiComponent":
+      return <UiComponentEditor project={project} element={element} />;
     case "entityDiagram":
       return (
         <Suspense fallback={null}>

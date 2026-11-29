@@ -2,14 +2,14 @@ import type { DragEvent } from "react";
 import { PanelLeftClose } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ELEMENT_LABELS, isFlowElement, isUiElement, type ModelElement, type UiElement } from "@/domain/model";
-import { WIDGET_GROUPS, widgetsIn } from "@/domain/widgets";
-import { WIDGET_DRAG_TYPE, useWidgetActions } from "../editors/ui/use-widget-actions";
-import { WIDGET_ICONS } from "../editors/ui/widget-style";
+import { BlockPicker } from "../editors/ui/BlockPicker";
+import { useWidgetActions } from "../editors/ui/use-widget-actions";
 import type { Project } from "@/domain/project";
 import { NODE_DRAG_TYPE, nextPosition, nodesFor, owningBlock, placeNode } from "@/domain/flow";
 import type { NodeType, FlowElement } from "@/domain/model";
 import { useLayout } from "@/lib/use-layout";
 import { useProjectsStore } from "@/store/projects-store";
+import { withDesignSystem } from "@/domain/design-system";
 import { useStudioStore } from "@/store/studio-store";
 import { NODE_ICONS, nodeTint } from "../editors/flow/node-style";
 
@@ -56,7 +56,7 @@ function NodePalette({ project, action }: { project: Project; action: FlowElemen
                       type="button"
                       draggable
                       onDragStart={(event) => onDragStart(event, def.type)}
-                      onClick={() => add(def.type)}
+                      onClick={mobile ? () => add(def.type) : undefined}
                       className="flex w-full cursor-grab items-center gap-2.5 rounded-md px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
                     >
                       <span className={`grid size-7 shrink-0 place-items-center rounded-md ${nodeTint(def.type, def.group)}`}>
@@ -75,48 +75,28 @@ function NodePalette({ project, action }: { project: Project; action: FlowElemen
           ? "A service has one protocol node. Drag it onto a line to put it in the flow; dragging another replaces it. Double-click it to set it up."
           : mobile
             ? "Tap a node to add it to the flow, then drag it into place."
-            : "Drag onto the canvas, or onto a line to insert it. Click to add at the bottom."}
+            : "Drag onto the canvas, or onto a line to insert it."}
       </p>
     </div>
   );
 }
 
-/** The widgets of a screen or block, by group. Click one to add it into the widget selected, or after it; drag one onto the tree. */
-function WidgetPalette({ project, owner }: { project: Project; owner: UiElement }) {
-  const { add } = useWidgetActions(project, owner);
+/** The UI Components and reusable Blocks of a screen or block, dragged onto the canvas or the List View. */
+function WidgetPalette({ project: own, owner }: { project: Project; owner: UiElement }) {
+  const projects = useProjectsStore((state) => state.projects);
+  const project = withDesignSystem(own, projects);
+  const { addBlockAtSelection, addComponentAtSelection } = useWidgetActions(project, owner);
+  const mobile = useLayout() === "mobile";
+  const setMobilePane = useStudioStore((state) => state.setMobilePane);
+  // A phone cannot drag from the toolbox, so a tap adds the widget and shows it in the editor. On a desktop it is dragged.
+  if (!mobile) return <BlockPicker project={project} owner={owner} draggable />;
   return (
-    <div className="px-2 py-1">
-      {WIDGET_GROUPS.map((group) => (
-        <div key={group} className="mb-2">
-          <h3 className="px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{group}</h3>
-          <ul>
-            {widgetsIn(group).map((def) => {
-              const Icon = WIDGET_ICONS[def.type];
-              return (
-                <li key={def.type}>
-                  <button
-                    type="button"
-                    draggable
-                    onDragStart={(event) => {
-                      event.dataTransfer.setData(WIDGET_DRAG_TYPE, def.type);
-                      event.dataTransfer.effectAllowed = "copy";
-                    }}
-                    onClick={() => add(def.type)}
-                    className="flex w-full cursor-grab items-center gap-2.5 rounded-md px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
-                  >
-                    <span className="grid size-7 shrink-0 place-items-center rounded-md bg-sky-500/15 text-sky-700 dark:text-sky-300">
-                      <Icon className="size-4" aria-hidden="true" />
-                    </span>
-                    {def.label}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
-      <p className="mt-3 border-t px-2 pt-3 text-xs text-muted-foreground">Click to add into the selected container, or after the selected widget. Drag onto the Widget Tree to put it where you want.</p>
-    </div>
+    <BlockPicker
+      project={project}
+      owner={owner}
+      onInsertBlock={(blockId) => { addBlockAtSelection(blockId); setMobilePane("editor"); }}
+      onInsertComponent={(componentId) => { addComponentAtSelection(componentId); setMobilePane("editor"); }}
+    />
   );
 }
 

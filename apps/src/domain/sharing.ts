@@ -67,7 +67,7 @@ export function entityChoices(project: Project, projects: readonly Project[]): {
 
 /** Projects that import something from the given project. */
 export function importersOfProject(projects: readonly Project[], projectId: string): Project[] {
-  return projects.filter((project) => project.imports?.some((ref) => ref.projectId === projectId));
+  return projects.filter((project) => project.imports?.some((ref) => ref.projectId === projectId) || project.designSystemId === projectId);
 }
 
 /** Projects that import the given table. */

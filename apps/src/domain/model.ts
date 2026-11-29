@@ -16,6 +16,8 @@ export type ElementKind =
   | "role"
   | "screen"
   | "block"
+  | "uiComponent"
+  | "designTokens"
   | "timer";
 
 /** Why a column is managed by the platform and locked for the user. */
@@ -252,6 +254,7 @@ export interface BlockEventDef {
 /** One piece of a screen: its type says what it is, its props what it shows and does, and it may hold others. */
 export type WidgetType =
   | "container"
+  | "folder"
   | "text"
   | "expression"
   | "button"
@@ -270,6 +273,59 @@ export interface Widget {
   /** Settings, keyed by the field keys the widget's type declares. A bound value is an expression, kept as text. */
   props: Record<string, string>;
   children: Widget[];
+  /** Optional visual overrides. Missing values inherit from the project style defaults. */
+  style?: BlockStyle;
+  /**
+   * What the widget looks like, in Tailwind classes: the one place the visual controls and the code both read and write.
+   * A widget saved before this has none, and looks as its `style` and the project's defaults say until it is changed.
+   */
+  classes?: string;
+  /** The UI Component this widget is a use of. What it does not set itself, the component sets. */
+  componentId?: string;
+}
+
+export type Viewport = "desktop" | "tablet" | "mobile";
+export type StyleValue = Partial<Record<Viewport, string>>;
+export type StyleSides = Partial<Record<"top" | "right" | "bottom" | "left", string>>;
+
+/** Visual settings shared by Screens, Blocks, and widgets. Values stay CSS-like for flexible design. */
+export interface BlockStyle {
+  padding?: Partial<Record<Viewport, StyleSides>>;
+  margin?: Partial<Record<Viewport, StyleSides>>;
+  gap?: StyleValue;
+  width?: StyleValue;
+  maxWidth?: StyleValue;
+  maxHeight?: StyleValue;
+  /** A friendly layout preset for a visual container: vertical stack, horizontal row, or grid. */
+  layout?: StyleValue;
+  display?: StyleValue;
+  flexDirection?: StyleValue;
+  columns?: StyleValue;
+  wrap?: StyleValue;
+  alignItems?: StyleValue;
+  justifyContent?: StyleValue;
+  color?: StyleValue;
+  background?: StyleValue;
+  fontFamily?: StyleValue;
+  fontSize?: StyleValue;
+  fontWeight?: StyleValue;
+  lineHeight?: StyleValue;
+  letterSpacing?: StyleValue;
+  textAlign?: StyleValue;
+  borderColor?: StyleValue;
+  borderWidth?: StyleValue;
+  borderStyle?: StyleValue;
+  borderRadius?: StyleValue;
+  objectFit?: StyleValue;
+  aspectRatio?: StyleValue;
+}
+
+export interface ProjectDesign {
+  palette: string[];
+  spacingScale: string[];
+  contentWidth: string;
+  wideWidth: string;
+  defaults: Partial<Record<WidgetType, BlockStyle>>;
 }
 
 /** What a Screen and a Block share. Neither gives anything back, so `outputs` stays empty. */
@@ -280,6 +336,8 @@ interface UiBody extends Base {
   /** The Client Action each lifecycle event runs. */
   handlers: Partial<Record<LifecycleEvent, string>>;
   widgets: Widget[];
+  /** Styles for the Screen or Block root, kept optional for older saved projects. */
+  style?: BlockStyle;
 }
 
 /** A page: it has an address, can be navigated to, and takes its inputs from the address. */
@@ -293,6 +351,33 @@ export interface ScreenElement extends UiBody {
 export interface BlockElement extends UiBody {
   kind: "block";
   events: BlockEventDef[];
+}
+
+/**
+ * A widget with its look and settings decided once, so every one put on a screen follows it. It is one kind of
+ * widget, with the classes and the settings it starts with. Change those and every use of it changes.
+ */
+export interface UiComponentElement extends Base {
+  kind: "uiComponent";
+  widget: WidgetType;
+  /** What the widgets that use it start with, such as a button's label. */
+  props: Record<string, string>;
+  classes: string;
+}
+
+/**
+ * What a Design System decides for every project that uses it: its colors, its fonts, how round its corners are, and
+ * how wide a page is. A Design System has one of these.
+ */
+export interface DesignTokensElement extends Base {
+  kind: "designTokens";
+  /** By the name the classes use: `primary` is what `bg-primary` is. */
+  colors: Record<string, string>;
+  fonts: { sans: string; serif: string; mono: string };
+  /** How round `rounded-lg` is. The smaller and larger sizes are steps from it. */
+  radius: string;
+  contentWidth: string;
+  wideWidth: string;
 }
 
 export type UiElement = ScreenElement | BlockElement;
@@ -455,6 +540,8 @@ interface SimpleElement extends Base {
     | "clientAction"
     | "screen"
     | "block"
+    | "uiComponent"
+    | "designTokens"
     | "timer"
     | "exposedService"
     | "externalService"
@@ -471,6 +558,8 @@ export type ModelElement =
   | ClientActionElement
   | ScreenElement
   | BlockElement
+  | UiComponentElement
+  | DesignTokensElement
   | TimerElement
   | ExposedServiceElement
   | ExternalServiceElement
@@ -491,6 +580,8 @@ export const ELEMENT_LABELS: Record<ElementKind, string> = {
   role: "Role",
   screen: "Screen",
   block: "Block",
+  uiComponent: "UI Component",
+  designTokens: "Design Tokens",
   timer: "Timer",
 };
 

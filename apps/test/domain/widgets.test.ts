@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import { buildElement } from "../../src/domain/factories";
 import { scopeForWidget } from "../../src/domain/expression-catalog";
 import { createId } from "../../src/domain/ids";
-import type { BlockElement, ClientActionElement, Parameter, ScreenElement, StructureElement, UiElement, VariableElement } from "../../src/domain/model";
+import type { BlockElement, ClientActionElement, Parameter, ScreenElement, StructureElement, UiComponentElement, UiElement, VariableElement } from "../../src/domain/model";
 import type { Project } from "../../src/domain/project";
+import { tailwindTheme as theme } from "../../src/lib/tailwind-theme";
 import { isShown, listItemType, listRows, previewScope, showValue, withItem } from "../../src/domain/preview";
-import { createProject } from "../../src/domain/factories";
-import { WIDGET_DEFS, addWidget, addWidgetAt, blockReaches, blockUses, createWidget, findWidget, instanceHandler, instanceInput, moveWidget, nudgeWidget, patchWidget, removeWidget, walkWidgets, widgetPath, widgetProblems } from "../../src/domain/widgets";
+import { createElement, createProject, withDefaultUiComponents } from "../../src/domain/factories";
+import { foldersFor } from "../../src/domain/tree";
+import { COMPONENT_BASES, WIDGET_DEFS, addComponentAt, addWidget, classesOf, codeClasses, componentFields, componentOf, propsOf, resetToComponent, addWidgetAt, blockReaches, blockUses, createWidget, findWidget, instanceHandler, instanceInput, moveWidget, duplicateWidget, nudgeWidget, patchWidget, removeWidget, walkWidgets, widgetPath, widgetProblems } from "../../src/domain/widgets";
 
 const screen = (name = "Home") => buildElement("screen", name) as ScreenElement;
 const block = (name = "Header") => buildElement("block", name) as BlockElement;
@@ -78,6 +80,173 @@ describe("the tree of widgets", () => {
   });
 });
 
+describe("how a widget looks", () => {
+  const project = (): Project => createProject({ name: "Demo", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+
+  it("starts with the Tailwind classes of its type, kept in the widget so the code and the controls can both change them", () => {
+    const added = addWidget(screen(), "button");
+    expect(added.widget.classes).toBe(WIDGET_DEFS.button.classes);
+    expect(classesOf(added.widget, project(), theme)).toBe(WIDGET_DEFS.button.classes);
+    // A folder has nothing to style, so it has no look to keep.
+    expect(addWidget(screen(), "folder").widget.classes).toBeUndefined();
+  });
+
+  it("keeps the classes it is given, in any order", () => {
+    const { owner, widget } = addWidget(screen(), "text");
+    const patched = patchWidget(owner, widget.id, { classes: "text-2xl font-bold" });
+    expect(classesOf(findWidget(patched.widgets, widget.id)!, project(), theme)).toBe("text-2xl font-bold");
+  });
+
+  it("gives a widget saved without classes the look it was drawn with: its type, the project's defaults, then its own style", () => {
+    const base = { id: "w", name: "Old", props: { style: "heading" }, children: [] };
+    expect(classesOf({ ...base, type: "text" }, project(), theme)).toBe("text-lg font-semibold");
+    // Its own style is added to that: a color here, a padding there.
+    const styled = classesOf({ ...base, type: "text", style: { color: { desktop: "#ff0000" }, padding: { desktop: { top: "8px", right: "8px", bottom: "8px", left: "8px" } } } }, project(), theme);
+    expect(styled.split(" ").sort()).toEqual(["font-semibold", "p-2", "text-[#ff0000]", "text-lg"].sort());
+    // A button used to be the studio's own, in its colors.
+    expect(classesOf({ ...base, type: "button", props: { variant: "outline" } }, project(), theme)).toContain("border");
+    // The project says how a container is laid out and spaced unless it says otherwise.
+    const container = classesOf({ ...base, type: "container", props: {} }, project(), theme);
+    expect(container).toContain("flex-col");
+    expect(container).toContain("gap-3");
+    expect(container).toContain("p-1");
+  });
+
+  it("lists each class once across every screen and block, those of widgets saved without classes too", () => {
+    let one = screen("One");
+    one = addWidget(one, "text").owner;
+    one = addWidget(one, "text").owner;
+    const two = addWidget(block("Two"), "container").owner;
+    const old = { id: "old", type: "link" as const, name: "Old", props: {}, children: [] };
+    const withOld = { ...two, widgets: [...two.widgets, old] };
+    const listed = codeClasses({ ...project(), elements: [one, withOld] }, theme);
+    expect(listed).toEqual([...new Set(listed)].sort());
+    expect(listed).toContain("text-base");
+    expect(listed).toContain("flex");
+    expect(listed).toContain("underline");
+    expect(listed).not.toContain("bg-blue-600");
+  });
+});
+
+describe("UI Components", () => {
+  const project = (): Project => createProject({ name: "Demo", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+  const made = (variant: "button" | "text" | "container" = "button"): UiComponentElement => {
+    const component = createElement("uiComponent", [], variant) as UiComponentElement;
+    return { ...component, name: "Primary", props: { ...component.props, label: "Save" }, classes: "bg-red-500 px-6" };
+  };
+  const used = () => {
+    const component = made();
+    const { owner, widget } = addComponentAt(screen("Page"), component, null, 0);
+    return { component, owner, widget, elements: [owner, component] };
+  };
+
+  it("is made from a kind of widget, starting with that widget's own look and settings", () => {
+    const text = createElement("uiComponent", [], "text") as UiComponentElement;
+    expect(text.widget).toBe("text");
+    expect(text.classes).toBe(WIDGET_DEFS.text.classes);
+    expect(text.props).toEqual(WIDGET_DEFS.text.defaults);
+    expect(text.name).toBe("Text1");
+    const second = createElement("uiComponent", [text], "text");
+    expect(second.name).toBe("Text2");
+    // Only the widgets that have a look of their own can be one.
+    expect(foldersFor("interface", "design").find((folder) => folder.kind === "uiComponent")?.variants?.map((variant) => variant.id)).toEqual(["container", "folder", "form", "text", "expression", "image", "button", "link", "input", "list", "if"]);
+    // They belong to a Design System: a project with screens, or with a server, has no folder of them to change.
+    for (const kind of ["frontend", "fullstack", "backend"] as const) expect(foldersFor("interface", kind).some((folder) => folder.kind === "uiComponent")).toBe(false);
+  });
+
+  it("starts as one for each kind of widget in a Design System, so the toolbox of its projects has something to offer, and nowhere else", () => {
+    const design = createProject({ name: "Brand", description: "", kind: "design", stackId: "tailwind", colorId: "blue" });
+    expect(design.elements.filter((element) => element.kind === "uiComponent").map((element) => (element as UiComponentElement).widget)).toEqual(COMPONENT_BASES);
+    expect(COMPONENT_BASES).not.toContain("blockInstance");
+    // A project with screens, or with a server, has none of its own.
+    for (const kind of ["frontend", "fullstack", "backend"] as const) {
+      const other = withDefaultUiComponents(createProject({ name: "App", description: "", kind, stackId: kind === "backend" ? "go" : "react", colorId: "blue" }));
+      expect(other.elements.some((element) => element.kind === "uiComponent")).toBe(false);
+    }
+    // A Design System that has components, even only one, is left as it is.
+    const some = { ...design, elements: [...design.elements.filter((element) => element.kind !== "uiComponent"), made()] };
+    expect(withDefaultUiComponents(some)).toBe(some);
+    const none = { ...design, elements: design.elements.filter((element) => element.kind !== "uiComponent") };
+    expect(withDefaultUiComponents(none).elements.filter((element) => element.kind === "uiComponent")).toHaveLength(COMPONENT_BASES.length);
+  });
+
+  it("is put on a screen as a use that sets nothing itself", () => {
+    const { component, owner, widget } = used();
+    expect(widget).toMatchObject({ type: "button", componentId: component.id, props: {}, children: [] });
+    expect(widget.classes).toBeUndefined();
+    expect(widget.name).toBe("Primary1");
+    expect(componentOf(widget, [owner, component])).toBe(component);
+    expect(componentOf(widget, [owner])).toBeUndefined();
+    expect(componentFields("button").map((field) => field.key)).toEqual(["label"]);
+    expect(componentFields("text").map((field) => field.key)).toEqual(["text"]);
+  });
+
+  it("looks and reads as the component does, and follows it when it changes", () => {
+    const { component, widget, elements } = used();
+    const base = { ...project(), elements };
+    expect(classesOf(widget, base, theme)).toBe("bg-red-500 px-6");
+    expect(propsOf(widget, elements).label).toBe("Save");
+    const changed = { ...component, classes: "bg-green-500", props: { ...component.props, label: "Send" } };
+    const later = { ...base, elements: [elements[0], changed] };
+    expect(classesOf(widget, later, theme)).toBe("bg-green-500");
+    expect(propsOf(widget, later.elements).label).toBe("Send");
+  });
+
+  it("keeps what a use sets itself over the component, and goes back when reset", () => {
+    const { component, owner, widget, elements } = used();
+    const base = { ...project(), elements };
+    const own = patchWidget(owner, widget.id, { props: { label: "Cancel" }, classes: "bg-gray-200" });
+    const ownWidget = findWidget(own.widgets, widget.id)!;
+    expect(classesOf(ownWidget, base, theme)).toBe("bg-gray-200");
+    expect(propsOf(ownWidget, elements).label).toBe("Cancel");
+    const reset = findWidget(resetToComponent(own, widget.id).widgets, widget.id)!;
+    expect(classesOf(reset, base, theme)).toBe(component.classes);
+    expect(propsOf(reset, elements).label).toBe("Save");
+  });
+
+  it("does not ask a use for what its component already has, and says when the component is gone", () => {
+    const { owner, component } = used();
+    expect(widgetProblems(owner, [owner, component])).toEqual([]);
+    const gone = widgetProblems(owner, [owner]).map((problem) => problem.message);
+    expect(gone).toContain("Primary1 in Page: is a use of a UI Component that is gone.");
+    // A button with no label of its own and no component to give it one still needs it.
+    expect(gone).toContain("Primary1 in Page: needs a label.");
+  });
+
+  it("is a use that can be moved, copied and given its own children like any widget", () => {
+    const { component } = used();
+    const holder = addComponentAt(screen("Page"), made("container"), null, 0);
+    const child = addWidget(holder.owner, "text", holder.widget.id);
+    expect(findWidget(child.owner.widgets, holder.widget.id)!.children).toHaveLength(1);
+    expect(duplicateWidget(child.owner, holder.widget.id).widget?.componentId).toBe(holder.widget.componentId);
+    expect(component.widget).toBe("button");
+  });
+
+  it("counts the classes of every component for the preview", () => {
+    const { owner, component } = used();
+    const classes = codeClasses({ ...project(), elements: [owner, { ...component, classes: "ring-2 rounded-xl" }] }, theme);
+    expect(classes).toContain("ring-2");
+    expect(classes).toContain("rounded-xl");
+  });
+});
+
+describe("folders in the List View", () => {
+  it("hold widgets, can be moved into and out of, and have nothing of their own to set or style", () => {
+    let owner = screen();
+    const folder = addWidget(owner, "folder");
+    owner = folder.owner;
+    const text = addWidget(owner, "text");
+    owner = text.owner;
+    expect(WIDGET_DEFS.folder.container).toBe(true);
+    expect(WIDGET_DEFS.folder.fields).toEqual([]);
+    expect(WIDGET_DEFS.folder.styleSupports).toEqual([]);
+    owner = moveWidget(owner, text.widget.id, folder.widget.id, 0);
+    expect(names(owner)).toEqual(["Folder1", "-Text1"]);
+    owner = moveWidget(owner, text.widget.id, null, 0);
+    expect(names(owner)).toEqual(["Text1", "Folder1"]);
+  });
+});
+
 describe("blocks that hold blocks", () => {
   it("finds a block that holds itself, directly or through others", () => {
     const a = block("A");
@@ -110,6 +279,7 @@ describe("what is wrong with the widgets", () => {
     expect(messages(withWidget("image", {}))).toEqual(["Image1 in Page: needs a source."]);
     expect(messages(withWidget("blockInstance", {}))).toEqual(["Block1 in Page: needs a block."]);
     expect(messages(withWidget("text", {}))).toEqual([]);
+    expect(messages(withWidget("folder", {}))).toEqual([]);
   });
   it("checks every expression, and the action and screen a widget points to", () => {
     expect(messages(withWidget("expression", { value: "Round(" }))[0]).toMatch(/Value does not read right/);

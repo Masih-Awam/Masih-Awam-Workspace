@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Database, Globe, Layers, Server, Upload, X } from "lucide-react";
+import { Database, Globe, Layers, Palette, Server, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,7 +21,7 @@ import { DatabaseForm } from "./DatabaseForm";
 import { ProjectIcon } from "./ProjectIcon";
 import { BrandLogo } from "./BrandLogo";
 
-const KIND_ICONS = { frontend: Globe, backend: Server, fullstack: Layers, database: Database } as const;
+const KIND_ICONS = { frontend: Globe, backend: Server, fullstack: Layers, database: Database, design: Palette } as const;
 
 interface Props {
   onCreate: (input: NewProjectInput) => void;
@@ -80,16 +80,18 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
     reader.readAsDataURL(file);
   };
 
-  const hasDatabase = kind !== null && kind !== "frontend";
-  // A Database project has no language or framework, so it skips the Stack step.
+  const hasDatabase = kind !== null && kind !== "frontend" && kind !== "design";
+  // A Database project has no language or framework, so it skips the Stack step, and so does a Design System.
   const steps =
-    kind === "database"
+    kind === "design"
+      ? (["Type", "Details"] as const)
+      : kind === "database"
       ? (["Type", "Database", "Details"] as const)
       : hasDatabase
         ? (["Type", "Stack", "Database", "Details"] as const)
         : (["Type", "Stack", "Details"] as const);
   // The engine stands in for the stack of a Database project.
-  const chosenStackId = kind === "database" ? database.engine : stackId;
+  const chosenStackId = kind === "database" ? database.engine : kind === "design" ? "tailwind" : stackId;
   const current = steps[step];
 
   const canContinue =

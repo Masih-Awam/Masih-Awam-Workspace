@@ -121,7 +121,10 @@ describe("factories", () => {
     const fe = createProject({ ...base, kind: "frontend" });
     const be = createProject({ ...base, kind: "backend", stackId: "go" });
     expect(fe.name).toBe("X");
+    // UI Components belong to a Design System, so a project with screens starts with none.
     expect(fe.elements.map((e) => e.name)).toEqual(["Home"]);
+    const ds = createProject({ ...base, kind: "design", stackId: "tailwind" });
+    expect(ds.elements.filter((e) => e.kind === "uiComponent").map((e) => e.name)).toEqual(["Container", "Folder", "Form", "Text", "Expression", "Image", "Button", "Link", "Input", "List", "If"]);
     expect(be.elements.map((e) => e.kind)).toEqual(["entityDiagram"]);
   });
 });
@@ -277,7 +280,7 @@ describe("diagram", () => {
 
 describe("seed", () => {
   it("includes one project of each kind", () => {
-    expect(seedProjects().map((p) => p.kind)).toEqual(["frontend", "backend", "fullstack", "database"]);
+    expect(seedProjects().map((p) => p.kind)).toEqual(["frontend", "backend", "fullstack", "database", "design"]);
   });
 });
 

@@ -7,6 +7,7 @@ import { simulatePublish } from "@/domain/publish";
 import { techLabel } from "@/domain/project";
 import { tabsFor } from "@/domain/tree";
 import { validateProject } from "@/domain/validate";
+import { isUiElement } from "@/domain/model";
 import { useLayout } from "@/lib/use-layout";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
@@ -14,7 +15,7 @@ import { CollapsedRail } from "./shell/CollapsedRail";
 import { useCollapsiblePanel } from "./shell/use-collapsible-panel";
 import { BottomPanel } from "./shell/BottomPanel";
 import { EditorArea } from "./shell/EditorArea";
-import { ElementTree } from "./shell/ElementTree";
+import { SideTreePanel } from "./shell/SideTreePanel";
 import { PropertiesPanel } from "./shell/PropertiesPanel";
 import { Toolbox } from "./shell/Toolbox";
 import { TopBar } from "./shell/TopBar";
@@ -28,6 +29,7 @@ export function StudioPage() {
   const enter = useStudioStore((state) => state.enter);
   const activeId = useStudioStore((state) => state.activeId);
   const showBottom = useStudioStore((state) => state.showBottom);
+  const setViewport = useStudioStore((state) => state.setViewport);
   const ready = useStudioStore((state) => state.projectId === projectId);
   const [publishLog, setPublishLog] = useState<string[]>([]);
   // On a tablet the side panels get what they need to show their tabs; the toolbox is collapsed on arrival.
@@ -41,6 +43,7 @@ export function StudioPage() {
 
   const kind = project?.kind;
   const activeElement = project?.elements.find((element) => element.id === activeId) ?? null;
+  const editingUi = isUiElement(activeElement);
   useEffect(() => {
     if (!kind) return;
     enter(projectId, tabsFor(kind)[0]);
@@ -53,6 +56,11 @@ export function StudioPage() {
       toolbox.ref.current?.collapse();
     }
   }, [activeElement?.kind, toolbox.collapsed, toolbox.ref]);
+
+  // A phone shows a Screen or Block at phone width.
+  useEffect(() => {
+    if (editingUi && layout === "mobile") setViewport("mobile");
+  }, [editingUi, activeId, layout, setViewport]);
 
   // The store says whether the bottom panel should be open (Publish opens it); keep the panel in step.
   useEffect(() => {
@@ -133,7 +141,7 @@ export function StudioPage() {
                 ) : (
                   <ResizablePanelGroup orientation="vertical">
                     <ResizablePanel defaultSize="55%" minSize="25%">
-                      <ElementTree project={project} issues={issues} onCollapse={side.collapse} />
+                      <SideTreePanel project={project} issues={issues} onCollapse={side.collapse} />
                     </ResizablePanel>
                     <ResizableHandle />
                     <ResizablePanel

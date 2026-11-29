@@ -1,19 +1,23 @@
 import { useState, type DragEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, PanelLeftClose, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, FolderPlus, Trash2 } from "lucide-react";
+import { InlineNameInput } from "@/components/inline-name-input";
 import { Button } from "@/components/ui/button";
-import type { UiElement, Widget, WidgetType } from "@/domain/model";
+import type { UiElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import { WIDGET_DEFS, findWidget, widgetPath } from "@/domain/widgets";
+import { WIDGET_DEFS, patchWidget, widgetPath } from "@/domain/widgets";
 import { cn } from "@/lib/utils";
+import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
-import { WIDGET_DRAG_TYPE, WIDGET_MOVE_TYPE, useWidgetActions } from "./use-widget-actions";
+import { WIDGET_MOVE_TYPE, isWidgetDrag, useWidgetActions } from "./use-widget-actions";
 import { WIDGET_ICONS } from "./widget-style";
 
 /** A hierarchical List View for choosing, moving, and removing widgets in a Screen or Block. */
-export function WidgetTree({ project, owner, onClose, onSelect }: { project: Project; owner: UiElement; onClose?: () => void; onSelect?: () => void }) {
+export function WidgetTree({ project, owner }: { project: Project; owner: UiElement }) {
   const selectedId = useStudioStore((state) => state.selectedNodeId);
   const select = useStudioStore((state) => state.selectNode);
-  const { addAt, remove, nudge, move } = useWidgetActions(project, owner);
+  const { add, place, remove, nudge } = useWidgetActions(project, owner);
+  const updateElement = useProjectsStore((state) => state.updateElement);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const visibleCollapsedIds = new Set(collapsedIds);
@@ -22,26 +26,14 @@ export function WidgetTree({ project, owner, onClose, onSelect }: { project: Pro
   }
 
   const acceptDrop = (event: DragEvent) => {
-    const types = event.dataTransfer.types;
-    if (types.includes(WIDGET_DRAG_TYPE) || types.includes(WIDGET_MOVE_TYPE)) event.preventDefault();
+    if (isWidgetDrag(event.dataTransfer)) event.preventDefault();
   };
 
   const placeDrop = (event: DragEvent, parentId: string | null, index: number) => {
     event.preventDefault();
     event.stopPropagation();
     setDropTarget(null);
-    const type = event.dataTransfer.getData(WIDGET_DRAG_TYPE) as WidgetType;
-    if (type && WIDGET_DEFS[type]) {
-      addAt(type, parentId, index);
-      return;
-    }
-    const movingId = event.dataTransfer.getData(WIDGET_MOVE_TYPE);
-    if (!movingId) return;
-    const siblings = parentId ? findWidget(owner.widgets, parentId)?.children ?? [] : owner.widgets;
-    const withoutMoving = siblings.filter((widget) => widget.id !== movingId);
-    const movingIndex = siblings.findIndex((widget) => widget.id === movingId);
-    const adjustedIndex = movingIndex >= 0 && movingIndex < index ? index - 1 : index;
-    move(movingId, parentId, Math.max(0, Math.min(adjustedIndex, withoutMoving.length)));
+    place(event.dataTransfer, parentId, index);
   };
 
   const placeInto = (event: DragEvent, parent: Widget) => {
@@ -104,13 +96,26 @@ export function WidgetTree({ project, owner, onClose, onSelect }: { project: Pro
                   {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
                 </button>
               ) : <span className="size-6 shrink-0" />}
+              {renamingId === widget.id ? (
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5">
+                  <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <InlineNameInput
+                    value={widget.name}
+                    label={`Rename ${widget.name}`}
+                    className="h-6 min-w-0 flex-1 px-1.5 text-sm"
+                    onCommit={(name) => {
+                      updateElement<UiElement>(project.id, owner.id, (current) => patchWidget(current, widget.id, { name }));
+                      setRenamingId(null);
+                    }}
+                    onCancel={() => setRenamingId(null)}
+                  />
+                </span>
+              ) : (
               <button
                 type="button"
                 aria-pressed={selected}
-                onClick={() => {
-                  onSelect?.();
-                  select(widget.id);
-                }}
+                onClick={() => select(widget.id)}
+                onDoubleClick={() => setRenamingId(widget.id)}
                 onKeyDown={(event) => {
                   if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
                   event.preventDefault();
@@ -122,6 +127,7 @@ export function WidgetTree({ project, owner, onClose, onSelect }: { project: Pro
                 <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="min-w-0 truncate">{widget.name}</span>
               </button>
+              )}
               <span className="flex shrink-0 opacity-100 sm:opacity-0 sm:group-focus-within/row:opacity-100 sm:group-hover/row:opacity-100">
                 <Button variant="ghost" size="icon-xs" aria-label={`Move ${widget.name} up`} disabled={index === 0} onClick={() => nudge(widget.id, -1)}>
                   <ArrowUp className="size-3.5" />
@@ -154,16 +160,16 @@ export function WidgetTree({ project, owner, onClose, onSelect }: { project: Pro
 
   return (
     <section aria-label="List View" className="flex h-full min-h-0 flex-col" onDragOver={acceptDrop} onDrop={rootDrop}>
-      <div className="flex items-center justify-between px-2 pb-1">
-        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">List View</h3>
-        {onClose && <Button variant="ghost" size="icon-xs" aria-label="Close List View" onClick={onClose}><PanelLeftClose className="size-4" /></Button>}
+      <div className="flex items-center px-2 pb-1">
+        <Button type="button" variant="ghost" size="xs" onClick={() => setRenamingId(add("folder"))}>
+          <FolderPlus className="size-3.5" /> New folder
+        </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2">
         {owner.widgets.length === 0 ? (
-          <p className="px-2 py-3 text-xs text-muted-foreground">This {owner.kind === "screen" ? "Screen" : "Block"} is empty. Use Add block to get started.</p>
+          <p className="px-2 py-3 text-xs text-muted-foreground">This {owner.kind === "screen" ? "Screen" : "Block"} is empty. Pick a widget from the Toolbox to get started.</p>
         ) : renderRows(owner.widgets, null)}
       </div>
-      {owner.widgets.length > 0 && <div className="border-t px-2 pt-1 text-[10px] text-muted-foreground">Alt + ↑ / ↓ moves the selected widget.</div>}
     </section>
   );
 }
