@@ -6,7 +6,7 @@ import type { BlockElement, ClientActionElement, Parameter, ScreenElement, Struc
 import type { Project } from "../../src/domain/project";
 import { isShown, listItemType, listRows, previewScope, showValue, withItem } from "../../src/domain/preview";
 import { createProject } from "../../src/domain/factories";
-import { WIDGET_DEFS, addWidget, blockReaches, blockUses, createWidget, findWidget, instanceHandler, instanceInput, moveWidget, nudgeWidget, patchWidget, removeWidget, walkWidgets, widgetPath, widgetProblems } from "../../src/domain/widgets";
+import { WIDGET_DEFS, addWidget, addWidgetAt, blockReaches, blockUses, createWidget, findWidget, instanceHandler, instanceInput, moveWidget, nudgeWidget, patchWidget, removeWidget, walkWidgets, widgetPath, widgetProblems } from "../../src/domain/widgets";
 
 const screen = (name = "Home") => buildElement("screen", name) as ScreenElement;
 const block = (name = "Header") => buildElement("block", name) as BlockElement;
@@ -28,6 +28,17 @@ describe("the tree of widgets", () => {
     expect(WIDGET_DEFS.text.container).toBe(false);
     // Names are unique across the whole tree, however deep.
     expect(names(addWidget(owner, "text", a.widget.id).owner)).toContain("-Text2");
+  });
+  it("inserts at a chosen position at the root or inside a container", () => {
+    const first = addWidget(screen(), "text");
+    const second = addWidget(first.owner, "button");
+    const last = addWidgetAt(second.owner, "image", null, 1);
+    expect(last.owner.widgets.map((widget) => widget.type)).toEqual(["text", "image", "button"]);
+
+    const container = addWidget(last.owner, "container");
+    const nestedFirst = addWidget(container.owner, "text", container.widget.id);
+    const nestedLast = addWidgetAt(nestedFirst.owner, "button", container.widget.id, 0);
+    expect(findWidget(nestedLast.owner.widgets, container.widget.id)?.children.map((widget) => widget.type)).toEqual(["button", "text"]);
   });
   it("finds, patches and removes a widget at any depth", () => {
     let owner = screen();
@@ -56,6 +67,14 @@ describe("the tree of widgets", () => {
     expect(moveWidget(owner, first.widget.id, first.widget.id, 0)).toBe(owner);
     expect(moveWidget(owner, first.widget.id, second.widget.id, 0)).toBe(owner);
     expect(moveWidget(owner, button.widget.id, text.widget.id, 0)).toBe(owner);
+  });
+  it("uses the post-removal sibling position when moving within the same parent", () => {
+    const first = addWidget(screen(), "text");
+    const second = addWidget(first.owner, "button");
+    const third = addWidget(second.owner, "image");
+    expect(third.owner.widgets.map((widget) => widget.type)).toEqual(["text", "button", "image"]);
+    expect(moveWidget(third.owner, first.widget.id, null, 2).widgets.map((widget) => widget.type)).toEqual(["button", "image", "text"]);
+    expect(moveWidget(third.owner, third.widget.id, null, 0).widgets.map((widget) => widget.type)).toEqual(["image", "text", "button"]);
   });
 });
 

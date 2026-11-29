@@ -210,6 +210,13 @@ export function addWidget<T extends UiElement>(owner: T, type: WidgetType, intoI
   return { owner: { ...owner, widgets: insertAfter(owner.widgets, target.id, widget) }, widget };
 }
 
+/** Inserts a new widget at an exact sibling position, or at the end of a container when `index` is omitted. */
+export function addWidgetAt<T extends UiElement>(owner: T, type: WidgetType, parentId: string | null, index: number): { owner: T; widget: Widget } {
+  const widget = createWidget(type, owner.widgets);
+  const widgets = insertAt(owner.widgets, parentId, widget, index);
+  return { owner: { ...owner, widgets }, widget };
+}
+
 function insertAfter(widgets: readonly Widget[], id: string, widget: Widget): Widget[] {
   return widgets.flatMap((entry) => (entry.id === id ? [entry, widget] : [{ ...entry, children: insertAfter(entry.children, id, widget) }]));
 }
@@ -235,12 +242,18 @@ export function moveWidget<T extends UiElement>(owner: T, id: string, intoId: st
   const into = intoId ? findWidget(owner.widgets, intoId) : undefined;
   if (intoId && (!into || !WIDGET_DEFS[into.type].container || findWidget(moving.children, intoId) || intoId === id)) return owner;
   const without = mapWidgets(owner.widgets, (entry) => (entry.id === id ? null : entry));
-  const place = (list: readonly Widget[]): Widget[] => {
+  return { ...owner, widgets: insertAt(without, intoId, moving, index) };
+}
+
+function insertAt(widgets: readonly Widget[], parentId: string | null, widget: Widget, index: number): Widget[] {
+  const place = (list: readonly Widget[]) => {
     const at = Math.max(0, Math.min(index, list.length));
-    return [...list.slice(0, at), moving, ...list.slice(at)];
+    return [...list.slice(0, at), widget, ...list.slice(at)];
   };
-  const widgets = into ? mapWidgets(without, (entry) => (entry.id === into.id ? { ...entry, children: place(entry.children) } : entry)) : place(without);
-  return { ...owner, widgets };
+  if (!parentId) return place(widgets);
+  const parent = findWidget(widgets, parentId);
+  if (!parent || !WIDGET_DEFS[parent.type].container) return [...widgets];
+  return mapWidgets(widgets, (entry) => (entry.id === parentId ? { ...entry, children: place(entry.children) } : entry));
 }
 
 /** Moves a widget one place up or down among its siblings. */

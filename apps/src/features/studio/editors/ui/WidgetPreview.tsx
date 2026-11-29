@@ -1,4 +1,5 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { Plus, SquareArrowOutUpRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -30,7 +31,14 @@ interface Context {
   projects: readonly Project[];
   owner: UiElement;
   selectedId: string | null;
+  mode: "edit" | "preview";
+  editingTextId: string | null;
+  canEditContent: boolean;
   select: (id: string) => void;
+  startEditingText: (id: string) => void;
+  changeText: (id: string, text: string) => void;
+  finishEditingText: () => void;
+  insertAt: (parentId: string | null, index: number) => void;
   run: (actionId: string | undefined) => void;
   open: (elementId: string | undefined) => void;
 }
@@ -41,11 +49,13 @@ function Frame({ widget, scope, ctx, children }: { widget: Widget; scope: Scope;
     <div
       data-widget={widget.type}
       onClick={(event) => {
+        if (ctx.mode === "preview") return;
         event.stopPropagation();
+        if (ctx.editingTextId && ctx.editingTextId !== widget.id) ctx.finishEditingText();
         ctx.select(widget.id);
       }}
       title={shown ? undefined : "Hidden when the page runs: its Visible expression is false."}
-      className={cn("relative cursor-pointer rounded-md outline-offset-2 hover:outline hover:outline-1 hover:outline-ring/60", ctx.selectedId === widget.id && "outline outline-2 outline-ring", !shown && "opacity-40")}
+      className={cn("relative rounded-md outline-offset-2", ctx.mode === "edit" && "cursor-pointer hover:outline hover:outline-1 hover:outline-ring/60", ctx.mode === "edit" && ctx.selectedId === widget.id && "outline outline-2 outline-ring", !shown && "opacity-40")}
     >
       {children}
     </div>
@@ -57,13 +67,99 @@ function Value({ expression, scope, className }: { expression: string; scope: Sc
   return <span className={cn(className, shown.failed && "text-destructive")}>{shown.text}</span>;
 }
 
+function InlineTextEditor({ widget, ctx }: { widget: Widget; ctx: Context }) {
+  const [initialText] = useState(widget.props.text ?? "");
+  const [text, setText] = useState(initialText);
+  const style = TEXT_STYLE[widget.props.style] ?? TEXT_STYLE.body;
+  return (
+    <textarea
+      autoFocus
+      aria-label={`Edit ${widget.name} text`}
+      rows={Math.max(2, text.split("\n").length)}
+      value={text}
+      onClick={(event) => event.stopPropagation()}
+      onChange={(event) => {
+        setText(event.target.value);
+        ctx.changeText(widget.id, event.target.value);
+      }}
+      onBlur={ctx.finishEditingText}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          ctx.changeText(widget.id, initialText);
+          ctx.finishEditingText();
+        } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault();
+          event.currentTarget.blur();
+        }
+      }}
+      className={cn("w-full resize-y rounded-sm border border-primary/40 bg-background px-1 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring", style)}
+    />
+  );
+}
+
+function InsertPoint({ ctx, parentId, index, first = false }: { ctx: Context; parentId: string | null; index: number; first?: boolean }) {
+  if (ctx.mode !== "edit" || !ctx.canEditContent) return null;
+  return (
+    <div className="group/insert flex items-center gap-2 py-0.5">
+      <span className="h-px flex-1 bg-border" />
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        aria-label={first ? "Add first block" : "Add block here"}
+        onClick={() => ctx.insertAt(parentId, index)}
+        className="text-muted-foreground sm:opacity-50 sm:group-hover/insert:opacity-100 sm:focus-visible:opacity-100"
+      >
+        <Plus className="size-3.5" />
+        <span>Add block</span>
+      </Button>
+      <span className="h-px flex-1 bg-border" />
+    </div>
+  );
+}
+
+function WidgetList({
+  widgets,
+  parentId,
+  scope,
+  ctx,
+  depth,
+  allowInsert = true,
+}: {
+  widgets: Widget[];
+  parentId: string | null;
+  scope: Scope;
+  ctx: Context;
+  depth: number;
+  allowInsert?: boolean;
+}) {
+  if (widgets.length === 0) {
+    return ctx.mode === "edit" && allowInsert && ctx.canEditContent
+      ? <InsertPoint ctx={ctx} parentId={parentId} index={0} first />
+      : <Empty>No blocks yet</Empty>;
+  }
+  return (
+    <div className="grid gap-1">
+      {widgets.map((widget, index) => (
+        <div key={widget.id}>
+          {allowInsert && <InsertPoint ctx={ctx} parentId={parentId} index={index} first={index === 0} />}
+          <Node widget={widget} scope={scope} ctx={ctx} depth={depth} />
+          {allowInsert && <InsertPoint ctx={ctx} parentId={parentId} index={index + 1} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Node({ widget, scope, ctx, depth }: { widget: Widget; scope: Scope; ctx: Context; depth: number }) {
   const p = widget.props;
-  const children = (inner: Scope = scope) => widget.children.map((child) => <Node key={child.id} widget={child} scope={inner} ctx={ctx} depth={depth} />);
+  const children = (inner: Scope = scope, allowInsert = true) => <WidgetList widgets={widget.children} parentId={widget.id} scope={inner} ctx={ctx} depth={depth} allowInsert={allowInsert} />;
   let body: ReactNode;
   switch (widget.type) {
     case "container":
-      body = <div className={cn("flex gap-3 p-1", p.layout === "row" ? "flex-row flex-wrap items-start" : "flex-col")}>{children()}{widget.children.length === 0 && <Empty>Container</Empty>}</div>;
+      body = <div className={cn("p-1", p.layout === "row" ? "[&>div]:flex [&>div]:flex-wrap [&>div]:items-start [&>div]:gap-3" : "")}>{children()}</div>;
       break;
     case "form":
       body = (
@@ -75,12 +171,20 @@ function Node({ widget, scope, ctx, depth }: { widget: Widget; scope: Scope; ctx
           }}
         >
           {children()}
-          {widget.children.length === 0 && <Empty>Form</Empty>}
         </form>
       );
       break;
     case "text":
-      body = <p className={TEXT_STYLE[p.style] ?? TEXT_STYLE.body}>{p.text}</p>;
+      body = ctx.mode === "edit" && ctx.canEditContent && ctx.editingTextId === widget.id ? (
+        <InlineTextEditor widget={widget} ctx={ctx} />
+      ) : (
+        <p
+          className={TEXT_STYLE[p.style] ?? TEXT_STYLE.body}
+          onClick={() => ctx.mode === "edit" && ctx.canEditContent && ctx.startEditingText(widget.id)}
+        >
+          {p.text}
+        </p>
+      );
       break;
     case "expression":
       body = p.value ? <Value expression={p.value} scope={scope} className={TEXT_STYLE[p.style] ?? TEXT_STYLE.body} /> : <Empty>Expression</Empty>;
@@ -98,9 +202,10 @@ function Node({ widget, scope, ctx, depth }: { widget: Widget; scope: Scope; ctx
           variant={p.variant === "outline" ? "outline" : "default"}
           disabled={!isShown(p.enabled, scope)}
           onClick={(event) => {
-            event.stopPropagation();
-            ctx.select(widget.id);
-            ctx.run(p.onClick);
+            if (ctx.mode === "preview") {
+              event.stopPropagation();
+              ctx.run(p.onClick);
+            }
           }}
         >
           {p.label}
@@ -113,9 +218,10 @@ function Node({ widget, scope, ctx, depth }: { widget: Widget; scope: Scope; ctx
           type="button"
           className="text-sm text-primary underline underline-offset-4"
           onClick={(event) => {
-            event.stopPropagation();
-            ctx.select(widget.id);
-            ctx.open(p.screenId);
+            if (ctx.mode === "preview") {
+              event.stopPropagation();
+              ctx.open(p.screenId);
+            }
           }}
         >
           {p.label}
@@ -140,7 +246,7 @@ function Node({ widget, scope, ctx, depth }: { widget: Widget; scope: Scope; ctx
             rows.map((row, index) => (
               <div key={index} className="grid gap-2 rounded-md border bg-card/50 p-2">
                 {sample && <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Sample row</span>}
-                {children(withItem(scope, row, index))}
+                {children(withItem(scope, row, index), index === 0)}
               </div>
             ))
           )}
@@ -183,10 +289,19 @@ function Node({ widget, scope, ctx, depth }: { widget: Widget; scope: Scope; ctx
         <div className="rounded-md border border-dashed p-2">
           <span className="mb-1 block text-[10px] tracking-wide text-muted-foreground uppercase">Block · {block.name}</span>
           <div className="grid gap-3">
-            {block.widgets.map((child) => (
-              <Node key={child.id} widget={child} scope={own} ctx={{ ...ctx, owner: block, selectedId: null, select: () => ctx.select(widget.id) }} depth={depth + 1} />
-            ))}
-            {block.widgets.length === 0 && <Empty>This block has no widgets yet</Empty>}
+            <WidgetList
+              widgets={block.widgets}
+              parentId={null}
+              scope={own}
+              ctx={{ ...ctx, owner: block, selectedId: null, canEditContent: false, insertAt: () => {}, select: () => ctx.select(widget.id) }}
+              depth={depth + 1}
+              allowInsert={false}
+            />
+            {ctx.mode === "edit" && ctx.selectedId === widget.id && (
+              <Button type="button" variant="outline" size="xs" onClick={(event) => { event.stopPropagation(); ctx.open(block.id); }}>
+                <SquareArrowOutUpRight className="size-3.5" /> Edit source
+              </Button>
+            )}
           </div>
         </div>
       );
@@ -204,7 +319,25 @@ function Empty({ children }: { children: ReactNode }) {
  * What a screen or block looks like, drawn from its widgets with the values everything starts with. Click a widget to
  * select it. A button runs the Client Action it points to, in the Debugger, and a link opens the screen it points to.
  */
-export function WidgetPreview({ project, owner }: { project: Project; owner: UiElement }) {
+export function WidgetPreview({
+  project,
+  owner,
+  mode,
+  editingTextId,
+  onStartEditingText,
+  onChangeText,
+  onFinishEditingText,
+  onInsertAt,
+}: {
+  project: Project;
+  owner: UiElement;
+  mode: "edit" | "preview";
+  editingTextId: string | null;
+  onStartEditingText: (id: string) => void;
+  onChangeText: (id: string, text: string) => void;
+  onFinishEditingText: () => void;
+  onInsertAt: (parentId: string | null, index: number) => void;
+}) {
   const projects = useProjectsStore((state) => state.projects);
   const selectedId = useStudioStore((state) => state.selectedNodeId);
   const select = useStudioStore((state) => state.selectNode);
@@ -216,7 +349,14 @@ export function WidgetPreview({ project, owner }: { project: Project; owner: UiE
     projects,
     owner,
     selectedId,
+    mode,
+    editingTextId,
+    canEditContent: true,
     select,
+    startEditingText: onStartEditingText,
+    changeText: onChangeText,
+    finishEditingText: onFinishEditingText,
+    insertAt: onInsertAt,
     run: (actionId) => {
       const action = project.elements.find((element) => element.kind === "clientAction" && element.id === actionId);
       if (action?.kind === "clientAction" && !running) void startRun(project, action);
@@ -226,12 +366,15 @@ export function WidgetPreview({ project, owner }: { project: Project; owner: UiE
     },
   };
   return (
-    <div className="min-h-0 flex-1 overflow-auto bg-muted/20 p-4" onClick={() => select(null)}>
-      <div className={cn("mx-auto grid max-w-3xl gap-3 rounded-lg border bg-background p-4 shadow-xs", owner.widgets.length === 0 && "place-items-center py-16")}>
+    <div className="min-h-0 flex-1 overflow-auto bg-muted/20 p-4" onClick={() => { if (mode === "edit") { select(null); onFinishEditingText(); } }}>
+      <div className={cn("mx-auto max-w-3xl rounded-lg border bg-background p-4 shadow-xs", owner.widgets.length === 0 && "min-h-56")}>
         {owner.widgets.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Add widgets from the toolbox to see {owner.kind === "screen" ? "the screen" : "the block"} here.</p>
+          <div className="grid min-h-52 place-content-center gap-2 text-center">
+            <p className="text-sm text-muted-foreground">This {owner.kind === "screen" ? "Screen" : "Block"} is empty.</p>
+            {mode === "edit" && <Button type="button" variant="outline" onClick={() => onInsertAt(null, 0)}><Plus /> Add block</Button>}
+          </div>
         ) : (
-          owner.widgets.map((widget) => <Node key={widget.id} widget={widget} scope={scope} ctx={ctx} depth={0} />)
+          <WidgetList widgets={owner.widgets} parentId={null} scope={scope} ctx={ctx} depth={0} />
         )}
       </div>
     </div>

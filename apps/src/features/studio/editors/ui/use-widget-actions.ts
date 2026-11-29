@@ -1,4 +1,4 @@
-import { addWidget, moveWidget, nudgeWidget, removeWidget, WIDGET_DEFS } from "@/domain/widgets";
+import { addWidget, addWidgetAt, moveWidget, nudgeWidget, patchWidget, removeWidget, WIDGET_DEFS } from "@/domain/widgets";
 import type { UiElement, WidgetType } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { useProjectsStore } from "@/store/projects-store";
@@ -22,6 +22,26 @@ export function useWidgetActions(project: Project, owner: UiElement) {
         const result = addWidget(current, type, into);
         created = result.widget.id;
         return result.owner;
+      });
+      select(created);
+    },
+    /** Adds at an exact sibling position, as used by the canvas inserter and List View. */
+    addAt: (type: WidgetType, parentId: string | null, index: number) => {
+      let created = "";
+      change((current) => {
+        const result = addWidgetAt(current, type, parentId, index);
+        created = result.widget.id;
+        return result.owner;
+      });
+      select(created);
+    },
+    /** Adds an instance of an existing Block at an exact sibling position. */
+    addBlock: (blockId: string, parentId: string | null, index: number) => {
+      let created = "";
+      change((current) => {
+        const result = addWidgetAt(current, "blockInstance", parentId, index);
+        created = result.widget.id;
+        return patchWidget(result.owner, created, { props: { blockId } });
       });
       select(created);
     },

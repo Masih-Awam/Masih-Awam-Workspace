@@ -90,6 +90,11 @@ export function WidgetProperties({ project, owner, widget }: { project: Project;
           {control(field)}
         </div>
       ))}
+      {widget.type === "blockInstance" && widget.props.blockId && !chosenBlock && (
+        <p role="status" className="border-b px-3 py-2 text-xs text-muted-foreground">
+          This Block source is missing. Choose another source above or remove this instance from List View.
+        </p>
+      )}
       {chosenBlock && chosenBlock.inputs.length > 0 && (
         <div className="grid gap-2 border-b px-3 py-2">
           <div className="flex items-center gap-1 text-sm font-medium">
