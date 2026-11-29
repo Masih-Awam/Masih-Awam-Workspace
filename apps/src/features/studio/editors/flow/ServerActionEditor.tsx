@@ -13,6 +13,10 @@ import { FlowCanvas } from "./FlowCanvas";
 /** The flow of a Server or Repository Action, or of an External Service. Its parameters and variables live under it in the tree. */
 export function ServerActionEditor({ project, element }: { project: Project; element: FlowElement }) {
   const running = useStudioStore((state) => state.debugRunning);
+  const roleId = useStudioStore((state) => state.debugRoleId);
+  const setRole = useStudioStore((state) => state.setDebugRole);
+  const roles = element.kind === "serverAction" ? project.elements.filter((entry) => entry.kind === "role") : [];
+  const selectedRole = roles.find((entry) => entry.id === roleId);
   const [chosenId, setChosenId] = useState<string>();
   // A service is run on its own, one operation at a time, so there is one to choose beside Run.
   const operations = element.kind === "externalService" ? element.operations : [];
@@ -23,6 +27,17 @@ export function ServerActionEditor({ project, element }: { project: Project; ele
       <div className="flex items-center gap-3 border-b px-3 py-1.5">
         <EditableTitle projectId={project.id} elementId={element.id} name={element.name} className="text-sm" />
         <div className="ml-auto flex items-center gap-1.5">
+          {roles.length > 0 && !running && (
+            <Select value={selectedRole?.id ?? "none"} onValueChange={(value) => setRole(value === "none" ? null : value)}>
+              <SelectTrigger size="sm" className="h-6 w-36 text-xs" aria-label="Run as role">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Run as: No role</SelectItem>
+                {roles.map((role) => <SelectItem key={role.id} value={role.id}>Run as: {role.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
           {operation && !running && (
             <Select value={operation.id} onValueChange={setChosenId}>
               <SelectTrigger size="sm" className="h-6 w-32 text-xs" aria-label="Operation to run">

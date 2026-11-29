@@ -1,6 +1,6 @@
 import { setTrackTimes } from "./audit";
 import { createAttribute } from "./attributes";
-import { newServerActionFlow, newServiceFlow } from "./flow";
+import { newServerActionFlow, newServiceFlow, withDefaultExceptionHandler } from "./flow";
 import { defaultFrameworkId, frameworksFor } from "./stacks";
 import { createId, uniqueName } from "./ids";
 import { defaultAuth, defaultTls } from "./services";
@@ -35,7 +35,7 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
     locals: [],
     ...newServerActionFlow(),
   }),
-  repositoryAction: (id, name) => ({
+  repositoryAction: (id, name) => withDefaultExceptionHandler({
     id,
     name,
     kind: "repositoryAction",
@@ -45,11 +45,10 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
     ...newServerActionFlow(),
   }),
   clientAction: (id, name) => ({ id, name, kind: "clientAction" }),
-  // Starts as Start and End only: the protocol node is dragged in from the toolbox.
-  externalService: (id, name) => ({ id, name, kind: "externalService", protocol: "rest", tls: defaultTls(), auth: defaultAuth(), address: "https://", operations: [], inputs: [], outputs: [], locals: [], ...newServiceFlow() }),
-  exposedService: (id, name) => ({ id, name, kind: "exposedService", protocol: "rest", tls: defaultTls(), address: "/api", operations: [] }),
+  // The protocol node is dragged in from the toolbox.
+  externalService: (id, name) => ({ id, name, kind: "externalService", protocol: "rest", tls: defaultTls(), auth: defaultAuth(), headers: [], cookies: [], address: "https://", operations: [], inputs: [], outputs: [], locals: [], ...newServiceFlow() }),
+  exposedService: (id, name) => ({ id, name, kind: "exposedService", protocol: "rest", auth: defaultAuth(), address: "/api", operations: [] }),
   role: (id, name) => ({ id, name, kind: "role" }),
-  exception: (id, name) => ({ id, name, kind: "exception" }),
   screen: (id, name) => ({ id, name, kind: "screen" }),
   block: (id, name) => ({ id, name, kind: "block" }),
   timer: (id, name) => ({

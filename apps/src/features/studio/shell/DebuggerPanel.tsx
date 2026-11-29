@@ -13,9 +13,10 @@ const LEVEL_STYLE: Record<RunLevel, string> = {
   log: "font-medium text-sky-700 dark:text-sky-300",
   http: "text-violet-700 dark:text-violet-300",
   error: "font-medium text-destructive",
+  response: "font-medium text-emerald-700 dark:text-emerald-300",
 };
 
-const LEVEL_TAG: Record<RunLevel, string> = { step: "step", info: "info", log: "log", http: "http", error: "error" };
+const LEVEL_TAG: Record<RunLevel, string> = { step: "step", info: "info", log: "log", http: "http", error: "error", response: "response" };
 
 /**
  * What a run writes: each step, the Log Message nodes, the calls it makes and what they answer, and how it ended.
@@ -50,7 +51,7 @@ export function DebuggerPanel({ project, showRun = false }: { project: Project; 
         <ol className="min-h-0 flex-1 overflow-y-auto font-mono text-xs" aria-label="Run log">
           {lines.map((line, index) => (
             <li key={index} className={cn("py-0.5", LEVEL_STYLE[line.level])} style={{ paddingLeft: `${line.depth * 16}px` }}>
-              <span className="mr-2 inline-block w-10 text-[10px] uppercase opacity-60">{LEVEL_TAG[line.level]}</span>
+              <span className="mr-2 inline-block w-10 text-[10px] uppercase opacity-60">{line.severity ?? LEVEL_TAG[line.level]}</span>
               {line.text}
               {line.detail && <pre className="mt-0.5 ml-12 overflow-x-auto rounded border bg-muted/40 p-2 text-[11px] whitespace-pre-wrap text-foreground/80">{line.detail}</pre>}
             </li>

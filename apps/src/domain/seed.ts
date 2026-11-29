@@ -1,3 +1,4 @@
+import { withDefaultExceptionHandler } from "./flow";
 import { addRecord, createAttribute, patchRecordName, patchRecordValue } from "./attributes";
 import { setTrackTimes } from "./audit";
 import { setDeleteMode } from "./delete-mode";
@@ -9,6 +10,7 @@ import {
   createInvoiceRepository,
   createOverdueRemindersAction,
   createSendReminderEmailAction,
+  withInvoiceFinanceApproval,
 } from "./invoice-workflows";
 import type {
   Attribute,
@@ -186,12 +188,11 @@ function dataModel(): DataModel {
 }
 
 function serverSide(invoice: EntityElement, extra: ModelElement[]): ModelElement[] {
-  const approvalRequired = buildElement("exception", "ApprovalRequired");
   const approvalLimit = variable("siteProperty", "ApprovalLimit", "5000", "currency");
   const structures = createInvoiceStructures(invoice, approvalLimit.id);
   const repository = createInvoiceRepository(invoice, structures);
   const getInvoices = createGetInvoicesAction(repository, structures.summary);
-  const approve = createApproveInvoiceAction(structures.request, approvalRequired.id, repository);
+  const approve = createApproveInvoiceAction(structures.request, repository);
   const reminders = createOverdueRemindersAction(repository);
 
   const operation = (
@@ -236,7 +237,6 @@ function serverSide(invoice: EntityElement, extra: ModelElement[]): ModelElement
     reminders,
     api,
     timer,
-    approvalRequired,
     ...elements("role", ["Finance"]),
     approvalLimit,
     ...extra,
@@ -292,7 +292,6 @@ export function seedProjects(): Project[] {
         ...elements("block", ["Header"]),
         ...elements("clientAction", ["LoadInvoices", "ApproveInvoice"]),
         ...elements("role", ["Customer", "Finance"]),
-        ...elements("exception", ["InvoiceNotFound"]),
         ...pagingElements(),
       ],
     },
@@ -306,7 +305,7 @@ export function seedProjects(): Project[] {
       colorId: "blue",
       database: POSTGRES_SEED,
       updatedAt: now - 86_400_000,
-      elements: [...backendElements, ...serverSide(backendInvoice, [])],
+      elements: withInvoiceFinanceApproval([...backendElements, ...serverSide(backendInvoice, [])]).map((element) => element.kind === "repositoryAction" || element.kind === "externalService" ? withDefaultExceptionHandler(element) : element),
     },
     {
       id: "invoice-suite",

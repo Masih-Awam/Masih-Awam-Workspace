@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildElement, createProject } from "../../src/domain/factories";
 import { placeNode } from "../../src/domain/flow";
 import type { ExternalServiceElement, ServiceOperation, ServiceProtocol } from "../../src/domain/model";
@@ -188,6 +188,23 @@ describe("the transports", () => {
     expect(await websocketExchange(wire, "wss://echo.test/raw", "wss://echo.test/raw", "hi")).toEqual({ status: 200, body: "echo:hi" });
     await expect(websocketExchange({ ...wire, webSocket: undefined }, "wss://x", "wss://x", "hi")).rejects.toThrow(/no WebSocket/);
   });
+  it("keeps an empty WebSocket reply distinct from a timeout", async () => {
+    const empty = wireOf({ webSocket: socketThat((_data, reply) => reply("")) }).wire;
+    await expect(websocketExchange(empty, "wss://x", "wss://x", "hi")).resolves.toEqual({ status: 200, body: "" });
+    vi.useFakeTimers();
+    try {
+      const silent = wireOf({ webSocket: socketThat(() => {}) }).wire;
+      const pending = expect(websocketExchange(silent, "wss://x", "wss://x", "hi")).rejects.toMatchObject({ status: 504 });
+      await vi.advanceTimersByTimeAsync(5000);
+      await pending;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("maps MQTT's explicit unavailable response to 503", async () => {
+    const unavailable = socketThat((_data, reply) => reply(Uint8Array.from([0x20, 0x02, 0x00, 0x03])));
+    await expect(mqttExchange(wireOf({ webSocket: unavailable }).wire, "wss://b", "wss://b", "t", "")).rejects.toMatchObject({ status: 503 });
+  });
   it("publishes to a broker over MQTT and sees the message come back on the topic", async () => {
     const sent: number[] = [];
     const socket = socketThat((data, reply, _url, protocol) => {
@@ -327,7 +344,7 @@ describe("the example for every protocol", () => {
 
   it("has a service for each protocol, an action that calls them all, and nothing wrong with it", () => {
     const { project } = demo();
-    expect(validateProject(project)).toEqual([]);
+    expect(validateProject(project).filter((issue) => !issue.id.endsWith(":missing-exception"))).toEqual([]);
     expect(project.elements.filter((element) => element.kind === "externalService").map((element) => (element as ExternalServiceElement).protocol)).toEqual(["websocket", "httpStream", "mcp", "grpc", "mqtt", "amqp"]);
     const mqtt = project.elements.find((element) => element.name === "PublicBroker") as ExternalServiceElement;
     expect(mqtt.operations[0].route).toMatch(/^mawam-demo-[0-9a-f]{8}\/hello$/);

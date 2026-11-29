@@ -15,7 +15,7 @@ const ServerActionEditor = lazy(() =>
   import("./flow/ServerActionEditor").then((module) => ({ default: module.ServerActionEditor })),
 );
 
-const SELF_EXPLANATORY = new Set(["role", "exception"]);
+const SELF_EXPLANATORY = new Set(["role"]);
 
 /** The single place that maps an element kind to its editor. */
 export function EditorFor({ project, element }: { project: Project; element: ModelElement }) {

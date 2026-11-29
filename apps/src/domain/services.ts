@@ -1,3 +1,4 @@
+import { TOKEN_NAME } from "./cookies";
 import { createId, uniqueName } from "./ids";
 import type { CertFile } from "./database-ssl";
 import { validatePemContent } from "./database-ssl";
@@ -9,6 +10,7 @@ import type {
   ExposedServiceElement,
   ExternalServiceElement,
   HttpMethod,
+  KeyPlace,
   OperationParam,
   ParamLocation,
   ServiceAuth,
@@ -17,6 +19,7 @@ import type {
   ServiceProtocol,
   ServiceTls,
   ServiceTlsMode,
+  ServiceValue,
 } from "./model";
 
 export const HTTP_METHODS: readonly HttpMethod[] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -47,7 +50,11 @@ interface ProtocolDef {
   /** How a call to it can prove who we are. Each protocol takes the schemes that exist for it. */
   auth: readonly ServiceAuthType[];
   /** Where an API key can go, and what that place is called. None when it cannot carry one. */
-  keyPlaces: readonly { id: "header" | "query"; label: string }[];
+  keyPlaces: readonly { id: KeyPlace; label: string }[];
+  /** What a header sent with every call is called ("Header", or "Metadata" for gRPC), or null when the protocol has none. */
+  headerLabel: string | null;
+  /** Whether a call can carry cookies. Only the protocols that travel over HTTP and keep a session in one. */
+  cookies: boolean;
   /** Whether an operation has parameters in the path, query or headers. Only HTTP calls do. */
   usesParams: boolean;
   /** What the thing sent is called (body, arguments, message, payload), or null when nothing is sent. */
@@ -65,8 +72,10 @@ export const PROTOCOLS: readonly ProtocolDef[] = [
     routeLabel: { exposed: "Path", external: "Path" },
     routePlaceholder: "/invoices",
     usesHttpMethod: true,
-    auth: ["none", "basic", "bearer", "apiKey", "oauth2"],
+    auth: ["none", "basic", "bearer", "apiKey", "cookie", "oauth2"],
     keyPlaces: [{ id: "header", label: "Header" }, { id: "query", label: "Query parameter" }],
+    headerLabel: "Header",
+    cookies: true,
     usesParams: true,
     requestLabel: "Body",
   },
@@ -84,6 +93,8 @@ export const PROTOCOLS: readonly ProtocolDef[] = [
     usesHttpMethod: false,
     auth: ["none", "bearer", "apiKey", "oauth2"],
     keyPlaces: [{ id: "header", label: "Metadata" }],
+    headerLabel: "Metadata",
+    cookies: false,
     usesParams: false,
     requestLabel: "Request message",
   },
@@ -99,6 +110,8 @@ export const PROTOCOLS: readonly ProtocolDef[] = [
     usesHttpMethod: false,
     auth: ["none", "bearer", "apiKey", "oauth2"],
     keyPlaces: [{ id: "header", label: "Header" }],
+    headerLabel: "Header",
+    cookies: false,
     usesParams: false,
     requestLabel: "Arguments",
   },
@@ -112,8 +125,10 @@ export const PROTOCOLS: readonly ProtocolDef[] = [
     routeLabel: { exposed: "Path", external: "Path" },
     routePlaceholder: "/events",
     usesHttpMethod: true,
-    auth: ["none", "basic", "bearer", "apiKey", "oauth2"],
+    auth: ["none", "basic", "bearer", "apiKey", "cookie", "oauth2"],
     keyPlaces: [{ id: "header", label: "Header" }, { id: "query", label: "Query parameter" }],
+    headerLabel: "Header",
+    cookies: true,
     usesParams: true,
     requestLabel: "Body",
   },
@@ -127,8 +142,10 @@ export const PROTOCOLS: readonly ProtocolDef[] = [
     routeLabel: { exposed: "Message type", external: "Message type" },
     routePlaceholder: "invoice.created",
     usesHttpMethod: false,
-    auth: ["none", "basic", "bearer", "apiKey"],
+    auth: ["none", "basic", "bearer", "apiKey", "cookie"],
     keyPlaces: [{ id: "header", label: "Header" }, { id: "query", label: "Query parameter" }],
+    headerLabel: "Header",
+    cookies: true,
     usesParams: false,
     requestLabel: "Message sent",
   },
@@ -144,6 +161,8 @@ export const PROTOCOLS: readonly ProtocolDef[] = [
     usesHttpMethod: false,
     auth: ["none", "basic"],
     keyPlaces: [],
+    headerLabel: null,
+    cookies: false,
     usesParams: false,
     requestLabel: "Payload",
   },
@@ -159,6 +178,8 @@ export const PROTOCOLS: readonly ProtocolDef[] = [
     usesHttpMethod: false,
     auth: ["none", "basic"],
     keyPlaces: [],
+    headerLabel: null,
+    cookies: false,
     usesParams: false,
     requestLabel: "Message",
   },
@@ -203,8 +224,13 @@ export function changeProtocol<T extends Service>(service: T, protocol: ServiceP
     })),
   };
   // A way of signing in that the new protocol does not have is dropped, not kept in a form it cannot use.
-  if ("auth" in next && !def.auth.includes(next.auth.type)) return { ...next, auth: defaultAuth() } as T;
-  return next as T;
+  const kept = !authTypesFor(protocol, isExposed(service)).includes(next.auth.type) ? { ...next, auth: defaultAuth() } : next;
+  // An API key that cannot travel the way it did over the new protocol starts over, and so do headers and cookies it has no place for.
+  const places = def.keyPlaces.map((place) => place.id);
+  const auth = places.includes(kept.auth.keyIn) ? kept.auth : { ...kept.auth, keyIn: places[0] ?? "header" };
+  if (isExposed(service)) return { ...kept, auth } as T;
+  const external = kept as ExternalServiceElement;
+  return { ...external, auth, headers: def.headerLabel ? external.headers : [], cookies: def.cookies ? external.cookies : [] } as unknown as T;
 }
 
 export function addOperation<T extends Service>(service: T): T {
@@ -276,8 +302,8 @@ export function setTlsFile(tls: ServiceTls, slot: "ca" | "cert" | "key", file: C
   return { ...tls, files };
 }
 
-/** What is missing or wrong in a service's TLS settings. Expose needs the CA that signs clients, calling needs a client certificate and key. */
-export function tlsProblems(tls: ServiceTls, exposed: boolean): string[] {
+/** What is missing or wrong in the TLS settings of a service we call: mutual TLS needs a client certificate and key. */
+export function tlsProblems(tls: ServiceTls): string[] {
   const problems: string[] = [];
   for (const slot of ["ca", "cert"] as const) {
     const file = tls.files[slot];
@@ -285,9 +311,8 @@ export function tlsProblems(tls: ServiceTls, exposed: boolean): string[] {
     if (bad) problems.push(bad);
   }
   if (tls.mode === "mtls") {
-    if (exposed && !tls.files.ca) problems.push("needs the CA certificate that signs your clients' certificates.");
-    if (!exposed && !tls.files.cert) problems.push("needs a client certificate for mutual TLS.");
-    if (!exposed && !tls.files.key) problems.push("needs the client key for mutual TLS.");
+    if (!tls.files.cert) problems.push("needs a client certificate for mutual TLS.");
+    if (!tls.files.key) problems.push("needs the client key for mutual TLS.");
   }
   return problems;
 }
@@ -298,12 +323,22 @@ export function defaultAuth(): ServiceAuth {
   return { type: "none", secrets: {}, keyName: "", keyIn: "header", tokenUrl: "", scope: "" };
 }
 
+/**
+ * The ways a call can sign in over a protocol. A caller of a service we offer presents a credential we check, so
+ * OAuth 2.0 client credentials, which is how we get a token from someone else, is only there for calling out.
+ */
+export function authTypesFor(protocol: ServiceProtocol, exposed: boolean): readonly ServiceAuthType[] {
+  const types = protocolOf(protocol).auth;
+  return exposed ? types.filter((type) => type !== "oauth2") : types;
+}
+
 /** The credentials each way of signing in asks for, in the order they are shown. */
 export const AUTH_SLOTS: Record<ServiceAuthType, readonly CredentialSlot[]> = {
   none: [],
   basic: ["username", "password"],
   bearer: ["token"],
   apiKey: ["key"],
+  cookie: ["cookie"],
   oauth2: ["clientId", "clientSecret"],
 };
 
@@ -312,6 +347,7 @@ export const SLOT_LABELS: Record<CredentialSlot, string> = {
   password: "Password",
   token: "Token",
   key: "Key value",
+  cookie: "Cookie value",
   clientId: "Client ID",
   clientSecret: "Client secret",
 };
@@ -319,7 +355,7 @@ export const SLOT_LABELS: Record<CredentialSlot, string> = {
 /** What a way of signing in is called for a protocol: a broker takes a username and password, not "Basic". */
 export function authLabel(type: ServiceAuthType, protocol: ServiceProtocol): string {
   if (type === "basic") return protocol === "mqtt" || protocol === "amqp" ? "Username and password" : "Basic";
-  return { none: "None", basic: "Basic", bearer: "Bearer token", apiKey: "API key", oauth2: "OAuth 2.0 (client credentials)" }[type];
+  return { none: "None", basic: "Basic", bearer: "Bearer token", apiKey: "API key", cookie: "Cookie", oauth2: "OAuth 2.0 (client credentials)" }[type];
 }
 
 /** Starts a way of signing in with nothing filled in, since each takes different credentials. */
@@ -334,9 +370,9 @@ export function setSecret(auth: ServiceAuth, slot: CredentialSlot, environmentId
 }
 
 /** What is missing or wrong in how a service signs in. Secrets are Environment variables that must exist. */
-export function authProblems(auth: ServiceAuth, protocol: ServiceProtocol, environmentIds: ReadonlySet<string>): string[] {
+export function authProblems(auth: ServiceAuth, protocol: ServiceProtocol, environmentIds: ReadonlySet<string>, exposed = false): string[] {
   const def = protocolOf(protocol);
-  if (!def.auth.includes(auth.type)) return [`cannot sign in with ${authLabel(auth.type, protocol)} over ${def.label}.`];
+  if (!authTypesFor(protocol, exposed).includes(auth.type)) return [`cannot ${exposed ? "ask callers to sign in" : "sign in"} with ${authLabel(auth.type, protocol)} over ${def.label}.`];
   const problems: string[] = [];
   for (const slot of AUTH_SLOTS[auth.type]) {
     const id = auth.secrets[slot];
@@ -347,6 +383,7 @@ export function authProblems(auth: ServiceAuth, protocol: ServiceProtocol, envir
     if (!/^[A-Za-z0-9_.-]+$/.test(auth.keyName.trim())) problems.push("needs a name for the API key, such as X-API-Key, with no spaces.");
     if (!def.keyPlaces.some((place) => place.id === auth.keyIn)) problems.push(`cannot send an API key that way over ${def.label}.`);
   }
+  if (auth.type === "cookie" && !TOKEN_NAME.test(auth.keyName.trim())) problems.push("needs the name of the cookie, such as session, with no spaces.");
   if (auth.type === "oauth2" && !/^https:\/\/\S+$/.test(auth.tokenUrl.trim())) problems.push("needs a token URL starting with https://.");
   return problems;
 }
@@ -357,7 +394,64 @@ export const PARAM_LOCATIONS: readonly { id: ParamLocation; label: string }[] = 
   { id: "path", label: "Path" },
   { id: "query", label: "Query" },
   { id: "header", label: "Header" },
+  { id: "cookie", label: "Cookie" },
 ];
+
+// ---- Headers and cookies sent with every call
+
+/** Headers the transport or another setting owns, so they are not set by hand. */
+const OWNED_HEADERS: Record<string, string> = {
+  authorization: "Use Authentication for it.",
+  cookie: "Use Cookies for it.",
+  host: "The address sets it.",
+  "content-length": "The body sets it.",
+  connection: "The transport sets it.",
+  "transfer-encoding": "The transport sets it.",
+  upgrade: "The transport sets it.",
+};
+
+export function addServiceValue<T extends ExternalServiceElement>(service: T, group: "headers" | "cookies"): T {
+  const entry: ServiceValue = { id: createId(), name: "", value: "", fromEnvironment: false };
+  return { ...service, [group]: [...service[group], entry] };
+}
+
+export function patchServiceValue<T extends ExternalServiceElement>(service: T, group: "headers" | "cookies", id: string, patch: Partial<Omit<ServiceValue, "id">>): T {
+  return { ...service, [group]: service[group].map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)) };
+}
+
+export function removeServiceValue<T extends ExternalServiceElement>(service: T, group: "headers" | "cookies", id: string): T {
+  return { ...service, [group]: service[group].filter((entry) => entry.id !== id) };
+}
+
+/** What is wrong with the headers or cookies a service sends with every call. */
+export function serviceValueProblems(service: Pick<ExternalServiceElement, "protocol" | "headers" | "cookies">, environmentIds: ReadonlySet<string>): string[] {
+  const def = protocolOf(service.protocol);
+  const problems: string[] = [];
+  for (const group of ["headers", "cookies"] as const) {
+    const entries = service[group];
+    const noun = group === "cookies" ? "cookie" : (def.headerLabel ?? "header").toLowerCase();
+    if (entries.length > 0 && (group === "cookies" ? !def.cookies : !def.headerLabel)) {
+      problems.push(`cannot send ${noun}s over ${def.label}.`);
+      continue;
+    }
+    const seen = new Set<string>();
+    for (const entry of entries) {
+      const name = entry.name.trim();
+      const where = name ? `The ${noun} "${name}"` : `A ${noun}`;
+      const owned = group === "headers" ? OWNED_HEADERS[name.toLowerCase()] : undefined;
+      if (!TOKEN_NAME.test(name)) problems.push(`${where} needs a name without spaces, quotes, ";", "=" or ",".`);
+      else if (owned) problems.push(`${where} is not set here. ${owned}`);
+      else if (seen.has(name.toLowerCase())) problems.push(`${where} is set twice.`);
+      seen.add(name.toLowerCase());
+      if (entry.fromEnvironment) {
+        if (!entry.value) problems.push(`${where} needs an Environment variable for its value.`);
+        else if (!environmentIds.has(entry.value)) problems.push(`${where} takes its value from an Environment variable that no longer exists.`);
+      } else if (entry.value.trim() === "") problems.push(`${where} needs a value.`);
+      else if (/[\r\n]/.test(entry.value)) problems.push(`${where} needs a value on one line.`);
+    }
+  }
+  return problems;
+}
 
 /** The single values a parameter can be. A parameter is one value, so structures and lists are left out. */
 export const PARAM_TYPES = ["text", "integer", "longInteger", "decimal", "boolean", "date", "dateTime"] as const;

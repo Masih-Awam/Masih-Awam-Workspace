@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import { NODE_DEFS, NODE_WIDTH, PORT_LABELS, nodeHeight } from "@/domain/flow";
+import { NODE_DEFS, NODE_WIDTH, PORT_LABELS, nodeHeight, nodeWidth, portsOf } from "@/domain/flow";
 import type { NodeType } from "@/domain/model";
 import { cn } from "@/lib/utils";
 import { NODE_ICONS, NODE_SHAPES, nodeStroke, nodeTint, type NodeShape } from "./node-style";
@@ -9,12 +9,12 @@ type FlowNodeData = {
   name: string;
   detail: string;
   invalid: boolean;
+  flipped: boolean;
 };
 
 export type FlowCanvasNode = Node<FlowNodeData, "flow">;
 
 const HANDLE_STYLE = { width: 9, height: 9, background: "var(--card)", border: "1.5px solid var(--muted-foreground)" } as const;
-const SHAPE_WIDTH = 168;
 const I = 1.5;
 
 /** The outline of a flowchart symbol, drawn to fill a width by height box. */
@@ -64,22 +64,24 @@ export function FlowNodeView({ data, selected }: NodeProps<FlowCanvasNode>) {
   const shape = NODE_SHAPES[data.type];
   const terminal = data.type === "start" || data.type === "end";
   // A hexagon holds a service's address, so it is wider than the column it is centered in.
-  const width = terminal ? 124 : shape === "preparation" ? 208 : SHAPE_WIDTH;
+  const width = nodeWidth(data.type);
   const height = nodeHeight(data.type);
+  const ports = portsOf({ type: data.type, flipped: data.flipped });
 
   // The connection points stay out of sight so the arrowheads show, and appear to drag a line from or to.
   const dot = cn("transition-opacity group-hover:opacity-100", selected ? "opacity-100" : "opacity-0");
   const handles = (
     <>
       {def.hasInput && <Handle type="target" position={Position.Top} style={HANDLE_STYLE} className={dot} />}
-      {def.ports.map((port, index) => (
+      {ports.map((port, index) => (
         <Handle
           key={port}
           id={port}
           type="source"
+          isConnectable={data.type !== "exceptionHandler"}
           position={Position.Bottom}
           className={dot}
-          style={{ ...HANDLE_STYLE, left: `${((index + 1) / (def.ports.length + 1)) * 100}%` }}
+          style={{ ...HANDLE_STYLE, left: `${((index + 1) / (ports.length + 1)) * 100}%` }}
         >
           {PORT_LABELS[port] && (
             <span className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 text-[10px] font-medium text-muted-foreground">

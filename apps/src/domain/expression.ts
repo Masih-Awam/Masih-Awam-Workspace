@@ -96,6 +96,11 @@ const FUNCTIONS: Record<string, (...args: unknown[]) => unknown> = {
   CurrDate: () => new Date().toISOString().slice(0, 10),
   IntegerToText: (value) => String(Math.trunc(num(value))),
   TextToInteger: (value) => Math.trunc(num(value)),
+  TextToDecimal: (value) => {
+    const decimal = num(value);
+    if (!Number.isFinite(decimal)) throw new Error("TextToDecimal requires a finite number.");
+    return decimal;
+  },
   DecimalToText: (value) => String(num(value)),
   BooleanToText: (value) => (value ? "True" : "False"),
   If: (condition, whenTrue, whenFalse) => (condition ? whenTrue : whenFalse),
@@ -226,7 +231,7 @@ export function evaluate(source: string, scope: Scope): unknown {
           }
         }
         if (next()?.kind !== "close") throw new Error(`The call to ${token.text} is missing its ")".`);
-        const fn = FUNCTIONS[token.text];
+        const fn = Object.hasOwn(FUNCTIONS, token.text) ? FUNCTIONS[token.text] : undefined;
         if (!fn) throw new Error(`${token.text}() is not a function that can run here.`);
         return fn(...args);
       }
@@ -239,6 +244,29 @@ export function evaluate(source: string, scope: Scope): unknown {
   const value = parseOr();
   if (at < tokens.length) throw new Error(`Unexpected "${tokens[at].text}".`);
   return value;
+}
+
+/**
+ * What is wrong with an expression's shape, found without running it: text with no closing quote, a character
+ * that does not belong, brackets that do not pair, or a function that does not exist. Null when none of these.
+ * What a name refers to is only known when the flow runs, so it is not checked here.
+ */
+export function expressionProblem(source: string): string | null {
+  let tokens: Token[];
+  try {
+    tokens = tokenize(source);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  let open = 0;
+  for (const [index, token] of tokens.entries()) {
+    if (token.kind === "open") open += 1;
+    if (token.kind === "close" && --open < 0) return 'A ")" has no "(" before it.';
+    if (token.kind === "name" && tokens[index + 1]?.kind === "open" && !Object.hasOwn(FUNCTIONS, token.text)) {
+      return `${token.text}() is not a function.`;
+    }
+  }
+  return open > 0 ? 'A ")" is missing.' : null;
 }
 
 /** An expression as text, for a log line or a request body: a structure or list becomes JSON. */

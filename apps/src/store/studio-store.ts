@@ -59,6 +59,8 @@ interface StudioState {
   /** What the last run of a flow wrote, shown in the Debugger. */
   debugLines: RunLine[];
   debugRunning: boolean;
+  debugRoleId: string | null;
+  setDebugRole: (roleId: string | null) => void;
   /** What a run is called, such as "TryRestfulApi", while it is the last one. */
   debugTitle: string;
   startDebug: (title: string) => void;
@@ -111,6 +113,7 @@ export const useStudioStore = create<StudioState>()((set) => ({
       mobilePane: "elements",
       dataDrafts: {},
       savedDataDrafts: {},
+      debugRoleId: null,
       history: [],
       cursor: -1,
     }),
@@ -171,6 +174,8 @@ export const useStudioStore = create<StudioState>()((set) => ({
     }),
   debugLines: [],
   debugRunning: false,
+  debugRoleId: null,
+  setDebugRole: (debugRoleId) => set({ debugRoleId }),
   debugTitle: "",
   startDebug: (debugTitle) => set({ debugTitle, debugLines: [], debugRunning: true, bottomTab: "debugger", bottomOpen: true }),
   pushDebugLine: (line) => set((state) => ({ debugLines: [...state.debugLines, line] })),

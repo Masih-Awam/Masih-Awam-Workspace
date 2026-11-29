@@ -1,5 +1,5 @@
 import { buildElement } from "./factories";
-import { addNode, connect, newServiceFlow, patchNode, type NodePatch } from "./flow";
+import { addNode, connect, isRequiredEdge, newServiceFlow, patchNode, type NodePatch } from "./flow";
 import { createId } from "./ids";
 import type { Assignment, ExposedServiceElement, ExternalServiceElement, ModelElement, NodeType, OperationParam, Parameter, RepositoryActionElement, ServerActionElement, ServiceOperation, StructureElement } from "./model";
 
@@ -58,7 +58,7 @@ export function createRestfulDemo(): ModelElement[] {
     ...newServiceFlow("rest"),
   };
   const [start, rest, end] = base.nodes;
-  let service: ExternalServiceElement = { ...base, edges: [], nodes: [start, rest, end] };
+  let service: ExternalServiceElement = { ...base, edges: base.edges.filter((edge) => isRequiredEdge(base, edge)) };
   const addStep = (type: NodeType, y: number, patch: NodePatch): string => {
     service = addNode(service, type, 200, y);
     const id = service.nodes[service.nodes.length - 1].id;
@@ -75,7 +75,7 @@ export function createRestfulDemo(): ModelElement[] {
   const created = asStructure("Created", object);
   const baseAction = buildElement("repositoryAction", "TryRestfulApi") as RepositoryActionElement;
   const [actionStart, actionEnd] = baseAction.nodes;
-  let action: RepositoryActionElement = { ...baseAction, locals: [payload, keyLocal, created], edges: [] };
+  let action: RepositoryActionElement = { ...baseAction, locals: [payload, keyLocal, created], edges: baseAction.edges.filter((edge) => isRequiredEdge(baseAction, edge)) };
   let previous = actionStart.id;
   let y = 120;
   const add = (type: NodeType, patch: NodePatch): string => {

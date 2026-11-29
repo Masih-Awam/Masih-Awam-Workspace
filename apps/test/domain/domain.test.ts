@@ -29,11 +29,12 @@ import { SOFT_DELETE_COLUMN, setDeleteMode } from "../../src/domain/delete-mode"
 import { upgradeProjects } from "../../src/domain/migrate";
 import { entityActions } from "../../src/domain/attributes";
 import { insertAtCursor, scopeFor } from "../../src/domain/expression-catalog";
+import { expressionProblem } from "../../src/domain/expression";
 import { upstreamIds } from "../../src/domain/flow";
 import { evaluate } from "../../src/domain/expression";
 import { createRestfulDemo, withRestfulHandler } from "../../src/domain/restful-demo";
 import { defaultOf, fromJson, runFlow, type RunLine } from "../../src/domain/run";
-import { addOperation, addParam, serializedBodies, valuePaths, addressProblem, authProblems, changeAuthType, defaultAuth, patchParam, pathNames, sendsBody, setSecret, changeProtocol, changeTlsMode, defaultTls, patchOperation, setTlsFile, tlsProblems, protocolProblem, protocolsFor, removeOperation, routeProblem, protocolOf } from "../../src/domain/services";
+import { addOperation, addParam, authTypesFor, serializedBodies, valuePaths, addressProblem, authProblems, changeAuthType, defaultAuth, patchParam, pathNames, sendsBody, setSecret, changeProtocol, changeTlsMode, defaultTls, patchOperation, setTlsFile, tlsProblems, protocolProblem, protocolsFor, removeOperation, routeProblem, protocolOf } from "../../src/domain/services";
 import type { ExposedServiceElement, ExternalServiceElement } from "../../src/domain/model";
 import { autoLayout, withPosition } from "../../src/domain/diagram";
 import { buildElement, createElement, createProject, uniqueName } from "../../src/domain/factories";
@@ -382,6 +383,22 @@ describe("expression helpers", () => {
   it("inserts at the cursor and replaces a selection", () => {
     expect(insertAtCursor("a + b", 2, 3, "-")).toEqual({ text: "a - b", cursor: 3 });
     expect(insertAtCursor("", 0, 0, "Length()")).toEqual({ text: "Length()", cursor: 8 });
+    // A name that would run into the word before it gets a space, and an operator's own spaces are not doubled.
+    expect(insertAtCursor("not", 3, 3, "Length(Text)")).toEqual({ text: "not Length(Text)", cursor: 16 });
+    expect(insertAtCursor("Total", 5, 5, " > ")).toEqual({ text: "Total > ", cursor: 8 });
+    expect(insertAtCursor("Total > ", 8, 8, " and ")).toEqual({ text: "Total > and ", cursor: 12 });
+    expect(insertAtCursor("Min(", 4, 4, "Total")).toEqual({ text: "Min(Total", cursor: 9 });
+  });
+
+  it("finds what is wrong with an expression's shape without running it", () => {
+    expect(expressionProblem("")).toBeNull();
+    expect(expressionProblem("Invoice.Total > TextToDecimal(ApprovalLimit) and not IsEmail(Email)")).toBeNull();
+    expect(expressionProblem('Length("a")')).toBeNull();
+    expect(expressionProblem('"open')).toMatch(/closing quote/);
+    expect(expressionProblem("Total # 2")).toMatch(/Unexpected "#"/);
+    expect(expressionProblem("Round(Total, 2")).toBe('A ")" is missing.');
+    expect(expressionProblem("Total)")).toMatch(/no "\(" before it/);
+    expect(expressionProblem("CheckFinanceRole()")).toBe("CheckFinanceRole() is not a function.");
   });
 });
 
@@ -497,27 +514,29 @@ describe("services in several protocols", () => {
     project.elements = [mailer, logic];
     expect(validateProject(project).some((i) => /called from a Repository Action, not a Server Action/.test(i.message))).toBe(true);
   });
-  it("draws an External Service as Start, one protocol node, End, and offers the protocols in its toolbox", () => {
+  it("draws an External Service with its automatic handler and offers protocols in the toolbox", () => {
     const service = external();
-    expect(service.nodes.map((n) => n.type)).toEqual(["start", "end"]);
+    expect(service.nodes.map((n) => n.type)).toEqual(["start", "end", "exceptionHandler", "raiseException"]);
     expect(nodesFor("externalService").map((def) => def.label)).toEqual(expect.arrayContaining(["REST", "gRPC", "MCP", "HTTP Stream", "WebSocket", "MQTT", "AMQP", "End"]));
     // The same nodes as a Repository Action, except the one that reaches a table.
     const reach = (kind: "repositoryAction" | "externalService") => nodesFor(kind).filter((def) => !def.protocol).map((def) => def.type).sort();
     expect(reach("externalService")).toEqual(reach("repositoryAction").filter((type) => type !== "entityAction"));
     expect(nodesFor("externalService").some((def) => def.type === "entityAction")).toBe(false);
     expect(nodesFor("repositoryAction").some((def) => def.protocol)).toBe(false);
-    expect(newServiceFlow("grpc").nodes.map((n) => n.type)).toEqual(["start", "grpcService", "end"]);
+    expect(newServiceFlow("grpc").nodes.map((n) => n.type)).toEqual(["start", "grpcService", "end", "exceptionHandler", "raiseException"]);
   });
   it("refuses a Table Action in an External Service and a service calling itself", () => {
     const project = backendProject();
     const fresh = external();
     let service = placeNode(fresh, "restService", 200, 120, fresh.edges[0].id);
     service = { ...service, address: "https://mail.test", operations: [{ id: "op", name: "Send", httpMethod: "POST" as const, route: "/send", actionId: "" }] };
-    service = insertOnEdge(service, service.edges[1].id, "entityAction", 200, 200);
+    const rest = service.nodes.find(isServiceNode)!;
+    service = insertOnEdge(service, service.edges.find((edge) => edge.from === rest.id)!.id, "entityAction", 200, 200);
     project.elements = [service];
     expect(validateProject(project).some((i) => /cannot reach tables/.test(i.message))).toBe(true);
     const clean = removeNode(service, service.nodes.find((n) => n.type === "entityAction")!.id);
-    let calling = insertOnEdge(clean, clean.edges[0].id, "callExternalService", 200, 200);
+    const start = clean.nodes.find((node) => node.type === "start")!;
+    let calling = insertOnEdge(clean, clean.edges.find((edge) => edge.from === start.id)!.id, "callExternalService", 200, 200);
     const call = calling.nodes.find((n) => n.type === "callExternalService")!;
     calling = patchNode(calling, call.id, { props: { serviceId: calling.id, operationId: "op" } });
     project.elements = [calling];
@@ -528,14 +547,14 @@ describe("services in several protocols", () => {
     service = placeNode(service, "grpcService", 200, 120, service.edges[0].id);
     expect(service.protocol).toBe("grpc");
     expect(service.nodes.filter(isServiceNode)).toHaveLength(1);
-    expect(service.edges).toHaveLength(2);
+    expect(service.edges).toHaveLength(3);
     const before = service.nodes.find(isServiceNode)!;
     service = placeNode(service, "mqttService", 0, 0);
     const after = service.nodes.find(isServiceNode)!;
     expect(service.protocol).toBe("mqtt");
     expect(service.nodes.filter(isServiceNode)).toHaveLength(1);
     expect(after).toMatchObject({ id: before.id, x: before.x, y: before.y, type: "mqttService", name: "MQTT" });
-    expect(service.edges).toHaveLength(2);
+    expect(service.edges).toHaveLength(3);
   });
   it("needs a protocol node, only one, and a way from Start to End", () => {
     const project = backendProject();
@@ -552,8 +571,8 @@ describe("services in several protocols", () => {
     const { nodes: _nodes, edges: _edges, ...saved } = { ...external(), protocol: "grpc" as const };
     const [upgraded] = upgradeProjects([{ ...backendProject(), elements: [saved as unknown as ModelElement] }]);
     const service = upgraded.elements[0] as ExternalServiceElement;
-    expect(service.nodes.map((n) => n.type)).toEqual(["start", "grpcService", "end"]);
-    expect(service.edges).toHaveLength(2);
+    expect(service.nodes.map((n) => n.type)).toEqual(["start", "grpcService", "end", "exceptionHandler", "raiseException"]);
+    expect(service.edges).toHaveLength(3);
   });
   it("leads a call node to its service and describes it", () => {
     const mailer = { ...external(), operations: [{ id: "op1", name: "Send", httpMethod: "POST" as const, route: "/send", actionId: "" }] };
@@ -561,20 +580,17 @@ describe("services in several protocols", () => {
     expect(nodeTarget(node, [mailer])).toEqual({ elementId: mailer.id });
     expect(describeNode(node, [mailer])).toBe("Mailer.Send");
   });
-  it("always uses TLS: a service starts with TLS and there is no plain mode", () => {
-    expect(exposed().tls).toEqual({ mode: "tls", files: {} });
+  it("always uses TLS to call a service, and leaves TLS of an Exposed Service to the reverse proxy", () => {
+    expect("tls" in exposed()).toBe(false);
     expect(external().tls).toEqual({ mode: "tls", files: {} });
     expect(defaultTls().mode).toBe("tls");
   });
   it("needs nothing embedded for TLS, and certificates for mutual TLS", () => {
-    expect(tlsProblems(defaultTls(), false)).toEqual([]);
-    expect(tlsProblems(defaultTls(), true)).toEqual([]);
+    expect(tlsProblems(defaultTls())).toEqual([]);
     const mtls = changeTlsMode(defaultTls(), "mtls");
-    expect(tlsProblems(mtls, false)).toEqual([expect.stringMatching(/client certificate/), expect.stringMatching(/client key/)]);
-    expect(tlsProblems(mtls, true)).toEqual([expect.stringMatching(/CA certificate that signs/)]);
+    expect(tlsProblems(mtls)).toEqual([expect.stringMatching(/client certificate/), expect.stringMatching(/client key/)]);
     const ready = setTlsFile(setTlsFile(mtls, "cert", { name: "c.pem", content: "" }), "key", { name: "k.pem", content: "" });
-    expect(tlsProblems(ready, false)).toEqual([]);
-    expect(tlsProblems(setTlsFile(mtls, "ca", { name: "ca.pem", content: "" }), true)).toEqual([]);
+    expect(tlsProblems(ready)).toEqual([]);
   });
   it("keeps a private key's name but never its content", () => {
     const tls = setTlsFile(defaultTls(), "key", { name: "client.key", content: "-----BEGIN PRIVATE KEY-----secret" });
@@ -588,15 +604,19 @@ describe("services in several protocols", () => {
     expect(changeTlsMode(tls, "tls").files).toEqual({ ca: { name: "ca.pem", content: "" } });
     expect(changeTlsMode(defaultTls(), "tls").files).toEqual({});
   });
-  it("flags missing mutual TLS files in TrueChange", () => {
+  it("flags missing mutual TLS files of a service we call in TrueChange", () => {
     const project = backendProject();
     project.elements = [
       { ...external(), address: "https://mail.test", tls: changeTlsMode(defaultTls(), "mtls") },
-      { ...exposed(), tls: changeTlsMode(defaultTls(), "mtls") },
+      exposed(),
     ];
     const messages = validateProject(project).map((i) => i.message);
     expect(messages.some((m) => /External Service "Mailer" needs a client certificate/.test(m))).toBe(true);
-    expect(messages.some((m) => /Exposed Service "Api" needs the CA certificate that signs/.test(m))).toBe(true);
+    expect(messages.some((m) => /Exposed Service "Api" .*(TLS|certificate)/.test(m))).toBe(false);
+  });
+  it("drops the TLS settings a saved Exposed Service kept", () => {
+    const old = { ...backendProject(), elements: [{ ...exposed(), tls: { mode: "mtls", files: {} } }] } as unknown as Parameters<typeof upgradeProjects>[0][number];
+    expect("tls" in upgradeProjects([old])[0].elements[0]).toBe(false);
   });
   it("gives a saved service without TLS settings plain TLS", () => {
     const old = { ...backendProject(), elements: [{ ...external(), tls: undefined }] } as unknown as Parameters<typeof upgradeProjects>[0][number];
@@ -1513,10 +1533,10 @@ describe("Repository layer", () => {
     expect(types("repositoryAction")).not.toContain("runServerAction");
     expect(types("repositoryAction")).not.toContain("runRepositoryAction");
   });
-  it("creates a Repository Action with a start and an end", () => {
+  it("creates a Repository Action with its automatic handler", () => {
     const action = createElement("repositoryAction", []) as RepositoryActionElement;
     expect(action.name).toBe("RepositoryAction1");
-    expect(action.nodes.map((n) => n.type)).toEqual(["start", "end"]);
+    expect(action.nodes.map((n) => n.type)).toEqual(["start", "end", "exceptionHandler", "raiseException"]);
     expect(createElement("repositoryAction", [action]).name).toBe("RepositoryAction2");
   });
   it("flags a Table Action left in a Server Action", () => {
@@ -1690,7 +1710,7 @@ describe("folders in the Interface, Logic and Repository sections", () => {
   it("lets the tree sections for screens, logic and repository group elements, but not data", () => {
     const nested = (tab: "interface" | "logic" | "repository" | "data", kind: "fullstack" | "database") => foldersFor(tab, kind).filter((f) => f.nested).map((f) => f.kind);
     expect(nested("interface", "fullstack")).toEqual(["screen", "block"]);
-    expect(nested("logic", "fullstack")).toEqual(expect.arrayContaining(["serverAction", "clientAction", "role", "exception"]));
+    expect(nested("logic", "fullstack")).toEqual(["clientAction", "serverAction", "role", "structure"]);
     expect(nested("repository", "fullstack")).toEqual(["repositoryAction", "externalService", "structure"]);
     expect(nested("data", "fullstack")).toEqual([]);
     expect(folderScope("repositoryAction")).toBe("repository-actions");
@@ -2153,6 +2173,30 @@ describe("calling a service: sign-in, parameters, body and response", () => {
     expect(protocolOf("grpc").keyPlaces).toEqual([{ id: "header", label: "Metadata" }]);
     expect(protocolOf("mqtt").keyPlaces).toEqual([]);
   });
+  it("asks callers of an Exposed Service for only what the protocol has, and never OAuth 2.0", () => {
+    expect(protocolsFor(true).map((p) => [p.id, authTypesFor(p.id, true)])).toEqual([
+      ["rest", ["none", "basic", "bearer", "apiKey", "cookie"]],
+      ["grpc", ["none", "bearer", "apiKey"]],
+      ["mcp", ["none", "bearer", "apiKey"]],
+      ["httpStream", ["none", "basic", "bearer", "apiKey", "cookie"]],
+      ["websocket", ["none", "basic", "bearer", "apiKey", "cookie"]],
+    ]);
+    expect(authTypesFor("rest", false)).toContain("oauth2");
+    expect(authProblems(changeAuthType(defaultAuth(), "oauth2", "rest"), "rest", new Set(), true)).toEqual(["cannot ask callers to sign in with OAuth 2.0 (client credentials) over REST."]);
+    let key = setSecret(changeAuthType(defaultAuth(), "apiKey", "rest"), "key", "e");
+    key = { ...key, keyName: "X-API-Key" };
+    expect(authProblems(key, "rest", new Set(["e"]), true)).toEqual([]);
+    expect(authProblems(key, "rest", new Set(), true)[0]).toMatch(/no longer exists/);
+  });
+  it("starts an Exposed Service with no authentication and drops one the new protocol lacks", () => {
+    const exposed = buildElement("exposedService", "Api") as ExposedServiceElement;
+    expect(exposed.auth.type).toBe("none");
+    const basic = { ...exposed, auth: changeAuthType(defaultAuth(), "basic", "rest") };
+    expect(changeProtocol(basic, "grpc").auth.type).toBe("none");
+    expect(changeProtocol(basic, "websocket").auth.type).toBe("basic");
+    const upgraded = upgradeProjects([{ ...backendProject(), elements: [{ ...exposed, auth: undefined } as never] }])[0];
+    expect((upgraded.elements.find((element) => element.kind === "exposedService") as ExposedServiceElement).auth.type).toBe("none");
+  });
   it("needs an Environment variable for every credential, and never keeps a secret", () => {
     const token = env("ApiToken");
     const ids = new Set([token.id]);
@@ -2277,7 +2321,7 @@ describe("running a flow", () => {
     expect(validateProject(project)).toEqual([]);
     expect(service.inputs.map((p) => p.name)).toEqual(["Key", "Body"]);
     expect(service.outputs.map((p) => p.name)).toEqual(["Result"]);
-    expect(service.nodes.map((n) => n.type)).toEqual(["start", "restService", "end", "jsonSerialize", "jsonDeserialize"]);
+    expect(service.nodes.map((n) => n.type)).toEqual(["start", "restService", "end", "exceptionHandler", "raiseException", "jsonSerialize", "jsonDeserialize"]);
     expect(service.operations.map((o) => o.name)).toEqual(["Create", "Get", "Update", "Delete"]);
     expect(service.operations[1].params?.[0]).toMatchObject({ name: "id", in: "path", value: "Key.id" });
     expect(project.elements.filter((e) => e.kind === "structure").map((e) => e.name)).toEqual(["ObjectData", "ApiObject", "ApiObjectInput", "ObjectKey"]);
@@ -2438,7 +2482,10 @@ describe("running a flow", () => {
   });
   it("sets a field inside a structure and leaves the rest as it was", async () => {
     const { project, action } = demo();
-    const { lines } = await run(project, { ...action, edges: action.edges.slice(0, 1) }, async () => reply(200, {}));
+    const start = action.nodes.find((node) => node.type === "start")!;
+    const handler = action.nodes.find((node) => node.type === "exceptionHandler")!;
+    const edges = action.edges.filter((edge) => edge.from === start.id || edge.from === handler.id);
+    const { lines } = await run(project, { ...action, edges }, async () => reply(200, {}));
     // Only the first assignment ran before the flow stopped, and it set two fields of Payload.
     expect(lines.some((line) => line.text === "Assign1")).toBe(true);
     expect(lines[lines.length - 1].level).toBe("error");
@@ -2534,9 +2581,11 @@ describe("what a node can pick from", () => {
   const flow = () => {
     let action = buildElement("repositoryAction", "Pick") as RepositoryActionElement;
     action = { ...action, locals: [{ id: "l", name: "Created", dataType: "structure", refStructureId: "s" }, { id: "t", name: "Tags", dataType: "list", item: { dataType: "text" } }] };
-    action = insertOnEdge(action, action.edges[0].id, "jsonSerialize", 200, 100);
-    action = insertOnEdge(action, action.edges[1].id, "callExternalService", 200, 200);
-    action = insertOnEdge(action, action.edges[2].id, "log", 200, 300);
+    const end = action.nodes.find((node) => node.type === "end")!;
+    const edgeToEnd = () => action.edges.find((edge) => edge.to === end.id)!.id;
+    action = insertOnEdge(action, edgeToEnd(), "jsonSerialize", 200, 100);
+    action = insertOnEdge(action, edgeToEnd(), "callExternalService", 200, 200);
+    action = insertOnEdge(action, edgeToEnd(), "log", 200, 300);
     const id = (type: string) => action.nodes.find((n) => n.type === type)!.id;
     return { action, serialize: id("jsonSerialize"), call: id("callExternalService"), log: id("log") };
   };

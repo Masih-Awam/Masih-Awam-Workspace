@@ -1,5 +1,5 @@
 import { buildElement } from "./factories";
-import { addNode, connect, newServiceFlow, patchNode, type NodePatch } from "./flow";
+import { addNode, connect, isRequiredEdge, newServiceFlow, patchNode, type NodePatch } from "./flow";
 import { createId } from "./ids";
 import type { ExternalServiceElement, ModelElement, NodeType, RepositoryActionElement, ServiceOperation, ServiceProtocol } from "./model";
 
@@ -47,7 +47,7 @@ export function createProtocolsDemo(): ModelElement[] {
 
   const base = buildElement("repositoryAction", PROTOCOLS_DEMO_ACTION) as RepositoryActionElement;
   const [start, end] = base.nodes;
-  let action: RepositoryActionElement = { ...base, edges: [] };
+  let action: RepositoryActionElement = { ...base, edges: base.edges.filter((edge) => isRequiredEdge(base, edge)) };
   let previous = start.id;
   let y = 120;
   const add = (type: NodeType, patch: NodePatch): string => {
