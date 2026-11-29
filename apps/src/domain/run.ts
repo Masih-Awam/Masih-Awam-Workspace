@@ -1,17 +1,21 @@
+import { HTTP_STATUSES, forbidsBody, needsLocation, readValidationErrors, supportsValidationErrors, validValidationErrors } from "./http-status";
 import { asText, evaluate, truthy, type Scope } from "./expression";
+import { cookieProblems, readCookies, setCookieHeader } from "./cookies";
 import { isServiceNode } from "./flow";
+import { errorType, isLogSeverity, readLogAttributes, traceHttp, type FlowSpan, type FlowTelemetry, type LogSeverity, type SpanOutcome, type TelemetryAttributes } from "./flow-telemetry";
 import type { ExternalServiceElement, FlowElement, FlowNode, Parameter, ServiceOperation, ServiceProtocol, StructureElement, TypeRef, VariableElement } from "./model";
 import type { Project } from "./project";
-import { amqpSimulated, httpExchange, mcpExchange, mqttExchange, RunError, streamExchange, websocketExchange, type Outgoing, type Wire } from "./transports";
+import { amqpSimulated, fetchUpstream, httpExchange, mcpExchange, mqttExchange, readUpstreamBody, RunError, streamExchange, UpstreamError, websocketExchange, type Outgoing, type Wire } from "./transports";
 import { authLabel, protocolOf, sendsBody } from "./services";
 
 /** What a run writes: a step through a node, a Log Message, an HTTP call, how it ended, or what went wrong. */
-export type RunLevel = "step" | "log" | "http" | "info" | "error";
+export type RunLevel = "step" | "log" | "http" | "info" | "error" | "response";
 
 export interface RunLine {
   level: RunLevel;
   text: string;
   depth: number;
+  severity?: LogSeverity;
   /** More to read under the line, such as a request or response body. */
   detail?: string;
 }
@@ -25,6 +29,43 @@ interface RunOptions {
   /** The WebSocket for WebSocket and MQTT calls. The browser's unless a test gives its own. */
   webSocket?: typeof WebSocket;
   signal?: AbortSignal;
+  telemetry?: FlowTelemetry;
+  /** Roles of the caller supplied by the Debugger session. Empty by default. */
+  roleIds?: readonly string[];
+}
+
+class SimulatedResponse extends Error {
+  constructor(public status: number, public body: unknown, public headers: Record<string, string | string[]> = {}, public failed = false) { super(`HTTP ${status}`); }
+}
+class RepositoryFailure extends Error {
+  constructor(readonly original: unknown, readonly status: number) { super(`HTTP ${status}`); }
+}
+
+function repositoryFailure(error: unknown): RepositoryFailure {
+  if (error instanceof RepositoryFailure) return error;
+  if (!(error instanceof UpstreamError)) return new RepositoryFailure(error, 500);
+  const status = error.status >= 500 && error.status <= 599 ? error.status : 502;
+  return new RepositoryFailure(error, status);
+}
+
+function failedResponse(status: number, operation: string): UpstreamError | undefined {
+  if (status >= 400) return new UpstreamError(`${operation} failed with ${status}.`, status, true);
+}
+function actionAttributes(action: FlowElement, operationId?: string): TelemetryAttributes {
+  const operation = action.kind === "externalService" ? action.operations.find((entry) => entry.id === operationId) : undefined;
+  return {
+    "mawam.flow.name": action.name,
+    "mawam.flow.kind": action.kind,
+    ...(action.kind === "externalService" ? { "mawam.service.protocol": action.protocol } : {}),
+    ...(operation ? { "mawam.service.operation": operation.name } : {}),
+  };
+}
+
+function failureType(error: unknown): string {
+  if (!(error instanceof UpstreamError)) return errorType(error);
+  if (error.isResponse) return String(error.status);
+  if (error.status === 504) return "timeout";
+  return errorType(error);
 }
 
 const MAX_STEPS = 2000;
@@ -112,9 +153,11 @@ function setField(target: Record<string, unknown>, path: string, value: unknown)
  */
 export async function runFlow(project: Project, action: FlowElement, options: RunOptions): Promise<boolean> {
   const structures = project.elements.filter((element): element is StructureElement => element.kind === "structure");
+  const assignedRoles = new Set(options.roleIds);
   const emit = (level: RunLevel, text: string, depth: number, detail?: string) => options.onLine({ level, text, depth, ...(detail ? { detail } : {}) });
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args));
   let steps = 0;
+  let informationalSent = false;
 
   const secretOf = (service: ExternalServiceElement, slot: keyof ExternalServiceElement["auth"]["secrets"]): string => {
     const found = project.elements.find((element) => element.id === service.auth.secrets[slot]) as VariableElement | undefined;
@@ -126,7 +169,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
    * One call to an operation of a service we call, with its sign-in. What the operation's route, body and parameters
    * mean depends on the protocol, and how the call travels does too, so the rest is left to the protocol's transport.
    */
-  const call = async (service: ExternalServiceElement, operation: ServiceOperation, scope: Scope, depth: number): Promise<{ status: number; body: string }> => {
+  const call = async (service: ExternalServiceElement, operation: ServiceOperation, scope: Scope, depth: number, span?: FlowSpan): Promise<{ status: number; body: string }> => {
     const def = protocolOf(service.protocol);
     if (service.tls.mode === "mtls") throw new RunError("Mutual TLS needs the backend: a browser cannot present a client certificate from here.");
     // Every service uses TLS, and a run does not wait for the checks, so what it sends is never sent in the clear.
@@ -137,7 +180,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     }
     const wire: Wire = {
       emit: (level, text, detail) => emit(level, text, depth, detail),
-      fetch: doFetch,
+      fetch: span ? traceHttp(doFetch, span, options.signal) : doFetch,
       webSocket: options.webSocket ?? (typeof WebSocket === "undefined" ? undefined : WebSocket),
       signal: options.signal,
     };
@@ -145,17 +188,30 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     let route = operation.route;
     const query = new URLSearchParams();
     const headers: Record<string, string> = { Accept: "application/json" };
+    const hidden: string[] = [];
+    const cookies: string[] = [];
+    const environmentValue = (id: string, what: string): string => {
+      const found = project.elements.find((element) => element.id === id) as VariableElement | undefined;
+      if (!found) throw new RunError(`${service.name} has no Environment variable for ${what}.`);
+      return found.value;
+    };
+    // What goes with every call, then what this operation adds. A value read from an Environment variable stays out of the log.
+    for (const entry of service.headers) {
+      headers[entry.name.trim()] = entry.fromEnvironment ? environmentValue(entry.value, `the ${entry.name} header`) : entry.value;
+      if (entry.fromEnvironment) hidden.push(entry.name.trim());
+    }
+    for (const entry of service.cookies) cookies.push(`${entry.name.trim()}=${encodeURIComponent(entry.fromEnvironment ? environmentValue(entry.value, `the ${entry.name} cookie`) : entry.value)}`);
     for (const param of operation.params ?? []) {
       const expression = param.value ?? "";
       if (expression.trim() === "") continue;
       const value = asText(evaluate(expression, scope));
       if (param.in === "path") route = route.split(`{${param.name}}`).join(encodeURIComponent(value));
       else if (param.in === "query") query.set(param.name, value);
+      else if (param.in === "cookie") cookies.push(`${param.name}=${encodeURIComponent(value)}`);
       else headers[param.name] = value;
     }
 
     const auth = service.auth;
-    const hidden: string[] = [];
     let credentials: { username: string; password: string } | undefined;
     if (auth.type === "basic") {
       const username = secretOf(service, "username");
@@ -170,17 +226,31 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       if (auth.keyIn === "query") query.set(auth.keyName, secretOf(service, "key"));
       else headers[auth.keyName] = secretOf(service, "key");
       hidden.push(auth.keyName);
+    } else if (auth.type === "cookie") {
+      cookies.push(`${auth.keyName}=${encodeURIComponent(secretOf(service, "cookie"))}`);
     } else if (auth.type === "oauth2") {
       if (!/^https:\/\//i.test(auth.tokenUrl.trim())) throw new RunError("The token URL must start with https://, since the client secret goes to it.");
       const form = new URLSearchParams({ grant_type: "client_credentials", client_id: secretOf(service, "clientId"), client_secret: secretOf(service, "clientSecret") });
       if (auth.scope.trim()) form.set("scope", auth.scope.trim());
       emit("http", `POST ${auth.tokenUrl} (get a token)`, depth);
-      const tokenResponse = await doFetch(auth.tokenUrl, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form, signal: options.signal });
-      const token = (await tokenResponse.json().catch(() => ({}))) as { access_token?: string };
-      if (!tokenResponse.ok || !token.access_token) throw new RunError(`The token URL answered ${tokenResponse.status} and gave no access token.`);
+      const tokenResponse = await fetchUpstream(wire, auth.tokenUrl, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form });
+      if (!tokenResponse.ok) throw new UpstreamError(`The token URL returned HTTP ${tokenResponse.status}.`, tokenResponse.status, true);
+      const text = await readUpstreamBody(wire, tokenResponse);
+      let token: { access_token?: unknown } | null = null;
+      try {
+        token = JSON.parse(text);
+      } catch {
+        // An unreadable token response is a bad response from the upstream.
+      }
+      if (typeof token?.access_token !== "string" || !token.access_token) {
+        throw new UpstreamError(`The token URL answered ${tokenResponse.status} and gave no access token.`, 502);
+      }
       headers.Authorization = `Bearer ${token.access_token}`;
       hidden.push("Authorization");
     }
+
+    // A browser keeps the Cookie header to itself, so a call with cookies can only be tried against the backend.
+    if (cookies.length > 0) throw new RunError("A browser cannot send cookies: it sets the Cookie header itself. This call needs the backend, which is not connected yet.");
 
     const body = sendsBody(service.protocol, operation) && (operation.body ?? "").trim() !== "" ? asText(evaluate(operation.body ?? "", scope)) : undefined;
     const withQuery = (address: string) => {
@@ -196,6 +266,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     };
     // A browser cannot put headers on a WebSocket, so only what travels in the address (a key in the query) can sign in.
     const needsHeaders = () => {
+      if (service.headers.length > 0) throw new RunError(`A browser cannot send headers over a WebSocket. Remove the ${service.headers[0].name} header to try it here.`);
       if (auth.type !== "none" && !(auth.type === "apiKey" && auth.keyIn === "query")) {
         throw new RunError(`A browser cannot send ${authLabel(auth.type, service.protocol)} over a WebSocket, because it cannot set headers there. Use an API key sent in the query instead.`);
       }
@@ -236,15 +307,39 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
   interface Binding {
     operationId?: string;
     inputs: ReadonlyMap<string, unknown>;
-    /** For a service: whether a failed call lets the flow go on, so what follows can look at the status. */
+    /** For an upstream 4xx: whether the caller handles the status in its own flow. */
     keepGoing?: boolean;
   }
 
+  interface ActionResult {
+    scope: Map<string, unknown>;
+    last?: { status: number; body: string };
+  }
+
+  const runAction = async (current: FlowElement, depth: number, binding?: Binding, parent?: FlowSpan): Promise<ActionResult> => {
+    const span = parent?.child("flow.action", actionAttributes(current, binding?.operationId));
+    let outcome: SpanOutcome | undefined;
+    try {
+      return await executeAction(current, depth, binding, span);
+    } catch (error) {
+      if (!options.signal?.aborted && !(error instanceof SimulatedResponse)) {
+        const cause = error instanceof RepositoryFailure ? error.original : error;
+        outcome = { errorType: failureType(cause) };
+      }
+      throw error;
+    } finally {
+      span?.end(outcome);
+    }
+  };
+
   /** Runs one action in its own scope. Returns once it reaches an End, with what it ended with. */
-  const runAction = async (current: FlowElement, depth: number, binding?: Binding): Promise<{ scope: Map<string, unknown>; last?: { status: number; body: string } }> => {
+  const executeAction = async (current: FlowElement, depth: number, binding?: Binding, span?: FlowSpan): Promise<ActionResult> => {
     if (depth > MAX_DEPTH) throw new RunError("Actions run each other too deeply.");
     let last: { status: number; body: string } | undefined;
     const scope = new Map<string, unknown>();
+    let caughtError: unknown;
+    let pendingUpstreamFailure: UpstreamError | undefined;
+    let handlingException = false;
     for (const element of project.elements) {
       if (element.kind === "siteProperty") scope.set(element.name, (element as VariableElement).value);
       if (element.kind === "serverVariable") scope.set(element.name, defaultOf(element as VariableElement, structures));
@@ -287,7 +382,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
         if (at === stopAt) return "back";
         const node = byId.get(at);
         if (!node) return "open";
-        if (++steps > MAX_STEPS) throw new RunError("The flow ran more than 2000 steps, so it was stopped. Is there a loop that never ends?");
+        if (node.type !== "exceptionHandler" && !(handlingException && node.type === "raiseException") && ++steps > MAX_STEPS) throw new RunError("The flow ran more than 2000 steps, so it was stopped. Is there a loop that never ends?");
         if (options.signal?.aborted) throw new RunError("Stopped.");
         emit("step", `${node.name}`, depth);
         let next: string | undefined;
@@ -297,12 +392,31 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
           case "comment":
             next = target(node, "out");
             break;
+          case "exceptionHandler": {
+            handlingException = true;
+            emit("info", `Handling exception in ${current.name}`, depth);
+            next = target(node, "out");
+            const linked = next && byId.get(next)?.type === "raiseException";
+            caughtError ??= pendingUpstreamFailure ?? new RunError(linked
+              ? `${current.name} reached its Exception Handler without an upstream error.`
+              : `${node.name} must lead to Raise Exception.`);
+            if (linked) break;
+            throw repositoryFailure(caughtError);
+          }
           case "end":
             return "end";
           case "if": {
             const holds = withContext(node, () => truthy(evaluate(node.props.condition ?? "", scope)));
             emit("info", `${node.name} is ${holds ? "True" : "False"}`, depth);
             next = target(node, holds ? "true" : "false");
+            break;
+          }
+          case "checkRole": {
+            const role = project.elements.find((element) => element.kind === "role" && element.id === node.props.roleId);
+            if (!role) throw new RunError(`${node.name}: pick the role to check.`);
+            const granted = assignedRoles.has(role.id);
+            emit("info", `${node.name}: the caller ${granted ? "has" : "does not have"} the ${role.name} role`, depth);
+            next = target(node, granted ? "granted" : "denied");
             break;
           }
           case "forEach": {
@@ -334,7 +448,28 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             next = target(node, "out");
             break;
           case "log": {
-            emit("log", withContext(node, () => evalText(node, "message")), depth);
+            const body = withContext(node, () => evalText(node, "message"));
+            const severity = isLogSeverity(node.props.severity) ? node.props.severity : "INFO";
+            const logValues = new Map<string, TelemetryAttributes[string]>();
+            for (const entry of readLogAttributes(node.props.attributes) ?? []) {
+              const key = entry.key.trim();
+              if (!key || !entry.expression.trim()) continue;
+              try {
+                const value = evaluate(entry.expression, scope);
+                if (typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) {
+                  logValues.set(key, value);
+                }
+              } catch {
+                // A log attribute that cannot be evaluated should not stop the flow.
+              }
+            }
+            const attributes = Object.fromEntries(logValues);
+            const detail = logValues.size ? JSON.stringify(attributes, null, 2) : undefined;
+            options.onLine({ level: "log", text: body, depth, severity, ...(detail ? { detail } : {}) });
+            span?.log({
+              body, severity,
+              attributes: { ...attributes, ...actionAttributes(current, binding?.operationId), "mawam.flow.node.name": node.name },
+            });
             next = target(node, "out");
             break;
           }
@@ -368,8 +503,9 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             if (!operation) throw new RunError(`${node.name} has no operation to call.`);
             const inputs = inputsFor(node, service);
             emit("info", `Running ${service.name}.${operation.name}`, depth);
-            const done = await runAction(service, depth + 1, { operationId: operation.id, inputs, keepGoing: node.props.keepGoing === "true" });
+            const done = await runAction(service, depth + 1, { operationId: operation.id, inputs, keepGoing: node.props.keepGoing === "true" }, span);
             if (!done.last) throw new RunError(`${service.name} never made its call. Its flow needs the ${protocolOf(service.protocol).label} node between Start and End.`);
+            pendingUpstreamFailure = failedResponse(done.last.status, `${service.name}.${operation.name}`);
             takeOutputs(node, service, done.scope);
             scope.set(`${node.name}.Response`, done.last.body);
             scope.set(`${node.name}.Status`, done.last.status);
@@ -381,14 +517,54 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             const callee = project.elements.find((entry) => entry.id === node.props.actionId);
             if (callee?.kind !== "serverAction" && callee?.kind !== "repositoryAction") throw new RunError(`${node.name} has no action to run.`);
             emit("info", `Running ${callee.name}`, depth);
-            const done = await runAction(callee, depth + 1, { inputs: inputsFor(node, callee) });
+            const done = await runAction(callee, depth + 1, { inputs: inputsFor(node, callee) }, span);
             takeOutputs(node, callee, done.scope);
             next = target(node, "out");
             break;
           }
+          case "httpInformational": {
+            const status = Number(node.props.status);
+            if (status < 100 || status >= 200 || !HTTP_STATUSES[status]) throw new RunError(`${node.name}: select an informational status.`);
+            informationalSent = true;
+            emit("response", `HTTP ${status} ${HTTP_STATUSES[status]} (informational)`, depth);
+            next = target(node, "out");
+            break;
+          }
+          case "httpResponse": {
+            const status = Number(node.props.status);
+            if (status < 200 || status >= 400 || !HTTP_STATUSES[status]) throw new RunError(`${node.name}: select a response status.`);
+            const location = node.props.location?.trim() ? withContext(node, () => evalText(node, "location")) : "";
+            if (needsLocation(status) && !location.trim()) throw new RunError(`${node.name}: a redirect needs a Location.`);
+            const body = !forbidsBody(status) && node.props.body?.trim() ? withContext(node, () => evalText(node, "body")) : undefined;
+            const cookies = readCookies(node.props.cookies) ?? [];
+            if (cookieProblems(cookies).length > 0) throw new RunError(`${node.name}: ${cookieProblems(cookies)[0]}`);
+            const setCookies = cookies.map((cookie) => setCookieHeader(cookie, withContext(node, () => asText(evaluate(cookie.value, scope)))));
+            throw new SimulatedResponse(status, body, { ...(location ? { Location: location } : {}), ...(setCookies.length > 0 ? { "Set-Cookie": setCookies } : {}) });
+          }
           case "raiseException": {
-            const exception = project.elements.find((entry) => entry.id === node.props.exceptionId);
-            throw new RunError(`${exception?.name ?? "Exception"}: ${withContext(node, () => evalText(node, "message"))}`);
+            if (current.kind !== "serverAction") {
+              // Reached from a node that sends a failure here, with no Exception Handler on the way. It fails the same.
+              if (!handlingException) {
+                handlingException = true;
+                emit("info", `Handling exception in ${current.name}`, depth);
+                caughtError ??= pendingUpstreamFailure ?? new RunError(`${node.name}: the flow raised an exception.`);
+              }
+              throw repositoryFailure(caughtError);
+            }
+            const status = Number(node.props.status || 400);
+            if (status < 400 || status >= 500 || !HTTP_STATUSES[status]) throw new RunError(`${node.name}: invalid exception status.`);
+            const message = node.props.message?.trim() ? withContext(node, () => evalText(node, "message")) : "";
+            const extra = node.props.detail?.trim() ? withContext(node, () => evalText(node, "detail")) : "";
+            const detail = [message, extra].filter(Boolean).join("\n");
+            const errors = supportsValidationErrors(status) ? readValidationErrors(node.props.validationErrors) : [];
+            if (!errors || !validValidationErrors(errors)) throw new RunError(`${node.name}: each field error needs a valid JSON Pointer and message.`);
+            const headers: Record<string, string> = { "Content-Type": "application/problem+json" };
+            if (status === 401) {
+              const challenge = node.props.challenge ?? "Bearer";
+              if (!challenge.trim()) throw new RunError(`${node.name}: 401 needs an authentication challenge.`);
+              headers["WWW-Authenticate"] = challenge;
+            }
+            throw new SimulatedResponse(status, { type: "about:blank", title: HTTP_STATUSES[status], status, ...(detail ? { detail } : {}), ...(errors.length ? { errors } : {}) }, headers, true);
           }
           case "entityAction":
             throw new RunError(`${node.name}: a Table Action needs the backend and its database, which are not connected yet.`);
@@ -398,13 +574,13 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
               if (current.kind === "externalService" && binding) {
                 const operation = current.operations.find((entry) => entry.id === binding.operationId);
                 if (!operation) throw new RunError(`${current.name} has no such operation.`);
-                last = await withContext(node, () => call(current, operation, scope, depth));
+                last = await withContext(node, () => call(current, operation, scope, depth, span));
                 scope.set(`${node.name}.Response`, last.body);
                 scope.set(`${node.name}.Status`, last.status);
-                // A failed call stops the flow, as an exception would, so nothing after it works on an answer that is not there.
-                // The Call node can choose to go on and look at the status itself.
-                if (last.status >= 400 && !binding.keepGoing) {
-                  throw new RunError(`${current.name}.${operation.name} failed with ${last.status}. The flow stopped; set the Call node to keep going to handle it yourself.`);
+                pendingUpstreamFailure = failedResponse(last.status, `${current.name}.${operation.name}`);
+                if (pendingUpstreamFailure && last.status >= 500) throw pendingUpstreamFailure;
+                if (pendingUpstreamFailure && !binding.keepGoing) {
+                  throw new UpstreamError(`${pendingUpstreamFailure.message} Set the Call node to keep going on 4xx to handle it yourself.`, last.status, true);
                 }
               } else {
                 emit("info", `${node.name} makes no call here: run it from an action that calls ${current.name}.`, depth);
@@ -421,34 +597,79 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     };
 
     const start = current.nodes.find((node) => node.type === "start");
-    const result = await runFrom(start?.id);
-    if (result === "open") throw new RunError(`${current.name} stopped before an End: a node does not lead anywhere.`);
+    try {
+      const result = await runFrom(start?.id);
+      if (result === "open") throw new RunError(`${current.name} stopped before an End: a node does not lead anywhere.`);
+    } catch (error) {
+      if (current.kind === "serverAction" || handlingException || options.signal?.aborted) throw error;
+      const handler = current.nodes.find((node) => node.type === "exceptionHandler");
+      if (handler) {
+        caughtError = error;
+        await runFrom(handler.id);
+      }
+      throw repositoryFailure(error);
+    }
     if (current.outputs.length > 0) {
       emit("info", `${current.name} output`, depth, current.outputs.map((output) => `${output.name} = ${JSON.stringify(scope.get(output.name), null, 2)}`).join("\n"));
     }
     return { scope, last };
   };
 
-  // Run on its own, a service runs just its own flow: the one operation chosen, with its inputs empty, as if an action
-  // had called it with nothing. Run from an action that calls it, it runs as part of that action instead.
-  let binding: Binding | undefined;
-  if (action.kind === "externalService") {
-    const operation = action.operations.find((entry) => entry.id === options.operationId) ?? action.operations[0];
-    if (!operation) {
-      emit("error", `${action.name} has no operations to run. Add one in its settings.`, 0);
+  // A service run directly uses the chosen operation and has no caller to supply input values.
+  const operation = action.kind === "externalService"
+    ? action.operations.find((entry) => entry.id === options.operationId) ?? action.operations[0]
+    : undefined;
+  const binding: Binding | undefined = operation ? { operationId: operation.id, inputs: new Map() } : undefined;
+  const attributes = actionAttributes(action, operation?.id);
+  const root = options.telemetry?.start("flow.run", attributes);
+  let outcome: SpanOutcome | undefined;
+  const recordFailure = (error: unknown, status?: number) => {
+    const classification = failureType(error);
+    const responseError = error instanceof UpstreamError && error.isResponse;
+    const statusAttributes = status === undefined ? undefined : { "mawam.flow.response.status_code": status };
+    outcome = { attributes: statusAttributes, errorType: classification };
+    root?.log({
+      body: responseError ? "The upstream service returned an error response." : "Flow execution failed.",
+      severity: "ERROR",
+      eventName: responseError ? "mawam.flow.upstream_error" : "mawam.flow.exception",
+      attributes: {
+        ...attributes, ...statusAttributes, "error.type": classification,
+        ...(responseError ? { "mawam.upstream.response.status_code": error.status } : { "exception.type": errorType(error) }),
+      },
+    });
+  };
+
+  try {
+    if (action.kind === "externalService" && !operation) {
+      const error = new RunError(`${action.name} has no operations to run. Add one in its settings.`);
+      emit("error", error.message, 0);
+      recordFailure(error);
       return false;
     }
-    binding = { operationId: operation.id, inputs: new Map() };
-  }
-
-  const operationName = binding && action.kind === "externalService" ? `.${action.operations.find((entry) => entry.id === binding?.operationId)?.name}` : "";
-  emit("info", `Running ${action.name}${operationName}`, 0);
-  try {
-    await runAction(action, 0, binding);
+    emit("info", `Running ${action.name}${operation ? `.${operation.name}` : ""}`, 0);
+    await runAction(action, 0, binding, root);
+    if (informationalSent) emit("response", "HTTP 200 OK", 0, JSON.stringify({ headers: {} }, null, 2));
     emit("info", `${action.name} finished.`, 0);
     return true;
   } catch (error) {
-    emit("error", error instanceof Error ? error.message : String(error), 0);
+    if (error instanceof SimulatedResponse) {
+      outcome = { attributes: { "mawam.flow.response.status_code": error.status } };
+      emit("response", `HTTP ${error.status} ${HTTP_STATUSES[error.status]}`, 0, JSON.stringify({ headers: error.headers, ...(error.body !== undefined ? { body: error.body } : {}) }, null, 2));
+      return !error.failed;
+    }
+    let original = error;
+    let responseStatus: number | undefined;
+    if (!options.signal?.aborted && (error instanceof RepositoryFailure || action.kind !== "serverAction")) {
+      const { status, original: cause } = repositoryFailure(error);
+      original = cause;
+      responseStatus = status;
+      const title = HTTP_STATUSES[status] ?? "Server Error";
+      emit("response", `HTTP ${status} ${title}`, 0, JSON.stringify({ headers: { "Content-Type": "application/problem+json" }, body: { type: "about:blank", title, status } }, null, 2));
+    }
+    if (!options.signal?.aborted) recordFailure(original, responseStatus);
+    emit("error", original instanceof Error ? original.message : String(original), 0);
     return false;
+  } finally {
+    root?.end(outcome);
   }
 }

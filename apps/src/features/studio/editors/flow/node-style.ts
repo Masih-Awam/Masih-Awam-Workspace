@@ -14,6 +14,7 @@ import {
   Repeat,
   ScrollText,
   Rows3,
+  ShieldCheck,
   SquareEqual,
   StickyNote,
   Table2,
@@ -27,6 +28,7 @@ import type { NodeType } from "@/domain/model";
 /** One icon per node, so the toolbox and the canvas show the same picture for the same thing. */
 export const NODE_ICONS: Record<NodeType, LucideIcon> = {
   start: Play,
+  exceptionHandler: TriangleAlert,
   end: CircleStop,
   if: Diamond,
   forEach: Repeat,
@@ -34,8 +36,11 @@ export const NODE_ICONS: Record<NodeType, LucideIcon> = {
   entityAction: Table2,
   runServerAction: Workflow,
   runRepositoryAction: Archive,
+  checkRole: ShieldCheck,
   callExternalService: CloudDownload,
   raiseException: TriangleAlert,
+  httpResponse: Globe,
+  httpInformational: Globe,
   jsonSerialize: Braces,
   jsonDeserialize: FileJson,
   log: ScrollText,
@@ -69,8 +74,11 @@ export type NodeShape = "terminator" | "decision" | "process" | "predefined" | "
 
 export const NODE_SHAPES: Record<NodeType, NodeShape> = {
   start: "terminator",
+  exceptionHandler: "terminator",
   end: "terminator",
   raiseException: "terminator",
+  httpResponse: "terminator",
+  httpInformational: "io",
   jsonSerialize: "process",
   jsonDeserialize: "process",
   log: "process",
@@ -78,6 +86,7 @@ export const NODE_SHAPES: Record<NodeType, NodeShape> = {
   assign: "process",
   runServerAction: "predefined",
   runRepositoryAction: "predefined",
+  checkRole: "decision",
   entityAction: "database",
   callExternalService: "io",
   forEach: "preparation",

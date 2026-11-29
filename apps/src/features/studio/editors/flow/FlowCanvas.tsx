@@ -19,6 +19,9 @@ import {
   NODE_WIDTH,
   connect,
   describeNode,
+  edgeBends,
+  isRepositoryExceptionNode,
+  isRequiredEdge,
   isServiceNode,
   moveNode,
   nodeHeight,
@@ -74,7 +77,7 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
   const openElement = useStudioStore((state) => state.openElement);
   const setTab = useStudioStore((state) => state.setTab);
   const focusVariable = useStudioStore((state) => state.focusVariable);
-  // Double-clicking a node goes to what it uses: the variable, action, table, or exception behind it.
+  // Double-clicking a node goes to what it uses: the variable, action, or table behind it.
   // A service's protocol node has nothing behind it but its own settings.
   const openTarget = (nodeId: string) => {
     const node = action.nodes.find((entry) => entry.id === nodeId);
@@ -100,27 +103,31 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
         type: "flow",
         position: { x: node.x, y: node.y },
         selected: node.id === selectedNodeId,
-        deletable: node.type !== "start",
+        deletable: node.type !== "start" && !isRepositoryExceptionNode(action, node.type),
         data: {
           type: node.type,
           name: node.name,
           detail: describeNode(node, nameables, action),
           invalid: invalidNodeIds.has(node.id),
+          flipped: node.flipped === true,
         },
       })),
     [action, nameables, selectedNodeId, invalidNodeIds],
   );
 
-  const edges = useMemo<Edge[]>(
-    () =>
-      action.edges.map((edge) => ({
-        id: edge.id,
-        source: edge.from,
-        sourceHandle: edge.port,
-        target: edge.to,
-      })),
-    [action.edges],
-  );
+  const edges = useMemo<Edge[]>(() => {
+    // Lines that would lie on top of each other bend at heights of their own.
+    const bends = edgeBends(action);
+    return action.edges.map((edge) => ({
+      id: edge.id,
+      type: "smoothstep",
+      source: edge.from,
+      sourceHandle: edge.port,
+      target: edge.to,
+      deletable: !isRequiredEdge(action, edge),
+      ...(bends.has(edge.id) ? { pathOptions: { stepPosition: bends.get(edge.id) } } : {}),
+    }));
+  }, [action]);
 
   const onNodesChange: OnNodesChange<FlowCanvasNode> = (changes) => {
     for (const change of changes) {
@@ -179,6 +186,7 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
       // Delete removes the selected node or line. Backspace is for typing, so it does nothing here.
       deleteKeyCode="Delete"
       proOptions={{ hideAttribution: true }}
+      minZoom={0.3}
       fitView
       fitViewOptions={{ maxZoom: 1, padding: 0.3 }}
     >

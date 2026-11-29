@@ -1,14 +1,22 @@
-import { Plus, Settings2, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Plus, Settings2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { InfoTip } from "@/components/info-tip";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { statusesIn, needsLocation, forbidsBody, readValidationErrors, supportsValidationErrors } from "@/domain/http-status";
 import { ENTITY_ACTIONS, entityActions } from "@/domain/attributes";
+import { SAME_SITE, newCookie, readCookies, type ResponseCookie, type SameSite } from "@/domain/cookies";
 import { scopeFor } from "@/domain/expression-catalog";
+import { LOG_SEVERITIES, readLogAttributes, type LogAttributeExpression } from "@/domain/flow-telemetry";
 import {
   addAssignment,
   assignableTargets,
   callsReach,
+  canFlip,
+  flipNode,
   isServiceNode,
   serverActionCalls,
   NODE_DEFS,
@@ -78,6 +86,14 @@ export function NodeProperties({ project, action, node }: Props) {
     const value = node.props[field.key] ?? "";
     const set = (next: string) => patch({ props: { [field.key]: next } });
     switch (field.kind) {
+      case "httpStatus": {
+        const options = node.type === "raiseException" ? statusesIn(400, 499)
+          : node.type === "httpInformational" ? statusesIn(100, 199) : statusesIn(200, 399);
+        const selected = node.type === "raiseException" ? value || "400" : value;
+        return <PickOne label={field.label} value={selected} options={options} placeholder="Select status" onChange={set} />;
+      }
+      case "logSeverity":
+        return <PickOne label={field.label} value={value || "INFO"} options={LOG_SEVERITIES.map((severity) => ({ id: severity, name: severity }))} placeholder="INFO" onChange={set} />;
       case "expression":
         return <ExpressionField label={field.label} value={value} scope={scope} onChange={set} />;
       case "toggle":
@@ -164,6 +180,8 @@ export function NodeProperties({ project, action, node }: Props) {
           </div>
         );
       }
+      case "role":
+        return <PickOne label={field.label} value={value} options={ofKind("role")} placeholder="Select role" onChange={set} />;
       case "repositoryAction":
         return (
           <PickOne
@@ -214,16 +232,6 @@ export function NodeProperties({ project, action, node }: Props) {
             // A result is written to an output or a local variable; an input is only read.
             options={[...(field.kind === "readVariable" ? action.inputs : []), ...action.outputs, ...action.locals]}
             placeholder="Select variable"
-            onChange={set}
-          />
-        );
-      case "exception":
-        return (
-          <PickOne
-            label={field.label}
-            value={value}
-            options={ofKind("exception")}
-            placeholder="Select exception"
             onChange={set}
           />
         );
@@ -293,8 +301,22 @@ export function NodeProperties({ project, action, node }: Props) {
     }
   };
 
+  const exceptionStatus = Number(node.props.status || 400);
+  const validationErrors = readValidationErrors(node.props.validationErrors) ?? [];
+  const setValidationErrors = (errors: typeof validationErrors) => patch({ props: { validationErrors: JSON.stringify(errors) } });
+  const logAttributes = readLogAttributes(node.props.attributes) ?? [];
+  const setLogAttributes = (attributes: LogAttributeExpression[]) => patch({ props: { attributes: JSON.stringify(attributes) } });
+  const patchLogAttribute = (index: number, change: Partial<LogAttributeExpression>) =>
+    setLogAttributes(logAttributes.map((entry, i) => i === index ? { ...entry, ...change } : entry));
+  const cookies = readCookies(node.props.cookies) ?? [];
+  const setCookies = (next: ResponseCookie[]) => patch({ props: { cookies: JSON.stringify(next) } });
+  const patchCookie = (index: number, change: Partial<ResponseCookie>) => setCookies(cookies.map((entry, i) => (i === index ? { ...entry, ...change } : entry)));
   const def = NODE_DEFS[node.type];
   const fields = def.fields.filter((field) => {
+    if (field.layers && !field.layers.includes(action.kind)) return false;
+    if (node.type === "raiseException" && field.key === "challenge") return exceptionStatus === 401;
+    if (node.type === "httpResponse" && field.key === "location") return needsLocation(Number(node.props.status));
+    if (node.type === "httpResponse" && field.key === "body") return !forbidsBody(Number(node.props.status));
     if (node.type !== "entityAction" || (field.key !== "filter" && field.key !== "values")) return true;
     const selected = node.props.action ?? "";
     if (field.key === "filter") return ["Get", "GetForUpdate", "Update", "Delete", "Restore", "DeletePermanently"].includes(selected);
@@ -315,6 +337,19 @@ export function NodeProperties({ project, action, node }: Props) {
         <span className="text-muted-foreground">Type</span>
         <span>{def.label}</span>
       </div>
+      {canFlip(node) && (
+        <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 border-b px-3 py-1.5 text-sm">
+          <span className="text-muted-foreground">Sides</span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="justify-self-start"
+            onClick={() => updateElement<FlowElement>(project.id, action.id, (current) => flipNode(current, node.id))}
+          >
+            <ArrowLeftRight className="size-4" /> Swap sides
+          </Button>
+        </div>
+      )}
       {isServiceNode(node) && (
         <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 border-b px-3 py-1.5 text-sm">
           <span className="text-muted-foreground">Settings</span>
@@ -332,6 +367,77 @@ export function NodeProperties({ project, action, node }: Props) {
           {renderField(field)}
         </div>
       ))}
+      {node.type === "httpResponse" && (
+        <div className="space-y-2 border-b px-3 py-3">
+          <div className="flex items-center gap-1 text-sm font-medium">
+            Cookies
+            <InfoTip label="About cookies">Sent to the caller as Set-Cookie. A new cookie is HttpOnly, Secure and SameSite=Lax, which keeps it from scripts, from plain HTTP and from other sites. The reverse proxy ends TLS, so Secure still applies.</InfoTip>
+          </div>
+          {cookies.map((entry, index) => (
+            <div key={index} className="space-y-2 rounded border p-2">
+              <div className="flex gap-1">
+                <Input aria-label={`Cookie name ${index + 1}`} className="h-7" placeholder="session" value={entry.name} onChange={(event) => patchCookie(index, { name: event.target.value })} />
+                <Button variant="ghost" size="icon-sm" aria-label={`Remove cookie ${index + 1}`} onClick={() => setCookies(cookies.filter((_, i) => i !== index))}><Trash2 className="size-4" /></Button>
+              </div>
+              <ExpressionField label={`Cookie value ${index + 1}`} value={entry.value} scope={scope} onChange={(value) => patchCookie(index, { value })} />
+              <div className="grid grid-cols-2 gap-2">
+                <div className="grid gap-1">
+                  <Label className="text-xs text-muted-foreground">SameSite</Label>
+                  <Select value={entry.sameSite} onValueChange={(value) => patchCookie(index, { sameSite: value as SameSite })}>
+                    <SelectTrigger size="sm" className="w-full" aria-label={`Cookie ${index + 1} SameSite`}><SelectValue /></SelectTrigger>
+                    <SelectContent>{SAME_SITE.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}</SelectContent>
+                  </Select>
+                </div>
+                <div className="grid gap-1">
+                  <Label className="text-xs text-muted-foreground">Lasts (seconds)</Label>
+                  <Input aria-label={`Cookie ${index + 1} lifetime`} className="h-8" placeholder="Until the browser closes" inputMode="numeric" value={entry.maxAge} onChange={(event) => patchCookie(index, { maxAge: event.target.value })} />
+                </div>
+                <div className="grid gap-1">
+                  <Label className="text-xs text-muted-foreground">Path</Label>
+                  <Input aria-label={`Cookie ${index + 1} path`} className="h-8" value={entry.path} onChange={(event) => patchCookie(index, { path: event.target.value })} />
+                </div>
+                <div className="grid gap-1">
+                  <Label className="text-xs text-muted-foreground">Domain</Label>
+                  <Input aria-label={`Cookie ${index + 1} domain`} className="h-8" placeholder="This host only" value={entry.domain} onChange={(event) => patchCookie(index, { domain: event.target.value })} />
+                </div>
+              </div>
+              <div className="flex gap-4 text-xs">
+                <label className="flex items-center gap-2"><Checkbox checked={entry.httpOnly} onCheckedChange={(checked) => patchCookie(index, { httpOnly: checked === true })} /> HttpOnly</label>
+                <label className="flex items-center gap-2"><Checkbox checked={entry.secure} onCheckedChange={(checked) => patchCookie(index, { secure: checked === true })} /> Secure</label>
+              </div>
+            </div>
+          ))}
+          <Button variant="outline" size="sm" onClick={() => setCookies([...cookies, newCookie()])}><Plus className="size-4" /> Add cookie</Button>
+        </div>
+      )}
+      {node.type === "log" && (
+        <div className="space-y-2 border-b px-3 py-3">
+          <div className="text-sm font-medium">Attributes</div>
+          {logAttributes.map((entry, index) => (
+            <div key={index} className="space-y-2 rounded border p-2">
+              <div className="flex gap-1">
+                <Input aria-label={`Attribute name ${index + 1}`} placeholder="invoice.id" value={entry.key} onChange={(event) => patchLogAttribute(index, { key: event.target.value })} />
+                <Button variant="ghost" size="icon-sm" aria-label={`Remove attribute ${index + 1}`} onClick={() => setLogAttributes(logAttributes.filter((_, i) => i !== index))}><Trash2 className="size-4" /></Button>
+              </div>
+              <ExpressionField label={`Attribute value ${index + 1}`} value={entry.expression} scope={scope} onChange={(expression) => patchLogAttribute(index, { expression })} />
+            </div>
+          ))}
+          <Button variant="outline" size="sm" onClick={() => setLogAttributes([...logAttributes, { key: "", expression: "" }])}><Plus className="size-4" /> Add attribute</Button>
+        </div>
+      )}
+      {node.type === "raiseException" && action.kind === "serverAction" && supportsValidationErrors(exceptionStatus) && (
+        <div className="space-y-2 border-b px-3 py-3">
+          <div className="flex items-center gap-1 text-sm font-medium">Field errors <InfoTip label="About field errors">Optional validation errors returned to the client. Use a JSON Pointer such as #/email.</InfoTip></div>
+          {validationErrors.map((entry, index) => (
+            <div key={index} className="space-y-2 rounded border p-2">
+              <div className="flex items-center justify-between text-xs font-medium">Field {index + 1}<Button variant="ghost" size="icon-sm" aria-label={`Remove field error ${index + 1}`} onClick={() => setValidationErrors(validationErrors.filter((_, i) => i !== index))}><Trash2 className="size-4" /></Button></div>
+              <Input aria-label={`Field pointer ${index + 1}`} placeholder="#/email" value={entry.pointer} onChange={(event) => setValidationErrors(validationErrors.map((item, i) => i === index ? { ...item, pointer: event.target.value } : item))} />
+              <Input aria-label={`Field error message ${index + 1}`} placeholder="Enter a validation message" value={entry.detail} onChange={(event) => setValidationErrors(validationErrors.map((item, i) => i === index ? { ...item, detail: event.target.value } : item))} />
+            </div>
+          ))}
+          <Button variant="outline" size="sm" onClick={() => setValidationErrors([...validationErrors, { pointer: "", detail: "" }])}><Plus className="size-4" /> Add field error</Button>
+        </div>
+      )}
     </>
   );
 }

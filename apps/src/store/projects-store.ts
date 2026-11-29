@@ -182,7 +182,20 @@ export const useProjectsStore = create<ProjectsState>()(
       // 27: a service has its own inputs, outputs and serialize/deserialize steps, and a call hands it structures.
       // 28: the Invoice example has an API operation that runs the RestfulApi demo from the top.
       // 29: the Invoice example has a service for each protocol and an action that tries them from the browser.
-      version: 29,
+      // 30: add exception handlers to the Invoice API example.
+      // 31: fill messages for default Invoice API exception handlers.
+      // 32: remove custom messages from repository 5xx exceptions.
+      // 33: Repository flows use one automatic 5xx handler.
+      // 34: draw the automatic exception path as Exception Handler followed by Raise Exception.
+      // 35: align the saved Invoice API repository examples.
+      // 36: move named exception settings into each Raise Exception node that uses them.
+      // 37: use the Finance role in the Invoice API approval example.
+      // 38: the Finance role is a Check Role node in the approval example, not a function in its condition.
+      // 39: an Exposed Service says what a caller must present, so saved ones start with no authentication.
+      // 40: an Exposed Service keeps no TLS settings, since the reverse proxy ends TLS.
+      // 41: the Exception Handler stands on its own at the top, with nothing leading into it.
+      // 42: an External Service can send headers and cookies with every call.
+      version: 42,
       // Older versions stored elements in shapes that no longer match; start over from the seed.
       migrate: (persisted, version) => {
         // Versions up to 22 kept parameters and variables of any type. Now they are structures, which older
@@ -191,7 +204,7 @@ export const useProjectsStore = create<ProjectsState>()(
         // Versions 4 and 5 only lacked newer settings, so keep their projects.
         if (version >= 4) {
           const old = persisted as { projects: Project[] };
-          return { projects: upgradeProjects(old.projects) };
+          return { projects: upgradeProjects(old.projects, version < 41) };
         }
         return { projects: seedProjects() };
       },

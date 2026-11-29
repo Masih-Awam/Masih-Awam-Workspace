@@ -19,6 +19,13 @@ interface Outcome {
 /** Something that stops a run with a message to read. */
 export class RunError extends Error {}
 
+/** A failure identified by an upstream status or by the transport itself. */
+export class UpstreamError extends RunError {
+  constructor(message: string, readonly status: number, readonly isResponse = false) {
+    super(message);
+  }
+}
+
 /** A call as it goes out, with the sign-in already in it. `hidden` names the headers whose values are secret. */
 export interface Outgoing {
   method: string;
@@ -32,6 +39,7 @@ export interface Outgoing {
 
 const SHOWN = 2000;
 /** Streams and sockets can go on for ever, so a test call listens for a short while. */
+const REQUEST_MS = 30000;
 const STREAM_ITEMS = 10;
 const STREAM_MS = 8000;
 const SOCKET_MS = 5000;
@@ -49,22 +57,40 @@ function pretty(body: string): string {
 const describe = (call: Outgoing) =>
   [...Object.entries(call.headers).map(([key, value]) => `${key}: ${call.hidden.includes(key) ? "••••" : value}`), ...(call.body ? ["", pretty(call.body)] : [])].join("\n");
 
-function networkError(wire: Wire, error: unknown): RunError {
+function networkError(wire: Pick<Wire, "signal">, error: unknown): RunError {
   if (wire.signal?.aborted) return new RunError("Stopped.");
-  return new RunError(`The call could not be made: ${error instanceof Error ? error.message : "the network refused it"}. A browser can only reach services that allow it (CORS).`);
+  if (error instanceof Error && error.name === "TimeoutError") return new UpstreamError(error.message || "The upstream call timed out.", 504);
+  return new UpstreamError(`The call could not be made: ${error instanceof Error ? error.message : "the network refused it"}. A browser can only reach services that allow it (CORS).`, 502);
+}
+
+export async function fetchUpstream(wire: Pick<Wire, "fetch" | "signal">, url: string, init: RequestInit): Promise<Response> {
+  const deadline = AbortSignal.timeout(REQUEST_MS);
+  const signal = wire.signal ? AbortSignal.any([wire.signal, deadline]) : deadline;
+  try {
+    return await wire.fetch(url, { ...init, signal });
+  } catch (error) {
+    throw networkError(wire, error);
+  }
+}
+
+export async function readUpstreamBody(wire: Pick<Wire, "signal" | "emit">, response: Response): Promise<string> {
+  try {
+    return await response.text();
+  } catch (error) {
+    const failure = networkError(wire, error);
+    if (response.status < 400 || wire.signal?.aborted) throw failure;
+    // Status is already known. A second failure while reading its body must not replace it.
+    wire.emit("error", `Could not read the HTTP ${response.status} response body.`, failure.message);
+    return "";
+  }
 }
 
 /** One request and its whole answer. REST uses it, and so does gRPC through the Connect protocol. */
 export async function httpExchange(wire: Wire, call: Outgoing): Promise<Outcome> {
   wire.emit("http", `${call.method} ${call.shown}`, describe(call));
   const started = Date.now();
-  let response: Response;
-  try {
-    response = await wire.fetch(call.url, { method: call.method, headers: call.headers, body: call.body, signal: wire.signal });
-  } catch (error) {
-    throw networkError(wire, error);
-  }
-  const text = await response.text();
+  const response = await fetchUpstream(wire, call.url, { method: call.method, headers: call.headers, body: call.body });
+  const text = await readUpstreamBody(wire, response);
   wire.emit(response.ok ? "http" : "error", `${[response.status, response.statusText].filter(Boolean).join(" ")} in ${Date.now() - started} ms`, cut(pretty(text)));
   return { status: response.status, body: text };
 }
@@ -96,18 +122,23 @@ export async function streamExchange(wire: Wire, call: Outgoing): Promise<Outcom
   const own = new AbortController();
   const stop = () => own.abort();
   wire.signal?.addEventListener("abort", stop);
-  const timer = setTimeout(stop, STREAM_MS);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    stop();
+  }, STREAM_MS);
   const items: unknown[] = [];
   try {
     let response: Response;
     try {
       response = await wire.fetch(call.url, { method: call.method, headers: { ...call.headers, Accept: "text/event-stream, application/x-ndjson, application/json" }, body: call.body, signal: own.signal });
     } catch (error) {
+      if (timedOut && !wire.signal?.aborted) throw new UpstreamError("The upstream stream did not respond in time.", 504);
       throw networkError(wire, error);
     }
     if (!response.ok || !response.body) {
-      const text = await response.text();
-      wire.emit("error", `${[response.status, response.statusText].filter(Boolean).join(" ")} in ${Date.now() - started} ms`, cut(pretty(text)));
+      const text = await readUpstreamBody(wire, response);
+      wire.emit(response.ok ? "http" : "error", `${[response.status, response.statusText].filter(Boolean).join(" ")} in ${Date.now() - started} ms`, cut(pretty(text)));
       return { status: response.status, body: text };
     }
     wire.emit("http", `${[response.status, response.statusText].filter(Boolean).join(" ")}: listening for up to ${STREAM_ITEMS} items or ${STREAM_MS / 1000} s`);
@@ -149,6 +180,7 @@ export async function streamExchange(wire: Wire, call: Outgoing): Promise<Outcom
       // Stopping on purpose (enough items, or the time was up) shows up as an abort. Anything else is a real failure.
       if (!own.signal.aborted) throw networkError(wire, error);
       if (wire.signal?.aborted) throw new RunError("Stopped.");
+      if (timedOut && items.length === 0) throw new UpstreamError("The upstream stream did not send any items before its deadline.", 504);
     } finally {
       await reader.cancel().catch(() => undefined);
     }
@@ -166,8 +198,7 @@ interface RpcAnswer {
 }
 
 /** The data of one JSON-RPC answer, whether the server sent plain JSON or a stream of events with it inside. */
-async function rpcAnswer(response: Response, id: number): Promise<RpcAnswer | null> {
-  const text = await response.text();
+function rpcAnswer(response: Response, text: string, id: number): RpcAnswer | null {
   if (text.trim() === "") return null;
   const candidates = (response.headers.get("content-type") ?? "").includes("text/event-stream") ? takeEvents(`${text}\n\n`).items : [text];
   for (const candidate of candidates) {
@@ -185,11 +216,7 @@ async function rpcAnswer(response: Response, id: number): Promise<RpcAnswer | nu
 export const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"] as const;
 
 /** A server answered a request with an HTTP error. The status is kept, since 404 means the session is over. */
-class McpHttpError extends RunError {
-  constructor(message: string, readonly status: number) {
-    super(message);
-  }
-}
+class McpHttpError extends UpstreamError {}
 
 /**
  * A tool call over MCP's Streamable HTTP, as the 2025 revisions define it: initialize (offering the newest version and
@@ -216,24 +243,18 @@ export async function mcpExchange(wire: Wire, call: Outgoing, tool: string): Pro
     const headers = headersNow();
     wire.emit("http", `POST ${call.shown} (${label})`, [...shownHeaders(headers), "", JSON.stringify(payload, null, 2)].join("\n"));
     const started = Date.now();
-    let response: Response;
-    try {
-      response = await wire.fetch(call.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", ...payload }), signal: wire.signal });
-    } catch (error) {
-      throw networkError(wire, error);
-    }
+    const response = await fetchUpstream(wire, call.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", ...payload }) });
     session = response.headers.get("mcp-session-id") ?? session;
+    const text = await readUpstreamBody(wire, response);
     if (!response.ok) {
-      const text = await response.text();
       wire.emit("error", `${[response.status, response.statusText].filter(Boolean).join(" ")} in ${Date.now() - started} ms`, cut(pretty(text)));
-      throw new McpHttpError(`The MCP server answered ${response.status} to ${label}.`, response.status);
+      throw new McpHttpError(`The MCP server answered ${response.status} to ${label}.`, response.status, true);
     }
     if (id === undefined) {
-      await response.text();
       wire.emit("http", `${response.status} in ${Date.now() - started} ms`);
       return null;
     }
-    const answer = await rpcAnswer(response, id);
+    const answer = rpcAnswer(response, text, id);
     wire.emit(answer?.error ? "error" : "http", `${response.status} in ${Date.now() - started} ms`, cut(pretty(JSON.stringify(answer ?? {}))));
     return answer;
   };
@@ -246,16 +267,16 @@ export async function mcpExchange(wire: Wire, call: Outgoing, tool: string): Pro
       initialized = await post("initialize", { id: 1, method: "initialize", params: { protocolVersion: MCP_VERSIONS[0], capabilities: {}, clientInfo: { name: "masih-awam", version: "0.1" } } }, 1);
     } catch (error) {
       if (error instanceof McpHttpError && [400, 404, 405].includes(error.status)) {
-        throw new RunError(`The MCP server answered ${error.status} to initialize. It may speak only the newest MCP revision (2026-07-28), which has no initialize step and which this client does not speak yet.`);
+        throw new UpstreamError(`The MCP server answered ${error.status} to initialize. It may speak only the newest MCP revision (2026-07-28), which has no initialize step and which this client does not speak yet.`, error.status, true);
       }
       throw error;
     }
     if (initialized?.error) {
-      throw new RunError(initialized.error.code === -32601 ? "The MCP server has no initialize method. It may speak only the newest MCP revision (2026-07-28), which this client does not speak yet." : `The MCP server refused to initialize: ${initialized.error.message ?? "no reason given"}.`);
+      throw new UpstreamError(initialized.error.code === -32601 ? "The MCP server has no initialize method. It may speak only the newest MCP revision (2026-07-28), which this client does not speak yet." : `The MCP server refused to initialize: ${initialized.error.message ?? "no reason given"}.`, 502);
     }
     const chosen = (initialized?.result as { protocolVersion?: string } | undefined)?.protocolVersion ?? "";
     if (!(MCP_VERSIONS as readonly string[]).includes(chosen)) {
-      throw new RunError(`The MCP server picked version ${chosen || "(none)"}, which this client does not speak. It speaks ${MCP_VERSIONS.join(", ")}.`);
+      throw new UpstreamError(`The MCP server picked version ${chosen || "(none)"}, which this client does not speak. It speaks ${MCP_VERSIONS.join(", ")}.`, 502);
     }
     version = chosen;
     await post("initialized", { method: "notifications/initialized" });
@@ -275,7 +296,7 @@ export async function mcpExchange(wire: Wire, call: Outgoing, tool: string): Pro
       await connect();
       answer = await callTool();
     }
-    if (!answer) throw new RunError(`The MCP server gave no answer to ${tool}.`);
+    if (!answer) throw new UpstreamError(`The MCP server gave no answer to ${tool}.`, 502);
     if (answer.error) return { status: 500, body: JSON.stringify(answer.error) };
     // A tool that ran and failed says so in its result, not as a protocol error.
     if ((answer.result as { isError?: boolean } | undefined)?.isError === true) {
@@ -287,7 +308,7 @@ export async function mcpExchange(wire: Wire, call: Outgoing, tool: string): Pro
     // The client ends a session it was given. A server may refuse (405) and that is fine: it ends the session itself.
     if (session) {
       try {
-        const response = await wire.fetch(call.url, { method: "DELETE", headers: headersNow(), signal: wire.signal });
+        const response = await fetchUpstream(wire, call.url, { method: "DELETE", headers: headersNow() });
         wire.emit("http", `DELETE ${call.shown} (end the session): ${response.status}`);
       } catch {
         // Best effort.
@@ -330,8 +351,7 @@ export function websocketExchange(wire: Wire, url: string, shown: string, messag
     const onAbort = () => finish(() => reject(new RunError("Stopped.")));
     wire.signal?.addEventListener("abort", onAbort);
     const timer = setTimeout(() => {
-      wire.emit("info", `Sent, and nothing came back in ${SOCKET_MS / 1000} s.`);
-      finish(() => resolve({ status: 200, body: "" }));
+      finish(() => reject(new UpstreamError(`The WebSocket did not reply within ${SOCKET_MS / 1000} s.`, 504)));
     }, SOCKET_MS);
     socket.onopen = () => {
       wire.emit("http", `open in ${Date.now() - started} ms; sending`, cut(pretty(message)));
@@ -342,7 +362,8 @@ export function websocketExchange(wire: Wire, url: string, shown: string, messag
       wire.emit("http", "message received", cut(pretty(data)));
       finish(() => resolve({ status: 200, body: data }));
     };
-    socket.onerror = () => finish(() => reject(new RunError("The WebSocket could not connect. A secure address (wss://) is needed, and the server must accept this origin.")));
+    socket.onerror = () => finish(() => reject(new UpstreamError("The WebSocket could not connect. A secure address (wss://) is needed, and the server must accept this origin.", 502)));
+    socket.onclose = ({ code }) => finish(() => reject(new UpstreamError(`The WebSocket closed before replying (code ${code}).`, 502)));
   });
 }
 
@@ -381,8 +402,7 @@ export function mqttExchange(wire: Wire, url: string, shown: string, topic: stri
     const onAbort = () => finish(() => reject(new RunError("Stopped.")));
     wire.signal?.addEventListener("abort", onAbort);
     const timer = setTimeout(() => {
-      wire.emit("info", `Published, and nothing came back on ${topic} in ${SOCKET_MS / 1000} s.`);
-      finish(() => resolve({ status: 200, body: "" }));
+      finish(() => reject(new UpstreamError(`The MQTT broker did not reply within ${SOCKET_MS / 1000} s.`, 504)));
     }, SOCKET_MS);
     socket.onopen = () => socket.send(encodeConnect(`masih-awam-${Math.random().toString(16).slice(2, 10)}`, 30, credentials));
     socket.onmessage = (event: MessageEvent) => {
@@ -390,11 +410,12 @@ export function mqttExchange(wire: Wire, url: string, shown: string, topic: stri
       for (const received of decodePackets(new Uint8Array(event.data))) {
         if (received.type === 2) {
           const code = received.body[1];
-          if (code !== 0) return finish(() => reject(new RunError(`The broker refused the connection (code ${code}). ${code === 4 || code === 5 ? "Check the username and password." : ""}`.trim())));
+          if (code === 3) return finish(() => reject(new UpstreamError("The MQTT broker reported that its service is unavailable (code 3).", 503)));
+          if (code !== 0) return finish(() => reject(new UpstreamError(`The broker refused the connection (code ${code}). ${code === 4 || code === 5 ? "Check the username and password." : ""}`.trim(), 502)));
           wire.emit("http", `connected in ${Date.now() - started} ms; subscribing to ${topic}`);
           socket.send(encodeSubscribe(1, topic));
         } else if (received.type === 9) {
-          if (received.body[2] === 0x80) return finish(() => reject(new RunError(`The broker did not allow subscribing to ${topic}.`)));
+          if (received.body[2] === 0x80) return finish(() => reject(new UpstreamError(`The broker did not allow subscribing to ${topic}.`, 502)));
           wire.emit("http", `PUBLISH ${topic}`, cut(pretty(payload)));
           socket.send(encodePublish(topic, payload));
         } else if (received.type === 3) {
@@ -406,7 +427,8 @@ export function mqttExchange(wire: Wire, url: string, shown: string, topic: stri
         }
       }
     };
-    socket.onerror = () => finish(() => reject(new RunError("The broker could not be reached. It needs a secure WebSocket address (wss://), such as wss://broker.emqx.io:8084/mqtt.")));
+    socket.onerror = () => finish(() => reject(new UpstreamError("The broker could not be reached. It needs a secure WebSocket address (wss://), such as wss://broker.emqx.io:8084/mqtt.", 502)));
+    socket.onclose = ({ code }) => finish(() => reject(new UpstreamError(`The broker closed the connection before replying (code ${code}).`, 502)));
   });
 }
 

@@ -2,10 +2,11 @@ import { lockedLast } from "./attributes";
 import { redactConnection } from "./database";
 import { defaultAuth, defaultTls } from "./services";
 import { buildStaticEntity } from "./factories";
-import { newServiceFlow } from "./flow";
+import { newServiceFlow, withDefaultExceptionHandler } from "./flow";
+import { alignInvoiceRepositoryFlow, withInvoiceFinanceApproval } from "./invoice-workflows";
 import { PROTOCOLS_DEMO_ACTION, createProtocolsDemo } from "./protocols-demo";
 import { RESTFUL_DEMO_NAMES, createRestfulDemo, withRestfulHandler } from "./restful-demo";
-import { isVariableKind, type Attribute, type EntityElement, type ModelElement, type StaticRecord, type VariableElement } from "./model";
+import { isVariableKind, type Attribute, type EntityElement, type ModelElement, type ServerActionElement, type StaticRecord, type VariableElement } from "./model";
 import type { Project } from "./project";
 
 type OldAttribute = Omit<Attribute, "autoNumber" | "deleteRule" | "system"> &
@@ -74,14 +75,48 @@ function normalizeStatic(entity: EntityElement): EntityElement {
   return { ...entity, attributes, records };
 }
 
+interface LegacyException {
+  kind: "exception";
+  id: string;
+  name: string;
+  status?: number;
+  message?: string;
+  detail?: string;
+  challenge?: string;
+}
+
+type SavedProject = Omit<Project, "elements"> & { elements: (ModelElement | LegacyException)[] };
+
+function inlineNamedExceptions(action: ServerActionElement, definitions: ReadonlyMap<string, LegacyException>): ServerActionElement {
+  const nodes = action.nodes.map((node) => {
+    if (node.type !== "raiseException" || !Object.hasOwn(node.props, "exceptionId")) return node;
+    const { exceptionId, ...props } = node.props;
+    const definition = definitions.get(exceptionId);
+    if (definition) {
+      props.status ||= String(definition.status || 400);
+      // Flow text literals escape double quotes by doubling them.
+      for (const field of ["message", "detail"] as const) {
+        const value = definition[field];
+        if (value && !props[field]?.trim()) props[field] = `"${value.replaceAll('"', '""')}"`;
+      }
+      if (definition.challenge !== undefined) props.challenge ??= definition.challenge;
+    }
+    return { ...node, props };
+  });
+  return { ...action, nodes };
+}
+
 /** Fills settings added later into projects saved by an older version. */
-export function upgradeProjects(projects: readonly Project[]): Project[] {
+export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceFlows = false): Project[] {
   return projects.map((project) => {
+    const definitions = new Map(project.elements.flatMap((element) =>
+      element.kind === "exception" ? [[element.id, element] as const] : []));
     const diagrams = project.elements.filter((element) => element.kind === "entityDiagram");
     const diagram = diagrams.find((element) => element.name === "MainDiagram") ?? diagrams[0];
     // A frontend project cannot reach tables, so any that an older save kept are dropped with it.
-    const elements: ModelElement[] = project.elements.filter(
-      (element) =>
+    const elements = project.elements.filter(
+      (element): element is ModelElement =>
+        element.kind !== "exception" &&
         // The old REST-only elements are gone: services now cover several protocols, so they start over.
         String(element.kind) !== "restExposed" &&
         String(element.kind) !== "restConsumed" &&
@@ -121,7 +156,9 @@ export function upgradeProjects(projects: readonly Project[]): Project[] {
     const upgraded: Project = {
       ...project,
       ...(project.database ? { database: redactConnection(project.database) } : {}),
+      ...(project.folders ? { folders: project.folders.filter((folder) => folder.scope !== "exceptions") } : {}),
       elements: elements.map((element): ModelElement => {
+        if (element.kind === "serverAction") return inlineNamedExceptions(element, definitions);
         if (element.kind === "entity") {
           const upgraded: EntityElement = {
             ...element,
@@ -137,12 +174,23 @@ export function upgradeProjects(projects: readonly Project[]): Project[] {
         // Services saved before TLS settings existed start with plain TLS, which needs no certificate.
         if (element.kind === "externalService") {
           const flow = element.nodes?.length ? { nodes: element.nodes, edges: element.edges ?? [] } : newServiceFlow(element.protocol);
-          return { ...element, tls: element.tls ?? defaultTls(), auth: element.auth ?? defaultAuth(), inputs: element.inputs ?? [], outputs: element.outputs ?? [], locals: element.locals ?? [], ...flow };
+          return { ...element, tls: element.tls ?? defaultTls(), auth: element.auth ?? defaultAuth(), headers: element.headers ?? [], cookies: element.cookies ?? [], inputs: element.inputs ?? [], outputs: element.outputs ?? [], locals: element.locals ?? [], ...flow };
         }
-        if (element.kind === "exposedService") return { ...element, tls: element.tls ?? defaultTls() };
+        if (element.kind === "exposedService") {
+          // TLS belongs to the reverse proxy in front of the app, so a service we offer no longer keeps any.
+          const { tls, ...rest } = element as typeof element & { tls?: unknown };
+          void tls;
+          return { ...rest, auth: element.auth ?? defaultAuth() };
+        }
         return element;
       }),
     };
+    upgraded.elements = upgraded.elements.map((element) => {
+      if (element.kind !== "repositoryAction" && element.kind !== "externalService") return element;
+      const flow = withDefaultExceptionHandler(element);
+      return alignInvoiceFlows && project.id === "invoice-api" ? alignInvoiceRepositoryFlow(flow) : flow;
+    });
+    if (project.id === "invoice-api") upgraded.elements = withInvoiceFinanceApproval(upgraded.elements);
     return upgraded;
   });
 }

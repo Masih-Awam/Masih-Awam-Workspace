@@ -1,8 +1,11 @@
+import { HTTP_STATUSES, needsLocation, readValidationErrors, supportsValidationErrors, validValidationErrors } from "./http-status";
 import { entityActions } from "./attributes";
+import { isLogSeverity, readLogAttributes, validLogAttributes } from "./flow-telemetry";
 import { validateDefaultValue } from "./default-value";
 import { NODE_DEFS, callsReach, isServiceNode, reachableNodeIds, serverActionCalls } from "./flow";
 import { containsItself, layerOf, mixesSources, structuresIn, typeProblem } from "./types";
-import { addressProblem, authProblems, pathNames, protocolOf, protocolProblem, routeProblem, sendsBody, tlsProblems } from "./services";
+import { addressProblem, authProblems, pathNames, protocolOf, protocolProblem, routeProblem, sendsBody, serviceValueProblems, tlsProblems } from "./services";
+import { cookieProblems, readCookies } from "./cookies";
 import {
   ELEMENT_LABELS,
   type Attribute,
@@ -46,7 +49,6 @@ interface Context {
   environmentIds: ReadonlySet<string>;
   /** Which Server Actions each one runs, to refuse a call that would loop back. */
   calls: ReadonlyMap<string, readonly string[]>;
-  exceptionIds: ReadonlySet<string>;
 }
 
 type Rule = (element: ModelElement, context: Context) => Issue[];
@@ -224,6 +226,10 @@ const LAYER_MESSAGES: Partial<Record<NodeType, Partial<Record<FlowKind, string>>
   runServerAction: { repositoryAction: "A Repository Action cannot run a Server Action." },
   callExternalService: { serverAction: "External services are called from a Repository Action, not a Server Action. Run a Repository Action instead." },
   runRepositoryAction: { repositoryAction: "A Repository Action cannot run another Repository Action." },
+  checkRole: {
+    repositoryAction: "Who may do something is business logic. Check the role in a Server Action.",
+    externalService: "Who may do something is business logic. Check the role in a Server Action.",
+  },
 };
 
 function nodeError(action: FlowElement, nodeId: string, key: string, message: string): Issue {
@@ -234,7 +240,6 @@ const flowRule: Rule = (element, context) => {
   if (!isFlowElement(element)) return [];
   const action = element;
   const issues: Issue[] = [];
-
   const seen = new Set<string>();
   for (const group of ["inputs", "outputs", "locals"] as const) {
     for (const parameter of action[group]) {
@@ -243,6 +248,25 @@ const flowRule: Rule = (element, context) => {
       issues.push(...identifierIssue(action, parameter.id, label, parameter, context));
       const problem = typeProblem(parameter, layerOf(action) ?? "logic", context, group === "locals" ? "local" : "parameter");
       if (problem) issues.push(error(action.id, `${parameter.id}:type`, `${label} ${problem}`));
+    }
+  }
+
+  if (action.kind !== "serverAction") {
+    const handlers = action.nodes.filter((node) => node.type === "exceptionHandler");
+    const raises = action.nodes.filter((node) => node.type === "raiseException");
+    if (handlers.length !== 1 || raises.length !== 1) {
+      issues.push(error(action.id, "repository-exception-handler", `${action.name} needs exactly one Exception Handler and one Raise Exception.`));
+    } else {
+      const [handler] = handlers;
+      const [raise] = raises;
+      const outgoing = action.edges.filter((edge) => edge.from === handler.id);
+      if (outgoing.length !== 1 || outgoing[0].to !== raise.id || outgoing[0].port !== "out" || action.edges.some((edge) => edge.from === raise.id)) {
+        issues.push(nodeError(action, handler.id, "exception-path", `${handler.name} in ${action.name} must connect directly to Raise Exception.`));
+      }
+      // It is where a failure starts, so nothing comes before it. Other nodes may go to Raise Exception instead.
+      if (action.edges.some((edge) => edge.to === handler.id)) {
+        issues.push(nodeError(action, handler.id, "exception-entry", `${handler.name} in ${action.name} starts on its own, so nothing can lead into it. Lead to Raise Exception instead.`));
+      }
     }
   }
 
@@ -270,6 +294,7 @@ const flowRule: Rule = (element, context) => {
       });
       continue;
     }
+    if (node.type === "exceptionHandler") continue;
     for (const port of def.ports) {
       if (!action.edges.some((edge) => edge.from === node.id && edge.port === port)) {
         issues.push(
@@ -293,6 +318,9 @@ const flowRule: Rule = (element, context) => {
         const callee = context.elements.find((element) => element.id === target)?.name ?? "it";
         issues.push(nodeError(action, node.id, "cycle", `${where} would make ${action.name} run itself again through ${callee}. Logic must flow one way.`));
       }
+    }
+    if (node.type === "checkRole" && !context.elements.some((element) => element.kind === "role" && element.id === node.props.roleId)) {
+      issues.push(nodeError(action, node.id, "role", `${where} needs a role to check.`));
     }
     if (node.type === "runRepositoryAction") {
       const target = node.props.actionId;
@@ -333,10 +361,34 @@ const flowRule: Rule = (element, context) => {
         issues.push(nodeError(action, node.id, "target", `${where} needs an output or local variable to put the data in.`));
       }
     }
-    if (node.type === "raiseException") {
-      if (!node.props.exceptionId || !context.exceptionIds.has(node.props.exceptionId)) {
-        issues.push(nodeError(action, node.id, "exception", `${where} needs an exception.`));
+    if (node.type === "log") {
+      if (node.props.severity && !isLogSeverity(node.props.severity)) {
+        issues.push(nodeError(action, node.id, "log-severity", `${where} needs a valid log severity.`));
       }
+      const attributes = readLogAttributes(node.props.attributes);
+      if (!attributes || !validLogAttributes(attributes)) {
+        issues.push(nodeError(action, node.id, "log-attributes", `${where} needs a unique name and a value for each log attribute.`));
+      }
+    }
+    if (node.type === "httpResponse" || node.type === "httpInformational") {
+      const status = Number(node.props.status);
+      const valid = !!HTTP_STATUSES[status] && (node.type === "httpResponse" ? status >= 200 && status < 400 : status >= 100 && status < 200);
+      if (!valid) issues.push(nodeError(action, node.id, "status", `${where} needs a valid HTTP status.`));
+      if (node.type === "httpResponse" && needsLocation(status) && !node.props.location?.trim()) issues.push(nodeError(action, node.id, "location", `${where} needs a Location for this redirect.`));
+      if (node.type === "httpResponse") {
+        const cookies = readCookies(node.props.cookies);
+        if (!cookies) issues.push(nodeError(action, node.id, "cookies", `${where} has cookies that cannot be read.`));
+        else for (const problem of cookieProblems(cookies)) issues.push(nodeError(action, node.id, `cookie:${problem}`, `${where}: ${problem}`));
+      }
+    }
+    if (node.type === "raiseException" && action.kind === "serverAction") {
+      const status = Number(node.props.status || 400);
+      if (status < 400 || status >= 500 || !HTTP_STATUSES[status]) issues.push(nodeError(action, node.id, "status", `${where} needs a valid 4xx exception status.`));
+      if (supportsValidationErrors(status)) {
+        const errors = readValidationErrors(node.props.validationErrors);
+        if (!errors || !validValidationErrors(errors)) issues.push(nodeError(action, node.id, "validationErrors", `${where} needs a valid JSON Pointer and message for each field error.`));
+      }
+      if (status === 401 && !(node.props.challenge ?? "Bearer").trim()) issues.push(nodeError(action, node.id, "challenge", `${where} needs a WWW-Authenticate challenge.`));
     }
     if (node.type === "assign") {
       const incomplete =
@@ -410,14 +462,15 @@ const serviceRule: Rule = (element, context) => {
   if (unsupported) issues.push(error(element.id, "protocol", `${label} ${unsupported}`));
   const problem = addressProblem(element.protocol, exposed, element.address);
   if (problem) issues.push(error(element.id, "address", `${label} ${problem}`));
-  for (const tlsIssue of tlsProblems(element.tls, exposed)) issues.push(error(element.id, `tls:${tlsIssue}`, `${label} ${tlsIssue}`));
+  if (!exposed) for (const tlsIssue of tlsProblems(element.tls)) issues.push(error(element.id, `tls:${tlsIssue}`, `${label} ${tlsIssue}`));
   const names = new Set<string>();
   const routes = new Set<string>();
+  for (const authIssue of authProblems(element.auth, element.protocol, context.environmentIds, exposed)) {
+    issues.push(error(element.id, `auth:${authIssue}`, `${label} ${authIssue}`));
+  }
   if (!exposed) {
     // An External Service is drawn as a flow, and its settings live in the one node that stands for its protocol.
-    for (const authIssue of authProblems(element.auth, element.protocol, context.environmentIds)) {
-      issues.push(error(element.id, `auth:${authIssue}`, `${label} ${authIssue}`));
-    }
+    for (const problem of serviceValueProblems(element, context.environmentIds)) issues.push(error(element.id, `values:${problem}`, `${label}: ${problem}`));
     const holders = element.nodes.filter(isServiceNode);
     if (holders.length === 0) {
       issues.push(error(element.id, "node", `${label} needs a protocol node. Drag REST, gRPC or another protocol from the Toolbox into the flow.`));
@@ -468,7 +521,6 @@ export function validateProject(project: Project, projects: readonly Project[] =
     structures: structuresIn(project.elements),
     environmentIds: new Set(ids("siteProperty")),
     calls: serverActionCalls(project.elements),
-    exceptionIds: new Set(ids("exception")),
   };
   const seen = new Map<string, Set<string>>();
   const issues: Issue[] = importProblems(project, projects).map((message, index) =>

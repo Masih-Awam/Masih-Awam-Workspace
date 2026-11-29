@@ -50,6 +50,7 @@ export const BUILT_IN_FUNCTIONS: readonly CatalogGroup[] = [
     items: [
       fn("IntegerToText", "Value"),
       fn("TextToInteger", "Text"),
+      fn("TextToDecimal", "Text"),
       fn("DecimalToText", "Value"),
       fn("BooleanToText", "Value"),
     ],
@@ -58,6 +59,14 @@ export const BUILT_IN_FUNCTIONS: readonly CatalogGroup[] = [
     title: "Logic",
     items: [fn("If", "Condition, WhenTrue, WhenFalse"), fn("IsEmail", "Text"), fn("NullIdentifier", "")],
   },
+];
+
+/** The operators of an expression. Each is written with the spaces it reads best with. */
+export const OPERATORS: readonly CatalogItem[] = [
+  ...["=", "<>", "<", ">", "<=", ">=", "+", "-", "*", "/"].map((operator) => ({ label: operator, insert: ` ${operator} ` })),
+  { label: "and", insert: " and " },
+  { label: "or", insert: " or " },
+  { label: "not", insert: "not " },
 ];
 
 export interface ScopeGroup {
@@ -101,22 +110,20 @@ export function scopeFor(project: Project, action: FlowElement | null, nodeId?: 
     title: "Environments",
     items: project.elements.filter((element) => element.kind === "siteProperty").map((entry) => ({ label: entry.name, insert: entry.name, type: "text" as const })),
   });
-  groups.push({
-    title: "Roles",
-    items: project.elements
-      .filter((element) => element.kind === "role")
-      .map((role) => ({ label: `Check${role.name}Role()`, insert: `Check${role.name}Role()` })),
-  });
   return groups.filter((group) => group.items.length > 0);
 }
 
-/** Inserts text into an expression, replacing the current selection. */
+/**
+ * Inserts text into an expression, replacing the current selection. A name or function that would run into the
+ * word before it gets a space first, and an operator written with spaces around it does not double them.
+ */
 export function insertAtCursor(
   text: string,
   selectionStart: number,
   selectionEnd: number,
   insert: string,
 ): { text: string; cursor: number } {
-  const next = text.slice(0, selectionStart) + insert + text.slice(selectionEnd);
-  return { text: next, cursor: selectionStart + insert.length };
+  const before = text.slice(0, selectionStart);
+  const placed = /(^|[\s(])$/.test(before) ? insert.replace(/^ +/, "") : /[\w"')]$/.test(before) && /^[\w"'(]/.test(insert) ? ` ${insert}` : insert;
+  return { text: before + placed + text.slice(selectionEnd), cursor: selectionStart + placed.length };
 }

@@ -14,7 +14,6 @@ export type ElementKind =
   | "exposedService"
   | "externalService"
   | "role"
-  | "exception"
   | "screen"
   | "block"
   | "timer";
@@ -155,15 +154,19 @@ export type ParameterGroup = "inputs" | "outputs" | "locals";
 
 export type NodeType =
   | "start"
+  | "exceptionHandler"
   | "end"
   | "assign"
   | "if"
   | "forEach"
   | "runServerAction"
   | "runRepositoryAction"
+  | "checkRole"
   | "callExternalService"
   | "entityAction"
   | "raiseException"
+  | "httpResponse"
+  | "httpInformational"
   | "jsonSerialize"
   | "jsonDeserialize"
   | "log"
@@ -188,6 +191,8 @@ export interface FlowNode {
   /** Scalar settings, keyed by the field keys declared for the node type. */
   props: Record<string, string>;
   assignments: Assignment[];
+  /** Only how it is drawn: a node with two or more exits has them in the opposite order, so its lines can run without crossing. */
+  flipped?: boolean;
 }
 
 interface FlowEdge {
@@ -242,8 +247,11 @@ export type ServiceProtocol = "rest" | "grpc" | "mcp" | "httpStream" | "websocke
 /** The node that holds an External Service's connection settings. Its type is the protocol: a REST node, a gRPC node, and so on. */
 export type ServiceNodeType = `${ServiceProtocol}Service`;
 
-/** Where an operation's parameter travels: in the path as {name}, after the "?", or in a header. */
-export type ParamLocation = "path" | "query" | "header";
+/** Where an operation's parameter travels: in the path as {name}, after the "?", in a header, or in a cookie. */
+export type ParamLocation = "path" | "query" | "header" | "cookie";
+
+/** Where an API key travels. A header is metadata for gRPC. */
+export type KeyPlace = "header" | "query";
 
 export interface OperationParam {
   id: string;
@@ -275,8 +283,10 @@ export interface ServiceOperation {
 }
 
 /**
- * Every service uses TLS: there is no setting for plain connections. TLS checks the server's certificate and
- * needs nothing embedded. Mutual TLS (mTLS) also makes the other side prove who it is, so it needs certificates.
+ * Every call to a service uses TLS: there is no setting for plain connections. TLS checks the server's certificate
+ * and needs nothing embedded. Mutual TLS (mTLS) also makes us prove who we are, so it needs certificates.
+ * Only a service we call has this. A service we offer is reached through the reverse proxy in front of the app,
+ * which ends TLS, so the app itself has nothing to set.
  */
 export type ServiceTlsMode = "tls" | "mtls";
 
@@ -286,29 +296,39 @@ export interface ServiceTls {
   files: Partial<Record<"ca" | "cert" | "key", CertFile>>;
 }
 
-/** How we prove who we are to a service we call. */
-export type ServiceAuthType = "none" | "basic" | "bearer" | "apiKey" | "oauth2";
+/** How a call proves who it is: ours to a service we call, or a caller's to a service we offer. */
+export type ServiceAuthType = "none" | "basic" | "bearer" | "apiKey" | "cookie" | "oauth2";
 
 /** What a credential is: each is one Environment variable, so no secret is ever kept in the project. */
-export type CredentialSlot = "username" | "password" | "token" | "key" | "clientId" | "clientSecret";
+export type CredentialSlot = "username" | "password" | "token" | "key" | "cookie" | "clientId" | "clientSecret";
 
 export interface ServiceAuth {
   type: ServiceAuthType;
   /** The Environment variable that holds each secret. */
   secrets: Partial<Record<CredentialSlot, string>>;
-  /** API key: the name of the header, query parameter or metadata entry, and where it is sent. */
+  /** API key: the name of the header, query parameter or metadata entry, and where it is sent. For a cookie, only the name of the cookie. */
   keyName: string;
-  keyIn: "header" | "query";
+  keyIn: KeyPlace;
   /** OAuth 2.0 client credentials: where to get a token, and what it may do. */
   tokenUrl: string;
   scope: string;
 }
 
-/** A service this project offers to others over an HTTP based protocol. Each operation runs a Server Action. */
+/** A header, metadata entry or cookie sent with every call to a service. The value is typed, or read from an Environment variable. */
+export interface ServiceValue {
+  id: string;
+  name: string;
+  /** The text, or the id of the Environment variable when `fromEnvironment` is on. */
+  value: string;
+  fromEnvironment: boolean;
+}
+
+/** A service this project offers to others over an HTTP based protocol. Each operation runs a Server Action. TLS is the reverse proxy's job, not the app's. */
 export interface ExposedServiceElement extends Base {
   kind: "exposedService";
   protocol: ServiceProtocol;
-  tls: ServiceTls;
+  /** What a caller must present. The values it is checked against are Environment variables. */
+  auth: ServiceAuth;
   /** A base path (REST, HTTP stream), a path (MCP, WebSocket), or a gRPC service name. */
   address: string;
   operations: ServiceOperation[];
@@ -323,6 +343,9 @@ export interface ExternalServiceElement extends ActionBody {
   protocol: ServiceProtocol;
   tls: ServiceTls;
   auth: ServiceAuth;
+  /** Sent with every call, for what is the same each time. What changes from call to call is a parameter of the operation. */
+  headers: ServiceValue[];
+  cookies: ServiceValue[];
   /** A base URL, a WebSocket URL, a gRPC host and port, or a broker URL. */
   address: string;
   operations: ServiceOperation[];
@@ -377,7 +400,6 @@ export const ELEMENT_LABELS: Record<ElementKind, string> = {
   exposedService: "Exposed Service",
   externalService: "External Service",
   role: "Role",
-  exception: "Exception",
   screen: "Screen",
   block: "Block",
   timer: "Timer",

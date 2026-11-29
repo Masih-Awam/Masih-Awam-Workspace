@@ -1,3 +1,4 @@
+import { HTTP_STATUSES } from "./http-status";
 import { createId, uniqueName } from "./ids";
 import { PROTOCOLS, changeProtocol } from "./services";
 import { retype } from "./types";
@@ -19,14 +20,16 @@ import type {
 
 type FieldKind =
   | "expression"
+  | "httpStatus"
+  | "logSeverity"
   | "text"
   | "serverAction"
   | "repositoryAction"
+  | "role"
   | "externalService"
   | "externalOperation"
   | "entity"
   | "entityAction"
-  | "exception"
   /** A parameter or local variable the node reads, or one it writes into (never an input). */
   | "readVariable"
   | "writeVariable"
@@ -44,6 +47,7 @@ export interface FieldDef {
   key: string;
   label: string;
   kind: FieldKind;
+  layers?: readonly FlowKind[];
 }
 
 interface NodeDef {
@@ -108,10 +112,14 @@ export const PORT_LABELS: Record<string, string> = {
   false: "False",
   each: "Each",
   done: "Done",
+  denied: "Denied",
+  granted: "Allowed",
 };
 
 export const NODE_DEFS: Record<NodeType, NodeDef> = {
   ...SERVICE_NODES,
+  // It starts on its own: nothing leads into it, and it leads straight to the Raise Exception.
+  exceptionHandler: { type: "exceptionHandler", label: "Exception Handler", group: "Control", ports: ["out"], hasInput: false, fields: [], inPalette: true, layers: OUTSIDE_LOGIC },
   start: { type: "start", label: "Start", group: "Control", ports: ["out"], hasInput: false, fields: [], inPalette: false, layers: ENDS },
   end: { type: "end", label: "End", group: "Control", ports: [], hasInput: true, fields: [], inPalette: true, layers: ENDS },
   if: {
@@ -188,6 +196,18 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     inPalette: true,
     layers: LOGIC_ONLY,
   },
+  checkRole: {
+    type: "checkRole",
+    label: "Check Role",
+    group: "Logic",
+    // The problem path is on the left and the way on on the right, like the True and False of an If.
+    ports: ["denied", "granted"],
+    hasInput: true,
+    // Branches on whether whoever called the action has the role. The debugger's "Run as" says who that is.
+    fields: [{ key: "roleId", label: "Role", kind: "role" }],
+    inPalette: true,
+    layers: LOGIC_ONLY,
+  },
   callExternalService: {
     type: "callExternalService",
     label: "Call External Service",
@@ -202,7 +222,7 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
       { key: "inputs", label: "Inputs", kind: "calleeInputs" },
       { key: "outputs", label: "Outputs", kind: "calleeOutputs" },
       // A call that fails (a status of 400 or more) stops the flow, unless this is on and the flow looks at the status.
-      { key: "keepGoing", label: "On failure", kind: "toggle" },
+      { key: "keepGoing", label: "On 4xx response", kind: "toggle" },
     ],
     inPalette: true,
     layers: OUTSIDE_LOGIC,
@@ -232,6 +252,14 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     inPalette: true,
     layers: OUTSIDE_LOGIC,
   },
+  httpInformational: {
+    type: "httpInformational", label: "Informational Response", group: "Control", ports: ["out"], hasInput: true,
+    fields: [{ key: "status", label: "Status", kind: "httpStatus" }], inPalette: true, layers: LOGIC_ONLY,
+  },
+  httpResponse: {
+    type: "httpResponse", label: "HTTP Response", group: "Control", ports: [], hasInput: true,
+    fields: [{ key: "status", label: "Status", kind: "httpStatus" }, { key: "body", label: "Body", kind: "expression" }, { key: "location", label: "Location", kind: "expression" }], inPalette: true, layers: LOGIC_ONLY,
+  },
   raiseException: {
     type: "raiseException",
     label: "Raise Exception",
@@ -239,8 +267,9 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     ports: [],
     hasInput: true,
     fields: [
-      { key: "exceptionId", label: "Exception", kind: "exception" },
-      { key: "message", label: "Message", kind: "expression" },
+      { key: "status", label: "Status", kind: "httpStatus", layers: LOGIC_ONLY },
+      { key: "message", label: "Message", kind: "expression", layers: LOGIC_ONLY },
+      { key: "challenge", label: "WWW-Authenticate", kind: "text", layers: LOGIC_ONLY },
     ],
     inPalette: true,
     layers: EVERY_FLOW,
@@ -251,8 +280,10 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     group: "Other",
     ports: ["out"],
     hasInput: true,
-    // Writes a line to the log that the Debugger shows while a flow runs.
-    fields: [{ key: "message", label: "Message", kind: "expression" }],
+    fields: [
+      { key: "message", label: "Message", kind: "expression" },
+      { key: "severity", label: "Severity", kind: "logSeverity" },
+    ],
     inPalette: true,
     layers: EVERY_FLOW,
   },
@@ -278,14 +309,86 @@ const NODE_HEIGHT = 52;
 /** How tall a node is drawn, by the flowchart symbol it is: a pill, a diamond, a cylinder, or a plain shape. */
 export function nodeHeight(type: NodeType): number {
   if (type === "start" || type === "end") return 40;
-  if (type === "if") return 84;
+  if (type === "if" || type === "checkRole") return 84;
   if (type === "entityAction") return 64;
   return NODE_HEIGHT;
+}
+
+/** How wide a node is drawn: a pill to start or end, a hexagon for a loop or a service, a plain shape for the rest. */
+export function nodeWidth(type: NodeType): number {
+  if (type === "start" || type === "end") return 124;
+  if (type === "forEach" || NODE_DEFS[type].protocol) return 208;
+  return 168;
 }
 
 export interface Point {
   x: number;
   y: number;
+}
+
+/** A node's exits from left to right. A flipped node has them the other way round. */
+export function portsOf(node: Pick<FlowNode, "type" | "flipped">): readonly string[] {
+  const ports = NODE_DEFS[node.type].ports;
+  return node.flipped ? [...ports].reverse() : ports;
+}
+
+/** Whether a node has more than one exit, so that it can be flipped. */
+export const canFlip = (node: Pick<FlowNode, "type">): boolean => NODE_DEFS[node.type].ports.length > 1;
+
+/** Swaps the sides of a node's exits, such as the True and False of an If. What each leads to is unchanged. */
+export function flipNode<T extends Flow>(action: T, nodeId: string): T {
+  return { ...action, nodes: action.nodes.map((node) => (node.id === nodeId && canFlip(node) ? { ...node, flipped: !node.flipped } : node)) };
+}
+
+/** Where a line leaves a node: the bottom, at the exit's place among the others. */
+function exitPoint(node: FlowNode, port: string): Point {
+  const ports = portsOf(node);
+  const width = nodeWidth(node.type);
+  const at = (Math.max(ports.indexOf(port), 0) + 1) / (ports.length + 1);
+  return { x: node.x + NODE_WIDTH / 2 - width / 2 + at * width, y: node.y + nodeHeight(node.type) };
+}
+
+/** The room between two lines that run side by side, and between a bend and the node it leaves or enters. */
+const LANE_GAP = 14;
+const BEND_MARGIN = 18;
+
+/**
+ * Lines run in right angles, and one that goes down and across bends halfway. Two that would bend at the same
+ * height over the same stretch lie on top of each other, so each gets a height of its own. Gives the place of the
+ * bend (0 at the node it leaves, 1 at the one it enters) for each line that has to move off the middle.
+ * A straight line, one that goes back up, and one with no room to spare are left as they are.
+ */
+export function edgeBends(action: Flow): Map<string, number> {
+  interface Run { id: string; left: number; right: number; middle: number; from: number; to: number }
+  const runs: Run[] = [];
+  for (const edge of action.edges) {
+    const source = action.nodes.find((node) => node.id === edge.from);
+    const target = action.nodes.find((node) => node.id === edge.to);
+    if (!source || !target) continue;
+    const start = exitPoint(source, edge.port);
+    const end = { x: target.x + NODE_WIDTH / 2, y: target.y };
+    if (start.x === end.x || end.y - start.y <= 2 * BEND_MARGIN) continue;
+    runs.push({ id: edge.id, left: Math.min(start.x, end.x), right: Math.max(start.x, end.x), middle: (start.y + end.y) / 2, from: start.y, to: end.y });
+  }
+  runs.sort((a, b) => a.middle - b.middle || a.left - b.left);
+  const placed: { left: number; right: number; y: number }[] = [];
+  const bends = new Map<string, number>();
+  for (const run of runs) {
+    const free = (y: number) => y >= run.from + BEND_MARGIN && y <= run.to - BEND_MARGIN
+      && !placed.some((other) => other.left < run.right && run.left < other.right && Math.abs(other.y - y) < LANE_GAP);
+    // The middle if it is free, then a step down, a step up, two down, and so on.
+    let y: number | undefined;
+    for (let step = 0; step <= 12 && y === undefined; step += 1) {
+      y = [run.middle + step * LANE_GAP, run.middle - step * LANE_GAP].find(free);
+    }
+    if (y === undefined) {
+      placed.push({ left: run.left, right: run.right, y: run.middle });
+      continue;
+    }
+    placed.push({ left: run.left, right: run.right, y });
+    if (y !== run.middle) bends.set(run.id, (y - run.from) / (run.to - run.from));
+  }
+  return bends;
 }
 
 function createFlowNode(
@@ -303,23 +406,59 @@ function createFlowNode(
 }
 
 type Flow = Pick<FlowElement, "nodes" | "edges">;
+type EditableFlow = Flow & Partial<Pick<FlowElement, "kind">>;
+type FlowEdge = Flow["edges"][number];
 
-/** An External Service as it is first drawn, and after it is given a protocol: Start, the protocol's node, End. */
-export function newServiceFlow(protocol?: ServiceProtocol): Flow {
-  const start = createFlowNode("start", 200, 40, []);
-  if (!protocol) {
-    const end = createFlowNode("end", 200, 220, [start]);
-    return { nodes: [start, end], edges: [{ id: createId(), from: start.id, port: "out", to: end.id }] };
-  }
-  const service = createFlowNode(serviceNodeType(protocol), 200, 160, [start]);
-  const end = createFlowNode("end", 200, 270, [start, service]);
+const isExceptionNode = (type: NodeType) => type === "exceptionHandler" || type === "raiseException";
+export const isRepositoryExceptionNode = (flow: Pick<EditableFlow, "kind">, type: NodeType) =>
+  (flow.kind === "repositoryAction" || flow.kind === "externalService") && isExceptionNode(type);
+
+export const isRequiredEdge = (flow: Flow, edge: FlowEdge) =>
+  flow.nodes.some((node) => node.id === edge.from && node.type === "exceptionHandler");
+
+/**
+ * Keeps one automatic exception path: an Exception Handler on its own, with nothing leading into it, that goes
+ * straight to the Raise Exception. Any other node may lead to that Raise Exception. An older flow that led into
+ * the handler, or had more than one of either, is mended to this.
+ */
+export function withDefaultExceptionHandler<T extends EditableFlow>(action: T): T {
+  if (action.kind === "serverAction") return action;
+  const handlers = action.nodes.filter((node) => node.type === "exceptionHandler");
+  const raises = action.nodes.filter((node) => node.type === "raiseException");
+  const handler = handlers[0] ?? createFlowNode("exceptionHandler", Math.max(200, ...action.nodes.map((node) => node.x)) + 280, 40, action.nodes);
+  const outgoing = action.edges.filter((edge) => edge.from === handler.id);
+  const existingLink = outgoing.find((edge) => edge.port === "out" && raises.some((node) => node.id === edge.to));
+  const raise = raises.find((node) => node.id === existingLink?.to) ?? raises[0] ??
+    createFlowNode("raiseException", handler.x, handler.y + 120, action.nodes);
+  if (handlers.length === 1 && raises.length === 1 && existingLink && outgoing.length === 1
+    && !action.edges.some((edge) => edge.to === handler.id || edge.from === raise.id)
+    && Object.keys(handler.props).length === 0 && Object.keys(raise.props).length === 0) return action;
+  const exceptionIds = new Set([...handlers, ...raises].map((node) => node.id));
+  const link = existingLink ?? { id: createId(), from: handler.id, port: "out", to: raise.id };
   return {
-    nodes: [start, service, end],
+    ...action,
+    nodes: [...action.nodes.filter((node) => !exceptionIds.has(node.id)), { ...handler, props: {} }, { ...raise, props: {} }],
+    edges: [
+      // What led into a handler, or into a spare Raise Exception, now leads to the one Raise Exception.
+      ...action.edges.filter((edge) => !exceptionIds.has(edge.from)).map((edge) => (exceptionIds.has(edge.to) ? { ...edge, to: raise.id } : edge)),
+      link,
+    ],
+  };
+}
+
+/** An External Service with its default success path and automatic exception path. */
+export function newServiceFlow(protocol?: ServiceProtocol): Flow {
+  const flow = newServerActionFlow();
+  if (!protocol) return withDefaultExceptionHandler(flow);
+  const [start, end] = flow.nodes;
+  const service = createFlowNode(serviceNodeType(protocol), 200, 160, [start]);
+  return withDefaultExceptionHandler({
+    nodes: [start, service, { ...end, y: 270 }],
     edges: [
       { id: createId(), from: start.id, port: "out", to: service.id },
       { id: createId(), from: service.id, port: "out", to: end.id },
     ],
-  };
+  });
 }
 
 export function newServerActionFlow(): Flow {
@@ -340,7 +479,14 @@ export function addNode<T extends Flow>(action: T, type: NodeType, x: number, y:
  * one changes the one it has: the node stays where it is, joined as before, and the service takes the new protocol.
  */
 export function placeNode<T extends FlowElement>(action: T, type: NodeType, x: number, y: number, edgeId: string | null = null): T {
-  const protocol = NODE_DEFS[type].protocol;
+  const def = NODE_DEFS[type];
+  if (def.inPalette === false || !def.layers.includes(action.kind)) return action;
+  if (isRepositoryExceptionNode(action, type)) {
+    const repaired = withDefaultExceptionHandler(action);
+    const node = repaired.nodes.find((entry) => entry.type === type);
+    return node ? moveNode(repaired, node.id, x, y) : repaired;
+  }
+  const protocol = def.protocol;
   if (!protocol) return edgeId ? insertOnEdge(action, edgeId, type, x, y) : addNode(action, type, x, y);
   if (action.kind !== "externalService") return action;
   const service: ExternalServiceElement = action;
@@ -368,6 +514,7 @@ export function insertOnEdge<T extends Flow>(
 ): T {
   const edge = action.edges.find((entry) => entry.id === edgeId);
   if (!edge) return addNode(action, type, x, y);
+  if (isRequiredEdge(action, edge)) return action;
   const node = createFlowNode(type, x, y, action.nodes);
   const edges = action.edges.filter((entry) => entry.id !== edgeId);
   edges.push({ id: createId(), from: edge.from, port: edge.port, to: node.id });
@@ -376,24 +523,27 @@ export function insertOnEdge<T extends Flow>(
   return { ...action, nodes: [...action.nodes, node], edges };
 }
 
-export function connect<T extends Flow>(action: T, from: string, port: string, to: string): T {
+export function connect<T extends EditableFlow>(action: T, from: string, port: string, to: string): T {
   if (from === to) return action;
   const source = action.nodes.find((node) => node.id === from);
   const target = action.nodes.find((node) => node.id === to);
   if (!source || !target) return action;
   if (!NODE_DEFS[source.type].ports.includes(port) || !NODE_DEFS[target.type].hasInput) return action;
+  if (source.type === "exceptionHandler") return action;
   const edges = action.edges.filter((edge) => !(edge.from === from && edge.port === port));
   edges.push({ id: createId(), from, port, to });
   return { ...action, edges };
 }
 
 export function removeEdge<T extends Flow>(action: T, edgeId: string): T {
-  return { ...action, edges: action.edges.filter((edge) => edge.id !== edgeId) };
+  const edge = action.edges.find((entry) => entry.id === edgeId);
+  if (!edge || isRequiredEdge(action, edge)) return action;
+  return { ...action, edges: action.edges.filter((entry) => entry.id !== edgeId) };
 }
 
-export function removeNode<T extends Flow>(action: T, nodeId: string): T {
+export function removeNode<T extends EditableFlow>(action: T, nodeId: string): T {
   const node = action.nodes.find((entry) => entry.id === nodeId);
-  if (!node || node.type === "start") return action;
+  if (!node || node.type === "start" || isRepositoryExceptionNode(action, node.type)) return action;
   return {
     ...action,
     nodes: action.nodes.filter((entry) => entry.id !== nodeId),
@@ -452,7 +602,7 @@ export function nearestEdge(action: Flow, point: Point, maxDistance = 40): strin
   for (const edge of action.edges) {
     const from = action.nodes.find((node) => node.id === edge.from);
     const to = action.nodes.find((node) => node.id === edge.to);
-    if (!from || !to) continue;
+    if (!from || from.type === "exceptionHandler" || !to) continue;
     const distance = distanceToSegment(
       point,
       { x: from.x + NODE_WIDTH / 2, y: from.y + nodeHeight(from.type) },
@@ -467,7 +617,7 @@ export function nearestEdge(action: Flow, point: Point, maxDistance = 40): strin
 
 export function reachableNodeIds(action: Flow): Set<string> {
   const reached = new Set<string>();
-  const queue = action.nodes.filter((node) => node.type === "start").map((node) => node.id);
+  const queue = action.nodes.filter((node) => node.type === "start" || node.type === "exceptionHandler").map((node) => node.id);
   while (queue.length > 0) {
     const id = queue.shift() as string;
     if (reached.has(id)) continue;
@@ -559,8 +709,8 @@ export function nodeTarget(node: FlowNode, elements: readonly ModelElement[]): N
       const id = exists(node.props.serviceId);
       return id ? { elementId: id } : null;
     }
-    case "raiseException": {
-      const id = exists(node.props.exceptionId);
+    case "checkRole": {
+      const id = exists(node.props.roleId);
       return id ? { elementId: id } : null;
     }
     default:
@@ -597,13 +747,20 @@ export function describeNode(node: FlowNode, elements: readonly ModelElement[], 
     case "runServerAction":
     case "runRepositoryAction":
       return nameOf(node.props.actionId) ?? "";
+    case "checkRole": {
+      const role = nameOf(node.props.roleId);
+      return role ? `Has role ${role}?` : "Which role?";
+    }
     case "callExternalService": {
       const service = elements.find((element) => element.id === node.props.serviceId);
       const operation = service && "operations" in service ? service.operations.find((entry) => entry.id === node.props.operationId) : undefined;
       return service && operation ? `${service.name}.${operation.name}` : (service?.name ?? "");
     }
-    case "raiseException":
-      return nameOf(node.props.exceptionId) ?? "";
+    case "raiseException": {
+      if (owner && isRepositoryExceptionNode(owner, node.type)) return "Automatic 5xx";
+      const status = Number(node.props.status || 400);
+      return `${status} ${HTTP_STATUSES[status] ?? ""}`;
+    }
     case "jsonSerialize": {
       const data = owner && [...owner.inputs, ...owner.outputs, ...owner.locals].find((entry) => entry.id === node.props.data);
       return data ? `${data.name} to JSON` : "";

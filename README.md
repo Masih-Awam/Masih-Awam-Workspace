@@ -34,6 +34,12 @@ npm run dev
 
 Log in with any valid email and a non-empty password (demo mode, no backend yet).
 
+## Flow telemetry
+
+The editor's Run button always records steps, messages, and errors in the Debugger. To export OpenTelemetry logs and traces from editor runs, set `VITE_OTEL_EXPORTER_OTLP_ENDPOINT` in `apps/.env.local` (for example, `http://localhost:4318` for a local Collector), then restart Vite. For production editor builds, set the variable at build time. Use the base URL. The SDK appends `/v1/logs` and `/v1/traces` and sends OTLP/HTTP protobuf. Configure the receiver for the editor's origin if it runs on a different origin.
+
+Automatic telemetry includes flow and upstream timing, HTTP response status, and a single log for a failed run. It excludes automatic captures of headers, URL paths and queries, bodies, and raw exception messages. The Debugger keeps its diagnostic output. A Log Message node explicitly supplies its severity, message, and selected scalar attributes, so keep sensitive values out of these fields when telemetry export is enabled.
+
 ## Scripts
 
 | Command | Purpose |

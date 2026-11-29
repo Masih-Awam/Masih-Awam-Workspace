@@ -50,7 +50,6 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
     { id: "client-actions", label: "Client Actions", kind: "clientAction", projectKinds: WITH_UI, nested: true },
     { id: "server-actions", label: "Server Actions", kind: "serverAction", projectKinds: WITH_SERVER, nested: true },
     { id: "roles", label: "Roles", kind: "role", projectKinds: ALL, nested: true },
-    { id: "exceptions", label: "Exceptions", kind: "exception", projectKinds: ALL, nested: true },
     { id: "logic-structures", label: "Structures", kind: "structure", layer: "logic", projectKinds: ALL, nested: true },
   ],
   repository: [
