@@ -34,12 +34,18 @@ func (s *server) cryptoOp(c *fiber.Ctx) error {
 		if req.Input == "" {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"ok": false, "message": "Password input is required."})
 		}
+		if len(req.Input) > maxPasswordLen {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"ok": false, "message": "Password exceeds maximum length."})
+		}
 		var (
 			hash string
 			err  error
 		)
 		if req.Algorithm == "bcrypt" {
 			hash, err = security.HashPasswordBcrypt(req.Input)
+			if err != nil {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"ok": false, "message": err.Error()})
+			}
 		} else {
 			hash, err = security.HashPassword(req.Input)
 		}
@@ -49,6 +55,9 @@ func (s *server) cryptoOp(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{"ok": true, "hash": hash})
 
 	case "verifyPassword":
+		if len(req.Input) > maxPasswordLen {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"ok": false, "message": "Password exceeds maximum length."})
+		}
 		return c.JSON(fiber.Map{"ok": true, "valid": security.VerifyPasswordAny(req.Hash, req.Input)})
 
 	case "generateToken":
@@ -72,6 +81,9 @@ func (s *server) cryptoOp(c *fiber.Ctx) error {
 		if req.Input == "" {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"ok": false, "message": "Token input is required."})
 		}
+		if len(req.Input) > 64*1024 {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"ok": false, "message": "Token input exceeds maximum length."})
+		}
 		return c.JSON(fiber.Map{"ok": true, "hash": security.HashToken(req.Input)})
 
 	case "signJwt":
@@ -87,6 +99,9 @@ func (s *server) cryptoOp(c *fiber.Ctx) error {
 	case "verifyJwt":
 		if req.Secret == "" {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"ok": false, "message": "JWT secret is required."})
+		}
+		if len(req.Input) > 64*1024 {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"ok": false, "message": "JWT input exceeds maximum length."})
 		}
 		claims, valid := security.VerifyJWTHS256(req.Input, req.Secret, time.Now().UTC())
 		return c.JSON(fiber.Map{"ok": true, "valid": valid, "payload": claims})

@@ -375,3 +375,89 @@ export function compileRawSql(
     missingParams: [...missing],
   };
 }
+
+function stripSqlCommentsAndLiterals(sql: string, stripQuoted: boolean): string {
+  const out: string[] = [];
+  const n = sql.length;
+  let i = 0;
+  while (i < n) {
+    const ch = sql[i];
+    if (ch === "-" && i + 1 < n && sql[i + 1] === "-") {
+      out.push(" ");
+      i += 2;
+      while (i < n && sql[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && i + 1 < n && sql[i + 1] === "*") {
+      out.push(" ");
+      i += 2;
+      while (i + 1 < n && !(sql[i] === "*" && sql[i + 1] === "/")) i += 1;
+      i = i + 1 < n ? i + 2 : n;
+      continue;
+    }
+    if (stripQuoted && (ch === "'" || ch === '"' || ch === "`")) {
+      const quote = ch;
+      out.push(" ");
+      i += 1;
+      while (i < n) {
+        if (sql[i] === quote) {
+          if (i + 1 < n && sql[i + 1] === quote) {
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    out.push(ch);
+    i += 1;
+  }
+  return out.join("");
+}
+
+/**
+ * Checks raw SQL templates for OWASP A03 (Injection / Destructive DDL/DML) and A05 (Least Privilege) risks.
+ */
+export function sqlSecurityWarnings(sqlText: string, readOnly: boolean): string[] {
+  const warnings: string[] = [];
+  const withoutComments = stripSqlCommentsAndLiterals(sqlText, false);
+  if (/\$\{[^}]+\}/.test(withoutComments)) {
+    warnings.push("[OWASP A03] Avoid ${...} template interpolation in SQL; use @paramName bound parameters instead.");
+  }
+
+  const cleaned = stripSqlCommentsAndLiterals(sqlText, true);
+  const stmts = cleaned.split(";").map((s) => s.trim()).filter(Boolean);
+  let hasDrop = false;
+  let hasTruncate = false;
+  let hasAlter = false;
+  let hasUnsafeDelete = false;
+  let hasUnsafeUpdate = false;
+  let allReadQueries = stmts.length > 0;
+
+  for (const s of stmts) {
+    if (/\bDROP\b/i.test(s)) hasDrop = true;
+    if (/\bTRUNCATE\b/i.test(s)) hasTruncate = true;
+    if (/\bALTER\b/i.test(s)) hasAlter = true;
+    if (/\bDELETE\b/i.test(s) && !/\bWHERE\b/i.test(s)) hasUnsafeDelete = true;
+    if (/\bUPDATE\b/i.test(s) && /\bSET\b/i.test(s) && !/\bWHERE\b/i.test(s)) hasUnsafeUpdate = true;
+    if (!/^(SELECT|WITH|EXPLAIN)\b/i.test(s)) allReadQueries = false;
+  }
+
+  if (hasDrop || hasTruncate || hasAlter) {
+    warnings.push("[OWASP A03] Avoid DROP/TRUNCATE/ALTER DDL inside Repository SQL nodes; manage schema changes via Data -> Migrations.");
+  }
+  if (hasUnsafeDelete) {
+    warnings.push("[OWASP A03] DELETE statement without a WHERE clause risks wiping the entire table.");
+  }
+  if (hasUnsafeUpdate) {
+    warnings.push("[OWASP A03] UPDATE statement without a WHERE clause risks overwriting every row in the table.");
+  }
+  if (!readOnly && allReadQueries) {
+    warnings.push("[OWASP A05] Read-only transaction is disabled on a read-only SELECT/WITH query. Enable Read-only for least privilege.");
+  }
+
+  return warnings;
+}

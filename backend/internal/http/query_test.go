@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
@@ -73,5 +74,20 @@ func TestExecuteQueryGuardrailsAndHistoryLifecycle(t *testing.T) {
 	var history2 []map[string]any
 	if err := json.Unmarshal([]byte(readBody(listResp2)), &history2); err != nil || len(history2) != 0 {
 		t.Fatalf("expected empty history after clear, got %d %v", listResp2.StatusCode, history2)
+	}
+
+	// 4. Parameter count limit (> 256)
+	manyParams := make([]string, 257)
+	manyBody, _ := json.Marshal(map[string]any{"sql": "SELECT 1", "params": manyParams})
+	status, res = e.post("/api/projects/pg-q/query", string(manyBody), nil)
+	if status != 400 || res["error"] != "too_many_params" {
+		t.Fatalf("expected 400 too_many_params for >256 params, got %d %v", status, res)
+	}
+
+	// 5. Parameter total byte limit (> 64KB)
+	largeBody, _ := json.Marshal(map[string]any{"sql": "SELECT $1", "params": []string{strings.Repeat("x", 65*1024)}})
+	status, res = e.post("/api/projects/pg-q/query", string(largeBody), nil)
+	if status != 400 || res["error"] != "params_too_large" {
+		t.Fatalf("expected 400 params_too_large for >64KB params, got %d %v", status, res)
 	}
 }

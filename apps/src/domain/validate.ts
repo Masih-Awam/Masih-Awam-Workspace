@@ -1,7 +1,7 @@
 import { HTTP_STATUSES, needsLocation, readValidationErrors, supportsValidationErrors, validValidationErrors } from "./http-status";
 import { entityActions } from "./attributes";
 import { isCryptoOperation, isPasswordAlgorithm } from "./crypto";
-import { compileRawSql, isValidIdent, readAggregateFilters, readAggregateJoins, readAggregateMetrics, readAggregateSorts, readSqlParams } from "./query";
+import { compileRawSql, isValidIdent, readAggregateFilters, readAggregateJoins, readAggregateMetrics, readAggregateSorts, readSqlParams, sqlSecurityWarnings } from "./query";
 import { isLogSeverity, readLogAttributes, validLogAttributes } from "./flow-telemetry";
 import { validateDefaultValue } from "./default-value";
 import { NODE_DEFS, actionCalls, callsReach, isServiceNode, portsOf, reachableNodeIds, readCases } from "./flow";
@@ -399,6 +399,11 @@ const flowRule: Rule = (element, context) => {
           const envId = node.props.secretEnvId ?? "";
           if (!envId || !context.environmentIds.has(envId)) {
             issues.push(nodeError(action, node.id, "crypto-secret", `${where} needs an Environment variable for the JWT signing secret.`));
+          } else {
+            const secretVar = context.elements.find((el) => el.kind === "siteProperty" && el.id === envId);
+            if (secretVar && "value" in secretVar && typeof secretVar.value === "string" && secretVar.value.length > 0 && secretVar.value.length < 32) {
+              issues.push(warning(action.id, `owasp-jwt-secret:${node.id}`, `[OWASP A02] ${where}: JWT signing secret "${secretVar.name}" is shorter than 32 characters (256 bits).`));
+            }
           }
         }
         if (op === "SignJWT" && node.props.expiresIn?.trim()) {
@@ -483,6 +488,9 @@ const flowRule: Rule = (element, context) => {
             issues.push(nodeError(action, node.id, `sql-param-val:${p.id}`, `${where}: parameter "@${p.name}" needs a value expression.`));
           }
         }
+        for (const secMsg of sqlSecurityWarnings(sqlText, node.props.readOnly !== "false")) {
+          issues.push(warning(action.id, `owasp-sql:${node.id}:${secMsg}`, `${where}: ${secMsg}`));
+        }
       }
     }
     if (node.type === "forEach" && (action.kind === "repositoryAction" || action.kind === "serverAction")) {
@@ -546,7 +554,14 @@ const flowRule: Rule = (element, context) => {
       if (node.type === "httpResponse") {
         const cookies = readCookies(node.props.cookies);
         if (!cookies) issues.push(nodeError(action, node.id, "cookies", `${where} has cookies that cannot be read.`));
-        else for (const problem of cookieProblems(cookies)) issues.push(nodeError(action, node.id, `cookie:${problem}`, `${where}: ${problem}`));
+        else {
+          for (const problem of cookieProblems(cookies)) issues.push(nodeError(action, node.id, `cookie:${problem}`, `${where}: ${problem}`));
+          for (const cookie of cookies) {
+            if (/session|token|auth|jwt|sid/i.test(cookie.name) && (!cookie.httpOnly || !cookie.secure)) {
+              issues.push(warning(action.id, `owasp-cookie:${node.id}:${cookie.name}`, `[OWASP A02] ${where}: auth cookie "${cookie.name}" should enable both HttpOnly and Secure.`));
+            }
+          }
+        }
       }
     }
     if (node.type === "raiseException" && action.kind === "serverAction") {
@@ -640,6 +655,21 @@ const serviceRule: Rule = (element, context) => {
   const routes = new Set<string>();
   for (const authIssue of authProblems(element.auth, element.protocol, context.environmentIds, exposed, context.actionIds)) {
     issues.push(error(element.id, `auth:${authIssue}`, `${label} ${authIssue}`));
+  }
+  if (exposed && element.auth.type === "jwt") {
+    const secretId = element.auth.secrets.signingSecret;
+    const secretVar = secretId ? context.elements.find((el) => el.kind === "siteProperty" && el.id === secretId) : undefined;
+    if (secretVar && "value" in secretVar && typeof secretVar.value === "string" && secretVar.value.length > 0 && secretVar.value.length < 32) {
+      issues.push(warning(element.id, "owasp-jwt-secret", `[OWASP A02] ${label}: JWT signing secret "${secretVar.name}" is shorter than 32 characters (256 bits).`));
+    }
+  }
+  if (exposed && element.auth.type === "none") {
+    const hasSecurityContext = context.elements.some(
+      (el) => el.kind === "role" || (el.kind === "exposedService" && el.id !== element.id && el.auth.type !== "none"),
+    );
+    if (hasSecurityContext) {
+      issues.push(warning(element.id, "owasp-unprotected-service", `[OWASP A01] ${label} has Authentication set to None while this project uses roles or authentication. Enable Authentication (Secure by Default) unless it is intentionally public.`));
+    }
   }
   if (!exposed) {
     // An External Service is drawn as a flow, and its settings live in the one node that stands for its protocol.

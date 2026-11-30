@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { defaultConnection } from "../../src/domain/database";
 import { buildElement, createProject } from "../../src/domain/factories";
-import { compileAggregateSql, compileRawSql } from "../../src/domain/query";
+import { compileAggregateSql, compileRawSql, sqlSecurityWarnings } from "../../src/domain/query";
 import { runFlow, type QueryExecutionRequest } from "../../src/domain/run";
 import { validateProject } from "../../src/domain/validate";
-import type { EntityElement, RepositoryActionElement } from "../../src/domain/model";
+import type { EntityElement, ExposedServiceElement, RepositoryActionElement, RoleElement, ServerActionElement, VariableElement } from "../../src/domain/model";
 
 function makeEntities() {
   const user: EntityElement = {
@@ -279,5 +279,57 @@ describe("N+1 query static analyzer", () => {
 
     const warnings = validateProject(project).filter((i) => i.severity === "warning" && i.elementId === repo.id);
     expect(warnings.some((w) => w.message.includes("Possible N+1 query"))).toBe(true);
+  });
+});
+
+describe("OWASP security linter", () => {
+  it("flags OWASP A03 and A05 risks in SQL nodes while allowing safe parameterized queries", () => {
+    expect(sqlSecurityWarnings('SELECT * FROM users WHERE email = "${email}"', true).join()).toMatch(/OWASP A03/);
+    expect(sqlSecurityWarnings('DROP TABLE "User"', false).join()).toMatch(/OWASP A03/);
+    expect(sqlSecurityWarnings('DELETE FROM "User"', false).join()).toMatch(/OWASP A03/);
+    expect(sqlSecurityWarnings('SELECT "Id" FROM "User" WHERE "Id" = @id', false).join()).toMatch(/OWASP A05/);
+    expect(sqlSecurityWarnings('SELECT "Id" FROM "User" WHERE "Id" = @id', true)).toEqual([]);
+    expect(sqlSecurityWarnings('UPDATE "auth"."UserSession" SET "RevokedAt" = NOW() WHERE "Id" = @id', false)).toEqual([]);
+  });
+
+  it("flags OWASP A01 unprotected ExposedService and OWASP A02 weak JWT secret or insecure auth cookie", () => {
+    const project = createProject({ name: "SecTest", description: "", kind: "backend", stackId: "express", colorId: "blue" });
+    const role = buildElement("role", "Admin") as RoleElement;
+    const weakSecret: VariableElement = {
+      ...(buildElement("siteProperty", "WEAK_JWT") as VariableElement),
+      dataType: "text",
+      value: "short-secret",
+    };
+    const api = buildElement("exposedService", "OpenApi") as ExposedServiceElement;
+    const jwtApi: ExposedServiceElement = {
+      ...(buildElement("exposedService", "JwtApi") as ExposedServiceElement),
+      auth: { type: "jwt", secrets: { signingSecret: weakSecret.id }, keyName: "", keyIn: "header", tokenUrl: "", scope: "" },
+    };
+    let srv = buildElement("serverAction", "Login") as ServerActionElement;
+    srv = {
+      ...srv,
+      nodes: [
+        ...srv.nodes.slice(0, 1),
+        {
+          id: "n-resp",
+          type: "httpResponse",
+          name: "Respond200",
+          x: 200,
+          y: 200,
+          props: {
+            status: "200",
+            cookies: JSON.stringify([{ name: "erp_session", value: '"tok"', httpOnly: false, secure: false, sameSite: "Lax", path: "/", domain: "", maxAge: "3600" }]),
+          },
+          assignments: [],
+        },
+      ],
+      edges: [{ id: "e-1", from: srv.nodes[0].id, to: "n-resp", port: "out" }],
+    };
+    project.elements.push(role, weakSecret, api, jwtApi, srv);
+
+    const warnings = validateProject(project).filter((i) => i.severity === "warning").map((i) => i.message);
+    expect(warnings.some((m) => m.includes("[OWASP A01]") && m.includes("OpenApi"))).toBe(true);
+    expect(warnings.some((m) => m.includes("[OWASP A02]") && m.includes("WEAK_JWT"))).toBe(true);
+    expect(warnings.some((m) => m.includes("[OWASP A02]") && m.includes("erp_session"))).toBe(true);
   });
 });

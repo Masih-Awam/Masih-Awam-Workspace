@@ -84,4 +84,19 @@ func TestTokensAndJWTHS256(t *testing.T) {
 	if _, ok := VerifyJWTHS256(noneTok, secret, now); ok {
 		t.Fatal("expected alg:none JWT to be rejected")
 	}
+
+	// Future nbf rejected (RFC 7519)
+	futureNbfTok, err := SignJWTHS256(map[string]any{"sub": "user-1", "nbf": now.Add(10 * time.Minute).Unix()}, secret, 3600, now)
+	if err != nil {
+		t.Fatalf("SignJWTHS256 with nbf failed: %v", err)
+	}
+	if _, ok := VerifyJWTHS256(futureNbfTok, secret, now); ok {
+		t.Fatal("expected JWT with future nbf to be rejected")
+	}
+}
+
+func TestHashPasswordBcryptRejectsOver72Bytes(t *testing.T) {
+	if _, err := HashPasswordBcrypt(strings.Repeat("a", 73)); err == nil {
+		t.Fatal("expected HashPasswordBcrypt to reject password > 72 bytes")
+	}
 }

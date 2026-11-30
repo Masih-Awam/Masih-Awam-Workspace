@@ -16,7 +16,11 @@ import (
 const bcryptCost = 12
 
 // HashPasswordBcrypt returns a bcrypt hash with cost 12 for interoperability with legacy or external systems.
+// Rejects passwords over 72 bytes to prevent silent bcrypt truncation (OWASP A02).
 func HashPasswordBcrypt(password string) (string, error) {
+	if len(password) > 72 {
+		return "", errors.New("bcrypt passwords must be at most 72 bytes; use argon2id for longer passwords")
+	}
 	b, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
 	if err != nil {
 		return "", err
@@ -107,6 +111,12 @@ func VerifyJWTHS256(token, secret string, now time.Time) (map[string]any, bool) 
 	if expVal, hasExp := claims["exp"]; hasExp {
 		expNum, ok := expVal.(float64)
 		if !ok || now.UTC().Unix() >= int64(expNum) {
+			return nil, false
+		}
+	}
+	if nbfVal, hasNbf := claims["nbf"]; hasNbf {
+		nbfNum, ok := nbfVal.(float64)
+		if !ok || now.UTC().Unix() < int64(nbfNum) {
 			return nil, false
 		}
 	}

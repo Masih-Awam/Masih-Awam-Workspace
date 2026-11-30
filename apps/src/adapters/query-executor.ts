@@ -43,7 +43,7 @@ export const executeQuery: QueryExecutor = async (req: QueryExecutionRequest): P
         ...(req.schema ? { schema: req.schema } : {}),
         readOnly: req.readOnly,
         ...(req.maxRows ? { maxRows: req.maxRows } : {}),
-        confirmDestructive: !req.readOnly,
+        confirmDestructive: false,
       }),
     });
     const data = (await response.json().catch(() => null)) as QueryApiResponse | null;

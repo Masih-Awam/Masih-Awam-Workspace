@@ -182,6 +182,11 @@ func (s *server) requireQueryHistory(c *fiber.Ctx) (*domain.User, bool, error) {
 	return user, true, nil
 }
 
+const (
+	maxQueryParams     = 256
+	maxQueryParamBytes = 64 * 1024
+)
+
 func (s *server) executeQuery(c *fiber.Ctx) error {
 	user, ok, err := s.requireQueryHistory(c)
 	if !ok {
@@ -212,6 +217,18 @@ func (s *server) executeQuery(c *fiber.Ctx) error {
 	}
 	if len(body.Schema) > 63 || projectdb.HasControl(body.Schema) {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_schema"})
+	}
+	if len(body.Params) > maxQueryParams {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "too_many_params"})
+	}
+	totalParamBytes := 0
+	for _, p := range body.Params {
+		if p != nil {
+			totalParamBytes += len(*p)
+			if totalParamBytes > maxQueryParamBytes {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "params_too_large"})
+			}
+		}
 	}
 
 	proj, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
