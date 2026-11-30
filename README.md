@@ -2,7 +2,7 @@
 
 Agentic AI workspace: **prompt → low-code → code**. Think OutSystems, driven by AI agents.
 
-> UI only for now. The Go Fiber backend comes after the UI is verified.
+> Login is real now: a Go backend (OIDC + PKCE) that also serves the app on one port. See [backend/README.md](backend/README.md). The rest is still UI only.
 
 ## Big picture
 
@@ -43,24 +43,22 @@ flowchart LR
 Node.js 22+.
 
 ```bash
-cd apps
-npm ci
-npm run dev
+cd apps && npm ci && npm run build
+cd ../backend && go run ./cmd/server
 ```
 
-Log in with any valid email and a non-empty password (demo, no backend).
+Open <http://localhost:8787> and sign in as `admin@masihawam.com` (password in [backend/README.md](backend/README.md)). The app has no port of its own: Go serves it. While editing the UI, run `npm run dev` in `apps/` (it rebuilds `dist/` on every save, no server) and refresh.
 
-Landing page and docs: same steps in `web/`.
+Landing page and docs: `cd web && npm ci && npm run dev`.
 
 ## Commands
 
 | Command | Does |
 | --- | --- |
-| `npm run dev` | Dev server |
+| `npm run dev` | Rebuild `dist/` on every save. No dev server: Go serves it |
 | `npm test` | Tests (`apps/` only) |
 | `npm run lint` | ESLint, zero warnings |
 | `npm run build` | Typecheck + build to `dist/` |
-| `npm run preview` | Serve the build |
 
 ## Layout
 
@@ -70,6 +68,7 @@ apps/   workspace product
   src/features/   screens and editors
   src/store/      Zustand stores
   test/           tests
+backend/ Go: login, the sandbox and its database connectors, serves apps/dist
 web/    landing page and docs
 ```
 
@@ -84,12 +83,28 @@ Editor **Run** always fills the Debugger. To also export OpenTelemetry:
 
 ## Docker
 
-For `web/` only. Port 8080, health check at `/healthz`.
+Two containers: `app` (the API and the built app, on one port) and `sandbox` (the database connectors). Details in [backend/README.md](backend/README.md#docker).
+
+```bash
+docker compose up -d --build
+```
+
+Open <http://localhost:8787>. To let projects connect to the shared PostgreSQL, also attach the sandbox to its Docker network:
+
+```bash
+SHARED_NETWORK=<network name> docker compose -f compose.yaml -f compose.shared.yaml up -d
+```
+
+No shared PostgreSQL yet? `docker compose -f compose.shared-postgres.yaml up -d` starts a local one named `shared-postgres` (user, password and database in [backend/README.md](backend/README.md#local-shared-postgresql)) on the network `shared`, which is what `compose.shared.yaml` joins by default.
+
+Nothing is installed in the sandbox by default: pick a database engine in a project and the form asks to install its connector first.
+
+`web/` (landing page and docs) has its own Dockerfile: port 8080, health check at `/healthz`.
 
 ```bash
 cd web
-docker build -t masih-awam-workspace .
-docker run --rm -p 8080:8080 masih-awam-workspace
+docker build -t masih-awam-workspace-web .
+docker run --rm -p 8080:8080 masih-awam-workspace-web
 ```
 
 ## Contributing

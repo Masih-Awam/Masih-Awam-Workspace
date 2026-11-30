@@ -1,0 +1,19 @@
+# Only apps/ and backend/ are built. Keep everything else, and anything local or secret, out of the context.
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/.git
+**/.env
+**/.env.*
+**/.DS_Store
+**/*.log
+.agents
+web
+secrets
+backend/data
+apps/test
+backend/**/*_test.go
+*.md
+compose*.yaml
+Dockerfile
+.dockerignore

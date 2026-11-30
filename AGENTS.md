@@ -45,7 +45,7 @@ Before running any `git push`, ALL four gates below MUST pass cleanly with zero 
 
 - **Clean Architecture**: dependencies point inward only: `components (UI) -> store/hooks -> domain`. `domain/` holds types and **pure functions** with no React or Zustand imports, so it can be tested without rendering and later ported to Go.
 - **SOLID**: one responsibility per component or function. Extend through **registries** (a new node, widget, or stack is one new entry, never a scattered `switch`). Keep props small and specific.
-- **YAGNI**: no abstraction, config, or feature for a need that does not exist yet. Do NOT build the backend or any AI feature until the user asks.
+- **YAGNI**: no abstraction, config, or feature for a need that does not exist yet. Do NOT build any AI feature until the user asks. The backend is in scope only as far as the user has asked for it (currently: login, testing a project's database connection, and creating its tables in PostgreSQL).
 - **DRY**: one source of truth per concept (model types in one place, one registry file each for nodes, widgets, and stacks, theme tokens in one place).
 
 ## 5. Frontend Rules (`apps/`)
@@ -54,4 +54,16 @@ Before running any `git push`, ALL four gates below MUST pass cleanly with zero 
 - **State is Zustand.** One store per domain; components read the store through selectors.
 - **UI language is English only.** No i18n library. The app supports **dark and light** mode.
 - `web/` is the landing page and docs. Product code lives in `apps/`, never in `web/`.
-- Go rules (`gofmt`, `go vet`, `golangci-lint`, `govulncheck`, `go test -race`) are added to the pre-push gates when the backend phase starts.
+- **Containers.** `compose.yaml` runs two small distroless images (no shell, non-root, read-only): `app` (the root `Dockerfile`: the backend with the built `apps/` inside) and `sandbox` (`Dockerfile.sandbox`: the connector runtime). The app never opens a project's database: it asks the sandbox. New engines, languages or toolchains belong in the sandbox as connectors that are bundled but not installed by default, never in the app image.
+- **One port.** `apps/` is built as a static SPA (`npm run build`) and the Go backend in `backend/` serves it together with the API. Never give `apps/` its own server, container or port outside local `vite` development, and never point the app at a second origin: it uses its own origin as the identity provider.
+
+## 6. Backend Rules (`backend/`)
+
+- Go + Fiber + GORM, database-agnostic (no driver-specific SQL outside `internal/store/db.go`). SQLite is the default and must run with the WAL journal.
+- Clean Architecture again: `domain` and `oidc` know nothing about Fiber or GORM; `store` and `http` plug in at the edges.
+- The Workspace app authenticates with one `HttpOnly` session cookie and never holds a token: no tokens in JavaScript, `localStorage` or `sessionStorage`. Every state-changing `/api` route uses the `sameOriginJSON` guard (JSON only, same origin).
+- Browser storage is being emptied step by step, login first. Auth already keeps nothing there. A project's database password is already write-only: it lives encrypted in the sandbox and the Data tab reads real rows. Still in `localStorage` for now: `mawam.projects` (the whole project model, including the credentials entered in a service's Auth section) and `mawam.theme`. The planned order is projects to the backend, then service credentials write-only with the Run engine moving to the backend. Do not put new data in browser storage, and never add credentials to it.
+- Other apps use this server as SSO through OIDC authorization code + PKCE (S256 only). There is **no registration**: accounts are provisioned, and the default administrator is documented in `backend/README.md`.
+- A connector is a separate program (`cmd/connector-<engine>`) that speaks `internal/connector/protocol` and sees only its two limits; the sandbox installs, updates and runs it. Never let the browser or the app run a connector or open a project database directly.
+- Anything that changes a database must build its SQL on the server from the table model (never accept SQL from the browser), quote every identifier, check every default value against its column type, run in one transaction, only create (never alter or drop), and show a preview the user confirms first.
+- Extra pre-push gates for Go, all clean: `gofmt -l .` (no output), `go vet ./...`, `golangci-lint run`, `govulncheck ./...`, `go test -race ./...`.
