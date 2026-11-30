@@ -31,6 +31,19 @@ export function importedTables(project: Project, projects: readonly Project[]): 
   });
 }
 
+/** Database projects with configured connections referenced by this project's imported tables, in unique order. */
+export function linkedDatabaseProjects(project: Project, projects: readonly Project[]): Project[] {
+  const seen = new Set<string>();
+  const sources: Project[] = [];
+  for (const table of importedTables(project, projects)) {
+    if (!seen.has(table.source.id) && table.source.database) {
+      seen.add(table.source.id);
+      sources.push(table.source);
+    }
+  }
+  return sources;
+}
+
 /** Every table the project could import: the tables of all Database projects, when it may import. */
 export function importableTables(project: Project, projects: readonly Project[]): SharedTable[] {
   return projects

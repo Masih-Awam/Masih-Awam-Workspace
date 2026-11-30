@@ -31,6 +31,8 @@ export interface FolderDef {
   /** The folder has no plain "Add" of its own: what is added is always one of the variants. */
   variantsOnly?: boolean;
   fixed?: boolean;
+  /** Shown only when the project has its own configured database (not when sharing a separate Database project). */
+  requiresDatabase?: boolean;
 }
 
 const ALL: readonly ProjectKind[] = ["frontend", "backend", "fullstack"];
@@ -82,8 +84,9 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
       kind: "entity",
       projectKinds: WITH_TABLES,
       variants: [{ id: "static", label: "Static Table" }],
+      requiresDatabase: true,
     },
-    { id: "diagrams", label: "Table Diagram", kind: "entityDiagram", projectKinds: WITH_TABLES, fixed: true },
+    { id: "diagrams", label: "Table Diagram", kind: "entityDiagram", projectKinds: WITH_TABLES, fixed: true, requiresDatabase: true },
     { id: "queries", label: "Queries", kind: "sqlQuery", projectKinds: WITH_TABLES, nested: true },
     { id: "environment", label: VARIABLE_TITLES.siteProperty, kind: "siteProperty", projectKinds: WITH_SERVER, group: "Variables", list: true },
     { id: "server-variables", label: VARIABLE_TITLES.serverVariable, kind: "serverVariable", projectKinds: WITH_SERVER, group: "Variables", list: true },
@@ -103,8 +106,10 @@ export function tabsFor(kind: ProjectKind): readonly StudioTab[] {
   return TABS_BY_PROJECT_KIND[kind];
 }
 
-export function foldersFor(tab: StudioTab, kind: ProjectKind): FolderDef[] {
-  return FOLDERS[tab].filter((folder) => folder.projectKinds.includes(kind));
+export function foldersFor(tab: StudioTab, kind: ProjectKind, hasDatabase = true): FolderDef[] {
+  return FOLDERS[tab].filter(
+    (folder) => folder.projectKinds.includes(kind) && (!folder.requiresDatabase || hasDatabase),
+  );
 }
 
 export function tabOfKind(elementKind: ElementKind, kind: ProjectKind): StudioTab | null {

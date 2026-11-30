@@ -471,13 +471,17 @@ export function ElementTreeTabs({ project, onCollapse }: { project: Project; onC
 /** The folders and elements of the main tab that is open. */
 export function ElementTreeList({ project, issues }: { project: Project; issues: readonly Issue[] }) {
   const tab = useStudioStore((state) => state.tab) as StudioTab;
-  const folders = foldersFor(tab, project.kind);
+  const hasOwnDatabase = Boolean(project.database);
+  const folders = foldersFor(tab, project.kind, hasOwnDatabase);
   const errorIds = new Set(
     issues.filter((issue) => issue.severity === "error").map((issue) => issue.elementId),
   );
   return (
     <ScrollArea className="min-h-0 flex-1">
       <ul className="px-2 pb-2">
+        {tab === "data" && !hasOwnDatabase && canImport("database", project.kind) && (
+          <ImportedTablesFolder project={project} />
+        )}
         {folders.map((folder) => {
           if (folder.group) {
             // The folders of a group are drawn together, where the first of them appears.

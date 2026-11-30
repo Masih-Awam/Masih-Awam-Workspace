@@ -10,6 +10,7 @@ import type { NodeType, FlowElement } from "@/domain/model";
 import { useLayout } from "@/lib/use-layout";
 import { useProjectsStore } from "@/store/projects-store";
 import { withDesignSystem } from "@/domain/design-system";
+import { linkedDatabaseProjects } from "@/domain/sharing";
 import { useStudioStore } from "@/store/studio-store";
 import { NODE_ICONS, nodeTint } from "../editors/flow/node-style";
 import { SqlSchemaToolbox } from "../editors/sql/SqlSchemaToolbox";
@@ -110,6 +111,8 @@ export function Toolbox({
   active: ModelElement | null;
   onCollapse?: () => void;
 }) {
+  const projects = useProjectsStore((state) => state.projects);
+  const sqlProject = project.database ? project : (linkedDatabaseProjects(project, projects)[0] ?? project);
   return (
     <section aria-label="Toolbox" className="flex h-full flex-col">
       <div className="flex items-center border-b py-1 pr-1 pl-3">
@@ -126,7 +129,7 @@ export function Toolbox({
         ) : isUiElement(active) ? (
           <WidgetPalette project={project} owner={active} />
         ) : active?.kind === "sqlQuery" ? (
-          <SqlSchemaToolbox project={project} />
+          <SqlSchemaToolbox project={sqlProject} />
         ) : (
           <p className="p-3 text-sm text-muted-foreground">
             {active

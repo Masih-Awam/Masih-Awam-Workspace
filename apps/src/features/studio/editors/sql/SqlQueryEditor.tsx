@@ -25,6 +25,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { SqlQueryElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { linkedDatabaseProjects } from "@/domain/sharing";
 import { buildSqlCatalog, inferQuerySchema } from "@/domain/sql-autocomplete";
 import { detectDestructiveSql } from "@/domain/sql-query";
 import { useProjectsStore } from "@/store/projects-store";
@@ -35,6 +36,7 @@ import { SqlResultGrid } from "./SqlResultGrid";
 type BottomTab = "results" | "messages" | "history";
 
 export function SqlQueryEditor({ project, element }: { project: Project; element: SqlQueryElement }) {
+  const projects = useProjectsStore((state) => state.projects);
   const updateElement = useProjectsStore((state) => state.updateElement);
   const result = useQueryStore((state) => state.results[element.id]);
   const isRunning = useQueryStore((state) => Boolean(state.running[element.id]));
@@ -52,8 +54,12 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
   const [selectedSql, setSelectedSql] = useState("");
   const [pendingConfirm, setPendingConfirm] = useState<{ sql: string; reasons: string[] } | null>(null);
 
-  const engine = project.database?.engine ?? "";
-  const catalog = useMemo(() => buildSqlCatalog(project), [project]);
+  const targetProject = useMemo(
+    () => (project.database ? project : (linkedDatabaseProjects(project, projects)[0] ?? null)),
+    [project, projects],
+  );
+  const engine = targetProject?.database?.engine ?? "";
+  const catalog = useMemo(() => buildSqlCatalog(targetProject ?? project), [targetProject, project]);
   const activeSchema = useMemo(
     () => inferQuerySchema(element.sql, catalog) ?? element.schema ?? "",
     [element.sql, catalog, element.schema],
@@ -61,14 +67,14 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
   const readOnly = element.readOnly !== false;
 
   useEffect(() => {
-    if (project.database && historyProjectId !== project.id) {
-      void loadHistory(project.id);
+    if (targetProject?.database && historyProjectId !== targetProject.id) {
+      void loadHistory(targetProject.id);
     }
-  }, [project.id, project.database, historyProjectId, loadHistory]);
+  }, [targetProject, historyProjectId, loadHistory]);
 
   const execute = async (sqlText: string, forceReadOnly?: boolean, confirmDestructive = false) => {
     const trimmed = sqlText.trim();
-    if (!trimmed || !project.database || isRunning) return;
+    if (!trimmed || !targetProject?.database || isRunning) return;
     const effectiveReadOnly = forceReadOnly ?? readOnly;
 
     if (!effectiveReadOnly && !confirmDestructive) {
@@ -80,7 +86,7 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
     }
 
     const runSchema = inferQuerySchema(trimmed, catalog) ?? (activeSchema || undefined);
-    const res = await runQuery(element.id, project.id, {
+    const res = await runQuery(element.id, targetProject.id, {
       sql: trimmed,
       schema: runSchema,
       readOnly: effectiveReadOnly,
@@ -108,7 +114,7 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
     void execute(target);
   };
 
-  if (!project.database) {
+  if (!targetProject?.database) {
     return (
       <div className="flex h-full items-center justify-center p-6 text-center">
         <div className="max-w-sm space-y-2">
@@ -117,7 +123,7 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
           </div>
           <p className="font-medium">No database connection configured</p>
           <p className="text-xs text-muted-foreground">
-            Configure a PostgreSQL or SQLite database connection on this project to run SQL queries.
+            Configure a database connection or import tables from a Database project to run SQL queries.
           </p>
         </div>
       </div>
@@ -166,7 +172,15 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
           </SelectContent>
         </Select>
 
-        <Badge variant="outline" className="ml-auto font-mono text-[11px] uppercase">
+        {targetProject.id !== project.id && (
+          <Badge variant="secondary" className="ml-auto text-[11px]">
+            {targetProject.name}
+          </Badge>
+        )}
+        <Badge
+          variant="outline"
+          className={`${targetProject.id === project.id ? "ml-auto " : ""}font-mono text-[11px] uppercase`}
+        >
           {engine}
         </Badge>
       </div>
@@ -175,7 +189,7 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
         <ResizablePanel defaultSize="48%" minSize="20%">
           <SqlCodeEditor
             value={element.sql}
-            project={project}
+            project={targetProject}
             defaultSchema={activeSchema || undefined}
             onChange={(nextSql) =>
               updateElement<SqlQueryElement>(project.id, element.id, (curr) => ({
@@ -270,14 +284,14 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
               {bottomTab === "history" && (
                 <div className="space-y-2 p-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted-foreground">Recent queries for {project.name}</span>
+                    <span className="text-muted-foreground">Recent queries for {targetProject.name}</span>
                     <div className="flex items-center gap-1">
                       <Button
                         type="button"
                         variant="ghost"
                         size="xs"
                         disabled={historyLoading}
-                        onClick={() => void loadHistory(project.id)}
+                        onClick={() => void loadHistory(targetProject.id)}
                       >
                         {historyLoading ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}
                         Refresh
@@ -287,7 +301,7 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
                           type="button"
                           variant="ghost"
                           size="xs"
-                          onClick={() => void clearHistory(project.id)}
+                          onClick={() => void clearHistory(targetProject.id)}
                         >
                           <Trash2 className="size-3" /> Clear
                         </Button>

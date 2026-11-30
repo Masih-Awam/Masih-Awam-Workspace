@@ -51,6 +51,7 @@ const ALIASES: Record<string, string> = {
  */
 const TILE: Record<string, "light"> = {
   express: "light",
+  hapi: "light",
   reactrouter: "light",
   astro: "light",
   symfony: "light",

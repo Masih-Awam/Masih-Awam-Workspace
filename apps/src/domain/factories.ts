@@ -154,7 +154,8 @@ export function createProject(input: NewProjectInput): Project {
   if (input.kind === "frontend" || input.kind === "fullstack") elements.push(buildElement("screen", "Home"));
   // A Design System is its tokens and the UI Components that go with them.
   if (input.kind === "design") elements.push(buildElement("designTokens", "Tokens"), ...defaultUiComponents());
-  if (input.kind !== "frontend" && input.kind !== "design") elements.push(buildElement("entityDiagram", "MainDiagram"));
+  const usesSharedDbOnly = !input.database && (input.imports?.length ?? 0) > 0;
+  if (input.kind !== "frontend" && input.kind !== "design" && !usesSharedDbOnly) elements.push(buildElement("entityDiagram", "MainDiagram"));
   return {
     id: createId(),
     name: input.name.trim(),

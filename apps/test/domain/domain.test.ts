@@ -48,6 +48,7 @@ import { folderScope, foldersFor, tabOfKind, tabsFor } from "../../src/domain/tr
 import { validateProject } from "../../src/domain/validate";
 import {
   canImport,
+  linkedDatabaseProjects,
   entitiesFor,
   diffKeys,
   entityChoices,
@@ -85,6 +86,20 @@ describe("stacks and tree", () => {
     expect(tabsFor("frontend")).toEqual(["interface", "logic", "data"]);
     expect(tabsFor("backend")).toEqual(["handlers", "logic", "repository", "data"]);
     expect(tabsFor("fullstack")).toEqual(["handlers", "interface", "logic", "repository", "data"]);
+  });
+  it("hides local Tables and Diagram in Data tab when backend has no own database, while keeping Queries", () => {
+    expect(foldersFor("data", "backend", false).map((f) => f.id)).toEqual([
+      "queries",
+      "environment",
+      "server-variables",
+    ]);
+    expect(foldersFor("data", "backend", true).map((f) => f.id)).toEqual([
+      "entities",
+      "diagrams",
+      "queries",
+      "environment",
+      "server-variables",
+    ]);
   });
   it("only offers server actions on backend", () => {
     const kinds = (k: "frontend" | "backend" | "fullstack") => foldersFor("logic", k).map((f) => f.kind);
@@ -810,6 +825,7 @@ describe("backend frameworks", () => {
     });
     expect(created.database).toBeUndefined();
     expect(created.imports).toEqual([{ projectId: "shared-postgres", entityId: "ent-emp" }]);
+    expect(created.elements.some((e) => e.kind === "entityDiagram")).toBe(false);
   });
 });
 
@@ -1421,6 +1437,11 @@ describe("Database projects and shared tables", () => {
     const db = createProject({ ...base, kind: "database", stackId: "postgres", database: defaultConnection("postgres") });
     expect(db.elements.map((e) => e.kind)).toEqual(["entityDiagram"]);
     expect(db.database?.engine).toBe("postgres");
+  });
+  it("resolves linked database projects for shared-DB backends", () => {
+    const { db, backend, projects } = setup();
+    db.database = defaultConnection("postgres");
+    expect(linkedDatabaseProjects(backend, projects).map((p) => p.id)).toEqual([db.id]);
   });
   it("lets a project use an imported table as a reference target without errors", () => {
     const { backend, country, projects } = setup();
