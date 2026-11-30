@@ -32,8 +32,6 @@ const METHOD_TEXT: Record<HttpMethod, string> = {
   PUT: "text-blue-600 dark:text-blue-400",
   PATCH: "text-violet-600 dark:text-violet-400",
   DELETE: "text-destructive",
-  HEAD: "text-muted-foreground",
-  OPTIONS: "text-muted-foreground",
 };
 
 /**
