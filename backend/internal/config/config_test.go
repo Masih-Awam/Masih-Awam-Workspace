@@ -1,0 +1,114 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestDefaults(t *testing.T) {
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Port != "8787" || c.Issuer != "http://localhost:8787" || c.DBDriver != "sqlite" || c.WebDir != "../apps/dist" {
+		t.Fatalf("unexpected defaults: %+v", c)
+	}
+	if c.AdminEmail != DefaultAdminEmail || c.AdminPassword != DefaultAdminPassword || c.SecureCookies() {
+		t.Fatalf("unexpected admin defaults: %+v", c)
+	}
+}
+
+func TestIssuerNormalisedAndValidated(t *testing.T) {
+	t.Setenv("ISSUER", "https://workspace.example.com/")
+	c, err := Load()
+	if err != nil || c.Issuer != "https://workspace.example.com" || !c.SecureCookies() {
+		t.Fatalf("trailing slash must be dropped and https must mean secure cookies: %+v %v", c, err)
+	}
+	for _, bad := range []string{"localhost:8787", "ftp://x", "http://x/?q=1"} {
+		t.Setenv("ISSUER", bad)
+		if _, err := Load(); err == nil {
+			t.Errorf("ISSUER %q must be rejected", bad)
+		}
+	}
+}
+
+func TestWeakAdminPasswordRejected(t *testing.T) {
+	t.Setenv("ADMIN_PASSWORD", "short")
+	if _, err := Load(); err == nil {
+		t.Fatal("a short admin password must be rejected")
+	}
+}
+
+func TestExtraClientsValidated(t *testing.T) {
+	good := `[{"id":"a","name":"A","redirect_uris":["https://a.example/cb"]}]`
+	t.Setenv("OIDC_CLIENTS", good)
+	if c, err := Load(); err != nil || len(c.ExtraClients) != 1 {
+		t.Fatalf("valid client rejected: %v", err)
+	}
+	for name, bad := range map[string]string{
+		"not json":    `nope`,
+		"no redirect": `[{"id":"a","name":"A","redirect_uris":[]}]`,
+		"weak secret": `[{"id":"a","name":"A","secret":"short","redirect_uris":["https://a.example/cb"]}]`,
+		"plain http":  `[{"id":"a","name":"A","redirect_uris":["http://a.example/cb"]}]`,
+		"fragment":    `[{"id":"a","name":"A","redirect_uris":["https://a.example/cb#x"]}]`,
+		"no name":     `[{"id":"a","redirect_uris":["https://a.example/cb"]}]`,
+	} {
+		t.Setenv("OIDC_CLIENTS", bad)
+		if _, err := Load(); err == nil {
+			t.Errorf("%s: must be rejected", name)
+		}
+	}
+	t.Setenv("OIDC_CLIENTS", `[{"id":"l","name":"L","redirect_uris":["http://localhost:3000/cb"]}]`)
+	if _, err := Load(); err != nil {
+		t.Fatalf("http on localhost must be allowed: %v", err)
+	}
+}
+
+func TestSecretsCanComeFromFiles(t *testing.T) {
+	dir := t.TempDir()
+	pw := filepath.Join(dir, "admin_password")
+	if err := os.WriteFile(pw, []byte("file-based-password-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ADMIN_PASSWORD", "env-password-is-ignored")
+	t.Setenv("ADMIN_PASSWORD_FILE", pw)
+	c, err := Load()
+	if err != nil || c.AdminPassword != "file-based-password-1" {
+		t.Fatalf("the file must win and lose its trailing newline: %q %v", c.AdminPassword, err)
+	}
+
+	clients := filepath.Join(dir, "clients.json")
+	if err := os.WriteFile(clients, []byte(`[{"id":"a","name":"A","redirect_uris":["https://a.example/cb"]}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OIDC_CLIENTS_FILE", clients)
+	if c, err := Load(); err != nil || len(c.ExtraClients) != 1 {
+		t.Fatalf("OIDC_CLIENTS_FILE: %v", err)
+	}
+
+	t.Setenv("ADMIN_PASSWORD_FILE", filepath.Join(dir, "missing"))
+	if _, err := Load(); err == nil {
+		t.Fatal("an unreadable secret file must stop the server rather than fall back to the default password")
+	}
+}
+
+func TestSandboxSettings(t *testing.T) {
+	c, err := Load()
+	if err != nil || c.SandboxURL != "" {
+		t.Fatalf("by default there is no sandbox: %+v %v", c, err)
+	}
+	t.Setenv("SANDBOX_URL", "http://sandbox:9000/")
+	if _, err := Load(); err == nil {
+		t.Fatal("a sandbox address without a token must be refused")
+	}
+	t.Setenv("SANDBOX_TOKEN_FILE", "/run/sandbox/token")
+	c, err = Load()
+	if err != nil || c.SandboxURL != "http://sandbox:9000" || c.SandboxTokenFile != "/run/sandbox/token" {
+		t.Fatalf("the trailing slash must go and the token file be kept: %+v %v", c, err)
+	}
+	t.Setenv("SANDBOX_URL", "sandbox:9000")
+	if _, err := Load(); err == nil {
+		t.Fatal("a sandbox address that is not an http(s) URL must be refused")
+	}
+}

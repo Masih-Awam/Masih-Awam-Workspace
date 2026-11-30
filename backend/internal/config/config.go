@@ -1,0 +1,137 @@
+// Package config reads the server settings from the environment.
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+)
+
+// Default bootstrap account. There is no registration: this is the only account on a fresh install.
+// It is documented in backend/README.md and the server warns on every boot while it is still in use.
+const (
+	DefaultAdminEmail    = "admin@masihawam.com"
+	DefaultAdminPassword = "SecureMasihAwamPassword99!"
+)
+
+// ExtraClient is an additional relying party (another app signing in through this provider).
+// An empty Secret makes it a public PKCE client; otherwise the secret must be at least 32 characters.
+type ExtraClient struct {
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Secret         string   `json:"secret"`
+	RedirectURIs   []string `json:"redirect_uris"`
+	PostLogoutURIs []string `json:"post_logout_uris"`
+}
+
+type Config struct {
+	Port     string
+	Issuer   string
+	DBDriver string
+	DBDSN    string
+	// WebDir is the built Workspace SPA (apps/dist). The backend serves it so everything shares one port.
+	WebDir string
+	// SandboxURL is where the sandbox answers (the database connectors live there). Empty means there is none.
+	// The token is read from SandboxTokenFile, or taken from SandboxToken.
+	SandboxURL       string
+	SandboxTokenFile string
+	SandboxToken     string
+	AdminEmail       string
+	AdminPassword    string
+	ExtraClients     []ExtraClient
+}
+
+// Load reads and validates the environment.
+func Load() (*Config, error) {
+	c := &Config{
+		Port:             get("PORT", "8787"),
+		Issuer:           strings.TrimRight(get("ISSUER", "http://localhost:8787"), "/"),
+		DBDriver:         strings.ToLower(get("DB_DRIVER", "sqlite")),
+		DBDSN:            get("DB_DSN", "data/masihawam.db"),
+		WebDir:           get("WEB_DIR", "../apps/dist"),
+		AdminEmail:       strings.ToLower(strings.TrimSpace(get("ADMIN_EMAIL", DefaultAdminEmail))),
+		SandboxURL:       strings.TrimRight(os.Getenv("SANDBOX_URL"), "/"),
+		SandboxTokenFile: os.Getenv("SANDBOX_TOKEN_FILE"),
+		SandboxToken:     os.Getenv("SANDBOX_TOKEN"),
+	}
+	var err error
+	if c.AdminPassword, err = secret("ADMIN_PASSWORD", DefaultAdminPassword); err != nil {
+		return nil, err
+	}
+	raw, err := secret("OIDC_CLIENTS", "")
+	if err != nil {
+		return nil, err
+	}
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &c.ExtraClients); err != nil {
+			return nil, fmt.Errorf("OIDC_CLIENTS must be a JSON array: %w", err)
+		}
+	}
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// SecureCookies reports whether cookies should carry the Secure attribute.
+func (c *Config) SecureCookies() bool { return strings.HasPrefix(c.Issuer, "https://") }
+
+func (c *Config) validate() error {
+	u, err := url.Parse(c.Issuer)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("ISSUER must be an absolute http(s) URL without query or fragment, got %q", c.Issuer)
+	}
+	if c.SandboxURL != "" {
+		su, err := url.Parse(c.SandboxURL)
+		if err != nil || (su.Scheme != "http" && su.Scheme != "https") || su.Host == "" {
+			return fmt.Errorf("SANDBOX_URL must be an absolute http(s) URL, got %q", c.SandboxURL)
+		}
+		if c.SandboxToken == "" && c.SandboxTokenFile == "" {
+			return fmt.Errorf("SANDBOX_URL needs SANDBOX_TOKEN_FILE or SANDBOX_TOKEN")
+		}
+	}
+	if c.AdminEmail == "" || !strings.Contains(c.AdminEmail, "@") {
+		return fmt.Errorf("ADMIN_EMAIL must be an email address")
+	}
+	if len(c.AdminPassword) < 12 {
+		return fmt.Errorf("ADMIN_PASSWORD must be at least 12 characters")
+	}
+	for _, cl := range c.ExtraClients {
+		if cl.ID == "" || cl.Name == "" || len(cl.RedirectURIs) == 0 {
+			return fmt.Errorf("OIDC_CLIENTS entry %q needs id, name and at least one redirect_uri", cl.ID)
+		}
+		if cl.Secret != "" && len(cl.Secret) < 32 {
+			return fmt.Errorf("OIDC_CLIENTS entry %q: secret must be at least 32 characters (or empty for a public client)", cl.ID)
+		}
+		for _, u := range append(append([]string{}, cl.RedirectURIs...), cl.PostLogoutURIs...) {
+			pu, err := url.Parse(u)
+			if err != nil || pu.Host == "" || pu.Fragment != "" || (pu.Scheme != "https" && !(pu.Scheme == "http" && isLoopback(pu.Hostname()))) {
+				return fmt.Errorf("OIDC_CLIENTS entry %q: %q must be https (http only for localhost) without a fragment", cl.ID, u)
+			}
+		}
+	}
+	return nil
+}
+
+func isLoopback(host string) bool { return host == "localhost" || host == "127.0.0.1" || host == "::1" }
+
+// secret reads NAME, or the file NAME_FILE points to (a Docker secret). The file wins, and one trailing newline is dropped.
+func secret(name, def string) (string, error) {
+	if path := os.Getenv(name + "_FILE"); path != "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return "", fmt.Errorf("%s_FILE: %w", name, err)
+		}
+		return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"), nil
+	}
+	return get(name, def), nil
+}
+
+func get(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return def
+}

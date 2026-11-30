@@ -1,0 +1,82 @@
+package oidc
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/security"
+)
+
+// Authenticate checks an email and password. Every failure looks the same and takes the same time.
+func (s *Service) Authenticate(ctx context.Context, email, password string) (*domain.User, error) {
+	user, err := s.repo.UserByEmail(ctx, strings.ToLower(strings.TrimSpace(email)))
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			security.BurnPasswordCheck(password)
+			return nil, domain.ErrInvalidCredentials
+		}
+		return nil, err
+	}
+	if !security.VerifyPassword(user.PasswordHash, password) {
+		return nil, domain.ErrInvalidCredentials
+	}
+	return user, nil
+}
+
+// CreateSession starts a login session and returns the raw cookie value and its expiry.
+func (s *Service) CreateSession(ctx context.Context, userID string) (string, time.Time, error) {
+	raw, err := security.RandomToken(32)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	now := s.opt.Now()
+	sess := &domain.Session{IDHash: security.HashToken(raw), UserID: userID, CreatedAt: now, ExpiresAt: now.Add(s.opt.SessionTTL)}
+	if err := s.repo.CreateSession(ctx, sess); err != nil {
+		return "", time.Time{}, err
+	}
+	return raw, sess.ExpiresAt, nil
+}
+
+// SessionFor resolves a cookie value to a live session, or domain.ErrNotFound.
+func (s *Service) SessionFor(ctx context.Context, raw string) (*domain.Session, error) {
+	if raw == "" {
+		return nil, domain.ErrNotFound
+	}
+	sess, err := s.repo.SessionByHash(ctx, security.HashToken(raw))
+	if err != nil {
+		return nil, err
+	}
+	if s.opt.Now().After(sess.ExpiresAt) {
+		_ = s.repo.DeleteSession(ctx, sess.IDHash)
+		return nil, domain.ErrNotFound
+	}
+	return sess, nil
+}
+
+// EndSession destroys the session behind a cookie value. Unknown values are ignored.
+func (s *Service) EndSession(ctx context.Context, raw string) error {
+	if raw == "" {
+		return nil
+	}
+	return s.repo.DeleteSession(ctx, security.HashToken(raw))
+}
+
+// ClientName is the display name shown on the login page, or "" for an unknown client.
+func (s *Service) ClientName(ctx context.Context, clientID string) string {
+	if clientID == "" {
+		return ""
+	}
+	c, err := s.repo.ClientByID(ctx, clientID)
+	if err != nil {
+		return ""
+	}
+	return c.Name
+}
+
+// UserByID loads the user a session belongs to.
+func (s *Service) UserByID(ctx context.Context, id string) (*domain.User, error) {
+	return s.repo.UserByID(ctx, id)
+}

@@ -1,0 +1,322 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
+)
+
+type rig struct {
+	t    *testing.T
+	c    *Connector
+	dir  string
+	file string
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	c, dir := newTester(t)
+	return &rig{t: t, c: c, dir: dir, file: filepath.Join(dir, "app.db")}
+}
+
+func (r *rig) data(req projectdb.DataRequest) projectdb.DataResult {
+	r.t.Helper()
+	req.Connection = projectdb.Request{Engine: "sqlite", Database: "app.db"}
+	return r.c.Data(context.Background(), req)
+}
+
+func (r *rig) sql(query string, args ...any) {
+	r.t.Helper()
+	db, err := sql.Open("sqlite", fileURI(r.file, "rwc"))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(query, args...); err != nil {
+		r.t.Fatalf("%s: %v", query, err)
+	}
+}
+
+func col(name, typ string) projectdb.Column {
+	return projectdb.Column{Name: name, Type: typ, Length: 50, DeleteRule: "protect"}
+}
+
+func sampleTables() []projectdb.Table {
+	name := col("Name", "text")
+	name.Mandatory = true
+	iso := col("IsoCode", "text")
+	country := col("CountryId", "identifier")
+	country.RefTable, country.Mandatory = "Country", true
+	active := col("Active", "boolean")
+	active.Default = "True"
+	created := col("CreatedAt", "dateTime")
+	created.System, created.Mandatory = "audit", true
+	owner := col("OwnerId", "identifier")
+	owner.RefTable, owner.DeleteRule = "Customer", "delete"
+	amount := col("Amount", "currency")
+	amount.Default = "10.50"
+	return []projectdb.Table{
+		{Name: "Country", Columns: []projectdb.Column{name, iso}},
+		{Name: "Customer", Columns: []projectdb.Column{name, country, active, created}},
+		{Name: "Invoice", Columns: []projectdb.Column{amount, owner}},
+	}
+}
+
+func (r *rig) create() {
+	r.t.Helper()
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionApply, Tables: sampleTables()}); !res.Applied {
+		r.t.Fatalf("setup: %+v", res)
+	}
+}
+
+func cell(res projectdb.DataResult, row int, column string) string {
+	for i, c := range res.Columns {
+		if c.Name == column {
+			if v := res.Rows[row][i]; v != nil {
+				return *v
+			}
+			return "<null>"
+		}
+	}
+	return "<no column>"
+}
+
+func TestCreatingTablesNeverHappensOnPreview(t *testing.T) {
+	r := newRig(t)
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionTable, Table: "Country"}); !res.OK || res.Exists {
+		t.Fatalf("a file that is not there: %+v", res)
+	}
+	preview := r.data(projectdb.DataRequest{Action: projectdb.ActionApply, Tables: sampleTables(), DryRun: true})
+	if !preview.OK || preview.Applied || len(preview.Statements) != 3 || !strings.Contains(preview.Message, "3 tables will be created") {
+		t.Fatalf("%+v", preview)
+	}
+	if _, err := os.Stat(r.file); err == nil {
+		t.Fatal("looking at a table or previewing must not create the database file")
+	}
+
+	done := r.data(projectdb.DataRequest{Action: projectdb.ActionApply, Tables: sampleTables()})
+	if !done.OK || !done.Applied {
+		t.Fatalf("%+v", done)
+	}
+	if _, err := os.Stat(r.file); err != nil {
+		t.Fatalf("a real run creates the file: %v", err)
+	}
+	// Repeatable, and it only ever creates.
+	again := r.data(projectdb.DataRequest{Action: projectdb.ActionApply, Tables: sampleTables()})
+	if !again.OK || again.Applied || !strings.Contains(again.Message, "already exists") {
+		t.Fatalf("a second run: %+v", again)
+	}
+	extra := append(sampleTables(), projectdb.Table{Name: "Region", Columns: []projectdb.Column{col("Name", "text")}})
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionApply, Tables: extra}); !res.Applied || !strings.Contains(res.Message, "Created 1 table.") {
+		t.Fatalf("only the new table: %+v", res)
+	}
+}
+
+func TestPlanRefusesWhatSQLiteCannotDo(t *testing.T) {
+	number := col("Number", "integer")
+	number.AutoNumber = true
+	dangling := col("RefId", "identifier")
+	dangling.RefTable = "Missing"
+	for name, tables := range map[string][]projectdb.Table{
+		"auto number off the Id": {{Name: "A", Columns: []projectdb.Column{number}}},
+		"no tables":              nil,
+		"same table twice":       {{Name: "A"}, {Name: "a"}},
+		"duplicate columns":      {{Name: "A", Columns: []projectdb.Column{col("X", "text"), col("x", "text")}}},
+		"Id is automatic":        {{Name: "A", Columns: []projectdb.Column{col("id", "integer")}}},
+		"complex type":           {{Name: "A", Columns: []projectdb.Column{col("S", "structure")}}},
+		"reference to nothing":   {{Name: "A", Columns: []projectdb.Column{dangling}}},
+		"empty name":             {{Name: ""}},
+	} {
+		if _, err := BuildPlan(tables, nil); err == nil {
+			t.Errorf("%s: must be refused", name)
+		}
+	}
+	hostile := `x"; DROP TABLE y; --`
+	plan, err := BuildPlan([]projectdb.Table{{Name: hostile, Columns: []projectdb.Column{col(hostile+"c", "text")}}}, nil)
+	if err != nil || !strings.Contains(plan[0].SQL, `"x""; DROP TABLE y; --"`) {
+		t.Fatalf("a hostile name must stay inside the quotes: %v\n%v", err, plan)
+	}
+	bad := col("D", "integer")
+	bad.Default = "5; DROP TABLE x"
+	if _, err := BuildPlan([]projectdb.Table{{Name: "A", Columns: []projectdb.Column{bad}}}, nil); err == nil {
+		t.Error("a default that is not a number must be refused")
+	}
+}
+
+func TestRowsRoundTrip(t *testing.T) {
+	r := newRig(t)
+	r.create()
+	status := r.data(projectdb.DataRequest{Action: projectdb.ActionTable, Table: "Country"})
+	if !status.OK || !status.Exists || !status.Writable || len(status.Columns) != 3 || !status.Columns[0].ReadOnly || status.Columns[1].ReadOnly {
+		t.Fatalf("%+v", status)
+	}
+
+	insert := func(name, iso string) string {
+		res := r.data(projectdb.DataRequest{Action: projectdb.ActionInsert, Table: "Country", Values: map[string]string{"Name": name, "IsoCode": iso}})
+		if !res.OK || res.ID == "" {
+			t.Fatalf("insert %s: %+v", name, res)
+		}
+		return res.ID
+	}
+	id := insert("Indonesia", "ID")
+	insert("Japan", "JP")
+	insert("Chile", "")
+
+	list := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "Country"})
+	if !list.OK || list.Total != 3 || cell(list, 0, "Name") != "Indonesia" || cell(list, 0, "Id") != id || cell(list, 2, "IsoCode") != "<null>" {
+		t.Fatalf("%+v", list)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "Country", Sort: "Name", Desc: true}); cell(res, 0, "Name") != "Japan" {
+		t.Errorf("sorted: %s", cell(res, 0, "Name"))
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "Country", Limit: 2, Offset: 2}); res.Total != 3 || len(res.Rows) != 1 || cell(res, 0, "Name") != "Chile" {
+		t.Errorf("second page: %+v", res)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "Country", Search: "japan"}); res.Total != 1 {
+		t.Errorf("search is case-insensitive: %+v", res)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "Country", Search: "%"}); res.Total != 0 {
+		t.Errorf("a percent sign is a literal: %d rows", res.Total)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "Country", Sort: `Name"; DROP TABLE x; --`}); !res.OK {
+		t.Errorf("an unknown sort column is ignored: %+v", res)
+	}
+
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionUpdate, Table: "Country", ID: id, Values: map[string]string{"Name": "Republic of Indonesia"}}); !res.OK {
+		t.Fatalf("update: %+v", res)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "Country", Search: "Republic"}); res.Total != 1 {
+		t.Errorf("the update is visible: %+v", res)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionDelete, Table: "Country", ID: id}); !res.OK {
+		t.Fatalf("delete: %+v", res)
+	}
+	for _, again := range []projectdb.DataRequest{
+		{Action: projectdb.ActionDelete, Table: "Country", ID: id},
+		{Action: projectdb.ActionUpdate, Table: "Country", ID: id, Values: map[string]string{"Name": "x"}},
+	} {
+		if res := r.data(again); res.OK || !strings.Contains(res.Message, "no longer exists") {
+			t.Errorf("a row that is gone: %+v", res)
+		}
+	}
+}
+
+func TestDefaultsTypesAndKeys(t *testing.T) {
+	r := newRig(t)
+	r.create()
+	country := r.data(projectdb.DataRequest{Action: projectdb.ActionInsert, Table: "Country", Values: map[string]string{"Name": "Peru"}}).ID
+	customer := r.data(projectdb.DataRequest{Action: projectdb.ActionInsert, Table: "Customer", Values: map[string]string{"Name": "Ana", "CountryId": country}})
+	if !customer.OK {
+		t.Fatalf("%+v", customer)
+	}
+	list := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "Customer"})
+	if cell(list, 0, "Active") != "True" || cell(list, 0, "CreatedAt") == "<null>" {
+		t.Errorf("defaults and the platform's column fill themselves, booleans read as True/False: %+v", list.Rows)
+	}
+	// A boolean can be written in the editor's words.
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionUpdate, Table: "Customer", ID: customer.ID, Values: map[string]string{"Active": "False"}}); !res.OK {
+		t.Fatalf("%+v", res)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "Customer"}); cell(res, 0, "Active") != "False" {
+		t.Errorf("%+v", res.Rows)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionInsert, Table: "Invoice"}); !res.OK {
+		t.Fatalf("a row of defaults: %+v", res)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "Invoice"}); cell(res, 0, "Amount") != "10.5" {
+		t.Errorf("a decimal default: %+v", res.Rows)
+	}
+
+	// Foreign keys are enforced, with the rules the model chose.
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionInsert, Table: "Customer", Values: map[string]string{"Name": "X", "CountryId": "9999"}}); res.OK || !strings.Contains(res.Message, "reference") {
+		t.Errorf("a reference to nothing: %+v", res)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionDelete, Table: "Country", ID: country}); res.OK {
+		t.Errorf("a protected parent must not be deletable: %+v", res)
+	}
+	// The Delete rule: an invoice goes when its customer goes. (The country above is Protect, so it stayed.)
+	r.data(projectdb.DataRequest{Action: projectdb.ActionInsert, Table: "Invoice", Values: map[string]string{"OwnerId": customer.ID}})
+	if got := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "Invoice"}).Total; got != 2 {
+		t.Fatalf("two invoices before: %d", got)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionDelete, Table: "Customer", ID: customer.ID}); !res.OK {
+		t.Fatalf("%+v", res)
+	}
+	if got := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "Invoice"}).Total; got != 1 {
+		t.Errorf("the customer's invoice must have been deleted with it, %d left", got)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	r := newRig(t)
+	r.create()
+	cases := map[string]struct {
+		req  projectdb.DataRequest
+		want string
+	}{
+		"missing required":      {projectdb.DataRequest{Action: projectdb.ActionInsert, Table: "Country", Values: map[string]string{"IsoCode": "PE"}}, `"Name" is required`},
+		"writing the Id":        {projectdb.DataRequest{Action: projectdb.ActionInsert, Table: "Country", Values: map[string]string{"Name": "x", "Id": "5"}}, "cannot be written"},
+		"unknown column":        {projectdb.DataRequest{Action: projectdb.ActionInsert, Table: "Country", Values: map[string]string{"Nope": "x"}}, "cannot be written"},
+		"injection as a column": {projectdb.DataRequest{Action: projectdb.ActionInsert, Table: "Country", Values: map[string]string{`Name") VALUES ('x'); DROP TABLE "Country"; --`: "x"}}, "cannot be written"},
+		"unknown table":         {projectdb.DataRequest{Action: projectdb.ActionList, Table: `Country"; DROP TABLE "Country`}, "does not exist"},
+		"bad id":                {projectdb.DataRequest{Action: projectdb.ActionDelete, Table: "Country", ID: "1; DROP TABLE x"}, "not a valid row Id"},
+		"nothing to change":     {projectdb.DataRequest{Action: projectdb.ActionUpdate, Table: "Country", ID: "1"}, "Nothing to change"},
+		"unknown action":        {projectdb.DataRequest{Action: "truncate", Table: "Country"}, "Unknown action"},
+		"text in a number":      {projectdb.DataRequest{Action: projectdb.ActionInsert, Table: "Invoice", Values: map[string]string{"Amount": "abc"}}, "not valid"},
+	}
+	for name, tc := range cases {
+		if res := r.data(tc.req); res.OK || !strings.Contains(res.Message, tc.want) {
+			t.Errorf("%s: %+v, want %q", name, res, tc.want)
+		}
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "Country"}); res.Total != 0 {
+		t.Errorf("refused requests must not have changed anything: %+v", res)
+	}
+}
+
+func TestPathAndEngineGuards(t *testing.T) {
+	r := newRig(t)
+	for _, path := range []string{"../x.db", "/etc/passwd", "a/../../x.db", ""} {
+		res := r.c.Data(context.Background(), projectdb.DataRequest{Action: projectdb.ActionTable, Table: "x", Connection: projectdb.Request{Engine: "sqlite", Database: path}})
+		if res.OK {
+			t.Errorf("%q must be refused: %+v", path, res)
+		}
+	}
+	if res := r.c.Data(context.Background(), projectdb.DataRequest{Action: projectdb.ActionTable, Connection: projectdb.Request{Engine: "postgres"}}); res.OK || !strings.Contains(res.Message, "only works with SQLite") {
+		t.Errorf("another engine: %+v", res)
+	}
+}
+
+func TestATableWithoutAnIdColumnIsReadOnly(t *testing.T) {
+	r := newRig(t)
+	r.sql(`CREATE TABLE legacy (code TEXT, label TEXT)`)
+	r.sql(`INSERT INTO legacy VALUES ('a', 'Alpha')`)
+	status := r.data(projectdb.DataRequest{Action: projectdb.ActionTable, Table: "legacy"})
+	if !status.Exists || status.Writable {
+		t.Fatalf("%+v", status)
+	}
+	if list := r.data(projectdb.DataRequest{Action: projectdb.ActionList, Table: "legacy"}); !list.OK || cell(list, 0, "label") != "Alpha" {
+		t.Errorf("it can be read: %+v", list)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionInsert, Table: "legacy", Values: map[string]string{"code": "b"}}); res.OK || !strings.Contains(res.Message, "read-only") {
+		t.Errorf("not changed: %+v", res)
+	}
+}
+
+func TestAFileThatIsNotADatabaseIsReportedNotTrusted(t *testing.T) {
+	r := newRig(t)
+	if err := os.WriteFile(r.file, []byte(strings.Repeat("junk", 200)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionTable, Table: "x"}); res.OK {
+		t.Errorf("%+v", res)
+	}
+	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionApply, Tables: sampleTables(), DryRun: true}); res.OK {
+		t.Errorf("%+v", res)
+	}
+}
