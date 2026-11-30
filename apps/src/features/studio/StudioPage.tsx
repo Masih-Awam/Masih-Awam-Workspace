@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, Database, Loader2, RotateCw } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { connectionSummary } from "@/domain/database";
 import { simulatePublish } from "@/domain/publish";
-import { databaseConnectionKey, projectPublishSignature, resolvePublishButtonState } from "@/domain/publish-state";
+import { databaseConnectionKey, databaseSchemaSignature, projectPublishSignature, resolvePublishButtonState } from "@/domain/publish-state";
 import { techLabel } from "@/domain/project";
 import { tabsFor } from "@/domain/tree";
 import { validateProject } from "@/domain/validate";
@@ -18,6 +19,7 @@ import { useStudioStore } from "@/store/studio-store";
 import { CollapsedRail } from "./shell/CollapsedRail";
 import { useCollapsiblePanel } from "./shell/use-collapsible-panel";
 import { BottomPanel } from "./shell/BottomPanel";
+import { DatabaseDialog } from "./shell/DatabaseDialog";
 import { EditorArea } from "./shell/EditorArea";
 import { SideTreePanel } from "./shell/SideTreePanel";
 import { PropertiesPanel } from "./shell/PropertiesPanel";
@@ -33,6 +35,8 @@ export function StudioPage() {
   const projectsStatus = useProjectsStore((state) => state.status);
   const projectsError = useProjectsStore((state) => state.error);
   const loadProjects = useProjectsStore((state) => state.load);
+  const setDatabase = useProjectsStore((state) => state.setDatabase);
+  const saveProject = useProjectsStore((state) => state.saveProject);
   const project = projects.find((p) => p.id === projectId);
   const enter = useStudioStore((state) => state.enter);
   const activeId = useStudioStore((state) => state.activeId);
@@ -41,6 +45,7 @@ export function StudioPage() {
   const ready = useStudioStore((state) => state.projectId === projectId);
   const [publishLog, setPublishLog] = useState<string[]>([]);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [editingDb, setEditingDb] = useState(false);
   // On a tablet the side panels get what they need to show their tabs; the toolbox is collapsed on arrival.
   const sizes = layout === "tablet" ? { toolbox: "5%", editor: "53%", side: "42%" } : { toolbox: "18%", editor: "50%", side: "32%" };
   const toolbox = useCollapsiblePanel(sizes.toolbox === "5%" ? "18%" : sizes.toolbox);
@@ -73,7 +78,17 @@ export function StudioPage() {
 
   useEffect(() => {
     if (!ready || !project?.database) return;
-    void checkPublishStatus(project, useProjectsStore.getState().pending[project.id]);
+    const saved = useProjectsStore.getState().pending[project.id];
+    const currentCheck = useMigrationsStore.getState().publishCheck;
+    const sig = databaseSchemaSignature(saved ?? project);
+    if (
+      currentCheck.projectId === project.id &&
+      currentCheck.status === "ready" &&
+      currentCheck.checkedSignature === sig
+    ) {
+      return;
+    }
+    void checkPublishStatus(project, saved);
     // Re-check only when opening a project or changing its connection target; model edits are tracked via signature.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, project?.id, connectionKey, checkPublishStatus]);
@@ -152,6 +167,84 @@ export function StudioPage() {
     return <Navigate to="/projects" replace />;
   }
   if (!ready) return null;
+
+  if (project.database) {
+    const dbCheck = publishCheck.projectId === project.id ? publishCheck : null;
+    if (!dbCheck || dbCheck.status === "idle" || dbCheck.status === "checking") {
+      return (
+        <div className="flex h-dvh flex-col items-center justify-center gap-3 px-4 text-center">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" /> Connecting to database...
+          </div>
+          <Button variant="ghost" size="sm" asChild>
+            <Link to="/projects">
+              <ArrowLeft className="size-4" /> Back to projects
+            </Link>
+          </Button>
+        </div>
+      );
+    }
+    if (dbCheck.status === "error") {
+      return (
+        <>
+          <div className="flex h-dvh items-center justify-center px-4">
+            <div className="w-full max-w-md space-y-4 rounded-lg border bg-card p-6">
+              <div className="flex items-start gap-3">
+                <Database className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <h1 className="text-base font-semibold">Cannot open {project.name}</h1>
+                  <p className="font-mono text-xs text-muted-foreground break-words">
+                    {connectionSummary(project.database)}
+                  </p>
+                </div>
+              </div>
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-sm text-destructive"
+              >
+                <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                <span className="min-w-0 break-words">
+                  {dbCheck.errorMessage ?? "Could not connect to the database server."}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => void checkPublishStatus(project, useProjectsStore.getState().pending[project.id])}
+                >
+                  <RotateCw className="size-3.5" /> Retry
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => setEditingDb(true)}>
+                  <Database className="size-3.5" /> Configure DB
+                </Button>
+                <Button variant="ghost" size="sm" asChild className="ml-auto">
+                  <Link to="/projects">
+                    <ArrowLeft className="size-3.5" /> Back to projects
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          </div>
+          {editingDb && (
+            <DatabaseDialog
+              projectId={project.id}
+              initial={project.database}
+              onClose={() => setEditingDb(false)}
+              onSave={async (database) => {
+                setDatabase(project.id, database);
+                await saveProject(project.id);
+                setEditingDb(false);
+                const updated = useProjectsStore.getState().projects.find((p) => p.id === project.id);
+                if (updated) {
+                  void checkPublishStatus(updated, useProjectsStore.getState().pending[project.id]);
+                }
+              }}
+            />
+          )}
+        </>
+      );
+    }
+  }
 
   const publish = () => {
     if (errorCount > 0 || !project.database) {

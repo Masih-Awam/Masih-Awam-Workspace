@@ -13,6 +13,7 @@ export interface PublishSyncSnapshot {
   serverHasChanges: boolean;
   serverChangeCount: number;
   checkedSignature: string | null;
+  errorMessage?: string | null;
 }
 
 /** Stable identifier for the project's database connection target. */

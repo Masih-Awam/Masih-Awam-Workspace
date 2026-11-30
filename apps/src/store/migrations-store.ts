@@ -14,6 +14,7 @@ const INITIAL_PUBLISH_CHECK: PublishCheckState = {
   serverHasChanges: false,
   serverChangeCount: 0,
   checkedSignature: null,
+  errorMessage: null,
 };
 
 function countExecutableChanges(outcome: PublishOutcome): number {
@@ -30,7 +31,10 @@ interface MigrationsState {
   publishCheck: PublishCheckState;
   simulatedPublished: Record<string, string>;
   load: (projectId: string) => Promise<void>;
-  checkPublishStatus: (project: Project, savedProject?: Project) => Promise<void>;
+  checkPublishStatus: (
+    project: Project,
+    savedProject?: Project,
+  ) => Promise<{ ok: true } | { ok: false; message: string }>;
   syncPublishPreview: (projectId: string, outcome: PublishOutcome, signature: string) => void;
   markPublished: (projectId: string, signature: string) => void;
   markSimulatedPublished: (projectId: string, signature: string) => void;
@@ -59,7 +63,7 @@ export const useMigrationsStore = create<MigrationsState>()((set) => ({
     }
   },
   checkPublishStatus: async (project, savedProject) => {
-    if (!project.database) return;
+    if (!project.database) return { ok: true };
     const seq = ++publishCheckSeq;
     const sigAtStart = databaseSchemaSignature(savedProject ?? project);
     set({
@@ -69,10 +73,13 @@ export const useMigrationsStore = create<MigrationsState>()((set) => ({
         serverHasChanges: false,
         serverChangeCount: 0,
         checkedSignature: null,
+        errorMessage: null,
       },
     });
     const res = await publishProjectApi(project.id, { dryRun: true, confirmDestructive: false });
-    if (seq !== publishCheckSeq) return;
+    if (seq !== publishCheckSeq) {
+      return { ok: false, message: "Connection check was superseded." };
+    }
     if (res.ok && res.outcome.ok) {
       set({
         publishCheck: {
@@ -81,19 +88,24 @@ export const useMigrationsStore = create<MigrationsState>()((set) => ({
           serverHasChanges: res.outcome.hasChanges,
           serverChangeCount: countExecutableChanges(res.outcome),
           checkedSignature: sigAtStart,
+          errorMessage: null,
         },
       });
-    } else {
-      set({
-        publishCheck: {
-          projectId: project.id,
-          status: "error",
-          serverHasChanges: true,
-          serverChangeCount: 0,
-          checkedSignature: sigAtStart,
-        },
-      });
+      return { ok: true };
     }
+    const message =
+      (!res.ok ? res.message : res.outcome.message) || "Cannot connect to the project's database.";
+    set({
+      publishCheck: {
+        projectId: project.id,
+        status: "error",
+        serverHasChanges: true,
+        serverChangeCount: 0,
+        checkedSignature: sigAtStart,
+        errorMessage: message,
+      },
+    });
+    return { ok: false, message };
   },
   syncPublishPreview: (projectId, outcome, signature) => {
     publishCheckSeq++;
@@ -105,6 +117,7 @@ export const useMigrationsStore = create<MigrationsState>()((set) => ({
             serverHasChanges: outcome.hasChanges,
             serverChangeCount: countExecutableChanges(outcome),
             checkedSignature: signature,
+            errorMessage: null,
           }
         : {
             projectId,
@@ -112,6 +125,7 @@ export const useMigrationsStore = create<MigrationsState>()((set) => ({
             serverHasChanges: true,
             serverChangeCount: 0,
             checkedSignature: signature,
+            errorMessage: outcome.message || "Cannot connect to the project's database.",
           },
     });
   },
@@ -124,6 +138,7 @@ export const useMigrationsStore = create<MigrationsState>()((set) => ({
         serverHasChanges: false,
         serverChangeCount: 0,
         checkedSignature: signature,
+        errorMessage: null,
       },
     });
   },

@@ -109,7 +109,14 @@ function PublishActionButton({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <PublishActionButton publishState={publishState} onPublish={onPublish} />
+        <Button
+          size="sm"
+          onClick={onPublish}
+          className="rounded-sm bg-emerald-600 px-3 font-semibold sm:px-4 text-white shadow-none hover:bg-emerald-700"
+        >
+          <span className="sm:hidden">Publish</span>
+          <span className="hidden sm:inline">1-Click Publish</span>
+        </Button>
       </TooltipTrigger>
       <TooltipContent>{tooltipText}</TooltipContent>
     </Tooltip>

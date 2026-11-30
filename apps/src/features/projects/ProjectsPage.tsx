@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Project, ProjectKind } from "@/domain/project";
+import { DatabaseDialog } from "@/features/studio/shell/DatabaseDialog";
+import { useMigrationsStore } from "@/store/migrations-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { NoticeDialog } from "@/components/notice-dialog";
 import { importersOfProject } from "@/domain/sharing";
@@ -32,6 +34,8 @@ export function ProjectsPage() {
   const createProject = useProjectsStore((state) => state.createProject);
   const renameProjectImmediately = useProjectsStore((state) => state.renameProjectImmediately);
   const deleteProject = useProjectsStore((state) => state.deleteProject);
+  const setDatabase = useProjectsStore((state) => state.setDatabase);
+  const saveProject = useProjectsStore((state) => state.saveProject);
 
   useEffect(() => {
     if (status === "unknown") void load();
@@ -42,6 +46,32 @@ export function ProjectsPage() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const [openErrors, setOpenErrors] = useState<Record<string, string>>({});
+  const [configuringDb, setConfiguringDb] = useState<Project | null>(null);
+
+  const handleOpen = async (project: Project) => {
+    if (!project.database) {
+      navigate(`/projects/${project.id}`);
+      return;
+    }
+    if (openingId === project.id) return;
+    setOpenErrors((prev) => {
+      if (!(project.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[project.id];
+      return next;
+    });
+    setOpeningId(project.id);
+    const savedProject = useProjectsStore.getState().pending[project.id];
+    const res = await useMigrationsStore.getState().checkPublishStatus(project, savedProject);
+    setOpeningId((cur) => (cur === project.id ? null : cur));
+    if (res.ok) {
+      navigate(`/projects/${project.id}`);
+      return;
+    }
+    setOpenErrors((prev) => ({ ...prev, [project.id]: res.message }));
+  };
 
   const visible = useMemo(
     () =>
@@ -118,9 +148,12 @@ export function ProjectsPage() {
                 <ProjectCard
                   key={project.id}
                   project={project}
-                  onOpen={() => navigate(`/projects/${project.id}`)}
+                  checking={openingId === project.id}
+                  openError={openErrors[project.id] ?? null}
+                  onOpen={() => void handleOpen(project)}
                   onRename={() => setRenaming(project)}
                   onDelete={() => setDeleting(project)}
+                  onConfigureDatabase={project.database ? () => setConfiguringDb(project) : undefined}
                 />
               ))}
             </div>
@@ -137,7 +170,7 @@ export function ProjectsPage() {
               if (!result.ok) return result.message;
               // The connection goes to the sandbox (the password is kept there, encrypted); if that fails the
               // project still exists and its Data tab asks for the connection to be saved.
-              if (input.database) void saveConnection(result.project.id, input.database, password);
+              if (input.database) await saveConnection(result.project.id, input.database, password);
               setWizardOpen(false);
               navigate(`/projects/${result.project.id}`);
               return null;
@@ -176,6 +209,25 @@ export function ProjectsPage() {
             if (!result.ok) return result.message;
             setDeleting(null);
             return null;
+          }}
+        />
+      )}
+      {configuringDb && (
+        <DatabaseDialog
+          projectId={configuringDb.id}
+          initial={configuringDb.database}
+          onClose={() => setConfiguringDb(null)}
+          onSave={async (database) => {
+            const targetId = configuringDb.id;
+            setDatabase(targetId, database);
+            await saveProject(targetId);
+            setOpenErrors((prev) => {
+              if (!(targetId in prev)) return prev;
+              const next = { ...prev };
+              delete next[targetId];
+              return next;
+            });
+            setConfiguringDb(null);
           }}
         />
       )}
