@@ -192,7 +192,7 @@ describe("run-inputs helpers", () => {
         { id: "out-email", name: "Email", dataType: "text" },
       ],
       nodes: [
-        { id: "n-start", type: "start", name: "Start", x: 0, y: 0, props: {} },
+        { id: "n-start", type: "start", name: "Start", x: 0, y: 0, props: {}, assignments: [] },
         {
           id: "n-sql",
           type: "sql",
@@ -202,8 +202,9 @@ describe("run-inputs helpers", () => {
           props: {
             sql: "SELECT email FROM auth.users WHERE email = @Email",
             readOnly: "true",
-            params: JSON.stringify([{ name: "Email", valueExpr: "Input.Email" }]),
+            params: JSON.stringify([{ id: "p1", name: "Email", valueExpr: "Input.Email" }]),
           },
+          assignments: [],
         },
         {
           id: "n-assign",
@@ -211,14 +212,13 @@ describe("run-inputs helpers", () => {
           name: "MapOutput",
           x: 0,
           y: 240,
-          props: {
-            a0Var: "Found",
-            a0Expr: "not QueryUser.Empty",
-            a1Var: "Email",
-            a1Expr: "QueryUser.Current.email",
-          },
+          props: {},
+          assignments: [
+            { id: "as-1", variableId: "out-found", value: "not QueryUser.Empty" },
+            { id: "as-2", variableId: "out-email", value: "QueryUser.Current.email" },
+          ],
         },
-        { id: "n-end", type: "end", name: "End", x: 0, y: 360, props: {} },
+        { id: "n-end", type: "end", name: "End", x: 0, y: 360, props: {}, assignments: [] },
       ],
       edges: [
         { id: "e1", from: "n-start", port: "out", to: "n-sql" },
