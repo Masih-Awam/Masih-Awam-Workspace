@@ -1,7 +1,7 @@
 import { HTTP_STATUSES, forbidsBody, needsLocation, readValidationErrors, supportsValidationErrors, validValidationErrors } from "./http-status";
 import { asText, evaluate, truthy, type Scope } from "./expression";
 import { entityActions } from "./attributes";
-import { entitySchema, supportsSchemas } from "./database";
+import { entitySchema } from "./database";
 import { cookieProblems, readCookies, setCookieHeader } from "./cookies";
 import { formatSeconds, laterProblems, laterWaitSeconds, nextAttempt, readLater } from "./later";
 import { casePort, isServiceNode, portLabel, readCases } from "./flow";
@@ -140,15 +140,11 @@ function resolveEntityTarget(
 ): { entity: EntityElement; targetProject: Project; schema: string } | null {
   const own = project.elements.find((element): element is EntityElement => element.kind === "entity" && element.id === entityId);
   if (own) {
-    const schema = project.database && supportsSchemas(project.database.engine) ? entitySchema(own, project) : "";
-    return { entity: own, targetProject: project, schema };
+    return { entity: own, targetProject: project, schema: entitySchema(own, project) };
   }
   const imported = importedTables(project, projects).find((entry) => entry.entity.id === entityId);
   if (imported) {
-    const schema = imported.source.database && supportsSchemas(imported.source.database.engine)
-      ? entitySchema(imported.entity, imported.source)
-      : "";
-    return { entity: imported.entity, targetProject: imported.source, schema };
+    return { entity: imported.entity, targetProject: imported.source, schema: entitySchema(imported.entity, imported.source) };
   }
   return null;
 }
