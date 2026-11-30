@@ -84,10 +84,10 @@ func TestExecuteQueryGuardrailsAndHistoryLifecycle(t *testing.T) {
 		t.Fatalf("expected 400 too_many_params for >256 params, got %d %v", status, res)
 	}
 
-	// 5. Parameter total byte limit (> 64KB)
-	largeBody, _ := json.Marshal(map[string]any{"sql": "SELECT $1", "params": []string{strings.Repeat("x", 65*1024)}})
+	// 5. Parameter total byte limit (> 32KB)
+	largeBody, _ := json.Marshal(map[string]any{"sql": "SELECT $1", "params": []string{strings.Repeat("x", 33*1024)}})
 	status, res = e.post("/api/projects/pg-q/query", string(largeBody), nil)
 	if status != 400 || res["error"] != "params_too_large" {
-		t.Fatalf("expected 400 params_too_large for >64KB params, got %d %v", status, res)
+		t.Fatalf("expected 400 params_too_large for >32KB params, got %d %v", status, res)
 	}
 }

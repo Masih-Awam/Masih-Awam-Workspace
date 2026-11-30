@@ -184,7 +184,7 @@ func (s *server) requireQueryHistory(c *fiber.Ctx) (*domain.User, bool, error) {
 
 const (
 	maxQueryParams     = 256
-	maxQueryParamBytes = 64 * 1024
+	maxQueryParamBytes = 32 * 1024
 )
 
 func (s *server) executeQuery(c *fiber.Ctx) error {

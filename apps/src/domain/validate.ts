@@ -665,10 +665,12 @@ const serviceRule: Rule = (element, context) => {
   }
   if (exposed && element.auth.type === "none") {
     const hasSecurityContext = context.elements.some(
-      (el) => el.kind === "role" || (el.kind === "exposedService" && el.id !== element.id && el.auth.type !== "none"),
+      (el) =>
+        (el.kind === "exposedService" && el.id !== element.id && el.auth.type !== "none") ||
+        (el.kind === "serverAction" && el.nodes.some((n) => n.type === "crypto")),
     );
     if (hasSecurityContext) {
-      issues.push(warning(element.id, "owasp-unprotected-service", `[OWASP A01] ${label} has Authentication set to None while this project uses roles or authentication. Enable Authentication (Secure by Default) unless it is intentionally public.`));
+      issues.push(warning(element.id, "owasp-unprotected-service", `[OWASP A01] ${label} has Authentication set to None while this project uses authentication. Enable Authentication (Secure by Default) unless it is intentionally public.`));
     }
   }
   if (!exposed) {
