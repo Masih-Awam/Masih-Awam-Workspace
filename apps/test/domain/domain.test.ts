@@ -43,7 +43,7 @@ import { defaultFrameworkId, frameworkLabel, frameworksFor, stackDisplay, stacks
 import { NODE_DEFS, addNode as addFlowNode, assignableTargets, callsReach, retypeParameter, nodeTarget, nodesFor, actionCalls } from "../../src/domain/flow";
 import { addField, blockedSources, blockedStructures, containsItself, layerOf, mixesSources, patchField, removeField, retype, retypeField, structuresIn, typeLabel, typeProblem } from "../../src/domain/types";
 import type { Parameter, TypeRef } from "../../src/domain/model";
-import { addFolder, canAddFolder, childFolders, depthOf, folderChoices, folderOfElement, MAX_FOLDER_DEPTH, moveElement, removeFolder, renameFolder } from "../../src/domain/folders";
+import { addFolder, canAddFolder, childFolders, depthOf, folderChoices, folderOfElement, folderOfImport, IMPORTED_TABLES_SCOPE, MAX_FOLDER_DEPTH, moveElement, moveImport, removeFolder, renameFolder } from "../../src/domain/folders";
 import { folderScope, foldersFor, tabOfKind, tabsFor } from "../../src/domain/tree";
 import { validateProject } from "../../src/domain/validate";
 import {
@@ -1442,6 +1442,23 @@ describe("Database projects and shared tables", () => {
     const { db, backend, projects } = setup();
     db.database = defaultConnection("postgres");
     expect(linkedDatabaseProjects(backend, projects).map((p) => p.id)).toEqual([db.id]);
+  });
+  it("groups imported tables into folders and reparents them when a folder is deleted", () => {
+    const { db, backend, country } = setup();
+    const added = addFolder([], IMPORTED_TABLES_SCOPE);
+    if (!added) throw new Error("expected folder");
+    const nested = addFolder(added.folders, IMPORTED_TABLES_SCOPE, added.folder.id);
+    if (!nested) throw new Error("expected nested folder");
+
+    let imports = moveImport(nested.folders, backend.imports ?? [], { projectId: db.id, entityId: country.id }, nested.folder.id);
+    expect(folderOfImport(nested.folders, imports[0])).toBe(nested.folder.id);
+
+    const removed = removeFolder(nested.folders, backend.elements, nested.folder.id, imports);
+    expect(folderOfImport(removed.folders, removed.imports[0])).toBe(added.folder.id);
+
+    imports = moveImport(removed.folders, removed.imports, { projectId: db.id, entityId: country.id }, undefined);
+    expect(folderOfImport(removed.folders, imports[0])).toBeUndefined();
+    expect(imports[0].folderId).toBeUndefined();
   });
   it("lets a project use an imported table as a reference target without errors", () => {
     const { backend, country, projects } = setup();

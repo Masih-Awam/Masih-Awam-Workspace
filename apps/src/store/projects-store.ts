@@ -17,7 +17,7 @@ import {
 import type { ElementKind, ModelElement } from "@/domain/model";
 import { entitySchema, projectSchemas, redactConnection, supportsSchemas, validateSchemaName, type DbConnection } from "@/domain/database";
 import type { Project, ServiceImport, TableImport } from "@/domain/project";
-import { addFolder, moveElement, removeFolder, renameFolder, type ProjectFolder } from "@/domain/folders";
+import { addFolder, moveElement, moveImport, removeFolder, renameFolder, type ProjectFolder } from "@/domain/folders";
 import { folderScope } from "@/domain/tree";
 import { canImport, importersOfProject, importersOfTable, usesOfTable } from "@/domain/sharing";
 import { canImportService, usesOfService } from "@/domain/service-imports";
@@ -68,6 +68,8 @@ interface ProjectsState {
   deleteFolder: (projectId: string, folderId: string) => void;
   /** `folderId` undefined moves it to the top level of its section. */
   moveElement: (projectId: string, elementId: string, folderId?: string) => void;
+  /** `folderId` undefined moves an imported table to the top level of Imported Tables. */
+  moveImport: (projectId: string, table: TableImport, folderId?: string) => void;
   renameElement: (projectId: string, elementId: string, name: string) => void;
   /** Does nothing while another project imports the table. */
   deleteElement: (projectId: string, elementId: string) => void;
@@ -262,8 +264,13 @@ export const useProjectsStore = create<ProjectsState>()(
       deleteFolder: (projectId, folderId) =>
         set((state) =>
           edit(state, projectId, (p) => {
-            const next = removeFolder(p.folders ?? [], p.elements, folderId);
-            return { ...p, folders: next.folders, elements: next.elements };
+            const next = removeFolder(p.folders ?? [], p.elements, folderId, p.imports);
+            return {
+              ...p,
+              folders: next.folders,
+              elements: next.elements,
+              ...(p.imports ? { imports: next.imports } : {}),
+            };
           }),
         ),
       moveElement: (projectId, elementId, folderId) =>
@@ -273,6 +280,13 @@ export const useProjectsStore = create<ProjectsState>()(
             const scope = element ? folderScope(element.kind, element.kind === "structure" ? element.layer : undefined) : null;
             return scope ? { ...p, elements: moveElement(p.folders ?? [], p.elements, elementId, folderId, scope) } : p;
           }),
+        ),
+      moveImport: (projectId, table, folderId) =>
+        set((state) =>
+          edit(state, projectId, (p) => ({
+            ...p,
+            imports: moveImport(p.folders ?? [], p.imports ?? [], table, folderId),
+          })),
         ),
       addElement: (projectId, kind, variant, folderId, schema) => {
         const project = get().projects.find((p) => p.id === projectId);

@@ -60,6 +60,7 @@ export const PROJECT_COLORS: readonly { id: string; label: string; hex: string }
 export interface TableImport {
   projectId: string;
   entityId: string;
+  folderId?: string;
 }
 
 /** An Exposed Service of a Backend or Full-stack project that another project calls by reference. */

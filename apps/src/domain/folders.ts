@@ -1,8 +1,11 @@
 import { createId, uniqueName } from "./ids";
 import type { ModelElement } from "./model";
+import type { TableImport } from "./project";
 
 /** How many folders may sit inside one another. Two reads well even in a narrow panel or on a phone. */
 export const MAX_FOLDER_DEPTH = 2;
+
+export const IMPORTED_TABLES_SCOPE = "imported-tables";
 
 /** A folder the user made in a tree section, to group its elements, for example "Users". */
 export interface ProjectFolder {
@@ -45,6 +48,13 @@ export function folderOfElement(folders: readonly ProjectFolder[], element: Mode
   return folders.some((folder) => folder.id === element.folderId && folder.scope === scope) ? element.folderId : undefined;
 }
 
+/** The folder an imported table sits in, or undefined at top level. */
+export function folderOfImport(folders: readonly ProjectFolder[], ref: Pick<TableImport, "folderId">): string | undefined {
+  return ref.folderId && folders.some((folder) => folder.id === ref.folderId && folder.scope === IMPORTED_TABLES_SCOPE)
+    ? ref.folderId
+    : undefined;
+}
+
 /** Adds an empty folder with a name unique among its siblings. Returns null when it would be nested too deep. */
 export function addFolder(
   folders: readonly ProjectFolder[],
@@ -61,18 +71,24 @@ export function renameFolder(folders: readonly ProjectFolder[], id: string, name
   return folders.map((folder) => (folder.id === id ? { ...folder, name } : folder));
 }
 
-/** Removes a folder. What was inside moves up one level, so deleting a folder never deletes an element. */
+/** Removes a folder. What was inside moves up one level, so deleting a folder never deletes an element or import. */
 export function removeFolder(
   folders: readonly ProjectFolder[],
   elements: readonly ModelElement[],
   id: string,
-): { folders: ProjectFolder[]; elements: ModelElement[] } {
+  imports?: readonly TableImport[],
+): { folders: ProjectFolder[]; elements: ModelElement[]; imports: TableImport[] } {
   const removed = folders.find((folder) => folder.id === id);
-  if (!removed) return { folders: [...folders], elements: [...elements] };
+  if (!removed) return { folders: [...folders], elements: [...elements], imports: [...(imports ?? [])] };
   const parent = parentIdOf(folders, removed);
   return {
     folders: folders.filter((folder) => folder.id !== id).map((folder) => (folder.parentId === id ? { ...folder, parentId: parent } : folder)),
     elements: elements.map((element) => (element.folderId === id ? { ...element, folderId: parent } : element)),
+    imports: (imports ?? []).map((ref) => {
+      if (ref.folderId !== id) return ref;
+      if (parent) return { ...ref, folderId: parent };
+      return { projectId: ref.projectId, entityId: ref.entityId };
+    }),
   };
 }
 
@@ -86,6 +102,23 @@ export function moveElement(
 ): ModelElement[] {
   if (folderId !== undefined && !folders.some((folder) => folder.id === folderId && folder.scope === scope)) return [...elements];
   return elements.map((element) => (element.id === elementId ? { ...element, folderId } : element));
+}
+
+/** Moves an imported table into an Imported Tables folder, or to the top level. */
+export function moveImport(
+  folders: readonly ProjectFolder[],
+  imports: readonly TableImport[],
+  ref: Pick<TableImport, "projectId" | "entityId">,
+  folderId: string | undefined,
+): TableImport[] {
+  if (folderId !== undefined && !folders.some((folder) => folder.id === folderId && folder.scope === IMPORTED_TABLES_SCOPE)) {
+    return [...imports];
+  }
+  return imports.map((item) => {
+    if (item.projectId !== ref.projectId || item.entityId !== ref.entityId) return item;
+    if (folderId) return { ...item, folderId };
+    return { projectId: item.projectId, entityId: item.entityId };
+  });
 }
 
 /** Every folder of a section as a flat list for a "Move to" menu, named by its path, such as "Users / Admin". */
