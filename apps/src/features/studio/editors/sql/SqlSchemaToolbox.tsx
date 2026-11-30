@@ -1,8 +1,15 @@
-import { useState } from "react";
-import { Check, ChevronRight, Layers, Table2 } from "lucide-react";
+import { useState, type DragEvent } from "react";
+import { Check, ChevronRight, GripVertical, Layers, Table2 } from "lucide-react";
 import { entitySchema, projectSchemas, supportsSchemas } from "@/domain/database";
 import { entitiesOf } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { SQL_DROP_MIME, type SqlDropPayload } from "@/domain/sql-autocomplete";
+
+function startSqlDrag(event: DragEvent, payload: SqlDropPayload, plainFallback: string) {
+  event.dataTransfer.setData(SQL_DROP_MIME, JSON.stringify(payload));
+  event.dataTransfer.setData("text/plain", plainFallback);
+  event.dataTransfer.effectAllowed = "copy";
+}
 
 /** Collapsible schema/table/column reference shown in the Toolbox when editing a SQL query. */
 export function SqlSchemaToolbox({ project }: { project: Project }) {
@@ -31,7 +38,7 @@ export function SqlSchemaToolbox({ project }: { project: Project }) {
   return (
     <div className="space-y-1 p-2 text-xs">
       <p className="px-1 pb-1 text-[11px] text-muted-foreground">
-        Click a table or column to copy its SQL identifier.
+        Drag into editor to build SQL, or click to copy.
       </p>
       {schemas.map((schemaName) => {
         const schemaEntities = hasSchemas
@@ -45,6 +52,10 @@ export function SqlSchemaToolbox({ project }: { project: Project }) {
             {hasSchemas && (
               <button
                 type="button"
+                draggable
+                onDragStart={(e) =>
+                  startSqlDrag(e, { kind: "schema", schema: schemaName }, `"${schemaName}"`)
+                }
                 onClick={() =>
                   setCollapsedSchemas((prev) => {
                     const next = new Set(prev);
@@ -53,7 +64,7 @@ export function SqlSchemaToolbox({ project }: { project: Project }) {
                     return next;
                   })
                 }
-                className="flex w-full items-center gap-1 rounded px-1.5 py-1 text-left font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                className="group flex w-full cursor-grab items-center gap-1 rounded px-1.5 py-1 text-left font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
               >
                 <ChevronRight className={`size-3 shrink-0 transition-transform ${schemaOpen ? "rotate-90" : ""}`} />
                 <Layers className="size-3.5 shrink-0 text-muted-foreground" />
@@ -63,9 +74,10 @@ export function SqlSchemaToolbox({ project }: { project: Project }) {
             )}
 
             {schemaOpen && (
-              <div className={hasSchemas ? "ml-3 border-l pl-1.5 space-y-0.5" : "space-y-0.5"}>
+              <div className={hasSchemas ? "ml-3 space-y-0.5 border-l pl-1.5" : "space-y-0.5"}>
                 {schemaEntities.map((entity) => {
                   const tableOpen = !collapsedTables.has(entity.id);
+                  const effectiveSchema = hasSchemas ? schemaName : "";
                   const qualified = hasSchemas ? `"${schemaName}"."${entity.name}"` : `"${entity.name}"`;
                   const cols = ["Id", ...entity.attributes.map((a) => a.name)];
                   return (
@@ -88,14 +100,24 @@ export function SqlSchemaToolbox({ project }: { project: Project }) {
                         </button>
                         <button
                           type="button"
+                          draggable
+                          onDragStart={(e) =>
+                            startSqlDrag(
+                              e,
+                              { kind: "table", schema: effectiveSchema, table: entity.name },
+                              qualified,
+                            )
+                          }
                           onClick={() => copyIdent(`t:${entity.id}`, qualified)}
-                          title={`Copy ${qualified}`}
-                          className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                          title={`Drag to build SQL or click to copy ${qualified}`}
+                          className="group flex min-w-0 flex-1 cursor-grab items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
                         >
                           <Table2 className="size-3.5 shrink-0 text-muted-foreground" />
                           <span className="truncate font-medium">{entity.name}</span>
-                          {copiedKey === `t:${entity.id}` && (
+                          {copiedKey === `t:${entity.id}` ? (
                             <Check className="ml-auto size-3 shrink-0 text-emerald-600" />
+                          ) : (
+                            <GripVertical className="ml-auto size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-60" />
                           )}
                         </button>
                       </div>
@@ -107,13 +129,28 @@ export function SqlSchemaToolbox({ project }: { project: Project }) {
                               <li key={colName}>
                                 <button
                                   type="button"
+                                  draggable
+                                  onDragStart={(e) =>
+                                    startSqlDrag(
+                                      e,
+                                      {
+                                        kind: "column",
+                                        schema: effectiveSchema,
+                                        table: entity.name,
+                                        column: colName,
+                                      },
+                                      `"${colName}"`,
+                                    )
+                                  }
                                   onClick={() => copyIdent(key, `"${colName}"`)}
-                                  title={`Copy "${colName}"`}
-                                  className="flex w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-left font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                                  title={`Drag to insert or click to copy "${colName}"`}
+                                  className="group flex w-full cursor-grab items-center gap-1.5 rounded px-1.5 py-0.5 text-left font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
                                 >
                                   <span className="truncate">{colName}</span>
-                                  {copiedKey === key && (
+                                  {copiedKey === key ? (
                                     <Check className="ml-auto size-3 shrink-0 text-emerald-600" />
+                                  ) : (
+                                    <GripVertical className="ml-auto size-2.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-50" />
                                   )}
                                 </button>
                               </li>
