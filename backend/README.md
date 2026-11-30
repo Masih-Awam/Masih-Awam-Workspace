@@ -61,7 +61,7 @@ It is created on first boot only, stored as an argon2id hash, and the server log
 | `PORT` | `8787` | The one port |
 | `ISSUER` | `http://localhost:8787` | Public URL of this server, exactly as the browser uses it (it is the OIDC issuer and the allowed `Origin`). `https://` also turns on `Secure` cookies |
 | `WEB_DIR` | `../apps/dist` | Built React app. Missing → API only, with a warning |
-| `DB_DRIVER` | `sqlite` | `sqlite`, `postgres` or `mysql` |
+| `DB_DRIVER` | `sqlite` | `sqlite`, `postgres`, `mysql` or `mariadb` |
 | `DB_DSN` | `data/masihawam.db` | SQLite path, or the DSN for the other drivers |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | see above | First-boot account (password at least 12 characters) |
 | `OIDC_CLIENTS` | none | JSON array of extra apps that sign in through this server |
@@ -113,7 +113,7 @@ Everything else is the React app. `/api/*` and anything under the paths above ne
 
 ## Project databases and the sandbox
 
-The new-project form lets a user pick the database of a project, and each project's Data tab reads and writes it. **SQLite** and **PostgreSQL** work; MySQL, MariaDB, SQL Server and Oracle are listed as coming soon.
+The new-project form lets a user pick the database of a project, and each project's Data tab reads and writes it. **SQLite**, **PostgreSQL**, **MySQL** and **MariaDB** are all supported.
 
 The app never opens a project's database. A second container, the **sandbox**, holds one small program per engine (a *connector*), and the app asks it over the private network. Nothing is installed by default:
 
@@ -161,20 +161,22 @@ A table's **Data** view reads and writes the project's real database through `PO
 - **SQLite**: the same, in a file inside `PROJECT_DB_DIR`: `"Id" INTEGER PRIMARY KEY AUTOINCREMENT`, foreign keys inside `CREATE TABLE` and enforced (`foreign_keys=ON`), WAL journal. A preview or a look never creates the file; a real create does. SQLite can only auto-number the `Id` column.
 - Static table records and changing an existing table's columns (migrations) are not built yet.
 
-## Local shared PostgreSQL
+## Local shared databases
 
-[compose.shared-postgres.yaml](../compose.shared-postgres.yaml) runs a PostgreSQL named **`shared-postgres`** for development, on the Docker network `shared`, with deliberately simple credentials because its port is only published on `127.0.0.1`:
+[compose.shared-dbs.yaml](../compose.shared-dbs.yaml) runs a PostgreSQL, a MySQL and a MariaDB for development, on the Docker network `shared`, with deliberately simple credentials because their ports are only published on `127.0.0.1`:
 
 ```bash
-docker compose -f compose.shared-postgres.yaml up -d
-docker compose -f compose.yaml -f compose.shared.yaml up -d --build
+docker compose -f compose.shared-dbs.yaml up -d --wait
+docker compose -f compose.yaml -f compose.shared.yaml up -d --no-build
 ```
 
-| | |
-| --- | --- |
-| Host (from the app) | `shared-postgres` |
-| Host (from your machine) | `localhost:5432` |
-| Database / user / password | `shared` / `postgres` / `postgres` |
+| Engine | Host (from the app) | Host (from your machine) | Database / user / password |
+| --- | --- | --- | --- |
+| PostgreSQL | `shared-postgres:5432` | `localhost:5432` | `shared` / `postgres` / `postgres` |
+| MySQL | `shared-mysql:3306` | `localhost:3309` | `shared` / `mysql` / `mysql` |
+| MariaDB | `shared-mariadb:3306` | `localhost:3308` | `shared` / `mariadb` / `mariadb` |
+
+The sandbox may only dial the hosts listed in `PROJECT_DB_HOSTS` (default `shared-postgres,shared-mysql,shared-mariadb`).
 
 The **Shared Data** project is seeded with this connection (the password is never stored: type it in the dialog).
 
@@ -188,18 +190,18 @@ CREATE DATABASE app OWNER app;
 ## Docker
 
 ```bash
-docker compose up -d --build
+docker compose pull && docker compose up -d --no-build
 ```
 
-[compose.yaml](../compose.yaml) runs **two containers**, both distroless (no shell), non-root, read-only, all capabilities dropped:
+[compose.yaml](../compose.yaml) runs **two containers** with zero DB container dependencies, both distroless (no shell), non-root, read-only, all capabilities dropped:
 
 | | Image | Does |
 | --- | --- | --- |
 | `app` | [Dockerfile](../Dockerfile), 38 MB | The API, the login and the built React app, on one port (published on `127.0.0.1` only) |
 | `sandbox` | [Dockerfile.sandbox](../Dockerfile.sandbox), 35 MB | The connectors. No published port; only `app` reaches it |
 
-- **Accounts** stay in SQLite, in the `data` volume. The sandbox keeps its own state, SQLite project files and token in three more volumes.
-- **Shared database**: `compose.yaml` starts on its own. Adding [compose.shared.yaml](../compose.shared.yaml) attaches the **sandbox** (not the app) to an existing external network so it can reach PostgreSQL by name. Set `SHARED_NETWORK` (default `shared`, see `docker network ls`; it must exist or compose refuses to start) and `SHARED_POSTGRES_HOST` (default `shared-postgres`). The second one is also what `PROJECT_DB_HOSTS` is set to, so connectors can only reach that server.
+- **External databases (primary & projects)**: By default `app` keeps accounts and metadata in SQLite on the `data` volume. Set `DB_DRIVER` / `DB_DSN` in `.env` to point `app` at an external primary database, and set `PROJECT_DB_HOSTS` in `.env` to allow external project database hosts.
+- **Optional local shared dev DBs**: Adding [compose.shared.yaml](../compose.shared.yaml) attaches the **sandbox** (not the app) to an existing external network (`SHARED_NETWORK`, default `shared`) and sets `PROJECT_DB_HOSTS` to `shared-postgres,shared-mysql,shared-mariadb`.
 - **Exposure**: put a reverse proxy with HTTPS in front of the app and set `ISSUER` to its public URL.
 - **Admin password**: to replace the documented default, create `secrets/admin_password` (git-ignored) and enable the `ADMIN_PASSWORD_FILE` lines in `compose.yaml`.
 

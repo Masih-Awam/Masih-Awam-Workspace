@@ -1,15 +1,15 @@
 # Two containers. `app` answers the API and serves the built React app on one port. `sandbox` holds the database
-# connectors (PostgreSQL, SQLite): it installs and updates them on request and is the only one that opens a project's
-# database. It has no published port; only `app` reaches it, over the private network, with a token the sandbox
-# creates for itself.
+# connectors (SQLite, PostgreSQL, MySQL, MariaDB): it installs and updates them on request and is the only one that
+# opens a project's database. It has no published port; only `app` reaches it, over the private network, with a token
+# the sandbox creates for itself.
 #
-#   docker compose -f compose.yaml -f compose.shared.yaml pull && docker compose -f compose.yaml -f compose.shared.yaml up -d --no-build
+# Runs completely standalone with zero DB container dependencies:
 #
-# To let projects connect to the shared PostgreSQL, also attach the sandbox to its network:
+#   docker compose pull && docker compose up -d --no-build
 #
-#   docker compose -f compose.yaml -f compose.shared.yaml up -d --build
-#
-# Settings can go in a .env file next to this one (see the variables below).
+# By default `app` uses SQLite on the `data` volume; set DB_DRIVER and DB_DSN in `.env` to connect to an external
+# primary database, and set PROJECT_DB_HOSTS in `.env` to allow external project database hosts.
+# Optional local shared dev DBs (`compose.shared-dbs.yaml` + `compose.shared.yaml`) are only for local development.
 name: masih-awam-workspace
 
 x-hardening: &hardening
@@ -40,6 +40,8 @@ services:
     environment:
       # The public URL, exactly as the browser opens it. https:// also turns on Secure cookies.
       ISSUER: ${ISSUER:-http://localhost:8787}
+      DB_DRIVER: ${DB_DRIVER:-sqlite}
+      DB_DSN: ${DB_DSN:-/data/masihawam.db}
       SANDBOX_URL: http://sandbox:9000
       SANDBOX_TOKEN_FILE: /run/sandbox/token
     # To replace the documented default administrator password, create secrets/admin_password and uncomment:
@@ -63,8 +65,9 @@ services:
       dockerfile: Dockerfile.sandbox
     image: ${SANDBOX_IMAGE:-ghcr.io/masih-awam/masih-awam-sandbox:latest}
     environment:
-      # The only database servers a connector may dial: the shared DB servers on the Docker network.
-      PROJECT_DB_HOSTS: ${PROJECT_DB_HOSTS:-shared-postgres,shared-mysql,shared-mariadb}
+      # Allow-list of external project database hosts a connector may dial (comma-separated).
+      # Leave empty for SQLite-only, or set your external DB hosts in .env.
+      PROJECT_DB_HOSTS: ${PROJECT_DB_HOSTS:-}
     volumes:
       - sandbox-state:/state
       - sandbox-data:/data

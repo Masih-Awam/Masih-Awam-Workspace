@@ -110,7 +110,6 @@ export function formatSelectQuery(
   columnsExpr: string,
   tableQualified: string,
   limit: number,
-  _engine?: string,
 ): string {
   return `SELECT ${columnsExpr}\nFROM ${tableQualified}\nLIMIT ${limit};`;
 }
@@ -271,7 +270,7 @@ export function inferQuerySchema(sql: string, catalog: SqlCatalog): string | und
 }
 
 function stripOpeningQuote(s: string): string {
-  return s.replace(/^["`\[]/, "");
+  return s.replace(/^["`]/, "");
 }
 
 function filterByPrefix(items: SqlSuggestionItem[], prefix: string): SqlSuggestionItem[] {
@@ -322,7 +321,7 @@ function buildSqlSnippets(catalog: SqlCatalog, defaultSchema?: string): SqlSugge
   return [
     {
       label: "sel",
-      apply: formatSelectQuery("*", q, 100, catalog.engine),
+      apply: formatSelectQuery("*", q, 100),
       type: "snippet",
       detail: `SELECT * FROM ${primary.name}`,
       boost: 40,
@@ -343,7 +342,7 @@ function buildSqlSnippets(catalog: SqlCatalog, defaultSchema?: string): SqlSugge
     },
     {
       label: "cte",
-      apply: `WITH ${qBase} AS (\n  ${formatSelectQuery("*", q, 100, catalog.engine).replace(/;$/, "").replace(/\n/g, "\n  ")}\n)\nSELECT *\nFROM ${qBase};`,
+      apply: `WITH ${qBase} AS (\n  ${formatSelectQuery("*", q, 100).replace(/;$/, "").replace(/\n/g, "\n  ")}\n)\nSELECT *\nFROM ${qBase};`,
       type: "snippet",
       detail: "WITH CTE template",
       boost: 37,
@@ -434,7 +433,7 @@ export function computeSqlSuggestions(
     return null;
   }
 
-  const wordMatch = before.match(/(["`\[]?[A-Za-z_][A-Za-z0-9_]*)$/);
+  const wordMatch = before.match(/(["`]?[A-Za-z_][A-Za-z0-9_]*)$/);
   const prefix = wordMatch ? wordMatch[1] : "";
   const from = cursorPos - prefix.length;
   const beforeWord = before.slice(0, from);
@@ -606,7 +605,7 @@ export function resolveSqlDropInsert(
       return { from: pos, to: pos, insert, cursorOffset: pos + insert.length };
     }
     if (isBlankOrCommentOnly(sql)) {
-      const insert = formatSelectQuery("*", table.qualified, 100, catalog.engine);
+      const insert = formatSelectQuery("*", table.qualified, 100);
       return { from: 0, to: sql.length, insert, cursorOffset: insert.length };
     }
 
@@ -664,7 +663,7 @@ export function resolveSqlDropInsert(
   }
 
   if (isBlankOrCommentOnly(sql)) {
-    const insert = formatSelectQuery(qCol, table.qualified, 100, catalog.engine);
+    const insert = formatSelectQuery(qCol, table.qualified, 100);
     return { from: 0, to: sql.length, insert, cursorOffset: insert.length };
   }
 

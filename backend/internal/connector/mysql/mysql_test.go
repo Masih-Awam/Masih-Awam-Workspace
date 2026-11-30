@@ -143,7 +143,8 @@ func runLiveSuite(t *testing.T, c *Connector, conn projectdb.Request, table stri
 		SQL:        "INSERT INTO `" + table + "` (`Code`, `IsActive`) VALUES ('NOPE', 1)",
 		ReadOnly:   true,
 	})
-	if qRO.OK || !strings.Contains(strings.ToLower(qRO.Message), "read-only") {
+	msg := strings.ToLower(qRO.Message)
+	if qRO.OK || (!strings.Contains(msg, "read only") && !strings.Contains(msg, "read-only")) {
 		t.Fatalf("expected read-only error, got: %+v", qRO)
 	}
 }

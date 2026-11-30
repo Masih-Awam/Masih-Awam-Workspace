@@ -52,7 +52,7 @@ func ValidateAvailableStack(kind, stackID, frameworkID string) error {
 			return nil
 		}
 	case "database":
-		if stackID == "sqlite" || stackID == "postgres" {
+		if stackID == "sqlite" || stackID == "postgres" || stackID == "mysql" || stackID == "mariadb" {
 			return nil
 		}
 	}

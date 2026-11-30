@@ -35,10 +35,10 @@ func Open(driver, dsn string) (*gorm.DB, error) {
 		return openSQLite(dsn, cfg)
 	case "postgres":
 		return gorm.Open(postgres.Open(dsn), cfg)
-	case "mysql":
+	case "mysql", "mariadb":
 		return gorm.Open(mysql.Open(dsn), cfg)
 	}
-	return nil, fmt.Errorf("unsupported DB_DRIVER %q (use sqlite, postgres or mysql)", driver)
+	return nil, fmt.Errorf("unsupported DB_DRIVER %q (use sqlite, postgres, mysql or mariadb)", driver)
 }
 
 // openSQLite opens a file database with the write-ahead log (the journal) turned on.

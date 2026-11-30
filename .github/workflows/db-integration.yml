@@ -1,0 +1,280 @@
+name: DB Integration & Connectivity
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/internal/connector/**"
+      - "backend/internal/projectdb/**"
+      - "backend/internal/store/**"
+      - "backend/internal/sandboxd/**"
+      - "backend/internal/domain/project.go"
+      - "backend/internal/http/query_handlers.go"
+      - "backend/internal/http/projects_handlers.go"
+      - "backend/internal/http/migrations_handlers.go"
+      - "backend/internal/http/sandbox_handlers.go"
+      - "backend/cmd/connector-*/**"
+      - "backend/go.mod"
+      - "backend/go.sum"
+      - ".github/workflows/db-integration.yml"
+      - ".github/scripts/db-e2e-smoke.py"
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/internal/connector/**"
+      - "backend/internal/projectdb/**"
+      - "backend/internal/store/**"
+      - "backend/internal/sandboxd/**"
+      - "backend/internal/domain/project.go"
+      - "backend/internal/http/query_handlers.go"
+      - "backend/internal/http/projects_handlers.go"
+      - "backend/internal/http/migrations_handlers.go"
+      - "backend/internal/http/sandbox_handlers.go"
+      - "backend/cmd/connector-*/**"
+      - "backend/go.mod"
+      - "backend/go.sum"
+      - ".github/workflows/db-integration.yml"
+      - ".github/scripts/db-e2e-smoke.py"
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: db-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  connector-sqlite:
+    name: Connector SQLite
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: go test -v -race ./internal/connector/sqlite/...
+
+  connector-postgres:
+    name: Connector PostgreSQL 17
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shared
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd="pg_isready -U postgres -d shared"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - env:
+          TEST_POSTGRES_HOST: 127.0.0.1
+          TEST_POSTGRES_PORT: "5432"
+          TEST_POSTGRES_USER: postgres
+          TEST_POSTGRES_PASSWORD: postgres
+          TEST_POSTGRES_DB: shared
+        run: go test -v -race ./internal/connector/postgres/...
+
+  connector-mysql:
+    name: Connector MySQL 8.4
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: mysql
+          MYSQL_DATABASE: shared
+          MYSQL_USER: mysql
+          MYSQL_PASSWORD: mysql
+        ports:
+          - "3307:3306"
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -umysql -pmysql"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - env:
+          TEST_MYSQL_HOST: 127.0.0.1
+          TEST_MYSQL_PORT: "3307"
+          TEST_MYSQL_USER: mysql
+          TEST_MYSQL_PASSWORD: mysql
+          TEST_MYSQL_DB: shared
+        run: go test -v -race ./internal/connector/mysql/... -run 'TestBuildSyncPlan|TestLiveMySQL'
+
+  connector-mariadb:
+    name: Connector MariaDB 11
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: mariadb
+          MARIADB_DATABASE: shared
+          MARIADB_USER: mariadb
+          MARIADB_PASSWORD: mariadb
+        ports:
+          - "3308:3306"
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - env:
+          TEST_MARIADB_HOST: 127.0.0.1
+          TEST_MARIADB_PORT: "3308"
+          TEST_MARIADB_USER: mariadb
+          TEST_MARIADB_PASSWORD: mariadb
+          TEST_MARIADB_DB: shared
+        run: go test -v -race ./internal/connector/mysql/... -run 'TestBuildSyncPlan|TestLiveMariaDB'
+
+  e2e-connectivity:
+    name: E2E App -> Sandbox -> DB Smoke
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shared
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd="pg_isready -U postgres -d shared"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: mysql
+          MYSQL_DATABASE: shared
+          MYSQL_USER: mysql
+          MYSQL_PASSWORD: mysql
+        ports:
+          - "3307:3306"
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -umysql -pmysql"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: mariadb
+          MARIADB_DATABASE: shared
+          MARIADB_USER: mariadb
+          MARIADB_PASSWORD: mariadb
+        ports:
+          - "3308:3306"
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Build server, sandbox, and all 4 connectors
+        working-directory: backend
+        run: |
+          mkdir -p /tmp/e2e/bundle/postgres /tmp/e2e/bundle/sqlite /tmp/e2e/bundle/mysql /tmp/e2e/bundle/mariadb
+          mkdir -p /tmp/e2e/state /tmp/e2e/projects /tmp/e2e/web
+          go build -o /tmp/e2e/server ./cmd/server
+          go build -o /tmp/e2e/sandbox ./cmd/sandbox
+          go build -o /tmp/e2e/bundle/postgres/connector ./cmd/connector-postgres
+          go build -o /tmp/e2e/bundle/sqlite/connector ./cmd/connector-sqlite
+          go build -o /tmp/e2e/bundle/mysql/connector ./cmd/connector-mysql
+          go build -o /tmp/e2e/bundle/mariadb/connector ./cmd/connector-mariadb
+      - name: Run live E2E DB connectivity smoke test
+        run: |
+          set -euo pipefail
+          SANDBOX_PID=""
+          SERVER_PID=""
+          cleanup() {
+            rc=$?
+            if [ $rc -ne 0 ]; then
+              echo "=== SANDBOX LOG ==="
+              cat /tmp/e2e/sandbox.log || true
+              echo "=== SERVER LOG ==="
+              cat /tmp/e2e/server.log || true
+            fi
+            [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
+            [ -n "$SANDBOX_PID" ] && kill "$SANDBOX_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          SANDBOX_ADDR=127.0.0.1:9000 \
+          SANDBOX_BUNDLE_DIR=/tmp/e2e/bundle \
+          SANDBOX_STATE_DIR=/tmp/e2e/state \
+          SANDBOX_TOKEN_FILE=/tmp/e2e/token \
+          PROJECT_DB_DIR=/tmp/e2e/projects \
+          PROJECT_DB_HOSTS=127.0.0.1 \
+            /tmp/e2e/sandbox > /tmp/e2e/sandbox.log 2>&1 &
+          SANDBOX_PID=$!
+
+          for i in $(seq 1 30); do
+            if [ -f /tmp/e2e/token ] && curl -sf http://127.0.0.1:9000/healthz >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:9000/healthz >/dev/null
+
+          PORT=8787 \
+          ISSUER=http://127.0.0.1:8787 \
+          DB_DRIVER=sqlite \
+          DB_DSN=/tmp/e2e/app.db \
+          WEB_DIR=/tmp/e2e/web \
+          SANDBOX_URL=http://127.0.0.1:9000 \
+          SANDBOX_TOKEN_FILE=/tmp/e2e/token \
+            /tmp/e2e/server > /tmp/e2e/server.log 2>&1 &
+          SERVER_PID=$!
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8787/healthz >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8787/healthz >/dev/null
+
+          python3 .github/scripts/db-e2e-smoke.py

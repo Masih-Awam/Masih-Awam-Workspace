@@ -85,17 +85,20 @@ Editor **Run** always fills the Debugger. To also export OpenTelemetry:
 
 Two containers: `app` (the API and the built app, on one port) and `sandbox` (the database connectors). Details in [backend/README.md](backend/README.md#docker).
 
-```bash
-docker compose up -d --build
-```
-
-Open <http://localhost:8787>. To let projects connect to the shared PostgreSQL, also attach the sandbox to its Docker network:
+`compose.yaml` runs completely standalone with zero DB container dependencies:
 
 ```bash
-SHARED_NETWORK=<network name> docker compose -f compose.yaml -f compose.shared.yaml up -d
+docker compose pull && docker compose up -d --no-build
 ```
 
-No shared PostgreSQL yet? `docker compose -f compose.shared-postgres.yaml up -d` starts a local one named `shared-postgres` (user, password and database in [backend/README.md](backend/README.md#local-shared-postgresql)) on the network `shared`, which is what `compose.shared.yaml` joins by default.
+Open <http://localhost:8787>. By default `app` uses SQLite on the `data` volume; set `DB_DRIVER` / `DB_DSN` (external primary DB) and `PROJECT_DB_HOSTS` (external project DBs) in `.env` when connecting to external databases.
+
+For optional local shared dev databases (`shared-postgres`, `shared-mysql`, `shared-mariadb`; credentials in [backend/README.md](backend/README.md#local-shared-databases)), start `compose.shared-dbs.yaml` and attach the `compose.shared.yaml` overlay:
+
+```bash
+docker compose -f compose.shared-dbs.yaml up -d --wait
+SHARED_NETWORK=<network name> docker compose -f compose.yaml -f compose.shared.yaml up -d --no-build
+```
 
 Nothing is installed in the sandbox by default: pick a database engine in a project and the form asks to install its connector first.
 
