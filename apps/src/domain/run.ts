@@ -186,6 +186,13 @@ function redactSensitive(value: unknown, depth = 0): unknown {
   return out;
 }
 
+function redactOutputValue(name: string, value: unknown): unknown {
+  if (SENSITIVE_KEY_RE.test(name) && value !== "" && value !== null && value !== undefined && typeof value !== "object") {
+    return "[REDACTED]";
+  }
+  return redactSensitive(value);
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -1275,7 +1282,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       throw repositoryFailure(error);
     }
     if (current.outputs.length > 0) {
-      emit("info", `${current.name} output`, depth, current.outputs.map((output) => `${output.name} = ${JSON.stringify(redactSensitive(scope.get(output.name)), null, 2)}`).join("\n"));
+      emit("info", `${current.name} output`, depth, current.outputs.map((output) => `${output.name} = ${JSON.stringify(redactOutputValue(output.name, scope.get(output.name)), null, 2)}`).join("\n"));
     }
     return { scope, last };
   };
