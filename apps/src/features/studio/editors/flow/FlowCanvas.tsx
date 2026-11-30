@@ -55,9 +55,9 @@ const EDGE_OPTIONS = {
   markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color: "var(--foreground)" },
 } as const;
 
-export function FlowCanvas({ project, action }: { project: Project; action: FlowElement }) {
+export function FlowCanvas({ project, action, layoutVersion = 0 }: { project: Project; action: FlowElement; layoutVersion?: number }) {
   const dark = useIsDark();
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, fitView } = useReactFlow();
   const updateElement = useProjectsStore((state) => state.updateElement);
   const projects = useProjectsStore((state) => state.projects);
   const selectedNodeId = useStudioStore((state) => state.selectedNodeId);
@@ -66,6 +66,11 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
   const setConfiguring = useStudioStore((state) => state.setConfiguringService);
   // The settings belong to the service that is open, so leaving it closes them.
   useEffect(() => () => setConfiguring(false), [action.id, setConfiguring]);
+  useEffect(() => {
+    if (layoutVersion <= 0) return;
+    const raf = requestAnimationFrame(() => void fitView({ maxZoom: 1, padding: 0.3, duration: 200 }));
+    return () => cancelAnimationFrame(raf);
+  }, [layoutVersion, fitView]);
 
   const update = (change: (a: FlowElement) => FlowElement) =>
     updateElement<FlowElement>(project.id, action.id, change);

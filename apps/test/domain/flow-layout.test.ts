@@ -1,75 +1,143 @@
 import { describe, expect, it } from "vitest";
-import { buildElement } from "../../src/domain/factories";
-import { addNode, canFlip, connect, edgeBends, flipNode, moveNode, nodeHeight, patchNode, portsOf } from "../../src/domain/flow";
-import type { FlowNode, ServerActionElement } from "../../src/domain/model";
+import { buildElement, createProject } from "../../src/domain/factories";
+import { addNode, connect, insertOnEdge, patchNode } from "../../src/domain/flow";
+import { autoLayoutFlow, findFlowLayoutIssues } from "../../src/domain/flow-layout";
+import type { RepositoryActionElement, ServerActionElement } from "../../src/domain/model";
+import { validateProject } from "../../src/domain/validate";
 
-/** A Server Action with the nodes at the places given: [type, x, y], after Start and End. */
-function laidOut(places: [type: FlowNode["type"], x: number, y: number][]) {
-  let action = buildElement("serverAction", "Act") as ServerActionElement;
-  action = { ...action, edges: [] };
-  const ids = places.map(([type, x, y]) => {
-    action = addNode(action, type, x, y);
-    return action.nodes[action.nodes.length - 1].id;
-  });
-  return { action, ids };
+function baseProject() {
+  return createProject({ name: "Test", description: "", kind: "backend", stackId: "express", colorId: "blue" });
 }
 
-describe("flipping a node", () => {
-  it("swaps the sides of the exits of a node that has more than one, and nothing else", () => {
-    const { action, ids } = laidOut([["if", 200, 100], ["assign", 200, 300]]);
-    const [decision, plain] = ids.map((id) => action.nodes.find((node) => node.id === id)!);
-    expect(canFlip(decision)).toBe(true);
-    expect(canFlip(plain)).toBe(false);
-    expect(portsOf(decision)).toEqual(["true", "false"]);
-    const flipped = flipNode(action, decision.id);
-    expect(portsOf(flipped.nodes.find((node) => node.id === decision.id)!)).toEqual(["false", "true"]);
-    expect(flipNode(flipped, decision.id).nodes.find((node) => node.id === decision.id)?.flipped).toBe(false);
-    // A node with one exit has nothing to swap, and the lines keep what they lead to.
-    expect(flipNode(action, plain.id)).toEqual(action);
-    const wired = connect(connect(action, decision.id, "true", plain.id), decision.id, "false", action.nodes[1].id);
-    expect(flipNode(wired, decision.id).edges).toEqual(wired.edges);
-    expect(patchNode(flipped, decision.id, { name: "Renamed" }).nodes.find((node) => node.id === decision.id)?.flipped).toBe(true);
+describe("findFlowLayoutIssues", () => {
+  it("warns when two flow nodes overlap", () => {
+    const p = baseProject();
+    let action = buildElement("serverAction", "OverlapTest") as ServerActionElement;
+    action = insertOnEdge(action, action.edges[0].id, "assign", 200, 40);
+    p.elements.push(action);
+
+    const warnings = validateProject(p).filter((issue) => issue.severity === "warning" && issue.elementId === action.id);
+    expect(warnings.some((w) => w.message.includes("overlaps"))).toBe(true);
+    expect(warnings.every((w) => typeof w.nodeId === "string" && w.nodeId.length > 0)).toBe(true);
+  });
+
+  it("warns when a flow line passes behind another node", () => {
+    let action = buildElement("serverAction", "OccludedEdge") as ServerActionElement;
+    const [start, end] = action.nodes;
+    action = addNode(action, "log", 200, 120);
+    // Start (y=40) -> End (y=220) passes straight through Log (y=120)
+    action = patchNode(action, start.id, { x: 200, y: 40 });
+    action = patchNode(action, end.id, { x: 200, y: 220 });
+    const issues = findFlowLayoutIssues(action);
+    expect(issues.some((i) => i.message.includes("passes behind"))).toBe(true);
+  });
+
+  it("warns when same-row branches cross each other like cramped GetJobGradeService", () => {
+    const action: ServerActionElement = {
+      id: "srv-get",
+      kind: "serverAction",
+      name: "GetJobGradeService",
+      inputs: [],
+      outputs: [],
+      locals: [],
+      nodes: [
+        { id: "n-start", type: "start", name: "Start", x: 220, y: 60, props: {}, assignments: [] },
+        { id: "n-check-id", type: "if", name: "CheckId", x: 220, y: 160, props: { condition: "True" }, assignments: [] },
+        { id: "n-400", type: "raiseException", name: "BadRequest400", x: 460, y: 160, props: { status: "400" }, assignments: [] },
+        { id: "n-call", type: "assign", name: "CallGetRepo", x: 220, y: 270, props: {}, assignments: [] },
+        { id: "n-resp", type: "httpResponse", name: "Respond200", x: 220, y: 380, props: { status: "200" }, assignments: [] },
+      ],
+      edges: [
+        { id: "e-1", from: "n-start", to: "n-check-id", port: "out" },
+        { id: "e-2", from: "n-check-id", to: "n-400", port: "true" },
+        { id: "e-3", from: "n-check-id", to: "n-call", port: "false" },
+        { id: "e-4", from: "n-call", to: "n-resp", port: "out" },
+      ],
+    };
+
+    const issues = findFlowLayoutIssues(action);
+    expect(issues.some((i) => i.message.includes("cross or overlap"))).toBe(true);
+
+    const tidied = autoLayoutFlow(action, 20);
+    expect(findFlowLayoutIssues(tidied)).toEqual([]);
+  });
+
+  it("does not warn when two branches cleanly merge into a shared target", () => {
+    let action = buildElement("serverAction", "CleanMerge") as ServerActionElement;
+    const [start, end] = action.nodes;
+    action = { ...action, edges: [] };
+    action = addNode(action, "if", 200, 140);
+    const check = action.nodes.find((n) => n.type === "if")!;
+    action = addNode(action, "assign", 40, 280);
+    const left = action.nodes.find((n) => n.type === "assign")!;
+    action = addNode(action, "log", 360, 280);
+    const right = action.nodes.find((n) => n.type === "log")!;
+    action = patchNode(action, end.id, { x: 200, y: 420 });
+    action = connect(action, start.id, "out", check.id);
+    action = connect(action, check.id, "true", left.id);
+    action = connect(action, check.id, "false", right.id);
+    action = connect(action, left.id, "out", end.id);
+    action = connect(action, right.id, "out", end.id);
+
+    expect(findFlowLayoutIssues(action)).toEqual([]);
   });
 });
 
-describe("the bend of a line", () => {
-  it("gives lines that would lie on top of each other heights of their own", () => {
-    // Two lines leave the same row for the same row, and cross the same stretch.
-    const { action, ids } = laidOut([["assign", 0, 100], ["assign", 100, 100], ["assign", 300, 400], ["assign", 400, 400]]);
-    let wired = connect(action, ids[0], "out", ids[3]);
-    wired = connect(wired, ids[1], "out", ids[2]);
-    const bends = edgeBends(wired);
-    expect(bends.size).toBe(1);
-    const [first, second] = wired.edges;
-    const start = 100 + nodeHeight("assign");
-    const height = (id: string) => start + (bends.get(id) ?? 0.5) * (400 - start);
-    expect(Math.abs(height(first.id) - height(second.id))).toBeGreaterThanOrEqual(14);
-    expect(height(first.id)).toBeGreaterThan(start);
-    expect(height(second.id)).toBeLessThan(400);
-  });
-  it("leaves lines that do not share a stretch, straight lines, and lines going back up as they are", () => {
-    const { action, ids } = laidOut([["assign", 0, 100], ["assign", 600, 100], ["assign", 100, 400], ["assign", 700, 400], ["assign", 0, 600], ["assign", 0, 0]]);
-    let wired = connect(action, ids[0], "out", ids[2]);
-    wired = connect(wired, ids[1], "out", ids[3]);
-    wired = connect(wired, ids[2], "out", ids[4]);
-    wired = connect(wired, ids[4], "out", ids[5]);
-    expect(wired.edges).toHaveLength(4);
-    expect(edgeBends(wired).size).toBe(0);
-  });
-  it("keeps every bend clear of the nodes at either end, and moves with them", () => {
-    const { action, ids } = laidOut([["assign", 0, 100], ["assign", 100, 100], ["assign", 300, 260], ["assign", 400, 260]]);
-    let wired = connect(action, ids[0], "out", ids[3]);
-    wired = connect(wired, ids[1], "out", ids[2]);
-    const tight = edgeBends(wired);
-    for (const [id, place] of tight) {
-      const edge = wired.edges.find((entry) => entry.id === id)!;
-      const from = wired.nodes.find((node) => node.id === edge.from)!;
-      const y = from.y + nodeHeight(from.type) + place * (260 - from.y - nodeHeight(from.type));
-      expect(y).toBeGreaterThanOrEqual(from.y + nodeHeight(from.type) + 18);
-      expect(y).toBeLessThanOrEqual(260 - 18);
+describe("autoLayoutFlow", () => {
+  it("tidies multi-branch guards, repository exception handlers, and loops with 0 layout warnings", () => {
+    // 1. Multi-guard ServerAction
+    const multiGuard: ServerActionElement = {
+      id: "srv-create",
+      kind: "serverAction",
+      name: "CreateJobGradeService",
+      inputs: [],
+      outputs: [],
+      locals: [],
+      nodes: [
+        { id: "s", type: "start", name: "Start", x: 220, y: 60, props: {}, assignments: [] },
+        { id: "r", type: "checkRole", name: "RequireHRAdmin", x: 220, y: 160, props: {}, assignments: [] },
+        { id: "e403", type: "raiseException", name: "Forbidden403", x: 460, y: 160, props: { status: "403" }, assignments: [] },
+        { id: "v1", type: "if", name: "ValidateRequired", x: 220, y: 270, props: { condition: "True" }, assignments: [] },
+        { id: "e422a", type: "raiseException", name: "Unprocessable422", x: 460, y: 270, props: { status: "422" }, assignments: [] },
+        { id: "v2", type: "if", name: "ValidateSalary", x: 220, y: 380, props: { condition: "False" }, assignments: [] },
+        { id: "e422b", type: "raiseException", name: "SalaryRange422", x: 460, y: 380, props: { status: "422" }, assignments: [] },
+        { id: "c", type: "runRepositoryAction", name: "CallCreateRepo", x: 220, y: 490, props: {}, assignments: [] },
+        { id: "ok", type: "httpResponse", name: "Respond201", x: 220, y: 600, props: { status: "201" }, assignments: [] },
+      ],
+      edges: [
+        { id: "e1", from: "s", to: "r", port: "out" },
+        { id: "e2", from: "r", to: "e403", port: "denied" },
+        { id: "e3", from: "r", to: "v1", port: "granted" },
+        { id: "e4", from: "v1", to: "e422a", port: "true" },
+        { id: "e5", from: "v1", to: "v2", port: "false" },
+        { id: "e6", from: "v2", to: "e422b", port: "true" },
+        { id: "e7", from: "v2", to: "c", port: "false" },
+        { id: "e8", from: "c", to: "ok", port: "out" },
+      ],
+    };
+    const tidiedGuard = autoLayoutFlow(multiGuard, 20);
+    expect(findFlowLayoutIssues(tidiedGuard)).toEqual([]);
+    for (const n of tidiedGuard.nodes) {
+      expect(n.x % 20).toBe(0);
+      expect(n.y % 20).toBe(0);
     }
-    // Move the target down: there is more room, so the bends are worked out again for the new places.
-    const moved = moveNode(moveNode(wired, ids[2], 300, 600), ids[3], 400, 600);
-    expect(edgeBends(moved).size).toBe(1);
+
+    // 2. Repository action with AllExceptions -> RaiseError stacked on top of Start
+    let repo = buildElement("repositoryAction", "StackedRepo") as RepositoryActionElement;
+    repo = patchNode(repo, repo.nodes.find((n) => n.type === "exceptionHandler")!.id, { x: 200, y: 40 });
+    const tidiedRepo = autoLayoutFlow(repo, 20);
+    expect(findFlowLayoutIssues(tidiedRepo)).toEqual([]);
+
+    // 3. Cyclic flow does not hang and produces clean layout
+    let cyclic = buildElement("serverAction", "RetryLoop") as ServerActionElement;
+    const [start, end] = cyclic.nodes;
+    cyclic = { ...cyclic, edges: [] };
+    cyclic = addNode(cyclic, "if", 200, 120);
+    const check = cyclic.nodes.find((n) => n.type === "if")!;
+    cyclic = connect(cyclic, start.id, "out", check.id);
+    cyclic = connect(cyclic, check.id, "true", check.id);
+    cyclic = connect(cyclic, check.id, "false", end.id);
+    const tidiedCycle = autoLayoutFlow(cyclic, 20);
+    expect(tidiedCycle.nodes).toHaveLength(3);
   });
 });

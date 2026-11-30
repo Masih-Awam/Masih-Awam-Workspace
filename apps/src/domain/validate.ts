@@ -3,6 +3,7 @@ import { entityActions } from "./attributes";
 import { isLogSeverity, readLogAttributes, validLogAttributes } from "./flow-telemetry";
 import { validateDefaultValue } from "./default-value";
 import { NODE_DEFS, actionCalls, callsReach, isServiceNode, portsOf, reachableNodeIds, readCases } from "./flow";
+import { findFlowLayoutIssues } from "./flow-layout";
 import { containsItself, layerOf, mixesSources, typeProblem } from "./types";
 import { addressProblem, authProblems, pathNames, protocolOf, protocolProblem, routeProblem, sendsBody, serviceValueProblems, tlsProblems } from "./services";
 import { cookieProblems, readCookies } from "./cookies";
@@ -454,6 +455,12 @@ const flowRule: Rule = (element, context) => {
         issues.push(nodeError(action, node.id, "assign", `${where} needs a variable and a value for each assignment.`));
       }
     }
+  }
+  for (const layoutIssue of findFlowLayoutIssues(action)) {
+    issues.push({
+      ...warning(action.id, layoutIssue.key, layoutIssue.message),
+      nodeId: layoutIssue.nodeId,
+    });
   }
   return issues;
 };

@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
-import { Play, Square } from "lucide-react";
+import { Play, RotateCcw, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { autoLayoutFlow } from "@/domain/flow-layout";
 import type { FlowElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { startRun, stopRun } from "../../debug";
 import { EditableTitle } from "../EditableTitle";
@@ -16,12 +18,20 @@ export function ServerActionEditor({ project, element }: { project: Project; ele
   const running = useStudioStore((state) => state.debugRunning);
   const roleId = useStudioStore((state) => state.debugRoleId);
   const setRole = useStudioStore((state) => state.setDebugRole);
+  const gridSize = useStudioStore((state) => state.canvasGridSize);
+  const updateElement = useProjectsStore((state) => state.updateElement);
   const roles = element.kind === "serverAction" ? project.elements.filter((entry) => entry.kind === "role") : [];
   const selectedRole = roles.find((entry) => entry.id === roleId);
   const [chosenId, setChosenId] = useState<string>();
+  const [layoutVersion, setLayoutVersion] = useState(0);
   // A service is run on its own, one operation at a time, so there is one to choose beside Run.
   const operations = element.kind === "externalService" ? element.operations : [];
   const operation = operations.find((entry) => entry.id === chosenId) ?? operations[0];
+
+  const handleAutoLayout = () => {
+    updateElement<FlowElement>(project.id, element.id, (current) => autoLayoutFlow(current, gridSize));
+    setLayoutVersion((v) => v + 1);
+  };
 
   return (
     <div className="flex h-full flex-col">
@@ -54,6 +64,14 @@ export function ServerActionEditor({ project, element }: { project: Project; ele
             </Select>
           )}
           <CanvasGridControl />
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={handleAutoLayout}
+            title="Arrange nodes and lines neatly on the grid"
+          >
+            <RotateCcw className="size-3.5" /> Auto-layout
+          </Button>
           {/* While it runs the same button stops it, so the Debugger needs no controls of its own. */}
           <Button variant="outline" size="xs" onClick={() => (running ? stopRun() : void startRun(project, element, operation?.id))}>
             {running ? <Square className="size-3.5" /> : <Play className="size-3.5" />} {running ? "Stop" : "Run"}
@@ -62,7 +80,7 @@ export function ServerActionEditor({ project, element }: { project: Project; ele
       </div>
       <div className="min-h-0 flex-1">
         <ReactFlowProvider>
-          <FlowCanvas project={project} action={element} />
+          <FlowCanvas project={project} action={element} layoutVersion={layoutVersion} />
         </ReactFlowProvider>
       </div>
     </div>
