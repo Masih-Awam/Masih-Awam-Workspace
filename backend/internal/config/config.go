@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -31,6 +32,8 @@ type Config struct {
 	Issuer   string
 	DBDriver string
 	DBDSN    string
+	// ProjectsDir holds per-project workspace folders (<id>/model.yaml + layout.json) outside the SQLite DB.
+	ProjectsDir string
 	// WebDir is the built Workspace SPA (apps/dist). The backend serves it so everything shares one port.
 	WebDir string
 	// SandboxURL is where the sandbox answers (the database connectors live there). Empty means there is none.
@@ -45,11 +48,14 @@ type Config struct {
 
 // Load reads and validates the environment.
 func Load() (*Config, error) {
+	driver := strings.ToLower(get("DB_DRIVER", "sqlite"))
+	dsn := get("DB_DSN", "data/masihawam.db")
 	c := &Config{
 		Port:             get("PORT", "8787"),
 		Issuer:           strings.TrimRight(get("ISSUER", "http://localhost:8787"), "/"),
-		DBDriver:         strings.ToLower(get("DB_DRIVER", "sqlite")),
-		DBDSN:            get("DB_DSN", "data/masihawam.db"),
+		DBDriver:         driver,
+		DBDSN:            dsn,
+		ProjectsDir:      get("PROJECTS_DIR", defaultProjectsDir(driver, dsn)),
 		WebDir:           get("WEB_DIR", "../apps/dist"),
 		AdminEmail:       strings.ToLower(strings.TrimSpace(get("ADMIN_EMAIL", DefaultAdminEmail))),
 		SandboxURL:       strings.TrimRight(os.Getenv("SANDBOX_URL"), "/"),
@@ -127,6 +133,13 @@ func secret(name, def string) (string, error) {
 		return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"), nil
 	}
 	return get(name, def), nil
+}
+
+func defaultProjectsDir(driver, dsn string) string {
+	if driver == "sqlite" && dsn != "" && !strings.HasPrefix(dsn, "file:") && dsn != ":memory:" {
+		return filepath.Join(filepath.Dir(dsn), "workspace-projects")
+	}
+	return "data/workspace-projects"
 }
 
 func get(key, def string) string {

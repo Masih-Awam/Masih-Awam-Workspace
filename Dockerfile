@@ -18,7 +18,7 @@ COPY backend/ ./
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     go build -ldflags="-s -w" -o /out/server ./cmd/server
 # Empty folders that the unprivileged user owns, so a volume mounted on them starts out writable.
-RUN mkdir -p /out/data/projects
+RUN mkdir -p /out/data/projects /out/data/workspace-projects
 
 # 3. Runtime: distroless static has no shell, no package manager and a built-in non-root user.
 FROM gcr.io/distroless/static-debian12:nonroot
@@ -29,6 +29,7 @@ ENV PORT=8787 \
     WEB_DIR=/app/web \
     DB_DRIVER=sqlite \
     DB_DSN=/data/masihawam.db \
+    PROJECTS_DIR=/data/workspace-projects \
     PROJECT_DB_DIR=/data/projects \
     # Password hashing briefly needs 64 MiB; this soft limit makes Go hand that memory back afterwards.
     GOMEMLIMIT=96MiB

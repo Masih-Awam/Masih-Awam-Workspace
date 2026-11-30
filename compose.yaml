@@ -42,6 +42,7 @@ services:
       ISSUER: ${ISSUER:-http://localhost:8787}
       DB_DRIVER: ${DB_DRIVER:-sqlite}
       DB_DSN: ${DB_DSN:-/data/masihawam.db}
+      PROJECTS_DIR: ${PROJECTS_DIR:-/data/workspace-projects}
       SANDBOX_URL: http://sandbox:9000
       SANDBOX_TOKEN_FILE: /run/sandbox/token
     # To replace the documented default administrator password, create secrets/admin_password and uncomment:

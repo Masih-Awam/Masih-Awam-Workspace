@@ -65,12 +65,23 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	fileProjects, err := store.NewFileProjectStore(cfg.ProjectsDir)
+	if err != nil {
+		return err
+	}
+	migrated, err := store.MigrateProjectsToFiles(ctx, repo, fileProjects)
+	if err != nil {
+		return err
+	}
+	if migrated > 0 {
+		slog.Info("migrated projects from database to files", "count", migrated, "dir", cfg.ProjectsDir)
+	}
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
 	app := httpapi.New(svc, httpapi.Options{
 		SecureCookies: cfg.SecureCookies(),
 		WebDir:        cfg.WebDir,
 		Sandbox:       sandbox.New(cfg.SandboxURL, cfg.SandboxTokenFile, cfg.SandboxToken),
-		Projects:      repo,
+		Projects:      fileProjects,
 		Migrations:    repo,
 		QueryHistory:  repo,
 	})
@@ -83,7 +94,7 @@ func run() error {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- app.Listener(ln) }()
-	slog.Info("identity provider listening", "addr", ln.Addr().String(), "issuer", cfg.Issuer, "db", cfg.DBDriver)
+	slog.Info("identity provider listening", "addr", ln.Addr().String(), "issuer", cfg.Issuer, "db", cfg.DBDriver, "projectsDir", cfg.ProjectsDir)
 
 	select {
 	case err := <-errc:
