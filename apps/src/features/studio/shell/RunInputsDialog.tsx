@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useId, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
 import { AlertCircle, Code2, Eye, EyeOff, KeyRound, Play, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { DialogBody, ScrollableDialogContent } from "@/components/scrollable-dialog";
 import { Button } from "@/components/ui/button";
@@ -328,52 +328,69 @@ export function RunInputsDialog() {
   const projects = useProjectsStore((state) => state.projects);
 
   const resolved = useMemo(() => resolvePendingTarget(projects, pendingRun), [projects, pendingRun]);
-
   const structures = useMemo(
     () => (resolved ? structuresFor(resolved.project, projects) : []),
     [resolved, projects],
   );
 
-  const actionMemoryKey = resolved ? `${resolved.project.id}:${resolved.action.id}` : "";
-  const authMemoryKey = resolved?.authAction ? `${resolved.project.id}:${resolved.authAction.id}` : "";
+  if (!pendingRun || !resolved) return null;
+
+  const dialogKey = `${pendingRun.projectId}:${pendingRun.actionId}:${pendingRun.operationId ?? ""}:${pendingRun.handlerContext?.serviceId ?? ""}:${pendingRun.handlerContext?.operationId ?? ""}`;
+  return (
+    <RunInputsDialogContent
+      key={dialogKey}
+      pendingRun={pendingRun}
+      resolved={resolved}
+      structures={structures}
+      debugInputMemory={debugInputMemory}
+      rememberDebugInputs={rememberDebugInputs}
+      closeRunDialog={closeRunDialog}
+    />
+  );
+}
+
+interface ContentProps {
+  pendingRun: PendingRunRequest;
+  resolved: NonNullable<ReturnType<typeof resolvePendingTarget>>;
+  structures: readonly StructureElement[];
+  debugInputMemory: Record<string, Record<string, unknown>>;
+  rememberDebugInputs: (key: string, values: Record<string, unknown>) => void;
+  closeRunDialog: () => void;
+}
+
+function RunInputsDialogContent({
+  pendingRun,
+  resolved,
+  structures,
+  debugInputMemory,
+  rememberDebugInputs,
+  closeRunDialog,
+}: ContentProps) {
+  const { project, action, handlerContext, authAction } = resolved;
+  const actionMemoryKey = `${project.id}:${action.id}`;
+  const authMemoryKey = authAction ? `${project.id}:${authAction.id}` : "";
+
+  const initialAction = useMemo(
+    () => mergeRememberedInputs(buildDefaultInputs(action.inputs, structures), debugInputMemory[actionMemoryKey]),
+    [action.inputs, structures, debugInputMemory, actionMemoryKey],
+  );
+  const initialAuth = useMemo(
+    () =>
+      authAction && authAction.inputs.length > 0
+        ? mergeRememberedInputs(buildDefaultInputs(authAction.inputs, structures), debugInputMemory[authMemoryKey])
+        : {},
+    [authAction, structures, debugInputMemory, authMemoryKey],
+  );
 
   const [mode, setMode] = useState<"form" | "json">("form");
-  const [actionValues, setActionValues] = useState<Record<string, unknown>>({});
-  const [authValues, setAuthValues] = useState<Record<string, unknown>>({});
+  const [actionValues, setActionValues] = useState<Record<string, unknown>>(initialAction);
+  const [authValues, setAuthValues] = useState<Record<string, unknown>>(initialAuth);
   const [jsonDrafts, setJsonDrafts] = useState<JsonDrafts>({});
-  const [actionJsonText, setActionJsonText] = useState("{}");
-  const [authJsonText, setAuthJsonText] = useState("{}");
+  const [actionJsonText, setActionJsonText] = useState(() => JSON.stringify(initialAction, null, 2));
+  const [authJsonText, setAuthJsonText] = useState(() => JSON.stringify(initialAuth, null, 2));
   const [revealedFields, setRevealedFields] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!resolved) return;
-    const defaultAction = buildDefaultInputs(resolved.action.inputs, structures);
-    const initialAction = mergeRememberedInputs(defaultAction, debugInputMemory[actionMemoryKey]);
-    setActionValues(initialAction);
-    setActionJsonText(JSON.stringify(initialAction, null, 2));
-
-    if (resolved.authAction && resolved.authAction.inputs.length > 0) {
-      const defaultAuth = buildDefaultInputs(resolved.authAction.inputs, structures);
-      const initialAuth = mergeRememberedInputs(defaultAuth, debugInputMemory[authMemoryKey]);
-      setAuthValues(initialAuth);
-      setAuthJsonText(JSON.stringify(initialAuth, null, 2));
-    } else {
-      setAuthValues({});
-      setAuthJsonText("{}");
-    }
-
-    setJsonDrafts({});
-    setRevealedFields({});
-    setMode("form");
-    setError(null);
-    // Intentionally re-initialize only when a new pendingRun dialog opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingRun]);
-
-  if (!pendingRun || !resolved) return null;
-
-  const { project, action, handlerContext, authAction } = resolved;
   const hasAuthInputs = Boolean(authAction && authAction.inputs.length > 0);
   const hasActionInputs = action.inputs.length > 0;
   const title = handlerContext

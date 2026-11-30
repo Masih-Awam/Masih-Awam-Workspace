@@ -123,7 +123,7 @@ describe("run-inputs helpers", () => {
   });
 
   it("detects when an action or its protected auth middleware requires an input prompt", () => {
-    const project = createProject("p1", "Test API", "backend");
+    const project = createProject({ name: "Test API", description: "", kind: "backend", stackId: "express", colorId: "blue" });
     const authAction: ServerActionElement = {
       ...(buildElement("serverAction", "VerifySessionMiddleware") as ServerActionElement),
       id: "sa-auth",
@@ -170,8 +170,8 @@ describe("run-inputs helpers", () => {
   });
 
   it("injects supplied inputs into runFlow, binds SQL parameters, and never logs raw input secrets", async () => {
-    const project = createProject("p-run", "Auth Repo", "backend");
-    project.database = defaultConnection("postgres");
+    const project = createProject({ name: "Auth Repo", description: "", kind: "backend", stackId: "express", colorId: "blue" });
+    project.database = { ...defaultConnection("postgres"), database: "erp", username: "app", schema: "auth" };
 
     const str: StructureElement = {
       ...(buildElement("structure", "EmailInput") as StructureElement),
