@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { forgetConnection } from "@/adapters/data-api";
 import { persist } from "zustand/middleware";
 import { temporal } from "zundo";
 import {
@@ -15,7 +16,7 @@ import { addFolder, moveElement, removeFolder, renameFolder, type ProjectFolder 
 import { folderScope } from "@/domain/tree";
 import { canImport, importersOfProject, importersOfTable, usesOfTable } from "@/domain/sharing";
 import { canImportService, usesOfService } from "@/domain/service-imports";
-import { upgradeProjects } from "@/domain/migrate";
+import { pointSharedDataAtSharedPostgres, upgradeProjects } from "@/domain/migrate";
 import { revertPending, snapshotProject, withoutPending, type PendingEdits } from "@/domain/pending";
 import { seedDesignSystem, seedProjects } from "@/domain/seed";
 import { leadingThrottle } from "@/lib/throttle";
@@ -98,7 +99,7 @@ export const useProjectsStore = create<ProjectsState>()(
         set((state) => edit(state, projectId, (p) => ({ ...p, database: redactConnection(database) }))),
       setDesignSystem: (projectId, systemId) =>
         set((state) => edit(state, projectId, (p) => ({ ...p, designSystemId: systemId }))),
-      deleteProject: (projectId) =>
+      deleteProject: (projectId) => {
         set((state) =>
           importersOfProject(state.projects, projectId).length > 0
             ? state
@@ -106,7 +107,10 @@ export const useProjectsStore = create<ProjectsState>()(
                 projects: state.projects.filter((p) => p.id !== projectId),
                 pending: withoutPending(state.pending, [projectId]),
               },
-        ),
+        );
+        // A deleted project's saved database connection (and its password) goes with it.
+        if (!get().projects.some((p) => p.id === projectId)) void forgetConnection(projectId);
+      },
       addImport: (projectId, table) =>
         set((state) => {
           const source = state.projects.find((p) => p.id === table.projectId);
@@ -232,9 +236,10 @@ export const useProjectsStore = create<ProjectsState>()(
       // 46: Client Actions are flows, a project can import the services of a backend, and the Invoice examples use them.
       // 47: Screens and Blocks have an address, parameters, lifecycle handlers, events and widgets, and own Client Actions.
       // 51: UI Components belong to a Design System, so a project with screens keeps none of its own.
+      // 52: the Shared Data project points at the shared PostgreSQL.
       // 50: there is a Design System project to try.
       // 49: the toolbox lists the project's UI Components, so a saved project with screens gets one for each widget.
-      version: 51,
+      version: 52,
       // Older versions stored elements in shapes that no longer match; start over from the seed.
       migrate: (persisted, version) => {
         // Versions up to 22 kept parameters and variables of any type. Now they are structures, which older
@@ -249,7 +254,8 @@ export const useProjectsStore = create<ProjectsState>()(
           });
           // A saved set of projects has no Design System until it is given the one to try.
           const hasSystem = upgraded.some((project) => project.kind === "design");
-          return { projects: version < 50 && !hasSystem ? [...upgraded, withDefaultUiComponents(seedDesignSystem(Date.now()))] : upgraded };
+          const withSystem = version < 50 && !hasSystem ? [...upgraded, withDefaultUiComponents(seedDesignSystem(Date.now()))] : upgraded;
+          return { projects: version < 52 ? pointSharedDataAtSharedPostgres(withSystem) : withSystem };
         }
         return { projects: seedProjects() };
       },

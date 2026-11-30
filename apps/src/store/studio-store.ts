@@ -1,8 +1,6 @@
 import { create } from "zustand";
 import type { StudioTab } from "@/domain/tree";
-import { createId } from "@/domain/ids";
 import type { ParameterGroup, Viewport } from "@/domain/model";
-import type { DraftRow } from "@/domain/pending";
 import type { RunLine } from "@/domain/run";
 
 export type BottomTab = "truechange" | "debugger" | "publish";
@@ -37,16 +35,6 @@ interface StudioState {
   setTreePanel: (panel: "elements" | "widgets") => void;
   viewport: Viewport;
   setViewport: (viewport: Viewport) => void;
-  dataDrafts: Record<string, DraftRow[]>;
-  /** The Data rows as they were when last saved, so unsaved ones can be told apart and discarded. */
-  savedDataDrafts: Record<string, DraftRow[]>;
-  /** Keeps the current rows of these tables. */
-  saveDataDrafts: (entityIds: readonly string[]) => void;
-  /** Puts the rows of these tables back to the last saved ones. */
-  discardDataDrafts: (entityIds: readonly string[]) => void;
-  addDataDraft: (entityId: string) => void;
-  updateDataDraft: (entityId: string, rowId: string, columnId: string, value: string) => void;
-  removeDataDraft: (entityId: string, rowId: string) => void;
   enter: (projectId: string, initialTab: StudioTab) => void;
   setTab: (tab: StudioTab) => void;
   openElement: (elementId: string) => void;
@@ -97,19 +85,6 @@ export const useStudioStore = create<StudioState>()((set) => ({
   setTreePanel: (treePanel) => set({ treePanel }),
   viewport: "desktop",
   setViewport: (viewport) => set({ viewport }),
-  dataDrafts: {},
-  savedDataDrafts: {},
-  saveDataDrafts: (entityIds) =>
-    set((state) => ({
-      savedDataDrafts: { ...state.savedDataDrafts, ...Object.fromEntries(entityIds.map((id) => [id, state.dataDrafts[id] ?? []])) },
-    })),
-  discardDataDrafts: (entityIds) =>
-    set((state) => ({
-      dataDrafts: { ...state.dataDrafts, ...Object.fromEntries(entityIds.map((id) => [id, state.savedDataDrafts[id] ?? []])) },
-    })),
-  addDataDraft: (entityId) => set((state) => ({ dataDrafts: { ...state.dataDrafts, [entityId]: [...(state.dataDrafts[entityId] ?? []), { id: createId(), values: {} }] } })),
-  updateDataDraft: (entityId, rowId, columnId, value) => set((state) => ({ dataDrafts: { ...state.dataDrafts, [entityId]: (state.dataDrafts[entityId] ?? []).map((row) => row.id === rowId ? { ...row, values: { ...row.values, [columnId]: value } } : row) } })),
-  removeDataDraft: (entityId, rowId) => set((state) => ({ dataDrafts: { ...state.dataDrafts, [entityId]: (state.dataDrafts[entityId] ?? []).filter((row) => row.id !== rowId) } })),
   enter: (projectId, initialTab) =>
     set({
       projectId,
@@ -121,8 +96,6 @@ export const useStudioStore = create<StudioState>()((set) => ({
       mobilePane: "elements",
       treePanel: "elements",
       viewport: "desktop",
-      dataDrafts: {},
-      savedDataDrafts: {},
       debugRoleId: null,
       history: [],
       cursor: -1,

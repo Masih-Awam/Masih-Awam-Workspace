@@ -9,8 +9,12 @@ import {
   siHono,
   siLaravel,
   siLit,
+  siMariadb,
+  siMysql,
   siNodedotjs,
+  siPostgresql,
   siPreact,
+  siSqlite,
   siTanstack,
   type SimpleIcon,
 } from "simple-icons";
@@ -76,13 +80,18 @@ const SILHOUETTES: Record<string, { icon: SimpleIcon; color: string; tile?: "lig
   codeigniter: { icon: siCodeigniter, color: "#" + siCodeigniter.hex },
   preact: { icon: siPreact, color: "#" + siPreact.hex },
   lit: { icon: siLit, color: "#" + siLit.hex },
+  // Database engines. SQL Server and Oracle have no mark in Simple Icons, so they show initials like Axum does.
+  sqlite: { icon: siSqlite, color: "#" + siSqlite.hex, tile: "light" },
+  postgres: { icon: siPostgresql, color: "#" + siPostgresql.hex },
+  mysql: { icon: siMysql, color: "#" + siMysql.hex },
+  mariadb: { icon: siMariadb, color: "#" + siMariadb.hex, tile: "light" },
   // Pale and yellow marks need a dark tile to stay visible on a light page.
   tanstackstart: { icon: siTanstack, color: "#" + siTanstack.hex, tile: "dark" },
   fresh: { icon: siFresh, color: "#" + siFresh.hex, tile: "dark" },
 };
 
 interface Props {
-  /** A stack id or a framework id. */
+  /** A stack id, a framework id or a database engine id. */
   logoId: string;
   /** Names the logo, and gives the initials when there is no logo. */
   label: string;

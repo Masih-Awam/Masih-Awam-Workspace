@@ -1,5 +1,4 @@
 import { LogOut } from "lucide-react";
-import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -12,9 +11,8 @@ import {
 import { useAuthStore } from "@/store/auth-store";
 
 export function UserMenu() {
-  const email = useAuthStore((state) => state.email);
+  const email = useAuthStore((state) => state.user?.email);
   const logout = useAuthStore((state) => state.logout);
-  const navigate = useNavigate();
 
   return (
     <DropdownMenu>
@@ -28,8 +26,7 @@ export function UserMenu() {
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onSelect={() => {
-            logout();
-            navigate("/login");
+            void logout();
           }}
         >
           <LogOut className="size-4" /> Log out

@@ -1,7 +1,17 @@
+import { useEffect } from "react";
 import { Navigate, Outlet } from "react-router-dom";
 import { useAuthStore } from "@/store/auth-store";
 
 export function RequireAuth() {
-  const email = useAuthStore((state) => state.email);
-  return email ? <Outlet /> : <Navigate to="/login" replace />;
+  const user = useAuthStore((state) => state.user);
+  const checked = useAuthStore((state) => state.checked);
+  const check = useAuthStore((state) => state.check);
+
+  useEffect(() => {
+    if (!checked) void check();
+  }, [checked, check]);
+
+  if (user) return <Outlet />;
+  if (!checked) return null;
+  return <Navigate to="/login" replace />;
 }

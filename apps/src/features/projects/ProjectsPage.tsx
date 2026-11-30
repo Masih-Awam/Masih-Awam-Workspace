@@ -1,5 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from "react";
 import { Plus, Search } from "lucide-react";
+import { saveConnection } from "@/adapters/data-api";
 import { useNavigate } from "react-router-dom";
 import { BrandMark } from "@/components/BrandMark";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -113,8 +114,11 @@ export function ProjectsPage() {
         <Suspense fallback={null}>
           <NewProjectWizard
             onClose={() => setWizardOpen(false)}
-            onCreate={(input) => {
+            onCreate={(input, password) => {
               const project = createProject(input);
+              // The connection goes to the sandbox (the password is kept there, encrypted); if that fails the
+              // project still exists and its Data tab asks for the connection to be saved.
+              if (input.database) void saveConnection(project.id, input.database, password);
               navigate(`/projects/${project.id}`);
             }}
           />

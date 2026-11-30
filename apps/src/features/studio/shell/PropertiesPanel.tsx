@@ -201,6 +201,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
       </div>
       {editingDatabase && (
         <DatabaseDialog
+          projectId={project.id}
           initial={project.database}
           onClose={() => setEditingDatabase(false)}
           onSave={(database) => {

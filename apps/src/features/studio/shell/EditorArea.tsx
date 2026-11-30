@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { X } from "lucide-react";
 import { VARIABLE_TITLES, isVariableKind, type ModelElement } from "@/domain/model";
-import { changedDraftTables, changedElementIds } from "@/domain/pending";
+import { changedElementIds } from "@/domain/pending";
 import type { Project } from "@/domain/project";
 import { useLayout } from "@/lib/use-layout";
 import { cn } from "@/lib/utils";
@@ -34,9 +34,6 @@ export function EditorArea({ project }: { project: Project }) {
   }, [activeId]);
   const saved = useProjectsStore((state) => state.pending[project.id]);
   const dirty = useMemo(() => new Set(saved ? changedElementIds(saved, project) : []), [saved, project]);
-  const drafts = useStudioStore((state) => state.dataDrafts);
-  const savedDrafts = useStudioStore((state) => state.savedDataDrafts);
-  const draftDirty = useMemo(() => new Set(changedDraftTables(savedDrafts, drafts)), [savedDrafts, drafts]);
 
   return (
     <section aria-label="Editor" className="relative flex h-full min-w-0 flex-col">
@@ -44,7 +41,7 @@ export function EditorArea({ project }: { project: Project }) {
         <OpenTabsMenu
           tabs={open}
           activeId={activeId}
-          isDirty={(tab) => (isDataTab(tab.id) ? draftDirty.has(tab.element.id) : dirty.has(tab.element.id))}
+          isDirty={(tab) => !isDataTab(tab.id) && dirty.has(tab.element.id)}
           onActivate={activate}
           onClose={close}
         />
@@ -70,7 +67,7 @@ export function EditorArea({ project }: { project: Project }) {
                 >
                   <ElementIcon element={element} className="size-3.5" />
                   {tabTitle(element)}{data ? " · Data" : ""}
-                  {(data ? draftDirty.has(element.id) : dirty.has(element.id)) && (
+                  {!data && dirty.has(element.id) && (
                     <span role="img" aria-label="Unsaved changes" className="ml-0.5 size-2 rounded-full bg-warning" />
                   )}
                 </button>

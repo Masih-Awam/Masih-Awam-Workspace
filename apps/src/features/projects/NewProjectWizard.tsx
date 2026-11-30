@@ -20,40 +20,14 @@ import { cn } from "@/lib/utils";
 import { DatabaseForm } from "./DatabaseForm";
 import { ProjectIcon } from "./ProjectIcon";
 import { BrandLogo } from "./BrandLogo";
+import { OptionCard } from "./OptionCard";
 
 const KIND_ICONS = { frontend: Globe, backend: Server, fullstack: Layers, database: Database, design: Palette } as const;
 
 interface Props {
-  onCreate: (input: NewProjectInput) => void;
+  /** The password is for the sandbox only: it is saved there, encrypted, and is not part of the project. */
+  onCreate: (input: NewProjectInput, databasePassword: string) => void;
   onClose: () => void;
-}
-
-function OptionCard({
-  selected,
-  onClick,
-  children,
-  className,
-}: {
-  selected: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-  className?: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={selected}
-      onClick={onClick}
-      className={cn(
-        "rounded-lg border p-4 text-left transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
-        selected && "border-primary bg-accent",
-        className,
-      )}
-    >
-      {children}
-    </button>
-  );
 }
 
 export function NewProjectWizard({ onCreate, onClose }: Props) {
@@ -115,16 +89,19 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
     if (step < steps.length - 1) {
       setStep(step + 1);
     } else if (kind && chosenStackId) {
-      onCreate({
-        name,
-        description,
-        kind,
-        stackId: chosenStackId,
-        frameworkId,
-        colorId,
-        logo,
-        database: hasDatabase ? database : undefined,
-      });
+      onCreate(
+        {
+          name,
+          description,
+          kind,
+          stackId: chosenStackId,
+          frameworkId,
+          colorId,
+          logo,
+          database: hasDatabase ? database : undefined,
+        },
+        dbPassword,
+      );
     }
   };
 

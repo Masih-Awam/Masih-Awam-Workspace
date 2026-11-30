@@ -254,7 +254,14 @@ const POSTGRES_SEED: DbConnection = {
 
 const SQLITE_SEED: DbConnection = { ...defaultConnection(), database: "data/invoices.db" };
 
-const SHARED_SEED: DbConnection = { ...defaultConnection("postgres"), database: "shared" };
+/** The PostgreSQL that every project on this machine shares (compose.shared-postgres.yaml). The password is not stored. */
+export const SHARED_POSTGRES: DbConnection = {
+  ...defaultConnection("postgres"),
+  host: "shared-postgres",
+  database: "shared",
+  username: "postgres",
+};
+const SHARED_SEED: DbConnection = SHARED_POSTGRES;
 
 /** A Database project with one table, so importing tables can be tried right away. */
 function sharedDataElements(): ModelElement[] {

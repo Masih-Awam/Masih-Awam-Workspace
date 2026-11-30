@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
+import { Navigate } from "react-router-dom";
+import { LOGIN_MESSAGES } from "@/domain/auth";
 import { BrandMark } from "@/components/BrandMark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
@@ -9,20 +10,35 @@ import { Label } from "@/components/ui/label";
 import { useAuthStore } from "@/store/auth-store";
 
 export function LoginPage() {
-  const signedIn = useAuthStore((state) => state.email !== null);
+  const signedIn = useAuthStore((state) => state.user !== null);
+  const checked = useAuthStore((state) => state.checked);
+  const check = useAuthStore((state) => state.check);
   const login = useAuthStore((state) => state.login);
-  const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (signedIn) return <Navigate to="/projects" replace />;
+  useEffect(() => {
+    if (!checked) void check();
+  }, [checked, check]);
 
-  const submit = (event: FormEvent) => {
+  if (signedIn) return <Navigate to="/projects" replace />;
+  if (!checked) return null;
+
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const message = login(email, password);
-    setError(message);
-    if (!message) navigate("/projects");
+    if (email.trim() === "" || password === "") {
+      setError("Enter your email and password.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const outcome = await login(email.trim(), password);
+    if (outcome !== "ok") {
+      setBusy(false);
+      setError(LOGIN_MESSAGES[outcome]);
+    }
   };
 
   return (
@@ -37,13 +53,14 @@ export function LoginPage() {
           <CardDescription>Sign in to build your apps.</CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={submit} className="grid gap-4" noValidate>
+          <form onSubmit={(event) => void submit(event)} className="grid gap-4" noValidate>
             <div className="grid gap-2">
               <Label htmlFor="email">Email</Label>
               <Input
                 id="email"
                 type="email"
-                autoComplete="email"
+                autoComplete="username"
+                autoFocus
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
@@ -63,10 +80,9 @@ export function LoginPage() {
                 {error}
               </p>
             )}
-            <Button type="submit">Sign in</Button>
-            <p className="text-center text-xs text-muted-foreground">
-              Demo mode: any valid email and password works. There is no backend yet.
-            </p>
+            <Button type="submit" disabled={busy}>
+              {busy ? "Signing in..." : "Sign in"}
+            </Button>
           </form>
         </CardContent>
       </Card>
