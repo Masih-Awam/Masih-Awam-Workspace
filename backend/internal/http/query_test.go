@@ -90,4 +90,15 @@ func TestExecuteQueryGuardrailsAndHistoryLifecycle(t *testing.T) {
 	if status != 400 || res["error"] != "params_too_large" {
 		t.Fatalf("expected 400 params_too_large for >32KB params, got %d %v", status, res)
 	}
+
+	// 6. recordHistory=false executes query without persisting to SQL Console history
+	status, res = e.post("/api/projects/pg-q/query", `{"sql":"SELECT 1 AS val","readOnly":true,"recordHistory":false}`, nil)
+	if status != 200 || res["ok"] != true || res["history"] != nil {
+		t.Fatalf("expected 200 without history, got %d %v", status, res)
+	}
+	listResp3 := e.apiCall("GET", "/api/projects/pg-q/query/history", "", nil)
+	var history3 []map[string]any
+	if err := json.Unmarshal([]byte(readBody(listResp3)), &history3); err != nil || len(history3) != 0 {
+		t.Fatalf("expected history to remain empty when recordHistory=false, got %d %v", listResp3.StatusCode, history3)
+	}
 }

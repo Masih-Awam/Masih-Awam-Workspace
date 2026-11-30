@@ -170,6 +170,22 @@ const ENTITY_ACTION_SET = new Set<string>([
   "DeletePermanently",
 ]);
 
+const SENSITIVE_KEY_RE = /password|passwd|secret|token|hash|authorization|cookie|credential|apikey|api_key|privatekey|private_key|ssn|nik|npwp|salary/i;
+
+function redactSensitive(value: unknown, depth = 0): unknown {
+  if (depth > 6 || value === null || value === undefined || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => redactSensitive(item, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    if (SENSITIVE_KEY_RE.test(key) && val !== "" && val !== null && val !== undefined) {
+      out[key] = "[REDACTED]";
+    } else {
+      out[key] = redactSensitive(val, depth + 1);
+    }
+  }
+  return out;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -626,7 +642,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             : node.type === "aggregate"
               ? `aggregate:${node.props.entityId || "?"}`
               : node.type === "sql"
-                ? `sql:${(node.props.sql ?? "").replace(/\s+/g, " ").trim().slice(0, 80)}`
+                ? `sql:${current.id}:${node.id}`
                 : undefined;
         const nodeProfileId = options.profiler?.startSpan({
           parentId: loopParentId,
@@ -745,7 +761,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
                 break;
               case "HashToken":
                 scope.set(`${node.name}.Hash`, res.hash ?? "");
-                emit("info", `${node.name}: HashToken (SHA-256) -> ${res.hash ?? ""}`, depth);
+                emit("info", `${node.name}: HashToken (SHA-256) -> [redacted hash]`, depth);
                 break;
               case "SignJWT":
                 scope.set(`${node.name}.Token`, res.token ?? "");
@@ -754,7 +770,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
               case "VerifyJWT":
                 scope.set(`${node.name}.Valid`, Boolean(res.valid));
                 scope.set(`${node.name}.Payload`, res.payload ?? null);
-                emit("info", `${node.name}: VerifyJWT (HS256) -> valid=${Boolean(res.valid)}`, depth, res.payload ? JSON.stringify(res.payload, null, 2) : undefined);
+                emit("info", `${node.name}: VerifyJWT (HS256) -> valid=${Boolean(res.valid)}`, depth);
                 break;
             }
             next = target(node, "out");
@@ -822,7 +838,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             const variable = params.find((entry) => entry.id === node.props.data);
             if (!variable) throw new RunError(`${node.name} has no variable to turn into JSON.`);
             scope.set(`${node.name}.JSON`, JSON.stringify(scope.get(variable.name)));
-            emit("info", `${variable.name} to JSON`, depth, JSON.stringify(scope.get(variable.name), null, 2));
+            emit("info", `${variable.name} to JSON`, depth, JSON.stringify(redactSensitive(scope.get(variable.name)), null, 2));
             next = target(node, "out");
             break;
           }
@@ -837,7 +853,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
               throw new RunError(`${node.name}: the text is not valid JSON.`);
             }
             scope.set(variable.name, fromJson(parsed, variable, structures));
-            emit("info", `JSON to ${variable.name}`, depth, JSON.stringify(scope.get(variable.name), null, 2));
+            emit("info", `JSON to ${variable.name}`, depth, JSON.stringify(redactSensitive(scope.get(variable.name)), null, 2));
             next = target(node, "out");
             break;
           }
@@ -1062,12 +1078,6 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
                 break;
             }
             const qualifiedTable = schema ? `${schema}.${entity.name}` : entity.name;
-            const detailPayload =
-              kind === "List"
-                ? { target: targetProject.name, schema: schema || undefined, table: entity.name, count: res.count ?? (res.rows?.length ?? 0), rows: res.rows ?? [] }
-                : kind === "Get" || kind === "GetForUpdate"
-                  ? { target: targetProject.name, schema: schema || undefined, table: entity.name, id: request.id, found: Boolean(res.found), record: res.record ?? null }
-                  : { target: targetProject.name, schema: schema || undefined, table: entity.name, id: res.id ?? request.id ?? "", ...(res.record ? { record: res.record } : {}) };
             nodeDbMs = res.durationMs;
             nodeDetail = `${qualifiedTable}.${kind}`;
             const eSev = res.durationMs !== undefined ? classifyDuration(res.durationMs) : "fast";
@@ -1076,7 +1086,6 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
               level: "info",
               text: describeEntityOutcome(qualifiedTable, kind, request, res),
               depth,
-              detail: JSON.stringify(detailPayload, null, 2),
               ...(res.durationMs !== undefined ? { durationMs: res.durationMs } : {}),
               ...(eSlow ? { slow: eSlow } : {}),
             });
@@ -1134,14 +1143,13 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             scope.set(`${node.name}.Count`, res.count);
             scope.set(`${node.name}.Empty`, rows.length === 0);
             nodeDbMs = res.durationMs;
-            nodeDetail = compiled.sql;
+            nodeDetail = `${entity.name} (${rows.length} row(s))`;
             const aggSev = classifyDuration(res.durationMs);
             const aggSlow = aggSev === "warn" || aggSev === "critical" ? aggSev : undefined;
             options.onLine({
               level: "info",
               text: `${entity.name} Aggregate -> ${rows.length} row(s) in ${res.durationMs}ms`,
               depth,
-              detail: JSON.stringify({ sql: compiled.sql, count: res.count, rows }, null, 2),
               durationMs: res.durationMs,
               ...(aggSlow ? { slow: aggSlow } : {}),
             });
@@ -1199,14 +1207,13 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             scope.set(`${node.name}.Empty`, rows.length === 0);
             scope.set(`${node.name}.RowsAffected`, res.rowsAffected);
             nodeDbMs = res.durationMs;
-            nodeDetail = compiled.sql;
+            nodeDetail = `${rows.length} row(s), ${res.rowsAffected} affected`;
             const sqlSev = classifyDuration(res.durationMs);
             const sqlSlow = sqlSev === "warn" || sqlSev === "critical" ? sqlSev : undefined;
             options.onLine({
               level: "info",
               text: `SQL -> ${rows.length} row(s), ${res.rowsAffected} affected in ${res.durationMs}ms`,
               depth,
-              detail: JSON.stringify({ sql: compiled.sql, count: res.count, rowsAffected: res.rowsAffected, rows }, null, 2),
               durationMs: res.durationMs,
               ...(sqlSlow ? { slow: sqlSlow } : {}),
             });
@@ -1268,7 +1275,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       throw repositoryFailure(error);
     }
     if (current.outputs.length > 0) {
-      emit("info", `${current.name} output`, depth, current.outputs.map((output) => `${output.name} = ${JSON.stringify(scope.get(output.name), null, 2)}`).join("\n"));
+      emit("info", `${current.name} output`, depth, current.outputs.map((output) => `${output.name} = ${JSON.stringify(redactSensitive(scope.get(output.name)), null, 2)}`).join("\n"));
     }
     return { scope, last };
   };

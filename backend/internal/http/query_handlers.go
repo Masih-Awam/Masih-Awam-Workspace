@@ -204,6 +204,7 @@ func (s *server) executeQuery(c *fiber.Ctx) error {
 		ReadOnly           *bool     `json:"readOnly"`
 		MaxRows            int       `json:"maxRows"`
 		ConfirmDestructive bool      `json:"confirmDestructive"`
+		RecordHistory      *bool     `json:"recordHistory"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
@@ -270,32 +271,42 @@ func (s *server) executeQuery(c *fiber.Ctx) error {
 		errMsg = res.Message
 	}
 
-	hid, err := security.RandomToken(16)
-	if err != nil {
-		return err
+	recordHistory := true
+	if body.RecordHistory != nil {
+		recordHistory = *body.RecordHistory
 	}
-	entry := &domain.QueryHistory{
-		ID:           hid,
-		ProjectID:    id,
-		ExecutedBy:   user.Email,
-		Engine:       engine,
-		Schema:       strings.TrimSpace(body.Schema),
-		SQL:          body.SQL,
-		ReadOnly:     readOnly,
-		Status:       status,
-		RowCount:     len(res.Rows),
-		RowsAffected: res.RowsAffected,
-		DurationMs:   res.DurationMs,
-		ErrorMessage: errMsg,
-		CreatedAt:    time.Now().UTC(),
-	}
-	if err := s.opt.QueryHistory.CreateQueryHistory(c.UserContext(), entry); err != nil {
-		slog.Warn("failed to record query history", "project", id, "err", err)
+
+	var historyDTO *queryHistoryDTO
+	if recordHistory {
+		hid, err := security.RandomToken(16)
+		if err != nil {
+			return err
+		}
+		entry := &domain.QueryHistory{
+			ID:           hid,
+			ProjectID:    id,
+			ExecutedBy:   user.Email,
+			Engine:       engine,
+			Schema:       strings.TrimSpace(body.Schema),
+			SQL:          body.SQL,
+			ReadOnly:     readOnly,
+			Status:       status,
+			RowCount:     len(res.Rows),
+			RowsAffected: res.RowsAffected,
+			DurationMs:   res.DurationMs,
+			ErrorMessage: errMsg,
+			CreatedAt:    time.Now().UTC(),
+		}
+		if err := s.opt.QueryHistory.CreateQueryHistory(c.UserContext(), entry); err != nil {
+			slog.Warn("failed to record query history", "project", id, "err", err)
+		}
+		dto := toQueryHistoryDTO(*entry)
+		historyDTO = &dto
 	}
 
 	slog.Info("sql query executed", "user", user.Email, "project", id, "readOnly", readOnly, "status", status, "rows", len(res.Rows), "durationMs", res.DurationMs)
 
-	return c.JSON(fiber.Map{
+	resp := fiber.Map{
 		"ok":           res.OK,
 		"message":      res.Message,
 		"columns":      res.Columns,
@@ -304,8 +315,11 @@ func (s *server) executeQuery(c *fiber.Ctx) error {
 		"truncated":    res.Truncated,
 		"durationMs":   res.DurationMs,
 		"commandTag":   res.CommandTag,
-		"history":      toQueryHistoryDTO(*entry),
-	})
+	}
+	if historyDTO != nil {
+		resp["history"] = historyDTO
+	}
+	return c.JSON(resp)
 }
 
 func (s *server) listQueryHistory(c *fiber.Ctx) error {

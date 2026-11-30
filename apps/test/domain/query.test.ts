@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { defaultConnection } from "../../src/domain/database";
 import { buildElement, createProject } from "../../src/domain/factories";
 import { compileAggregateSql, compileRawSql, sqlSecurityWarnings } from "../../src/domain/query";
-import { runFlow, type QueryExecutionRequest } from "../../src/domain/run";
+import { TraceRecorder } from "../../src/domain/profiler";
+import { runFlow, type QueryExecutionRequest, type RunLine } from "../../src/domain/run";
 import { validateProject } from "../../src/domain/validate";
 import type { EntityElement, ExposedServiceElement, RepositoryActionElement, ServerActionElement, VariableElement } from "../../src/domain/model";
 
@@ -157,7 +158,10 @@ describe("runFlow Aggregate and SQL execution", () => {
       kind: "repositoryAction",
       name: "FindUser",
       inputs: [],
-      outputs: [{ id: "out-count", name: "Count", dataType: "integer" }],
+      outputs: [
+        { id: "out-count", name: "Count", dataType: "integer" },
+        { id: "out-hash", name: "PasswordHash", dataType: "text" },
+      ],
       locals: [{ id: "loc-email", name: "Email", dataType: "text" }],
       nodes: [
         { id: "s", type: "start", name: "Start", x: 100, y: 40, props: {}, assignments: [] },
@@ -204,7 +208,10 @@ describe("runFlow Aggregate and SQL execution", () => {
           x: 100,
           y: 420,
           props: {},
-          assignments: [{ id: "a1", variableId: "out-count", value: "QueryUser.Count" }],
+          assignments: [
+            { id: "a1", variableId: "out-count", value: "QueryUser.Count" },
+            { id: "a2", variableId: "out-hash", value: "QueryUser.Current.PasswordHash" },
+          ],
         },
         { id: "e", type: "end", name: "End", x: 100, y: 520, props: {}, assignments: [] },
       ],
@@ -219,13 +226,16 @@ describe("runFlow Aggregate and SQL execution", () => {
     project.elements.push(repo);
 
     const calls: QueryExecutionRequest[] = [];
+    const lines: RunLine[] = [];
+    const profiler = new TraceRecorder();
     const ok = await runFlow(project, repo, {
-      onLine: () => {},
+      onLine: (line) => lines.push(line),
+      profiler,
       runQuery: async (req) => {
         calls.push(req);
         return {
           ok: true,
-          rows: [{ Id: "1", Email: "admin@erp.local" }],
+          rows: [{ Id: "1", Email: "admin@erp.local", PasswordHash: "$argon2id$secret" }],
           count: 1,
           rowsAffected: 0,
           truncated: false,
@@ -238,6 +248,19 @@ describe("runFlow Aggregate and SQL execution", () => {
     expect(calls[0].params).toEqual(["admin@erp.local"]);
     expect(calls[1].sql).toContain("WHERE \"Email\" = $1");
     expect(calls[1].params).toEqual(["admin@erp.local"]);
+
+    // Audit-safe logging: never leak SQL queries, DB rows, or PasswordHash into default logs or trace spans
+    const combinedLogs = lines.map((l) => `${l.text}\n${l.detail ?? ""}`).join("\n");
+    expect(combinedLogs).not.toContain("SELECT ");
+    expect(combinedLogs).not.toContain("$argon2id$");
+    expect(combinedLogs).not.toContain("admin@erp.local");
+    expect(combinedLogs).toContain("[REDACTED]");
+
+    const report = profiler.finish("FindUser");
+    for (const span of report.spans) {
+      expect(span.detail ?? "").not.toContain("SELECT ");
+      expect(span.signature ?? "").not.toContain("SELECT ");
+    }
   });
 });
 
