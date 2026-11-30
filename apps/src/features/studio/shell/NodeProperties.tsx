@@ -9,6 +9,21 @@ import { Textarea } from "@/components/ui/textarea";
 import { statusesIn, needsLocation, forbidsBody, readValidationErrors, supportsValidationErrors } from "@/domain/http-status";
 import { ENTITY_ACTIONS, entityActions } from "@/domain/attributes";
 import { CRYPTO_OPERATIONS, PASSWORD_ALGORITHMS } from "@/domain/crypto";
+import {
+  FILTER_OPS,
+  JOIN_TYPES,
+  METRIC_FNS,
+  compileAggregateSql,
+  readAggregateFilters,
+  readAggregateJoins,
+  readAggregateMetrics,
+  readAggregateSorts,
+  readSqlParams,
+  type AggregateFilterOp,
+  type AggregateMetricFn,
+  type JoinType,
+  type SortDirection,
+} from "@/domain/query";
 import { SAME_SITE, newCookie, readCookies, type ResponseCookie, type SameSite } from "@/domain/cookies";
 import { scopeFor } from "@/domain/expression-catalog";
 import { BACKOFFS, describeLater, laterSetting, type LaterKey } from "@/domain/later";
@@ -132,6 +147,276 @@ export function NodeProperties({ project, action, node }: Props) {
             onChange={(e) => set(e.target.value)}
           />
         );
+      case "checkbox": {
+        const checked = field.key === "readOnly" ? value !== "false" : value === "true";
+        return (
+          <label className="flex items-center gap-2 pt-1 text-xs">
+            <Checkbox checked={checked} onCheckedChange={(next) => set(next === true ? "true" : "false")} />
+            {field.label}
+          </label>
+        );
+      }
+      case "sqlCode":
+        return (
+          <div className="grid gap-1">
+            <Textarea
+              aria-label={field.label}
+              className="min-h-28 font-mono text-xs"
+              placeholder={'SELECT u."Id", u."Email"\nFROM "auth"."User" AS u\nWHERE u."Email" ILIKE @email'}
+              value={value}
+              onChange={(e) => set(e.target.value)}
+            />
+            <span className="text-[11px] text-muted-foreground">Use @paramName placeholders bound in Parameters below.</span>
+          </div>
+        );
+      case "sqlParams": {
+        const paramsList = readSqlParams(node.props);
+        const saveParams = (next: typeof paramsList) => set(JSON.stringify(next));
+        return (
+          <div className="grid gap-2">
+            {paramsList.map((entry, idx) => (
+              <div key={entry.id} className="space-y-1.5 rounded border p-2">
+                <div className="flex items-center gap-1">
+                  <Input
+                    aria-label={`Parameter name ${idx + 1}`}
+                    className="h-7 font-mono text-xs"
+                    placeholder="email"
+                    value={entry.name}
+                    onChange={(e) => saveParams(paramsList.map((p, i) => (i === idx ? { ...p, name: e.target.value } : p)))}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Remove parameter ${idx + 1}`}
+                    onClick={() => saveParams(paramsList.filter((_, i) => i !== idx))}
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </div>
+                <ExpressionField
+                  label={`Parameter @${entry.name || idx + 1} value`}
+                  value={entry.valueExpr}
+                  scope={scope}
+                  onChange={(valueExpr) => saveParams(paramsList.map((p, i) => (i === idx ? { ...p, valueExpr } : p)))}
+                />
+              </div>
+            ))}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => saveParams([...paramsList, { id: createId(), name: "", valueExpr: "" }])}
+            >
+              <Plus className="size-3.5" /> Add parameter
+            </Button>
+          </div>
+        );
+      }
+      case "aggregateJoins": {
+        const joins = readAggregateJoins(node.props);
+        const saveJoins = (next: typeof joins) => set(JSON.stringify(next));
+        const tables = entityChoices(project, projects);
+        return (
+          <div className="grid gap-2">
+            {joins.map((j, idx) => (
+              <div key={j.id} className="space-y-1.5 rounded border p-2">
+                <div className="flex items-center gap-1">
+                  <Select
+                    value={j.joinType}
+                    onValueChange={(v) => saveJoins(joins.map((item, i) => (i === idx ? { ...item, joinType: v as JoinType } : item)))}
+                  >
+                    <SelectTrigger size="sm" className="h-7 w-24 text-xs" aria-label={`Join ${idx + 1} type`}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {JOIN_TYPES.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    aria-label={`Join ${idx + 1} alias`}
+                    className="h-7 flex-1 font-mono text-xs"
+                    placeholder="Alias (e.g. r)"
+                    value={j.alias}
+                    onChange={(e) => saveJoins(joins.map((item, i) => (i === idx ? { ...item, alias: e.target.value } : item)))}
+                  />
+                  <Button variant="ghost" size="icon-sm" aria-label={`Remove join ${idx + 1}`} onClick={() => saveJoins(joins.filter((_, i) => i !== idx))}>
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </div>
+                <SearchableSelect
+                  label={`Join ${idx + 1} table`}
+                  value={j.entityId || undefined}
+                  placeholder="Select joined table"
+                  options={tables.map((t) => ({ value: t.id, label: t.name }))}
+                  onChange={(entityId) => saveJoins(joins.map((item, i) => (i === idx ? { ...item, entityId } : item)))}
+                />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Input
+                    aria-label={`Join ${idx + 1} left column`}
+                    className="h-7 font-mono text-xs"
+                    placeholder="Left col (e.g. RoleId)"
+                    value={j.onLeft}
+                    onChange={(e) => saveJoins(joins.map((item, i) => (i === idx ? { ...item, onLeft: e.target.value } : item)))}
+                  />
+                  <Input
+                    aria-label={`Join ${idx + 1} right column`}
+                    className="h-7 font-mono text-xs"
+                    placeholder="Right col (e.g. Id)"
+                    value={j.onRight}
+                    onChange={(e) => saveJoins(joins.map((item, i) => (i === idx ? { ...item, onRight: e.target.value } : item)))}
+                  />
+                </div>
+              </div>
+            ))}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => saveJoins([...joins, { id: createId(), entityId: "", alias: "", joinType: "INNER", onLeft: "", onRight: "Id" }])}
+            >
+              <Plus className="size-3.5" /> Add join
+            </Button>
+          </div>
+        );
+      }
+      case "aggregateFilters": {
+        const filters = readAggregateFilters(node.props);
+        const saveFilters = (next: typeof filters) => set(JSON.stringify(next));
+        return (
+          <div className="grid gap-2">
+            {filters.map((f, idx) => (
+              <div key={f.id} className="space-y-1.5 rounded border p-2">
+                <div className="flex items-center gap-1">
+                  <Input
+                    aria-label={`Filter ${idx + 1} column`}
+                    className="h-7 flex-1 font-mono text-xs"
+                    placeholder="Column or Alias.Col"
+                    value={f.column}
+                    onChange={(e) => saveFilters(filters.map((item, i) => (i === idx ? { ...item, column: e.target.value } : item)))}
+                  />
+                  <Select
+                    value={f.op}
+                    onValueChange={(v) => saveFilters(filters.map((item, i) => (i === idx ? { ...item, op: v as AggregateFilterOp } : item)))}
+                  >
+                    <SelectTrigger size="sm" className="h-7 w-24 font-mono text-xs" aria-label={`Filter ${idx + 1} operator`}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {FILTER_OPS.map((op) => <SelectItem key={op} value={op}>{op}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Remove filter ${idx + 1}`} onClick={() => saveFilters(filters.filter((_, i) => i !== idx))}>
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </div>
+                {f.op !== "IS NULL" && f.op !== "IS NOT NULL" && (
+                  <ExpressionField
+                    label={`Filter ${idx + 1} value`}
+                    value={f.valueExpr}
+                    scope={scope}
+                    onChange={(valueExpr) => saveFilters(filters.map((item, i) => (i === idx ? { ...item, valueExpr } : item)))}
+                  />
+                )}
+              </div>
+            ))}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => saveFilters([...filters, { id: createId(), column: "", op: "=", valueExpr: "" }])}
+            >
+              <Plus className="size-3.5" /> Add filter
+            </Button>
+          </div>
+        );
+      }
+      case "aggregateMetrics": {
+        const metrics = readAggregateMetrics(node.props);
+        const saveMetrics = (next: typeof metrics) => set(JSON.stringify(next));
+        return (
+          <div className="grid gap-2">
+            {metrics.map((m, idx) => (
+              <div key={m.id} className="space-y-1.5 rounded border p-2">
+                <div className="flex items-center gap-1">
+                  <Select
+                    value={m.fn}
+                    onValueChange={(v) => saveMetrics(metrics.map((item, i) => (i === idx ? { ...item, fn: v as AggregateMetricFn } : item)))}
+                  >
+                    <SelectTrigger size="sm" className="h-7 w-24 font-mono text-xs" aria-label={`Metric ${idx + 1} function`}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {METRIC_FNS.map((fn) => <SelectItem key={fn} value={fn}>{fn}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    aria-label={`Metric ${idx + 1} column`}
+                    className="h-7 flex-1 font-mono text-xs"
+                    placeholder="Column or *"
+                    value={m.column}
+                    onChange={(e) => saveMetrics(metrics.map((item, i) => (i === idx ? { ...item, column: e.target.value } : item)))}
+                  />
+                  <Button variant="ghost" size="icon-sm" aria-label={`Remove metric ${idx + 1}`} onClick={() => saveMetrics(metrics.filter((_, i) => i !== idx))}>
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </div>
+                <Input
+                  aria-label={`Metric ${idx + 1} alias`}
+                  className="h-7 font-mono text-xs"
+                  placeholder="Output alias (e.g. TotalCount)"
+                  value={m.alias}
+                  onChange={(e) => saveMetrics(metrics.map((item, i) => (i === idx ? { ...item, alias: e.target.value } : item)))}
+                />
+              </div>
+            ))}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => saveMetrics([...metrics, { id: createId(), fn: "COUNT", column: "*", alias: "TotalCount" }])}
+            >
+              <Plus className="size-3.5" /> Add aggregation
+            </Button>
+          </div>
+        );
+      }
+      case "aggregateSorts": {
+        const sorts = readAggregateSorts(node.props);
+        const saveSorts = (next: typeof sorts) => set(JSON.stringify(next));
+        return (
+          <div className="grid gap-2">
+            {sorts.map((s, idx) => (
+              <div key={s.id} className="flex items-center gap-1">
+                <Input
+                  aria-label={`Sort ${idx + 1} column`}
+                  className="h-7 flex-1 font-mono text-xs"
+                  placeholder="Column or Alias.Col"
+                  value={s.column}
+                  onChange={(e) => saveSorts(sorts.map((item, i) => (i === idx ? { ...item, column: e.target.value } : item)))}
+                />
+                <Select
+                  value={s.direction}
+                  onValueChange={(v) => saveSorts(sorts.map((item, i) => (i === idx ? { ...item, direction: v as SortDirection } : item)))}
+                >
+                  <SelectTrigger size="sm" className="h-7 w-20 font-mono text-xs" aria-label={`Sort ${idx + 1} direction`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ASC">ASC</SelectItem>
+                    <SelectItem value="DESC">DESC</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button variant="ghost" size="icon-sm" aria-label={`Remove sort ${idx + 1}`} onClick={() => saveSorts(sorts.filter((_, i) => i !== idx))}>
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </div>
+            ))}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => saveSorts([...sorts, { id: createId(), column: "", direction: "ASC" }])}
+            >
+              <Plus className="size-3.5" /> Add sort
+            </Button>
+          </div>
+        );
+      }
       case "externalService":
         return (
           <PickOne
@@ -585,6 +870,27 @@ export function NodeProperties({ project, action, node }: Props) {
           <Button variant="outline" size="sm" onClick={() => setLogAttributes([...logAttributes, { key: "", expression: "" }])}><Plus className="size-4" /> Add attribute</Button>
         </div>
       )}
+      {node.type === "aggregate" && (() => {
+        const tables = entitiesFor(project, projects);
+        const primary = tables.find((e) => e.id === node.props.entityId);
+        if (!primary) return null;
+        const map = new Map(tables.map((e) => [e.id, { entity: e, schema: e.schema ?? "" }]));
+        const preview = compileAggregateSql({
+          entity: primary,
+          primarySchema: primary.schema ?? "",
+          entityMap: map,
+          props: node.props,
+          engine: project.database?.engine ?? "postgres",
+        });
+        return (
+          <div className="space-y-1.5 border-b px-3 py-3">
+            <div className="text-xs font-medium text-muted-foreground">Generated SQL preview</div>
+            <pre className="overflow-x-auto rounded border bg-muted/40 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+              {preview.error || preview.sql}
+            </pre>
+          </div>
+        );
+      })()}
       {node.type === "raiseException" && action.kind === "serverAction" && supportsValidationErrors(exceptionStatus) && (
         <div className="space-y-2 border-b px-3 py-3">
           <div className="flex items-center gap-1 text-sm font-medium">Field errors <InfoTip label="About field errors">Optional validation errors returned to the client. Use a JSON Pointer such as #/email.</InfoTip></div>

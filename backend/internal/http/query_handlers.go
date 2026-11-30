@@ -193,11 +193,12 @@ func (s *server) executeQuery(c *fiber.Ctx) error {
 	}
 
 	var body struct {
-		SQL                string `json:"sql"`
-		Schema             string `json:"schema"`
-		ReadOnly           *bool  `json:"readOnly"`
-		MaxRows            int    `json:"maxRows"`
-		ConfirmDestructive bool   `json:"confirmDestructive"`
+		SQL                string    `json:"sql"`
+		Params             []*string `json:"params"`
+		Schema             string    `json:"schema"`
+		ReadOnly           *bool     `json:"readOnly"`
+		MaxRows            int       `json:"maxRows"`
+		ConfirmDestructive bool      `json:"confirmDestructive"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
@@ -237,6 +238,7 @@ func (s *server) executeQuery(c *fiber.Ctx) error {
 		Action:   projectdb.ActionQuery,
 		Schema:   strings.TrimSpace(body.Schema),
 		SQL:      body.SQL,
+		Params:   body.Params,
 		ReadOnly: readOnly,
 		MaxRows:  body.MaxRows,
 	})

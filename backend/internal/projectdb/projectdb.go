@@ -217,9 +217,10 @@ type DataRequest struct {
 	RollbackStatements []Statement `json:"rollbackStatements,omitempty"`
 	DryRun             bool        `json:"dryRun,omitempty"`
 	// query
-	SQL      string `json:"sql,omitempty"`
-	ReadOnly bool   `json:"readOnly,omitempty"`
-	MaxRows  int    `json:"maxRows,omitempty"`
+	SQL      string    `json:"sql,omitempty"`
+	Params   []*string `json:"params,omitempty"`
+	ReadOnly bool      `json:"readOnly,omitempty"`
+	MaxRows  int       `json:"maxRows,omitempty"`
 }
 
 // DataResult answers a DataRequest. Rows hold text; a nil cell is NULL.

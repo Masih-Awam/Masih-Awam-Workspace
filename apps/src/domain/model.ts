@@ -186,6 +186,8 @@ export type NodeType =
   | "crypto"
   | "callExternalService"
   | "entityAction"
+  | "aggregate"
+  | "sql"
   | "raiseException"
   | "httpResponse"
   | "httpInformational"
@@ -454,6 +456,8 @@ export interface ServiceOperation {
   route: string;
   /** The Server Action an exposed operation runs. Its inputs and outputs are the request and the response. */
   actionId: string;
+  /** For an exposed operation: when true, skips the service's default Authentication check (Public route). */
+  allowAnonymous?: boolean;
   /** For a service we call: the values sent in the path, the query or the headers. */
   params?: OperationParam[];
   /**
@@ -478,15 +482,17 @@ export interface ServiceTls {
 }
 
 /** How a call proves who it is: ours to a service we call, or a caller's to a service we offer. */
-export type ServiceAuthType = "none" | "basic" | "bearer" | "apiKey" | "cookie" | "oauth2";
+export type ServiceAuthType = "none" | "basic" | "bearer" | "apiKey" | "cookie" | "oauth2" | "jwt" | "action";
 
 /** What a credential is: each is one Environment variable, so no secret is ever kept in the project. */
-export type CredentialSlot = "username" | "password" | "token" | "key" | "cookie" | "clientId" | "clientSecret";
+export type CredentialSlot = "username" | "password" | "token" | "key" | "cookie" | "clientId" | "clientSecret" | "signingSecret";
 
 export interface ServiceAuth {
   type: ServiceAuthType;
   /** The Environment variable that holds each secret. */
   secrets: Partial<Record<CredentialSlot, string>>;
+  /** Auth Action: the Server Action that verifies callers (session cookie, custom header, etc.) before protected operations run. */
+  authActionId?: string;
   /** API key: the name of the header, query parameter or metadata entry, and where it is sent. For a cookie, only the name of the cookie. */
   keyName: string;
   keyIn: KeyPlace;

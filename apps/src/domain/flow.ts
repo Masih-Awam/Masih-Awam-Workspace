@@ -3,6 +3,7 @@ import { createId, uniqueName } from "./ids";
 import type { ProjectKind } from "./project";
 import { formatSeconds, laterWaitSeconds, readLater } from "./later";
 import { PROTOCOLS, changeProtocol } from "./services";
+import { readAggregateFilters, readAggregateJoins, readAggregateMetrics } from "./query";
 import { retype } from "./types";
 import type {
   Assignment,
@@ -53,6 +54,13 @@ type FieldKind =
   | "externalOperation"
   | "entity"
   | "entityAction"
+  | "aggregateJoins"
+  | "aggregateFilters"
+  | "aggregateMetrics"
+  | "aggregateSorts"
+  | "sqlCode"
+  | "sqlParams"
+  | "checkbox"
   | "cryptoOperation"
   | "cryptoAlgorithm"
   | "environment"
@@ -199,6 +207,44 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
       { key: "action", label: "Action", kind: "entityAction" },
       { key: "filter", label: "Record filter", kind: "expression" },
       { key: "values", label: "Values to set", kind: "expression" },
+    ],
+    inPalette: true,
+    layers: DATA_ONLY,
+  },
+  aggregate: {
+    type: "aggregate",
+    label: "Aggregate",
+    group: "Data",
+    ports: ["out"],
+    hasInput: true,
+    fields: [
+      { key: "entityId", label: "Primary Table", kind: "entity" },
+      { key: "alias", label: "Alias", kind: "text" },
+      { key: "joins", label: "Joins", kind: "aggregateJoins" },
+      { key: "filters", label: "Filters (WHERE)", kind: "aggregateFilters" },
+      { key: "groupBy", label: "Group By (comma-separated)", kind: "text" },
+      { key: "metrics", label: "Aggregations", kind: "aggregateMetrics" },
+      { key: "sorts", label: "Sort (ORDER BY)", kind: "aggregateSorts" },
+      { key: "distinct", label: "Distinct rows", kind: "checkbox" },
+      { key: "includeDeleted", label: "Include soft-deleted", kind: "checkbox" },
+      { key: "maxRecords", label: "Max records", kind: "text" },
+      { key: "offset", label: "Offset", kind: "text" },
+    ],
+    inPalette: true,
+    layers: DATA_ONLY,
+  },
+  sql: {
+    type: "sql",
+    label: "SQL",
+    group: "Data",
+    ports: ["out"],
+    hasInput: true,
+    fields: [
+      { key: "entityId", label: "Database Table (target DB)", kind: "entity" },
+      { key: "sql", label: "SQL Query", kind: "sqlCode" },
+      { key: "params", label: "Parameters (@name)", kind: "sqlParams" },
+      { key: "readOnly", label: "Read-only transaction", kind: "checkbox" },
+      { key: "maxRows", label: "Max rows", kind: "text" },
     ],
     inPalette: true,
     layers: DATA_ONLY,
@@ -945,6 +991,22 @@ export function describeNode(node: FlowNode, elements: readonly ModelElement[], 
       const values = node.props.values ? ` · ${node.props.values}` : "";
       return `${entity}.${node.props.action}${filter}${values}`;
     }
+    case "aggregate": {
+      const entity = nameOf(node.props.entityId);
+      if (!entity) return "";
+      const joinCount = readAggregateJoins(node.props).length;
+      const filterCount = readAggregateFilters(node.props).length;
+      const metricCount = readAggregateMetrics(node.props).length;
+      const parts = [entity];
+      if (joinCount > 0) parts.push(`${joinCount} join`);
+      if (filterCount > 0) parts.push(`${filterCount} filter`);
+      if (metricCount > 0) parts.push(`${metricCount} agg`);
+      return parts.join(" · ");
+    }
+    case "sql": {
+      const firstLine = (node.props.sql ?? "").trim().split("\n")[0] ?? "";
+      return firstLine.length > 36 ? `${firstLine.slice(0, 33)}...` : firstLine;
+    }
     case "runServerAction":
     case "runRepositoryAction":
       return nameOf(node.props.actionId) ?? "";
@@ -1070,6 +1132,12 @@ export function nodeOutputs(action: Pick<FlowElement, "nodes" | "edges">, nodeId
         default:
           return [];
       }
+    }
+    if (node.type === "aggregate") {
+      return [result("List", "list"), result("Current", "item"), result("Count", "number"), result("Empty")];
+    }
+    if (node.type === "sql") {
+      return [result("List", "list"), result("Current", "item"), result("Count", "number"), result("Empty"), result("RowsAffected", "number")];
     }
     if (node.type === "crypto") {
       switch (node.props.operation) {

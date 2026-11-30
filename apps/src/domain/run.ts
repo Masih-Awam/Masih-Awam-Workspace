@@ -2,6 +2,7 @@ import { HTTP_STATUSES, forbidsBody, needsLocation, readValidationErrors, suppor
 import { asText, evaluate, truthy, type Scope } from "./expression";
 import { entityActions } from "./attributes";
 import { isCryptoOperation, isPasswordAlgorithm, type CryptoExecutor, type CryptoOperation, type CryptoRequest } from "./crypto";
+import { compileAggregateSql, compileRawSql, readSqlParams } from "./query";
 import { entitySchema } from "./database";
 import { cookieProblems, readCookies, setCookieHeader } from "./cookies";
 import { formatSeconds, laterProblems, laterWaitSeconds, nextAttempt, readLater } from "./later";
@@ -52,6 +53,31 @@ export type EntityActionResult =
 
 export type EntityActionExecutor = (request: EntityActionRequest) => Promise<EntityActionResult>;
 
+export interface QueryExecutionRequest {
+  targetProjectId: string;
+  targetProjectName: string;
+  engine: string;
+  schema?: string;
+  sql: string;
+  params: (string | null)[];
+  readOnly: boolean;
+  maxRows?: number;
+  signal?: AbortSignal;
+}
+
+export type QueryExecutionResult =
+  | {
+      ok: true;
+      rows: Record<string, unknown>[];
+      count: number;
+      rowsAffected: number;
+      truncated: boolean;
+      durationMs: number;
+    }
+  | { ok: false; message: string };
+
+export type QueryExecutor = (request: QueryExecutionRequest) => Promise<QueryExecutionResult>;
+
 /** What a run writes: a step through a node, a Log Message, an HTTP call, how it ended, or what went wrong. */
 export type RunLevel = "step" | "log" | "http" | "info" | "error" | "response";
 
@@ -82,6 +108,8 @@ export interface RunOptions {
   state?: Map<string, unknown>;
   /** Executes a Table Action against a real or mocked database. */
   runEntityAction?: EntityActionExecutor;
+  /** Executes a parameterized Aggregate or raw SQL query against a real or mocked database. */
+  runQuery?: QueryExecutor;
   /** Executes a Crypto node operation (password hashing, token generation, JWT signing/verifying). */
   runCrypto?: CryptoExecutor;
 }
@@ -971,6 +999,124 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
                   ? { target: targetProject.name, schema: schema || undefined, table: entity.name, id: request.id, found: Boolean(res.found), record: res.record ?? null }
                   : { target: targetProject.name, schema: schema || undefined, table: entity.name, id: res.id ?? request.id ?? "", ...(res.record ? { record: res.record } : {}) };
             emit("info", describeEntityOutcome(qualifiedTable, kind, request, res), depth, JSON.stringify(detailPayload, null, 2));
+            next = target(node, "out");
+            break;
+          }
+          case "aggregate": {
+            if (!options.runQuery) {
+              throw new RunError(`${node.name}: an Aggregate needs the backend and its database, which are not connected yet.`);
+            }
+            const entityId = node.props.entityId?.trim() ?? "";
+            if (!entityId) throw new RunError(`${node.name}: choose a Primary Table before running.`);
+            const targetInfo = resolveEntityTarget(project, projects, entityId);
+            if (!targetInfo) throw new RunError(`${node.name}: the selected table no longer exists.`);
+            const { entity, targetProject, schema } = targetInfo;
+            if (!targetProject.database) {
+              throw new RunError(`${node.name}: ${targetProject.name} has no database connection configured.`);
+            }
+            const entityMap = new Map<string, { entity: EntityElement; schema: string }>();
+            for (const e of project.elements) {
+              if (e.kind === "entity") entityMap.set(e.id, { entity: e, schema: entitySchema(e, project) });
+            }
+            for (const imp of importedTables(project, projects)) {
+              if (!entityMap.has(imp.entity.id)) {
+                entityMap.set(imp.entity.id, { entity: imp.entity, schema: entitySchema(imp.entity, imp.source) });
+              }
+            }
+            const compiled = withContext(node, () =>
+              compileAggregateSql({
+                entity,
+                primarySchema: schema,
+                entityMap,
+                props: node.props,
+                engine: targetProject.database!.engine,
+                evaluateExpr: (expr) => evaluate(expr, scope),
+              }),
+            );
+            if (compiled.error) throw new RunError(`${node.name}: ${compiled.error}`);
+            const res = await options.runQuery({
+              targetProjectId: targetProject.id,
+              targetProjectName: targetProject.name,
+              engine: targetProject.database.engine,
+              schema: schema || undefined,
+              sql: compiled.sql,
+              params: compiled.params,
+              readOnly: true,
+              maxRows: node.props.maxRecords?.trim() ? Number(node.props.maxRecords.trim()) : undefined,
+              signal: options.signal,
+            });
+            if (!res.ok) throw new RunError(`${node.name}: ${res.message}`);
+            const rows = res.rows;
+            const currentRow = rows[0] ?? {};
+            scope.set(`${node.name}.List`, rows);
+            scope.set(`${node.name}.Current`, currentRow);
+            scope.set(`${node.name}.Count`, res.count);
+            scope.set(`${node.name}.Empty`, rows.length === 0);
+            emit(
+              "info",
+              `${entity.name} Aggregate -> ${rows.length} row(s) in ${res.durationMs}ms`,
+              depth,
+              JSON.stringify({ sql: compiled.sql, count: res.count, rows }, null, 2),
+            );
+            next = target(node, "out");
+            break;
+          }
+          case "sql": {
+            if (!options.runQuery) {
+              throw new RunError(`${node.name}: a SQL node needs the backend and its database, which are not connected yet.`);
+            }
+            const sqlTemplate = node.props.sql?.trim() ?? "";
+            if (!sqlTemplate) throw new RunError(`${node.name}: enter a SQL query before running.`);
+            const entityId = node.props.entityId?.trim() ?? "";
+            let targetProject = project;
+            let schema = "";
+            if (entityId) {
+              const targetInfo = resolveEntityTarget(project, projects, entityId);
+              if (!targetInfo) throw new RunError(`${node.name}: the selected table no longer exists.`);
+              targetProject = targetInfo.targetProject;
+              schema = targetInfo.schema;
+            } else if (!targetProject.database) {
+              const firstImported = importedTables(project, projects).find((imp) => Boolean(imp.source.database));
+              if (firstImported) {
+                targetProject = firstImported.source;
+                schema = entitySchema(firstImported.entity, firstImported.source);
+              }
+            }
+            if (!targetProject.database) {
+              throw new RunError(`${node.name}: ${targetProject.name} has no database connection configured.`);
+            }
+            const declared = readSqlParams(node.props);
+            const compiled = withContext(node, () =>
+              compileRawSql(sqlTemplate, declared, targetProject.database!.engine, (expr) => evaluate(expr, scope)),
+            );
+            if (compiled.missingParams.length > 0) {
+              throw new RunError(`${node.name}: missing parameter binding(s) for @${compiled.missingParams.join(", @")}.`);
+            }
+            const readOnly = node.props.readOnly !== "false";
+            const res = await options.runQuery({
+              targetProjectId: targetProject.id,
+              targetProjectName: targetProject.name,
+              engine: targetProject.database.engine,
+              schema: schema || undefined,
+              sql: compiled.sql,
+              params: compiled.params,
+              readOnly,
+              maxRows: node.props.maxRows?.trim() ? Number(node.props.maxRows.trim()) : undefined,
+              signal: options.signal,
+            });
+            if (!res.ok) throw new RunError(`${node.name}: ${res.message}`);
+            const rows = res.rows;
+            scope.set(`${node.name}.List`, rows);
+            scope.set(`${node.name}.Current`, rows[0] ?? {});
+            scope.set(`${node.name}.Count`, res.count);
+            scope.set(`${node.name}.Empty`, rows.length === 0);
+            scope.set(`${node.name}.RowsAffected`, res.rowsAffected);
+            emit(
+              "info",
+              `SQL -> ${rows.length} row(s), ${res.rowsAffected} affected in ${res.durationMs}ms`,
+              depth,
+              JSON.stringify({ sql: compiled.sql, count: res.count, rowsAffected: res.rowsAffected, rows }, null, 2),
+            );
             next = target(node, "out");
             break;
           }

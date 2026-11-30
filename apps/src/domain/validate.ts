@@ -1,6 +1,7 @@
 import { HTTP_STATUSES, needsLocation, readValidationErrors, supportsValidationErrors, validValidationErrors } from "./http-status";
 import { entityActions } from "./attributes";
 import { isCryptoOperation, isPasswordAlgorithm } from "./crypto";
+import { compileRawSql, isValidIdent, readAggregateFilters, readAggregateJoins, readAggregateMetrics, readAggregateSorts, readSqlParams } from "./query";
 import { isLogSeverity, readLogAttributes, validLogAttributes } from "./flow-telemetry";
 import { validateDefaultValue } from "./default-value";
 import { NODE_DEFS, actionCalls, callsReach, isServiceNode, portsOf, reachableNodeIds, readCases } from "./flow";
@@ -433,6 +434,89 @@ const flowRule: Rule = (element, context) => {
         );
       }
     }
+    if (node.type === "aggregate") {
+      if (!node.props.entityId || !context.entityIds.has(node.props.entityId)) {
+        issues.push(nodeError(action, node.id, "agg-entity", `${where} needs a primary table.`));
+      }
+      if (node.props.alias?.trim() && !isValidIdent(node.props.alias)) {
+        issues.push(nodeError(action, node.id, "agg-alias", `${where} needs a valid SQL alias (letters, numbers, underscores).`));
+      }
+      for (const j of readAggregateJoins(node.props)) {
+        if (!j.entityId || !context.entityIds.has(j.entityId)) {
+          issues.push(nodeError(action, node.id, `agg-join:${j.id}`, `${where}: join needs a valid table.`));
+        }
+        if (!j.onLeft.trim() || !j.onRight.trim()) {
+          issues.push(nodeError(action, node.id, `agg-join-on:${j.id}`, `${where}: join needs both left and right ON columns.`));
+        }
+      }
+      for (const f of readAggregateFilters(node.props)) {
+        if (!f.column.trim()) {
+          issues.push(nodeError(action, node.id, `agg-filter-col:${f.id}`, `${where}: filter needs a column name.`));
+        }
+        if (f.op !== "IS NULL" && f.op !== "IS NOT NULL" && !f.valueExpr.trim()) {
+          issues.push(nodeError(action, node.id, `agg-filter-val:${f.id}`, `${where}: filter on "${f.column || "?"}" needs a value expression.`));
+        }
+      }
+      for (const m of readAggregateMetrics(node.props)) {
+        if (!m.column.trim() || !m.alias.trim()) {
+          issues.push(nodeError(action, node.id, `agg-metric:${m.id}`, `${where}: aggregation needs a column and output alias.`));
+        }
+      }
+      for (const s of readAggregateSorts(node.props)) {
+        if (!s.column.trim()) {
+          issues.push(nodeError(action, node.id, `agg-sort:${s.id}`, `${where}: sort needs a column name.`));
+        }
+      }
+    }
+    if (node.type === "sql") {
+      const sqlText = node.props.sql?.trim() ?? "";
+      if (!sqlText) {
+        issues.push(nodeError(action, node.id, "sql-empty", `${where} needs a SQL query.`));
+      } else {
+        const declared = readSqlParams(node.props);
+        const compiled = compileRawSql(sqlText, declared, "postgres");
+        if (compiled.missingParams.length > 0) {
+          issues.push(nodeError(action, node.id, "sql-params", `${where} references @${compiled.missingParams.join(", @")} without parameter bindings.`));
+        }
+        for (const p of declared) {
+          if (p.name.trim() && !p.valueExpr.trim()) {
+            issues.push(nodeError(action, node.id, `sql-param-val:${p.id}`, `${where}: parameter "@${p.name}" needs a value expression.`));
+          }
+        }
+      }
+    }
+    if (node.type === "forEach" && (action.kind === "repositoryAction" || action.kind === "serverAction")) {
+      const eachEdges = action.edges.filter((edge) => edge.from === node.id && edge.port === "each");
+      const visited = new Set<string>();
+      const queue = eachEdges.map((edge) => edge.to);
+      while (queue.length > 0) {
+        const curId = queue.shift()!;
+        if (curId === node.id || visited.has(curId)) continue;
+        visited.add(curId);
+        const curNode = action.nodes.find((entry) => entry.id === curId);
+        if (!curNode) continue;
+        if (
+          curNode.type === "entityAction" ||
+          curNode.type === "aggregate" ||
+          curNode.type === "sql" ||
+          curNode.type === "runRepositoryAction"
+        ) {
+          issues.push(
+            warning(
+              action.id,
+              `nplus1:${node.id}:${curNode.id}`,
+              `${action.name}: Possible N+1 query — "${curNode.name}" runs inside loop "${node.name}". Use an Aggregate with JOIN or a SQL node with IN / batching instead.`,
+              curNode.id,
+            ),
+          );
+        }
+        for (const edge of action.edges) {
+          if (edge.from === curId && !visited.has(edge.to) && edge.to !== node.id) {
+            queue.push(edge.to);
+          }
+        }
+      }
+    }
     if (node.type === "jsonSerialize") {
       const readable = [...action.inputs, ...action.outputs, ...action.locals];
       if (!readable.some((parameter) => parameter.id === node.props.data)) {
@@ -555,7 +639,7 @@ const serviceRule: Rule = (element, context) => {
   if (!exposed) for (const tlsIssue of tlsProblems(element.tls)) issues.push(error(element.id, `tls:${tlsIssue}`, `${label} ${tlsIssue}`));
   const names = new Set<string>();
   const routes = new Set<string>();
-  for (const authIssue of authProblems(element.auth, element.protocol, context.environmentIds, exposed)) {
+  for (const authIssue of authProblems(element.auth, element.protocol, context.environmentIds, exposed, context.actionIds)) {
     issues.push(error(element.id, `auth:${authIssue}`, `${label} ${authIssue}`));
   }
   if (!exposed) {
@@ -577,6 +661,8 @@ const serviceRule: Rule = (element, context) => {
       // An exposed operation runs a Server Action, whose inputs and outputs are its request and response.
       if (!context.actionIds.has(operation.actionId)) {
         issues.push(error(element.id, `${operation.id}:action`, `Operation "${operation.name}" needs a Server Action.`));
+      } else if (element.auth.type === "action" && !operation.allowAnonymous && operation.actionId === element.auth.authActionId) {
+        issues.push(error(element.id, `${operation.id}:auth-loop`, `Operation "${operation.name}" cannot use the service's Auth Action as its own protected handler.`));
       }
       const key = protocolOf(element.protocol).usesHttpMethod ? `${operation.httpMethod} ${operation.route}` : operation.route || operation.name;
       if (routes.has(key)) issues.push(error(element.id, `${operation.id}:route-used`, `${key} is already used in ${element.name}.`));

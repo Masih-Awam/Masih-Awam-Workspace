@@ -1,5 +1,5 @@
 import { DEFAULT_CANVAS_GRID_SIZE, snapPoint, snapToGridValue } from "./canvas-grid";
-import { NODE_WIDTH, edgeBends, nodeHeight, nodeWidth, portsOf, type Point } from "./flow";
+import { NODE_WIDTH, canFlip, edgeBends, nodeHeight, nodeWidth, portsOf, type Point } from "./flow";
 import type { FlowElement, FlowNode } from "./model";
 
 type Flow = Pick<FlowElement, "nodes" | "edges">;
@@ -50,6 +50,52 @@ export function flowExitPoint(node: FlowNode, port: string): Point {
   };
 }
 
+/** Computes the outer vertical lane X coordinate for an upward/same-row back-edge so it clears all nodes. */
+export function backEdgeCenterX(
+  action: Flow,
+  edge: FlowEdge,
+  rects: ReadonlyMap<string, FlowRect>,
+): number | undefined {
+  const source = action.nodes.find((node) => node.id === edge.from);
+  const target = action.nodes.find((node) => node.id === edge.to);
+  if (!source || !target) return undefined;
+  const sourceRect = rects.get(source.id);
+  const targetRect = rects.get(target.id);
+  if (!sourceRect || !targetRect) return undefined;
+
+  const start = flowExitPoint(source, edge.port);
+  const end: Point = { x: target.x + NODE_WIDTH / 2, y: target.y };
+  if (end.y >= start.y + 8) return undefined;
+
+  const spanTop = Math.min(targetRect.y, sourceRect.y) - 24;
+  const spanBottom = Math.max(targetRect.y + targetRect.height, sourceRect.y + sourceRect.height) + 24;
+  let minLeft = Math.min(sourceRect.x, targetRect.x);
+  let maxRight = Math.max(sourceRect.x + sourceRect.width, targetRect.x + targetRect.width);
+  for (const rect of rects.values()) {
+    if (rect.y + rect.height >= spanTop && rect.y <= spanBottom) {
+      if (rect.x < minLeft) minLeft = rect.x;
+      if (rect.x + rect.width > maxRight) maxRight = rect.x + rect.width;
+    }
+  }
+
+  const srcCenter = sourceRect.x + sourceRect.width / 2;
+  const dstCenter = targetRect.x + targetRect.width / 2;
+  const routeLeft = srcCenter < dstCenter || (Math.abs(srcCenter - dstCenter) < 1 && start.x < end.x);
+  return routeLeft ? minLeft - 28 : maxRight + 28;
+}
+
+/** Returns custom centerX overrides for all upward/same-row back-edges in a flow. */
+export function flowBackEdgeCenters(action: Flow): Map<string, number> {
+  const rects = new Map<string, FlowRect>();
+  for (const node of action.nodes) rects.set(node.id, flowNodeRect(node));
+  const centers = new Map<string, number>();
+  for (const edge of action.edges) {
+    const cx = backEdgeCenterX(action, edge, rects);
+    if (cx !== undefined) centers.set(edge.id, cx);
+  }
+  return centers;
+}
+
 /** Orthogonal polyline points approximating smoothstep edge routing between two flow nodes. */
 export function flowEdgePoints(
   action: Flow,
@@ -76,14 +122,7 @@ export function flowEdgePoints(
 
   const dropY = start.y + 20;
   const approachY = end.y - 20;
-  let midX: number;
-  if (targetRect.x > sourceRect.x + sourceRect.width) {
-    midX = (sourceRect.x + sourceRect.width + targetRect.x) / 2;
-  } else if (sourceRect.x > targetRect.x + targetRect.width) {
-    midX = (targetRect.x + targetRect.width + sourceRect.x) / 2;
-  } else {
-    midX = Math.max(sourceRect.x + sourceRect.width, targetRect.x + targetRect.width) + 24;
-  }
+  const midX = backEdgeCenterX(action, edge, rects) ?? Math.max(sourceRect.x + sourceRect.width, targetRect.x + targetRect.width) + 28;
   return [
     start,
     { x: start.x, y: dropY },
@@ -264,7 +303,7 @@ export function findFlowLayoutIssues(action: Pick<FlowElement, "name" | "nodes" 
 
 const COL_PITCH = 240;
 const VERTICAL_GAP = 64;
-const ORIGIN_X = 40;
+const ORIGIN_X = 72;
 const ORIGIN_Y = 40;
 
 /**
@@ -380,10 +419,16 @@ export function autoLayoutFlow<T extends Pick<FlowElement, "nodes" | "edges">>(
   for (const r of mainRoots) col.set(r, 0);
 
   const preferredCol = new Map<string, number[]>();
+  const skipParentCol = new Map<string, number[]>();
   const addPref = (targetId: string, c: number) => {
     const list = preferredCol.get(targetId) ?? [];
     list.push(c);
     preferredCol.set(targetId, list);
+  };
+  const addSkipPref = (targetId: string, c: number) => {
+    const list = skipParentCol.get(targetId) ?? [];
+    list.push(c);
+    skipParentCol.set(targetId, list);
   };
 
   const layersMap = new Map<number, string[]>();
@@ -395,12 +440,18 @@ export function autoLayoutFlow<T extends Pick<FlowElement, "nodes" | "edges">>(
   }
   const sortedLayers = [...layersMap.keys()].sort((a, b) => a - b);
 
+  const isImmediateLeaf = (targetId: string, parentLayer: number): boolean =>
+    (forwardOut.get(targetId)?.length ?? 0) === 0 &&
+    (forwardIn.get(targetId)?.length ?? 0) === 1 &&
+    (layer.get(targetId) ?? 0) === parentLayer + 1;
+
   for (const l of sortedLayers) {
     const nodesInLayer = layersMap.get(l)!;
-    // Resolve column for nodes in this layer from parent preferences
+    // Resolve column for nodes in this layer from parent preferences, keeping skip-layer spines straight
     for (const id of nodesInLayer) {
       if (!col.has(id)) {
-        const prefs = preferredCol.get(id) ?? [0];
+        const skipCols = skipParentCol.get(id);
+        const prefs = skipCols && skipCols.length > 0 ? skipCols : (preferredCol.get(id) ?? [0]);
         const avg = prefs.reduce((s, v) => s + v, 0) / prefs.length;
         col.set(id, Math.round(avg * 2) / 2);
       }
@@ -415,14 +466,29 @@ export function autoLayoutFlow<T extends Pick<FlowElement, "nodes" | "edges">>(
 
     // Propagate column preferences to children
     for (const id of nodesInLayer) {
+      const node = nodeById.get(id)!;
       const uCol = col.get(id)!;
       const outs = forwardOut.get(id) ?? [];
       if (outs.length === 1) {
         addPref(outs[0].to, uCol);
+        if ((layer.get(outs[0].to) ?? 0) > l + 1) addSkipPref(outs[0].to, uCol);
       } else if (outs.length === 2) {
         const [leftEdge, rightEdge] = outs;
-        const leftIsLeaf = (forwardOut.get(leftEdge.to)?.length ?? 0) === 0;
-        const rightIsLeaf = (forwardOut.get(rightEdge.to)?.length ?? 0) === 0;
+        if (node.type === "forEach") {
+          const leftIsEach = leftEdge.port === "each";
+          if (leftIsEach) {
+            addPref(leftEdge.to, uCol - 1);
+            addPref(rightEdge.to, uCol);
+            if ((layer.get(rightEdge.to) ?? 0) > l + 1) addSkipPref(rightEdge.to, uCol);
+          } else {
+            addPref(leftEdge.to, uCol);
+            addPref(rightEdge.to, uCol + 1);
+            if ((layer.get(leftEdge.to) ?? 0) > l + 1) addSkipPref(leftEdge.to, uCol);
+          }
+          continue;
+        }
+        const leftIsLeaf = isImmediateLeaf(leftEdge.to, l);
+        const rightIsLeaf = isImmediateLeaf(rightEdge.to, l);
         if (leftIsLeaf && !rightIsLeaf) {
           addPref(leftEdge.to, uCol - 1);
           addPref(rightEdge.to, uCol);
@@ -433,10 +499,32 @@ export function autoLayoutFlow<T extends Pick<FlowElement, "nodes" | "edges">>(
           addPref(leftEdge.to, uCol - 1);
           addPref(rightEdge.to, uCol + 1);
         }
+        if ((layer.get(leftEdge.to) ?? 0) > l + 1) addSkipPref(leftEdge.to, uCol - 1);
+        if ((layer.get(rightEdge.to) ?? 0) > l + 1) addSkipPref(rightEdge.to, uCol + 1);
       } else if (outs.length >= 3) {
         const half = (outs.length - 1) / 2;
         outs.forEach((e, idx) => addPref(e.to, uCol - half + idx));
       }
+    }
+  }
+
+  // Planar loop flip pass: orient 2-port nodes so loop back-edges exit on the outer side of the loop body
+  const flippedOverrides = new Map<string, boolean>();
+  for (const id of mainIds) {
+    const node = nodeById.get(id)!;
+    if (!canFlip(node)) continue;
+    const ports = portsOf(node);
+    if (ports.length !== 2) continue;
+    const backOut = (outgoing.get(id) ?? []).filter((e) => mainIds.has(e.to) && backEdges.has(e.id));
+    const fwdOut = forwardOut.get(id) ?? [];
+    if (backOut.length !== 1 || fwdOut.length !== 1) continue;
+    const uCol = col.get(id) ?? 0;
+    const targetCol = col.get(backOut[0].to) ?? 0;
+    const portIdx = ports.indexOf(backOut[0].port);
+    if (uCol < targetCol && portIdx !== 0) {
+      flippedOverrides.set(id, !node.flipped);
+    } else if (uCol > targetCol && portIdx !== 1) {
+      flippedOverrides.set(id, !node.flipped);
     }
   }
 
@@ -500,9 +588,15 @@ export function autoLayoutFlow<T extends Pick<FlowElement, "nodes" | "edges">>(
     ...action,
     nodes: action.nodes.map((node) => {
       const pos = rawPos.get(node.id);
-      if (!pos) return node;
-      const snapped = snapPoint(pos.x + shiftX, pos.y, gridSize);
-      return { ...node, x: snapped.x, y: snapped.y };
+      const nextFlip = flippedOverrides.get(node.id);
+      if (!pos && nextFlip === undefined) return node;
+      const snapped = pos ? snapPoint(pos.x + shiftX, pos.y, gridSize) : { x: node.x, y: node.y };
+      return {
+        ...node,
+        x: snapped.x,
+        y: snapped.y,
+        ...(nextFlip !== undefined ? { flipped: nextFlip } : {}),
+      };
     }),
   };
 }

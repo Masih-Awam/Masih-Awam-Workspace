@@ -2232,18 +2232,27 @@ describe("calling a service: sign-in, parameters, body and response", () => {
   });
   it("asks callers of an Exposed Service for only what the protocol has, and never OAuth 2.0", () => {
     expect(protocolsFor(true).map((p) => [p.id, authTypesFor(p.id, true)])).toEqual([
-      ["rest", ["none", "basic", "bearer", "apiKey", "cookie"]],
-      ["grpc", ["none", "bearer", "apiKey"]],
-      ["mcp", ["none", "bearer", "apiKey"]],
-      ["httpStream", ["none", "basic", "bearer", "apiKey", "cookie"]],
-      ["websocket", ["none", "basic", "bearer", "apiKey", "cookie"]],
+      ["rest", ["none", "basic", "bearer", "apiKey", "cookie", "jwt", "action"]],
+      ["grpc", ["none", "bearer", "apiKey", "jwt", "action"]],
+      ["mcp", ["none", "bearer", "apiKey", "jwt", "action"]],
+      ["httpStream", ["none", "basic", "bearer", "apiKey", "cookie", "jwt", "action"]],
+      ["websocket", ["none", "basic", "bearer", "apiKey", "cookie", "jwt", "action"]],
     ]);
     expect(authTypesFor("rest", false)).toContain("oauth2");
+    expect(authTypesFor("rest", false)).not.toContain("jwt");
+    expect(authTypesFor("rest", false)).not.toContain("action");
     expect(authProblems(changeAuthType(defaultAuth(), "oauth2", "rest"), "rest", new Set(), true)).toEqual(["cannot ask callers to sign in with OAuth 2.0 (client credentials) over REST."]);
     let key = setSecret(changeAuthType(defaultAuth(), "apiKey", "rest"), "key", "e");
     key = { ...key, keyName: "X-API-Key" };
     expect(authProblems(key, "rest", new Set(["e"]), true)).toEqual([]);
     expect(authProblems(key, "rest", new Set(), true)[0]).toMatch(/no longer exists/);
+    const jwt = changeAuthType(defaultAuth(), "jwt", "rest");
+    expect(authProblems(jwt, "rest", new Set(), true)).toEqual(["needs an Environment variable for the signing secret."]);
+    expect(authProblems(setSecret(jwt, "signingSecret", "e"), "rest", new Set(["e"]), true)).toEqual([]);
+    const actionAuth = changeAuthType(defaultAuth(), "action", "rest");
+    expect(authProblems(actionAuth, "rest", new Set(), true, new Set(["a1"]))).toEqual(["needs a Server Action to verify callers."]);
+    expect(authProblems({ ...actionAuth, authActionId: "missing" }, "rest", new Set(), true, new Set(["a1"]))).toEqual(["uses an Auth Action that no longer exists."]);
+    expect(authProblems({ ...actionAuth, authActionId: "a1" }, "rest", new Set(), true, new Set(["a1"]))).toEqual([]);
   });
   it("starts an Exposed Service with no authentication and drops one the new protocol lacks", () => {
     const exposed = buildElement("exposedService", "Api") as ExposedServiceElement;

@@ -91,9 +91,15 @@ func (c *Connector) query(ctx context.Context, path string, fileExists bool, req
 
 	started := time.Now()
 	maxRows := boundQueryRows(req.MaxRows)
+	args := make([]any, len(req.Params))
+	for i, p := range req.Params {
+		if p != nil {
+			args[i] = *p
+		}
+	}
 
 	if !queryReturnsRows(sqlText) {
-		res, err := db.ExecContext(runCtx, req.SQL)
+		res, err := db.ExecContext(runCtx, req.SQL, args...)
 		if err != nil {
 			return dataFail("%s", err.Error())
 		}
@@ -107,7 +113,7 @@ func (c *Connector) query(ctx context.Context, path string, fileExists bool, req
 		}
 	}
 
-	rowsCursor, err := db.QueryContext(runCtx, req.SQL)
+	rowsCursor, err := db.QueryContext(runCtx, req.SQL, args...)
 	if err != nil {
 		return dataFail("%s", err.Error())
 	}

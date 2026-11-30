@@ -5,7 +5,6 @@ import {
   ReactFlow,
   SelectionMode,
   useReactFlow,
-  type Edge,
   type OnConnect,
   type OnEdgesChange,
   type OnNodesChange,
@@ -43,15 +42,18 @@ import { tabOfKind } from "@/domain/tree";
 import { validateProject } from "@/domain/validate";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
+import { flowBackEdgeCenters } from "@/domain/flow-layout";
+import { FlowEdgeView, type FlowCanvasEdge } from "./FlowEdgeView";
 import { FlowNodeView, type FlowCanvasNode } from "./FlowNodeView";
 import { ServiceConfigDialog } from "./ServiceConfigDialog";
 
 const NODE_TYPES = { flow: FlowNodeView };
+const EDGE_TYPES = { flow: FlowEdgeView };
 
 // Lines run in right angles and end in an arrowhead, as in a flowchart. Their color (black, or white in the
 // dark theme) and thickness are set in index.css, which also thickens a selected line.
 const EDGE_OPTIONS = {
-  type: "smoothstep",
+  type: "flow",
   markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color: "var(--foreground)" },
 } as const;
 
@@ -134,17 +136,21 @@ export function FlowCanvas({ project, action, layoutVersion = 0 }: { project: Pr
     [action, nameables, selectedIds, selectedNodeId, invalidNodeIds],
   );
 
-  const edges = useMemo<Edge[]>(() => {
-    // Lines that would lie on top of each other bend at heights of their own.
+  const edges = useMemo<FlowCanvasEdge[]>(() => {
+    // Lines that would lie on top of each other bend at heights of their own, and back-edges route outside loops.
     const bends = edgeBends(action);
+    const backCenters = flowBackEdgeCenters(action);
     return action.edges.map((edge) => ({
       id: edge.id,
-      type: "smoothstep",
+      type: "flow",
       source: edge.from,
       sourceHandle: edge.port,
       target: edge.to,
       deletable: !isRequiredEdge(action, edge),
-      ...(bends.has(edge.id) ? { pathOptions: { stepPosition: bends.get(edge.id) } } : {}),
+      data: {
+        ...(bends.has(edge.id) ? { stepPosition: bends.get(edge.id) } : {}),
+        ...(backCenters.has(edge.id) ? { centerX: backCenters.get(edge.id) } : {}),
+      },
     }));
   }, [action]);
 
@@ -217,6 +223,7 @@ export function FlowCanvas({ project, action, layoutVersion = 0 }: { project: Pr
       nodes={nodes}
       edges={edges}
       nodeTypes={NODE_TYPES}
+      edgeTypes={EDGE_TYPES}
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
       onConnect={onConnect}

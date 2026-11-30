@@ -76,4 +76,28 @@ func TestLivePostgresQuery(t *testing.T) {
 	if bad.OK || bad.Message == "" {
 		t.Fatalf("expected syntax error, got: %+v", bad)
 	}
+
+	// 6. Parameterized query prevents SQL injection.
+	want := "hello"
+	inj := "' OR '1'='1"
+	pHit := tester.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "SELECT $1::text AS greeting WHERE $1::text = 'hello'",
+		Params:     []*string{&want},
+		ReadOnly:   true,
+	})
+	if !pHit.OK || len(pHit.Rows) != 1 || *pHit.Rows[0][0] != "hello" {
+		t.Fatalf("expected parameterized Postgres query to return 1 row, got: %+v", pHit)
+	}
+	pInj := tester.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "SELECT $1::text AS greeting WHERE $1::text = 'hello'",
+		Params:     []*string{&inj},
+		ReadOnly:   true,
+	})
+	if !pInj.OK || len(pInj.Rows) != 0 {
+		t.Fatalf("expected 0 rows for Postgres injection payload, got: %+v", pInj)
+	}
 }

@@ -19,6 +19,8 @@ const HINTS: Record<"external" | "exposed", Record<ServiceAuthType, string>> = {
     apiKey: "Sends a key in a header, in the query, or as metadata, whichever the service reads.",
     cookie: "Sends a session or token in a cookie, with its value read from an Environment variable.",
     oauth2: "Gets a token from the service's token URL with a client ID and secret, and refreshes it when it runs out.",
+    jwt: "",
+    action: "",
   },
   exposed: {
     none: "Anyone who can reach the service can call it.",
@@ -27,6 +29,8 @@ const HINTS: Record<"external" | "exposed", Record<ServiceAuthType, string>> = {
     apiKey: "A caller must send this key, where it is set below. Any other is refused.",
     cookie: "A caller must send this cookie, such as a session. Any other value is refused. Issue it from an HTTP Response node, where HttpOnly, Secure, SameSite and its lifetime are set.",
     oauth2: "",
+    jwt: "A caller must send a valid JWT in the Authorization Bearer header, verified against the Signing secret Environment variable.",
+    action: "Runs a Server Action middleware before protected operations to verify the caller's session cookie, bearer token, or headers.",
   },
 };
 
@@ -40,6 +44,7 @@ export function ServiceAuthSection({ project, service, update }: { project: Proj
   const side = service.kind === "exposedService" ? "exposed" : "external";
   const auth = service.auth;
   const environments = project.elements.filter((element) => element.kind === "siteProperty").map(({ id, name }) => ({ value: id, label: name }));
+  const serverActions = project.elements.filter((element) => element.kind === "serverAction").map(({ id, name }) => ({ value: id, label: name }));
   const patch = (change: Partial<typeof auth>) => update((current) => ({ ...current, auth: { ...current.auth, ...change } }));
 
   return (
@@ -115,6 +120,20 @@ export function ServiceAuthSection({ project, service, update }: { project: Proj
         </div>
       )}
 
+      {side === "exposed" && auth.type === "action" && (
+        <div className="grid gap-1.5 sm:max-w-80">
+          <Label>Auth Action</Label>
+          <SearchableSelect
+            label="Auth Action"
+            value={auth.authActionId || undefined}
+            placeholder={serverActions.length === 0 ? "No Server Actions yet" : "Select Server Action"}
+            className="w-full"
+            options={serverActions}
+            onChange={(id) => patch({ authActionId: id })}
+          />
+        </div>
+      )}
+
       {AUTH_SLOTS[auth.type].length > 0 && (
         <div className="grid gap-3 sm:grid-cols-2">
           {AUTH_SLOTS[auth.type].map((slot: CredentialSlot) => (
@@ -131,6 +150,12 @@ export function ServiceAuthSection({ project, service, update }: { project: Proj
             </div>
           ))}
         </div>
+      )}
+
+      {side === "exposed" && auth.type !== "none" && (
+        <p className="text-xs text-muted-foreground">
+          Applies to all operations by default. Mark individual routes Public below when anonymous access is required.
+        </p>
       )}
     </section>
   );

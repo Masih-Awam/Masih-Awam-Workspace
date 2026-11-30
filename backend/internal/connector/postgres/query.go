@@ -140,7 +140,6 @@ func (c *Connector) Query(ctx context.Context, req projectdb.DataRequest) projec
 	maxRows := boundQueryRows(req.MaxRows)
 	started := time.Now()
 
-	mrr := conn.Exec(runCtx, req.SQL)
 	var (
 		hasResultSet bool
 		cols         []projectdb.ColumnInfo
@@ -150,18 +149,16 @@ func (c *Connector) Query(ctx context.Context, req projectdb.DataRequest) projec
 		lastAffected int64
 	)
 
-	for mrr.NextResult() {
-		rr := mrr.ResultReader()
+	readResult := func(rr *pgconn.ResultReader) error {
 		fields := rr.FieldDescriptions()
 		if len(fields) == 0 {
 			tag, err := rr.Close()
 			if err != nil {
-				_ = mrr.Close()
-				return dataFail("%s", formatPgQueryError(err))
+				return err
 			}
 			lastTag = tag.String()
 			lastAffected = tag.RowsAffected()
-			continue
+			return nil
 		}
 
 		hasResultSet = true
@@ -198,15 +195,35 @@ func (c *Connector) Query(ctx context.Context, req projectdb.DataRequest) projec
 		}
 		tag, err := rr.Close()
 		if err != nil && !truncated {
-			_ = mrr.Close()
-			return dataFail("%s", formatPgQueryError(err))
+			return err
 		}
 		lastTag = tag.String()
 		lastAffected = tag.RowsAffected()
+		return nil
 	}
 
-	if err := mrr.Close(); err != nil && !truncated {
-		return dataFail("%s", formatPgQueryError(err))
+	if len(req.Params) > 0 {
+		paramBytes := make([][]byte, len(req.Params))
+		for i, p := range req.Params {
+			if p != nil {
+				paramBytes[i] = []byte(*p)
+			}
+		}
+		rr := conn.ExecParams(runCtx, req.SQL, paramBytes, nil, nil, nil)
+		if err := readResult(rr); err != nil {
+			return dataFail("%s", formatPgQueryError(err))
+		}
+	} else {
+		mrr := conn.Exec(runCtx, req.SQL)
+		for mrr.NextResult() {
+			if err := readResult(mrr.ResultReader()); err != nil {
+				_ = mrr.Close()
+				return dataFail("%s", formatPgQueryError(err))
+			}
+		}
+		if err := mrr.Close(); err != nil && !truncated {
+			return dataFail("%s", formatPgQueryError(err))
+		}
 	}
 
 	durationMs := time.Since(started).Milliseconds()

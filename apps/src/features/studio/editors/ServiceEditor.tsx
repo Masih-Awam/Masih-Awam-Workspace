@@ -1,4 +1,4 @@
-import { Play, Plus, Trash2 } from "lucide-react";
+import { Globe, Lock, Play, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/searchable-select";
@@ -49,13 +49,20 @@ export function ServiceEditor({ project, element, embedded = false }: { project:
   const exposed = element.kind === "exposedService";
   const def = protocolOf(element.protocol);
   const side = exposed ? "exposed" : "external";
+  const showAccess = exposed && element.auth.type !== "none";
   const actions = project.elements.filter((entry) => entry.kind === "serverAction");
   const route = def.routeLabel?.[side];
   const gridCols = def.usesHttpMethod && route
-    ? "@3xl:grid-cols-[minmax(140px,1fr)_104px_minmax(170px,1.3fr)_minmax(180px,1.2fr)_68px]"
+    ? showAccess
+      ? "@3xl:grid-cols-[minmax(130px,1fr)_96px_minmax(150px,1.2fr)_minmax(160px,1.1fr)_96px_68px]"
+      : "@3xl:grid-cols-[minmax(140px,1fr)_104px_minmax(170px,1.3fr)_minmax(180px,1.2fr)_68px]"
     : route
-      ? "@3xl:grid-cols-[minmax(150px,1fr)_minmax(180px,1.4fr)_minmax(180px,1.2fr)_68px]"
-      : "@3xl:grid-cols-[minmax(160px,1fr)_minmax(180px,1.2fr)_68px]";
+      ? showAccess
+        ? "@3xl:grid-cols-[minmax(140px,1fr)_minmax(160px,1.3fr)_minmax(160px,1.1fr)_96px_68px]"
+        : "@3xl:grid-cols-[minmax(150px,1fr)_minmax(180px,1.4fr)_minmax(180px,1.2fr)_68px]"
+      : showAccess
+        ? "@3xl:grid-cols-[minmax(150px,1fr)_minmax(170px,1.2fr)_96px_68px]"
+        : "@3xl:grid-cols-[minmax(160px,1fr)_minmax(180px,1.2fr)_68px]";
 
   return (
     <div className={embedded ? "@container p-1" : "@container h-full overflow-y-auto p-4"}>
@@ -126,6 +133,7 @@ export function ServiceEditor({ project, element, embedded = false }: { project:
                 {def.usesHttpMethod && <span>HTTP</span>}
                 {route && <span>{route}</span>}
                 <span>Server Action</span>
+                {showAccess && <span>Access</span>}
                 <span className="sr-only">Actions</span>
               </div>
               <ul className="divide-y">
@@ -173,7 +181,7 @@ export function ServiceEditor({ project, element, embedded = false }: { project:
                           />
                         </div>
                       )}
-                      <div className="ml-auto flex shrink-0 items-center justify-end gap-0.5 @3xl:order-5 @3xl:ml-0">
+                      <div className="ml-auto flex shrink-0 items-center justify-end gap-0.5 @3xl:order-6 @3xl:ml-0">
                         {/* A handler is where a call comes in, so running it runs its Server Action and everything that action runs. */}
                         <Button
                           variant="ghost"
@@ -183,7 +191,7 @@ export function ServiceEditor({ project, element, embedded = false }: { project:
                           disabled={running || !actions.some((action) => action.id === operation.actionId)}
                           onClick={() => {
                             const action = actions.find((entry) => entry.id === operation.actionId);
-                            if (action) void startRun(project, action);
+                            if (action) void startRun(project, action, undefined, { service: element, operation });
                           }}
                         >
                           <Play className="size-4" />
@@ -220,6 +228,25 @@ export function ServiceEditor({ project, element, embedded = false }: { project:
                           onChange={(value) => update((current) => patchOperation(current, operation.id, { actionId: value }))}
                         />
                       </div>
+                      {showAccess && (
+                        <div className="space-y-1 @3xl:order-5 @3xl:space-y-0">
+                          <span className="block text-[11px] font-medium text-muted-foreground @3xl:hidden">Access</span>
+                          <button
+                            type="button"
+                            aria-label={`${operation.name} access: ${operation.allowAnonymous ? "Public" : "Protected"}`}
+                            title={operation.allowAnonymous ? "Public route (skips service authentication). Click to make Protected." : "Protected route (inherits service authentication). Click to make Public."}
+                            onClick={() => update((current) => patchOperation(current, operation.id, { allowAnonymous: !operation.allowAnonymous }))}
+                            className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                              operation.allowAnonymous
+                                ? "border-amber-500/30 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                            }`}
+                          >
+                            {operation.allowAnonymous ? <Globe className="size-3.5" /> : <Lock className="size-3.5" />}
+                            <span>{operation.allowAnonymous ? "Public" : "Protected"}</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </li>
                 ))}

@@ -90,9 +90,15 @@ func (c *Connector) Query(ctx context.Context, req projectdb.DataRequest) projec
 
 	started := time.Now()
 	maxRows := boundQueryRows(req.MaxRows)
+	args := make([]any, len(req.Params))
+	for i, p := range req.Params {
+		if p != nil {
+			args[i] = *p
+		}
+	}
 
 	if !queryReturnsRows(sqlText) {
-		res, err := queryable.ExecContext(runCtx, req.SQL)
+		res, err := queryable.ExecContext(runCtx, req.SQL, args...)
 		if err != nil {
 			return dataFail("%s", err.Error())
 		}
@@ -106,7 +112,7 @@ func (c *Connector) Query(ctx context.Context, req projectdb.DataRequest) projec
 		}
 	}
 
-	rowsCursor, err := queryable.QueryContext(runCtx, req.SQL)
+	rowsCursor, err := queryable.QueryContext(runCtx, req.SQL, args...)
 	if err != nil {
 		return dataFail("%s", err.Error())
 	}

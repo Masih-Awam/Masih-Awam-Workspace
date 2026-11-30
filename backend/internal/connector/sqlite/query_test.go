@@ -67,4 +67,28 @@ func TestSQLiteQueryExecutionAndGuardrails(t *testing.T) {
 	if !exp.OK || len(exp.Rows) == 0 {
 		t.Fatalf("expected EXPLAIN QUERY PLAN rows, got: %+v", exp)
 	}
+
+	// 5. Parameterized queries prevent SQL injection and match exact values.
+	alpha := "Alpha"
+	inj := "' OR '1'='1"
+	paramHit := c.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        `SELECT "Id", "Name" FROM "Items" WHERE "Name" = ?`,
+		Params:     []*string{&alpha},
+		ReadOnly:   true,
+	})
+	if !paramHit.OK || len(paramHit.Rows) != 1 || *paramHit.Rows[0][1] != "Alpha" {
+		t.Fatalf("expected 1 row for parameterized match, got: %+v", paramHit)
+	}
+	paramInj := c.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        `SELECT "Id", "Name" FROM "Items" WHERE "Name" = ?`,
+		Params:     []*string{&inj},
+		ReadOnly:   true,
+	})
+	if !paramInj.OK || len(paramInj.Rows) != 0 {
+		t.Fatalf("expected 0 rows for injection payload, got: %+v", paramInj)
+	}
 }

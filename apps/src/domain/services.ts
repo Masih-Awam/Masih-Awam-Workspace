@@ -72,7 +72,7 @@ export const PROTOCOLS: readonly ProtocolDef[] = [
     routeLabel: { exposed: "Path", external: "Path" },
     routePlaceholder: "/invoices",
     usesHttpMethod: true,
-    auth: ["none", "basic", "bearer", "apiKey", "cookie", "oauth2"],
+    auth: ["none", "basic", "bearer", "apiKey", "cookie", "oauth2", "jwt", "action"],
     keyPlaces: [{ id: "header", label: "Header" }, { id: "query", label: "Query parameter" }],
     headerLabel: "Header",
     cookies: true,
@@ -91,7 +91,7 @@ export const PROTOCOLS: readonly ProtocolDef[] = [
     routeLabel: { exposed: null, external: "Method" },
     routePlaceholder: "connectrpc.eliza.v1.ElizaService/Say",
     usesHttpMethod: false,
-    auth: ["none", "bearer", "apiKey", "oauth2"],
+    auth: ["none", "bearer", "apiKey", "jwt", "action", "oauth2"],
     keyPlaces: [{ id: "header", label: "Metadata" }],
     headerLabel: "Metadata",
     cookies: false,
@@ -108,7 +108,7 @@ export const PROTOCOLS: readonly ProtocolDef[] = [
     routeLabel: null,
     routePlaceholder: "",
     usesHttpMethod: false,
-    auth: ["none", "bearer", "apiKey", "oauth2"],
+    auth: ["none", "bearer", "apiKey", "jwt", "action", "oauth2"],
     keyPlaces: [{ id: "header", label: "Header" }],
     headerLabel: "Header",
     cookies: false,
@@ -125,7 +125,7 @@ export const PROTOCOLS: readonly ProtocolDef[] = [
     routeLabel: { exposed: "Path", external: "Path" },
     routePlaceholder: "/events",
     usesHttpMethod: true,
-    auth: ["none", "basic", "bearer", "apiKey", "cookie", "oauth2"],
+    auth: ["none", "basic", "bearer", "apiKey", "cookie", "oauth2", "jwt", "action"],
     keyPlaces: [{ id: "header", label: "Header" }, { id: "query", label: "Query parameter" }],
     headerLabel: "Header",
     cookies: true,
@@ -142,7 +142,7 @@ export const PROTOCOLS: readonly ProtocolDef[] = [
     routeLabel: { exposed: "Message type", external: "Message type" },
     routePlaceholder: "invoice.created",
     usesHttpMethod: false,
-    auth: ["none", "basic", "bearer", "apiKey", "cookie"],
+    auth: ["none", "basic", "bearer", "apiKey", "cookie", "jwt", "action"],
     keyPlaces: [{ id: "header", label: "Header" }, { id: "query", label: "Query parameter" }],
     headerLabel: "Header",
     cookies: true,
@@ -329,7 +329,9 @@ export function defaultAuth(): ServiceAuth {
  */
 export function authTypesFor(protocol: ServiceProtocol, exposed: boolean): readonly ServiceAuthType[] {
   const types = protocolOf(protocol).auth;
-  return exposed ? types.filter((type) => type !== "oauth2") : types;
+  return exposed
+    ? types.filter((type) => type !== "oauth2")
+    : types.filter((type) => type !== "jwt" && type !== "action");
 }
 
 /** The credentials each way of signing in asks for, in the order they are shown. */
@@ -340,6 +342,8 @@ export const AUTH_SLOTS: Record<ServiceAuthType, readonly CredentialSlot[]> = {
   apiKey: ["key"],
   cookie: ["cookie"],
   oauth2: ["clientId", "clientSecret"],
+  jwt: ["signingSecret"],
+  action: [],
 };
 
 export const SLOT_LABELS: Record<CredentialSlot, string> = {
@@ -350,12 +354,22 @@ export const SLOT_LABELS: Record<CredentialSlot, string> = {
   cookie: "Cookie value",
   clientId: "Client ID",
   clientSecret: "Client secret",
+  signingSecret: "Signing secret",
 };
 
 /** What a way of signing in is called for a protocol: a broker takes a username and password, not "Basic". */
 export function authLabel(type: ServiceAuthType, protocol: ServiceProtocol): string {
   if (type === "basic") return protocol === "mqtt" || protocol === "amqp" ? "Username and password" : "Basic";
-  return { none: "None", basic: "Basic", bearer: "Bearer token", apiKey: "API key", cookie: "Cookie", oauth2: "OAuth 2.0 (client credentials)" }[type];
+  return {
+    none: "None",
+    basic: "Basic",
+    bearer: "Bearer token",
+    apiKey: "API key",
+    cookie: "Cookie",
+    oauth2: "OAuth 2.0 (client credentials)",
+    jwt: "JWT Bearer",
+    action: "Auth Action (Session / Custom)",
+  }[type];
 }
 
 /** Starts a way of signing in with nothing filled in, since each takes different credentials. */
@@ -370,7 +384,13 @@ export function setSecret(auth: ServiceAuth, slot: CredentialSlot, environmentId
 }
 
 /** What is missing or wrong in how a service signs in. Secrets are Environment variables that must exist. */
-export function authProblems(auth: ServiceAuth, protocol: ServiceProtocol, environmentIds: ReadonlySet<string>, exposed = false): string[] {
+export function authProblems(
+  auth: ServiceAuth,
+  protocol: ServiceProtocol,
+  environmentIds: ReadonlySet<string>,
+  exposed = false,
+  actionIds?: ReadonlySet<string>,
+): string[] {
   const def = protocolOf(protocol);
   if (!authTypesFor(protocol, exposed).includes(auth.type)) return [`cannot ${exposed ? "ask callers to sign in" : "sign in"} with ${authLabel(auth.type, protocol)} over ${def.label}.`];
   const problems: string[] = [];
@@ -378,6 +398,10 @@ export function authProblems(auth: ServiceAuth, protocol: ServiceProtocol, envir
     const id = auth.secrets[slot];
     if (!id) problems.push(`needs an Environment variable for the ${SLOT_LABELS[slot].toLowerCase()}.`);
     else if (!environmentIds.has(id)) problems.push(`takes its ${SLOT_LABELS[slot].toLowerCase()} from an Environment variable that no longer exists.`);
+  }
+  if (auth.type === "action") {
+    if (!auth.authActionId) problems.push("needs a Server Action to verify callers.");
+    else if (actionIds && !actionIds.has(auth.authActionId)) problems.push("uses an Auth Action that no longer exists.");
   }
   if (auth.type === "apiKey") {
     if (!/^[A-Za-z0-9_.-]+$/.test(auth.keyName.trim())) problems.push("needs a name for the API key, such as X-API-Key, with no spaces.");

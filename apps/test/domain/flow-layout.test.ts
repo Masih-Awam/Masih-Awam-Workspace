@@ -139,5 +139,60 @@ describe("autoLayoutFlow", () => {
     cyclic = connect(cyclic, check.id, "false", end.id);
     const tidiedCycle = autoLayoutFlow(cyclic, 20);
     expect(tidiedCycle.nodes).toHaveLength(3);
+
+    // 4. ForEach loop with inner If + skip-layer done -> End (FindInviteByHash topology) produces 0 layout warnings
+    const findInvite: RepositoryActionElement = {
+      id: "repo-find-invite",
+      kind: "repositoryAction",
+      name: "FindInviteByHash",
+      inputs: [],
+      outputs: [],
+      locals: [],
+      nodes: [
+        { id: "start", type: "start", name: "Start", x: 100, y: 40, props: {}, assignments: [] },
+        { id: "list", type: "entityAction", name: "FindInviteByHash1", x: 100, y: 120, props: { action: "List" }, assignments: [] },
+        { id: "loop", type: "forEach", name: "ForEachToken", x: 100, y: 200, props: {}, assignments: [] },
+        { id: "match", type: "if", name: "MatchesHash", x: 100, y: 280, props: { condition: "True" }, assignments: [] },
+        { id: "found", type: "assign", name: "SetFoundToken", x: 100, y: 360, props: {}, assignments: [] },
+        { id: "end", type: "end", name: "End", x: 100, y: 440, props: {}, assignments: [] },
+        { id: "ex", type: "exceptionHandler", name: "AllExceptions", x: 300, y: 40, props: {}, assignments: [] },
+        { id: "raise", type: "raiseException", name: "RaiseError", x: 300, y: 120, props: {}, assignments: [] },
+      ],
+      edges: [
+        { id: "e1", from: "start", to: "list", port: "out" },
+        { id: "e2", from: "list", to: "loop", port: "out" },
+        { id: "e3", from: "loop", to: "match", port: "each" },
+        { id: "e4", from: "match", to: "found", port: "true" },
+        { id: "e5", from: "found", to: "end", port: "out" },
+        { id: "e6", from: "match", to: "loop", port: "false" },
+        { id: "e7", from: "loop", to: "end", port: "done" },
+        { id: "e8", from: "ex", to: "raise", port: "out" },
+      ],
+    };
+    const tidiedInvite = autoLayoutFlow(findInvite, 24);
+    expect(findFlowLayoutIssues(tidiedInvite)).toEqual([]);
+
+    // 5. Simple ForEach -> each -> Assign -> ForEach, done -> End produces 0 layout warnings
+    const simpleLoop: RepositoryActionElement = {
+      id: "repo-simple-loop",
+      kind: "repositoryAction",
+      name: "SimpleLoop",
+      inputs: [],
+      outputs: [],
+      locals: [],
+      nodes: [
+        { id: "s", type: "start", name: "Start", x: 100, y: 40, props: {}, assignments: [] },
+        { id: "l", type: "forEach", name: "Loop", x: 100, y: 120, props: {}, assignments: [] },
+        { id: "a", type: "assign", name: "Step", x: 100, y: 200, props: {}, assignments: [] },
+        { id: "e", type: "end", name: "End", x: 100, y: 280, props: {}, assignments: [] },
+      ],
+      edges: [
+        { id: "e1", from: "s", to: "l", port: "out" },
+        { id: "e2", from: "l", to: "a", port: "each" },
+        { id: "e3", from: "a", to: "l", port: "out" },
+        { id: "e4", from: "l", to: "e", port: "done" },
+      ],
+    };
+    expect(findFlowLayoutIssues(autoLayoutFlow(simpleLoop, 24))).toEqual([]);
   });
 });
