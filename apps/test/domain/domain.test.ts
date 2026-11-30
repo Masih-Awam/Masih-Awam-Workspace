@@ -532,10 +532,10 @@ describe("services in several protocols", () => {
     const service = external();
     expect(service.nodes.map((n) => n.type)).toEqual(["start", "end", "exceptionHandler", "raiseException"]);
     expect(nodesFor("externalService").map((def) => def.label)).toEqual(expect.arrayContaining(["REST", "gRPC", "MCP", "HTTP Stream", "WebSocket", "MQTT", "AMQP", "End"]));
-    // The same nodes as a Repository Action, except the one that reaches a table.
+    // The same nodes as a Repository Action, except the ones that reach a table/database.
     const reach = (kind: "repositoryAction" | "externalService") => nodesFor(kind).filter((def) => !def.protocol).map((def) => def.type).sort();
-    expect(reach("externalService")).toEqual(reach("repositoryAction").filter((type) => type !== "entityAction"));
-    expect(nodesFor("externalService").some((def) => def.type === "entityAction")).toBe(false);
+    expect(reach("externalService")).toEqual(reach("repositoryAction").filter((type) => type !== "entityAction" && type !== "aggregate" && type !== "sql"));
+    expect(nodesFor("externalService").some((def) => def.type === "entityAction" || def.type === "aggregate" || def.type === "sql")).toBe(false);
     expect(nodesFor("repositoryAction").some((def) => def.protocol)).toBe(false);
     expect(newServiceFlow("grpc").nodes.map((n) => n.type)).toEqual(["start", "grpcService", "end", "exceptionHandler", "raiseException"]);
   });

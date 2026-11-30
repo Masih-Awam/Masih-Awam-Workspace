@@ -50,7 +50,21 @@ export function flowExitPoint(node: FlowNode, port: string): Point {
   };
 }
 
-/** Computes the outer vertical lane X coordinate for an upward/same-row back-edge so it clears all nodes. */
+function reachableSet(action: Flow, startId: string): Set<string> {
+  const visited = new Set<string>();
+  const queue = [startId];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    for (const e of action.edges) {
+      if (e.from === id && !visited.has(e.to)) queue.push(e.to);
+    }
+  }
+  return visited;
+}
+
+/** Computes the outer vertical lane X coordinate for an upward/same-row edge so cycle back-edges clear loop bodies. */
 export function backEdgeCenterX(
   action: Flow,
   edge: FlowEdge,
@@ -67,11 +81,22 @@ export function backEdgeCenterX(
   const end: Point = { x: target.x + NODE_WIDTH / 2, y: target.y };
   if (end.y >= start.y + 8) return undefined;
 
+  const component = reachableSet(action, edge.to);
+  if (!component.has(edge.from)) {
+    // Non-cycle upward edge (e.g. side exception column): keep midpoint gap when separated, else swing right of both
+    if (targetRect.x > sourceRect.x + sourceRect.width || sourceRect.x > targetRect.x + targetRect.width) {
+      return undefined;
+    }
+    return Math.max(sourceRect.x + sourceRect.width, targetRect.x + targetRect.width) + 24;
+  }
+
   const spanTop = Math.min(targetRect.y, sourceRect.y) - 24;
   const spanBottom = Math.max(targetRect.y + targetRect.height, sourceRect.y + sourceRect.height) + 24;
   let minLeft = Math.min(sourceRect.x, targetRect.x);
   let maxRight = Math.max(sourceRect.x + sourceRect.width, targetRect.x + targetRect.width);
-  for (const rect of rects.values()) {
+  for (const id of component) {
+    const rect = rects.get(id);
+    if (!rect) continue;
     if (rect.y + rect.height >= spanTop && rect.y <= spanBottom) {
       if (rect.x < minLeft) minLeft = rect.x;
       if (rect.x + rect.width > maxRight) maxRight = rect.x + rect.width;
@@ -122,7 +147,17 @@ export function flowEdgePoints(
 
   const dropY = start.y + 20;
   const approachY = end.y - 20;
-  const midX = backEdgeCenterX(action, edge, rects) ?? Math.max(sourceRect.x + sourceRect.width, targetRect.x + targetRect.width) + 28;
+  const overrideX = backEdgeCenterX(action, edge, rects);
+  let midX: number;
+  if (overrideX !== undefined) {
+    midX = overrideX;
+  } else if (targetRect.x > sourceRect.x + sourceRect.width) {
+    midX = (sourceRect.x + sourceRect.width + targetRect.x) / 2;
+  } else if (sourceRect.x > targetRect.x + targetRect.width) {
+    midX = (targetRect.x + targetRect.width + sourceRect.x) / 2;
+  } else {
+    midX = Math.max(sourceRect.x + sourceRect.width, targetRect.x + targetRect.width) + 24;
+  }
   return [
     start,
     { x: start.x, y: dropY },

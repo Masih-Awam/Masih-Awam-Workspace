@@ -155,17 +155,26 @@ describe("runFlow Aggregate and SQL execution", () => {
       id: "repo-agg",
       kind: "repositoryAction",
       name: "FindUser",
-      inputs: [{ id: "in-email", name: "Email", dataType: "text" }],
+      inputs: [],
       outputs: [{ id: "out-count", name: "Count", dataType: "integer" }],
-      locals: [],
+      locals: [{ id: "loc-email", name: "Email", dataType: "text" }],
       nodes: [
         { id: "s", type: "start", name: "Start", x: 100, y: 40, props: {}, assignments: [] },
+        {
+          id: "set",
+          type: "assign",
+          name: "SetEmail",
+          x: 100,
+          y: 120,
+          props: {},
+          assignments: [{ id: "s1", variableId: "loc-email", value: '"admin@erp.local"' }],
+        },
         {
           id: "agg",
           type: "aggregate",
           name: "QueryUser",
           x: 100,
-          y: 120,
+          y: 220,
           props: {
             entityId: user.id,
             filters: JSON.stringify([{ id: "f1", column: "Email", op: "ILIKE", valueExpr: "Email" }]),
@@ -178,7 +187,7 @@ describe("runFlow Aggregate and SQL execution", () => {
           type: "sql",
           name: "RawCount",
           x: 100,
-          y: 220,
+          y: 320,
           props: {
             entityId: user.id,
             sql: 'SELECT COUNT(*) AS total FROM "auth"."User" WHERE "Email" = @email',
@@ -192,14 +201,15 @@ describe("runFlow Aggregate and SQL execution", () => {
           type: "assign",
           name: "AssignOut",
           x: 100,
-          y: 320,
+          y: 420,
           props: {},
           assignments: [{ id: "a1", variableId: "out-count", value: "QueryUser.Count" }],
         },
-        { id: "e", type: "end", name: "End", x: 100, y: 420, props: {}, assignments: [] },
+        { id: "e", type: "end", name: "End", x: 100, y: 520, props: {}, assignments: [] },
       ],
       edges: [
-        { id: "e1", from: "s", to: "agg", port: "out" },
+        { id: "e1", from: "s", to: "set", port: "out" },
+        { id: "e1b", from: "set", to: "agg", port: "out" },
         { id: "e2", from: "agg", to: "sql", port: "out" },
         { id: "e3", from: "sql", to: "a", port: "out" },
         { id: "e4", from: "a", to: "e", port: "out" },
@@ -209,7 +219,6 @@ describe("runFlow Aggregate and SQL execution", () => {
 
     const calls: QueryExecutionRequest[] = [];
     const ok = await runFlow(project, repo, {
-      inputs: { Email: "admin@erp.local" },
       onLine: () => {},
       runQuery: async (req) => {
         calls.push(req);
