@@ -177,10 +177,6 @@ func (c *Connector) dial(ctx context.Context, req projectdb.Request, multiStatem
 }
 
 func describeMySQLError(err error, host string, port int) string {
-	var netErr net.Error
-	if errors.As(err, &netErr) && netErr.Timeout() {
-		return fmt.Sprintf("Timed out connecting to %s:%d.", host, port)
-	}
 	var myErr *mysqldriver.MySQLError
 	if errors.As(err, &myErr) {
 		switch myErr.Number {
@@ -191,10 +187,15 @@ func describeMySQLError(err error, host string, port int) string {
 		}
 		return fmt.Sprintf("Database error (%d): %s", myErr.Number, strings.TrimSpace(myErr.Message))
 	}
-	if strings.Contains(strings.ToLower(err.Error()), "connection refused") {
-		return fmt.Sprintf("Connection refused at %s:%d.", host, port)
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return fmt.Sprintf("Connection to database server at %s:%d timed out. Make sure the server is running and accessible on the network.", host, port)
 	}
-	return "Could not connect to the database server."
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) || errors.As(err, &netErr) || strings.Contains(strings.ToLower(err.Error()), "connection refused") {
+		return fmt.Sprintf("Cannot reach database server at %s:%d. Make sure the server is running and accessible on the network.", host, port)
+	}
+	return "Unable to connect to the database server. Check your connection settings and try again."
 }
 
 // Test connects and reads the server version.

@@ -204,7 +204,7 @@ export function StudioPage() {
               >
                 <AlertCircle className="mt-0.5 size-4 shrink-0" />
                 <span className="min-w-0 break-words">
-                  {dbCheck.errorMessage ?? "Could not connect to the database server."}
+                  {dbCheck.errorMessage ?? "Cannot reach the database server. Make sure the server is running and accessible on the network."}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">

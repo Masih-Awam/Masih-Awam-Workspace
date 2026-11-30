@@ -198,18 +198,15 @@ func describePgError(err error, host string, port int) string {
 	case errors.As(err, &hostErr):
 		return "The server certificate does not match the host name."
 	case errors.Is(err, context.DeadlineExceeded):
-		return fmt.Sprintf("Timed out connecting to %s:%d.", host, port)
+		return fmt.Sprintf("Connection to database server at %s:%d timed out. Make sure the server is running and accessible on the network.", host, port)
 	}
 	var netErr net.Error
 	var dnsErr *net.DNSError
-	switch {
-	case errors.As(err, &dnsErr):
-		return fmt.Sprintf("Cannot find %q on the network.", host)
-	case errors.As(err, &netErr):
-		return fmt.Sprintf("Cannot reach %s:%d. Check the host, the port and that the server is on the same network.", host, port)
+	if errors.As(err, &dnsErr) || errors.As(err, &netErr) {
+		return fmt.Sprintf("Cannot reach database server at %s:%d. Make sure the server is running and accessible on the network.", host, port)
 	}
 	if strings.Contains(strings.ToLower(err.Error()), "tls") || strings.Contains(strings.ToLower(err.Error()), "ssl") {
 		return "The encryption settings do not match what the server supports."
 	}
-	return "Could not connect with these settings."
+	return "Unable to connect to the database server. Check your connection settings and try again."
 }

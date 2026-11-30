@@ -94,7 +94,7 @@ export const useMigrationsStore = create<MigrationsState>()((set) => ({
       return { ok: true };
     }
     const message =
-      (!res.ok ? res.message : res.outcome.message) || "Cannot connect to the project's database.";
+      (!res.ok ? res.message : res.outcome.message) || "Cannot reach the database server. Make sure the server is running and accessible on the network.";
     set({
       publishCheck: {
         projectId: project.id,
@@ -125,7 +125,7 @@ export const useMigrationsStore = create<MigrationsState>()((set) => ({
             serverHasChanges: true,
             serverChangeCount: 0,
             checkedSignature: signature,
-            errorMessage: outcome.message || "Cannot connect to the project's database.",
+            errorMessage: outcome.message || "Cannot reach the database server. Make sure the server is running and accessible on the network.",
           },
     });
   },
