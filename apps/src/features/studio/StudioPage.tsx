@@ -9,7 +9,7 @@ import { connectionSummary } from "@/domain/database";
 import { simulatePublish } from "@/domain/publish";
 import { databaseConnectionKey, databaseSchemaSignature, projectPublishSignature, resolvePublishButtonState } from "@/domain/publish-state";
 import { techLabel } from "@/domain/project";
-import { tabsFor } from "@/domain/tree";
+import { hasToolbox, tabsFor } from "@/domain/tree";
 import { validateProject } from "@/domain/validate";
 import { isUiElement } from "@/domain/model";
 import { useLayout } from "@/lib/use-layout";
@@ -24,7 +24,7 @@ import { EditorArea } from "./shell/EditorArea";
 import { SideTreePanel } from "./shell/SideTreePanel";
 import { PropertiesPanel } from "./shell/PropertiesPanel";
 import { PublishDialog } from "./shell/PublishDialog";
-import { hasToolbox, Toolbox } from "./shell/Toolbox";
+import { Toolbox } from "./shell/Toolbox";
 import { TopBar } from "./shell/TopBar";
 import { StudioMobile } from "./StudioMobile";
 

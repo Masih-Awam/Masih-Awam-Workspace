@@ -1,9 +1,14 @@
 import type { ElementVariant } from "./factories";
-import { VARIABLE_TITLES, type ElementKind } from "./model";
+import { VARIABLE_TITLES, isFlowElement, isUiElement, type ElementKind, type ModelElement } from "./model";
 import { COMPONENT_BASES, WIDGET_DEFS } from "./widgets";
 import type { ProjectKind } from "./project";
 
 export type StudioTab = "handlers" | "interface" | "logic" | "repository" | "data";
+
+/** True when the active element offers a dedicated left Toolbox (flows, UI screens/blocks, SQL queries). */
+export function hasToolbox(element: ModelElement | null): boolean {
+  return element !== null && (isFlowElement(element) || isUiElement(element) || element.kind === "sqlQuery");
+}
 
 export const TAB_LABELS: Record<StudioTab, string> = {
   handlers: "Handlers",
