@@ -181,8 +181,8 @@ describe("runFlow Table Action execution", () => {
       layer: "repository",
       name: "GradeInput",
       attributes: [
-        { id: "a1", name: "Code", dataType: "text", mandatory: true, length: 20, defaultValue: '"G5"', autoNumber: false, deleteRule: "protect", unique: false },
-        { id: "a2", name: "Name", dataType: "text", mandatory: true, length: 50, defaultValue: '"Principal"', autoNumber: false, deleteRule: "protect", unique: false },
+        { id: "a1", name: "Code", dataType: "text" },
+        { id: "a2", name: "Name", dataType: "text" },
       ],
     };
     backend.elements.push(payloadStruct);
