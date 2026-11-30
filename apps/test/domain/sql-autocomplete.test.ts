@@ -109,7 +109,7 @@ describe("sql-autocomplete (zero-LLM)", () => {
     const res = computeSqlSuggestions(sql, sql.length, catalog, "sales");
     const fkItems = res?.items.filter((i) => i.type === "snippet") ?? [];
     expect(fkItems.map((i) => i.apply)).toContain(
-      '"master"."Customer" c ON c."Id" = so."CustomerId"',
+      '"master"."Customer" cu ON cu."Id" = so."CustomerId"',
     );
     expect(fkItems.map((i) => i.apply)).toContain(
       '"sales"."SalesOrderLine" sol ON sol."SalesOrderId" = so."Id"',
@@ -154,7 +154,7 @@ describe("sql-autocomplete (zero-LLM)", () => {
       catalog,
       false,
     );
-    expect(joinDrop.insert).toBe('\nJOIN "master"."Customer" c ON c."Id" = so."CustomerId"');
+    expect(joinDrop.insert).toBe('\nJOIN "master"."Customer" cu ON cu."Id" = so."CustomerId"');
 
     // 3. Shift+Drop table -> raw qualified identifier
     const shiftDrop = resolveSqlDropInsert(
