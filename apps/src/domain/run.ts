@@ -1,6 +1,7 @@
 import { HTTP_STATUSES, forbidsBody, needsLocation, readValidationErrors, supportsValidationErrors, validValidationErrors } from "./http-status";
 import { asText, evaluate, truthy, type Scope } from "./expression";
 import { entityActions } from "./attributes";
+import { isCryptoOperation, isPasswordAlgorithm, type CryptoExecutor, type CryptoOperation, type CryptoRequest } from "./crypto";
 import { entitySchema } from "./database";
 import { cookieProblems, readCookies, setCookieHeader } from "./cookies";
 import { formatSeconds, laterProblems, laterWaitSeconds, nextAttempt, readLater } from "./later";
@@ -81,6 +82,8 @@ export interface RunOptions {
   state?: Map<string, unknown>;
   /** Executes a Table Action against a real or mocked database. */
   runEntityAction?: EntityActionExecutor;
+  /** Executes a Crypto node operation (password hashing, token generation, JWT signing/verifying). */
+  runCrypto?: CryptoExecutor;
 }
 
 class SimulatedResponse extends Error {
@@ -574,6 +577,91 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             const granted = assignedRoles.has(role.id);
             emit("info", `${node.name}: the caller ${granted ? "has" : "does not have"} the ${role.name} role`, depth);
             next = target(node, granted ? "granted" : "denied");
+            break;
+          }
+          case "crypto": {
+            if (!options.runCrypto) {
+              throw new RunError(`${node.name}: Crypto operations require the backend runner.`);
+            }
+            const op = node.props.operation?.trim() ?? "";
+            if (!isCryptoOperation(op)) {
+              throw new RunError(`${node.name}: choose a Crypto operation before running.`);
+            }
+            const kind = op as CryptoOperation;
+            const request: CryptoRequest = { operation: kind, signal: options.signal };
+
+            const resolveSecret = () => {
+              const envId = node.props.secretEnvId?.trim() ?? "";
+              const found = project.elements.find((element) => element.kind === "siteProperty" && element.id === envId) as VariableElement | undefined;
+              if (!found || !found.value) {
+                throw new RunError(`${node.name}: configure a non-empty Environment variable for the JWT secret.`);
+              }
+              return found.value;
+            };
+
+            if (kind === "HashPassword") {
+              const alg = node.props.algorithm?.trim() || "argon2id";
+              if (!isPasswordAlgorithm(alg)) throw new RunError(`${node.name}: unsupported password algorithm "${alg}".`);
+              const rawInput = withContext(node, () => evalText(node, "input"));
+              if (!rawInput) throw new RunError(`${node.name}: password input cannot be empty.`);
+              request.algorithm = alg;
+              request.input = rawInput;
+            } else if (kind === "VerifyPassword") {
+              const rawInput = withContext(node, () => evalText(node, "input"));
+              const storedHash = withContext(node, () => evalText(node, "hash"));
+              request.input = rawInput;
+              request.hash = storedHash;
+            } else if (kind === "GenerateToken") {
+              request.bytes = 32;
+            } else if (kind === "HashToken") {
+              const rawInput = withContext(node, () => evalText(node, "input"));
+              if (!rawInput) throw new RunError(`${node.name}: token input cannot be empty.`);
+              request.input = rawInput;
+            } else if (kind === "SignJWT") {
+              request.payload = withContext(node, () => evalValues(node.props.input, scope, node.name));
+              request.secret = resolveSecret();
+              if (node.props.expiresIn?.trim()) {
+                const exp = Number(node.props.expiresIn.trim());
+                if (!Number.isFinite(exp) || exp <= 0) throw new RunError(`${node.name}: Expires in (s) must be a positive number.`);
+                request.expiresIn = Math.trunc(exp);
+              }
+            } else if (kind === "VerifyJWT") {
+              request.input = withContext(node, () => evalText(node, "input"));
+              request.secret = resolveSecret();
+            }
+
+            const res = await options.runCrypto(request);
+            if (options.signal?.aborted) throw new RunError("Stopped by user.");
+            if (!res.ok) throw new RunError(`${node.name}: ${res.message}`);
+
+            switch (kind) {
+              case "HashPassword":
+                scope.set(`${node.name}.Hash`, res.hash ?? "");
+                emit("info", `${node.name}: HashPassword (${request.algorithm}) -> [redacted input]`, depth);
+                break;
+              case "VerifyPassword":
+                scope.set(`${node.name}.Valid`, Boolean(res.valid));
+                emit("info", `${node.name}: VerifyPassword -> ${Boolean(res.valid)}`, depth);
+                break;
+              case "GenerateToken":
+                scope.set(`${node.name}.Token`, res.token ?? "");
+                emit("info", `${node.name}: GenerateToken -> [32-byte token]`, depth);
+                break;
+              case "HashToken":
+                scope.set(`${node.name}.Hash`, res.hash ?? "");
+                emit("info", `${node.name}: HashToken (SHA-256) -> ${res.hash ?? ""}`, depth);
+                break;
+              case "SignJWT":
+                scope.set(`${node.name}.Token`, res.token ?? "");
+                emit("info", `${node.name}: SignJWT (HS256) -> [signed JWT]`, depth);
+                break;
+              case "VerifyJWT":
+                scope.set(`${node.name}.Valid`, Boolean(res.valid));
+                scope.set(`${node.name}.Payload`, res.payload ?? null);
+                emit("info", `${node.name}: VerifyJWT (HS256) -> valid=${Boolean(res.valid)}`, depth, res.payload ? JSON.stringify(res.payload, null, 2) : undefined);
+                break;
+            }
+            next = target(node, "out");
             break;
           }
           case "forEach": {

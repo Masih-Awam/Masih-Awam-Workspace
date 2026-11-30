@@ -1,5 +1,6 @@
 import { HTTP_STATUSES, needsLocation, readValidationErrors, supportsValidationErrors, validValidationErrors } from "./http-status";
 import { entityActions } from "./attributes";
+import { isCryptoOperation, isPasswordAlgorithm } from "./crypto";
 import { isLogSeverity, readLogAttributes, validLogAttributes } from "./flow-telemetry";
 import { validateDefaultValue } from "./default-value";
 import { NODE_DEFS, actionCalls, callsReach, isServiceNode, portsOf, reachableNodeIds, readCases } from "./flow";
@@ -378,6 +379,33 @@ const flowRule: Rule = (element, context) => {
     }
     if (node.type === "checkRole" && !context.elements.some((element) => element.kind === "role" && element.id === node.props.roleId)) {
       issues.push(nodeError(action, node.id, "role", `${where} needs a role to check.`));
+    }
+    if (node.type === "crypto") {
+      const op = node.props.operation ?? "";
+      if (!isCryptoOperation(op)) {
+        issues.push(nodeError(action, node.id, "crypto-op", `${where} needs a crypto operation.`));
+      } else {
+        if (op === "HashPassword" && node.props.algorithm && !isPasswordAlgorithm(node.props.algorithm)) {
+          issues.push(nodeError(action, node.id, "crypto-alg", `${where} has an unsupported password hashing algorithm.`));
+        }
+        if (op !== "GenerateToken" && !node.props.input?.trim()) {
+          issues.push(nodeError(action, node.id, "crypto-input", `${where} needs an input value.`));
+        }
+        if (op === "VerifyPassword" && !node.props.hash?.trim()) {
+          issues.push(nodeError(action, node.id, "crypto-hash", `${where} needs the stored password hash to verify against.`));
+        }
+        if (op === "SignJWT" || op === "VerifyJWT") {
+          const envId = node.props.secretEnvId ?? "";
+          if (!envId || !context.environmentIds.has(envId)) {
+            issues.push(nodeError(action, node.id, "crypto-secret", `${where} needs an Environment variable for the JWT signing secret.`));
+          }
+        }
+        if (op === "SignJWT" && node.props.expiresIn?.trim()) {
+          if (!/^\d+$/.test(node.props.expiresIn.trim()) || Number(node.props.expiresIn.trim()) <= 0) {
+            issues.push(nodeError(action, node.id, "crypto-exp", `${where} needs Expires in (s) to be a positive whole number.`));
+          }
+        }
+      }
     }
     if (node.type === "runRepositoryAction") {
       const target = node.props.actionId;

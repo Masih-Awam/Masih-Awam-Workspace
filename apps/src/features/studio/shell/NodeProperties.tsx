@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { statusesIn, needsLocation, forbidsBody, readValidationErrors, supportsValidationErrors } from "@/domain/http-status";
 import { ENTITY_ACTIONS, entityActions } from "@/domain/attributes";
+import { CRYPTO_OPERATIONS, PASSWORD_ALGORITHMS } from "@/domain/crypto";
 import { SAME_SITE, newCookie, readCookies, type ResponseCookie, type SameSite } from "@/domain/cookies";
 import { scopeFor } from "@/domain/expression-catalog";
 import { BACKOFFS, describeLater, laterSetting, type LaterKey } from "@/domain/later";
@@ -212,6 +213,36 @@ export function NodeProperties({ project, action, node }: Props) {
         );
       case "screen":
         return <PickOne label={field.label} value={value} options={ofKind("screen")} placeholder="Select screen" onChange={set} />;
+      case "cryptoOperation":
+        return (
+          <PickOne
+            label={field.label}
+            value={value}
+            options={CRYPTO_OPERATIONS.map((op) => ({ id: op, name: op }))}
+            placeholder="Select operation"
+            onChange={set}
+          />
+        );
+      case "cryptoAlgorithm":
+        return (
+          <PickOne
+            label={field.label}
+            value={value || "argon2id"}
+            options={PASSWORD_ALGORITHMS.map((alg) => ({ id: alg, name: alg === "argon2id" ? "Argon2id (OWASP)" : "Bcrypt (cost 12)" }))}
+            placeholder="Argon2id (OWASP)"
+            onChange={set}
+          />
+        );
+      case "environment":
+        return (
+          <PickOne
+            label={field.label}
+            value={value}
+            options={ofKind("siteProperty")}
+            placeholder="Select Environment variable"
+            onChange={set}
+          />
+        );
       case "blockEvent": {
         const block = owningBlock(action, project.elements);
         return <PickOne label={field.label} value={value} options={block?.events ?? []} placeholder={block ? "Select event" : "Only in an action of a block"} onChange={set} />;
@@ -437,6 +468,15 @@ export function NodeProperties({ project, action, node }: Props) {
     if (node.type === "runLater" && field.key === "maxWait") return laterSetting(node.props, "backoff") === "exponential";
     if (node.type === "httpResponse" && field.key === "location") return needsLocation(Number(node.props.status));
     if (node.type === "httpResponse" && field.key === "body") return !forbidsBody(Number(node.props.status));
+    if (node.type === "crypto") {
+      const op = node.props.operation ?? "";
+      if (field.key === "algorithm") return op === "HashPassword";
+      if (field.key === "input") return op !== "" && op !== "GenerateToken";
+      if (field.key === "hash") return op === "VerifyPassword";
+      if (field.key === "secretEnvId") return op === "SignJWT" || op === "VerifyJWT";
+      if (field.key === "expiresIn") return op === "SignJWT";
+      return true;
+    }
     if (node.type !== "entityAction" || (field.key !== "filter" && field.key !== "values")) return true;
     const selected = node.props.action ?? "";
     if (field.key === "filter") return ["List", "Get", "GetForUpdate", "Update", "Delete", "Restore", "DeletePermanently"].includes(selected);

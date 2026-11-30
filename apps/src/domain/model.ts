@@ -183,6 +183,7 @@ export type NodeType =
   | "navigate"
   | "feedbackMessage"
   | "checkRole"
+  | "crypto"
   | "callExternalService"
   | "entityAction"
   | "raiseException"

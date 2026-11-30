@@ -125,6 +125,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Post("/api/login", s.sameOriginJSON, loginLimit, s.apiLogin)
 	app.Post("/api/logout", s.sameOriginJSON, s.apiLogout)
 	app.Get("/api/me", s.apiMe)
+	app.Post("/api/crypto", s.sameOriginJSON, byIP(opt.DataLimit), s.cryptoOp)
 	app.Get("/api/connectors", s.connectors)
 	app.Post("/api/connectors/:engine/install", s.sameOriginJSON, s.connectorInstall)
 	app.Post("/api/connectors/:engine/skip", s.sameOriginJSON, s.connectorSkip)

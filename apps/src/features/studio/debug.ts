@@ -1,3 +1,4 @@
+import { executeCrypto } from "@/adapters/crypto-executor";
 import { executeEntityAction } from "@/adapters/entity-action-executor";
 import type { FlowTelemetry } from "@/domain/flow-telemetry";
 import { isUiElement, type FlowElement, type UiElement } from "@/domain/model";
@@ -35,7 +36,7 @@ export async function startRun(project: Project, action: FlowElement | UiElement
       studio.pushDebugLine({ level: "info", text: "OpenTelemetry could not start. Check the OTLP endpoint configuration.", depth: 0 });
       return undefined;
     });
-    const options = { onLine: studio.pushDebugLine, signal: running.signal, operationId, telemetry: exporter, roleIds: role ? [role.id] : [], projects: useProjectsStore.getState().projects, runEntityAction: executeEntityAction };
+    const options = { onLine: studio.pushDebugLine, signal: running.signal, operationId, telemetry: exporter, roleIds: role ? [role.id] : [], projects: useProjectsStore.getState().projects, runEntityAction: executeEntityAction, runCrypto: executeCrypto };
     // A screen or block runs what its lifecycle events run, in order; anything else is a flow.
     if (isUiElement(action)) await runLifecycle(project, action, options);
     else await runFlow(project, action, options);

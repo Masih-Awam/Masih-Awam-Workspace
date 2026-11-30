@@ -53,6 +53,9 @@ type FieldKind =
   | "externalOperation"
   | "entity"
   | "entityAction"
+  | "cryptoOperation"
+  | "cryptoAlgorithm"
+  | "environment"
   /** A parameter or local variable the node reads, or one it writes into (never an input). */
   | "readVariable"
   | "writeVariable"
@@ -338,6 +341,23 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     hasInput: true,
     // Branches on whether whoever called the action has the role. The debugger's "Run as" says who that is.
     fields: [{ key: "roleId", label: "Role", kind: "role" }],
+    inPalette: true,
+    layers: LOGIC_ONLY,
+  },
+  crypto: {
+    type: "crypto",
+    label: "Crypto",
+    group: "Logic",
+    ports: ["out"],
+    hasInput: true,
+    fields: [
+      { key: "operation", label: "Operation", kind: "cryptoOperation" },
+      { key: "algorithm", label: "Algorithm", kind: "cryptoAlgorithm" },
+      { key: "input", label: "Input", kind: "expression" },
+      { key: "hash", label: "Stored hash", kind: "expression" },
+      { key: "secretEnvId", label: "Secret", kind: "environment" },
+      { key: "expiresIn", label: "Expires in (s)", kind: "text" },
+    ],
     inPalette: true,
     layers: LOGIC_ONLY,
   },
@@ -956,6 +976,14 @@ export function describeNode(node: FlowNode, elements: readonly ModelElement[], 
       const role = nameOf(node.props.roleId);
       return role ? `Has role ${role}?` : "Which role?";
     }
+    case "crypto": {
+      const op = node.props.operation;
+      if (!op) return "";
+      if (op === "HashPassword") return `HashPassword (${node.props.algorithm || "argon2id"})`;
+      if (op === "HashToken") return "HashToken (SHA-256)";
+      if (op === "SignJWT" || op === "VerifyJWT") return `${op} (HS256)`;
+      return op;
+    }
     case "callExternalService": {
       const service = elements.find((element) => element.id === node.props.serviceId);
       const operation = service && "operations" in service ? service.operations.find((entry) => entry.id === node.props.operationId) : undefined;
@@ -1039,6 +1067,23 @@ export function nodeOutputs(action: Pick<FlowElement, "nodes" | "edges">, nodeId
         case "Restore":
         case "DeletePermanently":
           return [result("Id", "text")];
+        default:
+          return [];
+      }
+    }
+    if (node.type === "crypto") {
+      switch (node.props.operation) {
+        case "HashPassword":
+        case "HashToken":
+          return [result("Hash", "text")];
+        case "VerifyPassword":
+          return [result("Valid")];
+        case "GenerateToken":
+          return [result("Token", "text")];
+        case "SignJWT":
+          return [result("Token", "text")];
+        case "VerifyJWT":
+          return [result("Valid"), result("Payload", "item")];
         default:
           return [];
       }
