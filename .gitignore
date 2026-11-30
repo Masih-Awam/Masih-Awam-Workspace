@@ -7,3 +7,5 @@ dist/
 *.log
 .agents
 skills-lock.json
+backend/data/
+secrets/

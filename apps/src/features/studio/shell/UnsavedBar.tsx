@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { changedDraftTables, changesSince } from "@/domain/pending";
+import { changesSince } from "@/domain/pending";
 import type { Project } from "@/domain/project";
-import { entitiesOf } from "@/domain/model";
 import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
 
 /**
  * Floats over the bottom of the editor while the project has unsaved edits, so it never moves the content
@@ -15,32 +13,10 @@ export function UnsavedBar({ project }: { project: Project }) {
   const saved = useProjectsStore((state) => state.pending[project.id]);
   const saveProject = useProjectsStore((state) => state.saveProject);
   const cancelProject = useProjectsStore((state) => state.cancelProject);
-  const drafts = useStudioStore((state) => state.dataDrafts);
-  const savedDrafts = useStudioStore((state) => state.savedDataDrafts);
-  const saveDrafts = useStudioStore((state) => state.saveDataDrafts);
-  const discardDrafts = useStudioStore((state) => state.discardDataDrafts);
   const [confirming, setConfirming] = useState(false);
-  const tables = useMemo(() => entitiesOf(project.elements), [project.elements]);
-  // Rows added in a table's Data view count as edits too.
-  const draftIds = useMemo(
-    () => changedDraftTables(savedDrafts, drafts).filter((id) => tables.some((table) => table.id === id)),
-    [savedDrafts, drafts, tables],
-  );
-  const names = useMemo(
-    () => [
-      ...(saved ? changesSince(saved, project) : []),
-      ...draftIds.map((id) => `${tables.find((table) => table.id === id)?.name ?? "Table"} data`),
-    ],
-    [saved, project, draftIds, tables],
-  );
-  const save = useCallback(() => {
-    saveProject(project.id);
-    saveDrafts(draftIds);
-  }, [saveProject, saveDrafts, project.id, draftIds]);
-  const discard = () => {
-    cancelProject(project.id);
-    discardDrafts(draftIds);
-  };
+  const names = useMemo(() => (saved ? changesSince(saved, project) : []), [saved, project]);
+  const save = useCallback(() => saveProject(project.id), [saveProject, project.id]);
+  const discard = () => cancelProject(project.id);
   const has = names.length > 0;
 
   useEffect(() => {

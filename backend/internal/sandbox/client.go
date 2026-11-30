@@ -1,0 +1,184 @@
+// Package sandbox is the main app's client for the sandbox service. The app never opens a project's database or runs
+// a connector itself: it asks the sandbox, over the private network, with a shared token.
+package sandbox
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
+)
+
+var (
+	// ErrNotConfigured: no sandbox address was given (a run without Docker).
+	ErrNotConfigured = errors.New("the sandbox is not configured")
+	// ErrUnavailable: the sandbox did not answer.
+	ErrUnavailable = errors.New("the sandbox is not reachable")
+	// ErrNotInstalled: the connector for the engine has to be installed first.
+	ErrNotInstalled  = errors.New("the connector is not installed")
+	ErrUnknownEngine = errors.New("no connector exists for this engine")
+	ErrNothingToSkip = errors.New("there is no update to skip")
+	// ErrBadRequest: the sandbox refused what was asked (an invalid project id, an unreadable body).
+	ErrBadRequest = errors.New("the sandbox refused the request")
+	// ErrNoConnection: the project has no saved database connection yet.
+	ErrNoConnection = errors.New("the project has no saved database connection")
+	// ErrFailed: the sandbox answered, but not with a result.
+	ErrFailed = errors.New("the sandbox could not do that")
+)
+
+type Client struct {
+	base      string
+	token     string
+	tokenFile string
+	http      *http.Client
+}
+
+// New returns a client. An empty base means "no sandbox": every call answers ErrNotConfigured.
+// The token is read from tokenFile on each call, so the sandbox may create it after the app has started.
+func New(base, tokenFile, token string) *Client {
+	return &Client{
+		base:      strings.TrimRight(base, "/"),
+		token:     token,
+		tokenFile: tokenFile,
+		http:      &http.Client{Timeout: 90 * time.Second},
+	}
+}
+
+func (c *Client) bearer() (string, error) {
+	if c.token != "" {
+		return c.token, nil
+	}
+	if c.tokenFile == "" {
+		return "", ErrNotConfigured
+	}
+	b, err := os.ReadFile(c.tokenFile)
+	if err != nil {
+		return "", ErrUnavailable
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+// do sends a request and decodes the answer into out (when it is not nil). Status codes become the errors above.
+func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	if c.base == "" {
+		return ErrNotConfigured
+	}
+	token, err := c.bearer()
+	if err != nil {
+		return err
+	}
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return ErrUnavailable
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return ErrUnavailable
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+		if out == nil {
+			return nil
+		}
+		if err := json.Unmarshal(raw, out); err != nil {
+			return ErrFailed
+		}
+		return nil
+	case http.StatusNotFound:
+		return ErrUnknownEngine
+	case http.StatusConflict:
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		switch e.Error {
+		case "nothing_to_skip":
+			return ErrNothingToSkip
+		case "no_connection":
+			return ErrNoConnection
+		}
+		return ErrNotInstalled
+	case http.StatusBadRequest:
+		return ErrBadRequest
+	case http.StatusNoContent:
+		return nil
+	}
+	return ErrFailed
+}
+
+func (c *Client) List(ctx context.Context) ([]projectdb.Item, error) {
+	items := []projectdb.Item{}
+	if err := c.do(ctx, http.MethodGet, "/v1/connectors", nil, &items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (c *Client) Install(ctx context.Context, engine string) (projectdb.Item, error) {
+	var item projectdb.Item
+	err := c.do(ctx, http.MethodPost, "/v1/connectors/"+url.PathEscape(engine)+"/install", nil, &item)
+	return item, err
+}
+
+func (c *Client) Skip(ctx context.Context, engine string) (projectdb.Item, error) {
+	var item projectdb.Item
+	err := c.do(ctx, http.MethodPost, "/v1/connectors/"+url.PathEscape(engine)+"/skip", nil, &item)
+	return item, err
+}
+
+func (c *Client) Test(ctx context.Context, req projectdb.Request) (projectdb.Result, error) {
+	var res projectdb.Result
+	err := c.do(ctx, http.MethodPost, "/v1/db/test", req, &res)
+	return res, err
+}
+
+// SaveConnection stores a project's database connection in the sandbox, encrypted. The password is never read back.
+func (c *Client) SaveConnection(ctx context.Context, project string, in projectdb.SaveConnection) (projectdb.ConnectionInfo, error) {
+	var info projectdb.ConnectionInfo
+	err := c.do(ctx, http.MethodPut, "/v1/projects/"+url.PathEscape(project)+"/connection", in, &info)
+	return info, err
+}
+
+// Connection says who a project's saved connection points at, or ErrNoConnection.
+func (c *Client) Connection(ctx context.Context, project string) (projectdb.ConnectionInfo, error) {
+	var info projectdb.ConnectionInfo
+	err := c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/connection", nil, &info)
+	return info, err
+}
+
+// DeleteConnection forgets a project's saved connection.
+func (c *Client) DeleteConnection(ctx context.Context, project string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/projects/"+url.PathEscape(project)+"/connection", nil, nil)
+}
+
+// Data runs one operation on a project's real database with its saved connection.
+func (c *Client) Data(ctx context.Context, project string, req projectdb.DataRequest) (projectdb.DataResult, error) {
+	var res projectdb.DataResult
+	err := c.do(ctx, http.MethodPost, "/v1/projects/"+url.PathEscape(project)+"/data", req, &res)
+	return res, err
+}

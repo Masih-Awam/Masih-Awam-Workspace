@@ -1,0 +1,229 @@
+// Package httpapi binds the oidc service to Fiber: routes, the hosted login page, cookies, security headers,
+// and the built Workspace SPA, so the whole product answers on one port and one origin.
+package httpapi
+
+import (
+	"embed"
+	"errors"
+	"html/template"
+	"log/slog"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/limiter"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
+)
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+const (
+	sessionCookie = "mawam_session"
+	csrfCookie    = "mawam_csrf"
+)
+
+// Options configures the HTTP layer.
+type Options struct {
+	SecureCookies bool
+	// WebDir is the built SPA (apps/dist). Empty, or without an index.html, serves the API only.
+	WebDir string
+	// Requests per minute per client IP. Zero picks the default.
+	LoginLimit  int
+	TokenLimit  int
+	DBTestLimit int
+	// Reading and changing rows is what the Data tab does all day: it gets a roomier limit.
+	DataLimit int
+	// Sandbox holds the database connectors. Nil is treated as "not configured".
+	Sandbox Sandbox
+}
+
+type server struct {
+	svc *oidc.Service
+	opt Options
+	tpl *template.Template
+	// origin is scheme://host of the issuer, which is what a browser sends as Origin.
+	origin string
+}
+
+// New builds the Fiber app. There is deliberately no registration route.
+func New(svc *oidc.Service, opt Options) *fiber.App {
+	if opt.LoginLimit == 0 {
+		opt.LoginLimit = 10
+	}
+	if opt.TokenLimit == 0 {
+		opt.TokenLimit = 60
+	}
+	if opt.DBTestLimit == 0 {
+		opt.DBTestLimit = 20
+	}
+	if opt.DataLimit == 0 {
+		opt.DataLimit = 240
+	}
+	if opt.Sandbox == nil {
+		opt.Sandbox = sandbox.New("", "", "")
+	}
+	s := &server{svc: svc, opt: opt, tpl: template.Must(template.ParseFS(templateFS, "templates/*.html"))}
+	if u, err := url.Parse(svc.Issuer()); err == nil {
+		s.origin = u.Scheme + "://" + u.Host
+	}
+
+	app := fiber.New(fiber.Config{
+		AppName:               "masih-awam-workspace",
+		DisableStartupMessage: true,
+		ServerHeader:          "",
+		Immutable:             true,
+		BodyLimit:             64 * 1024,
+		ReadTimeout:           10 * time.Second,
+		WriteTimeout:          10 * time.Second,
+		IdleTimeout:           60 * time.Second,
+		ErrorHandler:          errorHandler,
+	})
+
+	app.Use(securityHeaders(opt.SecureCookies))
+
+	byIP := func(max int) fiber.Handler {
+		return limiter.New(limiter.Config{
+			Max:          max,
+			Expiration:   time.Minute,
+			KeyGenerator: func(c *fiber.Ctx) string { return c.IP() },
+			LimitReached: func(c *fiber.Ctx) error {
+				c.Set("Retry-After", "60")
+				return fiber.NewError(fiber.StatusTooManyRequests, "too many requests")
+			},
+		})
+	}
+
+	app.Get("/healthz", func(c *fiber.Ctx) error { return c.SendString("ok") })
+	app.Get("/.well-known/openid-configuration", s.discovery)
+	app.Get("/oidc/jwks", s.jwks)
+	app.Get("/oidc/authorize", s.authorize)
+	app.Get("/oidc/logout", s.logout)
+	app.Get("/oidc/login", s.loginPage)
+	// One counter for both ways of submitting a password.
+	loginLimit := byIP(opt.LoginLimit)
+	app.Post("/oidc/login", loginLimit, s.loginSubmit)
+	// The origin check runs first so a forged cross-site request cannot burn the victim's attempt counter.
+	app.Post("/api/login", s.sameOriginJSON, loginLimit, s.apiLogin)
+	app.Post("/api/logout", s.sameOriginJSON, s.apiLogout)
+	app.Get("/api/me", s.apiMe)
+	app.Get("/api/connectors", s.connectors)
+	app.Post("/api/connectors/:engine/install", s.sameOriginJSON, s.connectorInstall)
+	app.Post("/api/connectors/:engine/skip", s.sameOriginJSON, s.connectorSkip)
+	// A test makes the sandbox open a connection for the user, so it needs a session, the same-origin guard and a limit.
+	app.Post("/api/db/test", s.sameOriginJSON, byIP(opt.DBTestLimit), s.dbTest)
+	app.Put("/api/projects/:project/connection", s.sameOriginJSON, s.saveConnection)
+	app.Get("/api/projects/:project/connection", s.connection)
+	app.Delete("/api/projects/:project/connection", s.sameOriginJSON, s.deleteConnection)
+	app.Post("/api/projects/:project/data", s.sameOriginJSON, byIP(opt.DataLimit), s.data)
+	app.Post("/oidc/token", byIP(opt.TokenLimit), s.token)
+	app.Get("/oidc/userinfo", s.userinfo)
+	app.Post("/oidc/userinfo", s.userinfo)
+
+	// Last, so the API above always wins over a file or a client-side route of the same name.
+	mountSPA(app, opt.WebDir)
+	return app
+}
+
+// apiPrefixes never fall back to the SPA: a wrong API path must be a JSON 404, not an HTML page.
+var apiPrefixes = []string{"/oidc", "/api", "/.well-known", "/healthz"}
+
+func isAPIPath(p string) bool {
+	for _, prefix := range apiPrefixes {
+		if p == prefix || strings.HasPrefix(p, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// mountSPA serves the built React app: real files as-is, and every other extension-less GET as index.html so
+// client-side routes (/projects/123) survive a reload. A missing file (/assets/gone.js) stays a 404 rather than
+// becoming an HTML page that the browser would choke on.
+func mountSPA(app *fiber.App, dir string) {
+	if dir == "" {
+		return
+	}
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		slog.Warn("WEB_DIR is not a valid path; serving the API only", "dir", dir, "err", err)
+		return
+	}
+	index := filepath.Join(root, "index.html")
+	if _, err := os.Stat(index); err != nil {
+		slog.Warn("no index.html in WEB_DIR; serving the API only. Build the app first: cd apps && npm run build", "dir", root)
+		return
+	}
+
+	app.Static("/", root, fiber.Static{
+		Index: "index.html",
+		// No Compress: fasthttp would cache compressed copies next to the files, which fails (and answers 404 to every
+		// browser) on the container's read-only filesystem. Compression is left to the reverse proxy.
+		// Vite fingerprints everything under /assets, so it can be cached forever; the entry page must always be re-checked.
+		ModifyResponse: func(c *fiber.Ctx) error {
+			if strings.HasPrefix(c.Path(), "/assets/") {
+				c.Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				c.Set("Cache-Control", "no-cache")
+			}
+			return nil
+		},
+	})
+	app.Use(func(c *fiber.Ctx) error {
+		p := c.Path()
+		if (c.Method() != fiber.MethodGet && c.Method() != fiber.MethodHead) || isAPIPath(p) || path.Ext(p) != "" {
+			return c.Next()
+		}
+		c.Set("Cache-Control", "no-cache")
+		return c.SendFile(index, false)
+	})
+}
+
+const (
+	// The hosted login and token pages run no script and load nothing.
+	idpCSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+	// The SPA: its own scripts only (no eval, no inline script), Google Fonts, and https/wss for the services a
+	// user wires into a flow. Radix and Tailwind set inline styles, hence style-src 'unsafe-inline'.
+	spaCSP = "default-src 'self'; script-src 'self'; " +
+		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; " +
+		"img-src 'self' data: blob: https:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; " +
+		"object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+)
+
+func securityHeaders(secure bool) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		c.Set("X-Content-Type-Options", "nosniff")
+		c.Set("X-Frame-Options", "DENY")
+		c.Set("Referrer-Policy", "no-referrer")
+		if secure {
+			c.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if isAPIPath(c.Path()) {
+			c.Set("Content-Security-Policy", idpCSP)
+			c.Set("Cache-Control", "no-store")
+			c.Set("Pragma", "no-cache")
+		} else {
+			c.Set("Content-Security-Policy", spaCSP)
+		}
+		return c.Next()
+	}
+}
+
+func errorHandler(c *fiber.Ctx, err error) error {
+	var fe *fiber.Error
+	if errors.As(err, &fe) {
+		code := map[int]string{404: "not_found", 405: "method_not_allowed", 403: "forbidden", 415: "unsupported_media_type", 429: "too_many_requests", 413: "request_too_large"}[fe.Code]
+		if code == "" {
+			code = "bad_request"
+		}
+		return c.Status(fe.Code).JSON(fiber.Map{"error": code})
+	}
+	slog.Error("request failed", "path", c.Path(), "err", err)
+	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "server_error"})
+}

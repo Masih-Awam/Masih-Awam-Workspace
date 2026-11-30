@@ -1,26 +1,41 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
-import { validateCredentials } from "@/domain/auth";
+import { fetchMe, signIn, signOut } from "@/adapters/auth-api";
+import type { LoginOutcome, User } from "@/domain/auth";
 
 interface AuthState {
-  email: string | null;
-  /** Returns an error message, or null when the login succeeded. */
-  login: (email: string, password: string) => string | null;
-  logout: () => void;
+  user: User | null;
+  /** False until the first GET /api/me has answered, so a reload does not flash the login page. */
+  checked: boolean;
+  /** Asks the backend whether the cookie is a live session. */
+  check: () => Promise<void>;
+  login: (email: string, password: string) => Promise<LoginOutcome>;
+  /** Ends the server session; the user is only cleared once the server confirmed it. */
+  logout: () => Promise<void>;
 }
 
-export const useAuthStore = create<AuthState>()(
-  persist(
-    (set) => ({
-      email: null,
-      login: (email, password) => {
-        const error = validateCredentials(email, password);
-        if (error) return error;
-        set({ email: email.trim() });
-        return null;
-      },
-      logout: () => set({ email: null }),
-    }),
-    { name: "mawam.auth", partialize: (state) => ({ email: state.email }) },
-  ),
-);
+let checking: Promise<void> | null = null;
+
+// Nothing here is persisted: the only credential is the HttpOnly cookie, which scripts cannot read.
+export const useAuthStore = create<AuthState>()((set, get) => ({
+  user: null,
+  checked: false,
+  check: () => {
+    checking ??= fetchMe()
+      .then((result) => set({ user: result.kind === "user" ? result.user : null, checked: true }))
+      .finally(() => {
+        checking = null;
+      });
+    return checking;
+  },
+  login: async (email, password) => {
+    const outcome = await signIn(email, password);
+    if (outcome !== "ok") return outcome;
+    // A check that started before the cookie existed would answer "anonymous": let it finish, then ask again.
+    await checking;
+    await get().check();
+    return get().user ? "ok" : "error";
+  },
+  logout: async () => {
+    if (await signOut()) set({ user: null });
+  },
+}));

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { saveConnection } from "@/adapters/data-api";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,15 +13,28 @@ import { defaultConnection, validateConnection, type DbConnection } from "@/doma
 import { DatabaseForm } from "@/features/projects/DatabaseForm";
 
 interface Props {
+  /** The project whose connection this is: Save keeps it, with the password, in the sandbox. */
+  projectId: string;
   initial?: DbConnection;
   onSave: (value: DbConnection) => void;
   onClose: () => void;
 }
 
-export function DatabaseDialog({ initial, onSave, onClose }: Props) {
+export function DatabaseDialog({ projectId, initial, onSave, onClose }: Props) {
   const [value, setValue] = useState<DbConnection>(initial ?? defaultConnection());
   const [password, setPassword] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const valid = Object.keys(validateConnection(value)).length === 0;
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    const result = await saveConnection(projectId, value, password);
+    setSaving(false);
+    if (result.ok) onSave(value);
+    else setError(result.message);
+  };
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -37,11 +51,16 @@ export function DatabaseDialog({ initial, onSave, onClose }: Props) {
           onPasswordChange={setPassword}
         />
         </DialogBody>
-        <DialogFooter className="border-t px-6 py-4">
+        <DialogFooter className="items-center border-t px-6 py-4">
+          {error && (
+            <p role="alert" className="mr-auto text-sm text-destructive">
+              {error}
+            </p>
+          )}
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={!valid} onClick={() => onSave(value)}>
+          <Button disabled={!valid || saving} onClick={() => void save()}>
             Save
           </Button>
         </DialogFooter>

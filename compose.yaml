@@ -1,0 +1,85 @@
+# Two containers. `app` answers the API and serves the built React app on one port. `sandbox` holds the database
+# connectors (PostgreSQL, SQLite): it installs and updates them on request and is the only one that opens a project's
+# database. It has no published port; only `app` reaches it, over the private network, with a token the sandbox
+# creates for itself.
+#
+#   docker compose up -d --build
+#
+# To let projects connect to the shared PostgreSQL, also attach the sandbox to its network:
+#
+#   docker compose -f compose.yaml -f compose.shared.yaml up -d --build
+#
+# Settings can go in a .env file next to this one (see the variables below).
+name: masih-awam-workspace
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 128
+  stop_grace_period: 15s
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  app:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: masih-awam-workspace:local
+    ports:
+      # Local only. Put a reverse proxy with HTTPS in front to expose it, and set ISSUER to its public URL.
+      - "127.0.0.1:${APP_PORT:-8787}:8787"
+    environment:
+      # The public URL, exactly as the browser opens it. https:// also turns on Secure cookies.
+      ISSUER: ${ISSUER:-http://localhost:8787}
+      SANDBOX_URL: http://sandbox:9000
+      SANDBOX_TOKEN_FILE: /run/sandbox/token
+    # To replace the documented default administrator password, create secrets/admin_password and uncomment:
+    #   environment: ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+    #   secrets: [admin_password]
+    volumes:
+      - data:/data
+      - sandbox-token:/run/sandbox:ro
+    depends_on:
+      sandbox:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    mem_limit: 192m
+    cpus: 1.0
+
+  sandbox:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    image: masih-awam-sandbox:local
+    environment:
+      # The only database servers a connector may dial: the shared PostgreSQL's name on the Docker network.
+      PROJECT_DB_HOSTS: ${SHARED_POSTGRES_HOST:-shared-postgres}
+    volumes:
+      - sandbox-state:/state
+      - sandbox-data:/data
+      - sandbox-token:/run/sandbox
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    mem_limit: 128m
+    cpus: 1.0
+
+volumes:
+  data:
+  sandbox-state:
+  sandbox-data:
+  sandbox-token:
+
+# secrets:
+#   admin_password:
+#     file: ./secrets/admin_password

@@ -1,0 +1,245 @@
+// Package projectdb is the contract between the app, the sandbox and the database connectors: the request and result
+// types, and the checks every connector shares. It has no database driver.
+package projectdb
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Request is what the new-project form sends. The password is used for the test and never stored or logged.
+type Request struct {
+	Engine   string `json:"engine"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Database string `json:"database"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	SSL      SSL    `json:"ssl"`
+}
+
+// SSL carries the encryption mode and the PEM text of any certificates the user picked.
+type SSL struct {
+	Mode string `json:"mode"`
+	CA   string `json:"ca"`
+	Cert string `json:"cert"`
+	Key  string `json:"key"`
+}
+
+type Result struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+	// Encrypted says whether the connection used TLS. The form does not print it; tests and callers can read it.
+	Encrypted bool `json:"encrypted,omitempty"`
+	// Schemas are the schemas of the database the user may use, read from the server after a PostgreSQL test.
+	// The form offers exactly these, so a schema can only be picked if it really exists.
+	Schemas []string `json:"schemas,omitempty"`
+}
+
+// Config limits what a connector may reach. A test is a request made on a user's behalf, so it only dials hosts the
+// administrator listed, and only opens files below Dir.
+type Config struct {
+	// Hosts is the allow-list of server names a PostgreSQL connection may use (the shared database).
+	Hosts []string
+	// Dir is the folder SQLite project files live in.
+	Dir string
+}
+
+// Column is one attribute of a project table, as the editor models it.
+type Column struct {
+	Name string `json:"name"`
+	// Type is the editor's data type id: text, integer, longInteger, decimal, currency, boolean, date, time,
+	// dateTime, email, phoneNumber, binary or identifier (a reference to another table).
+	Type       string `json:"type"`
+	Length     int    `json:"length"`
+	Mandatory  bool   `json:"mandatory"`
+	Default    string `json:"default"`
+	AutoNumber bool   `json:"autoNumber"`
+	Unique     bool   `json:"unique"`
+	// RefTable names the table an identifier column points at; DeleteRule is protect, delete or ignore.
+	RefTable   string `json:"refTable"`
+	DeleteRule string `json:"deleteRule"`
+	// System is "audit" for CreatedAt/UpdatedAt and "softDelete" for DeletedAt, columns the platform manages.
+	System string `json:"system"`
+}
+
+// Table is a project table. Every table also gets an automatic "Id" primary key.
+type Table struct {
+	Name    string   `json:"name"`
+	Columns []Column `json:"columns"`
+}
+
+// Statement is one step of a plan. Action is "create table", "add foreign key" or "skip".
+type Statement struct {
+	Table  string `json:"table"`
+	Action string `json:"action"`
+	// SQL is empty for a skipped table. It is generated here, never taken from the browser.
+	SQL    string `json:"sql,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// ApplyRequest asks to create a project's tables in a PostgreSQL schema.
+type ApplyRequest struct {
+	Connection Request `json:"connection"`
+	Schema     string  `json:"schema"`
+	Tables     []Table `json:"tables"`
+	// DryRun only builds and returns the plan. Nothing is changed.
+	DryRun bool `json:"dryRun"`
+}
+
+type ApplyResult struct {
+	OK         bool        `json:"ok"`
+	Message    string      `json:"message"`
+	Applied    bool        `json:"applied"`
+	Statements []Statement `json:"statements,omitempty"`
+}
+
+const (
+	MaxField    = 256
+	MaxPassword = 1024
+	MaxPEM      = 32 * 1024
+)
+
+var hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`)
+
+// ComingSoon lists the engines the form shows but no connector exists for yet.
+var ComingSoon = map[string]string{
+	"mysql":     "MySQL",
+	"mariadb":   "MariaDB",
+	"sqlserver": "SQL Server",
+	"oracle":    "Oracle",
+}
+
+// Fail is a refusal with a message for the person filling in the form.
+func Fail(format string, args ...any) Result { return Result{Message: fmt.Sprintf(format, args...)} }
+
+func HasControl(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
+}
+
+// CheckHost validates a server name and applies the allow-list. It returns nil when the host may be used.
+func CheckHost(cfg Config, host string) *Result {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" || len(host) > 253 || !hostName.MatchString(host) {
+		r := Fail("Use a host name without spaces or slashes.")
+		return &r
+	}
+	if len(cfg.Hosts) == 0 {
+		r := Fail("No database servers are allowed yet. Ask the administrator to set PROJECT_DB_HOSTS.")
+		return &r
+	}
+	if !slices.Contains(cfg.Hosts, host) {
+		r := Fail("This server may not connect to %q. Allowed servers: %s.", host, strings.Join(cfg.Hosts, ", "))
+		return &r
+	}
+	return nil
+}
+
+// ConfigFromEnv reads the limits a connector runs under. The sandbox passes them in the environment.
+func ConfigFromEnv(getenv func(string) string) Config {
+	cfg := Config{Dir: getenv("PROJECT_DB_DIR")}
+	for _, h := range strings.Split(getenv("PROJECT_DB_HOSTS"), ",") {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+			cfg.Hosts = append(cfg.Hosts, h)
+		}
+	}
+	return cfg
+}
+
+// Item is one connector as the UI shows it.
+type Item struct {
+	Engine string `json:"engine"`
+	Name   string `json:"name"`
+	// Driver is the library the connector uses (pgx, go-sqlite); the versions below are that library's.
+	Driver    string `json:"driver"`
+	Bundled   string `json:"bundled"`
+	Installed string `json:"installed,omitempty"`
+	// Update is true when the bundled version is newer than the installed one. Skipped says it was declined.
+	Update  bool `json:"update"`
+	Skipped bool `json:"skipped"`
+}
+
+// ColumnInfo is a column of a real table, as the database reports it.
+type ColumnInfo struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Nullable bool   `json:"nullable"`
+	// ReadOnly columns cannot be written here: the database fills them in (identity, auto number) or their type
+	// cannot be edited as text.
+	ReadOnly bool `json:"readOnly"`
+}
+
+// Data actions.
+const (
+	ActionTable  = "table"  // does the table exist, and what are its columns
+	ActionList   = "list"   // one page of rows
+	ActionInsert = "insert" // one new row
+	ActionUpdate = "update" // change one row
+	ActionDelete = "delete" // remove one row
+	ActionApply  = "apply"  // create tables (dryRun previews them)
+)
+
+// DataRequest is one operation on a project's real database. The sandbox fills Connection from the stored one; the
+// browser never supplies credentials for it. Table and column names are checked against the database itself.
+type DataRequest struct {
+	Action     string  `json:"action"`
+	Connection Request `json:"connection"`
+	Schema     string  `json:"schema"`
+	Table      string  `json:"table"`
+	// list
+	Limit  int    `json:"limit,omitempty"`
+	Offset int    `json:"offset,omitempty"`
+	Search string `json:"search,omitempty"`
+	Sort   string `json:"sort,omitempty"`
+	Desc   bool   `json:"desc,omitempty"`
+	// insert and update: column name to text value. An empty value means NULL for anything but text.
+	Values map[string]string `json:"values,omitempty"`
+	// update and delete: the row's Id.
+	ID string `json:"id,omitempty"`
+	// apply
+	Tables []Table `json:"tables,omitempty"`
+	DryRun bool    `json:"dryRun,omitempty"`
+}
+
+// DataResult answers a DataRequest. Rows hold text; a nil cell is NULL.
+type DataResult struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message,omitempty"`
+	// table
+	Exists  bool         `json:"exists,omitempty"`
+	Columns []ColumnInfo `json:"columns,omitempty"`
+	// Writable is false for a table without an Id column: its rows can be read but not changed.
+	Writable bool `json:"writable,omitempty"`
+	// list
+	Rows  [][]*string `json:"rows,omitempty"`
+	Total int64       `json:"total,omitempty"`
+	// insert
+	ID string `json:"id,omitempty"`
+	// apply
+	Applied    bool        `json:"applied,omitempty"`
+	Statements []Statement `json:"statements,omitempty"`
+}
+
+// ConnectionInfo is what the sandbox says about a stored connection. It never contains the password or certificates.
+type ConnectionInfo struct {
+	Engine      string `json:"engine"`
+	Host        string `json:"host,omitempty"`
+	Port        int    `json:"port,omitempty"`
+	Database    string `json:"database"`
+	Username    string `json:"username,omitempty"`
+	Schema      string `json:"schema,omitempty"`
+	SSLMode     string `json:"sslMode,omitempty"`
+	HasPassword bool   `json:"hasPassword"`
+}
+
+// SaveConnection is what the form's Save sends. Empty password and certificates keep the stored ones when the
+// server identity (engine, host, port, database, user) is unchanged.
+type SaveConnection struct {
+	Request
+	Schema string `json:"schema"`
+}
+
+// MaxPageSize bounds one page of rows.
+const MaxPageSize = 200

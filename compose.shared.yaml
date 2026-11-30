@@ -1,0 +1,16 @@
+# Attaches the sandbox to the shared network, so the PostgreSQL that lives on it can be reached by name:
+#
+#   docker compose -f compose.yaml -f compose.shared.yaml up -d
+#
+# (or put COMPOSE_FILE=compose.yaml:compose.shared.yaml in .env). The network must already exist: docker network ls.
+# Only the sandbox joins it: the app never opens a project's database.
+services:
+  sandbox:
+    networks:
+      - default
+      - shared
+
+networks:
+  shared:
+    external: true
+    name: ${SHARED_NETWORK:-shared}

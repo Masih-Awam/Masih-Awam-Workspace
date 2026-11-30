@@ -1,0 +1,40 @@
+# A local PostgreSQL for development, shared by every project on this machine. The credentials are deliberately
+# simple (postgres / postgres) because the port is only published on 127.0.0.1. Never publish it to a network.
+#
+#   docker compose -f compose.shared-postgres.yaml up -d
+#
+# It creates the Docker network `shared`. Start the app on that network with:
+#
+#   docker compose -f compose.yaml -f compose.shared.yaml up -d
+#
+# Connect a project to it with: host shared-postgres, port 5432, database shared, user postgres, password postgres.
+name: shared-postgres
+
+services:
+  shared-postgres:
+    image: postgres:17-alpine
+    container_name: shared-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: shared
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - data:/var/lib/postgresql/data
+    networks:
+      - shared
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d shared"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+networks:
+  shared:
+    name: ${SHARED_NETWORK:-shared}
+
+volumes:
+  data:
+    name: shared-postgres-data

@@ -1,0 +1,192 @@
+package httpapi
+
+import (
+	"errors"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/security"
+)
+
+const maxPasswordLen = 1024
+
+type loginView struct {
+	CSRF       string
+	Next       string
+	Error      string
+	ClientName string
+}
+
+func (s *server) loginPage(c *fiber.Ctx) error {
+	return s.renderLogin(c, fiber.StatusOK, safeNext(c.Query("next")), "")
+}
+
+func (s *server) loginSubmit(c *fiber.Ctx) error {
+	ctx := c.UserContext()
+	next := safeNext(c.FormValue("next"))
+
+	cookie, form := c.Cookies(csrfCookie), c.FormValue("csrf")
+	if cookie == "" || !security.EqualHashes(security.HashToken(cookie), security.HashToken(form)) {
+		return s.renderLogin(c, fiber.StatusForbidden, next, "Your sign-in form expired. Please try again.")
+	}
+
+	password := c.FormValue("password")
+	if len(password) > maxPasswordLen {
+		return s.renderLogin(c, fiber.StatusUnauthorized, next, "Incorrect email or password.")
+	}
+	user, err := s.svc.Authenticate(ctx, c.FormValue("email"), password)
+	if errors.Is(err, domain.ErrInvalidCredentials) {
+		return s.renderLogin(c, fiber.StatusUnauthorized, next, "Incorrect email or password.")
+	}
+	if err != nil {
+		return err
+	}
+
+	if err := s.startSession(c, user.ID); err != nil {
+		return err
+	}
+	s.clearCookie(c, csrfCookie, "/oidc/login")
+	if next != "" {
+		return c.Redirect(next, fiber.StatusSeeOther)
+	}
+	return s.message(c, fiber.StatusOK, "Signed in", "You are signed in to Masih Awam Workspace.")
+}
+
+// startSession signs the user in by setting the session cookie.
+func (s *server) startSession(c *fiber.Ctx, userID string) error {
+	raw, expires, err := s.svc.CreateSession(c.UserContext(), userID)
+	if err != nil {
+		return err
+	}
+	c.Cookie(&fiber.Cookie{
+		Name: sessionCookie, Value: raw, Path: "/", Expires: expires,
+		HTTPOnly: true, Secure: s.opt.SecureCookies, SameSite: "Lax",
+	})
+	return nil
+}
+
+// sameOriginJSON guards every state-changing /api request that relies on the session cookie.
+// A cross-site <form> can only send form encodings, and CORS is not enabled so a cross-site script cannot send
+// JSON either; browsers also tag cross-site requests with Origin and Sec-Fetch-Site, which are refused here.
+func (s *server) sameOriginJSON(c *fiber.Ctx) error {
+	if origin := c.Get("Origin"); origin != "" && origin != s.origin {
+		return fiber.NewError(fiber.StatusForbidden, "cross-origin request refused")
+	}
+	if site := c.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		return fiber.NewError(fiber.StatusForbidden, "cross-site request refused")
+	}
+	if !strings.HasPrefix(strings.ToLower(c.Get("Content-Type")), "application/json") {
+		return fiber.NewError(fiber.StatusUnsupportedMediaType, "json required")
+	}
+	return c.Next()
+}
+
+// apiLogin is the Workspace's own sign-in: it checks the password and sets the HttpOnly session cookie.
+// The app never sees a token. Other apps that use this server as SSO go through /oidc/authorize instead.
+func (s *server) apiLogin(c *fiber.Ctx) error {
+	var body struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
+	}
+	invalid := func() error {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid_credentials"})
+	}
+	if len(body.Password) > maxPasswordLen {
+		return invalid()
+	}
+	user, err := s.svc.Authenticate(c.UserContext(), body.Email, body.Password)
+	if errors.Is(err, domain.ErrInvalidCredentials) {
+		return invalid()
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.startSession(c, user.ID); err != nil {
+		return err
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// currentUser resolves the session cookie to its user, or domain.ErrNotFound when there is no live session.
+func (s *server) currentUser(c *fiber.Ctx) (*domain.User, error) {
+	ctx := c.UserContext()
+	sess, err := s.svc.SessionFor(ctx, c.Cookies(sessionCookie))
+	if err != nil {
+		return nil, err
+	}
+	return s.svc.UserByID(ctx, sess.UserID)
+}
+
+// apiMe tells the app who the session cookie belongs to. It is how the app learns it is signed in.
+func (s *server) apiMe(c *fiber.Ctx) error {
+	user, err := s.currentUser(c)
+	if errors.Is(err, domain.ErrNotFound) {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthenticated"})
+	}
+	if err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"email": user.Email, "name": user.Name})
+}
+
+// apiLogout destroys the session on the server, then clears the cookie. It is safe to call twice.
+func (s *server) apiLogout(c *fiber.Ctx) error {
+	if err := s.svc.EndSession(c.UserContext(), c.Cookies(sessionCookie)); err != nil {
+		return err
+	}
+	s.clearCookie(c, sessionCookie, "/")
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (s *server) renderLogin(c *fiber.Ctx, status int, next, errMsg string) error {
+	token, err := security.RandomToken(24)
+	if err != nil {
+		return err
+	}
+	c.Cookie(&fiber.Cookie{
+		Name: csrfCookie, Value: token, Path: "/oidc/login", Expires: time.Now().Add(15 * time.Minute),
+		HTTPOnly: true, Secure: s.opt.SecureCookies, SameSite: "Lax",
+	})
+	view := loginView{CSRF: token, Next: next, Error: errMsg}
+	if next != "" {
+		if u, err := url.Parse(next); err == nil {
+			view.ClientName = s.svc.ClientName(c.UserContext(), u.Query().Get("client_id"))
+		}
+	}
+	return s.render(c, status, "login.html", view)
+}
+
+func (s *server) message(c *fiber.Ctx, status int, title, body string) error {
+	return s.render(c, status, "message.html", fiber.Map{"Title": title, "Body": body})
+}
+
+func (s *server) render(c *fiber.Ctx, status int, name string, data any) error {
+	c.Status(status).Type("html", "utf-8")
+	return s.tpl.ExecuteTemplate(c, name, data)
+}
+
+func (s *server) clearCookie(c *fiber.Ctx, name, path string) {
+	c.Cookie(&fiber.Cookie{
+		Name: name, Value: "", Path: path, Expires: time.Unix(0, 0),
+		HTTPOnly: true, Secure: s.opt.SecureCookies, SameSite: "Lax",
+	})
+}
+
+// safeNext only lets a login continue to our own /oidc/authorize, so the form cannot become an open redirect.
+func safeNext(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || u.Path != "/oidc/authorize" {
+		return ""
+	}
+	return u.RequestURI()
+}

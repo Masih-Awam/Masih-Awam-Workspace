@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { validateCredentials } from "../../src/domain/auth";
 import { validateLogoFile } from "../../src/domain/logo";
 import { addAttribute, addRecord, addReference, moveAttribute, referencePatch, incomingReferences, moveRecord, patchRecordName, patchAttribute, patchRecordValue, removeAttribute, removeRecord } from "../../src/domain/attributes";
 import {
@@ -22,7 +21,6 @@ import {
 } from "../../src/domain/flow";
 import { changeEngine, connectionSummary, defaultConnection, redactConnection, validateConnection } from "../../src/domain/database";
 import { acceptedExtensions, defaultSsl, redactSsl, slotsToReselect, sslModeDef, validateCertFileMeta, validatePemContent } from "../../src/domain/database-ssl";
-import { testConnection } from "../../src/adapters/connection-tester";
 import { defaultKind, resetIfInvalid, validateDefaultValue } from "../../src/domain/default-value";
 import { setTrackTimes } from "../../src/domain/audit";
 import { SOFT_DELETE_COLUMN, setDeleteMode } from "../../src/domain/delete-mode";
@@ -61,18 +59,6 @@ import {
 } from "../../src/domain/sharing";
 import { changedElementIds, changesSince, revertPending, snapshotProject, withoutPending } from "../../src/domain/pending";
 import type { ProjectKind } from "../../src/domain/project";
-
-describe("auth", () => {
-  it("rejects a malformed email", () => {
-    expect(validateCredentials("nope", "secret")).toMatch(/email/i);
-  });
-  it("rejects an empty password", () => {
-    expect(validateCredentials("a@b.co", "")).toMatch(/password/i);
-  });
-  it("accepts valid input", () => {
-    expect(validateCredentials("a@b.co", "x")).toBeNull();
-  });
-});
 
 describe("stacks and tree", () => {
   it("filters stacks by project kind", () => {
@@ -666,12 +652,6 @@ describe("database connection", () => {
   });
   it("summarizes a connection", () => {
     expect(connectionSummary(valid)).toBe("PostgreSQL at localhost:5432/app");
-  });
-  it("the stand-in tester never claims a real connection", async () => {
-    const ok = await testConnection(valid, "pw");
-    expect(ok).toMatchObject({ ok: true, simulated: true });
-    expect(ok.message).toMatch(/no real connection/);
-    expect(await testConnection({ ...valid, host: "" }, "pw")).toMatchObject({ ok: false, simulated: true });
   });
   it("seeds a database for backend and full-stack projects only", () => {
     const byKind = Object.fromEntries(seedProjects().map((p) => [p.kind, p.database]));

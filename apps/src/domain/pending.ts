@@ -51,16 +51,3 @@ export function changedElementIds(saved: Project, current: Project): string[] {
   const before = new Map<string, ModelElement>(saved.elements.map((e) => [e.id, e]));
   return current.elements.filter((e) => !same(before.get(e.id), e)).map((e) => e.id);
 }
-
-/** Rows added in a table's Data view. Their values are keyed by column id. */
-export interface DraftRow {
-  id: string;
-  values: Record<string, string>;
-}
-
-type DraftRows = Record<string, DraftRow[]>;
-
-/** Ids of the tables whose Data rows differ from the last saved ones. A table never saved has none. */
-export function changedDraftTables(saved: DraftRows, current: DraftRows): string[] {
-  return Object.keys(current).filter((id) => !same(saved[id] ?? [], current[id]));
-}

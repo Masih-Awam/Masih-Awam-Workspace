@@ -12,6 +12,7 @@ import { RESTFUL_DEMO_NAMES, createRestfulDemo, withRestfulHandler } from "./res
 import { isVariableKind, type Attribute, type EntityElement, type ModelElement, type ServerActionElement, type StaticRecord, type VariableElement } from "./model";
 import type { Project } from "./project";
 import { createDefaultDesign } from "./ui-styles";
+import { SHARED_POSTGRES } from "./seed";
 
 type OldAttribute = Omit<Attribute, "autoNumber" | "deleteRule" | "system"> &
   Partial<Pick<Attribute, "autoNumber" | "deleteRule">> & { system?: unknown };
@@ -218,4 +219,16 @@ export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceF
   });
   // The Invoice examples' Client Actions, in the copies that have not had them edited yet. They look across projects, so they come last.
   return withInvoiceFrontend(upgradedProjects);
+}
+
+/**
+ * Saved projects from before the shared PostgreSQL existed point the Shared Data project at localhost with no user.
+ * That untouched default becomes the shared-postgres connection; a connection the user changed is left alone.
+ */
+export function pointSharedDataAtSharedPostgres(projects: readonly Project[]): Project[] {
+  return projects.map((project) => {
+    const db = project.database;
+    const untouched = db && db.engine === "postgres" && db.host === "localhost" && db.database === "shared" && db.username === "";
+    return project.id === "shared-data" && untouched ? { ...project, database: SHARED_POSTGRES } : project;
+  });
 }

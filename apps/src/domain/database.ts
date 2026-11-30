@@ -8,13 +8,18 @@ import {
   type SslSettings,
 } from "./database-ssl";
 
+/**
+ * `available` is false for engines the backend cannot connect to yet; the form lists them as coming soon.
+ * `defaultSchema` is the schema tables go in when none is named; "" means the engine has no schema level between the
+ * database and its tables (SQLite has one file, MySQL and MariaDB call the database the schema, Oracle uses the user).
+ */
 export const DB_ENGINES = [
-  { id: "sqlite", label: "SQLite", defaultPort: 0, databaseLabel: "Database file", server: false },
-  { id: "postgres", label: "PostgreSQL", defaultPort: 5432, databaseLabel: "Database", server: true },
-  { id: "mysql", label: "MySQL", defaultPort: 3306, databaseLabel: "Database", server: true },
-  { id: "mariadb", label: "MariaDB", defaultPort: 3306, databaseLabel: "Database", server: true },
-  { id: "sqlserver", label: "SQL Server", defaultPort: 1433, databaseLabel: "Database", server: true },
-  { id: "oracle", label: "Oracle", defaultPort: 1521, databaseLabel: "Service name", server: true },
+  { id: "sqlite", label: "SQLite", defaultPort: 0, databaseLabel: "Database file", server: false, available: true, defaultSchema: "" },
+  { id: "postgres", label: "PostgreSQL", defaultPort: 5432, databaseLabel: "Database", server: true, available: true, defaultSchema: "public" },
+  { id: "mysql", label: "MySQL", defaultPort: 3306, databaseLabel: "Database", server: true, available: false, defaultSchema: "" },
+  { id: "mariadb", label: "MariaDB", defaultPort: 3306, databaseLabel: "Database", server: true, available: false, defaultSchema: "" },
+  { id: "sqlserver", label: "SQL Server", defaultPort: 1433, databaseLabel: "Database", server: true, available: false, defaultSchema: "dbo" },
+  { id: "oracle", label: "Oracle", defaultPort: 1521, databaseLabel: "Service name", server: true, available: false, defaultSchema: "" },
 ] as const;
 
 const DEFAULT_SQLITE_FILE = "data/app.db";
@@ -27,12 +32,32 @@ export interface DbConnection {
   host: string;
   port: number;
   database: string;
+  /** Schema inside the database, for engines that have one. Missing in projects saved before schemas were added. */
+  schema?: string;
   username: string;
   ssl: SslSettings;
 }
 
 export function engineOf(id: DbEngineId) {
   return DB_ENGINES.find((engine) => engine.id === id) ?? DB_ENGINES[0];
+}
+
+/**
+ * The schema to select once the server has listed the real ones: the one already chosen if it exists, else the
+ * engine's default if it exists, else the first. Never a schema that is not in the list.
+ */
+export function chooseSchema(connection: DbConnection, found: readonly string[]): string {
+  if (found.length === 0) return schemaOf(connection);
+  const current = schemaOf(connection);
+  if (found.includes(current)) return current;
+  const fallback = engineOf(connection.engine).defaultSchema;
+  return found.includes(fallback) ? fallback : found[0];
+}
+
+/** The schema a connection uses: the one entered, else the engine's default. "" when the engine has no schemas. */
+export function schemaOf(connection: DbConnection): string {
+  const { defaultSchema } = engineOf(connection.engine);
+  return defaultSchema === "" ? "" : (connection.schema?.trim() || defaultSchema);
 }
 
 export function defaultConnection(engine: DbEngineId = "sqlite"): DbConnection {
@@ -42,6 +67,7 @@ export function defaultConnection(engine: DbEngineId = "sqlite"): DbConnection {
     host: server ? "localhost" : "",
     port: engineOf(engine).defaultPort,
     database: server ? "" : DEFAULT_SQLITE_FILE,
+    schema: engineOf(engine).defaultSchema,
     username: "",
     ssl: defaultSsl(engine),
   };
@@ -62,19 +88,39 @@ export function changeEngine(connection: DbConnection, engine: DbEngineId): DbCo
     // A file path and a database name are not interchangeable.
     database: kindChanged ? defaultConnection(engine).database : connection.database,
     ssl: sameModes ? connection.ssl : defaultSsl(engine),
+    schema: schemaAfterSwitch(connection, next.defaultSchema),
   };
 }
 
-export type ConnectionField = "host" | "port" | "database" | "username" | SslField;
+/** A schema the user typed is kept when the new engine has schemas too; the old engine's default is not. */
+function schemaAfterSwitch(connection: DbConnection, nextDefault: string): string {
+  if (nextDefault === "") return "";
+  const typed = connection.schema?.trim() ?? "";
+  return typed === "" || typed === engineOf(connection.engine).defaultSchema ? nextDefault : typed;
+}
+
+export type ConnectionField = "host" | "port" | "database" | "schema" | "username" | SslField;
 type ConnectionErrors = Partial<Record<ConnectionField, string>>;
 
 const HOST = /^[A-Za-z0-9._:-]+$/;
+/** Schemas are picked from the list the server returned, so any real name is fine: only reject what cannot be a name. */
+function isSchemaName(name: string): boolean {
+  if (name.length < 1 || name.length > 63) return false;
+  for (const char of name) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  return true;
+}
 
 export function validateConnection(connection: DbConnection): ConnectionErrors {
   const engine = engineOf(connection.engine);
   const errors: ConnectionErrors = {};
   if (connection.database.trim() === "") {
     errors.database = `Enter the ${engine.databaseLabel.toLowerCase()}.`;
+  }
+  if (engine.defaultSchema !== "" && !isSchemaName(schemaOf(connection))) {
+    errors.schema = "Pick a schema from the list (63 characters at most).";
   }
   if (!engine.server) return errors;
 
@@ -91,7 +137,9 @@ export function validateConnection(connection: DbConnection): ConnectionErrors {
 export function connectionSummary(connection: DbConnection): string {
   const engine = engineOf(connection.engine);
   if (!engine.server) return `${engine.label} file ${connection.database}`;
-  const base = `${engine.label} at ${connection.host}:${connection.port}/${connection.database}`;
+  const schema = schemaOf(connection);
+  const inSchema = schema !== "" && schema !== engine.defaultSchema ? ` schema ${schema}` : "";
+  const base = `${engine.label} at ${connection.host}:${connection.port}/${connection.database}${inSchema}`;
   const mode = sslModeDef(connection.engine, connection.ssl.mode);
   return mode === SSL_MODES[connection.engine][0] ? base : `${base} (${mode.label})`;
 }
@@ -104,11 +152,51 @@ export function redactConnection(connection: DbConnection): DbConnection {
 export interface ConnectionResult {
   ok: boolean;
   message: string;
-  /** True when no real connection was attempted. */
-  simulated: boolean;
+  /** The schemas the server reported after a successful test, for engines that have them. */
+  schemas?: string[];
 }
 
-/** Port for checking a connection. The real implementation lives behind the backend. */
+/** What the backend's POST /api/db/test receives. The password is for this one test and is not stored. */
+export interface ConnectionTestPayload {
+  engine: DbEngineId;
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  password: string;
+  ssl: { mode: string; ca: string; cert: string; key: string };
+}
+
+export function testPayload(connection: DbConnection, password: string): ConnectionTestPayload {
+  const files = connection.ssl.files;
+  return {
+    engine: connection.engine,
+    host: connection.host.trim(),
+    port: connection.port,
+    database: connection.database.trim(),
+    username: connection.username.trim(),
+    password,
+    ssl: {
+      mode: connection.ssl.mode,
+      ca: files.ca?.content ?? "",
+      cert: files.cert?.content ?? "",
+      key: files.key?.content ?? "",
+    },
+  };
+}
+
+/** What to tell the user when the backend answers with a status other than 200. */
+export function testFailureMessage(status: number): string {
+  if (status === 401) return "Your session has expired. Sign in again, then test the connection.";
+  if (status === 429) return "Too many tests. Wait a minute and try again.";
+  if (status === 404 || status === 405) return "This page is not served by the Masih Awam backend, so the connection cannot be tested.";
+  if (status === 409) return "Install the connector for this database first.";
+  if (status === 503) return "The sandbox is not running. Start it with docker compose.";
+  if (status === 403 || status === 415) return "The backend refused the request.";
+  return "Cannot reach the backend. Check that it is running.";
+}
+
+/** Port for checking a connection. The backend opens the connection, so it can reach the shared network. */
 export type ConnectionTester = (
   connection: DbConnection,
   password: string,
