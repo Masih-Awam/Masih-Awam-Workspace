@@ -224,12 +224,3 @@ export function exportRowsToJson(columns: readonly SqlColumn[], rows: readonly (
   });
   return JSON.stringify(objects, null, 2);
 }
-
-export function wrapExplainSql(sql: string, engine: string, analyze = false): string {
-  const trimmed = sql.trim().replace(/;+\s*$/, "");
-  if (!trimmed) return "";
-  if (engine === "sqlite") {
-    return `EXPLAIN QUERY PLAN ${trimmed}`;
-  }
-  return analyze ? `EXPLAIN (ANALYZE, BUFFERS) ${trimmed}` : `EXPLAIN ${trimmed}`;
-}

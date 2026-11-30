@@ -9,7 +9,6 @@ import {
   exportRowsToCsv,
   exportRowsToJson,
   parseQueryExecutionResult,
-  wrapExplainSql,
 } from "../../src/domain/sql-query";
 
 describe("sql-query domain", () => {
@@ -62,7 +61,7 @@ describe("sql-query domain", () => {
     expect(map["master.Company"]).toEqual(["Id", "Code"]);
   });
 
-  it("exports CSV and JSON cleanly and wraps EXPLAIN per engine", () => {
+  it("exports CSV and JSON cleanly", () => {
     const cols = [
       { name: "Id", type: "int8", nullable: false, readOnly: true },
       { name: "Name", type: "text", nullable: true, readOnly: true },
@@ -76,9 +75,6 @@ describe("sql-query domain", () => {
       { Id: "1", Name: 'Acme, "Corp"' },
       { Id: "2", Name: null },
     ]);
-
-    expect(wrapExplainSql("SELECT 1;", "postgres", false)).toBe("EXPLAIN SELECT 1");
-    expect(wrapExplainSql("SELECT 1;", "sqlite", false)).toBe("EXPLAIN QUERY PLAN SELECT 1");
 
     const parsed = parseQueryExecutionResult({
       ok: true,

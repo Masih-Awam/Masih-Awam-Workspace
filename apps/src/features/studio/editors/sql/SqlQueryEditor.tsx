@@ -7,7 +7,6 @@ import {
   Lock,
   Play,
   RefreshCw,
-  Sparkles,
   Trash2,
   TriangleAlert,
   Unlock,
@@ -27,7 +26,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { projectSchemas, supportsSchemas } from "@/domain/database";
 import type { SqlQueryElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import { detectDestructiveSql, wrapExplainSql } from "@/domain/sql-query";
+import { detectDestructiveSql } from "@/domain/sql-query";
 import { useProjectsStore } from "@/store/projects-store";
 import { useQueryStore } from "@/store/query-store";
 import { SqlCodeEditor } from "./SqlCodeEditor";
@@ -108,13 +107,6 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
     void execute(target);
   };
 
-  const runExplain = () => {
-    const target = hasSelection && selectedSql.trim() ? selectedSql : element.sql;
-    const explainSql = wrapExplainSql(target, engine, false);
-    if (!explainSql) return;
-    void execute(explainSql, true, false);
-  };
-
   if (!project.database) {
     return (
       <div className="flex h-full items-center justify-center p-6 text-center">
@@ -143,17 +135,6 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
         >
           {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
           {hasSelection ? "Run Selection" : "Run"}
-        </Button>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={isRunning || !element.sql.trim()}
-          onClick={runExplain}
-          className="h-7 px-2.5 text-xs"
-        >
-          <Sparkles className="size-3.5" /> Explain
         </Button>
 
         <Button
