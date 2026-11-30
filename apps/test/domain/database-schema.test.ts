@@ -6,8 +6,7 @@ const postgres = { ...defaultConnection("postgres"), host: "postgres", database:
 describe("database schemas", () => {
   it("only engines with a schema level get one", () => {
     expect(defaultConnection("postgres").schema).toBe("public");
-    expect(defaultConnection("sqlserver").schema).toBe("dbo");
-    for (const engine of ["sqlite", "mysql", "mariadb", "oracle"] as const) expect(defaultConnection(engine).schema).toBe("");
+    for (const engine of ["sqlite", "mysql", "mariadb"] as const) expect(defaultConnection(engine).schema).toBe("");
   });
 
   it("falls back to the default for an empty schema and for projects saved before schemas existed", () => {
@@ -30,9 +29,7 @@ describe("database schemas", () => {
     expect(validateConnection({ ...defaultConnection("sqlite"), schema: "a\nb" }).schema).toBeUndefined();
   });
 
-  it("keeps a typed schema across engines that have schemas, and resets it otherwise", () => {
-    expect(changeEngine({ ...postgres, schema: "billing" }, "sqlserver").schema).toBe("billing");
-    expect(changeEngine(postgres, "sqlserver").schema).toBe("dbo");
+  it("resets schema when switching to engines without schemas", () => {
     expect(changeEngine({ ...postgres, schema: "billing" }, "mysql").schema).toBe("");
     expect(changeEngine(defaultConnection("sqlite"), "postgres").schema).toBe("public");
   });

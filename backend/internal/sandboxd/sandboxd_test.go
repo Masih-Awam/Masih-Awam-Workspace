@@ -239,8 +239,11 @@ func TestEveryCallNeedsTheToken(t *testing.T) {
 
 func TestEnginesWithoutAConnector(t *testing.T) {
 	r := newRig(t, Config{})
-	status, body := r.authed("POST", "/v1/db/test", projectdb.Request{Engine: "mysql"})
-	if status != 200 || !strings.Contains(string(body), "MySQL support is coming soon.") {
+	projectdb.ComingSoon["fakedb"] = "FakeDB"
+	t.Cleanup(func() { delete(projectdb.ComingSoon, "fakedb") })
+
+	status, body := r.authed("POST", "/v1/db/test", projectdb.Request{Engine: "fakedb"})
+	if status != 200 || !strings.Contains(string(body), "FakeDB support is coming soon.") {
 		t.Fatalf("%d %s", status, body)
 	}
 	if status, body = r.authed("POST", "/v1/db/test", projectdb.Request{Engine: "mongo"}); !strings.Contains(string(body), "Unknown database engine") {

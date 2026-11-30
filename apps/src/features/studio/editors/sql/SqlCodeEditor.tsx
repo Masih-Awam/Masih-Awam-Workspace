@@ -9,9 +9,7 @@ import {
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import {
   MariaSQL,
-  MSSQL,
   MySQL,
-  PLSQL,
   PostgreSQL,
   SQLite,
   StandardSQL,
@@ -144,8 +142,6 @@ export function SqlCodeEditor({
       postgres: PostgreSQL,
       mysql: MySQL,
       mariadb: MariaSQL,
-      sqlserver: MSSQL,
-      oracle: PLSQL,
     };
     const dialect = dialectMap[engine] ?? StandardSQL;
     const smartCompletionSource = (context: CompletionContext): CompletionResult | null => {

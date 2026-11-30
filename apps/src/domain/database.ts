@@ -16,10 +16,8 @@ import {
 export const DB_ENGINES = [
   { id: "sqlite", label: "SQLite", defaultPort: 0, databaseLabel: "Database file", server: false, available: true, defaultSchema: "" },
   { id: "postgres", label: "PostgreSQL", defaultPort: 5432, databaseLabel: "Database", server: true, available: true, defaultSchema: "public" },
-  { id: "mysql", label: "MySQL", defaultPort: 3306, databaseLabel: "Database", server: true, available: false, defaultSchema: "" },
-  { id: "mariadb", label: "MariaDB", defaultPort: 3306, databaseLabel: "Database", server: true, available: false, defaultSchema: "" },
-  { id: "sqlserver", label: "SQL Server", defaultPort: 1433, databaseLabel: "Database", server: true, available: false, defaultSchema: "dbo" },
-  { id: "oracle", label: "Oracle", defaultPort: 1521, databaseLabel: "Service name", server: true, available: false, defaultSchema: "" },
+  { id: "mysql", label: "MySQL", defaultPort: 3306, databaseLabel: "Database", server: true, available: true, defaultSchema: "" },
+  { id: "mariadb", label: "MariaDB", defaultPort: 3306, databaseLabel: "Database", server: true, available: true, defaultSchema: "" },
 ] as const;
 
 const DEFAULT_SQLITE_FILE = "data/app.db";

@@ -11,18 +11,23 @@ function answer(status: number, body?: unknown) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("database engines", () => {
-  it("offers SQLite and PostgreSQL; the rest are coming soon", () => {
-    expect(DB_ENGINES.filter((engine) => engine.available).map((engine) => engine.id)).toEqual(["sqlite", "postgres"]);
+  it("offers SQLite, PostgreSQL, MySQL, and MariaDB", () => {
+    expect(DB_ENGINES.filter((engine) => engine.available).map((engine) => engine.id)).toEqual([
+      "sqlite",
+      "postgres",
+      "mysql",
+      "mariadb",
+    ]);
   });
 });
 
 describe("testConnection", () => {
-  it("does not call the backend for an engine that is coming soon", async () => {
-    const fetchMock = answer(200, { ok: true, message: "should not be asked" });
+  it("calls the backend for MySQL connections", async () => {
+    const fetchMock = answer(200, { ok: true, message: "Connected to MySQL 8.4." });
     vi.stubGlobal("fetch", fetchMock);
-    const result = await testConnection({ ...defaultConnection("mysql"), host: "db", database: "x", username: "u" }, "pw");
-    expect(result).toEqual({ ok: false, message: "MySQL support is coming soon." });
-    expect(fetchMock).not.toHaveBeenCalled();
+    const result = await testConnection({ ...defaultConnection("mysql"), host: "shared-mysql", database: "shared", username: "mysql" }, "pw");
+    expect(result).toEqual({ ok: true, message: "Connected to MySQL 8.4." });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("checks the form first, without a request", async () => {

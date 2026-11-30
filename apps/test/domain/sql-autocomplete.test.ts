@@ -195,7 +195,7 @@ describe("sql-autocomplete (zero-LLM)", () => {
     expect(inferQuerySchema("SELECT 1", catalog)).toBeUndefined();
   });
 
-  it("adapts identifier quoting and SELECT limits per database dialect (MySQL, SQL Server)", () => {
+  it("adapts identifier quoting per database dialect (MySQL/MariaDB backticks)", () => {
     const base = makeSampleProject();
     const mysqlCatalog = buildSqlCatalog({
       ...base,
@@ -217,18 +217,5 @@ describe("sql-autocomplete (zero-LLM)", () => {
       mysqlCatalog,
     );
     expect(mysqlDot?.items[1].apply).toBe("`CustomerId`");
-
-    const mssqlCatalog = buildSqlCatalog({
-      ...base,
-      database: { ...defaultConnection("sqlserver") },
-    });
-    const mssqlDrop = resolveSqlDropInsert(
-      "",
-      0,
-      { kind: "table", schema: "dbo", table: "SalesOrder" },
-      mssqlCatalog,
-      false,
-    );
-    expect(mssqlDrop.insert).toBe("SELECT TOP 100 *\nFROM [SalesOrder];");
   });
 });

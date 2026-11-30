@@ -103,9 +103,6 @@ export function quoteSqlIdent(name: string, engine?: string): string {
   if (engine === "mysql" || engine === "mariadb") {
     return `\`${name.replace(/`/g, "``")}\``;
   }
-  if (engine === "sqlserver") {
-    return `[${name.replace(/\]/g, "]]")}]`;
-  }
   return `"${name.replace(/"/g, '""')}"`;
 }
 
@@ -113,14 +110,8 @@ export function formatSelectQuery(
   columnsExpr: string,
   tableQualified: string,
   limit: number,
-  engine?: string,
+  _engine?: string,
 ): string {
-  if (engine === "sqlserver") {
-    return `SELECT TOP ${limit} ${columnsExpr}\nFROM ${tableQualified};`;
-  }
-  if (engine === "oracle") {
-    return `SELECT ${columnsExpr}\nFROM ${tableQualified}\nFETCH FIRST ${limit} ROWS ONLY;`;
-  }
   return `SELECT ${columnsExpr}\nFROM ${tableQualified}\nLIMIT ${limit};`;
 }
 

@@ -1,0 +1,62 @@
+# Local MySQL 8.4 & MariaDB 11 containers for development, attached to the `shared` Docker network.
+#
+#   docker compose -f compose.shared-dbs.yaml up -d --wait
+#
+# Connect from Masih Awam Workspace using:
+#   MySQL:   host shared-mysql,   port 3306, database shared, user mysql,   password mysql
+#   MariaDB: host shared-mariadb, port 3306, database shared, user mariadb, password mariadb
+name: shared-dbs
+
+services:
+  shared-mysql:
+    image: mysql:8.4
+    container_name: shared-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: mysql
+      MYSQL_DATABASE: shared
+      MYSQL_USER: mysql
+      MYSQL_PASSWORD: mysql
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - shared
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-umysql", "-pmysql"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  shared-mariadb:
+    image: mariadb:11
+    container_name: shared-mariadb
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: mariadb
+      MARIADB_DATABASE: shared
+      MARIADB_USER: mariadb
+      MARIADB_PASSWORD: mariadb
+    ports:
+      - "127.0.0.1:3308:3306"
+    volumes:
+      - mariadb-data:/var/lib/mysql
+    networks:
+      - shared
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+networks:
+  shared:
+    external: true
+    name: ${SHARED_NETWORK:-shared}
+
+volumes:
+  mysql-data:
+    name: shared-mysql-data
+  mariadb-data:
+    name: shared-mariadb-data

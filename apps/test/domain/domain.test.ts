@@ -642,7 +642,7 @@ describe("database connection", () => {
   const valid = { ...defaultConnection("postgres"), database: "app", username: "me" };
 
   it("starts from the engine default port", () => {
-    expect(defaultConnection("sqlserver").port).toBe(1433);
+    expect(defaultConnection("mysql").port).toBe(3306);
   });
   it("moves the port with the engine unless it was customized", () => {
     expect(changeEngine(defaultConnection("postgres"), "mysql").port).toBe(3306);
@@ -655,9 +655,6 @@ describe("database connection", () => {
     const errors = validateConnection({ ...valid, host: "a b/c", port: 70000, database: " ", username: "" });
     expect(Object.keys(errors).sort()).toEqual(["database", "host", "port", "username"]);
     expect(validateConnection({ ...valid, port: 1.5 }).port).toBeDefined();
-  });
-  it("names the Oracle database field a service name", () => {
-    expect(validateConnection({ ...defaultConnection("oracle"), username: "u" }).database).toMatch(/service name/);
   });
   it("summarizes a connection", () => {
     expect(connectionSummary(valid)).toBe("PostgreSQL at localhost:5432/app");
@@ -740,10 +737,8 @@ describe("encryption settings", () => {
     const withKey = pg({ mode: "prefer", files: { key: { name: "k.pem", content: key } } });
     expect(validateConnection(withKey).sslCert).toBeDefined();
   });
-  it("accepts SQL Server strict mode without files and offers Oracle a wallet", () => {
-    expect(sslModeDef("sqlserver", "strict").extras).toContain("hostNameInCertificate");
-    expect(sslModeDef("sqlserver", "strict").extras).not.toContain("trustServerCertificate");
-    expect(sslModeDef("oracle", "tcps").slots.map((s) => s.slot)).toEqual(["wallet"]);
+  it("requires CA for MySQL VERIFY_CA mode", () => {
+    expect(sslModeDef("mysql", "VERIFY_CA").slots.map((s) => s.slot)).toContain("ca");
   });
   it("checks file names and sizes", () => {
     expect(validateCertFileMeta("ca", "ca.txt", 10)).toMatch(/\.pem/);

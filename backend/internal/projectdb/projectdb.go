@@ -109,13 +109,8 @@ const (
 
 var hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`)
 
-// ComingSoon lists the engines the form shows but no connector exists for yet.
-var ComingSoon = map[string]string{
-	"mysql":     "MySQL",
-	"mariadb":   "MariaDB",
-	"sqlserver": "SQL Server",
-	"oracle":    "Oracle",
-}
+// ComingSoon lists any engines without a connector yet (currently all 4 supported engines have connectors).
+var ComingSoon = map[string]string{}
 
 // Fail is a refusal with a message for the person filling in the form.
 func Fail(format string, args ...any) Result { return Result{Message: fmt.Sprintf(format, args...)} }

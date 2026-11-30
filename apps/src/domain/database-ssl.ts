@@ -104,48 +104,6 @@ const MYSQL_MODES: readonly SslModeDef[] = [
   },
 ];
 
-const SQLSERVER_MODES: readonly SslModeDef[] = [
-  {
-    id: "optional",
-    label: "Optional",
-    hint: "Encrypt=false. Encrypts only if the server forces it.",
-    slots: [],
-    extras: [],
-  },
-  {
-    id: "mandatory",
-    label: "Mandatory",
-    hint: "Encrypt=true. Trust the server certificate, or provide the CA that signed it.",
-    slots: [{ slot: "ca", required: false }],
-    extras: ["trustServerCertificate", "hostNameInCertificate"],
-  },
-  {
-    id: "strict",
-    label: "Strict (SQL Server 2022 or later)",
-    hint: "Encrypt=strict. The certificate is always validated, so Trust server certificate is ignored.",
-    slots: [{ slot: "ca", required: false }],
-    extras: ["hostNameInCertificate"],
-  },
-];
-
-const ORACLE_MODES: readonly SslModeDef[] = [
-  { id: "tcp", label: "TCP (no encryption)", hint: "Plain connection.", slots: [], extras: [] },
-  {
-    id: "tcps",
-    label: "TCPS (TLS)",
-    hint: "Encrypted. Add a wallet if the server needs a client certificate or your own CA.",
-    slots: [{ slot: "wallet", required: false }],
-    extras: [],
-  },
-  {
-    id: "tcps-dn",
-    label: "TCPS and verify server DN",
-    hint: "Encrypted, and the server certificate name must match the host (ssl_server_dn_match).",
-    slots: [{ slot: "wallet", required: false }],
-    extras: ["serverDn"],
-  },
-];
-
 // SQLite is a local file, so there is nothing to encrypt in transit.
 const SQLITE_MODES: readonly SslModeDef[] = [
   { id: "none", label: "None", hint: "SQLite reads a local file.", slots: [], extras: [] },
@@ -157,8 +115,6 @@ export const SSL_MODES: Record<DbEngineId, readonly SslModeDef[]> = {
   mysql: MYSQL_MODES,
   // MariaDB reuses the MySQL options; its own option names were not checked separately.
   mariadb: MYSQL_MODES,
-  sqlserver: SQLSERVER_MODES,
-  oracle: ORACLE_MODES,
 };
 
 export const SLOT_LABELS: Record<SslSlot, string> = {

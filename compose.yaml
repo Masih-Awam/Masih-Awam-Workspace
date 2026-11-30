@@ -63,8 +63,8 @@ services:
       dockerfile: Dockerfile.sandbox
     image: ${SANDBOX_IMAGE:-ghcr.io/masih-awam/masih-awam-sandbox:latest}
     environment:
-      # The only database servers a connector may dial: the shared PostgreSQL's name on the Docker network.
-      PROJECT_DB_HOSTS: ${SHARED_POSTGRES_HOST:-shared-postgres}
+      # The only database servers a connector may dial: the shared DB servers on the Docker network.
+      PROJECT_DB_HOSTS: ${PROJECT_DB_HOSTS:-shared-postgres,shared-mysql,shared-mariadb}
     volumes:
       - sandbox-state:/state
       - sandbox-data:/data

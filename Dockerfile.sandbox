@@ -11,7 +11,9 @@ COPY backend/ ./
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     go build -ldflags="-s -w" -o /out/sandbox ./cmd/sandbox && \
     go build -ldflags="-s -w" -o /out/connectors/postgres/connector ./cmd/connector-postgres && \
-    go build -ldflags="-s -w" -o /out/connectors/sqlite/connector ./cmd/connector-sqlite
+    go build -ldflags="-s -w" -o /out/connectors/sqlite/connector ./cmd/connector-sqlite && \
+    go build -ldflags="-s -w" -o /out/connectors/mysql/connector ./cmd/connector-mysql && \
+    go build -ldflags="-s -w" -o /out/connectors/mariadb/connector ./cmd/connector-mariadb
 # Empty folders the unprivileged user owns, so volumes mounted on them start out writable.
 RUN mkdir -p /out/state /out/data/projects /out/token
 
