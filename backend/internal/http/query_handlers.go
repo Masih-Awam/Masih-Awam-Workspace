@@ -87,14 +87,31 @@ func stripSQLCommentsAndLiterals(sql string) string {
 			}
 			continue
 		}
-		// 'string' or "identifier"
-		if ch == '\'' || ch == '"' {
+		// 'string', "identifier", or `mysql_identifier`
+		if ch == '\'' || ch == '"' || ch == '`' {
 			quote := ch
 			b.WriteByte(' ')
 			i++
 			for i < n {
 				if sql[i] == quote {
 					if i+1 < n && sql[i+1] == quote {
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		// [sqlserver_identifier]
+		if ch == '[' {
+			b.WriteByte(' ')
+			i++
+			for i < n {
+				if sql[i] == ']' {
+					if i+1 < n && sql[i+1] == ']' {
 						i += 2
 						continue
 					}

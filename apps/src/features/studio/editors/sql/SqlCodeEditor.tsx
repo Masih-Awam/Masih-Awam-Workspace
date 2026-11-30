@@ -7,7 +7,17 @@ import {
   type CompletionResult,
 } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { PostgreSQL, SQLite, sql } from "@codemirror/lang-sql";
+import {
+  MariaSQL,
+  MSSQL,
+  MySQL,
+  PLSQL,
+  PostgreSQL,
+  SQLite,
+  StandardSQL,
+  sql,
+  type SQLDialect,
+} from "@codemirror/lang-sql";
 import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
@@ -129,7 +139,15 @@ export function SqlCodeEditor({
   const schemaMap = useMemo(() => buildSqlSchemaMap(project), [project]);
 
   const sqlExtensions = useMemo(() => {
-    const dialect = engine === "sqlite" ? SQLite : PostgreSQL;
+    const dialectMap: Record<string, SQLDialect> = {
+      sqlite: SQLite,
+      postgres: PostgreSQL,
+      mysql: MySQL,
+      mariadb: MariaSQL,
+      sqlserver: MSSQL,
+      oracle: PLSQL,
+    };
+    const dialect = dialectMap[engine] ?? StandardSQL;
     const smartCompletionSource = (context: CompletionContext): CompletionResult | null => {
       const result = computeSqlSuggestions(
         context.state.doc.toString(),
@@ -149,7 +167,7 @@ export function SqlCodeEditor({
       return {
         from: result.from,
         options,
-        validFor: /^[A-Za-z0-9_"]*$/,
+        validFor: /^[A-Za-z0-9_"`[\]]*$/,
       };
     };
 

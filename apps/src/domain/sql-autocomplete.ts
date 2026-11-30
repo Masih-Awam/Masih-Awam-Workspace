@@ -27,6 +27,7 @@ export interface SqlForeignKeyMeta {
 }
 
 export interface SqlCatalog {
+  engine: string;
   hasSchemas: boolean;
   schemas: string[];
   tables: SqlTableMeta[];
@@ -98,6 +99,31 @@ const CLAUSE_KEYWORDS = new Set([
   "DELETE",
 ]);
 
+export function quoteSqlIdent(name: string, engine?: string): string {
+  if (engine === "mysql" || engine === "mariadb") {
+    return `\`${name.replace(/`/g, "``")}\``;
+  }
+  if (engine === "sqlserver") {
+    return `[${name.replace(/\]/g, "]]")}]`;
+  }
+  return `"${name.replace(/"/g, '""')}"`;
+}
+
+export function formatSelectQuery(
+  columnsExpr: string,
+  tableQualified: string,
+  limit: number,
+  engine?: string,
+): string {
+  if (engine === "sqlserver") {
+    return `SELECT TOP ${limit} ${columnsExpr}\nFROM ${tableQualified};`;
+  }
+  if (engine === "oracle") {
+    return `SELECT ${columnsExpr}\nFROM ${tableQualified}\nFETCH FIRST ${limit} ROWS ONLY;`;
+  }
+  return `SELECT ${columnsExpr}\nFROM ${tableQualified}\nLIMIT ${limit};`;
+}
+
 function stripComments(sql: string): string {
   let out = "";
   const n = sql.length;
@@ -123,6 +149,7 @@ function stripComments(sql: string): string {
 }
 
 export function buildSqlCatalog(project: Project): SqlCatalog {
+  const engine = project.database?.engine ?? "";
   const hasSchemas = supportsSchemas(project);
   const schemas = hasSchemas ? projectSchemas(project) : [];
   const entities = entitiesOf(project.elements);
@@ -130,7 +157,10 @@ export function buildSqlCatalog(project: Project): SqlCatalog {
 
   const tables: SqlTableMeta[] = entities.map((entity) => {
     const schema = hasSchemas ? entitySchema(entity, project) : "";
-    const qualified = hasSchemas && schema ? `"${schema}"."${entity.name}"` : `"${entity.name}"`;
+    const qualified =
+      hasSchemas && schema
+        ? `${quoteSqlIdent(schema, engine)}.${quoteSqlIdent(entity.name, engine)}`
+        : quoteSqlIdent(entity.name, engine);
     const columns: SqlColumnMeta[] = [
       { name: "Id", dataType: "identifier", isPk: true },
       ...entity.attributes.map((attr) => {
@@ -171,7 +201,7 @@ export function buildSqlCatalog(project: Project): SqlCatalog {
     }
   }
 
-  return { hasSchemas, schemas, tables, foreignKeys };
+  return { engine, hasSchemas, schemas, tables, foreignKeys };
 }
 
 export function suggestAlias(tableName: string, usedAliases: ReadonlySet<string>): string {
@@ -194,6 +224,12 @@ function unquoteIdent(raw: string): string {
   if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
     return s.slice(1, -1).replace(/""/g, '"');
   }
+  if (s.startsWith("`") && s.endsWith("`") && s.length >= 2) {
+    return s.slice(1, -1).replace(/``/g, "`");
+  }
+  if (s.startsWith("[") && s.endsWith("]") && s.length >= 2) {
+    return s.slice(1, -1).replace(/\]\]/g, "]");
+  }
   return s;
 }
 
@@ -208,8 +244,11 @@ function findCatalogTable(catalog: SqlCatalog, schemaRaw: string | undefined, ta
   return catalog.tables.find((t) => t.name.toLowerCase() === tableName);
 }
 
-const TABLE_REF_RE =
-  /\b(?:FROM|JOIN)\s+(?:("[^"]+"|[A-Za-z_][A-Za-z0-9_]*)\s*\.\s*)?("[^"]+"|[A-Za-z_][A-Za-z0-9_]*)(?:\s+(?:AS\s+)?([A-Za-z_][A-Za-z0-9_]*))?/gi;
+const IDENT_PATTERN = `(?:"[^"]+"|\`[^\`]+\`|\\[[^\\]]+\\]|[A-Za-z_][A-Za-z0-9_]*)`;
+const TABLE_REF_RE = new RegExp(
+  `\\b(?:FROM|JOIN)\\s+(?:(${IDENT_PATTERN})\\s*\\.\\s*)?(${IDENT_PATTERN})(?:\\s+(?:AS\\s+)?([A-Za-z_][A-Za-z0-9_]*))?`,
+  "gi",
+);
 
 export function extractTableReferences(sql: string, catalog: SqlCatalog): TableReference[] {
   const cleaned = stripComments(sql);
@@ -234,12 +273,22 @@ export function extractTableReferences(sql: string, catalog: SqlCatalog): TableR
   return refs;
 }
 
+export function inferQuerySchema(sql: string, catalog: SqlCatalog): string | undefined {
+  const refs = extractTableReferences(sql, catalog);
+  const first = refs.find((r) => Boolean(r.table.schema));
+  return first?.table.schema || undefined;
+}
+
+function stripOpeningQuote(s: string): string {
+  return s.replace(/^["`\[]/, "");
+}
+
 function filterByPrefix(items: SqlSuggestionItem[], prefix: string): SqlSuggestionItem[] {
-  const p = prefix.replace(/^"/, "").toLowerCase();
+  const p = stripOpeningQuote(prefix).toLowerCase();
   if (!p) return items;
   return items.filter((item) => {
     const label = item.label.toLowerCase();
-    const apply = item.apply.replace(/^"/, "").toLowerCase();
+    const apply = stripOpeningQuote(item.apply).toLowerCase();
     return label.startsWith(p) || apply.startsWith(p) || label.includes(p);
   });
 }
@@ -274,58 +323,67 @@ function buildSqlSnippets(catalog: SqlCatalog, defaultSchema?: string): SqlSugge
   if (!primary) return [];
   const q = primary.qualified;
   const firstCol = primary.columns.find((c) => !c.isPk)?.name ?? "Id";
+  const qCol = quoteSqlIdent(firstCol, catalog.engine);
+  const qId = quoteSqlIdent("Id", catalog.engine);
+  const qTotal = quoteSqlIdent("Total", catalog.engine);
+  const qBase = quoteSqlIdent("Base", catalog.engine);
+
   return [
     {
       label: "sel",
-      apply: `SELECT *\nFROM ${q}\nLIMIT 100;`,
+      apply: formatSelectQuery("*", q, 100, catalog.engine),
       type: "snippet",
       detail: `SELECT * FROM ${primary.name}`,
       boost: 40,
     },
     {
       label: "cnt",
-      apply: `SELECT COUNT(*) AS "Total"\nFROM ${q};`,
+      apply: `SELECT COUNT(*) AS ${qTotal}\nFROM ${q};`,
       type: "snippet",
       detail: `COUNT(*) FROM ${primary.name}`,
       boost: 39,
     },
     {
       label: "grp",
-      apply: `SELECT "${firstCol}", COUNT(*) AS "Total"\nFROM ${q}\nGROUP BY "${firstCol}"\nORDER BY "Total" DESC;`,
+      apply: `SELECT ${qCol}, COUNT(*) AS ${qTotal}\nFROM ${q}\nGROUP BY ${qCol}\nORDER BY ${qTotal} DESC;`,
       type: "snippet",
       detail: `GROUP BY ${firstCol}`,
       boost: 38,
     },
     {
       label: "cte",
-      apply: `WITH "Base" AS (\n  SELECT *\n  FROM ${q}\n  LIMIT 100\n)\nSELECT *\nFROM "Base";`,
+      apply: `WITH ${qBase} AS (\n  ${formatSelectQuery("*", q, 100, catalog.engine).replace(/;$/, "").replace(/\n/g, "\n  ")}\n)\nSELECT *\nFROM ${qBase};`,
       type: "snippet",
       detail: "WITH CTE template",
       boost: 37,
     },
     {
       label: "ins",
-      apply: `INSERT INTO ${q} ("${firstCol}")\nVALUES ('value');`,
+      apply: `INSERT INTO ${q} (${qCol})\nVALUES ('value');`,
       type: "snippet",
       detail: `INSERT INTO ${primary.name}`,
       boost: 35,
     },
     {
       label: "upd",
-      apply: `UPDATE ${q}\nSET "${firstCol}" = 'value'\nWHERE "Id" = 1;`,
+      apply: `UPDATE ${q}\nSET ${qCol} = 'value'\nWHERE ${qId} = 1;`,
       type: "snippet",
       detail: `UPDATE ${primary.name}`,
       boost: 34,
     },
     {
       label: "del",
-      apply: `DELETE FROM ${q}\nWHERE "Id" = 1;`,
+      apply: `DELETE FROM ${q}\nWHERE ${qId} = 1;`,
       type: "snippet",
       detail: `DELETE FROM ${primary.name}`,
       boost: 33,
     },
   ];
 }
+
+const DOT_COMPLETION_RE = new RegExp(
+  `(?:^|[\\s,(])(${IDENT_PATTERN})\\s*\\.\\s*(["\`\\[]?[A-Za-z0-9_]*)$`,
+);
 
 export function computeSqlSuggestions(
   sql: string,
@@ -336,8 +394,8 @@ export function computeSqlSuggestions(
   const before = sql.slice(0, cursorPos);
   const refs = extractTableReferences(sql, catalog);
 
-  // 1. Dot completion: alias., schema., "schema"., "Table".
-  const dotMatch = before.match(/(?:^|[\s,(])("[^"]+"|[A-Za-z_][A-Za-z0-9_]*)\s*\.\s*("?[A-Za-z0-9_]*)$/);
+  // 1. Dot completion: alias., schema., "schema"., `table`., [table].
+  const dotMatch = before.match(DOT_COMPLETION_RE);
   if (dotMatch) {
     const qualifier = unquoteIdent(dotMatch[1]);
     const prefix = dotMatch[2] ?? "";
@@ -351,7 +409,7 @@ export function computeSqlSuggestions(
     if (refMatch) {
       const items = refMatch.table.columns.map<SqlSuggestionItem>((col) => ({
         label: col.name,
-        apply: `"${col.name}"`,
+        apply: quoteSqlIdent(col.name, catalog.engine),
         type: "column",
         detail: col.refTable ? `${col.dataType} -> ${col.refTable}` : col.dataType,
         boost: col.isPk ? 96 : 95,
@@ -363,7 +421,7 @@ export function computeSqlSuggestions(
     if (schemaTables.length > 0) {
       const items = schemaTables.map<SqlSuggestionItem>((t) => ({
         label: t.name,
-        apply: `"${t.name}"`,
+        apply: quoteSqlIdent(t.name, catalog.engine),
         type: "table",
         detail: `${t.columns.length} cols`,
         boost: 95,
@@ -375,7 +433,7 @@ export function computeSqlSuggestions(
     if (directTable) {
       const items = directTable.columns.map<SqlSuggestionItem>((col) => ({
         label: col.name,
-        apply: `"${col.name}"`,
+        apply: quoteSqlIdent(col.name, catalog.engine),
         type: "column",
         detail: col.refTable ? `${col.dataType} -> ${col.refTable}` : col.dataType,
         boost: 85,
@@ -385,7 +443,7 @@ export function computeSqlSuggestions(
     return null;
   }
 
-  const wordMatch = before.match(/("?[A-Za-z_][A-Za-z0-9_]*)$/);
+  const wordMatch = before.match(/(["`\[]?[A-Za-z_][A-Za-z0-9_]*)$/);
   const prefix = wordMatch ? wordMatch[1] : "";
   const from = cursorPos - prefix.length;
   const beforeWord = before.slice(0, from);
@@ -403,7 +461,9 @@ export function computeSqlSuggestions(
         for (const pair of pairs) {
           const nextAlias = suggestAlias(candidate.name, usedAliases);
           const refQual = ref.isExplicitAlias ? ref.alias : ref.table.qualified;
-          const apply = `${candidate.qualified} ${nextAlias} ON ${nextAlias}."${pair.colA}" = ${refQual}."${pair.colB}"`;
+          const qColA = quoteSqlIdent(pair.colA, catalog.engine);
+          const qColB = quoteSqlIdent(pair.colB, catalog.engine);
+          const apply = `${candidate.qualified} ${nextAlias} ON ${nextAlias}.${qColA} = ${refQual}.${qColB}`;
           if (seenJoin.has(apply)) continue;
           seenJoin.add(apply);
           items.push({
@@ -429,7 +489,7 @@ export function computeSqlSuggestions(
     for (const s of catalog.schemas) {
       items.push({
         label: s,
-        apply: `"${s}".`,
+        apply: `${quoteSqlIdent(s, catalog.engine)}.`,
         type: "schema",
         detail: "schema",
         boost: 40,
@@ -448,7 +508,9 @@ export function computeSqlSuggestions(
       for (const pair of pairs) {
         const leftQual = lastRef.isExplicitAlias ? lastRef.alias : lastRef.table.qualified;
         const rightQual = prevRef.isExplicitAlias ? prevRef.alias : prevRef.table.qualified;
-        const expr = `${leftQual}."${pair.colA}" = ${rightQual}."${pair.colB}"`;
+        const qColA = quoteSqlIdent(pair.colA, catalog.engine);
+        const qColB = quoteSqlIdent(pair.colB, catalog.engine);
+        const expr = `${leftQual}.${qColA} = ${rightQual}.${qColB}`;
         items.push({
           label: expr,
           apply: expr,
@@ -475,7 +537,7 @@ export function computeSqlSuggestions(
       })),
       ...catalog.schemas.map<SqlSuggestionItem>((s) => ({
         label: s,
-        apply: `"${s}".`,
+        apply: `${quoteSqlIdent(s, catalog.engine)}.`,
         type: "schema",
         detail: "schema",
         boost: 55,
@@ -495,10 +557,11 @@ export function computeSqlSuggestions(
     const multi = refs.length > 1;
     for (const ref of refs) {
       for (const col of ref.table.columns) {
-        const qual = ref.isExplicitAlias ? `${ref.alias}."${col.name}"` : `${ref.table.qualified}."${col.name}"`;
+        const qCol = quoteSqlIdent(col.name, catalog.engine);
+        const qual = ref.isExplicitAlias ? `${ref.alias}.${qCol}` : `${ref.table.qualified}.${qCol}`;
         items.push({
           label: multi ? `${ref.alias}.${col.name}` : col.name,
-          apply: multi ? qual : `"${col.name}"`,
+          apply: multi ? qual : qCol,
           type: "column",
           detail: `${ref.table.name} · ${col.dataType}`,
           boost: 90,
@@ -536,13 +599,13 @@ export function resolveSqlDropInsert(
   const pad = needsLeadingSpace(before) ? " " : "";
 
   if (payload.kind === "schema") {
-    const insert = `${pad}"${payload.schema}"`;
+    const insert = `${pad}${quoteSqlIdent(payload.schema, catalog.engine)}`;
     return { from: pos, to: pos, insert, cursorOffset: pos + insert.length };
   }
 
   const table = findCatalogTable(catalog, payload.schema || undefined, payload.table);
   if (!table) {
-    const fallback = `${pad}"${payload.table}"`;
+    const fallback = `${pad}${quoteSqlIdent(payload.table, catalog.engine)}`;
     return { from: pos, to: pos, insert: fallback, cursorOffset: pos + fallback.length };
   }
 
@@ -552,7 +615,7 @@ export function resolveSqlDropInsert(
       return { from: pos, to: pos, insert, cursorOffset: pos + insert.length };
     }
     if (isBlankOrCommentOnly(sql)) {
-      const insert = `SELECT *\nFROM ${table.qualified}\nLIMIT 100;`;
+      const insert = formatSelectQuery("*", table.qualified, 100, catalog.engine);
       return { from: 0, to: sql.length, insert, cursorOffset: insert.length };
     }
 
@@ -566,7 +629,9 @@ export function resolveSqlDropInsert(
         const pairs = findJoinPairsBetween(table, ref.table, catalog);
         if (pairs.length > 0) {
           const refQual = ref.isExplicitAlias ? ref.alias : ref.table.qualified;
-          const insert = `${pad}${table.qualified} ${nextAlias} ON ${nextAlias}."${pairs[0].colA}" = ${refQual}."${pairs[0].colB}"`;
+          const qColA = quoteSqlIdent(pairs[0].colA, catalog.engine);
+          const qColB = quoteSqlIdent(pairs[0].colB, catalog.engine);
+          const insert = `${pad}${table.qualified} ${nextAlias} ON ${nextAlias}.${qColA} = ${refQual}.${qColB}`;
           return { from: pos, to: pos, insert, cursorOffset: pos + insert.length };
         }
       }
@@ -587,8 +652,10 @@ export function resolveSqlDropInsert(
         const pairs = findJoinPairsBetween(table, ref.table, catalog);
         if (pairs.length > 0) {
           const refQual = ref.isExplicitAlias ? ref.alias : ref.table.qualified;
+          const qColA = quoteSqlIdent(pairs[0].colA, catalog.engine);
+          const qColB = quoteSqlIdent(pairs[0].colB, catalog.engine);
           const prefixNl = before.endsWith("\n") || before.length === 0 ? "" : "\n";
-          const insert = `${prefixNl}JOIN ${table.qualified} ${nextAlias} ON ${nextAlias}."${pairs[0].colA}" = ${refQual}."${pairs[0].colB}"`;
+          const insert = `${prefixNl}JOIN ${table.qualified} ${nextAlias} ON ${nextAlias}.${qColA} = ${refQual}.${qColB}`;
           return { from: pos, to: pos, insert, cursorOffset: pos + insert.length };
         }
       }
@@ -599,32 +666,34 @@ export function resolveSqlDropInsert(
   }
 
   // payload.kind === "column"
+  const qCol = quoteSqlIdent(payload.column, catalog.engine);
   if (shiftKey) {
-    const insert = `${pad}${table.qualified}."${payload.column}"`;
+    const insert = `${pad}${table.qualified}.${qCol}`;
     return { from: pos, to: pos, insert, cursorOffset: pos + insert.length };
   }
 
   if (isBlankOrCommentOnly(sql)) {
-    const insert = `SELECT "${payload.column}"\nFROM ${table.qualified}\nLIMIT 100;`;
+    const insert = formatSelectQuery(qCol, table.qualified, 100, catalog.engine);
     return { from: 0, to: sql.length, insert, cursorOffset: insert.length };
   }
 
   const refs = extractTableReferences(sql, catalog);
   const matchingRef = refs.find((r) => r.table.id === table.id);
-  let colExpr = `"${payload.column}"`;
+  let colExpr = qCol;
   if (matchingRef && matchingRef.isExplicitAlias) {
-    colExpr = `${matchingRef.alias}."${payload.column}"`;
+    colExpr = `${matchingRef.alias}.${qCol}`;
   } else if (refs.length > 1) {
-    colExpr = `${table.qualified}."${payload.column}"`;
+    colExpr = `${table.qualified}.${qCol}`;
   }
 
   // If dropped inside SELECT list right after another column/identifier, add ", "
-  const inSelectClause = /\bSELECT\b[\s\S]*$/i.test(before) && !/\b(?:FROM|WHERE|GROUP\s+BY|ORDER\s+BY|HAVING)\b/i.test(before.slice(before.toUpperCase().lastIndexOf("SELECT")));
-  if (inSelectClause && /["A-Za-z0-9_*]\s*$/.test(before) && !/\bSELECT\s+$/i.test(before)) {
-    const sep = before.endsWith(" ") ? ", " : ", ";
+  const inSelectClause =
+    /\bSELECT\b[\s\S]*$/i.test(before) &&
+    !/\b(?:FROM|WHERE|GROUP\s+BY|ORDER\s+BY|HAVING)\b/i.test(before.slice(before.toUpperCase().lastIndexOf("SELECT")));
+  if (inSelectClause && /["`\w\]]\s*$/.test(before) && !/\bSELECT\s+$/i.test(before)) {
     const trimmed = before.replace(/\s+$/, "");
     const delta = before.length - trimmed.length;
-    const insert = `${sep}${colExpr}`;
+    const insert = `, ${colExpr}`;
     return { from: pos - delta, to: pos, insert, cursorOffset: pos - delta + insert.length };
   }
 

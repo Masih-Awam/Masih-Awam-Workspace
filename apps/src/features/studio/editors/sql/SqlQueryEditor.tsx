@@ -23,9 +23,9 @@ import {
 } from "@/components/ui/dialog";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { projectSchemas, supportsSchemas } from "@/domain/database";
 import type { SqlQueryElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { buildSqlCatalog, inferQuerySchema } from "@/domain/sql-autocomplete";
 import { detectDestructiveSql } from "@/domain/sql-query";
 import { useProjectsStore } from "@/store/projects-store";
 import { useQueryStore } from "@/store/query-store";
@@ -53,11 +53,11 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
   const [pendingConfirm, setPendingConfirm] = useState<{ sql: string; reasons: string[] } | null>(null);
 
   const engine = project.database?.engine ?? "";
-  const hasSchemas = supportsSchemas(project);
-  const schemas = useMemo(() => (hasSchemas ? projectSchemas(project) : []), [hasSchemas, project]);
-  const activeSchema = hasSchemas
-    ? (element.schema && schemas.includes(element.schema) ? element.schema : schemas[0] ?? "public")
-    : "";
+  const catalog = useMemo(() => buildSqlCatalog(project), [project]);
+  const activeSchema = useMemo(
+    () => inferQuerySchema(element.sql, catalog) ?? element.schema ?? "",
+    [element.sql, catalog, element.schema],
+  );
   const readOnly = element.readOnly !== false;
 
   useEffect(() => {
@@ -79,9 +79,10 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
       }
     }
 
+    const runSchema = inferQuerySchema(trimmed, catalog) ?? (activeSchema || undefined);
     const res = await runQuery(element.id, project.id, {
       sql: trimmed,
-      schema: activeSchema || undefined,
+      schema: runSchema,
       readOnly: effectiveReadOnly,
       maxRows,
       confirmDestructive,
@@ -153,29 +154,6 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
           {readOnly ? <Lock className="size-3.5 text-emerald-600 dark:text-emerald-400" /> : <Unlock className="size-3.5 text-amber-600 dark:text-amber-400" />}
           {readOnly ? "Read-Only" : "Read-Write"}
         </Button>
-
-        {hasSchemas && schemas.length > 0 && (
-          <Select
-            value={activeSchema}
-            onValueChange={(value) =>
-              updateElement<SqlQueryElement>(project.id, element.id, (curr) => ({
-                ...curr,
-                schema: value,
-              }))
-            }
-          >
-            <SelectTrigger size="sm" className="h-7 w-36 text-xs" aria-label="Target schema">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {schemas.map((s) => (
-                <SelectItem key={s} value={s} className="text-xs">
-                  {s}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
 
         <Select value={String(maxRows)} onValueChange={(val) => setMaxRows(Number(val))}>
           <SelectTrigger size="sm" className="h-7 w-28 text-xs" aria-label="Row limit">

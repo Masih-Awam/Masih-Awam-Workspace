@@ -140,13 +140,29 @@ export function stripSqlCommentsAndLiterals(sql: string): string {
       i = i + 1 < n ? i + 2 : n;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (ch === "'" || ch === '"' || ch === "`") {
       const quote = ch;
       out += " ";
       i++;
       while (i < n) {
         if (sql[i] === quote) {
           if (i + 1 < n && sql[i + 1] === quote) {
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "[") {
+      out += " ";
+      i++;
+      while (i < n) {
+        if (sql[i] === "]") {
+          if (i + 1 < n && sql[i + 1] === "]") {
             i += 2;
             continue;
           }

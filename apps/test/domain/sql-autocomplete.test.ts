@@ -6,6 +6,7 @@ import type { Project } from "../../src/domain/project";
 import {
   buildSqlCatalog,
   computeSqlSuggestions,
+  inferQuerySchema,
   resolveSqlDropInsert,
 } from "../../src/domain/sql-autocomplete";
 
@@ -186,5 +187,48 @@ describe("sql-autocomplete (zero-LLM)", () => {
       false,
     );
     expect(colSelect.insert).toBe(', so."OrderDate"');
+  });
+
+  it("auto-infers target schema from qualified or unqualified SQL queries", () => {
+    expect(inferQuerySchema('SELECT * FROM "sales"."SalesOrder"', catalog)).toBe("sales");
+    expect(inferQuerySchema('SELECT * FROM "Customer"', catalog)).toBe("master");
+    expect(inferQuerySchema("SELECT 1", catalog)).toBeUndefined();
+  });
+
+  it("adapts identifier quoting and SELECT limits per database dialect (MySQL, SQL Server)", () => {
+    const base = makeSampleProject();
+    const mysqlCatalog = buildSqlCatalog({
+      ...base,
+      database: { ...defaultConnection("mysql") },
+    });
+
+    const mysqlDrop = resolveSqlDropInsert(
+      "",
+      0,
+      { kind: "table", schema: "", table: "SalesOrder" },
+      mysqlCatalog,
+      false,
+    );
+    expect(mysqlDrop.insert).toBe("SELECT *\nFROM `SalesOrder`\nLIMIT 100;");
+
+    const mysqlDot = computeSqlSuggestions(
+      "SELECT o. FROM `SalesOrder` o",
+      "SELECT o.".length,
+      mysqlCatalog,
+    );
+    expect(mysqlDot?.items[1].apply).toBe("`CustomerId`");
+
+    const mssqlCatalog = buildSqlCatalog({
+      ...base,
+      database: { ...defaultConnection("sqlserver") },
+    });
+    const mssqlDrop = resolveSqlDropInsert(
+      "",
+      0,
+      { kind: "table", schema: "dbo", table: "SalesOrder" },
+      mssqlCatalog,
+      false,
+    );
+    expect(mssqlDrop.insert).toBe("SELECT TOP 100 *\nFROM [SalesOrder];");
   });
 });

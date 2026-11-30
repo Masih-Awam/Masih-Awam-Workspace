@@ -3,7 +3,7 @@ import { Check, ChevronRight, GripVertical, Layers, Table2 } from "lucide-react"
 import { entitySchema, projectSchemas, supportsSchemas } from "@/domain/database";
 import { entitiesOf } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import { SQL_DROP_MIME, type SqlDropPayload } from "@/domain/sql-autocomplete";
+import { SQL_DROP_MIME, quoteSqlIdent, type SqlDropPayload } from "@/domain/sql-autocomplete";
 
 function startSqlDrag(event: DragEvent, payload: SqlDropPayload, plainFallback: string) {
   event.dataTransfer.setData(SQL_DROP_MIME, JSON.stringify(payload));
@@ -17,6 +17,7 @@ export function SqlSchemaToolbox({ project }: { project: Project }) {
   const [collapsedTables, setCollapsedTables] = useState<Set<string>>(() => new Set());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  const engine = project.database?.engine ?? "";
   const hasSchemas = supportsSchemas(project);
   const entities = entitiesOf(project.elements);
   const schemas = hasSchemas ? projectSchemas(project) : ["default"];
@@ -54,7 +55,7 @@ export function SqlSchemaToolbox({ project }: { project: Project }) {
                 type="button"
                 draggable
                 onDragStart={(e) =>
-                  startSqlDrag(e, { kind: "schema", schema: schemaName }, `"${schemaName}"`)
+                  startSqlDrag(e, { kind: "schema", schema: schemaName }, quoteSqlIdent(schemaName, engine))
                 }
                 onClick={() =>
                   setCollapsedSchemas((prev) => {
@@ -78,7 +79,9 @@ export function SqlSchemaToolbox({ project }: { project: Project }) {
                 {schemaEntities.map((entity) => {
                   const tableOpen = !collapsedTables.has(entity.id);
                   const effectiveSchema = hasSchemas ? schemaName : "";
-                  const qualified = hasSchemas ? `"${schemaName}"."${entity.name}"` : `"${entity.name}"`;
+                  const qualified = hasSchemas
+                    ? `${quoteSqlIdent(schemaName, engine)}.${quoteSqlIdent(entity.name, engine)}`
+                    : quoteSqlIdent(entity.name, engine);
                   const cols = ["Id", ...entity.attributes.map((a) => a.name)];
                   return (
                     <div key={entity.id} className="space-y-0.5">
@@ -125,6 +128,7 @@ export function SqlSchemaToolbox({ project }: { project: Project }) {
                         <ul className="ml-5 space-y-0.5 border-l pl-1.5">
                           {cols.map((colName) => {
                             const key = `c:${entity.id}:${colName}`;
+                            const quotedCol = quoteSqlIdent(colName, engine);
                             return (
                               <li key={colName}>
                                 <button
@@ -139,11 +143,11 @@ export function SqlSchemaToolbox({ project }: { project: Project }) {
                                         table: entity.name,
                                         column: colName,
                                       },
-                                      `"${colName}"`,
+                                      quotedCol,
                                     )
                                   }
-                                  onClick={() => copyIdent(key, `"${colName}"`)}
-                                  title={`Drag to insert or click to copy "${colName}"`}
+                                  onClick={() => copyIdent(key, quotedCol)}
+                                  title={`Drag to insert or click to copy ${quotedCol}`}
                                   className="group flex w-full cursor-grab items-center gap-1.5 rounded px-1.5 py-0.5 text-left font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
                                 >
                                   <span className="truncate">{colName}</span>
