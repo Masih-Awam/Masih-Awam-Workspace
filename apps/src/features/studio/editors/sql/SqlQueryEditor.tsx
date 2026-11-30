@@ -27,6 +27,7 @@ import type { SqlQueryElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { linkedDatabaseProjects } from "@/domain/sharing";
 import { buildSqlCatalog, inferQuerySchema } from "@/domain/sql-autocomplete";
+import { classifyDuration, formatDurationMs } from "@/domain/profiler";
 import { detectDestructiveSql } from "@/domain/sql-query";
 import { useProjectsStore } from "@/store/projects-store";
 import { useQueryStore } from "@/store/query-store";
@@ -243,6 +244,23 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
               >
                 <History className="size-3" /> History ({history.length})
               </button>
+              {result && (() => {
+                const sev = classifyDuration(result.durationMs);
+                const slowLabel = sev === "critical" ? " · Critical slow" : sev === "warn" ? " · Slow query" : "";
+                return (
+                  <span
+                    className={`ml-auto inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px] ${
+                      sev === "critical"
+                        ? "border-destructive/40 bg-destructive/10 text-destructive"
+                        : sev === "warn"
+                          ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                          : "bg-background text-muted-foreground"
+                    }`}
+                  >
+                    {formatDurationMs(result.durationMs)}{slowLabel}
+                  </span>
+                );
+              })()}
             </div>
 
             <div className="min-h-0 flex-1 overflow-auto">
@@ -323,9 +341,22 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
                             </Badge>
                             {item.readOnly && <Badge variant="outline">RO</Badge>}
                             {item.schema && <span className="font-mono text-muted-foreground">{item.schema}</span>}
-                            <span className="font-mono text-muted-foreground">
-                              {item.durationMs} ms · {item.rowCount} rows
+                            <span
+                              className={`font-mono ${
+                                classifyDuration(item.durationMs) === "critical"
+                                  ? "font-semibold text-destructive"
+                                  : classifyDuration(item.durationMs) === "warn"
+                                    ? "font-semibold text-amber-700 dark:text-amber-300"
+                                    : "text-muted-foreground"
+                              }`}
+                            >
+                              {formatDurationMs(item.durationMs)} · {item.rowCount} rows
                             </span>
+                            {classifyDuration(item.durationMs) !== "fast" && classifyDuration(item.durationMs) !== "moderate" && (
+                              <Badge variant={classifyDuration(item.durationMs) === "critical" ? "destructive" : "outline"} className="text-[10px]">
+                                Slow
+                              </Badge>
+                            )}
                             <span className="ml-auto text-muted-foreground">
                               {item.executedBy} · {new Date(item.createdAt).toLocaleString()}
                             </span>

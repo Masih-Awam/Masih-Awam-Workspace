@@ -50,6 +50,8 @@ function failMessage(call: Awaited<ReturnType<typeof callData>>): string {
  * (`/api/projects/:id/data`). Credentials never leave the Sandbox.
  */
 export const executeEntityAction: EntityActionExecutor = async (req: EntityActionRequest): Promise<EntityActionResult> => {
+  const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const elapsed = () => Math.max(0, Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt));
   const scope = req.schema ? { schema: req.schema } : {};
 
   switch (req.action) {
@@ -64,7 +66,7 @@ export const executeEntityAction: EntityActionExecutor = async (req: EntityActio
       if (!call.ok || !call.value.ok) return { ok: false, message: failMessage(call) };
       let rows = rowsToObjects(call.value.data);
       if (req.entity.deleteMode === "soft") rows = rows.filter((row) => !isSoftDeleted(row));
-      return { ok: true, rows, count: rows.length };
+      return { ok: true, rows, count: rows.length, durationMs: elapsed() };
     }
 
     case "Get":
@@ -80,7 +82,7 @@ export const executeEntityAction: EntityActionExecutor = async (req: EntityActio
       if (!call.ok || !call.value.ok) return { ok: false, message: failMessage(call) };
       const rows = rowsToObjects(call.value.data);
       const match = rows.find((row) => String(row.Id ?? "") === req.id && (req.entity.deleteMode !== "soft" || !isSoftDeleted(row))) ?? null;
-      return { ok: true, record: match, found: Boolean(match) };
+      return { ok: true, record: match, found: Boolean(match), durationMs: elapsed() };
     }
 
     case "Create": {
@@ -91,7 +93,7 @@ export const executeEntityAction: EntityActionExecutor = async (req: EntityActio
         values: toStringValues(req.values, req.entity, false),
       });
       if (!call.ok || !call.value.ok) return { ok: false, message: failMessage(call) };
-      return { ok: true, id: call.value.id, record: { ...(req.values ?? {}), Id: call.value.id } };
+      return { ok: true, id: call.value.id, record: { ...(req.values ?? {}), Id: call.value.id }, durationMs: elapsed() };
     }
 
     case "CreateOrUpdate": {
@@ -105,7 +107,7 @@ export const executeEntityAction: EntityActionExecutor = async (req: EntityActio
         });
         if (!call.ok || !call.value.ok) return { ok: false, message: failMessage(call) };
         const id = call.value.id || req.id;
-        return { ok: true, id, record: { ...(req.values ?? {}), Id: id } };
+        return { ok: true, id, record: { ...(req.values ?? {}), Id: id }, durationMs: elapsed() };
       }
       const call = await callData(req.targetProjectId, {
         action: "insert",
@@ -114,7 +116,7 @@ export const executeEntityAction: EntityActionExecutor = async (req: EntityActio
         values: toStringValues(req.values, req.entity, false),
       });
       if (!call.ok || !call.value.ok) return { ok: false, message: failMessage(call) };
-      return { ok: true, id: call.value.id, record: { ...(req.values ?? {}), Id: call.value.id } };
+      return { ok: true, id: call.value.id, record: { ...(req.values ?? {}), Id: call.value.id }, durationMs: elapsed() };
     }
 
     case "Update": {
@@ -127,7 +129,7 @@ export const executeEntityAction: EntityActionExecutor = async (req: EntityActio
         values: toStringValues(req.values, req.entity, true),
       });
       if (!call.ok || !call.value.ok) return { ok: false, message: failMessage(call) };
-      return { ok: true, id: call.value.id || req.id };
+      return { ok: true, id: call.value.id || req.id, durationMs: elapsed() };
     }
 
     case "Delete": {
@@ -141,7 +143,7 @@ export const executeEntityAction: EntityActionExecutor = async (req: EntityActio
           values: { DeletedAt: new Date().toISOString() },
         });
         if (!call.ok || !call.value.ok) return { ok: false, message: failMessage(call) };
-        return { ok: true, id: call.value.id || req.id };
+        return { ok: true, id: call.value.id || req.id, durationMs: elapsed() };
       }
       const call = await callData(req.targetProjectId, {
         action: "delete",
@@ -150,7 +152,7 @@ export const executeEntityAction: EntityActionExecutor = async (req: EntityActio
         id: req.id,
       });
       if (!call.ok || !call.value.ok) return { ok: false, message: failMessage(call) };
-      return { ok: true, id: call.value.id || req.id };
+      return { ok: true, id: call.value.id || req.id, durationMs: elapsed() };
     }
 
     case "Restore": {
@@ -163,7 +165,7 @@ export const executeEntityAction: EntityActionExecutor = async (req: EntityActio
         values: { DeletedAt: "" },
       });
       if (!call.ok || !call.value.ok) return { ok: false, message: failMessage(call) };
-      return { ok: true, id: call.value.id || req.id };
+      return { ok: true, id: call.value.id || req.id, durationMs: elapsed() };
     }
 
     case "DeletePermanently": {
@@ -175,7 +177,7 @@ export const executeEntityAction: EntityActionExecutor = async (req: EntityActio
         id: req.id,
       });
       if (!call.ok || !call.value.ok) return { ok: false, message: failMessage(call) };
-      return { ok: true, id: call.value.id || req.id };
+      return { ok: true, id: call.value.id || req.id, durationMs: elapsed() };
     }
   }
 };

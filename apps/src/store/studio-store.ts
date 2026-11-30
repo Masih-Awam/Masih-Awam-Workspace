@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { DEFAULT_CANVAS_GRID_SIZE, type CanvasGridSize } from "@/domain/canvas-grid";
 import type { StudioTab } from "@/domain/tree";
 import type { ParameterGroup, Viewport } from "@/domain/model";
+import type { TraceReport } from "@/domain/profiler";
 import type { RunLine } from "@/domain/run";
 
 export type BottomTab = "truechange" | "debugger" | "publish" | "migrations";
@@ -62,6 +63,7 @@ interface StudioState {
   forward: () => void;
   /** What the last run of a flow wrote, shown in the Debugger. */
   debugLines: RunLine[];
+  debugTrace: TraceReport | null;
   debugRunning: boolean;
   debugRoleId: string | null;
   setDebugRole: (roleId: string | null) => void;
@@ -69,6 +71,7 @@ interface StudioState {
   debugTitle: string;
   startDebug: (title: string) => void;
   pushDebugLine: (line: RunLine) => void;
+  setDebugTrace: (trace: TraceReport | null) => void;
   finishDebug: () => void;
   clearDebug: () => void;
   showBottom: (tab: BottomTab) => void;
@@ -201,14 +204,16 @@ export const useStudioStore = create<StudioState>()((set) => ({
       return { cursor, activeId: id, selectedId: elementIdForTab(id), selectedNodeId: null };
     }),
   debugLines: [],
+  debugTrace: null,
   debugRunning: false,
   debugRoleId: null,
   setDebugRole: (debugRoleId) => set({ debugRoleId }),
   debugTitle: "",
-  startDebug: (debugTitle) => set({ debugTitle, debugLines: [], debugRunning: true, bottomTab: "debugger", bottomOpen: true }),
+  startDebug: (debugTitle) => set({ debugTitle, debugLines: [], debugTrace: null, debugRunning: true, bottomTab: "debugger", bottomOpen: true }),
   pushDebugLine: (line) => set((state) => ({ debugLines: [...state.debugLines, line] })),
+  setDebugTrace: (debugTrace) => set({ debugTrace }),
   finishDebug: () => set({ debugRunning: false }),
-  clearDebug: () => set({ debugLines: [], debugTitle: "" }),
+  clearDebug: () => set({ debugLines: [], debugTrace: null, debugTitle: "" }),
   showBottom: (bottomTab) => set({ bottomTab, bottomOpen: true }),
   toggleBottom: () => set((state) => ({ bottomOpen: !state.bottomOpen })),
   setBottomOpen: (bottomOpen) => set({ bottomOpen }),

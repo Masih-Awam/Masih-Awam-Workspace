@@ -2,6 +2,7 @@ import { HTTP_STATUSES, forbidsBody, needsLocation, readValidationErrors, suppor
 import { asText, evaluate, truthy, type Scope } from "./expression";
 import { entityActions } from "./attributes";
 import { isCryptoOperation, isPasswordAlgorithm, type CryptoExecutor, type CryptoOperation, type CryptoRequest } from "./crypto";
+import { classifyDuration, type SpanKind, type TraceRecorder } from "./profiler";
 import { compileAggregateSql, compileRawSql, readSqlParams } from "./query";
 import { entitySchema } from "./database";
 import { cookieProblems, readCookies, setCookieHeader } from "./cookies";
@@ -48,6 +49,7 @@ export type EntityActionResult =
       record?: Record<string, unknown> | null;
       found?: boolean;
       id?: string;
+      durationMs?: number;
     }
   | { ok: false; message: string };
 
@@ -88,6 +90,10 @@ export interface RunLine {
   severity?: LogSeverity;
   /** More to read under the line, such as a request or response body. */
   detail?: string;
+  /** Execution duration in milliseconds for timed steps (DB queries, summary). */
+  durationMs?: number;
+  /** Slow query indicator when durationMs exceeds industry thresholds (>=250ms warn, >=1000ms critical). */
+  slow?: "warn" | "critical";
 }
 
 export interface RunOptions {
@@ -112,6 +118,10 @@ export interface RunOptions {
   runQuery?: QueryExecutor;
   /** Executes a Crypto node operation (password hashing, token generation, JWT signing/verifying). */
   runCrypto?: CryptoExecutor;
+  /** Optional execution profiler collecting waterfall spans and bottleneck findings. */
+  profiler?: TraceRecorder;
+  /** Parent span ID when invoked under an outer Handler or Auth middleware span. */
+  parentSpanId?: string | null;
 }
 
 class SimulatedResponse extends Error {
@@ -494,24 +504,46 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     last?: { status: number; body: string };
   }
 
-  const runAction = async (current: FlowElement, depth: number, binding?: Binding, parent?: FlowSpan): Promise<ActionResult> => {
+  const runAction = async (
+    current: FlowElement,
+    depth: number,
+    binding?: Binding,
+    parent?: FlowSpan,
+    parentProfileId: string | null = options.parentSpanId ?? null,
+  ): Promise<ActionResult> => {
     const span = parent?.child("flow.action", actionAttributes(current, binding?.operationId));
+    const actionProfileId = options.profiler?.startSpan({
+      parentId: parentProfileId,
+      name: current.name,
+      kind: current.kind as SpanKind,
+      actionName: current.name,
+      depth,
+    }) ?? null;
     let outcome: SpanOutcome | undefined;
+    let actionFailed = false;
     try {
-      return await executeAction(current, depth, binding, span);
+      return await executeAction(current, depth, binding, span, actionProfileId);
     } catch (error) {
+      if (!(error instanceof SimulatedResponse && !error.failed)) actionFailed = true;
       if (!options.signal?.aborted && !(error instanceof SimulatedResponse)) {
         const cause = error instanceof RepositoryFailure ? error.original : error;
         outcome = { errorType: failureType(cause) };
       }
       throw error;
     } finally {
+      if (actionProfileId) options.profiler?.endSpan(actionProfileId, { status: actionFailed ? "error" : "ok" });
       span?.end(outcome);
     }
   };
 
   /** Runs one action in its own scope. Returns once it reaches an End, with what it ended with. */
-  const executeAction = async (current: FlowElement, depth: number, binding?: Binding, span?: FlowSpan): Promise<ActionResult> => {
+  const executeAction = async (
+    current: FlowElement,
+    depth: number,
+    binding?: Binding,
+    span?: FlowSpan,
+    actionProfileId: string | null = null,
+  ): Promise<ActionResult> => {
     if (depth > MAX_DEPTH) throw new RunError("Actions run each other too deeply.");
     let last: { status: number; body: string } | undefined;
     const scope = new Map<string, unknown>();
@@ -564,7 +596,11 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     };
 
     /** Follows the flow from a node. "back" means it came round to `stopAt` (the loop it is inside). */
-    const runFrom = async (startId: string | undefined, stopAt?: string): Promise<"end" | "back" | "open"> => {
+    const runFrom = async (
+      startId: string | undefined,
+      stopAt?: string,
+      loopParentId: string | null = actionProfileId,
+    ): Promise<"end" | "back" | "open"> => {
       let at = startId;
       while (at) {
         if (at === stopAt) return "back";
@@ -574,7 +610,39 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
         if (options.signal?.aborted) throw new RunError("Stopped.");
         emit("step", `${node.name}`, depth);
         let next: string | undefined;
+        const nodeKind: SpanKind =
+          node.type === "entityAction" || node.type === "aggregate" || node.type === "sql"
+            ? "db"
+            : node.type === "crypto"
+              ? "crypto"
+              : node.type === "callExternalService"
+                ? "http"
+                : node.type === "forEach"
+                  ? "loop"
+                  : "node";
+        const nodeSignature =
+          node.type === "entityAction"
+            ? `entity:${node.props.entityId || "?"}:${node.props.action || "?"}`
+            : node.type === "aggregate"
+              ? `aggregate:${node.props.entityId || "?"}`
+              : node.type === "sql"
+                ? `sql:${(node.props.sql ?? "").replace(/\s+/g, " ").trim().slice(0, 80)}`
+                : undefined;
+        const nodeProfileId = options.profiler?.startSpan({
+          parentId: loopParentId,
+          name: node.name,
+          kind: nodeKind,
+          actionName: current.name,
+          nodeType: node.type,
+          depth: depth + 1,
+          ...(nodeSignature ? { signature: nodeSignature } : {}),
+        }) ?? null;
+        let nodeFailed = false;
+        let nodeDbMs: number | undefined;
+        let nodeDetail: string | undefined;
+        let nodeIterations: number | undefined;
 
+        try {
         switch (node.type) {
           case "start":
           case "comment":
@@ -695,9 +763,11 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
           case "forEach": {
             const list = withContext(node, () => evaluate(node.props.source ?? "", scope));
             if (!Array.isArray(list)) throw new RunError(`${node.name}: the record list is not a list.`);
+            nodeIterations = list.length;
+            nodeDetail = `${list.length} item(s)`;
             for (let index = 0; index < list.length; index += 1) {
               scope.set(node.name, { Current: list[index], Index: index });
-              const result = await runFrom(target(node, "each"), node.id);
+              const result = await runFrom(target(node, "each"), node.id, nodeProfileId ?? loopParentId);
               if (result === "end") return "end";
             }
             next = target(node, "done");
@@ -846,7 +916,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             const callee = project.elements.find((entry) => entry.id === node.props.actionId);
             if (callee?.kind !== "serverAction" && callee?.kind !== "repositoryAction" && callee?.kind !== "clientAction") throw new RunError(`${node.name} has no action to run.`);
             emit("info", `Running ${callee.name}`, depth);
-            const done = await runAction(callee, depth + 1, { inputs: inputsFor(node, callee) }, span);
+            const done = await runAction(callee, depth + 1, { inputs: inputsFor(node, callee) }, span, nodeProfileId ?? loopParentId);
             takeOutputs(node, callee, done.scope);
             next = target(node, "out");
             break;
@@ -998,7 +1068,18 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
                 : kind === "Get" || kind === "GetForUpdate"
                   ? { target: targetProject.name, schema: schema || undefined, table: entity.name, id: request.id, found: Boolean(res.found), record: res.record ?? null }
                   : { target: targetProject.name, schema: schema || undefined, table: entity.name, id: res.id ?? request.id ?? "", ...(res.record ? { record: res.record } : {}) };
-            emit("info", describeEntityOutcome(qualifiedTable, kind, request, res), depth, JSON.stringify(detailPayload, null, 2));
+            nodeDbMs = res.durationMs;
+            nodeDetail = `${qualifiedTable}.${kind}`;
+            const eSev = res.durationMs !== undefined ? classifyDuration(res.durationMs) : "fast";
+            const eSlow = eSev === "warn" || eSev === "critical" ? eSev : undefined;
+            options.onLine({
+              level: "info",
+              text: describeEntityOutcome(qualifiedTable, kind, request, res),
+              depth,
+              detail: JSON.stringify(detailPayload, null, 2),
+              ...(res.durationMs !== undefined ? { durationMs: res.durationMs } : {}),
+              ...(eSlow ? { slow: eSlow } : {}),
+            });
             next = target(node, "out");
             break;
           }
@@ -1052,12 +1133,18 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             scope.set(`${node.name}.Current`, currentRow);
             scope.set(`${node.name}.Count`, res.count);
             scope.set(`${node.name}.Empty`, rows.length === 0);
-            emit(
-              "info",
-              `${entity.name} Aggregate -> ${rows.length} row(s) in ${res.durationMs}ms`,
+            nodeDbMs = res.durationMs;
+            nodeDetail = compiled.sql;
+            const aggSev = classifyDuration(res.durationMs);
+            const aggSlow = aggSev === "warn" || aggSev === "critical" ? aggSev : undefined;
+            options.onLine({
+              level: "info",
+              text: `${entity.name} Aggregate -> ${rows.length} row(s) in ${res.durationMs}ms`,
               depth,
-              JSON.stringify({ sql: compiled.sql, count: res.count, rows }, null, 2),
-            );
+              detail: JSON.stringify({ sql: compiled.sql, count: res.count, rows }, null, 2),
+              durationMs: res.durationMs,
+              ...(aggSlow ? { slow: aggSlow } : {}),
+            });
             next = target(node, "out");
             break;
           }
@@ -1111,12 +1198,18 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             scope.set(`${node.name}.Count`, res.count);
             scope.set(`${node.name}.Empty`, rows.length === 0);
             scope.set(`${node.name}.RowsAffected`, res.rowsAffected);
-            emit(
-              "info",
-              `SQL -> ${rows.length} row(s), ${res.rowsAffected} affected in ${res.durationMs}ms`,
+            nodeDbMs = res.durationMs;
+            nodeDetail = compiled.sql;
+            const sqlSev = classifyDuration(res.durationMs);
+            const sqlSlow = sqlSev === "warn" || sqlSev === "critical" ? sqlSev : undefined;
+            options.onLine({
+              level: "info",
+              text: `SQL -> ${rows.length} row(s), ${res.rowsAffected} affected in ${res.durationMs}ms`,
               depth,
-              JSON.stringify({ sql: compiled.sql, count: res.count, rowsAffected: res.rowsAffected, rows }, null, 2),
-            );
+              detail: JSON.stringify({ sql: compiled.sql, count: res.count, rowsAffected: res.rowsAffected, rows }, null, 2),
+              durationMs: res.durationMs,
+              ...(sqlSlow ? { slow: sqlSlow } : {}),
+            });
             next = target(node, "out");
             break;
           }
@@ -1141,6 +1234,19 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             } else {
               throw new RunError(`${node.name} cannot run here.`);
             }
+        }
+        } catch (err) {
+          if (!(err instanceof SimulatedResponse && !err.failed)) nodeFailed = true;
+          throw err;
+        } finally {
+          if (nodeProfileId) {
+            options.profiler?.endSpan(nodeProfileId, {
+              status: nodeFailed ? "error" : "ok",
+              ...(nodeDbMs !== undefined ? { dbMs: nodeDbMs } : {}),
+              ...(nodeDetail !== undefined ? { detail: nodeDetail } : {}),
+              ...(nodeIterations !== undefined ? { iterations: nodeIterations } : {}),
+            });
+          }
         }
         at = next;
         if (!at && node.type !== "forEach") return "open";
