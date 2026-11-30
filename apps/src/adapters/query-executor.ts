@@ -1,10 +1,10 @@
-import type { ColumnInfo } from "@/domain/data";
+import type { DataColumn } from "@/domain/data";
 import type { QueryExecutionRequest, QueryExecutionResult, QueryExecutor } from "@/domain/run";
 
 interface QueryApiResponse {
   ok?: boolean;
   message?: string;
-  columns?: ColumnInfo[];
+  columns?: DataColumn[];
   rows?: (string | null)[][];
   rowsAffected?: number;
   truncated?: boolean;
@@ -12,7 +12,7 @@ interface QueryApiResponse {
   error?: string;
 }
 
-function rowsToObjects(columns: readonly ColumnInfo[], rows: readonly (readonly (string | null)[])[]): Record<string, unknown>[] {
+function rowsToObjects(columns: readonly DataColumn[], rows: readonly (readonly (string | null)[])[]): Record<string, unknown>[] {
   return rows.map((cells) => {
     const obj: Record<string, unknown> = {};
     columns.forEach((col, index) => {

@@ -506,7 +506,6 @@ const flowRule: Rule = (element, context) => {
               action.id,
               `nplus1:${node.id}:${curNode.id}`,
               `${action.name}: Possible N+1 query — "${curNode.name}" runs inside loop "${node.name}". Use an Aggregate with JOIN or a SQL node with IN / batching instead.`,
-              curNode.id,
             ),
           );
         }

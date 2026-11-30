@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { defaultConnection } from "../../src/domain/database";
 import { buildElement, createProject } from "../../src/domain/factories";
 import { compileAggregateSql, compileRawSql } from "../../src/domain/query";
 import { runFlow, type QueryExecutionRequest } from "../../src/domain/run";
@@ -147,7 +148,7 @@ describe("compileRawSql", () => {
 describe("runFlow Aggregate and SQL execution", () => {
   it("executes Aggregate and SQL nodes through runQuery and exposes List, Current, Count, Empty", async () => {
     const project = createProject({ name: "Test", description: "", kind: "backend", stackId: "express", colorId: "blue" });
-    project.database = { engine: "postgres", host: "localhost", port: 5432, database: "erp", username: "app", sslMode: "disable", schema: "auth" };
+    project.database = { ...defaultConnection("postgres"), database: "erp", username: "app", schema: "auth" };
     const { user } = makeEntities();
     project.elements.push(user);
 
