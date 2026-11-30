@@ -1,9 +1,11 @@
 import { create } from "zustand";
+import { DEFAULT_CANVAS_GRID_SIZE, type CanvasGridSize } from "@/domain/canvas-grid";
 import type { StudioTab } from "@/domain/tree";
 import type { ParameterGroup, Viewport } from "@/domain/model";
 import type { RunLine } from "@/domain/run";
 
-export type BottomTab = "truechange" | "debugger" | "publish";
+export type BottomTab = "truechange" | "debugger" | "publish" | "migrations";
+export type CanvasMode = "pan" | "select";
 /** The one pane shown at a time on a phone. */
 export type MobilePane = "elements" | "editor" | "properties" | "toolbox" | "output";
 const DATA_TAB_PREFIX = "data:";
@@ -35,8 +37,18 @@ interface StudioState {
   setTreePanel: (panel: "elements" | "widgets") => void;
   viewport: Viewport;
   setViewport: (viewport: Viewport) => void;
+  canvasGridSize: CanvasGridSize;
+  setCanvasGridSize: (size: CanvasGridSize) => void;
+  canvasMode: CanvasMode;
+  setCanvasMode: (mode: CanvasMode) => void;
+  toggleCanvasMode: () => void;
   enter: (projectId: string, initialTab: StudioTab) => void;
   setTab: (tab: StudioTab) => void;
+  diagramScope: string | null;
+  setDiagramScope: (scope: string | null) => void;
+  diagramNodeSizes: Record<string, { width: number; height: number }>;
+  setDiagramNodeSize: (id: string, size: { width: number; height: number }) => void;
+  openSchemaDiagram: (diagramId: string, scope: string) => void;
   openElement: (elementId: string) => void;
   openData: (elementId: string) => void;
   closeElement: (elementId: string) => void;
@@ -67,6 +79,8 @@ interface StudioState {
 export const useStudioStore = create<StudioState>()((set) => ({
   projectId: null,
   tab: null,
+  diagramScope: null,
+  diagramNodeSizes: {},
   openIds: [],
   activeId: null,
   selectedId: null,
@@ -84,11 +98,18 @@ export const useStudioStore = create<StudioState>()((set) => ({
   treePanel: "elements",
   setTreePanel: (treePanel) => set({ treePanel }),
   viewport: "desktop",
+  canvasGridSize: DEFAULT_CANVAS_GRID_SIZE,
+  setCanvasGridSize: (canvasGridSize) => set({ canvasGridSize }),
+  canvasMode: "pan",
+  setCanvasMode: (canvasMode) => set({ canvasMode }),
+  toggleCanvasMode: () => set((state) => ({ canvasMode: state.canvasMode === "pan" ? "select" : "pan" })),
   setViewport: (viewport) => set({ viewport }),
   enter: (projectId, initialTab) =>
     set({
       projectId,
       tab: initialTab,
+      diagramScope: null,
+      diagramNodeSizes: {},
       openIds: [],
       activeId: null,
       selectedId: null,
@@ -101,6 +122,30 @@ export const useStudioStore = create<StudioState>()((set) => ({
       cursor: -1,
     }),
   setTab: (tab) => set({ tab }),
+  setDiagramScope: (diagramScope) => set({ diagramScope }),
+  setDiagramNodeSize: (id, size) =>
+    set((state) => {
+      const existing = state.diagramNodeSizes[id];
+      if (existing && existing.width === size.width && existing.height === size.height) {
+        return state;
+      }
+      return { diagramNodeSizes: { ...state.diagramNodeSizes, [id]: size } };
+    }),
+  openSchemaDiagram: (diagramId, scope) =>
+    set((state) => {
+      const history = [...state.history.slice(0, state.cursor + 1), diagramId];
+      return {
+        diagramScope: scope,
+        openIds: state.openIds.includes(diagramId) ? state.openIds : [...state.openIds, diagramId],
+        activeId: diagramId,
+        selectedId: diagramId,
+        selectedNodeId: null,
+        mobilePane: "editor" as const,
+        selectedParameter: null,
+        history,
+        cursor: history.length - 1,
+      };
+    }),
   openElement: (elementId) =>
     set((state) => {
       const history = [...state.history.slice(0, state.cursor + 1), elementId];

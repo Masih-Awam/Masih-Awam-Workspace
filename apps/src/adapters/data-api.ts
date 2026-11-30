@@ -70,7 +70,8 @@ export async function forgetConnection(projectId: string): Promise<void> {
 }
 
 export interface DataBody {
-  action: "table" | "list" | "insert" | "update" | "delete" | "apply";
+  action: "table" | "list" | "insert" | "update" | "delete" | "apply" | "schemas";
+  schema?: string;
   table?: string;
   limit?: number;
   offset?: number;
@@ -100,7 +101,19 @@ export async function callData(projectId: string, body: DataBody): Promise<DataC
 }
 
 /** Previews (dryRun) or creates the tables that are not in the database yet. The backend builds the SQL from the table model. */
-export async function applyTables(projectId: string, tables: readonly ApplyTable[], dryRun: boolean): Promise<DataCall<ApplyOutcome>> {
-  const call = await post(projectId, { action: "apply", tables, dryRun });
+export async function applyTables(projectId: string, tables: readonly ApplyTable[], dryRun: boolean, schema?: string): Promise<DataCall<ApplyOutcome>> {
+  const call = await post(projectId, { action: "apply", tables, dryRun, ...(schema ? { schema } : {}) });
   return call.ok ? { ok: true, value: parseApplyOutcome(call.value) } : call;
+}
+
+/** Lists non-system PostgreSQL schemas accessible with the project's saved connection. */
+export async function fetchDatabaseSchemas(projectId: string): Promise<DataCall<string[]>> {
+  const call = await post(projectId, { action: "schemas" });
+  if (!call.ok) return call;
+  const body = call.value as { ok?: boolean; message?: string; schemas?: unknown } | null;
+  if (!body || body.ok !== true) {
+    return { ok: false, problem: "failed", message: typeof body?.message === "string" && body.message ? body.message : PROBLEM_MESSAGES.failed };
+  }
+  const schemas = Array.isArray(body.schemas) ? body.schemas.filter((s): s is string => typeof s === "string") : [];
+  return { ok: true, value: schemas };
 }

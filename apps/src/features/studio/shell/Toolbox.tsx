@@ -12,6 +12,7 @@ import { useProjectsStore } from "@/store/projects-store";
 import { withDesignSystem } from "@/domain/design-system";
 import { useStudioStore } from "@/store/studio-store";
 import { NODE_ICONS, nodeTint } from "../editors/flow/node-style";
+import { SqlSchemaToolbox } from "../editors/sql/SqlSchemaToolbox";
 
 const GROUPS = ["Service", "Control", "Data", "Logic", "Other"] as const;
 
@@ -124,6 +125,8 @@ export function Toolbox({
           <NodePalette project={project} action={active} />
         ) : isUiElement(active) ? (
           <WidgetPalette project={project} owner={active} />
+        ) : active?.kind === "sqlQuery" ? (
+          <SqlSchemaToolbox project={project} />
         ) : (
           <p className="p-3 text-sm text-muted-foreground">
             {active

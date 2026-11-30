@@ -1,0 +1,70 @@
+package sqlite
+
+import (
+	"context"
+	"testing"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
+)
+
+func TestSQLiteQueryExecutionAndGuardrails(t *testing.T) {
+	dir := t.TempDir()
+	c := New(projectdb.Config{Dir: dir})
+	ctx := context.Background()
+	conn := projectdb.Request{Engine: "sqlite", Database: "console.db"}
+
+	// 1. Create & populate table in read-write mode.
+	createRes := c.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        `CREATE TABLE "Items" ("Id" INTEGER PRIMARY KEY, "Name" TEXT NOT NULL)`,
+		ReadOnly:   false,
+	})
+	if !createRes.OK {
+		t.Fatalf("create table failed: %+v", createRes)
+	}
+
+	insertRes := c.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        `INSERT INTO "Items" ("Name") VALUES ('Alpha'), ('Beta'), ('Gamma')`,
+		ReadOnly:   false,
+	})
+	if !insertRes.OK || insertRes.RowsAffected != 3 {
+		t.Fatalf("insert failed: %+v", insertRes)
+	}
+
+	// 2. ReadOnly blocks writes.
+	roWrite := c.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        `INSERT INTO "Items" ("Name") VALUES ('Blocked')`,
+		ReadOnly:   true,
+	})
+	if roWrite.OK {
+		t.Fatalf("expected write to fail in read-only mode, got: %+v", roWrite)
+	}
+
+	// 3. Row truncation.
+	sel := c.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        `SELECT "Id", "Name" FROM "Items" ORDER BY "Id"`,
+		ReadOnly:   true,
+		MaxRows:    2,
+	})
+	if !sel.OK || !sel.Truncated || len(sel.Rows) != 2 || len(sel.Columns) != 2 {
+		t.Fatalf("unexpected truncated select result: %+v", sel)
+	}
+
+	// 4. EXPLAIN QUERY PLAN.
+	exp := c.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        `EXPLAIN QUERY PLAN SELECT * FROM "Items"`,
+		ReadOnly:   true,
+	})
+	if !exp.OK || len(exp.Rows) == 0 {
+		t.Fatalf("expected EXPLAIN QUERY PLAN rows, got: %+v", exp)
+	}
+}

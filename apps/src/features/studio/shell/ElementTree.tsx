@@ -29,6 +29,7 @@ import {
 } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { canImportDesignSystem } from "@/domain/design-system";
+import { supportsSchemas } from "@/domain/database";
 import { canImportService } from "@/domain/service-imports";
 import { canImport, importersOfTable } from "@/domain/sharing";
 import { foldersFor, tabsFor, TAB_LABELS, type FolderDef, type StudioTab } from "@/domain/tree";
@@ -42,7 +43,9 @@ import { ActionParameters, AddParameterButton, AddParameterMenuItems } from "./A
 import { ImportedDesignSystemFolder } from "./ImportedDesignSystemFolder";
 import { ImportedServicesFolder } from "./ImportedServicesFolder";
 import { OwnedActions } from "./OwnedActions";
+import { SchemaDiagramsFolder } from "./SchemaDiagramsFolder";
 import { ImportedTablesFolder } from "./ImportedTablesFolder";
+import { DatabaseSchemasTree } from "./DatabaseSchemasTree";
 import { PANEL_TAB, PANEL_TABS_LIST } from "./panel-tabs";
 import { ELEMENT_DRAG_TYPE, scopeDragType } from "./tree-dnd";
 
@@ -491,7 +494,13 @@ export function ElementTreeList({ project, issues }: { project: Project; issues:
           }
           return (
             <Fragment key={folder.id}>
-              <Folder project={project} folder={folder} errorIds={errorIds} />
+              {folder.id === "entities" && supportsSchemas(project) ? (
+                <DatabaseSchemasTree project={project} errorIds={errorIds} />
+              ) : folder.id === "diagrams" && supportsSchemas(project) ? (
+                <SchemaDiagramsFolder project={project} />
+              ) : (
+                <Folder project={project} folder={folder} errorIds={errorIds} />
+              )}
               {folder.id === "entities" && canImport("database", project.kind) && (
                 <ImportedTablesFolder project={project} />
               )}

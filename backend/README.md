@@ -95,6 +95,11 @@ Whether a third-party product accepts a custom provider is up to that product. C
 | `/api/connectors` | The database connectors and their state (needs a session) |
 | `/api/connectors/{engine}/install`, `/skip` | Install or update a connector, or skip its waiting update |
 | `/api/db/test` | Tests the database connection entered for a project, through the sandbox (needs a session) |
+| `/api/projects` | `GET` lists all workspace projects; `POST` creates a new project |
+| `/api/projects/{id}` | `GET` fetches one project; `PUT` saves a project; `DELETE` deletes a project and its sandbox connection |
+| `/api/projects/{id}/migrations` | `GET` lists 1-Click Publish migration journal entries for the project |
+| `/api/projects/{id}/publish` | `POST` previews (`dryRun`) or executes full schema sync (`CREATE`/`ALTER`/`DROP`) and records a migration journal entry |
+| `/api/projects/{id}/migrations/{migration}/rollback` | `POST` previews (`dryRun`) or executes rollback `DownSQL` in one transaction and optionally restores the model snapshot |
 | `/api/projects/{id}/connection` | `PUT` saves a project's database connection (password included) in the sandbox, `GET` says who it points at, `DELETE` forgets it |
 | `/api/projects/{id}/data` | One operation on the project's real database: describe a table, list, insert, update or delete rows, create tables |
 | `/oidc/login` | Hosted login page, used when another app signs in through this server |

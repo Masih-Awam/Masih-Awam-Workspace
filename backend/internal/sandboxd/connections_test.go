@@ -148,7 +148,7 @@ func TestDataUsesTheSavedConnectionNotTheRequest(t *testing.T) {
 
 	// The caller tries to bring its own server, password and schema: they must be replaced by the saved ones.
 	hostile := projectdb.DataRequest{
-		Action: projectdb.ActionList, Table: "Country", Schema: "attacker_schema",
+		Action: projectdb.ActionList, Table: "Country",
 		Connection: projectdb.Request{Engine: "postgres", Host: "169.254.169.254", Password: "attacker-password", Database: "other"},
 	}
 	status, body := r.authed("POST", "/v1/projects/p1/data", hostile)

@@ -30,6 +30,7 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
   serverVariable: (id, name) => ({ id, name, kind: "serverVariable", dataType: "structure", value: "" }),
   clientVariable: (id, name) => ({ id, name, kind: "clientVariable", dataType: "structure", value: "" }),
   entityDiagram: (id, name) => ({ id, name, kind: "entityDiagram", positions: {} }),
+  sqlQuery: (id, name) => ({ id, name, kind: "sqlQuery", sql: "", readOnly: true }),
   serverAction: (id, name) => ({
     id,
     name,
@@ -164,6 +165,7 @@ export function createProject(input: NewProjectInput): Project {
     logo: input.logo,
     design: createDefaultDesign(),
     database: input.kind === "frontend" || !input.database ? undefined : redactConnection(input.database),
+    schemas: input.kind !== "frontend" && input.kind !== "design" && input.database?.engine === "postgres" ? ["public"] : undefined,
     updatedAt: Date.now(),
     elements,
   };

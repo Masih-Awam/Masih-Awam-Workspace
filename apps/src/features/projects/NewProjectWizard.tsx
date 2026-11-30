@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Database, Globe, Layers, Palette, Server, Upload, X } from "lucide-react";
+import { Database, Globe, Layers, Loader2, Palette, Server, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,8 +14,8 @@ import { Label } from "@/components/ui/label";
 import { defaultConnection, validateConnection, type DbConnection } from "@/domain/database";
 import { validateLogoFile } from "@/domain/logo";
 import type { NewProjectInput } from "@/domain/factories";
-import { PROJECT_COLORS, PROJECT_KINDS, type ProjectKind } from "@/domain/project";
-import { defaultFrameworkId, frameworksFor, stacksFor } from "@/domain/stacks";
+import { isProjectKindAvailable, PROJECT_COLORS, PROJECT_KINDS, type ProjectKind } from "@/domain/project";
+import { defaultFrameworkId, frameworksFor, isStackAvailable, stacksFor } from "@/domain/stacks";
 import { cn } from "@/lib/utils";
 import { DatabaseForm } from "./DatabaseForm";
 import { ProjectIcon } from "./ProjectIcon";
@@ -26,7 +26,7 @@ const KIND_ICONS = { frontend: Globe, backend: Server, fullstack: Layers, databa
 
 interface Props {
   /** The password is for the sandbox only: it is saved there, encrypted, and is not part of the project. */
-  onCreate: (input: NewProjectInput, databasePassword: string) => void;
+  onCreate: (input: NewProjectInput, databasePassword: string) => Promise<string | null>;
   onClose: () => void;
 }
 
@@ -42,6 +42,8 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
   const [colorId, setColorId] = useState(PROJECT_COLORS[0].id);
   const [logo, setLogo] = useState<string | undefined>();
   const [logoError, setLogoError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const pickLogo = (file: File | undefined) => {
@@ -70,14 +72,15 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
 
   const canContinue =
     current === "Type"
-      ? kind !== null
+      ? kind !== null && isProjectKindAvailable(kind)
       : current === "Stack"
-        ? stackId !== null
+        ? stackId !== null && isStackAvailable(stackId)
         : current === "Database"
           ? Object.keys(validateConnection(database)).length === 0
           : name.trim() !== "";
 
   const chooseKind = (next: ProjectKind) => {
+    if (!isProjectKindAvailable(next)) return;
     if (next !== kind) {
       setStackId(null);
       setFrameworkId(undefined);
@@ -85,11 +88,13 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
     setKind(next);
   };
 
-  const next = () => {
+  const next = async () => {
     if (step < steps.length - 1) {
       setStep(step + 1);
-    } else if (kind && chosenStackId) {
-      onCreate(
+    } else if (kind && chosenStackId && !creating) {
+      setCreating(true);
+      setCreateError(null);
+      const err = await onCreate(
         {
           name,
           description,
@@ -102,6 +107,8 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
         },
         dbPassword,
       );
+      setCreating(false);
+      if (err) setCreateError(err);
     }
   };
 
@@ -125,9 +132,15 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
                 <OptionCard
                   key={entry.id}
                   selected={kind === entry.id}
+                  disabled={!entry.available}
                   onClick={() => chooseKind(entry.id)}
                 >
-                  <Icon className="mb-3 size-6 text-primary" />
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <Icon className="size-6 text-primary" />
+                    {!entry.available && (
+                      <span className="rounded border px-1 text-[10px] uppercase text-muted-foreground">Coming soon</span>
+                    )}
+                  </div>
                   <div className="font-medium">{entry.label}</div>
                   <p className="mt-1 text-xs text-muted-foreground">{entry.description}</p>
                 </OptionCard>
@@ -142,7 +155,9 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
               <OptionCard
                 key={stack.id}
                 selected={stackId === stack.id}
+                disabled={!stack.available}
                 onClick={() => {
+                  if (!stack.available) return;
                   setStackId(stack.id);
                   setFrameworkId(defaultFrameworkId(stack.id));
                 }}
@@ -150,6 +165,9 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
               >
                 <BrandLogo logoId={stack.id} label={stack.label} className="size-9" />
                 <span className="font-medium">{stack.label}</span>
+                {!stack.available && (
+                  <span className="rounded border px-1 text-[10px] uppercase text-muted-foreground">Coming soon</span>
+                )}
               </OptionCard>
             ))}
           </div>
@@ -291,13 +309,19 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
 
         </DialogBody>
 
-        <DialogFooter className="border-t px-6 py-4">
+        <DialogFooter className="items-center border-t px-6 py-4">
+          {createError && (
+            <p role="alert" className="mr-auto text-sm text-destructive">
+              {createError}
+            </p>
+          )}
           {step > 0 && (
-            <Button variant="outline" onClick={() => setStep(step - 1)}>
+            <Button variant="outline" disabled={creating} onClick={() => setStep(step - 1)}>
               Back
             </Button>
           )}
-          <Button onClick={next} disabled={!canContinue}>
+          <Button onClick={() => void next()} disabled={!canContinue || creating}>
+            {creating && <Loader2 className="size-4 animate-spin" />}
             {step === steps.length - 1 ? "Create & Open" : "Continue"}
           </Button>
         </DialogFooter>

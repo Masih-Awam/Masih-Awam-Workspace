@@ -28,9 +28,7 @@ import {
 import {
   DB_ENGINES,
   changeEngine,
-  chooseSchema,
   engineOf,
-  schemaOf,
   validateConnection,
   type ConnectionField,
   type ConnectionResult,
@@ -55,8 +53,6 @@ export function DatabaseForm({ value, password, onChange, onPasswordChange }: Pr
   const [touched, setTouched] = useState<ReadonlySet<ConnectionField>>(new Set());
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<ConnectionResult | null>(null);
-  // The schemas the server listed for the settings as they are now. Any edit makes them stale, so it clears them.
-  const [schemas, setSchemas] = useState<string[] | null>(null);
   const connectors = useConnectorsStore((state) => state.items);
   const connectorsStatus = useConnectorsStore((state) => state.status);
   const loadConnectors = useConnectorsStore((state) => state.load);
@@ -81,7 +77,6 @@ export function DatabaseForm({ value, password, onChange, onPasswordChange }: Pr
 
   const edit = (next: DbConnection) => {
     setResult(null);
-    setSchemas(null);
     onChange(next);
   };
   const touch = (field: ConnectionField) => setTouched(new Set(touched).add(field));
@@ -95,11 +90,6 @@ export function DatabaseForm({ value, password, onChange, onPasswordChange }: Pr
     setResult(null);
     const outcome = await testConnection(value, password);
     setResult(outcome);
-    if (outcome.ok && outcome.schemas) {
-      setSchemas(outcome.schemas);
-      const chosen = chooseSchema(value, outcome.schemas);
-      if (chosen !== schemaOf(value)) onChange({ ...value, schema: chosen });
-    }
     setTesting(false);
   };
 
@@ -193,34 +183,6 @@ export function DatabaseForm({ value, password, onChange, onPasswordChange }: Pr
             onChange={(e) => edit({ ...value, database: e.target.value })}
             onBlur={() => touch("database")}
           />,
-        )}
-        {engine.defaultSchema !== "" && (
-          <div className="grid gap-1.5">
-            <Label htmlFor="db-schema">Schema</Label>
-            <Select
-              value={schemaOf(value)}
-              onValueChange={(schema) => onChange({ ...value, schema })}
-              disabled={schemas === null || schemas.length === 0}
-            >
-              <SelectTrigger id="db-schema" className="w-full" aria-label="Schema">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {(schemas ?? [schemaOf(value)]).map((name) => (
-                  <SelectItem key={name} value={name}>
-                    {name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              {schemas === null
-                ? "Test the connection first: the schemas are read from the database."
-                : schemas.length === 0
-                  ? "This user may not use any schema in this database."
-                  : "Tables live in a schema inside the database."}
-            </p>
-          </div>
         )}
         {!engine.server && (
           <p className="-mt-2 text-xs text-muted-foreground">

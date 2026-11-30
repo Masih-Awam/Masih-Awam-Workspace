@@ -1,5 +1,5 @@
-import { lazy, Suspense, useMemo, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { Loader2, Plus, Search } from "lucide-react";
 import { saveConnection } from "@/adapters/data-api";
 import { useNavigate } from "react-router-dom";
 import { BrandMark } from "@/components/BrandMark";
@@ -26,9 +26,16 @@ type Filter = "all" | ProjectKind;
 export function ProjectsPage() {
   const navigate = useNavigate();
   const projects = useProjectsStore((state) => state.projects);
+  const status = useProjectsStore((state) => state.status);
+  const error = useProjectsStore((state) => state.error);
+  const load = useProjectsStore((state) => state.load);
   const createProject = useProjectsStore((state) => state.createProject);
-  const renameProject = useProjectsStore((state) => state.renameProject);
+  const renameProjectImmediately = useProjectsStore((state) => state.renameProjectImmediately);
   const deleteProject = useProjectsStore((state) => state.deleteProject);
+
+  useEffect(() => {
+    if (status === "unknown") void load();
+  }, [status, load]);
 
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -88,7 +95,18 @@ export function ProjectsPage() {
             </Tabs>
           </div>
 
-          {visible.length === 0 ? (
+          {status === "unknown" || status === "loading" ? (
+            <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" /> Loading projects...
+            </div>
+          ) : status === "error" ? (
+            <div role="alert" className="flex flex-col items-center gap-3 py-16 text-center">
+              <p className="text-sm text-destructive">{error ?? "Failed to load projects."}</p>
+              <Button variant="outline" size="sm" onClick={() => void load(true)}>
+                Retry
+              </Button>
+            </div>
+          ) : visible.length === 0 ? (
             <p className="py-16 text-center text-sm text-muted-foreground">
               {projects.length === 0
                 ? "No projects yet. Create your first one."
@@ -114,12 +132,15 @@ export function ProjectsPage() {
         <Suspense fallback={null}>
           <NewProjectWizard
             onClose={() => setWizardOpen(false)}
-            onCreate={(input, password) => {
-              const project = createProject(input);
+            onCreate={async (input, password) => {
+              const result = await createProject(input);
+              if (!result.ok) return result.message;
               // The connection goes to the sandbox (the password is kept there, encrypted); if that fails the
               // project still exists and its Data tab asks for the connection to be saved.
-              if (input.database) void saveConnection(project.id, input.database, password);
-              navigate(`/projects/${project.id}`);
+              if (input.database) void saveConnection(result.project.id, input.database, password);
+              setWizardOpen(false);
+              navigate(`/projects/${result.project.id}`);
+              return null;
             }}
           />
         </Suspense>
@@ -130,9 +151,11 @@ export function ProjectsPage() {
           initialName={renaming.name}
           submitLabel="Rename"
           onClose={() => setRenaming(null)}
-          onSubmit={(name) => {
-            renameProject(renaming.id, name);
+          onSubmit={async (name) => {
+            const result = await renameProjectImmediately(renaming.id, name);
+            if (!result.ok) return result.message;
             setRenaming(null);
+            return null;
           }}
         />
       )}
@@ -148,9 +171,11 @@ export function ProjectsPage() {
         <ConfirmDeleteDialog
           projectName={deleting.name}
           onClose={() => setDeleting(null)}
-          onConfirm={() => {
-            deleteProject(deleting.id);
+          onConfirm={async () => {
+            const result = await deleteProject(deleting.id);
+            if (!result.ok) return result.message;
             setDeleting(null);
+            return null;
           }}
         />
       )}

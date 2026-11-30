@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ConnectorPanel } from "@/features/projects/ConnectorPanel";
 import { columnDrift, PAGE_SIZE, pageRange } from "@/domain/data";
-import { engineOf, type DbEngineId } from "@/domain/database";
+import { engineOf, entitySchema, type DbEngineId } from "@/domain/database";
 import { buildApplyTables } from "@/domain/database-apply";
 import type { EntityElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
@@ -64,12 +64,13 @@ export function TableDataEditor({ entity, project }: { entity: EntityElement; pr
   const update = useDataStore((state) => state.update);
   const remove = useDataStore((state) => state.remove);
 
+  const schema = entitySchema(entity, project);
   const [text, setText] = useState("");
   const [adding, setAdding] = useState(false);
 
   useEffect(() => {
-    void open(project.id, entity.name);
-  }, [project.id, entity.name, open]);
+    void open(project.id, entity.name, schema);
+  }, [project.id, entity.name, schema, open]);
 
   // Typing searches the database, a moment after the last key.
   useEffect(() => {
@@ -78,7 +79,7 @@ export function TableDataEditor({ entity, project }: { entity: EntityElement; pr
     return () => clearTimeout(timer);
   }, [text, phase, query.search, search]);
 
-  const tables = useMemo(() => buildApplyTables(project.elements), [project.elements]);
+  const tables = useMemo(() => buildApplyTables(project.elements, schema), [project.elements, schema]);
   const drift = useMemo(() => columnDrift(entity.attributes, data.columns), [entity.attributes, data.columns]);
   const canWrite = data.writable && (entity.access ?? (entity.isStatic ? "read-only" : "read-write")) === "read-write";
   const ready = phase === "ready";
@@ -89,7 +90,7 @@ export function TableDataEditor({ entity, project }: { entity: EntityElement; pr
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
         <div className="min-w-0">
           <h1 className="text-base font-semibold break-words">
-            {entity.name} <span className="font-normal text-muted-foreground">/ Data</span>
+            {schema ? `${schema}.${entity.name}` : entity.name} <span className="font-normal text-muted-foreground">/ Data</span>
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">Rows in the database</p>
         </div>
@@ -124,7 +125,7 @@ export function TableDataEditor({ entity, project }: { entity: EntityElement; pr
           </div>
         )}
         {(phase === "no-connection" || phase === "sandbox" || phase === "session" || phase === "failed" || phase === "not-installed") && (
-          <Problem message={message} installable={phase === "not-installed"} engine={engine} onRetry={() => void open(project.id, entity.name)} />
+          <Problem message={message} installable={phase === "not-installed"} engine={engine} onRetry={() => void open(project.id, entity.name, schema)} />
         )}
         {phase === "missing-table" && <CreateTablesPanel tableName={entity.name} tables={tables} />}
         {ready && (

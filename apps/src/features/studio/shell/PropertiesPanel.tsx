@@ -9,7 +9,7 @@ import { useStudioStore } from "@/store/studio-store";
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { connectionSummary } from "@/domain/database";
+import { connectionSummary, entitySchema, projectSchemas, supportsSchemas } from "@/domain/database";
 import { DatabaseDialog } from "./DatabaseDialog";
 import { NodeProperties } from "./NodeProperties";
 import { ParameterProperties } from "./ParameterProperties";
@@ -30,6 +30,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
   const renameElement = useProjectsStore((state) => state.renameElement);
   const renameProject = useProjectsStore((state) => state.renameProject);
   const setDatabase = useProjectsStore((state) => state.setDatabase);
+  const setEntitySchema = useProjectsStore((state) => state.setEntitySchema);
   const updateElement = useProjectsStore((state) => state.updateElement);
   const projects = useProjectsStore((state) => state.projects);
   const [editingDatabase, setEditingDatabase] = useState(false);
@@ -83,9 +84,30 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
               <ReadOnly>{ELEMENT_LABELS[element.kind]}</ReadOnly>
             </Row>
             {element.kind === "entity" && (
-              <Row label="Is Static">
-                <ReadOnly>{element.isStatic ? "Yes" : "No"}</ReadOnly>
-              </Row>
+              <>
+                <Row label="Is Static">
+                  <ReadOnly>{element.isStatic ? "Yes" : "No"}</ReadOnly>
+                </Row>
+                {supportsSchemas(project) && (
+                  <Row label="Schema">
+                    <Select
+                      value={entitySchema(element, project)}
+                      onValueChange={(schema) => setEntitySchema(project.id, element.id, schema)}
+                    >
+                      <SelectTrigger aria-label="Table schema" size="sm" className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {projectSchemas(project).map((name) => (
+                          <SelectItem key={name} value={name}>
+                            {name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Row>
+                )}
+              </>
             )}
             <Row label="Id">
               <ReadOnly mono>{element.id}</ReadOnly>

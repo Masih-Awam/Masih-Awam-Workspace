@@ -77,6 +77,16 @@ func newEnv(t *testing.T, opt httpapi.Options) *env {
 	opt.TokenLimit = max(opt.TokenLimit, 1000)
 	opt.DBTestLimit = max(opt.DBTestLimit, 1000)
 	opt.DataLimit = max(opt.DataLimit, 1000)
+	opt.ProjectLimit = max(opt.ProjectLimit, 1000)
+	if opt.Projects == nil {
+		opt.Projects = repo
+	}
+	if opt.Migrations == nil {
+		opt.Migrations = repo
+	}
+	if opt.QueryHistory == nil {
+		opt.QueryHistory = repo
+	}
 	app := httpapi.New(oidc.NewService(repo, keys, oidc.DefaultOptions(issuer)), opt)
 	return &env{t: t, app: app, jar: map[string]string{}, repo: repo}
 }

@@ -11,6 +11,7 @@ import {
   Network,
   Server,
   Settings2,
+  SquareTerminal,
   Table2,
   ShieldCheck,
   Timer,
@@ -23,6 +24,7 @@ import type { ElementKind } from "@/domain/model";
 export const ELEMENT_ICONS: Record<ElementKind, LucideIcon> = {
   entity: Table2,
   entityDiagram: Network,
+  sqlQuery: SquareTerminal,
   structure: Braces,
   siteProperty: Settings2,
   serverVariable: Server,

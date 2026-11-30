@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronLeft, ChevronRight, MoreVertical, Redo2, Undo2 } from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, CircleAlert, Loader2, MoreVertical, Redo2, Undo2 } from "lucide-react";
 import { useStore } from "zustand";
 import { Link } from "react-router-dom";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -14,6 +14,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { kindLabel, techLabel, type Project } from "@/domain/project";
+import type { PublishButtonState } from "@/domain/publish-state";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 
@@ -40,7 +41,90 @@ function IconButton({
   );
 }
 
-export function TopBar({ project, onPublish }: { project: Project; onPublish: () => void }) {
+function PublishActionButton({
+  publishState,
+  onPublish,
+}: {
+  publishState: PublishButtonState;
+  onPublish: () => void;
+}) {
+  if (publishState.status === "checking") {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span tabIndex={0} className="inline-flex">
+            <Button size="sm" variant="outline" disabled className="rounded-sm px-3 font-semibold sm:px-4 shadow-none">
+              <Loader2 className="size-3.5 animate-spin" />
+              <span className="sm:hidden">Publish</span>
+              <span className="hidden sm:inline">Checking...</span>
+            </Button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>Checking database sync status...</TooltipContent>
+      </Tooltip>
+    );
+  }
+
+  if (publishState.status === "up_to_date") {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span tabIndex={0} className="inline-flex">
+            <Button size="sm" variant="outline" disabled className="rounded-sm px-3 font-semibold sm:px-4 shadow-none">
+              <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Published</span>
+            </Button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>No changes to publish</TooltipContent>
+      </Tooltip>
+    );
+  }
+
+  if (publishState.status === "errors") {
+    const plural = publishState.errorCount === 1 ? "" : "s";
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            size="sm"
+            onClick={onPublish}
+            className="rounded-sm bg-destructive px-3 font-semibold sm:px-4 text-white shadow-none hover:bg-destructive/90"
+          >
+            <CircleAlert className="size-3.5" />
+            <span className="sm:hidden">Publish</span>
+            <span className="hidden sm:inline">1-Click Publish</span>
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{`${publishState.errorCount} error${plural} in TrueChange. Click to review.`}</TooltipContent>
+      </Tooltip>
+    );
+  }
+
+  const changeCount = publishState.changeCount;
+  const tooltipText = changeCount
+    ? `Publish ${changeCount} schema change${changeCount === 1 ? "" : "s"} to database`
+    : "Publish changes";
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <PublishActionButton publishState={publishState} onPublish={onPublish} />
+      </TooltipTrigger>
+      <TooltipContent>{tooltipText}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function TopBar({
+  project,
+  publishState,
+  onPublish,
+}: {
+  project: Project;
+  publishState: PublishButtonState;
+  onPublish: () => void;
+}) {
   const canGoBack = useStudioStore((state) => state.cursor > 0);
   const canGoForward = useStudioStore((state) => state.cursor < state.history.length - 1);
   const back = useStudioStore((state) => state.back);
@@ -99,15 +183,7 @@ export function TopBar({ project, onPublish }: { project: Project; onPublish: ()
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        {/* Flat, text-only and green, like the 1-Click Publish button in Service Studio. */}
-        <Button
-          size="sm"
-          onClick={onPublish}
-          className="rounded-sm bg-emerald-600 px-3 font-semibold sm:px-4 text-white shadow-none hover:bg-emerald-700"
-        >
-          <span className="sm:hidden">Publish</span>
-          <span className="hidden sm:inline">1-Click Publish</span>
-        </Button>
+        <PublishActionButton publishState={publishState} onPublish={onPublish} />
         <ThemeToggle />
         <UserMenu />
       </div>

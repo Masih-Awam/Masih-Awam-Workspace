@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { changesSince } from "@/domain/pending";
@@ -11,11 +12,13 @@ import { useProjectsStore } from "@/store/projects-store";
  */
 export function UnsavedBar({ project }: { project: Project }) {
   const saved = useProjectsStore((state) => state.pending[project.id]);
+  const saving = useProjectsStore((state) => state.saving.includes(project.id));
+  const saveError = useProjectsStore((state) => state.saveError[project.id]);
   const saveProject = useProjectsStore((state) => state.saveProject);
   const cancelProject = useProjectsStore((state) => state.cancelProject);
   const [confirming, setConfirming] = useState(false);
   const names = useMemo(() => (saved ? changesSince(saved, project) : []), [saved, project]);
-  const save = useCallback(() => saveProject(project.id), [saveProject, project.id]);
+  const save = useCallback(() => void saveProject(project.id), [saveProject, project.id]);
   const discard = () => cancelProject(project.id);
   const has = names.length > 0;
 
@@ -50,10 +53,16 @@ export function UnsavedBar({ project }: { project: Project }) {
         <span aria-hidden className="size-2 rounded-full bg-warning" />
         <span className="mr-auto min-w-0 truncate font-medium min-[400px]:mr-0">Unsaved changes</span>
         <span className="mr-auto hidden text-xs whitespace-nowrap text-muted-foreground min-[400px]:inline md:mr-0">{count}</span>
-        <Button variant="ghost" size="sm" onClick={() => setConfirming(true)}>
+        {saveError && (
+          <span role="alert" className="max-w-xs truncate text-xs text-destructive" title={saveError}>
+            {saveError}
+          </span>
+        )}
+        <Button variant="ghost" size="sm" disabled={saving} onClick={() => setConfirming(true)}>
           Discard
         </Button>
-        <Button size="sm" onClick={save}>
+        <Button size="sm" disabled={saving} onClick={save}>
+          {saving && <Loader2 className="size-4 animate-spin" />}
           Save
         </Button>
       </div>

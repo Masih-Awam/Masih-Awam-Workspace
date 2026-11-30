@@ -34,8 +34,17 @@ func (c *Connector) Data(ctx context.Context, req projectdb.DataRequest) project
 	_, statErr := os.Stat(path)
 	fileExists := statErr == nil
 
-	if req.Action == projectdb.ActionApply {
+	switch req.Action {
+	case projectdb.ActionSchemas:
+		return projectdb.DataResult{OK: true, Schemas: []string{}}
+	case projectdb.ActionApply:
 		return c.apply(ctx, path, fileExists, req)
+	case projectdb.ActionSync:
+		return c.sync(ctx, path, fileExists, req)
+	case projectdb.ActionRollback:
+		return c.rollback(ctx, path, fileExists, req)
+	case projectdb.ActionQuery:
+		return c.query(ctx, path, fileExists, req)
 	}
 	if !fileExists {
 		// Nothing is created by looking: a file that is not there yet has no tables.
@@ -441,6 +450,188 @@ func (c *Connector) apply(ctx context.Context, path string, fileExists bool, req
 		return projectdb.DataResult{Message: "The database could not save the changes, so nothing was created.", Statements: plan}
 	}
 	return projectdb.DataResult{OK: true, Applied: true, Message: fmt.Sprintf("Created %d table%s.", creates, plural(creates)), Statements: plan}
+}
+
+func (c *Connector) sync(ctx context.Context, path string, fileExists bool, req projectdb.DataRequest) projectdb.DataResult {
+	existing := map[string]bool{}
+	var db *sql.DB
+	if fileExists {
+		var err error
+		if db, err = sql.Open("sqlite", fileURI(path, "rw")); err != nil {
+			return dataFail("The file cannot be opened.")
+		}
+		defer db.Close()
+		db.SetMaxOpenConns(1)
+		rows, err := db.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type IN ('table','view')")
+		if err != nil {
+			return dataFail("That file is not a SQLite database.")
+		}
+		for rows.Next() {
+			var name string
+			if rows.Scan(&name) == nil {
+				existing[name] = true
+			}
+		}
+		rows.Close()
+	}
+
+	var plan []projectdb.Statement
+	if len(req.Tables) > 0 {
+		createPlan, err := BuildPlan(req.Tables, existing)
+		if err != nil {
+			return dataFail("%s.", upperFirst(err.Error()))
+		}
+		for _, s := range createPlan {
+			if s.Action == "create table" {
+				tIdent, _ := ident(s.Table)
+				s.DownSQL = "DROP TABLE IF EXISTS " + tIdent
+				plan = append(plan, s)
+			}
+		}
+	}
+
+	if fileExists && db != nil {
+		desiredNames := map[string]bool{}
+		for _, t := range req.Tables {
+			desiredNames[strings.ToLower(t.Name)] = true
+			if !existing[t.Name] {
+				continue
+			}
+			liveCols, err := describe(ctx, db, t.Name)
+			if err != nil {
+				return dataFail("The table %q could not be read.", t.Name)
+			}
+			hasCol := map[string]bool{}
+			for _, lc := range liveCols {
+				hasCol[lc.Name] = true
+			}
+			tIdent, err := ident(t.Name)
+			if err != nil {
+				return dataFail("%s.", upperFirst(err.Error()))
+			}
+			for _, col := range t.Columns {
+				if hasCol[col.Name] {
+					continue
+				}
+				cIdent, err := ident(col.Name)
+				if err != nil {
+					return dataFail("%s.", upperFirst(err.Error()))
+				}
+				typ, err := sqlType(col)
+				if err != nil {
+					return dataFail("%s.", upperFirst(err.Error()))
+				}
+				def := cIdent + " " + typ
+				if col.Mandatory && col.Default == "" {
+					return dataFail("Column %q of %q needs a default value to be added to an existing SQLite table.", col.Name, t.Name)
+				}
+				if col.Default != "" {
+					lit, err := projectdb.Literal(col, "1", "0")
+					if err != nil {
+						return dataFail("%s.", upperFirst(err.Error()))
+					}
+					if lit != "" {
+						def += " DEFAULT " + lit
+					}
+				}
+				if col.Mandatory {
+					def += " NOT NULL"
+				}
+				plan = append(plan, projectdb.Statement{
+					Table:   t.Name,
+					Action:  "add column",
+					SQL:     fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s", tIdent, def),
+					DownSQL: fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", tIdent, cIdent),
+				})
+			}
+		}
+		for _, pt := range req.PreviousTables {
+			if desiredNames[strings.ToLower(pt.Name)] || !existing[pt.Name] {
+				continue
+			}
+			tIdent, err := ident(pt.Name)
+			if err != nil {
+				continue
+			}
+			downPlan, _ := BuildPlan([]projectdb.Table{pt}, map[string]bool{})
+			downSQL := ""
+			if len(downPlan) > 0 {
+				downSQL = downPlan[0].SQL
+			}
+			plan = append(plan, projectdb.Statement{
+				Table:       pt.Name,
+				Action:      "drop table",
+				Destructive: true,
+				SQL:         "DROP TABLE " + tIdent,
+				DownSQL:     downSQL,
+			})
+		}
+	}
+
+	if len(plan) == 0 {
+		return projectdb.DataResult{OK: true, Message: "Database is already up to date.", Statements: plan}
+	}
+	if req.DryRun {
+		return projectdb.DataResult{OK: true, Message: fmt.Sprintf("%d schema change%s planned.", len(plan), plural(len(plan))), Statements: plan}
+	}
+	if !fileExists {
+		var err error
+		if db, err = sql.Open("sqlite", fileURI(path, "rwc")); err != nil {
+			return dataFail("The file cannot be created.")
+		}
+		defer db.Close()
+		db.SetMaxOpenConns(1)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return projectdb.DataResult{Message: "The database did not start a transaction.", Statements: plan}
+	}
+	for _, s := range plan {
+		if _, err := tx.ExecContext(ctx, s.SQL); err != nil {
+			_ = tx.Rollback()
+			return projectdb.DataResult{Message: fmt.Sprintf("The database refused to %s %q.", s.Action, s.Table), Statements: plan}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return projectdb.DataResult{Message: "The database could not save the changes, so nothing was applied.", Statements: plan}
+	}
+	return projectdb.DataResult{OK: true, Applied: true, Message: fmt.Sprintf("Applied %d schema change%s.", len(plan), plural(len(plan))), Statements: plan}
+}
+
+func (c *Connector) rollback(ctx context.Context, path string, fileExists bool, req projectdb.DataRequest) projectdb.DataResult {
+	if !fileExists {
+		return dataFail("The SQLite database file does not exist.")
+	}
+	if len(req.RollbackStatements) == 0 {
+		return dataFail("There are no rollback statements to run.")
+	}
+	db, err := sql.Open("sqlite", fileURI(path, "rw"))
+	if err != nil {
+		return dataFail("The file cannot be opened.")
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return dataFail("The database did not start a transaction.")
+	}
+	for _, s := range req.RollbackStatements {
+		sqlText := strings.TrimSpace(s.DownSQL)
+		if sqlText == "" {
+			sqlText = strings.TrimSpace(s.SQL)
+		}
+		if sqlText == "" {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, sqlText); err != nil {
+			_ = tx.Rollback()
+			return dataFail("Rollback failed on %q. Nothing was changed.", s.Table)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return dataFail("The database could not save the rollback.")
+	}
+	return projectdb.DataResult{OK: true, Applied: true, Message: fmt.Sprintf("Rolled back %d statement%s.", len(req.RollbackStatements), plural(len(req.RollbackStatements)))}
 }
 
 func plural(n int) string {

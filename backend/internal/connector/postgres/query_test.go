@@ -1,0 +1,79 @@
+package postgres
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
+)
+
+func TestLivePostgresQuery(t *testing.T) {
+	tester, conn := realPostgres(t)
+	ctx := context.Background()
+
+	// 1. Basic SELECT with readOnly = true.
+	res := tester.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "SELECT 1 AS num, 'hello'::text AS greeting, NULL::int AS empty_col",
+		ReadOnly:   true,
+	})
+	if !res.OK {
+		t.Fatalf("basic SELECT failed: %+v", res)
+	}
+	if len(res.Columns) != 3 || res.Columns[0].Name != "num" || res.Columns[1].Type != "text" {
+		t.Fatalf("unexpected columns: %+v", res.Columns)
+	}
+	if len(res.Rows) != 1 || *res.Rows[0][0] != "1" || *res.Rows[0][1] != "hello" || res.Rows[0][2] != nil {
+		t.Fatalf("unexpected rows: %+v", res.Rows)
+	}
+
+	// 2. ReadOnly blocks DDL / writes at the database transaction level.
+	roWrite := tester.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "CREATE TABLE public._ro_blocked_test (id int)",
+		ReadOnly:   true,
+	})
+	if roWrite.OK {
+		t.Fatalf("expected CREATE TABLE to fail in read-only mode, got: %+v", roWrite)
+	}
+	if !strings.Contains(strings.ToLower(roWrite.Message), "read-only") {
+		t.Fatalf("expected read-only error message, got: %q", roWrite.Message)
+	}
+
+	// 3. Row truncation cap.
+	trunc := tester.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "SELECT g FROM generate_series(1, 5) AS g",
+		ReadOnly:   true,
+		MaxRows:    2,
+	})
+	if !trunc.OK || !trunc.Truncated || len(trunc.Rows) != 2 {
+		t.Fatalf("expected truncated 2 rows, got: ok=%v trunc=%v rows=%d msg=%q", trunc.OK, trunc.Truncated, len(trunc.Rows), trunc.Message)
+	}
+
+	// 4. EXPLAIN works in read-only mode.
+	exp := tester.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "EXPLAIN SELECT 1",
+		ReadOnly:   true,
+	})
+	if !exp.OK || len(exp.Rows) == 0 {
+		t.Fatalf("expected EXPLAIN rows, got: %+v", exp)
+	}
+
+	// 5. Syntax error reports position/message clearly.
+	bad := tester.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "SELEC * FROM nonexistent",
+		ReadOnly:   true,
+	})
+	if bad.OK || bad.Message == "" {
+		t.Fatalf("expected syntax error, got: %+v", bad)
+	}
+}

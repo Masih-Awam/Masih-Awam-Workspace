@@ -27,6 +27,11 @@ import {
   type VariableElement,
 } from "./model";
 import type { Project } from "./project";
+import { DEFAULT_CANVAS_GRID_SIZE } from "./canvas-grid";
+import { entitySchema, supportsSchemas } from "./database";
+import { analyzeDatabaseCycles } from "./db-cycles";
+import { OVERVIEW_SCOPE } from "./diagram";
+import { findDiagramOcclusions } from "./diagram-routing";
 import { entitiesFor, importProblems } from "./sharing";
 import { operationTarget, serviceImportProblems, structuresFor } from "./service-imports";
 
@@ -39,6 +44,8 @@ export interface Issue {
   elementId: string;
   /** Set when the issue belongs to a node inside a Server Action. */
   nodeId?: string;
+  /** Set when clicking a diagram issue should open a specific schema scope or Overview. */
+  diagramScope?: string;
 }
 
 const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
@@ -143,15 +150,6 @@ function referenceAdvice(table: ModelElement, column: Attribute): Issue[] {
         table.id,
         `${column.id}:ignore`,
         `${where} is required but set to Ignore on delete, so it can end up pointing at a row that is gone.`,
-      ),
-    );
-  }
-  if (column.mandatory && column.refEntityId === table.id) {
-    issues.push(
-      warning(
-        table.id,
-        `${column.id}:self`,
-        `${where} points to its own table and is required, so the first row can never be created. Make it optional.`,
       ),
     );
   }
@@ -608,7 +606,12 @@ const RULES: readonly Rule[] = [
 ];
 
 /** `projects` is every project, so imported tables can be found. A project on its own has no imports to resolve. */
-export function validateProject(project: Project, projects: readonly Project[] = [project]): Issue[] {
+export function validateProject(
+  project: Project,
+  projects: readonly Project[] = [project],
+  measuredSizes?: Readonly<Record<string, { width: number; height: number }>>,
+  gridSize: number = DEFAULT_CANVAS_GRID_SIZE,
+): Issue[] {
   const ids = (kind: ModelElement["kind"]) =>
     project.elements.filter((element) => element.kind === kind).map((element) => element.id);
   const entities = entitiesFor(project, projects);
@@ -635,10 +638,88 @@ export function validateProject(project: Project, projects: readonly Project[] =
   );
 
   for (const element of project.elements) {
-    const names = seen.get(element.kind) ?? new Set<string>();
-    seen.set(element.kind, names);
+    const scopeKey =
+      element.kind === "entity" && supportsSchemas(project)
+        ? `entity:${entitySchema(element, project).toLowerCase()}`
+        : element.kind;
+    const names = seen.get(scopeKey) ?? new Set<string>();
+    seen.set(scopeKey, names);
     issues.push(...nameIssues(element, ELEMENT_LABELS[element.kind], "name", element.name, names));
     for (const rule of RULES) issues.push(...rule(element, context));
   }
+
+  const cycles = analyzeDatabaseCycles(project);
+  const entityById = new Map(
+    project.elements
+      .filter((element): element is EntityElement => element.kind === "entity")
+      .map((element) => [element.id, element]),
+  );
+  const diagramId = project.elements.find((element) => element.kind === "entityDiagram")?.id;
+
+  for (const cycle of cycles.mandatoryTableCycles) {
+    if (cycle.entityIds.length === 1) {
+      const table = entityById.get(cycle.entityIds[0]);
+      const col = table?.attributes.find((attr) => attr.id === cycle.attributeIds[0]);
+      issues.push(
+        error(
+          cycle.entityIds[0],
+          `${cycle.attributeIds[0]}:self`,
+          `Column "${col?.name ?? "Id"}" of ${table?.name ?? cycle.labels[0]} points to its own table and is required, so the first row can never be created. Make it optional.`,
+        ),
+      );
+    } else {
+      const chain = [...cycle.labels, cycle.labels[0]].join(" → ");
+      issues.push(
+        error(
+          cycle.entityIds[0],
+          `cycle:mandatory:${cycle.entityIds.join(">")}`,
+          `Circular required reference: ${chain}. Rows cannot be inserted while every link in the loop is required; make at least one column optional or redesign the relationship.`,
+        ),
+      );
+    }
+  }
+
+  for (const cycle of cycles.optionalTableCycles) {
+    const chain = [...cycle.labels, cycle.labels[0]].join(" → ");
+    issues.push(
+      warning(
+        cycle.entityIds[0],
+        `cycle:optional:${cycle.entityIds.join(">")}`,
+        `Circular table reference: ${chain}. Consider removing the loop to simplify inserts, deletes, and backups.`,
+      ),
+    );
+  }
+
+  for (const cycle of cycles.schemaCycles) {
+    const chain = [...cycle.schemas, cycle.schemas[0]].join(" → ");
+    const targetId =
+      diagramId ??
+      project.elements.find((element) => element.kind === "entity" && entitySchema(element, project) === cycle.schemas[0])?.id ??
+      project.id;
+    issues.push({
+      ...warning(
+        targetId,
+        `schema-cycle:${cycle.schemas.join(">")}`,
+        `Circular schema dependency: ${chain}. Schema dependencies should flow one way; consider moving a table or decoupling the schemas.`,
+      ),
+      ...(diagramId ? { diagramScope: OVERVIEW_SCOPE } : {}),
+    });
+  }
+
+  for (const { diagramId: targetDiagramId, scope, occluded } of findDiagramOcclusions(project, measuredSizes, gridSize)) {
+    for (const entry of occluded) {
+      issues.push({
+        ...warning(
+          targetDiagramId,
+          `diagram-overlap:${scope ?? "main"}:${entry.edgeId}`,
+          scope
+            ? `Diagram "${scope}": ${entry.label} line passes behind ${entry.blockedBy.join(", ")}. Drag the line or use Auto-layout.`
+            : `Diagram: ${entry.label} line passes behind ${entry.blockedBy.join(", ")}. Drag the line or use Auto-layout.`,
+        ),
+        ...(scope ? { diagramScope: scope } : {}),
+      });
+    }
+  }
+
   return issues;
 }

@@ -1,0 +1,77 @@
+package httpapi_test
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
+)
+
+func TestQueryRoutesRequireSessionAndCSRF(t *testing.T) {
+	e, _ := newSandboxEnv(t)
+	if r := e.apiCall("GET", "/api/projects/p1/query/history", "", map[string]string{"Origin": issuer}); r.StatusCode != 401 {
+		t.Errorf("GET history without session: %d, want 401", r.StatusCode)
+	}
+	if r := e.apiCall("POST", "/api/projects/p1/query", `{"sql":"SELECT 1"}`, map[string]string{"Origin": issuer}); r.StatusCode != 401 {
+		t.Errorf("POST query without session: %d, want 401", r.StatusCode)
+	}
+	if r := e.apiCall("DELETE", "/api/projects/p1/query/history", "", map[string]string{"Origin": issuer, "Content-Type": "application/json"}); r.StatusCode != 401 {
+		t.Errorf("DELETE history without session: %d, want 401", r.StatusCode)
+	}
+
+	e.signedIn()
+	if r := e.apiCall("POST", "/api/projects/p1/query", `{"sql":"SELECT 1"}`, map[string]string{"Origin": "https://evil.example"}); r.StatusCode != 403 {
+		t.Errorf("POST query foreign Origin: %d, want 403", r.StatusCode)
+	}
+	if r := e.apiCall("DELETE", "/api/projects/p1/query/history", "", map[string]string{"Origin": "https://evil.example", "Content-Type": "application/json"}); r.StatusCode != 403 {
+		t.Errorf("DELETE history foreign Origin: %d, want 403", r.StatusCode)
+	}
+}
+
+func TestExecuteQueryGuardrailsAndHistoryLifecycle(t *testing.T) {
+	e, fake := newSandboxEnv(t)
+	e.signedIn()
+
+	projBody := `{"id":"pg-q","name":"PG Query","description":"","kind":"database","stackId":"postgres","colorId":"green","schemas":["public"],"database":{"engine":"postgres","host":"shared-postgres","port":5432,"database":"shared","username":"postgres","ssl":{"mode":"disable","files":{},"trustServerCertificate":false,"hostNameInCertificate":"","serverDn":""}},"updatedAt":1000,"elements":[]}`
+	if r := e.apiCall("POST", "/api/projects", projBody, map[string]string{"Origin": issuer}); r.StatusCode != 201 {
+		t.Fatalf("create project: %d %s", r.StatusCode, readBody(r))
+	}
+
+	// 1. Destructive SQL in read-write mode requires confirmation.
+	status, res := e.post("/api/projects/pg-q/query", `{"sql":"DROP TABLE \"Company\"","readOnly":false,"confirmDestructive":false}`, nil)
+	if status != 400 || res["error"] != "confirmation_required" {
+		t.Fatalf("expected confirmation_required, got %d %v", status, res)
+	}
+
+	// 2. Comments / strings containing DROP should NOT trigger confirmation.
+	v := "1"
+	fake.dataRes = projectdb.DataResult{
+		OK:         true,
+		Message:    "Returned 1 row.",
+		Columns:    []projectdb.ColumnInfo{{Name: "val", Type: "int4", Nullable: true, ReadOnly: true}},
+		Rows:       [][]*string{{&v}},
+		DurationMs: 4,
+		CommandTag: "SELECT 1",
+	}
+	status, res = e.post("/api/projects/pg-q/query", `{"sql":"-- DROP TABLE\nSELECT 'DROP TABLE' AS val","readOnly":false,"confirmDestructive":false}`, nil)
+	if status != 200 || res["ok"] != true {
+		t.Fatalf("expected comment/string query to succeed, got %d %v", status, res)
+	}
+
+	// 3. History was recorded and can be listed & cleared.
+	listResp := e.apiCall("GET", "/api/projects/pg-q/query/history", "", nil)
+	var history []map[string]any
+	if err := json.Unmarshal([]byte(readBody(listResp)), &history); err != nil || len(history) != 1 {
+		t.Fatalf("list history: %d %v %s", listResp.StatusCode, err, readBody(listResp))
+	}
+
+	delResp := e.apiCall("DELETE", "/api/projects/pg-q/query/history", "", map[string]string{"Origin": issuer, "Content-Type": "application/json"})
+	if delResp.StatusCode != 204 {
+		t.Fatalf("clear history: %d", delResp.StatusCode)
+	}
+	listResp2 := e.apiCall("GET", "/api/projects/pg-q/query/history", "", nil)
+	var history2 []map[string]any
+	if err := json.Unmarshal([]byte(readBody(listResp2)), &history2); err != nil || len(history2) != 0 {
+		t.Fatalf("expected empty history after clear, got %d %v", listResp2.StatusCode, history2)
+	}
+}

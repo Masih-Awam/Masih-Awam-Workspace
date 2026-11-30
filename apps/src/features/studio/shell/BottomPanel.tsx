@@ -7,6 +7,7 @@ import type { Issue } from "@/domain/validate";
 import { cn } from "@/lib/utils";
 import { useStudioStore, type BottomTab } from "@/store/studio-store";
 import { DebuggerPanel } from "./DebuggerPanel";
+import { MigrationsPanel } from "./MigrationsPanel";
 
 interface Props {
   project: Project;
@@ -23,6 +24,7 @@ export function BottomPanel({ project, issues, publishLog, embedded = false }: P
   const showBottom = useStudioStore((state) => state.showBottom);
   const toggleBottom = useStudioStore((state) => state.toggleBottom);
   const openElement = useStudioStore((state) => state.openElement);
+  const openSchemaDiagram = useStudioStore((state) => state.openSchemaDiagram);
   const setTab = useStudioStore((state) => state.setTab);
 
   const debugLines = useStudioStore((state) => state.debugLines);
@@ -34,13 +36,17 @@ export function BottomPanel({ project, issues, publishLog, embedded = false }: P
 
   const selectNode = useStudioStore((state) => state.selectNode);
 
-  const goTo = (elementId: string, nodeId?: string) => {
-    const element = project.elements.find((entry) => entry.id === elementId);
+  const goTo = (issue: Issue) => {
+    const element = project.elements.find((entry) => entry.id === issue.elementId);
     if (!element) return;
     const tab = tabOfKind(element.kind, project.kind);
     if (tab) setTab(tab);
-    openElement(elementId);
-    if (nodeId) selectNode(nodeId);
+    if (element.kind === "entityDiagram" && issue.diagramScope) {
+      openSchemaDiagram(element.id, issue.diagramScope);
+      return;
+    }
+    openElement(issue.elementId);
+    if (issue.nodeId) selectNode(issue.nodeId);
   };
 
   return (
@@ -67,6 +73,11 @@ export function BottomPanel({ project, issues, publishLog, embedded = false }: P
             <TabsTrigger value="publish" className="text-xs">
               1-Click Publish
             </TabsTrigger>
+            {project.database && (
+              <TabsTrigger value="migrations" className="text-xs">
+                Migrations
+              </TabsTrigger>
+            )}
           </TabsList>
         </Tabs>
         <span className="text-xs text-muted-foreground">
@@ -99,7 +110,7 @@ export function BottomPanel({ project, issues, publishLog, embedded = false }: P
                   <li key={issue.id}>
                     <button
                       type="button"
-                      onClick={() => goTo(issue.elementId, issue.nodeId)}
+                      onClick={() => goTo(issue)}
                       className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
                     >
                       {issue.severity === "error" ? (
@@ -128,6 +139,8 @@ export function BottomPanel({ project, issues, publishLog, embedded = false }: P
                 ))}
               </ol>
             ))}
+
+          {bottomTab === "migrations" && project.database && <MigrationsPanel project={project} />}
         </div>
       )}
     </section>

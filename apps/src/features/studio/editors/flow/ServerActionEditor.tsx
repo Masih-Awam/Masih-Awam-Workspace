@@ -8,6 +8,7 @@ import type { Project } from "@/domain/project";
 import { useStudioStore } from "@/store/studio-store";
 import { startRun, stopRun } from "../../debug";
 import { EditableTitle } from "../EditableTitle";
+import { CanvasGridControl } from "../CanvasGridControl";
 import { FlowCanvas } from "./FlowCanvas";
 
 /** The flow of a Server or Repository Action, or of an External Service. Its parameters and variables live under it in the tree. */
@@ -52,6 +53,7 @@ export function ServerActionEditor({ project, element }: { project: Project; ele
               </SelectContent>
             </Select>
           )}
+          <CanvasGridControl />
           {/* While it runs the same button stops it, so the Debugger needs no controls of its own. */}
           <Button variant="outline" size="xs" onClick={() => (running ? stopRun() : void startRun(project, element, operation?.id))}>
             {running ? <Square className="size-3.5" /> : <Play className="size-3.5" />} {running ? "Stop" : "Run"}

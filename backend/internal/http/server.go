@@ -40,8 +40,16 @@ type Options struct {
 	DBTestLimit int
 	// Reading and changing rows is what the Data tab does all day: it gets a roomier limit.
 	DataLimit int
+	// ProjectLimit caps requests to /api/projects* per minute per client IP. Zero picks the default.
+	ProjectLimit int
 	// Sandbox holds the database connectors. Nil is treated as "not configured".
 	Sandbox Sandbox
+	// Projects holds the persisted workspace projects. Nil is treated as "not configured".
+	Projects ProjectStore
+	// Migrations holds the persisted per-project migration journals. Nil is treated as "not configured".
+	Migrations MigrationStore
+	// QueryHistory holds the persisted per-project SQL console history. Nil is treated as "not configured".
+	QueryHistory QueryHistoryStore
 }
 
 type server struct {
@@ -66,6 +74,9 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	if opt.DataLimit == 0 {
 		opt.DataLimit = 240
 	}
+	if opt.ProjectLimit == 0 {
+		opt.ProjectLimit = 240
+	}
 	if opt.Sandbox == nil {
 		opt.Sandbox = sandbox.New("", "", "")
 	}
@@ -79,14 +90,15 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		DisableStartupMessage: true,
 		ServerHeader:          "",
 		Immutable:             true,
-		BodyLimit:             64 * 1024,
+		BodyLimit:             maxProjectBody,
 		ReadTimeout:           10 * time.Second,
-		WriteTimeout:          10 * time.Second,
+		WriteTimeout:          30 * time.Second,
 		IdleTimeout:           60 * time.Second,
 		ErrorHandler:          errorHandler,
 	})
 
 	app.Use(securityHeaders(opt.SecureCookies))
+	app.Use(limitBody(defaultBodyLimit))
 
 	byIP := func(max int) fiber.Handler {
 		return limiter.New(limiter.Config{
@@ -118,10 +130,22 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Post("/api/connectors/:engine/skip", s.sameOriginJSON, s.connectorSkip)
 	// A test makes the sandbox open a connection for the user, so it needs a session, the same-origin guard and a limit.
 	app.Post("/api/db/test", s.sameOriginJSON, byIP(opt.DBTestLimit), s.dbTest)
+	projectLimit := byIP(opt.ProjectLimit)
+	app.Get("/api/projects", s.listProjects)
+	app.Post("/api/projects", s.sameOriginJSON, projectLimit, s.createProject)
+	app.Get("/api/projects/:project", s.getProject)
+	app.Put("/api/projects/:project", s.sameOriginJSON, projectLimit, s.saveProject)
+	app.Delete("/api/projects/:project", s.sameOriginJSON, projectLimit, s.deleteProject)
+	app.Get("/api/projects/:project/migrations", s.listMigrations)
+	app.Post("/api/projects/:project/publish", s.sameOriginJSON, projectLimit, s.publishProject)
+	app.Post("/api/projects/:project/migrations/:migration/rollback", s.sameOriginJSON, projectLimit, s.rollbackMigration)
 	app.Put("/api/projects/:project/connection", s.sameOriginJSON, s.saveConnection)
 	app.Get("/api/projects/:project/connection", s.connection)
 	app.Delete("/api/projects/:project/connection", s.sameOriginJSON, s.deleteConnection)
 	app.Post("/api/projects/:project/data", s.sameOriginJSON, byIP(opt.DataLimit), s.data)
+	app.Post("/api/projects/:project/query", s.sameOriginJSON, byIP(opt.DataLimit), s.executeQuery)
+	app.Get("/api/projects/:project/query/history", s.listQueryHistory)
+	app.Delete("/api/projects/:project/query/history", s.sameOriginJSON, s.clearQueryHistory)
 	app.Post("/oidc/token", byIP(opt.TokenLimit), s.token)
 	app.Get("/oidc/userinfo", s.userinfo)
 	app.Post("/oidc/userinfo", s.userinfo)

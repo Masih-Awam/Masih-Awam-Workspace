@@ -59,6 +59,7 @@ type Column struct {
 	AutoNumber bool   `json:"autoNumber"`
 	Unique     bool   `json:"unique"`
 	// RefTable names the table an identifier column points at; DeleteRule is protect, delete or ignore.
+	RefSchema  string `json:"refSchema,omitempty"`
 	RefTable   string `json:"refTable"`
 	DeleteRule string `json:"deleteRule"`
 	// System is "audit" for CreatedAt/UpdatedAt and "softDelete" for DeletedAt, columns the platform manages.
@@ -67,17 +68,21 @@ type Column struct {
 
 // Table is a project table. Every table also gets an automatic "Id" primary key.
 type Table struct {
+	Schema  string   `json:"schema,omitempty"`
 	Name    string   `json:"name"`
 	Columns []Column `json:"columns"`
 }
 
-// Statement is one step of a plan. Action is "create table", "add foreign key" or "skip".
+// Statement is one step of a plan.
 type Statement struct {
-	Table  string `json:"table"`
+	Schema string `json:"schema,omitempty"`
+	Table  string `json:"table,omitempty"`
 	Action string `json:"action"`
 	// SQL is empty for a skipped table. It is generated here, never taken from the browser.
-	SQL    string `json:"sql,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	SQL         string `json:"sql,omitempty"`
+	DownSQL     string `json:"downSql,omitempty"`
+	Destructive bool   `json:"destructive,omitempty"`
+	Reason      string `json:"reason,omitempty"`
 }
 
 // ApplyRequest asks to create a project's tables in a PostgreSQL schema.
@@ -173,12 +178,23 @@ type ColumnInfo struct {
 
 // Data actions.
 const (
-	ActionTable  = "table"  // does the table exist, and what are its columns
-	ActionList   = "list"   // one page of rows
-	ActionInsert = "insert" // one new row
-	ActionUpdate = "update" // change one row
-	ActionDelete = "delete" // remove one row
-	ActionApply  = "apply"  // create tables (dryRun previews them)
+	ActionTable    = "table"    // does the table exist, and what are its columns
+	ActionList     = "list"     // one page of rows
+	ActionInsert   = "insert"   // one new row
+	ActionUpdate   = "update"   // change one row
+	ActionDelete   = "delete"   // remove one row
+	ActionApply    = "apply"    // create tables (dryRun previews them)
+	ActionSchemas  = "schemas"  // list non-system schemas the user may access
+	ActionSync     = "sync"     // full schema sync (create/alter/drop schemas, tables, columns, fks)
+	ActionRollback = "rollback" // execute down SQL statements in one transaction
+	ActionQuery    = "query"    // run an arbitrary SQL query from the DB client console
+)
+
+const (
+	DefaultQueryRows     = 500
+	MaxQueryRows         = 1000
+	MaxQueryLength       = 64 * 1024
+	MaxQueryPayloadBytes = 1400 * 1024
 )
 
 // DataRequest is one operation on a project's real database. The sandbox fills Connection from the stored one; the
@@ -198,15 +214,24 @@ type DataRequest struct {
 	Values map[string]string `json:"values,omitempty"`
 	// update and delete: the row's Id.
 	ID string `json:"id,omitempty"`
-	// apply
-	Tables []Table `json:"tables,omitempty"`
-	DryRun bool    `json:"dryRun,omitempty"`
+	// apply and sync
+	Schemas            []string    `json:"schemas,omitempty"`
+	Tables             []Table     `json:"tables,omitempty"`
+	PreviousSchemas    []string    `json:"previousSchemas,omitempty"`
+	PreviousTables     []Table     `json:"previousTables,omitempty"`
+	RollbackStatements []Statement `json:"rollbackStatements,omitempty"`
+	DryRun             bool        `json:"dryRun,omitempty"`
+	// query
+	SQL      string `json:"sql,omitempty"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+	MaxRows  int    `json:"maxRows,omitempty"`
 }
 
 // DataResult answers a DataRequest. Rows hold text; a nil cell is NULL.
 type DataResult struct {
-	OK      bool   `json:"ok"`
-	Message string `json:"message,omitempty"`
+	OK      bool     `json:"ok"`
+	Message string   `json:"message,omitempty"`
+	Schemas []string `json:"schemas,omitempty"`
 	// table
 	Exists  bool         `json:"exists,omitempty"`
 	Columns []ColumnInfo `json:"columns,omitempty"`
@@ -220,6 +245,11 @@ type DataResult struct {
 	// apply
 	Applied    bool        `json:"applied,omitempty"`
 	Statements []Statement `json:"statements,omitempty"`
+	// query
+	DurationMs   int64  `json:"durationMs,omitempty"`
+	RowsAffected int64  `json:"rowsAffected,omitempty"`
+	Truncated    bool   `json:"truncated,omitempty"`
+	CommandTag   string `json:"commandTag,omitempty"`
 }
 
 // ConnectionInfo is what the sandbox says about a stored connection. It never contains the password or certificates.

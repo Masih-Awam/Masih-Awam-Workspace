@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { tablesToCreate, type ApplyOutcome, type ApplyStatement, type ApplyTable } from "@/domain/database-apply";
 import { useDataStore } from "@/store/data-store";
 
-const ACTION_LABELS: Record<ApplyStatement["action"], string> = { "create table": "Create", "add foreign key": "Link", skip: "Skip" };
+const ACTION_LABELS: Partial<Record<ApplyStatement["action"], string>> = { "create table": "Create", "add foreign key": "Link", skip: "Skip" };
 
 /**
  * Shown where a table is missing from the database. It previews the SQL the backend would run, and creates the
@@ -56,7 +56,7 @@ export function CreateTablesPanel({ tableName, tables }: { tableName: string; ta
             {plan.statements.map((statement, index) => (
               <li key={`${statement.action}-${statement.table}-${index}`} className="grid gap-1 text-sm">
                 <span className="flex items-center gap-2">
-                  <Badge variant={statement.action === "skip" ? "outline" : "secondary"}>{ACTION_LABELS[statement.action]}</Badge>
+                  <Badge variant={statement.action === "skip" ? "outline" : "secondary"}>{ACTION_LABELS[statement.action] ?? statement.action}</Badge>
                   <span className="font-medium">{statement.table}</span>
                   {statement.reason && <span className="text-xs text-muted-foreground">{statement.reason}</span>}
                 </span>

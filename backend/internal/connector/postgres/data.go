@@ -36,9 +36,16 @@ func (c *Connector) Data(ctx context.Context, req projectdb.DataRequest) project
 	if req.Connection.Engine != "postgres" {
 		return dataFail("This connector only works with PostgreSQL.")
 	}
-	if req.Action == projectdb.ActionApply {
-		res := c.Apply(ctx, projectdb.ApplyRequest{Connection: req.Connection, Schema: req.Schema, Tables: req.Tables, DryRun: req.DryRun})
+	switch req.Action {
+	case projectdb.ActionApply:
+		res := c.Apply(ctx, projectdb.ApplyRequest{Connection: req.Connection, Schema: tableSchemaOrDefault(req.Schema), Tables: req.Tables, DryRun: req.DryRun})
 		return projectdb.DataResult{OK: res.OK, Message: res.Message, Applied: res.Applied, Statements: res.Statements}
+	case projectdb.ActionSync:
+		return c.Sync(ctx, req)
+	case projectdb.ActionRollback:
+		return c.Rollback(ctx, req)
+	case projectdb.ActionQuery:
+		return c.Query(ctx, req)
 	}
 
 	conn, _, failed := c.dial(ctx, req.Connection)
@@ -56,6 +63,10 @@ func (c *Connector) Data(ctx context.Context, req projectdb.DataRequest) project
 	if err != nil {
 		return dataFail("Connected, but the schemas could not be read.")
 	}
+	if req.Action == projectdb.ActionSchemas {
+		return projectdb.DataResult{OK: true, Schemas: schemas}
+	}
+	req.Schema = tableSchemaOrDefault(req.Schema)
 	if !slices.Contains(schemas, req.Schema) {
 		return dataFail("The schema %q is not one this user can use.", req.Schema)
 	}

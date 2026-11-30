@@ -161,8 +161,18 @@ func (s *server) data(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
 	}
+	if req.Action == projectdb.ActionSync || req.Action == projectdb.ActionRollback {
+		return fiber.NewError(fiber.StatusBadRequest, "use publish or rollback endpoint")
+	}
+	if req.Action == projectdb.ActionQuery {
+		return fiber.NewError(fiber.StatusBadRequest, "use query endpoint")
+	}
+	if len(req.Schema) > 63 || projectdb.HasControl(req.Schema) {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid schema")
+	}
 	// Whatever the browser put here is ignored by the sandbox; clear it so nothing suggests otherwise.
-	req.Connection, req.Schema = projectdb.Request{}, ""
+	req.Connection = projectdb.Request{}
+	req.RollbackStatements = nil
 	res, err := s.opt.Sandbox.Data(c.UserContext(), c.Params("project"), req)
 	if err != nil {
 		return sandboxProblem(c, err)

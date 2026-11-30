@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { fetchMe, signIn, signOut } from "@/adapters/auth-api";
 import type { LoginOutcome, User } from "@/domain/auth";
+import { useMigrationsStore } from "./migrations-store";
+import { useProjectsStore } from "./projects-store";
 
 interface AuthState {
   user: User | null;
@@ -36,6 +38,10 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     return get().user ? "ok" : "error";
   },
   logout: async () => {
-    if (await signOut()) set({ user: null });
+    if (await signOut()) {
+      useProjectsStore.getState().reset();
+      useMigrationsStore.getState().reset();
+      set({ user: null });
+    }
   },
 }));

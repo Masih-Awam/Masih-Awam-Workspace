@@ -201,3 +201,63 @@ export type ConnectionTester = (
   connection: DbConnection,
   password: string,
 ) => Promise<ConnectionResult>;
+
+const SCHEMA_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** True when the project's database engine supports multiple schemas (PostgreSQL). */
+export function supportsSchemas(project: { database?: Pick<DbConnection, "engine"> }): boolean {
+  return project.database?.engine === "postgres";
+}
+
+/** Ordered list of schemas for a PostgreSQL project, including any schema used by tables. */
+export function projectSchemas(project: {
+  database?: Pick<DbConnection, "engine" | "schema">;
+  schemas?: readonly string[];
+  elements: readonly { kind: string; schema?: string }[];
+}): string[] {
+  if (!supportsSchemas(project)) return [];
+  const seen = new Set<string>();
+  const list: string[] = [];
+  const add = (name: string | undefined) => {
+    const trimmed = name?.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    list.push(trimmed);
+  };
+  if (project.schemas === undefined) {
+    add("public");
+  } else {
+    for (const s of project.schemas) add(s);
+  }
+  for (const el of project.elements) {
+    if (el.kind === "entity") add(el.schema);
+  }
+  return list;
+}
+
+/** Effective schema of a table in a project ("" for engines without schemas). */
+export function entitySchema(
+  entity: { schema?: string },
+  project: { database?: Pick<DbConnection, "engine" | "schema">; schemas?: readonly string[] },
+): string {
+  if (!supportsSchemas(project)) return "";
+  return entity.schema?.trim() || project.schemas?.[0]?.trim() || "public";
+}
+
+/** Validates a new or renamed PostgreSQL schema name. Returns an error message, or null when valid. */
+export function validateSchemaName(name: string, existing: readonly string[]): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return "Schema name cannot be empty.";
+  if (trimmed.length > 63) return "Schema name must be 63 characters or less.";
+  if (!SCHEMA_NAME_PATTERN.test(trimmed)) {
+    return "Use letters, digits, and underscores, starting with a letter or underscore.";
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith("pg_") || lower === "information_schema") {
+    return "That schema name is reserved by PostgreSQL.";
+  }
+  if (existing.some((item) => item.toLowerCase() === lower)) {
+    return `Schema "${trimmed}" already exists.`;
+  }
+  return null;
+}

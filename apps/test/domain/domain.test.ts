@@ -58,7 +58,7 @@ import {
   usesOfTable,
 } from "../../src/domain/sharing";
 import { changedElementIds, changesSince, revertPending, snapshotProject, withoutPending } from "../../src/domain/pending";
-import type { ProjectKind } from "../../src/domain/project";
+import { isProjectKindAvailable, PROJECT_KINDS, type ProjectKind } from "../../src/domain/project";
 
 describe("stacks and tree", () => {
   it("filters stacks by project kind", () => {
@@ -71,6 +71,15 @@ describe("stacks and tree", () => {
     expect(stacksFor("frontend").map((s) => s.id)).toEqual([
       "react", "preact", "vue", "svelte", "solid", "angular", "qwik", "lit",
     ]);
+  });
+  it("marks only React, Node.js (all 4 frameworks), and active kinds as available", () => {
+    expect(PROJECT_KINDS.filter((k) => k.available).map((k) => k.id)).toEqual(["frontend", "backend", "database"]);
+    expect(isProjectKindAvailable("fullstack")).toBe(false);
+    expect(isProjectKindAvailable("design")).toBe(false);
+    expect(stacksFor("frontend").filter((s) => s.available).map((s) => s.id)).toEqual(["react"]);
+    expect(stacksFor("backend").filter((s) => s.available).map((s) => s.id)).toEqual(["nodejs"]);
+    expect(stacksFor("fullstack").filter((s) => s.available)).toEqual([]);
+    expect(frameworksFor("nodejs").map((f) => f.id)).toEqual(["express", "fastify", "nestjs", "hono"]);
   });
   it("shows different tabs for frontend and backend", () => {
     expect(tabsFor("frontend")).toEqual(["interface", "logic", "data"]);
@@ -260,7 +269,7 @@ describe("diagram", () => {
     const layout = autoLayout([cyclicA, cyclicB]);
     expect(Object.keys(layout)).toHaveLength(2);
     expect(Number.isFinite(layout[cyclicA.id].x)).toBe(true);
-    expect(autoLayout([a])[a.id].x).toBe(40);
+    expect(autoLayout([a])[a.id].x).toBe(48);
   });
 });
 
@@ -1396,9 +1405,9 @@ describe("Database projects and shared tables", () => {
       ["database", "fullstack"],
     ]);
   });
-  it("gives a Database project only the Data tab with Tables and the diagram", () => {
+  it("gives a Database project only the Data tab with Tables, diagram, and Queries", () => {
     expect(tabsFor("database")).toEqual(["data"]);
-    expect(foldersFor("data", "database").map((folder) => folder.kind)).toEqual(["entity", "entityDiagram"]);
+    expect(foldersFor("data", "database").map((folder) => folder.kind)).toEqual(["entity", "entityDiagram", "sqlQuery"]);
   });
   it("creates a Database project with a diagram, no screen, and its connection", () => {
     const db = createProject({ ...base, kind: "database", stackId: "postgres", database: defaultConnection("postgres") });
@@ -1709,12 +1718,12 @@ describe("folders in the Interface, Logic and Repository sections", () => {
     expect(kept.elements.some((element) => element.kind === "role")).toBe(true);
   });
 
-  it("lets the tree sections for screens, logic and repository group elements, but not data", () => {
+  it("lets the tree sections for screens, logic, repository and queries group elements", () => {
     const nested = (tab: "interface" | "logic" | "repository" | "data", kind: "fullstack" | "database") => foldersFor(tab, kind).filter((f) => f.nested).map((f) => f.kind);
     expect(nested("interface", "fullstack")).toEqual(["screen", "block"]);
     expect(nested("logic", "fullstack")).toEqual(["clientAction", "serverAction", "role", "structure"]);
     expect(nested("repository", "fullstack")).toEqual(["repositoryAction", "externalService", "structure"]);
-    expect(nested("data", "fullstack")).toEqual([]);
+    expect(nested("data", "fullstack")).toEqual(["sqlQuery"]);
     expect(folderScope("repositoryAction")).toBe("repository-actions");
   });
   it("allows two levels and no more", () => {

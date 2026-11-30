@@ -1,4 +1,5 @@
 import type { Project } from "@/domain/project";
+import type { PublishButtonState } from "@/domain/publish-state";
 import type { Issue } from "@/domain/validate";
 import { useStudioStore } from "@/store/studio-store";
 import { BottomPanel } from "./shell/BottomPanel";
@@ -13,11 +14,12 @@ interface Props {
   project: Project;
   issues: readonly Issue[];
   publishLog: readonly string[];
+  publishState: PublishButtonState;
   onPublish: () => void;
 }
 
 /** The Studio on a phone: one pane fills the screen and a bottom bar switches between them. */
-export function StudioMobile({ project, issues, publishLog, onPublish }: Props) {
+export function StudioMobile({ project, issues, publishLog, publishState, onPublish }: Props) {
   const pane = useStudioStore((state) => state.mobilePane);
   const activeId = useStudioStore((state) => state.activeId);
   const active = project.elements.find((element) => element.id === activeId) ?? null;
@@ -25,7 +27,7 @@ export function StudioMobile({ project, issues, publishLog, onPublish }: Props) 
 
   return (
     <div className="flex h-dvh flex-col">
-      <TopBar project={project} onPublish={onPublish} />
+      <TopBar project={project} publishState={publishState} onPublish={onPublish} />
       <div className="relative min-h-0 flex-1">
         {pane === "elements" && <SideTreePanel project={project} issues={issues} />}
         {pane === "editor" && <EditorArea project={project} />}

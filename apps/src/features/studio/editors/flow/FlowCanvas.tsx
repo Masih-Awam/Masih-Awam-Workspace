@@ -1,9 +1,9 @@
-import { useEffect, useMemo, type DragEvent } from "react";
+import { useEffect, useMemo, useState, type DragEvent } from "react";
 import {
   Background,
-  Controls,
   MarkerType,
   ReactFlow,
+  SelectionMode,
   useReactFlow,
   type Edge,
   type OnConnect,
@@ -12,6 +12,9 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useIsDark } from "@/components/use-is-dark";
+import { snapPoint } from "@/domain/canvas-grid";
+import { CanvasControls } from "../CanvasControls";
+import { useAltBypassSnap, useCtrlModifier } from "../use-alt-bypass-snap";
 import {
   nodeTarget,
   nodesFor,
@@ -80,6 +83,13 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
   const openElement = useStudioStore((state) => state.openElement);
   const setTab = useStudioStore((state) => state.setTab);
   const focusVariable = useStudioStore((state) => state.focusVariable);
+  const gridSize = useStudioStore((state) => state.canvasGridSize);
+  const bypassSnap = useAltBypassSnap();
+  const canvasMode = useStudioStore((state) => state.canvasMode);
+  const ctrlHeld = useCtrlModifier();
+  const effectiveMode = ctrlHeld ? (canvasMode === "pan" ? "select" : "pan") : canvasMode;
+  const isSelectMode = effectiveMode === "select";
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   // Double-clicking a node goes to what it uses: the variable, action, or table behind it.
   // A service's protocol node has nothing behind it but its own settings.
   const openTarget = (nodeId: string) => {
@@ -105,7 +115,7 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
         id: node.id,
         type: "flow",
         position: { x: node.x, y: node.y },
-        selected: node.id === selectedNodeId,
+        selected: selectedIds.size > 0 ? selectedIds.has(node.id) : node.id === selectedNodeId,
         deletable: node.type !== "start" && !isRepositoryExceptionNode(action, node.type),
         data: {
           type: node.type,
@@ -116,7 +126,7 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
           ports: portsOf(node).map((port) => ({ id: port, label: portLabel(node, port) })),
         },
       })),
-    [action, nameables, selectedNodeId, invalidNodeIds],
+    [action, nameables, selectedIds, selectedNodeId, invalidNodeIds],
   );
 
   const edges = useMemo<Edge[]>(() => {
@@ -134,14 +144,38 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
   }, [action]);
 
   const onNodesChange: OnNodesChange<FlowCanvasNode> = (changes) => {
+    const positionUpdates: { id: string; x: number; y: number }[] = [];
+    const removedIds: string[] = [];
+    const selectionAdds: string[] = [];
+    const selectionRemoves: string[] = [];
+
     for (const change of changes) {
       if (change.type === "position" && change.position) {
-        const { id, position } = change;
-        update((current) => moveNode(current, id, position.x, position.y));
+        positionUpdates.push({ id: change.id, x: change.position.x, y: change.position.y });
       } else if (change.type === "remove") {
-        const { id } = change;
-        update((current) => removeNode(current, id));
+        removedIds.push(change.id);
+      } else if (change.type === "select") {
+        if (change.selected) selectionAdds.push(change.id);
+        else selectionRemoves.push(change.id);
       }
+    }
+
+    if (positionUpdates.length > 0 || removedIds.length > 0) {
+      update((current) => {
+        let next = current;
+        for (const pos of positionUpdates) next = moveNode(next, pos.id, pos.x, pos.y);
+        for (const id of removedIds) next = removeNode(next, id);
+        return next;
+      });
+    }
+
+    if (selectionAdds.length > 0 || selectionRemoves.length > 0) {
+      const next = new Set(selectedIds);
+      for (const id of selectionRemoves) next.delete(id);
+      for (const id of selectionAdds) next.add(id);
+      setSelectedIds(next);
+      if (next.size === 1) selectNode([...next][0]);
+      else if (next.size === 0) selectNode(null);
     }
   };
 
@@ -166,8 +200,9 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
     // A node the toolbox does not offer for this kind of action cannot be dropped either.
     if (!nodesFor(action.kind, project.kind, !!owningBlock(action, project.elements)).some((def) => def.type === type)) return;
     const point = screenToFlowPosition({ x: event.clientX, y: event.clientY });
-    const x = point.x - NODE_WIDTH / 2;
-    const y = point.y - nodeHeight(type) / 2;
+    const rawX = point.x - NODE_WIDTH / 2;
+    const rawY = point.y - nodeHeight(type) / 2;
+    const { x, y } = event.altKey ? { x: rawX, y: rawY } : snapPoint(rawX, rawY, gridSize);
     update((current) => placeNode(current, type, x, y, nearestEdge(current, point)));
   };
 
@@ -180,13 +215,22 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
       onConnect={onConnect}
-      onNodeClick={(_, node) => selectNode(node.id)}
+      onNodeClick={(event, node) => {
+        if (!event.ctrlKey && !event.metaKey && !event.shiftKey) selectNode(node.id);
+      }}
       onNodeDoubleClick={(_, node) => openTarget(node.id)}
       onPaneClick={() => selectNode(null)}
       onDragOver={(event) => event.preventDefault()}
       onDrop={onDrop}
       colorMode={dark ? "dark" : "light"}
       defaultEdgeOptions={EDGE_OPTIONS}
+      snapToGrid={!bypassSnap}
+      snapGrid={[gridSize, gridSize]}
+      selectionKeyCode={null}
+      selectionOnDrag={isSelectMode}
+      panOnDrag={isSelectMode ? [1, 2] : true}
+      multiSelectionKeyCode={["Control", "Meta", "Shift"]}
+      selectionMode={SelectionMode.Partial}
       // Delete removes the selected node or line. Backspace is for typing, so it does nothing here.
       deleteKeyCode="Delete"
       proOptions={{ hideAttribution: true }}
@@ -194,8 +238,8 @@ export function FlowCanvas({ project, action }: { project: Project; action: Flow
       fitView
       fitViewOptions={{ maxZoom: 1, padding: 0.3 }}
     >
-      <Background gap={20} size={1.2} />
-      <Controls showInteractive={false} />
+      <Background gap={gridSize} size={gridSize >= 24 ? 1.5 : 1.2} />
+      <CanvasControls effectiveMode={effectiveMode} />
     </ReactFlow>
     {configuring && action.kind === "externalService" && (
       <ServiceConfigDialog project={project} service={action} onClose={() => setConfiguring(false)} />

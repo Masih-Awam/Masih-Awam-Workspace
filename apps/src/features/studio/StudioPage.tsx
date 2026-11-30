@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
-import { Navigate, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
+import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { simulatePublish } from "@/domain/publish";
+import { databaseConnectionKey, projectPublishSignature, resolvePublishButtonState } from "@/domain/publish-state";
 import { techLabel } from "@/domain/project";
 import { tabsFor } from "@/domain/tree";
 import { validateProject } from "@/domain/validate";
 import { isUiElement } from "@/domain/model";
 import { useLayout } from "@/lib/use-layout";
+import { useMigrationsStore } from "@/store/migrations-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { CollapsedRail } from "./shell/CollapsedRail";
@@ -17,6 +21,7 @@ import { BottomPanel } from "./shell/BottomPanel";
 import { EditorArea } from "./shell/EditorArea";
 import { SideTreePanel } from "./shell/SideTreePanel";
 import { PropertiesPanel } from "./shell/PropertiesPanel";
+import { PublishDialog } from "./shell/PublishDialog";
 import { Toolbox } from "./shell/Toolbox";
 import { TopBar } from "./shell/TopBar";
 import { StudioMobile } from "./StudioMobile";
@@ -25,6 +30,9 @@ export function StudioPage() {
   const { projectId = "" } = useParams();
   const layout = useLayout();
   const projects = useProjectsStore((state) => state.projects);
+  const projectsStatus = useProjectsStore((state) => state.status);
+  const projectsError = useProjectsStore((state) => state.error);
+  const loadProjects = useProjectsStore((state) => state.load);
   const project = projects.find((p) => p.id === projectId);
   const enter = useStudioStore((state) => state.enter);
   const activeId = useStudioStore((state) => state.activeId);
@@ -32,6 +40,7 @@ export function StudioPage() {
   const setViewport = useStudioStore((state) => state.setViewport);
   const ready = useStudioStore((state) => state.projectId === projectId);
   const [publishLog, setPublishLog] = useState<string[]>([]);
+  const [publishOpen, setPublishOpen] = useState(false);
   // On a tablet the side panels get what they need to show their tabs; the toolbox is collapsed on arrival.
   const sizes = layout === "tablet" ? { toolbox: "5%", editor: "53%", side: "42%" } : { toolbox: "18%", editor: "50%", side: "32%" };
   const toolbox = useCollapsiblePanel(sizes.toolbox === "5%" ? "18%" : sizes.toolbox);
@@ -40,10 +49,21 @@ export function StudioPage() {
   const bottom = usePanelRef();
   const bottomOpen = useStudioStore((state) => state.bottomOpen);
   const setBottomOpen = useStudioStore((state) => state.setBottomOpen);
+  const diagramNodeSizes = useStudioStore((state) => state.diagramNodeSizes);
+  const canvasGridSize = useStudioStore((state) => state.canvasGridSize);
+  const publishCheck = useMigrationsStore((state) => state.publishCheck);
+  const simulatedPublished = useMigrationsStore((state) => state.simulatedPublished);
+  const checkPublishStatus = useMigrationsStore((state) => state.checkPublishStatus);
+  const markSimulatedPublished = useMigrationsStore((state) => state.markSimulatedPublished);
 
   const kind = project?.kind;
+  const connectionKey = project ? databaseConnectionKey(project) : "";
   const activeElement = project?.elements.find((element) => element.id === activeId) ?? null;
   const editingUi = isUiElement(activeElement);
+  useEffect(() => {
+    if (projectsStatus === "unknown") void loadProjects();
+  }, [projectsStatus, loadProjects]);
+
   useEffect(() => {
     if (!kind) return;
     enter(projectId, tabsFor(kind)[0]);
@@ -52,10 +72,17 @@ export function StudioPage() {
   }, [enter, projectId, kind]);
 
   useEffect(() => {
-    if (activeElement?.kind === "entityDiagram" && !toolbox.collapsed) {
+    if (!ready || !project?.database) return;
+    void checkPublishStatus(project, useProjectsStore.getState().pending[project.id]);
+    // Re-check only when opening a project or changing its connection target; model edits are tracked via signature.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, project?.id, connectionKey, checkPublishStatus]);
+
+  useEffect(() => {
+    if (ready && activeElement?.kind === "entityDiagram") {
       toolbox.ref.current?.collapse();
     }
-  }, [activeElement?.kind, toolbox.collapsed, toolbox.ref]);
+  }, [ready, activeElement?.kind, toolbox.ref]);
 
   // A phone shows a Screen or Block at phone width.
   useEffect(() => {
@@ -81,23 +108,88 @@ export function StudioPage() {
     return () => clearTimeout(timer);
   }, [layout, toolbox.ref, properties.ref]);
 
-  const issues = useMemo(() => (project ? validateProject(project, projects) : []), [project, projects]);
+  const issues = useMemo(
+    () => (project ? validateProject(project, projects, diagramNodeSizes, canvasGridSize) : []),
+    [project, projects, diagramNodeSizes, canvasGridSize],
+  );
+  const errorCount = useMemo(
+    () => issues.filter((issue) => issue.severity === "error").length,
+    [issues],
+  );
+  const publishState = useMemo(() => {
+    if (!project) return { status: "checking" as const };
+    return resolvePublishButtonState({
+      project,
+      errorCount,
+      dbSync: publishCheck.projectId === project.id ? publishCheck : null,
+      lastSimulatedSignature: simulatedPublished[project.id] ?? null,
+    });
+  }, [project, errorCount, publishCheck, simulatedPublished]);
 
-  if (!project) return <Navigate to="/projects" replace />;
+  if (!project) {
+    if (projectsStatus === "unknown" || projectsStatus === "loading") {
+      return (
+        <div className="flex h-dvh items-center justify-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" /> Loading project...
+        </div>
+      );
+    }
+    if (projectsStatus === "error") {
+      return (
+        <div role="alert" className="flex h-dvh flex-col items-center justify-center gap-3 px-4 text-center">
+          <p className="text-sm text-destructive">{projectsError ?? "Failed to load project."}</p>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => void loadProjects(true)}>
+              Retry
+            </Button>
+            <Button variant="ghost" size="sm" asChild>
+              <Link to="/projects">Back to projects</Link>
+            </Button>
+          </div>
+        </div>
+      );
+    }
+    return <Navigate to="/projects" replace />;
+  }
   if (!ready) return null;
 
   const publish = () => {
-    const result = simulatePublish(techLabel(project), issues);
-    setPublishLog(result.steps);
-    showBottom(result.ok ? "publish" : "truechange");
+    if (errorCount > 0 || !project.database) {
+      const result = simulatePublish(techLabel(project), issues);
+      if (result.ok && !project.database) {
+        markSimulatedPublished(project.id, projectPublishSignature(project));
+      }
+      setPublishLog(result.steps);
+      showBottom(result.ok ? "publish" : "truechange");
+      return;
+    }
+    setPublishOpen(true);
   };
 
   const active = project.elements.find((element) => element.id === activeId) ?? null;
 
+  const publishDialog = publishOpen ? (
+    <PublishDialog
+      project={project}
+      onClose={() => setPublishOpen(false)}
+      onPublished={(steps, ok) => {
+        setPublishLog(steps);
+        showBottom(ok ? "migrations" : "publish");
+      }}
+    />
+  ) : null;
+
   if (layout === "mobile") {
     return (
       <TooltipProvider>
-        <StudioMobile project={project} issues={issues} publishLog={publishLog} onPublish={publish} />
+        <StudioMobile
+          project={project}
+          issues={issues}
+          publishLog={publishLog}
+          publishState={publishState}
+          onPublish={publish}
+        />
+        {publishDialog}
       </TooltipProvider>
     );
   }
@@ -105,7 +197,7 @@ export function StudioPage() {
   return (
     <TooltipProvider>
       <div className="flex h-dvh flex-col">
-        <TopBar project={project} onPublish={publish} />
+        <TopBar project={project} publishState={publishState} onPublish={publish} />
         <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1">
           <ResizablePanel defaultSize="78%" minSize="30%">
             <ResizablePanelGroup orientation="horizontal">
@@ -176,6 +268,7 @@ export function StudioPage() {
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>
+      {publishDialog}
     </TooltipProvider>
   );
 }

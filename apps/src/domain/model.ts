@@ -4,6 +4,7 @@ import type { CertFile } from "./database-ssl";
 export type ElementKind =
   | "entity"
   | "entityDiagram"
+  | "sqlQuery"
   | "structure"
   | "siteProperty"
   | "serverVariable"
@@ -82,6 +83,8 @@ interface Base {
 
 export interface EntityElement extends Base {
   kind: "entity";
+  /** PostgreSQL schema this table belongs to (defaults to "public"). */
+  schema?: string;
   isStatic: boolean;
   /** Design-time access setting. Enforcement is provided by the eventual runtime. */
   access?: TableAccess;
@@ -131,7 +134,16 @@ export interface VariableElement extends Base, TypeRef {
 export interface DiagramElement extends Base {
   kind: "entityDiagram";
   positions: Record<string, { x: number; y: number }>;
+  /** Per-scope node positions ("__overview__" or schema name) so stub positions never overwrite owned table positions. */
+  schemaPositions?: Record<string, Record<string, { x: number; y: number }>>;
   relationshipRoutes?: Record<string, RelationshipRoute>;
+}
+
+export interface SqlQueryElement extends Base {
+  kind: "sqlQuery";
+  sql: string;
+  schema?: string;
+  readOnly?: boolean;
 }
 
 /** A data type: a basic one, or a reference to a table, a structure, or (inside a list) one of them again. */
@@ -535,6 +547,7 @@ interface SimpleElement extends Base {
     | "serverVariable"
     | "clientVariable"
     | "entityDiagram"
+    | "sqlQuery"
     | "serverAction"
     | "repositoryAction"
     | "clientAction"
@@ -553,6 +566,7 @@ export type ModelElement =
   | StructureElement
   | VariableElement
   | DiagramElement
+  | SqlQueryElement
   | ServerActionElement
   | RepositoryActionElement
   | ClientActionElement
@@ -568,6 +582,7 @@ export type ModelElement =
 export const ELEMENT_LABELS: Record<ElementKind, string> = {
   entity: "Table",
   entityDiagram: "Table Diagram",
+  sqlQuery: "SQL Query",
   structure: "Structure",
   siteProperty: "Environment Variable",
   serverVariable: "Server Variable",

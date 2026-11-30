@@ -5,11 +5,11 @@ import type { ApplyOutcome } from "../../src/domain/database-apply";
 
 const fetchConnection = vi.fn<(id: string) => Promise<DataCall<ConnectionInfo>>>();
 const callData = vi.fn<(id: string, body: DataBody) => Promise<DataCall<DataAnswer>>>();
-const applyTables = vi.fn<(id: string, tables: unknown, dryRun: boolean) => Promise<DataCall<ApplyOutcome>>>();
+const applyTables = vi.fn<(id: string, tables: unknown, dryRun: boolean, schema?: string) => Promise<DataCall<ApplyOutcome>>>();
 vi.mock("@/adapters/data-api", () => ({
   fetchConnection: (id: string) => fetchConnection(id),
   callData: (id: string, body: DataBody) => callData(id, body),
-  applyTables: (id: string, tables: unknown, dryRun: boolean) => applyTables(id, tables, dryRun),
+  applyTables: (id: string, tables: unknown, dryRun: boolean, schema?: string) => applyTables(id, tables, dryRun, schema),
 }));
 
 // Rows come from the database every time: nothing may be written to web storage.
@@ -177,7 +177,7 @@ describe("creating tables", () => {
     applyTables.mockResolvedValue(outcome());
     const result = await useDataStore.getState().createTables([{ name: "Country", columns: [] }], true);
     expect(result.ok).toBe(true);
-    expect(applyTables).toHaveBeenCalledWith("p", [{ name: "Country", columns: [] }], true);
+    expect(applyTables).toHaveBeenCalledWith("p", [{ name: "Country", columns: [] }], true, undefined);
     expect(callData).not.toHaveBeenCalled();
     expect(useDataStore.getState().phase).toBe("missing-table");
   });

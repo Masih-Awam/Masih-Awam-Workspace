@@ -205,9 +205,15 @@ func (d *Daemon) data(w http.ResponseWriter, r *http.Request) {
 		d.connectionProblem(w, err)
 		return
 	}
-	req.Connection, req.Schema = saved.Request, saved.Schema
+	req.Connection = saved.Request
+	if req.Schema == "" {
+		req.Schema = saved.Schema
+	}
+	if req.Schema == "" && saved.Request.Engine == "postgres" {
+		req.Schema = "public"
+	}
 	timeout := d.cfg.TestTimeout
-	if req.Action == projectdb.ActionApply {
+	if req.Action == projectdb.ActionApply || req.Action == projectdb.ActionSync || req.Action == projectdb.ActionRollback {
 		timeout = d.cfg.ApplyTimeout
 	}
 	resp, status, err := d.run(r.Context(), saved.Request.Engine, protocol.Request{Op: "data", Data: &req}, timeout)

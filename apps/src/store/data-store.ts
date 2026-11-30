@@ -10,6 +10,7 @@ const NO_DATA: TableData = { exists: false, writable: false, columns: [], rows: 
 
 interface DataState {
   projectId: string | null;
+  schema: string;
   table: string | null;
   phase: DataPhase;
   /** Why the view is not ready: the explanation of the problem. */
@@ -21,7 +22,7 @@ interface DataState {
   busy: boolean;
   /** The outcome of the last row change, shown above the rows. */
   notice: string | null;
-  open: (projectId: string, table: string) => Promise<void>;
+  open: (projectId: string, table: string, schema?: string) => Promise<void>;
   reload: () => Promise<void>;
   search: (text: string) => Promise<void>;
   toggleSort: (column: string) => Promise<void>;
@@ -39,12 +40,13 @@ let latest = 0;
 // Nothing is persisted: every row comes from the database each time, and the only credential is the HttpOnly cookie.
 export const useDataStore = create<DataState>()((set, get) => {
   const list = async (query: DataQuery): Promise<void> => {
-    const { projectId, table } = get();
+    const { projectId, schema, table } = get();
     if (!projectId || !table) return;
     const seq = ++latest;
     set({ busy: true });
     const call = await callData(projectId, {
       action: "list",
+      ...(schema ? { schema } : {}),
       table,
       limit: PAGE_SIZE,
       offset: query.offset,
@@ -59,10 +61,10 @@ export const useDataStore = create<DataState>()((set, get) => {
   };
 
   const change = async (body: DataBody): Promise<boolean> => {
-    const { projectId, table, query } = get();
+    const { projectId, schema, table, query } = get();
     if (!projectId || !table) return false;
     set({ busy: true, notice: null });
-    const call = await callData(projectId, { ...body, table });
+    const call = await callData(projectId, { ...body, ...(schema ? { schema } : {}), table });
     if (!call.ok) {
       set({ busy: false, notice: call.message });
       return false;
@@ -77,6 +79,7 @@ export const useDataStore = create<DataState>()((set, get) => {
 
   return {
     projectId: null,
+    schema: "",
     table: null,
     phase: "loading",
     message: null,
@@ -86,14 +89,14 @@ export const useDataStore = create<DataState>()((set, get) => {
     busy: false,
     notice: null,
 
-    open: async (projectId, table) => {
+    open: async (projectId, table, schema = "") => {
       const seq = ++latest;
-      set({ projectId, table, phase: "loading", message: null, data: NO_DATA, query: FIRST_PAGE, busy: true, notice: null });
+      set({ projectId, schema, table, phase: "loading", message: null, data: NO_DATA, query: FIRST_PAGE, busy: true, notice: null });
       const connection = await fetchConnection(projectId);
       if (seq !== latest) return;
       if (!connection.ok) return void set({ phase: connection.problem, message: connection.message, busy: false });
       set({ engine: connection.value.engine });
-      const call = await callData(projectId, { action: "table", table });
+      const call = await callData(projectId, { action: "table", ...(schema ? { schema } : {}), table });
       if (seq !== latest) return;
       if (!call.ok) return void set({ phase: call.problem, message: call.message, busy: false });
       if (!call.value.ok) return void set({ phase: "failed", message: call.value.message, busy: false });
@@ -111,15 +114,16 @@ export const useDataStore = create<DataState>()((set, get) => {
     remove: (id) => change({ action: "delete", id }),
 
     createTables: async (tables, dryRun) => {
-      const { projectId } = get();
+      const { projectId, schema } = get();
       const failed = (message: string): ApplyOutcome => ({ ok: false, applied: false, message, statements: [] });
       if (!projectId) return failed("No project is open.");
       set({ busy: true });
-      const call = await applyTables(projectId, tables, dryRun);
+      const filtered = schema ? tables.filter((t) => (t.schema || "public") === schema) : tables;
+      const call = await applyTables(projectId, filtered, dryRun, schema || undefined);
       set({ busy: false });
       if (!call.ok) return failed(call.message);
       // The table that was missing exists now: show its rows.
-      if (call.value.applied) await get().open(projectId, get().table ?? "");
+      if (call.value.applied) await get().open(projectId, get().table ?? "", schema);
       return call.value;
     },
   };

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,23 +15,30 @@ interface Props {
   title: string;
   initialName: string;
   submitLabel: string;
-  onSubmit: (name: string) => void;
+  onSubmit: (name: string) => Promise<string | null> | string | null;
   onClose: () => void;
 }
 
 export function NameDialog({ title, initialName, submitLabel, onSubmit, onClose }: Props) {
   const [name, setName] = useState(initialName);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const trimmed = name.trim();
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (trimmed) onSubmit(trimmed);
+    if (!trimmed || saving) return;
+    setSaving(true);
+    setError(null);
+    const err = await onSubmit(trimmed);
+    setSaving(false);
+    if (err) setError(err);
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent>
-        <form onSubmit={submit} className="grid gap-4">
+        <form onSubmit={(e) => void submit(e)} className="grid gap-4">
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription>Choose a name for this project.</DialogDescription>
@@ -41,11 +49,17 @@ export function NameDialog({ title, initialName, submitLabel, onSubmit, onClose 
             onChange={(e) => setName(e.target.value)}
             autoFocus
           />
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!trimmed}>
+            <Button type="submit" disabled={!trimmed || saving}>
+              {saving && <Loader2 className="size-4 animate-spin" />}
               {submitLabel}
             </Button>
           </DialogFooter>

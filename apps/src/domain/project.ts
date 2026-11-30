@@ -9,33 +9,43 @@ export const PROJECT_KINDS: readonly {
   id: ProjectKind;
   label: string;
   description: string;
+  available: boolean;
 }[] = [
   {
     id: "frontend",
     label: "Frontend",
     description: "Screens, client logic, and calls to APIs.",
+    available: true,
   },
   {
     id: "backend",
     label: "Backend",
     description: "Database, server logic, and exposed APIs.",
+    available: true,
   },
   {
     id: "fullstack",
     label: "Full-stack",
     description: "Screens and server logic together in one project.",
+    available: false,
   },
   {
     id: "database",
     label: "Database",
     description: "Shared tables that Backend and Full-stack projects can import.",
+    available: true,
   },
   {
     id: "design",
     label: "Design System",
     description: "Colors, fonts and UI Components that Frontend and Full-stack projects can use.",
+    available: false,
   },
 ];
+
+export function isProjectKindAvailable(kind: ProjectKind): boolean {
+  return PROJECT_KINDS.some((entry) => entry.id === kind && entry.available);
+}
 
 export const PROJECT_COLORS: readonly { id: string; label: string; hex: string }[] = [
   { id: "amber", label: "Amber", hex: "#d97706" },
@@ -73,6 +83,8 @@ export interface Project {
   design?: ProjectDesign;
   /** Database of a Backend or Full-stack project. The password is never stored. */
   database?: DbConnection;
+  /** Modeled PostgreSQL schemas for Database and Backend projects. */
+  schemas?: string[];
   /** Tables of Database projects this project uses. Only Backend and Full-stack projects have them. */
   imports?: TableImport[];
   /** Exposed Services of other projects this project calls, for its Client Actions. Frontend and Full-stack projects have them. */

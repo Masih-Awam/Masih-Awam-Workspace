@@ -84,6 +84,7 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
       variants: [{ id: "static", label: "Static Table" }],
     },
     { id: "diagrams", label: "Table Diagram", kind: "entityDiagram", projectKinds: WITH_TABLES, fixed: true },
+    { id: "queries", label: "Queries", kind: "sqlQuery", projectKinds: WITH_TABLES, nested: true },
     { id: "environment", label: VARIABLE_TITLES.siteProperty, kind: "siteProperty", projectKinds: WITH_SERVER, group: "Variables", list: true },
     { id: "server-variables", label: VARIABLE_TITLES.serverVariable, kind: "serverVariable", projectKinds: WITH_SERVER, group: "Variables", list: true },
     { id: "client-variables", label: VARIABLE_TITLES.clientVariable, kind: "clientVariable", projectKinds: WITH_UI, group: "Variables", list: true },

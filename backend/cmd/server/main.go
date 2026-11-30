@@ -70,6 +70,9 @@ func run() error {
 		SecureCookies: cfg.SecureCookies(),
 		WebDir:        cfg.WebDir,
 		Sandbox:       sandbox.New(cfg.SandboxURL, cfg.SandboxTokenFile, cfg.SandboxToken),
+		Projects:      repo,
+		Migrations:    repo,
+		QueryHistory:  repo,
 	})
 
 	go purgeLoop(ctx, repo)

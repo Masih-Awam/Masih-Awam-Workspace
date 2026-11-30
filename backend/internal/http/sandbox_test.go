@@ -251,8 +251,8 @@ func TestDataGoesThroughTheSandboxWithoutBrowserCredentials(t *testing.T) {
 	if len(fake.datas) != 1 || fake.datas[0].Action != "list" || fake.datas[0].Table != "Country" || fake.projects[0] != "shared-data" {
 		t.Fatalf("%+v %v", fake.datas, fake.projects)
 	}
-	if got := fake.datas[0]; got.Connection != (projectdb.Request{}) || got.Schema != "" {
-		t.Fatalf("whatever credentials or schema the browser sent must not be passed on: %+v", got)
+	if got := fake.datas[0]; got.Connection != (projectdb.Request{}) || len(got.RollbackStatements) != 0 {
+		t.Fatalf("whatever credentials or rollback statements the browser sent must not be passed on: %+v", got)
 	}
 	if status, _ := e.post("/api/projects/shared-data/data", "{bad", nil); status != 400 {
 		t.Errorf("bad body: %d, want 400", status)

@@ -3,7 +3,7 @@
 # database. It has no published port; only `app` reaches it, over the private network, with a token the sandbox
 # creates for itself.
 #
-#   docker compose up -d --build
+#   docker compose -f compose.yaml -f compose.shared.yaml pull && docker compose -f compose.yaml -f compose.shared.yaml up -d --no-build
 #
 # To let projects connect to the shared PostgreSQL, also attach the sandbox to its network:
 #
@@ -33,7 +33,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: masih-awam-workspace:local
+    image: ${APP_IMAGE:-ghcr.io/masih-awam/masih-awam-workspace:latest}
     ports:
       # Local only. Put a reverse proxy with HTTPS in front to expose it, and set ISSUER to its public URL.
       - "127.0.0.1:${APP_PORT:-8787}:8787"
@@ -61,7 +61,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.sandbox
-    image: masih-awam-sandbox:local
+    image: ${SANDBOX_IMAGE:-ghcr.io/masih-awam/masih-awam-sandbox:latest}
     environment:
       # The only database servers a connector may dial: the shared PostgreSQL's name on the Docker network.
       PROJECT_DB_HOSTS: ${SHARED_POSTGRES_HOST:-shared-postgres}

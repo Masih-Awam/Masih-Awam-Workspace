@@ -1,41 +1,52 @@
 import { create } from "zustand";
-import { forgetConnection } from "@/adapters/data-api";
-import { persist } from "zustand/middleware";
 import { temporal } from "zundo";
+import {
+  createProjectRequest,
+  deleteProjectRequest,
+  fetchProjects,
+  saveProjectRequest,
+  type DeleteProjectResult,
+  type ProjectResult,
+} from "@/adapters/projects-api";
 import {
   createElement,
   createProject,
   type ElementVariant,
   type NewProjectInput,
-  withDefaultUiComponents,
 } from "@/domain/factories";
 import type { ElementKind, ModelElement } from "@/domain/model";
-import { redactConnection, type DbConnection } from "@/domain/database";
+import { entitySchema, projectSchemas, redactConnection, supportsSchemas, validateSchemaName, type DbConnection } from "@/domain/database";
 import type { Project, ServiceImport, TableImport } from "@/domain/project";
 import { addFolder, moveElement, removeFolder, renameFolder, type ProjectFolder } from "@/domain/folders";
 import { folderScope } from "@/domain/tree";
 import { canImport, importersOfProject, importersOfTable, usesOfTable } from "@/domain/sharing";
 import { canImportService, usesOfService } from "@/domain/service-imports";
-import { pointSharedDataAtSharedPostgres, upgradeProjects } from "@/domain/migrate";
+import { upgradeProjects } from "@/domain/migrate";
 import { revertPending, snapshotProject, withoutPending, type PendingEdits } from "@/domain/pending";
-import { seedDesignSystem, seedProjects } from "@/domain/seed";
 import { leadingThrottle } from "@/lib/throttle";
 
 interface ProjectsState {
   projects: Project[];
   /** Projects with edits that are not saved yet, as they were when last saved. Cancel restores them. */
   pending: PendingEdits;
-  /** Keeps the edits of a project. */
-  saveProject: (projectId: string) => void;
+  status: "unknown" | "loading" | "ready" | "error";
+  error: string | null;
+  saving: readonly string[];
+  saveError: Record<string, string>;
+  load: (force?: boolean) => Promise<void>;
+  reset: () => void;
+  /** Saves the edits of a project to the backend. */
+  saveProject: (projectId: string) => Promise<ProjectResult>;
   /** Puts a project back the way it was when last saved. */
   cancelProject: (projectId: string) => void;
-  createProject: (input: NewProjectInput) => Project;
+  createProject: (input: NewProjectInput) => Promise<ProjectResult>;
+  renameProjectImmediately: (projectId: string, name: string) => Promise<ProjectResult>;
   renameProject: (projectId: string, name: string) => void;
   setDatabase: (projectId: string, database: DbConnection) => void;
   /** The Design System a Frontend or Full-stack project uses, or none. */
   setDesignSystem: (projectId: string, systemId: string | undefined) => void;
   /** Does nothing while another project imports tables of this one. */
-  deleteProject: (projectId: string) => void;
+  deleteProject: (projectId: string) => Promise<DeleteProjectResult>;
   addImport: (projectId: string, table: TableImport) => void;
   /** Returns where the table is still used and keeps the import in that case. */
   removeImport: (projectId: string, table: TableImport) => string[];
@@ -43,7 +54,13 @@ interface ProjectsState {
   /** Returns where the service is still called and keeps the import in that case. */
   removeServiceImport: (projectId: string, service: ServiceImport) => string[];
   /** `folderId` puts the new element straight into a folder of its section. */
-  addElement: (projectId: string, kind: ElementKind, variant?: ElementVariant, folderId?: string) => ModelElement | null;
+  addElement: (projectId: string, kind: ElementKind, variant?: ElementVariant, folderId?: string, schema?: string) => ModelElement | null;
+  addSchema: (projectId: string, name: string) => string | null;
+  renameSchema: (projectId: string, oldName: string, newName: string) => string | null;
+  deleteSchema: (projectId: string, name: string) => string[];
+  syncSchemas: (projectId: string, discovered: readonly string[]) => void;
+  setEntitySchema: (projectId: string, elementId: string, schema: string) => void;
+  replaceProject: (project: Project) => void;
   /** Returns null when the folder would sit more than two levels deep. */
   addFolder: (projectId: string, scope: string, parentId?: string) => ProjectFolder | null;
   renameFolder: (projectId: string, folderId: string, name: string) => void;
@@ -62,36 +79,115 @@ interface ProjectsState {
   ) => void;
 }
 
+function withoutSaveError(errors: Record<string, string>, projectId: string): Record<string, string> {
+  if (!(projectId in errors)) return errors;
+  return Object.fromEntries(Object.entries(errors).filter(([id]) => id !== projectId));
+}
+
 /** Applies an edit to one project and remembers its saved state, so the edit can be cancelled. */
 function edit(
   state: ProjectsState,
   projectId: string,
   change: (project: Project) => Project,
-): Pick<ProjectsState, "projects" | "pending"> {
+): Pick<ProjectsState, "projects" | "pending" | "saveError"> {
   return {
     pending: snapshotProject(state.pending, state.projects, projectId),
     projects: state.projects.map((project) =>
       project.id === projectId ? { ...change(project), updatedAt: Date.now() } : project,
     ),
+    saveError: withoutSaveError(state.saveError, projectId),
   };
 }
 
+let loading: Promise<void> | null = null;
+
+// Nothing here is persisted in browser storage: the backend is the source of truth for projects.
 export const useProjectsStore = create<ProjectsState>()(
   temporal(
-    persist(
     (set, get) => ({
-      projects: seedProjects(),
+      projects: [],
       pending: {},
-      saveProject: (projectId) => set((state) => ({ pending: withoutPending(state.pending, [projectId]) })),
+      status: "unknown",
+      error: null,
+      saving: [],
+      saveError: {},
+      load: (force = false) => {
+        if (!force && get().status === "ready") return Promise.resolve();
+        loading ??= (async () => {
+          set({ status: "loading", error: null });
+          const result = await fetchProjects();
+          if (result.ok) {
+            const projects = upgradeProjects(result.projects, false);
+            set({ projects, pending: {}, status: "ready", error: null, saveError: {} });
+            useProjectsStore.temporal.getState().clear();
+          } else {
+            set({ status: "error", error: result.message });
+          }
+        })().finally(() => {
+          loading = null;
+        });
+        return loading;
+      },
+      reset: () => {
+        set({ projects: [], pending: {}, status: "unknown", error: null, saving: [], saveError: {} });
+        useProjectsStore.temporal.getState().clear();
+      },
+      saveProject: async (projectId) => {
+        if (get().saving.includes(projectId)) {
+          return { ok: false, message: "Save is already in progress." };
+        }
+        const current = get().projects.find((p) => p.id === projectId);
+        if (!current) {
+          return { ok: false, message: "Project not found." };
+        }
+        set((state) => ({
+          saving: [...state.saving, projectId],
+          saveError: withoutSaveError(state.saveError, projectId),
+        }));
+        const result = await saveProjectRequest(current);
+        set((state) => {
+          const saving = state.saving.filter((id) => id !== projectId);
+          if (!result.ok) {
+            return {
+              saving,
+              saveError: { ...state.saveError, [projectId]: result.message },
+            };
+          }
+          return {
+            saving,
+            projects: state.projects.map((p) => (p.id === projectId ? result.project : p)),
+            pending: withoutPending(state.pending, [projectId]),
+          };
+        });
+        return result;
+      },
       cancelProject: (projectId) =>
         set((state) => ({
           projects: revertPending(state.projects, state.pending, [projectId]),
           pending: withoutPending(state.pending, [projectId]),
+          saveError: withoutSaveError(state.saveError, projectId),
         })),
-      createProject: (input) => {
-        const project = createProject(input);
-        set((state) => ({ projects: [project, ...state.projects] }));
-        return project;
+      createProject: async (input) => {
+        const draft = createProject(input);
+        const result = await createProjectRequest(draft);
+        if (result.ok) {
+          set((state) => ({ projects: [result.project, ...state.projects] }));
+        }
+        return result;
+      },
+      renameProjectImmediately: async (projectId, name) => {
+        const current = get().projects.find((p) => p.id === projectId);
+        if (!current) return { ok: false, message: "Project not found." };
+        const trimmed = name.trim();
+        const updated: Project = { ...current, name: trimmed, updatedAt: Date.now() };
+        const result = await saveProjectRequest(updated);
+        if (result.ok) {
+          set((state) => ({
+            projects: state.projects.map((p) => (p.id === projectId ? result.project : p)),
+            pending: withoutPending(state.pending, [projectId]),
+          }));
+        }
+        return result;
       },
       renameProject: (projectId, name) =>
         set((state) => edit(state, projectId, (p) => ({ ...p, name }))),
@@ -99,17 +195,18 @@ export const useProjectsStore = create<ProjectsState>()(
         set((state) => edit(state, projectId, (p) => ({ ...p, database: redactConnection(database) }))),
       setDesignSystem: (projectId, systemId) =>
         set((state) => edit(state, projectId, (p) => ({ ...p, designSystemId: systemId }))),
-      deleteProject: (projectId) => {
-        set((state) =>
-          importersOfProject(state.projects, projectId).length > 0
-            ? state
-            : {
-                projects: state.projects.filter((p) => p.id !== projectId),
-                pending: withoutPending(state.pending, [projectId]),
-              },
-        );
-        // A deleted project's saved database connection (and its password) goes with it.
-        if (!get().projects.some((p) => p.id === projectId)) void forgetConnection(projectId);
+      deleteProject: async (projectId) => {
+        if (importersOfProject(get().projects, projectId).length > 0) {
+          return { ok: false, message: "Other projects still import tables from this project." };
+        }
+        const result = await deleteProjectRequest(projectId);
+        if (result.ok) {
+          set((state) => ({
+            projects: state.projects.filter((p) => p.id !== projectId),
+            pending: withoutPending(state.pending, [projectId]),
+          }));
+        }
+        return result;
       },
       addImport: (projectId, table) =>
         set((state) => {
@@ -177,16 +274,104 @@ export const useProjectsStore = create<ProjectsState>()(
             return scope ? { ...p, elements: moveElement(p.folders ?? [], p.elements, elementId, folderId, scope) } : p;
           }),
         ),
-      addElement: (projectId, kind, variant, folderId) => {
+      addElement: (projectId, kind, variant, folderId, schema) => {
         const project = get().projects.find((p) => p.id === projectId);
         if (!project) return null;
         const created = createElement(kind, project.elements, variant);
         const scope = folderScope(kind, created.kind === "structure" ? created.layer : undefined);
         const inFolder = folderId && scope && (project.folders ?? []).some((f) => f.id === folderId && f.scope === scope);
-        const element = inFolder ? { ...created, folderId } : created;
+        let element = inFolder ? { ...created, folderId } : created;
+        if (element.kind === "entity" && supportsSchemas(project)) {
+          element = { ...element, schema: schema?.trim() || projectSchemas(project)[0] || "public" };
+        }
         set((state) => edit(state, projectId, (p) => ({ ...p, elements: [...p.elements, element] })));
         return element;
       },
+      addSchema: (projectId, name) => {
+        const project = get().projects.find((p) => p.id === projectId);
+        if (!project || !supportsSchemas(project)) return "This project does not support schemas.";
+        const existing = projectSchemas(project);
+        const problem = validateSchemaName(name, existing);
+        if (problem) return problem;
+        const trimmed = name.trim();
+        set((state) =>
+          edit(state, projectId, (p) => ({
+            ...p,
+            schemas: [...projectSchemas(p), trimmed],
+          })),
+        );
+        return null;
+      },
+      renameSchema: (projectId, oldName, newName) => {
+        if (oldName === "public") return "The public schema cannot be renamed.";
+        const project = get().projects.find((p) => p.id === projectId);
+        if (!project || !supportsSchemas(project)) return "This project does not support schemas.";
+        const existing = projectSchemas(project).filter((s) => s !== oldName);
+        const problem = validateSchemaName(newName, existing);
+        if (problem) return problem;
+        const trimmed = newName.trim();
+        set((state) =>
+          edit(state, projectId, (p) => ({
+            ...p,
+            schemas: projectSchemas(p).map((s) => (s === oldName ? trimmed : s)),
+            elements: p.elements.map((e) =>
+              e.kind === "entity" && entitySchema(e, p) === oldName ? { ...e, schema: trimmed } : e,
+            ),
+          })),
+        );
+        return null;
+      },
+      deleteSchema: (projectId, name) => {
+        const project = get().projects.find((p) => p.id === projectId);
+        if (!project) return [];
+        const tablesInSchema = project.elements.filter(
+          (e) => e.kind === "entity" && entitySchema(e, project) === name,
+        );
+        const usedBy = new Set<string>();
+        for (const table of tablesInSchema) {
+          for (const importer of importersOfTable(get().projects, projectId, table.id)) {
+            usedBy.add(importer.name);
+          }
+        }
+        if (usedBy.size > 0) return [...usedBy];
+        const removedIds = new Set(tablesInSchema.map((t) => t.id));
+        set((state) =>
+          edit(state, projectId, (p) => ({
+            ...p,
+            schemas: projectSchemas(p).filter((s) => s !== name),
+            elements: p.elements.filter((e) => !removedIds.has(e.id)),
+          })),
+        );
+        return [];
+      },
+      syncSchemas: (projectId, discovered) => {
+        const project = get().projects.find((p) => p.id === projectId);
+        if (!project || !supportsSchemas(project)) return;
+        const current = projectSchemas(project);
+        const merged = [...current];
+        for (const s of discovered) {
+          const trimmed = s.trim();
+          if (trimmed && !merged.some((item) => item.toLowerCase() === trimmed.toLowerCase())) {
+            merged.push(trimmed);
+          }
+        }
+        if (merged.length === current.length) return;
+        set((state) => edit(state, projectId, (p) => ({ ...p, schemas: merged })));
+      },
+      setEntitySchema: (projectId, elementId, schema) =>
+        set((state) =>
+          edit(state, projectId, (p) => ({
+            ...p,
+            schemas: projectSchemas(p).includes(schema) ? projectSchemas(p) : [...projectSchemas(p), schema],
+            elements: p.elements.map((e) => (e.id === elementId && e.kind === "entity" ? { ...e, schema } : e)),
+          })),
+        ),
+      replaceProject: (project) =>
+        set((state) => ({
+          projects: state.projects.map((p) => (p.id === project.id ? project : p)),
+          pending: withoutPending(state.pending, [project.id]),
+          saveError: withoutSaveError(state.saveError, project.id),
+        })),
       renameElement: (projectId, elementId, name) =>
         set((state) =>
           edit(state, projectId, (p) => ({
@@ -209,60 +394,6 @@ export const useProjectsStore = create<ProjectsState>()(
             : edit(state, projectId, (p) => ({ ...p, elements: p.elements.filter((e) => e.id !== elementId && !(e.kind === "clientAction" && e.ownerId === elementId)) })),
         ),
     }),
-    {
-      name: "mawam.projects",
-      // 24: an External Service is a flow, so saved ones get Start, a protocol node and End.
-      // 25: an External Service says how it signs in, so saved ones start with no authentication.
-      // 26: the Invoice example gained the RestfulApi service and a flow to try it in the Debugger.
-      // 27: a service has its own inputs, outputs and serialize/deserialize steps, and a call hands it structures.
-      // 28: the Invoice example has an API operation that runs the RestfulApi demo from the top.
-      // 29: the Invoice example has a service for each protocol and an action that tries them from the browser.
-      // 30: add exception handlers to the Invoice API example.
-      // 31: fill messages for default Invoice API exception handlers.
-      // 32: remove custom messages from repository 5xx exceptions.
-      // 33: Repository flows use one automatic 5xx handler.
-      // 34: draw the automatic exception path as Exception Handler followed by Raise Exception.
-      // 35: align the saved Invoice API repository examples.
-      // 36: move named exception settings into each Raise Exception node that uses them.
-      // 37: use the Finance role in the Invoice API approval example.
-      // 38: the Finance role is a Check Role node in the approval example, not a function in its condition.
-      // 39: an Exposed Service says what a caller must present, so saved ones start with no authentication.
-      // 40: an Exposed Service keeps no TLS settings, since the reverse proxy ends TLS.
-      // 41: the Exception Handler stands on its own at the top, with nothing leading into it.
-      // 42: an External Service can send headers and cookies with every call.
-      // 43: Roles belong to the server side, so a frontend project keeps none.
-      // 44: a Timer can repeat every few seconds, minutes or hours, and skips a run while the last is still going.
-      // 45: a Timer is When published, Daily or Custom (cron); a saved Weekly or repeating one becomes cron.
-      // 46: Client Actions are flows, a project can import the services of a backend, and the Invoice examples use them.
-      // 47: Screens and Blocks have an address, parameters, lifecycle handlers, events and widgets, and own Client Actions.
-      // 51: UI Components belong to a Design System, so a project with screens keeps none of its own.
-      // 52: the Shared Data project points at the shared PostgreSQL.
-      // 50: there is a Design System project to try.
-      // 49: the toolbox lists the project's UI Components, so a saved project with screens gets one for each widget.
-      version: 52,
-      // Older versions stored elements in shapes that no longer match; start over from the seed.
-      migrate: (persisted, version) => {
-        // Versions up to 22 kept parameters and variables of any type. Now they are structures, which older
-        // projects do not have. The saved projects are demo data at this stage, so they are replaced, not patched.
-        if (version < 22) return { projects: seedProjects() };
-        // Versions 4 and 5 only lacked newer settings, so keep their projects.
-        if (version >= 4) {
-          const old = persisted as { projects: Project[] };
-          const upgraded = upgradeProjects(old.projects, version < 41).map((project) => {
-            const current = version < 49 ? withDefaultUiComponents(project) : project;
-            return version < 51 && current.kind !== "design" ? { ...current, elements: current.elements.filter((element) => element.kind !== "uiComponent") } : current;
-          });
-          // A saved set of projects has no Design System until it is given the one to try.
-          const hasSystem = upgraded.some((project) => project.kind === "design");
-          const withSystem = version < 50 && !hasSystem ? [...upgraded, withDefaultUiComponents(seedDesignSystem(Date.now()))] : upgraded;
-          return { projects: version < 52 ? pointSharedDataAtSharedPostgres(withSystem) : withSystem };
-        }
-        return { projects: seedProjects() };
-      },
-      // Only saved edits are stored: a project with unsaved edits is written as it was before them.
-      partialize: (state) => ({ projects: revertPending(state.projects, state.pending) }),
-    },
-    ),
     {
       limit: 100,
       partialize: (state) => ({ projects: state.projects }),

@@ -3,6 +3,8 @@ import { withInvoiceFrontend } from "./screens-demo";
 import { addRecord, createAttribute, patchRecordName, patchRecordValue } from "./attributes";
 import { setTrackTimes } from "./audit";
 import { setDeleteMode } from "./delete-mode";
+import { autoLayout, withRelationshipRoutes } from "./diagram";
+import { buildDiagramGeometry, computeAutoRoutes } from "./diagram-routing";
 import { buildElement, buildStaticEntity, withDefaultUiComponents } from "./factories";
 import {
   createApproveInvoiceAction,
@@ -15,6 +17,7 @@ import {
 } from "./invoice-workflows";
 import type {
   Attribute,
+  DiagramElement,
   ElementKind,
   EntityElement,
   ModelElement,
@@ -175,18 +178,27 @@ function dataModel(): DataModel {
   // Every normal table keeps created and updated times; the static one holds fixed values.
   const tracked = (table: EntityElement) => setTrackTimes(table, true).entity;
   const invoiceTracked = tracked(invoiceFull);
+  const entities: EntityElement[] = [
+    tracked(customerFull),
+    statusFull,
+    invoiceTracked,
+    tracked(productFull),
+    tracked(itemFull),
+    tracked(tagFull),
+    tracked(invoiceTagFull),
+  ];
+  const baseDiagram = buildElement("entityDiagram", "MainDiagram") as DiagramElement;
+  const positions = autoLayout(entities);
+  const geom = buildDiagramGeometry({
+    owned: entities,
+    external: [],
+    schemaByEntityId: new Map(),
+    positions,
+  });
+  const diagram = withRelationshipRoutes(baseDiagram, computeAutoRoutes(geom.routableEdges, geom.nodeRects));
   return {
     invoice: invoiceTracked,
-    elements: [
-      tracked(customerFull),
-      statusFull,
-      invoiceTracked,
-      tracked(productFull),
-      tracked(itemFull),
-      tracked(tagFull),
-      tracked(invoiceTagFull),
-      buildElement("entityDiagram", "MainDiagram"),
-    ],
+    elements: [...entities, diagram],
   };
 }
 

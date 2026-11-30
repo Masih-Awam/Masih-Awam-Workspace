@@ -4,36 +4,41 @@ export interface Stack {
   id: string;
   label: string;
   kind: ProjectKind;
+  available: boolean;
 }
 
 const STACKS: readonly Stack[] = [
-  { id: "react", label: "React", kind: "frontend" },
-  { id: "preact", label: "Preact", kind: "frontend" },
-  { id: "vue", label: "Vue", kind: "frontend" },
-  { id: "svelte", label: "Svelte", kind: "frontend" },
-  { id: "solid", label: "SolidJS", kind: "frontend" },
-  { id: "angular", label: "Angular", kind: "frontend" },
-  { id: "qwik", label: "Qwik", kind: "frontend" },
-  { id: "lit", label: "Lit", kind: "frontend" },
-  { id: "go", label: "Go", kind: "backend" },
-  { id: "rust", label: "Rust", kind: "backend" },
-  { id: "nodejs", label: "Node.js", kind: "backend" },
-  { id: "bun", label: "Bun", kind: "backend" },
-  { id: "python", label: "Python", kind: "backend" },
-  { id: "php", label: "PHP", kind: "backend" },
-  { id: "java", label: "Java", kind: "backend" },
-  { id: "dotnet", label: ".NET", kind: "backend" },
-  { id: "nextjs", label: "Next.js", kind: "fullstack" },
-  { id: "nuxt", label: "Nuxt", kind: "fullstack" },
-  { id: "sveltekit", label: "SvelteKit", kind: "fullstack" },
-  { id: "remix", label: "Remix", kind: "fullstack" },
-  { id: "reactrouter", label: "React Router", kind: "fullstack" },
-  { id: "tanstackstart", label: "TanStack Start", kind: "fullstack" },
-  { id: "astro", label: "Astro", kind: "fullstack" },
-  { id: "solidstart", label: "SolidStart", kind: "fullstack" },
-  { id: "qwikcity", label: "Qwik City", kind: "fullstack" },
-  { id: "fresh", label: "Fresh", kind: "fullstack" },
+  { id: "react", label: "React", kind: "frontend", available: true },
+  { id: "preact", label: "Preact", kind: "frontend", available: false },
+  { id: "vue", label: "Vue", kind: "frontend", available: false },
+  { id: "svelte", label: "Svelte", kind: "frontend", available: false },
+  { id: "solid", label: "SolidJS", kind: "frontend", available: false },
+  { id: "angular", label: "Angular", kind: "frontend", available: false },
+  { id: "qwik", label: "Qwik", kind: "frontend", available: false },
+  { id: "lit", label: "Lit", kind: "frontend", available: false },
+  { id: "nodejs", label: "Node.js", kind: "backend", available: true },
+  { id: "go", label: "Go", kind: "backend", available: false },
+  { id: "rust", label: "Rust", kind: "backend", available: false },
+  { id: "bun", label: "Bun", kind: "backend", available: false },
+  { id: "python", label: "Python", kind: "backend", available: false },
+  { id: "php", label: "PHP", kind: "backend", available: false },
+  { id: "java", label: "Java", kind: "backend", available: false },
+  { id: "dotnet", label: ".NET", kind: "backend", available: false },
+  { id: "nextjs", label: "Next.js", kind: "fullstack", available: false },
+  { id: "nuxt", label: "Nuxt", kind: "fullstack", available: false },
+  { id: "sveltekit", label: "SvelteKit", kind: "fullstack", available: false },
+  { id: "remix", label: "Remix", kind: "fullstack", available: false },
+  { id: "reactrouter", label: "React Router", kind: "fullstack", available: false },
+  { id: "tanstackstart", label: "TanStack Start", kind: "fullstack", available: false },
+  { id: "astro", label: "Astro", kind: "fullstack", available: false },
+  { id: "solidstart", label: "SolidStart", kind: "fullstack", available: false },
+  { id: "qwikcity", label: "Qwik City", kind: "fullstack", available: false },
+  { id: "fresh", label: "Fresh", kind: "fullstack", available: false },
 ];
+
+export function isStackAvailable(stackId: string): boolean {
+  return STACKS.some((stack) => stack.id === stackId && stack.available);
+}
 
 export function stacksFor(kind: ProjectKind): Stack[] {
   return STACKS.filter((stack) => stack.kind === kind);

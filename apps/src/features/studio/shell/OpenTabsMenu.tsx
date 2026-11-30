@@ -26,12 +26,14 @@ export function OpenTabsMenu({
   tabs,
   activeId,
   isDirty,
+  getTitle = title,
   onActivate,
   onClose,
 }: {
   tabs: readonly OpenTab[];
   activeId: string | null;
   isDirty: (tab: OpenTab) => boolean;
+  getTitle?: (tab: OpenTab) => string;
   onActivate: (id: string) => void;
   onClose: (id: string) => void;
 }) {
@@ -48,7 +50,7 @@ export function OpenTabsMenu({
           >
             <span className="flex min-w-0 items-center gap-1.5 text-left break-words">
               {active && <ElementIcon element={active.element} className="size-4 shrink-0" />}
-              {active ? title(active) : "No editor open"}
+              {active ? getTitle(active) : "No editor open"}
               {active && isDirty(active) && (
                 <span role="img" aria-label="Unsaved changes" className="size-2 shrink-0 rounded-full bg-warning" />
               )}
@@ -63,7 +65,7 @@ export function OpenTabsMenu({
           {tabs.map((tab) => (
             <DropdownMenuItem key={tab.id} onSelect={() => onActivate(tab.id)} className="gap-2 py-2.5">
               <ElementIcon element={tab.element} className="size-4 shrink-0" />
-              <span className="min-w-0 break-words">{title(tab)}</span>
+              <span className="min-w-0 break-words">{getTitle(tab)}</span>
               {isDirty(tab) && (
                 <span role="img" aria-label="Unsaved changes" className="ml-auto size-2 shrink-0 rounded-full bg-warning" />
               )}
@@ -72,7 +74,7 @@ export function OpenTabsMenu({
         </DropdownMenuContent>
       </DropdownMenu>
       {active && (
-        <Button variant="ghost" size="icon-sm" aria-label={`Close ${title(active)}`} onClick={() => onClose(active.id)}>
+        <Button variant="ghost" size="icon-sm" aria-label={`Close ${getTitle(active)}`} onClick={() => onClose(active.id)}>
           <X className="size-4" />
         </Button>
       )}

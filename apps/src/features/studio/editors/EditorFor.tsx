@@ -2,20 +2,33 @@ import { lazy, Suspense } from "react";
 import { ELEMENT_LABELS, type ModelElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { AttributesEditor } from "./AttributesEditor";
-import { DesignTokensEditor } from "./DesignTokensEditor";
 import { ServiceEditor } from "./ServiceEditor";
 import { StructureEditor } from "./StructureEditor";
 import { TimerEditor } from "./TimerEditor";
-import { UiComponentEditor } from "./ui/UiComponentEditor";
-import { UiEditor } from "./ui/UiEditor";
 import { VariablesEditor } from "./VariablesEditor";
 
 const DiagramEditor = lazy(() =>
   import("./DiagramEditor").then((module) => ({ default: module.DiagramEditor })),
 );
 
+const SqlQueryEditor = lazy(() =>
+  import("./sql/SqlQueryEditor").then((module) => ({ default: module.SqlQueryEditor })),
+);
+
 const ServerActionEditor = lazy(() =>
   import("./flow/ServerActionEditor").then((module) => ({ default: module.ServerActionEditor })),
+);
+
+const DesignTokensEditor = lazy(() =>
+  import("./DesignTokensEditor").then((module) => ({ default: module.DesignTokensEditor })),
+);
+
+const UiComponentEditor = lazy(() =>
+  import("./ui/UiComponentEditor").then((module) => ({ default: module.UiComponentEditor })),
+);
+
+const UiEditor = lazy(() =>
+  import("./ui/UiEditor").then((module) => ({ default: module.UiEditor })),
 );
 
 const SELF_EXPLANATORY = new Set(["role"]);
@@ -47,15 +60,33 @@ export function EditorFor({ project, element }: { project: Project; element: Mod
       );
     case "screen":
     case "block":
-      return <UiEditor project={project} element={element} />;
+      return (
+        <Suspense fallback={null}>
+          <UiEditor project={project} element={element} />
+        </Suspense>
+      );
     case "designTokens":
-      return <DesignTokensEditor project={project} element={element} />;
+      return (
+        <Suspense fallback={null}>
+          <DesignTokensEditor project={project} element={element} />
+        </Suspense>
+      );
     case "uiComponent":
-      return <UiComponentEditor project={project} element={element} />;
+      return (
+        <Suspense fallback={null}>
+          <UiComponentEditor project={project} element={element} />
+        </Suspense>
+      );
     case "entityDiagram":
       return (
         <Suspense fallback={null}>
           <DiagramEditor project={project} element={element} />
+        </Suspense>
+      );
+    case "sqlQuery":
+      return (
+        <Suspense fallback={null}>
+          <SqlQueryEditor project={project} element={element} />
         </Suspense>
       );
     default:
