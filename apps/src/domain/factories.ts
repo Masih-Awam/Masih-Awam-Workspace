@@ -9,7 +9,7 @@ import { ELEMENT_LABELS, type Attribute, type ElementKind, type EntityElement, t
 import { buildDesignTokens } from "./design-system";
 import { COMPONENT_BASES, WIDGET_DEFS } from "./widgets";
 import { redactConnection, type DbConnection } from "./database";
-import type { Project, ProjectKind } from "./project";
+import type { Project, ProjectKind, TableImport } from "./project";
 import { createDefaultDesign } from "./ui-styles";
 
 export {  uniqueName };
@@ -141,6 +141,7 @@ export interface NewProjectInput {
   colorId: string;
   logo?: string;
   database?: DbConnection;
+  imports?: TableImport[];
 }
 
 function frameworkFor(input: NewProjectInput): string | undefined {
@@ -165,6 +166,9 @@ export function createProject(input: NewProjectInput): Project {
     logo: input.logo,
     design: createDefaultDesign(),
     database: input.kind === "frontend" || !input.database ? undefined : redactConnection(input.database),
+    ...( (input.kind === "backend" || input.kind === "fullstack") && input.imports && input.imports.length > 0
+      ? { imports: [...input.imports] }
+      : {}),
     schemas: input.kind !== "frontend" && input.kind !== "design" && input.database?.engine === "postgres" ? ["public"] : undefined,
     updatedAt: Date.now(),
     elements,

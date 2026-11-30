@@ -2,7 +2,7 @@ import { Input } from "@/components/ui/input";
 import { ELEMENT_LABELS, hasParameters, isFlowElement, isUiElement, type BlockStyle } from "@/domain/model";
 import { findWidget } from "@/domain/widgets";
 import { kindLabel, type Project } from "@/domain/project";
-import { importersOfProject } from "@/domain/sharing";
+import { importersOfProject, importedTables } from "@/domain/sharing";
 import { frameworkLabel, stackLabel } from "@/domain/stacks";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
@@ -197,18 +197,26 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
                 <ReadOnly>{frameworkLabel(project.stackId, project.frameworkId)}</ReadOnly>
               </Row>
             )}
-            {project.kind !== "frontend" && project.kind !== "design" && (
-              <Row label="Database">
-                <div className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 text-sm break-words" title={project.database ? connectionSummary(project.database) : undefined}>
-                    {project.database ? connectionSummary(project.database) : "Not configured"}
-                  </span>
-                  <Button variant="outline" size="xs" onClick={() => setEditingDatabase(true)}>
-                    {project.database ? "Edit" : "Set up"}
-                  </Button>
-                </div>
-              </Row>
-            )}
+            {project.kind !== "frontend" && project.kind !== "design" && (() => {
+              const linkedDbNames = [...new Set(importedTables(project, projects).map((t) => t.source.name))];
+              const dbText = project.database
+                ? connectionSummary(project.database)
+                : linkedDbNames.length > 0
+                  ? `Shared: ${linkedDbNames.join(", ")}`
+                  : "Not configured";
+              return (
+                <Row label="Database">
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 text-sm break-words" title={dbText}>
+                      {dbText}
+                    </span>
+                    <Button variant="outline" size="xs" onClick={() => setEditingDatabase(true)}>
+                      {project.database ? "Edit" : "Set up"}
+                    </Button>
+                  </div>
+                </Row>
+              );
+            })()}
             {(project.kind === "database" || project.kind === "design") && (
               <Row label="Used by">
                 <ReadOnly>

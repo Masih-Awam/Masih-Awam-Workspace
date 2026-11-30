@@ -110,7 +110,7 @@ func TestProjectValidationAndStackAvailability(t *testing.T) {
 		sampleProjectJSON("be-express", "BE1", "backend", "nodejs", "express", ""),
 		sampleProjectJSON("be-fastify", "BE2", "backend", "nodejs", "fastify", ""),
 		sampleProjectJSON("be-nestjs", "BE3", "backend", "nodejs", "nestjs", ""),
-		sampleProjectJSON("be-hono", "BE4", "backend", "nodejs", "hono", ""),
+		sampleProjectJSON("be-hapi", "BE4", "backend", "nodejs", "hapi", ""),
 		sampleProjectJSON("db-sqlite", "DB1", "database", "sqlite", "", ""),
 		sampleProjectJSON("db-pg", "DB2", "database", "postgres", "", ""),
 		sampleProjectJSON("db-mysql", "DB3", "database", "mysql", "", ""),

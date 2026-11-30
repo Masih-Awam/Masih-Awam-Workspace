@@ -164,6 +164,7 @@ export function ProjectsPage() {
       {wizardOpen && (
         <Suspense fallback={null}>
           <NewProjectWizard
+            databaseProjects={projects.filter((p) => p.kind === "database")}
             onClose={() => setWizardOpen(false)}
             onCreate={async (input, password) => {
               const result = await createProject(input);

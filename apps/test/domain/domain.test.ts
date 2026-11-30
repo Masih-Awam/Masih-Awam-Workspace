@@ -79,7 +79,7 @@ describe("stacks and tree", () => {
     expect(stacksFor("frontend").filter((s) => s.available).map((s) => s.id)).toEqual(["react"]);
     expect(stacksFor("backend").filter((s) => s.available).map((s) => s.id)).toEqual(["nodejs"]);
     expect(stacksFor("fullstack").filter((s) => s.available)).toEqual([]);
-    expect(frameworksFor("nodejs").map((f) => f.id)).toEqual(["express", "fastify", "nestjs", "hono"]);
+    expect(frameworksFor("nodejs").map((f) => f.id)).toEqual(["express", "fastify", "nestjs", "hapi"]);
   });
   it("shows different tabs for frontend and backend", () => {
     expect(tabsFor("frontend")).toEqual(["interface", "logic", "data"]);
@@ -797,6 +797,19 @@ describe("backend frameworks", () => {
     expect(createProject({ ...base, kind: "backend", stackId: "go", frameworkId: "express" }).frameworkId).toBe("fiber");
     expect(createProject({ ...base, kind: "backend", stackId: "go" }).frameworkId).toBe("fiber");
     expect(createProject({ ...base, kind: "frontend", stackId: "react", frameworkId: "gin" }).frameworkId).toBeUndefined();
+  });
+  it("preserves imported database tables and omits own database when linking an existing Database project", () => {
+    const created = createProject({
+      name: "HR API",
+      description: "",
+      kind: "backend",
+      stackId: "nodejs",
+      frameworkId: "express",
+      colorId: "blue",
+      imports: [{ projectId: "shared-postgres", entityId: "ent-emp" }],
+    });
+    expect(created.database).toBeUndefined();
+    expect(created.imports).toEqual([{ projectId: "shared-postgres", entityId: "ent-emp" }]);
   });
 });
 

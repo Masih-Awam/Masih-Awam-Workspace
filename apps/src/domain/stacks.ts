@@ -67,7 +67,7 @@ const FRAMEWORKS: Record<string, readonly Framework[]> = {
     { id: "express", label: "Express", hint: "The classic. A middleware chain with very little structure." },
     { id: "fastify", label: "Fastify", hint: "Schema-first and plugin-based, faster than Express." },
     { id: "nestjs", label: "NestJS", hint: "Opinionated: modules, decorators, and dependency injection." },
-    { id: "hono", label: "Hono", hint: "Tiny, built on web-standard APIs, runs on many runtimes." },
+    { id: "hapi", label: "Hapi", hint: "Configuration-centric with built-in validation, security, and plugins." },
   ],
   bun: [
     { id: "elysia", label: "Elysia", hint: "Built for Bun, with end-to-end type safety and a very small footprint." },

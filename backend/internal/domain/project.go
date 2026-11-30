@@ -17,7 +17,7 @@ var projectIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
 
 var validProjectKinds = []string{"frontend", "backend", "fullstack", "database", "design"}
 
-var nodeJSFrameworks = []string{"", "express", "fastify", "nestjs", "hono"}
+var nodeJSFrameworks = []string{"", "express", "fastify", "nestjs", "hapi"}
 
 // Project is a persisted workspace project. Data holds the full JSON document edited by the Studio.
 type Project struct {
