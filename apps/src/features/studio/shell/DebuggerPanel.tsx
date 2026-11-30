@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Activity, Clock, Database, Play, ScrollText, Square, TriangleAlert, Zap } from "lucide-react";
+import { Activity, Clock, Database, Play, ScrollText, SlidersHorizontal, Square, TriangleAlert, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isFlowElement, isUiElement } from "@/domain/model";
+import { isFlowElement, isUiElement, type ExposedServiceElement, type FlowElement, type ServiceOperation, type UiElement } from "@/domain/model";
 import { classifyDuration, formatDurationMs, type SpanKind } from "@/domain/profiler";
 import type { Project } from "@/domain/project";
 import type { RunLevel } from "@/domain/run";
+import { needsInputPrompt } from "@/domain/run-inputs";
 import { cn } from "@/lib/utils";
 import { useStudioStore } from "@/store/studio-store";
 import { startRun, stopRun } from "../debug";
@@ -43,9 +44,32 @@ export function DebuggerPanel({ project, showRun = false }: { project: Project; 
   const trace = useStudioStore((state) => state.debugTrace);
   const running = useStudioStore((state) => state.debugRunning);
   const activeId = useStudioStore((state) => state.activeId);
+  const lastRunRequest = useStudioStore((state) => state.lastRunRequest);
   const active = project.elements.find((element) => element.id === activeId);
   const runnable = isFlowElement(active) || isUiElement(active) ? active : null;
   const [view, setView] = useState<"logs" | "waterfall">("logs");
+
+  const lastRunTarget = (() => {
+    if (!lastRunRequest || lastRunRequest.projectId !== project.id) return null;
+    const target = project.elements.find(
+      (element): element is FlowElement | UiElement =>
+        element.id === lastRunRequest.actionId && (isFlowElement(element) || isUiElement(element)),
+    );
+    if (!target) return null;
+    let handlerContext: { service: ExposedServiceElement; operation: ServiceOperation } | undefined;
+    if (lastRunRequest.handlerContext) {
+      const service = project.elements.find(
+        (element): element is ExposedServiceElement =>
+          element.kind === "exposedService" && element.id === lastRunRequest.handlerContext?.serviceId,
+      );
+      const operation = service?.operations.find(
+        (entry) => entry.id === lastRunRequest.handlerContext?.operationId,
+      );
+      if (service && operation) handlerContext = { service, operation };
+    }
+    if (!needsInputPrompt(project, target, handlerContext)) return null;
+    return { target, operationId: lastRunRequest.operationId, handlerContext };
+  })();
 
   const criticalCount = trace?.findings.filter((f) => f.severity === "critical").length ?? 0;
   const warnCount = trace?.findings.length ?? 0;
@@ -65,6 +89,22 @@ export function DebuggerPanel({ project, showRun = false }: { project: Project; 
               </Button>
             )}
           </div>
+        )}
+        {!running && lastRunTarget && (
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() =>
+              void startRun(
+                project,
+                lastRunTarget.target,
+                lastRunTarget.operationId,
+                lastRunTarget.handlerContext,
+              )
+            }
+          >
+            <SlidersHorizontal className="size-3.5" /> Inputs &amp; Re-run
+          </Button>
         )}
         <div className="inline-flex rounded-md border bg-muted/30 p-0.5" role="tablist" aria-label="Debugger view">
           <button

@@ -122,6 +122,8 @@ export interface RunOptions {
   profiler?: TraceRecorder;
   /** Parent span ID when invoked under an outer Handler or Auth middleware span. */
   parentSpanId?: string | null;
+  /** Optional caller-supplied input values keyed by input parameter name, used for test cases. */
+  inputs?: ReadonlyMap<string, unknown> | Record<string, unknown>;
 }
 
 class SimulatedResponse extends Error {
@@ -1311,11 +1313,25 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     }
   };
 
-  // A service run directly uses the chosen operation and has no caller to supply input values.
+  // A service run directly uses the chosen operation and has no caller unless test inputs were supplied.
   const operation = action.kind === "externalService"
     ? action.operations.find((entry) => entry.id === options.operationId) ?? action.operations[0]
     : undefined;
-  const binding: Binding | undefined = operation ? { operationId: operation.id, inputs: new Map() } : undefined;
+  const initialInputs = new Map<string, unknown>();
+  if (options.inputs && action.inputs.length > 0) {
+    const rawInputs = options.inputs instanceof Map
+      ? options.inputs
+      : new Map(Object.entries(options.inputs));
+    for (const param of action.inputs) {
+      if (rawInputs.has(param.name)) {
+        initialInputs.set(param.name, fromJson(rawInputs.get(param.name), param, structures));
+      }
+    }
+  }
+  const binding: Binding | undefined =
+    operation || initialInputs.size > 0
+      ? { ...(operation ? { operationId: operation.id } : {}), inputs: initialInputs }
+      : undefined;
   const attributes = actionAttributes(action, operation?.id);
   const root = options.telemetry?.start("flow.run", attributes);
   let outcome: SpanOutcome | undefined;
@@ -1381,6 +1397,17 @@ const LIFECYCLE_ORDER: readonly LifecycleEvent[] = ["onInitialize", "onAfterFetc
  */
 export async function runLifecycle(project: Project, owner: UiElement, options: RunOptions): Promise<boolean> {
   const state = options.state ?? new Map<string, unknown>();
+  if (options.inputs && owner.inputs.length > 0) {
+    const structures = structuresFor(project, options.projects ?? [project]);
+    const rawInputs = options.inputs instanceof Map
+      ? options.inputs
+      : new Map(Object.entries(options.inputs));
+    for (const param of owner.inputs) {
+      if (rawInputs.has(param.name)) {
+        state.set(param.id, fromJson(rawInputs.get(param.name), param, structures));
+      }
+    }
+  }
   const label = (event: LifecycleEvent) => LIFECYCLE_EVENTS.find((entry) => entry.id === event)?.label ?? event;
   options.onLine({ level: "info", text: `Opening ${owner.name}`, depth: 0 });
   for (const event of LIFECYCLE_ORDER) {

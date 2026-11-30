@@ -24,6 +24,7 @@ import { EditorArea } from "./shell/EditorArea";
 import { SideTreePanel } from "./shell/SideTreePanel";
 import { PropertiesPanel } from "./shell/PropertiesPanel";
 import { PublishDialog } from "./shell/PublishDialog";
+import { RunInputsDialog } from "./shell/RunInputsDialog";
 import { Toolbox } from "./shell/Toolbox";
 import { TopBar } from "./shell/TopBar";
 import { StudioMobile } from "./StudioMobile";
@@ -293,6 +294,7 @@ export function StudioPage() {
           onPublish={publish}
         />
         {publishDialog}
+        <RunInputsDialog />
       </TooltipProvider>
     );
   }
@@ -386,6 +388,7 @@ export function StudioPage() {
         </ResizablePanelGroup>
       </div>
       {publishDialog}
+      <RunInputsDialog />
     </TooltipProvider>
   );
 }

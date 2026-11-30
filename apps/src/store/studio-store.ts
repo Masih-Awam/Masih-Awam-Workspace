@@ -9,6 +9,13 @@ export type BottomTab = "truechange" | "debugger" | "publish" | "migrations";
 export type CanvasMode = "pan" | "select";
 /** The one pane shown at a time on a phone. */
 export type MobilePane = "elements" | "editor" | "properties" | "toolbox" | "output";
+
+export interface PendingRunRequest {
+  projectId: string;
+  actionId: string;
+  operationId?: string;
+  handlerContext?: { serviceId: string; operationId: string };
+}
 const DATA_TAB_PREFIX = "data:";
 export const dataTabId = (elementId: string) => `${DATA_TAB_PREFIX}${elementId}`;
 export const elementIdForTab = (tabId: string) => tabId.startsWith(DATA_TAB_PREFIX) ? tabId.slice(DATA_TAB_PREFIX.length) : tabId;
@@ -74,6 +81,14 @@ interface StudioState {
   setDebugTrace: (trace: TraceReport | null) => void;
   finishDebug: () => void;
   clearDebug: () => void;
+  pendingRun: PendingRunRequest | null;
+  lastRunRequest: PendingRunRequest | null;
+  /** In-memory only (never persisted); stores non-sensitive test inputs by `${projectId}:${elementId}`. */
+  debugInputMemory: Record<string, Record<string, unknown>>;
+  openRunDialog: (req: PendingRunRequest) => void;
+  closeRunDialog: () => void;
+  setLastRunRequest: (req: PendingRunRequest | null) => void;
+  rememberDebugInputs: (key: string, values: Record<string, unknown>) => void;
   showBottom: (tab: BottomTab) => void;
   toggleBottom: () => void;
   setBottomOpen: (open: boolean) => void;
@@ -121,6 +136,9 @@ export const useStudioStore = create<StudioState>()((set) => ({
       treePanel: "elements",
       viewport: "desktop",
       debugRoleId: null,
+      pendingRun: null,
+      lastRunRequest: null,
+      debugInputMemory: {},
       history: [],
       cursor: -1,
     }),
@@ -214,6 +232,16 @@ export const useStudioStore = create<StudioState>()((set) => ({
   setDebugTrace: (debugTrace) => set({ debugTrace }),
   finishDebug: () => set({ debugRunning: false }),
   clearDebug: () => set({ debugLines: [], debugTrace: null, debugTitle: "" }),
+  pendingRun: null,
+  lastRunRequest: null,
+  debugInputMemory: {},
+  openRunDialog: (pendingRun) => set({ pendingRun }),
+  closeRunDialog: () => set({ pendingRun: null }),
+  setLastRunRequest: (lastRunRequest) => set({ lastRunRequest }),
+  rememberDebugInputs: (key, values) =>
+    set((state) => ({
+      debugInputMemory: { ...state.debugInputMemory, [key]: values },
+    })),
   showBottom: (bottomTab) => set({ bottomTab, bottomOpen: true }),
   toggleBottom: () => set((state) => ({ bottomOpen: !state.bottomOpen })),
   setBottomOpen: (bottomOpen) => set({ bottomOpen }),

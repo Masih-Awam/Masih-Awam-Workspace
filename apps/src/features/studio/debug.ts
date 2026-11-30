@@ -6,6 +6,7 @@ import { isUiElement, type ExposedServiceElement, type FlowElement, type ServerA
 import { TraceRecorder, formatDurationMs } from "@/domain/profiler";
 import type { Project } from "@/domain/project";
 import { runFlow, runLifecycle } from "@/domain/run";
+import { needsInputPrompt } from "@/domain/run-inputs";
 import { authLabel, protocolOf } from "@/domain/services";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
@@ -20,6 +21,11 @@ function loadTelemetry(): Promise<FlowTelemetry> | undefined {
   return telemetry;
 }
 
+export interface RunInputsPayload {
+  inputs?: Record<string, unknown>;
+  authInputs?: Record<string, unknown>;
+}
+
 /**
  * Runs a flow and writes to the Debugger while it goes. Another run waits until the one before is over. A service is
  * run on its own, with the operation given, and nothing above it runs: only an action that calls it runs the service.
@@ -29,9 +35,21 @@ export async function startRun(
   action: FlowElement | UiElement,
   operationId?: string,
   handlerContext?: { service: ExposedServiceElement; operation: ServiceOperation },
+  supplied?: RunInputsPayload,
 ): Promise<void> {
   if (running) return;
   const studio = useStudioStore.getState();
+  const request = {
+    projectId: project.id,
+    actionId: action.id,
+    operationId,
+    handlerContext: handlerContext ? { serviceId: handlerContext.service.id, operationId: handlerContext.operation.id } : undefined,
+  };
+  if (supplied === undefined && needsInputPrompt(project, action, handlerContext)) {
+    studio.openRunDialog(request);
+    return;
+  }
+  studio.setLastRunRequest(request);
   const role = studio.projectId === project.id && project.elements.find(
     (element) => element.kind === "role" && element.id === studio.debugRoleId,
   );
@@ -93,7 +111,7 @@ export async function startRun(
             depth: 1,
           });
           studio.pushDebugLine({ level: "info", text: `Auth middleware: ${authAction.name}`, depth: 0 });
-          const authOk = await runFlow(project, authAction, { ...options, parentSpanId: authSpanId });
+          const authOk = await runFlow(project, authAction, { ...options, inputs: supplied?.authInputs, parentSpanId: authSpanId });
           profiler.endSpan(authSpanId, { status: authOk ? "ok" : "error" });
           if (!authOk) {
             handlerStatus = "error";
@@ -107,16 +125,16 @@ export async function startRun(
           studio.pushDebugLine({ level: "info", text: `Auth middleware: ${authLabel(service.auth.type, service.protocol)}`, depth: 0 });
         }
         const ok = isUiElement(action)
-          ? await runLifecycle(project, action, { ...options, parentSpanId: handlerSpanId })
-          : await runFlow(project, action, { ...options, parentSpanId: handlerSpanId });
+          ? await runLifecycle(project, action, { ...options, inputs: supplied?.inputs, parentSpanId: handlerSpanId })
+          : await runFlow(project, action, { ...options, inputs: supplied?.inputs, parentSpanId: handlerSpanId });
         if (!ok) handlerStatus = "error";
       } finally {
         profiler.endSpan(handlerSpanId, { status: handlerStatus });
       }
     } else {
       // A screen or block runs what its lifecycle events run, in order; anything else is a flow.
-      if (isUiElement(action)) await runLifecycle(project, action, options);
-      else await runFlow(project, action, options);
+      if (isUiElement(action)) await runLifecycle(project, action, { ...options, inputs: supplied?.inputs });
+      else await runFlow(project, action, { ...options, inputs: supplied?.inputs });
     }
   } finally {
     const report = profiler.finish(traceTitle);
