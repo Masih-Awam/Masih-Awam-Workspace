@@ -1,12 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
 import { entityActions } from "../../src/domain/attributes";
+import { defaultConnection } from "../../src/domain/database";
 import { buildElement, createProject } from "../../src/domain/factories";
 import { insertOnEdge, nodeOutputs, patchNode } from "../../src/domain/flow";
 import type { EntityElement, RepositoryActionElement, StructureElement } from "../../src/domain/model";
 import { runFlow, type EntityActionExecutor, type EntityActionRequest, type RunLine } from "../../src/domain/run";
 
 function makeProjects() {
-  const db = createProject({ name: "ERP Core Database", description: "", kind: "database", stackId: "postgres", colorId: "blue" });
+  const db = createProject({
+    name: "ERP Core Database",
+    description: "",
+    kind: "database",
+    stackId: "postgres",
+    colorId: "blue",
+    database: defaultConnection("postgres"),
+  });
+  db.schemas = ["public", "org", "hr"];
+
   const jobGrade = {
     ...(buildElement("entity", "JobGrade") as EntityElement),
     schema: "org",
@@ -63,7 +73,7 @@ describe("entityActions & nodeOutputs", () => {
 });
 
 describe("runFlow Table Action execution", () => {
-  it("executes List on an imported table and feeds downstream Assign", async () => {
+  it("executes List on an imported table and feeds downstream Assign and Log", async () => {
     const { db, backend, jobGrade } = makeProjects();
     let repo = buildElement("repositoryAction", "ListJobGrades") as RepositoryActionElement;
     repo = {
@@ -77,8 +87,12 @@ describe("runFlow Table Action execution", () => {
     repo = insertOnEdge(repo, afterEntityEdge.id, "assign", 200, 180);
     const assignNode = repo.nodes.find((n) => n.type === "assign")!;
     repo = patchNode(repo, assignNode.id, {
-      assignments: [{ variable: "Total", value: `${entityNode.name}.Count` }],
+      assignments: [{ id: "a-total", variableId: "out-count", value: `${entityNode.name}.Count` }],
     });
+    const afterAssignEdge = repo.edges.find((e) => e.from === assignNode.id)!;
+    repo = insertOnEdge(repo, afterAssignEdge.id, "log", 200, 240);
+    const logNode = repo.nodes.find((n) => n.type === "log")!;
+    repo = patchNode(repo, logNode.id, { props: { message: '"Total=" + Total' } });
     backend.elements.push(repo);
 
     const calls: EntityActionRequest[] = [];
@@ -111,7 +125,7 @@ describe("runFlow Table Action execution", () => {
       search: "G",
     });
     expect(lines.some((line) => line.level === "info" && line.text.includes("org.JobGrade.List -> 2 row(s)"))).toBe(true);
-    expect(lines.some((line) => line.level === "info" && line.text.includes("Total = 2"))).toBe(true);
+    expect(lines.some((line) => line.level === "log" && line.text === "Total=2")).toBe(true);
   });
 
   it("executes Get with Id = <expr> filter and reads Record fields", async () => {
@@ -119,18 +133,28 @@ describe("runFlow Table Action execution", () => {
     let repo = buildElement("repositoryAction", "GetJobGrade") as RepositoryActionElement;
     repo = {
       ...repo,
-      inputs: [{ id: "in-id", name: "GradeId", dataType: "text", mandatory: true, defaultValue: '"2"' }],
+      inputs: [{ id: "in-id", name: "GradeId", dataType: "text" }],
       outputs: [{ id: "out-name", name: "GradeName", dataType: "text" }],
     };
-    repo = insertOnEdge(repo, repo.edges[0].id, "entityAction", 200, 100);
+    repo = insertOnEdge(repo, repo.edges[0].id, "assign", 200, 80);
+    const initAssign = repo.nodes.find((n) => n.type === "assign")!;
+    repo = patchNode(repo, initAssign.id, {
+      assignments: [{ id: "a-init", variableId: "in-id", value: '"2"' }],
+    });
+    const afterInitEdge = repo.edges.find((e) => e.from === initAssign.id)!;
+    repo = insertOnEdge(repo, afterInitEdge.id, "entityAction", 200, 140);
     const entityNode = repo.nodes.find((n) => n.type === "entityAction")!;
     repo = patchNode(repo, entityNode.id, { props: { entityId: jobGrade.id, action: "Get", filter: "Id = GradeId" } });
     const afterEntityEdge = repo.edges.find((e) => e.from === entityNode.id)!;
-    repo = insertOnEdge(repo, afterEntityEdge.id, "assign", 200, 180);
-    const assignNode = repo.nodes.find((n) => n.type === "assign")!;
+    repo = insertOnEdge(repo, afterEntityEdge.id, "assign", 200, 200);
+    const assignNode = repo.nodes.filter((n) => n.type === "assign")[1]!;
     repo = patchNode(repo, assignNode.id, {
-      assignments: [{ variable: "GradeName", value: `If(${entityNode.name}.Found, ${entityNode.name}.Record.Name, "")` }],
+      assignments: [{ id: "a-name", variableId: "out-name", value: `If(${entityNode.name}.Found, ${entityNode.name}.Record.Name, "")` }],
     });
+    const afterAssignEdge = repo.edges.find((e) => e.from === assignNode.id)!;
+    repo = insertOnEdge(repo, afterAssignEdge.id, "log", 200, 260);
+    const logNode = repo.nodes.find((n) => n.type === "log")!;
+    repo = patchNode(repo, logNode.id, { props: { message: '"GradeName=" + GradeName' } });
     backend.elements.push(repo);
 
     const runEntityAction: EntityActionExecutor = async (req) => {
@@ -146,7 +170,7 @@ describe("runFlow Table Action execution", () => {
     });
 
     expect(ok).toBe(true);
-    expect(lines.some((line) => line.level === "info" && line.text.includes('GradeName = "Senior"'))).toBe(true);
+    expect(lines.some((line) => line.level === "log" && line.text === "GradeName=Senior")).toBe(true);
   });
 
   it("supports Create with JSON literal or Structure variable, plus Update, Delete, Restore, and DeletePermanently", async () => {
@@ -154,6 +178,7 @@ describe("runFlow Table Action execution", () => {
     const payloadStruct: StructureElement = {
       id: "struct-grade",
       kind: "structure",
+      layer: "repository",
       name: "GradeInput",
       attributes: [
         { id: "a1", name: "Code", dataType: "text", mandatory: true, length: 20, defaultValue: '"G5"', autoNumber: false, deleteRule: "protect", unique: false },

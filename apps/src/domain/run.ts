@@ -807,7 +807,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
           }
           case "entityAction": {
             if (!options.runEntityAction) {
-              throw new RunError(`${node.name}: a Table Action needs a database connection, which is not available in this run.`);
+              throw new RunError(`${node.name}: a Table Action needs the backend and its database, which are not connected yet.`);
             }
             const entityId = node.props.entityId?.trim() ?? "";
             const chosen = node.props.action?.trim() ?? "";
