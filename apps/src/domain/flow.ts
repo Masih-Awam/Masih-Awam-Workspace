@@ -1004,7 +1004,7 @@ interface NodeResult {
   label: string;
   insert: string;
   /** What it holds, so a field can offer only the kind it takes. */
-  type: "text" | "number" | "item";
+  type?: "list" | "text" | "number" | "item";
 }
 
 /**
@@ -1016,10 +1016,33 @@ export function nodeOutputs(action: Pick<FlowElement, "nodes" | "edges">, nodeId
   const before = nodeId ? upstreamIds(action, nodeId) : null;
   return action.nodes.flatMap((node): NodeResult[] => {
     if (before && !before.has(node.id)) return [];
-    const result = (part: string, type: NodeResult["type"]): NodeResult => ({ label: `${node.name}.${part}`, insert: `${node.name}.${part}`, type });
+    const result = (part: string, type?: NodeResult["type"]): NodeResult => ({
+      label: `${node.name}.${part}`,
+      insert: `${node.name}.${part}`,
+      ...(type ? { type } : {}),
+    });
     if (isServiceNode(node) || node.type === "callExternalService") return [result("Response", "text"), result("Status", "number")];
     if (node.type === "jsonSerialize") return [result("JSON", "text")];
     if (node.type === "forEach") return [result("Current", "item"), result("Index", "number")];
+    if (node.type === "entityAction") {
+      switch (node.props.action) {
+        case "List":
+          return [result("List", "list"), result("Count", "number")];
+        case "Get":
+        case "GetForUpdate":
+          return [result("Record", "item"), result("Found")];
+        case "Create":
+        case "CreateOrUpdate":
+          return [result("Id", "text"), result("Record", "item")];
+        case "Update":
+        case "Delete":
+        case "Restore":
+        case "DeletePermanently":
+          return [result("Id", "text")];
+        default:
+          return [];
+      }
+    }
     return [];
   });
 }

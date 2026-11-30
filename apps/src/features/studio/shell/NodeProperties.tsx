@@ -439,7 +439,7 @@ export function NodeProperties({ project, action, node }: Props) {
     if (node.type === "httpResponse" && field.key === "body") return !forbidsBody(Number(node.props.status));
     if (node.type !== "entityAction" || (field.key !== "filter" && field.key !== "values")) return true;
     const selected = node.props.action ?? "";
-    if (field.key === "filter") return ["Get", "GetForUpdate", "Update", "Delete", "Restore", "DeletePermanently"].includes(selected);
+    if (field.key === "filter") return ["List", "Get", "GetForUpdate", "Update", "Delete", "Restore", "DeletePermanently"].includes(selected);
     return ["Create", "CreateOrUpdate", "Update"].includes(selected);
   });
   return (

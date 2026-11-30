@@ -1,15 +1,55 @@
 import { HTTP_STATUSES, forbidsBody, needsLocation, readValidationErrors, supportsValidationErrors, validValidationErrors } from "./http-status";
 import { asText, evaluate, truthy, type Scope } from "./expression";
+import { entityActions } from "./attributes";
+import { entitySchema, supportsSchemas } from "./database";
 import { cookieProblems, readCookies, setCookieHeader } from "./cookies";
 import { formatSeconds, laterProblems, laterWaitSeconds, nextAttempt, readLater } from "./later";
 import { casePort, isServiceNode, portLabel, readCases } from "./flow";
 import { errorType, isLogSeverity, readLogAttributes, traceHttp, type FlowSpan, type FlowTelemetry, type LogSeverity, type SpanOutcome, type TelemetryAttributes } from "./flow-telemetry";
-import type { ClientActionElement, ExternalServiceElement, FlowElement, FlowNode, LifecycleEvent, Parameter, ServerActionElement, UiElement, ServiceOperation, ServiceProtocol, StructureElement, TypeRef, VariableElement } from "./model";
+import type { ClientActionElement, EntityElement, ExternalServiceElement, FlowElement, FlowNode, LifecycleEvent, Parameter, ServerActionElement, UiElement, ServiceOperation, ServiceProtocol, StructureElement, TypeRef, VariableElement } from "./model";
 import type { Project } from "./project";
+import { importedTables } from "./sharing";
 import { amqpSimulated, fetchUpstream, httpExchange, mcpExchange, mqttExchange, readUpstreamBody, RunError, streamExchange, UpstreamError, websocketExchange, type Outgoing, type Wire } from "./transports";
 import { authLabel, protocolOf, sendsBody } from "./services";
 import { operationTarget, structuresFor } from "./service-imports";
 import { LIFECYCLE_EVENTS } from "./ui";
+
+export type EntityActionKind =
+  | "List"
+  | "Get"
+  | "GetForUpdate"
+  | "Create"
+  | "CreateOrUpdate"
+  | "Update"
+  | "Delete"
+  | "Restore"
+  | "DeletePermanently";
+
+export interface EntityActionRequest {
+  targetProjectId: string;
+  targetProjectName: string;
+  schema: string;
+  table: string;
+  entity: EntityElement;
+  action: EntityActionKind;
+  id?: string;
+  search?: string;
+  values?: Record<string, unknown>;
+  signal?: AbortSignal;
+}
+
+export type EntityActionResult =
+  | {
+      ok: true;
+      rows?: Record<string, unknown>[];
+      count?: number;
+      record?: Record<string, unknown> | null;
+      found?: boolean;
+      id?: string;
+    }
+  | { ok: false; message: string };
+
+export type EntityActionExecutor = (request: EntityActionRequest) => Promise<EntityActionResult>;
 
 /** What a run writes: a step through a node, a Log Message, an HTTP call, how it ended, or what went wrong. */
 export type RunLevel = "step" | "log" | "http" | "info" | "error" | "response";
@@ -23,7 +63,7 @@ export interface RunLine {
   detail?: string;
 }
 
-interface RunOptions {
+export interface RunOptions {
   onLine: (line: RunLine) => void;
   /** For a service run on its own: the operation to call. The first one when left out. */
   operationId?: string;
@@ -39,6 +79,8 @@ interface RunOptions {
   projects?: readonly Project[];
   /** What Client Variables, and a screen's or block's variables, hold, kept by whoever runs several actions one after another. */
   state?: Map<string, unknown>;
+  /** Executes a Table Action against a real or mocked database. */
+  runEntityAction?: EntityActionExecutor;
 }
 
 class SimulatedResponse extends Error {
@@ -73,6 +115,97 @@ function failureType(error: unknown): string {
   if (error.isResponse) return String(error.status);
   if (error.status === 504) return "timeout";
   return errorType(error);
+}
+
+const ENTITY_ACTION_SET = new Set<string>([
+  "List",
+  "Get",
+  "GetForUpdate",
+  "Create",
+  "CreateOrUpdate",
+  "Update",
+  "Delete",
+  "Restore",
+  "DeletePermanently",
+]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function resolveEntityTarget(
+  project: Project,
+  projects: readonly Project[],
+  entityId: string,
+): { entity: EntityElement; targetProject: Project; schema: string } | null {
+  const own = project.elements.find((element): element is EntityElement => element.kind === "entity" && element.id === entityId);
+  if (own) {
+    const schema = project.database && supportsSchemas(project.database.engine) ? entitySchema(own, project) : "";
+    return { entity: own, targetProject: project, schema };
+  }
+  const imported = importedTables(project, projects).find((entry) => entry.entity.id === entityId);
+  if (imported) {
+    const schema = imported.source.database && supportsSchemas(imported.source.database.engine)
+      ? entitySchema(imported.entity, imported.source)
+      : "";
+    return { entity: imported.entity, targetProject: imported.source, schema };
+  }
+  return null;
+}
+
+function evalFilterId(raw: string | undefined, scope: Scope): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return "";
+  const expr = trimmed.replace(/^Id\s*=\s*/i, "").trim();
+  if (!expr) return "";
+  return asText(evaluate(expr, scope)).trim();
+}
+
+function evalValues(raw: string | undefined, scope: Scope, nodeName: string): Record<string, unknown> {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return {};
+  if (trimmed.startsWith("{")) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new RunError(`${nodeName}: Values to set is not valid JSON.`);
+    }
+    if (!isPlainObject(parsed)) throw new RunError(`${nodeName}: Values to set must be an object.`);
+    return parsed;
+  }
+  const evaluated = evaluate(trimmed, scope);
+  if (!isPlainObject(evaluated)) throw new RunError(`${nodeName}: Values to set must evaluate to a record object.`);
+  return evaluated;
+}
+
+function describeEntityOutcome(
+  qualifiedTable: string,
+  action: EntityActionKind,
+  request: EntityActionRequest,
+  res: Extract<EntityActionResult, { ok: true }>,
+): string {
+  const prefix = `${qualifiedTable}.${action}`;
+  switch (action) {
+    case "List":
+      return `${prefix} -> ${res.count ?? (res.rows?.length ?? 0)} row(s)`;
+    case "Get":
+    case "GetForUpdate":
+      return res.found ? `${prefix} -> found (Id=${request.id})` : `${prefix} -> not found (Id=${request.id})`;
+    case "Create":
+    case "CreateOrUpdate":
+      return `${prefix} -> Id=${res.id ?? ""}`;
+    case "Update":
+      return `${prefix} -> updated Id=${res.id ?? request.id ?? ""}`;
+    case "Delete":
+      return request.entity.deleteMode === "soft"
+        ? `${prefix} -> soft-deleted Id=${res.id ?? request.id ?? ""}`
+        : `${prefix} -> deleted Id=${res.id ?? request.id ?? ""}`;
+    case "Restore":
+      return `${prefix} -> restored Id=${res.id ?? request.id ?? ""}`;
+    case "DeletePermanently":
+      return `${prefix} -> permanently deleted Id=${res.id ?? request.id ?? ""}`;
+  }
 }
 
 const MAX_STEPS = 2000;
@@ -672,8 +805,91 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             }
             throw new SimulatedResponse(status, { type: "about:blank", title: HTTP_STATUSES[status], status, ...(detail ? { detail } : {}), ...(errors.length ? { errors } : {}) }, headers, true);
           }
-          case "entityAction":
-            throw new RunError(`${node.name}: a Table Action needs the backend and its database, which are not connected yet.`);
+          case "entityAction": {
+            if (!options.runEntityAction) {
+              throw new RunError(`${node.name}: a Table Action needs a database connection, which is not available in this run.`);
+            }
+            const entityId = node.props.entityId?.trim() ?? "";
+            const chosen = node.props.action?.trim() ?? "";
+            if (!entityId) throw new RunError(`${node.name}: choose a Table before running.`);
+            if (!chosen || !ENTITY_ACTION_SET.has(chosen)) {
+              throw new RunError(`${node.name}: choose a valid Table Action before running.`);
+            }
+            const targetInfo = resolveEntityTarget(project, projects, entityId);
+            if (!targetInfo) throw new RunError(`${node.name}: the selected table no longer exists.`);
+            const { entity, targetProject, schema } = targetInfo;
+            if (!targetProject.database) {
+              throw new RunError(`${node.name}: ${targetProject.name} has no database connection configured.`);
+            }
+            if (!entityActions(entity).includes(chosen)) {
+              throw new RunError(`${node.name}: ${entity.name} does not support ${chosen}.`);
+            }
+            const kind = chosen as EntityActionKind;
+            const request: EntityActionRequest = {
+              targetProjectId: targetProject.id,
+              targetProjectName: targetProject.name,
+              schema,
+              table: entity.name,
+              entity,
+              action: kind,
+              signal: options.signal,
+            };
+            if (kind === "List") {
+              const search = node.props.filter?.trim() ? withContext(node, () => evalText(node, "filter")).trim() : "";
+              if (search) request.search = search;
+            } else if (kind === "Get" || kind === "GetForUpdate" || kind === "Update" || kind === "Delete" || kind === "Restore" || kind === "DeletePermanently") {
+              const id = withContext(node, () => evalFilterId(node.props.filter, scope));
+              if (!id) throw new RunError(`${node.name}: ${kind} requires a record Id in Record filter.`);
+              request.id = id;
+            }
+            if (kind === "Create" || kind === "CreateOrUpdate" || kind === "Update") {
+              request.values = withContext(node, () => evalValues(node.props.values, scope, node.name));
+              if (kind === "CreateOrUpdate") {
+                const filterId = withContext(node, () => evalFilterId(node.props.filter, scope));
+                const valueId = request.values.Id !== undefined && request.values.Id !== null ? String(request.values.Id).trim() : "";
+                const candidate = filterId || (valueId && valueId !== "0" ? valueId : "");
+                if (candidate) request.id = candidate;
+              }
+            }
+            const res = await options.runEntityAction(request);
+            if (options.signal?.aborted) throw new RunError("Stopped by user.");
+            if (!res.ok) throw new RunError(`${node.name}: ${res.message}`);
+            switch (kind) {
+              case "List": {
+                const rows = res.rows ?? [];
+                const count = res.count ?? rows.length;
+                scope.set(`${node.name}.List`, rows);
+                scope.set(`${node.name}.Count`, count);
+                break;
+              }
+              case "Get":
+              case "GetForUpdate":
+                scope.set(`${node.name}.Record`, res.record ?? null);
+                scope.set(`${node.name}.Found`, Boolean(res.found));
+                break;
+              case "Create":
+              case "CreateOrUpdate":
+                scope.set(`${node.name}.Id`, res.id ?? "");
+                scope.set(`${node.name}.Record`, res.record ?? null);
+                break;
+              case "Update":
+              case "Delete":
+              case "Restore":
+              case "DeletePermanently":
+                scope.set(`${node.name}.Id`, res.id ?? request.id ?? "");
+                break;
+            }
+            const qualifiedTable = schema ? `${schema}.${entity.name}` : entity.name;
+            const detailPayload =
+              kind === "List"
+                ? { target: targetProject.name, schema: schema || undefined, table: entity.name, count: res.count ?? (res.rows?.length ?? 0), rows: res.rows ?? [] }
+                : kind === "Get" || kind === "GetForUpdate"
+                  ? { target: targetProject.name, schema: schema || undefined, table: entity.name, id: request.id, found: Boolean(res.found), record: res.record ?? null }
+                  : { target: targetProject.name, schema: schema || undefined, table: entity.name, id: res.id ?? request.id ?? "", ...(res.record ? { record: res.record } : {}) };
+            emit("info", describeEntityOutcome(qualifiedTable, kind, request, res), depth, JSON.stringify(detailPayload, null, 2));
+            next = target(node, "out");
+            break;
+          }
           default:
             if (isServiceNode(node)) {
               // The protocol node is where a service makes its call. Run on its own, a service has no caller to say which one.

@@ -4,8 +4,8 @@ import type { Attribute, DeleteRule, EntityElement } from "./model";
 
 type WithAttributes = EntityElement;
 
-export const ENTITY_ACTIONS = ["Create", "CreateOrUpdate", "Update", "Get", "GetForUpdate", "Delete"] as const;
-const STATIC_ENTITY_ACTIONS = ["Get"] as const;
+export const ENTITY_ACTIONS = ["List", "Create", "CreateOrUpdate", "Update", "Get", "GetForUpdate", "Delete"] as const;
+const STATIC_ENTITY_ACTIONS = ["List", "Get"] as const;
 /** Extra actions of a soft-delete table, like restore() and forceDelete() in Laravel. */
 const SOFT_DELETE_ACTIONS = ["Restore", "DeletePermanently"] as const;
 
