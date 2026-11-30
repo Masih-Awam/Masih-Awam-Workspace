@@ -4,7 +4,7 @@ import { buildElement, createProject } from "../../src/domain/factories";
 import { compileAggregateSql, compileRawSql, sqlSecurityWarnings } from "../../src/domain/query";
 import { runFlow, type QueryExecutionRequest } from "../../src/domain/run";
 import { validateProject } from "../../src/domain/validate";
-import type { EntityElement, ExposedServiceElement, RepositoryActionElement, RoleElement, ServerActionElement, VariableElement } from "../../src/domain/model";
+import type { EntityElement, ExposedServiceElement, RepositoryActionElement, ServerActionElement, VariableElement } from "../../src/domain/model";
 
 function makeEntities() {
   const user: EntityElement = {
@@ -294,7 +294,6 @@ describe("OWASP security linter", () => {
 
   it("flags OWASP A01 unprotected ExposedService and OWASP A02 weak JWT secret or insecure auth cookie", () => {
     const project = createProject({ name: "SecTest", description: "", kind: "backend", stackId: "express", colorId: "blue" });
-    const role = buildElement("role", "Admin") as RoleElement;
     const weakSecret: VariableElement = {
       ...(buildElement("siteProperty", "WEAK_JWT") as VariableElement),
       dataType: "text",
@@ -325,7 +324,7 @@ describe("OWASP security linter", () => {
       ],
       edges: [{ id: "e-1", from: srv.nodes[0].id, to: "n-resp", port: "out" }],
     };
-    project.elements.push(role, weakSecret, api, jwtApi, srv);
+    project.elements.push(weakSecret, api, jwtApi, srv);
 
     const warnings = validateProject(project).filter((i) => i.severity === "warning").map((i) => i.message);
     expect(warnings.some((m) => m.includes("[OWASP A01]") && m.includes("OpenApi"))).toBe(true);
