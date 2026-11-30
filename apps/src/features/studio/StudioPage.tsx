@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, ArrowLeft, Database, Loader2, RotateCw } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
 import { Link, Navigate, useParams } from "react-router-dom";
@@ -24,7 +24,7 @@ import { EditorArea } from "./shell/EditorArea";
 import { SideTreePanel } from "./shell/SideTreePanel";
 import { PropertiesPanel } from "./shell/PropertiesPanel";
 import { PublishDialog } from "./shell/PublishDialog";
-import { Toolbox } from "./shell/Toolbox";
+import { hasToolbox, Toolbox } from "./shell/Toolbox";
 import { TopBar } from "./shell/TopBar";
 import { StudioMobile } from "./StudioMobile";
 
@@ -49,6 +49,7 @@ export function StudioPage() {
   // On a tablet the side panels get what they need to show their tabs; the toolbox is collapsed on arrival.
   const sizes = layout === "tablet" ? { toolbox: "5%", editor: "53%", side: "42%" } : { toolbox: "18%", editor: "50%", side: "32%" };
   const toolbox = useCollapsiblePanel(sizes.toolbox === "5%" ? "18%" : sizes.toolbox);
+  const autoCollapsedToolbox = useRef(false);
   const side = useCollapsiblePanel(sizes.side);
   const properties = useCollapsiblePanel("45%");
   const bottom = usePanelRef();
@@ -94,10 +95,19 @@ export function StudioPage() {
   }, [ready, project?.id, connectionKey, checkPublishStatus]);
 
   useEffect(() => {
-    if (ready && activeElement?.kind === "entityDiagram") {
-      toolbox.ref.current?.collapse();
+    if (!ready || layout === "mobile") return;
+    const panel = toolbox.ref.current;
+    if (!panel) return;
+    if (!hasToolbox(activeElement)) {
+      if (!panel.isCollapsed()) {
+        autoCollapsedToolbox.current = true;
+        panel.collapse();
+      }
+    } else if (autoCollapsedToolbox.current && layout !== "tablet") {
+      autoCollapsedToolbox.current = false;
+      panel.expand();
     }
-  }, [ready, activeElement?.kind, toolbox.ref]);
+  }, [ready, activeElement, layout, toolbox.ref]);
 
   // A phone shows a Screen or Block at phone width.
   useEffect(() => {
@@ -303,9 +313,23 @@ export function StudioPage() {
                 minSize="150px"
               >
                 {toolbox.collapsed ? (
-                  <CollapsedRail label="Toolbox" edge="left" onExpand={toolbox.expand} />
+                  <CollapsedRail
+                    label="Toolbox"
+                    edge="left"
+                    onExpand={() => {
+                      autoCollapsedToolbox.current = false;
+                      toolbox.expand();
+                    }}
+                  />
                 ) : (
-                  <Toolbox project={project} active={active} onCollapse={toolbox.collapse} />
+                  <Toolbox
+                    project={project}
+                    active={active}
+                    onCollapse={() => {
+                      autoCollapsedToolbox.current = false;
+                      toolbox.collapse();
+                    }}
+                  />
                 )}
               </ResizablePanel>
               <ResizableHandle />

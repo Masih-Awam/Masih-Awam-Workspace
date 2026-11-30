@@ -4,7 +4,6 @@ import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/searchable-select";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ExposedServiceElement, ExternalServiceElement, HttpMethod, ServiceProtocol } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import {
@@ -27,6 +26,16 @@ import { ServiceSecuritySection } from "./ServiceSecuritySection";
 
 type Service = ExposedServiceElement | ExternalServiceElement;
 
+const METHOD_TEXT: Record<HttpMethod, string> = {
+  GET: "text-emerald-600 dark:text-emerald-400",
+  POST: "text-amber-600 dark:text-amber-400",
+  PUT: "text-blue-600 dark:text-blue-400",
+  PATCH: "text-violet-600 dark:text-violet-400",
+  DELETE: "text-destructive",
+  HEAD: "text-muted-foreground",
+  OPTIONS: "text-muted-foreground",
+};
+
 /**
  * One editor for both kinds of service. An External Service is drawn as a flow, and this form is what its
  * protocol node opens (`embedded`): the name and the protocol are already on the canvas, so they are left out.
@@ -44,9 +53,14 @@ export function ServiceEditor({ project, element, embedded = false }: { project:
   const side = exposed ? "exposed" : "external";
   const actions = project.elements.filter((entry) => entry.kind === "serverAction");
   const route = def.routeLabel?.[side];
+  const gridCols = def.usesHttpMethod && route
+    ? "@3xl:grid-cols-[minmax(140px,1fr)_104px_minmax(170px,1.3fr)_minmax(180px,1.2fr)_68px]"
+    : route
+      ? "@3xl:grid-cols-[minmax(150px,1fr)_minmax(180px,1.4fr)_minmax(180px,1.2fr)_68px]"
+      : "@3xl:grid-cols-[minmax(160px,1fr)_minmax(180px,1.2fr)_68px]";
 
   return (
-    <div className={embedded ? "p-1" : "h-full overflow-y-auto p-4"}>
+    <div className={embedded ? "@container p-1" : "@container h-full overflow-y-auto p-4"}>
       {!embedded && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <EditableTitle projectId={project.id} elementId={element.id} name={element.name} className="text-base" />
@@ -95,111 +109,128 @@ export function ServiceEditor({ project, element, embedded = false }: { project:
         </>
       )}
       {exposed && (
-        <>
-      <div className="mb-2 flex items-center">
-        <h3 className="text-sm font-semibold">Operations</h3>
-        <Button variant="outline" size="sm" className="ml-auto" onClick={() => update(addOperation)}>
-          <Plus className="size-4" /> Add operation
-        </Button>
-      </div>
-      <Table data-stack>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            {def.usesHttpMethod && <TableHead className="w-28">HTTP</TableHead>}
-            {route && <TableHead>{route}</TableHead>}
-            {exposed && <TableHead>Server Action</TableHead>}
-            {exposed && <TableHead className="w-10" />}
-            <TableHead className="w-10" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {element.operations.map((operation) => (
-            <TableRow key={operation.id}>
-              <TableCell data-label="Name">
-                <Input
-                  aria-label="Operation name"
-                  className="h-7"
-                  value={operation.name}
-                  onChange={(event) => update((current) => patchOperation(current, operation.id, { name: event.target.value }))}
-                />
-              </TableCell>
-              {def.usesHttpMethod && (
-                <TableCell data-label="HTTP">
-                  <Select
-                    value={operation.httpMethod}
-                    onValueChange={(value) => update((current) => patchOperation(current, operation.id, { httpMethod: value as HttpMethod }))}
+        <section aria-label="Operations">
+          <div className="mb-2 flex items-center gap-2">
+            <h3 className="text-sm font-semibold">Operations</h3>
+            {element.operations.length > 0 && (
+              <span className="text-xs text-muted-foreground">{element.operations.length}</span>
+            )}
+            <Button variant="outline" size="sm" className="ml-auto" onClick={() => update(addOperation)}>
+              <Plus className="size-4" /> Add operation
+            </Button>
+          </div>
+          {element.operations.length > 0 ? (
+            <div className="overflow-hidden rounded-lg border divide-y">
+              <div
+                className={`hidden bg-muted/30 px-3 py-2 text-xs font-medium text-muted-foreground @3xl:grid @3xl:items-center @3xl:gap-2 ${gridCols}`}
+              >
+                <span>Name</span>
+                {def.usesHttpMethod && <span>HTTP</span>}
+                {route && <span>{route}</span>}
+                <span>Server Action</span>
+                <span className="sr-only">Actions</span>
+              </div>
+              <ul className="divide-y">
+                {element.operations.map((operation) => (
+                  <li
+                    key={operation.id}
+                    className={`flex flex-col gap-2 px-3 py-2.5 transition-colors hover:bg-muted/20 @3xl:grid @3xl:items-center @3xl:gap-2 ${gridCols}`}
                   >
-                    <SelectTrigger size="sm" className="w-24" aria-label={`${operation.name} HTTP method`}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {HTTP_METHODS.map((method) => (
-                        <SelectItem key={method} value={method}>
-                          {method}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </TableCell>
-              )}
-              {route && (
-                <TableCell data-label={route}>
-                  <Input
-                    aria-label={`${operation.name} ${route.toLowerCase()}`}
-                    className="h-7 min-w-44"
-                    value={operation.route}
-                    placeholder={def.routePlaceholder}
-                    onChange={(event) => update((current) => patchOperation(current, operation.id, { route: event.target.value }))}
-                  />
-                </TableCell>
-              )}
-              {exposed && (
-                <TableCell data-label="Server Action">
-                  <SearchableSelect
-                    label={`${operation.name} Server Action`}
-                    value={operation.actionId || undefined}
-                    placeholder="Select action"
-                    className="w-full min-w-40"
-                    options={actions.map((action) => ({ value: action.id, label: action.name }))}
-                    onChange={(value) => update((current) => patchOperation(current, operation.id, { actionId: value }))}
-                  />
-                </TableCell>
-              )}
-              {exposed && (
-                <TableCell>
-                  {/* A handler is where a call comes in, so running it runs its Server Action and everything that action runs. */}
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Run ${operation.name}`}
-                    title={operation.actionId ? `Run ${operation.name}` : "Pick a Server Action first"}
-                    disabled={running || !actions.some((action) => action.id === operation.actionId)}
-                    onClick={() => {
-                      const action = actions.find((entry) => entry.id === operation.actionId);
-                      if (action) void startRun(project, action);
-                    }}
-                  >
-                    <Play className="size-4" />
-                  </Button>
-                </TableCell>
-              )}
-              <TableCell>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Remove ${operation.name}`}
-                  onClick={() => update((current) => removeOperation(current, operation.id))}
-                >
-                  <Trash2 className="size-4" />
-                </Button>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-      {element.operations.length === 0 && <p className="mt-3 text-sm text-muted-foreground">No operations yet.</p>}
-        </>
+                    <div className="flex items-center gap-2 @3xl:contents">
+                      {def.usesHttpMethod && (
+                        <div className="w-[104px] shrink-0 @3xl:order-2">
+                          <Select
+                            value={operation.httpMethod}
+                            onValueChange={(value) => update((current) => patchOperation(current, operation.id, { httpMethod: value as HttpMethod }))}
+                          >
+                            <SelectTrigger
+                              size="sm"
+                              className={`h-7 w-full font-mono text-xs font-semibold ${METHOD_TEXT[operation.httpMethod]}`}
+                              aria-label={`${operation.name} HTTP method`}
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {HTTP_METHODS.map((method) => (
+                                <SelectItem
+                                  key={method}
+                                  value={method}
+                                  className={`font-mono text-xs font-semibold ${METHOD_TEXT[method]}`}
+                                >
+                                  {method}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
+                      {route && (
+                        <div className="min-w-0 flex-1 @3xl:order-3">
+                          <Input
+                            aria-label={`${operation.name} ${route.toLowerCase()}`}
+                            className="h-7 font-mono text-xs"
+                            value={operation.route}
+                            placeholder={def.routePlaceholder}
+                            onChange={(event) => update((current) => patchOperation(current, operation.id, { route: event.target.value }))}
+                          />
+                        </div>
+                      )}
+                      <div className="ml-auto flex shrink-0 items-center justify-end gap-0.5 @3xl:order-5 @3xl:ml-0">
+                        {/* A handler is where a call comes in, so running it runs its Server Action and everything that action runs. */}
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`Run ${operation.name}`}
+                          title={operation.actionId ? `Run ${operation.name}` : "Pick a Server Action first"}
+                          disabled={running || !actions.some((action) => action.id === operation.actionId)}
+                          onClick={() => {
+                            const action = actions.find((entry) => entry.id === operation.actionId);
+                            if (action) void startRun(project, action);
+                          }}
+                        >
+                          <Play className="size-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`Remove ${operation.name}`}
+                          onClick={() => update((current) => removeOperation(current, operation.id))}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 @sm:grid-cols-2 @3xl:contents">
+                      <div className="min-w-0 space-y-1 @3xl:order-1 @3xl:space-y-0">
+                        <span className="block text-[11px] font-medium text-muted-foreground @3xl:hidden">Name</span>
+                        <Input
+                          aria-label="Operation name"
+                          className="h-7 w-full"
+                          value={operation.name}
+                          onChange={(event) => update((current) => patchOperation(current, operation.id, { name: event.target.value }))}
+                        />
+                      </div>
+                      <div className="min-w-0 space-y-1 @3xl:order-4 @3xl:space-y-0">
+                        <span className="block text-[11px] font-medium text-muted-foreground @3xl:hidden">Server Action</span>
+                        <SearchableSelect
+                          label={`${operation.name} Server Action`}
+                          value={operation.actionId || undefined}
+                          placeholder="Select action"
+                          className="w-full"
+                          options={actions.map((action) => ({ value: action.id, label: action.name }))}
+                          onChange={(value) => update((current) => patchOperation(current, operation.id, { actionId: value }))}
+                        />
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="mt-3 text-sm text-muted-foreground">No operations yet.</p>
+          )}
+        </section>
       )}
     </div>
   );

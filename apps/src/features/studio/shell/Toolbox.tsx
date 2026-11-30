@@ -102,6 +102,11 @@ function WidgetPalette({ project: own, owner }: { project: Project; owner: UiEle
   );
 }
 
+/** True when the active element offers a dedicated left Toolbox (flows, UI screens/blocks, SQL queries). */
+export function hasToolbox(element: ModelElement | null): boolean {
+  return element !== null && (isFlowElement(element) || isUiElement(element) || element.kind === "sqlQuery");
+}
+
 export function Toolbox({
   project,
   active,
