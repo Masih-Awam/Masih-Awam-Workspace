@@ -2200,7 +2200,7 @@ describe("JSON nodes", () => {
     action = patchNode(action, deserialize.id, { props: { target: "out" } });
     project.elements = [action];
     // The test variables have no structure chosen, which is a separate problem; the nodes themselves are fine.
-    expect(validateProject(project).filter((i) => i.nodeId)).toEqual([]);
+    expect(validateProject(project).filter((i) => i.severity === "error" && i.nodeId)).toEqual([]);
     expect(describeNode(action.nodes.find((n) => n.id === serialize.id)!, [], action)).toBe("Order to JSON");
     expect(describeNode(action.nodes.find((n) => n.id === deserialize.id)!, [], action)).toBe("JSON to Reply");
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildElement, createProject } from "../../src/domain/factories";
-import { addNode, connect, insertOnEdge, patchNode } from "../../src/domain/flow";
+import { addNode, connect, insertOnEdge, moveNode } from "../../src/domain/flow";
 import { autoLayoutFlow, findFlowLayoutIssues } from "../../src/domain/flow-layout";
 import type { RepositoryActionElement, ServerActionElement } from "../../src/domain/model";
 import { validateProject } from "../../src/domain/validate";
@@ -26,8 +26,8 @@ describe("findFlowLayoutIssues", () => {
     const [start, end] = action.nodes;
     action = addNode(action, "log", 200, 120);
     // Start (y=40) -> End (y=220) passes straight through Log (y=120)
-    action = patchNode(action, start.id, { x: 200, y: 40 });
-    action = patchNode(action, end.id, { x: 200, y: 220 });
+    action = moveNode(action, start.id, 200, 40);
+    action = moveNode(action, end.id, 200, 220);
     const issues = findFlowLayoutIssues(action);
     expect(issues.some((i) => i.message.includes("passes behind"))).toBe(true);
   });
@@ -72,7 +72,7 @@ describe("findFlowLayoutIssues", () => {
     const left = action.nodes.find((n) => n.type === "assign")!;
     action = addNode(action, "log", 360, 280);
     const right = action.nodes.find((n) => n.type === "log")!;
-    action = patchNode(action, end.id, { x: 200, y: 420 });
+    action = moveNode(action, end.id, 200, 420);
     action = connect(action, start.id, "out", check.id);
     action = connect(action, check.id, "true", left.id);
     action = connect(action, check.id, "false", right.id);
@@ -124,7 +124,7 @@ describe("autoLayoutFlow", () => {
 
     // 2. Repository action with AllExceptions -> RaiseError stacked on top of Start
     let repo = buildElement("repositoryAction", "StackedRepo") as RepositoryActionElement;
-    repo = patchNode(repo, repo.nodes.find((n) => n.type === "exceptionHandler")!.id, { x: 200, y: 40 });
+    repo = moveNode(repo, repo.nodes.find((n) => n.type === "exceptionHandler")!.id, 200, 40);
     const tidiedRepo = autoLayoutFlow(repo, 20);
     expect(findFlowLayoutIssues(tidiedRepo)).toEqual([]);
 
