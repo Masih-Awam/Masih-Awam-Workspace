@@ -1,8 +1,5 @@
 import { useState } from "react";
 import { ChevronRight, FlaskConical, Folder as FolderIcon, FolderOpen, Play, Plus } from "lucide-react";
-import { executeCrypto } from "@/adapters/crypto-executor";
-import { executeEntityAction } from "@/adapters/entity-action-executor";
-import { executeQuery } from "@/adapters/query-executor";
 import { InlineNameInput } from "@/components/inline-name-input";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,12 +24,12 @@ import type {
   TimerElement,
 } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import { runTestSuite } from "@/domain/test-runner";
 import { createSuiteForTarget, layerTestBadge } from "@/domain/testing";
 import type { Issue } from "@/domain/validate";
 import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
+import { orderedProjectTestSuites, runSuitesInStudio } from "../test-runner-client";
 import { InfoHint } from "./InputFieldsEditor";
 
 function SuiteResultBadge({ suite }: { suite: TestSuiteElement }) {
@@ -76,8 +73,8 @@ export function TestTreePanel({
   const select = useStudioStore((state) => state.select);
   const openElement = useStudioStore((state) => state.openElement);
   const closeElement = useStudioStore((state) => state.closeElement);
-  const setTestSuiteResult = useStudioStore((state) => state.setTestSuiteResult);
-  const setTestRunning = useStudioStore((state) => state.setTestRunning);
+  const showBottom = useStudioStore((state) => state.showBottom);
+  const runningTestIds = useStudioStore((state) => state.runningTestIds);
 
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -103,19 +100,16 @@ export function TestTreePanel({
   };
 
   const handleRunSuites = async (list: readonly TestSuiteElement[]) => {
-    for (const suite of list) {
-      setTestRunning(suite.id, true);
-      try {
-        const result = await runTestSuite(project, projects, suite, {
-          runEntityAction: executeEntityAction,
-          runQuery: executeQuery,
-          runCrypto: executeCrypto,
-        });
-        setTestSuiteResult(suite.id, result);
-      } finally {
-        setTestRunning(suite.id, false);
-      }
-    }
+    if (runningTestIds.length > 0 || list.length === 0) return;
+    showBottom("tests");
+    await runSuitesInStudio(project, projects, list);
+  };
+
+  const handleRunAllProjectSuites = () => {
+    const all = orderedProjectTestSuites(project);
+    if (runningTestIds.length > 0 || all.length === 0) return;
+    showBottom("tests");
+    void runSuitesInStudio(project, projects, all);
   };
 
   const renderSuiteRow = (suite: TestSuiteElement) => {
@@ -490,13 +484,33 @@ export function TestTreePanel({
         ? "White-box unit tests run Server/Client Actions with optional dependency mocks and node coverage checks."
         : "White-box integration tests verify Repository queries, outputs, N+1 query budgets, and branch execution.";
 
+  const allProjectSuites = orderedProjectTestSuites(project);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="mx-2 mb-1.5 flex items-center justify-between gap-2 rounded border bg-muted/20 px-2 py-1">
+      <div className="mx-2 mb-1.5 flex items-center justify-between gap-1.5 rounded border bg-muted/20 px-2 py-1">
         <span className="font-mono text-[10px] font-medium text-muted-foreground">
           {layerTestBadge(layer)}
         </span>
-        <InfoHint text={methodologyHint} />
+        <div className="flex items-center gap-1">
+          <InfoHint text={methodologyHint} />
+          {allProjectSuites.length > 0 && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="h-5 px-1.5 text-[10px]"
+                  disabled={runningTestIds.length > 0}
+                  onClick={handleRunAllProjectSuites}
+                >
+                  <Play className="size-3" /> Run All
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Run all tests: Handlers (E2E) → Logic (Unit) → Repository (Integration)</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <ul className="px-2 pb-2">

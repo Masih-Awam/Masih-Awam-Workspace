@@ -6,7 +6,7 @@ import type { TraceReport } from "@/domain/profiler";
 import type { RunLine } from "@/domain/run";
 import type { TestSuiteResult } from "@/domain/test-runner";
 
-export type BottomTab = "truechange" | "debugger" | "publish" | "migrations";
+export type BottomTab = "truechange" | "debugger" | "tests" | "publish" | "migrations";
 export type CanvasMode = "pan" | "select";
 /** The one pane shown at a time on a phone. */
 export type MobilePane = "elements" | "editor" | "properties" | "toolbox" | "output";
@@ -96,6 +96,7 @@ interface StudioState {
   runningTestIds: string[];
   setTestSuiteResult: (suiteId: string, result: TestSuiteResult) => void;
   setTestRunning: (suiteId: string, running: boolean) => void;
+  clearTestResults: () => void;
   showBottom: (tab: BottomTab) => void;
   toggleBottom: () => void;
   setBottomOpen: (open: boolean) => void;
@@ -271,6 +272,7 @@ export const useStudioStore = create<StudioState>()((set) => ({
           : [...state.runningTestIds, suiteId]
         : state.runningTestIds.filter((id) => id !== suiteId),
     })),
+  clearTestResults: () => set({ testResults: {} }),
   showBottom: (bottomTab) => set({ bottomTab, bottomOpen: true }),
   toggleBottom: () => set((state) => ({ bottomOpen: !state.bottomOpen })),
   setBottomOpen: (bottomOpen) => set({ bottomOpen }),

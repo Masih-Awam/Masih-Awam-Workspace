@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { useStudioStore, type BottomTab } from "@/store/studio-store";
 import { DebuggerPanel } from "./DebuggerPanel";
 import { MigrationsPanel } from "./MigrationsPanel";
+import { TestResultsPanel } from "./TestResultsPanel";
 
 interface Props {
   project: Project;
@@ -30,6 +31,14 @@ export function BottomPanel({ project, issues, publishLog, embedded = false }: P
   const debugLines = useStudioStore((state) => state.debugLines);
   const debugRunning = useStudioStore((state) => state.debugRunning);
   const clearDebug = useStudioStore((state) => state.clearDebug);
+  const testResults = useStudioStore((state) => state.testResults);
+  const runningTestIds = useStudioStore((state) => state.runningTestIds);
+  const clearTestResults = useStudioStore((state) => state.clearTestResults);
+
+  const testSuites = project.elements.filter((e) => e.kind === "testSuite");
+  const testPassed = testSuites.reduce((sum, s) => sum + (testResults[s.id]?.passedCount ?? 0), 0);
+  const testFailed = testSuites.reduce((sum, s) => sum + (testResults[s.id]?.failedCount ?? 0), 0);
+  const testRan = testSuites.some((s) => Boolean(testResults[s.id]));
 
   const errors = issues.filter((issue) => issue.severity === "error").length;
   const warnings = issues.length - errors;
@@ -70,6 +79,23 @@ export function BottomPanel({ project, issues, publishLog, embedded = false }: P
             <TabsTrigger value="debugger" className="text-xs">
               Debugger
             </TabsTrigger>
+            <TabsTrigger value="tests" className="text-xs">
+              Tests
+              {testSuites.length > 0 && (
+                <span
+                  className={cn(
+                    "ml-1 rounded-full px-1.5 text-[10px] font-semibold",
+                    testRan
+                      ? testFailed > 0
+                        ? "bg-destructive text-white"
+                        : "bg-emerald-600 text-white"
+                      : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  {testRan ? (testFailed > 0 ? `${testFailed} failed` : `${testPassed}/${testPassed}`) : testSuites.length}
+                </span>
+              )}
+            </TabsTrigger>
             <TabsTrigger value="publish" className="text-xs">
               1-Click Publish
             </TabsTrigger>
@@ -86,6 +112,11 @@ export function BottomPanel({ project, issues, publishLog, embedded = false }: P
         <div className="ml-auto flex items-center gap-1">
           {bottomTab === "debugger" && debugLines.length > 0 && (
             <Button variant="ghost" size="xs" className="text-xs" disabled={debugRunning} onClick={clearDebug}>
+              <Trash2 className="size-3.5" /> Clear
+            </Button>
+          )}
+          {bottomTab === "tests" && testRan && (
+            <Button variant="ghost" size="xs" className="text-xs" disabled={runningTestIds.length > 0} onClick={clearTestResults}>
               <Trash2 className="size-3.5" /> Clear
             </Button>
           )}
@@ -126,6 +157,8 @@ export function BottomPanel({ project, issues, publishLog, embedded = false }: P
             ))}
 
           {bottomTab === "debugger" && <DebuggerPanel project={project} showRun={embedded} />}
+
+          {bottomTab === "tests" && <TestResultsPanel project={project} />}
 
           {bottomTab === "publish" &&
             (publishLog.length === 0 ? (
