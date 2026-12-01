@@ -33,7 +33,16 @@ import type {
 } from "@/domain/model";
 import { formatDurationMs } from "@/domain/profiler";
 import type { Project } from "@/domain/project";
-import { buildDefaultInputs, normalizeInputsForRun, resolveAuthMiddlewareAction } from "@/domain/run-inputs";
+import {
+  buildDefaultInputs,
+  hasAnyNonEmptyValue,
+  isPlainObject,
+  mergeJsonDrafts,
+  normalizeInputsForRun,
+  resolveAuthMiddlewareAction,
+  setNestedValue,
+  type JsonDrafts,
+} from "@/domain/run-inputs";
 import { structuresFor } from "@/domain/service-imports";
 import { runTestCase, runTestSuite } from "@/domain/test-runner";
 import {
@@ -49,15 +58,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
-import {
-  InfoHint,
-  ParameterFieldGroup,
-  hasAnyNonEmptyValue,
-  isPlainObject,
-  mergeJsonDrafts,
-  setNestedValue,
-  type JsonDrafts,
-} from "../shell/InputFieldsEditor";
+import { InfoHint, ParameterFieldGroup } from "../shell/InputFieldsEditor";
 import { EditableTitle } from "./EditableTitle";
 
 const ALL_OPERATORS: readonly AssertionOperator[] = ["eq", "neq", "contains", "gt", "gte", "lt", "lte", "exists"];

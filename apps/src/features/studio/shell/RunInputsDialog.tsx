@@ -19,25 +19,22 @@ import {
 import type { Project } from "@/domain/project";
 import {
   buildDefaultInputs,
+  hasAnyNonEmptyValue,
+  isPlainObject,
+  mergeJsonDrafts,
   mergeRememberedInputs,
   normalizeInputsForRun,
   resolveAuthMiddlewareAction,
+  setNestedValue,
   stripSensitiveValues,
+  type JsonDrafts,
 } from "@/domain/run-inputs";
 import { structuresFor } from "@/domain/service-imports";
 import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore, type PendingRunRequest } from "@/store/studio-store";
 import { startRun } from "../debug";
-import {
-  InfoHint,
-  ParameterFieldGroup,
-  hasAnyNonEmptyValue,
-  isPlainObject,
-  mergeJsonDrafts,
-  setNestedValue,
-  type JsonDrafts,
-} from "./InputFieldsEditor";
+import { InfoHint, ParameterFieldGroup } from "./InputFieldsEditor";
 
 const METHOD_BADGE: Record<HttpMethod, string> = {
   GET: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",

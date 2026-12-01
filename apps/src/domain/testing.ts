@@ -299,10 +299,19 @@ export function evaluateAssertion(assertion: TestAssertion, outcome: TestRunOutc
       passed = actualVal !== undefined && String(actualVal).toLowerCase().includes(assertion.expected.toLowerCase());
       break;
     }
-    case "bodyField":
-      actualVal = target ? getByDotPath(outcome.response?.body, target) : outcome.response?.body;
+    case "bodyField": {
+      let body: unknown = outcome.response?.body;
+      if (typeof body === "string") {
+        try {
+          body = JSON.parse(body);
+        } catch {
+          // Keep raw string when response body is not JSON.
+        }
+      }
+      actualVal = target ? getByDotPath(body, target) : body;
       passed = compareValues(actualVal, assertion.operator, assertion.expected);
       break;
+    }
     case "outputField":
       actualVal = target ? getByDotPath(outcome.outputs, target) : outcome.outputs;
       passed = compareValues(actualVal, assertion.operator, assertion.expected);

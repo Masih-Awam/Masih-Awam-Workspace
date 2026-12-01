@@ -6,23 +6,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Parameter, StructureElement } from "@/domain/model";
-import { isSensitiveFieldName } from "@/domain/run-inputs";
+import { getNestedValue, isSensitiveFieldName, type JsonDrafts } from "@/domain/run-inputs";
 import { cn } from "@/lib/utils";
-
-export type JsonDrafts = Record<string, string>;
-
-export function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function hasAnyNonEmptyValue(value: unknown): boolean {
-  if (typeof value === "string") return value.trim().length > 0;
-  if (typeof value === "number") return value !== 0;
-  if (typeof value === "boolean") return value;
-  if (Array.isArray(value)) return value.length > 0;
-  if (isPlainObject(value)) return Object.values(value).some((entry) => hasAnyNonEmptyValue(entry));
-  return false;
-}
 
 export function InfoHint({ text }: { text: string }) {
   return (
@@ -39,53 +24,6 @@ export function InfoHint({ text }: { text: string }) {
       <TooltipContent className="max-w-xs">{text}</TooltipContent>
     </Tooltip>
   );
-}
-
-export function setNestedValue(
-  root: Record<string, unknown>,
-  path: readonly string[],
-  value: unknown,
-): Record<string, unknown> {
-  if (path.length === 0) return root;
-  const [head, ...rest] = path;
-  if (rest.length === 0) {
-    return { ...root, [head]: value };
-  }
-  const child = isPlainObject(root[head]) ? (root[head] as Record<string, unknown>) : {};
-  return { ...root, [head]: setNestedValue(child, rest, value) };
-}
-
-export function getNestedValue(root: Record<string, unknown>, path: readonly string[]): unknown {
-  let cursor: unknown = root;
-  for (const segment of path) {
-    if (!isPlainObject(cursor)) return undefined;
-    cursor = cursor[segment];
-  }
-  return cursor;
-}
-
-export function mergeJsonDrafts(
-  base: Record<string, unknown>,
-  drafts: JsonDrafts,
-  prefix: string,
-): { ok: true; values: Record<string, unknown> } | { ok: false; message: string } {
-  let next = base;
-  for (const [key, raw] of Object.entries(drafts)) {
-    if (!key.startsWith(`${prefix}:`)) continue;
-    const path = key.slice(prefix.length + 1).split(".");
-    const trimmed = raw.trim();
-    if (trimmed === "") {
-      next = setNestedValue(next, path, undefined);
-      continue;
-    }
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      next = setNestedValue(next, path, parsed);
-    } catch {
-      return { ok: false, message: `Invalid JSON in "${path.join(".")}".` };
-    }
-  }
-  return { ok: true, values: next };
 }
 
 export interface ParameterFieldGroupProps {
