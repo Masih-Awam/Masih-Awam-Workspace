@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { computeFlowCoverage, computeProjectCoverage } from "../../src/domain/coverage";
+import { defaultConnection } from "../../src/domain/database";
 import { buildElement, createProject } from "../../src/domain/factories";
 import { defaultAuth } from "../../src/domain/services";
 import { runTestCase, runTestSuite } from "../../src/domain/test-runner";
 import type {
+  EntityElement,
   ExposedServiceElement,
   RepositoryActionElement,
   ServerActionElement,
@@ -13,6 +15,12 @@ import type {
 describe("flow and project test coverage", () => {
   it("calculates node and branch coverage across cases and ignores dbStub on black-box handlers", async () => {
     const project = createProject({ name: "CovApp", description: "", kind: "backend", stackId: "express", colorId: "blue" });
+    project.database = defaultConnection("postgres");
+
+    const itemEntity: EntityElement = {
+      ...(buildElement("entity", "Item") as EntityElement),
+      id: "ent-item",
+    };
 
     const repo: RepositoryActionElement = {
       ...(buildElement("repositoryAction", "WriteItem") as RepositoryActionElement),
@@ -27,7 +35,7 @@ describe("flow and project test coverage", () => {
           name: "InsertItem",
           x: 0,
           y: 100,
-          props: { action: "Create", entityId: "ent-missing", values: "Name" },
+          props: { action: "Create", entityId: itemEntity.id, values: "{}" },
           assignments: [],
         },
         {
@@ -83,6 +91,15 @@ describe("flow and project test coverage", () => {
             { id: "a2", kind: "outputField", target: "Id", operator: "eq", expected: "item-99" },
           ],
         },
+        {
+          id: "rc-2",
+          name: "Stubbed Error",
+          inputs: { Name: "Item A" },
+          dbStub: { behavior: "throw", errorMessage: "constraint error" },
+          assertions: [
+            { id: "a3", kind: "succeeded", operator: "eq", expected: "false" },
+          ],
+        },
       ],
     };
 
@@ -103,7 +120,7 @@ describe("flow and project test coverage", () => {
       ],
     };
 
-    project.elements.push(repo, sa, repoSuite, logicSuite);
+    project.elements.push(itemEntity, repo, sa, repoSuite, logicSuite);
 
     const logicRes1 = await runTestSuite(project, [project], logicSuite);
     const covPartial = computeProjectCoverage(project, { [logicSuite.id]: logicRes1 });
