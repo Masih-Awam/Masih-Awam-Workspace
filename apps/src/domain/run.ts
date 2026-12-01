@@ -102,6 +102,8 @@ export interface RunCapture {
   response?: { status: number; body: unknown; headers: Record<string, string | string[]> };
   errorMessage?: string;
   executedNodes: string[];
+  executedNodeIds: string[];
+  executedEdgeIds: string[];
 }
 
 export interface RunOptions {
@@ -393,6 +395,8 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
   let steps = 0;
   let informationalSent = false;
   const executedNodes: string[] = [];
+  const executedNodeIds: string[] = [];
+  const executedEdgeIds: string[] = [];
   /** Runs queued by Run Later, and how long into the run the simulated clock is. Nothing waits: the clock jumps. */
   interface ScheduledRun { action: ServerActionElement; inputs: ReadonlyMap<string, unknown>; attempt: number; max: number; at: number }
   const scheduled: ScheduledRun[] = [];
@@ -639,7 +643,11 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       }
     };
     const byId = new Map(current.nodes.map((node) => [node.id, node]));
-    const target = (node: FlowNode, port: string) => current.edges.find((edge) => edge.from === node.id && edge.port === port)?.to;
+    const target = (node: FlowNode, port: string) => {
+      const edge = current.edges.find((entry) => entry.from === node.id && entry.port === port);
+      if (edge && depth === 0 && !executedEdgeIds.includes(edge.id)) executedEdgeIds.push(edge.id);
+      return edge?.to;
+    };
     const evalText = (node: FlowNode, key: string) => asText(evaluate(node.props[key] ?? "", scope));
     const withContext = <T,>(node: FlowNode, run: () => T): T => {
       try {
@@ -663,7 +671,10 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
         if (!node) return "open";
         if (node.type !== "exceptionHandler" && !(handlingException && node.type === "raiseException") && ++steps > MAX_STEPS) throw new RunError("The flow ran more than 2000 steps, so it was stopped. Is there a loop that never ends?");
         if (options.signal?.aborted) throw new RunError("Stopped.");
-        if (depth === 0 && !executedNodes.includes(node.name)) executedNodes.push(node.name);
+        if (depth === 0) {
+          if (!executedNodes.includes(node.name)) executedNodes.push(node.name);
+          if (!executedNodeIds.includes(node.id)) executedNodeIds.push(node.id);
+        }
         emit("step", `${node.name}`, depth);
         let next: string | undefined;
         const nodeKind: SpanKind =
@@ -1412,6 +1423,8 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       outputs: capturedOutputs,
       ...(informationalSent ? { response: { status: 200, body: undefined, headers: {} } } : {}),
       executedNodes,
+      executedNodeIds,
+      executedEdgeIds,
     });
     return true;
   } catch (error) {
@@ -1424,6 +1437,8 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
         outputs: {},
         response: { status: error.status, body: error.body, headers: error.headers },
         executedNodes,
+        executedNodeIds,
+        executedEdgeIds,
       });
       return !error.failed;
     }
@@ -1447,6 +1462,8 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
         : {}),
       errorMessage: errMsg,
       executedNodes,
+      executedNodeIds,
+      executedEdgeIds,
     });
     return false;
   } finally {

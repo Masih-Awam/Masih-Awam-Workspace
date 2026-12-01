@@ -1,9 +1,11 @@
 import type { CryptoExecutor } from "./crypto";
 import type {
+  ExposedServiceElement,
   FlowElement,
   ServerActionElement,
   TestActionStub,
   TestCase,
+  TestDbStub,
   TestSuiteElement,
 } from "./model";
 import { TraceRecorder } from "./profiler";
@@ -15,6 +17,7 @@ import {
   type RunCapture,
   type RunLine,
 } from "./run";
+import { setNestedValue } from "./run-inputs";
 import {
   evaluateAssertion,
   resolveSuiteTarget,
@@ -61,6 +64,60 @@ function buildStubHandler(stubs: readonly TestActionStub[] | undefined) {
   };
 }
 
+function wrapDbExecutors(
+  base: TestExecutors,
+  dbStub: TestDbStub | undefined,
+): TestExecutors {
+  if (!dbStub) return base;
+  return {
+    ...base,
+    runQuery: async () => {
+      if (dbStub.behavior === "throw") {
+        return { ok: false, message: dbStub.errorMessage?.trim() || "Stubbed database query error." };
+      }
+      const rows = dbStub.rows ?? [];
+      return {
+        ok: true,
+        rows,
+        count: rows.length,
+        rowsAffected: 1,
+        truncated: false,
+        durationMs: 0,
+      };
+    },
+    runEntityAction: async () => {
+      if (dbStub.behavior === "throw") {
+        return { ok: false, message: dbStub.errorMessage?.trim() || "Stubbed database action error." };
+      }
+      const rows = dbStub.rows ?? [];
+      return {
+        ok: true,
+        rows,
+        count: rows.length,
+        record: rows[0] ?? null,
+        found: rows.length > 0,
+        id: dbStub.id ?? (rows[0]?.Id !== undefined ? String(rows[0].Id) : "stub-1"),
+        durationMs: 0,
+      };
+    },
+  };
+}
+
+function extractCookieValue(headers: Record<string, string | string[]> | undefined, cookieName: string): string | undefined {
+  if (!headers) return undefined;
+  const key = Object.keys(headers).find((k) => k.toLowerCase() === "set-cookie");
+  if (!key) return undefined;
+  const rawList = Array.isArray(headers[key]) ? headers[key] : [headers[key]];
+  for (const entry of rawList) {
+    const firstPart = entry.split(";")[0]?.trim() ?? "";
+    const eqIdx = firstPart.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const name = firstPart.slice(0, eqIdx).trim();
+    if (name === cookieName) return firstPart.slice(eqIdx + 1).trim();
+  }
+  return undefined;
+}
+
 export async function runTestCase(
   project: Project,
   projects: readonly Project[],
@@ -75,6 +132,8 @@ export async function runTestCase(
       outputs: {},
       errorMessage: "Target element or Server Action was not found.",
       executedNodes: [],
+      executedNodeIds: [],
+      executedEdgeIds: [],
       dbCount: 0,
       totalMs: 0,
     };
@@ -91,17 +150,70 @@ export async function runTestCase(
     };
   }
 
+  let effectiveInputs = testCase.inputs;
+  let effectiveAuthInputs = testCase.authInputs;
+
+  if (testCase.preRequest) {
+    const preSvc = project.elements.find(
+      (el): el is ExposedServiceElement => el.kind === "exposedService" && el.id === testCase.preRequest?.serviceId,
+    );
+    const preOp = preSvc?.operations.find((op) => op.id === testCase.preRequest?.operationId);
+    const preAction = preOp
+      ? project.elements.find((el): el is ServerActionElement => el.kind === "serverAction" && el.id === preOp.actionId)
+      : undefined;
+    if (preAction) {
+      let preCapture: RunCapture = { ok: false, outputs: {}, executedNodes: [], executedNodeIds: [], executedEdgeIds: [] };
+      await runFlow(project, preAction, {
+        onLine: () => {},
+        projects,
+        inputs: testCase.preRequest.inputs,
+        runEntityAction: executors.runEntityAction,
+        runQuery: executors.runQuery,
+        runCrypto: executors.runCrypto,
+        onResult: (res) => {
+          preCapture = res;
+        },
+      });
+      const token = extractCookieValue(preCapture.response?.headers, testCase.preRequest.extractCookie);
+      if (token) {
+        if (testCase.preRequest.assignToAuthPath) {
+          effectiveAuthInputs = setNestedValue(
+            effectiveAuthInputs ?? {},
+            testCase.preRequest.assignToAuthPath.split(".").filter(Boolean),
+            token,
+          );
+        }
+        if (testCase.preRequest.assignToInputPath) {
+          effectiveInputs = setNestedValue(
+            effectiveInputs ?? {},
+            testCase.preRequest.assignToInputPath.split(".").filter(Boolean),
+            token,
+          );
+        }
+      }
+    }
+  }
+
+  const effectiveExecutors =
+    suite.methodology === "whitebox" ? wrapDbExecutors(executors, testCase.dbStub) : executors;
+
   const profiler = new TraceRecorder();
   const logs: RunLine[] = [];
-  let capture: RunCapture = { ok: false, outputs: {}, executedNodes: [] };
+  let capture: RunCapture = {
+    ok: false,
+    outputs: {},
+    executedNodes: [],
+    executedNodeIds: [],
+    executedEdgeIds: [],
+  };
 
   const baseOptions = {
     onLine: (line: RunLine) => logs.push(line),
     projects,
     roleIds: testCase.roleId ? [testCase.roleId] : [],
-    runEntityAction: executors.runEntityAction,
-    runQuery: executors.runQuery,
-    runCrypto: executors.runCrypto,
+    runEntityAction: effectiveExecutors.runEntityAction,
+    runQuery: effectiveExecutors.runQuery,
+    runCrypto: effectiveExecutors.runCrypto,
     profiler,
     onResult: (next: RunCapture) => {
       capture = next;
@@ -121,12 +233,14 @@ export async function runTestCase(
           outputs: {},
           errorMessage: "Auth middleware Server Action is missing.",
           executedNodes: [],
+          executedNodeIds: [],
+          executedEdgeIds: [],
         };
         authBlocked = true;
       } else {
         const authOk = await runFlow(project, authAction, {
           ...baseOptions,
-          inputs: testCase.authInputs,
+          inputs: effectiveAuthInputs,
         });
         if (!authOk) {
           authBlocked = true;
@@ -136,7 +250,7 @@ export async function runTestCase(
     if (!authBlocked) {
       await runFlow(project, action, {
         ...baseOptions,
-        inputs: testCase.inputs,
+        inputs: effectiveInputs,
       });
     }
   } else {
@@ -144,7 +258,7 @@ export async function runTestCase(
     const onCallAction = suite.methodology === "whitebox" ? buildStubHandler(testCase.stubs) : undefined;
     await runFlow(project, action, {
       ...baseOptions,
-      inputs: testCase.inputs,
+      inputs: effectiveInputs,
       ...(onCallAction ? { onCallAction } : {}),
     });
   }
@@ -156,6 +270,8 @@ export async function runTestCase(
     response: capture.response,
     errorMessage: capture.errorMessage,
     executedNodes: capture.executedNodes,
+    executedNodeIds: capture.executedNodeIds,
+    executedEdgeIds: capture.executedEdgeIds,
     dbCount: trace.summary.dbCount,
     totalMs: trace.totalMs,
   };

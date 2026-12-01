@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { computeFlowCoverage } from "@/domain/coverage";
 import { createId, uniqueName } from "@/domain/ids";
 import type {
   AssertionKind,
@@ -241,6 +242,17 @@ export function TestSuiteEditor({ project, element }: { project: Project; elemen
     ? `${handlerContext.operation.httpMethod} ${handlerContext.service.address}${handlerContext.operation.route}`
     : action?.name ?? "Missing target";
 
+  const suiteCoverage = useMemo(() => {
+    if (!isWhitebox || !action || !suiteResult) return null;
+    const nodeIds = new Set<string>();
+    const edgeIds = new Set<string>();
+    for (const c of suiteResult.cases) {
+      for (const nid of c.outcome.executedNodeIds ?? []) nodeIds.add(nid);
+      for (const eid of c.outcome.executedEdgeIds ?? []) edgeIds.add(eid);
+    }
+    return computeFlowCoverage(action, nodeIds, edgeIds);
+  }, [isWhitebox, action, suiteResult]);
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       {/* Header Bar */}
@@ -276,6 +288,25 @@ export function TestSuiteEditor({ project, element }: { project: Project; elemen
         </button>
 
         <div className="ml-auto flex items-center gap-2">
+          {suiteCoverage && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="rounded border bg-muted/20 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                  Nodes <strong className="text-foreground">{suiteCoverage.nodes.pct}%</strong> · Branches <strong className="text-foreground">{suiteCoverage.branches.pct}%</strong>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent className="max-w-xs font-mono text-xs">
+                <div>Nodes: {suiteCoverage.nodes.covered}/{suiteCoverage.nodes.total}</div>
+                <div>Branches: {suiteCoverage.branches.covered}/{suiteCoverage.branches.total}</div>
+                {suiteCoverage.nodes.uncoveredNames.length > 0 && (
+                  <div className="mt-1 text-amber-300">Uncovered nodes: {suiteCoverage.nodes.uncoveredNames.join(", ")}</div>
+                )}
+                {suiteCoverage.branches.uncoveredLabels.length > 0 && (
+                  <div className="text-amber-300">Uncovered branches: {suiteCoverage.branches.uncoveredLabels.join(", ")}</div>
+                )}
+              </TooltipContent>
+            </Tooltip>
+          )}
           {suiteResult && (
             <span
               className={cn(

@@ -763,7 +763,7 @@ const testSuiteRule: Rule = (element, context) => {
     issues.push(warning(element.id, "missing-operation", `${element.name}: target operation no longer exists.`));
   }
   if (element.methodology === "blackbox") {
-    const hasStubs = element.cases.some((c) => (c.stubs?.length ?? 0) > 0);
+    const hasStubs = element.cases.some((c) => (c.stubs?.length ?? 0) > 0 || Boolean(c.dbStub));
     const hasWhiteboxAssertions = element.cases.some((c) => c.assertions.some((a) => BLACKBOX_FORBIDDEN_ASSERTIONS.has(a.kind)));
     if (hasStubs || hasWhiteboxAssertions) {
       issues.push(

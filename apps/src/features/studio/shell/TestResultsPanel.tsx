@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { CheckCircle2, ChevronDown, ChevronRight, Circle, Filter, Loader2, Play, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { computeProjectCoverage } from "@/domain/coverage";
 import type { TestLayer, TestSuiteElement } from "@/domain/model";
 import { formatDurationMs } from "@/domain/profiler";
 import type { Project } from "@/domain/project";
@@ -17,6 +18,12 @@ const LAYER_LABELS: Record<TestLayer, string> = {
   repository: "Repository",
 };
 
+function coverageColor(pct: number): string {
+  if (pct >= 80) return "text-emerald-700 dark:text-emerald-300";
+  if (pct >= 50) return "text-amber-700 dark:text-amber-300";
+  return "text-destructive";
+}
+
 export function TestResultsPanel({ project }: { project: Project }) {
   const projects = useProjectsStore((state) => state.projects);
   const testResults = useStudioStore((state) => state.testResults);
@@ -28,6 +35,7 @@ export function TestResultsPanel({ project }: { project: Project }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 
   const allSuites = useMemo(() => orderedProjectTestSuites(project), [project]);
+  const coverage = useMemo(() => computeProjectCoverage(project, testResults), [project, testResults]);
   const isRunning = runningTestIds.length > 0;
 
   const summary = useMemo(() => {
@@ -119,6 +127,24 @@ export function TestResultsPanel({ project }: { project: Project }) {
         </Button>
 
         <div className="ml-auto flex flex-wrap items-center gap-3 font-mono text-[11px]">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="inline-flex cursor-default items-center gap-2 rounded border bg-muted/20 px-2 py-0.5 text-[10px]">
+                <span className={coverageColor(coverage.targets.pct)}>Targets {coverage.targets.pct}%</span>
+                <span className="text-muted-foreground">·</span>
+                <span className={summary.passed + summary.failed > 0 ? coverageColor(coverage.nodes.pct) : "text-muted-foreground"}>
+                  Nodes {coverage.nodes.pct}%
+                </span>
+                <span className="text-muted-foreground">·</span>
+                <span className={summary.passed + summary.failed > 0 ? coverageColor(coverage.branches.pct) : "text-muted-foreground"}>
+                  Branches {coverage.branches.pct}%
+                </span>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent className="font-mono text-xs">
+              Targets: {coverage.targets.covered}/{coverage.targets.total} · Nodes: {coverage.nodes.covered}/{coverage.nodes.total} · Branches: {coverage.branches.covered}/{coverage.branches.total}
+            </TooltipContent>
+          </Tooltip>
           <span className="text-emerald-700 dark:text-emerald-300">{summary.passed} passed</span>
           {summary.failed > 0 && <span className="font-semibold text-destructive">{summary.failed} failed</span>}
           {summary.pending > 0 && <span className="text-muted-foreground">{summary.pending} pending</span>}
@@ -143,6 +169,7 @@ export function TestResultsPanel({ project }: { project: Project }) {
           const layerPassed = layerSuites.reduce((sum, s) => sum + (testResults[s.id]?.passedCount ?? 0), 0);
           const layerFailed = layerSuites.reduce((sum, s) => sum + (testResults[s.id]?.failedCount ?? 0), 0);
           const layerRan = layerSuites.some((s) => Boolean(testResults[s.id]));
+          const layerCov = coverage.byLayer[layer];
 
           return (
             <div key={layer} className="overflow-hidden rounded-md border bg-card">
@@ -161,6 +188,13 @@ export function TestResultsPanel({ project }: { project: Project }) {
                     {layerPassed}/{layerPassed + layerFailed} passed
                   </span>
                 )}
+                <span className="font-mono text-[10px] text-muted-foreground">
+                  {layer === "handlers"
+                    ? `Targets ${layerCov.targets.pct}%`
+                    : layerRan
+                      ? `Nodes ${layerCov.nodes.pct}% · Branches ${layerCov.branches.pct}%`
+                      : `Targets ${layerCov.targets.pct}%`}
+                </span>
                 <Button
                   variant="ghost"
                   size="icon-xs"
@@ -179,6 +213,7 @@ export function TestResultsPanel({ project }: { project: Project }) {
                   const res = testResults[suite.id];
                   const suiteRunning = runningTestIds.includes(suite.id);
                   const isExpanded = expanded.has(suite.id) || Boolean(res && res.failedCount > 0);
+                  const suiteCov = coverage.bySuiteId[suite.id];
 
                   return (
                     <li key={suite.id}>
@@ -207,6 +242,25 @@ export function TestResultsPanel({ project }: { project: Project }) {
                         >
                           {suite.name}
                         </button>
+                        {suiteCov && suite.methodology === "whitebox" && (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className={cn("rounded px-1.5 py-0.2 text-[10px]", coverageColor(suiteCov.branches.total > 0 ? Math.min(suiteCov.nodes.pct, suiteCov.branches.pct) : suiteCov.nodes.pct))}>
+                                {suiteCov.nodes.pct}% cov
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-xs font-mono text-xs">
+                              <div>Nodes: {suiteCov.nodes.covered}/{suiteCov.nodes.total} ({suiteCov.nodes.pct}%)</div>
+                              <div>Branches: {suiteCov.branches.covered}/{suiteCov.branches.total} ({suiteCov.branches.pct}%)</div>
+                              {suiteCov.nodes.uncoveredNames.length > 0 && (
+                                <div className="mt-1 text-amber-300">Uncovered nodes: {suiteCov.nodes.uncoveredNames.join(", ")}</div>
+                              )}
+                              {suiteCov.branches.uncoveredLabels.length > 0 && (
+                                <div className="text-amber-300">Uncovered branches: {suiteCov.branches.uncoveredLabels.join(", ")}</div>
+                              )}
+                            </TooltipContent>
+                          </Tooltip>
+                        )}
                         <span
                           className={cn(
                             "rounded px-1.5 py-0.2 text-[10px]",

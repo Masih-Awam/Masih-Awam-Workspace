@@ -1,0 +1,192 @@
+import {
+  isFlowElement,
+  type FlowElement,
+  type TestLayer,
+  type TestSuiteElement,
+} from "./model";
+import type { Project } from "./project";
+import type { TestSuiteResult } from "./test-runner";
+
+export const BRANCH_NODE_TYPES = new Set(["if", "switch", "checkRole", "forEach"]);
+
+export interface CoverageMetric {
+  covered: number;
+  total: number;
+  pct: number;
+}
+
+export interface FlowCoverageReport {
+  nodes: CoverageMetric & { uncoveredNames: string[] };
+  branches: CoverageMetric & { uncoveredLabels: string[] };
+}
+
+export interface LayerCoverageReport {
+  layer: TestLayer;
+  targets: CoverageMetric;
+  nodes: CoverageMetric;
+  branches: CoverageMetric;
+}
+
+export interface ProjectCoverageReport {
+  targets: CoverageMetric;
+  nodes: CoverageMetric;
+  branches: CoverageMetric;
+  byLayer: Record<TestLayer, LayerCoverageReport>;
+  bySuiteId: Record<string, FlowCoverageReport>;
+}
+
+function metric(covered: number, total: number): CoverageMetric {
+  if (total <= 0) return { covered: 0, total: 0, pct: 100 };
+  return { covered, total, pct: Math.round((covered / total) * 100) };
+}
+
+/** Computes node & branch coverage for a single flow given the set of executed node & edge IDs. */
+export function computeFlowCoverage(
+  flow: FlowElement,
+  executedNodeIds: ReadonlySet<string>,
+  executedEdgeIds: ReadonlySet<string>,
+): FlowCoverageReport {
+  const uncoveredNames: string[] = [];
+  let nodesCovered = 0;
+  for (const node of flow.nodes) {
+    if (executedNodeIds.has(node.id)) nodesCovered += 1;
+    else uncoveredNames.push(node.name);
+  }
+
+  const branchNodeById = new Map(
+    flow.nodes.filter((n) => BRANCH_NODE_TYPES.has(n.type)).map((n) => [n.id, n]),
+  );
+  const branchEdges = flow.edges.filter((edge) => branchNodeById.has(edge.from));
+  const uncoveredLabels: string[] = [];
+  let branchesCovered = 0;
+  for (const edge of branchEdges) {
+    if (executedEdgeIds.has(edge.id)) {
+      branchesCovered += 1;
+    } else {
+      const source = branchNodeById.get(edge.from);
+      uncoveredLabels.push(`${source?.name ?? edge.from} (${edge.port})`);
+    }
+  }
+
+  return {
+    nodes: { ...metric(nodesCovered, flow.nodes.length), uncoveredNames },
+    branches: { ...metric(branchesCovered, branchEdges.length), uncoveredLabels },
+  };
+}
+
+/** Aggregates target, node, and branch coverage across Handlers, Logic, and Repository. */
+export function computeProjectCoverage(
+  project: Project,
+  testResults: Readonly<Record<string, TestSuiteResult>>,
+): ProjectCoverageReport {
+  const suites = project.elements.filter((e): e is TestSuiteElement => e.kind === "testSuite");
+  const suiteKeys = new Set(suites.map((s) => `${s.layer}:${s.targetId}:${s.operationId ?? ""}`));
+
+  const handlerTargets: { targetId: string; operationId?: string }[] = [];
+  for (const el of project.elements) {
+    if (el.kind === "exposedService") {
+      for (const op of el.operations) {
+        handlerTargets.push({ targetId: el.id, operationId: op.id });
+      }
+    } else if (el.kind === "timer") {
+      handlerTargets.push({ targetId: el.id });
+    }
+  }
+
+  const logicFlows = project.elements.filter(
+    (e): e is FlowElement => e.kind === "serverAction" || (e.kind === "clientAction" && !e.ownerId),
+  );
+  const repoFlows = project.elements.filter(
+    (e): e is FlowElement => e.kind === "repositoryAction" || e.kind === "externalService",
+  );
+
+  // Union executed nodes & edges per target flow across all matching suite results.
+  const executedNodesByFlow = new Map<string, Set<string>>();
+  const executedEdgesByFlow = new Map<string, Set<string>>();
+  const bySuiteId: Record<string, FlowCoverageReport> = {};
+
+  for (const suite of suites) {
+    const res = testResults[suite.id];
+    if (!res) continue;
+    const nodeSet = executedNodesByFlow.get(suite.targetId) ?? new Set<string>();
+    const edgeSet = executedEdgesByFlow.get(suite.targetId) ?? new Set<string>();
+    const suiteNodeSet = new Set<string>();
+    const suiteEdgeSet = new Set<string>();
+
+    for (const c of res.cases) {
+      for (const nid of c.outcome.executedNodeIds ?? []) {
+        nodeSet.add(nid);
+        suiteNodeSet.add(nid);
+      }
+      for (const eid of c.outcome.executedEdgeIds ?? []) {
+        edgeSet.add(eid);
+        suiteEdgeSet.add(eid);
+      }
+    }
+    executedNodesByFlow.set(suite.targetId, nodeSet);
+    executedEdgesByFlow.set(suite.targetId, edgeSet);
+
+    const targetEl = project.elements.find((e) => e.id === suite.targetId);
+    if (isFlowElement(targetEl)) {
+      bySuiteId[suite.id] = computeFlowCoverage(targetEl, suiteNodeSet, suiteEdgeSet);
+    }
+  }
+
+  const computeFlowLayer = (layer: "logic" | "repository", flows: readonly FlowElement[]): LayerCoverageReport => {
+    const coveredTargets = flows.filter((f) => suiteKeys.has(`${layer}:${f.id}:`)).length;
+    let nodesCov = 0;
+    let nodesTot = 0;
+    let branchesCov = 0;
+    let branchesTot = 0;
+    for (const flow of flows) {
+      const cov = computeFlowCoverage(
+        flow,
+        executedNodesByFlow.get(flow.id) ?? new Set<string>(),
+        executedEdgesByFlow.get(flow.id) ?? new Set<string>(),
+      );
+      nodesCov += cov.nodes.covered;
+      nodesTot += cov.nodes.total;
+      branchesCov += cov.branches.covered;
+      branchesTot += cov.branches.total;
+    }
+    return {
+      layer,
+      targets: metric(coveredTargets, flows.length),
+      nodes: metric(nodesCov, nodesTot),
+      branches: metric(branchesCov, branchesTot),
+    };
+  };
+
+  const handlersCovered = handlerTargets.filter((t) =>
+    suiteKeys.has(`handlers:${t.targetId}:${t.operationId ?? ""}`),
+  ).length;
+  const handlersReport: LayerCoverageReport = {
+    layer: "handlers",
+    targets: metric(handlersCovered, handlerTargets.length),
+    nodes: { covered: 0, total: 0, pct: 100 },
+    branches: { covered: 0, total: 0, pct: 100 },
+  };
+  const logicReport = computeFlowLayer("logic", logicFlows);
+  const repoReport = computeFlowLayer("repository", repoFlows);
+
+  return {
+    targets: metric(
+      handlersReport.targets.covered + logicReport.targets.covered + repoReport.targets.covered,
+      handlersReport.targets.total + logicReport.targets.total + repoReport.targets.total,
+    ),
+    nodes: metric(
+      logicReport.nodes.covered + repoReport.nodes.covered,
+      logicReport.nodes.total + repoReport.nodes.total,
+    ),
+    branches: metric(
+      logicReport.branches.covered + repoReport.branches.covered,
+      logicReport.branches.total + repoReport.branches.total,
+    ),
+    byLayer: {
+      handlers: handlersReport,
+      logic: logicReport,
+      repository: repoReport,
+    },
+    bySuiteId,
+  };
+}

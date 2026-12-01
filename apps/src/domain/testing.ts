@@ -24,6 +24,8 @@ export interface TestRunOutcome {
   response?: { status: number; body: unknown; headers: Record<string, string | string[]> };
   errorMessage?: string;
   executedNodes: string[];
+  executedNodeIds?: string[];
+  executedEdgeIds?: string[];
   dbCount: number;
   totalMs: number;
 }

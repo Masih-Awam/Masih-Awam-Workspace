@@ -602,6 +602,22 @@ export interface TestActionStub {
   errorMessage?: string;
 }
 
+export interface TestDbStub {
+  behavior: "return" | "throw";
+  rows?: Record<string, unknown>[];
+  id?: string;
+  errorMessage?: string;
+}
+
+export interface TestPreRequest {
+  serviceId: string;
+  operationId: string;
+  inputs: Record<string, unknown>;
+  extractCookie: string;
+  assignToAuthPath?: string;
+  assignToInputPath?: string;
+}
+
 export interface TestCase {
   id: string;
   name: string;
@@ -609,6 +625,8 @@ export interface TestCase {
   inputs: Record<string, unknown>;
   authInputs?: Record<string, unknown>;
   stubs?: TestActionStub[];
+  dbStub?: TestDbStub;
+  preRequest?: TestPreRequest;
   assertions: TestAssertion[];
 }
 
