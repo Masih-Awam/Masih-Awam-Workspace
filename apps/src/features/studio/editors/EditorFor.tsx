@@ -15,6 +15,10 @@ const SqlQueryEditor = lazy(() =>
   import("./sql/SqlQueryEditor").then((module) => ({ default: module.SqlQueryEditor })),
 );
 
+const TestSuiteEditor = lazy(() =>
+  import("./TestSuiteEditor").then((module) => ({ default: module.TestSuiteEditor })),
+);
+
 const ServerActionEditor = lazy(() =>
   import("./flow/ServerActionEditor").then((module) => ({ default: module.ServerActionEditor })),
 );
@@ -87,6 +91,12 @@ export function EditorFor({ project, element }: { project: Project; element: Mod
       return (
         <Suspense fallback={null}>
           <SqlQueryEditor project={project} element={element} />
+        </Suspense>
+      );
+    case "testSuite":
+      return (
+        <Suspense fallback={null}>
+          <TestSuiteEditor project={project} element={element} />
         </Suspense>
       );
     default:

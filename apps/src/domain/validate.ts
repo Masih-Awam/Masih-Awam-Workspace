@@ -746,6 +746,38 @@ const uiRule: Rule = (element, context) => {
   return issues;
 };
 
+const BLACKBOX_FORBIDDEN_ASSERTIONS = new Set(["nodeExecuted", "nodeNotExecuted", "outputField"]);
+
+const testSuiteRule: Rule = (element, context) => {
+  if (element.kind !== "testSuite") return [];
+  const issues: Issue[] = [];
+  if (!element.name.trim()) {
+    issues.push(error(element.id, "name", "Test suite needs a name."));
+  }
+  const target = context.elements.find((entry) => entry.id === element.targetId);
+  if (!target) {
+    issues.push(warning(element.id, "missing-target", `${element.name}: target element no longer exists.`));
+    return issues;
+  }
+  if (target.kind === "exposedService" && element.operationId && !target.operations.some((op) => op.id === element.operationId)) {
+    issues.push(warning(element.id, "missing-operation", `${element.name}: target operation no longer exists.`));
+  }
+  if (element.methodology === "blackbox") {
+    const hasStubs = element.cases.some((c) => (c.stubs?.length ?? 0) > 0);
+    const hasWhiteboxAssertions = element.cases.some((c) => c.assertions.some((a) => BLACKBOX_FORBIDDEN_ASSERTIONS.has(a.kind)));
+    if (hasStubs || hasWhiteboxAssertions) {
+      issues.push(
+        warning(
+          element.id,
+          "blackbox-violation",
+          `${element.name}: black-box Handler tests should not stub internal calls or inspect internal nodes/outputs.`,
+        ),
+      );
+    }
+  }
+  return issues;
+};
+
 const RULES: readonly Rule[] = [
   attributeRule,
   structureRule,
@@ -755,6 +787,7 @@ const RULES: readonly Rule[] = [
   uiRule,
   timerRule,
   serviceRule,
+  testSuiteRule,
 ];
 
 /** `projects` is every project, so imported tables can be found. A project on its own has no imports to resolve. */
@@ -796,7 +829,9 @@ export function validateProject(
         : element.kind;
     const names = seen.get(scopeKey) ?? new Set<string>();
     seen.set(scopeKey, names);
-    issues.push(...nameIssues(element, ELEMENT_LABELS[element.kind], "name", element.name, names));
+    if (element.kind !== "testSuite") {
+      issues.push(...nameIssues(element, ELEMENT_LABELS[element.kind], "name", element.name, names));
+    }
     for (const rule of RULES) issues.push(...rule(element, context));
   }
 

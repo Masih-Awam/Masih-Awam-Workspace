@@ -19,7 +19,8 @@ export type ElementKind =
   | "block"
   | "uiComponent"
   | "designTokens"
-  | "timer";
+  | "timer"
+  | "testSuite";
 
 /** Why a column is managed by the platform and locked for the user. */
 export type SystemColumn = "softDelete" | "staticStandard" | "audit";
@@ -565,7 +566,59 @@ interface SimpleElement extends Base {
     | "timer"
     | "exposedService"
     | "externalService"
+    | "testSuite"
   >;
+}
+
+export type TestLayer = "handlers" | "logic" | "repository";
+export type TestMethodology = "whitebox" | "blackbox";
+export type AssertionKind =
+  | "httpStatus"
+  | "headerContains"
+  | "bodyField"
+  | "outputField"
+  | "succeeded"
+  | "errorContains"
+  | "nodeExecuted"
+  | "nodeNotExecuted"
+  | "dbQueryCountMax"
+  | "maxDurationMs";
+
+export type AssertionOperator = "eq" | "neq" | "contains" | "gt" | "gte" | "lt" | "lte" | "exists";
+
+export interface TestAssertion {
+  id: string;
+  kind: AssertionKind;
+  target?: string;
+  operator: AssertionOperator;
+  expected: string;
+}
+
+export interface TestActionStub {
+  id: string;
+  calleeId: string;
+  behavior: "return" | "throw";
+  outputs?: Record<string, unknown>;
+  errorMessage?: string;
+}
+
+export interface TestCase {
+  id: string;
+  name: string;
+  roleId?: string;
+  inputs: Record<string, unknown>;
+  authInputs?: Record<string, unknown>;
+  stubs?: TestActionStub[];
+  assertions: TestAssertion[];
+}
+
+export interface TestSuiteElement extends Base {
+  kind: "testSuite";
+  layer: TestLayer;
+  methodology: TestMethodology;
+  targetId: string;
+  operationId?: string;
+  cases: TestCase[];
 }
 
 export type ModelElement =
@@ -584,6 +637,7 @@ export type ModelElement =
   | TimerElement
   | ExposedServiceElement
   | ExternalServiceElement
+  | TestSuiteElement
   | SimpleElement;
 
 export const ELEMENT_LABELS: Record<ElementKind, string> = {
@@ -605,6 +659,7 @@ export const ELEMENT_LABELS: Record<ElementKind, string> = {
   uiComponent: "UI Component",
   designTokens: "Design Tokens",
   timer: "Timer",
+  testSuite: "Test Suite",
 };
 
 export function entitiesOf(elements: readonly ModelElement[]): EntityElement[] {

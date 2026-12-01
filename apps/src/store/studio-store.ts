@@ -1,9 +1,10 @@
 import { create } from "zustand";
 import { DEFAULT_CANVAS_GRID_SIZE, type CanvasGridSize } from "@/domain/canvas-grid";
 import type { StudioTab } from "@/domain/tree";
-import type { ParameterGroup, Viewport } from "@/domain/model";
+import type { ParameterGroup, TestLayer, Viewport } from "@/domain/model";
 import type { TraceReport } from "@/domain/profiler";
 import type { RunLine } from "@/domain/run";
+import type { TestSuiteResult } from "@/domain/test-runner";
 
 export type BottomTab = "truechange" | "debugger" | "publish" | "migrations";
 export type CanvasMode = "pan" | "select";
@@ -89,6 +90,12 @@ interface StudioState {
   closeRunDialog: () => void;
   setLastRunRequest: (req: PendingRunRequest | null) => void;
   rememberDebugInputs: (key: string, values: Record<string, unknown>) => void;
+  sideSubTab: Record<TestLayer, "elements" | "tests">;
+  setSideSubTab: (layer: TestLayer, subTab: "elements" | "tests") => void;
+  testResults: Record<string, TestSuiteResult>;
+  runningTestIds: string[];
+  setTestSuiteResult: (suiteId: string, result: TestSuiteResult) => void;
+  setTestRunning: (suiteId: string, running: boolean) => void;
   showBottom: (tab: BottomTab) => void;
   toggleBottom: () => void;
   setBottomOpen: (open: boolean) => void;
@@ -139,6 +146,9 @@ export const useStudioStore = create<StudioState>()((set) => ({
       pendingRun: null,
       lastRunRequest: null,
       debugInputMemory: {},
+      sideSubTab: { handlers: "elements", logic: "elements", repository: "elements" },
+      testResults: {},
+      runningTestIds: [],
       history: [],
       cursor: -1,
     }),
@@ -241,6 +251,25 @@ export const useStudioStore = create<StudioState>()((set) => ({
   rememberDebugInputs: (key, values) =>
     set((state) => ({
       debugInputMemory: { ...state.debugInputMemory, [key]: values },
+    })),
+  sideSubTab: { handlers: "elements", logic: "elements", repository: "elements" },
+  setSideSubTab: (layer, subTab) =>
+    set((state) => ({
+      sideSubTab: { ...state.sideSubTab, [layer]: subTab },
+    })),
+  testResults: {},
+  runningTestIds: [],
+  setTestSuiteResult: (suiteId, result) =>
+    set((state) => ({
+      testResults: { ...state.testResults, [suiteId]: result },
+    })),
+  setTestRunning: (suiteId, running) =>
+    set((state) => ({
+      runningTestIds: running
+        ? state.runningTestIds.includes(suiteId)
+          ? state.runningTestIds
+          : [...state.runningTestIds, suiteId]
+        : state.runningTestIds.filter((id) => id !== suiteId),
     })),
   showBottom: (bottomTab) => set({ bottomTab, bottomOpen: true }),
   toggleBottom: () => set((state) => ({ bottomOpen: !state.bottomOpen })),

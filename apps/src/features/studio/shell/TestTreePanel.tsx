@@ -1,0 +1,542 @@
+import { useState } from "react";
+import { ChevronRight, FlaskConical, Folder as FolderIcon, FolderOpen, Play, Plus } from "lucide-react";
+import { executeCrypto } from "@/adapters/crypto-executor";
+import { executeEntityAction } from "@/adapters/entity-action-executor";
+import { executeQuery } from "@/adapters/query-executor";
+import { InlineNameInput } from "@/components/inline-name-input";
+import { Button } from "@/components/ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { childFolders, folderOfElement } from "@/domain/folders";
+import type {
+  ClientActionElement,
+  ExposedServiceElement,
+  ExternalServiceElement,
+  ModelElement,
+  RepositoryActionElement,
+  ServerActionElement,
+  TestLayer,
+  TestSuiteElement,
+  TimerElement,
+} from "@/domain/model";
+import type { Project } from "@/domain/project";
+import { runTestSuite } from "@/domain/test-runner";
+import { createSuiteForTarget, layerTestBadge } from "@/domain/testing";
+import type { Issue } from "@/domain/validate";
+import { cn } from "@/lib/utils";
+import { useProjectsStore } from "@/store/projects-store";
+import { useStudioStore } from "@/store/studio-store";
+import { InfoHint } from "./InputFieldsEditor";
+
+function SuiteResultBadge({ suite }: { suite: TestSuiteElement }) {
+  const result = useStudioStore((state) => state.testResults[suite.id]);
+  const running = useStudioStore((state) => state.runningTestIds.includes(suite.id));
+  if (running) {
+    return <span className="ml-auto font-mono text-[10px] text-amber-600 dark:text-amber-400">...</span>;
+  }
+  if (!result) {
+    return <span className="ml-auto font-mono text-[10px] text-muted-foreground">{suite.cases.length}</span>;
+  }
+  const allPassed = result.failedCount === 0;
+  return (
+    <span
+      className={cn(
+        "ml-auto rounded px-1 py-0.2 font-mono text-[10px] font-medium",
+        allPassed
+          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+          : "bg-destructive/15 text-destructive",
+      )}
+    >
+      {result.passedCount}/{result.cases.length}
+    </span>
+  );
+}
+
+export function TestTreePanel({
+  project,
+  layer,
+  issues,
+}: {
+  project: Project;
+  layer: TestLayer;
+  issues: readonly Issue[];
+}) {
+  const projects = useProjectsStore((state) => state.projects);
+  const addTestSuite = useProjectsStore((state) => state.addTestSuite);
+  const renameElement = useProjectsStore((state) => state.renameElement);
+  const deleteElement = useProjectsStore((state) => state.deleteElement);
+  const selectedId = useStudioStore((state) => state.selectedId);
+  const select = useStudioStore((state) => state.select);
+  const openElement = useStudioStore((state) => state.openElement);
+  const closeElement = useStudioStore((state) => state.closeElement);
+  const setTestSuiteResult = useStudioStore((state) => state.setTestSuiteResult);
+  const setTestRunning = useStudioStore((state) => state.setTestRunning);
+
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+
+  const errorIds = new Set(issues.filter((i) => i.severity === "error").map((i) => i.elementId));
+  const suites = project.elements.filter(
+    (entry): entry is TestSuiteElement => entry.kind === "testSuite" && entry.layer === layer,
+  );
+  const userFolders = project.folders ?? [];
+
+  const toggle = (key: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
+  const handleCreateSuite = (targetId: string, operationId?: string) => {
+    const suite = createSuiteForTarget(project, projects, layer, targetId, operationId);
+    const created = addTestSuite(project.id, suite);
+    if (created) openElement(created.id);
+  };
+
+  const handleRunSuites = async (list: readonly TestSuiteElement[]) => {
+    for (const suite of list) {
+      setTestRunning(suite.id, true);
+      try {
+        const result = await runTestSuite(project, projects, suite, {
+          runEntityAction: executeEntityAction,
+          runQuery: executeQuery,
+          runCrypto: executeCrypto,
+        });
+        setTestSuiteResult(suite.id, result);
+      } finally {
+        setTestRunning(suite.id, false);
+      }
+    }
+  };
+
+  const renderSuiteRow = (suite: TestSuiteElement) => {
+    if (renamingId === suite.id) {
+      return (
+        <li key={suite.id} className="flex items-center gap-1.5 px-2 py-0.5">
+          <FlaskConical className="size-3.5 shrink-0 text-muted-foreground" />
+          <InlineNameInput
+            value={suite.name}
+            label={`Rename ${suite.name}`}
+            className="h-6 px-1.5 text-sm"
+            onCommit={(name) => {
+              renameElement(project.id, suite.id, name);
+              setRenamingId(null);
+            }}
+            onCancel={() => setRenamingId(null)}
+          />
+        </li>
+      );
+    }
+    return (
+      <li key={suite.id}>
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <div className="group flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => select(suite.id)}
+                onDoubleClick={() => openElement(suite.id)}
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-xs transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+                  selectedId === suite.id && "bg-accent font-medium",
+                  errorIds.has(suite.id) && "text-destructive",
+                )}
+              >
+                <FlaskConical className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate">{suite.name}</span>
+                <SuiteResultBadge suite={suite} />
+              </button>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Run ${suite.name}`}
+                title="Run test suite"
+                className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                onClick={() => void handleRunSuites([suite])}
+              >
+                <Play className="size-3" />
+              </Button>
+            </div>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem onSelect={() => openElement(suite.id)}>Open</ContextMenuItem>
+            <ContextMenuItem onSelect={() => void handleRunSuites([suite])}>Run</ContextMenuItem>
+            <ContextMenuItem onSelect={() => setRenamingId(suite.id)}>Rename</ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              variant="destructive"
+              onSelect={() => {
+                deleteElement(project.id, suite.id);
+                closeElement(suite.id);
+              }}
+            >
+              Delete
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      </li>
+    );
+  };
+
+  const renderTargetNode = (target: ModelElement) => {
+    const targetSuites = suites.filter((s) => s.targetId === target.id);
+    if (targetSuites.length === 0) {
+      return (
+        <li key={target.id} className="group flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent/50">
+          <span className="min-w-0 flex-1 truncate">{target.name}</span>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Create test for ${target.name}`}
+                onClick={() => handleCreateSuite(target.id)}
+              >
+                <Plus className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>New test suite for {target.name}</TooltipContent>
+          </Tooltip>
+        </li>
+      );
+    }
+    return (
+      <li key={target.id} className="space-y-0.5">
+        <div className="flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate">{target.name}</span>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Add test suite for ${target.name}`}
+                onClick={() => handleCreateSuite(target.id)}
+              >
+                <Plus className="size-3" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Add test suite</TooltipContent>
+          </Tooltip>
+        </div>
+        <ul className="ml-2 border-l pl-1">
+          {targetSuites.map((suite) => renderSuiteRow(suite))}
+        </ul>
+      </li>
+    );
+  };
+
+  const renderMirroredScope = (
+    sectionKey: string,
+    title: string,
+    scope: string,
+    targets: readonly ModelElement[],
+  ) => {
+    const isExpanded = !collapsed.has(sectionKey);
+    const targetIds = new Set(targets.map((t) => t.id));
+    const sectionSuites = suites.filter((s) => targetIds.has(s.targetId));
+
+    const collectFolderSuites = (folderId: string): TestSuiteElement[] => {
+      const directTargets = new Set(
+        targets.filter((t) => folderOfElement(userFolders, t, scope) === folderId).map((t) => t.id),
+      );
+      const nested = childFolders(userFolders, scope, folderId).flatMap((child) => collectFolderSuites(child.id));
+      return [...suites.filter((s) => directTargets.has(s.targetId)), ...nested];
+    };
+
+    const renderFolder = (folderId: string | undefined) => {
+      const foldersHere = childFolders(userFolders, scope, folderId);
+      const targetsHere = targets.filter((t) => folderOfElement(userFolders, t, scope) === folderId);
+      return (
+        <>
+          {foldersHere.map((folder) => {
+            const folderExpanded = !collapsed.has(`f:${folder.id}`);
+            const folderSuites = collectFolderSuites(folder.id);
+            return (
+              <li key={folder.id}>
+                <div className="group flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-expanded={folderExpanded}
+                    onClick={() => toggle(`f:${folder.id}`)}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                  >
+                    {folderExpanded ? (
+                      <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className="truncate">{folder.name}</span>
+                  </button>
+                  {folderSuites.length > 0 && (
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Run all tests in ${folder.name}`}
+                      title={`Run ${folderSuites.length} suite(s)`}
+                      onClick={() => void handleRunSuites(folderSuites)}
+                    >
+                      <Play className="size-3" />
+                    </Button>
+                  )}
+                </div>
+                {folderExpanded && (
+                  <ul className="ml-3 border-l pl-1">
+                    {renderFolder(folder.id)}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+          {targetsHere.map((target) => renderTargetNode(target))}
+        </>
+      );
+    };
+
+    return (
+      <li key={sectionKey} className="mb-1">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-expanded={isExpanded}
+            onClick={() => toggle(sectionKey)}
+            className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", isExpanded && "rotate-90")} />
+            <span className="truncate">{title}</span>
+          </button>
+          {sectionSuites.length > 0 && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={`Run all ${title}`}
+              title={`Run all ${sectionSuites.length} suite(s)`}
+              onClick={() => void handleRunSuites(sectionSuites)}
+            >
+              <Play className="size-3" />
+            </Button>
+          )}
+        </div>
+        {isExpanded && (
+          <ul className="ml-3 border-l pl-1">
+            {targets.length === 0 ? (
+              <li className="px-2 py-1 text-xs text-muted-foreground">No items yet.</li>
+            ) : (
+              renderFolder(undefined)
+            )}
+          </ul>
+        )}
+      </li>
+    );
+  };
+
+  const renderHandlersTree = () => {
+    const services = project.elements.filter(
+      (e): e is ExposedServiceElement => e.kind === "exposedService",
+    );
+    const timers = project.elements.filter(
+      (e): e is TimerElement => e.kind === "timer",
+    );
+    const serviceSuites = suites.filter((s) => services.some((svc) => svc.id === s.targetId));
+    const timerSuites = suites.filter((s) => timers.some((t) => t.id === s.targetId));
+
+    return (
+      <>
+        <li className="mb-1">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-expanded={!collapsed.has("e2e-services")}
+              onClick={() => toggle("e2e-services")}
+              className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", !collapsed.has("e2e-services") && "rotate-90")} />
+              <span className="truncate">Exposed Services</span>
+            </button>
+            {serviceSuites.length > 0 && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Run all service E2E tests"
+                title={`Run ${serviceSuites.length} suite(s)`}
+                onClick={() => void handleRunSuites(serviceSuites)}
+              >
+                <Play className="size-3" />
+              </Button>
+            )}
+          </div>
+          {!collapsed.has("e2e-services") && (
+            <ul className="ml-3 border-l pl-1">
+              {services.length === 0 ? (
+                <li className="px-2 py-1 text-xs text-muted-foreground">No Exposed Services yet.</li>
+              ) : (
+                services.map((service) => {
+                  const svcExpanded = !collapsed.has(`svc:${service.id}`);
+                  const svcSuites = suites.filter((s) => s.targetId === service.id);
+                  return (
+                    <li key={service.id}>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-expanded={svcExpanded}
+                          onClick={() => toggle(`svc:${service.id}`)}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                        >
+                          {svcExpanded ? (
+                            <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
+                          ) : (
+                            <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                          )}
+                          <span className="truncate">{service.name}</span>
+                        </button>
+                        {svcSuites.length > 0 && (
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={`Run all tests for ${service.name}`}
+                            onClick={() => void handleRunSuites(svcSuites)}
+                          >
+                            <Play className="size-3" />
+                          </Button>
+                        )}
+                      </div>
+                      {svcExpanded && (
+                        <ul className="ml-3 border-l pl-1">
+                          {service.operations.map((op) => {
+                            const opSuites = svcSuites.filter((s) => s.operationId === op.id);
+                            return (
+                              <li key={op.id} className="space-y-0.5">
+                                <div className="flex items-center gap-1 px-2 py-0.5 text-[11px] text-muted-foreground">
+                                  <span className="font-mono text-[10px] font-semibold">{op.httpMethod}</span>
+                                  <span className="min-w-0 flex-1 truncate font-mono">{op.route}</span>
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <Button
+                                        variant="ghost"
+                                        size="icon-xs"
+                                        aria-label={`Add E2E test for ${op.name}`}
+                                        onClick={() => handleCreateSuite(service.id, op.id)}
+                                      >
+                                        <Plus className="size-3" />
+                                      </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent>New E2E test for {op.name}</TooltipContent>
+                                  </Tooltip>
+                                </div>
+                                {opSuites.length > 0 && (
+                                  <ul className="ml-2 border-l pl-1">
+                                    {opSuites.map((suite) => renderSuiteRow(suite))}
+                                  </ul>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })
+              )}
+            </ul>
+          )}
+        </li>
+
+        {timers.length > 0 && (
+          <li className="mb-1">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-expanded={!collapsed.has("e2e-timers")}
+                onClick={() => toggle("e2e-timers")}
+                className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", !collapsed.has("e2e-timers") && "rotate-90")} />
+                <span className="truncate">Timers</span>
+              </button>
+              {timerSuites.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Run all Timer tests"
+                  onClick={() => void handleRunSuites(timerSuites)}
+                >
+                  <Play className="size-3" />
+                </Button>
+              )}
+            </div>
+            {!collapsed.has("e2e-timers") && (
+              <ul className="ml-3 border-l pl-1">
+                {timers.map((timer) => renderTargetNode(timer))}
+              </ul>
+            )}
+          </li>
+        )}
+      </>
+    );
+  };
+
+  const methodologyHint =
+    layer === "handlers"
+      ? "Black-box E2E tests verify HTTP contracts (auth, status, headers, body) without mocking internal actions."
+      : layer === "logic"
+        ? "White-box unit tests run Server/Client Actions with optional dependency mocks and node coverage checks."
+        : "White-box integration tests verify Repository queries, outputs, N+1 query budgets, and branch execution.";
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="mx-2 mb-1.5 flex items-center justify-between gap-2 rounded border bg-muted/20 px-2 py-1">
+        <span className="font-mono text-[10px] font-medium text-muted-foreground">
+          {layerTestBadge(layer)}
+        </span>
+        <InfoHint text={methodologyHint} />
+      </div>
+      <ScrollArea className="min-h-0 flex-1">
+        <ul className="px-2 pb-2">
+          {layer === "logic" && (
+            <>
+              {(project.kind === "backend" || project.kind === "fullstack") &&
+                renderMirroredScope(
+                  "sa-tests",
+                  "Server Actions",
+                  "server-actions",
+                  project.elements.filter((e): e is ServerActionElement => e.kind === "serverAction"),
+                )}
+              {(project.kind === "frontend" || project.kind === "fullstack") &&
+                renderMirroredScope(
+                  "ca-tests",
+                  "Client Actions",
+                  "client-actions",
+                  project.elements.filter((e): e is ClientActionElement => e.kind === "clientAction" && !e.ownerId),
+                )}
+            </>
+          )}
+          {layer === "repository" && (
+            <>
+              {renderMirroredScope(
+                "ra-tests",
+                "Repository Actions",
+                "repository-actions",
+                project.elements.filter((e): e is RepositoryActionElement => e.kind === "repositoryAction"),
+              )}
+              {renderMirroredScope(
+                "ext-tests",
+                "External Services",
+                "external-services",
+                project.elements.filter((e): e is ExternalServiceElement => e.kind === "externalService"),
+              )}
+            </>
+          )}
+          {layer === "handlers" && renderHandlersTree()}
+        </ul>
+      </ScrollArea>
+    </div>
+  );
+}

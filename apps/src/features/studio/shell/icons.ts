@@ -4,6 +4,7 @@ import {
   Blocks,
   Braces,
   Component,
+  FlaskConical,
   Palette,
   CloudDownload,
   CloudUpload,
@@ -40,4 +41,5 @@ export const ELEMENT_ICONS: Record<ElementKind, LucideIcon> = {
   uiComponent: Component,
   designTokens: Palette,
   timer: Timer,
+  testSuite: FlaskConical,
 };

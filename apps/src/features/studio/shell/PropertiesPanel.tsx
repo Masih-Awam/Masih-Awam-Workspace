@@ -112,6 +112,19 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
             <Row label="Id">
               <ReadOnly mono>{element.id}</ReadOnly>
             </Row>
+            {element.kind === "testSuite" && (
+              <>
+                <Row label="Layer">
+                  <ReadOnly>{element.layer}</ReadOnly>
+                </Row>
+                <Row label="Methodology">
+                  <ReadOnly>{element.methodology === "blackbox" ? "Black-box (E2E)" : "White-box"}</ReadOnly>
+                </Row>
+                <Row label="Cases">
+                  <ReadOnly mono>{String(element.cases.length)}</ReadOnly>
+                </Row>
+              </>
+            )}
             {isUiElement(element) && (
               <Tabs defaultValue="settings" className="gap-0 pb-2">
                 <div className="p-2">

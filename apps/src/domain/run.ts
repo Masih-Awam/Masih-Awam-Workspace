@@ -96,6 +96,14 @@ export interface RunLine {
   slow?: "warn" | "critical";
 }
 
+export interface RunCapture {
+  ok: boolean;
+  outputs: Record<string, unknown>;
+  response?: { status: number; body: unknown; headers: Record<string, string | string[]> };
+  errorMessage?: string;
+  executedNodes: string[];
+}
+
 export interface RunOptions {
   onLine: (line: RunLine) => void;
   /** For a service run on its own: the operation to call. The first one when left out. */
@@ -124,6 +132,13 @@ export interface RunOptions {
   parentSpanId?: string | null;
   /** Optional caller-supplied input values keyed by input parameter name, used for test cases. */
   inputs?: ReadonlyMap<string, unknown> | Record<string, unknown>;
+  /** Optional stub hook for white-box unit tests to mock calls to other actions. */
+  onCallAction?: (
+    callee: FlowElement,
+    inputs: ReadonlyMap<string, unknown>,
+  ) => Promise<{ handled: true; outputs: Record<string, unknown> } | { handled: false }>;
+  /** Optional structured capture callback invoked when runFlow finishes. */
+  onResult?: (capture: RunCapture) => void;
 }
 
 class SimulatedResponse extends Error {
@@ -377,6 +392,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args));
   let steps = 0;
   let informationalSent = false;
+  const executedNodes: string[] = [];
   /** Runs queued by Run Later, and how long into the run the simulated clock is. Nothing waits: the clock jumps. */
   interface ScheduledRun { action: ServerActionElement; inputs: ReadonlyMap<string, unknown>; attempt: number; max: number; at: number }
   const scheduled: ScheduledRun[] = [];
@@ -647,6 +663,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
         if (!node) return "open";
         if (node.type !== "exceptionHandler" && !(handlingException && node.type === "raiseException") && ++steps > MAX_STEPS) throw new RunError("The flow ran more than 2000 steps, so it was stopped. Is there a loop that never ends?");
         if (options.signal?.aborted) throw new RunError("Stopped.");
+        if (depth === 0 && !executedNodes.includes(node.name)) executedNodes.push(node.name);
         emit("step", `${node.name}`, depth);
         let next: string | undefined;
         const nodeKind: SpanKind =
@@ -954,9 +971,23 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
           case "runRepositoryAction": {
             const callee = project.elements.find((entry) => entry.id === node.props.actionId);
             if (callee?.kind !== "serverAction" && callee?.kind !== "repositoryAction" && callee?.kind !== "clientAction") throw new RunError(`${node.name} has no action to run.`);
-            emit("info", `Running ${callee.name}`, depth);
-            const done = await runAction(callee, depth + 1, { inputs: inputsFor(node, callee) }, span, nodeProfileId ?? loopParentId);
-            takeOutputs(node, callee, done.scope);
+            const callInputs = inputsFor(node, callee);
+            const stubbed = options.onCallAction ? await withContext(node, () => options.onCallAction!(callee, callInputs)) : { handled: false as const };
+            if (stubbed.handled) {
+              emit("info", `Stubbed ${callee.name}`, depth);
+              const stubScope = new Map<string, unknown>();
+              for (const output of callee.outputs) {
+                const raw = Object.prototype.hasOwnProperty.call(stubbed.outputs, output.name)
+                  ? stubbed.outputs[output.name]
+                  : defaultOf(output, structures);
+                stubScope.set(output.name, fromJson(raw, output, structures));
+              }
+              takeOutputs(node, callee, stubScope);
+            } else {
+              emit("info", `Running ${callee.name}`, depth);
+              const done = await runAction(callee, depth + 1, { inputs: callInputs }, span, nodeProfileId ?? loopParentId);
+              takeOutputs(node, callee, done.scope);
+            }
             next = target(node, "out");
             break;
           }
@@ -1371,16 +1402,29 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       return false;
     }
     emit("info", `Running ${action.name}${operation ? `.${operation.name}` : ""}`, 0);
-    await runAction(action, 0, binding, root);
+    const { scope: topScope } = await runAction(action, 0, binding, root);
+    const capturedOutputs = Object.fromEntries(action.outputs.map((output) => [output.name, topScope.get(output.name)]));
     if (informationalSent) emit("response", "HTTP 200 OK", 0, JSON.stringify({ headers: {} }, null, 2));
     emit("info", `${action.name} finished.`, 0);
     await runScheduled(root);
+    options.onResult?.({
+      ok: true,
+      outputs: capturedOutputs,
+      ...(informationalSent ? { response: { status: 200, body: undefined, headers: {} } } : {}),
+      executedNodes,
+    });
     return true;
   } catch (error) {
     if (error instanceof SimulatedResponse) {
       outcome = { attributes: { "mawam.flow.response.status_code": error.status } };
       emit("response", `HTTP ${error.status} ${HTTP_STATUSES[error.status]}`, 0, JSON.stringify({ headers: error.headers, ...(error.body !== undefined ? { body: error.body } : {}) }, null, 2));
       if (!error.failed) await runScheduled(root);
+      options.onResult?.({
+        ok: !error.failed,
+        outputs: {},
+        response: { status: error.status, body: error.body, headers: error.headers },
+        executedNodes,
+      });
       return !error.failed;
     }
     let original = error;
@@ -1393,7 +1437,17 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       emit("response", `HTTP ${status} ${title}`, 0, JSON.stringify({ headers: { "Content-Type": "application/problem+json" }, body: { type: "about:blank", title, status } }, null, 2));
     }
     if (!options.signal?.aborted) recordFailure(original, responseStatus);
-    emit("error", original instanceof Error ? original.message : String(original), 0);
+    const errMsg = original instanceof Error ? original.message : String(original);
+    emit("error", errMsg, 0);
+    options.onResult?.({
+      ok: false,
+      outputs: {},
+      ...(responseStatus !== undefined
+        ? { response: { status: responseStatus, body: { type: "about:blank", title: HTTP_STATUSES[responseStatus] ?? "Server Error", status: responseStatus }, headers: { "Content-Type": "application/problem+json" } } }
+        : {}),
+      errorMessage: errMsg,
+      executedNodes,
+    });
     return false;
   } finally {
     root?.end(outcome);

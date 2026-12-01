@@ -76,6 +76,15 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
     cron: "",
     timeoutMinutes: 20,
   }),
+  testSuite: (id, name) => ({
+    id,
+    name,
+    kind: "testSuite",
+    layer: "logic",
+    methodology: "whitebox",
+    targetId: "",
+    cases: [],
+  }),
 };
 
 /** A component of one kind of widget, starting with that widget's own look and settings. */

@@ -14,7 +14,7 @@ import {
   type ElementVariant,
   type NewProjectInput,
 } from "@/domain/factories";
-import type { ElementKind, ModelElement } from "@/domain/model";
+import type { ElementKind, ModelElement, TestSuiteElement } from "@/domain/model";
 import { entitySchema, projectSchemas, redactConnection, supportsSchemas, validateSchemaName, type DbConnection } from "@/domain/database";
 import type { Project, ServiceImport, TableImport } from "@/domain/project";
 import { addFolder, moveElement, moveImport, removeFolder, renameFolder, type ProjectFolder } from "@/domain/folders";
@@ -55,6 +55,7 @@ interface ProjectsState {
   removeServiceImport: (projectId: string, service: ServiceImport) => string[];
   /** `folderId` puts the new element straight into a folder of its section. */
   addElement: (projectId: string, kind: ElementKind, variant?: ElementVariant, folderId?: string, schema?: string) => ModelElement | null;
+  addTestSuite: (projectId: string, suite: TestSuiteElement) => TestSuiteElement | null;
   addSchema: (projectId: string, name: string) => string | null;
   renameSchema: (projectId: string, oldName: string, newName: string) => string | null;
   deleteSchema: (projectId: string, name: string) => string[];
@@ -300,6 +301,12 @@ export const useProjectsStore = create<ProjectsState>()(
         }
         set((state) => edit(state, projectId, (p) => ({ ...p, elements: [...p.elements, element] })));
         return element;
+      },
+      addTestSuite: (projectId, suite) => {
+        const project = get().projects.find((p) => p.id === projectId);
+        if (!project) return null;
+        set((state) => edit(state, projectId, (p) => ({ ...p, elements: [...p.elements, suite] })));
+        return suite;
       },
       addSchema: (projectId, name) => {
         const project = get().projects.find((p) => p.id === projectId);
