@@ -602,7 +602,8 @@ function RunInputsDialogContent({
             </Button>
           </div>
 
-          <DialogBody className="space-y-5 py-4">
+          <DialogBody>
+            <div className="space-y-5">
             {hasAuthInputs && authAction && (
               <section className="space-y-3">
                 <div className="flex items-center justify-between gap-2 border-b pb-1.5">
@@ -685,6 +686,7 @@ function RunInputsDialogContent({
                 <span>{error}</span>
               </div>
             )}
+            </div>
           </DialogBody>
 
           <DialogFooter className="items-center border-t px-6 py-4">

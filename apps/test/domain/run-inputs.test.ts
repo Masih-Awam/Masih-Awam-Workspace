@@ -10,6 +10,7 @@ import {
   stripSensitiveValues,
 } from "../../src/domain/run-inputs";
 import { runFlow, type QueryExecutionRequest, type RunLine } from "../../src/domain/run";
+import { defaultAuth } from "../../src/domain/services";
 import type {
   ExposedServiceElement,
   RepositoryActionElement,
@@ -158,7 +159,7 @@ describe("run-inputs helpers", () => {
     const service: ExposedServiceElement = {
       ...(buildElement("exposedService", "ItemsAPI") as ExposedServiceElement),
       id: "svc-items",
-      auth: { type: "action", authActionId: authAction.id, secrets: {} },
+      auth: { ...defaultAuth(), type: "action", authActionId: authAction.id },
       operations: [protectedOp, anonymousOp],
     };
     project.elements.push(authAction, publicAction, actionWithInputs, service);
