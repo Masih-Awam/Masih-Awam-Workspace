@@ -92,7 +92,7 @@ describe("white-box unit, repository integration, and black-box E2E execution", 
           name: "FetchAcc",
           x: 0,
           y: 100,
-          props: { actionId: repo.id, "in:ri-1": "Email", "out:ro-1": "IsAdmin" },
+          props: { actionId: repo.id, "in:ri-1": "Email", "out:ro-1": "so-1" },
           assignments: [],
         },
         {
