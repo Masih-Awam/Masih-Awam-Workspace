@@ -36,6 +36,7 @@ jobs:
 
   test-backend:
     name: Backend Fast Check
+    needs: [test-frontend]
     runs-on: ubuntu-latest
     defaults:
       run:

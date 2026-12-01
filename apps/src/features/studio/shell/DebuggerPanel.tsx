@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Activity, Clock, Database, Play, ScrollText, SlidersHorizontal, Square, TriangleAlert, Zap } from "lucide-react";
+import { Activity, Clock, Database, Play, ScrollText, SlidersHorizontal, Square, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isFlowElement, isUiElement, type ExposedServiceElement, type FlowElement, type ServiceOperation, type UiElement } from "@/domain/model";
 import { classifyDuration, formatDurationMs, type SpanKind } from "@/domain/profiler";
 import type { Project } from "@/domain/project";
@@ -48,6 +49,7 @@ export function DebuggerPanel({ project, showRun = false }: { project: Project; 
   const active = project.elements.find((element) => element.id === activeId);
   const runnable = isFlowElement(active) || isUiElement(active) ? active : null;
   const [view, setView] = useState<"logs" | "waterfall">("logs");
+  const [highlightedSpanId, setHighlightedSpanId] = useState<string | null>(null);
 
   const lastRunTarget = (() => {
     if (!lastRunRequest || lastRunRequest.projectId !== project.id) return null;
@@ -199,51 +201,73 @@ export function DebuggerPanel({ project, showRun = false }: { project: Project; 
           {running ? "Collecting trace spans..." : "Nothing has run yet. Run any Handler, Server Action, or Repository Action to inspect its execution waterfall."}
         </p>
       ) : (
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <div className="rounded-md border bg-muted/20 px-2.5 py-1.5">
-              <div className="text-[11px] text-muted-foreground">Total Time</div>
-              <div className="font-mono text-sm font-semibold">{formatDurationMs(trace.totalMs)}</div>
-            </div>
-            <div className="rounded-md border bg-muted/20 px-2.5 py-1.5">
-              <div className="text-[11px] text-muted-foreground">Database ({trace.summary.dbCount} queries)</div>
-              <div className="font-mono text-sm font-semibold">
-                {formatDurationMs(trace.summary.dbMs)} <span className="text-xs font-normal text-muted-foreground">({trace.summary.dbPct}%)</span>
-              </div>
-            </div>
-            <div className="rounded-md border bg-muted/20 px-2.5 py-1.5">
-              <div className="text-[11px] text-muted-foreground">Crypto / HTTP</div>
-              <div className="font-mono text-sm font-semibold">
-                {formatDurationMs(trace.summary.cryptoMs)} <span className="text-xs font-normal text-muted-foreground">/ {formatDurationMs(trace.summary.httpMs)}</span>
-              </div>
-            </div>
-            <div className="rounded-md border bg-muted/20 px-2.5 py-1.5">
-              <div className="text-[11px] text-muted-foreground">Steps / Findings</div>
-              <div className="font-mono text-sm font-semibold">
-                {trace.summary.stepCount} <span className="text-xs font-normal text-muted-foreground">/ {trace.findings.length}</span>
-              </div>
-            </div>
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-1 pb-2 font-mono text-[11px] text-muted-foreground">
+            <span>
+              Total <strong className="font-semibold text-foreground">{formatDurationMs(trace.totalMs)}</strong>
+            </span>
+            <span>
+              DB <strong className="font-semibold text-foreground">{trace.summary.dbCount}</strong> ({formatDurationMs(trace.summary.dbMs)}, {trace.summary.dbPct}%)
+            </span>
+            <span>
+              Crypto <strong className="font-semibold text-foreground">{formatDurationMs(trace.summary.cryptoMs)}</strong>
+            </span>
+            <span>
+              HTTP <strong className="font-semibold text-foreground">{formatDurationMs(trace.summary.httpMs)}</strong>
+            </span>
+            <span>
+              Steps <strong className="font-semibold text-foreground">{trace.summary.stepCount}</strong>
+            </span>
           </div>
 
           {trace.findings.length > 0 && (
-            <div className="space-y-1.5" aria-label="Performance findings">
-              {trace.findings.map((finding, idx) => (
-                <div
-                  key={`${finding.kind}-${idx}`}
-                  className={cn(
-                    "flex items-start gap-2 rounded-md border px-2.5 py-2 text-xs",
-                    finding.severity === "critical"
-                      ? "border-destructive/40 bg-destructive/10 text-destructive"
-                      : "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-                  )}
-                >
-                  {finding.kind === "bottleneck" ? <Zap className="mt-0.5 size-3.5 shrink-0" /> : <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />}
-                  <div className="min-w-0">
-                    <div className="font-medium">{finding.title}</div>
-                    <div className="text-[11px] opacity-85">{finding.detail}</div>
-                  </div>
-                </div>
-              ))}
+            <div className="divide-y rounded-md border bg-card" aria-label="Performance findings">
+              {trace.findings.map((finding, idx) => {
+                const tag =
+                  finding.kind === "bottleneck"
+                    ? "BOTTLENECK"
+                    : finding.kind === "n_plus_one"
+                      ? "N+1"
+                      : finding.kind === "hot_loop"
+                        ? "HOT LOOP"
+                        : "SLOW QUERY";
+                const metric =
+                  finding.durationMs !== undefined
+                    ? formatDurationMs(finding.durationMs)
+                    : finding.count !== undefined
+                      ? `×${finding.count}`
+                      : null;
+                return (
+                  <Tooltip key={`${finding.kind}-${idx}`}>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!finding.spanId) return;
+                          setHighlightedSpanId((prev) => (prev === finding.spanId ? null : finding.spanId ?? null));
+                        }}
+                        className={cn(
+                          "flex w-full items-center gap-2 border-l-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                          finding.severity === "critical" ? "border-l-destructive" : "border-l-amber-500",
+                          finding.spanId && highlightedSpanId === finding.spanId && "bg-muted/50",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "size-1.5 shrink-0 rounded-full",
+                            finding.severity === "critical" ? "bg-destructive" : "bg-amber-500",
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span className="shrink-0 font-mono text-[10px] font-medium text-muted-foreground">{tag}</span>
+                        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{finding.title}</span>
+                        {metric && <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{metric}</span>}
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-xs">{finding.detail}</TooltipContent>
+                  </Tooltip>
+                );
+              })}
             </div>
           )}
 
@@ -264,6 +288,7 @@ export function DebuggerPanel({ project, showRun = false }: { project: Project; 
                 const style = KIND_BADGE[span.kind];
                 const sev = span.kind === "db" ? classifyDuration(effectiveMs) : "fast";
                 const isBottleneck = trace.bottleneckSpanId === span.id;
+                const isHighlighted = highlightedSpanId === span.id;
                 const barClass =
                   span.status === "error" || sev === "critical"
                     ? "bg-destructive"
@@ -272,17 +297,33 @@ export function DebuggerPanel({ project, showRun = false }: { project: Project; 
                       : style.bar;
 
                 return (
-                  <li key={span.id} className="grid grid-cols-[minmax(180px,1.5fr)_minmax(120px,1.2fr)_72px_52px] items-center gap-2 px-2.5 py-1.5 hover:bg-muted/20">
+                  <li
+                    key={span.id}
+                    className={cn(
+                      "grid grid-cols-[minmax(180px,1.5fr)_minmax(120px,1.2fr)_72px_52px] items-center gap-2 border-l-2 border-l-transparent px-2.5 py-1 hover:bg-muted/20",
+                      span.status === "error" && "border-l-destructive",
+                      span.status !== "error" && (isBottleneck || sev === "warn") && "border-l-amber-500",
+                      isHighlighted && "bg-accent/50",
+                    )}
+                  >
                     <div className="flex min-w-0 items-center gap-1.5" style={{ paddingLeft: `${Math.min(span.depth, 6) * 12}px` }}>
                       <span className={cn("shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold", style.badge)}>{style.label}</span>
                       <span className={cn("truncate font-sans text-xs font-medium", span.status === "error" && "text-destructive")} title={span.detail || span.name}>
                         {span.name}
                       </span>
+                      {span.status === "error" && (
+                        <span className="shrink-0 rounded bg-destructive/15 px-1 py-0.2 text-[9px] font-medium text-destructive">Err</span>
+                      )}
+                      {sev === "warn" || sev === "critical" ? (
+                        <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.2 text-[9px] font-medium text-amber-700 dark:text-amber-300">Slow</span>
+                      ) : isBottleneck ? (
+                        <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.2 text-[9px] font-medium text-amber-700 dark:text-amber-300">Peak</span>
+                      ) : null}
                       {span.iterations !== undefined && (
                         <span className="shrink-0 text-[10px] text-muted-foreground">×{span.iterations}</span>
                       )}
                     </div>
-                    <div className="relative h-2.5 w-full overflow-hidden rounded-sm bg-muted/50">
+                    <div className="relative h-1.5 w-full overflow-hidden rounded-sm bg-muted/40">
                       <div
                         className={cn("absolute top-0 bottom-0 rounded-sm", barClass)}
                         style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
