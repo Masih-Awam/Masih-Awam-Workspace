@@ -350,6 +350,20 @@ function setField(target: Record<string, unknown>, path: string, value: unknown)
   at[key] = value;
 }
 
+function toInputMap(
+  inputs: ReadonlyMap<string, unknown> | Record<string, unknown> | undefined,
+): ReadonlyMap<string, unknown> | undefined {
+  if (!inputs) return undefined;
+  if (inputs instanceof Map) return inputs as ReadonlyMap<string, unknown>;
+  if (
+    typeof (inputs as ReadonlyMap<string, unknown>).forEach === "function" &&
+    typeof (inputs as ReadonlyMap<string, unknown>).has === "function"
+  ) {
+    return inputs as ReadonlyMap<string, unknown>;
+  }
+  return new Map(Object.entries(inputs as Record<string, unknown>));
+}
+
 /**
  * Runs a flow from Start to End, the way the published backend would, and says what happens on the way.
  * REST and HTTP Stream calls are made for real from the browser; nothing here reaches a database. Resolves
@@ -1318,10 +1332,8 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     ? action.operations.find((entry) => entry.id === options.operationId) ?? action.operations[0]
     : undefined;
   const initialInputs = new Map<string, unknown>();
-  if (options.inputs && action.inputs.length > 0) {
-    const rawInputs = options.inputs instanceof Map
-      ? options.inputs
-      : new Map(Object.entries(options.inputs));
+  const rawInputs = toInputMap(options.inputs);
+  if (rawInputs && action.inputs.length > 0) {
     for (const param of action.inputs) {
       if (rawInputs.has(param.name)) {
         initialInputs.set(param.name, fromJson(rawInputs.get(param.name), param, structures));
@@ -1397,11 +1409,9 @@ const LIFECYCLE_ORDER: readonly LifecycleEvent[] = ["onInitialize", "onAfterFetc
  */
 export async function runLifecycle(project: Project, owner: UiElement, options: RunOptions): Promise<boolean> {
   const state = options.state ?? new Map<string, unknown>();
-  if (options.inputs && owner.inputs.length > 0) {
+  const rawInputs = toInputMap(options.inputs);
+  if (rawInputs && owner.inputs.length > 0) {
     const structures = structuresFor(project, options.projects ?? [project]);
-    const rawInputs = options.inputs instanceof Map
-      ? options.inputs
-      : new Map(Object.entries(options.inputs));
     for (const param of owner.inputs) {
       if (rawInputs.has(param.name)) {
         state.set(param.id, fromJson(rawInputs.get(param.name), param, structures));
