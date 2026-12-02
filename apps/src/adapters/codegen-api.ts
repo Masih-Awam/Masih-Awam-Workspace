@@ -1,0 +1,166 @@
+export interface ToolchainItem {
+  stack: string;
+  name: string;
+  bundled: string;
+  installed?: string;
+  tools: string[];
+}
+
+export interface CodegenStep {
+  name: string;
+  ok: boolean;
+  durationMs: number;
+  output?: string;
+}
+
+export interface CodegenFile {
+  path: string;
+  content: string;
+}
+
+export interface CodegenSyncMove {
+  from: string;
+  to: string;
+}
+
+export interface CodegenSyncReport {
+  added: string[];
+  modified: string[];
+  moved: CodegenSyncMove[];
+  deleted: string[];
+  unchanged: number;
+}
+
+export interface CodegenArtifact {
+  ok: boolean;
+  stack: string;
+  framework: string;
+  steps: CodegenStep[];
+  files: CodegenFile[];
+  sync?: CodegenSyncReport;
+  hasZip: boolean;
+  generatedAt: string;
+  message?: string;
+}
+
+export type CodegenRunResult =
+  | { ok: true; artifact: CodegenArtifact }
+  | { ok: false; code: string; message: string };
+
+export async function listToolchainsApi(): Promise<ToolchainItem[]> {
+  try {
+    const res = await fetch("/api/toolchains", { cache: "no-store" });
+    if (!res.ok) return [];
+    return (await res.json()) as ToolchainItem[];
+  } catch {
+    return [];
+  }
+}
+
+export async function installToolchainApi(
+  stack: string,
+): Promise<{ ok: true; item: ToolchainItem } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/toolchains/${encodeURIComponent(stack)}/install`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      return { ok: false, message: err.message || err.error || "Failed to install toolchain." };
+    }
+    return { ok: true, item: (await res.json()) as ToolchainItem };
+  } catch {
+    return { ok: false, message: "Sandbox is unavailable." };
+  }
+}
+
+export async function runCodegenApi(projectId: string): Promise<CodegenRunResult> {
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/codegen`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    });
+    const body = (await res.json().catch(() => ({}))) as Partial<CodegenArtifact> & {
+      error?: string;
+      message?: string;
+    };
+    if (!res.ok) {
+      return {
+        ok: false,
+        code: body.error || "codegen_failed",
+        message: body.message || body.error || "Code generation failed.",
+      };
+    }
+    return { ok: true, artifact: body as CodegenArtifact };
+  } catch {
+    return { ok: false, code: "network_error", message: "Could not reach backend server." };
+  }
+}
+
+export async function getLatestCodegenApi(projectId: string): Promise<CodegenArtifact | null> {
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/codegen/latest`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as CodegenArtifact;
+  } catch {
+    return null;
+  }
+}
+
+export function codegenDownloadUrl(projectId: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/codegen/download`;
+}
+
+export interface TestCaseOutcome {
+  suiteId?: string;
+  caseId?: string;
+  title: string;
+  fullName: string;
+  status: string;
+  durationMs: number;
+  failureMessages?: string[];
+}
+
+export interface GeneratedTestsResult {
+  ok: boolean;
+  total: number;
+  passed: number;
+  failed: number;
+  durationMs: number;
+  cases: TestCaseOutcome[];
+  output?: string;
+}
+
+export type RunGeneratedTestsResponse =
+  | { ok: true; result: GeneratedTestsResult }
+  | { ok: false; code: string; message: string };
+
+export async function runGeneratedTestsApi(
+  projectId: string,
+  opts?: { suiteIds?: string[]; caseId?: string },
+): Promise<RunGeneratedTestsResponse> {
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/tests/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(opts ?? {}),
+    });
+    const body = (await res.json().catch(() => ({}))) as Partial<GeneratedTestsResult> & {
+      error?: string;
+      message?: string;
+    };
+    if (!res.ok) {
+      return {
+        ok: false,
+        code: body.error || "test_run_failed",
+        message: body.message || body.error || "Failed to run generated tests.",
+      };
+    }
+    return { ok: true, result: body as GeneratedTestsResult };
+  } catch {
+    return { ok: false, code: "network_error", message: "Could not reach backend server." };
+  }
+}

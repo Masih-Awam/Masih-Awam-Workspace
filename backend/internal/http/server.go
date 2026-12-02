@@ -50,6 +50,8 @@ type Options struct {
 	Migrations MigrationStore
 	// QueryHistory holds the persisted per-project SQL console history. Nil is treated as "not configured".
 	QueryHistory QueryHistoryStore
+	// ProjectsDir is the directory on disk where per-project files and published artifacts live.
+	ProjectsDir string
 }
 
 type server struct {
@@ -92,7 +94,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		Immutable:             true,
 		BodyLimit:             maxProjectBody,
 		ReadTimeout:           10 * time.Second,
-		WriteTimeout:          30 * time.Second,
+		WriteTimeout:          3 * time.Minute,
 		IdleTimeout:           60 * time.Second,
 		ErrorHandler:          errorHandler,
 	})
@@ -129,6 +131,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Get("/api/connectors", s.connectors)
 	app.Post("/api/connectors/:engine/install", s.sameOriginJSON, s.connectorInstall)
 	app.Post("/api/connectors/:engine/skip", s.sameOriginJSON, s.connectorSkip)
+	app.Get("/api/toolchains", s.listToolchains)
+	app.Post("/api/toolchains/:stack/install", s.sameOriginJSON, s.installToolchain)
 	// A test makes the sandbox open a connection for the user, so it needs a session, the same-origin guard and a limit.
 	app.Post("/api/db/test", s.sameOriginJSON, byIP(opt.DBTestLimit), s.dbTest)
 	projectLimit := byIP(opt.ProjectLimit)
@@ -139,6 +143,10 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Delete("/api/projects/:project", s.sameOriginJSON, projectLimit, s.deleteProject)
 	app.Get("/api/projects/:project/migrations", s.listMigrations)
 	app.Post("/api/projects/:project/publish", s.sameOriginJSON, projectLimit, s.publishProject)
+	app.Post("/api/projects/:project/codegen", s.sameOriginJSON, projectLimit, s.runCodegen)
+	app.Get("/api/projects/:project/codegen/latest", s.getLatestCodegen)
+	app.Get("/api/projects/:project/codegen/download", s.downloadCodegen)
+	app.Post("/api/projects/:project/tests/run", s.sameOriginJSON, projectLimit, s.runGeneratedTests)
 	app.Post("/api/projects/:project/migrations/:migration/rollback", s.sameOriginJSON, projectLimit, s.rollbackMigration)
 	app.Put("/api/projects/:project/connection", s.sameOriginJSON, s.saveConnection)
 	app.Get("/api/projects/:project/connection", s.connection)

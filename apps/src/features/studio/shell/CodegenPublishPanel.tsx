@@ -1,0 +1,349 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  FileCode2,
+  Folder,
+  FolderOpen,
+  FolderTree,
+  Loader2,
+  Play,
+  Wrench,
+  XCircle,
+} from "lucide-react";
+import {
+  codegenDownloadUrl,
+  getLatestCodegenApi,
+  installToolchainApi,
+  runCodegenApi,
+  type CodegenArtifact,
+} from "@/adapters/codegen-api";
+import { Button } from "@/components/ui/button";
+import type { Project } from "@/domain/project";
+import { cn } from "@/lib/utils";
+import { useProjectsStore } from "@/store/projects-store";
+
+interface FileTreeNode {
+  name: string;
+  path: string;
+  isDir: boolean;
+  children: FileTreeNode[];
+}
+
+function buildFileTree(files: readonly { path: string }[]): FileTreeNode[] {
+  const root: FileTreeNode[] = [];
+  const ensureDir = (list: FileTreeNode[], name: string, path: string): FileTreeNode => {
+    let existing = list.find((n) => n.isDir && n.name === name);
+    if (!existing) {
+      existing = { name, path, isDir: true, children: [] };
+      list.push(existing);
+    }
+    return existing;
+  };
+  for (const f of files) {
+    const parts = f.path.split("/");
+    let curList = root;
+    let curPath = "";
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      curPath = curPath ? `${curPath}/${part}` : part;
+      if (i === parts.length - 1) {
+        curList.push({ name: part, path: f.path, isDir: false, children: [] });
+      } else {
+        curList = ensureDir(curList, part, curPath).children;
+      }
+    }
+  }
+  const sortNodes = (nodes: FileTreeNode[]): FileTreeNode[] =>
+    nodes
+      .map((n) => (n.isDir ? { ...n, children: sortNodes(n.children) } : n))
+      .sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1));
+  return sortNodes(root);
+}
+
+interface Props {
+  project: Project;
+  publishLog: readonly string[];
+  codegenTrigger: number;
+  onMigrateDb?: () => void;
+}
+
+export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMigrateDb }: Props) {
+  const saveProject = useProjectsStore((state) => state.saveProject);
+  const [running, setRunning] = useState(false);
+  const [installingToolchain, setInstallingToolchain] = useState(false);
+  const [needsToolchain, setNeedsToolchain] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [artifact, setArtifact] = useState<CodegenArtifact | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [collapsedDirs, setCollapsedDirs] = useState<ReadonlySet<string>>(new Set());
+
+  const fileTree = useMemo(() => buildFileTree(artifact?.files ?? []), [artifact]);
+  const syncStatusByPath = useMemo(() => {
+    const map = new Map<string, "A" | "M" | "R">();
+    const sync = artifact?.sync;
+    if (!sync) return map;
+    for (const p of sync.added) map.set(p, "A");
+    for (const p of sync.modified) map.set(p, "M");
+    for (const m of sync.moved) map.set(m.to, "R");
+    return map;
+  }, [artifact]);
+  const toggleDir = (dirPath: string) => {
+    setCollapsedDirs((prev) => {
+      const next = new Set(prev);
+      if (next.has(dirPath)) next.delete(dirPath);
+      else next.add(dirPath);
+      return next;
+    });
+  };
+
+  const isNodeBackend = project.kind === "backend" && project.stackId === "nodejs";
+
+  useEffect(() => {
+    if (!isNodeBackend) return;
+    let active = true;
+    void getLatestCodegenApi(project.id).then((latest) => {
+      if (!active || !latest) return;
+      setArtifact(latest);
+      setSelectedPath((prev) => prev ?? latest.files[0]?.path ?? null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [project.id, isNodeBackend]);
+
+  const executeCodegen = useCallback(async () => {
+    if (!isNodeBackend) return;
+    setRunning(true);
+    setError(null);
+    setNeedsToolchain(false);
+    if (useProjectsStore.getState().pending[project.id]) {
+      const saved = await saveProject(project.id);
+      if (!saved.ok) {
+        setRunning(false);
+        setError(saved.message);
+        return;
+      }
+    }
+    const res = await runCodegenApi(project.id);
+    setRunning(false);
+    if (!res.ok) {
+      if (res.code === "toolchain_not_installed") {
+        setNeedsToolchain(true);
+      }
+      setError(res.message);
+      return;
+    }
+    setArtifact(res.artifact);
+    setSelectedPath((prev) =>
+      prev && res.artifact.files.some((f) => f.path === prev)
+        ? prev
+        : res.artifact.files[0]?.path ?? null,
+    );
+  }, [isNodeBackend, project.id, saveProject]);
+
+  useEffect(() => {
+    if (codegenTrigger <= 0 || !isNodeBackend) return;
+    const timer = setTimeout(() => {
+      void executeCodegen();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [codegenTrigger, isNodeBackend, executeCodegen]);
+
+  const installAndRetry = async () => {
+    setInstallingToolchain(true);
+    setError(null);
+    const res = await installToolchainApi("nodejs");
+    setInstallingToolchain(false);
+    if (!res.ok) {
+      setError(res.message);
+      return;
+    }
+    setNeedsToolchain(false);
+    await executeCodegen();
+  };
+
+  if (!isNodeBackend) {
+    return publishLog.length === 0 ? (
+      <p className="p-1 text-muted-foreground">Press 1-Click Publish to validate this project.</p>
+    ) : (
+      <ol className="grid gap-1 p-1 text-xs">
+        {publishLog.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ol>
+    );
+  }
+
+  const activeFile = artifact?.files.find((f) => f.path === selectedPath) ?? artifact?.files[0] ?? null;
+
+  const renderTree = (nodes: readonly FileTreeNode[], depth = 0): React.ReactNode =>
+    nodes.map((node) => {
+      if (node.isDir) {
+        const isOpen = !collapsedDirs.has(node.path);
+        return (
+          <li key={`dir:${node.path}`}>
+            <button
+              type="button"
+              onClick={() => toggleDir(node.path)}
+              style={{ paddingLeft: `${depth * 10 + 4}px` }}
+              className="flex w-full items-center gap-1 rounded py-0.5 pr-1.5 text-left font-mono text-[11px] font-medium text-foreground/85 hover:bg-muted/60"
+            >
+              {isOpen ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
+              {isOpen ? <FolderOpen className="size-3 shrink-0 text-amber-500" /> : <Folder className="size-3 shrink-0 text-amber-500" />}
+              <span className="truncate">{node.name}</span>
+            </button>
+            {isOpen && <ul className="grid gap-0.5">{renderTree(node.children, depth + 1)}</ul>}
+          </li>
+        );
+      }
+      return (
+        <li key={`file:${node.path}`}>
+          <button
+            type="button"
+            onClick={() => setSelectedPath(node.path)}
+            style={{ paddingLeft: `${depth * 10 + 18}px` }}
+            className={cn(
+              "flex w-full items-center gap-1.5 rounded py-0.5 pr-1.5 text-left font-mono text-[11px] transition-colors",
+              activeFile?.path === node.path
+                ? "bg-accent text-accent-foreground font-medium"
+                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+            )}
+          >
+            <FileCode2 className="size-3 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{node.name}</span>
+            {syncStatusByPath.get(node.path) && (
+              <span
+                className={cn(
+                  "shrink-0 font-mono text-[10px] font-semibold",
+                  syncStatusByPath.get(node.path) === "A" && "text-emerald-500",
+                  syncStatusByPath.get(node.path) === "M" && "text-amber-500",
+                  syncStatusByPath.get(node.path) === "R" && "text-sky-500",
+                )}
+                title={
+                  syncStatusByPath.get(node.path) === "A"
+                    ? "Added"
+                    : syncStatusByPath.get(node.path) === "M"
+                      ? "Modified"
+                      : "Moved"
+                }
+              >
+                {syncStatusByPath.get(node.path)}
+              </span>
+            )}
+          </button>
+        </li>
+      );
+    });
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="xs" onClick={() => void executeCodegen()} disabled={running || installingToolchain}>
+          {running ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+          {running ? "Generating & Verifying..." : "Generate & Verify Code"}
+        </Button>
+
+        {artifact?.hasZip && (
+          <Button variant="outline" size="xs" asChild>
+            <a href={codegenDownloadUrl(project.id)} download={`${project.id}-source.zip`}>
+              <Download className="size-3.5" /> Download ZIP
+            </a>
+          </Button>
+        )}
+
+        {project.database && onMigrateDb && (
+          <Button variant="ghost" size="xs" onClick={onMigrateDb}>
+            Sync DB Schema
+          </Button>
+        )}
+
+        {artifact && (
+          <div className="ml-auto flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+            {artifact.sync && (
+              <span className="font-mono text-[10px]" data-testid="codegen-sync-summary">
+                +{artifact.sync.added.length} added · ~{artifact.sync.modified.length} modified · →{artifact.sync.moved.length} moved · -{artifact.sync.deleted.length} deleted · {artifact.sync.unchanged} unchanged
+              </span>
+            )}
+            <span>
+              {artifact.stack} / {artifact.framework} · {artifact.files.length} files
+            </span>
+          </div>
+        )}
+      </div>
+
+      {needsToolchain && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+          <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300">
+            <Wrench className="size-4 shrink-0" />
+            <span>Node.js 22 toolchain (Biome + TypeScript + Vitest) is not installed in the sandbox yet.</span>
+          </div>
+          <Button size="xs" onClick={() => void installAndRetry()} disabled={installingToolchain}>
+            {installingToolchain && <Loader2 className="size-3.5 animate-spin" />}
+            {installingToolchain ? "Installing in Sandbox..." : "Install Node.js Toolchain"}
+          </Button>
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+
+      {artifact && (
+        <div className="grid min-h-0 flex-1 gap-2 md:grid-cols-[260px_1fr]">
+          <div className="flex min-h-0 flex-col gap-2 overflow-y-auto rounded-md border border-border p-2">
+            <div className="grid gap-1">
+              {artifact.steps.map((step) => (
+                <div key={step.name} className="rounded border border-border/70 bg-muted/30 px-2 py-1 text-[11px]">
+                  <div className="flex items-center gap-1.5 font-medium">
+                    {step.ok ? (
+                      <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
+                    ) : (
+                      <XCircle className="size-3.5 shrink-0 text-destructive" />
+                    )}
+                    <span className="min-w-0 flex-1 truncate">{step.name}</span>
+                    <span className="font-mono text-[10px] text-muted-foreground">{step.durationMs}ms</span>
+                  </div>
+                  {step.output && !step.ok && (
+                    <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap font-mono text-[10px] text-destructive">
+                      {step.output}
+                    </pre>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="border-t border-border pt-2">
+              <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                <FolderTree className="size-3.5" /> Generated Files ({artifact.files.length})
+              </div>
+              <ul className="grid gap-0.5">{renderTree(fileTree)}</ul>
+            </div>
+          </div>
+
+          <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-muted/20">
+            {activeFile ? (
+              <>
+                <div className="flex items-center justify-between border-b border-border bg-muted/40 px-3 py-1 font-mono text-[11px] text-muted-foreground">
+                  <span>{activeFile.path}</span>
+                  <span>{activeFile.content.split("\n").length} lines</span>
+                </div>
+                <pre className="min-h-0 flex-1 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-foreground">
+                  {activeFile.content}
+                </pre>
+              </>
+            ) : (
+              <div className="grid flex-1 place-items-center text-xs text-muted-foreground">
+                Select a file to inspect generated code.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

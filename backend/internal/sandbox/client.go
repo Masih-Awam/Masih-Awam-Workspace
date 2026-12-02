@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
 var (
@@ -26,6 +27,9 @@ var (
 	ErrNotInstalled  = errors.New("the connector is not installed")
 	ErrUnknownEngine = errors.New("no connector exists for this engine")
 	ErrNothingToSkip = errors.New("there is no update to skip")
+	// ErrToolchainNotInstalled: the language toolchain has to be installed in the sandbox first.
+	ErrToolchainNotInstalled = errors.New("the toolchain is not installed")
+	ErrUnknownToolchain      = errors.New("no toolchain exists for this stack")
 	// ErrBadRequest: the sandbox refused what was asked (an invalid project id, an unreadable body).
 	ErrBadRequest = errors.New("the sandbox refused the request")
 	// ErrNoConnection: the project has no saved database connection yet.
@@ -48,7 +52,7 @@ func New(base, tokenFile, token string) *Client {
 		base:      strings.TrimRight(base, "/"),
 		token:     token,
 		tokenFile: tokenFile,
-		http:      &http.Client{Timeout: 90 * time.Second},
+		http:      &http.Client{Timeout: 3 * time.Minute},
 	}
 }
 
@@ -96,7 +100,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return ErrUnavailable
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return ErrUnavailable
 	}
@@ -110,6 +114,13 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		}
 		return nil
 	case http.StatusNotFound:
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		if e.Error == "unknown_toolchain" {
+			return ErrUnknownToolchain
+		}
 		return ErrUnknownEngine
 	case http.StatusConflict:
 		var e struct {
@@ -121,6 +132,8 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 			return ErrNothingToSkip
 		case "no_connection":
 			return ErrNoConnection
+		case "toolchain_not_installed":
+			return ErrToolchainNotInstalled
 		}
 		return ErrNotInstalled
 	case http.StatusBadRequest:
@@ -180,5 +193,38 @@ func (c *Client) DeleteConnection(ctx context.Context, project string) error {
 func (c *Client) Data(ctx context.Context, project string, req projectdb.DataRequest) (projectdb.DataResult, error) {
 	var res projectdb.DataResult
 	err := c.do(ctx, http.MethodPost, "/v1/projects/"+url.PathEscape(project)+"/data", req, &res)
+	return res, err
+}
+
+func (c *Client) ListToolchains(ctx context.Context) ([]toolchain.Item, error) {
+	items := []toolchain.Item{}
+	if err := c.do(ctx, http.MethodGet, "/v1/toolchains", nil, &items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (c *Client) InstallToolchain(ctx context.Context, stack string) (toolchain.Item, error) {
+	var item toolchain.Item
+	err := c.do(ctx, http.MethodPost, "/v1/toolchains/"+url.PathEscape(stack)+"/install", nil, &item)
+	return item, err
+}
+
+func (c *Client) VerifyToolchain(ctx context.Context, stack string, files []toolchain.File) (toolchain.VerifyResult, error) {
+	var res toolchain.VerifyResult
+	err := c.do(ctx, http.MethodPost, "/v1/toolchains/"+url.PathEscape(stack)+"/verify", toolchain.VerifyRequest{
+		Stack: stack,
+		Files: files,
+	}, &res)
+	return res, err
+}
+
+func (c *Client) RunToolchainTests(ctx context.Context, stack string, files []toolchain.File, nameRegex string) (toolchain.TestRunResult, error) {
+	var res toolchain.TestRunResult
+	err := c.do(ctx, http.MethodPost, "/v1/toolchains/"+url.PathEscape(stack)+"/test", toolchain.TestRunRequest{
+		Stack:     stack,
+		Files:     files,
+		NameRegex: nameRegex,
+	}, &res)
 	return res, err
 }

@@ -14,9 +14,6 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
-import { executeCrypto } from "@/adapters/crypto-executor";
-import { executeEntityAction } from "@/adapters/entity-action-executor";
-import { executeQuery } from "@/adapters/query-executor";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -45,7 +42,7 @@ import {
   type JsonDrafts,
 } from "@/domain/run-inputs";
 import { structuresFor } from "@/domain/service-imports";
-import { runTestCase, runTestSuite } from "@/domain/test-runner";
+import { runCaseInStudio, runSuitesInStudio } from "../test-runner-client";
 import {
   ASSERTION_KIND_LABELS,
   ASSERTION_OPERATOR_LABELS,
@@ -72,6 +69,8 @@ export function TestSuiteEditor({ project, element }: { project: Project; elemen
   const running = useStudioStore((state) => state.runningTestIds.includes(element.id));
   const setTestSuiteResult = useStudioStore((state) => state.setTestSuiteResult);
   const setTestRunning = useStudioStore((state) => state.setTestRunning);
+  const testRunError = useStudioStore((state) => state.testRunError);
+  const showBottom = useStudioStore((state) => state.showBottom);
 
   const [selectedCaseId, setSelectedCaseId] = useState<string>(() => element.cases[0]?.id ?? "");
   const [workbenchTab, setWorkbenchTab] = useState<"inputs" | "auth" | "mocks" | "assertions" | "results">("inputs");
@@ -173,17 +172,7 @@ export function TestSuiteEditor({ project, element }: { project: Project; elemen
 
   const handleRunAll = async () => {
     if (running || element.cases.length === 0) return;
-    setTestRunning(element.id, true);
-    try {
-      const res = await runTestSuite(project, projects, element, {
-        runEntityAction: executeEntityAction,
-        runQuery: executeQuery,
-        runCrypto: executeCrypto,
-      });
-      setTestSuiteResult(element.id, res);
-    } finally {
-      setTestRunning(element.id, false);
-    }
+    await runSuitesInStudio(project, projects, [element]);
   };
 
   const handleRunSingle = async () => {
@@ -192,11 +181,8 @@ export function TestSuiteEditor({ project, element }: { project: Project; elemen
     if (!prepared) return;
     setTestRunning(element.id, true);
     try {
-      const caseRes = await runTestCase(project, projects, element, prepared, {
-        runEntityAction: executeEntityAction,
-        runQuery: executeQuery,
-        runCrypto: executeCrypto,
-      });
+      const caseRes = await runCaseInStudio(project, projects, element, prepared);
+      if (!caseRes) return;
       const existingCases = suiteResult?.cases.filter((c) => c.caseId !== prepared.id) ?? [];
       const allCases = [...existingCases, caseRes];
       const passedCount = allCases.filter((c) => c.passed).length;
@@ -299,10 +285,10 @@ export function TestSuiteEditor({ project, element }: { project: Project; elemen
                 <div>Nodes: {suiteCoverage.nodes.covered}/{suiteCoverage.nodes.total}</div>
                 <div>Branches: {suiteCoverage.branches.covered}/{suiteCoverage.branches.total}</div>
                 {suiteCoverage.nodes.uncoveredNames.length > 0 && (
-                  <div className="mt-1 text-amber-300">Uncovered nodes: {suiteCoverage.nodes.uncoveredNames.join(", ")}</div>
+                  <div className="mt-1 font-medium text-amber-300 dark:text-amber-700">Uncovered nodes: {suiteCoverage.nodes.uncoveredNames.join(", ")}</div>
                 )}
                 {suiteCoverage.branches.uncoveredLabels.length > 0 && (
-                  <div className="text-amber-300">Uncovered branches: {suiteCoverage.branches.uncoveredLabels.join(", ")}</div>
+                  <div className="font-medium text-amber-300 dark:text-amber-700">Uncovered branches: {suiteCoverage.branches.uncoveredLabels.join(", ")}</div>
                 )}
               </TooltipContent>
             </Tooltip>
@@ -324,6 +310,20 @@ export function TestSuiteEditor({ project, element }: { project: Project; elemen
           </Button>
         </div>
       </div>
+
+      {testRunError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+        >
+          <span>{testRunError.message}</span>
+          {testRunError.code === "code_not_generated" && (
+            <Button size="xs" variant="outline" onClick={() => showBottom("publish")}>
+              Open 1-Click Publish
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Master-Detail Body */}
       <div className="grid min-h-0 flex-1 grid-cols-[220px_1fr]">

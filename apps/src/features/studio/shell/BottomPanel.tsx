@@ -6,6 +6,7 @@ import { tabOfKind } from "@/domain/tree";
 import type { Issue } from "@/domain/validate";
 import { cn } from "@/lib/utils";
 import { useStudioStore, type BottomTab } from "@/store/studio-store";
+import { CodegenPublishPanel } from "./CodegenPublishPanel";
 import { DebuggerPanel } from "./DebuggerPanel";
 import { MigrationsPanel } from "./MigrationsPanel";
 import { TestResultsPanel } from "./TestResultsPanel";
@@ -14,11 +15,14 @@ interface Props {
   project: Project;
   issues: readonly Issue[];
   publishLog: readonly string[];
+  codegenTrigger?: number;
+  onMigrateDb?: () => void;
+  onGenerateCode?: () => void;
   /** A full pane of its own (phones): always open, with no collapse button. */
   embedded?: boolean;
 }
 
-export function BottomPanel({ project, issues, publishLog, embedded = false }: Props) {
+export function BottomPanel({ project, issues, publishLog, codegenTrigger = 0, onMigrateDb, onGenerateCode, embedded = false }: Props) {
   const bottomTab = useStudioStore((state) => state.bottomTab);
   const storeOpen = useStudioStore((state) => state.bottomOpen);
   const open = embedded || storeOpen;
@@ -158,20 +162,16 @@ export function BottomPanel({ project, issues, publishLog, embedded = false }: P
 
           {bottomTab === "debugger" && <DebuggerPanel project={project} showRun={embedded} />}
 
-          {bottomTab === "tests" && <TestResultsPanel project={project} />}
+          {bottomTab === "tests" && <TestResultsPanel project={project} onGenerateCode={onGenerateCode} />}
 
-          {bottomTab === "publish" &&
-            (publishLog.length === 0 ? (
-              <p className="p-1 text-muted-foreground">
-                Press 1-Click Publish to validate this project.
-              </p>
-            ) : (
-              <ol className="grid gap-1 p-1 text-xs">
-                {publishLog.map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ol>
-            ))}
+          {bottomTab === "publish" && (
+            <CodegenPublishPanel
+              project={project}
+              publishLog={publishLog}
+              codegenTrigger={codegenTrigger}
+              onMigrateDb={onMigrateDb}
+            />
+          )}
 
           {bottomTab === "migrations" && project.database && <MigrationsPanel project={project} />}
         </div>

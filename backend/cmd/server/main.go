@@ -84,6 +84,7 @@ func run() error {
 		Projects:      fileProjects,
 		Migrations:    repo,
 		QueryHistory:  repo,
+		ProjectsDir:   cfg.ProjectsDir,
 	})
 
 	go purgeLoop(ctx, repo)

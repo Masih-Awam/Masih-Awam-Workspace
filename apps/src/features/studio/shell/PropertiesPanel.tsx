@@ -30,6 +30,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
   const renameElement = useProjectsStore((state) => state.renameElement);
   const renameProject = useProjectsStore((state) => state.renameProject);
   const setDatabase = useProjectsStore((state) => state.setDatabase);
+  const setRedis = useProjectsStore((state) => state.setRedis);
   const setEntitySchema = useProjectsStore((state) => state.setEntitySchema);
   const updateElement = useProjectsStore((state) => state.updateElement);
   const projects = useProjectsStore((state) => state.projects);
@@ -230,6 +231,29 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
                 </Row>
               );
             })()}
+            {(project.kind === "backend" || project.kind === "fullstack") && (
+              <Row label="Redis">
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 text-sm">
+                    {project.redis?.enabled
+                      ? `Enabled (${project.redis.host || "redis"}:${project.redis.port ?? 6379})`
+                      : "Disabled (optional)"}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={() =>
+                      setRedis(
+                        project.id,
+                        project.redis?.enabled ? undefined : { enabled: true, host: "redis", port: 6379 },
+                      )
+                    }
+                  >
+                    {project.redis?.enabled ? "Disable" : "Enable"}
+                  </Button>
+                </div>
+              </Row>
+            )}
             {(project.kind === "database" || project.kind === "design") && (
               <Row label="Used by">
                 <ReadOnly>

@@ -16,7 +16,7 @@ import {
 } from "@/domain/factories";
 import type { ElementKind, ModelElement, TestSuiteElement } from "@/domain/model";
 import { entitySchema, projectSchemas, redactConnection, supportsSchemas, validateSchemaName, type DbConnection } from "@/domain/database";
-import type { Project, ServiceImport, TableImport } from "@/domain/project";
+import type { Project, RedisConfig, ServiceImport, TableImport } from "@/domain/project";
 import { addFolder, moveElement, moveImport, removeFolder, renameFolder, type ProjectFolder } from "@/domain/folders";
 import { folderScope } from "@/domain/tree";
 import { canImport, importersOfProject, importersOfTable, usesOfTable } from "@/domain/sharing";
@@ -43,6 +43,7 @@ interface ProjectsState {
   renameProjectImmediately: (projectId: string, name: string) => Promise<ProjectResult>;
   renameProject: (projectId: string, name: string) => void;
   setDatabase: (projectId: string, database: DbConnection) => void;
+  setRedis: (projectId: string, redis: RedisConfig | undefined) => void;
   /** The Design System a Frontend or Full-stack project uses, or none. */
   setDesignSystem: (projectId: string, systemId: string | undefined) => void;
   /** Does nothing while another project imports tables of this one. */
@@ -196,6 +197,15 @@ export const useProjectsStore = create<ProjectsState>()(
         set((state) => edit(state, projectId, (p) => ({ ...p, name }))),
       setDatabase: (projectId, database) =>
         set((state) => edit(state, projectId, (p) => ({ ...p, database: redactConnection(database) }))),
+      setRedis: (projectId, redis) =>
+        set((state) =>
+          edit(state, projectId, (p) => ({
+            ...p,
+            redis: redis?.enabled
+              ? { enabled: true, host: redis.host?.trim() || "redis", port: redis.port ?? 6379 }
+              : undefined,
+          })),
+        ),
       setDesignSystem: (projectId, systemId) =>
         set((state) => edit(state, projectId, (p) => ({ ...p, designSystemId: systemId }))),
       deleteProject: async (projectId) => {

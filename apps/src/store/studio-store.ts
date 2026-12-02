@@ -94,8 +94,10 @@ interface StudioState {
   setSideSubTab: (layer: TestLayer, subTab: "elements" | "tests") => void;
   testResults: Record<string, TestSuiteResult>;
   runningTestIds: string[];
+  testRunError: { code: string; message: string } | null;
   setTestSuiteResult: (suiteId: string, result: TestSuiteResult) => void;
   setTestRunning: (suiteId: string, running: boolean) => void;
+  setTestRunError: (err: { code: string; message: string } | null) => void;
   clearTestResults: () => void;
   showBottom: (tab: BottomTab) => void;
   toggleBottom: () => void;
@@ -150,6 +152,7 @@ export const useStudioStore = create<StudioState>()((set) => ({
       sideSubTab: { handlers: "elements", logic: "elements", repository: "elements" },
       testResults: {},
       runningTestIds: [],
+      testRunError: null,
       history: [],
       cursor: -1,
     }),
@@ -260,6 +263,7 @@ export const useStudioStore = create<StudioState>()((set) => ({
     })),
   testResults: {},
   runningTestIds: [],
+  testRunError: null,
   setTestSuiteResult: (suiteId, result) =>
     set((state) => ({
       testResults: { ...state.testResults, [suiteId]: result },
@@ -272,7 +276,8 @@ export const useStudioStore = create<StudioState>()((set) => ({
           : [...state.runningTestIds, suiteId]
         : state.runningTestIds.filter((id) => id !== suiteId),
     })),
-  clearTestResults: () => set({ testResults: {} }),
+  setTestRunError: (testRunError) => set({ testRunError }),
+  clearTestResults: () => set({ testResults: {}, testRunError: null }),
   showBottom: (bottomTab) => set({ bottomTab, bottomOpen: true }),
   toggleBottom: () => set((state) => ({ bottomOpen: !state.bottomOpen })),
   setBottomOpen: (bottomOpen) => set({ bottomOpen }),

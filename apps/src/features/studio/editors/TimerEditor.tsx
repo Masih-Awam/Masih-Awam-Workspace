@@ -65,7 +65,8 @@ export function TimerEditor({ project, element }: { project: Project; element: T
         </Section>
 
         <Section title="Schedule">
-          <div className="grid gap-3 sm:grid-cols-[10rem_minmax(0,1fr)]">
+          <div className="@container">
+            <div className="grid gap-3 @lg:grid-cols-[10rem_minmax(0,1fr)]">
             <div className="grid gap-1.5">
               <Label>Repeats</Label>
               <Select value={element.schedule} onValueChange={(schedule) => update({ schedule: schedule as Schedule })}>
@@ -84,7 +85,7 @@ export function TimerEditor({ project, element }: { project: Project; element: T
             {element.schedule === "daily" && (
               <div className="grid gap-1.5">
                 <Label htmlFor="timer-time">At</Label>
-                <Input id="timer-time" type="time" className="h-8 w-36" value={element.time} onChange={(e) => update({ time: e.target.value })} />
+                <Input id="timer-time" type="time" className="h-8 w-full" value={element.time} onChange={(e) => update({ time: e.target.value })} />
               </div>
             )}
             {element.schedule === "cron" && (
@@ -93,6 +94,7 @@ export function TimerEditor({ project, element }: { project: Project; element: T
                 <Input id="timer-cron" className="h-8 font-mono" placeholder="0 8 * * *" aria-invalid={problem !== null} value={element.cron} onChange={(e) => update({ cron: e.target.value })} />
               </div>
             )}
+            </div>
           </div>
           <p className={`flex items-start gap-1.5 text-xs ${problem ? "text-destructive" : "text-muted-foreground"}`}>
             <CalendarClock className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />

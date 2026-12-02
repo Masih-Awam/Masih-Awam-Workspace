@@ -1,0 +1,294 @@
+package sandboxd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
+)
+
+var (
+	ErrUnknownToolchain      = errors.New("no toolchain exists for this stack")
+	ErrToolchainNotInstalled = errors.New("the toolchain is not installed")
+)
+
+const nodeJSVersion = "22.14.0"
+
+// ToolchainSpec describes an installable language toolchain in the sandbox catalog.
+type ToolchainSpec struct {
+	Stack   string
+	Name    string
+	Version string
+	Tools   []string
+}
+
+var toolchainCatalog = map[string]ToolchainSpec{
+	"nodejs": {
+		Stack:   "nodejs",
+		Name:    "Node.js 22 (TypeScript)",
+		Version: nodeJSVersion,
+		Tools:   []string{"node", "biome", "tsc", "vitest"},
+	},
+}
+
+type toolchainState struct {
+	Installed string `json:"installed,omitempty"`
+}
+
+// ToolchainStore manages on-demand language toolchains installed into /state/toolchains/<stack>.
+type ToolchainStore struct {
+	mu      sync.Mutex
+	dir     string
+	catalog map[string]ToolchainSpec
+}
+
+// NewToolchainStore creates a toolchain state store under stateDir.
+func NewToolchainStore(stateDir string) (*ToolchainStore, error) {
+	if err := os.MkdirAll(filepath.Join(stateDir, "toolchains"), 0o755); err != nil {
+		return nil, err
+	}
+	return &ToolchainStore{dir: stateDir, catalog: toolchainCatalog}, nil
+}
+
+func (s *ToolchainStore) statePath() string { return filepath.Join(s.dir, "toolchains.json") }
+
+func (s *ToolchainStore) stackDir(stack string) string {
+	return filepath.Join(s.dir, "toolchains", stack)
+}
+
+func (s *ToolchainStore) load() (map[string]toolchainState, error) {
+	b, err := os.ReadFile(s.statePath())
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]toolchainState{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]toolchainState{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("toolchain state file damaged: %w", err)
+	}
+	return m, nil
+}
+
+func (s *ToolchainStore) save(m map[string]toolchainState) error {
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := s.statePath() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.statePath())
+}
+
+func (s *ToolchainStore) isInstalledOnDisk(stack string, st toolchainState) bool {
+	if st.Installed == "" {
+		return false
+	}
+	if stack == "nodejs" {
+		dir := s.stackDir("nodejs")
+		if _, err := os.Stat(filepath.Join(dir, "runtime", "bin", "node")); err != nil {
+			return false
+		}
+		if _, err := os.Stat(filepath.Join(dir, "node_modules", ".bin", "tsc")); err != nil {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+func (s *ToolchainStore) item(stack string, spec ToolchainSpec, st toolchainState) toolchain.Item {
+	installed := ""
+	if s.isInstalledOnDisk(stack, st) {
+		installed = st.Installed
+	}
+	return toolchain.Item{
+		Stack:     stack,
+		Name:      spec.Name,
+		Bundled:   spec.Version,
+		Installed: installed,
+		Tools:     spec.Tools,
+	}
+}
+
+// List returns every supported toolchain and whether it is currently installed on disk.
+func (s *ToolchainStore) List() ([]toolchain.Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	items := make([]toolchain.Item, 0, len(s.catalog))
+	for stack, spec := range s.catalog {
+		items = append(items, s.item(stack, spec, m[stack]))
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Stack < items[j].Stack })
+	return items, nil
+}
+
+// Install downloads and installs the requested toolchain into /state/toolchains/<stack> on demand.
+func (s *ToolchainStore) Install(ctx context.Context, stack string) (toolchain.Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	spec, ok := s.catalog[stack]
+	if !ok {
+		return toolchain.Item{}, ErrUnknownToolchain
+	}
+	m, err := s.load()
+	if err != nil {
+		return toolchain.Item{}, err
+	}
+	if s.isInstalledOnDisk(stack, m[stack]) {
+		return s.item(stack, spec, m[stack]), nil
+	}
+
+	if stack == "nodejs" {
+		if err := s.installNodeJS(ctx); err != nil {
+			return toolchain.Item{}, err
+		}
+	}
+
+	m[stack] = toolchainState{Installed: spec.Version}
+	if err := s.save(m); err != nil {
+		return toolchain.Item{}, err
+	}
+	return s.item(stack, spec, m[stack]), nil
+}
+
+func (s *ToolchainStore) installNodeJS(ctx context.Context) error {
+	arch := "x64"
+	if runtime.GOARCH == "arm64" {
+		arch = "arm64"
+	}
+	tarURL := fmt.Sprintf("https://nodejs.org/dist/v%s/node-v%s-linux-%s.tar.xz", nodeJSVersion, nodeJSVersion, arch)
+
+	installCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+
+	tmpFile, err := os.CreateTemp("", "node-*.tar.xz")
+	if err != nil {
+		return err
+	}
+	tmpTarPath := tmpFile.Name()
+	defer os.Remove(tmpTarPath)
+
+	req, err := http.NewRequestWithContext(installCtx, http.MethodGet, tarURL, nil)
+	if err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	resp, err := (&http.Client{Timeout: 2 * time.Minute}).Do(req)
+	if err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("download node.js: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_ = tmpFile.Close()
+		return fmt.Errorf("download node.js: unexpected status %d", resp.StatusCode)
+	}
+	if _, err := io.Copy(tmpFile, resp.Body); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("save node.js archive: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+
+	stackRoot := s.stackDir("nodejs")
+	runtimeDir := filepath.Join(stackRoot, "runtime")
+	_ = os.RemoveAll(runtimeDir)
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		return err
+	}
+
+	var tarOut bytes.Buffer
+	tarCmd := exec.CommandContext(installCtx, "tar", "-xJf", tmpTarPath, "--strip-components=1", "-C", runtimeDir)
+	tarCmd.Stdout = &tarOut
+	tarCmd.Stderr = &tarOut
+	if err := tarCmd.Run(); err != nil {
+		return fmt.Errorf("extract node.js: %w (%s)", err, tarOut.String())
+	}
+
+	pkgJSON := `{
+  "name": "masih-awam-toolchain-nodejs",
+  "private": true,
+  "dependencies": {
+    "@biomejs/biome": "1.9.4",
+    "typescript": "5.8.2",
+    "vitest": "3.1.1",
+    "@types/node": "22.13.10",
+    "express": "4.21.2",
+    "@types/express": "5.0.0",
+    "fastify": "5.2.1",
+    "@nestjs/common": "11.0.11",
+    "@nestjs/core": "11.0.11",
+    "reflect-metadata": "0.2.2",
+    "@hapi/hapi": "^21.3.12",
+    "bullmq": "^5.45.1",
+    "ioredis": "^5.5.0",
+    "pg": "^8.14.1",
+    "@types/pg": "^8.11.11",
+    "mysql2": "^3.13.0"
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(stackRoot, "package.json"), []byte(pkgJSON), 0o644); err != nil {
+		return err
+	}
+
+	npmCacheDir, err := os.MkdirTemp("", "npm-cache-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(npmCacheDir)
+
+	npmBin := filepath.Join(runtimeDir, "bin", "npm")
+	var npmOut bytes.Buffer
+	npmCmd := exec.CommandContext(installCtx, npmBin, "install", "--no-audit", "--no-fund")
+	npmCmd.Dir = stackRoot
+	npmCmd.Env = []string{
+		"PATH=" + filepath.Join(runtimeDir, "bin") + ":/usr/local/bin:/usr/bin:/bin",
+		"HOME=/tmp",
+		"NPM_CONFIG_CACHE=" + npmCacheDir,
+	}
+	npmCmd.Stdout = &npmOut
+	npmCmd.Stderr = &npmOut
+	if err := npmCmd.Run(); err != nil {
+		return fmt.Errorf("npm install toolchain deps: %w (%s)", err, npmOut.String())
+	}
+	return nil
+}
+
+// RuntimeDir returns the installed toolchain root directory, or ErrToolchainNotInstalled.
+func (s *ToolchainStore) RuntimeDir(stack string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.catalog[stack]; !ok {
+		return "", ErrUnknownToolchain
+	}
+	m, err := s.load()
+	if err != nil {
+		return "", err
+	}
+	if !s.isInstalledOnDisk(stack, m[stack]) {
+		return "", ErrToolchainNotInstalled
+	}
+	return s.stackDir(stack), nil
+}

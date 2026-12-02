@@ -1,0 +1,387 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
+)
+
+type codegenArtifact struct {
+	OK          bool                   `json:"ok"`
+	Stack       string                 `json:"stack"`
+	Framework   string                 `json:"framework"`
+	Steps       []toolchain.VerifyStep `json:"steps"`
+	Files       []toolchain.File       `json:"files"`
+	Sync        *codegen.SyncReport    `json:"sync,omitempty"`
+	HasZip      bool                   `json:"hasZip"`
+	GeneratedAt time.Time              `json:"generatedAt"`
+	Message     string                 `json:"message,omitempty"`
+}
+
+func (s *server) listToolchains(c *fiber.Ctx) error {
+	if _, ok, err := s.requireUser(c); !ok {
+		return err
+	}
+	items, err := s.opt.Sandbox.ListToolchains(c.UserContext())
+	if err != nil {
+		return sandboxProblem(c, err)
+	}
+	return c.JSON(items)
+}
+
+func (s *server) installToolchain(c *fiber.Ctx) error {
+	user, ok, err := s.requireUser(c)
+	if !ok {
+		return err
+	}
+	item, err := s.opt.Sandbox.InstallToolchain(c.UserContext(), c.Params("stack"))
+	if err != nil {
+		return sandboxProblem(c, err)
+	}
+	slog.Info("toolchain installed", "user", user.Email, "stack", item.Stack, "version", item.Installed)
+	return c.JSON(item)
+}
+
+func (s *server) artifactPaths(projectID string) (dir, metaPath, zipPath string) {
+	if s.opt.ProjectsDir == "" {
+		return "", "", ""
+	}
+	dir = filepath.Join(s.opt.ProjectsDir, projectID, "published")
+	return dir, filepath.Join(dir, "artifact.json"), filepath.Join(dir, "source.zip")
+}
+
+func (s *server) runCodegen(c *fiber.Ctx) error {
+	user, ok, err := s.requireUser(c)
+	if !ok {
+		return err
+	}
+	if s.opt.Projects == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "projects_not_configured"})
+	}
+	projectID := c.Params("project")
+	if !domain.ValidProjectID(projectID) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_project"})
+	}
+	proj, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+	}
+	if err != nil {
+		return err
+	}
+	if proj.Kind != "backend" || proj.StackID != "nodejs" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":   "unsupported_stack",
+			"message": "Code generation currently supports Backend Node.js projects.",
+		})
+	}
+
+	ir, err := codegen.ParseProjectJSON(proj.ID, proj.Data)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_model", "message": err.Error()})
+	}
+	if len(ir.Workflows) > 0 && !ir.RedisEnabled {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":   "redis_required",
+			"message": "Workflows require Redis for durable queues and SLA timers. Enable Redis in Project Settings.",
+		})
+	}
+
+	appendAppliedMigrations := func(journals []domain.MigrationJournal, sourceProj *domain.Project) {
+		sorted := make([]domain.MigrationJournal, len(journals))
+		copy(sorted, journals)
+		sort.Slice(sorted, func(i, j int) bool { return sorted[i].Version < sorted[j].Version })
+		baseOffset := 0
+		for _, existing := range ir.Migrations {
+			if existing.Version > baseOffset {
+				baseOffset = existing.Version
+			}
+		}
+		added := 0
+		for _, m := range sorted {
+			if m.Status != domain.MigrationApplied {
+				continue
+			}
+			var stmts []projectdb.Statement
+			_ = json.Unmarshal([]byte(m.StatementsJSON), &stmts)
+			var ups, downs []string
+			for _, st := range stmts {
+				if strings.TrimSpace(st.SQL) != "" {
+					ups = append(ups, strings.TrimSpace(st.SQL))
+				}
+			}
+			for i := len(stmts) - 1; i >= 0; i-- {
+				if strings.TrimSpace(stmts[i].DownSQL) != "" {
+					downs = append(downs, strings.TrimSpace(stmts[i].DownSQL))
+				}
+			}
+			ver := baseOffset + m.Version
+			ir.Migrations = append(ir.Migrations, codegen.IRMigration{
+				Version:   ver,
+				Name:      m.Summary,
+				Summary:   m.Summary,
+				Status:    m.Status,
+				Engine:    m.Engine,
+				UpSQL:     strings.Join(ups, "\n\n"),
+				DownSQL:   strings.Join(downs, "\n\n"),
+				CreatedAt: m.CreatedAt.UTC().Format(time.RFC3339),
+			})
+			added++
+		}
+		if added > 0 && sourceProj != nil && ir.DatabaseSourceID == "" {
+			ir.DatabaseSourceID = sourceProj.ID
+			ir.DatabaseSourceName = sourceProj.Name
+		}
+	}
+
+	if s.opt.Migrations != nil {
+		if journals, jErr := s.opt.Migrations.ListMigrations(c.UserContext(), proj.ID); jErr == nil {
+			appendAppliedMigrations(journals, proj)
+		}
+	}
+
+	for _, impID := range ir.ImportedProjectIDs {
+		impProj, impErr := s.opt.Projects.ProjectByID(c.UserContext(), impID)
+		if impErr != nil || impProj == nil || impProj.Kind != "database" {
+			continue
+		}
+		if impIR, parseErr := codegen.ParseProjectJSON(impProj.ID, impProj.Data); parseErr == nil {
+			ir.MergeDatabaseProject(impIR)
+		}
+		if s.opt.Migrations != nil {
+			if journals, jErr := s.opt.Migrations.ListMigrations(c.UserContext(), impProj.ID); jErr == nil {
+				appendAppliedMigrations(journals, impProj)
+			}
+		}
+	}
+
+	genStart := time.Now()
+	files, err := codegen.GenerateNodeJS(ir)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "codegen_failed", "message": err.Error()})
+	}
+	genStep := toolchain.VerifyStep{
+		Name:       "Generate IR & Clean Architecture Code",
+		OK:         true,
+		DurationMs: time.Since(genStart).Milliseconds(),
+		Output:     ir.StackID + " / " + ir.FrameworkID,
+	}
+
+	verifyRes, verifyErr := s.opt.Sandbox.VerifyToolchain(c.UserContext(), "nodejs", files)
+	if errors.Is(verifyErr, sandbox.ErrToolchainNotInstalled) {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error":   "toolchain_not_installed",
+			"stack":   "nodejs",
+			"message": "Node.js toolchain is not installed in the sandbox. Click Install Node.js to format, lint, typecheck, and run unit tests.",
+		})
+	}
+	if errors.Is(verifyErr, sandbox.ErrNotConfigured) {
+		verifyRes = toolchain.VerifyResult{
+			OK:      true,
+			Files:   files,
+			Message: "Generated code (sandbox not configured).",
+		}
+	} else if verifyErr != nil {
+		return sandboxProblem(c, verifyErr)
+	}
+
+	allSteps := append([]toolchain.VerifyStep{genStep}, verifyRes.Steps...)
+	finalFiles := verifyRes.Files
+	if len(finalFiles) == 0 {
+		finalFiles = files
+	}
+
+	zipBytes, err := codegen.BuildZIP(finalFiles)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "zip_failed", "message": err.Error()})
+	}
+
+	var syncReport *codegen.SyncReport
+	if dir, _, _ := s.artifactPaths(projectID); dir != "" {
+		if sr, syncErr := codegen.SyncDirectory(filepath.Join(dir, "source"), filepath.Join(dir, "manifest.json"), finalFiles); syncErr == nil {
+			syncReport = &sr
+		}
+	}
+
+	artifact := codegenArtifact{
+		OK:          verifyRes.OK,
+		Stack:       ir.StackID,
+		Framework:   ir.FrameworkID,
+		Steps:       allSteps,
+		Files:       finalFiles,
+		Sync:        syncReport,
+		HasZip:      len(zipBytes) > 0,
+		GeneratedAt: time.Now().UTC(),
+		Message:     verifyRes.Message,
+	}
+
+	if dir, metaPath, zipPath := s.artifactPaths(projectID); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err == nil {
+			if rawMeta, err := json.MarshalIndent(artifact, "", "  "); err == nil {
+				_ = os.WriteFile(metaPath, rawMeta, 0o600)
+			}
+			_ = os.WriteFile(zipPath, zipBytes, 0o600)
+		}
+	}
+
+	slog.Info("project codegen completed", "user", user.Email, "project", projectID, "framework", ir.FrameworkID, "ok", artifact.OK, "files", len(finalFiles))
+	return c.JSON(artifact)
+}
+
+func (s *server) getLatestCodegen(c *fiber.Ctx) error {
+	if _, ok, err := s.requireUser(c); !ok {
+		return err
+	}
+	projectID := c.Params("project")
+	if !domain.ValidProjectID(projectID) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_project"})
+	}
+	_, metaPath, _ := s.artifactPaths(projectID)
+	if metaPath == "" {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+	}
+	raw, err := os.ReadFile(metaPath)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+	}
+	c.Set("Content-Type", "application/json")
+	return c.Send(raw)
+}
+
+func (s *server) downloadCodegen(c *fiber.Ctx) error {
+	if _, ok, err := s.requireUser(c); !ok {
+		return err
+	}
+	projectID := c.Params("project")
+	if !domain.ValidProjectID(projectID) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_project"})
+	}
+	_, _, zipPath := s.artifactPaths(projectID)
+	if zipPath == "" {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+	}
+	zipBytes, err := os.ReadFile(zipPath)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+	}
+	c.Set("Content-Type", "application/zip")
+	c.Set("Content-Disposition", `attachment; filename="`+projectID+`-source.zip"`)
+	return c.Send(zipBytes)
+}
+
+func (s *server) runGeneratedTests(c *fiber.Ctx) error {
+	if _, ok, err := s.requireUser(c); !ok {
+		return err
+	}
+	projectID := c.Params("project")
+	if !domain.ValidProjectID(projectID) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_project"})
+	}
+	dir, _, _ := s.artifactPaths(projectID)
+	if dir == "" {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error":   "code_not_generated",
+			"message": "Generated source code not found. Run 1-Click Publish first before running unit tests.",
+		})
+	}
+	manifestPath := filepath.Join(dir, "manifest.json")
+	sourceDir := filepath.Join(dir, "source")
+	rawManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error":   "code_not_generated",
+			"message": "Generated source code not found. Run 1-Click Publish first before running unit tests.",
+		})
+	}
+	var manifest codegen.SyncManifest
+	if err := json.Unmarshal(rawManifest, &manifest); err != nil || len(manifest.Files) == 0 {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error":   "code_not_generated",
+			"message": "Generated source code not found. Run 1-Click Publish first before running unit tests.",
+		})
+	}
+
+	files := make([]toolchain.File, 0, len(manifest.Files))
+	for _, entry := range manifest.Files {
+		diskPath := filepath.Join(sourceDir, filepath.FromSlash(entry.Path))
+		contentBytes, readErr := os.ReadFile(diskPath)
+		if readErr != nil {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+				"error":   "code_not_generated",
+				"message": "Generated source files are incomplete on disk. Run 1-Click Publish to regenerate.",
+			})
+		}
+		files = append(files, toolchain.File{
+			Path:    entry.Path,
+			Content: string(contentBytes),
+		})
+	}
+
+	var req struct {
+		SuiteIDs []string `json:"suiteIds"`
+		CaseID   string   `json:"caseId"`
+	}
+	if len(c.Body()) > 0 {
+		_ = c.BodyParser(&req)
+	}
+
+	var nameRegex string
+	if strings.TrimSpace(req.CaseID) != "" {
+		nameRegex = `\[case:` + regexpQuoteMeta(strings.TrimSpace(req.CaseID)) + `\]`
+	} else if len(req.SuiteIDs) > 0 {
+		parts := make([]string, 0, len(req.SuiteIDs))
+		for _, id := range req.SuiteIDs {
+			trimmed := strings.TrimSpace(id)
+			if trimmed != "" {
+				parts = append(parts, `\[suite:`+regexpQuoteMeta(trimmed)+`\]`)
+			}
+		}
+		if len(parts) > 0 {
+			nameRegex = strings.Join(parts, "|")
+		}
+	}
+
+	res, runErr := s.opt.Sandbox.RunToolchainTests(c.UserContext(), "nodejs", files, nameRegex)
+	if errors.Is(runErr, sandbox.ErrToolchainNotInstalled) {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error":   "toolchain_not_installed",
+			"stack":   "nodejs",
+			"message": "Node.js toolchain is not installed in the sandbox. Run 1-Click Publish to install it.",
+		})
+	}
+	if errors.Is(runErr, sandbox.ErrNotConfigured) {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"error":   "sandbox_not_configured",
+			"message": "Sandbox test runner is not configured.",
+		})
+	}
+	if runErr != nil {
+		return sandboxProblem(c, runErr)
+	}
+	return c.JSON(res)
+}
+
+func regexpQuoteMeta(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if strings.ContainsRune(`\.+*?()|[]{}^$`, rune(c)) {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}

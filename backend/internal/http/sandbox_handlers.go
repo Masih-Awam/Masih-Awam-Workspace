@@ -10,9 +10,10 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
-// Sandbox is what the app needs from the sandbox service: the database connectors and the work they do.
+// Sandbox is what the app needs from the sandbox service: the database connectors, toolchains, and the work they do.
 // The app never connects to a project's database itself.
 type Sandbox interface {
 	List(ctx context.Context) ([]projectdb.Item, error)
@@ -23,6 +24,10 @@ type Sandbox interface {
 	Connection(ctx context.Context, project string) (projectdb.ConnectionInfo, error)
 	DeleteConnection(ctx context.Context, project string) error
 	Data(ctx context.Context, project string, req projectdb.DataRequest) (projectdb.DataResult, error)
+	ListToolchains(ctx context.Context) ([]toolchain.Item, error)
+	InstallToolchain(ctx context.Context, stack string) (toolchain.Item, error)
+	VerifyToolchain(ctx context.Context, stack string, files []toolchain.File) (toolchain.VerifyResult, error)
+	RunToolchainTests(ctx context.Context, stack string, files []toolchain.File, nameRegex string) (toolchain.TestRunResult, error)
 }
 
 // requireUser finds the signed-in user. When there is none it has already answered 401 and ok is false, so the
@@ -40,8 +45,12 @@ func sandboxProblem(c *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, sandbox.ErrNotInstalled):
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "not_installed"})
+	case errors.Is(err, sandbox.ErrToolchainNotInstalled):
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "toolchain_not_installed"})
 	case errors.Is(err, sandbox.ErrUnknownEngine):
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown_engine"})
+	case errors.Is(err, sandbox.ErrUnknownToolchain):
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown_toolchain"})
 	case errors.Is(err, sandbox.ErrNothingToSkip):
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "nothing_to_skip"})
 	case errors.Is(err, sandbox.ErrBadRequest):

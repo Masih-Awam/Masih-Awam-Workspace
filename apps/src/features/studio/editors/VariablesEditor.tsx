@@ -53,7 +53,7 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
   }, [focusedId, focusVariable]);
 
   return (
-    <div className="h-full overflow-auto p-4">
+    <div className="@container h-full overflow-auto p-4">
       <div className="mb-4 flex items-center">
         <h1 className="text-base font-semibold">{title}</h1>
         <Button
@@ -80,20 +80,23 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
               key={variable.id}
               id={`variable-${variable.id}`}
               className={cn(
-                structured ? "md:grid-cols-[minmax(8rem,1fr)_minmax(14rem,2fr)_auto]" : "md:grid-cols-[minmax(8rem,1fr)_14rem_minmax(10rem,1fr)_auto]",
-                "grid gap-3 rounded-md border p-3 transition-shadow md:items-end",
+                structured
+                  ? "@2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto] @2xl:items-end"
+                  : "@3xl:grid-cols-[minmax(0,1fr)_minmax(0,11rem)_minmax(0,1.2fr)_auto] @3xl:items-end",
+                "grid gap-3 rounded-md border p-3 transition-shadow",
                 focusedId === variable.id && "ring-2 ring-primary",
               )}
             >
-              <div className="grid gap-1.5">
+              <div className="grid min-w-0 gap-1.5">
                 <Label htmlFor={`variable-name-${variable.id}`}>Name</Label>
                 <Input
                   id={`variable-name-${variable.id}`}
+                  className="h-8 w-full"
                   value={variable.name}
                   onChange={(event) => renameElement(project.id, variable.id, event.target.value)}
                 />
               </div>
-              <div className="grid gap-1.5">
+              <div className="grid min-w-0 gap-1.5">
                 <Label>Data Type</Label>
                 {structured ? (
                   <TypeSelect
@@ -116,7 +119,7 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
                 )}
               </div>
               {!structured && (
-                <div className="grid gap-1.5">
+                <div className="grid min-w-0 gap-1.5">
                   <Label>Value</Label>
                   <DefaultValueInput
                     dataType={variable.dataType}
@@ -130,6 +133,7 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
               <Button
                 variant="ghost"
                 size="icon-sm"
+                className="justify-self-end"
                 aria-label={`Delete ${variable.name}`}
                 onClick={() => deleteElement(project.id, variable.id)}
               >

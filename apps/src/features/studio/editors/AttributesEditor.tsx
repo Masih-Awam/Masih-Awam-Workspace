@@ -140,7 +140,7 @@ function ColumnRows({ reorder, tableId, tableName, attribute, entities, open, on
         <TableCell data-label="Name">
           <Input
             aria-label="Column name"
-            className="h-7"
+            className="h-8 w-full"
             value={attribute.name}
             onChange={(e) => onPatch({ name: e.target.value })}
           />
@@ -182,15 +182,15 @@ function ColumnRows({ reorder, tableId, tableName, attribute, entities, open, on
 
       {open && (
         <TableRow className="bg-muted/30 hover:bg-muted/30">
-          <TableCell colSpan={4} className="whitespace-normal">
+          <TableCell colSpan={4} className="@container whitespace-normal">
             <div className={cn(
               "gap-3 py-1",
               attribute.dataType === "identifier"
                 ? "flex flex-wrap items-start gap-x-10"
-                : "grid sm:grid-cols-[28%_32%_15%_25%] sm:gap-2",
+                : "grid @xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_auto_minmax(0,1fr)] @xl:gap-2",
             )}>
               {defaultKind(attribute.dataType) !== "none" && (
-                <div className="grid gap-1.5">
+                <div className="grid min-w-0 gap-1.5">
                   <Label className="text-xs">Default value</Label>
                   <DefaultValueInput
                     dataType={attribute.dataType}
@@ -212,7 +212,7 @@ function ColumnRows({ reorder, tableId, tableName, attribute, entities, open, on
                     type="number"
                     min={1}
                     aria-label={`${attribute.name} length`}
-                    className="h-7 w-28"
+                    className="h-8 w-full"
                     value={attribute.length}
                     onChange={(e) => onPatch({ length: Math.max(1, Number(e.target.value) || 1) })}
                   />

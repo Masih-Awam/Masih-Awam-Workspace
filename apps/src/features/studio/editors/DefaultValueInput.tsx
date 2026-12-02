@@ -56,7 +56,7 @@ export function DefaultValueInput({
         value={value === "" ? NO_DEFAULT : value}
         onValueChange={(next) => onChange(next === NO_DEFAULT ? "" : next)}
       >
-        <SelectTrigger size="sm" className="w-36" aria-label={label}>
+        <SelectTrigger size="sm" className="h-8 w-full" aria-label={label}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -84,7 +84,7 @@ export function DefaultValueInput({
       <Input
         aria-label={label}
         aria-invalid={problem !== null}
-        className="h-7 w-full max-w-64"
+        className="h-8 w-full"
         value={value}
         onChange={(event) => onChange(event.target.value)}
         {...props}

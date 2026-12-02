@@ -24,10 +24,11 @@ function coverageColor(pct: number): string {
   return "text-destructive";
 }
 
-export function TestResultsPanel({ project }: { project: Project }) {
+export function TestResultsPanel({ project, onGenerateCode }: { project: Project; onGenerateCode?: () => void }) {
   const projects = useProjectsStore((state) => state.projects);
   const testResults = useStudioStore((state) => state.testResults);
   const runningTestIds = useStudioStore((state) => state.runningTestIds);
+  const testRunError = useStudioStore((state) => state.testRunError);
   const openElement = useStudioStore((state) => state.openElement);
 
   const [layerFilter, setLayerFilter] = useState<TestLayer | "all">("all");
@@ -152,6 +153,21 @@ export function TestResultsPanel({ project }: { project: Project }) {
         </div>
       </div>
 
+      {testRunError && (
+        <div
+          role="alert"
+          data-testid="test-run-error-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+        >
+          <span>{testRunError.message}</span>
+          {testRunError.code === "code_not_generated" && onGenerateCode && (
+            <Button size="xs" onClick={onGenerateCode}>
+              Generate Code Now
+            </Button>
+          )}
+        </div>
+      )}
+
       {/* Grouped Layer Sections */}
       <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
         {visibleLayers.map((layer) => {
@@ -253,10 +269,10 @@ export function TestResultsPanel({ project }: { project: Project }) {
                               <div>Nodes: {suiteCov.nodes.covered}/{suiteCov.nodes.total} ({suiteCov.nodes.pct}%)</div>
                               <div>Branches: {suiteCov.branches.covered}/{suiteCov.branches.total} ({suiteCov.branches.pct}%)</div>
                               {suiteCov.nodes.uncoveredNames.length > 0 && (
-                                <div className="mt-1 text-amber-300">Uncovered nodes: {suiteCov.nodes.uncoveredNames.join(", ")}</div>
+                                <div className="mt-1 font-medium text-amber-300 dark:text-amber-700">Uncovered nodes: {suiteCov.nodes.uncoveredNames.join(", ")}</div>
                               )}
                               {suiteCov.branches.uncoveredLabels.length > 0 && (
-                                <div className="text-amber-300">Uncovered branches: {suiteCov.branches.uncoveredLabels.join(", ")}</div>
+                                <div className="font-medium text-amber-300 dark:text-amber-700">Uncovered branches: {suiteCov.branches.uncoveredLabels.join(", ")}</div>
                               )}
                             </TooltipContent>
                           </Tooltip>

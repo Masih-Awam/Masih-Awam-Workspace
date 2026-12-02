@@ -10,6 +10,7 @@ import (
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
 // fakeSandbox stands in for the sandbox service: the app only ever talks to it through this interface.
@@ -73,6 +74,18 @@ func (f *fakeSandbox) Data(_ context.Context, project string, req projectdb.Data
 	f.datas = append(f.datas, req)
 	f.projects = append(f.projects, project)
 	return f.dataRes, f.err
+}
+func (f *fakeSandbox) ListToolchains(context.Context) ([]toolchain.Item, error) {
+	return []toolchain.Item{{Stack: "nodejs", Name: "Node.js 22", Bundled: "22.14.0", Tools: []string{"node", "biome", "tsc", "vitest"}}}, f.err
+}
+func (f *fakeSandbox) InstallToolchain(_ context.Context, stack string) (toolchain.Item, error) {
+	return toolchain.Item{Stack: stack, Name: "Node.js 22", Bundled: "22.14.0", Installed: "22.14.0", Tools: []string{"node", "biome", "tsc", "vitest"}}, f.err
+}
+func (f *fakeSandbox) VerifyToolchain(_ context.Context, _ string, files []toolchain.File) (toolchain.VerifyResult, error) {
+	return toolchain.VerifyResult{OK: true, Files: files}, f.err
+}
+func (f *fakeSandbox) RunToolchainTests(_ context.Context, _ string, _ []toolchain.File, _ string) (toolchain.TestRunResult, error) {
+	return toolchain.TestRunResult{OK: true, Cases: []toolchain.TestCaseOutcome{}}, f.err
 }
 
 func newSandboxEnv(t *testing.T) (*env, *fakeSandbox) {

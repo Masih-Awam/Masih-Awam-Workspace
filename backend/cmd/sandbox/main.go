@@ -64,12 +64,17 @@ func run() error {
 		"PROJECT_DB_DIR=" + env("PROJECT_DB_DIR", "/data/projects"),
 	}
 	daemon := sandboxd.New(sandboxd.Config{Token: token, ConnectorEnv: connectorEnv}, store, conns)
+	tcStore, err := sandboxd.NewToolchainStore(env("SANDBOX_STATE_DIR", "/state"))
+	if err != nil {
+		return err
+	}
+	daemon.SetToolchains(tcStore)
 
 	srv := &http.Server{
 		Handler:           daemon.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      90 * time.Second,
+		WriteTimeout:      3 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	}
 	ln, err := net.Listen("tcp", env("SANDBOX_ADDR", ":9000"))

@@ -46,6 +46,7 @@ export function StudioPage() {
   const ready = useStudioStore((state) => state.projectId === projectId);
   const [publishLog, setPublishLog] = useState<string[]>([]);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [codegenTrigger, setCodegenTrigger] = useState(0);
   const [editingDb, setEditingDb] = useState(false);
   // On a tablet the side panels get what they need to show their tabs; the toolbox is collapsed on arrival.
   const sizes = layout === "tablet" ? { toolbox: "5%", editor: "53%", side: "42%" } : { toolbox: "18%", editor: "50%", side: "32%" };
@@ -258,9 +259,20 @@ export function StudioPage() {
   }
 
   const publish = () => {
-    if (errorCount > 0 || !project.database) {
+    if (errorCount > 0) {
       const result = simulatePublish(techLabel(project), issues);
-      if (result.ok && !project.database) {
+      setPublishLog(result.steps);
+      showBottom("truechange");
+      return;
+    }
+    if (project.kind === "backend" && project.stackId === "nodejs") {
+      showBottom("publish");
+      setCodegenTrigger((v) => v + 1);
+      return;
+    }
+    if (!project.database) {
+      const result = simulatePublish(techLabel(project), issues);
+      if (result.ok) {
         markSimulatedPublished(project.id, projectPublishSignature(project));
       }
       setPublishLog(result.steps);
@@ -383,7 +395,17 @@ export function StudioPage() {
             defaultSize="22%"
             minSize="120px"
           >
-            <BottomPanel project={project} issues={issues} publishLog={publishLog} />
+            <BottomPanel
+              project={project}
+              issues={issues}
+              publishLog={publishLog}
+              codegenTrigger={codegenTrigger}
+              onMigrateDb={project.database ? () => setPublishOpen(true) : undefined}
+              onGenerateCode={() => {
+                showBottom("publish");
+                setCodegenTrigger((n) => n + 1);
+              }}
+            />
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>

@@ -1,7 +1,9 @@
-import { useRef, useState } from "react";
-import { Database, Globe, Layers, Link2, Loader2, Palette, Server, Upload, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { CheckCircle2, Database, Globe, Layers, Link2, Loader2, Palette, Server, Upload, Wrench, X } from "lucide-react";
+import { installToolchainApi, listToolchainsApi, type ToolchainItem } from "@/adapters/codegen-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -40,6 +42,7 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
   const [selectedDbProjectId, setSelectedDbProjectId] = useState<string | null>(null);
   const [database, setDatabase] = useState<DbConnection>(defaultConnection());
   const [dbPassword, setDbPassword] = useState("");
+  const [redisEnabled, setRedisEnabled] = useState(false);
   const [kind, setKind] = useState<ProjectKind | null>(null);
   const [stackId, setStackId] = useState<string | null>(null);
   const [frameworkId, setFrameworkId] = useState<string | undefined>();
@@ -50,7 +53,31 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
   const [logoError, setLogoError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [toolchains, setToolchains] = useState<ToolchainItem[]>([]);
+  const [installingToolchain, setInstallingToolchain] = useState(false);
+  const [toolchainError, setToolchainError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    void listToolchainsApi().then(setToolchains);
+  }, []);
+
+  const nodeToolchain = toolchains.find((t) => t.stack === "nodejs");
+  const installNodeToolchain = async () => {
+    setInstallingToolchain(true);
+    setToolchainError(null);
+    const res = await installToolchainApi("nodejs");
+    setInstallingToolchain(false);
+    if (!res.ok) {
+      setToolchainError(res.message);
+      return;
+    }
+    setToolchains((prev) =>
+      prev.some((t) => t.stack === "nodejs")
+        ? prev.map((t) => (t.stack === "nodejs" ? res.item : t))
+        : [...prev, res.item],
+    );
+  };
 
   const pickLogo = (file: File | undefined) => {
     if (!file) return;
@@ -135,6 +162,9 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
           colorId,
           logo,
           database: hasDatabase && !useExistingDb ? database : undefined,
+          redis: (kind === "backend" || kind === "fullstack") && redisEnabled
+            ? { enabled: true, host: "redis", port: 6379 }
+            : undefined,
           imports,
         },
         useExistingDb ? "" : dbPassword,
@@ -230,6 +260,37 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
                 </OptionCard>
               ))}
             </div>
+          </div>
+        )}
+
+        {current === "Stack" && stackId === "nodejs" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
+            <div className="flex items-center gap-2">
+              {nodeToolchain?.installed ? (
+                <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
+              ) : (
+                <Wrench className="size-4 shrink-0 text-muted-foreground" />
+              )}
+              <div className="grid gap-0.5">
+                <span className="font-medium">
+                  {nodeToolchain?.installed
+                    ? `Node.js ${nodeToolchain.installed} toolchain installed in sandbox`
+                    : "Node.js toolchain (Sandbox)"}
+                </span>
+                <span className="text-muted-foreground">
+                  {nodeToolchain?.installed
+                    ? "Ready for Biome lint, TypeScript check, and Vitest unit tests on 1-Click Publish."
+                    : "Optional on-demand install in sandbox for 1-Click Publish lint, typecheck & unit tests."}
+                </span>
+                {toolchainError && <span className="text-destructive">{toolchainError}</span>}
+              </div>
+            </div>
+            {!nodeToolchain?.installed && (
+              <Button type="button" size="xs" variant="outline" disabled={installingToolchain} onClick={() => void installNodeToolchain()}>
+                {installingToolchain && <Loader2 className="size-3.5 animate-spin" />}
+                {installingToolchain ? "Installing..." : "Install Node.js"}
+              </Button>
+            )}
           </div>
         )}
 
@@ -416,6 +477,22 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
                 onChange={setDatabase}
                 onPasswordChange={setDbPassword}
               />
+            )}
+
+            {(kind === "backend" || kind === "fullstack") && (
+              <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">
+                <Checkbox
+                  checked={redisEnabled}
+                  onCheckedChange={(checked) => setRedisEnabled(Boolean(checked))}
+                  className="mt-0.5"
+                />
+                <div className="grid gap-0.5">
+                  <span className="font-medium">Enable Redis (Optional)</span>
+                  <span className="text-xs text-muted-foreground">
+                    Adds Redis for caching, background queues, and SLA timers. Required if this project uses Workflows.
+                  </span>
+                </div>
+              </label>
             )}
           </div>
         )}

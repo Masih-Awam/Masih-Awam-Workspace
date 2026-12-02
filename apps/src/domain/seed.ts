@@ -345,6 +345,7 @@ export function seedProjects(): Project[] {
       frameworkId: "fiber",
       colorId: "blue",
       database: POSTGRES_SEED,
+      redis: { enabled: true, host: "redis", port: 6379 },
       updatedAt: now - 86_400_000,
       elements: withInvoiceFinanceApproval([...backendElements, ...serverSide(backendInvoice, [])]).map((element) => element.kind === "repositoryAction" || element.kind === "externalService" ? withDefaultExceptionHandler(element) : element),
     },
@@ -356,6 +357,7 @@ export function seedProjects(): Project[] {
       stackId: "nextjs",
       colorId: "teal",
       database: SQLITE_SEED,
+      redis: { enabled: true, host: "redis", port: 6379 },
       updatedAt: now - 2 * 86_400_000,
       elements: [
         ...fullstackModel.elements,

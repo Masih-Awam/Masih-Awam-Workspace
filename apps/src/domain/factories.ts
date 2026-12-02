@@ -9,7 +9,7 @@ import { ELEMENT_LABELS, type Attribute, type ElementKind, type EntityElement, t
 import { buildDesignTokens } from "./design-system";
 import { COMPONENT_BASES, WIDGET_DEFS } from "./widgets";
 import { redactConnection, type DbConnection } from "./database";
-import type { Project, ProjectKind, TableImport } from "./project";
+import type { Project, ProjectKind, RedisConfig, TableImport } from "./project";
 import { createDefaultDesign } from "./ui-styles";
 
 export {  uniqueName };
@@ -159,6 +159,7 @@ export interface NewProjectInput {
   colorId: string;
   logo?: string;
   database?: DbConnection;
+  redis?: RedisConfig;
   imports?: TableImport[];
 }
 
@@ -185,6 +186,9 @@ export function createProject(input: NewProjectInput): Project {
     logo: input.logo,
     design: createDefaultDesign(),
     database: input.kind === "frontend" || !input.database ? undefined : redactConnection(input.database),
+    ...( (input.kind === "backend" || input.kind === "fullstack") && input.redis?.enabled
+      ? { redis: { enabled: true, host: input.redis.host?.trim() || "redis", port: input.redis.port ?? 6379 } }
+      : {}),
     ...( (input.kind === "backend" || input.kind === "fullstack") && input.imports && input.imports.length > 0
       ? { imports: [...input.imports] }
       : {}),

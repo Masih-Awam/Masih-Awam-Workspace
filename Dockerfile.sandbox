@@ -17,8 +17,12 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 # Empty folders the unprivileged user owns, so volumes mounted on them start out writable.
 RUN mkdir -p /out/state /out/data/projects /out/token
 
-# Distroless static: no shell, no package manager, a built-in non-root user.
-FROM gcr.io/distroless/static-debian12:nonroot
+# Slim runtime with only ca-certificates + tar + xz-utils so language toolchains (e.g. Node.js) can be
+# downloaded and installed on demand into /state/toolchains without bloating the base sandbox image.
+FROM debian:bookworm-slim
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates tar xz-utils && \
+    rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/sandbox /sandbox
 COPY --from=build /out/connectors /opt/connectors
 COPY --from=build --chown=65532:65532 /out/state /state

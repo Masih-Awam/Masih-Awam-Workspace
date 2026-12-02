@@ -69,6 +69,12 @@ export interface ServiceImport {
   serviceId: string;
 }
 
+export interface RedisConfig {
+  enabled: boolean;
+  host?: string;
+  port?: number;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -84,6 +90,8 @@ export interface Project {
   design?: ProjectDesign;
   /** Database of a Backend or Full-stack project. The password is never stored. */
   database?: DbConnection;
+  /** Optional Redis add-on for durable queues, caching, and Workflows. */
+  redis?: RedisConfig;
   /** Modeled PostgreSQL schemas for Database and Backend projects. */
   schemas?: string[];
   /** Tables of Database projects this project uses. Only Backend and Full-stack projects have them. */

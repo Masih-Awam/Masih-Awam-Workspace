@@ -948,5 +948,15 @@ export function validateProject(
     }
   }
 
+  const firstWorkflow = project.elements.find((element) => element.kind === "workflow");
+  if (firstWorkflow && !project.redis?.enabled) {
+    issues.push({
+      id: "project:redis-required",
+      severity: "error",
+      message: "Workflows require Redis for durable queues and SLA timers. Enable Redis in Project Settings.",
+      elementId: firstWorkflow.id,
+    });
+  }
+
   return issues;
 }

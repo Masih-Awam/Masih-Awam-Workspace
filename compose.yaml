@@ -74,8 +74,8 @@ services:
       - sandbox-data:/data
       - sandbox-token:/run/sandbox
     tmpfs:
-      - /tmp:size=16m,mode=1777
-    mem_limit: 128m
+      - /tmp:size=256m,mode=1777
+    mem_limit: 512m
     cpus: 1.0
 
 volumes:

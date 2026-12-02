@@ -29,7 +29,7 @@ export function StructureEditor({ project, element }: { project: Project; elemen
   const structures = structuresIn(project.elements, element.layer).map(({ id, name }) => ({ id, name }));
 
   return (
-    <div className="h-full overflow-y-auto p-4">
+    <div className="@container h-full overflow-y-auto p-4">
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <EditableTitle projectId={project.id} elementId={element.id} name={element.name} className="text-base" />
         <span className="text-xs text-muted-foreground">{LAYER_LABELS[element.layer]} Structure</span>
@@ -45,25 +45,34 @@ export function StructureEditor({ project, element }: { project: Project; elemen
       ) : (
         <ul className="grid gap-2">
           {element.attributes.map((field) => (
-            <li key={field.id} className="grid gap-2 rounded-md border p-2 sm:grid-cols-[minmax(8rem,1fr)_minmax(12rem,1.2fr)_auto] sm:items-center">
+            <li key={field.id} className="grid gap-2 rounded-md border p-2 @xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] @xl:items-center">
               <Input
                 aria-label="Field name"
+                className="h-8 w-full min-w-0"
                 value={field.name}
                 onChange={(event) => update((current) => patchField(current, field.id, { name: event.target.value }))}
               />
-              <TypeSelect
-                label={field.name}
-                value={field}
-                layer={element.layer}
-                mode="field"
-                blocked={blockedSources(element.attributes, field.id, allStructures)}
-                blockedStructures={blockedStructures(element.attributes, field.id, allStructures)}
-                structures={structures.filter((structure) => structure.id !== element.id)}
-                entities={entityChoices(project, projects)}
-                environments={project.kind === "frontend" ? undefined : environments}
-                onChange={(type) => update((current) => retypeField(current, field.id, type))}
-              />
-              <Button variant="ghost" size="icon-sm" aria-label={`Remove ${field.name}`} onClick={() => update((current) => removeField(current, field.id))}>
+              <div className="min-w-0">
+                <TypeSelect
+                  label={field.name}
+                  value={field}
+                  layer={element.layer}
+                  mode="field"
+                  blocked={blockedSources(element.attributes, field.id, allStructures)}
+                  blockedStructures={blockedStructures(element.attributes, field.id, allStructures)}
+                  structures={structures.filter((structure) => structure.id !== element.id)}
+                  entities={entityChoices(project, projects)}
+                  environments={project.kind === "frontend" ? undefined : environments}
+                  onChange={(type) => update((current) => retypeField(current, field.id, type))}
+                />
+              </div>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="justify-self-end"
+                aria-label={`Remove ${field.name}`}
+                onClick={() => update((current) => removeField(current, field.id))}
+              >
                 <Trash2 className="size-4" />
               </Button>
             </li>

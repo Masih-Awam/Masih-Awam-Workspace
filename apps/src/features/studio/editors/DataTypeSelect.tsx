@@ -19,7 +19,7 @@ export function DataTypeSelect({ label, dataType, refEntityId, entities, onChang
       mode="basic"
       structures={[]}
       entities={entities}
-      className="w-full sm:w-72"
+      className="w-full"
       onChange={(type) => onChange({ dataType: type.dataType, refEntityId: type.refEntityId })}
     />
   );

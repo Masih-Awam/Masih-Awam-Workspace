@@ -123,6 +123,8 @@ describe("Workflows in Logic", () => {
       operations: [{ id: "op1", name: "Start", httpMethod: "POST", route: "/start", actionId: validWf.id }],
     };
     project.elements = [validWf, timer, svc];
+    expect(validateProject(project).some((i) => i.id === "project:redis-required" && i.severity === "error")).toBe(true);
+    project.redis = { enabled: true, host: "redis", port: 6379 };
     expect(validateProject(project)).toEqual([]);
   });
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/connector/protocol"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
 // Config is what the daemon needs. ConnectorEnv is the only environment a connector sees.
@@ -28,10 +29,16 @@ type Config struct {
 }
 
 type Daemon struct {
-	cfg   Config
-	store *Store
-	conns *Connections
-	slots chan struct{}
+	cfg        Config
+	store      *Store
+	conns      *Connections
+	toolchains *ToolchainStore
+	slots      chan struct{}
+}
+
+// SetToolchains attaches an optional on-demand language toolchain store to the sandbox daemon.
+func (d *Daemon) SetToolchains(ts *ToolchainStore) {
+	d.toolchains = ts
 }
 
 func New(cfg Config, store *Store, conns *Connections) *Daemon {
@@ -61,6 +68,10 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{project}/connection", d.connection)
 	mux.HandleFunc("DELETE /v1/projects/{project}/connection", d.deleteConnection)
 	mux.HandleFunc("POST /v1/projects/{project}/data", d.data)
+	mux.HandleFunc("GET /v1/toolchains", d.listToolchains)
+	mux.HandleFunc("POST /v1/toolchains/{stack}/install", d.installToolchain)
+	mux.HandleFunc("POST /v1/toolchains/{stack}/verify", d.verifyToolchain)
+	mux.HandleFunc("POST /v1/toolchains/{stack}/test", d.testToolchain)
 	return d.authenticated(mux)
 }
 
@@ -246,6 +257,126 @@ func (d *Daemon) runFailed(w http.ResponseWriter, engine string, status int, err
 		slog.Warn("connector failed", "engine", engine, "err", err)
 		writeJSON(w, status, map[string]string{"error": "connector_failed"})
 	}
+}
+
+func (d *Daemon) listToolchains(w http.ResponseWriter, _ *http.Request) {
+	if d.toolchains == nil {
+		writeJSON(w, http.StatusOK, []toolchain.Item{})
+		return
+	}
+	items, err := d.toolchains.List()
+	if err != nil {
+		d.serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (d *Daemon) installToolchain(w http.ResponseWriter, r *http.Request) {
+	if d.toolchains == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
+		return
+	}
+	item, err := d.toolchains.Install(r.Context(), r.PathValue("stack"))
+	switch {
+	case err == nil:
+		slog.Info("toolchain installed", "stack", item.Stack, "version", item.Installed)
+		writeJSON(w, http.StatusOK, item)
+	case errors.Is(err, ErrUnknownToolchain):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
+	default:
+		d.serverError(w, err)
+	}
+}
+
+func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
+	if d.toolchains == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
+		return
+	}
+	stack := r.PathValue("stack")
+	toolchainDir, err := d.toolchains.RuntimeDir(stack)
+	switch {
+	case errors.Is(err, ErrUnknownToolchain):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
+		return
+	case errors.Is(err, ErrToolchainNotInstalled):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "toolchain_not_installed", "stack": stack})
+		return
+	case err != nil:
+		d.serverError(w, err)
+		return
+	}
+
+	var req toolchain.VerifyRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
+		return
+	}
+	if stack != "nodejs" {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
+		return
+	}
+
+	select {
+	case d.slots <- struct{}{}:
+		defer func() { <-d.slots }()
+	case <-r.Context().Done():
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "busy"})
+		return
+	}
+
+	res, err := VerifyNodeJS(r.Context(), toolchainDir, req.Files)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "verify_failed", "message": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
+	if d.toolchains == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "toolchains_disabled"})
+		return
+	}
+	stack := r.PathValue("stack")
+	toolchainDir, err := d.toolchains.RuntimeDir(stack)
+	switch {
+	case errors.Is(err, ErrUnknownToolchain):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
+		return
+	case errors.Is(err, ErrToolchainNotInstalled):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "toolchain_not_installed", "stack": stack})
+		return
+	case err != nil:
+		d.serverError(w, err)
+		return
+	}
+
+	var req toolchain.TestRunRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
+		return
+	}
+	if stack != "nodejs" {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
+		return
+	}
+
+	select {
+	case d.slots <- struct{}{}:
+		defer func() { <-d.slots }()
+	case <-r.Context().Done():
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "busy"})
+		return
+	}
+
+	res, err := RunNodeJSTests(r.Context(), toolchainDir, req.Files, req.NameRegex)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "test_failed", "message": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // run starts the installed connector for an engine, gives it one request and reads its one answer. The connector

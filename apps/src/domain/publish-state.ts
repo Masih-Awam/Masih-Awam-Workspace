@@ -69,6 +69,7 @@ export function projectPublishSignature(project: Project): string {
   return JSON.stringify({
     name: project.name,
     designSystemId: project.designSystemId ?? null,
+    redis: project.redis ?? null,
     elements: project.elements,
     imports: project.imports ?? [],
     serviceImports: project.serviceImports ?? [],
