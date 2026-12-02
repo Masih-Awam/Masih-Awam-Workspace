@@ -7,9 +7,10 @@ import { compileAggregateSql, compileRawSql, readSqlParams } from "./query";
 import { entitySchema } from "./database";
 import { cookieProblems, readCookies, setCookieHeader } from "./cookies";
 import { formatSeconds, laterProblems, laterWaitSeconds, nextAttempt, readLater } from "./later";
+import { approvalProblems, formatWorkflowDuration, readApproval, readWait, waitProblems, workflowUnitSeconds } from "./workflows";
 import { casePort, isServiceNode, portLabel, readCases } from "./flow";
 import { errorType, isLogSeverity, readLogAttributes, traceHttp, type FlowSpan, type FlowTelemetry, type LogSeverity, type SpanOutcome, type TelemetryAttributes } from "./flow-telemetry";
-import type { ClientActionElement, EntityElement, ExternalServiceElement, FlowElement, FlowNode, LifecycleEvent, Parameter, ServerActionElement, UiElement, ServiceOperation, ServiceProtocol, StructureElement, TypeRef, VariableElement } from "./model";
+import type { ClientActionElement, EntityElement, ExternalServiceElement, FlowElement, FlowNode, LifecycleEvent, Parameter, ServerLogicElement, UiElement, ServiceOperation, ServiceProtocol, StructureElement, TypeRef, VariableElement } from "./model";
 import type { Project } from "./project";
 import { importedTables } from "./sharing";
 import { amqpSimulated, fetchUpstream, httpExchange, mcpExchange, mqttExchange, readUpstreamBody, RunError, streamExchange, UpstreamError, websocketExchange, type Outgoing, type Wire } from "./transports";
@@ -397,10 +398,11 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
   const executedNodes: string[] = [];
   const executedNodeIds: string[] = [];
   const executedEdgeIds: string[] = [];
-  /** Runs queued by Run Later, and how long into the run the simulated clock is. Nothing waits: the clock jumps. */
-  interface ScheduledRun { action: ServerActionElement; inputs: ReadonlyMap<string, unknown>; attempt: number; max: number; at: number }
+  /** Runs queued by Run Later or Start Workflow, and how long into the run the simulated clock is. Nothing waits: the clock jumps. */
+  interface ScheduledRun { action: ServerLogicElement; inputs: ReadonlyMap<string, unknown>; attempt: number; max: number; at: number; isWorkflow?: boolean }
   const scheduled: ScheduledRun[] = [];
   let clock = 0;
+  let workflowRunSeq = 0;
   /** What Client Variables hold. They last for the whole run, from one Client Action to the next, as they do in the browser. */
   const clientState = options.state ?? new Map<string, unknown>();
 
@@ -1020,6 +1022,56 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             next = target(node, "scheduled");
             break;
           }
+          case "wait": {
+            const problems = waitProblems(node.props);
+            if (problems.length > 0) throw new RunError(`${node.name}: ${problems[0]}`);
+            const settings = readWait(node.props);
+            if (settings.mode === "duration") {
+              const secs = settings.wait * workflowUnitSeconds(settings.waitUnit);
+              clock += secs;
+              emit("info", `Waited ${formatWorkflowDuration(secs)} (skipped in test run)`, depth);
+              next = target(node, "out");
+            } else {
+              const outcome = settings.testOutcome === "timeout" ? "timeout" : "received";
+              scope.set(`${node.name}.Outcome`, outcome);
+              if (outcome === "timeout") {
+                clock += settings.timeout * workflowUnitSeconds(settings.timeoutUnit);
+              }
+              emit("info", `Waiting for event "${settings.eventName}" -> ${outcome} (test run)`, depth);
+              next = target(node, outcome);
+            }
+            break;
+          }
+          case "humanApproval": {
+            const role = project.elements.find((entry) => entry.kind === "role" && entry.id === node.props.roleId);
+            if (!role) throw new RunError(`${node.name}: choose an approver role before running.`);
+            const problems = approvalProblems(node.props);
+            if (problems.length > 0) throw new RunError(`${node.name}: ${problems[0]}`);
+            const settings = readApproval(node.props);
+            const summary = node.props.summary?.trim() ? withContext(node, () => evalText(node, "summary")) : "";
+            const outcome = settings.useTimeout && settings.testOutcome === "timeout"
+              ? "timeout"
+              : settings.testOutcome === "rejected"
+                ? "rejected"
+                : "approved";
+            scope.set(`${node.name}.Outcome`, outcome);
+            if (outcome === "timeout") {
+              clock += settings.timeout * workflowUnitSeconds(settings.timeoutUnit);
+            }
+            emit("info", `Approval (${role.name})${summary ? `: ${summary}` : ""} -> ${outcome} (test run)`, depth);
+            next = target(node, outcome);
+            break;
+          }
+          case "startWorkflow": {
+            const callee = project.elements.find((entry) => entry.kind === "workflow" && entry.id === node.props.workflowId);
+            if (callee?.kind !== "workflow") throw new RunError(`${node.name} has no Workflow to start.`);
+            const runId = `wf-${++workflowRunSeq}`;
+            scope.set(`${node.name}.RunId`, runId);
+            scheduled.push({ action: callee, inputs: inputsFor(node, callee), attempt: 1, max: 1, at: clock, isWorkflow: true });
+            emit("info", `Started workflow ${callee.name} (${runId})`, depth);
+            next = target(node, "out");
+            break;
+          }
           case "httpInformational": {
             const status = Number(node.props.status);
             if (status < 100 || status >= 200 || !HTTP_STATUSES[status]) throw new RunError(`${node.name}: select an informational status.`);
@@ -1331,7 +1383,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       const result = await runFrom(start?.id);
       if (result === "open") throw new RunError(`${current.name} stopped before an End: a node does not lead anywhere.`);
     } catch (error) {
-      if (current.kind === "serverAction" || current.kind === "clientAction" || handlingException || options.signal?.aborted) throw error;
+      if (current.kind === "serverAction" || current.kind === "clientAction" || current.kind === "workflow" || handlingException || options.signal?.aborted) throw error;
       const handler = current.nodes.find((node) => node.type === "exceptionHandler");
       if (handler) {
         caughtError = error;
@@ -1357,7 +1409,13 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       scheduled.sort((a, b) => a.at - b.at);
       const next = scheduled.shift() as ScheduledRun;
       clock = next.at;
-      emit("info", `After ${formatSeconds(clock)}: running ${next.action.name} (attempt ${next.attempt} of ${next.max})`, 0);
+      emit(
+        "info",
+        next.isWorkflow
+          ? `Running workflow ${next.action.name}`
+          : `After ${formatSeconds(clock)}: running ${next.action.name} (attempt ${next.attempt} of ${next.max})`,
+        0,
+      );
       try {
         await runAction(next.action, 0, { inputs: next.inputs, attempt: next.attempt }, root);
       } catch (error) {
@@ -1444,7 +1502,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     }
     let original = error;
     let responseStatus: number | undefined;
-    if (!options.signal?.aborted && (error instanceof RepositoryFailure || (action.kind !== "serverAction" && action.kind !== "clientAction"))) {
+    if (!options.signal?.aborted && (error instanceof RepositoryFailure || (action.kind !== "serverAction" && action.kind !== "clientAction" && action.kind !== "workflow"))) {
       const { status, original: cause } = repositoryFailure(error);
       original = cause;
       responseStatus = status;

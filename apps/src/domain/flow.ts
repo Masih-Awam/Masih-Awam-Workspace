@@ -2,6 +2,7 @@ import { HTTP_STATUSES } from "./http-status";
 import { createId, uniqueName } from "./ids";
 import type { ProjectKind } from "./project";
 import { formatSeconds, laterWaitSeconds, readLater } from "./later";
+import { describeApproval, describeWait, waitModeOf } from "./workflows";
 import { PROTOCOLS, changeProtocol } from "./services";
 import { readAggregateFilters, readAggregateJoins, readAggregateMetrics } from "./query";
 import { retype } from "./types";
@@ -28,6 +29,7 @@ type FieldKind =
   | "logSeverity"
   | "text"
   | "serverAction"
+  | "workflow"
   | "repositoryAction"
   | "role"
   /** Any Server Action, this one too: a poll schedules itself again, which is not a call that comes back. */
@@ -48,6 +50,10 @@ type FieldKind =
   | "backendOperation"
   /** A length of time: the number in the field, and its unit in the field named with "Unit" after it. */
   | "duration"
+  | "waitMode"
+  | "waitDuration"
+  | "waitEventOutcome"
+  | "approvalOutcome"
   | "count"
   | "backoff"
   | "externalService"
@@ -106,16 +112,19 @@ interface NodeDef {
 
 const BOTH: readonly FlowKind[] = ["serverAction", "repositoryAction"];
 const LOGIC_ONLY: readonly FlowKind[] = ["serverAction"];
+const WORKFLOW_ONLY: readonly FlowKind[] = ["workflow"];
+const SERVER_LOGIC: readonly FlowKind[] = ["serverAction", "workflow"];
 const CLIENT_ONLY: readonly FlowKind[] = ["clientAction"];
 /** Logic of either side: it decides and calls, and never touches a table. */
-const ANY_LOGIC: readonly FlowKind[] = ["serverAction", "clientAction"];
+const ANY_LOGIC: readonly FlowKind[] = ["serverAction", "clientAction", "workflow"];
 const DATA_ONLY: readonly FlowKind[] = ["repositoryAction"];
 const SERVICE_ONLY: readonly FlowKind[] = ["externalService"];
 /**
  * Every kind of flow. An External Service is drawn like a Repository Action and has the same nodes, except
  * the ones that reach a table: it talks to the outside world, never to the database.
  */
-const EVERY_FLOW: readonly FlowKind[] = [...BOTH, "externalService", "clientAction"];
+const ACTION_FLOWS: readonly FlowKind[] = [...BOTH, "externalService", "clientAction"];
+const EVERY_FLOW: readonly FlowKind[] = [...ACTION_FLOWS, "workflow"];
 const ENDS = EVERY_FLOW;
 /** Everything but a Server Action: the layers that handle data, not business logic. */
 const OUTSIDE_LOGIC: readonly FlowKind[] = ["repositoryAction", "externalService"];
@@ -157,6 +166,10 @@ export const PORT_LABELS: Record<string, string> = {
   granted: "Allowed",
   scheduled: "Scheduled",
   exhausted: "Out of attempts",
+  received: "Received",
+  timeout: "Timeout",
+  approved: "Approved",
+  rejected: "Rejected",
   otherwise: "Otherwise",
 };
 
@@ -407,6 +420,51 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     inPalette: true,
     layers: LOGIC_ONLY,
   },
+  wait: {
+    type: "wait",
+    label: "Wait",
+    group: "Control",
+    ports: ["out"],
+    hasInput: true,
+    fields: [
+      { key: "mode", label: "Wait for", kind: "waitMode" },
+      { key: "wait", label: "Duration", kind: "waitDuration" },
+      { key: "eventName", label: "Event name", kind: "text" },
+      { key: "timeout", label: "Timeout", kind: "waitDuration" },
+      { key: "testOutcome", label: "Test run", kind: "waitEventOutcome" },
+    ],
+    inPalette: true,
+    layers: WORKFLOW_ONLY,
+  },
+  humanApproval: {
+    type: "humanApproval",
+    label: "Approval",
+    group: "Logic",
+    ports: ["approved", "rejected"],
+    hasInput: true,
+    fields: [
+      { key: "roleId", label: "Approver role", kind: "role" },
+      { key: "summary", label: "Task summary", kind: "expression" },
+      { key: "useTimeout", label: "Enable timeout", kind: "toggle" },
+      { key: "timeout", label: "Timeout", kind: "waitDuration" },
+      { key: "testOutcome", label: "Test run", kind: "approvalOutcome" },
+    ],
+    inPalette: true,
+    layers: WORKFLOW_ONLY,
+  },
+  startWorkflow: {
+    type: "startWorkflow",
+    label: "Start Workflow",
+    group: "Logic",
+    ports: ["out"],
+    hasInput: true,
+    fields: [
+      { key: "workflowId", label: "Workflow", kind: "workflow" },
+      { key: "inputs", label: "Inputs", kind: "calleeInputs" },
+    ],
+    inPalette: true,
+    layers: SERVER_LOGIC,
+  },
   callExternalService: {
     type: "callExternalService",
     label: "Call External Service",
@@ -471,7 +529,7 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
       { key: "challenge", label: "WWW-Authenticate", kind: "text", layers: LOGIC_ONLY },
     ],
     inPalette: true,
-    layers: EVERY_FLOW,
+    layers: ACTION_FLOWS,
   },
   log: {
     type: "log",
@@ -545,7 +603,16 @@ export const casePort = (id: string): string => `case:${id}`;
 
 /** A node's exits from left to right. A Switch has one for each case, and Otherwise. A flipped node has them the other way round. */
 export function portsOf(node: Pick<FlowNode, "type" | "flipped" | "props">): readonly string[] {
-  const ports = node.type === "switch" ? [...readCases(node.props).map((entry) => casePort(entry.id)), "otherwise"] : NODE_DEFS[node.type].ports;
+  let ports: readonly string[];
+  if (node.type === "switch") {
+    ports = [...readCases(node.props).map((entry) => casePort(entry.id)), "otherwise"];
+  } else if (node.type === "wait") {
+    ports = waitModeOf(node.props) === "event" ? ["received", "timeout"] : ["out"];
+  } else if (node.type === "humanApproval") {
+    ports = node.props.useTimeout === "true" ? ["approved", "rejected", "timeout"] : ["approved", "rejected"];
+  } else {
+    ports = NODE_DEFS[node.type].ports;
+  }
   return node.flipped ? [...ports].reverse() : ports;
 }
 
@@ -655,7 +722,7 @@ export const isRequiredEdge = (flow: Flow, edge: FlowEdge) =>
  */
 export function withDefaultExceptionHandler<T extends EditableFlow>(action: T): T {
   // Logic, on the server or in the browser, has no automatic exception path: only the layers that call out do.
-  if (action.kind === "serverAction" || action.kind === "clientAction") return action;
+  if (action.kind === "serverAction" || action.kind === "clientAction" || action.kind === "workflow") return action;
   const handlers = action.nodes.filter((node) => node.type === "exceptionHandler");
   const raises = action.nodes.filter((node) => node.type === "raiseException");
   const handler = handlers[0] ?? createFlowNode("exceptionHandler", Math.max(200, ...action.nodes.map((node) => node.x)) + 280, 40, action.nodes);
@@ -798,19 +865,23 @@ export interface NodePatch {
 }
 
 export function patchNode<T extends Flow>(action: T, nodeId: string, patch: NodePatch): T {
-  return {
-    ...action,
-    nodes: action.nodes.map((node) =>
-      node.id === nodeId
-        ? {
-            ...node,
-            name: patch.name ?? node.name,
-            props: patch.props ? { ...node.props, ...patch.props } : node.props,
-            assignments: patch.assignments ?? node.assignments,
-          }
-        : node,
-    ),
-  };
+  const nodes = action.nodes.map((node) =>
+    node.id === nodeId
+      ? {
+          ...node,
+          name: patch.name ?? node.name,
+          props: patch.props ? { ...node.props, ...patch.props } : node.props,
+          assignments: patch.assignments ?? node.assignments,
+        }
+      : node,
+  );
+  const updated = nodes.find((node) => node.id === nodeId);
+  if (!updated || !patch.props || (updated.type !== "wait" && updated.type !== "humanApproval")) {
+    return { ...action, nodes };
+  }
+  const allowedPorts = new Set(portsOf(updated));
+  const edges = action.edges.filter((edge) => edge.from !== nodeId || allowedPorts.has(edge.port));
+  return { ...action, nodes, edges };
 }
 
 export function nextPosition(action: Flow): Point {
@@ -942,6 +1013,14 @@ export function nodeTarget(node: FlowNode, elements: readonly ModelElement[]): N
       const id = exists(node.props.actionId);
       return id ? { elementId: id } : null;
     }
+    case "startWorkflow": {
+      const id = exists(node.props.workflowId);
+      return id ? { elementId: id } : null;
+    }
+    case "humanApproval": {
+      const id = exists(node.props.roleId);
+      return id ? { elementId: id } : null;
+    }
     case "navigate": {
       const id = exists(node.props.screenId);
       return id ? { elementId: id } : null;
@@ -1034,6 +1113,12 @@ export function describeNode(node: FlowNode, elements: readonly ModelElement[], 
       const action = nameOf(node.props.actionId);
       return action ? `${action} in ${formatSeconds(laterWaitSeconds(readLater(node.props), 1))}` : "";
     }
+    case "wait":
+      return describeWait(node.props);
+    case "humanApproval":
+      return describeApproval(node.props, nameOf(node.props.roleId));
+    case "startWorkflow":
+      return nameOf(node.props.workflowId) ?? "";
     case "checkRole": {
       const role = nameOf(node.props.roleId);
       return role ? `Has role ${role}?` : "Which role?";
@@ -1113,6 +1198,9 @@ export function nodeOutputs(action: Pick<FlowElement, "nodes" | "edges">, nodeId
     });
     if (isServiceNode(node) || node.type === "callExternalService") return [result("Response", "text"), result("Status", "number")];
     if (node.type === "jsonSerialize") return [result("JSON", "text")];
+    if (node.type === "humanApproval") return [result("Outcome", "text")];
+    if (node.type === "wait" && waitModeOf(node.props) === "event") return [result("Outcome", "text")];
+    if (node.type === "startWorkflow") return [result("RunId", "text")];
     if (node.type === "forEach") return [result("Current", "item"), result("Index", "number")];
     if (node.type === "entityAction") {
       switch (node.props.action) {
@@ -1179,10 +1267,18 @@ export function owningBlock(action: FlowElement, elements: readonly ModelElement
 export function actionCalls(elements: readonly ModelElement[]): Map<string, string[]> {
   const calls = new Map<string, string[]>();
   for (const element of elements) {
-    if (element.kind !== "serverAction" && element.kind !== "clientAction") continue;
+    if (element.kind !== "serverAction" && element.kind !== "clientAction" && element.kind !== "workflow") continue;
     calls.set(
       element.id,
-      element.nodes.flatMap((node) => ((node.type === "runServerAction" || node.type === "runClientAction") && node.props.actionId ? [node.props.actionId] : [])),
+      element.nodes.flatMap((node) => {
+        if ((node.type === "runServerAction" || node.type === "runClientAction") && node.props.actionId) {
+          return [node.props.actionId];
+        }
+        if (node.type === "startWorkflow" && node.props.workflowId) {
+          return [node.props.workflowId];
+        }
+        return [];
+      }),
     );
   }
   return calls;

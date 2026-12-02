@@ -9,6 +9,7 @@ import { buildElement, buildStaticEntity, withDefaultUiComponents } from "./fact
 import {
   createApproveInvoiceAction,
   createGetInvoicesAction,
+  createInvoiceApprovalWorkflow,
   createInvoiceStructures,
   createInvoiceRepository,
   createOverdueRemindersAction,
@@ -240,6 +241,9 @@ function serverSide(invoice: EntityElement, extra: ModelElement[]): ModelElement
     time: "08:00",
   };
 
+  const financeRole = buildElement("role", "Finance");
+  const approvalWorkflow = createInvoiceApprovalWorkflow(approve, financeRole.id, structures.request);
+
   return withRestfulHandler([
     ...Object.values(structures),
     ...Object.values(repository),
@@ -249,10 +253,11 @@ function serverSide(invoice: EntityElement, extra: ModelElement[]): ModelElement
     ...createProtocolsDemo(),
     getInvoices,
     approve,
+    approvalWorkflow,
     reminders,
     api,
     timer,
-    ...elements("role", ["Finance"]),
+    financeRole,
     approvalLimit,
     ...extra,
   ]);

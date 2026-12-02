@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/searchable-select";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { ExposedServiceElement, ExternalServiceElement, HttpMethod, ServiceProtocol } from "@/domain/model";
+import { isServerLogicElement, type ExposedServiceElement, type ExternalServiceElement, type HttpMethod, type ServiceProtocol } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import {
   HTTP_METHODS,
@@ -50,7 +50,7 @@ export function ServiceEditor({ project, element, embedded = false }: { project:
   const def = protocolOf(element.protocol);
   const side = exposed ? "exposed" : "external";
   const showAccess = exposed && element.auth.type !== "none";
-  const actions = project.elements.filter((entry) => entry.kind === "serverAction");
+  const actions = project.elements.filter(isServerLogicElement);
   const route = def.routeLabel?.[side];
   const gridCols = def.usesHttpMethod && route
     ? showAccess
@@ -224,7 +224,10 @@ export function ServiceEditor({ project, element, embedded = false }: { project:
                           value={operation.actionId || undefined}
                           placeholder="Select action"
                           className="w-full"
-                          options={actions.map((action) => ({ value: action.id, label: action.name }))}
+                          options={actions.map((action) => ({
+                            value: action.id,
+                            label: action.kind === "workflow" ? `${action.name} (Workflow)` : action.name,
+                          }))}
                           onChange={(value) => update((current) => patchOperation(current, operation.id, { actionId: value }))}
                         />
                       </div>

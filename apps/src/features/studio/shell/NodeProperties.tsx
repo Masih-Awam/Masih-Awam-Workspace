@@ -28,6 +28,7 @@ import { SAME_SITE, newCookie, readCookies, type ResponseCookie, type SameSite }
 import { scopeFor } from "@/domain/expression-catalog";
 import { BACKOFFS, describeLater, laterSetting, type LaterKey } from "@/domain/later";
 import { INTERVAL_UNITS } from "@/domain/durations";
+import { APPROVAL_DEFAULTS, WAIT_DEFAULTS, WORKFLOW_WAIT_UNITS, waitModeOf } from "@/domain/workflows";
 import { createId } from "@/domain/ids";
 import { operationTarget, servicesFor } from "@/domain/service-imports";
 import { LOG_SEVERITIES, readLogAttributes, type LogAttributeExpression } from "@/domain/flow-telemetry";
@@ -130,8 +131,17 @@ export function NodeProperties({ project, action, node }: Props) {
       case "toggle":
         return (
           <label className="flex items-center gap-2 pt-1 text-xs">
-            <Checkbox checked={value === "true"} onCheckedChange={(checked) => set(checked === true ? "true" : "false")} />
-            Keep going, and check Status
+            <Checkbox
+              checked={value === "true"}
+              onCheckedChange={(checked) => {
+                if (field.key === "useTimeout" && checked !== true && node.props.testOutcome === "timeout") {
+                  patch({ props: { useTimeout: "false", testOutcome: "approved" } });
+                } else {
+                  set(checked === true ? "true" : "false");
+                }
+              }}
+            />
+            {field.key === "useTimeout" ? "Timeout if no response" : "Keep going, and check Status"}
           </label>
         );
       case "dataText":
@@ -443,17 +453,17 @@ export function NodeProperties({ project, action, node }: Props) {
       }
       case "calleeInputs":
       case "calleeOutputs": {
-        // The thing this node runs: the service it calls, or the action it runs.
-        const callee = project.elements.find((element) => element.id === (node.props.serviceId || node.props.actionId));
+        // The thing this node runs: the service it calls, or the action/workflow it runs.
+        const callee = project.elements.find((element) => element.id === (node.props.serviceId || node.props.actionId || node.props.workflowId));
         // A service operation runs a Server Action of the backend, and that action's inputs and outputs are what it takes and gives.
         const found = node.type === "callServiceOperation"
           ? operationTarget(project, projects, node.props.serviceId, node.props.operationId)?.action
           : isFlowElement(callee) ? callee : undefined;
         const parameters = found ? (field.kind === "calleeInputs" ? found.inputs : found.outputs) : [];
         if (parameters.length === 0) {
-          const what = found?.kind === "externalService" ? "service" : "action";
+          const what = found?.kind === "externalService" ? "service" : found?.kind === "workflow" ? "workflow" : "action";
           const none = field.kind === "calleeInputs" ? `This ${what} takes no inputs.` : `This ${what} gives back no outputs.`;
-          const first = node.type === "callExternalService" ? "a service" : node.type === "callServiceOperation" ? "an operation" : "an action";
+          const first = node.type === "callExternalService" ? "a service" : node.type === "callServiceOperation" ? "an operation" : node.type === "startWorkflow" ? "a workflow" : "an action";
           return <p className="pt-1 text-xs text-muted-foreground">{found ? none : `Pick ${first} first.`}</p>;
         }
         return (
@@ -637,6 +647,79 @@ export function NodeProperties({ project, action, node }: Props) {
             onChange={set}
           />
         );
+      case "workflow":
+        return (
+          <PickOne
+            label={field.label}
+            value={value}
+            options={ofKind("workflow").filter((w) => w.id !== action.id && !callsReach(actionCalls(project.elements), w.id, action.id))}
+            placeholder="Select workflow"
+            onChange={set}
+          />
+        );
+      case "waitMode":
+        return (
+          <PickOne
+            label={field.label}
+            value={waitModeOf(node.props)}
+            options={[
+              { id: "duration", name: "Duration" },
+              { id: "event", name: "Event" },
+            ]}
+            placeholder="Duration"
+            onChange={set}
+          />
+        );
+      case "waitDuration": {
+        const defaults = node.type === "humanApproval" ? APPROVAL_DEFAULTS : WAIT_DEFAULTS;
+        const amount = node.props[field.key] ?? (field.key === "timeout" ? defaults.timeout : WAIT_DEFAULTS.wait);
+        const unitKey = `${field.key}Unit`;
+        const unit = node.props[unitKey] ?? (field.key === "timeout" ? defaults.timeoutUnit : WAIT_DEFAULTS.waitUnit);
+        return (
+          <div className="flex items-center gap-2">
+            <Input aria-label={field.label} type="number" min={1} className="h-7 w-20 text-xs" value={amount} onChange={(event) => set(event.target.value)} />
+            <Select value={unit} onValueChange={(nextUnit) => patch({ props: { [unitKey]: nextUnit } })}>
+              <SelectTrigger size="sm" className="w-28" aria-label={`${field.label} unit`}><SelectValue /></SelectTrigger>
+              <SelectContent>{WORKFLOW_WAIT_UNITS.map((entry) => <SelectItem key={entry.id} value={entry.id}>{entry.label}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+        );
+      }
+      case "waitEventOutcome":
+        return (
+          <PickOne
+            label={field.label}
+            value={node.props.testOutcome === "timeout" ? "timeout" : "received"}
+            options={[
+              { id: "received", name: "Received" },
+              { id: "timeout", name: "Timeout" },
+            ]}
+            placeholder="Received"
+            onChange={set}
+          />
+        );
+      case "approvalOutcome": {
+        const options = [
+          { id: "approved", name: "Approved" },
+          { id: "rejected", name: "Rejected" },
+          ...(node.props.useTimeout === "true" ? [{ id: "timeout", name: "Timeout" }] : []),
+        ];
+        const currentOutcome =
+          node.props.useTimeout === "true" && node.props.testOutcome === "timeout"
+            ? "timeout"
+            : node.props.testOutcome === "rejected"
+              ? "rejected"
+              : "approved";
+        return (
+          <PickOne
+            label={field.label}
+            value={currentOutcome}
+            options={options}
+            placeholder="Approved"
+            onChange={set}
+          />
+        );
+      }
       case "entity":
         return (
           <PickOne
@@ -751,6 +834,14 @@ export function NodeProperties({ project, action, node }: Props) {
     if (node.type === "raiseException" && field.key === "challenge") return exceptionStatus === 401;
     // A fixed wait has no longest wait: it never grows.
     if (node.type === "runLater" && field.key === "maxWait") return laterSetting(node.props, "backoff") === "exponential";
+    if (node.type === "wait") {
+      const mode = waitModeOf(node.props);
+      if (field.key === "wait") return mode === "duration";
+      if (field.key === "eventName" || field.key === "timeout" || field.key === "testOutcome") return mode === "event";
+    }
+    if (node.type === "humanApproval" && field.key === "timeout") {
+      return node.props.useTimeout === "true";
+    }
     if (node.type === "httpResponse" && field.key === "location") return needsLocation(Number(node.props.status));
     if (node.type === "httpResponse" && field.key === "body") return !forbidsBody(Number(node.props.status));
     if (node.type === "crypto") {

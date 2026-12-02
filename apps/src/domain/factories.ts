@@ -40,6 +40,15 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
     locals: [],
     ...newServerActionFlow(),
   }),
+  workflow: (id, name) => ({
+    id,
+    name,
+    kind: "workflow",
+    inputs: [],
+    outputs: [],
+    locals: [],
+    ...newServerActionFlow(),
+  }),
   repositoryAction: (id, name) => withDefaultExceptionHandler({
     id,
     name,

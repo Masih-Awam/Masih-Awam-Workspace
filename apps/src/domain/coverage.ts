@@ -94,7 +94,7 @@ export function computeProjectCoverage(
   }
 
   const logicFlows = project.elements.filter(
-    (e): e is FlowElement => e.kind === "serverAction" || (e.kind === "clientAction" && !e.ownerId),
+    (e): e is FlowElement => e.kind === "serverAction" || e.kind === "workflow" || (e.kind === "clientAction" && !e.ownerId),
   );
   const repoFlows = project.elements.filter(
     (e): e is FlowElement => e.kind === "repositoryAction" || e.kind === "externalService",

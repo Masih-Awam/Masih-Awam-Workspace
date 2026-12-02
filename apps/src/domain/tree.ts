@@ -72,6 +72,7 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
   logic: [
     { id: "client-actions", label: "Client Actions", kind: "clientAction", projectKinds: WITH_UI, nested: true },
     { id: "server-actions", label: "Server Actions", kind: "serverAction", projectKinds: WITH_SERVER, nested: true },
+    { id: "workflows", label: "Workflows", kind: "workflow", projectKinds: WITH_SERVER, nested: true },
     // Who may do what is decided on the server, so roles are defined there. A frontend only reads the caller's roles from it.
     { id: "roles", label: "Roles", kind: "role", projectKinds: WITH_SERVER, nested: true },
     { id: "logic-structures", label: "Structures", kind: "structure", layer: "logic", projectKinds: ALL, nested: true },

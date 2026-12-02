@@ -26,6 +26,7 @@ const KIND_BADGE: Record<SpanKind, { label: string; badge: string; bar: string }
   handler: { label: "HANDLER", badge: "bg-blue-500/15 text-blue-700 dark:text-blue-300", bar: "bg-blue-500/70" },
   auth: { label: "AUTH", badge: "bg-amber-500/15 text-amber-700 dark:text-amber-300", bar: "bg-amber-500/70" },
   serverAction: { label: "LOGIC", badge: "bg-violet-500/15 text-violet-700 dark:text-violet-300", bar: "bg-violet-500/70" },
+  workflow: { label: "WORKFLOW", badge: "bg-teal-500/15 text-teal-700 dark:text-teal-300", bar: "bg-teal-500/70" },
   repositoryAction: { label: "REPO", badge: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300", bar: "bg-emerald-500/70" },
   clientAction: { label: "CLIENT", badge: "bg-sky-500/15 text-sky-700 dark:text-sky-300", bar: "bg-sky-500/70" },
   externalService: { label: "SERVICE", badge: "bg-orange-500/15 text-orange-700 dark:text-orange-300", bar: "bg-orange-500/70" },

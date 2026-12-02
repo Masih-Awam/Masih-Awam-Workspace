@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/searchable-select";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { Schedule, TimerElement } from "@/domain/model";
+import { isServerLogicElement, type Schedule, type TimerElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { describeSchedule, scheduleProblem } from "@/domain/timers";
 import { useProjectsStore } from "@/store/projects-store";
@@ -33,7 +33,7 @@ export function TimerEditor({ project, element }: { project: Project; element: T
   const updateElement = useProjectsStore((state) => state.updateElement);
   const update = (patch: Partial<TimerElement>) =>
     updateElement<TimerElement>(project.id, element.id, (current) => ({ ...current, ...patch }));
-  const actions = project.elements.filter((entry) => entry.kind === "serverAction");
+  const actions = project.elements.filter(isServerLogicElement);
   const running = useStudioStore((state) => state.debugRunning);
   const action = actions.find((entry) => entry.id === element.actionId);
   const problem = scheduleProblem(element);
@@ -52,11 +52,14 @@ export function TimerEditor({ project, element }: { project: Project; element: T
       <div className="grid max-w-xl gap-6">
         <Section title="Action">
           <SearchableSelect
-            label="Server Action"
+            label="Server Action or Workflow"
             value={element.actionId || undefined}
-            placeholder="Select a Server Action to run"
+            placeholder="Select a Server Action or Workflow to run"
             className="w-full"
-            options={actions.map((entry) => ({ value: entry.id, label: entry.name }))}
+            options={actions.map((entry) => ({
+              value: entry.id,
+              label: entry.kind === "workflow" ? `${entry.name} (Workflow)` : entry.name,
+            }))}
             onChange={(actionId) => update({ actionId })}
           />
         </Section>

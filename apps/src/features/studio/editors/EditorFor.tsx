@@ -23,6 +23,10 @@ const ServerActionEditor = lazy(() =>
   import("./flow/ServerActionEditor").then((module) => ({ default: module.ServerActionEditor })),
 );
 
+const WorkflowEditor = lazy(() =>
+  import("./workflow/WorkflowEditor").then((module) => ({ default: module.WorkflowEditor })),
+);
+
 const DesignTokensEditor = lazy(() =>
   import("./DesignTokensEditor").then((module) => ({ default: module.DesignTokensEditor })),
 );
@@ -60,6 +64,12 @@ export function EditorFor({ project, element }: { project: Project; element: Mod
       return (
         <Suspense fallback={null}>
           <ServerActionEditor project={project} element={element} />
+        </Suspense>
+      );
+    case "workflow":
+      return (
+        <Suspense fallback={null}>
+          <WorkflowEditor project={project} element={element} />
         </Suspense>
       );
     case "screen":

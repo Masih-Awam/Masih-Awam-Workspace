@@ -10,6 +10,7 @@ export type ElementKind =
   | "serverVariable"
   | "clientVariable"
   | "serverAction"
+  | "workflow"
   | "repositoryAction"
   | "clientAction"
   | "exposedService"
@@ -177,6 +178,9 @@ export type NodeType =
   | "runServerAction"
   | "runRepositoryAction"
   | "runLater"
+  | "wait"
+  | "humanApproval"
+  | "startWorkflow"
   | "runClientAction"
   | "triggerEvent"
   | "callServiceOperation"
@@ -238,6 +242,18 @@ interface ActionBody extends Base {
 /** Business logic. It reaches data only through Repository Actions. */
 export interface ServerActionElement extends ActionBody {
   kind: "serverAction";
+}
+
+/** Long-running stateful orchestration in Logic. Coordinates Server Actions, waits, and approvals. */
+export interface WorkflowElement extends ActionBody {
+  kind: "workflow";
+}
+
+/** Server-side logic entry points that Handlers (Exposed Services, Timers) can invoke. */
+export type ServerLogicElement = ServerActionElement | WorkflowElement;
+
+export function isServerLogicElement(element: { kind: ElementKind } | null | undefined): element is ServerLogicElement {
+  return element?.kind === "serverAction" || element?.kind === "workflow";
 }
 
 /** Data access: the only place that works on tables directly. */
@@ -403,11 +419,11 @@ export function isUiElement(element: { kind: ElementKind } | null | undefined): 
 }
 
 /** An element edited in the flow editor. */
-export type FlowElement = ServerActionElement | RepositoryActionElement | ExternalServiceElement | ClientActionElement;
+export type FlowElement = ServerActionElement | WorkflowElement | RepositoryActionElement | ExternalServiceElement | ClientActionElement;
 export type FlowKind = FlowElement["kind"];
 
 export function isFlowElement(element: { kind: ElementKind } | null | undefined): element is FlowElement {
-  return element?.kind === "serverAction" || element?.kind === "repositoryAction" || element?.kind === "externalService" || element?.kind === "clientAction";
+  return element?.kind === "serverAction" || element?.kind === "workflow" || element?.kind === "repositoryAction" || element?.kind === "externalService" || element?.kind === "clientAction";
 }
 
 export type Schedule = "whenPublished" | "daily" | "cron";
@@ -557,6 +573,7 @@ interface SimpleElement extends Base {
     | "entityDiagram"
     | "sqlQuery"
     | "serverAction"
+    | "workflow"
     | "repositoryAction"
     | "clientAction"
     | "screen"
@@ -646,6 +663,7 @@ export type ModelElement =
   | DiagramElement
   | SqlQueryElement
   | ServerActionElement
+  | WorkflowElement
   | RepositoryActionElement
   | ClientActionElement
   | ScreenElement
@@ -667,6 +685,7 @@ export const ELEMENT_LABELS: Record<ElementKind, string> = {
   serverVariable: "Server Variable",
   clientVariable: "Client Variable",
   serverAction: "Server Action",
+  workflow: "Workflow",
   repositoryAction: "Repository Action",
   clientAction: "Client Action",
   exposedService: "Exposed Service",

@@ -112,7 +112,7 @@ export function usesOfTable(project: Project, entityId: string): string[] {
       }
     } else if (isVariableKind(element.kind)) {
       if ((element as VariableElement).dataType === "identifier" && (element as VariableElement).refEntityId === entityId) uses.push(`Variable "${element.name}"`);
-    } else if (element.kind === "serverAction" || element.kind === "repositoryAction") {
+    } else if (element.kind === "serverAction" || element.kind === "workflow" || element.kind === "repositoryAction") {
       for (const parameter of [...element.inputs, ...element.outputs, ...element.locals]) {
         if (typeUsesTable(parameter, entityId)) uses.push(`Parameter "${parameter.name}" of ${element.name}`);
       }

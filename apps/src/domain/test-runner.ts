@@ -1,12 +1,14 @@
 import type { CryptoExecutor } from "./crypto";
-import type {
-  ExposedServiceElement,
-  FlowElement,
-  ServerActionElement,
-  TestActionStub,
-  TestCase,
-  TestDbStub,
-  TestSuiteElement,
+import {
+  isServerLogicElement,
+  type ExposedServiceElement,
+  type FlowElement,
+  type ServerActionElement,
+  type ServerLogicElement,
+  type TestActionStub,
+  type TestCase,
+  type TestDbStub,
+  type TestSuiteElement,
 } from "./model";
 import { TraceRecorder } from "./profiler";
 import type { Project } from "./project";
@@ -159,7 +161,7 @@ export async function runTestCase(
     );
     const preOp = preSvc?.operations.find((op) => op.id === testCase.preRequest?.operationId);
     const preAction = preOp
-      ? project.elements.find((el): el is ServerActionElement => el.kind === "serverAction" && el.id === preOp.actionId)
+      ? project.elements.find((el): el is ServerLogicElement => isServerLogicElement(el) && el.id === preOp.actionId)
       : undefined;
     if (preAction) {
       let preCapture: RunCapture = { ok: false, outputs: {}, executedNodes: [], executedNodeIds: [], executedEdgeIds: [] };

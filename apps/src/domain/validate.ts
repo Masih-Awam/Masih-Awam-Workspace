@@ -10,6 +10,7 @@ import { containsItself, layerOf, mixesSources, typeProblem } from "./types";
 import { addressProblem, authProblems, pathNames, protocolOf, protocolProblem, routeProblem, sendsBody, serviceValueProblems, tlsProblems } from "./services";
 import { cookieProblems, readCookies } from "./cookies";
 import { laterProblems } from "./later";
+import { approvalProblems, waitProblems } from "./workflows";
 import { lifecycleFor, screenRouteProblem } from "./ui";
 import { withDesignSystem } from "./design-system";
 import { widgetProblems } from "./widgets";
@@ -59,6 +60,7 @@ interface Context {
   entities: readonly EntityElement[];
   entityIds: ReadonlySet<string>;
   actionIds: ReadonlySet<string>;
+  workflowIds: ReadonlySet<string>;
   repositoryIds: ReadonlySet<string>;
   serverVariableIds: ReadonlySet<string>;
   structures: readonly StructureElement[];
@@ -234,11 +236,30 @@ const variableRule: Rule = (element, context) => {
 const LAYER_MESSAGES: Partial<Record<NodeType, Partial<Record<FlowKind, string>>>> = {
   entityAction: {
     serverAction: "Table Actions belong in a Repository Action, not a Server Action. Run a Repository Action instead.",
+    workflow: "Table Actions belong in a Repository Action, not a Workflow. Run a Server Action instead.",
     externalService: "An External Service cannot reach tables. Table Actions belong in a Repository Action.",
   },
   runServerAction: { repositoryAction: "A Repository Action cannot run a Server Action." },
-  callExternalService: { serverAction: "External services are called from a Repository Action, not a Server Action. Run a Repository Action instead." },
-  runRepositoryAction: { repositoryAction: "A Repository Action cannot run another Repository Action." },
+  callExternalService: {
+    serverAction: "External services are called from a Repository Action, not a Server Action. Run a Repository Action instead.",
+    workflow: "External services are called from a Repository Action, not a Workflow. Run a Server Action instead.",
+  },
+  runRepositoryAction: {
+    repositoryAction: "A Repository Action cannot run another Repository Action.",
+    workflow: "Workflows cannot call Repository Actions directly. Run a Server Action instead.",
+  },
+  wait: {
+    serverAction: "Wait belongs in a Workflow, not a Server Action.",
+    repositoryAction: "Wait belongs in a Workflow, not a Repository Action.",
+    clientAction: "Wait belongs in a Workflow, not a Client Action.",
+    externalService: "Wait belongs in a Workflow, not an External Service.",
+  },
+  humanApproval: {
+    serverAction: "Approval belongs in a Workflow, not a Server Action.",
+    repositoryAction: "Approval belongs in a Workflow, not a Repository Action.",
+    clientAction: "Approval belongs in a Workflow, not a Client Action.",
+    externalService: "Approval belongs in a Workflow, not an External Service.",
+  },
   runLater: {
     repositoryAction: "Scheduling follow-up work is business logic. Run Later belongs in a Server Action.",
     externalService: "Scheduling follow-up work is business logic. Run Later belongs in a Server Action.",
@@ -268,7 +289,7 @@ const flowRule: Rule = (element, context) => {
     }
   }
 
-  if (action.kind !== "serverAction" && action.kind !== "clientAction") {
+  if (action.kind !== "serverAction" && action.kind !== "clientAction" && action.kind !== "workflow") {
     const handlers = action.nodes.filter((node) => node.type === "exceptionHandler");
     const raises = action.nodes.filter((node) => node.type === "raiseException");
     if (handlers.length !== 1 || raises.length !== 1) {
@@ -377,6 +398,24 @@ const flowRule: Rule = (element, context) => {
     if (node.type === "runLater") {
       if (!context.actionIds.has(node.props.actionId ?? "")) issues.push(nodeError(action, node.id, "later-action", `${where} needs a Server Action to run later.`));
       for (const problem of laterProblems(node.props)) issues.push(nodeError(action, node.id, `later:${problem}`, `${where}: ${problem}`));
+    }
+    if (node.type === "wait") {
+      for (const problem of waitProblems(node.props)) issues.push(nodeError(action, node.id, `wait:${problem}`, `${where}: ${problem}`));
+    }
+    if (node.type === "humanApproval") {
+      if (!context.elements.some((element) => element.kind === "role" && element.id === node.props.roleId)) {
+        issues.push(nodeError(action, node.id, "approval-role", `${where} needs an approver role.`));
+      }
+      for (const problem of approvalProblems(node.props)) issues.push(nodeError(action, node.id, `approval:${problem}`, `${where}: ${problem}`));
+    }
+    if (node.type === "startWorkflow") {
+      const target = node.props.workflowId;
+      if (!target || !context.workflowIds.has(target) || target === action.id) {
+        issues.push(nodeError(action, node.id, "workflow", `${where} needs a Workflow to start.`));
+      } else if (callsReach(context.calls, target, action.id)) {
+        const callee = context.elements.find((element) => element.id === target)?.name ?? "it";
+        issues.push(nodeError(action, node.id, "cycle", `${where} would make ${action.name} start itself again through ${callee}.`));
+      }
     }
     if (node.type === "checkRole" && !context.elements.some((element) => element.kind === "role" && element.id === node.props.roleId)) {
       issues.push(nodeError(action, node.id, "role", `${where} needs a role to check.`));
@@ -594,8 +633,8 @@ const flowRule: Rule = (element, context) => {
 const timerRule: Rule = (element, context) => {
   if (element.kind !== "timer") return [];
   const issues: Issue[] = [];
-  if (!context.actionIds.has(element.actionId)) {
-    issues.push(error(element.id, "action", `Timer "${element.name}" needs a Server Action to run.`));
+  if (!context.actionIds.has(element.actionId) && !context.workflowIds.has(element.actionId)) {
+    issues.push(error(element.id, "action", `Timer "${element.name}" needs a Server Action or Workflow to run.`));
   }
   const schedule = scheduleProblem(element);
   if (schedule) issues.push(error(element.id, "schedule", `Timer "${element.name}": ${schedule}`));
@@ -689,9 +728,9 @@ const serviceRule: Rule = (element, context) => {
     if (routeIssue) issues.push(error(element.id, `${operation.id}:route`, `Operation "${operation.name}" ${routeIssue}`));
     if (!exposed) issues.push(...externalOperationIssues(element, operation));
     if (exposed) {
-      // An exposed operation runs a Server Action, whose inputs and outputs are its request and response.
-      if (!context.actionIds.has(operation.actionId)) {
-        issues.push(error(element.id, `${operation.id}:action`, `Operation "${operation.name}" needs a Server Action.`));
+      // An exposed operation runs a Server Action or Workflow, whose inputs and outputs are its request and response.
+      if (!context.actionIds.has(operation.actionId) && !context.workflowIds.has(operation.actionId)) {
+        issues.push(error(element.id, `${operation.id}:action`, `Operation "${operation.name}" needs a Server Action or Workflow.`));
       } else if (element.auth.type === "action" && !operation.allowAnonymous && operation.actionId === element.auth.authActionId) {
         issues.push(error(element.id, `${operation.id}:auth-loop`, `Operation "${operation.name}" cannot use the service's Auth Action as its own protected handler.`));
       }
@@ -806,6 +845,7 @@ export function validateProject(
     entities,
     entityIds: new Set(entities.map((entity) => entity.id)),
     actionIds: new Set(ids("serverAction")),
+    workflowIds: new Set(ids("workflow")),
     repositoryIds: new Set(ids("repositoryAction")),
     serverVariableIds: new Set(ids("serverVariable")),
     structures: structuresFor(project, projects),

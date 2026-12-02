@@ -1767,7 +1767,7 @@ describe("folders in the Interface, Logic and Repository sections", () => {
   it("lets the tree sections for screens, logic, repository and queries group elements", () => {
     const nested = (tab: "interface" | "logic" | "repository" | "data", kind: "fullstack" | "database") => foldersFor(tab, kind).filter((f) => f.nested).map((f) => f.kind);
     expect(nested("interface", "fullstack")).toEqual(["screen", "block"]);
-    expect(nested("logic", "fullstack")).toEqual(["clientAction", "serverAction", "role", "structure"]);
+    expect(nested("logic", "fullstack")).toEqual(["clientAction", "serverAction", "workflow", "role", "structure"]);
     expect(nested("repository", "fullstack")).toEqual(["repositoryAction", "externalService", "structure"]);
     expect(nested("data", "fullstack")).toEqual(["sqlQuery"]);
     expect(folderScope("repositoryAction")).toBe("repository-actions");

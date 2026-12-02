@@ -1,6 +1,13 @@
 import { DEFAULT_CANVAS_GRID_SIZE, snapPoint, snapToGridValue } from "./canvas-grid";
 import { NODE_WIDTH, canFlip, edgeBends, nodeHeight, nodeWidth, portsOf, type Point } from "./flow";
 import type { FlowElement, FlowNode } from "./model";
+import {
+  computeWorkflowEdgeRoutes,
+  inferWorkflowDirection,
+  workflowNodeRect,
+  type WorkflowDirection,
+  type WorkflowRect,
+} from "./workflows";
 
 type Flow = Pick<FlowElement, "nodes" | "edges">;
 type FlowEdge = Flow["edges"][number];
@@ -206,7 +213,7 @@ function segmentHitsRect(seg: Segment, rect: FlowRect): boolean {
   return false;
 }
 
-function segmentsCrossOrOverlap(s1: Segment, s2: Segment, allowSharedVerticalMerge: boolean): boolean {
+function segmentsCrossOrOverlap(s1: Segment, s2: Segment, allowSharedTargetBus: boolean): boolean {
   const h1 = Math.abs(s1.p1.y - s1.p2.y) < 1;
   const v1 = Math.abs(s1.p1.x - s1.p2.x) < 1;
   const h2 = Math.abs(s2.p1.y - s2.p2.y) < 1;
@@ -231,12 +238,13 @@ function segmentsCrossOrOverlap(s1: Segment, s2: Segment, allowSharedVerticalMer
     return vX > hMin + 2 && vX < hMax - 2 && hY > vMin + 2 && hY < vMax - 2;
   }
   if (h1 && h2) {
+    if (allowSharedTargetBus) return false;
     if (Math.abs(s1.p1.y - s2.p1.y) >= 4) return false;
     const overlap = Math.min(Math.max(s1.p1.x, s1.p2.x), Math.max(s2.p1.x, s2.p2.x)) - Math.max(Math.min(s1.p1.x, s1.p2.x), Math.min(s2.p1.x, s2.p2.x));
     return overlap > 4;
   }
   if (v1 && v2) {
-    if (allowSharedVerticalMerge) return false;
+    if (allowSharedTargetBus) return false;
     if (Math.abs(s1.p1.x - s2.p1.x) >= 4) return false;
     const overlap = Math.min(Math.max(s1.p1.y, s1.p2.y), Math.max(s2.p1.y, s2.p2.y)) - Math.max(Math.min(s1.p1.y, s1.p2.y), Math.min(s2.p1.y, s2.p2.y));
     return overlap > 4;
@@ -244,8 +252,116 @@ function segmentsCrossOrOverlap(s1: Segment, s2: Segment, allowSharedVerticalMer
   return false;
 }
 
+function findWorkflowLayoutIssues(
+  action: Pick<FlowElement, "name" | "nodes" | "edges">,
+  direction?: WorkflowDirection,
+): FlowLayoutIssue[] {
+  const issues: FlowLayoutIssue[] = [];
+  const rects = new Map<string, WorkflowRect>();
+  for (const node of action.nodes) rects.set(node.id, workflowNodeRect(node));
+
+  const overlaps = (a: WorkflowRect, b: WorkflowRect, pad = 6) =>
+    a.x < b.x + b.width + pad &&
+    a.x + a.width + pad > b.x &&
+    a.y < b.y + b.height + pad &&
+    a.y + a.height + pad > b.y;
+
+  // 1. Node-node overlaps
+  for (let i = 0; i < action.nodes.length; i += 1) {
+    const a = rects.get(action.nodes[i].id)!;
+    for (let j = i + 1; j < action.nodes.length; j += 1) {
+      const b = rects.get(action.nodes[j].id)!;
+      if (overlaps(a, b, 6)) {
+        issues.push({
+          key: `layout:node:${a.id}:${b.id}`,
+          nodeId: b.id,
+          message: `${action.name}: "${a.name}" overlaps "${b.name}". Move a node or use Auto-layout.`,
+        });
+      }
+    }
+  }
+
+  const resolvedDirection = direction ?? inferWorkflowDirection(action);
+  const routes = computeWorkflowEdgeRoutes(action, resolvedDirection);
+  const edgeSegments = action.edges.map((edge) => {
+    const route = routes.get(edge.id);
+    return {
+      edge,
+      src: rects.get(edge.from),
+      dst: rects.get(edge.to),
+      segments: route ? toSegments(route.points) : [],
+      route,
+    };
+  });
+
+  // 2. Edge-node occlusions
+  for (const entry of edgeSegments) {
+    if (entry.segments.length === 0 || !entry.src || !entry.dst) continue;
+    const blockedBy: string[] = [];
+    for (const node of action.nodes) {
+      const rect = rects.get(node.id)!;
+      const hit = entry.segments.some((seg, idx) => {
+        if (idx === 0 && rect.id === entry.edge.from) return false;
+        if (idx === entry.segments.length - 1 && rect.id === entry.edge.to) return false;
+        return segmentHitsRect(seg, rect);
+      });
+      if (hit) blockedBy.push(rect.name);
+    }
+    if (blockedBy.length > 0) {
+      issues.push({
+        key: `layout:edge-node:${entry.edge.id}`,
+        nodeId: entry.edge.from,
+        message: `${action.name}: line from "${entry.src.name}" to "${entry.dst.name}" passes behind ${blockedBy.join(", ")}. Move a node or use Auto-layout.`,
+      });
+    }
+  }
+
+  // 3. Edge-edge crossings / overlaps
+  for (let i = 0; i < edgeSegments.length; i += 1) {
+    const e1 = edgeSegments[i];
+    if (e1.segments.length === 0 || !e1.src || !e1.dst) continue;
+    for (let j = i + 1; j < edgeSegments.length; j += 1) {
+      const e2 = edgeSegments[j];
+      if (e2.segments.length === 0 || !e2.src || !e2.dst) continue;
+
+      let crossed = false;
+      for (let s1Idx = 0; s1Idx < e1.segments.length && !crossed; s1Idx += 1) {
+        const s1 = e1.segments[s1Idx];
+        for (let s2Idx = 0; s2Idx < e2.segments.length; s2Idx += 1) {
+          const s2 = e2.segments[s2Idx];
+          const isSharedTargetBus =
+            e1.edge.to === e2.edge.to &&
+            ((s1Idx === e1.segments.length - 1 && s2Idx === e2.segments.length - 1) ||
+              (e1.segments.length >= 2 &&
+                e2.segments.length >= 2 &&
+                s1Idx === e1.segments.length - 2 &&
+                s2Idx === e2.segments.length - 2));
+          if (segmentsCrossOrOverlap(s1, s2, isSharedTargetBus)) {
+            crossed = true;
+            break;
+          }
+        }
+      }
+
+      if (crossed) {
+        issues.push({
+          key: `layout:edge-cross:${e1.edge.id}:${e2.edge.id}`,
+          nodeId: e1.edge.from,
+          message: `${action.name}: lines "${e1.src.name} -> ${e1.dst.name}" and "${e2.src.name} -> ${e2.dst.name}" cross or overlap. Rearrange nodes or use Auto-layout.`,
+        });
+      }
+    }
+  }
+
+  return issues;
+}
+
 /** Detects overlapping nodes, edges passing behind nodes, and crossing/overlapping flow lines. */
-export function findFlowLayoutIssues(action: Pick<FlowElement, "name" | "nodes" | "edges">): FlowLayoutIssue[] {
+export function findFlowLayoutIssues(
+  action: Pick<FlowElement, "name" | "nodes" | "edges"> & Partial<Pick<FlowElement, "kind">>,
+  direction?: WorkflowDirection,
+): FlowLayoutIssue[] {
+  if (action.kind === "workflow") return findWorkflowLayoutIssues(action, direction);
   const issues: FlowLayoutIssue[] = [];
   const rects = new Map<string, FlowRect>();
   for (const node of action.nodes) {
@@ -310,11 +426,14 @@ export function findFlowLayoutIssues(action: Pick<FlowElement, "name" | "nodes" 
         const s1 = e1.segments[s1Idx];
         for (let s2Idx = 0; s2Idx < e2.segments.length; s2Idx += 1) {
           const s2 = e2.segments[s2Idx];
-          const isFinalMerge =
+          const isSharedTargetBus =
             e1.edge.to === e2.edge.to &&
-            s1Idx === e1.segments.length - 1 &&
-            s2Idx === e2.segments.length - 1;
-          if (segmentsCrossOrOverlap(s1, s2, isFinalMerge)) {
+            ((s1Idx === e1.segments.length - 1 && s2Idx === e2.segments.length - 1) ||
+              (e1.segments.length >= 2 &&
+                e2.segments.length >= 2 &&
+                s1Idx === e1.segments.length - 2 &&
+                s2Idx === e2.segments.length - 2));
+          if (segmentsCrossOrOverlap(s1, s2, isSharedTargetBus)) {
             crossed = true;
             break;
           }

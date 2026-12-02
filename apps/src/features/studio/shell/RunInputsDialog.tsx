@@ -47,6 +47,7 @@ const METHOD_BADGE: Record<HttpMethod, string> = {
 const KIND_BADGE: Record<string, string> = {
   repositoryAction: "REPO",
   serverAction: "LOGIC",
+  workflow: "WORKFLOW",
   clientAction: "CLIENT",
   externalService: "SERVICE",
   screen: "SCREEN",

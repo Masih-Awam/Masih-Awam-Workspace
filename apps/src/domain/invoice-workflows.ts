@@ -1,6 +1,7 @@
 import { addNode, connect, createParameter, isRepositoryExceptionNode, isRequiredEdge, nodeHeight, patchNode, type NodePatch } from "./flow";
+import { autoLayoutWorkflow } from "./workflows";
 import { buildElement, uniqueName } from "./factories";
-import type { EntityElement, ExternalServiceElement, FlowElement, ModelElement, StructureElement, NodeType, Parameter, RepositoryActionElement, ServerActionElement } from "./model";
+import type { EntityElement, ExternalServiceElement, FlowElement, ModelElement, StructureElement, NodeType, Parameter, RepositoryActionElement, ServerActionElement, WorkflowElement } from "./model";
 
 type StepArgs = [type: NodeType, x: number, y: number, patch?: NodePatch];
 
@@ -357,4 +358,62 @@ export function alignInvoiceRepositoryFlow<T extends InvoiceRepositoryFlow>(flow
       return { ...node, x, y };
     }),
   };
+}
+
+/** Seeded stateful Workflow example in Logic: Finance approval with timeout and audit logging. */
+export function createInvoiceApprovalWorkflow(
+  approveAction: ServerActionElement,
+  financeRoleId: string,
+  requestStructure: StructureElement,
+): WorkflowElement {
+  const base = buildElement("workflow", "InvoiceApprovalFlow") as WorkflowElement;
+  const [start, end] = base.nodes;
+  let workflow: WorkflowElement = {
+    ...base,
+    inputs: [structureParameter("Request", requestStructure, "Input")],
+    edges: [],
+  };
+  const add = (...args: StepArgs) => {
+    const [next, id] = step(workflow, ...args);
+    workflow = next;
+    return id;
+  };
+  const approval = add("humanApproval", 200, 140, {
+    name: "FinanceApproval",
+    props: {
+      roleId: financeRoleId,
+      summary: '"Approve invoice " + Request.InvoiceId',
+      useTimeout: "true",
+      timeout: "3",
+      timeoutUnit: "days",
+      testOutcome: "approved",
+    },
+  });
+  const approveInputKey = approveAction.inputs[0] ? { [`in:${approveAction.inputs[0].id}`]: "Request" } : {};
+  const runApprove = add("runServerAction", 40, 260, {
+    name: "ApproveInvoice",
+    props: { actionId: approveAction.id, ...approveInputKey },
+  });
+  const logApproved = add("log", 40, 360, {
+    name: "LogApproved",
+    props: { message: '"Invoice approved by Finance"', severity: "INFO" },
+  });
+  const logRejected = add("log", 220, 260, {
+    name: "LogRejected",
+    props: { message: '"Invoice rejected by Finance"', severity: "WARN" },
+  });
+  const logEscalated = add("log", 400, 260, {
+    name: "LogEscalated",
+    props: { message: '"Finance approval timed out"', severity: "WARN" },
+  });
+
+  workflow = connect(workflow, start.id, "out", approval);
+  workflow = connect(workflow, approval, "approved", runApprove);
+  workflow = connect(workflow, runApprove, "out", logApproved);
+  workflow = connect(workflow, logApproved, "out", end.id);
+  workflow = connect(workflow, approval, "rejected", logRejected);
+  workflow = connect(workflow, logRejected, "out", end.id);
+  workflow = connect(workflow, approval, "timeout", logEscalated);
+  workflow = connect(workflow, logEscalated, "out", end.id);
+  return autoLayoutWorkflow(workflow, "vertical");
 }

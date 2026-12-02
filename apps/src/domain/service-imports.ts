@@ -1,4 +1,4 @@
-import type { ExposedServiceElement, ModelElement, Parameter, ServerActionElement, ServiceOperation, StructureElement } from "./model";
+import { isServerLogicElement, type ExposedServiceElement, type ModelElement, type Parameter, type ServerLogicElement, type ServiceOperation, type StructureElement } from "./model";
 import type { Project, ProjectKind, ServiceImport } from "./project";
 import { structuresIn } from "./types";
 
@@ -63,14 +63,14 @@ export interface OperationTarget {
   operation: ServiceOperation;
   source: Project;
   own: boolean;
-  action: ServerActionElement | undefined;
+  action: ServerLogicElement | undefined;
 }
 
 export function operationTarget(project: Project, projects: readonly Project[], serviceId: string | undefined, operationId: string | undefined): OperationTarget | null {
   const choice = servicesFor(project, projects).find((entry) => entry.service.id === serviceId);
   const operation = choice?.service.operations.find((entry) => entry.id === operationId);
   if (!choice || !operation) return null;
-  const action = choice.source.elements.find((element): element is ServerActionElement => element.kind === "serverAction" && element.id === operation.actionId);
+  const action = choice.source.elements.find((element): element is ServerLogicElement => isServerLogicElement(element) && element.id === operation.actionId);
   return { service: choice.service, operation, source: choice.source, own: choice.own, action };
 }
 
@@ -85,7 +85,7 @@ export function importedStructures(project: Project, projects: readonly Project[
   for (const { service, source } of importedServices(project, projects)) {
     const available = structuresIn(source.elements);
     const queue = service.operations.flatMap((operation) => {
-      const action = source.elements.find((element): element is ServerActionElement => element.kind === "serverAction" && element.id === operation.actionId);
+      const action = source.elements.find((element): element is ServerLogicElement => isServerLogicElement(element) && element.id === operation.actionId);
       return action ? [...action.inputs, ...action.outputs].flatMap(structureIds) : [];
     });
     while (queue.length > 0) {

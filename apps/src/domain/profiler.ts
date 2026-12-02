@@ -23,6 +23,7 @@ export type SpanKind =
   | "handler"
   | "auth"
   | "serverAction"
+  | "workflow"
   | "repositoryAction"
   | "clientAction"
   | "externalService"

@@ -22,6 +22,7 @@ import type {
   TestLayer,
   TestSuiteElement,
   TimerElement,
+  WorkflowElement,
 } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { createSuiteForTarget, layerTestBadge } from "@/domain/testing";
@@ -516,13 +517,22 @@ export function TestTreePanel({
         <ul className="px-2 pb-2">
           {layer === "logic" && (
             <>
-              {(project.kind === "backend" || project.kind === "fullstack") &&
-                renderMirroredScope(
-                  "sa-tests",
-                  "Server Actions",
-                  "server-actions",
-                  project.elements.filter((e): e is ServerActionElement => e.kind === "serverAction"),
-                )}
+              {(project.kind === "backend" || project.kind === "fullstack") && (
+                <>
+                  {renderMirroredScope(
+                    "sa-tests",
+                    "Server Actions",
+                    "server-actions",
+                    project.elements.filter((e): e is ServerActionElement => e.kind === "serverAction"),
+                  )}
+                  {renderMirroredScope(
+                    "wf-tests",
+                    "Workflows",
+                    "workflows",
+                    project.elements.filter((e): e is WorkflowElement => e.kind === "workflow"),
+                  )}
+                </>
+              )}
               {(project.kind === "frontend" || project.kind === "fullstack") &&
                 renderMirroredScope(
                   "ca-tests",

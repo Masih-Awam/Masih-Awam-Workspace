@@ -1,6 +1,7 @@
 import { createId, uniqueName } from "./ids";
 import {
   isFlowElement,
+  isServerLogicElement,
   type AssertionKind,
   type AssertionOperator,
   type ClientActionElement,
@@ -8,11 +9,13 @@ import {
   type FlowElement,
   type RepositoryActionElement,
   type ServerActionElement,
+  type ServerLogicElement,
   type TestAssertion,
   type TestCase,
   type TestLayer,
   type TestMethodology,
   type TestSuiteElement,
+  type WorkflowElement,
 } from "./model";
 import type { Project } from "./project";
 import { buildDefaultInputs, resolveAuthMiddlewareAction } from "./run-inputs";
@@ -112,23 +115,24 @@ export function allowedAssertionKinds(
 export function detectedCalleesOf(
   project: Project,
   target: FlowElement,
-): (ServerActionElement | RepositoryActionElement | ClientActionElement)[] {
+): (ServerActionElement | WorkflowElement | RepositoryActionElement | ClientActionElement)[] {
   const seen = new Set<string>();
-  const callees: (ServerActionElement | RepositoryActionElement | ClientActionElement)[] = [];
+  const callees: (ServerActionElement | WorkflowElement | RepositoryActionElement | ClientActionElement)[] = [];
   for (const node of target.nodes) {
     if (
       node.type !== "runServerAction" &&
       node.type !== "runRepositoryAction" &&
-      node.type !== "runClientAction"
+      node.type !== "runClientAction" &&
+      node.type !== "startWorkflow"
     ) {
       continue;
     }
-    const actionId = node.props.actionId;
+    const actionId = node.type === "startWorkflow" ? node.props.workflowId : node.props.actionId;
     if (!actionId || seen.has(actionId)) continue;
     const found = project.elements.find(
-      (entry): entry is ServerActionElement | RepositoryActionElement | ClientActionElement =>
+      (entry): entry is ServerActionElement | WorkflowElement | RepositoryActionElement | ClientActionElement =>
         entry.id === actionId &&
-        (entry.kind === "serverAction" || entry.kind === "repositoryAction" || entry.kind === "clientAction"),
+        (entry.kind === "serverAction" || entry.kind === "workflow" || entry.kind === "repositoryAction" || entry.kind === "clientAction"),
     );
     if (found) {
       seen.add(actionId);
@@ -157,13 +161,13 @@ export function resolveSuiteTarget(
     const operation = target.operations.find((op) => op.id === suite.operationId) ?? target.operations[0];
     if (!operation) return { action: null };
     const action = project.elements.find(
-      (entry): entry is ServerActionElement => entry.kind === "serverAction" && entry.id === operation.actionId,
+      (entry): entry is ServerLogicElement => isServerLogicElement(entry) && entry.id === operation.actionId,
     ) ?? null;
     return { action, handlerContext: { service: target, operation } };
   }
   if (target.kind === "timer") {
     const action = project.elements.find(
-      (entry): entry is ServerActionElement => entry.kind === "serverAction" && entry.id === target.actionId,
+      (entry): entry is ServerLogicElement => isServerLogicElement(entry) && entry.id === target.actionId,
     ) ?? null;
     return { action };
   }
