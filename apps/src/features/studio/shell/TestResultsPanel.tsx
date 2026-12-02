@@ -38,6 +38,9 @@ export function TestResultsPanel({ project, onGenerateCode }: { project: Project
   const allSuites = useMemo(() => orderedProjectTestSuites(project), [project]);
   const coverage = useMemo(() => computeProjectCoverage(project, testResults), [project, testResults]);
   const isRunning = runningTestIds.length > 0;
+  const overallTotal = coverage.targets.total + coverage.nodes.total + coverage.branches.total;
+  const overallCovered = coverage.targets.covered + coverage.nodes.covered + coverage.branches.covered;
+  const overallPct = overallTotal <= 0 ? 100 : Math.round((overallCovered / overallTotal) * 100);
 
   const summary = useMemo(() => {
     let passed = 0;
@@ -130,15 +133,9 @@ export function TestResultsPanel({ project, onGenerateCode }: { project: Project
         <div className="ml-auto flex flex-wrap items-center gap-3 font-mono text-[11px]">
           <Tooltip>
             <TooltipTrigger asChild>
-              <span className="inline-flex cursor-default items-center gap-2 rounded border bg-muted/20 px-2 py-0.5 text-[10px]">
-                <span className={coverageColor(coverage.targets.pct)}>Targets {coverage.targets.pct}%</span>
-                <span className="text-muted-foreground">·</span>
-                <span className={summary.passed + summary.failed > 0 ? coverageColor(coverage.nodes.pct) : "text-muted-foreground"}>
-                  Nodes {coverage.nodes.pct}%
-                </span>
-                <span className="text-muted-foreground">·</span>
-                <span className={summary.passed + summary.failed > 0 ? coverageColor(coverage.branches.pct) : "text-muted-foreground"}>
-                  Branches {coverage.branches.pct}%
+              <span className="inline-flex cursor-default items-center gap-1.5 rounded border bg-muted/20 px-2 py-0.5 text-[10px]">
+                <span className={summary.passed + summary.failed > 0 ? coverageColor(overallPct) : "text-muted-foreground"}>
+                  Coverage {overallPct}%
                 </span>
               </span>
             </TooltipTrigger>
@@ -205,11 +202,12 @@ export function TestResultsPanel({ project, onGenerateCode }: { project: Project
                   </span>
                 )}
                 <span className="font-mono text-[10px] text-muted-foreground">
-                  {layer === "handlers"
-                    ? `Targets ${layerCov.targets.pct}%`
-                    : layerRan
-                      ? `Nodes ${layerCov.nodes.pct}% · Branches ${layerCov.branches.pct}%`
-                      : `Targets ${layerCov.targets.pct}%`}
+                  {(() => {
+                    const tot = layerCov.targets.total + layerCov.nodes.total + layerCov.branches.total;
+                    const cov = layerCov.targets.covered + layerCov.nodes.covered + layerCov.branches.covered;
+                    const pct = tot <= 0 ? 100 : Math.round((cov / tot) * 100);
+                    return `Coverage ${pct}%`;
+                  })()}
                 </span>
                 <Button
                   variant="ghost"
