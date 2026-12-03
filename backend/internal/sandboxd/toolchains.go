@@ -49,9 +49,10 @@ type toolchainState struct {
 
 // ToolchainStore manages on-demand language toolchains installed into /state/toolchains/<stack>.
 type ToolchainStore struct {
-	mu      sync.Mutex
-	dir     string
-	catalog map[string]ToolchainSpec
+	mu          sync.Mutex
+	dir         string
+	catalog     map[string]ToolchainSpec
+	installFunc func(ctx context.Context, stack string) error
 }
 
 // NewToolchainStore creates a toolchain state store under stateDir.
@@ -154,11 +155,15 @@ func (s *ToolchainStore) Install(ctx context.Context, stack string) (toolchain.I
 	if err != nil {
 		return toolchain.Item{}, err
 	}
-	if s.isInstalledOnDisk(stack, m[stack]) {
+	if m[stack].Installed == spec.Version && s.isInstalledOnDisk(stack, m[stack]) {
 		return s.item(stack, spec, m[stack]), nil
 	}
 
-	if stack == "nodejs" {
+	if s.installFunc != nil {
+		if err := s.installFunc(ctx, stack); err != nil {
+			return toolchain.Item{}, err
+		}
+	} else if stack == "nodejs" {
 		if err := s.installNodeJS(ctx); err != nil {
 			return toolchain.Item{}, err
 		}
@@ -188,24 +193,52 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context) error {
 	tmpTarPath := tmpFile.Name()
 	defer os.Remove(tmpTarPath)
 
-	req, err := http.NewRequestWithContext(installCtx, http.MethodGet, tarURL, nil)
-	if err != nil {
-		_ = tmpFile.Close()
-		return err
+	var dlErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		if _, err := tmpFile.Seek(0, io.SeekStart); err != nil {
+			_ = tmpFile.Close()
+			return err
+		}
+		if err := tmpFile.Truncate(0); err != nil {
+			_ = tmpFile.Close()
+			return err
+		}
+
+		req, err := http.NewRequestWithContext(installCtx, http.MethodGet, tarURL, nil)
+		if err != nil {
+			_ = tmpFile.Close()
+			return err
+		}
+		resp, err := (&http.Client{Timeout: 2 * time.Minute}).Do(req)
+		if err != nil {
+			dlErr = fmt.Errorf("download node.js: %w", err)
+		} else {
+			if resp.StatusCode != http.StatusOK {
+				_ = resp.Body.Close()
+				dlErr = fmt.Errorf("download node.js: unexpected status %d", resp.StatusCode)
+			} else {
+				_, copyErr := io.Copy(tmpFile, resp.Body)
+				_ = resp.Body.Close()
+				if copyErr == nil {
+					dlErr = nil
+					break
+				}
+				dlErr = fmt.Errorf("save node.js archive: %w", copyErr)
+			}
+		}
+
+		if attempt < 3 {
+			select {
+			case <-installCtx.Done():
+				_ = tmpFile.Close()
+				return dlErr
+			case <-time.After(time.Duration(attempt) * time.Second):
+			}
+		}
 	}
-	resp, err := (&http.Client{Timeout: 2 * time.Minute}).Do(req)
-	if err != nil {
+	if dlErr != nil {
 		_ = tmpFile.Close()
-		return fmt.Errorf("download node.js: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		_ = tmpFile.Close()
-		return fmt.Errorf("download node.js: unexpected status %d", resp.StatusCode)
-	}
-	if _, err := io.Copy(tmpFile, resp.Body); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("save node.js archive: %w", err)
+		return dlErr
 	}
 	if err := tmpFile.Close(); err != nil {
 		return err
@@ -225,6 +258,9 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context) error {
 	if err := tarCmd.Run(); err != nil {
 		return fmt.Errorf("extract node.js: %w (%s)", err, tarOut.String())
 	}
+
+	_ = os.Remove(filepath.Join(stackRoot, "package-lock.json"))
+	_ = os.RemoveAll(filepath.Join(stackRoot, "node_modules"))
 
 	pkgJSON := `{
   "name": "masih-awam-toolchain-nodejs",

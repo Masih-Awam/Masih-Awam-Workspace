@@ -105,11 +105,13 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
   const chosenStackId = kind === "database" ? database.engine : kind === "design" ? "tailwind" : stackId;
   const current = steps[step];
 
+  const needsNodeToolchain = stackId === "nodejs" || kind === "frontend" || kind === "fullstack";
+
   const canContinue =
     current === "Type"
       ? kind !== null && isProjectKindAvailable(kind)
       : current === "Stack"
-        ? stackId !== null && isStackAvailable(stackId)
+        ? stackId !== null && isStackAvailable(stackId) && (!needsNodeToolchain || Boolean(nodeToolchain?.installed))
         : current === "Database"
           ? useExistingDb
             ? selectedDbProjectId !== null && databaseProjects.some((p) => p.id === selectedDbProjectId)
@@ -263,7 +265,7 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
           </div>
         )}
 
-        {current === "Stack" && (stackId === "nodejs" || kind === "frontend" || kind === "fullstack") && (
+        {current === "Stack" && needsNodeToolchain && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
             <div className="flex items-center gap-2">
               {nodeToolchain?.installed ? (
@@ -282,7 +284,7 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
                 <span className="text-muted-foreground">
                   {nodeToolchain?.installed
                     ? "Biome · TypeScript · Vitest"
-                    : "Optional — enables lint, typecheck, and tests."}
+                    : "Required · Biome · TypeScript · Vitest"}
                 </span>
                 {toolchainError && <span className="text-destructive">{toolchainError}</span>}
               </div>
