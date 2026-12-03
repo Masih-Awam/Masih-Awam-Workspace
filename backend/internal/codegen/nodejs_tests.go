@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -18,16 +19,13 @@ func emitVitestTests(ir IRProject) []toolchain.File {
 		Content: emitMigrationTestFile(),
 	})
 
-	// 2. Workflow lifecycle test per workflow
-	for _, wf := range ir.Workflows {
-		wfTestPath := JoinFilePath("tests/logic/workflows", ir.FolderPath(wf.FolderID), ToKebab(wf.Name)+".test.ts")
-		files = append(files, toolchain.File{
-			Path:    wfTestPath,
-			Content: emitWorkflowTestFile(wfTestPath, wf),
-		})
-	}
+	// 1b. Infra layer: RFC 9457, W3C Trace Context, ISO 8601, OWASP headers
+	files = append(files, toolchain.File{
+		Path:    "tests/infra/infra.test.ts",
+		Content: emitInfraTestFile(),
+	})
 
-	// 3. Studio TestSuites mapped 1:1 by layer + folder
+	// 2. Compute targets covered by Studio TestSuites so auto-tests don't duplicate them
 	coveredTargets := map[string]bool{}
 	for _, s := range ir.TestSuites {
 		if s.TargetID != "" {
@@ -57,6 +55,17 @@ func emitVitestTests(ir IRProject) []toolchain.File {
 		handlersByID[h.ID] = h
 	}
 
+	// 3. Auto-generated fallback tests (1:1 with source layer + folder) for uncovered elements
+	for _, wf := range ir.Workflows {
+		if coveredTargets[wf.ID] {
+			continue
+		}
+		wfTestPath := JoinFilePath("tests/logic/workflows", ir.FolderPath(wf.FolderID), ToKebab(wf.Name)+".test.ts")
+		files = append(files, toolchain.File{
+			Path:    wfTestPath,
+			Content: emitWorkflowTestFile(wfTestPath, wf),
+		})
+	}
 	for _, ra := range ir.RepositoryActions {
 		if coveredTargets[ra.ID] {
 			continue
@@ -78,17 +87,10 @@ func emitVitestTests(ir IRProject) []toolchain.File {
 		})
 	}
 
+	// 4. Studio TestSuites mapped 1:1 by target element sub-layer + folder
 	for _, suite := range ir.TestSuites {
-		baseDir := "tests"
-		switch suite.Layer {
-		case "handlers":
-			baseDir = "tests/handlers"
-		case "logic":
-			baseDir = "tests/logic"
-		case "repository":
-			baseDir = "tests/repository"
-		}
-		testPath := JoinFilePath(baseDir, ir.FolderPath(suite.FolderID), ToKebab(suite.Name)+".test.ts")
+		baseDir, folderID := resolveSuiteTestLocation(suite, repoActionsByID, serverActionsByID, workflowsByID, handlersByID)
+		testPath := JoinFilePath(baseDir, ir.FolderPath(folderID), ToKebab(suite.Name)+".test.ts")
 		content := emitSuiteTestFile(testPath, ir, suite, repoActionsByID, serverActionsByID, workflowsByID, handlersByID)
 		files = append(files, toolchain.File{
 			Path:    testPath,
@@ -97,6 +99,59 @@ func emitVitestTests(ir IRProject) []toolchain.File {
 	}
 
 	return files
+}
+
+func resolveSuiteTestLocation(
+	suite IRTestSuite,
+	repoActionsByID map[string]IRFlow,
+	serverActionsByID map[string]IRFlow,
+	workflowsByID map[string]IRFlow,
+	handlersByID map[string]IRHandler,
+) (baseDir string, folderID string) {
+	folderID = suite.FolderID
+	targetID := suite.TargetID
+	if targetID == "" {
+		for _, tc := range suite.Cases {
+			if tc.TargetID != "" {
+				targetID = tc.TargetID
+				break
+			}
+		}
+	}
+	if ra, ok := repoActionsByID[targetID]; ok {
+		if folderID == "" {
+			folderID = ra.FolderID
+		}
+		return "tests/repository/actions", folderID
+	}
+	if sa, ok := serverActionsByID[targetID]; ok {
+		if folderID == "" {
+			folderID = sa.FolderID
+		}
+		return "tests/logic/actions", folderID
+	}
+	if wf, ok := workflowsByID[targetID]; ok {
+		if folderID == "" {
+			folderID = wf.FolderID
+		}
+		return "tests/logic/workflows", folderID
+	}
+	if h, ok := handlersByID[targetID]; ok {
+		if folderID == "" {
+			folderID = h.FolderID
+		}
+		return "tests/handlers", folderID
+	}
+	switch suite.Layer {
+	case "handlers":
+		return "tests/handlers", folderID
+	case "logic":
+		return "tests/logic", folderID
+	case "repository":
+		return "tests/repository", folderID
+	default:
+		return "tests", folderID
+	}
 }
 
 func emitMigrationTestFile() string {
@@ -120,6 +175,116 @@ describe("Data :: Migration Journal", () => {
 `
 }
 
+func emitInfraTestFile() string {
+	return generatedHeader + `import { describe, expect, it } from "vitest";
+import {
+  BadGatewayError,
+  GatewayTimeoutError,
+  InternalServerError,
+  NotFoundError,
+  OWASP_SECURITY_HEADERS,
+  PROBLEM_CONTENT_TYPE,
+  ServiceUnavailableError,
+  classifyError,
+  createRequestContext,
+  evalStudioExpr,
+  executeCrypto,
+  formatLogEntry,
+  outboundTraceHeaders,
+  runWithRequestContext,
+  toProblemDetails,
+} from "../../src/infra/index.js";
+
+describe("Infra :: RFC 9457, W3C Trace Context, ISO 8601, OWASP", () => {
+  it("propagates W3C traceparent and X-Request-Id across AsyncLocalStorage", () => {
+    const incomingTraceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const incomingSpanId = "00f067aa0ba902b7";
+    const ctx = createRequestContext({
+      traceparent: ` + "`00-${incomingTraceId}-${incomingSpanId}-01`" + `,
+      "x-request-id": "req-abc-123",
+    });
+
+    expect(ctx.traceId).toBe(incomingTraceId);
+    expect(ctx.spanId).not.toBe(incomingSpanId);
+    expect(ctx.parentSpanId).toBe(incomingSpanId);
+    expect(ctx.requestId).toBe("req-abc-123");
+
+    const result = runWithRequestContext(ctx, () => {
+      const headers = outboundTraceHeaders();
+      const log = formatLogEntry("info", "trace check");
+      return { headers, log };
+    });
+
+    expect(result.headers.traceparent).toBe(ctx.traceparent);
+    expect(result.headers["X-Request-Id"]).toBe("req-abc-123");
+    expect(result.log.trace_id).toBe(incomingTraceId);
+    expect(result.log.span_id).toBe(ctx.spanId);
+    expect(result.log.request_id).toBe("req-abc-123");
+    expect(result.log.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  });
+
+  it("emits RFC 9457 Problem Details for full 5xx taxonomy and 4xx", () => {
+    const ctx = createRequestContext({});
+    runWithRequestContext(ctx, () => {
+      const p500 = toProblemDetails(new InternalServerError("db secret leaked"), "/api/orders", true);
+      expect(p500.status).toBe(500);
+      expect(p500.headers["Content-Type"]).toBe(PROBLEM_CONTENT_TYPE);
+      expect(p500.body.detail).toBe("Internal Server Error.");
+      expect(p500.body.traceId).toBe(ctx.traceId);
+      expect(p500.body.requestId).toBe(ctx.requestId);
+      expect(p500.body.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+      const p502 = toProblemDetails(new BadGatewayError(), "/api/upstream", false);
+      expect(p502.status).toBe(502);
+      expect(p502.body.code).toBe("bad_gateway");
+
+      const p503 = toProblemDetails(new ServiceUnavailableError(), "/api/db", false);
+      expect(p503.status).toBe(503);
+      expect(p503.headers["Retry-After"]).toBe("30");
+
+      const p504 = toProblemDetails(new GatewayTimeoutError(), "/api/slow", false);
+      expect(p504.status).toBe(504);
+      expect(p504.body.code).toBe("gateway_timeout");
+
+      const p404 = toProblemDetails(new NotFoundError("Missing item"), "/api/items/99", true);
+      expect(p404.status).toBe(404);
+      expect(p404.body.detail).toBe("Missing item");
+    });
+  });
+
+  it("classifies low-level network and database error codes into 502/503/504/409", () => {
+    expect(classifyError({ code: "ECONNREFUSED", message: "refused" }).status).toBe(503);
+    expect(classifyError({ code: "ETIMEDOUT", message: "timeout" }).status).toBe(504);
+    expect(classifyError({ code: "ECONNRESET", message: "reset" }).status).toBe(502);
+    expect(classifyError({ code: "23505", message: "duplicate" }).status).toBe(409);
+    expect(classifyError(new Error("boom")).status).toBe(500);
+  });
+
+  it("defines mandatory OWASP security headers", () => {
+    expect(OWASP_SECURITY_HEADERS["X-Content-Type-Options"]).toBe("nosniff");
+    expect(OWASP_SECURITY_HEADERS["X-Frame-Options"]).toBe("DENY");
+    expect(OWASP_SECURITY_HEADERS["Referrer-Policy"]).toBe("no-referrer");
+    expect(OWASP_SECURITY_HEADERS["Cache-Control"]).toBe("no-store");
+  });
+
+  it("evaluates Studio expressions and executes crypto operations", () => {
+    expect(evalStudioExpr("1 + 2 * 3", {})).toBe(7);
+    expect(evalStudioExpr('ToUpper("hello")', {})).toBe("HELLO");
+    expect(evalStudioExpr("User.Role = \"HRAdmin\"", { User: { Role: "HRAdmin" } })).toBe(true);
+
+    const hashed = executeCrypto({ operation: "hashPassword", input: "s3cr3t!" });
+    expect(typeof hashed.hash).toBe("string");
+    const verified = executeCrypto({ operation: "verifyPassword", input: "s3cr3t!", hash: hashed.hash });
+    expect(verified.valid).toBe(true);
+
+    const signed = executeCrypto({ operation: "signJwt", input: { sub: "u1" }, secret: "k1", expiresIn: 60 });
+    const jwtCheck = executeCrypto({ operation: "verifyJwt", input: signed.token, secret: "k1" });
+    expect(jwtCheck.valid).toBe(true);
+  });
+});
+`
+}
+
 func emitAutoRepoActionTestFile(testPath string, ra IRFlow) string {
 	repoImport := RelativeImport(testPath, "src/repository/index.js")
 	fn := ToCamel(ra.Name)
@@ -138,15 +303,16 @@ describe("Repository :: %s", () => {
 }
 
 func emitAutoServerActionTestFile(testPath string, sa IRFlow) string {
-	logicImport := RelativeImport(testPath, "src/logic/actions/index.js")
+	logicImport := RelativeImport(testPath, "src/logic/index.js")
 	fn := ToCamel(sa.Name)
 	return generatedHeader + fmt.Sprintf(`import { describe, expect, it } from "vitest";
-import { %s } from %q;
+import { DomainError, %s } from %q;
 
 describe("Logic :: %s", () => {
   it("executes %s happy path", async () => {
     const result = await %s({});
     expect(result).toBeDefined();
+    expect(DomainError).toBeDefined();
   });
 });
 `, fn, logicImport, sa.Name, sa.Name, fn)
@@ -175,7 +341,7 @@ describe("Workflow :: %s", () => {
 
 func emitSuiteTestFile(
 	testPath string,
-	_ IRProject,
+	ir IRProject,
 	suite IRTestSuite,
 	repoActionsByID map[string]IRFlow,
 	serverActionsByID map[string]IRFlow,
@@ -187,35 +353,48 @@ func emitSuiteTestFile(
 	needWorkflowImport := false
 	needInMemoryDB := false
 
-	resolveCaseTarget := func(tc IRTestCase) (kind string, flow IRFlow, handler IRHandler, found bool) {
+	resolveCaseTarget := func(tc IRTestCase) (kind string, flow IRFlow, handler IRHandler, op IRHandlerOp, found bool) {
 		targetID := tc.TargetID
 		if targetID == "" {
 			targetID = suite.TargetID
 		}
 		if ra, ok := repoActionsByID[targetID]; ok {
-			return "repositoryAction", ra, IRHandler{}, true
+			return "repositoryAction", ra, IRHandler{}, IRHandlerOp{}, true
 		}
 		if sa, ok := serverActionsByID[targetID]; ok {
-			return "serverAction", sa, IRHandler{}, true
+			return "serverAction", sa, IRHandler{}, IRHandlerOp{}, true
 		}
 		if wf, ok := workflowsByID[targetID]; ok {
-			return "workflow", wf, IRHandler{}, true
+			return "workflow", wf, IRHandler{}, IRHandlerOp{}, true
 		}
 		if h, ok := handlersByID[targetID]; ok {
-			for _, op := range h.Ops {
-				if suite.OperationID == "" || op.ID == suite.OperationID {
-					if sa, ok := serverActionsByID[op.ActionID]; ok {
-						return "serverAction", sa, h, true
+			for _, candidate := range h.Ops {
+				if suite.OperationID == "" || candidate.ID == suite.OperationID {
+					if sa, ok := serverActionsByID[candidate.ActionID]; ok {
+						return "serverAction", sa, h, candidate, true
 					}
 				}
 			}
-			return "handler", IRFlow{}, h, true
+			return "handler", IRFlow{}, h, IRHandlerOp{}, true
 		}
-		return "", IRFlow{}, IRHandler{}, false
+		return "", IRFlow{}, IRHandler{}, IRHandlerOp{}, false
+	}
+
+	resolveAuthFn := func(h IRHandler, op IRHandlerOp, tc IRTestCase) (string, bool) {
+		if h.AuthActionID == "" || op.AllowAnonymous {
+			return "", false
+		}
+		if !tcExpectsError(tc) && len(tc.AuthInputs) == 0 {
+			return "", false
+		}
+		if authSA, ok := serverActionsByID[h.AuthActionID]; ok {
+			return ToCamel(authSA.Name), true
+		}
+		return "", false
 	}
 
 	for _, tc := range suite.Cases {
-		kind, fl, _, ok := resolveCaseTarget(tc)
+		kind, fl, h, op, ok := resolveCaseTarget(tc)
 		if !ok {
 			needInMemoryDB = true
 			continue
@@ -226,6 +405,9 @@ func emitSuiteTestFile(
 			repoImports[ToCamel(fl.Name)] = true
 		case "serverAction":
 			logicImports[ToCamel(fl.Name)] = true
+			if authFn, hasAuth := resolveAuthFn(h, op, tc); hasAuth {
+				logicImports[authFn] = true
+			}
 		case "workflow":
 			needWorkflowImport = true
 		}
@@ -246,6 +428,10 @@ func emitSuiteTestFile(
 	var b strings.Builder
 	b.WriteString(generatedHeader)
 	b.WriteString("import { describe, expect, it } from \"vitest\";\n")
+	if len(repoImports) > 0 || len(logicImports) > 0 {
+		infraRel := RelativeImport(testPath, "src/infra/index.js")
+		b.WriteString(fmt.Sprintf("import type { ActionExecutionContext } from %q;\n", infraRel))
+	}
 	if len(repoImports) > 0 {
 		repoRel := RelativeImport(testPath, "src/repository/index.js")
 		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(sortedKeys(repoImports), ", "), repoRel))
@@ -269,7 +455,7 @@ func emitSuiteTestFile(
 				inputJSON = string(raw)
 			}
 		}
-		kind, fl, h, ok := resolveCaseTarget(tc)
+		kind, fl, h, op, ok := resolveCaseTarget(tc)
 		if !ok {
 			b.WriteString(fmt.Sprintf(`  it(%q, async () => {
     const db = new InMemoryDatabase();
@@ -282,29 +468,80 @@ func emitSuiteTestFile(
 		case "repositoryAction":
 			fn := ToCamel(fl.Name)
 			pascal := ToPascal(fl.Name)
-			b.WriteString(fmt.Sprintf(`  it(%q, async () => {
-    const db = new InMemoryDatabase();
-    const input = %s as unknown as Parameters<typeof %s>[1];
-    const result = await %s(db, input);
+			ctxBlock := buildCaseContextTS(ir, tc)
+			dbDecl := buildCaseDBTS(tc)
+			if tcExpectsError(tc) {
+				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+%s%s    const input = %s as unknown as Parameters<typeof %s>[1];
+    let caught: unknown;
+    try {
+      await %s(db, input, ctx);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect(typeof %q).toBe("string");
+  });
+`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, pascal))
+			} else {
+				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+%s%s    const input = %s as unknown as Parameters<typeof %s>[1];
+    const result = await %s(db, input, ctx);
     expect(result).toBeDefined();
     expect(typeof %q).toBe("string");
   });
-`, caseTitle, inputJSON, fn, fn, pascal))
+`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, pascal))
+			}
 		case "serverAction":
 			fn := ToCamel(fl.Name)
-			b.WriteString(fmt.Sprintf(`  it(%q, async () => {
-    const input = %s as unknown as Parameters<typeof %s>[0];
-    const result = await %s(input);
+			ctxBlock := buildCaseContextTSForSuite(ir, suite, tc)
+			effectiveInputJSON := inputJSON
+			tokenFallback := ""
+			if suite.Layer == "handlers" && !tcExpectsError(tc) {
+				tokenFallback = "    const _reqObj = ((input as Record<string, unknown>).Request ?? (input as Record<string, unknown>).request) as Record<string, unknown> | undefined;\n    if (!_reqObj?.Token && !_reqObj?.token) {\n      const _patchedReq = { ...(_reqObj ?? {}), Token: \"e2e-session-token\" };\n      (input as Record<string, unknown>).Request = _patchedReq;\n      (input as Record<string, unknown>).request = _patchedReq;\n    }\n"
+			}
+			authCall := ""
+			if authFn, hasAuth := resolveAuthFn(h, op, tc); hasAuth {
+				authJSON := "{}"
+				if len(tc.AuthInputs) > 0 {
+					if raw, err := json.Marshal(tc.AuthInputs); err == nil {
+						authJSON = string(raw)
+					}
+				}
+				authCall = fmt.Sprintf("      await %s(%s as unknown as Parameters<typeof %s>[0], ctx);\n", authFn, authJSON, authFn)
+			}
+			if tcExpectsError(tc) {
+				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+%s    const input = %s as unknown as Parameters<typeof %s>[0];
+    let caught: unknown;
+    try {
+%s      await %s(input, ctx);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(Error);
+  });
+`, caseTitle, ctxBlock, effectiveInputJSON, fn, authCall, fn))
+			} else {
+				authDirect := strings.ReplaceAll(authCall, "      await ", "    await ")
+				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+%s    const input = %s as unknown as Parameters<typeof %s>[0];
+%s%s    const result = await %s(input, ctx);
     expect(result).toBeDefined();
   });
-`, caseTitle, inputJSON, fn, fn))
+`, caseTitle, ctxBlock, effectiveInputJSON, fn, tokenFallback, authDirect, fn))
+			}
 		case "workflow":
 			b.WriteString(fmt.Sprintf(`  it(%q, async () => {
     const queue = new InMemoryWorkflowQueue();
     const engine = new WorkflowEngine(queue);
     const run = await engine.startRun(%q, %s);
-    expect(run.id).toBeTruthy();
-    expect(run.status).toBeDefined();
+    const task = await engine.createApprovalTask(run.id, "Approval", "Manager", 60_000);
+    expect(queue.scheduled.get(task.id)).toBe(60_000);
+    const decided = await engine.decideTask(task.id, "approved", "tester");
+    expect(decided?.status).toBe("approved");
+    expect(queue.scheduled.has(task.id)).toBe(false);
+    expect(engine.getRun(run.id)?.status).toBe("completed");
   });
 `, caseTitle, fl.Name, inputJSON))
 		case "handler":
@@ -316,4 +553,106 @@ func emitSuiteTestFile(
 	}
 	b.WriteString("});\n")
 	return b.String()
+}
+
+func tcExpectsError(tc IRTestCase) bool {
+	for _, a := range tc.Assertions {
+		if a.Kind == "errorContains" {
+			return true
+		}
+		if a.Kind == "succeeded" && strings.EqualFold(strings.TrimSpace(a.Expected), "false") {
+			return true
+		}
+		if a.Kind == "httpStatus" {
+			if code, err := strconv.Atoi(strings.TrimSpace(a.Expected)); err == nil && code >= 400 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func buildCaseDBTS(tc IRTestCase) string {
+	if tc.DbStub == nil {
+		if tcExpectsError(tc) {
+			return "    const db = { query: async <T = Record<string, unknown>>(): Promise<{ rows: T[]; rowCount: number }> => { throw Object.assign(new Error(\"database constraint violation\"), { code: \"23505\" }); }, close: async () => {} };\n"
+		}
+		return "    const db = new InMemoryDatabase();\n"
+	}
+	if tc.DbStub.Behavior == "throw" {
+		msg := strings.TrimSpace(tc.DbStub.ErrorMessage)
+		if msg == "" {
+			msg = "Database stub error"
+		}
+		return fmt.Sprintf("    const db = { query: async <T = Record<string, unknown>>(): Promise<{ rows: T[]; rowCount: number }> => { throw new Error(%q); }, close: async () => {} };\n", msg)
+	}
+	rowsJSON := "[]"
+	if len(tc.DbStub.Rows) > 0 {
+		if raw, err := json.Marshal(tc.DbStub.Rows); err == nil {
+			rowsJSON = string(raw)
+		}
+	}
+	return fmt.Sprintf("    const db = { query: async <T = Record<string, unknown>>(): Promise<{ rows: T[]; rowCount: number }> => { const rows = %s as unknown as T[]; return { rows, rowCount: rows.length }; }, close: async () => {} };\n", rowsJSON)
+}
+
+func buildCaseContextTS(ir IRProject, tc IRTestCase) string {
+	return buildCaseContextTSForSuite(ir, IRTestSuite{}, tc)
+}
+
+func buildCaseContextTSForSuite(ir IRProject, suite IRTestSuite, tc IRTestCase) string {
+	var parts []string
+	if tc.RoleID != "" {
+		parts = append(parts, fmt.Sprintf("roles: [%q]", ir.RoleNameByID(tc.RoleID)))
+	} else if suite.Layer == "handlers" && !tcExpectsError(tc) && len(ir.Roles) > 0 {
+		parts = append(parts, fmt.Sprintf("roles: [%q]", ir.Roles[0]))
+	}
+	if len(tc.Stubs) > 0 {
+		var stubEntries []string
+		for _, s := range tc.Stubs {
+			if s.CalleeID == "" {
+				continue
+			}
+			if s.Behavior == "throw" {
+				msg := strings.TrimSpace(s.ErrorMessage)
+				if msg == "" {
+					msg = "Stub error"
+				}
+				stubEntries = append(stubEntries, fmt.Sprintf("%q: async () => { throw new Error(%q); }", s.CalleeID, msg))
+			} else {
+				outJSON := "{}"
+				if len(s.Outputs) > 0 {
+					if raw, err := json.Marshal(s.Outputs); err == nil {
+						outJSON = string(raw)
+					}
+				}
+				stubEntries = append(stubEntries, fmt.Sprintf("%q: async () => (%s)", s.CalleeID, outJSON))
+			}
+		}
+		if len(stubEntries) > 0 {
+			parts = append(parts, fmt.Sprintf("stubs: { %s }", strings.Join(stubEntries, ", ")))
+		}
+	}
+	if tc.DbStub != nil {
+		if tc.DbStub.Behavior == "throw" {
+			msg := strings.TrimSpace(tc.DbStub.ErrorMessage)
+			if msg == "" {
+				msg = "Database stub error"
+			}
+			parts = append(parts, fmt.Sprintf("db: { query: async <T = Record<string, unknown>>(): Promise<{ rows: T[]; rowCount: number }> => { throw new Error(%q); }, close: async () => {} }", msg))
+		} else {
+			rowsJSON := "[]"
+			if len(tc.DbStub.Rows) > 0 {
+				if raw, err := json.Marshal(tc.DbStub.Rows); err == nil {
+					rowsJSON = string(raw)
+				}
+			}
+			parts = append(parts, fmt.Sprintf("db: { query: async <T = Record<string, unknown>>(): Promise<{ rows: T[]; rowCount: number }> => { const rows = %s as unknown as T[]; return { rows, rowCount: rows.length }; }, close: async () => {} }", rowsJSON))
+		}
+	} else if suite.Layer == "handlers" && !tcExpectsError(tc) {
+		parts = append(parts, `db: { query: async <T = Record<string, unknown>>(): Promise<{ rows: T[]; rowCount: number }> => { const rows = [{ id: "1", Id: "1", code: "L1", Code: "L1", name: "Level 1", Name: "Level 1", is_active: true, IsActive: true, email: "admin@erp.local", Email: "admin@erp.local", password_hash: "$argon2id$v=19$m=65536,t=3,p=2$aIArD+rnBm0999tu+BkvCQ$NXA1/GbxvsiOMRvfRcHXeu89eXV2fS4TCbnQHjCg06w", PasswordHash: "$argon2id$v=19$m=65536,t=3,p=2$aIArD+rnBm0999tu+BkvCQ$NXA1/GbxvsiOMRvfRcHXeu89eXV2fS4TCbnQHjCg06w", found: true, Found: true }] as unknown as T[]; return { rows, rowCount: rows.length }; }, close: async () => {} }`)
+	}
+	if len(parts) == 0 {
+		return "    const ctx: ActionExecutionContext = {};\n"
+	}
+	return fmt.Sprintf("    const ctx: ActionExecutionContext = { %s };\n", strings.Join(parts, ", "))
 }

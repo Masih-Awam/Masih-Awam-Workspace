@@ -33,10 +33,10 @@ type IRMigration struct {
 
 // IRProject is the normalized language-agnostic representation of a Studio project.
 type IRProject struct {
-	ID                 string
-	Slug               string
-	Name               string
-	Description        string
+	ID                  string
+	Slug                string
+	Name                string
+	Description         string
 	Kind                string
 	StackID             string
 	FrameworkID         string
@@ -57,17 +57,18 @@ type IRProject struct {
 	ImportedProjectIDs  []string
 	ImportedTables      []ImportedTableRef
 	Folders             []IRFolder
-	Migrations         []IRMigration
-	Entities           []IREntity
-	Structures         []IRStructure
-	Roles              []string
-	Queries            []IRQuery
-	RepositoryActions  []IRFlow
-	ServerActions      []IRFlow
-	Workflows          []IRFlow
-	Timers             []IRTimer
-	Handlers           []IRHandler
-	TestSuites         []IRTestSuite
+	Migrations          []IRMigration
+	Entities            []IREntity
+	Structures          []IRStructure
+	Roles               []string
+	RoleDefs            []IRRole
+	Queries             []IRQuery
+	RepositoryActions   []IRFlow
+	ServerActions       []IRFlow
+	Workflows           []IRFlow
+	Timers              []IRTimer
+	Handlers            []IRHandler
+	TestSuites          []IRTestSuite
 }
 
 type IREntity struct {
@@ -175,21 +176,23 @@ type IRTimer struct {
 }
 
 type IRHandler struct {
-	ID       string
-	Name     string
-	FolderID string
-	Protocol string
-	BasePath string
-	Ops      []IRHandlerOp
+	ID           string
+	Name         string
+	FolderID     string
+	Protocol     string
+	BasePath     string
+	AuthActionID string
+	Ops          []IRHandlerOp
 }
 
 type IRHandlerOp struct {
-	ID       string
-	Name     string
-	Method   string
-	Path     string
-	ActionID string
-	AuthRole string
+	ID             string
+	Name           string
+	Method         string
+	Path           string
+	ActionID       string
+	AuthRole       string
+	AllowAnonymous bool
 }
 
 type IREnvVar struct {
@@ -209,11 +212,44 @@ type IRTestSuite struct {
 	Cases       []IRTestCase
 }
 
+type IRRole struct {
+	ID   string
+	Name string
+}
+
+type IRTestActionStub struct {
+	ID           string         `json:"id"`
+	CalleeID     string         `json:"calleeId"`
+	Behavior     string         `json:"behavior"`
+	Outputs      map[string]any `json:"outputs"`
+	ErrorMessage string         `json:"errorMessage"`
+}
+
+type IRTestDbStub struct {
+	Behavior     string           `json:"behavior"`
+	Rows         []map[string]any `json:"rows"`
+	ID           string           `json:"id"`
+	ErrorMessage string           `json:"errorMessage"`
+}
+
+type IRTestAssertion struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Target   string `json:"target"`
+	Operator string `json:"operator"`
+	Expected string `json:"expected"`
+}
+
 type IRTestCase struct {
-	ID       string
-	Name     string
-	TargetID string
-	Inputs   map[string]any
+	ID         string
+	Name       string
+	TargetID   string
+	RoleID     string
+	Inputs     map[string]any
+	AuthInputs map[string]any
+	Stubs      []IRTestActionStub
+	DbStub     *IRTestDbStub
+	Assertions []IRTestAssertion
 }
 
 type rawProjectDoc struct {
@@ -296,11 +332,11 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 	}
 
 	ir := IRProject{
-		ID:             doc.ID,
-		Slug:           ToKebab(doc.Name),
-		Name:           doc.Name,
-		Description:    doc.Description,
-		Kind:           doc.Kind,
+		ID:                  doc.ID,
+		Slug:                ToKebab(doc.Name),
+		Name:                doc.Name,
+		Description:         doc.Description,
+		Kind:                doc.Kind,
 		StackID:             doc.StackID,
 		FrameworkID:         framework,
 		DatabaseEngine:      dbEngine,
@@ -311,8 +347,8 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 		DatabaseSchema:      dbSchema,
 		HasExplicitDatabase: hasExplicitDB,
 		RedisEnabled:        redisEnabled,
-		RedisHost:      redisHost,
-		RedisPort:      redisPort,
+		RedisHost:           redisHost,
+		RedisPort:           redisPort,
 	}
 	if ir.Slug == "" {
 		ir.Slug = "masih-awam-app"
@@ -359,6 +395,7 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 		switch hdr.Kind {
 		case "role":
 			ir.Roles = append(ir.Roles, hdr.Name)
+			ir.RoleDefs = append(ir.RoleDefs, IRRole{ID: hdr.ID, Name: hdr.Name})
 		case "entity":
 			var ent struct {
 				ID         string `json:"id"`
@@ -504,39 +541,59 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 			}
 		case "exposedService":
 			var svc struct {
-				ID         string `json:"id"`
-				Name       string `json:"name"`
-				Protocol   string `json:"protocol"`
-				Address    string `json:"address"`
+				ID       string `json:"id"`
+				Name     string `json:"name"`
+				Protocol string `json:"protocol"`
+				Address  string `json:"address"`
+				Auth     *struct {
+					Type         string `json:"type"`
+					AuthActionID string `json:"authActionId"`
+				} `json:"auth"`
 				Operations []struct {
-					ID       string `json:"id"`
-					Name     string `json:"name"`
-					Method   string `json:"method"`
-					Path     string `json:"path"`
-					ActionID string `json:"actionId"`
-					Role     string `json:"role"`
+					ID             string `json:"id"`
+					Name           string `json:"name"`
+					Method         string `json:"method"`
+					HTTPMethod     string `json:"httpMethod"`
+					Path           string `json:"path"`
+					Route          string `json:"route"`
+					ActionID       string `json:"actionId"`
+					Role           string `json:"role"`
+					AllowAnonymous bool   `json:"allowAnonymous"`
 				} `json:"operations"`
 			}
 			if err := json.Unmarshal(rawEl, &svc); err == nil {
+				authActionID := ""
+				if svc.Auth != nil && svc.Auth.Type == "action" {
+					authActionID = svc.Auth.AuthActionID
+				}
 				h := IRHandler{
-					ID:       svc.ID,
-					Name:     svc.Name,
-					FolderID: hdr.FolderID,
-					Protocol: svc.Protocol,
-					BasePath: svc.Address,
+					ID:           svc.ID,
+					Name:         svc.Name,
+					FolderID:     hdr.FolderID,
+					Protocol:     svc.Protocol,
+					BasePath:     svc.Address,
+					AuthActionID: authActionID,
 				}
 				for _, op := range svc.Operations {
-					method := strings.ToUpper(op.Method)
+					method := strings.ToUpper(strings.TrimSpace(op.HTTPMethod))
+					if method == "" {
+						method = strings.ToUpper(strings.TrimSpace(op.Method))
+					}
 					if method == "" {
 						method = "GET"
 					}
+					opPath := strings.TrimSpace(op.Route)
+					if opPath == "" {
+						opPath = strings.TrimSpace(op.Path)
+					}
 					h.Ops = append(h.Ops, IRHandlerOp{
-						ID:       op.ID,
-						Name:     op.Name,
-						Method:   method,
-						Path:     op.Path,
-						ActionID: op.ActionID,
-						AuthRole: op.Role,
+						ID:             op.ID,
+						Name:           op.Name,
+						Method:         method,
+						Path:           opPath,
+						ActionID:       op.ActionID,
+						AuthRole:       op.Role,
+						AllowAnonymous: op.AllowAnonymous,
 					})
 				}
 				ir.Handlers = append(ir.Handlers, h)
@@ -569,10 +626,15 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 				TargetID    string `json:"targetId"`
 				OperationID string `json:"operationId"`
 				Cases       []struct {
-					ID       string         `json:"id"`
-					Name     string         `json:"name"`
-					TargetID string         `json:"targetId"`
-					Inputs   map[string]any `json:"inputs"`
+					ID         string             `json:"id"`
+					Name       string             `json:"name"`
+					TargetID   string             `json:"targetId"`
+					RoleID     string             `json:"roleId"`
+					Inputs     map[string]any     `json:"inputs"`
+					AuthInputs map[string]any     `json:"authInputs"`
+					Stubs      []IRTestActionStub `json:"stubs"`
+					DbStub     *IRTestDbStub      `json:"dbStub"`
+					Assertions []IRTestAssertion  `json:"assertions"`
 				} `json:"cases"`
 			}
 			if err := json.Unmarshal(rawEl, &ts); err == nil {
@@ -586,10 +648,15 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 				}
 				for _, c := range ts.Cases {
 					suite.Cases = append(suite.Cases, IRTestCase{
-						ID:       c.ID,
-						Name:     c.Name,
-						TargetID: c.TargetID,
-						Inputs:   c.Inputs,
+						ID:         c.ID,
+						Name:       c.Name,
+						TargetID:   c.TargetID,
+						RoleID:     c.RoleID,
+						Inputs:     c.Inputs,
+						AuthInputs: c.AuthInputs,
+						Stubs:      c.Stubs,
+						DbStub:     c.DbStub,
+						Assertions: c.Assertions,
 					})
 				}
 				ir.TestSuites = append(ir.TestSuites, suite)
@@ -737,6 +804,51 @@ func (ir IRProject) FindEntity(id string) (IREntity, bool) {
 		}
 	}
 	return IREntity{}, false
+}
+
+func (ir IRProject) RoleNameByID(id string) string {
+	for _, r := range ir.RoleDefs {
+		if r.ID == id {
+			return r.Name
+		}
+	}
+	return id
+}
+
+func (ir IRProject) FindServerAction(id string) (IRFlow, bool) {
+	for _, sa := range ir.ServerActions {
+		if sa.ID == id {
+			return sa, true
+		}
+	}
+	return IRFlow{}, false
+}
+
+func (ir IRProject) FindRepositoryAction(id string) (IRFlow, bool) {
+	for _, ra := range ir.RepositoryActions {
+		if ra.ID == id {
+			return ra, true
+		}
+	}
+	return IRFlow{}, false
+}
+
+func (ir IRProject) FindWorkflow(id string) (IRFlow, bool) {
+	for _, wf := range ir.Workflows {
+		if wf.ID == id {
+			return wf, true
+		}
+	}
+	return IRFlow{}, false
+}
+
+func (ir IRProject) FindEnvVar(id string) (IREnvVar, bool) {
+	for _, ev := range ir.Environments {
+		if ev.ID == id {
+			return ev, true
+		}
+	}
+	return IREnvVar{}, false
 }
 
 func (ir IRProject) EntityIdentifierTSType(entityID string) string {

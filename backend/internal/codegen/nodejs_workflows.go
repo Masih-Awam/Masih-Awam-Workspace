@@ -15,7 +15,7 @@ func emitNodeWorkflows(ir IRProject) []toolchain.File {
 		wfPath := JoinFilePath("src/logic/workflows", ir.FolderPath(wf.FolderID), ToKebab(wf.Name)+".workflow.ts")
 		files = append(files, toolchain.File{
 			Path:    wfPath,
-			Content: emitWorkflowFile(wfPath, wf),
+			Content: emitWorkflowFile(ir, wfPath, wf),
 		})
 	}
 	files = append(files, toolchain.File{
@@ -175,13 +175,42 @@ export class WorkflowEngine {
 `
 }
 
-func emitWorkflowFile(filePath string, wf IRFlow) string {
+func emitWorkflowFile(ir IRProject, filePath string, wf IRFlow) string {
 	pascal := ToPascal(wf.Name)
 	camel := ToCamel(wf.Name)
 	engineImport := RelativeImport(filePath, "src/logic/workflows/engine.js")
+	infraImport := RelativeImport(filePath, "src/infra/index.js")
+
+	usesLogger := false
+	var stepLines strings.Builder
+	for _, n := range wf.Nodes {
+		switch n.Type {
+		case "humanApproval":
+			roleName := ir.RoleNameByID(n.Props["roleId"])
+			stepLines.WriteString(fmt.Sprintf("  await engine.createApprovalTask(run.id, %q, %q, 24 * 60 * 60 * 1000);\n", n.Name, roleName))
+		case "waitForEvent":
+			evName := strings.TrimSpace(n.Props["eventName"])
+			if evName == "" {
+				evName = n.Name
+			}
+			stepLines.WriteString(fmt.Sprintf("  await engine.triggerEvent(%q, { runId: run.id });\n", evName))
+		case "log":
+			usesLogger = true
+			msg := strings.TrimSpace(n.Props["message"])
+			if msg == "" {
+				msg = n.Name
+			}
+			stepLines.WriteString(fmt.Sprintf("  logger.info(%q, { workflow: %q, runId: run.id });\n", msg, wf.Name))
+		}
+	}
+
 	var b strings.Builder
 	b.WriteString(generatedHeader)
-	b.WriteString(fmt.Sprintf("import type { WorkflowEngine, WorkflowRun } from %q;\n\n", engineImport))
+	b.WriteString(fmt.Sprintf("import type { WorkflowEngine, WorkflowRun } from %q;\n", engineImport))
+	if usesLogger {
+		b.WriteString(fmt.Sprintf("import { logger } from %q;\n", infraImport))
+	}
+	b.WriteString("\n")
 	b.WriteString(`export const ` + camel + `Meta = {
   name: ` + fmt.Sprintf("%q", wf.Name) + `,
   steps: ` + fmt.Sprintf("%d", len(wf.Nodes)) + `,
@@ -193,12 +222,7 @@ export async function start` + pascal + `(
 ): Promise<WorkflowRun> {
   const run = await engine.startRun(` + fmt.Sprintf("%q", wf.Name) + `, input);
 `)
-	for _, n := range wf.Nodes {
-		if n.Type == "humanApproval" {
-			b.WriteString(fmt.Sprintf("  await engine.createApprovalTask(run.id, %q, %q, 24 * 60 * 60 * 1000);\n", n.Name, n.Props["roleId"]))
-			break
-		}
-	}
+	b.WriteString(stepLines.String())
 	b.WriteString("  return run;\n}\n")
 	return b.String()
 }

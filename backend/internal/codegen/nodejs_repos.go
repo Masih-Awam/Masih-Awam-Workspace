@@ -67,6 +67,32 @@ export function toRepositoryError(err: unknown, code = "REPOSITORY_ERROR", statu
 }
 
 func emitRepoDB(ir IRProject) string {
+	poolBody := `  const { Pool } = await import("pg");
+  const pool = new Pool({ connectionString: dsn });
+  return {
+    async query<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<QueryResult<T>> {
+      const res = await pool.query(sql, params);
+      return { rows: res.rows as T[], rowCount: res.rowCount ?? res.rows.length };
+    },
+    async close() {
+      await pool.end();
+    },
+  };`
+	if ir.DatabaseEngine == "mysql" || ir.DatabaseEngine == "mariadb" {
+		poolBody = `  const mysql = await import("mysql2/promise");
+  const pool = mysql.createPool(dsn);
+  return {
+    async query<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<QueryResult<T>> {
+      const [rows] = await pool.execute(sql, params as (string | number | boolean | null)[]);
+      const list = Array.isArray(rows) ? (rows as T[]) : [];
+      return { rows: list, rowCount: list.length };
+    },
+    async close() {
+      await pool.end();
+    },
+  };`
+	}
+
 	return generatedHeader + fmt.Sprintf(`export interface QueryResult<T = Record<string, unknown>> {
   rows: T[];
   rowCount: number;
@@ -124,36 +150,11 @@ export class InMemoryDatabase implements DatabasePort {
 }
 
 export async function createDatabasePool(): Promise<DatabasePort> {
-  const engine = process.env.DB_ENGINE ?? %q;
   const dsn = process.env.DATABASE_URL;
   if (!dsn) {
     return new InMemoryDatabase();
   }
-  if (engine === "mysql" || engine === "mariadb") {
-    const mysql = await import("mysql2/promise");
-    const pool = mysql.createPool(dsn);
-    return {
-      async query<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<QueryResult<T>> {
-        const [rows] = await pool.execute(sql, params as (string | number | boolean | null)[]);
-        const list = Array.isArray(rows) ? (rows as T[]) : [];
-        return { rows: list, rowCount: list.length };
-      },
-      async close() {
-        await pool.end();
-      },
-    };
-  }
-  const { Pool } = await import("pg");
-  const pool = new Pool({ connectionString: dsn });
-  return {
-    async query<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<QueryResult<T>> {
-      const res = await pool.query(sql, params);
-      return { rows: res.rows as T[], rowCount: res.rowCount ?? res.rows.length };
-    },
-    async close() {
-      await pool.end();
-    },
-  };
+%s
 }
-`, ir.DatabaseEngine)
+`, poolBody)
 }

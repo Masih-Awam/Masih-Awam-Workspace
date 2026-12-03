@@ -38,10 +38,10 @@ type LiveState struct {
 }
 
 var (
-	intWidthRe          = regexp.MustCompile(`^(int|bigint|smallint|mediumint)\(\d+\)$`)
-	mysqlQuotedNumRe    = regexp.MustCompile(`^'(-?\d+(?:\.\d+)?)'$`)
-	mysqlShortTimeRe    = regexp.MustCompile(`^'(\d{2}:\d{2})'$`)
-	mysqlShortDTRe      = regexp.MustCompile(`^'(\d{4}-\d{2}-\d{2} \d{2}:\d{2})'$`)
+	intWidthRe       = regexp.MustCompile(`^(int|bigint|smallint|mediumint)\(\d+\)$`)
+	mysqlQuotedNumRe = regexp.MustCompile(`^'(-?\d+(?:\.\d+)?)'$`)
+	mysqlShortTimeRe = regexp.MustCompile(`^'(\d{2}:\d{2})'$`)
+	mysqlShortDTRe   = regexp.MustCompile(`^'(\d{4}-\d{2}-\d{2} \d{2}:\d{2})'$`)
 )
 
 func normalizeMySQLType(t string) string {

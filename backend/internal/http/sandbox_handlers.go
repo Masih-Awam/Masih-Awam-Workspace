@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -35,33 +36,44 @@ type Sandbox interface {
 func (s *server) requireUser(c *fiber.Ctx) (user *domain.User, ok bool, err error) {
 	user, err = s.currentUser(c)
 	if errors.Is(err, domain.ErrNotFound) {
-		return nil, false, c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthenticated"})
+		return nil, false, writeProblem(c, fiber.StatusUnauthorized, "unauthenticated", "Authentication is required to access this resource.")
 	}
 	return user, err == nil, err
 }
 
-// sandboxProblem turns a sandbox error into the answer the browser gets.
+// sandboxProblem turns a sandbox error into an RFC 9457 Problem Details response.
 func sandboxProblem(c *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, sandbox.ErrNotInstalled):
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "not_installed"})
+		return writeProblem(c, fiber.StatusConflict, "not_installed", "The requested database connector is not installed.")
 	case errors.Is(err, sandbox.ErrToolchainNotInstalled):
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "toolchain_not_installed"})
+		return writeProblem(c, fiber.StatusConflict, "toolchain_not_installed", "The requested toolchain is not installed.")
 	case errors.Is(err, sandbox.ErrUnknownEngine):
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown_engine"})
+		return writeProblem(c, fiber.StatusNotFound, "unknown_engine", "The requested database engine is unknown.")
 	case errors.Is(err, sandbox.ErrUnknownToolchain):
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown_toolchain"})
+		return writeProblem(c, fiber.StatusNotFound, "unknown_toolchain", "The requested toolchain is unknown.")
 	case errors.Is(err, sandbox.ErrNothingToSkip):
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "nothing_to_skip"})
+		return writeProblem(c, fiber.StatusConflict, "nothing_to_skip", "There is no pending connector update to skip.")
 	case errors.Is(err, sandbox.ErrBadRequest):
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "The sandbox rejected the request parameters.")
 	case errors.Is(err, sandbox.ErrNoConnection):
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "no_connection"})
+		return writeProblem(c, fiber.StatusConflict, "no_connection", "No database connection is configured for this project.")
 	case errors.Is(err, sandbox.ErrNotConfigured):
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "sandbox_not_configured"})
+		return writeProblem(c, fiber.StatusServiceUnavailable, "sandbox_not_configured", "The sandbox service is not configured.")
+	case errors.Is(err, context.DeadlineExceeded):
+		fields := append([]any{"path", c.Path(), "err", err}, traceLogFields(c)...)
+		slog.Warn("sandbox request timed out", fields...)
+		return writeProblem(c, fiber.StatusGatewayTimeout, "sandbox_timeout", "The sandbox service timed out while processing the request.")
 	}
-	slog.Warn("sandbox request failed", "err", err)
-	return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "sandbox_unavailable"})
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		fields := append([]any{"path", c.Path(), "err", err}, traceLogFields(c)...)
+		slog.Warn("sandbox network timeout", fields...)
+		return writeProblem(c, fiber.StatusGatewayTimeout, "sandbox_timeout", "The sandbox service timed out while processing the request.")
+	}
+	fields := append([]any{"path", c.Path(), "err", err}, traceLogFields(c)...)
+	slog.Warn("sandbox request failed", fields...)
+	return writeProblem(c, fiber.StatusServiceUnavailable, "sandbox_unavailable", "The sandbox service is temporarily unavailable.")
 }
 
 // connectors lists the database connectors with their state: not installed, installed, or an update waiting.

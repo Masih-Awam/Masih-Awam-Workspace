@@ -67,3 +67,22 @@ Before running any `git push`, ALL four gates below MUST pass cleanly with zero 
 - A connector is a separate program (`cmd/connector-<engine>`) that speaks `internal/connector/protocol` and sees only its two limits; the sandbox installs, updates and runs it. Never let the browser or the app run a connector or open a project database directly.
 - Anything that changes a database must build its SQL on the server from the table model (never accept SQL from the browser), quote every identifier, check every default value against its column type, run in one transaction, show a preview the user confirms first (with explicit confirmation for destructive drops), and record every 1-Click Publish in the Migration Journal with rollback SQL.
 - Extra pre-push gates for Go, all clean: `gofmt -l .` (no output), `go vet ./...`, `golangci-lint run`, `govulncheck ./...`, `go test -race ./...`.
+
+## 7. Mandatory Infrastructure Standards (Go Backend & Generated Code)
+
+Both the Go backend (`backend/internal/http/`) and all generated backend code (`backend/internal/codegen/` -> `src/infra/`) MUST strictly enforce these four standards without exception:
+
+- **RFC 9457 (Problem Details for HTTP APIs)**:
+  - All HTTP error responses MUST use `Content-Type: application/problem+json; charset=utf-8` with `type`, `title`, `status`, `detail`, `instance`, plus extension fields `code`, `error` (backward-compatible slug), `traceId`, `requestId`, and `timestamp` (ISO 8601 UTC).
+  - Full `5xx` taxonomy MUST be supported and explicitly mapped: `500 Internal Server Error`, `502 Bad Gateway` (upstream invalid response/reset), `503 Service Unavailable` (dependency down + `Retry-After: 30`), and `504 Gateway Timeout` (upstream/DB timeout), alongside `4xx` (`400`, `401`, `403`, `404`, `409`, `422`, `429` + `Retry-After: 60`).
+  - In production, `5xx` `detail` MUST be sanitized so internal errors, SQL queries, credentials, and stack traces never leak to callers.
+- **W3C Trace Context & Request Correlation**:
+  - Every HTTP request/response MUST parse, propagate, or initialize the W3C `traceparent` header (`00-<32hex traceId>-<16hex spanId>-<2hex flags>`, preserving `traceId` and rotating `spanId`) and `X-Request-Id`.
+  - Context MUST propagate across async boundaries (`AsyncLocalStorage` in Node.js; `context.Context` / Fiber locals in Go) and be included in outbound calls and logs.
+- **ISO 8601 UTC Timestamps**:
+  - All structured JSON logs (`timestamp`, `level`, `message`, `trace_id`, `span_id`, `request_id`) and Problem Details `timestamp` fields MUST use ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`).
+- **OWASP Security Baseline**:
+  - Always emit `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, `Content-Security-Policy`, and `Cache-Control: no-store` on API routes.
+  - Disable framework fingerprinting (`ServerHeader: ""` in Fiber, `app.disable("x-powered-by")` in Express) and enforce request body size limits.
+- **Barrel Pattern**:
+  - Every generated directory (including `src/infra/index.ts`, `src/data/*/index.ts`, `src/repository/*/index.ts`, `src/logic/*/index.ts`, `src/handlers/timers/index.ts`) MUST include an `index.ts` barrel export.

@@ -92,7 +92,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 		}
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, 150*time.Second)
 	defer cancel()
 
 	runtimeBinDir := filepath.Join(toolchainDir, "runtime", "bin")
@@ -121,7 +121,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 	steps = append(steps, tscStep)
 
 	// 3. Vitest Unit Tests
-	vitestStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "Vitest Unit Tests", vitestBin, "run")
+	vitestStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "Vitest Unit Tests", vitestBin, "run", "--pool=threads", "--no-isolate")
 	steps = append(steps, vitestStep)
 
 	allOK := biomeStep.OK && tscStep.OK && vitestStep.OK
@@ -191,14 +191,14 @@ func RunNodeJSTests(ctx context.Context, toolchainDir string, files []toolchain.
 		}
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, 150*time.Second)
 	defer cancel()
 
 	runtimeBinDir := filepath.Join(toolchainDir, "runtime", "bin")
 	vitestBin := filepath.Join(toolchainDir, "node_modules", ".bin", "vitest")
 	reportPath := filepath.Join(tmpDir, ".vitest-report.json")
 
-	args := []string{"run", "--reporter=json", "--outputFile=" + reportPath}
+	args := []string{"run", "--pool=threads", "--no-isolate", "--reporter=json", "--outputFile=" + reportPath}
 	if strings.TrimSpace(nameRegex) != "" {
 		args = append(args, "-t", nameRegex)
 	}

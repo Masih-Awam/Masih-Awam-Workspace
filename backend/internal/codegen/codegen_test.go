@@ -165,7 +165,7 @@ func TestGenerateNodeJSAllFrameworksFoldersAndMigrationJournal(t *testing.T) {
 			"tests/data/migrations.test.ts",
 			"tests/repository/actions/leave-repo/save-leave-decision.test.ts",
 			"tests/logic/workflows/hrflows/leave-approval-workflow.test.ts",
-			"tests/logic/leave-tests.test.ts",
+			"tests/logic/actions/approvals/leave-tests.test.ts",
 			".env",
 			".env.example",
 			"docker-compose.yml",
@@ -194,10 +194,10 @@ func TestGenerateNodeJSAllFrameworksFoldersAndMigrationJournal(t *testing.T) {
 		if !strings.Contains(paths["src/logic/actions/approvals/approve-leave.action.ts"], "payload?: LeaveDecisionDto;") {
 			t.Fatalf("%s expected server action input typed as LeaveDecisionDto", fw)
 		}
-		if !strings.Contains(paths["src/repository/actions/leave-repo/save-leave-decision.repository.ts"], "const cachedRow: LeaveRow = {} as LeaveRow;") {
+		if !strings.Contains(paths["src/repository/actions/leave-repo/save-leave-decision.repository.ts"], "let cachedRow: LeaveRow = {} as LeaveRow;") {
 			t.Fatalf("%s expected typed local variable in repository action", fw)
 		}
-		if !strings.Contains(paths["src/logic/actions/approvals/approve-leave.action.ts"], "const draftDto: LeaveDecisionDto = {} as LeaveDecisionDto;") {
+		if !strings.Contains(paths["src/logic/actions/approvals/approve-leave.action.ts"], "let draftDto: LeaveDecisionDto = {} as LeaveDecisionDto;") {
 			t.Fatalf("%s expected typed local variable in server action", fw)
 		}
 		if !strings.Contains(paths["src/data/variables/env.ts"], "jwtSecret: process.env.JWT_SECRET ?? \"super-secret-dev\"") {
@@ -426,13 +426,256 @@ func TestRepositoryFlowExceptionHandlingAndSQL(t *testing.T) {
 	raCode := byPath["src/repository/actions/fetch-and-log-leave.repository.ts"]
 	for _, want := range []string{
 		"try {",
-		`await db.query("SELECT * FROM leave_request")`,
+		`await db.query("SELECT * FROM leave_request", [])`,
 		"} catch (err) {",
-		`console.error("DB failed", err);`,
+		`logger.error("DB failed", { action: "FetchAndLogLeave", err: scope.Error });`,
 		`throw new RepositoryError("fetch_and_log_leave_error", "Leave query failed", 502, err);`,
 	} {
 		if !strings.Contains(raCode, want) {
 			t.Fatalf("expected %q in generated repository action, got:\n%s", want, raCode)
 		}
+	}
+}
+
+func TestInfraStandardsAllFrameworks(t *testing.T) {
+	frameworks := []string{"express", "fastify", "nestjs", "hapi"}
+	requiredFiles := []string{
+		"src/infra/context.ts",
+		"src/infra/logger.ts",
+		"src/infra/security.ts",
+		"src/infra/problem.ts",
+		"src/infra/index.ts",
+		"tests/infra/infra.test.ts",
+	}
+
+	for _, fw := range frameworks {
+		t.Run(fw, func(t *testing.T) {
+			raw := `{"id":"fw-` + fw + `","name":"FW ` + fw + `","kind":"backend","stackId":"nodejs","frameworkId":"` + fw + `","elements":[]}`
+			ir, err := ParseProjectJSON("fw-"+fw, raw)
+			if err != nil {
+				t.Fatalf("ParseProjectJSON(%s): %v", fw, err)
+			}
+			files, err := GenerateNodeJS(ir)
+			if err != nil {
+				t.Fatalf("GenerateNodeJS(%s): %v", fw, err)
+			}
+			byPath := map[string]string{}
+			for _, f := range files {
+				byPath[f.Path] = f.Content
+			}
+			for _, req := range requiredFiles {
+				if _, ok := byPath[req]; !ok {
+					t.Fatalf("%s: expected %s to be generated", fw, req)
+				}
+			}
+			serverCode := byPath["src/server.ts"]
+			for _, snippet := range []string{"./infra/index.js", "OWASP_SECURITY_HEADERS", "toProblemDetails"} {
+				if !strings.Contains(serverCode, snippet) {
+					t.Fatalf("%s: expected %q in src/server.ts, got:\n%s", fw, snippet, serverCode)
+				}
+			}
+		})
+	}
+}
+
+func TestLogicFlowExceptionHandlingAndMirroring(t *testing.T) {
+	raw := `{
+		"id": "logic-err-demo",
+		"name": "Logic Error Demo",
+		"kind": "backend",
+		"stackId": "nodejs",
+		"frameworkId": "express",
+		"folders": [
+			{ "id": "f-act", "name": "Billing", "scope": "serverActions" },
+			{ "id": "f-wf", "name": "Approvals", "scope": "workflows" }
+		],
+		"elements": [
+			{
+				"id": "sa1",
+				"kind": "serverAction",
+				"name": "ProcessInvoice",
+				"folderId": "f-act",
+				"inputs": [{ "id": "in1", "name": "InvoiceId", "dataType": "integer" }],
+				"outputs": [{ "id": "out1", "name": "Ok", "dataType": "boolean" }],
+				"nodes": [
+					{ "id": "n-start", "type": "start", "name": "Start", "props": {} },
+					{ "id": "n-log-ok", "type": "log", "name": "LogStart", "props": { "severity": "info", "message": "Starting invoice" } },
+					{ "id": "n-end", "type": "end", "name": "End", "props": {} },
+					{ "id": "n-eh", "type": "exceptionHandler", "name": "ExceptionHandler", "props": {} },
+					{ "id": "n-log-err", "type": "log", "name": "LogErr", "props": { "message": "Invoice failed" } },
+					{ "id": "n-raise", "type": "raiseException", "name": "RaiseErr", "props": { "status": "422", "message": "Invalid invoice state" } }
+				],
+				"edges": [
+					{ "id": "ed1", "from": "n-start", "port": "out", "to": "n-log-ok" },
+					{ "id": "ed2", "from": "n-log-ok", "port": "out", "to": "n-end" },
+					{ "id": "ed3", "from": "n-eh", "port": "out", "to": "n-log-err" },
+					{ "id": "ed4", "from": "n-log-err", "port": "out", "to": "n-raise" }
+				]
+			},
+			{
+				"id": "wf1",
+				"kind": "workflow",
+				"name": "InvoiceApproval",
+				"folderId": "f-wf",
+				"nodes": [{ "id": "w-start", "type": "start", "name": "Start", "props": {} }],
+				"edges": []
+			},
+			{
+				"id": "ts-sa",
+				"kind": "testSuite",
+				"name": "ProcessInvoiceSuite",
+				"layer": "logic",
+				"targetId": "sa1",
+				"cases": [{ "id": "c1", "name": "Happy", "targetId": "sa1" }]
+			},
+			{
+				"id": "ts-wf",
+				"kind": "testSuite",
+				"name": "InvoiceWorkflowSuite",
+				"layer": "logic",
+				"targetId": "wf1",
+				"cases": [{ "id": "c2", "name": "Lifecycle", "targetId": "wf1" }]
+			}
+		]
+	}`
+
+	ir, err := ParseProjectJSON("logic-err-demo", raw)
+	if err != nil {
+		t.Fatalf("ParseProjectJSON: %v", err)
+	}
+	files, err := GenerateNodeJS(ir)
+	if err != nil {
+		t.Fatalf("GenerateNodeJS: %v", err)
+	}
+	byPath := map[string]string{}
+	for _, f := range files {
+		byPath[f.Path] = f.Content
+	}
+
+	errFile := byPath["src/logic/errors.ts"]
+	if !strings.Contains(errFile, "toDomainError") || !strings.Contains(errFile, "cause?: unknown") {
+		t.Fatalf("expected toDomainError and cause in src/logic/errors.ts, got:\n%s", errFile)
+	}
+
+	saCode := byPath["src/logic/actions/billing/process-invoice.action.ts"]
+	for _, want := range []string{
+		"try {",
+		`logger.info("Starting invoice", { action: "ProcessInvoice" });`,
+		"} catch (err) {",
+		`logger.error("Invoice failed", { action: "ProcessInvoice", err: scope.Error });`,
+		`throw new DomainError("process_invoice_error", "Invalid invoice state", 422, err);`,
+	} {
+		if !strings.Contains(saCode, want) {
+			t.Fatalf("expected %q in generated server action, got:\n%s", want, saCode)
+		}
+	}
+
+	// 1:1 mirrored Studio test suites & no duplicate auto-generated workflow test
+	if _, ok := byPath["tests/logic/actions/billing/process-invoice-suite.test.ts"]; !ok {
+		t.Fatalf("expected Studio suite to mirror src/logic/actions/billing/ -> tests/logic/actions/billing/")
+	}
+	if _, ok := byPath["tests/logic/workflows/approvals/invoice-workflow-suite.test.ts"]; !ok {
+		t.Fatalf("expected Studio workflow suite to mirror src/logic/workflows/approvals/")
+	}
+	if _, dup := byPath["tests/logic/workflows/approvals/invoice-approval.test.ts"]; dup {
+		t.Fatalf("did not expect duplicate auto-generated workflow test when covered by Studio TestSuite")
+	}
+}
+
+func TestAlgorithmic1to1CompilerAndHandlerWiring(t *testing.T) {
+	raw := `{
+		"id": "algo-1to1",
+		"name": "Algo 1to1",
+		"kind": "backend",
+		"stackId": "nodejs",
+		"frameworkId": "express",
+		"elements": [
+			{ "id": "r1", "kind": "role", "name": "HRAdmin" },
+			{
+				"id": "ra1",
+				"kind": "repositoryAction",
+				"name": "SaveAudit",
+				"inputs": [{ "id": "ri1", "name": "Item", "dataType": "text" }],
+				"outputs": [{ "id": "ro1", "name": "Saved", "dataType": "boolean" }],
+				"nodes": [{ "id": "rs", "type": "start", "name": "Start", "props": {} }],
+				"edges": []
+			},
+			{
+				"id": "sa1",
+				"kind": "serverAction",
+				"name": "CreateOrder",
+				"inputs": [{ "id": "si1", "name": "Amount", "dataType": "integer" }],
+				"outputs": [{ "id": "so1", "name": "Total", "dataType": "integer" }],
+				"nodes": [
+					{ "id": "n-start", "type": "start", "name": "Start", "props": {} },
+					{ "id": "n-role", "type": "checkRole", "name": "CheckHR", "props": { "roleId": "r1" } },
+					{ "id": "n-if", "type": "if", "name": "IsPositive", "props": { "condition": "Amount > 0" } },
+					{ "id": "n-assign", "type": "assign", "name": "CalcTotal", "props": {}, "assignments": [{ "variableId": "so1", "value": "Amount * 2" }] },
+					{ "id": "n-repo", "type": "runRepositoryAction", "name": "PersistAudit", "props": { "actionId": "ra1", "in:ri1": "\"ok\"" } },
+					{ "id": "n-end", "type": "end", "name": "End", "props": {} },
+					{ "id": "n-deny", "type": "raiseException", "name": "DenyErr", "props": { "status": "403", "message": "Forbidden" } },
+					{ "id": "n-bad", "type": "raiseException", "name": "BadAmt", "props": { "status": "400", "message": "Invalid amount" } }
+				],
+				"edges": [
+					{ "id": "e1", "from": "n-start", "port": "out", "to": "n-role" },
+					{ "id": "e2", "from": "n-role", "port": "granted", "to": "n-if" },
+					{ "id": "e3", "from": "n-role", "port": "denied", "to": "n-deny" },
+					{ "id": "e4", "from": "n-if", "port": "true", "to": "n-assign" },
+					{ "id": "e5", "from": "n-if", "port": "false", "to": "n-bad" },
+					{ "id": "e6", "from": "n-assign", "port": "out", "to": "n-repo" },
+					{ "id": "e7", "from": "n-repo", "port": "out", "to": "n-end" }
+				]
+			},
+			{
+				"id": "h1",
+				"kind": "exposedService",
+				"name": "OrdersAPI",
+				"protocol": "rest",
+				"address": "/api/orders",
+				"operations": [{ "id": "op1", "name": "PostOrder", "method": "POST", "path": "/", "actionId": "sa1" }]
+			}
+		]
+	}`
+
+	ir, err := ParseProjectJSON("algo-1to1", raw)
+	if err != nil {
+		t.Fatalf("ParseProjectJSON: %v", err)
+	}
+	files, err := GenerateNodeJS(ir)
+	if err != nil {
+		t.Fatalf("GenerateNodeJS: %v", err)
+	}
+	byPath := map[string]string{}
+	for _, f := range files {
+		byPath[f.Path] = f.Content
+	}
+
+	sa := byPath["src/logic/actions/create-order.action.ts"]
+	for _, want := range []string{
+		`if ((ctx?.roles ?? []).includes("HRAdmin"))`,
+		`if (asTruthy(evalStudioExpr("Amount > 0", scope)))`,
+		`evalStudioExpr("Amount * 2", scope)`,
+		`saveAudit((ctx?.db ?? new InMemoryDatabase())`,
+		`throw new DomainError("create_order_error", "Forbidden", 403`,
+		`throw new DomainError("create_order_error", "Invalid amount", 400`,
+	} {
+		if !strings.Contains(sa, want) {
+			t.Fatalf("expected %q in compiled server action, got:\n%s", want, sa)
+		}
+	}
+
+	handlers := byPath["src/handlers/index.ts"]
+	if !strings.Contains(handlers, "createOrder(payload as Parameters<typeof createOrder>[0]") {
+		t.Fatalf("expected handler to invoke real server action createOrder, got:\n%s", handlers)
+	}
+	if _, ok := byPath["tsconfig.build.json"]; !ok {
+		t.Fatalf("expected tsconfig.build.json to be emitted")
+	}
+	pkg := byPath["package.json"]
+	if !strings.Contains(pkg, `"@types/express"`) || !strings.Contains(pkg, `"@types/pg"`) || !strings.Contains(pkg, `"tsc -p tsconfig.build.json"`) {
+		t.Fatalf("expected @types/express, @types/pg, and tsconfig.build.json build script in package.json, got:\n%s", pkg)
+	}
+	if strings.Contains(byPath["src/repository/db.ts"], "mysql2/promise") {
+		t.Fatalf("did not expect mysql2/promise import in PostgreSQL src/repository/db.ts")
 	}
 }

@@ -4,7 +4,6 @@ package httpapi
 
 import (
 	"embed"
-	"errors"
 	"html/template"
 	"log/slog"
 	"net/url"
@@ -99,6 +98,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		ErrorHandler:          errorHandler,
 	})
 
+	app.Use(traceContext())
 	app.Use(securityHeaders(opt.SecureCookies))
 	app.Use(limitBody(defaultBodyLimit))
 
@@ -234,8 +234,9 @@ func securityHeaders(secure bool) fiber.Handler {
 		c.Set("X-Content-Type-Options", "nosniff")
 		c.Set("X-Frame-Options", "DENY")
 		c.Set("Referrer-Policy", "no-referrer")
+		c.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		if secure {
-			c.Set("Strict-Transport-Security", "max-age=31536000")
+			c.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 		if isAPIPath(c.Path()) {
 			c.Set("Content-Security-Policy", idpCSP)
@@ -249,14 +250,10 @@ func securityHeaders(secure bool) fiber.Handler {
 }
 
 func errorHandler(c *fiber.Ctx, err error) error {
-	var fe *fiber.Error
-	if errors.As(err, &fe) {
-		code := map[int]string{404: "not_found", 405: "method_not_allowed", 403: "forbidden", 415: "unsupported_media_type", 429: "too_many_requests", 413: "request_too_large"}[fe.Code]
-		if code == "" {
-			code = "bad_request"
-		}
-		return c.Status(fe.Code).JSON(fiber.Map{"error": code})
+	status, code, detail := classifyError(err)
+	if status >= 500 {
+		fields := append([]any{"path", c.Path(), "method", c.Method(), "status", status, "err", err}, traceLogFields(c)...)
+		slog.Error("request failed", fields...)
 	}
-	slog.Error("request failed", "path", c.Path(), "err", err)
-	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "server_error"})
+	return writeProblem(c, status, code, detail)
 }

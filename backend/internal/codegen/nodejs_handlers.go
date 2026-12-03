@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -61,6 +62,23 @@ func emitHandlerTimers(ir IRProject) []toolchain.File {
 	return files
 }
 
+func expressStylePath(p string) string {
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		if p[i] == '{' {
+			end := strings.IndexByte(p[i:], '}')
+			if end > 1 {
+				b.WriteByte(':')
+				b.WriteString(p[i+1 : i+end])
+				i += end
+				continue
+			}
+		}
+		b.WriteByte(p[i])
+	}
+	return b.String()
+}
+
 func normalizeHandlerPath(base, opPath string) string {
 	p := strings.TrimSpace(base)
 	sub := strings.TrimSpace(opPath)
@@ -85,13 +103,50 @@ func workflowImportBlock(ir IRProject) string {
 `
 }
 
+func collectHandlerActionImports(ir IRProject) []string {
+	seen := map[string]bool{}
+	for _, h := range ir.Handlers {
+		hasProtectedOp := false
+		for _, op := range h.Ops {
+			if sa, ok := ir.FindServerAction(op.ActionID); ok {
+				seen[ToCamel(sa.Name)] = true
+				if !op.AllowAnonymous {
+					hasProtectedOp = true
+				}
+			}
+		}
+		if hasProtectedOp && h.AuthActionID != "" {
+			if authSA, ok := ir.FindServerAction(h.AuthActionID); ok {
+				seen[ToCamel(authSA.Name)] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for fn := range seen {
+		out = append(out, fn)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func emitExpressHandlers(ir IRProject) string {
+	actionFns := collectHandlerActionImports(ir)
 	var b strings.Builder
 	b.WriteString(generatedHeader)
-	b.WriteString(`import { Router, type Request, type Response } from "express";
+	if len(actionFns) > 0 {
+		b.WriteString(`import { type NextFunction, type Request, type Response, Router } from "express";
 `)
+		b.WriteString(fmt.Sprintf("import { %s } from \"../logic/actions/index.js\";\n", strings.Join(actionFns, ", ")))
+		b.WriteString("import { InMemoryDatabase } from \"../repository/index.js\";\n")
+	} else {
+		b.WriteString(`import { Router, type Request, type Response } from "express";
+`)
+	}
 	b.WriteString(workflowImportBlock(ir))
 	b.WriteString("\nexport function createApiRouter(): Router {\n  const router = Router();\n")
+	if len(actionFns) > 0 {
+		b.WriteString("  const db = new InMemoryDatabase();\n")
+	}
 	if len(ir.Workflows) > 0 {
 		b.WriteString("  const workflowEngine = new WorkflowEngine(new InMemoryWorkflowQueue());\n")
 	}
@@ -100,7 +155,17 @@ func emitExpressHandlers(ir IRProject) string {
     res.json({ ok: true, service: ` + fmt.Sprintf("%q", ir.Slug) + ` });
   });
 `)
+	wfCtx := ""
+	if len(ir.Workflows) > 0 {
+		wfCtx = ", workflowEngine"
+	}
 	for _, h := range ir.Handlers {
+		authFn := ""
+		if h.AuthActionID != "" {
+			if authSA, ok := ir.FindServerAction(h.AuthActionID); ok {
+				authFn = ToCamel(authSA.Name)
+			}
+		}
 		for _, op := range h.Ops {
 			method := strings.ToLower(op.Method)
 			switch method {
@@ -108,12 +173,36 @@ func emitExpressHandlers(ir IRProject) string {
 			default:
 				method = "get"
 			}
-			fullPath := normalizeHandlerPath(h.BasePath, op.Path)
-			b.WriteString(fmt.Sprintf(`
+			fullPath := expressStylePath(normalizeHandlerPath(h.BasePath, op.Path))
+			if sa, ok := ir.FindServerAction(op.ActionID); ok {
+				fn := ToCamel(sa.Name)
+				authStep := ""
+				if authFn != "" && !op.AllowAnonymous {
+					authStep = fmt.Sprintf(`      const authHeader = req.headers.authorization ?? "";
+      const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
+`, authFn, authFn, wfCtx)
+				}
+				b.WriteString(fmt.Sprintf(`
+  router.%s(%q, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const rolesHeader = req.headers["x-roles"];
+      const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
+%s      const payload = { ...req.params, ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) ?? {}) };
+      const result = await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+`, method, fullPath, authStep, fn, fn, wfCtx))
+			} else {
+				b.WriteString(fmt.Sprintf(`
   router.%s(%q, async (req: Request, res: Response) => {
     res.json({ ok: true, operation: %q, params: req.params });
   });
 `, method, fullPath, op.Name))
+			}
 		}
 	}
 	if len(ir.Workflows) > 0 {
@@ -152,39 +241,95 @@ func emitExpressHandlers(ir IRProject) string {
 }
 
 func emitExpressServer() string {
-	return generatedHeader + `import express from "express";
+	return generatedHeader + `import express, { type NextFunction, type Request, type Response } from "express";
 import { createApiRouter } from "./handlers/index.js";
+import {
+  NotFoundError,
+  OWASP_SECURITY_HEADERS,
+  createRequestContext,
+  logger,
+  runWithRequestContext,
+  toProblemDetails,
+} from "./infra/index.js";
 
 export function buildApp() {
   const app = express();
-  app.use(express.json());
+  app.disable("x-powered-by");
+  app.use(express.json({ limit: "1mb" }));
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const ctx = createRequestContext(req.headers);
+    res.setHeader("traceparent", ctx.traceparent);
+    res.setHeader("X-Request-Id", ctx.requestId);
+    for (const [key, value] of Object.entries(OWASP_SECURITY_HEADERS)) {
+      res.setHeader(key, value);
+    }
+    runWithRequestContext(ctx, () => next());
+  });
+
   app.use(createApiRouter());
+
+  app.use((req: Request, res: Response) => {
+    const problem = toProblemDetails(new NotFoundError(), req.originalUrl);
+    res.status(problem.status).set(problem.headers).json(problem.body);
+  });
+
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const problem = toProblemDetails(err, req.originalUrl);
+    if (problem.status >= 500) {
+      logger.error("unhandled request error", {
+        status: problem.status,
+        path: req.originalUrl,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+    res.status(problem.status).set(problem.headers).json(problem.body);
+  });
+
   return app;
 }
 
 if (process.env.NODE_ENV !== "test") {
   const port = Number(process.env.PORT ?? 3000);
   buildApp().listen(port, () => {
-    console.info(` + "`Express server listening on :${port}`" + `);
+    logger.info("Express server listening", { port });
   });
 }
 `
 }
 
 func emitFastifyHandlers(ir IRProject) string {
+	actionFns := collectHandlerActionImports(ir)
 	var b strings.Builder
 	b.WriteString(generatedHeader)
 	b.WriteString(`import type { FastifyInstance } from "fastify";
 `)
+	if len(actionFns) > 0 {
+		b.WriteString(fmt.Sprintf("import { %s } from \"../logic/actions/index.js\";\n", strings.Join(actionFns, ", ")))
+		b.WriteString("import { InMemoryDatabase } from \"../repository/index.js\";\n")
+	}
 	b.WriteString(workflowImportBlock(ir))
 	b.WriteString("\nexport async function registerRoutes(app: FastifyInstance): Promise<void> {\n")
+	if len(actionFns) > 0 {
+		b.WriteString("  const db = new InMemoryDatabase();\n")
+	}
 	if len(ir.Workflows) > 0 {
 		b.WriteString("  const workflowEngine = new WorkflowEngine(new InMemoryWorkflowQueue());\n")
 	}
 	b.WriteString(`
   app.get("/healthz", async () => ({ ok: true, service: ` + fmt.Sprintf("%q", ir.Slug) + ` }));
 `)
+	wfCtx := ""
+	if len(ir.Workflows) > 0 {
+		wfCtx = ", workflowEngine"
+	}
 	for _, h := range ir.Handlers {
+		authFn := ""
+		if h.AuthActionID != "" {
+			if authSA, ok := ir.FindServerAction(h.AuthActionID); ok {
+				authFn = ToCamel(authSA.Name)
+			}
+		}
 		for _, op := range h.Ops {
 			method := strings.ToLower(op.Method)
 			switch method {
@@ -192,14 +337,33 @@ func emitFastifyHandlers(ir IRProject) string {
 			default:
 				method = "get"
 			}
-			fullPath := normalizeHandlerPath(h.BasePath, op.Path)
-			b.WriteString(fmt.Sprintf(`
+			fullPath := expressStylePath(normalizeHandlerPath(h.BasePath, op.Path))
+			if sa, ok := ir.FindServerAction(op.ActionID); ok {
+				fn := ToCamel(sa.Name)
+				authStep := ""
+				if authFn != "" && !op.AllowAnonymous {
+					authStep = fmt.Sprintf(`    const authHeader = req.headers.authorization ?? "";
+    const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
+`, authFn, authFn, wfCtx)
+				}
+				b.WriteString(fmt.Sprintf(`
+  app.%s(%q, async (req) => {
+    const rolesHeader = req.headers["x-roles"];
+    const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
+%s    const payload = { ...(req.params as Record<string, unknown>), ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) ?? {}) };
+    return %s(payload as Parameters<typeof %s>[0], { db, roles%s });
+  });
+`, method, fullPath, authStep, fn, fn, wfCtx))
+			} else {
+				b.WriteString(fmt.Sprintf(`
   app.%s(%q, async (req) => ({
     ok: true,
     operation: %q,
     params: req.params,
   }));
 `, method, fullPath, op.Name))
+			}
 		}
 	}
 	if len(ir.Workflows) > 0 {
@@ -239,9 +403,45 @@ func emitFastifyHandlers(ir IRProject) string {
 func emitFastifyServer() string {
 	return generatedHeader + `import Fastify from "fastify";
 import { registerRoutes } from "./handlers/index.js";
+import {
+  NotFoundError,
+  OWASP_SECURITY_HEADERS,
+  createRequestContext,
+  logger,
+  requestContextStorage,
+  toProblemDetails,
+} from "./infra/index.js";
 
 export async function buildApp() {
-  const app = Fastify({ logger: false });
+  const app = Fastify({ logger: false, bodyLimit: 1048576 });
+
+  app.addHook("onRequest", async (req, reply) => {
+    const ctx = createRequestContext(req.headers);
+    requestContextStorage.enterWith(ctx);
+    reply.header("traceparent", ctx.traceparent);
+    reply.header("X-Request-Id", ctx.requestId);
+    for (const [key, value] of Object.entries(OWASP_SECURITY_HEADERS)) {
+      reply.header(key, value);
+    }
+  });
+
+  app.setNotFoundHandler(async (req, reply) => {
+    const problem = toProblemDetails(new NotFoundError(), req.url);
+    return reply.code(problem.status).headers(problem.headers).send(problem.body);
+  });
+
+  app.setErrorHandler(async (err, req, reply) => {
+    const problem = toProblemDetails(err, req.url);
+    if (problem.status >= 500) {
+      logger.error("unhandled request error", {
+        status: problem.status,
+        path: req.url,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return reply.code(problem.status).headers(problem.headers).send(problem.body);
+  });
+
   await registerRoutes(app);
   return app;
 }
@@ -254,12 +454,60 @@ if (process.env.NODE_ENV !== "test") {
 }
 
 func emitNestJSHandlers(ir IRProject) string {
+	actionFns := collectHandlerActionImports(ir)
+	nestImports := map[string]bool{
+		"Controller": true,
+		"Get":        true,
+		"Module":     true,
+	}
+	if len(ir.Workflows) > 0 {
+		nestImports["Body"] = true
+		nestImports["Param"] = true
+		nestImports["Post"] = true
+		nestImports["Query"] = true
+	}
+	if len(actionFns) > 0 {
+		nestImports["Body"] = true
+		nestImports["Headers"] = true
+		nestImports["Param"] = true
+		nestImports["Query"] = true
+		for _, h := range ir.Handlers {
+			for _, op := range h.Ops {
+				if _, ok := ir.FindServerAction(op.ActionID); ok {
+					switch strings.ToLower(op.Method) {
+					case "post":
+						nestImports["Post"] = true
+					case "put":
+						nestImports["Put"] = true
+					case "patch":
+						nestImports["Patch"] = true
+					case "delete":
+						nestImports["Delete"] = true
+					default:
+						nestImports["Get"] = true
+					}
+				}
+			}
+		}
+	}
+	sortedNest := make([]string, 0, len(nestImports))
+	for k := range nestImports {
+		sortedNest = append(sortedNest, k)
+	}
+	sort.Strings(sortedNest)
+
 	var b strings.Builder
 	b.WriteString(generatedHeader)
-	b.WriteString(`import { Body, Controller, Get, Module, Param, Post, Query } from "@nestjs/common";
-`)
+	b.WriteString(fmt.Sprintf("import { %s } from \"@nestjs/common\";\n", strings.Join(sortedNest, ", ")))
+	if len(actionFns) > 0 {
+		b.WriteString(fmt.Sprintf("import { %s } from \"../logic/actions/index.js\";\n", strings.Join(actionFns, ", ")))
+		b.WriteString("import { InMemoryDatabase } from \"../repository/index.js\";\n")
+	}
 	b.WriteString(workflowImportBlock(ir))
 	b.WriteString("\n@Controller()\nexport class AppController {\n")
+	if len(actionFns) > 0 {
+		b.WriteString("  private readonly db = new InMemoryDatabase();\n")
+	}
 	if len(ir.Workflows) > 0 {
 		b.WriteString("  private readonly workflowEngine = new WorkflowEngine(new InMemoryWorkflowQueue());\n\n")
 	}
@@ -268,6 +516,61 @@ func emitNestJSHandlers(ir IRProject) string {
     return { ok: true, service: ` + fmt.Sprintf("%q", ir.Slug) + ` };
   }
 `)
+	wfCtx := ""
+	if len(ir.Workflows) > 0 {
+		wfCtx = ", workflowEngine: this.workflowEngine"
+	}
+	opIdx := 0
+	for _, h := range ir.Handlers {
+		authFn := ""
+		if h.AuthActionID != "" {
+			if authSA, ok := ir.FindServerAction(h.AuthActionID); ok {
+				authFn = ToCamel(authSA.Name)
+			}
+		}
+		for _, op := range h.Ops {
+			sa, ok := ir.FindServerAction(op.ActionID)
+			if !ok {
+				continue
+			}
+			opIdx++
+			dec := "Get"
+			switch strings.ToLower(op.Method) {
+			case "post":
+				dec = "Post"
+			case "put":
+				dec = "Put"
+			case "patch":
+				dec = "Patch"
+			case "delete":
+				dec = "Delete"
+			}
+			routePath := strings.TrimPrefix(expressStylePath(normalizeHandlerPath(h.BasePath, op.Path)), "/")
+			fn := ToCamel(sa.Name)
+			methodName := fmt.Sprintf("handle%s%d", ToPascal(op.Name), opIdx)
+			authParam := ""
+			authStep := ""
+			if authFn != "" && !op.AllowAnonymous {
+				authParam = ",\n    @Headers(\"authorization\") authHeader?: string"
+				authStep = fmt.Sprintf(`    const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    await %s({ request: { token } } as Parameters<typeof %s>[0], { db: this.db, roles%s });
+`, authFn, authFn, wfCtx)
+			}
+			b.WriteString(fmt.Sprintf(`
+  @%s(%q)
+  async %s(
+    @Param() params: Record<string, unknown>,
+    @Query() query: Record<string, unknown>,
+    @Body() body: Record<string, unknown>,
+    @Headers("x-roles") rolesHeader?: string%s,
+  ) {
+    const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
+%s    const payload = { ...params, ...query, ...(body ?? {}) };
+    return %s(payload as Parameters<typeof %s>[0], { db: this.db, roles%s });
+  }
+`, dec, routePath, methodName, authParam, authStep, fn, fn, wfCtx))
+		}
+	}
 	if len(ir.Workflows) > 0 {
 		b.WriteString(`
   @Post("api/workflows/:name/start")
@@ -308,11 +611,68 @@ export class AppModule {}
 
 func emitNestJSServer() string {
 	return generatedHeader + `import "reflect-metadata";
+import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./handlers/index.js";
+import {
+  OWASP_SECURITY_HEADERS,
+  createRequestContext,
+  logger,
+  runWithRequestContext,
+  toProblemDetails,
+} from "./infra/index.js";
+
+interface HttpRequestLike {
+  url?: string;
+  originalUrl?: string;
+  headers: Record<string, string | string[] | undefined>;
+}
+
+interface HttpResponseLike {
+  setHeader(name: string, value: string): void;
+  status(code: number): HttpResponseLike;
+  json(body: unknown): void;
+}
+
+@Catch()
+class ProblemExceptionFilter implements ExceptionFilter {
+  catch(exception: unknown, host: ArgumentsHost): void {
+    const ctx = host.switchToHttp();
+    const req = ctx.getRequest<HttpRequestLike>();
+    const res = ctx.getResponse<HttpResponseLike>();
+    const instance = req.originalUrl ?? req.url ?? "/";
+    const normalized =
+      exception instanceof HttpException
+        ? { statusCode: exception.getStatus(), message: exception.message }
+        : exception;
+    const problem = toProblemDetails(normalized, instance);
+    if (problem.status >= 500) {
+      logger.error("unhandled request error", {
+        status: problem.status,
+        path: instance,
+        err: exception instanceof Error ? exception.message : String(exception),
+      });
+    }
+    for (const [key, value] of Object.entries(problem.headers)) {
+      res.setHeader(key, value);
+    }
+    res.status(problem.status).json(problem.body);
+  }
+}
 
 export async function buildApp() {
-  return NestFactory.create(AppModule, { logger: false });
+  const app = await NestFactory.create(AppModule, { logger: false });
+  app.use((req: HttpRequestLike, res: HttpResponseLike, next: () => void) => {
+    const reqCtx = createRequestContext(req.headers);
+    res.setHeader("traceparent", reqCtx.traceparent);
+    res.setHeader("X-Request-Id", reqCtx.requestId);
+    for (const [key, value] of Object.entries(OWASP_SECURITY_HEADERS)) {
+      res.setHeader(key, value);
+    }
+    runWithRequestContext(reqCtx, () => next());
+  });
+  app.useGlobalFilters(new ProblemExceptionFilter());
+  return app;
 }
 
 if (process.env.NODE_ENV !== "test") {
@@ -323,12 +683,20 @@ if (process.env.NODE_ENV !== "test") {
 }
 
 func emitHapiHandlers(ir IRProject) string {
+	actionFns := collectHandlerActionImports(ir)
 	var b strings.Builder
 	b.WriteString(generatedHeader)
 	b.WriteString(`import type { Server } from "@hapi/hapi";
 `)
+	if len(actionFns) > 0 {
+		b.WriteString(fmt.Sprintf("import { %s } from \"../logic/actions/index.js\";\n", strings.Join(actionFns, ", ")))
+		b.WriteString("import { InMemoryDatabase } from \"../repository/index.js\";\n")
+	}
 	b.WriteString(workflowImportBlock(ir))
 	b.WriteString("\nexport function registerHapiRoutes(server: Server): void {\n")
+	if len(actionFns) > 0 {
+		b.WriteString("  const db = new InMemoryDatabase();\n")
+	}
 	if len(ir.Workflows) > 0 {
 		b.WriteString("  const workflowEngine = new WorkflowEngine(new InMemoryWorkflowQueue());\n")
 	}
@@ -339,14 +707,46 @@ func emitHapiHandlers(ir IRProject) string {
     handler: () => ({ ok: true, service: ` + fmt.Sprintf("%q", ir.Slug) + ` }),
   });
 `)
+	wfCtx := ""
+	if len(ir.Workflows) > 0 {
+		wfCtx = ", workflowEngine"
+	}
 	for _, h := range ir.Handlers {
+		authFn := ""
+		if h.AuthActionID != "" {
+			if authSA, ok := ir.FindServerAction(h.AuthActionID); ok {
+				authFn = ToCamel(authSA.Name)
+			}
+		}
 		for _, op := range h.Ops {
 			method := strings.ToUpper(op.Method)
 			if method == "" {
 				method = "GET"
 			}
 			fullPath := normalizeHandlerPath(h.BasePath, op.Path)
-			b.WriteString(fmt.Sprintf(`
+			if sa, ok := ir.FindServerAction(op.ActionID); ok {
+				fn := ToCamel(sa.Name)
+				authStep := ""
+				if authFn != "" && !op.AllowAnonymous {
+					authStep = fmt.Sprintf(`      const authHeader = request.headers.authorization ?? "";
+      const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
+`, authFn, authFn, wfCtx)
+				}
+				b.WriteString(fmt.Sprintf(`
+  server.route({
+    method: %q,
+    path: %q,
+    handler: async (request) => {
+      const rolesHeader = request.headers["x-roles"];
+      const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
+%s      const payload = { ...request.params, ...request.query, ...((request.payload as Record<string, unknown>) ?? {}) };
+      return %s(payload as Parameters<typeof %s>[0], { db, roles%s });
+    },
+  });
+`, method, fullPath, authStep, fn, fn, wfCtx))
+			} else {
+				b.WriteString(fmt.Sprintf(`
   server.route({
     method: %q,
     path: %q,
@@ -357,6 +757,7 @@ func emitHapiHandlers(ir IRProject) string {
     }),
   });
 `, method, fullPath, op.Name))
+			}
 		}
 	}
 	if len(ir.Workflows) > 0 {
@@ -414,12 +815,77 @@ func emitHapiHandlers(ir IRProject) string {
 func emitHapiServer() string {
 	return generatedHeader + `import Hapi from "@hapi/hapi";
 import { registerHapiRoutes } from "./handlers/index.js";
+import {
+  OWASP_SECURITY_HEADERS,
+  createRequestContext,
+  logger,
+  requestContextStorage,
+  toProblemDetails,
+} from "./infra/index.js";
 
 export function buildApp() {
   const server = Hapi.server({
     port: Number(process.env.PORT ?? 3000),
     host: "0.0.0.0",
   });
+
+  server.ext("onRequest", (request, h) => {
+    const ctx = createRequestContext(request.headers as Record<string, string | string[] | undefined>);
+    requestContextStorage.enterWith(ctx);
+    const appState = request.app as Record<string, unknown>;
+    appState.traceparent = ctx.traceparent;
+    appState.requestId = ctx.requestId;
+    return h.continue;
+  });
+
+  server.ext("onPreResponse", (request, h) => {
+    const appState = request.app as Record<string, unknown>;
+    const traceparent = typeof appState.traceparent === "string" ? appState.traceparent : "";
+    const requestId = typeof appState.requestId === "string" ? appState.requestId : "";
+    const res = request.response;
+
+    if (res instanceof Error) {
+      const boomOutput = (res as { output?: { statusCode?: number } }).output;
+      const errInput =
+        typeof boomOutput?.statusCode === "number"
+          ? { statusCode: boomOutput.statusCode, message: res.message }
+          : res;
+      const problem = toProblemDetails(errInput, request.path);
+      if (problem.status >= 500) {
+        logger.error("unhandled request error", {
+          status: problem.status,
+          path: request.path,
+          err: res.message,
+        });
+      }
+      const reply = h.response(problem.body).code(problem.status);
+      for (const [key, value] of Object.entries(OWASP_SECURITY_HEADERS)) {
+        reply.header(key, value);
+      }
+      for (const [key, value] of Object.entries(problem.headers)) {
+        reply.header(key, value);
+      }
+      if (traceparent) {
+        reply.header("traceparent", traceparent);
+      }
+      if (requestId) {
+        reply.header("X-Request-Id", requestId);
+      }
+      return reply;
+    }
+
+    for (const [key, value] of Object.entries(OWASP_SECURITY_HEADERS)) {
+      res.header(key, value);
+    }
+    if (traceparent) {
+      res.header("traceparent", traceparent);
+    }
+    if (requestId) {
+      res.header("X-Request-Id", requestId);
+    }
+    return h.continue;
+  });
+
   registerHapiRoutes(server);
   return server;
 }

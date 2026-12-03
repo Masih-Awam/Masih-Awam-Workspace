@@ -9,7 +9,6 @@ import {
   FolderOpen,
   FolderTree,
   Loader2,
-  Play,
   Wrench,
   XCircle,
 } from "lucide-react";
@@ -241,12 +240,13 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="xs" onClick={() => void executeCodegen()} disabled={running || installingToolchain}>
-          {running ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
-          {running ? "Generating & Verifying..." : "Generate & Verify Code"}
-        </Button>
+        {running && (
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin" /> Generating &amp; Verifying...
+          </span>
+        )}
 
-        {artifact?.hasZip && (
+        {artifact?.hasZip && !running && (
           <Button variant="outline" size="xs" asChild>
             <a href={codegenDownloadUrl(project.id)} download={`${project.id}-source.zip`}>
               <Download className="size-3.5" /> Download ZIP
@@ -255,9 +255,15 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
         )}
 
         {project.database && onMigrateDb && (
-          <Button variant="ghost" size="xs" onClick={onMigrateDb}>
+          <Button variant="ghost" size="xs" onClick={onMigrateDb} disabled={running}>
             Sync DB Schema
           </Button>
+        )}
+
+        {!artifact && !running && !error && (
+          <span className="text-xs text-muted-foreground">
+            Click 1-Click Publish above to generate and verify code.
+          </span>
         )}
 
         {artifact && (

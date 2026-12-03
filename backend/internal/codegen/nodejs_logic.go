@@ -37,7 +37,7 @@ func emitNodeLogic(ir IRProject) []toolchain.File {
 		})
 	}
 
-	logicIndex := generatedHeader + `export * from "./errors.js";
+	logicIndex := generatedHeader + `export { DomainError, DomainForbiddenError, DomainNotFoundError, toDomainError } from "./errors.js";
 export * from "./roles.js";
 export * from "./structures/index.js";
 export * from "./actions/index.js";
@@ -51,22 +51,32 @@ func emitLogicErrors() string {
 	return generatedHeader + `export class DomainError extends Error {
   public readonly code: string;
   public readonly statusCode: number;
+  public readonly cause?: unknown;
 
-  constructor(code: string, message: string, statusCode = 400) {
+  constructor(code: string, message: string, statusCode = 400, cause?: unknown) {
     super(message);
     this.name = "DomainError";
     this.code = code;
     this.statusCode = statusCode;
+    this.cause = cause;
   }
 }
 
-export class NotFoundError extends DomainError {
+export function toDomainError(err: unknown, code = "DOMAIN_ERROR", statusCode = 500): DomainError {
+  if (err instanceof DomainError) {
+    return err;
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return new DomainError(code, message, statusCode, err);
+}
+
+export class DomainNotFoundError extends DomainError {
   constructor(entity: string, id: string | number) {
     super("NOT_FOUND", ` + "`${entity} (${String(id)}) not found`" + `, 404);
   }
 }
 
-export class ForbiddenError extends DomainError {
+export class DomainForbiddenError extends DomainError {
   constructor(message = "Forbidden") {
     super("FORBIDDEN", message, 403);
   }
@@ -88,93 +98,4 @@ func emitLogicRoles(ir IRProject) string {
 	}
 	b.WriteString("] as const;\n\nexport type RoleName = (typeof ROLES)[number];\n")
 	return b.String()
-}
-
-func emitServerAction(ir IRProject, filePath string, act IRFlow) string {
-	pascal := ToPascal(act.Name)
-	usedSymbols := map[string]string{
-		pascal + "Input":  filePath,
-		pascal + "Output": filePath,
-	}
-	var allImports []tsTypeImport
-
-	var inputFields strings.Builder
-	for _, in := range act.Inputs {
-		tsType, _, imps := resolveParamTS(ir, filePath, "", in, usedSymbols)
-		allImports = append(allImports, imps...)
-		inputFields.WriteString(fmt.Sprintf("  %s?: %s;\n", ToCamel(in.Name), tsType))
-	}
-
-	var outputFields strings.Builder
-	var outputDefaults strings.Builder
-	for _, out := range act.Outputs {
-		tsType, defExpr, imps := resolveParamTS(ir, filePath, "", out, usedSymbols)
-		allImports = append(allImports, imps...)
-		name := ToCamel(out.Name)
-		outputFields.WriteString(fmt.Sprintf("  %s: %s;\n", name, tsType))
-		outputDefaults.WriteString(fmt.Sprintf("    %s: %s,\n", name, defExpr))
-	}
-
-	var localDecls strings.Builder
-	seenLocals := map[string]bool{"input": true}
-	for _, loc := range act.Locals {
-		varName := ToCamel(loc.Name)
-		if varName == "" || seenLocals[varName] {
-			continue
-		}
-		seenLocals[varName] = true
-		tsType, defExpr, imps := resolveParamTS(ir, filePath, "", loc, usedSymbols)
-		allImports = append(allImports, imps...)
-		localDecls.WriteString(fmt.Sprintf("  const %s: %s = %s;\n  void %s;\n", varName, tsType, defExpr, varName))
-	}
-
-	var b strings.Builder
-	b.WriteString(generatedHeader)
-	b.WriteString(formatTypeImports(allImports))
-	if len(act.Inputs) == 0 {
-		b.WriteString("export type " + pascal + "Input = Record<string, unknown>;\n\n")
-	} else {
-		b.WriteString("export interface " + pascal + "Input {\n" + inputFields.String() + "}\n\n")
-	}
-
-	b.WriteString("export interface " + pascal + "Output {\n")
-	if len(act.Outputs) == 0 {
-		b.WriteString("  ok: boolean;\n")
-	} else {
-		b.WriteString(outputFields.String())
-	}
-	b.WriteString("}\n\n")
-
-	b.WriteString(fmt.Sprintf("export async function %s(input: %sInput = {}): Promise<%sOutput> {\n", ToCamel(act.Name), pascal, pascal))
-	b.WriteString("  void input;\n")
-	if localDecls.Len() > 0 {
-		b.WriteString(localDecls.String())
-	}
-	for _, n := range act.Nodes {
-		if n.Type == "log" && n.Props["message"] != "" {
-			b.WriteString(fmt.Sprintf("  console.info(%q, %q);\n", act.Name, n.Props["message"]))
-		}
-	}
-	if len(act.Outputs) == 0 {
-		b.WriteString("  return { ok: true };\n")
-	} else {
-		b.WriteString("  return {\n" + outputDefaults.String() + "  };\n")
-	}
-	b.WriteString("}\n")
-	return b.String()
-}
-
-func emitServices() string {
-	return generatedHeader + `export interface ServiceCallResult {
-  ok: boolean;
-  status: number;
-  data?: unknown;
-}
-
-export async function callExternalService(url: string, init?: RequestInit): Promise<ServiceCallResult> {
-  const res = await fetch(url, init);
-  const data = await res.json().catch(() => undefined);
-  return { ok: res.ok, status: res.status, data };
-}
-`
 }
