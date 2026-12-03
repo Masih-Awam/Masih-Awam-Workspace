@@ -15,7 +15,7 @@ var (
 
 var projectIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
 
-var validProjectKinds = []string{"frontend", "backend", "fullstack", "database", "design"}
+var validProjectKinds = []string{"frontend", "backend", "fullstack", "database", "design", "uiux"}
 
 var nodeJSFrameworks = []string{"", "express", "fastify", "nestjs", "hapi"}
 
@@ -53,6 +53,10 @@ func ValidateAvailableStack(kind, stackID, frameworkID string) error {
 		}
 	case "database":
 		if stackID == "sqlite" || stackID == "postgres" || stackID == "mysql" || stackID == "mariadb" {
+			return nil
+		}
+	case "uiux":
+		if stackID == "html" {
 			return nil
 		}
 	}

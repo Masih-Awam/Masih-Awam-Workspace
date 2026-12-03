@@ -268,7 +268,7 @@ describe("the Client Actions of the Invoice examples", () => {
     expect(approve.texts.some((text) => text.startsWith("Would call InvoicesApi.Approve (POST /api/invoices/approve)"))).toBe(true);
     const open = await run(suite, byName(suite, "OpenInvoice"), projects);
     expect(open.texts).toContain("Navigate to InvoiceDetail");
-    expect(byName(suite, "OpenInvoice").nodes.some((node) => node.type === "end")).toBe(false);
+    expect(byName(suite, "OpenInvoice").nodes.some((node) => node.type === "end")).toBe(true);
   });
   it("are filled into a saved copy that never had them, and an edited one is left alone", () => {
     const bare = seedProjects().map((project) => ({

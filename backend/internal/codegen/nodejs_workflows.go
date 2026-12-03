@@ -8,20 +8,17 @@ import (
 )
 
 func emitNodeWorkflows(ir IRProject) []toolchain.File {
+	l := layoutFor(ir)
 	files := []toolchain.File{
-		{Path: "src/logic/workflows/engine.ts", Content: emitWorkflowEngine()},
+		{Path: l.workflowEnginePath(), Content: emitWorkflowEngine()},
 	}
 	for _, wf := range ir.Workflows {
-		wfPath := JoinFilePath("src/logic/workflows", ir.FolderPath(wf.FolderID), ToKebab(wf.Name)+".workflow.ts")
+		wfPath := l.workflowPath(ir, wf)
 		files = append(files, toolchain.File{
 			Path:    wfPath,
 			Content: emitWorkflowFile(ir, wfPath, wf),
 		})
 	}
-	files = append(files, toolchain.File{
-		Path:    "src/logic/workflows/index.ts",
-		Content: emitWorkflowIndex(ir),
-	})
 	return files
 }
 
@@ -193,9 +190,10 @@ export class WorkflowEngine {
 }
 
 func emitWorkflowFile(ir IRProject, filePath string, wf IRFlow) string {
+	l := layoutFor(ir)
 	pascal := ToPascal(wf.Name)
 	camel := ToCamel(wf.Name)
-	engineImport := RelativeImport(filePath, "src/logic/workflows/engine.js")
+	engineImport := RelativeImport(filePath, l.jsPath(l.workflowEnginePath()))
 	infraImport := RelativeImport(filePath, "src/infra/index.js")
 
 	usesLogger := false
@@ -247,29 +245,5 @@ export async function start` + pascal + `(
 `)
 	b.WriteString(stepLines.String())
 	b.WriteString("  return run;\n}\n")
-	return b.String()
-}
-
-func emitWorkflowIndex(ir IRProject) string {
-	var b strings.Builder
-	b.WriteString(generatedHeader)
-	b.WriteString(`export {
-  createBullMQWorkflowQueue,
-  InMemoryWorkflowQueue,
-  WorkflowEngine,
-  type TaskStatus,
-  type WorkflowQueuePort,
-  type WorkflowRun,
-  type WorkflowStatus,
-  type WorkflowTask,
-} from "./engine.js";
-`)
-	for _, wf := range ir.Workflows {
-		pascal := ToPascal(wf.Name)
-		camel := ToCamel(wf.Name)
-		wfPath := JoinFilePath("src/logic/workflows", ir.FolderPath(wf.FolderID), ToKebab(wf.Name)+".workflow.ts")
-		rel := RelativeImport("src/logic/workflows/index.ts", strings.TrimSuffix(wfPath, ".ts")+".js")
-		b.WriteString(fmt.Sprintf("export { %sMeta, start%s } from %q;\n", camel, pascal, rel))
-	}
 	return b.String()
 }

@@ -1,5 +1,7 @@
 import { useMemo } from "react";
+import { listRuntimeStatusesApi } from "@/adapters/runtime-api";
 import type { Project } from "@/domain/project";
+import { syncBackendServiceEnvs } from "@/domain/service-env";
 import { importableServices, serviceImportKey, usesOfService } from "@/domain/service-imports";
 import { useProjectsStore } from "@/store/projects-store";
 import { ImportPicker, type PickerGroup } from "./ImportPicker";
@@ -38,6 +40,17 @@ export function ImportServicesDialog({ project, onClose }: { project: Project; o
         if (uses.length > 0) return uses;
         for (const ref of dropped) removeServiceImport(project.id, ref);
         for (const key of add) if (byKey.get(key)) addServiceImport(project.id, byKey.get(key)!);
+        if (project.kind === "frontend") {
+          void listRuntimeStatusesApi().then((statuses) => {
+            const store = useProjectsStore.getState();
+            const currentProj = store.projects.find((p) => p.id === project.id);
+            if (!currentProj) return;
+            const synced = syncBackendServiceEnvs(currentProj, store.projects, statuses);
+            if (synced !== currentProj) {
+              store.replaceProject(synced);
+            }
+          });
+        }
         return [];
       }}
       onClose={onClose}

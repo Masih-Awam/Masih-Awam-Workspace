@@ -1,0 +1,100 @@
+package codegen
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestGenerateReactProject(t *testing.T) {
+	raw := `{
+		"id": "hr-fe",
+		"name": "HR Frontend",
+		"kind": "frontend",
+		"stackId": "react",
+		"frameworkId": "vite",
+		"folders": [
+			{"id": "f-emp", "name": "Employees", "scope": "interface", "parentId": ""},
+			{"id": "f-auth", "name": "Auth", "scope": "interface", "parentId": ""}
+		],
+		"serviceImports": [{"projectId": "hr-be", "serviceId": "svc-1", "name": "HR Backend"}],
+		"elements": [
+			{"id": "env-1", "kind": "siteProperty", "name": "HR_BACKEND_URL", "dataType": "text", "value": "/api/runtime/hr-be"},
+			{"id": "cv-1", "kind": "clientVariable", "name": "SelectedTab", "dataType": "text"},
+			{"id": "sv-1", "kind": "sessionVariable", "name": "CurrentUser", "dataType": "text"},
+			{"id": "st-1", "kind": "structure", "name": "EmployeeFilter", "attributes": [{"id": "a1", "name": "search", "dataType": "text"}]},
+			{"id": "bl-1", "kind": "block", "name": "EmployeeCard", "folderId": "f-emp", "widgets": []},
+			{"id": "act-1", "kind": "clientAction", "name": "LoadEmployees", "ownerId": "scr-1", "inputs": [{"id": "i1", "name": "filter", "dataType": "structure", "refStructureId": "st-1"}], "outputs": [{"id": "o1", "name": "total", "dataType": "integer"}], "nodes": [{"id": "n1", "type": "callAction", "name": "CallFetch", "props": {"actionId": "act-emp-helper"}}, {"id": "n2", "type": "callAction", "name": "CallAuth", "props": {"actionId": "act-shared-auth"}}]},
+			{"id": "act-emp-helper", "kind": "clientAction", "name": "FetchEmployeeApi"},
+			{"id": "act-shared-auth", "kind": "clientAction", "name": "EnsureAuth"},
+			{"id": "act-login", "kind": "clientAction", "name": "LoginSubmit", "ownerId": "scr-2", "nodes": [{"id": "n3", "type": "callAction", "name": "CallAuth2", "props": {"actionId": "act-shared-auth"}}]},
+			{"id": "scr-1", "kind": "screen", "name": "Dashboard", "folderId": "f-emp", "route": "/dashboard", "access": "anyone", "handlers": {"onReady": "act-1"}, "widgets": [
+				{"id": "w1", "type": "text", "name": "Title", "props": {"text": "HR Dashboard"}, "classes": "text-xl font-bold", "children": []},
+				{"id": "w2", "type": "button", "name": "RefreshBtn", "props": {"label": "Refresh"}, "classes": "", "children": []}
+			]},
+			{"id": "scr-2", "kind": "screen", "name": "Login", "folderId": "f-auth", "route": "/login", "access": "anyone", "handlers": {"onReady": "act-login"}, "widgets": []},
+			{"id": "ts-1", "kind": "testSuite", "name": "LoadEmployees Suite", "layer": "logic", "targetId": "act-1", "cases": [
+				{"id": "tc-1", "name": "loads employees", "inputs": {"query": "all"}}
+			]}
+		]
+	}`
+
+	ir, err := ParseProjectJSON("hr-fe", raw)
+	if err != nil {
+		t.Fatalf("ParseProjectJSON failed: %v", err)
+	}
+	if len(ir.Screens) != 2 || len(ir.ClientActions) != 4 || len(ir.ServiceImports) != 1 || len(ir.Blocks) != 1 {
+		t.Fatalf("unexpected IR counts: screens=%d actions=%d imports=%d blocks=%d", len(ir.Screens), len(ir.ClientActions), len(ir.ServiceImports), len(ir.Blocks))
+	}
+
+	files, err := GenerateReact(ir)
+	if err != nil {
+		t.Fatalf("GenerateReact failed: %v", err)
+	}
+
+	byPath := map[string]string{}
+	for _, f := range files {
+		byPath[f.Path] = f.Content
+	}
+
+	required := []string{
+		"package.json",
+		"tsconfig.json",
+		"biome.json",
+		"vite.config.ts",
+		"vitest.config.ts",
+		"index.html",
+		"server.mjs",
+		"src/shared/lib/env.ts",
+		"src/shared/types/screen.ts",
+		"src/shared/types/variables.ts",
+		"src/shared/services/api.ts",
+		"src/shared/actions/ensure-auth.action.ts",
+		"src/shared/index.ts",
+		"src/features/employees/types/employee-filter.type.ts",
+		"src/features/employees/components/EmployeeCard.tsx",
+		"src/features/employees/actions/load-employees.action.ts",
+		"src/features/employees/actions/fetch-employee-api.action.ts",
+		"src/features/employees/pages/Dashboard.tsx",
+		"src/features/employees/index.ts",
+		"src/features/auth/actions/login-submit.action.ts",
+		"src/features/auth/pages/Login.tsx",
+		"src/features/auth/index.ts",
+		"src/actions/index.ts",
+		"src/pages/index.ts",
+		"src/App.tsx",
+		"src/main.tsx",
+		"tests/frontend.test.ts",
+	}
+	for _, path := range required {
+		if _, ok := byPath[path]; !ok {
+			t.Fatalf("missing generated file %s", path)
+		}
+	}
+
+	if !strings.Contains(byPath["src/shared/lib/env.ts"], "HR_BACKEND_URL") {
+		t.Fatalf("expected HR_BACKEND_URL in src/shared/lib/env.ts")
+	}
+	if !strings.Contains(byPath["tests/frontend.test.ts"], "[suite:ts-1]") || !strings.Contains(byPath["tests/frontend.test.ts"], "[case:tc-1]") {
+		t.Fatalf("expected suite/case tags in tests/frontend.test.ts")
+	}
+}

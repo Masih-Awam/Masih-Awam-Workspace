@@ -1,9 +1,10 @@
 import { lockedLast } from "./attributes";
 import { redactConnection } from "./database";
 import { defaultAuth, defaultTls } from "./services";
-import { buildStaticEntity } from "./factories";
+import { buildStaticEntity, withDefaultDesignSystem } from "./factories";
 import { newServerActionFlow, newServiceFlow, withDefaultExceptionHandler } from "./flow";
 import { withInvoiceFrontend } from "./screens-demo";
+import { syncBackendServiceEnvs } from "./service-env";
 import { legacyCron } from "./timers";
 import { newBlock, newScreen, routeFor } from "./ui";
 import { alignInvoiceRepositoryFlow, withInvoiceFinanceApproval } from "./invoice-workflows";
@@ -132,7 +133,7 @@ export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceF
         // Roles are defined on the server side, so a frontend keeps none of its own.
         !(element.kind === "role" && project.kind === "frontend"),
     );
-    if (project.kind !== "frontend" && project.kind !== "design") {
+    if (project.kind !== "frontend" && project.kind !== "design" && project.kind !== "uiux") {
       elements.push(
         diagram ?? {
           id: `diagram-${project.id}`,
@@ -215,10 +216,11 @@ export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceF
       return alignInvoiceFlows && project.id === "invoice-api" ? alignInvoiceRepositoryFlow(flow) : flow;
     });
     if (project.id === "invoice-api") upgraded.elements = withInvoiceFinanceApproval(upgraded.elements);
-    return upgraded;
+    return withDefaultDesignSystem(upgraded);
   });
   // The Invoice examples' Client Actions, in the copies that have not had them edited yet. They look across projects, so they come last.
-  return withInvoiceFrontend(upgradedProjects);
+  const withInvoices = withInvoiceFrontend(upgradedProjects);
+  return withInvoices.map((proj) => syncBackendServiceEnvs(proj, withInvoices));
 }
 
 /**

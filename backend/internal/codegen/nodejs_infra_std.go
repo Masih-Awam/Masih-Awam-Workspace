@@ -1,15 +1,19 @@
 package codegen
 
-import "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
+import (
+	"fmt"
 
-func emitNodeInfraStd(_ IRProject) []toolchain.File {
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
+)
+
+func emitNodeInfraStd(ir IRProject) []toolchain.File {
 	return []toolchain.File{
 		{Path: "src/infra/context.ts", Content: emitNodeInfraContext()},
 		{Path: "src/infra/logger.ts", Content: emitNodeInfraLogger()},
 		{Path: "src/infra/security.ts", Content: emitNodeInfraSecurity()},
 		{Path: "src/infra/problem.ts", Content: emitNodeInfraProblem()},
 		{Path: "src/infra/expr.ts", Content: emitNodeInfraExpr()},
-		{Path: "src/infra/flow.ts", Content: emitNodeInfraFlow()},
+		{Path: "src/infra/flow.ts", Content: emitNodeInfraFlow(ir)},
 		{Path: "src/infra/index.ts", Content: emitNodeInfraBarrel()},
 	}
 }
@@ -866,8 +870,10 @@ export function executeCrypto(req: CryptoExecutionRequest): Record<string, unkno
 `
 }
 
-func emitNodeInfraFlow() string {
-	return generatedHeader + `import type { DatabasePort } from "../repository/db.js";
+func emitNodeInfraFlow(ir IRProject) string {
+	l := layoutFor(ir)
+	dbRel := RelativeImport("src/infra/flow.ts", l.jsPath(l.dbPath()))
+	return generatedHeader + fmt.Sprintf("import type { DatabasePort } from %q;\n", dbRel) + `
 
 export type StubHandler = (
   input: Record<string, unknown>,

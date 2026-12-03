@@ -93,6 +93,7 @@ export function computeProjectCoverage(
     }
   }
 
+  const interfaceScreens = project.elements.filter((e) => e.kind === "screen");
   const logicFlows = project.elements.filter(
     (e): e is FlowElement => e.kind === "serverAction" || e.kind === "workflow" || (e.kind === "clientAction" && !e.ownerId),
   );
@@ -157,6 +158,13 @@ export function computeProjectCoverage(
     };
   };
 
+  const interfaceCovered = interfaceScreens.filter((s) => suiteKeys.has(`interface:${s.id}:`)).length;
+  const interfaceReport: LayerCoverageReport = {
+    layer: "interface",
+    targets: metric(interfaceCovered, interfaceScreens.length),
+    nodes: { covered: 0, total: 0, pct: 100 },
+    branches: { covered: 0, total: 0, pct: 100 },
+  };
   const handlersCovered = handlerTargets.filter((t) =>
     suiteKeys.has(`handlers:${t.targetId}:${t.operationId ?? ""}`),
   ).length;
@@ -171,8 +179,8 @@ export function computeProjectCoverage(
 
   return {
     targets: metric(
-      handlersReport.targets.covered + logicReport.targets.covered + repoReport.targets.covered,
-      handlersReport.targets.total + logicReport.targets.total + repoReport.targets.total,
+      interfaceReport.targets.covered + handlersReport.targets.covered + logicReport.targets.covered + repoReport.targets.covered,
+      interfaceReport.targets.total + handlersReport.targets.total + logicReport.targets.total + repoReport.targets.total,
     ),
     nodes: metric(
       logicReport.nodes.covered + repoReport.nodes.covered,
@@ -183,6 +191,7 @@ export function computeProjectCoverage(
       logicReport.branches.total + repoReport.branches.total,
     ),
     byLayer: {
+      interface: interfaceReport,
       handlers: handlersReport,
       logic: logicReport,
       repository: repoReport,

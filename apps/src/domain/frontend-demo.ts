@@ -1,12 +1,13 @@
-import { addNode, connect, patchNode, removeNode, type NodePatch } from "./flow";
+import { addNode, connect, patchNode, type NodePatch } from "./flow";
 import { createId } from "./ids";
 import type { ClientActionElement, ExposedServiceElement, ModelElement, NodeType, Parameter, ServerActionElement, StructureElement } from "./model";
 import type { Project } from "./project";
 
 type Step = { type: NodeType; patch?: NodePatch };
 
-/** A Client Action with the steps one after another from Start. It ends at End, or at a step that ends it, such as Navigate. */
-export function flow(base: ClientActionElement, steps: Step[], endsItself = false): ClientActionElement {
+/** A Client Action with the steps one after another from Start, always ending at End. */
+export function flow(base: ClientActionElement, steps: Step[], _endsItself = false): ClientActionElement {
+  void _endsItself;
   let action: ClientActionElement = { ...base, edges: [] };
   const end = action.nodes.find((node) => node.type === "end");
   let previous = action.nodes.find((node) => node.type === "start")!.id;
@@ -17,7 +18,6 @@ export function flow(base: ClientActionElement, steps: Step[], endsItself = fals
     action = connect(action, previous, "out", id);
     previous = id;
   });
-  if (end && endsItself) return removeNode(action, end.id);
   return end ? connect({ ...action, nodes: action.nodes.map((node) => (node.id === end.id ? { ...node, y: 130 + steps.length * 110 } : node)) }, previous, "out", end.id) : action;
 }
 

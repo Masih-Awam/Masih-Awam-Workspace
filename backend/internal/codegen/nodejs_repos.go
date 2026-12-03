@@ -2,42 +2,24 @@ package codegen
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
 func emitNodeRepositories(ir IRProject) []toolchain.File {
+	l := layoutFor(ir)
 	files := []toolchain.File{
-		{Path: "src/repository/db.ts", Content: emitRepoDB(ir)},
-		{Path: "src/repository/errors.ts", Content: emitRepoErrors()},
-		{Path: "src/repository/services/index.ts", Content: generatedHeader + "export {};\n"},
+		{Path: l.dbPath(), Content: emitRepoDB(ir)},
+		{Path: l.repoErrorsPath(), Content: emitRepoErrors()},
 	}
 
-	var actionsExports strings.Builder
-	actionsExports.WriteString(generatedHeader)
-	if len(ir.RepositoryActions) == 0 {
-		actionsExports.WriteString("export {};\n")
-	} else {
-		for _, ra := range ir.RepositoryActions {
-			raPath := JoinFilePath("src/repository/actions", ir.FolderPath(ra.FolderID), ToKebab(ra.Name)+".repository.ts")
-			files = append(files, toolchain.File{
-				Path:    raPath,
-				Content: emitRepoAction(ir, raPath, ra),
-			})
-			rel := RelativeImport("src/repository/actions/index.ts", strings.TrimSuffix(raPath, ".ts")+".js")
-			actionsExports.WriteString(fmt.Sprintf("export { %s, type %sInput, type %sOutput } from %q;\n", ToCamel(ra.Name), ToPascal(ra.Name), ToPascal(ra.Name), rel))
-		}
+	for _, ra := range ir.RepositoryActions {
+		raPath := l.repoActionPath(ir, ra)
+		files = append(files, toolchain.File{
+			Path:    raPath,
+			Content: emitRepoAction(ir, raPath, ra),
+		})
 	}
-	files = append(files, toolchain.File{Path: "src/repository/actions/index.ts", Content: actionsExports.String()})
-
-	repoIndex := generatedHeader + `export { createDatabasePool, InMemoryDatabase, type DatabasePort, type QueryResult } from "./db.js";
-export { RepositoryError, toRepositoryError } from "./errors.js";
-export * from "./actions/index.js";
-export * from "./structures/index.js";
-export * from "./services/index.js";
-`
-	files = append(files, toolchain.File{Path: "src/repository/index.ts", Content: repoIndex})
 	return files
 }
 

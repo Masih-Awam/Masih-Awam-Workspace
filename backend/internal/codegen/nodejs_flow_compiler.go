@@ -145,8 +145,9 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 	var b strings.Builder
 	b.WriteString(generatedHeader)
 
+	l := layoutFor(ir)
 	if isRepo {
-		dbImport := RelativeImport(filePath, "src/repository/db.js")
+		dbImport := RelativeImport(filePath, l.jsPath(l.dbPath()))
 		dbSpecs := []string{}
 		if fc.needInMemDB {
 			dbSpecs = append(dbSpecs, "InMemoryDatabase")
@@ -154,7 +155,7 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 		dbSpecs = append(dbSpecs, "type DatabasePort")
 		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(dbSpecs, ", "), dbImport))
 
-		errImport := RelativeImport(filePath, "src/repository/errors.js")
+		errImport := RelativeImport(filePath, l.jsPath(l.repoErrorsPath()))
 		var errSpecs []string
 		if fc.needErrClass {
 			errSpecs = append(errSpecs, "RepositoryError")
@@ -166,7 +167,7 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 			b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(errSpecs, ", "), errImport))
 		}
 	} else {
-		errImport := RelativeImport(filePath, "src/logic/errors.js")
+		errImport := RelativeImport(filePath, l.jsPath(l.logicErrorsPath()))
 		var errSpecs []string
 		if fc.needErrClass {
 			errSpecs = append(errSpecs, "DomainError")
@@ -178,7 +179,7 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 			b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(errSpecs, ", "), errImport))
 		}
 		if fc.needInMemDB {
-			dbImport := RelativeImport(filePath, "src/repository/db.js")
+			dbImport := RelativeImport(filePath, l.jsPath(l.dbPath()))
 			b.WriteString(fmt.Sprintf("import { InMemoryDatabase } from %q;\n", dbImport))
 		}
 	}
@@ -210,7 +211,7 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 	b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(infraSpecs, ", "), infraImport))
 
 	if fc.needENV {
-		envImport := RelativeImport(filePath, "src/data/variables/env.js")
+		envImport := RelativeImport(filePath, l.jsPath(l.envPath()))
 		b.WriteString(fmt.Sprintf("import { ENV } from %q;\n", envImport))
 	}
 
@@ -658,13 +659,14 @@ func (fc *flowCompileCtx) emitCalleeCall(n IRNode, targetIsRepo bool, indent str
 	if ok && callee.ID != fc.flow.ID {
 		fnName := ToCamel(callee.Name)
 		var importJS string
+		l := layoutFor(fc.ir)
 		if targetIsRepo {
-			importJS = strings.TrimSuffix(JoinFilePath("src/repository/actions", fc.ir.FolderPath(callee.FolderID), ToKebab(callee.Name)+".repository.ts"), ".ts") + ".js"
+			importJS = l.jsPath(l.repoActionPath(fc.ir, callee))
 			if !fc.isRepo {
 				fc.needInMemDB = true
 			}
 		} else {
-			importJS = strings.TrimSuffix(JoinFilePath("src/logic/actions", fc.ir.FolderPath(callee.FolderID), ToKebab(callee.Name)+".action.ts"), ".ts") + ".js"
+			importJS = l.jsPath(l.logicActionPath(fc.ir, callee))
 		}
 		fc.calleeRefs[fnName] = calleeRef{fnName: fnName, importJS: importJS}
 		b.WriteString(fmt.Sprintf("%sconst _stub_%d = ctx?.stubs?.[%q];\n", indent, seq, actionID))

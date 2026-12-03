@@ -39,6 +39,10 @@ const UiEditor = lazy(() =>
   import("./ui/UiEditor").then((module) => ({ default: module.UiEditor })),
 );
 
+const UiuxHtmlEditor = lazy(() =>
+  import("./ui/UiuxHtmlEditor").then((module) => ({ default: module.UiuxHtmlEditor })),
+);
+
 const SELF_EXPLANATORY = new Set(["role"]);
 
 /** The single place that maps an element kind to its editor. */
@@ -51,6 +55,7 @@ export function EditorFor({ project, element }: { project: Project; element: Mod
     case "siteProperty":
     case "serverVariable":
     case "clientVariable":
+    case "sessionVariable":
       return <VariablesEditor project={project} kind={element.kind} />;
     case "timer":
       return <TimerEditor project={project} element={element} />;
@@ -73,6 +78,18 @@ export function EditorFor({ project, element }: { project: Project; element: Mod
         </Suspense>
       );
     case "screen":
+      if (project.kind === "uiux") {
+        return (
+          <Suspense fallback={null}>
+            <UiuxHtmlEditor project={project} element={element} />
+          </Suspense>
+        );
+      }
+      return (
+        <Suspense fallback={null}>
+          <UiEditor project={project} element={element} />
+        </Suspense>
+      );
     case "block":
       return (
         <Suspense fallback={null}>

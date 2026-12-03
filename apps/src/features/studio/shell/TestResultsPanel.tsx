@@ -13,6 +13,7 @@ import { useStudioStore } from "@/store/studio-store";
 import { LAYER_ORDER, orderedProjectTestSuites, runSuitesInStudio } from "../test-runner-client";
 
 const LAYER_LABELS: Record<TestLayer, string> = {
+  interface: "Interface (Playwright E2E)",
   handlers: "Handlers",
   logic: "Logic",
   repository: "Repository",

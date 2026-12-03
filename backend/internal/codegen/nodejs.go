@@ -17,6 +17,7 @@ func GenerateNodeJS(ir IRProject) ([]toolchain.File, error) {
 		all = append(all, emitNodeWorkflows(ir)...)
 	}
 	all = append(all, emitNodeHandlers(ir)...)
+	all = append(all, emitNodeFeatureBarrels(ir)...)
 	all = append(all, emitNodeInfraStd(ir)...)
 	all = append(all, emitNodeOpenAPI(ir)...)
 	all = append(all, emitNodeInfra(ir)...)

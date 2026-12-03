@@ -7,9 +7,9 @@ import type { Project } from "@/domain/project";
 import { runTestCase, runTestSuite, type TestCaseResult, type TestSuiteResult } from "@/domain/test-runner";
 import { useStudioStore } from "@/store/studio-store";
 
-export const LAYER_ORDER: readonly TestLayer[] = ["handlers", "logic", "repository"];
+export const LAYER_ORDER: readonly TestLayer[] = ["interface", "handlers", "logic", "repository"];
 
-/** Returns project test suites ordered strictly by Handlers (E2E) -> Logic (Unit) -> Repository (Integration). */
+/** Returns project test suites ordered strictly by Interface (Playwright E2E) -> Handlers (E2E) -> Logic (Unit) -> Repository (Integration). */
 export function orderedProjectTestSuites(project: Project, layer?: TestLayer): TestSuiteElement[] {
   const rank = new Map<TestLayer, number>(LAYER_ORDER.map((l, idx) => [l, idx]));
   return project.elements
@@ -20,8 +20,11 @@ export function orderedProjectTestSuites(project: Project, layer?: TestLayer): T
     });
 }
 
-function isGeneratedBackend(project: Project): boolean {
-  return project.kind === "backend" && project.stackId === "nodejs";
+function isGeneratedProject(project: Project): boolean {
+  return (
+    (project.kind === "backend" && project.stackId === "nodejs") ||
+    (project.kind === "frontend" && project.stackId === "react")
+  );
 }
 
 function outcomeToCaseResult(
@@ -72,7 +75,7 @@ export async function runSuitesInStudio(
   const store = useStudioStore.getState();
   store.setTestRunError(null);
 
-  if (isGeneratedBackend(project)) {
+  if (isGeneratedProject(project)) {
     for (const s of suites) store.setTestRunning(s.id, true);
     try {
       const res = await runGeneratedTestsApi(project.id, { suiteIds: suites.map((s) => s.id) });
@@ -128,7 +131,7 @@ export async function runCaseInStudio(
   const store = useStudioStore.getState();
   store.setTestRunError(null);
 
-  if (isGeneratedBackend(project)) {
+  if (isGeneratedProject(project)) {
     const res = await runGeneratedTestsApi(project.id, { caseId: testCase.id });
     if (!res.ok) {
       useStudioStore.getState().setTestRunError({ code: res.code, message: res.message });

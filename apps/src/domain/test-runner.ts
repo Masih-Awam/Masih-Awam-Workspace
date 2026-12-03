@@ -1,14 +1,17 @@
 import type { CryptoExecutor } from "./crypto";
 import {
   isServerLogicElement,
+  type BlockElement,
   type ExposedServiceElement,
   type FlowElement,
+  type ScreenElement,
   type ServerActionElement,
   type ServerLogicElement,
   type TestActionStub,
   type TestCase,
   type TestDbStub,
   type TestSuiteElement,
+  type Widget,
 } from "./model";
 import { TraceRecorder } from "./profiler";
 import type { Project } from "./project";
@@ -120,6 +123,22 @@ function extractCookieValue(headers: Record<string, string | string[]> | undefin
   return undefined;
 }
 
+function expandWidgets(project: Project, widgets: readonly Widget[], depth = 0): Widget[] {
+  if (depth > 6) return [];
+  const out: Widget[] = [];
+  for (const w of widgets) {
+    out.push(w);
+    if (w.type === "blockInstance" && w.props.blockId) {
+      const blk = project.elements.find((e): e is BlockElement => e.kind === "block" && e.id === w.props.blockId);
+      if (blk) out.push(...expandWidgets(project, blk.widgets, depth + 1));
+    }
+    if (w.children.length > 0) {
+      out.push(...expandWidgets(project, w.children, depth + 1));
+    }
+  }
+  return out;
+}
+
 export async function runTestCase(
   project: Project,
   projects: readonly Project[],
@@ -127,6 +146,211 @@ export async function runTestCase(
   testCase: TestCase,
   executors: TestExecutors = {},
 ): Promise<TestCaseResult> {
+  if (suite.layer === "interface") {
+    const initialScreen = project.elements.find((entry): entry is ScreenElement => entry.kind === "screen" && entry.id === suite.targetId);
+    if (!initialScreen) {
+      const outcome: TestRunOutcome = {
+        ok: false,
+        outputs: {},
+        errorMessage: "Target screen was not found.",
+        executedNodes: [],
+        executedNodeIds: [],
+        executedEdgeIds: [],
+        dbCount: 0,
+        totalMs: 0,
+      };
+      return {
+        caseId: testCase.id,
+        caseName: testCase.name,
+        passed: false,
+        durationMs: 0,
+        dbCount: 0,
+        outcome,
+        assertions: testCase.assertions.map((a) => evaluateAssertion(a, outcome)),
+        logs: [{ level: "error", text: outcome.errorMessage ?? "Screen not found.", depth: 0 }],
+      };
+    }
+
+    const profiler = new TraceRecorder();
+    const logs: RunLine[] = [];
+    const executedNodes: string[] = [];
+    const executedNodeIds: string[] = [];
+    const executedEdgeIds: string[] = [];
+    let currentScreen: ScreenElement = initialScreen;
+    let ok = true;
+    let errorMessage: string | undefined;
+
+    const runScreenHandlers = async (scr: ScreenElement): Promise<boolean> => {
+      for (const handlerId of [scr.handlers.onInitialize, scr.handlers.onReady]) {
+        if (!handlerId) continue;
+        const handler = project.elements.find(
+          (el): el is ServerActionElement => (el.kind === "clientAction" || el.kind === "serverAction") && el.id === handlerId,
+        );
+        if (!handler) continue;
+        let cap: RunCapture = { ok: false, outputs: {}, executedNodes: [], executedNodeIds: [], executedEdgeIds: [] };
+        await runFlow(project, handler, {
+          onLine: (line) => logs.push(line),
+          projects,
+          inputs: testCase.inputs,
+          profiler,
+          onCallAction: async () => ({ handled: true, outputs: {} }),
+          onResult: (res) => { cap = res; },
+        });
+        executedNodes.push(...cap.executedNodes);
+        executedNodeIds.push(...(cap.executedNodeIds ?? []));
+        executedEdgeIds.push(...(cap.executedEdgeIds ?? []));
+        if (!cap.ok) {
+          errorMessage = cap.errorMessage;
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const steps = testCase.steps ?? [];
+    if (steps.length === 0) {
+      ok = await runScreenHandlers(currentScreen);
+    } else {
+      for (const step of steps) {
+        if (!ok) break;
+        const widgets = expandWidgets(project, currentScreen.widgets);
+        switch (step.action) {
+          case "goto": {
+            const targetScreen = project.elements.find((e): e is ScreenElement => e.kind === "screen" && e.route === step.target);
+            if (!targetScreen) {
+              ok = false;
+              errorMessage = `Playwright goto failed: no screen found for route "${step.target}".`;
+              logs.push({ level: "error", text: errorMessage, depth: 0 });
+              break;
+            }
+            currentScreen = targetScreen;
+            logs.push({ level: "info", text: `Playwright: page.goto("${step.target}") -> ${currentScreen.name}`, depth: 0 });
+            ok = await runScreenHandlers(currentScreen);
+            break;
+          }
+          case "fill": {
+            const match = widgets.find((w) => w.type === "input" && (w.props.label === step.target || w.name === step.target));
+            if (!match) {
+              ok = false;
+              errorMessage = `Playwright fill failed: input "${step.target}" not found on ${currentScreen.name}.`;
+              logs.push({ level: "error", text: errorMessage, depth: 0 });
+              break;
+            }
+            logs.push({ level: "info", text: `Playwright: fill("${step.target}", "${step.value ?? ""}")`, depth: 0 });
+            break;
+          }
+          case "click": {
+            const match = widgets.find(
+              (w) => (w.type === "button" || w.type === "link") && (w.props.label === step.target || w.name === step.target),
+            );
+            if (!match) {
+              ok = false;
+              errorMessage = `Playwright click failed: button/link "${step.target}" not found on ${currentScreen.name}.`;
+              logs.push({ level: "error", text: errorMessage, depth: 0 });
+              break;
+            }
+            logs.push({ level: "info", text: `Playwright: click("${step.target}")`, depth: 0 });
+            if (match.type === "link" && match.props.screenId) {
+              const nextScreen = project.elements.find((e): e is ScreenElement => e.kind === "screen" && e.id === match.props.screenId);
+              if (nextScreen) {
+                currentScreen = nextScreen;
+                ok = await runScreenHandlers(currentScreen);
+              }
+            } else if (match.type === "button" && match.props.onClick) {
+              const actionEl = project.elements.find(
+                (el): el is ServerActionElement => (el.kind === "clientAction" || el.kind === "serverAction") && el.id === match.props.onClick,
+              );
+              if (actionEl) {
+                const startLogIdx = logs.length;
+                let cap: RunCapture = { ok: false, outputs: {}, executedNodes: [], executedNodeIds: [], executedEdgeIds: [] };
+                await runFlow(project, actionEl, {
+                  onLine: (line) => logs.push(line),
+                  projects,
+                  inputs: testCase.inputs,
+                  profiler,
+                  onCallAction: async () => ({ handled: true, outputs: {} }),
+                  onResult: (res) => { cap = res; },
+                });
+                executedNodes.push(...cap.executedNodes);
+                executedNodeIds.push(...(cap.executedNodeIds ?? []));
+                executedEdgeIds.push(...(cap.executedEdgeIds ?? []));
+                if (!cap.ok) {
+                  ok = false;
+                  errorMessage = cap.errorMessage;
+                  break;
+                }
+                const navLog = logs.slice(startLogIdx).find((l) => l.text.startsWith("Navigate to "));
+                if (navLog) {
+                  const targetName = navLog.text.slice("Navigate to ".length).trim();
+                  const nextScreen = project.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === targetName);
+                  if (nextScreen) {
+                    currentScreen = nextScreen;
+                    ok = await runScreenHandlers(currentScreen);
+                  }
+                }
+              }
+            }
+            break;
+          }
+          case "expectVisible":
+          case "expectText": {
+            const needle = (step.action === "expectText" && step.value ? step.value : step.target).trim();
+            const found = widgets.some((w) =>
+              [w.props.text, w.props.label, w.props.placeholder].some((v) => v && v.includes(needle)),
+            );
+            if (!found) {
+              ok = false;
+              errorMessage = `Playwright expectVisible failed: "${needle}" not visible on ${currentScreen.name}.`;
+              logs.push({ level: "error", text: errorMessage, depth: 0 });
+              break;
+            }
+            logs.push({ level: "info", text: `Playwright: expect("${needle}").toBeVisible()`, depth: 0 });
+            break;
+          }
+          case "expectUrl": {
+            if (currentScreen.route !== step.target) {
+              ok = false;
+              errorMessage = `Playwright expectUrl failed: expected "${step.target}", got "${currentScreen.route}".`;
+              logs.push({ level: "error", text: errorMessage, depth: 0 });
+              break;
+            }
+            logs.push({ level: "info", text: `Playwright: expect(page).toHaveURL("${step.target}")`, depth: 0 });
+            break;
+          }
+        }
+      }
+    }
+
+    const trace = profiler.finish(testCase.name);
+    const outcome: TestRunOutcome = {
+      ok,
+      outputs: {},
+      response: {
+        status: ok ? 200 : 500,
+        body: { screen: currentScreen.name, route: currentScreen.route, widgets: currentScreen.widgets.length, steps: steps.length },
+        headers: {},
+      },
+      errorMessage,
+      executedNodes,
+      executedNodeIds,
+      executedEdgeIds,
+      dbCount: trace.summary.dbCount,
+      totalMs: trace.totalMs,
+    };
+    const assertions = testCase.assertions.map((assertion) => evaluateAssertion(assertion, outcome));
+    const passed = assertions.length > 0 ? assertions.every((result) => result.passed) : outcome.ok;
+    return {
+      caseId: testCase.id,
+      caseName: testCase.name,
+      passed,
+      durationMs: trace.totalMs,
+      dbCount: trace.summary.dbCount,
+      outcome,
+      assertions,
+      logs,
+    };
+  }
+
   const { action, handlerContext } = resolveSuiteTarget(project, suite);
   if (!action) {
     const outcome: TestRunOutcome = {

@@ -9,6 +9,7 @@ export type ElementKind =
   | "siteProperty"
   | "serverVariable"
   | "clientVariable"
+  | "sessionVariable"
   | "serverAction"
   | "workflow"
   | "repositoryAction"
@@ -109,18 +110,19 @@ export interface StructureElement extends Base {
   attributes: Parameter[];
 }
 
-/** Environments hold configuration, server variables belong to server logic, client variables to the UI. */
-export type VariableKind = "siteProperty" | "serverVariable" | "clientVariable";
+/** Environments hold configuration, server variables belong to server logic, client variables (localStorage) and session variables (sessionStorage) belong to the browser UI. */
+export type VariableKind = "siteProperty" | "serverVariable" | "clientVariable" | "sessionVariable";
 
 /** What each kind of variable list is called in the tree and on its tab. */
 export const VARIABLE_TITLES: Record<VariableKind, string> = {
   siteProperty: "Environments",
   serverVariable: "Server Variables",
   clientVariable: "Client Variables",
+  sessionVariable: "Session Variables",
 };
 
 export function isVariableKind(kind: ElementKind): kind is VariableKind {
-  return kind === "siteProperty" || kind === "serverVariable" || kind === "clientVariable";
+  return kind === "siteProperty" || kind === "serverVariable" || kind === "clientVariable" || kind === "sessionVariable";
 }
 
 /**
@@ -377,6 +379,8 @@ export interface ScreenElement extends UiBody {
   kind: "screen";
   route: string;
   access: "anyone" | "signedIn";
+  /** Raw standalone HTML5 source for UI/UX prototype screens. */
+  html?: string;
 }
 
 /** A reusable part of a screen: no address of its own. Data goes in as inputs and out as events. */
@@ -392,6 +396,8 @@ export interface BlockElement extends UiBody {
 export interface UiComponentElement extends Base {
   kind: "uiComponent";
   widget: WidgetType;
+  /** Official shadcn/ui registry slug (e.g. "alert-dialog") when backed by shadcn/ui. */
+  shadcn?: string;
   /** What the widgets that use it start with, such as a button's label. */
   props: Record<string, string>;
   classes: string;
@@ -587,7 +593,7 @@ interface SimpleElement extends Base {
   >;
 }
 
-export type TestLayer = "handlers" | "logic" | "repository";
+export type TestLayer = "interface" | "handlers" | "logic" | "repository";
 export type TestMethodology = "whitebox" | "blackbox";
 export type AssertionKind =
   | "httpStatus"
@@ -635,6 +641,15 @@ export interface TestPreRequest {
   assignToInputPath?: string;
 }
 
+export type PlaywrightStepAction = "goto" | "click" | "fill" | "expectVisible" | "expectText" | "expectUrl";
+
+export interface PlaywrightStep {
+  id: string;
+  action: PlaywrightStepAction;
+  target: string;
+  value?: string;
+}
+
 export interface TestCase {
   id: string;
   name: string;
@@ -644,6 +659,7 @@ export interface TestCase {
   stubs?: TestActionStub[];
   dbStub?: TestDbStub;
   preRequest?: TestPreRequest;
+  steps?: PlaywrightStep[];
   assertions: TestAssertion[];
 }
 
@@ -684,6 +700,7 @@ export const ELEMENT_LABELS: Record<ElementKind, string> = {
   siteProperty: "Environment Variable",
   serverVariable: "Server Variable",
   clientVariable: "Client Variable",
+  sessionVariable: "Session Variable",
   serverAction: "Server Action",
   workflow: "Workflow",
   repositoryAction: "Repository Action",

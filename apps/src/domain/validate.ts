@@ -779,7 +779,7 @@ const uiRule: Rule = (element, context) => {
       }
     }
   }
-  for (const problem of widgetProblems(element, context.elements)) {
+  for (const problem of widgetProblems(element, context.elements, context.project.kind)) {
     issues.push({ ...error(element.id, `widget:${problem.widgetId}:${problem.key}`, problem.message), nodeId: problem.widgetId });
   }
   return issues;
@@ -853,7 +853,7 @@ export function validateProject(
     project,
     projects,
     clientActions: new Map(project.elements.flatMap((element) => (element.kind === "clientAction" ? [[element.id, element.ownerId] as const] : []))),
-    clientVariableIds: new Set(ids("clientVariable")),
+    clientVariableIds: new Set([...ids("clientVariable"), ...ids("sessionVariable")]),
     screenIds: new Set(ids("screen")),
     calls: actionCalls(project.elements),
   };

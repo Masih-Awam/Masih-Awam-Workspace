@@ -18,6 +18,7 @@ import type {
   ExternalServiceElement,
   ModelElement,
   RepositoryActionElement,
+  ScreenElement,
   ServerActionElement,
   TestLayer,
   TestSuiteElement,
@@ -479,11 +480,13 @@ export function TestTreePanel({
   };
 
   const methodologyHint =
-    layer === "handlers"
-      ? "Black-box E2E tests verify HTTP contracts (auth, status, headers, body) without mocking internal actions."
-      : layer === "logic"
-        ? "White-box unit tests run Server/Client Actions with optional dependency mocks and node coverage checks."
-        : "White-box integration tests verify Repository queries, outputs, N+1 query budgets, and branch execution.";
+    layer === "interface"
+      ? "Black-box Playwright E2E tests verify screen routes, UI rendering, and user journeys."
+      : layer === "handlers"
+        ? "Black-box E2E tests verify HTTP contracts (auth, status, headers, body) without mocking internal actions."
+        : layer === "logic"
+          ? "White-box unit tests run Server/Client Actions with optional dependency mocks and node coverage checks."
+          : "White-box integration tests verify Repository queries, outputs, N+1 query budgets, and branch execution.";
 
   const allProjectSuites = orderedProjectTestSuites(project);
 
@@ -515,6 +518,13 @@ export function TestTreePanel({
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <ul className="px-2 pb-2">
+          {layer === "interface" &&
+            renderMirroredScope(
+              "scr-tests",
+              "Screens",
+              "screens",
+              project.elements.filter((e): e is ScreenElement => e.kind === "screen"),
+            )}
           {layer === "logic" && (
             <>
               {(project.kind === "backend" || project.kind === "fullstack") && (

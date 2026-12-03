@@ -54,6 +54,8 @@ interface ProjectsState {
   addServiceImport: (projectId: string, service: ServiceImport) => void;
   /** Returns where the service is still called and keeps the import in that case. */
   removeServiceImport: (projectId: string, service: ServiceImport) => string[];
+  addUiuxImport: (projectId: string, refProjectId: string) => void;
+  removeUiuxImport: (projectId: string, refProjectId: string) => void;
   /** `folderId` puts the new element straight into a folder of its section. */
   addElement: (projectId: string, kind: ElementKind, variant?: ElementVariant, folderId?: string, schema?: string) => ModelElement | null;
   addTestSuite: (projectId: string, suite: TestSuiteElement) => TestSuiteElement | null;
@@ -250,6 +252,19 @@ export const useProjectsStore = create<ProjectsState>()(
           if (target.serviceImports?.some((i) => i.projectId === service.projectId && i.serviceId === service.serviceId)) return state;
           return edit(state, projectId, (p) => ({ ...p, serviceImports: [...(p.serviceImports ?? []), service] }));
         }),
+      addUiuxImport: (projectId, refProjectId) =>
+        set((state) => {
+          const source = state.projects.find((p) => p.id === refProjectId);
+          const target = state.projects.find((p) => p.id === projectId);
+          if (!source || !target || source.kind !== "uiux" || (target.kind !== "frontend" && target.kind !== "fullstack")) return state;
+          if (target.uiuxImports?.some((i) => i.projectId === refProjectId)) return state;
+          return edit(state, projectId, (p) => ({ ...p, uiuxImports: [...(p.uiuxImports ?? []), { projectId: refProjectId }] }));
+        }),
+      removeUiuxImport: (projectId, refProjectId) =>
+        set((state) => edit(state, projectId, (p) => ({
+          ...p,
+          uiuxImports: (p.uiuxImports ?? []).filter((i) => i.projectId !== refProjectId),
+        }))),
       removeServiceImport: (projectId, service) => {
         const project = get().projects.find((p) => p.id === projectId);
         if (!project) return [];

@@ -73,7 +73,8 @@ export function UiComponentEditor({ project, element }: { project: Project; elem
         <header className="grid gap-2">
           <EditableTitle projectId={project.id} elementId={element.id} name={element.name} className="text-3xl font-bold tracking-tight" />
           <p className="text-sm text-muted-foreground">
-            A UI Component made from the {def.label} widget. {uses === 0 ? "Not used yet." : `Used ${uses} ${uses === 1 ? "time" : "times"}.`}
+            {element.shadcn ? `shadcn/ui · ${element.shadcn} (${def.label} widget). ` : `A UI Component made from the ${def.label} widget. `}
+            {uses === 0 ? "Not used yet." : `Used ${uses} ${uses === 1 ? "time" : "times"}.`}
           </p>
         </header>
 

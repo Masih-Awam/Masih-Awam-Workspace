@@ -8,42 +8,19 @@ import (
 )
 
 func emitNodeLogic(ir IRProject) []toolchain.File {
+	l := layoutFor(ir)
 	files := []toolchain.File{
-		{Path: "src/logic/errors.ts", Content: emitLogicErrors()},
-		{Path: "src/logic/roles.ts", Content: emitLogicRoles(ir)},
+		{Path: l.logicErrorsPath(), Content: emitLogicErrors()},
+		{Path: l.rolesPath(), Content: emitLogicRoles(ir)},
 	}
 
-	var indexExports strings.Builder
-	indexExports.WriteString(generatedHeader)
-	if len(ir.ServerActions) == 0 {
-		indexExports.WriteString("export {};\n")
-	} else {
-		for _, act := range ir.ServerActions {
-			actPath := JoinFilePath("src/logic/actions", ir.FolderPath(act.FolderID), ToKebab(act.Name)+".action.ts")
-			files = append(files, toolchain.File{
-				Path:    actPath,
-				Content: emitServerAction(ir, actPath, act),
-			})
-			rel := RelativeImport("src/logic/actions/index.ts", strings.TrimSuffix(actPath, ".ts")+".js")
-			indexExports.WriteString(fmt.Sprintf("export { %s, type %sInput, type %sOutput } from %q;\n", ToCamel(act.Name), ToPascal(act.Name), ToPascal(act.Name), rel))
-		}
-	}
-	files = append(files, toolchain.File{Path: "src/logic/actions/index.ts", Content: indexExports.String()})
-
-	if len(ir.Workflows) == 0 {
+	for _, act := range ir.ServerActions {
+		actPath := l.logicActionPath(ir, act)
 		files = append(files, toolchain.File{
-			Path:    "src/logic/workflows/index.ts",
-			Content: generatedHeader + "export {};\n",
+			Path:    actPath,
+			Content: emitServerAction(ir, actPath, act),
 		})
 	}
-
-	logicIndex := generatedHeader + `export { DomainError, DomainForbiddenError, DomainNotFoundError, toDomainError } from "./errors.js";
-export * from "./roles.js";
-export * from "./structures/index.js";
-export * from "./actions/index.js";
-export * from "./workflows/index.js";
-`
-	files = append(files, toolchain.File{Path: "src/logic/index.ts", Content: logicIndex})
 	return files
 }
 

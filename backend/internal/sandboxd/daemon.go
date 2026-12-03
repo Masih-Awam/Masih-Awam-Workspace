@@ -33,6 +33,7 @@ type Daemon struct {
 	store      *Store
 	conns      *Connections
 	toolchains *ToolchainStore
+	runtime    *RuntimeManager
 	slots      chan struct{}
 }
 
@@ -51,7 +52,7 @@ func New(cfg Config, store *Store, conns *Connections) *Daemon {
 	if cfg.MaxRuns == 0 {
 		cfg.MaxRuns = 4
 	}
-	return &Daemon{cfg: cfg, store: store, conns: conns, slots: make(chan struct{}, cfg.MaxRuns)}
+	return &Daemon{cfg: cfg, store: store, conns: conns, runtime: NewRuntimeManager(), slots: make(chan struct{}, cfg.MaxRuns)}
 }
 
 const maxBody = 1 << 20
@@ -72,6 +73,12 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/toolchains/{stack}/install", d.installToolchain)
 	mux.HandleFunc("POST /v1/toolchains/{stack}/verify", d.verifyToolchain)
 	mux.HandleFunc("POST /v1/toolchains/{stack}/test", d.testToolchain)
+	mux.HandleFunc("POST /v1/runtime/{project}/start", d.handleStartRuntime)
+	mux.HandleFunc("POST /v1/runtime/{project}/stop", d.handleStopRuntime)
+	mux.HandleFunc("GET /v1/runtime/{project}/status", d.handleStatusRuntime)
+	mux.HandleFunc("GET /v1/runtime/statuses", d.handleListRuntimeStatuses)
+	mux.HandleFunc("/v1/runtime/{project}/proxy/", d.handleProxyRuntime)
+	mux.HandleFunc("/v1/runtime/{project}/proxy", d.handleProxyRuntime)
 	return d.authenticated(mux)
 }
 
@@ -313,9 +320,15 @@ func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}
-	if stack != "nodejs" {
+	if stack != "nodejs" && stack != "react" {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
 		return
+	}
+	if stack == "react" {
+		if ensureErr := d.toolchains.EnsureFrontendPackages(r.Context()); ensureErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "verify_failed", "message": ensureErr.Error()})
+			return
+		}
 	}
 
 	select {
@@ -358,9 +371,15 @@ func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}
-	if stack != "nodejs" {
+	if stack != "nodejs" && stack != "react" {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
 		return
+	}
+	if stack == "react" {
+		if ensureErr := d.toolchains.EnsureFrontendPackages(r.Context()); ensureErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "test_failed", "message": ensureErr.Error()})
+			return
+		}
 	}
 
 	select {

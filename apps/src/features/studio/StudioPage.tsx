@@ -9,6 +9,8 @@ import { connectionSummary } from "@/domain/database";
 import { simulatePublish } from "@/domain/publish";
 import { databaseConnectionKey, databaseSchemaSignature, projectPublishSignature, resolvePublishButtonState } from "@/domain/publish-state";
 import { techLabel } from "@/domain/project";
+import { syncBackendServiceEnvs } from "@/domain/service-env";
+import { listRuntimeStatusesApi } from "@/adapters/runtime-api";
 import { hasToolbox, tabsFor } from "@/domain/tree";
 import { validateProject } from "@/domain/validate";
 import { isUiElement } from "@/domain/model";
@@ -79,6 +81,26 @@ export function StudioPage() {
     useProjectsStore.temporal.getState().clear();
   }, [enter, projectId, kind]);
 
+  // Auto-sync connected backend service URL & random port into FE Environments on open
+  const serviceImportCount = project?.serviceImports?.length ?? 0;
+  useEffect(() => {
+    if (kind !== "frontend" || serviceImportCount === 0) return;
+    let active = true;
+    void listRuntimeStatusesApi().then((statuses) => {
+      if (!active) return;
+      const store = useProjectsStore.getState();
+      const current = store.projects.find((p) => p.id === projectId);
+      if (!current) return;
+      const synced = syncBackendServiceEnvs(current, store.projects, statuses);
+      if (synced !== current) {
+        store.replaceProject(synced);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [projectId, kind, serviceImportCount]);
+
   useEffect(() => {
     if (!ready || !project?.database) return;
     const saved = useProjectsStore.getState().pending[project.id];
@@ -100,7 +122,7 @@ export function StudioPage() {
     if (!ready || layout === "mobile") return;
     const panel = toolbox.ref.current;
     if (!panel) return;
-    if (!hasToolbox(activeElement)) {
+    if (!hasToolbox(activeElement) || project?.kind === "uiux") {
       if (!panel.isCollapsed()) {
         autoCollapsedToolbox.current = true;
         panel.collapse();
@@ -109,7 +131,7 @@ export function StudioPage() {
       autoCollapsedToolbox.current = false;
       panel.expand();
     }
-  }, [ready, activeElement, layout, toolbox.ref]);
+  }, [ready, activeElement, project?.kind, layout, toolbox.ref]);
 
   // A phone shows a Screen or Block at phone width.
   useEffect(() => {
@@ -265,7 +287,11 @@ export function StudioPage() {
       showBottom("truechange");
       return;
     }
-    if (project.kind === "backend" && project.stackId === "nodejs") {
+    if (
+      (project.kind === "backend" && project.stackId === "nodejs") ||
+      (project.kind === "frontend" && project.stackId === "react") ||
+      (project.kind === "uiux" && project.stackId === "html")
+    ) {
       showBottom("publish");
       setCodegenTrigger((v) => v + 1);
       return;

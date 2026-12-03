@@ -53,17 +53,17 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
     { id: "exposed-services", label: "Exposed Services", kind: "exposedService", projectKinds: WITH_SERVER },
   ],
   interface: [
-    { id: "screens", label: "Screens", kind: "screen", projectKinds: WITH_UI, nested: true },
+    { id: "screens", label: "Screens", kind: "screen", projectKinds: [...WITH_UI, "uiux"], nested: true },
     { id: "blocks", label: "Blocks", kind: "block", projectKinds: WITH_UI, nested: true },
     // What a Design System decides for the projects that use it: one entry, which opens its editor.
-    { id: "design-tokens", label: "Tokens", kind: "designTokens", projectKinds: ["design"], fixed: true },
-    // A component is one widget with its look decided once, so it is made from the widget it is a version of. They belong
-    // to a Design System: a project that uses one sees them but cannot change them.
+    { id: "design-tokens", label: "Tokens", kind: "designTokens", projectKinds: ["design", ...WITH_UI], group: "Design System", fixed: true },
+    // A component is one widget with its look decided once, so it is made from the widget it is a version of.
     {
       id: "ui-components",
       label: "UI Components",
       kind: "uiComponent",
-      projectKinds: ["design"],
+      projectKinds: ["design", ...WITH_UI],
+      group: "Design System",
       nested: true,
       variantsOnly: true,
       variants: COMPONENT_BASES.map((type) => ({ id: type, label: `${WIDGET_DEFS[type].label} component` })),
@@ -94,9 +94,10 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
     },
     { id: "diagrams", label: "Table Diagram", kind: "entityDiagram", projectKinds: WITH_TABLES, fixed: true, requiresDatabase: true },
     { id: "queries", label: "Queries", kind: "sqlQuery", projectKinds: WITH_TABLES, nested: true },
-    { id: "environment", label: VARIABLE_TITLES.siteProperty, kind: "siteProperty", projectKinds: WITH_SERVER, group: "Variables", list: true },
+    { id: "environment", label: VARIABLE_TITLES.siteProperty, kind: "siteProperty", projectKinds: ["frontend", "backend", "fullstack"], group: "Variables", list: true },
     { id: "server-variables", label: VARIABLE_TITLES.serverVariable, kind: "serverVariable", projectKinds: WITH_SERVER, group: "Variables", list: true },
     { id: "client-variables", label: VARIABLE_TITLES.clientVariable, kind: "clientVariable", projectKinds: WITH_UI, group: "Variables", list: true },
+    { id: "session-variables", label: VARIABLE_TITLES.sessionVariable, kind: "sessionVariable", projectKinds: WITH_UI, group: "Variables", list: true },
   ],
 };
 
@@ -106,6 +107,7 @@ const TABS_BY_PROJECT_KIND: Record<ProjectKind, readonly StudioTab[]> = {
   fullstack: ["handlers", "interface", "logic", "repository", "data"],
   database: ["data"],
   design: ["interface"],
+  uiux: ["interface"],
 };
 
 export function tabsFor(kind: ProjectKind): readonly StudioTab[] {

@@ -117,6 +117,7 @@ export function scopeFor(project: Project, action: FlowElement | null, nodeId?: 
       groups.push({ title: `${label} Variables`, items: dataItems(owner.locals, structures) });
     }
     groups.push({ title: "Client Variables", items: dataItems(project.elements.filter((element) => element.kind === "clientVariable") as unknown as Typed[], structures) });
+    groups.push({ title: "Session Variables", items: dataItems(project.elements.filter((element) => element.kind === "sessionVariable") as unknown as Typed[], structures) });
     return groups.filter((group) => group.items.length > 0);
   }
   groups.push({
@@ -156,6 +157,7 @@ export function scopeForWidget(project: Project, owner: UiElement, widgetId: str
     { title: `${label} Inputs`, items: dataItems(owner.inputs, structures) },
     { title: `${label} Variables`, items: dataItems(owner.locals, structures) },
     { title: "Client Variables", items: dataItems(project.elements.filter((element) => element.kind === "clientVariable") as unknown as Typed[], structures) },
+    { title: "Session Variables", items: dataItems(project.elements.filter((element) => element.kind === "sessionVariable") as unknown as Typed[], structures) },
   ];
   // Every List above the widget gives it an item: the closest one is what Current means.
   const lists = widgetPath(owner.widgets, widgetId).filter((widget) => widget.type === "list" && widget.id !== widgetId).reverse();

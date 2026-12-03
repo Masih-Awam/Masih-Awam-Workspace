@@ -123,8 +123,7 @@ function ValueControl({ prop, style, defaultStyle, viewport, project, onChange }
   const widthOptions = prop === "width" ? ["content", "wide", "full"] : options;
   const color = prop === "color" || prop === "background" || prop === "borderColor";
   const numeric = prop === "columns";
-  const system = project.kind === "design" ? project : designSystemOf(project, projects);
-  const tokens = tokensOf(system);
+  const tokens = tokensOf(designSystemOf(project, projects)) ?? tokensOf(project);
   // The colors to pick from are the Design System's, so what is chosen is what the system decides.
   const presets: string[] = color ? (tokens ? [...new Set(Object.values(tokens.colors))] : designOf(project).palette) : prop === "gap" ? spacingPresets(project) : prop === "fontSize" ? ["12px", "14px", "16px", "18px", "24px", "32px", "48px"] : [];
   return (

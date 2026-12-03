@@ -13,22 +13,19 @@ type tsTypeImport struct {
 }
 
 func tableFilePath(ir IRProject, ent IREntity) string {
-	return JoinFilePath("src/data/entities", ir.FolderPath(ent.FolderID), ToKebab(ent.Name)+".entity.ts")
+	return layoutFor(ir).entityPath(ir, ent)
 }
 
 func tableJSPath(ir IRProject, ent IREntity) string {
-	return strings.TrimSuffix(tableFilePath(ir, ent), ".ts") + ".js"
+	return layoutFor(ir).jsPath(tableFilePath(ir, ent))
 }
 
 func structureFilePath(ir IRProject, st IRStructure) string {
-	if st.Layer == "repository" {
-		return JoinFilePath("src/repository/structures", ir.FolderPath(st.FolderID), ToKebab(st.Name)+".structure.ts")
-	}
-	return JoinFilePath("src/logic/structures", ir.FolderPath(st.FolderID), ToKebab(st.Name)+".structure.ts")
+	return layoutFor(ir).structurePath(ir, st)
 }
 
 func structureJSPath(ir IRProject, st IRStructure) string {
-	return strings.TrimSuffix(structureFilePath(ir, st), ".ts") + ".js"
+	return layoutFor(ir).jsPath(structureFilePath(ir, st))
 }
 
 func defaultExprForTS(tsType string) string {

@@ -31,6 +31,7 @@ export const ELEMENT_ICONS: Record<ElementKind, LucideIcon> = {
   siteProperty: Settings2,
   serverVariable: Server,
   clientVariable: Variable,
+  sessionVariable: Variable,
   serverAction: Workflow,
   workflow: Route,
   repositoryAction: Archive,

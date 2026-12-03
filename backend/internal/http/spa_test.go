@@ -105,6 +105,35 @@ func TestSPAAndIdPGetTheirOwnPolicies(t *testing.T) {
 	}
 }
 
+func TestRuntimePreviewShellAndUnrestrictedCSP(t *testing.T) {
+	e := newSPAEnv(t)
+	r := e.do("GET", "/api/runtime/_preview-shell", nil, nil)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/runtime/_preview-shell = %d, want 200", r.StatusCode)
+	}
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Errorf("Content-Type = %q, want text/html", ct)
+	}
+	if xfo := r.Header.Get("X-Frame-Options"); xfo != "SAMEORIGIN" {
+		t.Errorf("X-Frame-Options = %q, want SAMEORIGIN", xfo)
+	}
+	csp := r.Header.Get("Content-Security-Policy")
+	for _, want := range []string{
+		"script-src 'self' 'unsafe-inline' 'unsafe-eval' https:",
+		"style-src 'self' 'unsafe-inline' https:",
+		"font-src 'self' data: blob: https:",
+		"frame-ancestors 'self'",
+	} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("runtime CSP missing %q in %q", want, csp)
+		}
+	}
+	body := readBody(r)
+	if !strings.Contains(body, "preview-shell-ready") || !strings.Contains(body, "frame.srcdoc") {
+		t.Errorf("preview shell HTML missing postMessage srcdoc bridge")
+	}
+}
+
 func TestMissingWebDirServesAPIOnly(t *testing.T) {
 	e := newEnv(t, httpapi.Options{WebDir: filepath.Join(t.TempDir(), "not-built")})
 	if r := e.do("GET", "/projects", nil, nil); r.StatusCode != http.StatusNotFound {

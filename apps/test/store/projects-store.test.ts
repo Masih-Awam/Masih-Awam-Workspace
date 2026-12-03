@@ -51,7 +51,11 @@ describe("projects store", () => {
 
     fetchProjects.mockResolvedValueOnce({ ok: true, projects: [sample] });
     await useProjectsStore.getState().load(true);
-    expect(useProjectsStore.getState()).toMatchObject({ status: "ready", projects: [sample], error: null });
+    const loaded = useProjectsStore.getState();
+    expect(loaded).toMatchObject({ status: "ready", error: null });
+    expect(loaded.projects).toHaveLength(1);
+    expect(loaded.projects[0]).toMatchObject({ id: sample.id, name: sample.name });
+    expect(loaded.projects[0].elements.some((e) => e.kind === "designTokens")).toBe(true);
   });
 
   it("creates, edits with pending snapshot, saves, and keeps pending on save failure", async () => {

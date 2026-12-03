@@ -13,6 +13,7 @@ import { errorType, isLogSeverity, readLogAttributes, traceHttp, type FlowSpan, 
 import type { ClientActionElement, EntityElement, ExternalServiceElement, FlowElement, FlowNode, LifecycleEvent, Parameter, ServerLogicElement, UiElement, ServiceOperation, ServiceProtocol, StructureElement, TypeRef, VariableElement } from "./model";
 import type { Project } from "./project";
 import { importedTables } from "./sharing";
+import { backendUrlEnvName, runtimeProxyUrl } from "./service-env";
 import { amqpSimulated, fetchUpstream, httpExchange, mcpExchange, mqttExchange, readUpstreamBody, RunError, streamExchange, UpstreamError, websocketExchange, type Outgoing, type Wire } from "./transports";
 import { authLabel, protocolOf, sendsBody } from "./services";
 import { operationTarget, structuresFor } from "./service-imports";
@@ -142,6 +143,14 @@ export interface RunOptions {
   ) => Promise<{ handled: true; outputs: Record<string, unknown> } | { handled: false }>;
   /** Optional structured capture callback invoked when runFlow finishes. */
   onResult?: (capture: RunCapture) => void;
+  /** When true (interactive prototype mode), imported backend service calls execute live against the target backend project. */
+  liveBackend?: boolean;
+  /** Invoked when a flow reaches a Navigate node. */
+  onNavigate?: (screenId: string, inputs: Record<string, unknown>) => void;
+  /** Invoked when a flow reaches a Feedback Message node. */
+  onFeedback?: (kind: string, text: string) => void;
+  /** Invoked when a Block Action triggers a block event so the parent screen can run its handler. */
+  onTriggerEvent?: (eventId: string) => void;
 }
 
 class SimulatedResponse extends Error {
@@ -612,10 +621,12 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     let pendingUpstreamFailure: UpstreamError | undefined;
     let handlingException = false;
     for (const element of project.elements) {
-      // Environments and Server Variables stay on the server: the browser never sees them.
-      if (element.kind === "siteProperty" && current.kind !== "clientAction") scope.set(element.name, (element as VariableElement).value);
+      // Environments and Server Variables stay on the server for backend/fullstack; frontend projects have their own FE Environments.
+      if (element.kind === "siteProperty" && (current.kind !== "clientAction" || project.kind === "frontend")) {
+        scope.set(element.name, (element as VariableElement).value);
+      }
       if (element.kind === "serverVariable" && current.kind !== "clientAction") scope.set(element.name, defaultOf(element as VariableElement, structures));
-      if (element.kind === "clientVariable" && current.kind === "clientAction") {
+      if ((element.kind === "clientVariable" || element.kind === "sessionVariable") && current.kind === "clientAction") {
         scope.set(element.name, clientState.has(element.id) ? clientState.get(element.id) : defaultOf(element as VariableElement, structures));
       }
     }
@@ -639,9 +650,14 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
     };
     /** What a node takes back from what it ran: each output goes to the variable its Outputs name. */
     const takeOutputs = (node: FlowNode, callee: FlowElement, from: ReadonlyMap<string, unknown>) => {
+      const ownerParamIds = new Set(ownerParams.map((entry) => entry.id));
+      const candidates = [...params, ...ownerParams];
       for (const output of callee.outputs) {
-        const variable = params.find((entry) => entry.id === node.props[`out:${output.id}`]);
-        if (variable) scope.set(variable.name, from.get(output.name));
+        const variable = candidates.find((entry) => entry.id === node.props[`out:${output.id}`]);
+        if (!variable) continue;
+        const val = from.get(output.name);
+        scope.set(variable.name, val);
+        if (ownerParamIds.has(variable.id)) clientState.set(variable.id, val);
       }
     };
     const byId = new Map(current.nodes.map((node) => [node.id, node]));
@@ -857,7 +873,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
                 scope.set(variable.name, copy);
               }
               // A Client Variable keeps what it was given for the Client Actions that run after this one.
-              if ((variable as { kind?: string }).kind === "clientVariable" || ownerParams.some((entry) => entry.id === variable.id)) clientState.set(variable.id, scope.get(variable.name));
+              if ((variable as { kind?: string }).kind === "clientVariable" || (variable as { kind?: string }).kind === "sessionVariable" || ownerParams.some((entry) => entry.id === variable.id)) clientState.set(variable.id, scope.get(variable.name));
             }
             next = target(node, "out");
             break;
@@ -947,19 +963,31 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
               return expression.trim() ? [[param.name, withContext(node, () => evaluate(expression, scope))] as const] : [];
             });
             emit("info", `${block.name} triggered ${event.name}`, depth, carried.length > 0 ? JSON.stringify(Object.fromEntries(carried), null, 2) : undefined);
+            options.onTriggerEvent?.(event.id);
             next = target(node, "out");
             break;
           }
           case "navigate": {
             const screen = project.elements.find((entry) => entry.kind === "screen" && entry.id === node.props.screenId);
             if (!screen) throw new RunError(`${node.name} has no screen to go to.`);
+            const navInputs: Record<string, unknown> = {};
+            if (screen.kind === "screen") {
+              for (const input of screen.inputs) {
+                const expr = (node.props[`in:${input.id}`] ?? "").trim();
+                if (expr) navInputs[input.name] = withContext(node, () => evaluate(expr, scope));
+              }
+            }
             emit("info", `Navigate to ${screen.name}`, depth);
-            return "end";
+            options.onNavigate?.(screen.id, navInputs);
+            next = target(node, "out");
+            if (!next) return "end";
+            break;
           }
           case "feedbackMessage": {
             const kind = node.props.messageType || "info";
             const text = withContext(node, () => evalText(node, "message"));
             emit(kind === "error" ? "error" : "info", `${kind[0].toUpperCase()}${kind.slice(1)} message: ${text}`, depth);
+            options.onFeedback?.(kind, text);
             next = target(node, "out");
             break;
           }
@@ -972,6 +1000,68 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
               emit("info", `Calling ${found.service.name}.${found.operation.name} (${where})`, depth);
               const done = await runAction(found.action, depth + 1, { inputs: inputsFor(node, found.action) }, span);
               takeOutputs(node, found.action, done.scope);
+            } else if (options.liveBackend && !found.own) {
+              const envVarName = backendUrlEnvName(found.source);
+              const envVarEl = project.elements.find(
+                (entry): entry is VariableElement => entry.kind === "siteProperty" && entry.name === envVarName,
+              );
+              const baseUrl = (envVarEl?.value?.trim() || runtimeProxyUrl(found.source.id)).replace(/\/+$/, "");
+              const method = (protocolOf(found.service.protocol).usesHttpMethod ? found.operation.httpMethod : "POST").toUpperCase();
+              const inputMap = found.action ? inputsFor(node, found.action) : new Map<string, unknown>();
+              const firstInput = inputMap.size > 0 ? inputMap.values().next().value : undefined;
+              const inputObj = isPlainObject(firstInput) ? firstInput : undefined;
+              let resolvedRoute = found.operation.route.replace(/\{([^}]+)\}/g, (_m, key: string) => {
+                if (inputObj) {
+                  for (const [k, v] of Object.entries(inputObj)) {
+                    if (k.toLowerCase() === key.toLowerCase() && v !== undefined && v !== null) {
+                      return encodeURIComponent(String(v));
+                    }
+                  }
+                }
+                return encodeURIComponent(key);
+              });
+              if (!resolvedRoute.startsWith("/")) resolvedRoute = "/" + resolvedRoute;
+              const serviceAddr = found.service.address.startsWith("/") ? found.service.address.replace(/\/+$/, "") : "/" + found.service.address.replace(/\/+$/, "");
+              const targetUrl = `${baseUrl}${serviceAddr}${resolvedRoute}`;
+              emit("http", `${method} ${targetUrl}`, depth);
+
+              const fetchFn = options.fetch ?? fetch;
+              const hasBody = method !== "GET" && method !== "HEAD" && firstInput !== undefined;
+              const res = await fetchFn(targetUrl, {
+                method,
+                credentials: "include",
+                headers: hasBody ? { "Content-Type": "application/json" } : undefined,
+                body: hasBody ? JSON.stringify(firstInput) : undefined,
+                signal: options.signal,
+              });
+              const rawText = await res.text();
+              let parsedBody: unknown = undefined;
+              if (rawText.trim()) {
+                try {
+                  parsedBody = JSON.parse(rawText);
+                } catch {
+                  parsedBody = rawText;
+                }
+              }
+              if (!res.ok) {
+                const errObj = isPlainObject(parsedBody) ? parsedBody : undefined;
+                if (res.status === 503 && errObj?.error === "runtime_stopped") {
+                  throw new RunError(`Server "${found.source.name}" sedang mati. Nyalakan server di 1-Click Publish -> Start Server.`);
+                }
+                const errMsg =
+                  (typeof errObj?.detail === "string" && errObj.detail) ||
+                  (typeof errObj?.message === "string" && errObj.message) ||
+                  (typeof errObj?.title === "string" && errObj.title) ||
+                  `HTTP ${res.status}`;
+                throw new RunError(errMsg);
+              }
+              if (found.action) {
+                const outScope = new Map<string, unknown>();
+                for (const output of found.action.outputs) {
+                  outScope.set(output.name, parsedBody);
+                }
+                takeOutputs(node, found.action, outScope);
+              }
             } else {
               // The service belongs to another project, and nothing here runs it. The call is shown and the outputs keep their defaults.
               emit("info", `Would call ${found.service.name}.${found.operation.name} (${where}) of ${found.source.name}. That backend is not connected here, so the outputs keep their defaults.`, depth);

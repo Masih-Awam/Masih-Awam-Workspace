@@ -70,7 +70,7 @@ describe("stacks and tree", () => {
     expect(stacksFor("frontend").map((s) => s.id)).toEqual(["react", "vue", "svelte"]);
   });
   it("marks only React, Node.js (Express & NestJS), and active kinds as available", () => {
-    expect(PROJECT_KINDS.filter((k) => k.available).map((k) => k.id)).toEqual(["frontend", "backend", "database"]);
+    expect(PROJECT_KINDS.filter((k) => k.available).map((k) => k.id)).toEqual(["frontend", "backend", "database", "uiux"]);
     expect(isProjectKindAvailable("fullstack")).toBe(false);
     expect(isProjectKindAvailable("design")).toBe(false);
     expect(stacksFor("frontend").filter((s) => s.available).map((s) => s.id)).toEqual(["react"]);
@@ -127,8 +127,10 @@ describe("factories", () => {
     const fe = createProject({ ...base, kind: "frontend" });
     const be = createProject({ ...base, kind: "backend", stackId: "go" });
     expect(fe.name).toBe("X");
-    // UI Components belong to a Design System, so a project with screens starts with none.
-    expect(fe.elements.map((e) => e.name)).toEqual(["Home"]);
+    // Frontend projects start with a Home screen and the built-in shadcn Design System (Tokens + all 65 shadcn/ui components + Studio primitives).
+    expect(fe.elements.filter((e) => e.kind === "screen").map((e) => e.name)).toEqual(["Home"]);
+    expect(fe.elements.filter((e) => e.kind === "designTokens").map((e) => e.name)).toEqual(["Tokens"]);
+    expect(fe.elements.filter((e) => e.kind === "uiComponent" && e.shadcn)).toHaveLength(65);
     const ds = createProject({ ...base, kind: "design", stackId: "tailwind" });
     expect(ds.elements.filter((e) => e.kind === "uiComponent").map((e) => e.name)).toEqual(["Container", "Folder", "Form", "Text", "Expression", "Image", "Button", "Link", "Input", "List", "If"]);
     expect(be.elements.map((e) => e.kind)).toEqual(["entityDiagram"]);
@@ -1624,8 +1626,8 @@ describe("Variables: Environments, Server Variables, Client Variables", () => {
 
   it("groups the three kinds under Variables by where they live", () => {
     expect(folders("backend")).toEqual(["Environments", "Server Variables"]);
-    expect(folders("frontend")).toEqual(["Client Variables"]);
-    expect(folders("fullstack")).toEqual(["Environments", "Server Variables", "Client Variables"]);
+    expect(folders("frontend")).toEqual(["Environments", "Client Variables", "Session Variables"]);
+    expect(folders("fullstack")).toEqual(["Environments", "Server Variables", "Client Variables", "Session Variables"]);
     expect(folders("database")).toEqual([]);
     expect(foldersFor("data", "backend").filter((f) => f.group).every((f) => f.list)).toBe(true);
     expect(VARIABLE_TITLES.serverVariable).toBe("Server Variables");
@@ -1671,7 +1673,7 @@ describe("Variables: Environments, Server Variables, Client Variables", () => {
 
 describe("a frontend project has no tables", () => {
   it("shows only Client Variables in its Data tab", () => {
-    expect(foldersFor("data", "frontend").map((f) => f.kind)).toEqual(["clientVariable"]);
+    expect(foldersFor("data", "frontend").map((f) => f.kind)).toEqual(["siteProperty", "clientVariable", "sessionVariable"]);
     expect(foldersFor("data", "backend").map((f) => f.kind)).toEqual(expect.arrayContaining(["entity", "entityDiagram"]));
     expect(tabOfKind("entity", "frontend")).toBeNull();
   });
@@ -1762,7 +1764,7 @@ describe("folders in the Interface, Logic and Repository sections", () => {
 
   it("lets the tree sections for screens, logic, repository and queries group elements", () => {
     const nested = (tab: "interface" | "logic" | "repository" | "data", kind: "fullstack" | "database") => foldersFor(tab, kind).filter((f) => f.nested).map((f) => f.kind);
-    expect(nested("interface", "fullstack")).toEqual(["screen", "block"]);
+    expect(nested("interface", "fullstack")).toEqual(["screen", "block", "uiComponent"]);
     expect(nested("logic", "fullstack")).toEqual(["clientAction", "serverAction", "workflow", "role", "structure"]);
     expect(nested("repository", "fullstack")).toEqual(["repositoryAction", "externalService", "structure"]);
     expect(nested("data", "fullstack")).toEqual(["sqlQuery"]);

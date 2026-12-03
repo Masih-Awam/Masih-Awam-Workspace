@@ -133,7 +133,10 @@ export function WidgetProperties({ project: own, owner, widget }: { project: Pro
           reader.readAsDataURL(file);
         }}/>
       </label>}
-      {def.fields.filter((field) => !(field.manualOnly && (widget.classes !== undefined || widget.componentId))).map((field) => (
+      {def.fields
+        .filter((field) => !(field.manualOnly && (widget.classes !== undefined || widget.componentId)))
+        .filter((field) => own.kind !== "uiux" || (field.kind !== "clientAction" && field.kind !== "variable" && field.kind !== "expression" && field.kind !== "block"))
+        .map((field) => (
         <div key={field.key} className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-2 border-b px-3 py-1.5 text-sm">
           <span className="pt-1 text-muted-foreground">{field.label}</span>
           {control(field)}

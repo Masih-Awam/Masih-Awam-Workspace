@@ -339,8 +339,8 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     type: "navigate",
     label: "Navigate",
     group: "Control",
-    // It ends the flow, like an End: the browser leaves for the screen.
-    ports: [],
+    // Navigates to the target screen, then continues to End.
+    ports: ["out"],
     hasInput: true,
     fields: [{ key: "screenId", label: "Screen", kind: "screen" }],
     inPalette: true,
@@ -984,7 +984,9 @@ export function assignableTargets(action: FlowElement, elements: readonly ModelE
     ...[...action.outputs, ...action.locals].map(({ id, name }) => ({ id, name })),
     ...ownerLocals.map(({ id, name }) => ({ id, name: `${name} (${owner?.kind} variable)` })),
     ...(action.kind === "clientAction"
-      ? elements.filter((element) => element.kind === "clientVariable").map(({ id, name }) => ({ id, name: `${name} (client variable)` }))
+      ? elements
+          .filter((element) => element.kind === "clientVariable" || element.kind === "sessionVariable")
+          .map(({ id, name, kind }) => ({ id, name: `${name} (${kind === "sessionVariable" ? "session" : "client"} variable)` }))
       : elements.filter((element) => element.kind === "serverVariable").map(({ id, name }) => ({ id, name: `${name} (server variable)` }))),
   ];
 }
@@ -1001,7 +1003,7 @@ export function nodeTarget(node: FlowNode, elements: readonly ModelElement[]): N
   const exists = (id: string | undefined) => (id && elements.some((element) => element.id === id) ? id : undefined);
   switch (node.type) {
     case "assign": {
-      const shared = (element: ModelElement) => element.kind === "serverVariable" || element.kind === "clientVariable";
+      const shared = (element: ModelElement) => element.kind === "serverVariable" || element.kind === "clientVariable" || element.kind === "sessionVariable";
       const used = node.assignments.map((a) => elements.find((element) => element.id === a.variableId && shared(element))).find(Boolean);
       const list = used && elements.find((element) => element.kind === used.kind);
       return used && list ? { elementId: list.id, focusId: used.id } : null;

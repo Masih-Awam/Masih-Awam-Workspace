@@ -99,8 +99,58 @@ func workflowImportBlock(ir IRProject) string {
 	if len(ir.Workflows) == 0 {
 		return ""
 	}
-	return `import { InMemoryWorkflowQueue, WorkflowEngine } from "../logic/workflows/index.js";
-`
+	l := layoutFor(ir)
+	rel := RelativeImport("src/handlers/index.ts", l.jsPath(l.workflowEnginePath()))
+	return fmt.Sprintf("import { InMemoryWorkflowQueue, WorkflowEngine } from %q;\n", rel)
+}
+
+func emitHandlerDomainImports(ir IRProject) string {
+	l := layoutFor(ir)
+	byPath := map[string]map[string]bool{}
+	addAction := func(sa IRFlow) {
+		jsPath := l.jsPath(l.logicActionPath(ir, sa))
+		if byPath[jsPath] == nil {
+			byPath[jsPath] = map[string]bool{}
+		}
+		byPath[jsPath][ToCamel(sa.Name)] = true
+	}
+	for _, h := range ir.Handlers {
+		hasProtectedOp := false
+		for _, op := range h.Ops {
+			if sa, ok := ir.FindServerAction(op.ActionID); ok {
+				addAction(sa)
+				if !op.AllowAnonymous {
+					hasProtectedOp = true
+				}
+			}
+		}
+		if hasProtectedOp && h.AuthActionID != "" {
+			if authSA, ok := ir.FindServerAction(h.AuthActionID); ok {
+				addAction(authSA)
+			}
+		}
+	}
+	if len(byPath) == 0 {
+		return ""
+	}
+	paths := make([]string, 0, len(byPath))
+	for p := range byPath {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	var b strings.Builder
+	for _, p := range paths {
+		syms := make([]string, 0, len(byPath[p]))
+		for s := range byPath[p] {
+			syms = append(syms, s)
+		}
+		sort.Strings(syms)
+		rel := RelativeImport("src/handlers/index.ts", p)
+		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(syms, ", "), rel))
+	}
+	dbRel := RelativeImport("src/handlers/index.ts", l.jsPath(l.dbPath()))
+	b.WriteString(fmt.Sprintf("import { InMemoryDatabase } from %q;\n", dbRel))
+	return b.String()
 }
 
 func infraHandlerImportLine(ir IRProject) string {
@@ -147,8 +197,7 @@ func emitExpressHandlers(ir IRProject) string {
 	if len(actionFns) > 0 {
 		b.WriteString(`import { type NextFunction, type Request, type Response, Router } from "express";
 `)
-		b.WriteString(fmt.Sprintf("import { %s } from \"../logic/actions/index.js\";\n", strings.Join(actionFns, ", ")))
-		b.WriteString("import { InMemoryDatabase } from \"../repository/index.js\";\n")
+		b.WriteString(emitHandlerDomainImports(ir))
 	} else if len(ir.Workflows) > 0 {
 		b.WriteString(`import { type NextFunction, type Request, type Response, Router } from "express";
 `)
@@ -344,8 +393,7 @@ func emitFastifyHandlers(ir IRProject) string {
 `)
 	b.WriteString(infraHandlerImportLine(ir))
 	if len(actionFns) > 0 {
-		b.WriteString(fmt.Sprintf("import { %s } from \"../logic/actions/index.js\";\n", strings.Join(actionFns, ", ")))
-		b.WriteString("import { InMemoryDatabase } from \"../repository/index.js\";\n")
+		b.WriteString(emitHandlerDomainImports(ir))
 	}
 	b.WriteString(workflowImportBlock(ir))
 	b.WriteString("\nexport async function registerRoutes(app: FastifyInstance): Promise<void> {\n")
@@ -571,8 +619,7 @@ func emitNestJSHandlers(ir IRProject) string {
 	b.WriteString(fmt.Sprintf("import { %s } from \"@nestjs/common\";\n", strings.Join(sortedNest, ", ")))
 	b.WriteString(infraHandlerImportLine(ir))
 	if len(actionFns) > 0 {
-		b.WriteString(fmt.Sprintf("import { %s } from \"../logic/actions/index.js\";\n", strings.Join(actionFns, ", ")))
-		b.WriteString("import { InMemoryDatabase } from \"../repository/index.js\";\n")
+		b.WriteString(emitHandlerDomainImports(ir))
 	}
 	b.WriteString(workflowImportBlock(ir))
 	b.WriteString("\n@Controller()\nexport class AppController {\n")
@@ -776,8 +823,7 @@ func emitHapiHandlers(ir IRProject) string {
 `)
 	b.WriteString(infraHandlerImportLine(ir))
 	if len(actionFns) > 0 {
-		b.WriteString(fmt.Sprintf("import { %s } from \"../logic/actions/index.js\";\n", strings.Join(actionFns, ", ")))
-		b.WriteString("import { InMemoryDatabase } from \"../repository/index.js\";\n")
+		b.WriteString(emitHandlerDomainImports(ir))
 	}
 	b.WriteString(workflowImportBlock(ir))
 	b.WriteString("\nexport function registerHapiRoutes(server: Server): void {\n")

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Database, Globe, Layers, Link2, Loader2, Palette, Server, Upload, Wrench, X } from "lucide-react";
+import { CheckCircle2, Database, Globe, Layers, Layout, Link2, Loader2, Palette, Server, Upload, Wrench, X } from "lucide-react";
 import { installToolchainApi, listToolchainsApi, type ToolchainItem } from "@/adapters/codegen-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,7 +26,7 @@ import { ProjectIcon } from "./ProjectIcon";
 import { BrandLogo } from "./BrandLogo";
 import { OptionCard } from "./OptionCard";
 
-const KIND_ICONS = { frontend: Globe, backend: Server, fullstack: Layers, database: Database, design: Palette } as const;
+const KIND_ICONS = { frontend: Globe, backend: Server, fullstack: Layers, database: Database, design: Palette, uiux: Layout } as const;
 
 interface Props {
   /** Existing Database projects that Backend and Full-stack projects can link to. */
@@ -89,12 +89,12 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
     reader.readAsDataURL(file);
   };
 
-  const hasDatabase = kind !== null && kind !== "frontend" && kind !== "design";
+  const hasDatabase = kind !== null && kind !== "frontend" && kind !== "design" && kind !== "uiux";
   const canUseExistingDb = kind === "backend" || kind === "fullstack";
   const useExistingDb = canUseExistingDb && dbMode === "existing";
-  // A Database project has no language or framework, so it skips the Stack step, and so does a Design System.
+  // A Database project has no language or framework, so it skips the Stack step, and so do Design System and UI/UX.
   const steps =
-    kind === "design"
+    kind === "design" || kind === "uiux"
       ? (["Type", "Details"] as const)
       : kind === "database"
       ? (["Type", "Database", "Details"] as const)
@@ -102,7 +102,7 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
         ? (["Type", "Stack", "Database", "Details"] as const)
         : (["Type", "Stack", "Details"] as const);
   // The engine stands in for the stack of a Database project.
-  const chosenStackId = kind === "database" ? database.engine : kind === "design" ? "tailwind" : stackId;
+  const chosenStackId = kind === "database" ? database.engine : kind === "design" ? "tailwind" : kind === "uiux" ? "html" : stackId;
   const current = steps[step];
 
   const needsNodeToolchain = stackId === "nodejs" || kind === "frontend" || kind === "fullstack";

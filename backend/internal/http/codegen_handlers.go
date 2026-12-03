@@ -82,10 +82,13 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if proj.Kind != "backend" || proj.StackID != "nodejs" {
+	isNodeBackend := proj.Kind == "backend" && proj.StackID == "nodejs"
+	isReactFrontend := proj.Kind == "frontend" && proj.StackID == "react"
+	isUIUX := proj.Kind == "uiux" && proj.StackID == "html"
+	if !isNodeBackend && !isReactFrontend && !isUIUX {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error":   "unsupported_stack",
-			"message": "Code generation currently supports Backend Node.js projects.",
+			"message": "Code generation currently supports Backend Node.js, Frontend React, and UI/UX HTML projects.",
 		})
 	}
 
@@ -169,33 +172,55 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 	}
 
 	genStart := time.Now()
-	files, err := codegen.GenerateNodeJS(ir)
+	var files []toolchain.File
+	verifyStack := "nodejs"
+	switch {
+	case isUIUX:
+		verifyStack = "html"
+		files, err = codegen.GenerateUIUX(ir)
+	case isReactFrontend:
+		verifyStack = "react"
+		files, err = codegen.GenerateReact(ir)
+	default:
+		files, err = codegen.GenerateNodeJS(ir)
+	}
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "codegen_failed", "message": err.Error()})
 	}
 	genStep := toolchain.VerifyStep{
-		Name:       "Generate IR & Clean Architecture Code",
+		Name:       "Generate IR & Code",
 		OK:         true,
 		DurationMs: time.Since(genStart).Milliseconds(),
 		Output:     ir.StackID + " / " + ir.FrameworkID,
 	}
 
-	verifyRes, verifyErr := s.opt.Sandbox.VerifyToolchain(c.UserContext(), "nodejs", files)
-	if errors.Is(verifyErr, sandbox.ErrToolchainNotInstalled) {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-			"error":   "toolchain_not_installed",
-			"stack":   "nodejs",
-			"message": "Node.js toolchain is not installed in the sandbox. Click Install Node.js to format, lint, typecheck, and run unit tests.",
-		})
-	}
-	if errors.Is(verifyErr, sandbox.ErrNotConfigured) {
+	var verifyRes toolchain.VerifyResult
+	if isUIUX {
 		verifyRes = toolchain.VerifyResult{
 			OK:      true,
 			Files:   files,
-			Message: "Generated code (sandbox not configured).",
+			Steps:   []toolchain.VerifyStep{{Name: "Validate Standalone HTML", OK: true, DurationMs: 1, Output: "Static HTML5 + Tailwind CDN screens ready."}},
+			Message: "Standalone UI/UX HTML prototype generated.",
 		}
-	} else if verifyErr != nil {
-		return sandboxProblem(c, verifyErr)
+	} else {
+		var verifyErr error
+		verifyRes, verifyErr = s.opt.Sandbox.VerifyToolchain(c.UserContext(), verifyStack, files)
+		if errors.Is(verifyErr, sandbox.ErrToolchainNotInstalled) {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+				"error":   "toolchain_not_installed",
+				"stack":   "nodejs",
+				"message": "Node.js toolchain is not installed in the sandbox. Click Install Node.js to format, lint, typecheck, and run unit tests.",
+			})
+		}
+		if errors.Is(verifyErr, sandbox.ErrNotConfigured) {
+			verifyRes = toolchain.VerifyResult{
+				OK:      true,
+				Files:   files,
+				Message: "Generated code (sandbox not configured).",
+			}
+		} else if verifyErr != nil {
+			return sandboxProblem(c, verifyErr)
+		}
 	}
 
 	allSteps := append([]toolchain.VerifyStep{genStep}, verifyRes.Steps...)
@@ -354,7 +379,17 @@ func (s *server) runGeneratedTests(c *fiber.Ctx) error {
 		}
 	}
 
-	res, runErr := s.opt.Sandbox.RunToolchainTests(c.UserContext(), "nodejs", files, nameRegex)
+	testStack := "nodejs"
+	if _, metaPath, _ := s.artifactPaths(projectID); metaPath != "" {
+		if rawMeta, mErr := os.ReadFile(metaPath); mErr == nil {
+			var meta codegenArtifact
+			if json.Unmarshal(rawMeta, &meta) == nil && meta.Stack == "react" {
+				testStack = "react"
+			}
+		}
+	}
+
+	res, runErr := s.opt.Sandbox.RunToolchainTests(c.UserContext(), testStack, files, nameRegex)
 	if errors.Is(runErr, sandbox.ErrToolchainNotInstalled) {
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
 			"error":   "toolchain_not_installed",

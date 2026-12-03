@@ -133,28 +133,29 @@ func TestGenerateNodeJSAllFrameworksFoldersAndMigrationJournal(t *testing.T) {
 		for _, f := range files {
 			paths[f.Path] = f.Content
 		}
+		featRoot := "src/features"
+		sharedRoot := "src/shared"
+		structDir := "structures"
+		actionDir := "actions"
+		if fw == "nestjs" {
+			featRoot = "src/modules"
+			sharedRoot = "src/common"
+			structDir = "dto"
+			actionDir = "services"
+		}
 		for _, required := range []string{
-			"src/repository/structures/domain/leave-row.structure.ts",
-			"src/repository/structures/index.ts",
-			"src/repository/services/index.ts",
-			"src/repository/actions/index.ts",
-			"src/repository/actions/leave-repo/save-leave-decision.repository.ts",
-			"src/logic/structures/auth/leave-decision-dto.structure.ts",
-			"src/logic/structures/index.ts",
-			"src/logic/actions/index.ts",
-			"src/logic/actions/approvals/approve-leave.action.ts",
-			"src/logic/workflows/engine.ts",
-			"src/logic/workflows/index.ts",
-			"src/logic/workflows/hrflows/leave-approval-workflow.workflow.ts",
-			"src/logic/index.ts",
-			"src/data/entities/hr/leave/leave-request.entity.ts",
-			"src/data/entities/index.ts",
-			"src/data/queries/index.ts",
-			"src/data/migrations/migrator.ts",
-			"src/data/migrations/index.ts",
-			"src/data/variables/env.ts",
-			"src/data/variables/server-variables.ts",
-			"src/data/variables/index.ts",
+			featRoot + "/domain/" + structDir + "/leave-row.structure.ts",
+			featRoot + "/leave-repo/repository/save-leave-decision.repository.ts",
+			featRoot + "/auth/" + structDir + "/leave-decision-dto.structure.ts",
+			featRoot + "/approvals/" + actionDir + "/approve-leave.action.ts",
+			sharedRoot + "/workflows/engine.ts",
+			featRoot + "/hrflows/workflows/leave-approval-workflow.workflow.ts",
+			featRoot + "/hr/leave/entities/leave-request.entity.ts",
+			sharedRoot + "/migrations/migrator.ts",
+			sharedRoot + "/env.ts",
+			sharedRoot + "/server-variables.ts",
+			sharedRoot + "/index.ts",
+			featRoot + "/index.ts",
 			"src/handlers/timers/index.ts",
 			"src/handlers/index.ts",
 			"src/server.ts",
@@ -183,28 +184,28 @@ func TestGenerateNodeJSAllFrameworksFoldersAndMigrationJournal(t *testing.T) {
 		if !strings.Contains(paths["docker-compose.yml"], "redis:7-alpine") {
 			t.Fatalf("%s expected redis service in docker-compose.yml when RedisEnabled", fw)
 		}
-		if !strings.Contains(paths["src/repository/structures/domain/leave-row.structure.ts"], "leave: LeaveRequest;") {
+		if !strings.Contains(paths[featRoot+"/domain/"+structDir+"/leave-row.structure.ts"], "leave: LeaveRequest;") {
 			t.Fatalf("%s expected record field typed as LeaveRequest in repository structure", fw)
 		}
-		if !strings.Contains(paths["src/logic/structures/auth/leave-decision-dto.structure.ts"], "tags: string[];") {
+		if !strings.Contains(paths[featRoot+"/auth/"+structDir+"/leave-decision-dto.structure.ts"], "tags: string[];") {
 			t.Fatalf("%s expected list<text> typed as string[] in logic structure", fw)
 		}
-		if !strings.Contains(paths["src/repository/actions/leave-repo/save-leave-decision.repository.ts"], "row?: LeaveRow;") {
+		if !strings.Contains(paths[featRoot+"/leave-repo/repository/save-leave-decision.repository.ts"], "row?: LeaveRow;") {
 			t.Fatalf("%s expected repository action input typed as LeaveRow", fw)
 		}
-		if !strings.Contains(paths["src/logic/actions/approvals/approve-leave.action.ts"], "payload?: LeaveDecisionDto;") {
+		if !strings.Contains(paths[featRoot+"/approvals/"+actionDir+"/approve-leave.action.ts"], "payload?: LeaveDecisionDto;") {
 			t.Fatalf("%s expected server action input typed as LeaveDecisionDto", fw)
 		}
-		if !strings.Contains(paths["src/repository/actions/leave-repo/save-leave-decision.repository.ts"], "let cachedRow: LeaveRow = {} as LeaveRow;") {
+		if !strings.Contains(paths[featRoot+"/leave-repo/repository/save-leave-decision.repository.ts"], "let cachedRow: LeaveRow = {} as LeaveRow;") {
 			t.Fatalf("%s expected typed local variable in repository action", fw)
 		}
-		if !strings.Contains(paths["src/logic/actions/approvals/approve-leave.action.ts"], "let draftDto: LeaveDecisionDto = {} as LeaveDecisionDto;") {
+		if !strings.Contains(paths[featRoot+"/approvals/"+actionDir+"/approve-leave.action.ts"], "let draftDto: LeaveDecisionDto = {} as LeaveDecisionDto;") {
 			t.Fatalf("%s expected typed local variable in server action", fw)
 		}
-		if !strings.Contains(paths["src/data/variables/env.ts"], "jwtSecret: process.env.JWT_SECRET ?? \"super-secret-dev\"") {
-			t.Fatalf("%s expected studioEnv in src/data/variables/env.ts", fw)
+		if !strings.Contains(paths[sharedRoot+"/env.ts"], "jwtSecret: process.env.JWT_SECRET ?? \"super-secret-dev\"") {
+			t.Fatalf("%s expected studioEnv in %s/env.ts", fw, sharedRoot)
 		}
-		if !strings.Contains(paths["src/data/variables/server-variables.ts"], "sessionFilters: LeaveDecisionDto;") {
+		if !strings.Contains(paths[sharedRoot+"/server-variables.ts"], "sessionFilters: LeaveDecisionDto;") {
 			t.Fatalf("%s expected typed ServerVariablesState in server-variables.ts", fw)
 		}
 		if !strings.Contains(paths[".env"], "JWT_SECRET=super-secret-dev") || !strings.Contains(paths[".env"], "REDIS_URL=redis://redis:6379") {
@@ -282,8 +283,8 @@ func TestMergeDatabaseProjectAndMySQLDialect(t *testing.T) {
 		byPath[f.Path] = f.Content
 	}
 
-	if _, ok := byPath["src/data/entities/core/invoice.entity.ts"]; !ok {
-		t.Fatalf("expected merged entity file in folder path")
+	if _, ok := byPath["src/features/core/entities/invoice.entity.ts"]; !ok {
+		t.Fatalf("expected merged entity file in feature folder path")
 	}
 	for p := range byPath {
 		if strings.HasPrefix(p, "src/repository/tables/") {
@@ -291,7 +292,7 @@ func TestMergeDatabaseProjectAndMySQLDialect(t *testing.T) {
 		}
 	}
 
-	migratorCode := byPath["src/data/migrations/migrator.ts"]
+	migratorCode := byPath["src/shared/migrations/migrator.ts"]
 	if !strings.Contains(migratorCode, "VALUES (?, ?, ?)") {
 		t.Fatalf("expected MySQL ? placeholders in migrator.ts")
 	}
@@ -344,16 +345,9 @@ func TestPrunesEmptyFilesAndFiltersExplicitImports(t *testing.T) {
 		byPath[f.Path] = true
 	}
 	for _, requiredBarrel := range []string{
-		"src/repository/services/index.ts",
-		"src/repository/actions/index.ts",
-		"src/repository/structures/index.ts",
-		"src/logic/structures/index.ts",
-		"src/logic/actions/index.ts",
-		"src/logic/workflows/index.ts",
-		"src/data/entities/index.ts",
-		"src/data/queries/index.ts",
-		"src/data/migrations/index.ts",
-		"src/data/variables/index.ts",
+		"src/features/index.ts",
+		"src/shared/index.ts",
+		"src/infra/index.ts",
 		"src/handlers/timers/index.ts",
 	} {
 		if !byPath[requiredBarrel] {
@@ -421,10 +415,10 @@ func TestRepositoryFlowExceptionHandlingAndSQL(t *testing.T) {
 	for _, f := range files {
 		byPath[f.Path] = f.Content
 	}
-	if _, ok := byPath["src/repository/errors.ts"]; !ok {
-		t.Fatalf("expected src/repository/errors.ts to be generated")
+	if _, ok := byPath["src/shared/repository-errors.ts"]; !ok {
+		t.Fatalf("expected src/shared/repository-errors.ts to be generated")
 	}
-	raCode := byPath["src/repository/actions/fetch-and-log-leave.repository.ts"]
+	raCode := byPath["src/shared/repository/fetch-and-log-leave.repository.ts"]
 	for _, want := range []string{
 		"try {",
 		`await db.query("SELECT * FROM leave_request", [])`,
@@ -564,12 +558,12 @@ func TestLogicFlowExceptionHandlingAndMirroring(t *testing.T) {
 		byPath[f.Path] = f.Content
 	}
 
-	errFile := byPath["src/logic/errors.ts"]
+	errFile := byPath["src/shared/errors.ts"]
 	if !strings.Contains(errFile, "toDomainError") || !strings.Contains(errFile, "cause?: unknown") {
-		t.Fatalf("expected toDomainError and cause in src/logic/errors.ts, got:\n%s", errFile)
+		t.Fatalf("expected toDomainError and cause in src/shared/errors.ts, got:\n%s", errFile)
 	}
 
-	saCode := byPath["src/logic/actions/billing/process-invoice.action.ts"]
+	saCode := byPath["src/features/billing/actions/process-invoice.action.ts"]
 	for _, want := range []string{
 		"try {",
 		`logger.info("Starting invoice", { action: "ProcessInvoice" });`,
@@ -662,7 +656,7 @@ func TestAlgorithmic1to1CompilerAndHandlerWiring(t *testing.T) {
 		byPath[f.Path] = f.Content
 	}
 
-	sa := byPath["src/logic/actions/create-order.action.ts"]
+	sa := byPath["src/shared/actions/create-order.action.ts"]
 	for _, want := range []string{
 		`if ((ctx?.roles ?? []).includes("HRAdmin"))`,
 		`if (asTruthy(evalStudioExpr("Amount > 0", scope)))`,
@@ -914,7 +908,7 @@ func TestWorkflowCodegen1To1Tests(t *testing.T) {
 		byPath[f.Path] = f.Content
 	}
 
-	engineCode := byPath["src/logic/workflows/engine.ts"]
+	engineCode := byPath["src/shared/workflows/engine.ts"]
 	if !strings.Contains(engineCode, "async timeoutTask(") {
 		t.Fatalf("expected timeoutTask in workflow engine.ts")
 	}
@@ -1003,7 +997,7 @@ func TestEnvAndHandlerStatus1To1(t *testing.T) {
 		byPath[f.Path] = f.Content
 	}
 
-	envTS := byPath["src/data/variables/env.ts"]
+	envTS := byPath["src/shared/env.ts"]
 	for _, want := range []string{
 		"export const ENV =",
 		"export const studioEnv =",
@@ -1112,7 +1106,7 @@ func TestMultiDatabaseConnectorsEnv1To1(t *testing.T) {
 		t.Fatalf("expected masked JWT_SECRET in .env.example")
 	}
 
-	envTS := byPath["src/data/variables/env.ts"]
+	envTS := byPath["src/shared/env.ts"]
 	for _, want := range []string{
 		"DB_ENGINE: studioEnv.dbEngine",
 		"DB_FILE: studioEnv.dbFile",

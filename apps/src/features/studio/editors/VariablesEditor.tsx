@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { ChevronRight, Info, Lock, Plus, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronRight, Info, Lock, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { listRuntimeStatusesApi, type RuntimeStatus } from "@/adapters/runtime-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { resetIfInvalid } from "@/domain/default-value";
 import { deriveInfraEnvGroups } from "@/domain/infra-env";
 import { VARIABLE_TITLES, type VariableElement, type VariableKind } from "@/domain/model";
+import { backendUrlEnvName, importedBackendProjects, runtimeProxyUrl, syncBackendServiceEnvs } from "@/domain/service-env";
 import { entityChoices } from "@/domain/sharing";
 import { structuresFor } from "@/domain/service-imports";
 import { retype } from "@/domain/types";
@@ -29,13 +31,54 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
   const renameElement = useProjectsStore((state) => state.renameElement);
   const updateElement = useProjectsStore((state) => state.updateElement);
   const deleteElement = useProjectsStore((state) => state.deleteElement);
+  const replaceProject = useProjectsStore((state) => state.replaceProject);
+  const saveProject = useProjectsStore((state) => state.saveProject);
   const projects = useProjectsStore((state) => state.projects);
   const focusedId = useStudioStore((state) => state.focusedVariableId);
   const focusVariable = useStudioStore((state) => state.focusVariable);
   const title = VARIABLE_TITLES[kind];
-  // Server and Client Variables are structures. Only an Environment holds a basic value.
+  // Server, Client, and Session Variables are structures. Only an Environment holds a basic value.
   const structured = kind !== "siteProperty";
+  const storageHint = kind === "clientVariable" ? "Persisted in localStorage" : kind === "sessionVariable" ? "Persisted in sessionStorage" : undefined;
   const infraEnvGroups = kind === "siteProperty" ? deriveInfraEnvGroups(project, projects) : [];
+  const connectedBackends = useMemo(
+    () => (kind === "siteProperty" && project.kind === "frontend" ? importedBackendProjects(project, projects) : []),
+    [kind, project, projects],
+  );
+  const [runtimeStatuses, setRuntimeStatuses] = useState<RuntimeStatus[]>([]);
+  const [syncingEnvs, setSyncingEnvs] = useState(false);
+
+  const syncServiceEnvs = useCallback(async () => {
+    if (connectedBackends.length === 0) return;
+    setSyncingEnvs(true);
+    try {
+      const statuses = await listRuntimeStatusesApi();
+      setRuntimeStatuses(statuses);
+      const synced = syncBackendServiceEnvs(project, projects, statuses);
+      if (synced !== project) {
+        replaceProject(synced);
+        void saveProject(project.id);
+      }
+    } finally {
+      setSyncingEnvs(false);
+    }
+  }, [connectedBackends.length, project, projects, replaceProject, saveProject]);
+
+  useEffect(() => {
+    if (connectedBackends.length === 0) return;
+    let active = true;
+    const refresh = () => {
+      void listRuntimeStatusesApi().then((statuses) => {
+        if (active) setRuntimeStatuses(statuses);
+      });
+    };
+    refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [connectedBackends.length]);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const structures = structuresFor(project, projects).filter((entry) => entry.layer === "logic").map(({ id, name }) => ({ id, name }));
   const variables = project.elements.filter((entry): entry is VariableElement => entry.kind === kind);
@@ -59,8 +102,13 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
 
   return (
     <div className="@container h-full overflow-auto p-4">
-      <div className="mb-4 flex items-center">
+      <div className="mb-4 flex items-center gap-2">
         <h1 className="text-base font-semibold">{title}</h1>
+        {storageHint && (
+          <Badge variant="outline" className="font-mono text-[10px] font-normal text-muted-foreground">
+            {storageHint}
+          </Badge>
+        )}
         <Button
           className="ml-auto"
           size="sm"
@@ -76,6 +124,50 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
           <Plus className="size-4" /> Add variable
         </Button>
       </div>
+      {connectedBackends.length > 0 && (
+        <div className="mb-4 divide-y divide-border/60 overflow-hidden rounded-md border border-border/80">
+          <div className="flex h-8 items-center justify-between bg-muted/25 px-3">
+            <span className="text-[11px] font-medium text-muted-foreground">Backend services</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+              disabled={syncingEnvs}
+              onClick={() => void syncServiceEnvs()}
+            >
+              <RefreshCw className={cn("size-3", syncingEnvs && "animate-spin")} />
+              {syncingEnvs ? "Syncing..." : "Sync"}
+            </Button>
+          </div>
+          {connectedBackends.map((be) => {
+            const st = runtimeStatuses.find((item) => item.projectId === be.id);
+            const urlVar = backendUrlEnvName(be);
+            return (
+              <div
+                key={be.id}
+                className="flex h-9 items-center justify-between gap-3 px-3 text-xs transition-colors hover:bg-muted/30"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className={cn("size-1.5 shrink-0 rounded-full", st?.running ? "bg-emerald-500" : "bg-zinc-400")} />
+                  <span className="truncate font-medium text-foreground">{be.name}</span>
+                  <span
+                    className={cn(
+                      "shrink-0 font-mono text-[11px]",
+                      st?.running ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground",
+                    )}
+                  >
+                    {st?.running ? `:${st.port}` : "Stopped"}
+                  </span>
+                </div>
+                <span className="truncate font-mono text-[11px] text-muted-foreground">
+                  {urlVar} · {st?.proxyUrl || runtimeProxyUrl(be.id)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
       {variables.length === 0 ? (
         <p className="text-sm text-muted-foreground">No {title.toLowerCase()} yet.</p>
       ) : (

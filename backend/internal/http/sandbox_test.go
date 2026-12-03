@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -86,6 +87,21 @@ func (f *fakeSandbox) VerifyToolchain(_ context.Context, _ string, files []toolc
 }
 func (f *fakeSandbox) RunToolchainTests(_ context.Context, _ string, _ []toolchain.File, _ string) (toolchain.TestRunResult, error) {
 	return toolchain.TestRunResult{OK: true, Cases: []toolchain.TestCaseOutcome{}}, f.err
+}
+func (f *fakeSandbox) StartRuntime(_ context.Context, project string, _ toolchain.RuntimeStartRequest) (toolchain.RuntimeStatus, error) {
+	return toolchain.RuntimeStatus{ProjectID: project, Stack: "nodejs", Running: true, Port: 41234}, f.err
+}
+func (f *fakeSandbox) StopRuntime(_ context.Context, project string) (toolchain.RuntimeStatus, error) {
+	return toolchain.RuntimeStatus{ProjectID: project, Stack: "nodejs", Running: false}, f.err
+}
+func (f *fakeSandbox) RuntimeStatus(_ context.Context, project string) (toolchain.RuntimeStatus, error) {
+	return toolchain.RuntimeStatus{ProjectID: project, Stack: "nodejs", Running: false}, f.err
+}
+func (f *fakeSandbox) ListRuntimeStatuses(_ context.Context) ([]toolchain.RuntimeStatus, error) {
+	return []toolchain.RuntimeStatus{}, f.err
+}
+func (f *fakeSandbox) ProxyRuntime(_ context.Context, _, _, _, _ string, _ http.Header, _ []byte) (*http.Response, error) {
+	return nil, f.err
 }
 
 func newSandboxEnv(t *testing.T) (*env, *fakeSandbox) {

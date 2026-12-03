@@ -24,11 +24,13 @@ import { createId, uniqueName } from "@/domain/ids";
 import type {
   AssertionKind,
   AssertionOperator,
+  PlaywrightStepAction,
   TestActionStub,
   TestAssertion,
   TestCase,
   TestSuiteElement,
 } from "@/domain/model";
+import { PLAYWRIGHT_ACTION_LABELS, generatePlaywrightSpec } from "@/domain/playwright-codegen";
 import { formatDurationMs } from "@/domain/profiler";
 import type { Project } from "@/domain/project";
 import {
@@ -73,7 +75,9 @@ export function TestSuiteEditor({ project, element }: { project: Project; elemen
   const showBottom = useStudioStore((state) => state.showBottom);
 
   const [selectedCaseId, setSelectedCaseId] = useState<string>(() => element.cases[0]?.id ?? "");
-  const [workbenchTab, setWorkbenchTab] = useState<"inputs" | "auth" | "mocks" | "assertions" | "results">("inputs");
+  const [workbenchTab, setWorkbenchTab] = useState<"steps" | "playwrightCode" | "inputs" | "auth" | "mocks" | "assertions" | "results">(
+    () => (element.layer === "interface" ? "steps" : "inputs"),
+  );
   const [inputMode, setInputMode] = useState<"form" | "json">("form");
   const [jsonDrafts, setJsonDrafts] = useState<JsonDrafts>({});
   const [revealedFields, setRevealedFields] = useState<Record<string, boolean>>({});
@@ -93,8 +97,18 @@ export function TestSuiteEditor({ project, element }: { project: Project; elemen
   const hasActionInputs = Boolean(action && action.inputs.length > 0);
   const hasAuthInputs = Boolean(authAction && authAction.inputs.length > 0);
   const isWhitebox = element.methodology === "whitebox";
+  const isInterfaceE2E = element.layer === "interface";
+  const playwrightSpec = useMemo(
+    () => (isInterfaceE2E ? generatePlaywrightSpec(project, element) : ""),
+    [isInterfaceE2E, project, element],
+  );
 
   const effectiveTab = (() => {
+    if (isInterfaceE2E) {
+      if (workbenchTab === "steps" || workbenchTab === "playwrightCode" || workbenchTab === "results") return workbenchTab;
+      return "steps";
+    }
+    if (workbenchTab === "steps" || workbenchTab === "playwrightCode") return hasActionInputs ? "inputs" : "assertions";
     if (workbenchTab === "auth" && !hasAuthInputs) return hasActionInputs ? "inputs" : "assertions";
     if (workbenchTab === "mocks" && !isWhitebox) return hasActionInputs ? "inputs" : "assertions";
     if (workbenchTab === "inputs" && !hasActionInputs) return hasAuthInputs ? "auth" : "assertions";
@@ -453,7 +467,39 @@ export function TestSuiteEditor({ project, element }: { project: Project; elemen
             {/* Workbench Tabs */}
             <div className="flex items-center justify-between gap-2 border-b bg-muted/15 px-4">
               <div className="flex items-center gap-4" role="tablist" aria-label="Test case sections">
-                {hasActionInputs && (
+                {isInterfaceE2E && (
+                  <>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={effectiveTab === "steps"}
+                      onClick={() => setWorkbenchTab("steps")}
+                      className={cn(
+                        "border-b-2 py-2 text-xs font-medium transition-colors",
+                        effectiveTab === "steps"
+                          ? "border-primary text-foreground"
+                          : "border-transparent text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      Steps ({selectedCase.steps?.length ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={effectiveTab === "playwrightCode"}
+                      onClick={() => setWorkbenchTab("playwrightCode")}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 border-b-2 py-2 text-xs font-medium transition-colors",
+                        effectiveTab === "playwrightCode"
+                          ? "border-primary text-foreground"
+                          : "border-transparent text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <Code2 className="size-3" /> Playwright Code
+                    </button>
+                  </>
+                )}
+                {!isInterfaceE2E && hasActionInputs && (
                   <button
                     type="button"
                     role="tab"
@@ -508,20 +554,22 @@ export function TestSuiteEditor({ project, element }: { project: Project; elemen
                     Mocks {(selectedCase.stubs?.length ?? 0) > 0 ? `(${selectedCase.stubs?.length})` : ""}
                   </button>
                 )}
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={effectiveTab === "assertions"}
-                  onClick={() => setWorkbenchTab("assertions")}
-                  className={cn(
-                    "border-b-2 py-2 text-xs font-medium transition-colors",
-                    effectiveTab === "assertions"
-                      ? "border-primary text-foreground"
-                      : "border-transparent text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  Assertions ({selectedCase.assertions.length})
-                </button>
+                {!isInterfaceE2E && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveTab === "assertions"}
+                    onClick={() => setWorkbenchTab("assertions")}
+                    className={cn(
+                      "border-b-2 py-2 text-xs font-medium transition-colors",
+                      effectiveTab === "assertions"
+                        ? "border-primary text-foreground"
+                        : "border-transparent text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    Assertions ({selectedCase.assertions.length})
+                  </button>
+                )}
                 <button
                   type="button"
                   role="tab"
@@ -578,6 +626,127 @@ export function TestSuiteEditor({ project, element }: { project: Project; elemen
                 <p role="alert" className="mb-3 rounded border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
                   {jsonError}
                 </p>
+              )}
+
+              {effectiveTab === "steps" && isInterfaceE2E && (
+                <div className="grid gap-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs text-muted-foreground">
+                      Playwright browser steps executed in order (`goto`, `fill`, `click`, `expectVisible`, `expectUrl`).
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() =>
+                        patchSelectedCase((c) => ({
+                          ...c,
+                          steps: [...(c.steps ?? []), { id: createId(), action: "click", target: "" }],
+                        }))
+                      }
+                    >
+                      <Plus className="size-3.5" /> Add Step
+                    </Button>
+                  </div>
+                  {(selectedCase.steps ?? []).length === 0 ? (
+                    <p className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
+                      No Playwright steps yet. Click Add Step to define browser interactions.
+                    </p>
+                  ) : (
+                    <div className="divide-y rounded-md border">
+                      {(selectedCase.steps ?? []).map((step, idx) => (
+                        <div key={step.id} className="grid grid-cols-[1.5rem_9rem_minmax(0,1fr)_minmax(0,1fr)_2rem] items-center gap-2 px-3 py-2">
+                          <span className="font-mono text-[11px] text-muted-foreground">{idx + 1}.</span>
+                          <Select
+                            value={step.action}
+                            onValueChange={(next) =>
+                              patchSelectedCase((c) => ({
+                                ...c,
+                                steps: (c.steps ?? []).map((s) =>
+                                  s.id === step.id ? { ...s, action: next as PlaywrightStepAction } : s,
+                                ),
+                              }))
+                            }
+                          >
+                            <SelectTrigger size="sm" className="h-7 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {(Object.keys(PLAYWRIGHT_ACTION_LABELS) as PlaywrightStepAction[]).map((k) => (
+                                <SelectItem key={k} value={k}>
+                                  {PLAYWRIGHT_ACTION_LABELS[k]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Input
+                            aria-label="Step target"
+                            placeholder={step.action === "goto" || step.action === "expectUrl" ? "/route" : "Label or visible text"}
+                            className="h-7 text-xs"
+                            value={step.target}
+                            onChange={(e) =>
+                              patchSelectedCase((c) => ({
+                                ...c,
+                                steps: (c.steps ?? []).map((s) => (s.id === step.id ? { ...s, target: e.target.value } : s)),
+                              }))
+                            }
+                          />
+                          {step.action === "fill" || step.action === "expectText" ? (
+                            <Input
+                              aria-label="Step value"
+                              placeholder="Value"
+                              className="h-7 text-xs"
+                              value={step.value ?? ""}
+                              onChange={(e) =>
+                                patchSelectedCase((c) => ({
+                                  ...c,
+                                  steps: (c.steps ?? []).map((s) => (s.id === step.id ? { ...s, value: e.target.value } : s)),
+                                }))
+                              }
+                            />
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground/60">—</span>
+                          )}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label="Remove step"
+                            onClick={() =>
+                              patchSelectedCase((c) => ({
+                                ...c,
+                                steps: (c.steps ?? []).filter((s) => s.id !== step.id),
+                              }))
+                            }
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {effectiveTab === "playwrightCode" && isInterfaceE2E && (
+                <div className="grid gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {element.name}.spec.ts
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => void navigator.clipboard.writeText(playwrightSpec)}
+                    >
+                      <Copy className="size-3.5" /> Copy .spec.ts
+                    </Button>
+                  </div>
+                  <pre className="overflow-x-auto rounded-md border bg-muted/30 p-4 font-mono text-xs leading-relaxed text-foreground">
+                    {playwrightSpec}
+                  </pre>
+                </div>
               )}
 
               {effectiveTab === "inputs" && action && (

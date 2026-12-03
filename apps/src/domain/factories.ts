@@ -7,6 +7,7 @@ import { defaultAuth, defaultTls } from "./services";
 import { newBlock, newScreen } from "./ui";
 import { ELEMENT_LABELS, type Attribute, type ElementKind, type EntityElement, type ModelElement, type UiComponentElement, type WidgetType } from "./model";
 import { buildDesignTokens } from "./design-system";
+import { SHADCN_UI_COMPONENTS, buildShadcnUiComponent } from "./shadcn-catalog";
 import { COMPONENT_BASES, WIDGET_DEFS } from "./widgets";
 import { redactConnection, type DbConnection } from "./database";
 import type { Project, ProjectKind, RedisConfig, TableImport } from "./project";
@@ -29,6 +30,7 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
   siteProperty: (id, name) => ({ id, name, kind: "siteProperty", dataType: "text", value: "" }),
   serverVariable: (id, name) => ({ id, name, kind: "serverVariable", dataType: "structure", value: "" }),
   clientVariable: (id, name) => ({ id, name, kind: "clientVariable", dataType: "structure", value: "" }),
+  sessionVariable: (id, name) => ({ id, name, kind: "sessionVariable", dataType: "structure", value: "" }),
   entityDiagram: (id, name) => ({ id, name, kind: "entityDiagram", positions: {} }),
   sqlQuery: (id, name) => ({ id, name, kind: "sqlQuery", sql: "", readOnly: true }),
   serverAction: (id, name) => ({
@@ -105,9 +107,46 @@ export function buildUiComponent(id: string, name: string, widget: WidgetType): 
 /** The UI Components a Design System starts with: one for each kind of widget, which is what the toolbox of its projects offers. */
 export const defaultUiComponents = (): UiComponentElement[] => COMPONENT_BASES.map((widget) => buildUiComponent(createId(), WIDGET_DEFS[widget].label, widget));
 
+/** All 65 official shadcn/ui components plus non-overlapping Studio primitives so all widget types are available. */
+export function defaultShadcnUiComponents(): UiComponentElement[] {
+  const shadcn = SHADCN_UI_COMPONENTS.map(buildShadcnUiComponent);
+  const seenNames = new Set(shadcn.map((c) => c.name.toLowerCase()));
+  const primitives = COMPONENT_BASES
+    .filter((widget) => !seenNames.has(WIDGET_DEFS[widget].label.toLowerCase()))
+    .map((widget) => buildUiComponent(createId(), WIDGET_DEFS[widget].label, widget));
+  return [...shadcn, ...primitives];
+}
+
 /** The Design System with the starting UI Components, if it has none yet. Only a Design System has them. */
 export function withDefaultUiComponents(project: Project): Project {
   return project.kind === "design" && !project.elements.some((element) => element.kind === "uiComponent") ? { ...project, elements: [...project.elements, ...defaultUiComponents()] } : project;
+}
+
+/** Ensures a Frontend or Full-stack project has built-in shadcn Design Tokens and all 65 shadcn/ui components. */
+export function withDefaultDesignSystem(project: Project): Project {
+  if ((project.kind !== "frontend" && project.kind !== "fullstack") || project.designSystemId) {
+    return project;
+  }
+  const hasTokens = project.elements.some((element) => element.kind === "designTokens");
+  const existingSlugs = new Set<string>();
+  const existingNames = new Set<string>();
+  for (const element of project.elements) {
+    if (element.kind !== "uiComponent") continue;
+    if (element.shadcn) existingSlugs.add(element.shadcn);
+    existingNames.add(element.name.toLowerCase());
+  }
+  const missingComponents = defaultShadcnUiComponents().filter(
+    (component) => !(component.shadcn && existingSlugs.has(component.shadcn)) && !existingNames.has(component.name.toLowerCase()),
+  );
+  if (hasTokens && missingComponents.length === 0) return project;
+  return {
+    ...project,
+    elements: [
+      ...project.elements,
+      ...(hasTokens ? [] : [buildElement("designTokens", "Tokens")]),
+      ...missingComponents,
+    ],
+  };
 }
 
 export function buildElement(kind: ElementKind, name: string): ModelElement {
@@ -170,7 +209,9 @@ function frameworkFor(input: NewProjectInput): string | undefined {
 
 export function createProject(input: NewProjectInput): Project {
   const elements: ModelElement[] = [];
-  if (input.kind === "frontend" || input.kind === "fullstack") elements.push(buildElement("screen", "Home"));
+  if (input.kind === "frontend" || input.kind === "fullstack") {
+    elements.push(buildElement("screen", "Home"), buildElement("designTokens", "Tokens"), ...defaultShadcnUiComponents());
+  }
   // A Design System is its tokens and the UI Components that go with them.
   if (input.kind === "design") elements.push(buildElement("designTokens", "Tokens"), ...defaultUiComponents());
   const usesSharedDbOnly = !input.database && (input.imports?.length ?? 0) > 0;

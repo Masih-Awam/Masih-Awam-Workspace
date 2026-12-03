@@ -213,25 +213,27 @@ func emitNodeMigrations(ir IRProject) []toolchain.File {
 		SourceProjectName: ir.DatabaseSourceName,
 		Entries:           entries,
 	}, "", "  ")
+	l := layoutFor(ir)
+	migratorPath := l.migratorPath()
 	files = append(files,
 		toolchain.File{Path: "migrations/journal.json", Content: string(journalBytes) + "\n"},
-		toolchain.File{Path: "src/data/migrations/migrator.ts", Content: emitMigratorTS(ir.DatabaseEngine, entries)},
+		toolchain.File{Path: migratorPath, Content: emitMigratorTS(ir.DatabaseEngine, entries, migratorPath, l.jsPath(l.dbPath()))},
 	)
 	return files
 }
 
-func emitMigratorTS(engine string, entries []journalEntry) string {
+func emitMigratorTS(engine string, entries []journalEntry, migratorPath, dbJSPath string) string {
 	insertSQL := `"INSERT INTO schema_migrations (version, name, checksum) VALUES ($1, $2, $3)"`
 	deleteSQL := `"DELETE FROM schema_migrations WHERE version = $1"`
 	if engine == "mysql" || engine == "mariadb" || engine == "sqlite" {
 		insertSQL = `"INSERT INTO schema_migrations (version, name, checksum) VALUES (?, ?, ?)"`
 		deleteSQL = `"DELETE FROM schema_migrations WHERE version = ?"`
 	}
+	dbRel := RelativeImport(migratorPath, dbJSPath)
 	var b strings.Builder
 	b.WriteString(generatedHeader)
-	b.WriteString(`import { InMemoryDatabase, type DatabasePort } from "../../repository/db.js";
-
-export type MigrationStatus = "pending" | "applied" | "rolled_back" | "failed";
+	b.WriteString(fmt.Sprintf("import { InMemoryDatabase, type DatabasePort } from %q;\n\n", dbRel))
+	b.WriteString(`export type MigrationStatus = "pending" | "applied" | "rolled_back" | "failed";
 
 export interface MigrationEntry {
   version: number;

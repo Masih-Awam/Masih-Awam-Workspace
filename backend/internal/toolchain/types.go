@@ -1,6 +1,41 @@
 // Package toolchain defines the shared request/response types for on-demand language toolchains in the sandbox.
 package toolchain
 
+import "strings"
+
+// NodeJSVersion is the one pinned version: the language runtime. Every npm package is resolved to "latest" instead.
+const NodeJSVersion = "26.14.0"
+
+// NodeTypesVersion keeps @types/node on the same major as the pinned Node.js runtime (types must match the runtime).
+func NodeTypesVersion() string {
+	return strings.SplitN(NodeJSVersion, ".", 2)[0]
+}
+
+// Package lists installed into the sandbox toolchain. Versions are never written here: npm resolves "latest".
+var (
+	NodeToolPackages    = []string{"@biomejs/biome", "typescript", "vitest"}
+	NodeBackendPackages = []string{
+		"express", "@types/express", "fastify", "@nestjs/common", "@nestjs/core", "reflect-metadata",
+		"@hapi/hapi", "bullmq", "ioredis", "pg", "@types/pg", "mysql2",
+	}
+	NodeFrontendPackages = []string{"react", "react-dom", "@types/react", "@types/react-dom", "vite", "@vitejs/plugin-react"}
+)
+
+// PackageJSONDeps renders a JSON object body ("name": "latest", ...) for the given packages, plus @types/node pinned to
+// the Node.js major.
+func PackageJSONDeps(withNodeTypes bool, groups ...[]string) string {
+	var lines []string
+	if withNodeTypes {
+		lines = append(lines, `    "@types/node": "`+NodeTypesVersion()+`"`)
+	}
+	for _, g := range groups {
+		for _, name := range g {
+			lines = append(lines, `    "`+name+`": "latest"`)
+		}
+	}
+	return strings.Join(lines, ",\n")
+}
+
 // Item describes one bundled language toolchain and whether it has been installed in the sandbox.
 type Item struct {
 	Stack     string   `json:"stack"`

@@ -16,7 +16,7 @@ func emitVitestTests(ir IRProject) []toolchain.File {
 	// 1. Data layer: Migration Journal UP/DOWN test
 	files = append(files, toolchain.File{
 		Path:    "tests/data/migrations.test.ts",
-		Content: emitMigrationTestFile(),
+		Content: emitMigrationTestFile(ir),
 	})
 
 	// 1b. Infra layer: RFC 9457, W3C Trace Context, ISO 8601, OWASP headers
@@ -55,7 +55,7 @@ func emitVitestTests(ir IRProject) []toolchain.File {
 		handlersByID[h.ID] = h
 	}
 
-	// 3. Auto-generated fallback tests (1:1 with source layer + folder) for uncovered elements
+	// 3. Auto-generated fallback tests (1:1 with source feature + folder) for uncovered elements
 	for _, wf := range ir.Workflows {
 		if coveredTargets[wf.ID] {
 			continue
@@ -63,7 +63,7 @@ func emitVitestTests(ir IRProject) []toolchain.File {
 		wfTestPath := JoinFilePath("tests/logic/workflows", ir.FolderPath(wf.FolderID), ToKebab(wf.Name)+".test.ts")
 		files = append(files, toolchain.File{
 			Path:    wfTestPath,
-			Content: emitWorkflowTestFile(wfTestPath, wf),
+			Content: emitWorkflowTestFile(ir, wfTestPath, wf),
 		})
 	}
 	for _, ra := range ir.RepositoryActions {
@@ -73,7 +73,7 @@ func emitVitestTests(ir IRProject) []toolchain.File {
 		raTestPath := JoinFilePath("tests/repository/actions", ir.FolderPath(ra.FolderID), ToKebab(ra.Name)+".test.ts")
 		files = append(files, toolchain.File{
 			Path:    raTestPath,
-			Content: emitAutoRepoActionTestFile(raTestPath, ra),
+			Content: emitAutoRepoActionTestFile(ir, raTestPath, ra),
 		})
 	}
 	for _, sa := range ir.ServerActions {
@@ -83,7 +83,7 @@ func emitVitestTests(ir IRProject) []toolchain.File {
 		saTestPath := JoinFilePath("tests/logic/actions", ir.FolderPath(sa.FolderID), ToKebab(sa.Name)+".test.ts")
 		files = append(files, toolchain.File{
 			Path:    saTestPath,
-			Content: emitAutoServerActionTestFile(saTestPath, sa),
+			Content: emitAutoServerActionTestFile(ir, saTestPath, sa),
 		})
 	}
 
@@ -154,10 +154,13 @@ func resolveSuiteTestLocation(
 	}
 }
 
-func emitMigrationTestFile() string {
-	return generatedHeader + `import { describe, expect, it } from "vitest";
-import { MIGRATION_JOURNAL, MigrationRunner } from "../../src/data/index.js";
-import { InMemoryDatabase } from "../../src/repository/index.js";
+func emitMigrationTestFile(ir IRProject) string {
+	l := layoutFor(ir)
+	migImport := RelativeImport("tests/data/migrations.test.ts", l.jsPath(l.migratorPath()))
+	dbImport := RelativeImport("tests/data/migrations.test.ts", l.jsPath(l.dbPath()))
+	return generatedHeader + fmt.Sprintf(`import { describe, expect, it } from "vitest";
+import { MIGRATION_JOURNAL, MigrationRunner } from %q;
+import { InMemoryDatabase } from %q;
 
 describe("Data :: Migration Journal", () => {
   it("runs migration journal up and supports rollback", async () => {
@@ -172,7 +175,7 @@ describe("Data :: Migration Journal", () => {
     expect(await runner.listApplied()).toHaveLength(MIGRATION_JOURNAL.length - 1);
   });
 });
-`
+`, migImport, dbImport)
 }
 
 func emitInfraTestFile() string {
@@ -312,11 +315,16 @@ describe("Infra :: RFC 9457, W3C Trace Context, ISO 8601, OWASP", () => {
 `
 }
 
-func emitAutoRepoActionTestFile(testPath string, ra IRFlow) string {
-	repoImport := RelativeImport(testPath, "src/repository/index.js")
+func emitAutoRepoActionTestFile(ir IRProject, testPath string, ra IRFlow) string {
+	l := layoutFor(ir)
+	dbImport := RelativeImport(testPath, l.jsPath(l.dbPath()))
+	errImport := RelativeImport(testPath, l.jsPath(l.repoErrorsPath()))
+	actImport := RelativeImport(testPath, l.jsPath(l.repoActionPath(ir, ra)))
 	fn := ToCamel(ra.Name)
 	return generatedHeader + fmt.Sprintf(`import { describe, expect, it } from "vitest";
-import { InMemoryDatabase, RepositoryError, %s } from %q;
+import { InMemoryDatabase } from %q;
+import { RepositoryError } from %q;
+import { %s } from %q;
 
 describe("Repository :: %s", () => {
   it("executes %s happy path", async () => {
@@ -326,14 +334,17 @@ describe("Repository :: %s", () => {
     expect(RepositoryError).toBeDefined();
   });
 });
-`, fn, repoImport, ra.Name, ra.Name, fn)
+`, dbImport, errImport, fn, actImport, ra.Name, ra.Name, fn)
 }
 
-func emitAutoServerActionTestFile(testPath string, sa IRFlow) string {
-	logicImport := RelativeImport(testPath, "src/logic/index.js")
+func emitAutoServerActionTestFile(ir IRProject, testPath string, sa IRFlow) string {
+	l := layoutFor(ir)
+	errImport := RelativeImport(testPath, l.jsPath(l.logicErrorsPath()))
+	actImport := RelativeImport(testPath, l.jsPath(l.logicActionPath(ir, sa)))
 	fn := ToCamel(sa.Name)
 	return generatedHeader + fmt.Sprintf(`import { describe, expect, it } from "vitest";
-import { DomainError, %s } from %q;
+import { DomainError } from %q;
+import { %s } from %q;
 
 describe("Logic :: %s", () => {
   it("executes %s happy path", async () => {
@@ -342,7 +353,7 @@ describe("Logic :: %s", () => {
     expect(DomainError).toBeDefined();
   });
 });
-`, fn, logicImport, sa.Name, sa.Name, fn)
+`, errImport, fn, actImport, sa.Name, sa.Name, fn)
 }
 
 func extractWorkflowTestMeta(ir IRProject, wf IRFlow) (roles []string, events []string) {
@@ -370,11 +381,14 @@ func extractWorkflowTestMeta(ir IRProject, wf IRFlow) (roles []string, events []
 	return roles, events
 }
 
-func emitWorkflowTestFile(testPath string, wf IRFlow) string {
-	wfImport := RelativeImport(testPath, "src/logic/workflows/index.js")
+func emitWorkflowTestFile(ir IRProject, testPath string, wf IRFlow) string {
+	l := layoutFor(ir)
+	engineImport := RelativeImport(testPath, l.jsPath(l.workflowEnginePath()))
+	wfImport := RelativeImport(testPath, l.jsPath(l.workflowPath(ir, wf)))
 	startFn := "start" + ToPascal(wf.Name)
 	return generatedHeader + fmt.Sprintf(`import { describe, expect, it } from "vitest";
-import { InMemoryWorkflowQueue, %s, WorkflowEngine } from %q;
+import { InMemoryWorkflowQueue, WorkflowEngine } from %q;
+import { %s } from %q;
 
 describe("Workflow :: %s", () => {
   it("runs workflow %s happy path (start -> approval -> completed)", async () => {
@@ -428,7 +442,7 @@ describe("Workflow :: %s", () => {
     expect(engine.getRun(run.id)?.status).toBe("cancelled");
   });
 });
-`, startFn, wfImport, wf.Name, wf.Name, startFn, wf.Name, startFn, wf.Name, startFn)
+`, engineImport, startFn, wfImport, wf.Name, wf.Name, startFn, wf.Name, startFn, wf.Name, startFn)
 }
 
 func emitSuiteTestFile(
@@ -440,11 +454,6 @@ func emitSuiteTestFile(
 	workflowsByID map[string]IRFlow,
 	handlersByID map[string]IRHandler,
 ) string {
-	repoImports := map[string]bool{}
-	logicImports := map[string]bool{}
-	workflowImports := map[string]bool{}
-	needInMemoryDB := false
-
 	resolveCaseTarget := func(tc IRTestCase) (kind string, flow IRFlow, handler IRHandler, op IRHandlerOp, found bool) {
 		targetID := tc.TargetID
 		if targetID == "" {
@@ -485,29 +494,40 @@ func emitSuiteTestFile(
 		return "", false
 	}
 
+	l := layoutFor(ir)
+	importsByJS := map[string]map[string]bool{}
+	addImport := func(jsPath, sym string) {
+		if importsByJS[jsPath] == nil {
+			importsByJS[jsPath] = map[string]bool{}
+		}
+		importsByJS[jsPath][sym] = true
+	}
+	needCtx := false
+
 	for _, tc := range suite.Cases {
 		kind, fl, h, op, ok := resolveCaseTarget(tc)
 		if !ok {
-			needInMemoryDB = true
+			addImport(l.jsPath(l.dbPath()), "InMemoryDatabase")
 			continue
 		}
 		switch kind {
 		case "repositoryAction":
-			needInMemoryDB = true
-			repoImports[ToCamel(fl.Name)] = true
+			needCtx = true
+			addImport(l.jsPath(l.dbPath()), "InMemoryDatabase")
+			addImport(l.jsPath(l.repoActionPath(ir, fl)), ToCamel(fl.Name))
 		case "serverAction":
-			logicImports[ToCamel(fl.Name)] = true
+			needCtx = true
+			addImport(l.jsPath(l.logicActionPath(ir, fl)), ToCamel(fl.Name))
 			if authFn, hasAuth := resolveAuthFn(h, op, tc); hasAuth {
-				logicImports[authFn] = true
+				if authSA, okAuth := serverActionsByID[h.AuthActionID]; okAuth {
+					addImport(l.jsPath(l.logicActionPath(ir, authSA)), authFn)
+				}
 			}
 		case "workflow":
-			workflowImports["InMemoryWorkflowQueue"] = true
-			workflowImports["WorkflowEngine"] = true
-			workflowImports["start"+ToPascal(fl.Name)] = true
+			addImport(l.jsPath(l.workflowEnginePath()), "InMemoryWorkflowQueue")
+			addImport(l.jsPath(l.workflowEnginePath()), "WorkflowEngine")
+			addImport(l.jsPath(l.workflowPath(ir, fl)), "start"+ToPascal(fl.Name))
 		}
-	}
-	if needInMemoryDB {
-		repoImports["InMemoryDatabase"] = true
 	}
 
 	sortedKeys := func(m map[string]bool) []string {
@@ -522,21 +542,18 @@ func emitSuiteTestFile(
 	var b strings.Builder
 	b.WriteString(generatedHeader)
 	b.WriteString("import { describe, expect, it } from \"vitest\";\n")
-	if len(repoImports) > 0 || len(logicImports) > 0 {
+	if needCtx {
 		infraRel := RelativeImport(testPath, "src/infra/index.js")
 		b.WriteString(fmt.Sprintf("import type { ActionExecutionContext } from %q;\n", infraRel))
 	}
-	if len(repoImports) > 0 {
-		repoRel := RelativeImport(testPath, "src/repository/index.js")
-		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(sortedKeys(repoImports), ", "), repoRel))
+	jsPaths := make([]string, 0, len(importsByJS))
+	for p := range importsByJS {
+		jsPaths = append(jsPaths, p)
 	}
-	if len(logicImports) > 0 {
-		logicRel := RelativeImport(testPath, "src/logic/actions/index.js")
-		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(sortedKeys(logicImports), ", "), logicRel))
-	}
-	if len(workflowImports) > 0 {
-		wfRel := RelativeImport(testPath, "src/logic/workflows/index.js")
-		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(sortedKeys(workflowImports), ", "), wfRel))
+	sort.Strings(jsPaths)
+	for _, p := range jsPaths {
+		rel := RelativeImport(testPath, p)
+		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(sortedKeys(importsByJS[p]), ", "), rel))
 	}
 
 	suiteTitle := fmt.Sprintf("[suite:%s] %s", suite.ID, suite.Name)

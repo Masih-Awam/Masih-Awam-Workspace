@@ -88,6 +88,59 @@ type IRProject struct {
 	Timers                 []IRTimer
 	Handlers               []IRHandler
 	TestSuites             []IRTestSuite
+	Screens                []IRScreen
+	Blocks                 []IRBlock
+	ClientActions          []IRFlow
+	ClientVariables        []IRParam
+	SessionVariables       []IRParam
+	ServiceImports         []IRServiceImport
+	UIUXImports            []IRUIUXImport
+}
+
+// IRUIUXImport represents a linked UI/UX Prototype project used as a design/AI reference.
+type IRUIUXImport struct {
+	ProjectID string `json:"projectId"`
+}
+
+// IRWidget represents a UI widget node on a Screen or Block.
+type IRWidget struct {
+	ID       string            `json:"id"`
+	Type     string            `json:"type"`
+	Name     string            `json:"name"`
+	Classes  string            `json:"classes"`
+	Props    map[string]string `json:"props"`
+	Children []IRWidget        `json:"children"`
+}
+
+// IRScreen represents a frontend Screen page.
+type IRScreen struct {
+	ID       string
+	Name     string
+	FolderID string
+	Route    string
+	Access   string
+	HTML     string
+	Inputs   []IRParam
+	Locals   []IRParam
+	Handlers map[string]string
+	Widgets  []IRWidget
+}
+
+// IRBlock represents a reusable UI Block component.
+type IRBlock struct {
+	ID       string
+	Name     string
+	FolderID string
+	Inputs   []IRParam
+	Locals   []IRParam
+	Widgets  []IRWidget
+}
+
+// IRServiceImport represents a connected backend project imported into a frontend project.
+type IRServiceImport struct {
+	ProjectID string `json:"projectId"`
+	ServiceID string `json:"serviceId"`
+	Name      string `json:"name"`
 }
 
 type IREntity struct {
@@ -148,6 +201,7 @@ type IRFlow struct {
 	Name     string
 	Kind     string
 	FolderID string
+	OwnerID  string
 	Inputs   []IRParam
 	Outputs  []IRParam
 	Locals   []IRParam
@@ -296,7 +350,9 @@ type rawProjectDoc struct {
 		EntityID  string `json:"entityId"`
 		FolderID  string `json:"folderId"`
 	} `json:"imports"`
-	Folders []struct {
+	ServiceImports []IRServiceImport `json:"serviceImports"`
+	UIUXImports    []IRUIUXImport    `json:"uiuxImports"`
+	Folders        []struct {
 		ID       string `json:"id"`
 		Name     string `json:"name"`
 		Scope    string `json:"scope"`
@@ -412,6 +468,12 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 				ir.ImportedProjectIDs = append(ir.ImportedProjectIDs, imp.ProjectID)
 			}
 		}
+	}
+	if len(doc.ServiceImports) > 0 {
+		ir.ServiceImports = append(ir.ServiceImports, doc.ServiceImports...)
+	}
+	if len(doc.UIUXImports) > 0 {
+		ir.UIUXImports = append(ir.UIUXImports, doc.UIUXImports...)
 	}
 	for _, f := range doc.Folders {
 		ir.Folders = append(ir.Folders, IRFolder{
@@ -663,6 +725,102 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 			var sv rawParam
 			if err := json.Unmarshal(rawEl, &sv); err == nil && strings.TrimSpace(sv.Name) != "" {
 				ir.ServerVariables = append(ir.ServerVariables, sv.toIRParam())
+			}
+		case "clientAction":
+			var rf struct {
+				ID      string     `json:"id"`
+				Name    string     `json:"name"`
+				OwnerID string     `json:"ownerId"`
+				Inputs  []rawParam `json:"inputs"`
+				Outputs []rawParam `json:"outputs"`
+				Locals  []rawParam `json:"locals"`
+				Nodes   []IRNode   `json:"nodes"`
+				Edges   []IREdge   `json:"edges"`
+			}
+			if err := json.Unmarshal(rawEl, &rf); err == nil {
+				flow := IRFlow{
+					ID:       rf.ID,
+					Name:     rf.Name,
+					Kind:     "clientAction",
+					FolderID: hdr.FolderID,
+					OwnerID:  rf.OwnerID,
+					Nodes:    rf.Nodes,
+					Edges:    rf.Edges,
+				}
+				for _, p := range rf.Inputs {
+					flow.Inputs = append(flow.Inputs, p.toIRParam())
+				}
+				for _, p := range rf.Outputs {
+					flow.Outputs = append(flow.Outputs, p.toIRParam())
+				}
+				for _, p := range rf.Locals {
+					flow.Locals = append(flow.Locals, p.toIRParam())
+				}
+				ir.ClientActions = append(ir.ClientActions, flow)
+			}
+		case "screen":
+			var sc struct {
+				ID       string            `json:"id"`
+				Name     string            `json:"name"`
+				Route    string            `json:"route"`
+				Access   string            `json:"access"`
+				HTML     string            `json:"html"`
+				Inputs   []rawParam        `json:"inputs"`
+				Locals   []rawParam        `json:"locals"`
+				Handlers map[string]string `json:"handlers"`
+				Widgets  []IRWidget        `json:"widgets"`
+			}
+			if err := json.Unmarshal(rawEl, &sc); err == nil {
+				screen := IRScreen{
+					ID:       sc.ID,
+					Name:     sc.Name,
+					FolderID: hdr.FolderID,
+					Route:    sc.Route,
+					Access:   sc.Access,
+					HTML:     sc.HTML,
+					Handlers: sc.Handlers,
+					Widgets:  sc.Widgets,
+				}
+				for _, p := range sc.Inputs {
+					screen.Inputs = append(screen.Inputs, p.toIRParam())
+				}
+				for _, p := range sc.Locals {
+					screen.Locals = append(screen.Locals, p.toIRParam())
+				}
+				ir.Screens = append(ir.Screens, screen)
+			}
+		case "block":
+			var bl struct {
+				ID      string     `json:"id"`
+				Name    string     `json:"name"`
+				Inputs  []rawParam `json:"inputs"`
+				Locals  []rawParam `json:"locals"`
+				Widgets []IRWidget `json:"widgets"`
+			}
+			if err := json.Unmarshal(rawEl, &bl); err == nil {
+				block := IRBlock{
+					ID:       bl.ID,
+					Name:     bl.Name,
+					FolderID: hdr.FolderID,
+					Widgets:  bl.Widgets,
+				}
+				for _, p := range bl.Inputs {
+					block.Inputs = append(block.Inputs, p.toIRParam())
+				}
+				for _, p := range bl.Locals {
+					block.Locals = append(block.Locals, p.toIRParam())
+				}
+				ir.Blocks = append(ir.Blocks, block)
+			}
+		case "clientVariable":
+			var cv rawParam
+			if err := json.Unmarshal(rawEl, &cv); err == nil && strings.TrimSpace(cv.Name) != "" {
+				ir.ClientVariables = append(ir.ClientVariables, cv.toIRParam())
+			}
+		case "sessionVariable":
+			var sv rawParam
+			if err := json.Unmarshal(rawEl, &sv); err == nil && strings.TrimSpace(sv.Name) != "" {
+				ir.SessionVariables = append(ir.SessionVariables, sv.toIRParam())
 			}
 		case "testSuite":
 			var ts struct {

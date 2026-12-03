@@ -90,8 +90,34 @@ Both the Go backend (`backend/internal/http/`) and all generated backend code (`
   - Always emit `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, `Content-Security-Policy`, and `Cache-Control: no-store` on API routes.
   - Disable framework fingerprinting (`ServerHeader: ""` in Fiber, `app.disable("x-powered-by")` in Express) and enforce request body size limits.
 - **Barrel Pattern**:
-  - Every generated directory (including `src/infra/index.ts`, `src/data/*/index.ts`, `src/repository/*/index.ts`, `src/logic/*/index.ts`, `src/handlers/timers/index.ts`) MUST include an `index.ts` barrel export.
+  - Every generated feature/module/shared/infra directory (including `src/infra/index.ts`, `src/features/*/index.ts` or `src/modules/*/index.ts`, `src/shared/index.ts` or `src/common/index.ts`) MUST include an `index.ts` barrel export.
 - **OpenAPI 3.1.0 API Contract & Interactive Docs (Mandatory Across All Languages/Stacks)**:
   - Every generated backend — regardless of target language or framework (Node.js, Go, Python, Rust, PHP, etc.) — MUST emit an **OpenAPI `3.1.0`** specification (`openapi.json`, JSON Schema Draft 2020-12) mapped 1:1 from Studio handlers, entities, structures, workflows, and security schemes (`bearerAuth`).
   - Per-operation error responses MUST be derived 1:1 from each endpoint's transitive flow graph (`raiseException`, auth middleware `401`, RBAC `checkRole`/`AuthRole` `403`, JSON body `400`, baseline `500`, and `502`/`503`/`504` ONLY when outbound external HTTP calls or explicit raises exist — never blindly stamped onto every endpoint), and `components.responses` MUST only emit referenced RFC 9457 `ProblemDetails` (`application/problem+json`) responses.
   - Every generated HTTP server MUST expose `GET /openapi.json` (the raw OpenAPI 3.1.0 JSON contract) and `GET /docs` (Scalar API Reference interactive explorer) with a scoped CSP for `/docs` while keeping strict OWASP headers on all API routes.
+
+## 8. Mandatory Feature-Based & Framework-Standard Foldering (Generated Code)
+
+- All generated Frontend, Backend, and Full-stack code MUST organize domain elements by Studio user folder (`ir.FolderPath(folderId)`) into **feature-based** directories while strictly following each framework's idiomatic layout:
+  - **React (Vite SPA)**: `src/features/<feature>/{pages,components,actions,types}/` + `src/shared/{pages,components,actions,services,types,lib}/`.
+  - **File-based routing FE frameworks** (Next.js `src/app/<route>/page.tsx`, Nuxt `pages/`, SvelteKit `src/routes/`): thin framework route entry files rendering components imported from `src/features/<feature>/`.
+  - **Node.js Express / Fastify / Hapi**: `src/features/<feature>/{entities,queries,structures,repository,actions,workflows,timers}/` + `src/shared/` + `src/infra/` + `src/handlers/`.
+  - **Node.js NestJS**: `src/modules/<feature>/{entities,queries,dto,repository,services,workflows,timers}/` + `src/common/` + `src/infra/` + `src/handlers/`.
+  - **Future Backend Frameworks**: Go (`internal/features/<feature>/`), Python FastAPI (`app/features/<feature>/`), Spring Boot (package-by-feature), .NET (`Features/<Feature>/`).
+- Cross-cutting HTTP infrastructure (RFC 9457, W3C Trace Context, OWASP, structured logger) remains in `src/infra/`. Elements without a Studio folder are placed in `src/shared/` (or `src/common/` for NestJS).
+
+## 9. UI/UX Prototype Mode (`kind: "uiux"`, `stackId: "html"`)
+
+- **Pure Editable HTML5**: `ScreenElement.html` stores raw HTML5/CSS/JS; `codegen/uiux.go` emits `sc.HTML` verbatim to `screens/<folder>/<slug>.html` alongside `index.html`, `manifest.json`, and `server.mjs`.
+- **Studio UX**:
+  - Center canvas (`UiuxHtmlEditor.tsx`) is a **clean full-width live preview** (minimal toolbar + viewport switcher + `Full UI` link; no `"Unrestricted"` badge or split code pane).
+  - Raw HTML editing lives in the right `Properties` panel under the `HTML` tab (`PropertiesPanel.tsx`).
+  - Left `TOOLBOX` auto-collapses for `project.kind === "uiux"`.
+- **Preview Isolation & Navigation**:
+  - `/api/runtime/*` and `/api/runtime/_preview-shell` use `runtimeCSP` (allowing `https:` scripts, styles, fonts, animations, media, inline `<script>`/`<style>`, `data:`, `blob:`, and `X-Frame-Options: SAMEORIGIN`) while `spaCSP` keeps `script-src 'self'`.
+  - `_preview-shell` intercepts relative `.html` link clicks inside `srcdoc` and posts `preview-navigate` to `UiuxPreviewFrame`, which resolves the target screen in both `StandalonePreviewPage` (`Full UI`) and `UiuxHtmlEditor` (`openElement`).
+
+## 10. Documentation Style
+
+- `AGENTS.md` is the detailed engineering rulebook for AI agents.
+- `README.md` and `docs/` are **human guides**: keep them **diagram-first** (Mermaid + directory trees), concise, and scannable (bullet points and tables; avoid long prose paragraphs).

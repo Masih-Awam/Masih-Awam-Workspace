@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canImportDesignSystem, designSystemOf, pageVariables, tokensOf, withDesignSystem } from "../../src/domain/design-system";
-import { createProject, withDefaultUiComponents } from "../../src/domain/factories";
+import { createProject, withDefaultDesignSystem, withDefaultUiComponents } from "../../src/domain/factories";
+import { SHADCN_UI_COMPONENTS } from "../../src/domain/shadcn-catalog";
 import { upgradeProjects } from "../../src/domain/migrate";
 import type { DesignTokensElement, UiComponentElement } from "../../src/domain/model";
 import type { Project } from "../../src/domain/project";
@@ -24,7 +25,21 @@ describe("a Design System project", () => {
     expect(components(brand).map((component) => component.widget)).toEqual(COMPONENT_BASES);
     expect(tabsFor("design")).toEqual(["interface"]);
     expect(foldersFor("interface", "design").map((folder) => folder.kind)).toEqual(["designTokens", "uiComponent"]);
-    expect(foldersFor("interface", "frontend").some((folder) => folder.kind === "designTokens")).toBe(false);
+    expect(foldersFor("interface", "frontend").some((folder) => folder.kind === "designTokens")).toBe(true);
+    const frontendApp = make("frontend", "WebApp");
+    expect(tokensOf(frontendApp)?.colors.primary).toBe("#18181b");
+    expect(SHADCN_UI_COMPONENTS).toHaveLength(65);
+    expect(new Set(SHADCN_UI_COMPONENTS.map((c) => c.slug)).size).toBe(65);
+    const shadcnSlugs = components(frontendApp).map((component) => component.shadcn).filter(Boolean);
+    expect(shadcnSlugs).toEqual(SHADCN_UI_COMPONENTS.map((c) => c.slug));
+    for (const widget of COMPONENT_BASES) {
+      expect(components(frontendApp).some((component) => component.widget === widget)).toBe(true);
+    }
+    // Legacy project with only 11 Studio components gets backfilled to all 65 shadcn/ui components without duplicating Button/Form/Input.
+    const legacyFrontend: Project = { ...frontendApp, elements: frontendApp.elements.filter((e) => !e.kind || e.kind !== "uiComponent" || ["Button", "Form", "Input"].includes(e.name)) };
+    const backfilled = withDefaultDesignSystem(legacyFrontend);
+    expect(components(backfilled)).toHaveLength(components(frontendApp).length);
+    expect(components(backfilled).filter((c) => c.name === "Button")).toHaveLength(1);
     // Saved projects are upgraded without growing a diagram, which only a project with tables has.
     expect(upgradeProjects([brand]).map((project) => project.elements.some((element) => element.kind === "entityDiagram"))).toEqual([false]);
   });

@@ -12,6 +12,10 @@ const StudioPage = lazy(() =>
   import("@/features/studio/StudioPage").then((module) => ({ default: module.StudioPage })),
 );
 
+const StandalonePreviewPage = lazy(() =>
+  import("@/features/studio/editors/ui/StandalonePreviewPage").then((module) => ({ default: module.StandalonePreviewPage })),
+);
+
 export function App() {
   return (
     <ThemeProvider>
@@ -32,6 +36,14 @@ export function App() {
               element={
                 <Suspense fallback={null}>
                   <StudioPage />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/projects/:projectId/preview"
+              element={
+                <Suspense fallback={null}>
+                  <StandalonePreviewPage />
                 </Suspense>
               }
             />

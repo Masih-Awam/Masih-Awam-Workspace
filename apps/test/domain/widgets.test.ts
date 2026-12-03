@@ -150,19 +150,24 @@ describe("UI Components", () => {
     expect(second.name).toBe("Text2");
     // Only the widgets that have a look of their own can be one.
     expect(foldersFor("interface", "design").find((folder) => folder.kind === "uiComponent")?.variants?.map((variant) => variant.id)).toEqual(["container", "folder", "form", "text", "expression", "image", "button", "link", "input", "list", "if"]);
-    // They belong to a Design System: a project with screens, or with a server, has no folder of them to change.
-    for (const kind of ["frontend", "fullstack", "backend"] as const) expect(foldersFor("interface", kind).some((folder) => folder.kind === "uiComponent")).toBe(false);
+    // Frontend and full-stack projects include built-in UI Components; backend does not.
+    for (const kind of ["frontend", "fullstack"] as const) expect(foldersFor("interface", kind).some((folder) => folder.kind === "uiComponent")).toBe(true);
+    expect(foldersFor("interface", "backend").some((folder) => folder.kind === "uiComponent")).toBe(false);
   });
 
-  it("starts as one for each kind of widget in a Design System, so the toolbox of its projects has something to offer, and nowhere else", () => {
+  it("starts as one for each kind of widget in UI projects, and nowhere else", () => {
     const design = createProject({ name: "Brand", description: "", kind: "design", stackId: "tailwind", colorId: "blue" });
     expect(design.elements.filter((element) => element.kind === "uiComponent").map((element) => (element as UiComponentElement).widget)).toEqual(COMPONENT_BASES);
     expect(COMPONENT_BASES).not.toContain("blockInstance");
-    // A project with screens, or with a server, has none of its own.
-    for (const kind of ["frontend", "fullstack", "backend"] as const) {
-      const other = withDefaultUiComponents(createProject({ name: "App", description: "", kind, stackId: kind === "backend" ? "go" : "react", colorId: "blue" }));
-      expect(other.elements.some((element) => element.kind === "uiComponent")).toBe(false);
+    // Frontend and full-stack projects start with built-in UI Components; backend has none.
+    for (const kind of ["frontend", "fullstack"] as const) {
+      const uiProject = withDefaultUiComponents(createProject({ name: "App", description: "", kind, stackId: "react", colorId: "blue" }));
+      const widgets = new Set(uiProject.elements.filter((element) => element.kind === "uiComponent").map((element) => (element as UiComponentElement).widget));
+      for (const base of COMPONENT_BASES) expect(widgets.has(base)).toBe(true);
+      expect(uiProject.elements.filter((element) => element.kind === "uiComponent" && element.shadcn)).toHaveLength(65);
     }
+    const backend = withDefaultUiComponents(createProject({ name: "Api", description: "", kind: "backend", stackId: "go", colorId: "blue" }));
+    expect(backend.elements.some((element) => element.kind === "uiComponent")).toBe(false);
     // A Design System that has components, even only one, is left as it is.
     const some = { ...design, elements: [...design.elements.filter((element) => element.kind !== "uiComponent"), made()] };
     expect(withDefaultUiComponents(some)).toBe(some);

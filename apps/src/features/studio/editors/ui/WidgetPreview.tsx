@@ -1,5 +1,5 @@
-import { useMemo, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronUp, EllipsisVertical, Copy, Plus, SquareArrowOutUpRight, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, ChevronUp, Copy, EllipsisVertical, Plus, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
@@ -7,7 +7,7 @@ import type { BlockElement, UiElement, Viewport, Widget } from "@/domain/model";
 import type { Scope } from "@/domain/expression";
 import { evaluate } from "@/domain/expression";
 import { designSystemOf, pageVariables, tokensOf } from "@/domain/design-system";
-import { WIDGET_DEFS, classesOf, instanceInput, propsOf } from "@/domain/widgets";
+import { WIDGET_DEFS, classesOf, findWidget, instanceHandler, instanceInput, propsOf } from "@/domain/widgets";
 import { isShown, listRows, previewScope, showValue, withItem } from "@/domain/preview";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
@@ -31,16 +31,25 @@ const TEXT_STYLE: Record<string, string> = {
 /** Only an address that is safe to put in an image: https, a data image, or one on this site. */
 const safeImage = (value: string): boolean => /^(https:\/\/|data:image\/|\/)/i.test(value.trim());
 
+interface RectBox {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
 interface Context {
   project: Project;
   projects: readonly Project[];
   owner: UiElement;
   selectedId: string | null;
+  hoveredId: string | null;
   viewport: Viewport;
   mode: "edit" | "preview";
   editingTextId: string | null;
   canEditContent: boolean;
   select: (id: string) => void;
+  setHovered: (id: string | null) => void;
   selectParent: (id: string) => void;
   duplicate: (id: string) => void;
   remove: (id: string) => void;
@@ -54,53 +63,66 @@ interface Context {
   place: (data: DataTransfer, parentId: string | null, index: number) => void;
   dropTarget: string | null;
   setDropTarget: (id: string | null) => void;
-  run: (actionId: string | undefined) => void;
-  open: (elementId: string | undefined) => void;
+  run: (actionId: string | undefined, blockHandlers?: Record<string, string>) => void;
+  open: (elementId: string | undefined, inputs?: Record<string, unknown>) => void;
+  changeInput: (variableExpr: string | undefined, value: string, inputType?: string) => void;
+  blockHandlers?: Record<string, string>;
 }
 
-function Frame({ widget, scope, ctx, children }: { widget: Widget; scope: Scope; ctx: Context; children: ReactNode }) {
-  const shown = isShown(widget.props.visible, scope);
-  if (!shown && ctx.mode === "preview") return null;
-  // Running, a widget is drawn with nothing around it, so its classes lay it out exactly.
-  if (ctx.mode === "preview") return <>{children}</>;
-  return (
-    <div
-      data-widget={widget.type}
-      draggable={ctx.mode === "edit" && ctx.canEditContent && ctx.editingTextId !== widget.id}
-      onDragStart={(event) => {
-        // Only the widget under the pointer is picked up, not the ones around it.
-        event.stopPropagation();
-        event.dataTransfer.setData(WIDGET_MOVE_TYPE, widget.id);
-        event.dataTransfer.effectAllowed = "move";
-      }}
-      onClick={(event) => {
-        if (ctx.mode === "preview") return;
-        event.stopPropagation();
-        if (ctx.editingTextId && ctx.editingTextId !== widget.id) ctx.finishEditingText();
-        ctx.select(widget.id);
-      }}
-      title={shown ? undefined : "Hidden when the page runs: its Visible expression is false."}
-      className={cn("relative outline-offset-1", ctx.mode === "edit" && "cursor-pointer hover:outline hover:outline-1 hover:outline-ring/60", ctx.mode === "edit" && ctx.selectedId === widget.id && "outline outline-2 outline-primary", !shown && "opacity-40")}
-    >
-      {children}
-      {ctx.mode === "edit" && ctx.selectedId === widget.id && (
-        <div role="toolbar" aria-label={`${widget.name} toolbar`} className="absolute bottom-full left-0 mb-1 z-20 flex items-center rounded-md border bg-background p-0.5 shadow-sm" onClick={(event) => event.stopPropagation()}>
-          <Button type="button" variant="ghost" size="icon-xs" aria-label={`Select parent of ${widget.name}`} onClick={() => ctx.selectParent(widget.id)}><ChevronUp className="size-3.5" /></Button>
-          <Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${widget.name} up`} onClick={() => ctx.nudge(widget.id, -1)}><ArrowUp className="size-3.5" /></Button>
-          <Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${widget.name} down`} onClick={() => ctx.nudge(widget.id, 1)}><ArrowDown className="size-3.5" /></Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon-xs" aria-label="Block options"><EllipsisVertical className="size-3.5" /></Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem aria-label={`Duplicate ${widget.name}`} onSelect={() => ctx.duplicate(widget.id)}><Copy className="size-4" /> Duplicate</DropdownMenuItem>
-              <DropdownMenuItem variant="destructive" aria-label={`Delete ${widget.name}`} onSelect={() => ctx.remove(widget.id)}><Trash2 className="size-4" /> Delete</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      )}
-    </div>
-  );
+/**
+ * Interactive edit-mode props applied directly to a widget's own root DOM element (zero wrapper divs),
+ * so CSS Grid/Flexbox parents keep 100% identical geometry between Edit and Preview modes.
+ */
+function editAttrs(widget: Widget, parentId: string | null, index: number, ctx: Context, shown: boolean) {
+  if (ctx.mode !== "edit" || !ctx.canEditContent) return {};
+  const isSelected = ctx.selectedId === widget.id;
+  const isHovered = ctx.hoveredId === widget.id && !isSelected;
+  const isDrop = ctx.dropTarget === widget.id;
+  return {
+    "data-widget": widget.type,
+    "data-widget-id": widget.id,
+    draggable: ctx.editingTextId !== widget.id,
+    title: shown ? undefined : "Hidden when the page runs: its Visible expression is false.",
+    onDragStart: (event: DragEvent) => {
+      event.stopPropagation();
+      event.dataTransfer.setData(WIDGET_MOVE_TYPE, widget.id);
+      event.dataTransfer.effectAllowed = "move";
+    },
+    onDragOver: (event: DragEvent) => {
+      if (!isWidgetDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      ctx.setDropTarget(widget.id);
+    },
+    onDrop: (event: DragEvent) => {
+      if (!isWidgetDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      ctx.setDropTarget(null);
+      if (WIDGET_DEFS[widget.type].container) ctx.place(event.dataTransfer, widget.id, widget.children.length);
+      else ctx.place(event.dataTransfer, parentId, index + 1);
+    },
+    onMouseEnter: (event: MouseEvent) => {
+      event.stopPropagation();
+      ctx.setHovered(widget.id);
+    },
+    onMouseLeave: (event: MouseEvent) => {
+      event.stopPropagation();
+      if (ctx.hoveredId === widget.id) ctx.setHovered(null);
+    },
+    onClick: (event: MouseEvent) => {
+      event.stopPropagation();
+      if (ctx.editingTextId && ctx.editingTextId !== widget.id) ctx.finishEditingText();
+      ctx.select(widget.id);
+    },
+    editClass: cn(
+      "cursor-pointer transition-[outline-color] duration-100",
+      isSelected && "outline-2 outline-blue-600 -outline-offset-2",
+      !isSelected && isHovered && "outline-1 outline-blue-500/75 -outline-offset-1",
+      isDrop && "outline-2 outline-dashed outline-blue-500 -outline-offset-2",
+      !shown && "opacity-40",
+    ),
+  };
 }
 
 function Value({ expression, scope, className, style }: { expression: string; scope: Scope; className?: string; style?: CSSProperties }) {
@@ -135,28 +157,8 @@ function InlineTextEditor({ widget, ctx }: { widget: Widget; ctx: Context }) {
           event.currentTarget.blur();
         }
       }}
-      className={cn("w-full resize-y rounded-sm border border-primary/40 bg-background px-1 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring", style)}
+      className={cn("w-full resize-y rounded-sm border border-blue-500/60 bg-background px-1.5 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-blue-500", style)}
     />
-  );
-}
-
-function InsertPoint({ ctx, parentId, index, first = false }: { ctx: Context; parentId: string | null; index: number; first?: boolean }) {
-  if (ctx.mode !== "edit" || !ctx.canEditContent) return null;
-  return (
-    <div className="group/insert relative z-10 h-0">
-      <span className="absolute inset-x-0 top-0 h-px bg-primary opacity-0 group-hover/insert:opacity-100 group-focus-within/insert:opacity-100" />
-      <Button
-        type="button"
-        variant="ghost"
-        size="xs"
-        aria-label={first ? "Add first block" : "Add block here"}
-        onClick={() => ctx.insertAt(parentId, index)}
-        className="absolute -top-2 right-0 size-5 p-0 bg-background text-muted-foreground opacity-0 focus-visible:opacity-100 group-hover/insert:opacity-100"
-      >
-        <Plus className="size-3.5" />
-        <span className="sr-only">Add block</span>
-      </Button>
-    </div>
   );
 }
 
@@ -166,9 +168,7 @@ function WidgetList({
   scope,
   ctx,
   depth,
-  allowInsert = true,
   gap = "16px",
-  contents = false,
   bare = false,
 }: {
   widgets: Widget[];
@@ -176,180 +176,240 @@ function WidgetList({
   scope: Scope;
   ctx: Context;
   depth: number;
-  allowInsert?: boolean;
   gap?: string;
-  contents?: boolean;
-  /** Draw the widgets with nothing around them, as when they are laid out by the classes of what holds them. */
   bare?: boolean;
 }) {
-  if (bare) return <>{widgets.map((widget) => <Node key={widget.id} widget={widget} scope={scope} ctx={ctx} depth={depth} />)}</>;
-  if (widgets.length === 0) {
-    return ctx.mode === "edit" && allowInsert && ctx.canEditContent
-      ? <InsertPoint ctx={ctx} parentId={parentId} index={0} first />
-      : <Empty>No blocks yet</Empty>;
+  if (bare) {
+    return (
+      <>
+        {widgets.map((widget, index) => (
+          <Node key={widget.id} widget={widget} parentId={parentId} index={index} scope={scope} ctx={ctx} depth={depth} />
+        ))}
+      </>
+    );
   }
-  // A widget dropped on a container goes in at its end; dropped on any other, it goes in just after it.
-  const droppable = ctx.mode === "edit" && ctx.canEditContent && allowInsert;
-  const dropProps = (widget: Widget, index: number) =>
-    !droppable
-      ? {}
-      : {
-          onDragOver: (event: DragEvent) => {
-            if (!isWidgetDrag(event.dataTransfer)) return;
-            event.preventDefault();
-            event.stopPropagation();
-            ctx.setDropTarget(widget.id);
-          },
-          onDrop: (event: DragEvent) => {
-            if (!isWidgetDrag(event.dataTransfer)) return;
-            event.preventDefault();
-            event.stopPropagation();
-            ctx.setDropTarget(null);
-            if (WIDGET_DEFS[widget.type].container) ctx.place(event.dataTransfer, widget.id, widget.children.length);
-            else ctx.place(event.dataTransfer, parentId, index + 1);
-          },
-        };
+  if (widgets.length === 0) {
+    return ctx.mode === "edit" && ctx.canEditContent ? (
+      <div className="flex min-h-24 items-center justify-center rounded-lg border border-dashed border-zinc-300 p-4">
+        <Button type="button" variant="outline" size="sm" aria-label="Add first block" onClick={() => ctx.insertAt(parentId, 0)}>
+          <Plus className="size-3.5" /> Add block
+        </Button>
+      </div>
+    ) : (
+      <Empty>No blocks yet</Empty>
+    );
+  }
   return (
-    <div className={contents ? "contents" : "grid"} style={contents ? undefined : { gap }}>
+    <div className="grid" style={{ gap }}>
       {widgets.map((widget, index) => (
-        <div key={widget.id} {...dropProps(widget, index)} className={cn(ctx.dropTarget === widget.id && "rounded-sm outline outline-2 outline-dashed outline-primary")}>
-          {allowInsert && <InsertPoint ctx={ctx} parentId={parentId} index={index} first={index === 0} />}
-          <Node widget={widget} scope={scope} ctx={ctx} depth={depth} />
-          {allowInsert && index === widgets.length - 1 && <InsertPoint ctx={ctx} parentId={parentId} index={index + 1} />}
-        </div>
+        <Node key={widget.id} widget={widget} parentId={parentId} index={index} scope={scope} ctx={ctx} depth={depth} />
       ))}
     </div>
   );
 }
 
-function Node({ widget, scope, ctx, depth }: { widget: Widget; scope: Scope; ctx: Context; depth: number }) {
+function Node({
+  widget,
+  parentId,
+  index,
+  scope,
+  ctx,
+  depth,
+}: {
+  widget: Widget;
+  parentId: string | null;
+  index: number;
+  scope: Scope;
+  ctx: Context;
+  depth: number;
+}) {
   // A folder is only for the List View: it draws what it holds, with nothing of its own around it.
   if (widget.type === "folder") {
     if (widget.children.length === 0 && ctx.mode === "preview") return null;
-    return <WidgetList widgets={widget.children} parentId={widget.id} scope={scope} ctx={ctx} depth={depth} contents />;
+    return <WidgetList widgets={widget.children} parentId={widget.id} scope={scope} ctx={ctx} depth={depth} bare />;
   }
-  // A use of a UI Component has the component's settings besides its own.
+  const shown = isShown(widget.props.visible, scope);
+  if (!shown && ctx.mode === "preview") return null;
+
   const p = propsOf(widget, ctx.project.elements);
-  // How a widget looks is its Tailwind classes and nothing else, whichever way they were set.
   const cls = withPrefix(classesOf(widget, ctx.project, tailwindTheme));
-  // Running, a widget has nothing around it, so what holds it lays it out exactly as its classes say.
-  const children = (inner: Scope = scope, allowInsert = true) => <WidgetList widgets={widget.children} parentId={widget.id} scope={inner} ctx={ctx} depth={depth} allowInsert={allowInsert} contents bare={ctx.mode === "preview"} />;
-  let body: ReactNode;
+  const ea = editAttrs(widget, parentId, index, ctx, shown);
+  const { editClass, ...domEditProps } = ea;
+  const fullCls = cn(cls, editClass);
+  const children = (inner: Scope = scope) => (
+    <WidgetList widgets={widget.children} parentId={widget.id} scope={inner} ctx={ctx} depth={depth} bare />
+  );
+
   switch (widget.type) {
     case "container":
-      body = <div className={cls}>{children()}</div>;
-      break;
+      return (
+        <div {...domEditProps} className={fullCls}>
+          {children()}
+        </div>
+      );
     case "form":
-      body = (
+      return (
         <form
-          className={cls}
+          {...domEditProps}
+          className={fullCls}
           onSubmit={(event) => {
             event.preventDefault();
-            ctx.run(p.onSubmit);
+            if (ctx.mode === "preview") ctx.run(p.onSubmit, ctx.blockHandlers);
           }}
         >
           {children()}
         </form>
       );
-      break;
     case "text":
-      body = ctx.mode === "edit" && ctx.canEditContent && ctx.editingTextId === widget.id ? (
-        <InlineTextEditor widget={widget} ctx={ctx} />
-      ) : (
-        <p className={cls} onClick={() => ctx.mode === "edit" && ctx.canEditContent && ctx.startEditingText(widget.id)}>
+      if (ctx.mode === "edit" && ctx.canEditContent && ctx.editingTextId === widget.id) {
+        return <InlineTextEditor widget={widget} ctx={ctx} />;
+      }
+      return (
+        <p
+          {...domEditProps}
+          className={fullCls}
+          onDoubleClick={(event) => {
+            if (ctx.mode === "edit" && ctx.canEditContent) {
+              event.stopPropagation();
+              ctx.startEditingText(widget.id);
+            }
+          }}
+        >
           {p.text}
         </p>
       );
-      break;
     case "expression":
-      body = p.value ? <Value expression={p.value} scope={scope} className={cls} /> : <Empty>Expression</Empty>;
-      break;
-    case "image": {
-      const src = showValue(p.src ?? "", scope);
-      body = src.text && !src.failed && safeImage(src.text) ? <img src={src.text} alt={p.alt ?? ""} className={cls} /> : <Empty>{src.text && !src.failed ? "Image (only https and data images are drawn)" : "Image"}</Empty>;
-      break;
-    }
-    case "button":
-      body = (
-        <button
-          type="button"
-          className={cls}
-          disabled={!isShown(p.enabled, scope)}
-          onClick={(event) => {
-            if (ctx.mode === "preview") {
-              event.stopPropagation();
-              ctx.run(p.onClick);
-            }
-          }}
-        >
-          {p.label}
-        </button>
-      );
-      break;
-    case "link":
-      body = (
-        <button
-          type="button"
-          className={cls}
-          onClick={(event) => {
-            if (ctx.mode === "preview") {
-              event.stopPropagation();
-              ctx.open(p.screenId);
-            }
-          }}
-        >
-          {p.label}
-        </button>
-      );
-      break;
-    case "input":
-      body = (
-        <div className="grid gap-1.5">
-          <Label>{p.label}{p.required === "true" && <span className="text-destructive"> *</span>}</Label>
-          <input readOnly tabIndex={-1} type={p.inputType || "text"} placeholder={p.placeholder} value={showValue(p.variable ?? "", scope).text} className={cls} />
+      return p.value ? (
+        <span {...domEditProps} className={fullCls}>
+          <Value expression={p.value} scope={scope} />
+        </span>
+      ) : (
+        <div {...domEditProps} className={cn("rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground", editClass)}>
+          Expression
         </div>
       );
-      break;
+    case "image": {
+      const src = showValue(p.src ?? "", scope);
+      return src.text && !src.failed && safeImage(src.text) ? (
+        <img {...domEditProps} src={src.text} alt={p.alt ?? ""} className={fullCls} />
+      ) : (
+        <div {...domEditProps} className={cn("rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground", editClass)}>
+          {src.text && !src.failed ? "Image (only https and data images are drawn)" : "Image"}
+        </div>
+      );
+    }
+    case "button":
+      return (
+        <button
+          {...domEditProps}
+          type="button"
+          className={fullCls}
+          disabled={ctx.mode === "preview" && !isShown(p.enabled, scope)}
+          onClick={(event) => {
+            if (ctx.mode === "edit" && ctx.canEditContent) {
+              domEditProps.onClick?.(event);
+              return;
+            }
+            event.stopPropagation();
+            ctx.run(p.onClick, ctx.blockHandlers);
+          }}
+        >
+          {p.label}
+        </button>
+      );
+    case "link":
+      return (
+        <button
+          {...domEditProps}
+          type="button"
+          className={fullCls}
+          onClick={(event) => {
+            if (ctx.mode === "edit" && ctx.canEditContent) {
+              domEditProps.onClick?.(event);
+              return;
+            }
+            event.stopPropagation();
+            const targetScreen = ctx.project.elements.find((entry) => entry.kind === "screen" && entry.id === p.screenId);
+            const passedInputs: Record<string, unknown> = {};
+            if (targetScreen?.kind === "screen") {
+              for (const input of targetScreen.inputs) {
+                const expr = (p[instanceInput(input)] ?? "").trim();
+                if (!expr) continue;
+                try {
+                  passedInputs[input.name] = evaluate(expr, scope);
+                } catch {
+                  // Ignore unevaluated link param in preview.
+                }
+              }
+            }
+            ctx.open(p.screenId, passedInputs);
+          }}
+        >
+          {p.label}
+        </button>
+      );
+    case "input":
+      return (
+        <div {...domEditProps} className={cn("grid gap-1.5", editClass)}>
+          <Label>
+            {p.label}
+            {p.required === "true" && <span className="text-destructive"> *</span>}
+          </Label>
+          <input
+            readOnly={ctx.mode !== "preview"}
+            tabIndex={ctx.mode === "preview" ? 0 : -1}
+            type={p.inputType || "text"}
+            placeholder={p.placeholder}
+            value={showValue(p.variable ?? "", scope).text}
+            onChange={(event) => {
+              if (ctx.mode === "preview") ctx.changeInput(p.variable, event.target.value, p.inputType);
+            }}
+            className={cls}
+          />
+        </div>
+      );
     case "list": {
       const { rows, sample } = listRows(ctx.project, ctx.owner, p.source ?? "", scope, ctx.projects);
-      body = (
-        <div className={cls}>
-          {rows.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{p.emptyText || "Nothing to show."}</p>
+      const displayRows = ctx.mode === "preview" && sample ? [] : rows;
+      return (
+        <div {...domEditProps} className={fullCls}>
+          {displayRows.length === 0 ? (
+            <p className="px-4 py-3 text-sm text-muted-foreground">{p.emptyText || "Nothing to show."}</p>
           ) : (
-            rows.map((row, index) => (
-              <div key={index} className="contents">
-                {sample && ctx.mode === "edit" && <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Sample row</span>}
-                {children(withItem(scope, row, index), index === 0)}
+            displayRows.map((row, rowIndex) => (
+              <div key={rowIndex} className="contents">
+                {children(withItem(scope, row, rowIndex))}
               </div>
             ))
           )}
         </div>
       );
-      break;
     }
     case "if": {
       const holds = isShown(p.condition, scope);
       if (!holds && ctx.mode === "preview") return null;
-      body = (
-        <div className={cn(ctx.mode === "edit" && "rounded-md border border-dashed", cls)}>
-          {ctx.mode === "edit" && <span className="mb-1 block text-[10px] tracking-wide text-muted-foreground uppercase">If {holds ? "holds" : "does not hold: not shown"}</span>}
+      return (
+        <div {...domEditProps} className={cn("contents", editClass)}>
           {children()}
         </div>
       );
-      break;
     }
     case "blockInstance": {
       const block = ctx.project.elements.find((element): element is BlockElement => element.kind === "block" && element.id === p.blockId);
       if (!block) {
-        body = <Empty>Choose a block</Empty>;
-        break;
+        return (
+          <div {...domEditProps} className={cn("rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground", editClass)}>
+            Choose a block
+          </div>
+        );
       }
       if (depth >= MAX_DEPTH) {
-        body = <Empty>Too many blocks inside blocks to draw</Empty>;
-        break;
+        return (
+          <div {...domEditProps} className={cn("rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground", editClass)}>
+            Too many blocks inside blocks to draw
+          </div>
+        );
       }
-      // The block draws with its own variables, and the inputs it was given in place of its own.
       const own = new Map(previewScope(ctx.project, block, ctx.projects));
       for (const input of block.inputs) {
         const expression = (p[instanceInput(input)] ?? "").trim();
@@ -360,35 +420,174 @@ function Node({ widget, scope, ctx, depth }: { widget: Widget; scope: Scope; ctx
           // An input that cannot be worked out keeps the block's own default.
         }
       }
-      body = (
-        <div className={cn(ctx.mode === "edit" && "rounded-md border border-dashed", cls)}>
-          {ctx.mode === "edit" && <span className="mb-1 block text-[10px] tracking-wide text-muted-foreground uppercase">Block · {block.name}</span>}
-          <div className="grid gap-3" style={styleForViewport(effectiveStyle(ctx.project, undefined, block.style), ctx.viewport)}>
-            <WidgetList
-              widgets={block.widgets}
-              parentId={null}
-              scope={own}
-              ctx={{ ...ctx, owner: block, selectedId: null, canEditContent: false, insertAt: () => {}, select: () => ctx.select(widget.id) }}
-              depth={depth + 1}
-              allowInsert={false}
-              gap={String(styleForViewport(effectiveStyle(ctx.project, undefined, block.style), ctx.viewport).gap ?? "16px")}
-            />
-            {ctx.mode === "edit" && ctx.selectedId === widget.id && (
-              <Button type="button" variant="outline" size="xs" onClick={(event) => { event.stopPropagation(); ctx.open(block.id); }}>
-                <SquareArrowOutUpRight className="size-3.5" /> Edit source
-              </Button>
-            )}
-          </div>
+      const blockHandlers: Record<string, string> = {};
+      for (const event of block.events) {
+        const handlerId = p[instanceHandler(event.id)];
+        if (handlerId) blockHandlers[event.id] = handlerId;
+      }
+      const innerCtx: Context = {
+        ...ctx,
+        owner: block,
+        selectedId: null,
+        hoveredId: null,
+        canEditContent: false,
+        blockHandlers,
+        insertAt: () => {},
+        select: () => ctx.select(widget.id),
+      };
+      return (
+        <div
+          {...domEditProps}
+          className={cn(block.widgets.length === 1 && !cls ? "contents" : cls, editClass)}
+        >
+          <WidgetList widgets={block.widgets} parentId={null} scope={own} ctx={innerCtx} depth={depth + 1} bare />
         </div>
       );
-      break;
     }
   }
-  return <Frame widget={widget} scope={scope} ctx={ctx}>{body}</Frame>;
 }
 
 function Empty({ children }: { children: ReactNode }) {
   return <div className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">{children}</div>;
+}
+
+/**
+ * Floating Figma/WordPress-style selection chrome rendered in an overlay above the canvas
+ * so it never shifts or breaks CSS Grid / Flexbox layout inside the page.
+ */
+function SelectionOverlay({
+  canvasRef,
+  owner,
+  selectedWidget,
+  hoveredWidget,
+  onSelectParent,
+  onNudge,
+  onInsertAt,
+  onDuplicate,
+  onRemove,
+  onOpenBlock,
+}: {
+  canvasRef: React.RefObject<HTMLDivElement | null>;
+  owner: UiElement;
+  selectedWidget: Widget | undefined;
+  hoveredWidget: Widget | undefined;
+  onSelectParent: (id: string) => void;
+  onNudge: (id: string, by: -1 | 1) => void;
+  onInsertAt: (parentId: string | null, index: number) => void;
+  onDuplicate: (id: string) => void;
+  onRemove: (id: string) => void;
+  onOpenBlock: (blockId: string) => void;
+}) {
+  const [selectedRect, setSelectedRect] = useState<RectBox | null>(null);
+  const [hoveredRect, setHoveredRect] = useState<RectBox | null>(null);
+
+  const measure = useCallback(
+    (widgetId: string | null): RectBox | null => {
+      const container = canvasRef.current;
+      if (!container || !widgetId) return null;
+      const el = container.querySelector<HTMLElement>(`[data-widget-id="${CSS.escape(widgetId)}"]`);
+      if (!el) return null;
+      // If `display: contents` is used, fall back to its first rendered child for bounding box.
+      const target = getComputedStyle(el).display === "contents" && el.firstElementChild instanceof HTMLElement ? el.firstElementChild : el;
+      const cr = container.getBoundingClientRect();
+      const er = target.getBoundingClientRect();
+      if (er.width === 0 && er.height === 0) return null;
+      return {
+        top: er.top - cr.top + container.scrollTop,
+        left: er.left - cr.left + container.scrollLeft,
+        width: er.width,
+        height: er.height,
+      };
+    },
+    [canvasRef],
+  );
+
+  const refresh = useCallback(() => {
+    setSelectedRect(measure(selectedWidget?.id ?? null));
+    setHoveredRect(hoveredWidget && hoveredWidget.id !== selectedWidget?.id ? measure(hoveredWidget.id) : null);
+  }, [hoveredWidget, measure, selectedWidget]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(refresh);
+    const container = canvasRef.current;
+    if (!container) return () => cancelAnimationFrame(raf);
+    const ro = new ResizeObserver(() => refresh());
+    ro.observe(container);
+    container.addEventListener("scroll", refresh, { passive: true });
+    window.addEventListener("resize", refresh);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      container.removeEventListener("scroll", refresh);
+      window.removeEventListener("resize", refresh);
+    };
+  }, [canvasRef, owner, refresh]);
+
+  const placeToolbarBelow = selectedRect ? selectedRect.top < 40 : false;
+  const insertParentId = selectedWidget && WIDGET_DEFS[selectedWidget.type].container ? selectedWidget.id : null;
+  const insertIndex = selectedWidget && WIDGET_DEFS[selectedWidget.type].container ? selectedWidget.children.length : owner.widgets.length;
+
+  return (
+    <div className="pointer-events-none absolute inset-0 z-30">
+      {hoveredRect && hoveredWidget && (
+        <div
+          style={{ top: Math.max(4, hoveredRect.top - 20), left: hoveredRect.left }}
+          className="absolute rounded bg-blue-600/90 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-xs"
+        >
+          {hoveredWidget.name}
+        </div>
+      )}
+      {selectedRect && selectedWidget && (
+        <div
+          role="toolbar"
+          aria-label={`${selectedWidget.name} toolbar`}
+          style={{
+            top: placeToolbarBelow ? selectedRect.top + selectedRect.height + 6 : Math.max(6, selectedRect.top - 34),
+            left: Math.max(8, selectedRect.left),
+          }}
+          className="pointer-events-auto absolute flex items-center gap-0.5 rounded-md border border-blue-600/25 bg-background/95 px-1 py-0.5 shadow-md backdrop-blur-xs"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <span className="max-w-36 truncate px-1.5 text-[11px] font-medium text-blue-600">
+            {selectedWidget.name}
+          </span>
+          <span className="mx-0.5 h-3.5 w-px bg-border" />
+          <Button type="button" variant="ghost" size="icon-xs" title="Select parent" aria-label={`Select parent of ${selectedWidget.name}`} onClick={() => onSelectParent(selectedWidget.id)}>
+            <ChevronUp className="size-3.5" />
+          </Button>
+          <Button type="button" variant="ghost" size="icon-xs" title="Move up" aria-label={`Move ${selectedWidget.name} up`} onClick={() => onNudge(selectedWidget.id, -1)}>
+            <ArrowUp className="size-3.5" />
+          </Button>
+          <Button type="button" variant="ghost" size="icon-xs" title="Move down" aria-label={`Move ${selectedWidget.name} down`} onClick={() => onNudge(selectedWidget.id, 1)}>
+            <ArrowDown className="size-3.5" />
+          </Button>
+          <Button type="button" variant="ghost" size="icon-xs" title="Insert widget" aria-label={`Insert into ${selectedWidget.name}`} onClick={() => onInsertAt(insertParentId, insertIndex)}>
+            <Plus className="size-3.5" />
+          </Button>
+          {selectedWidget.type === "blockInstance" && selectedWidget.props.blockId && (
+            <Button type="button" variant="ghost" size="icon-xs" title="Edit source block" aria-label={`Edit source of ${selectedWidget.name}`} onClick={() => onOpenBlock(selectedWidget.props.blockId)}>
+              <SquareArrowOutUpRight className="size-3.5" />
+            </Button>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="icon-xs" aria-label="Block options">
+                <EllipsisVertical className="size-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem aria-label={`Duplicate ${selectedWidget.name}`} onSelect={() => onDuplicate(selectedWidget.id)}>
+                <Copy className="size-4" /> Duplicate
+              </DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" aria-label={`Delete ${selectedWidget.name}`} onSelect={() => onRemove(selectedWidget.id)}>
+                <Trash2 className="size-4" /> Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -411,6 +610,12 @@ export function WidgetPreview({
   onFinishEditingText,
   onInsertAt,
   onPlace,
+  previewState,
+  previewTick = 0,
+  frameless = false,
+  onPreviewInputChange,
+  onPreviewNavigate,
+  onPreviewRunAction,
 }: {
   project: Project;
   owner: UiElement;
@@ -427,24 +632,54 @@ export function WidgetPreview({
   onFinishEditingText: () => void;
   onInsertAt: (parentId: string | null, index: number) => void;
   onPlace: (data: DataTransfer, parentId: string | null, index: number) => void;
+  previewState?: Map<string, unknown>;
+  previewTick?: number;
+  frameless?: boolean;
+  onPreviewInputChange?: (variableExpr: string, value: string, inputType?: string) => void;
+  onPreviewNavigate?: (screenId: string, inputs?: Record<string, unknown>) => void;
+  onPreviewRunAction?: (actionId: string | undefined, blockHandlers?: Record<string, string>) => void;
 }) {
+  const canvasRef = useRef<HTMLDivElement | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const projects = useProjectsStore((state) => state.projects);
   const selectedId = useStudioStore((state) => state.selectedNodeId);
   const select = useStudioStore((state) => state.selectNode);
   const openElement = useStudioStore((state) => state.openElement);
   const running = useStudioStore((state) => state.debugRunning);
-  const scope = useMemo(() => previewScope(project, owner, projects), [project, owner, projects]);
+  const scope = useMemo(() => {
+    const base = new Map(previewScope(project, owner, projects));
+    if (mode === "preview" && previewState) {
+      const vars = [
+        ...owner.inputs,
+        ...owner.locals,
+        ...project.elements.filter((entry) => entry.kind === "clientVariable" || entry.kind === "sessionVariable"),
+      ];
+      for (const v of vars) {
+        if (previewState.has(v.id)) base.set(v.name, previewState.get(v.id));
+      }
+    }
+    return base;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, owner, projects, mode, previewState, previewTick]);
+  const selectedWidget = useMemo(() => (selectedId ? findWidget(owner.widgets, selectedId) : undefined), [owner.widgets, selectedId]);
+  const hoveredWidget = useMemo(() => (hoveredId ? findWidget(owner.widgets, hoveredId) : undefined), [hoveredId, owner.widgets]);
+
   const ctx: Context = {
     project,
     projects,
     owner,
     selectedId,
+    hoveredId,
     viewport,
     mode,
     editingTextId,
     canEditContent: true,
-    select: id => { select(id); useStudioStore.getState().setTreePanel("widgets"); },
+    select: (id) => {
+      select(id);
+      useStudioStore.getState().setTreePanel("widgets");
+    },
+    setHovered: setHoveredId,
     selectParent: onSelectParent,
     duplicate: onDuplicate,
     remove: onRemove,
@@ -457,24 +692,43 @@ export function WidgetPreview({
     place: onPlace,
     dropTarget,
     setDropTarget,
-    run: (actionId) => {
+    run: (actionId, blockHandlers) => {
+      if (mode === "preview" && onPreviewRunAction) {
+        onPreviewRunAction(actionId, blockHandlers);
+        return;
+      }
       const action = project.elements.find((element) => element.kind === "clientAction" && element.id === actionId);
       if (action?.kind === "clientAction" && !running) void startRun(project, action);
     },
-    open: (elementId) => {
+    open: (elementId, inputs) => {
+      if (mode === "preview" && onPreviewNavigate && elementId) {
+        onPreviewNavigate(elementId, inputs);
+        return;
+      }
       if (elementId) openElement(elementId);
+    },
+    changeInput: (variableExpr, value, inputType) => {
+      if (mode === "preview" && onPreviewInputChange && variableExpr) {
+        onPreviewInputChange(variableExpr, value, inputType);
+      }
     },
   };
   const viewportSize = VIEWPORTS.find((entry) => entry.id === viewport)?.width ?? 1200;
   const rootStyles = styleForViewport(effectiveStyle(project, undefined, owner.style), viewport);
   const design = project.design;
   // The page is drawn in the Design System's colors, fonts and widths, set on the page so the studio around it keeps its own.
-  const system = project.kind === "design" ? project : designSystemOf(project, projects);
-  const tokens = tokensOf(system);
+  const tokens = tokensOf(designSystemOf(project, projects)) ?? tokensOf(project);
   const page = pageVariables(tokens);
+  const isFrameless = frameless && mode === "preview";
   return (
     <div
-      className={cn("min-h-0 flex-1 overflow-auto bg-muted/30", mode==="edit" && "py-10")}
+      ref={canvasRef}
+      className={cn(
+        "relative min-h-0 flex-1 overflow-auto",
+        isFrameless ? "min-h-screen w-full bg-background" : "bg-zinc-100/80 dark:bg-zinc-900/60",
+        mode === "edit" && "p-6",
+      )}
+      onMouseLeave={() => setHoveredId(null)}
       onDragOver={(event) => {
         if (mode === "edit" && isWidgetDrag(event.dataTransfer)) event.preventDefault();
       }}
@@ -487,18 +741,59 @@ export function WidgetPreview({
         setDropTarget(null);
         onPlace(event.dataTransfer, null, owner.widgets.length);
       }}
-      onClick={(event) => { if (mode === "edit" && !(event.target as HTMLElement).closest("[data-widget]")) { onSelectRoot(); onFinishEditingText(); } }}>
-      <div data-canvas={viewport} className="mx-auto min-h-full bg-background" style={{ width: `${viewportSize}px`, maxWidth: "100%", minHeight: "100%", "--ma-content-width": design?.contentWidth ?? "720px", "--ma-wide-width": design?.wideWidth ?? "1200px", ...page, ...(tokens ? { fontFamily: tokens.fonts.sans, backgroundColor: tokens.colors.background, color: tokens.colors.foreground } : {}) } as CSSProperties}>
-        <div className={cn("mx-auto min-h-full", owner.widgets.length === 0 && "grid place-content-center")} style={{ width: rootStyles.width ?? "100%", maxWidth: rootStyles.maxWidth ?? tokens?.wideWidth ?? design?.wideWidth ?? "1200px", marginInline: "auto", ...rootStyles }}>
-        {owner.widgets.length === 0 ? (
-          <div className="grid min-h-52 place-content-center gap-2 text-center">
-            {mode === "edit" && <Button type="button" variant="outline" onClick={() => onInsertAt(null, 0)}><Plus /> Add block</Button>}
-          </div>
-        ) : (
-          <WidgetList widgets={owner.widgets} parentId={null} scope={scope} ctx={ctx} depth={0} gap={String(rootStyles.gap ?? "16px")} />
-        )}
+      onClick={(event) => {
+        if (mode === "edit" && !(event.target as HTMLElement).closest("[data-widget]")) {
+          onSelectRoot();
+          onFinishEditingText();
+        }
+      }}
+    >
+      <div
+        data-canvas={viewport}
+        className={cn(isFrameless ? "min-h-screen w-full bg-background" : "mx-auto min-h-full bg-background", mode === "edit" && "rounded-lg border border-zinc-200/90 shadow-xs dark:border-zinc-800")}
+        style={
+          {
+            width: isFrameless ? "100%" : `${viewportSize}px`,
+            maxWidth: isFrameless ? "none" : "100%",
+            minHeight: "100%",
+            "--ma-content-width": design?.contentWidth ?? "720px",
+            "--ma-wide-width": design?.wideWidth ?? "1200px",
+            ...page,
+            ...(tokens ? { fontFamily: tokens.fonts.sans, backgroundColor: tokens.colors.background, color: tokens.colors.foreground } : {}),
+          } as CSSProperties
+        }
+      >
+        <div
+          className={cn("mx-auto min-h-full", owner.widgets.length === 0 && "grid place-content-center")}
+          style={{ width: rootStyles.width ?? "100%", maxWidth: isFrameless ? "none" : (rootStyles.maxWidth ?? tokens?.wideWidth ?? design?.wideWidth ?? "1200px"), marginInline: "auto", ...rootStyles }}
+        >
+          {owner.widgets.length === 0 ? (
+            <div className="grid min-h-52 place-content-center gap-2 text-center">
+              {mode === "edit" && (
+                <Button type="button" variant="outline" onClick={() => onInsertAt(null, 0)}>
+                  <Plus /> Add block
+                </Button>
+              )}
+            </div>
+          ) : (
+            <WidgetList widgets={owner.widgets} parentId={null} scope={scope} ctx={ctx} depth={0} gap={String(rootStyles.gap ?? "16px")} />
+          )}
         </div>
       </div>
+      {mode === "edit" && (
+        <SelectionOverlay
+          canvasRef={canvasRef}
+          owner={owner}
+          selectedWidget={selectedWidget}
+          hoveredWidget={hoveredWidget}
+          onSelectParent={onSelectParent}
+          onNudge={onNudge}
+          onInsertAt={onInsertAt}
+          onDuplicate={onDuplicate}
+          onRemove={onRemove}
+          onOpenBlock={(blockId) => openElement(blockId)}
+        />
+      )}
     </div>
   );
 }

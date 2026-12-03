@@ -6,7 +6,7 @@ import { structuresFor } from "./service-imports";
 
 /** What a screen or block can read: its own inputs and variables and the Client Variables, each with the value it starts with. */
 function readable(project: Project, owner: UiElement): (Parameter | VariableElement)[] {
-  return [...owner.inputs, ...owner.locals, ...project.elements.filter((element): element is VariableElement => element.kind === "clientVariable")];
+  return [...owner.inputs, ...owner.locals, ...project.elements.filter((element): element is VariableElement => element.kind === "clientVariable" || element.kind === "sessionVariable")];
 }
 
 /** The values the preview draws with: every name a widget can read, set to its default. */

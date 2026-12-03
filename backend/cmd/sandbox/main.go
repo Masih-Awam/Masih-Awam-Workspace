@@ -74,7 +74,7 @@ func run() error {
 		Handler:           daemon.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      3 * time.Minute,
+		WriteTimeout:      10 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	}
 	ln, err := net.Listen("tcp", env("SANDBOX_ADDR", ":9000"))

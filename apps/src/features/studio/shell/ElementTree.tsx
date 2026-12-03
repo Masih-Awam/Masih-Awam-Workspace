@@ -28,7 +28,6 @@ import {
   type EntityElement,
 } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import { canImportDesignSystem } from "@/domain/design-system";
 import { supportsSchemas } from "@/domain/database";
 import { canImportService } from "@/domain/service-imports";
 import { canImport, importersOfTable } from "@/domain/sharing";
@@ -40,8 +39,8 @@ import { useProjectsStore } from "@/store/projects-store";
 import { dataTabId, useStudioStore } from "@/store/studio-store";
 import { ElementIcon } from "./ElementIcon";
 import { ActionParameters, AddParameterButton, AddParameterMenuItems } from "./ActionParameters";
-import { ImportedDesignSystemFolder } from "./ImportedDesignSystemFolder";
 import { ImportedServicesFolder } from "./ImportedServicesFolder";
+import { UiuxReferencesFolder } from "./UiuxReferencesFolder";
 import { OwnedActions } from "./OwnedActions";
 import { SchemaDiagramsFolder } from "./SchemaDiagramsFolder";
 import { ImportedTablesFolder } from "./ImportedTablesFolder";
@@ -238,7 +237,7 @@ function Folder({
               )}
       </>
     );
-    if (!hasParameters(element)) return <li key={element.id}>{row}</li>;
+    if (project.kind === "uiux" || !hasParameters(element)) return <li key={element.id}>{row}</li>;
     const shown = shownParameters.has(element.id);
     const toggle = () =>
       setShownParameters((current) => {
@@ -505,11 +504,13 @@ export function ElementTreeList({ project, issues }: { project: Project; issues:
               ) : (
                 <Folder project={project} folder={folder} errorIds={errorIds} />
               )}
+              {folder.id === "screens" && (project.kind === "frontend" || project.kind === "fullstack") && (
+                <UiuxReferencesFolder project={project} />
+              )}
               {folder.id === "entities" && canImport("database", project.kind) && (
                 <ImportedTablesFolder project={project} />
               )}
               {folder.id === "client-actions" && canImportService("backend", project.kind) && <ImportedServicesFolder project={project} />}
-              {folder.id === "blocks" && canImportDesignSystem("design", project.kind) && <ImportedDesignSystemFolder project={project} />}
             </Fragment>
           );
         })}

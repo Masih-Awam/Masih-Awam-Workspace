@@ -4,11 +4,15 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  ExternalLink,
   FileCode2,
   Folder,
   FolderOpen,
   FolderTree,
   Loader2,
+  Play,
+  Square,
+  Terminal,
   Wrench,
   XCircle,
 } from "lucide-react";
@@ -19,6 +23,12 @@ import {
   runCodegenApi,
   type CodegenArtifact,
 } from "@/adapters/codegen-api";
+import {
+  getRuntimeStatusApi,
+  startRuntimeApi,
+  stopRuntimeApi,
+  type RuntimeStatus,
+} from "@/adapters/runtime-api";
 import { Button } from "@/components/ui/button";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
@@ -78,6 +88,10 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
   const [artifact, setArtifact] = useState<CodegenArtifact | null>(null);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [collapsedDirs, setCollapsedDirs] = useState<ReadonlySet<string>>(new Set());
+  const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
+  const [runtimeBusy, setRuntimeBusy] = useState(false);
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const [showLogs, setShowLogs] = useState(false);
 
   const fileTree = useMemo(() => buildFileTree(artifact?.files ?? []), [artifact]);
   const syncStatusByPath = useMemo(() => {
@@ -98,10 +112,46 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
     });
   };
 
-  const isNodeBackend = project.kind === "backend" && project.stackId === "nodejs";
+  const supportsCodegen =
+    (project.kind === "backend" && project.stackId === "nodejs") ||
+    (project.kind === "frontend" && project.stackId === "react") ||
+    (project.kind === "uiux" && project.stackId === "html");
 
   useEffect(() => {
-    if (!isNodeBackend) return;
+    if (!supportsCodegen) return;
+    let active = true;
+    const refresh = () => {
+      void getRuntimeStatusApi(project.id).then((st) => {
+        if (active && st) setRuntime(st);
+      });
+    };
+    refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [project.id, supportsCodegen]);
+
+  const toggleServer = useCallback(async () => {
+    if (!supportsCodegen || runtimeBusy) return;
+    setRuntimeBusy(true);
+    setRuntimeError(null);
+    const res = runtime?.running ? await stopRuntimeApi(project.id) : await startRuntimeApi(project.id);
+    if (res.ok) {
+      setRuntime(res.status);
+      if (res.status.error) {
+        setRuntimeError(res.status.error);
+        setShowLogs(true);
+      }
+    } else {
+      setRuntimeError(res.message);
+    }
+    setRuntimeBusy(false);
+  }, [supportsCodegen, project.id, runtime?.running, runtimeBusy]);
+
+  useEffect(() => {
+    if (!supportsCodegen) return;
     let active = true;
     void getLatestCodegenApi(project.id).then((latest) => {
       if (!active || !latest) return;
@@ -111,10 +161,10 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
     return () => {
       active = false;
     };
-  }, [project.id, isNodeBackend]);
+  }, [project.id, supportsCodegen]);
 
   const executeCodegen = useCallback(async () => {
-    if (!isNodeBackend) return;
+    if (!supportsCodegen) return;
     setRunning(true);
     setError(null);
     setNeedsToolchain(false);
@@ -141,15 +191,15 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
         ? prev
         : res.artifact.files[0]?.path ?? null,
     );
-  }, [isNodeBackend, project.id, saveProject]);
+  }, [supportsCodegen, project.id, saveProject]);
 
   useEffect(() => {
-    if (codegenTrigger <= 0 || !isNodeBackend) return;
+    if (codegenTrigger <= 0 || !supportsCodegen) return;
     const timer = setTimeout(() => {
       void executeCodegen();
     }, 0);
     return () => clearTimeout(timer);
-  }, [codegenTrigger, isNodeBackend, executeCodegen]);
+  }, [codegenTrigger, supportsCodegen, executeCodegen]);
 
   const installAndRetry = async () => {
     setInstallingToolchain(true);
@@ -164,7 +214,7 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
     await executeCodegen();
   };
 
-  if (!isNodeBackend) {
+  if (!supportsCodegen) {
     return publishLog.length === 0 ? (
       <p className="p-1 text-muted-foreground">Press 1-Click Publish to validate this project.</p>
     ) : (
@@ -254,6 +304,51 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
           </Button>
         )}
 
+        {supportsCodegen && (
+          <div className="flex items-center gap-1.5">
+            <span
+              data-testid="runtime-status-badge"
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
+                runtime?.running
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
+                  : "border-border bg-muted/50 text-muted-foreground",
+              )}
+            >
+              <span className={cn("size-1.5 rounded-full", runtime?.running ? "bg-emerald-500" : "bg-zinc-400")} />
+              {runtime?.running ? `Running · :${runtime.port}` : "Stopped"}
+            </span>
+            <Button
+              type="button"
+              variant={runtime?.running ? "outline" : "default"}
+              size="xs"
+              disabled={runtimeBusy || (!runtime?.running && !artifact)}
+              onClick={() => void toggleServer()}
+            >
+              {runtimeBusy ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : runtime?.running ? (
+                <Square className="size-3.5" />
+              ) : (
+                <Play className="size-3.5" />
+              )}
+              {runtimeBusy ? (runtime?.running ? "Stopping..." : "Starting...") : runtime?.running ? "Stop Server" : "Start Server"}
+            </Button>
+            {(runtime?.logs?.length ?? 0) > 0 && (
+              <Button type="button" variant="ghost" size="xs" onClick={() => setShowLogs((prev) => !prev)}>
+                <Terminal className="size-3.5" /> {showLogs ? "Hide Logs" : "Logs"}
+              </Button>
+            )}
+            {(project.kind === "frontend" || project.kind === "uiux") && runtime?.running && runtime.proxyUrl && (
+              <Button type="button" variant="outline" size="xs" asChild>
+                <a href={`${runtime.proxyUrl}/`} target="_blank" rel="noreferrer">
+                  <ExternalLink className="size-3.5" /> Open App
+                </a>
+              </Button>
+            )}
+          </div>
+        )}
+
         {project.database && onMigrateDb && (
           <Button variant="ghost" size="xs" onClick={onMigrateDb} disabled={running}>
             Sync DB Schema
@@ -290,6 +385,24 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
             {installingToolchain && <Loader2 className="size-3.5 animate-spin" />}
             {installingToolchain ? "Installing..." : "Install Node.js"}
           </Button>
+        </div>
+      )}
+
+      {runtimeError && (
+        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          {runtimeError}
+        </div>
+      )}
+
+      {showLogs && runtime && (
+        <div className="rounded-md border bg-muted/40 p-2">
+          <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
+            <span className="font-mono">Proxy: {runtime.proxyUrl || `/api/runtime/${project.id}`}</span>
+            {runtime.running && <span className="font-mono">127.0.0.1:{runtime.port}</span>}
+          </div>
+          <pre className="max-h-28 overflow-auto font-mono text-[11px] leading-relaxed text-foreground/85">
+            {(runtime.logs ?? []).slice(-30).join("\n") || "No logs yet."}
+          </pre>
         </div>
       )}
 

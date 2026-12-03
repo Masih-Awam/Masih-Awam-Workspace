@@ -8,83 +8,40 @@ import (
 )
 
 func queryFilePath(ir IRProject, q IRQuery) string {
-	return JoinFilePath("src/data/queries", ir.FolderPath(q.FolderID), ToKebab(q.Name)+".query.ts")
+	return layoutFor(ir).queryPath(ir, q)
 }
 
 func emitNodeData(ir IRProject) []toolchain.File {
+	l := layoutFor(ir)
 	var files []toolchain.File
-	var dataExports strings.Builder
-	dataExports.WriteString(generatedHeader)
 
-	// 1. Database Entities barrel (always emitted for Barrel Pattern)
-	var entityExports strings.Builder
-	entityExports.WriteString(generatedHeader)
-	if len(ir.Entities) == 0 {
-		entityExports.WriteString("export {};\n")
-	} else {
-		seenExports := map[string]bool{}
-		for _, ent := range ir.Entities {
-			fp := tableFilePath(ir, ent)
-			files = append(files, toolchain.File{
-				Path:    fp,
-				Content: emitSingleTable(ir, ent),
-			})
-			sym := ToPascal(ent.Name)
-			if !seenExports[sym] {
-				seenExports[sym] = true
-				rel := RelativeImport("src/data/entities/index.ts", tableJSPath(ir, ent))
-				entityExports.WriteString(fmt.Sprintf("export type { %s } from %q;\n", sym, rel))
-			}
-		}
+	for _, ent := range ir.Entities {
+		fp := tableFilePath(ir, ent)
+		files = append(files, toolchain.File{
+			Path:    fp,
+			Content: emitSingleTable(ir, ent),
+		})
 	}
-	files = append(files, toolchain.File{Path: "src/data/entities/index.ts", Content: entityExports.String()})
-	dataExports.WriteString("export * from \"./entities/index.js\";\n")
 
-	// 2. Custom SQL Queries barrel (always emitted for Barrel Pattern)
-	var qExports strings.Builder
-	qExports.WriteString(generatedHeader)
-	if len(ir.Queries) == 0 {
-		qExports.WriteString("export {};\n")
-	} else {
-		for _, q := range ir.Queries {
-			fp := queryFilePath(ir, q)
-			files = append(files, toolchain.File{
-				Path:    fp,
-				Content: emitSingleQuery(fp, q),
-			})
-			rel := RelativeImport("src/data/queries/index.ts", strings.TrimSuffix(fp, ".ts")+".js")
-			qExports.WriteString(fmt.Sprintf("export { %sQuery } from %q;\n", ToPascal(q.Name), rel))
-		}
+	for _, q := range ir.Queries {
+		fp := queryFilePath(ir, q)
+		files = append(files, toolchain.File{
+			Path:    fp,
+			Content: emitSingleQuery(ir, fp, q),
+		})
 	}
-	files = append(files, toolchain.File{Path: "src/data/queries/index.ts", Content: qExports.String()})
-	dataExports.WriteString("export * from \"./queries/index.js\";\n")
 
-	// 3. Variables barrel (env.ts + server-variables.ts)
-	var varExports strings.Builder
-	varExports.WriteString(generatedHeader)
 	files = append(files, toolchain.File{
-		Path:    "src/data/variables/env.ts",
+		Path:    l.envPath(),
 		Content: emitStudioEnvTS(ir),
 	})
-	varExports.WriteString("export * from \"./env.js\";\n")
 	if len(ir.ServerVariables) > 0 {
 		files = append(files, toolchain.File{
-			Path:    "src/data/variables/server-variables.ts",
+			Path:    l.serverVarsPath(),
 			Content: emitServerVariablesTS(ir),
 		})
-		varExports.WriteString("export * from \"./server-variables.js\";\n")
 	}
-	files = append(files, toolchain.File{Path: "src/data/variables/index.ts", Content: varExports.String()})
-	dataExports.WriteString("export * from \"./variables/index.js\";\n")
 
-	// 4. Migrations barrel
-	files = append(files, toolchain.File{
-		Path:    "src/data/migrations/index.ts",
-		Content: generatedHeader + "export * from \"./migrator.js\";\n",
-	})
-	dataExports.WriteString("export * from \"./migrations/index.js\";\n")
-
-	files = append(files, toolchain.File{Path: "src/data/index.ts", Content: dataExports.String()})
 	return files
 }
 
@@ -134,7 +91,8 @@ func emitStudioEnvTS(ir IRProject) string {
 }
 
 func emitServerVariablesTS(ir IRProject) string {
-	filePath := "src/data/variables/server-variables.ts"
+	l := layoutFor(ir)
+	filePath := l.serverVarsPath()
 	usedSymbols := map[string]string{
 		"ServerVariablesState": filePath,
 		"ServerVariableStore":  filePath,
@@ -193,51 +151,13 @@ export class ServerVariableStore {
 
 func emitNodeStructures(ir IRProject) []toolchain.File {
 	var files []toolchain.File
-
-	var entExports strings.Builder
-	entExports.WriteString(generatedHeader)
-	var dtoExports strings.Builder
-	dtoExports.WriteString(generatedHeader)
-
-	seenEntityExports := map[string]bool{}
-	seenDtoExports := map[string]bool{}
-	entityCount := 0
-	dtoCount := 0
-
 	for _, st := range ir.Structures {
 		fp := structureFilePath(ir, st)
 		files = append(files, toolchain.File{
 			Path:    fp,
 			Content: emitSingleStructure(ir, fp, st),
 		})
-		sym := ToPascal(st.Name)
-		if st.Layer == "repository" {
-			entityCount++
-			if !seenEntityExports[sym] {
-				seenEntityExports[sym] = true
-				rel := RelativeImport("src/repository/structures/index.ts", structureJSPath(ir, st))
-				entExports.WriteString(fmt.Sprintf("export type { %s } from %q;\n", sym, rel))
-			}
-		} else {
-			dtoCount++
-			if !seenDtoExports[sym] {
-				seenDtoExports[sym] = true
-				rel := RelativeImport("src/logic/structures/index.ts", structureJSPath(ir, st))
-				dtoExports.WriteString(fmt.Sprintf("export type { %s } from %q;\n", sym, rel))
-			}
-		}
 	}
-
-	if entityCount == 0 {
-		entExports.WriteString("export {};\n")
-	}
-	if dtoCount == 0 {
-		dtoExports.WriteString("export {};\n")
-	}
-	files = append(files,
-		toolchain.File{Path: "src/repository/structures/index.ts", Content: entExports.String()},
-		toolchain.File{Path: "src/logic/structures/index.ts", Content: dtoExports.String()},
-	)
 	return files
 }
 
@@ -313,8 +233,9 @@ func emitSingleStructure(ir IRProject, filePath string, st IRStructure) string {
 	return b.String()
 }
 
-func emitSingleQuery(filePath string, q IRQuery) string {
-	dbImport := RelativeImport(filePath, "src/repository/db.js")
+func emitSingleQuery(ir IRProject, filePath string, q IRQuery) string {
+	l := layoutFor(ir)
+	dbImport := RelativeImport(filePath, l.jsPath(l.dbPath()))
 	params := make([]string, 0, len(q.Inputs))
 	argNames := make([]string, 0, len(q.Inputs))
 	for _, in := range q.Inputs {

@@ -52,7 +52,7 @@ func New(base, tokenFile, token string) *Client {
 		base:      strings.TrimRight(base, "/"),
 		token:     token,
 		tokenFile: tokenFile,
-		http:      &http.Client{Timeout: 3 * time.Minute},
+		http:      &http.Client{Timeout: 10 * time.Minute},
 	}
 }
 
@@ -227,4 +227,66 @@ func (c *Client) RunToolchainTests(ctx context.Context, stack string, files []to
 		NameRegex: nameRegex,
 	}, &res)
 	return res, err
+}
+
+func (c *Client) StartRuntime(ctx context.Context, project string, req toolchain.RuntimeStartRequest) (toolchain.RuntimeStatus, error) {
+	var st toolchain.RuntimeStatus
+	err := c.do(ctx, http.MethodPost, "/v1/runtime/"+url.PathEscape(project)+"/start", req, &st)
+	return st, err
+}
+
+func (c *Client) StopRuntime(ctx context.Context, project string) (toolchain.RuntimeStatus, error) {
+	var st toolchain.RuntimeStatus
+	err := c.do(ctx, http.MethodPost, "/v1/runtime/"+url.PathEscape(project)+"/stop", nil, &st)
+	return st, err
+}
+
+func (c *Client) RuntimeStatus(ctx context.Context, project string) (toolchain.RuntimeStatus, error) {
+	var st toolchain.RuntimeStatus
+	err := c.do(ctx, http.MethodGet, "/v1/runtime/"+url.PathEscape(project)+"/status", nil, &st)
+	return st, err
+}
+
+func (c *Client) ListRuntimeStatuses(ctx context.Context) ([]toolchain.RuntimeStatus, error) {
+	items := []toolchain.RuntimeStatus{}
+	if err := c.do(ctx, http.MethodGet, "/v1/runtime/statuses", nil, &items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// ProxyRuntime forwards an HTTP request to a running backend process inside the sandbox.
+func (c *Client) ProxyRuntime(ctx context.Context, project, method, tailPath, rawQuery string, headers http.Header, body []byte) (*http.Response, error) {
+	if c.base == "" {
+		return nil, ErrNotConfigured
+	}
+	token, err := c.bearer()
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(tailPath, "/") {
+		tailPath = "/" + tailPath
+	}
+	targetURL := c.base + "/v1/runtime/" + url.PathEscape(project) + "/proxy" + tailPath
+	if rawQuery != "" {
+		targetURL += "?" + rawQuery
+	}
+	var reader io.Reader
+	if len(body) > 0 {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, reader)
+	if err != nil {
+		return nil, err
+	}
+	for k, vals := range headers {
+		if strings.EqualFold(k, "Host") || strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Content-Length") {
+			continue
+		}
+		for _, v := range vals {
+			req.Header.Add(k, v)
+		}
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	return c.http.Do(req)
 }

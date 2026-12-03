@@ -19,6 +19,7 @@ import {
 } from "./model";
 import type { Project } from "./project";
 import { buildDefaultInputs, resolveAuthMiddlewareAction } from "./run-inputs";
+import { defaultPlaywrightStepsForScreen } from "./playwright-codegen";
 import { structuresFor } from "./service-imports";
 
 export interface TestRunOutcome {
@@ -64,13 +65,15 @@ export const ASSERTION_OPERATOR_LABELS: Record<AssertionOperator, string> = {
   exists: "exists",
 };
 
-/** Handlers are strictly black-box E2E; Logic & Repository are white-box. */
+/** Interface & Handlers are strictly black-box E2E; Logic & Repository are white-box. */
 export function methodologyForLayer(layer: TestLayer): TestMethodology {
-  return layer === "handlers" ? "blackbox" : "whitebox";
+  return layer === "handlers" || layer === "interface" ? "blackbox" : "whitebox";
 }
 
 export function layerTestBadge(layer: TestLayer): string {
   switch (layer) {
+    case "interface":
+      return "Black-box · E2E (Playwright)";
     case "handlers":
       return "Black-box · E2E";
     case "logic":
@@ -84,6 +87,9 @@ export function allowedAssertionKinds(
   methodology: TestMethodology,
   layer: TestLayer,
 ): readonly AssertionKind[] {
+  if (layer === "interface") {
+    return ["succeeded", "bodyField", "errorContains", "maxDurationMs"];
+  }
   if (methodology === "blackbox" || layer === "handlers") {
     return ["httpStatus", "headerContains", "bodyField", "succeeded", "errorContains", "maxDurationMs"];
   }
@@ -182,6 +188,7 @@ export function createDefaultTestCase(
 ): TestCase {
   const structures = structuresFor(project, projects);
   const { action, handlerContext } = resolveSuiteTarget(project, suite);
+  const targetName = project.elements.find((entry) => entry.id === suite.targetId)?.name;
   const inputs = action ? buildDefaultInputs(action.inputs, structures) : {};
   const authAction = resolveAuthMiddlewareAction(project, handlerContext);
   const authInputs = authAction && authAction.inputs.length > 0 ? buildDefaultInputs(authAction.inputs, structures) : undefined;
@@ -190,11 +197,16 @@ export function createDefaultTestCase(
     ? { id: createId(), kind: "httpStatus", operator: "eq", expected: "200" }
     : { id: createId(), kind: "succeeded", operator: "eq", expected: "true" };
 
+  const targetScreen = suite.layer === "interface"
+    ? project.elements.find((entry) => entry.kind === "screen" && entry.id === suite.targetId)
+    : undefined;
+
   return {
     id: createId(),
-    name: uniqueName("Case", existingNames),
+    name: suite.layer === "interface" && targetName ? uniqueName(`Renders ${targetName}`, existingNames) : uniqueName("Case", existingNames),
     inputs,
     ...(authInputs ? { authInputs } : {}),
+    ...(targetScreen?.kind === "screen" ? { steps: defaultPlaywrightStepsForScreen(targetScreen) } : {}),
     assertions: [starterAssertion],
   };
 }
@@ -212,7 +224,9 @@ export function createSuiteForTarget(
     .map((entry) => entry.name);
   const target = project.elements.find((entry) => entry.id === targetId);
   let baseName = target ? `${target.name} Test` : "Test Suite";
-  if (target?.kind === "exposedService" && operationId) {
+  if (layer === "interface" && target) {
+    baseName = `${target.name}E2E`;
+  } else if (target?.kind === "exposedService" && operationId) {
     const op = target.operations.find((entry) => entry.id === operationId);
     if (op) baseName = `${op.httpMethod} ${op.route} E2E`;
   }

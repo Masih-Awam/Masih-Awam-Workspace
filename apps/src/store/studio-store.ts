@@ -149,7 +149,7 @@ export const useStudioStore = create<StudioState>()((set) => ({
       pendingRun: null,
       lastRunRequest: null,
       debugInputMemory: {},
-      sideSubTab: { handlers: "elements", logic: "elements", repository: "elements" },
+      sideSubTab: { interface: "elements", handlers: "elements", logic: "elements", repository: "elements" },
       testResults: {},
       runningTestIds: [],
       testRunError: null,
@@ -256,7 +256,7 @@ export const useStudioStore = create<StudioState>()((set) => ({
     set((state) => ({
       debugInputMemory: { ...state.debugInputMemory, [key]: values },
     })),
-  sideSubTab: { handlers: "elements", logic: "elements", repository: "elements" },
+  sideSubTab: { interface: "elements", handlers: "elements", logic: "elements", repository: "elements" },
   setSideSubTab: (layer, subTab) =>
     set((state) => ({
       sideSubTab: { ...state.sideSubTab, [layer]: subTab },

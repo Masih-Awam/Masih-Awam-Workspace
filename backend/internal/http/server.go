@@ -93,7 +93,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		Immutable:             true,
 		BodyLimit:             maxProjectBody,
 		ReadTimeout:           10 * time.Second,
-		WriteTimeout:          3 * time.Minute,
+		WriteTimeout:          10 * time.Minute,
 		IdleTimeout:           60 * time.Second,
 		ErrorHandler:          errorHandler,
 	})
@@ -146,6 +146,13 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Post("/api/projects/:project/codegen", s.sameOriginJSON, projectLimit, s.runCodegen)
 	app.Get("/api/projects/:project/codegen/latest", s.getLatestCodegen)
 	app.Get("/api/projects/:project/codegen/download", s.downloadCodegen)
+	app.Post("/api/projects/:project/runtime/start", s.sameOriginJSON, projectLimit, s.startRuntime)
+	app.Post("/api/projects/:project/runtime/stop", s.sameOriginJSON, projectLimit, s.stopRuntime)
+	app.Get("/api/projects/:project/runtime/status", s.getRuntimeStatus)
+	app.Get("/api/runtime/statuses", s.listRuntimeStatuses)
+	app.Get("/api/runtime/_preview-shell", s.servePreviewShell)
+	app.All("/api/runtime/:project", s.proxyRuntime)
+	app.All("/api/runtime/:project/*", s.proxyRuntime)
 	app.Post("/api/projects/:project/tests/run", s.sameOriginJSON, projectLimit, s.runGeneratedTests)
 	app.Post("/api/projects/:project/migrations/:migration/rollback", s.sameOriginJSON, projectLimit, s.rollbackMigration)
 	app.Put("/api/projects/:project/connection", s.sameOriginJSON, s.saveConnection)
@@ -223,26 +230,43 @@ const (
 	idpCSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
 	// The SPA: its own scripts only (no eval, no inline script), Google Fonts, and https/wss for the services a
 	// user wires into a flow. Radix and Tailwind set inline styles, hence style-src 'unsafe-inline'.
+	// frame-src 'self' allows Studio's UI/UX live preview iframe to embed /api/runtime/_preview-shell.
 	spaCSP = "default-src 'self'; script-src 'self'; " +
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; " +
 		"img-src 'self' data: blob: https:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; " +
-		"object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+		"frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+	// Runtime previews (/api/runtime/*) host generated React SPAs and standalone UI/UX HTML prototypes
+	// with unrestricted HTML5, CSS animations, custom fonts, scripts, media, and same-origin preview frames.
+	runtimeCSP = "default-src 'self' https: data: blob:; " +
+		"script-src 'self' 'unsafe-inline' 'unsafe-eval' https: data: blob:; " +
+		"style-src 'self' 'unsafe-inline' https: data: blob:; " +
+		"font-src 'self' data: blob: https:; " +
+		"img-src 'self' data: blob: https:; " +
+		"media-src 'self' data: blob: https:; " +
+		"connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; " +
+		"frame-src 'self' https: data: blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
 )
 
 func securityHeaders(secure bool) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		c.Set("X-Content-Type-Options", "nosniff")
-		c.Set("X-Frame-Options", "DENY")
 		c.Set("Referrer-Policy", "no-referrer")
 		c.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		if secure {
 			c.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
-		if isAPIPath(c.Path()) {
+		if strings.HasPrefix(c.Path(), "/api/runtime/") {
+			c.Set("X-Frame-Options", "SAMEORIGIN")
+			c.Set("Content-Security-Policy", runtimeCSP)
+			c.Set("Cache-Control", "no-store")
+			c.Set("Pragma", "no-cache")
+		} else if isAPIPath(c.Path()) {
+			c.Set("X-Frame-Options", "DENY")
 			c.Set("Content-Security-Policy", idpCSP)
 			c.Set("Cache-Control", "no-store")
 			c.Set("Pragma", "no-cache")
 		} else {
+			c.Set("X-Frame-Options", "DENY")
 			c.Set("Content-Security-Policy", spaCSP)
 		}
 		return c.Next()
