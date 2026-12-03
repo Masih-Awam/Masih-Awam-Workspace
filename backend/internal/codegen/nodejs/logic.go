@@ -1,31 +1,32 @@
-package codegen
+package nodejs
 
 import (
 	"fmt"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
-func emitNodeLogic(ir IRProject) []toolchain.File {
-	l := layoutFor(ir)
+func emitNodeLogic(proj ir.IRProject) []toolchain.File {
+	l := layoutFor(proj)
 	files := []toolchain.File{
 		{Path: l.logicErrorsPath(), Content: emitLogicErrors()},
-		{Path: l.rolesPath(), Content: emitLogicRoles(ir)},
+		{Path: l.rolesPath(), Content: emitLogicRoles(proj)},
 	}
 
-	for _, act := range ir.ServerActions {
-		actPath := l.logicActionPath(ir, act)
+	for _, act := range proj.ServerActions {
+		actPath := l.logicActionPath(proj, act)
 		files = append(files, toolchain.File{
 			Path:    actPath,
-			Content: emitServerAction(ir, actPath, act),
+			Content: emitServerAction(proj, actPath, act),
 		})
 	}
 	return files
 }
 
 func emitLogicErrors() string {
-	return generatedHeader + `export class DomainError extends Error {
+	return ir.GeneratedHeader + `export class DomainError extends Error {
   public readonly code: string;
   public readonly statusCode: number;
   public readonly cause?: unknown;
@@ -69,16 +70,16 @@ export class DomainForbiddenError extends DomainError {
 `
 }
 
-func emitLogicRoles(ir IRProject) string {
+func emitLogicRoles(proj ir.IRProject) string {
 	var b strings.Builder
-	b.WriteString(generatedHeader)
-	if len(ir.Roles) == 0 {
+	b.WriteString(ir.GeneratedHeader)
+	if len(proj.Roles) == 0 {
 		b.WriteString("export const ROLES = [] as const;\n")
 		b.WriteString("export type RoleName = string;\n")
 		return b.String()
 	}
 	b.WriteString("export const ROLES = [\n")
-	for _, r := range ir.Roles {
+	for _, r := range proj.Roles {
 		b.WriteString(fmt.Sprintf("  %q,\n", r))
 	}
 	b.WriteString("] as const;\n\nexport type RoleName = (typeof ROLES)[number];\n")

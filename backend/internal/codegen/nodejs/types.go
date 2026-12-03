@@ -1,7 +1,8 @@
-package codegen
+package nodejs
 
 import (
 	"fmt"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"sort"
 	"strings"
 )
@@ -12,20 +13,20 @@ type tsTypeImport struct {
 	Alias  string
 }
 
-func tableFilePath(ir IRProject, ent IREntity) string {
-	return layoutFor(ir).entityPath(ir, ent)
+func tableFilePath(proj ir.IRProject, ent ir.IREntity) string {
+	return layoutFor(proj).entityPath(proj, ent)
 }
 
-func tableJSPath(ir IRProject, ent IREntity) string {
-	return layoutFor(ir).jsPath(tableFilePath(ir, ent))
+func tableJSPath(proj ir.IRProject, ent ir.IREntity) string {
+	return layoutFor(proj).jsPath(tableFilePath(proj, ent))
 }
 
-func structureFilePath(ir IRProject, st IRStructure) string {
-	return layoutFor(ir).structurePath(ir, st)
+func structureFilePath(proj ir.IRProject, st ir.IRStructure) string {
+	return layoutFor(proj).structurePath(proj, st)
 }
 
-func structureJSPath(ir IRProject, st IRStructure) string {
-	return layoutFor(ir).jsPath(structureFilePath(ir, st))
+func structureJSPath(proj ir.IRProject, st ir.IRStructure) string {
+	return layoutFor(proj).jsPath(structureFilePath(proj, st))
 }
 
 func defaultExprForTS(tsType string) string {
@@ -47,22 +48,22 @@ func defaultExprForTS(tsType string) string {
 }
 
 func resolveTypeRefTS(
-	ir IRProject,
+	proj ir.IRProject,
 	fromFilePath string,
 	selfSymbol string,
-	ref IRTypeRef,
+	ref ir.IRTypeRef,
 	usedSymbols map[string]string,
 ) (tsType string, defaultExpr string, imports []tsTypeImport) {
 	dt := strings.ToLower(strings.TrimSpace(ref.DataType))
 	switch dt {
 	case "structure":
-		if st, ok := ir.FindStructure(ref.RefStructureID); ok {
-			sym := ToPascal(st.Name)
-			targetJS := structureJSPath(ir, st)
+		if st, ok := proj.FindStructure(ref.RefStructureID); ok {
+			sym := ir.ToPascal(st.Name)
+			targetJS := structureJSPath(proj, st)
 			if sym != selfSymbol {
 				alias := allocImportAlias(sym, targetJS, usedSymbols)
 				imports = append(imports, tsTypeImport{
-					FromJS: RelativeImport(fromFilePath, targetJS),
+					FromJS: ir.RelativeImport(fromFilePath, targetJS),
 					Symbol: sym,
 					Alias:  alias,
 				})
@@ -74,13 +75,13 @@ func resolveTypeRefTS(
 		}
 		return "Record<string, unknown>", "{}", nil
 	case "record":
-		if ent, ok := ir.FindEntity(ref.RefEntityID); ok {
-			sym := ToPascal(ent.Name)
-			targetJS := tableJSPath(ir, ent)
+		if ent, ok := proj.FindEntity(ref.RefEntityID); ok {
+			sym := ir.ToPascal(ent.Name)
+			targetJS := tableJSPath(proj, ent)
 			if sym != selfSymbol {
 				alias := allocImportAlias(sym, targetJS, usedSymbols)
 				imports = append(imports, tsTypeImport{
-					FromJS: RelativeImport(fromFilePath, targetJS),
+					FromJS: ir.RelativeImport(fromFilePath, targetJS),
 					Symbol: sym,
 					Alias:  alias,
 				})
@@ -92,7 +93,7 @@ func resolveTypeRefTS(
 		}
 		return "Record<string, unknown>", "{}", nil
 	case "identifier":
-		t := ir.EntityIdentifierTSType(ref.RefEntityID)
+		t := proj.EntityIdentifierTSType(ref.RefEntityID)
 		if t == "number" {
 			return "number", "0", nil
 		}
@@ -101,21 +102,21 @@ func resolveTypeRefTS(
 		}
 		return "number | string", "0", nil
 	default:
-		t := MapTSType(ref.DataType)
+		t := ir.MapTSType(ref.DataType)
 		return t, defaultExprForTS(t), nil
 	}
 }
 
 func resolveParamTS(
-	ir IRProject,
+	proj ir.IRProject,
 	fromFilePath string,
 	selfSymbol string,
-	p IRParam,
+	p ir.IRParam,
 	usedSymbols map[string]string,
 ) (tsType string, defaultExpr string, imports []tsTypeImport) {
 	if strings.EqualFold(strings.TrimSpace(p.DataType), "list") {
 		if p.Item != nil {
-			itemTS, _, imps := resolveTypeRefTS(ir, fromFilePath, selfSymbol, *p.Item, usedSymbols)
+			itemTS, _, imps := resolveTypeRefTS(proj, fromFilePath, selfSymbol, *p.Item, usedSymbols)
 			if strings.Contains(itemTS, " | ") {
 				return "(" + itemTS + ")[]", "[]", imps
 			}
@@ -123,7 +124,7 @@ func resolveParamTS(
 		}
 		return "unknown[]", "[]", nil
 	}
-	return resolveTypeRefTS(ir, fromFilePath, selfSymbol, IRTypeRef{
+	return resolveTypeRefTS(proj, fromFilePath, selfSymbol, ir.IRTypeRef{
 		DataType:       p.DataType,
 		RefEntityID:    p.RefEntityID,
 		RefStructureID: p.RefStructureID,

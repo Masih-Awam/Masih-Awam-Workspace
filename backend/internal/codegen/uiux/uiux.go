@@ -1,8 +1,9 @@
-package codegen
+package uiux
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"path"
 	"strings"
 
@@ -25,22 +26,22 @@ type uiuxManifest struct {
 
 // GenerateUIUX emits standalone Figma-like HTML files (1 screen = 1 HTML) plus index.html gallery,
 // manifest.json AI reference, server.mjs preview server, and README.md.
-func GenerateUIUX(ir IRProject) ([]toolchain.File, error) {
-	files := make([]toolchain.File, 0, len(ir.Screens)+4)
+func Generate(proj ir.IRProject) ([]toolchain.File, error) {
+	files := make([]toolchain.File, 0, len(proj.Screens)+4)
 	usedFiles := map[string]bool{}
-	entries := make([]uiuxScreenEntry, 0, len(ir.Screens))
+	entries := make([]uiuxScreenEntry, 0, len(proj.Screens))
 	routeToFile := map[string]string{}
 	idToFile := map[string]string{}
 
-	for i, sc := range ir.Screens {
-		folder := ir.FolderPath(sc.FolderID)
-		slug := ToKebab(sc.Name)
+	for i, sc := range proj.Screens {
+		folder := proj.FolderPath(sc.FolderID)
+		slug := ir.ToKebab(sc.Name)
 		if slug == "" {
 			slug = fmt.Sprintf("screen-%d", i+1)
 		}
-		filePath := JoinFilePath("screens", folder, slug+".html")
+		filePath := ir.JoinFilePath("screens", folder, slug+".html")
 		if usedFiles[filePath] {
-			filePath = JoinFilePath("screens", folder, fmt.Sprintf("%s-%d.html", slug, i+1))
+			filePath = ir.JoinFilePath("screens", folder, fmt.Sprintf("%s-%d.html", slug, i+1))
 		}
 		usedFiles[filePath] = true
 		route := sc.Route
@@ -58,17 +59,17 @@ func GenerateUIUX(ir IRProject) ([]toolchain.File, error) {
 		})
 	}
 
-	for i, sc := range ir.Screens {
+	for i, sc := range proj.Screens {
 		entry := entries[i]
 		files = append(files, toolchain.File{
 			Path:    entry.File,
-			Content: emitUIUXScreenHTML(ir, sc, entry, routeToFile, idToFile),
+			Content: emitUIUXScreenHTML(proj, sc, entry, routeToFile, idToFile),
 		})
 	}
 
 	manifest := uiuxManifest{
-		ProjectID: ir.ID,
-		Name:      ir.Name,
+		ProjectID: proj.ID,
+		Name:      proj.Name,
 		Screens:   entries,
 	}
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
@@ -77,15 +78,15 @@ func GenerateUIUX(ir IRProject) ([]toolchain.File, error) {
 	}
 
 	files = append(files,
-		toolchain.File{Path: "index.html", Content: emitUIUXGalleryHTML(ir, entries)},
+		toolchain.File{Path: "index.html", Content: emitUIUXGalleryHTML(proj, entries)},
 		toolchain.File{Path: "manifest.json", Content: string(manifestBytes) + "\n"},
 		toolchain.File{Path: "server.mjs", Content: emitUIUXServerMJS()},
-		toolchain.File{Path: "README.md", Content: emitUIUXReadme(ir, entries)},
+		toolchain.File{Path: "README.md", Content: emitUIUXReadme(proj, entries)},
 	)
 	return files, nil
 }
 
-func emitUIUXScreenHTML(ir IRProject, sc IRScreen, entry uiuxScreenEntry, routeToFile, idToFile map[string]string) string {
+func emitUIUXScreenHTML(proj ir.IRProject, sc ir.IRScreen, entry uiuxScreenEntry, routeToFile, idToFile map[string]string) string {
 	if strings.TrimSpace(sc.HTML) != "" {
 		if strings.HasSuffix(sc.HTML, "\n") {
 			return sc.HTML
@@ -96,14 +97,14 @@ func emitUIUXScreenHTML(ir IRProject, sc IRScreen, entry uiuxScreenEntry, routeT
 	if strings.TrimSpace(title) == "" {
 		title = "Screen"
 	}
-	projectTitle := ir.Name
+	projectTitle := proj.Name
 	if strings.TrimSpace(projectTitle) == "" {
 		projectTitle = "UI/UX Prototype"
 	}
 	var body strings.Builder
 	if len(sc.Widgets) == 0 {
 		body.WriteString(fmt.Sprintf("      <div class=\"m-8 rounded-xl border border-dashed border-[#E0E2E0] bg-white p-8 text-center text-sm text-[#444746]\">%s — empty canvas</div>\n",
-			htmlEscapeText(title)))
+			ir.HTMLEscapeText(title)))
 	} else {
 		for _, w := range sc.Widgets {
 			emitWidgetHTML(&body, w, entry.File, routeToFile, idToFile, "    ")
@@ -136,14 +137,14 @@ func emitUIUXScreenHTML(ir IRProject, sc IRScreen, entry uiuxScreenEntry, routeT
   <body class="min-h-screen w-full bg-[#F8F9FA] font-sans text-[#1F1F1F] antialiased">
 %s  </body>
 </html>
-`, htmlEscapeText(title), htmlEscapeText(projectTitle), body.String())
+`, ir.HTMLEscapeText(title), ir.HTMLEscapeText(projectTitle), body.String())
 }
 
-func emitWidgetHTML(b *strings.Builder, w IRWidget, fromFile string, routeToFile, idToFile map[string]string, indent string) {
+func emitWidgetHTML(b *strings.Builder, w ir.IRWidget, fromFile string, routeToFile, idToFile map[string]string, indent string) {
 	cls := strings.TrimSpace(w.Classes)
 	classAttr := ""
 	if cls != "" {
-		classAttr = fmt.Sprintf(` class="%s"`, htmlEscapeText(cls))
+		classAttr = fmt.Sprintf(` class="%s"`, ir.HTMLEscapeText(cls))
 	}
 
 	switch w.Type {
@@ -152,13 +153,13 @@ func emitWidgetHTML(b *strings.Builder, w IRWidget, fromFile string, routeToFile
 		if content == "" {
 			content = w.Name
 		}
-		b.WriteString(fmt.Sprintf("%s<p%s>%s</p>\n", indent, classAttr, htmlEscapeText(content)))
+		b.WriteString(fmt.Sprintf("%s<p%s>%s</p>\n", indent, classAttr, ir.HTMLEscapeText(content)))
 	case "expression":
 		expr := w.Props["value"]
 		if expr == "" {
 			expr = w.Name
 		}
-		b.WriteString(fmt.Sprintf("%s<span%s>%s</span>\n", indent, classAttr, htmlEscapeText(expr)))
+		b.WriteString(fmt.Sprintf("%s<span%s>%s</span>\n", indent, classAttr, ir.HTMLEscapeText(expr)))
 	case "button":
 		label := w.Props["label"]
 		if label == "" {
@@ -169,7 +170,7 @@ func emitWidgetHTML(b *strings.Builder, w IRWidget, fromFile string, routeToFile
 			btnCls = "inline-flex items-center rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-900 hover:bg-zinc-50"
 		}
 		b.WriteString(fmt.Sprintf("%s<button type=\"button\" class=\"%s\">%s</button>\n",
-			indent, htmlEscapeText(btnCls), htmlEscapeText(label)))
+			indent, ir.HTMLEscapeText(btnCls), ir.HTMLEscapeText(label)))
 	case "link":
 		label := w.Props["label"]
 		if label == "" {
@@ -178,9 +179,9 @@ func emitWidgetHTML(b *strings.Builder, w IRWidget, fromFile string, routeToFile
 		to := w.Props["to"]
 		href := "#"
 		if targetFile, ok := idToFile[w.Props["screenId"]]; ok {
-			href = RelativeImport(fromFile, targetFile)
+			href = ir.RelativeImport(fromFile, targetFile)
 		} else if targetFile, ok := routeToFile[to]; ok {
-			href = RelativeImport(fromFile, targetFile)
+			href = ir.RelativeImport(fromFile, targetFile)
 		} else if strings.HasPrefix(to, "http://") || strings.HasPrefix(to, "https://") {
 			href = to
 		}
@@ -189,7 +190,7 @@ func emitWidgetHTML(b *strings.Builder, w IRWidget, fromFile string, routeToFile
 			linkCls = "text-sm font-medium text-blue-600 hover:underline"
 		}
 		b.WriteString(fmt.Sprintf("%s<a href=\"%s\" class=\"%s\">%s</a>\n",
-			indent, htmlEscapeText(href), htmlEscapeText(linkCls), htmlEscapeText(label)))
+			indent, ir.HTMLEscapeText(href), ir.HTMLEscapeText(linkCls), ir.HTMLEscapeText(label)))
 	case "input":
 		placeholder := w.Props["placeholder"]
 		if placeholder == "" {
@@ -200,7 +201,7 @@ func emitWidgetHTML(b *strings.Builder, w IRWidget, fromFile string, routeToFile
 			inputCls = "w-full rounded-md border border-zinc-300 px-3 py-1.5 text-sm"
 		}
 		b.WriteString(fmt.Sprintf("%s<input type=\"text\" placeholder=\"%s\" class=\"%s\" />\n",
-			indent, htmlEscapeText(placeholder), htmlEscapeText(inputCls)))
+			indent, ir.HTMLEscapeText(placeholder), ir.HTMLEscapeText(inputCls)))
 	case "image":
 		src := w.Props["src"]
 		alt := w.Props["alt"]
@@ -208,7 +209,7 @@ func emitWidgetHTML(b *strings.Builder, w IRWidget, fromFile string, routeToFile
 			alt = w.Name
 		}
 		b.WriteString(fmt.Sprintf("%s<img src=\"%s\" alt=\"%s\"%s />\n",
-			indent, htmlEscapeText(src), htmlEscapeText(alt), classAttr))
+			indent, ir.HTMLEscapeText(src), ir.HTMLEscapeText(alt), classAttr))
 	default:
 		tag := "div"
 		if w.Type == "form" {
@@ -226,8 +227,8 @@ func emitWidgetHTML(b *strings.Builder, w IRWidget, fromFile string, routeToFile
 	}
 }
 
-func emitUIUXGalleryHTML(ir IRProject, entries []uiuxScreenEntry) string {
-	title := ir.Name
+func emitUIUXGalleryHTML(proj ir.IRProject, entries []uiuxScreenEntry) string {
+	title := proj.Name
 	if strings.TrimSpace(title) == "" {
 		title = "UI/UX Prototype"
 	}
@@ -240,13 +241,13 @@ func emitUIUXGalleryHTML(ir IRProject, entries []uiuxScreenEntry) string {
 	for _, e := range entries {
 		folderBadge := ""
 		if e.Folder != "" {
-			folderBadge = fmt.Sprintf(`<span class="text-[10px] text-zinc-400 font-mono">%s</span>`, htmlEscapeText(e.Folder))
+			folderBadge = fmt.Sprintf(`<span class="text-[10px] text-zinc-400 font-mono">%s</span>`, ir.HTMLEscapeText(e.Folder))
 		}
 		nav.WriteString(fmt.Sprintf(`        <button type="button" data-screen=%q class="screen-btn flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-700 hover:bg-zinc-100">
           <span class="truncate font-medium">%s</span>
           %s
         </button>
-`, e.File, htmlEscapeText(e.Name), folderBadge))
+`, e.File, ir.HTMLEscapeText(e.Name), folderBadge))
 	}
 
 	return fmt.Sprintf(`<!doctype html>
@@ -290,11 +291,11 @@ func emitUIUXGalleryHTML(ir IRProject, entries []uiuxScreenEntry) string {
     </script>
   </body>
 </html>
-`, htmlEscapeText(title), htmlEscapeText(title), len(entries), nav.String(), firstFile, firstFile)
+`, ir.HTMLEscapeText(title), ir.HTMLEscapeText(title), len(entries), nav.String(), firstFile, firstFile)
 }
 
 func emitUIUXServerMJS() string {
-	return generatedHeader + `import { existsSync, readFileSync, statSync } from "node:fs";
+	return ir.GeneratedHeader + `import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 
@@ -358,9 +359,9 @@ server.listen(port, host, () => {
 `
 }
 
-func emitUIUXReadme(ir IRProject, entries []uiuxScreenEntry) string {
+func emitUIUXReadme(proj ir.IRProject, entries []uiuxScreenEntry) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("# %s (UI/UX Prototype)\n\n", ir.Name))
+	b.WriteString(fmt.Sprintf("# %s (UI/UX Prototype)\n\n", proj.Name))
 	b.WriteString("Standalone HTML prototype (`1 screen = 1 HTML`) generated for visual review and AI implementation reference.\n\n")
 	b.WriteString("## Screens\n\n")
 	for _, e := range entries {

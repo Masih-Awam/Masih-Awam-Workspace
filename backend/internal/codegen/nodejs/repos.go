@@ -1,30 +1,31 @@
-package codegen
+package nodejs
 
 import (
 	"fmt"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
-func emitNodeRepositories(ir IRProject) []toolchain.File {
-	l := layoutFor(ir)
+func emitNodeRepositories(proj ir.IRProject) []toolchain.File {
+	l := layoutFor(proj)
 	files := []toolchain.File{
-		{Path: l.dbPath(), Content: emitRepoDB(ir)},
+		{Path: l.dbPath(), Content: emitRepoDB(proj)},
 		{Path: l.repoErrorsPath(), Content: emitRepoErrors()},
 	}
 
-	for _, ra := range ir.RepositoryActions {
-		raPath := l.repoActionPath(ir, ra)
+	for _, ra := range proj.RepositoryActions {
+		raPath := l.repoActionPath(proj, ra)
 		files = append(files, toolchain.File{
 			Path:    raPath,
-			Content: emitRepoAction(ir, raPath, ra),
+			Content: emitRepoAction(proj, raPath, ra),
 		})
 	}
 	return files
 }
 
 func emitRepoErrors() string {
-	return generatedHeader + `export class RepositoryError extends Error {
+	return ir.GeneratedHeader + `export class RepositoryError extends Error {
   public readonly code: string;
   public readonly statusCode: number;
   public readonly cause?: unknown;
@@ -48,7 +49,7 @@ export function toRepositoryError(err: unknown, code = "REPOSITORY_ERROR", statu
 `
 }
 
-func emitRepoDB(ir IRProject) string {
+func emitRepoDB(proj ir.IRProject) string {
 	poolBody := `  const { Pool } = await import("pg");
   const pool = new Pool({ connectionString: dsn });
   return {
@@ -60,7 +61,7 @@ func emitRepoDB(ir IRProject) string {
       await pool.end();
     },
   };`
-	if ir.DatabaseEngine == "mysql" || ir.DatabaseEngine == "mariadb" {
+	if proj.DatabaseEngine == "mysql" || proj.DatabaseEngine == "mariadb" {
 		poolBody = `  const mysql = await import("mysql2/promise");
   const pool = mysql.createPool(dsn);
   return {
@@ -75,7 +76,7 @@ func emitRepoDB(ir IRProject) string {
   };`
 	}
 
-	return generatedHeader + fmt.Sprintf(`export interface QueryResult<T = Record<string, unknown>> {
+	return ir.GeneratedHeader + fmt.Sprintf(`export interface QueryResult<T = Record<string, unknown>> {
   rows: T[];
   rowCount: number;
 }

@@ -9,7 +9,7 @@ COPY apps/ ./
 RUN npm run build
 
 # 2. The Go server: one static binary (no cgo, so it runs on a base image with nothing else in it).
-FROM golang:1.26-alpine AS server
+FROM golang:1.27-alpine AS server
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./

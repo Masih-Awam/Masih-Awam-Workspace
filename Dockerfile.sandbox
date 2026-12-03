@@ -2,7 +2,7 @@
 
 # The sandbox: the service that holds the database connectors, installs and updates them on request, and runs them.
 # The connectors are bundled here but do nothing until someone installs them from the app.
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./

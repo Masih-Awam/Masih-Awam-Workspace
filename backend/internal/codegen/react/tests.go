@@ -1,17 +1,18 @@
-package codegen
+package react
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"strconv"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
-func emitReactVitestTests(ir IRProject, screens []generatedScreenMeta) []toolchain.File {
+func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []toolchain.File {
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	b.WriteString("import { describe, expect, it } from \"vitest\";\n")
 	b.WriteString("import { CLIENT_ACTIONS } from \"../src/actions\";\n")
 	b.WriteString("import { SCREENS } from \"../src/pages\";\n")
@@ -25,7 +26,7 @@ func emitReactVitestTests(ir IRProject, screens []generatedScreenMeta) []toolcha
 	b.WriteString("  });\n")
 	b.WriteString("});\n")
 
-	for _, suite := range ir.TestSuites {
+	for _, suite := range proj.TestSuites {
 		suiteTitle := fmt.Sprintf("[suite:%s] %s", suite.ID, suite.Name)
 		b.WriteString(fmt.Sprintf("\ndescribe(%s, () => {\n", strconv.Quote(suiteTitle)))
 		for _, tc := range suite.Cases {

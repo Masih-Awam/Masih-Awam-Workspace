@@ -1,60 +1,61 @@
-package codegen
+package nodejs
 
 import (
 	"fmt"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"sort"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
-func emitNodeHandlers(ir IRProject) []toolchain.File {
-	files := emitHandlerTimers(ir)
-	switch ir.FrameworkID {
+func emitNodeHandlers(proj ir.IRProject) []toolchain.File {
+	files := emitHandlerTimers(proj)
+	switch proj.FrameworkID {
 	case "fastify":
 		return append(files,
-			toolchain.File{Path: "src/handlers/index.ts", Content: emitFastifyHandlers(ir)},
+			toolchain.File{Path: "src/handlers/index.ts", Content: emitFastifyHandlers(proj)},
 			toolchain.File{Path: "src/server.ts", Content: emitFastifyServer()},
 		)
 	case "nestjs":
 		return append(files,
-			toolchain.File{Path: "src/handlers/index.ts", Content: emitNestJSHandlers(ir)},
+			toolchain.File{Path: "src/handlers/index.ts", Content: emitNestJSHandlers(proj)},
 			toolchain.File{Path: "src/server.ts", Content: emitNestJSServer()},
 		)
 	case "hapi":
 		return append(files,
-			toolchain.File{Path: "src/handlers/index.ts", Content: emitHapiHandlers(ir)},
+			toolchain.File{Path: "src/handlers/index.ts", Content: emitHapiHandlers(proj)},
 			toolchain.File{Path: "src/server.ts", Content: emitHapiServer()},
 		)
 	default:
 		return append(files,
-			toolchain.File{Path: "src/handlers/index.ts", Content: emitExpressHandlers(ir)},
+			toolchain.File{Path: "src/handlers/index.ts", Content: emitExpressHandlers(proj)},
 			toolchain.File{Path: "src/server.ts", Content: emitExpressServer()},
 		)
 	}
 }
 
-func emitHandlerTimers(ir IRProject) []toolchain.File {
-	if len(ir.Timers) == 0 {
+func emitHandlerTimers(proj ir.IRProject) []toolchain.File {
+	if len(proj.Timers) == 0 {
 		return []toolchain.File{
-			{Path: "src/handlers/timers/index.ts", Content: generatedHeader + "export {};\n"},
+			{Path: "src/handlers/timers/index.ts", Content: ir.GeneratedHeader + "export {};\n"},
 		}
 	}
 	var files []toolchain.File
 	var idx strings.Builder
-	idx.WriteString(generatedHeader)
+	idx.WriteString(ir.GeneratedHeader)
 	idx.WriteString("export interface TimerDefinition {\n  name: string;\n  schedule: string;\n  cron: string;\n}\n\n")
 	var names []string
-	for _, t := range ir.Timers {
-		tPath := JoinFilePath("src/handlers/timers", ir.FolderPath(t.FolderID), ToKebab(t.Name)+".timer.ts")
-		vName := ToCamel(t.Name) + "Timer"
+	for _, t := range proj.Timers {
+		tPath := ir.JoinFilePath("src/handlers/timers", proj.FolderPath(t.FolderID), ir.ToKebab(t.Name)+".timer.ts")
+		vName := ir.ToCamel(t.Name) + "Timer"
 		names = append(names, vName)
 		files = append(files, toolchain.File{
 			Path: tPath,
-			Content: generatedHeader + fmt.Sprintf("export const %s = {\n  name: %q,\n  schedule: %q,\n  cron: %q,\n} as const;\n",
+			Content: ir.GeneratedHeader + fmt.Sprintf("export const %s = {\n  name: %q,\n  schedule: %q,\n  cron: %q,\n} as const;\n",
 				vName, t.Name, t.Schedule, t.Cron),
 		})
-		rel := RelativeImport("src/handlers/timers/index.ts", strings.TrimSuffix(tPath, ".ts")+".js")
+		rel := ir.RelativeImport("src/handlers/timers/index.ts", strings.TrimSuffix(tPath, ".ts")+".js")
 		idx.WriteString(fmt.Sprintf("import { %s } from %q;\n", vName, rel))
 	}
 	idx.WriteString(fmt.Sprintf("\nexport const TIMERS: readonly TimerDefinition[] = [%s];\n", strings.Join(names, ", ")))
@@ -95,29 +96,29 @@ func normalizeHandlerPath(base, opPath string) string {
 	return full
 }
 
-func workflowImportBlock(ir IRProject) string {
-	if len(ir.Workflows) == 0 {
+func workflowImportBlock(proj ir.IRProject) string {
+	if len(proj.Workflows) == 0 {
 		return ""
 	}
-	l := layoutFor(ir)
-	rel := RelativeImport("src/handlers/index.ts", l.jsPath(l.workflowEnginePath()))
+	l := layoutFor(proj)
+	rel := ir.RelativeImport("src/handlers/index.ts", l.jsPath(l.workflowEnginePath()))
 	return fmt.Sprintf("import { InMemoryWorkflowQueue, WorkflowEngine } from %q;\n", rel)
 }
 
-func emitHandlerDomainImports(ir IRProject) string {
-	l := layoutFor(ir)
+func emitHandlerDomainImports(proj ir.IRProject) string {
+	l := layoutFor(proj)
 	byPath := map[string]map[string]bool{}
-	addAction := func(sa IRFlow) {
-		jsPath := l.jsPath(l.logicActionPath(ir, sa))
+	addAction := func(sa ir.IRFlow) {
+		jsPath := l.jsPath(l.logicActionPath(proj, sa))
 		if byPath[jsPath] == nil {
 			byPath[jsPath] = map[string]bool{}
 		}
-		byPath[jsPath][ToCamel(sa.Name)] = true
+		byPath[jsPath][ir.ToCamel(sa.Name)] = true
 	}
-	for _, h := range ir.Handlers {
+	for _, h := range proj.Handlers {
 		hasProtectedOp := false
 		for _, op := range h.Ops {
-			if sa, ok := ir.FindServerAction(op.ActionID); ok {
+			if sa, ok := proj.FindServerAction(op.ActionID); ok {
 				addAction(sa)
 				if !op.AllowAnonymous {
 					hasProtectedOp = true
@@ -125,7 +126,7 @@ func emitHandlerDomainImports(ir IRProject) string {
 			}
 		}
 		if hasProtectedOp && h.AuthActionID != "" {
-			if authSA, ok := ir.FindServerAction(h.AuthActionID); ok {
+			if authSA, ok := proj.FindServerAction(h.AuthActionID); ok {
 				addAction(authSA)
 			}
 		}
@@ -145,40 +146,40 @@ func emitHandlerDomainImports(ir IRProject) string {
 			syms = append(syms, s)
 		}
 		sort.Strings(syms)
-		rel := RelativeImport("src/handlers/index.ts", p)
+		rel := ir.RelativeImport("src/handlers/index.ts", p)
 		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(syms, ", "), rel))
 	}
-	dbRel := RelativeImport("src/handlers/index.ts", l.jsPath(l.dbPath()))
+	dbRel := ir.RelativeImport("src/handlers/index.ts", l.jsPath(l.dbPath()))
 	b.WriteString(fmt.Sprintf("import { InMemoryDatabase } from %q;\n", dbRel))
 	return b.String()
 }
 
-func infraHandlerImportLine(ir IRProject) string {
-	if len(ir.Workflows) > 0 {
+func infraHandlerImportLine(proj ir.IRProject) string {
+	if len(proj.Workflows) > 0 {
 		return "import { DOCS_CSP, NotFoundError, OPENAPI_SPEC, renderScalarDocsHtml } from \"../infra/index.js\";\n"
 	}
 	return "import { DOCS_CSP, OPENAPI_SPEC, renderScalarDocsHtml } from \"../infra/index.js\";\n"
 }
 
-func operationSuccessStatus(ir IRProject, h IRHandler, op IRHandlerOp) int {
-	return analyzeOperationContract(ir, h, op).successStatus
+func operationSuccessStatus(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp) int {
+	return analyzeOperationContract(proj, h, op).successStatus
 }
 
-func collectHandlerActionImports(ir IRProject) []string {
+func collectHandlerActionImports(proj ir.IRProject) []string {
 	seen := map[string]bool{}
-	for _, h := range ir.Handlers {
+	for _, h := range proj.Handlers {
 		hasProtectedOp := false
 		for _, op := range h.Ops {
-			if sa, ok := ir.FindServerAction(op.ActionID); ok {
-				seen[ToCamel(sa.Name)] = true
+			if sa, ok := proj.FindServerAction(op.ActionID); ok {
+				seen[ir.ToCamel(sa.Name)] = true
 				if !op.AllowAnonymous {
 					hasProtectedOp = true
 				}
 			}
 		}
 		if hasProtectedOp && h.AuthActionID != "" {
-			if authSA, ok := ir.FindServerAction(h.AuthActionID); ok {
-				seen[ToCamel(authSA.Name)] = true
+			if authSA, ok := proj.FindServerAction(h.AuthActionID); ok {
+				seen[ir.ToCamel(authSA.Name)] = true
 			}
 		}
 	}
@@ -190,33 +191,33 @@ func collectHandlerActionImports(ir IRProject) []string {
 	return out
 }
 
-func emitExpressHandlers(ir IRProject) string {
-	actionFns := collectHandlerActionImports(ir)
+func emitExpressHandlers(proj ir.IRProject) string {
+	actionFns := collectHandlerActionImports(proj)
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	if len(actionFns) > 0 {
 		b.WriteString(`import { type NextFunction, type Request, type Response, Router } from "express";
 `)
-		b.WriteString(emitHandlerDomainImports(ir))
-	} else if len(ir.Workflows) > 0 {
+		b.WriteString(emitHandlerDomainImports(proj))
+	} else if len(proj.Workflows) > 0 {
 		b.WriteString(`import { type NextFunction, type Request, type Response, Router } from "express";
 `)
 	} else {
 		b.WriteString(`import { Router, type Request, type Response } from "express";
 `)
 	}
-	b.WriteString(infraHandlerImportLine(ir))
-	b.WriteString(workflowImportBlock(ir))
+	b.WriteString(infraHandlerImportLine(proj))
+	b.WriteString(workflowImportBlock(proj))
 	b.WriteString("\nexport function createApiRouter(): Router {\n  const router = Router();\n")
 	if len(actionFns) > 0 {
 		b.WriteString("  const db = new InMemoryDatabase();\n")
 	}
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		b.WriteString("  const workflowEngine = new WorkflowEngine(new InMemoryWorkflowQueue());\n")
 	}
 	b.WriteString(`
   router.get("/healthz", (_req: Request, res: Response) => {
-    res.json({ ok: true, service: ` + fmt.Sprintf("%q", ir.Slug) + ` });
+    res.json({ ok: true, service: ` + fmt.Sprintf("%q", proj.Slug) + ` });
   });
 
   router.get("/openapi.json", (_req: Request, res: Response) => {
@@ -225,18 +226,18 @@ func emitExpressHandlers(ir IRProject) string {
 
   router.get("/docs", (_req: Request, res: Response) => {
     res.setHeader("Content-Security-Policy", DOCS_CSP);
-    res.type("text/html; charset=utf-8").send(renderScalarDocsHtml(` + fmt.Sprintf("%q", ir.Name) + `));
+    res.type("text/html; charset=utf-8").send(renderScalarDocsHtml(` + fmt.Sprintf("%q", proj.Name) + `));
   });
 `)
 	wfCtx := ""
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		wfCtx = ", workflowEngine"
 	}
-	for _, h := range ir.Handlers {
+	for _, h := range proj.Handlers {
 		authFn := ""
 		if h.AuthActionID != "" {
-			if authSA, ok := ir.FindServerAction(h.AuthActionID); ok {
-				authFn = ToCamel(authSA.Name)
+			if authSA, ok := proj.FindServerAction(h.AuthActionID); ok {
+				authFn = ir.ToCamel(authSA.Name)
 			}
 		}
 		for _, op := range h.Ops {
@@ -247,8 +248,8 @@ func emitExpressHandlers(ir IRProject) string {
 				method = "get"
 			}
 			fullPath := expressStylePath(normalizeHandlerPath(h.BasePath, op.Path))
-			if sa, ok := ir.FindServerAction(op.ActionID); ok {
-				fn := ToCamel(sa.Name)
+			if sa, ok := proj.FindServerAction(op.ActionID); ok {
+				fn := ir.ToCamel(sa.Name)
 				authStep := ""
 				if authFn != "" && !op.AllowAnonymous {
 					authStep = fmt.Sprintf(`      const authHeader = req.headers.authorization ?? "";
@@ -256,7 +257,7 @@ func emitExpressHandlers(ir IRProject) string {
       await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
 `, authFn, authFn, wfCtx)
 				}
-				successStatus := operationSuccessStatus(ir, h, op)
+				successStatus := operationSuccessStatus(proj, h, op)
 				sendResult := "res.json(result);"
 				if successStatus == 204 {
 					sendResult = fmt.Sprintf(`await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
@@ -289,7 +290,7 @@ func emitExpressHandlers(ir IRProject) string {
 			}
 		}
 	}
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		b.WriteString(`
   router.post("/api/workflows/:name/start", async (req: Request, res: Response) => {
     const name = String(req.params.name ?? "");
@@ -328,7 +329,7 @@ func emitExpressHandlers(ir IRProject) string {
 }
 
 func emitExpressServer() string {
-	return generatedHeader + `import express, { type NextFunction, type Request, type Response } from "express";
+	return ir.GeneratedHeader + `import express, { type NextFunction, type Request, type Response } from "express";
 import { createApiRouter } from "./handlers/index.js";
 import {
   NotFoundError,
@@ -385,43 +386,43 @@ if (process.env.NODE_ENV !== "test") {
 `
 }
 
-func emitFastifyHandlers(ir IRProject) string {
-	actionFns := collectHandlerActionImports(ir)
+func emitFastifyHandlers(proj ir.IRProject) string {
+	actionFns := collectHandlerActionImports(proj)
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	b.WriteString(`import type { FastifyInstance } from "fastify";
 `)
-	b.WriteString(infraHandlerImportLine(ir))
+	b.WriteString(infraHandlerImportLine(proj))
 	if len(actionFns) > 0 {
-		b.WriteString(emitHandlerDomainImports(ir))
+		b.WriteString(emitHandlerDomainImports(proj))
 	}
-	b.WriteString(workflowImportBlock(ir))
+	b.WriteString(workflowImportBlock(proj))
 	b.WriteString("\nexport async function registerRoutes(app: FastifyInstance): Promise<void> {\n")
 	if len(actionFns) > 0 {
 		b.WriteString("  const db = new InMemoryDatabase();\n")
 	}
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		b.WriteString("  const workflowEngine = new WorkflowEngine(new InMemoryWorkflowQueue());\n")
 	}
 	b.WriteString(`
-  app.get("/healthz", async () => ({ ok: true, service: ` + fmt.Sprintf("%q", ir.Slug) + ` }));
+  app.get("/healthz", async () => ({ ok: true, service: ` + fmt.Sprintf("%q", proj.Slug) + ` }));
 
   app.get("/openapi.json", async () => OPENAPI_SPEC);
 
   app.get("/docs", async (_req, reply) => {
     reply.header("Content-Security-Policy", DOCS_CSP);
-    return reply.type("text/html; charset=utf-8").send(renderScalarDocsHtml(` + fmt.Sprintf("%q", ir.Name) + `));
+    return reply.type("text/html; charset=utf-8").send(renderScalarDocsHtml(` + fmt.Sprintf("%q", proj.Name) + `));
   });
 `)
 	wfCtx := ""
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		wfCtx = ", workflowEngine"
 	}
-	for _, h := range ir.Handlers {
+	for _, h := range proj.Handlers {
 		authFn := ""
 		if h.AuthActionID != "" {
-			if authSA, ok := ir.FindServerAction(h.AuthActionID); ok {
-				authFn = ToCamel(authSA.Name)
+			if authSA, ok := proj.FindServerAction(h.AuthActionID); ok {
+				authFn = ir.ToCamel(authSA.Name)
 			}
 		}
 		for _, op := range h.Ops {
@@ -432,8 +433,8 @@ func emitFastifyHandlers(ir IRProject) string {
 				method = "get"
 			}
 			fullPath := expressStylePath(normalizeHandlerPath(h.BasePath, op.Path))
-			if sa, ok := ir.FindServerAction(op.ActionID); ok {
-				fn := ToCamel(sa.Name)
+			if sa, ok := proj.FindServerAction(op.ActionID); ok {
+				fn := ir.ToCamel(sa.Name)
 				authStep := ""
 				if authFn != "" && !op.AllowAnonymous {
 					authStep = fmt.Sprintf(`    const authHeader = req.headers.authorization ?? "";
@@ -441,7 +442,7 @@ func emitFastifyHandlers(ir IRProject) string {
     await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
 `, authFn, authFn, wfCtx)
 				}
-				successStatus := operationSuccessStatus(ir, h, op)
+				successStatus := operationSuccessStatus(proj, h, op)
 				if successStatus == 204 {
 					b.WriteString(fmt.Sprintf(`
   app.%s(%q, async (req, reply) => {
@@ -483,7 +484,7 @@ func emitFastifyHandlers(ir IRProject) string {
 			}
 		}
 	}
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		b.WriteString(`
   app.post("/api/workflows/:name/start", async (req, reply) => {
     const params = req.params as { name: string };
@@ -518,7 +519,7 @@ func emitFastifyHandlers(ir IRProject) string {
 }
 
 func emitFastifyServer() string {
-	return generatedHeader + `import Fastify from "fastify";
+	return ir.GeneratedHeader + `import Fastify from "fastify";
 import { registerRoutes } from "./handlers/index.js";
 import {
   NotFoundError,
@@ -570,15 +571,15 @@ if (process.env.NODE_ENV !== "test") {
 `
 }
 
-func emitNestJSHandlers(ir IRProject) string {
-	actionFns := collectHandlerActionImports(ir)
+func emitNestJSHandlers(proj ir.IRProject) string {
+	actionFns := collectHandlerActionImports(proj)
 	nestImports := map[string]bool{
 		"Controller": true,
 		"Get":        true,
 		"Header":     true,
 		"Module":     true,
 	}
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		nestImports["Body"] = true
 		nestImports["Param"] = true
 		nestImports["Post"] = true
@@ -589,9 +590,9 @@ func emitNestJSHandlers(ir IRProject) string {
 		nestImports["Headers"] = true
 		nestImports["Param"] = true
 		nestImports["Query"] = true
-		for _, h := range ir.Handlers {
+		for _, h := range proj.Handlers {
 			for _, op := range h.Ops {
-				if _, ok := ir.FindServerAction(op.ActionID); ok {
+				if _, ok := proj.FindServerAction(op.ActionID); ok {
 					switch strings.ToLower(op.Method) {
 					case "post":
 						nestImports["Post"] = true
@@ -615,23 +616,23 @@ func emitNestJSHandlers(ir IRProject) string {
 	sort.Strings(sortedNest)
 
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	b.WriteString(fmt.Sprintf("import { %s } from \"@nestjs/common\";\n", strings.Join(sortedNest, ", ")))
-	b.WriteString(infraHandlerImportLine(ir))
+	b.WriteString(infraHandlerImportLine(proj))
 	if len(actionFns) > 0 {
-		b.WriteString(emitHandlerDomainImports(ir))
+		b.WriteString(emitHandlerDomainImports(proj))
 	}
-	b.WriteString(workflowImportBlock(ir))
+	b.WriteString(workflowImportBlock(proj))
 	b.WriteString("\n@Controller()\nexport class AppController {\n")
 	if len(actionFns) > 0 {
 		b.WriteString("  private readonly db = new InMemoryDatabase();\n")
 	}
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		b.WriteString("  private readonly workflowEngine = new WorkflowEngine(new InMemoryWorkflowQueue());\n\n")
 	}
 	b.WriteString(`  @Get("healthz")
   healthz() {
-    return { ok: true, service: ` + fmt.Sprintf("%q", ir.Slug) + ` };
+    return { ok: true, service: ` + fmt.Sprintf("%q", proj.Slug) + ` };
   }
 
   @Get("openapi.json")
@@ -643,23 +644,23 @@ func emitNestJSHandlers(ir IRProject) string {
   @Header("Content-Type", "text/html; charset=utf-8")
   @Header("Content-Security-Policy", DOCS_CSP)
   docs() {
-    return renderScalarDocsHtml(` + fmt.Sprintf("%q", ir.Name) + `);
+    return renderScalarDocsHtml(` + fmt.Sprintf("%q", proj.Name) + `);
   }
 `)
 	wfCtx := ""
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		wfCtx = ", workflowEngine: this.workflowEngine"
 	}
 	opIdx := 0
-	for _, h := range ir.Handlers {
+	for _, h := range proj.Handlers {
 		authFn := ""
 		if h.AuthActionID != "" {
-			if authSA, ok := ir.FindServerAction(h.AuthActionID); ok {
-				authFn = ToCamel(authSA.Name)
+			if authSA, ok := proj.FindServerAction(h.AuthActionID); ok {
+				authFn = ir.ToCamel(authSA.Name)
 			}
 		}
 		for _, op := range h.Ops {
-			sa, ok := ir.FindServerAction(op.ActionID)
+			sa, ok := proj.FindServerAction(op.ActionID)
 			if !ok {
 				continue
 			}
@@ -676,8 +677,8 @@ func emitNestJSHandlers(ir IRProject) string {
 				dec = "Delete"
 			}
 			routePath := strings.TrimPrefix(expressStylePath(normalizeHandlerPath(h.BasePath, op.Path)), "/")
-			fn := ToCamel(sa.Name)
-			methodName := fmt.Sprintf("handle%s%d", ToPascal(op.Name), opIdx)
+			fn := ir.ToCamel(sa.Name)
+			methodName := fmt.Sprintf("handle%s%d", ir.ToPascal(op.Name), opIdx)
 			authParam := ""
 			authStep := ""
 			if authFn != "" && !op.AllowAnonymous {
@@ -701,7 +702,7 @@ func emitNestJSHandlers(ir IRProject) string {
 `, dec, routePath, methodName, authParam, authStep, fn, fn, wfCtx))
 		}
 	}
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		b.WriteString(`
   @Post("api/workflows/:name/start")
   async startWorkflow(@Param("name") name: string, @Body() body: Record<string, unknown>) {
@@ -743,7 +744,7 @@ export class AppModule {}
 }
 
 func emitNestJSServer() string {
-	return generatedHeader + `import "reflect-metadata";
+	return ir.GeneratedHeader + `import "reflect-metadata";
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./handlers/index.js";
@@ -815,29 +816,29 @@ if (process.env.NODE_ENV !== "test") {
 `
 }
 
-func emitHapiHandlers(ir IRProject) string {
-	actionFns := collectHandlerActionImports(ir)
+func emitHapiHandlers(proj ir.IRProject) string {
+	actionFns := collectHandlerActionImports(proj)
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	b.WriteString(`import type { Server } from "@hapi/hapi";
 `)
-	b.WriteString(infraHandlerImportLine(ir))
+	b.WriteString(infraHandlerImportLine(proj))
 	if len(actionFns) > 0 {
-		b.WriteString(emitHandlerDomainImports(ir))
+		b.WriteString(emitHandlerDomainImports(proj))
 	}
-	b.WriteString(workflowImportBlock(ir))
+	b.WriteString(workflowImportBlock(proj))
 	b.WriteString("\nexport function registerHapiRoutes(server: Server): void {\n")
 	if len(actionFns) > 0 {
 		b.WriteString("  const db = new InMemoryDatabase();\n")
 	}
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		b.WriteString("  const workflowEngine = new WorkflowEngine(new InMemoryWorkflowQueue());\n")
 	}
 	b.WriteString(`
   server.route({
     method: "GET",
     path: "/healthz",
-    handler: () => ({ ok: true, service: ` + fmt.Sprintf("%q", ir.Slug) + ` }),
+    handler: () => ({ ok: true, service: ` + fmt.Sprintf("%q", proj.Slug) + ` }),
   });
 
   server.route({
@@ -851,20 +852,20 @@ func emitHapiHandlers(ir IRProject) string {
     path: "/docs",
     handler: (_request, h) =>
       h
-        .response(renderScalarDocsHtml(` + fmt.Sprintf("%q", ir.Name) + `))
+        .response(renderScalarDocsHtml(` + fmt.Sprintf("%q", proj.Name) + `))
         .type("text/html; charset=utf-8")
         .header("Content-Security-Policy", DOCS_CSP),
   });
 `)
 	wfCtx := ""
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		wfCtx = ", workflowEngine"
 	}
-	for _, h := range ir.Handlers {
+	for _, h := range proj.Handlers {
 		authFn := ""
 		if h.AuthActionID != "" {
-			if authSA, ok := ir.FindServerAction(h.AuthActionID); ok {
-				authFn = ToCamel(authSA.Name)
+			if authSA, ok := proj.FindServerAction(h.AuthActionID); ok {
+				authFn = ir.ToCamel(authSA.Name)
 			}
 		}
 		for _, op := range h.Ops {
@@ -873,8 +874,8 @@ func emitHapiHandlers(ir IRProject) string {
 				method = "GET"
 			}
 			fullPath := normalizeHandlerPath(h.BasePath, op.Path)
-			if sa, ok := ir.FindServerAction(op.ActionID); ok {
-				fn := ToCamel(sa.Name)
+			if sa, ok := proj.FindServerAction(op.ActionID); ok {
+				fn := ir.ToCamel(sa.Name)
 				authStep := ""
 				if authFn != "" && !op.AllowAnonymous {
 					authStep = fmt.Sprintf(`      const authHeader = request.headers.authorization ?? "";
@@ -882,7 +883,7 @@ func emitHapiHandlers(ir IRProject) string {
       await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
 `, authFn, authFn, wfCtx)
 				}
-				successStatus := operationSuccessStatus(ir, h, op)
+				successStatus := operationSuccessStatus(proj, h, op)
 				if successStatus == 204 {
 					b.WriteString(fmt.Sprintf(`
   server.route({
@@ -940,7 +941,7 @@ func emitHapiHandlers(ir IRProject) string {
 			}
 		}
 	}
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		b.WriteString(`
   server.route({
     method: "POST",
@@ -993,7 +994,7 @@ func emitHapiHandlers(ir IRProject) string {
 }
 
 func emitHapiServer() string {
-	return generatedHeader + `import Hapi from "@hapi/hapi";
+	return ir.GeneratedHeader + `import Hapi from "@hapi/hapi";
 import { registerHapiRoutes } from "./handlers/index.js";
 import {
   OWASP_SECURITY_HEADERS,

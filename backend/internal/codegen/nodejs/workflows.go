@@ -1,29 +1,30 @@
-package codegen
+package nodejs
 
 import (
 	"fmt"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
-func emitNodeWorkflows(ir IRProject) []toolchain.File {
-	l := layoutFor(ir)
+func emitNodeWorkflows(proj ir.IRProject) []toolchain.File {
+	l := layoutFor(proj)
 	files := []toolchain.File{
 		{Path: l.workflowEnginePath(), Content: emitWorkflowEngine()},
 	}
-	for _, wf := range ir.Workflows {
-		wfPath := l.workflowPath(ir, wf)
+	for _, wf := range proj.Workflows {
+		wfPath := l.workflowPath(proj, wf)
 		files = append(files, toolchain.File{
 			Path:    wfPath,
-			Content: emitWorkflowFile(ir, wfPath, wf),
+			Content: emitWorkflowFile(proj, wfPath, wf),
 		})
 	}
 	return files
 }
 
 func emitWorkflowEngine() string {
-	return generatedHeader + `export type WorkflowStatus = "running" | "waiting_approval" | "waiting_event" | "waiting_timer" | "completed" | "cancelled";
+	return ir.GeneratedHeader + `export type WorkflowStatus = "running" | "waiting_approval" | "waiting_event" | "waiting_timer" | "completed" | "cancelled";
 export type TaskStatus = "pending" | "approved" | "rejected" | "timeout";
 
 export interface WorkflowRun {
@@ -189,12 +190,12 @@ export class WorkflowEngine {
 `
 }
 
-func emitWorkflowFile(ir IRProject, filePath string, wf IRFlow) string {
-	l := layoutFor(ir)
-	pascal := ToPascal(wf.Name)
-	camel := ToCamel(wf.Name)
-	engineImport := RelativeImport(filePath, l.jsPath(l.workflowEnginePath()))
-	infraImport := RelativeImport(filePath, "src/infra/index.js")
+func emitWorkflowFile(proj ir.IRProject, filePath string, wf ir.IRFlow) string {
+	l := layoutFor(proj)
+	pascal := ir.ToPascal(wf.Name)
+	camel := ir.ToCamel(wf.Name)
+	engineImport := ir.RelativeImport(filePath, l.jsPath(l.workflowEnginePath()))
+	infraImport := ir.RelativeImport(filePath, "src/infra/index.js")
 
 	usesLogger := false
 	var stepLines strings.Builder
@@ -203,7 +204,7 @@ func emitWorkflowFile(ir IRProject, filePath string, wf IRFlow) string {
 	for _, n := range wf.Nodes {
 		switch n.Type {
 		case "humanApproval":
-			roleName := ir.RoleNameByID(n.Props["roleId"])
+			roleName := proj.RoleNameByID(n.Props["roleId"])
 			approvalNodes = append(approvalNodes, fmt.Sprintf("{ nodeId: %q, roleName: %q }", n.Name, roleName))
 			stepLines.WriteString(fmt.Sprintf("  await engine.createApprovalTask(run.id, %q, %q, 24 * 60 * 60 * 1000);\n", n.Name, roleName))
 		case "waitForEvent":
@@ -224,7 +225,7 @@ func emitWorkflowFile(ir IRProject, filePath string, wf IRFlow) string {
 	}
 
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	b.WriteString(fmt.Sprintf("import type { WorkflowEngine, WorkflowRun } from %q;\n", engineImport))
 	if usesLogger {
 		b.WriteString(fmt.Sprintf("import { logger } from %q;\n", infraImport))

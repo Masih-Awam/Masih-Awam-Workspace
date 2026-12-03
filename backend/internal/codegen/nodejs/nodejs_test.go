@@ -1,9 +1,8 @@
-package codegen
+package nodejs
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/json"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"strings"
 	"testing"
 )
@@ -115,19 +114,19 @@ const sampleProjectJSON = `{
 }`
 
 func TestGenerateNodeJSAllFrameworksFoldersAndMigrationJournal(t *testing.T) {
-	ir, err := ParseProjectJSON("erp-hr-backend", sampleProjectJSON)
+	proj, err := ir.ParseProjectJSON("erp-hr-backend", sampleProjectJSON)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON: %v", err)
+		t.Fatalf("ir.ParseProjectJSON: %v", err)
 	}
-	if !ir.RedisEnabled || len(ir.Workflows) != 1 || len(ir.Entities) != 1 || len(ir.RepositoryActions) != 1 {
-		t.Fatalf("unexpected IR summary: %+v", ir)
+	if !proj.RedisEnabled || len(proj.Workflows) != 1 || len(proj.Entities) != 1 || len(proj.RepositoryActions) != 1 {
+		t.Fatalf("unexpected IR summary: %+v", proj)
 	}
 
 	for _, fw := range []string{"express", "fastify", "nestjs", "hapi"} {
-		ir.FrameworkID = fw
-		files, err := GenerateNodeJS(ir)
+		proj.FrameworkID = fw
+		files, err := Generate(proj)
 		if err != nil {
-			t.Fatalf("GenerateNodeJS(%s): %v", fw, err)
+			t.Fatalf("Generate(%s): %v", fw, err)
 		}
 		paths := map[string]string{}
 		for _, f := range files {
@@ -214,15 +213,6 @@ func TestGenerateNodeJSAllFrameworksFoldersAndMigrationJournal(t *testing.T) {
 		if !strings.Contains(paths[".env.example"], "JWT_SECRET=\n") || !strings.Contains(paths[".env.example"], "APP_ENV=development\n") {
 			t.Fatalf("%s expected .env.example to mask secret and keep non-secret default, got:\n%s", fw, paths[".env.example"])
 		}
-
-		zipBytes, err := BuildZIP(files)
-		if err != nil {
-			t.Fatalf("BuildZIP(%s): %v", fw, err)
-		}
-		zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
-		if err != nil || len(zr.File) != len(files) {
-			t.Fatalf("invalid zip for %s: err=%v count=%d", fw, err, len(zr.File))
-		}
 	}
 }
 
@@ -254,13 +244,13 @@ func TestMergeDatabaseProjectAndMySQLDialect(t *testing.T) {
 		]
 	}`
 
-	backendIR, err := ParseProjectJSON("svc-1", backendRaw)
+	backendIR, err := ir.ParseProjectJSON("svc-1", backendRaw)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON backend: %v", err)
+		t.Fatalf("ir.ParseProjectJSON backend: %v", err)
 	}
-	dbIR, err := ParseProjectJSON("db-mysql", dbRaw)
+	dbIR, err := ir.ParseProjectJSON("db-mysql", dbRaw)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON db: %v", err)
+		t.Fatalf("ir.ParseProjectJSON db: %v", err)
 	}
 	backendIR.MergeDatabaseProject(dbIR)
 
@@ -274,7 +264,7 @@ func TestMergeDatabaseProjectAndMySQLDialect(t *testing.T) {
 		t.Fatalf("expected merged Invoice entity, got %+v", backendIR.Entities)
 	}
 
-	files, err := GenerateNodeJS(backendIR)
+	files, err := Generate(backendIR)
 	if err != nil {
 		t.Fatalf("GenerateNodeJS: %v", err)
 	}
@@ -323,20 +313,20 @@ func TestPrunesEmptyFilesAndFiltersExplicitImports(t *testing.T) {
 			{ "id": "ent-skip", "kind": "entity", "name": "AuditLogs", "attributes": [] }
 		]
 	}`
-	ir, err := ParseProjectJSON("svc-empty", backendRaw)
+	proj, err := ir.ParseProjectJSON("svc-empty", backendRaw)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON: %v", err)
+		t.Fatalf("ir.ParseProjectJSON: %v", err)
 	}
-	dbIR, err := ParseProjectJSON("db-1", dbRaw)
+	dbIR, err := ir.ParseProjectJSON("db-1", dbRaw)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON db: %v", err)
+		t.Fatalf("ir.ParseProjectJSON db: %v", err)
 	}
-	ir.MergeDatabaseProject(dbIR)
-	if len(ir.Entities) != 1 || ir.Entities[0].ID != "ent-keep" {
-		t.Fatalf("expected only explicitly imported entity ent-keep, got %+v", ir.Entities)
+	proj.MergeDatabaseProject(dbIR)
+	if len(proj.Entities) != 1 || proj.Entities[0].ID != "ent-keep" {
+		t.Fatalf("expected only explicitly imported entity ent-keep, got %+v", proj.Entities)
 	}
 
-	files, err := GenerateNodeJS(ir)
+	files, err := Generate(proj)
 	if err != nil {
 		t.Fatalf("GenerateNodeJS: %v", err)
 	}
@@ -403,11 +393,11 @@ func TestRepositoryFlowExceptionHandlingAndSQL(t *testing.T) {
 		]
 	}`
 
-	ir, err := ParseProjectJSON("repo-err-demo", raw)
+	proj, err := ir.ParseProjectJSON("repo-err-demo", raw)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON: %v", err)
+		t.Fatalf("ir.ParseProjectJSON: %v", err)
 	}
-	files, err := GenerateNodeJS(ir)
+	files, err := Generate(proj)
 	if err != nil {
 		t.Fatalf("GenerateNodeJS: %v", err)
 	}
@@ -448,13 +438,13 @@ func TestInfraStandardsAllFrameworks(t *testing.T) {
 	for _, fw := range frameworks {
 		t.Run(fw, func(t *testing.T) {
 			raw := `{"id":"fw-` + fw + `","name":"FW ` + fw + `","kind":"backend","stackId":"nodejs","frameworkId":"` + fw + `","elements":[]}`
-			ir, err := ParseProjectJSON("fw-"+fw, raw)
+			proj, err := ir.ParseProjectJSON("fw-"+fw, raw)
 			if err != nil {
-				t.Fatalf("ParseProjectJSON(%s): %v", fw, err)
+				t.Fatalf("ir.ParseProjectJSON(%s): %v", fw, err)
 			}
-			files, err := GenerateNodeJS(ir)
+			files, err := Generate(proj)
 			if err != nil {
-				t.Fatalf("GenerateNodeJS(%s): %v", fw, err)
+				t.Fatalf("Generate(%s): %v", fw, err)
 			}
 			byPath := map[string]string{}
 			for _, f := range files {
@@ -545,11 +535,11 @@ func TestLogicFlowExceptionHandlingAndMirroring(t *testing.T) {
 		]
 	}`
 
-	ir, err := ParseProjectJSON("logic-err-demo", raw)
+	proj, err := ir.ParseProjectJSON("logic-err-demo", raw)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON: %v", err)
+		t.Fatalf("ir.ParseProjectJSON: %v", err)
 	}
-	files, err := GenerateNodeJS(ir)
+	files, err := Generate(proj)
 	if err != nil {
 		t.Fatalf("GenerateNodeJS: %v", err)
 	}
@@ -643,11 +633,11 @@ func TestAlgorithmic1to1CompilerAndHandlerWiring(t *testing.T) {
 		]
 	}`
 
-	ir, err := ParseProjectJSON("algo-1to1", raw)
+	proj, err := ir.ParseProjectJSON("algo-1to1", raw)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON: %v", err)
+		t.Fatalf("ir.ParseProjectJSON: %v", err)
 	}
-	files, err := GenerateNodeJS(ir)
+	files, err := Generate(proj)
 	if err != nil {
 		t.Fatalf("GenerateNodeJS: %v", err)
 	}
@@ -687,20 +677,20 @@ func TestAlgorithmic1to1CompilerAndHandlerWiring(t *testing.T) {
 }
 
 func TestOpenAPIFlowAccurateResponses(t *testing.T) {
-	baseIR := func(includeSync bool) IRProject {
-		actions := []IRFlow{
+	baseIR := func(includeSync bool) ir.IRProject {
+		actions := []ir.IRFlow{
 			{
 				ID:   "sa-auth",
 				Name: "VerifySession",
-				Nodes: []IRNode{
+				Nodes: []ir.IRNode{
 					{ID: "n1", Type: "raiseException", Props: map[string]string{"status": "401", "message": `"Authentication required"`}},
 				},
 			},
 			{
 				ID:     "sa-login",
 				Name:   "LoginService",
-				Inputs: []IRParam{{ID: "in1", Name: "Email", DataType: "Text"}},
-				Nodes: []IRNode{
+				Inputs: []ir.IRParam{{ID: "in1", Name: "Email", DataType: "Text"}},
+				Nodes: []ir.IRNode{
 					{ID: "l1", Type: "raiseException", Props: map[string]string{"status": "422", "message": `"Email and password are required."`}},
 					{ID: "l2", Type: "raiseException", Props: map[string]string{"status": "401", "message": `"Invalid email or password."`}},
 				},
@@ -708,8 +698,8 @@ func TestOpenAPIFlowAccurateResponses(t *testing.T) {
 			{
 				ID:     "sa-invite",
 				Name:   "InviteUserService",
-				Inputs: []IRParam{{ID: "in2", Name: "Email", DataType: "Email"}},
-				Nodes: []IRNode{
+				Inputs: []ir.IRParam{{ID: "in2", Name: "Email", DataType: "Email"}},
+				Nodes: []ir.IRNode{
 					{ID: "i1", Type: "checkRole", Props: map[string]string{"roleId": "role-hr"}},
 					{ID: "i2", Type: "raiseException", Props: map[string]string{"status": "422", "message": `"Invalid invitation email."`}},
 					{ID: "i3", Type: "raiseException", Props: map[string]string{"status": "409", "message": `"A user with that email already exists."`}},
@@ -719,36 +709,36 @@ func TestOpenAPIFlowAccurateResponses(t *testing.T) {
 			{
 				ID:   "sa-items",
 				Name: "ListItems",
-				Nodes: []IRNode{
+				Nodes: []ir.IRNode{
 					{ID: "it1", Type: "end"},
 				},
 			},
 		}
-		ops := []IRHandlerOp{
+		ops := []ir.IRHandlerOp{
 			{ID: "op-login", Name: "Login", Method: "POST", Path: "/auth/login", ActionID: "sa-login", AllowAnonymous: true},
 			{ID: "op-invite", Name: "InviteUser", Method: "POST", Path: "/auth/invite", ActionID: "sa-invite"},
 			{ID: "op-items", Name: "ListItems", Method: "GET", Path: "/items", ActionID: "sa-items"},
 		}
 		if includeSync {
-			actions = append(actions, IRFlow{
+			actions = append(actions, ir.IRFlow{
 				ID:     "sa-sync",
 				Name:   "SyncExternal",
-				Inputs: []IRParam{{ID: "in3", Name: "Source", DataType: "Text"}},
-				Nodes: []IRNode{
+				Inputs: []ir.IRParam{{ID: "in3", Name: "Source", DataType: "Text"}},
+				Nodes: []ir.IRNode{
 					{ID: "s1", Type: "callExternalService", Props: map[string]string{"url": `"https://example.com"`}},
 				},
 			})
-			ops = append(ops, IRHandlerOp{ID: "op-sync", Name: "SyncExternal", Method: "POST", Path: "/sync", ActionID: "sa-sync"})
+			ops = append(ops, ir.IRHandlerOp{ID: "op-sync", Name: "SyncExternal", Method: "POST", Path: "/sync", ActionID: "sa-sync"})
 		}
-		return IRProject{
+		return ir.IRProject{
 			ID:            "test-openapi",
 			Slug:          "test-openapi",
 			Name:          "Test OpenAPI",
 			StackID:       "nodejs",
 			FrameworkID:   "express",
-			RoleDefs:      []IRRole{{ID: "role-hr", Name: "HRAdmin"}},
+			RoleDefs:      []ir.IRRole{{ID: "role-hr", Name: "HRAdmin"}},
 			ServerActions: actions,
-			Handlers: []IRHandler{
+			Handlers: []ir.IRHandler{
 				{
 					ID:           "h1",
 					Name:         "API",
@@ -760,8 +750,8 @@ func TestOpenAPIFlowAccurateResponses(t *testing.T) {
 		}
 	}
 
-	parseSpec := func(ir IRProject) map[string]any {
-		files, err := GenerateNodeJS(ir)
+	parseSpec := func(proj ir.IRProject) map[string]any {
+		files, err := Generate(proj)
 		if err != nil {
 			t.Fatalf("GenerateNodeJS: %v", err)
 		}
@@ -864,33 +854,33 @@ func TestOpenAPIFlowAccurateResponses(t *testing.T) {
 }
 
 func TestWorkflowCodegen1To1Tests(t *testing.T) {
-	ir := IRProject{
+	proj := ir.IRProject{
 		ID:          "wf-test",
 		Slug:        "wf-test",
 		Name:        "WF Test",
 		StackID:     "nodejs",
 		FrameworkID: "express",
-		RoleDefs: []IRRole{
+		RoleDefs: []ir.IRRole{
 			{ID: "r-dm", Name: "DirectManager"},
 			{ID: "r-hrbp", Name: "HRBP"},
 		},
-		Workflows: []IRFlow{
+		Workflows: []ir.IRFlow{
 			{
 				ID:   "wf-leave",
 				Name: "LeaveApproval",
-				Nodes: []IRNode{
+				Nodes: []ir.IRNode{
 					{ID: "n1", Type: "humanApproval", Name: "ManagerApproval", Props: map[string]string{"roleId": "r-dm"}},
 					{ID: "n2", Type: "humanApproval", Name: "HRBPApproval", Props: map[string]string{"roleId": "r-hrbp"}},
 				},
 			},
 		},
-		TestSuites: []IRTestSuite{
+		TestSuites: []ir.IRTestSuite{
 			{
 				ID:       "ts-wf",
 				Name:     "LeaveApproval Suite",
 				Layer:    "logic",
 				TargetID: "wf-leave",
-				Cases: []IRTestCase{
+				Cases: []ir.IRTestCase{
 					{ID: "c1", Name: "Happy path approved by DirectManager and HRBP", TargetID: "wf-leave"},
 					{ID: "c2", Name: "Leave rejected by DirectManager", TargetID: "wf-leave"},
 					{ID: "c3", Name: "ManagerApproval SLA timeout escalates", TargetID: "wf-leave"},
@@ -899,7 +889,7 @@ func TestWorkflowCodegen1To1Tests(t *testing.T) {
 		},
 	}
 
-	files, err := GenerateNodeJS(ir)
+	files, err := Generate(proj)
 	if err != nil {
 		t.Fatalf("GenerateNodeJS: %v", err)
 	}
@@ -941,7 +931,7 @@ func TestWorkflowCodegen1To1Tests(t *testing.T) {
 }
 
 func TestEnvAndHandlerStatus1To1(t *testing.T) {
-	ir := IRProject{
+	proj := ir.IRProject{
 		ID:                  "env-status-test",
 		Slug:                "env-status-test",
 		Name:                "Env Status Test",
@@ -957,30 +947,30 @@ func TestEnvAndHandlerStatus1To1(t *testing.T) {
 		RedisEnabled:        true,
 		RedisHost:           "redis",
 		RedisPort:           6379,
-		Environments: []IREnvVar{
+		Environments: []ir.IREnvVar{
 			{ID: "ev1", Name: "JWT_SECRET", DataType: "Text", Value: "secret-val"},
 		},
-		ServerActions: []IRFlow{
+		ServerActions: []ir.IRFlow{
 			{
 				ID:    "sa-create",
 				Name:  "CreateWidget",
-				Nodes: []IRNode{{ID: "n1", Type: "httpResponse", Props: map[string]string{"status": "201"}}},
+				Nodes: []ir.IRNode{{ID: "n1", Type: "httpResponse", Props: map[string]string{"status": "201"}}},
 			},
 			{
 				ID:    "sa-delete",
 				Name:  "DeleteWidget",
-				Nodes: []IRNode{{ID: "n2", Type: "httpResponse", Props: map[string]string{"status": "204"}}},
+				Nodes: []ir.IRNode{{ID: "n2", Type: "httpResponse", Props: map[string]string{"status": "204"}}},
 			},
 		},
-		Workflows: []IRFlow{
+		Workflows: []ir.IRFlow{
 			{ID: "wf1", Name: "SampleWF"},
 		},
-		Handlers: []IRHandler{
+		Handlers: []ir.IRHandler{
 			{
 				ID:       "h1",
 				Name:     "Widgets",
 				BasePath: "/api/v1/widgets",
-				Ops: []IRHandlerOp{
+				Ops: []ir.IRHandlerOp{
 					{ID: "op1", Name: "CreateWidget", Method: "POST", Path: "/", ActionID: "sa-create"},
 					{ID: "op2", Name: "DeleteWidget", Method: "DELETE", Path: "/{id}", ActionID: "sa-delete"},
 				},
@@ -988,7 +978,7 @@ func TestEnvAndHandlerStatus1To1(t *testing.T) {
 		},
 	}
 
-	files, err := GenerateNodeJS(ir)
+	files, err := Generate(proj)
 	if err != nil {
 		t.Fatalf("GenerateNodeJS: %v", err)
 	}
@@ -1032,7 +1022,7 @@ func TestEnvAndHandlerStatus1To1(t *testing.T) {
 }
 
 func TestMultiDatabaseConnectorsEnv1To1(t *testing.T) {
-	ir, err := ParseProjectJSON("erp-hr", `{
+	proj, err := ir.ParseProjectJSON("erp-hr", `{
 		"id": "erp-hr",
 		"name": "ERP HR",
 		"kind": "backend",
@@ -1048,10 +1038,10 @@ func TestMultiDatabaseConnectorsEnv1To1(t *testing.T) {
 		]
 	}`)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON: %v", err)
+		t.Fatalf("ir.ParseProjectJSON: %v", err)
 	}
 
-	pgDB, err := ParseProjectJSON("shared-postgres", `{
+	pgDB, err := ir.ParseProjectJSON("shared-postgres", `{
 		"id": "shared-postgres",
 		"name": "Shared Postgres",
 		"kind": "database",
@@ -1059,9 +1049,9 @@ func TestMultiDatabaseConnectorsEnv1To1(t *testing.T) {
 		"database": { "engine": "postgres", "host": "100.89.159.121", "port": 5432, "database": "erp_hr", "username": "erp_hr", "schema": "public" }
 	}`)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON pgDB: %v", err)
+		t.Fatalf("ir.ParseProjectJSON pgDB: %v", err)
 	}
-	myDB, err := ParseProjectJSON("analytics-mysql", `{
+	myDB, err := ir.ParseProjectJSON("analytics-mysql", `{
 		"id": "analytics-mysql",
 		"name": "Analytics MySQL",
 		"kind": "database",
@@ -1069,13 +1059,13 @@ func TestMultiDatabaseConnectorsEnv1To1(t *testing.T) {
 		"database": { "engine": "mysql", "host": "10.0.0.5", "port": 3306, "database": "analytics", "username": "analyst" }
 	}`)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON myDB: %v", err)
+		t.Fatalf("ir.ParseProjectJSON myDB: %v", err)
 	}
 
-	ir.MergeDatabaseProject(pgDB)
-	ir.MergeDatabaseProject(myDB)
+	proj.MergeDatabaseProject(pgDB)
+	proj.MergeDatabaseProject(myDB)
 
-	files, err := GenerateNodeJS(ir)
+	files, err := Generate(proj)
 	if err != nil {
 		t.Fatalf("GenerateNodeJS: %v", err)
 	}

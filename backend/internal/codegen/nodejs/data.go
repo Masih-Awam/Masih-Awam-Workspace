@@ -1,51 +1,52 @@
-package codegen
+package nodejs
 
 import (
 	"fmt"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
-func queryFilePath(ir IRProject, q IRQuery) string {
-	return layoutFor(ir).queryPath(ir, q)
+func queryFilePath(proj ir.IRProject, q ir.IRQuery) string {
+	return layoutFor(proj).queryPath(proj, q)
 }
 
-func emitNodeData(ir IRProject) []toolchain.File {
-	l := layoutFor(ir)
+func emitNodeData(proj ir.IRProject) []toolchain.File {
+	l := layoutFor(proj)
 	var files []toolchain.File
 
-	for _, ent := range ir.Entities {
-		fp := tableFilePath(ir, ent)
+	for _, ent := range proj.Entities {
+		fp := tableFilePath(proj, ent)
 		files = append(files, toolchain.File{
 			Path:    fp,
-			Content: emitSingleTable(ir, ent),
+			Content: emitSingleTable(proj, ent),
 		})
 	}
 
-	for _, q := range ir.Queries {
-		fp := queryFilePath(ir, q)
+	for _, q := range proj.Queries {
+		fp := queryFilePath(proj, q)
 		files = append(files, toolchain.File{
 			Path:    fp,
-			Content: emitSingleQuery(ir, fp, q),
+			Content: emitSingleQuery(proj, fp, q),
 		})
 	}
 
 	files = append(files, toolchain.File{
 		Path:    l.envPath(),
-		Content: emitStudioEnvTS(ir),
+		Content: emitStudioEnvTS(proj),
 	})
-	if len(ir.ServerVariables) > 0 {
+	if len(proj.ServerVariables) > 0 {
 		files = append(files, toolchain.File{
 			Path:    l.serverVarsPath(),
-			Content: emitServerVariablesTS(ir),
+			Content: emitServerVariablesTS(proj),
 		})
 	}
 
 	return files
 }
 
-func emitStudioEnvTS(ir IRProject) string {
+func emitStudioEnvTS(proj ir.IRProject) string {
 	type envEntry struct {
 		key      string
 		camel    string
@@ -63,20 +64,20 @@ func emitStudioEnvTS(ir IRProject) string {
 		entries = append(entries, envEntry{key: key, camel: camel, fallback: fallback})
 	}
 
-	for _, g := range collectInfraEnvGroups(ir, false) {
+	for _, g := range collectInfraEnvGroups(proj, false) {
 		for _, e := range g.entries {
-			addEntry(e.key, ToCamel(strings.ToLower(e.key)), e.value)
+			addEntry(e.key, ir.ToCamel(strings.ToLower(e.key)), e.value)
 		}
 	}
 
-	for _, ev := range ir.Environments {
-		prop := ToCamel(ev.Name)
-		key := strings.ToUpper(ToSnake(ev.Name))
+	for _, ev := range proj.Environments {
+		prop := ir.ToCamel(ev.Name)
+		key := strings.ToUpper(ir.ToSnake(ev.Name))
 		addEntry(key, prop, ev.Value)
 	}
 
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	b.WriteString("export const studioEnv = {\n")
 	for _, e := range entries {
 		b.WriteString(fmt.Sprintf("  %s: process.env.%s ?? %q,\n", e.camel, e.key, e.fallback))
@@ -90,8 +91,8 @@ func emitStudioEnvTS(ir IRProject) string {
 	return b.String()
 }
 
-func emitServerVariablesTS(ir IRProject) string {
-	l := layoutFor(ir)
+func emitServerVariablesTS(proj ir.IRProject) string {
+	l := layoutFor(proj)
 	filePath := l.serverVarsPath()
 	usedSymbols := map[string]string{
 		"ServerVariablesState": filePath,
@@ -101,20 +102,20 @@ func emitServerVariablesTS(ir IRProject) string {
 	var fields strings.Builder
 	var defaults strings.Builder
 	seen := map[string]bool{}
-	for _, sv := range ir.ServerVariables {
-		prop := ToCamel(sv.Name)
+	for _, sv := range proj.ServerVariables {
+		prop := ir.ToCamel(sv.Name)
 		if prop == "" || seen[prop] {
 			continue
 		}
 		seen[prop] = true
-		tsType, defExpr, imps := resolveParamTS(ir, filePath, "", sv, usedSymbols)
+		tsType, defExpr, imps := resolveParamTS(proj, filePath, "", sv, usedSymbols)
 		allImports = append(allImports, imps...)
 		fields.WriteString(fmt.Sprintf("  %s: %s;\n", prop, tsType))
 		defaults.WriteString(fmt.Sprintf("  %s: %s,\n", prop, defExpr))
 	}
 
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	b.WriteString(formatTypeImports(allImports))
 	b.WriteString("export interface ServerVariablesState {\n")
 	b.WriteString(fields.String())
@@ -149,25 +150,25 @@ export class ServerVariableStore {
 	return b.String()
 }
 
-func emitNodeStructures(ir IRProject) []toolchain.File {
+func emitNodeStructures(proj ir.IRProject) []toolchain.File {
 	var files []toolchain.File
-	for _, st := range ir.Structures {
-		fp := structureFilePath(ir, st)
+	for _, st := range proj.Structures {
+		fp := structureFilePath(proj, st)
 		files = append(files, toolchain.File{
 			Path:    fp,
-			Content: emitSingleStructure(ir, fp, st),
+			Content: emitSingleStructure(proj, fp, st),
 		})
 	}
 	return files
 }
 
-func emitSingleTable(ir IRProject, ent IREntity) string {
+func emitSingleTable(proj ir.IRProject, ent ir.IREntity) string {
 	var b strings.Builder
-	b.WriteString(generatedHeader)
-	b.WriteString(fmt.Sprintf("export interface %s {\n", ToPascal(ent.Name)))
+	b.WriteString(ir.GeneratedHeader)
+	b.WriteString(fmt.Sprintf("export interface %s {\n", ir.ToPascal(ent.Name)))
 	seen := make(map[string]bool, len(ent.Attributes))
 	for _, attr := range ent.Attributes {
-		field := ToCamel(attr.Name)
+		field := ir.ToCamel(attr.Name)
 		if field == "" || seen[field] {
 			continue
 		}
@@ -176,11 +177,11 @@ func emitSingleTable(ir IRProject, ent IREntity) string {
 		if !attr.Mandatory && !attr.AutoNumber {
 			opt = "?"
 		}
-		tsType := MapTSType(attr.DataType)
+		tsType := ir.MapTSType(attr.DataType)
 		if strings.EqualFold(attr.DataType, "identifier") && attr.RefEntity != "" {
-			for _, candidate := range ir.Entities {
+			for _, candidate := range proj.Entities {
 				if strings.EqualFold(candidate.Name, attr.RefEntity) {
-					tsType = ir.EntityIdentifierTSType(candidate.ID)
+					tsType = proj.EntityIdentifierTSType(candidate.ID)
 					break
 				}
 			}
@@ -202,26 +203,26 @@ func emitSingleTable(ir IRProject, ent IREntity) string {
 	return b.String()
 }
 
-func emitSingleStructure(ir IRProject, filePath string, st IRStructure) string {
-	selfSym := ToPascal(st.Name)
-	usedSymbols := map[string]string{selfSym: structureJSPath(ir, st)}
+func emitSingleStructure(proj ir.IRProject, filePath string, st ir.IRStructure) string {
+	selfSym := ir.ToPascal(st.Name)
+	usedSymbols := map[string]string{selfSym: structureJSPath(proj, st)}
 	var allImports []tsTypeImport
 	var fields strings.Builder
 
 	seenFields := make(map[string]bool, len(st.Attributes))
 	for _, attr := range st.Attributes {
-		field := ToCamel(attr.Name)
+		field := ir.ToCamel(attr.Name)
 		if field == "" || seenFields[field] {
 			continue
 		}
 		seenFields[field] = true
-		tsType, _, imps := resolveParamTS(ir, filePath, selfSym, attr, usedSymbols)
+		tsType, _, imps := resolveParamTS(proj, filePath, selfSym, attr, usedSymbols)
 		allImports = append(allImports, imps...)
 		fields.WriteString(fmt.Sprintf("  %s: %s;\n", field, tsType))
 	}
 
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	b.WriteString(formatTypeImports(allImports))
 	b.WriteString(fmt.Sprintf("export interface %s {\n", selfSym))
 	if fields.Len() == 0 {
@@ -233,21 +234,21 @@ func emitSingleStructure(ir IRProject, filePath string, st IRStructure) string {
 	return b.String()
 }
 
-func emitSingleQuery(ir IRProject, filePath string, q IRQuery) string {
-	l := layoutFor(ir)
-	dbImport := RelativeImport(filePath, l.jsPath(l.dbPath()))
+func emitSingleQuery(proj ir.IRProject, filePath string, q ir.IRQuery) string {
+	l := layoutFor(proj)
+	dbImport := ir.RelativeImport(filePath, l.jsPath(l.dbPath()))
 	params := make([]string, 0, len(q.Inputs))
 	argNames := make([]string, 0, len(q.Inputs))
 	for _, in := range q.Inputs {
-		pName := ToCamel(in.Name)
-		params = append(params, fmt.Sprintf("%s: %s", pName, MapTSType(in.DataType)))
+		pName := ir.ToCamel(in.Name)
+		params = append(params, fmt.Sprintf("%s: %s", pName, ir.MapTSType(in.DataType)))
 		argNames = append(argNames, pName)
 	}
 	sqlLiteral := fmt.Sprintf("%q", q.SQL)
 	if strings.Contains(q.SQL, "\n") {
 		sqlLiteral = "`" + strings.ReplaceAll(q.SQL, "`", "'") + "`"
 	}
-	return generatedHeader + fmt.Sprintf(`import type { DatabasePort, QueryResult } from %q;
+	return ir.GeneratedHeader + fmt.Sprintf(`import type { DatabasePort, QueryResult } from %q;
 
 export class %sQuery {
   constructor(private readonly db: DatabasePort) {}
@@ -257,5 +258,5 @@ export class %sQuery {
     return this.db.query(sql, [%s]);
   }
 }
-`, dbImport, ToPascal(q.Name), strings.Join(params, ", "), sqlLiteral, strings.Join(argNames, ", "))
+`, dbImport, ir.ToPascal(q.Name), strings.Join(params, ", "), sqlLiteral, strings.Join(argNames, ", "))
 }

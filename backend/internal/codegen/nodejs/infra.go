@@ -1,33 +1,34 @@
-package codegen
+package nodejs
 
 import (
 	"fmt"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
-func emitNodeInfra(ir IRProject) []toolchain.File {
+func emitNodeInfra(proj ir.IRProject) []toolchain.File {
 	files := []toolchain.File{
-		{Path: "package.json", Content: emitPackageJSON(ir)},
+		{Path: "package.json", Content: emitPackageJSON(proj)},
 		{Path: "tsconfig.json", Content: emitTSConfig()},
 		{Path: "tsconfig.build.json", Content: emitTSBuildConfig()},
-		{Path: "biome.json", Content: emitBiomeConfig()},
+		{Path: "biome.json", Content: ir.EmitBiomeConfig()},
 		{Path: "vitest.config.ts", Content: emitVitestConfig()},
 		{Path: "Dockerfile", Content: emitAppDockerfile()},
-		{Path: "docker-compose.yml", Content: emitDockerCompose(ir)},
-		{Path: ".env", Content: emitEnvFile(ir, true)},
-		{Path: ".env.example", Content: emitEnvFile(ir, false)},
-		{Path: "README.md", Content: emitReadme(ir)},
+		{Path: "docker-compose.yml", Content: emitDockerCompose(proj)},
+		{Path: ".env", Content: emitEnvFile(proj, true)},
+		{Path: ".env.example", Content: emitEnvFile(proj, false)},
+		{Path: "README.md", Content: emitReadme(proj)},
 	}
-	files = append(files, emitVitestTests(ir)...)
+	files = append(files, emitVitestTests(proj)...)
 	return files
 }
 
-func emitPackageJSON(ir IRProject) string {
+func emitPackageJSON(proj ir.IRProject) string {
 	// No versions are pinned here: npm resolves "latest". Only @types/node follows the Node.js runtime major.
 	pkgs := []string{}
-	switch ir.FrameworkID {
+	switch proj.FrameworkID {
 	case "fastify":
 		pkgs = append(pkgs, "fastify")
 	case "nestjs":
@@ -37,19 +38,19 @@ func emitPackageJSON(ir IRProject) string {
 	default:
 		pkgs = append(pkgs, "express")
 	}
-	if ir.DatabaseEngine == "mysql" || ir.DatabaseEngine == "mariadb" {
+	if proj.DatabaseEngine == "mysql" || proj.DatabaseEngine == "mariadb" {
 		pkgs = append(pkgs, "mysql2")
 	} else {
 		pkgs = append(pkgs, "pg")
 	}
-	if ir.RedisEnabled || len(ir.Workflows) > 0 {
+	if proj.RedisEnabled || len(proj.Workflows) > 0 {
 		pkgs = append(pkgs, "bullmq", "ioredis")
 	}
 	devPkgs := []string{"@biomejs/biome"}
-	if ir.FrameworkID == "" || ir.FrameworkID == "express" {
+	if proj.FrameworkID == "" || proj.FrameworkID == "express" {
 		devPkgs = append(devPkgs, "@types/express")
 	}
-	if ir.DatabaseEngine != "mysql" && ir.DatabaseEngine != "mariadb" {
+	if proj.DatabaseEngine != "mysql" && proj.DatabaseEngine != "mariadb" {
 		devPkgs = append(devPkgs, "@types/pg")
 	}
 	devPkgs = append(devPkgs, "typescript", "vitest")
@@ -65,8 +66,8 @@ func emitPackageJSON(ir IRProject) string {
     "start": "node --env-file-if-exists=.env dist/server.js",
     "lint": "biome check .",
     "test": "vitest run",
-    "migrate:up": "node -e \"import('./dist/`+layoutFor(ir).sharedRoot+`/migrations/migrator.js').then(async m => { const { createDatabasePool } = await import('./dist/`+layoutFor(ir).sharedRoot+`/db.js'); const db = await createDatabasePool(); console.log(await new m.MigrationRunner(db).migrateUp()); await db.close(); })\"",
-    "migrate:down": "node -e \"import('./dist/`+layoutFor(ir).sharedRoot+`/migrations/migrator.js').then(async m => { const { createDatabasePool } = await import('./dist/`+layoutFor(ir).sharedRoot+`/db.js'); const db = await createDatabasePool(); console.log(await new m.MigrationRunner(db).migrateDown(1)); await db.close(); })\""
+    "migrate:up": "node -e \"import('./dist/`+layoutFor(proj).sharedRoot+`/migrations/migrator.js').then(async m => { const { createDatabasePool } = await import('./dist/`+layoutFor(proj).sharedRoot+`/db.js'); const db = await createDatabasePool(); console.log(await new m.MigrationRunner(db).migrateUp()); await db.close(); })\"",
+    "migrate:down": "node -e \"import('./dist/`+layoutFor(proj).sharedRoot+`/migrations/migrator.js').then(async m => { const { createDatabasePool } = await import('./dist/`+layoutFor(proj).sharedRoot+`/db.js'); const db = await createDatabasePool(); console.log(await new m.MigrationRunner(db).migrateDown(1)); await db.close(); })\""
   },
   "dependencies": {
 %s
@@ -75,7 +76,7 @@ func emitPackageJSON(ir IRProject) string {
 %s
   }
 }
-`, ir.Slug, deps, devDeps)
+`, proj.Slug, deps, devDeps)
 }
 
 func emitTSBuildConfig() string {
@@ -109,29 +110,8 @@ func emitTSConfig() string {
 `
 }
 
-func emitBiomeConfig() string {
-	return `{
-  "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
-  "linter": {
-    "enabled": true,
-    "rules": {
-      "recommended": true,
-      "style": {
-        "useImportType": "off"
-      }
-    }
-  },
-  "formatter": {
-    "enabled": true,
-    "indentStyle": "space",
-    "indentWidth": 2
-  }
-}
-`
-}
-
 func emitVitestConfig() string {
-	return generatedHeader + `import { defineConfig } from "vitest/config";
+	return ir.GeneratedHeader + `import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
@@ -164,7 +144,7 @@ CMD ["node", "dist/server.js"]
 `
 }
 
-func emitDockerCompose(ir IRProject) string {
+func emitDockerCompose(proj ir.IRProject) string {
 	var b strings.Builder
 	b.WriteString(`services:
   app:
@@ -174,8 +154,8 @@ func emitDockerCompose(ir IRProject) string {
     environment:
       PORT: 3000
 `)
-	if ir.RedisEnabled || len(ir.Workflows) > 0 {
-		b.WriteString(fmt.Sprintf("      REDIS_URL: redis://%s:%d\n    depends_on:\n      - redis\n\n  redis:\n    image: redis:7-alpine\n    ports:\n      - \"6379:6379\"\n", ir.RedisHost, ir.RedisPort))
+	if proj.RedisEnabled || len(proj.Workflows) > 0 {
+		b.WriteString(fmt.Sprintf("      REDIS_URL: redis://%s:%d\n    depends_on:\n      - redis\n\n  redis:\n    image: redis:7-alpine\n    ports:\n      - \"6379:6379\"\n", proj.RedisHost, proj.RedisPort))
 	}
 	return b.String()
 }
@@ -190,20 +170,20 @@ func isSecretEnvName(name string) bool {
 	return false
 }
 
-func formatDatabaseURL(ir IRProject, includeCredentials bool) string {
-	engine := strings.ToLower(strings.TrimSpace(ir.DatabaseEngine))
+func formatDatabaseURL(proj ir.IRProject, includeCredentials bool) string {
+	engine := strings.ToLower(strings.TrimSpace(proj.DatabaseEngine))
 	if engine == "sqlite" {
-		dbFile := ir.DatabaseName
+		dbFile := proj.DatabaseName
 		if dbFile == "" {
 			dbFile = "data/app.db"
 		}
 		return dbFile
 	}
-	host := ir.DatabaseHost
+	host := proj.DatabaseHost
 	if host == "" {
 		host = "localhost"
 	}
-	port := ir.DatabasePort
+	port := proj.DatabasePort
 	if port == 0 {
 		if engine == "mysql" || engine == "mariadb" {
 			port = 3306
@@ -211,16 +191,16 @@ func formatDatabaseURL(ir IRProject, includeCredentials bool) string {
 			port = 5432
 		}
 	}
-	user := ir.DatabaseUser
+	user := proj.DatabaseUser
 	if user == "" {
 		user = "postgres"
 		if engine == "mysql" || engine == "mariadb" {
 			user = "root"
 		}
 	}
-	dbName := ir.DatabaseName
+	dbName := proj.DatabaseName
 	if dbName == "" {
-		dbName = ir.Slug
+		dbName = proj.Slug
 	}
 	scheme := "postgresql"
 	if engine == "mysql" || engine == "mariadb" {
@@ -243,12 +223,12 @@ type infraEnvGroup struct {
 	entries []infraEnvEntry
 }
 
-func externalDBEnvPrefix(ext IRExternalDatabase, counts map[string]int) string {
+func externalDBEnvPrefix(ext ir.IRExternalDatabase, counts map[string]int) string {
 	raw := ext.ID
 	if raw == "" {
 		raw = ext.Name
 	}
-	base := "DB_" + strings.ToUpper(ToSnake(raw))
+	base := "DB_" + strings.ToUpper(ir.ToSnake(raw))
 	if base == "DB_" {
 		base = "DB_EXTERNAL"
 	}
@@ -259,7 +239,7 @@ func externalDBEnvPrefix(ext IRExternalDatabase, counts map[string]int) string {
 	return base
 }
 
-func formatExternalDatabaseURL(ext IRExternalDatabase, includeCredentials bool) string {
+func formatExternalDatabaseURL(ext ir.IRExternalDatabase, includeCredentials bool) string {
 	engine := strings.ToLower(strings.TrimSpace(ext.Engine))
 	if engine == "sqlite" {
 		dbFile := strings.TrimSpace(ext.Database)
@@ -298,7 +278,7 @@ func formatExternalDatabaseURL(ext IRExternalDatabase, includeCredentials bool) 
 	return fmt.Sprintf("%s://%s@%s:%d/%s", scheme, user, host, port, dbName)
 }
 
-func collectInfraEnvGroups(ir IRProject, includeValues bool) []infraEnvGroup {
+func collectInfraEnvGroups(proj ir.IRProject, includeValues bool) []infraEnvGroup {
 	groups := []infraEnvGroup{
 		{
 			header: "Server",
@@ -309,9 +289,9 @@ func collectInfraEnvGroups(ir IRProject, includeValues bool) []infraEnvGroup {
 	}
 
 	// Internal Database
-	intEngine := strings.ToLower(strings.TrimSpace(ir.InternalDatabaseEngine))
-	if intEngine == "sqlite" || (!ir.HasExplicitDatabase && len(ir.ExternalDatabases) > 0) {
-		dbFile := strings.TrimSpace(ir.InternalDatabaseName)
+	intEngine := strings.ToLower(strings.TrimSpace(proj.InternalDatabaseEngine))
+	if intEngine == "sqlite" || (!proj.HasExplicitDatabase && len(proj.ExternalDatabases) > 0) {
+		dbFile := strings.TrimSpace(proj.InternalDatabaseName)
 		if dbFile == "" {
 			dbFile = "data/app.db"
 		}
@@ -323,30 +303,30 @@ func collectInfraEnvGroups(ir IRProject, includeValues bool) []infraEnvGroup {
 				{key: "DATABASE_URL", value: "file:" + dbFile},
 			},
 		})
-	} else if ir.HasExplicitDatabase || ir.DatabaseSourceID != "" || len(ir.Entities) > 0 {
-		engine := ir.InternalDatabaseEngine
+	} else if proj.HasExplicitDatabase || proj.DatabaseSourceID != "" || len(proj.Entities) > 0 {
+		engine := proj.InternalDatabaseEngine
 		if engine == "" {
-			engine = ir.DatabaseEngine
+			engine = proj.DatabaseEngine
 		}
-		host := ir.InternalDatabaseHost
+		host := proj.InternalDatabaseHost
 		if host == "" {
-			host = ir.DatabaseHost
+			host = proj.DatabaseHost
 		}
-		port := ir.InternalDatabasePort
+		port := proj.InternalDatabasePort
 		if port == 0 {
-			port = ir.DatabasePort
+			port = proj.DatabasePort
 		}
-		dbName := ir.InternalDatabaseName
+		dbName := proj.InternalDatabaseName
 		if dbName == "" {
-			dbName = ir.DatabaseName
+			dbName = proj.DatabaseName
 		}
-		user := ir.InternalDatabaseUser
+		user := proj.InternalDatabaseUser
 		if user == "" {
-			user = ir.DatabaseUser
+			user = proj.DatabaseUser
 		}
-		schema := ir.InternalDatabaseSchema
+		schema := proj.InternalDatabaseSchema
 		if schema == "" {
-			schema = ir.DatabaseSchema
+			schema = proj.DatabaseSchema
 		}
 		var dbEntries []infraEnvEntry
 		dbEntries = append(dbEntries, infraEnvEntry{key: "DB_ENGINE", value: engine})
@@ -365,7 +345,7 @@ func collectInfraEnvGroups(ir IRProject, includeValues bool) []infraEnvGroup {
 		if schema != "" {
 			dbEntries = append(dbEntries, infraEnvEntry{key: "DB_SCHEMA", value: schema})
 		}
-		dbEntries = append(dbEntries, infraEnvEntry{key: "DATABASE_URL", value: formatDatabaseURL(ir, includeValues)})
+		dbEntries = append(dbEntries, infraEnvEntry{key: "DATABASE_URL", value: formatDatabaseURL(proj, includeValues)})
 		groups = append(groups, infraEnvGroup{
 			header:  "Internal Database",
 			entries: dbEntries,
@@ -374,7 +354,7 @@ func collectInfraEnvGroups(ir IRProject, includeValues bool) []infraEnvGroup {
 
 	// External / Imported Databases (1..N)
 	prefixCounts := map[string]int{}
-	for _, ext := range ir.ExternalDatabases {
+	for _, ext := range proj.ExternalDatabases {
 		prefix := externalDBEnvPrefix(ext, prefixCounts)
 		label := ext.Name
 		if label == "" {
@@ -424,13 +404,13 @@ func collectInfraEnvGroups(ir IRProject, includeValues bool) []infraEnvGroup {
 	}
 
 	// External Redis
-	if ir.RedisEnabled || len(ir.Workflows) > 0 {
+	if proj.RedisEnabled || len(proj.Workflows) > 0 {
 		groups = append(groups, infraEnvGroup{
 			header: "External Cache: Redis",
 			entries: []infraEnvEntry{
-				{key: "REDIS_HOST", value: ir.RedisHost},
-				{key: "REDIS_PORT", value: fmt.Sprintf("%d", ir.RedisPort)},
-				{key: "REDIS_URL", value: fmt.Sprintf("redis://%s:%d", ir.RedisHost, ir.RedisPort)},
+				{key: "REDIS_HOST", value: proj.RedisHost},
+				{key: "REDIS_PORT", value: fmt.Sprintf("%d", proj.RedisPort)},
+				{key: "REDIS_URL", value: fmt.Sprintf("redis://%s:%d", proj.RedisHost, proj.RedisPort)},
 			},
 		})
 	}
@@ -438,9 +418,9 @@ func collectInfraEnvGroups(ir IRProject, includeValues bool) []infraEnvGroup {
 	return groups
 }
 
-func emitEnvFile(ir IRProject, includeValues bool) string {
+func emitEnvFile(proj ir.IRProject, includeValues bool) string {
 	var b strings.Builder
-	groups := collectInfraEnvGroups(ir, includeValues)
+	groups := collectInfraEnvGroups(proj, includeValues)
 	for i, g := range groups {
 		if i > 0 {
 			b.WriteString("\n")
@@ -451,10 +431,10 @@ func emitEnvFile(ir IRProject, includeValues bool) string {
 		}
 	}
 
-	if len(ir.Environments) > 0 {
+	if len(proj.Environments) > 0 {
 		b.WriteString("\n# Studio Environments\n")
-		for _, ev := range ir.Environments {
-			key := strings.ToUpper(ToSnake(ev.Name))
+		for _, ev := range proj.Environments {
+			key := strings.ToUpper(ir.ToSnake(ev.Name))
 			if key == "" {
 				continue
 			}
@@ -468,8 +448,8 @@ func emitEnvFile(ir IRProject, includeValues bool) string {
 	return b.String()
 }
 
-func emitReadme(ir IRProject) string {
-	l := layoutFor(ir)
+func emitReadme(proj ir.IRProject) string {
+	l := layoutFor(proj)
 	return fmt.Sprintf(`# %s
 
 Generated by **Masih Awam Studio** (`+"`nodejs / %s`"+`).
@@ -487,5 +467,5 @@ Generated by **Masih Awam Studio** (`+"`nodejs / %s`"+`).
 ## Run Locally
 
 `+"```bash\nnpm install\nnpm run lint\nnpm test\ndocker compose up --build\n```"+`
-`, ir.Name, ir.FrameworkID, l.featureRoot, l.structDir, l.actionDir, l.sharedRoot, strings.ToUpper(ir.FrameworkID[:1])+ir.FrameworkID[1:])
+`, proj.Name, proj.FrameworkID, l.featureRoot, l.structDir, l.actionDir, l.sharedRoot, strings.ToUpper(proj.FrameworkID[:1])+proj.FrameworkID[1:])
 }

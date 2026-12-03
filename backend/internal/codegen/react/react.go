@@ -1,8 +1,9 @@
-package codegen
+package react
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"sort"
 	"strconv"
 	"strings"
@@ -10,8 +11,8 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
-func reactFeatureBase(ir IRProject, folderID string) string {
-	fp := ir.FolderPath(folderID)
+func reactFeatureBase(proj ir.IRProject, folderID string) string {
+	fp := proj.FolderPath(folderID)
 	if fp == "" {
 		return "src/shared"
 	}
@@ -23,38 +24,38 @@ type reactPlacement struct {
 	subdir string
 }
 
-func resolveReactActionLocations(ir IRProject) map[string]reactPlacement {
-	locs := make(map[string]reactPlacement, len(ir.ClientActions))
-	screenByID := make(map[string]IRScreen, len(ir.Screens))
-	for _, sc := range ir.Screens {
+func resolveReactActionLocations(proj ir.IRProject) map[string]reactPlacement {
+	locs := make(map[string]reactPlacement, len(proj.ClientActions))
+	screenByID := make(map[string]ir.IRScreen, len(proj.Screens))
+	for _, sc := range proj.Screens {
 		screenByID[sc.ID] = sc
 	}
-	blockByID := make(map[string]IRBlock, len(ir.Blocks))
-	for _, bl := range ir.Blocks {
+	blockByID := make(map[string]ir.IRBlock, len(proj.Blocks))
+	for _, bl := range proj.Blocks {
 		blockByID[bl.ID] = bl
 	}
 
 	// 1. Explicit folder or owner screen/block inheritance
-	for _, act := range ir.ClientActions {
+	for _, act := range proj.ClientActions {
 		if act.FolderID != "" {
-			locs[act.ID] = reactPlacement{base: reactFeatureBase(ir, act.FolderID)}
+			locs[act.ID] = reactPlacement{base: reactFeatureBase(proj, act.FolderID)}
 			continue
 		}
 		if act.OwnerID != "" {
 			if sc, ok := screenByID[act.OwnerID]; ok {
-				base := reactFeatureBase(ir, sc.FolderID)
+				base := reactFeatureBase(proj, sc.FolderID)
 				subdir := ""
 				if base == "src/shared" {
-					subdir = ToKebab(sc.Name)
+					subdir = ir.ToKebab(sc.Name)
 				}
 				locs[act.ID] = reactPlacement{base: base, subdir: subdir}
 				continue
 			}
 			if bl, ok := blockByID[act.OwnerID]; ok {
-				base := reactFeatureBase(ir, bl.FolderID)
+				base := reactFeatureBase(proj, bl.FolderID)
 				subdir := ""
 				if base == "src/shared" {
-					subdir = ToKebab(bl.Name)
+					subdir = ir.ToKebab(bl.Name)
 				}
 				locs[act.ID] = reactPlacement{base: base, subdir: subdir}
 				continue
@@ -76,13 +77,13 @@ func resolveReactActionLocations(ir IRProject) map[string]reactPlacement {
 			callers[actionID][base] = true
 		}
 
-		for _, sc := range ir.Screens {
-			base := reactFeatureBase(ir, sc.FolderID)
+		for _, sc := range proj.Screens {
+			base := reactFeatureBase(proj, sc.FolderID)
 			for _, actionID := range sc.Handlers {
 				addCaller(actionID, base)
 			}
 		}
-		for _, act := range ir.ClientActions {
+		for _, act := range proj.ClientActions {
 			callerBase := locs[act.ID].base
 			for _, n := range act.Nodes {
 				if targetID := n.Props["actionId"]; targetID != "" {
@@ -92,7 +93,7 @@ func resolveReactActionLocations(ir IRProject) map[string]reactPlacement {
 		}
 
 		changed := false
-		for _, act := range ir.ClientActions {
+		for _, act := range proj.ClientActions {
 			if _, fixed := locs[act.ID]; fixed {
 				continue
 			}
@@ -109,7 +110,7 @@ func resolveReactActionLocations(ir IRProject) map[string]reactPlacement {
 	}
 
 	// 3. Remaining cross-feature / global actions live in src/shared
-	for _, act := range ir.ClientActions {
+	for _, act := range proj.ClientActions {
 		if _, ok := locs[act.ID]; !ok {
 			locs[act.ID] = reactPlacement{base: "src/shared"}
 		}
@@ -117,10 +118,10 @@ func resolveReactActionLocations(ir IRProject) map[string]reactPlacement {
 	return locs
 }
 
-func resolveReactStructureLocations(ir IRProject, actionLocs map[string]reactPlacement) map[string]string {
-	locs := make(map[string]string, len(ir.Structures))
+func resolveReactStructureLocations(proj ir.IRProject, actionLocs map[string]reactPlacement) map[string]string {
+	locs := make(map[string]string, len(proj.Structures))
 	refs := map[string]map[string]bool{}
-	addParamRefs := func(params []IRParam, base string) {
+	addParamRefs := func(params []ir.IRParam, base string) {
 		if base == "" || base == "src/shared" {
 			return
 		}
@@ -138,26 +139,26 @@ func resolveReactStructureLocations(ir IRProject, actionLocs map[string]reactPla
 		}
 	}
 
-	for _, sc := range ir.Screens {
-		base := reactFeatureBase(ir, sc.FolderID)
+	for _, sc := range proj.Screens {
+		base := reactFeatureBase(proj, sc.FolderID)
 		addParamRefs(sc.Inputs, base)
 		addParamRefs(sc.Locals, base)
 	}
-	for _, bl := range ir.Blocks {
-		base := reactFeatureBase(ir, bl.FolderID)
+	for _, bl := range proj.Blocks {
+		base := reactFeatureBase(proj, bl.FolderID)
 		addParamRefs(bl.Inputs, base)
 		addParamRefs(bl.Locals, base)
 	}
-	for _, act := range ir.ClientActions {
+	for _, act := range proj.ClientActions {
 		base := actionLocs[act.ID].base
 		addParamRefs(act.Inputs, base)
 		addParamRefs(act.Outputs, base)
 		addParamRefs(act.Locals, base)
 	}
 
-	for _, st := range ir.Structures {
+	for _, st := range proj.Structures {
 		if st.FolderID != "" {
-			locs[st.ID] = reactFeatureBase(ir, st.FolderID)
+			locs[st.ID] = reactFeatureBase(proj, st.FolderID)
 			continue
 		}
 		if bases := refs[st.ID]; len(bases) == 1 {
@@ -173,35 +174,35 @@ func resolveReactStructureLocations(ir IRProject, actionLocs map[string]reactPla
 
 // GenerateReact emits a complete Vite + React 19 + TypeScript project using feature-based foldering
 // (`src/features/<feature>/{pages,components,actions,types}/` + `src/shared/`).
-func GenerateReact(ir IRProject) ([]toolchain.File, error) {
-	actionLocs := resolveReactActionLocations(ir)
-	structLocs := resolveReactStructureLocations(ir, actionLocs)
+func Generate(proj ir.IRProject) ([]toolchain.File, error) {
+	actionLocs := resolveReactActionLocations(proj)
+	structLocs := resolveReactStructureLocations(proj, actionLocs)
 
 	files := []toolchain.File{
-		{Path: "package.json", Content: emitReactPackageJSON(ir)},
+		{Path: "package.json", Content: emitReactPackageJSON(proj)},
 		{Path: "tsconfig.json", Content: emitReactTSConfig()},
-		{Path: "biome.json", Content: emitBiomeConfig()},
+		{Path: "biome.json", Content: ir.EmitBiomeConfig()},
 		{Path: "vite.config.ts", Content: emitReactViteConfig()},
 		{Path: "vitest.config.ts", Content: emitReactVitestConfig()},
-		{Path: "index.html", Content: emitReactIndexHTML(ir)},
+		{Path: "index.html", Content: emitReactIndexHTML(proj)},
 		{Path: "server.mjs", Content: emitReactServerMJS()},
-		{Path: "src/shared/lib/env.ts", Content: emitReactEnvTS(ir)},
+		{Path: "src/shared/lib/env.ts", Content: emitReactEnvTS(proj)},
 		{Path: "src/shared/types/screen.ts", Content: emitReactScreenPropsTS()},
-		{Path: "src/shared/types/variables.ts", Content: emitReactVariablesTypesTS(ir)},
-		{Path: "src/shared/services/api.ts", Content: emitReactServicesAPI(ir)},
+		{Path: "src/shared/types/variables.ts", Content: emitReactVariablesTypesTS(proj)},
+		{Path: "src/shared/services/api.ts", Content: emitReactServicesAPI(proj)},
 	}
 
 	var barrelItems []reactBarrelItem
 
-	typeFiles, typeBarrels := emitReactFeatureTypes(ir, structLocs)
+	typeFiles, typeBarrels := emitReactFeatureTypes(proj, structLocs)
 	files = append(files, typeFiles...)
 	barrelItems = append(barrelItems, typeBarrels...)
 
-	blockFiles, blockBarrels := emitReactBlocks(ir)
+	blockFiles, blockBarrels := emitReactBlocks(proj)
 	files = append(files, blockFiles...)
 	barrelItems = append(barrelItems, blockBarrels...)
 
-	actionFiles, actionMetas := emitReactActions(ir, actionLocs)
+	actionFiles, actionMetas := emitReactActions(proj, actionLocs)
 	files = append(files, actionFiles...)
 	for _, am := range actionMetas {
 		barrelItems = append(barrelItems, reactBarrelItem{
@@ -212,11 +213,11 @@ func GenerateReact(ir IRProject) ([]toolchain.File, error) {
 	}
 	files = append(files, toolchain.File{Path: "src/actions/index.ts", Content: emitReactActionsIndex(actionMetas)})
 
-	screenFiles, screenMeta := emitReactScreens(ir)
+	screenFiles, screenMeta := emitReactScreens(proj)
 	files = append(files, screenFiles...)
 	for _, sm := range screenMeta {
 		barrelItems = append(barrelItems, reactBarrelItem{
-			base:   reactFeatureBase(ir, sm.FolderID),
+			base:   reactFeatureBase(proj, sm.FolderID),
 			tsPath: sm.FilePath,
 			clause: fmt.Sprintf("export { %s }", sm.CompName),
 		})
@@ -225,13 +226,13 @@ func GenerateReact(ir IRProject) ([]toolchain.File, error) {
 	files = append(files, emitReactFeatureBarrels(barrelItems)...)
 	files = append(files,
 		toolchain.File{Path: "src/pages/index.ts", Content: emitReactPagesIndex(screenMeta)},
-		toolchain.File{Path: "src/App.tsx", Content: emitReactAppTSX(ir, screenMeta)},
+		toolchain.File{Path: "src/App.tsx", Content: emitReactAppTSX(proj, screenMeta)},
 		toolchain.File{Path: "src/main.tsx", Content: emitReactMainTSX()},
 	)
-	files = append(files, emitReactVitestTests(ir, screenMeta)...)
-	if len(ir.UIUXImports) > 0 {
+	files = append(files, emitReactVitestTests(proj, screenMeta)...)
+	if len(proj.UIUXImports) > 0 {
 		refBytes, refErr := json.MarshalIndent(map[string]any{
-			"uiuxReferences": ir.UIUXImports,
+			"uiuxReferences": proj.UIUXImports,
 		}, "", "  ")
 		if refErr == nil {
 			files = append(files, toolchain.File{
@@ -276,16 +277,16 @@ func emitReactFeatureBarrels(items []reactBarrelItem) []toolchain.File {
 	// Shared barrel
 	sharedIdx := "src/shared/index.ts"
 	var sb strings.Builder
-	sb.WriteString(generatedHeader)
+	sb.WriteString(ir.GeneratedHeader)
 	sb.WriteString("export * from \"./lib/env.js\";\n")
 	sb.WriteString("export * from \"./services/api.js\";\n")
 	sb.WriteString("export * from \"./types/screen.js\";\n")
 	sb.WriteString("export * from \"./types/variables.js\";\n")
 	for _, it := range byBase["src/shared"] {
-		rel := RelativeImport(sharedIdx, strings.TrimSuffix(it.tsPath, ".ts")+".js")
+		rel := ir.RelativeImport(sharedIdx, strings.TrimSuffix(it.tsPath, ".ts")+".js")
 		rel = strings.TrimSuffix(rel, ".tsx")
 		if strings.HasSuffix(it.tsPath, ".tsx") {
-			rel = strings.TrimSuffix(RelativeImport(sharedIdx, it.tsPath), ".tsx") + ".js"
+			rel = strings.TrimSuffix(ir.RelativeImport(sharedIdx, it.tsPath), ".tsx") + ".js"
 		}
 		sb.WriteString(fmt.Sprintf("%s from %q;\n", it.clause, rel))
 	}
@@ -300,10 +301,10 @@ func emitReactFeatureBarrels(items []reactBarrelItem) []toolchain.File {
 	for _, base := range sortedBases {
 		idxPath := base + "/index.ts"
 		var fb strings.Builder
-		fb.WriteString(generatedHeader)
+		fb.WriteString(ir.GeneratedHeader)
 		for _, it := range byBase[base] {
 			targetJS := strings.TrimSuffix(strings.TrimSuffix(it.tsPath, ".tsx"), ".ts") + ".js"
-			rel := RelativeImport(idxPath, targetJS)
+			rel := ir.RelativeImport(idxPath, targetJS)
 			fb.WriteString(fmt.Sprintf("%s from %q;\n", it.clause, rel))
 		}
 		files = append(files, toolchain.File{Path: idxPath, Content: fb.String()})
@@ -311,8 +312,8 @@ func emitReactFeatureBarrels(items []reactBarrelItem) []toolchain.File {
 	return files
 }
 
-func emitReactPackageJSON(ir IRProject) string {
-	slug := ir.Slug
+func emitReactPackageJSON(proj ir.IRProject) string {
+	slug := proj.Slug
 	if slug == "" {
 		slug = "masih-awam-frontend"
 	}
@@ -361,7 +362,7 @@ func emitReactTSConfig() string {
 }
 
 func emitReactViteConfig() string {
-	return generatedHeader + `import react from "@vitejs/plugin-react";
+	return ir.GeneratedHeader + `import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -372,7 +373,7 @@ export default defineConfig({
 }
 
 func emitReactVitestConfig() string {
-	return generatedHeader + `import { defineConfig } from "vitest/config";
+	return ir.GeneratedHeader + `import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
@@ -383,8 +384,8 @@ export default defineConfig({
 `
 }
 
-func emitReactIndexHTML(ir IRProject) string {
-	title := ir.Name
+func emitReactIndexHTML(proj ir.IRProject) string {
+	title := proj.Name
 	if strings.TrimSpace(title) == "" {
 		title = "Masih Awam App"
 	}
@@ -402,16 +403,11 @@ func emitReactIndexHTML(ir IRProject) string {
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-`, htmlEscapeText(title))
-}
-
-func htmlEscapeText(s string) string {
-	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
-	return r.Replace(s)
+`, ir.HTMLEscapeText(title))
 }
 
 func emitReactServerMJS() string {
-	return generatedHeader + `import { existsSync, readFileSync, statSync } from "node:fs";
+	return ir.GeneratedHeader + `import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 
@@ -479,9 +475,9 @@ server.listen(port, host, () => {
 `
 }
 
-func emitReactEnvTS(ir IRProject) string {
+func emitReactEnvTS(proj ir.IRProject) string {
 	defaults := map[string]string{}
-	for _, env := range ir.Environments {
+	for _, env := range proj.Environments {
 		if strings.TrimSpace(env.Name) != "" {
 			defaults[strings.TrimSpace(env.Name)] = env.Value
 		}
@@ -503,17 +499,17 @@ export function getEnv(name: string, fallback = ""): string {
   }
   return ENV_DEFAULTS[name] ?? fallback;
 }
-`, generatedHeader, string(rawDefaults))
+`, ir.GeneratedHeader, string(rawDefaults))
 }
 
 func emitReactScreenPropsTS() string {
-	return generatedHeader + `export interface ScreenProps {
+	return ir.GeneratedHeader + `export interface ScreenProps {
   onNavigate: (route: string) => void;
 }
 `
 }
 
-func reactTSType(p IRParam) string {
+func reactTSType(p ir.IRParam) string {
 	switch strings.ToLower(p.DataType) {
 	case "integer", "longinteger", "long_integer", "decimal", "currency":
 		return "number"
@@ -528,12 +524,12 @@ func reactTSType(p IRParam) string {
 	}
 }
 
-func emitReactVariablesTypesTS(ir IRProject) string {
+func emitReactVariablesTypesTS(proj ir.IRProject) string {
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	b.WriteString("export interface AppClientVariables {\n")
-	for _, cv := range ir.ClientVariables {
-		field := ToCamel(cv.Name)
+	for _, cv := range proj.ClientVariables {
+		field := ir.ToCamel(cv.Name)
 		if field == "" {
 			continue
 		}
@@ -541,8 +537,8 @@ func emitReactVariablesTypesTS(ir IRProject) string {
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("export interface AppSessionVariables {\n")
-	for _, sv := range ir.SessionVariables {
-		field := ToCamel(sv.Name)
+	for _, sv := range proj.SessionVariables {
+		field := ir.ToCamel(sv.Name)
 		if field == "" {
 			continue
 		}
@@ -552,22 +548,22 @@ func emitReactVariablesTypesTS(ir IRProject) string {
 	return b.String()
 }
 
-func emitReactFeatureTypes(ir IRProject, structLocs map[string]string) ([]toolchain.File, []reactBarrelItem) {
+func emitReactFeatureTypes(proj ir.IRProject, structLocs map[string]string) ([]toolchain.File, []reactBarrelItem) {
 	used := map[string]bool{}
 	var files []toolchain.File
 	var barrels []reactBarrelItem
-	for _, st := range ir.Structures {
-		name := uniqueIdent(ToPascal(st.Name), "Structure", used)
+	for _, st := range proj.Structures {
+		name := uniqueIdent(ir.ToPascal(st.Name), "Structure", used)
 		base := structLocs[st.ID]
 		if base == "" {
-			base = reactFeatureBase(ir, st.FolderID)
+			base = reactFeatureBase(proj, st.FolderID)
 		}
-		filePath := JoinFilePath(base, "types", ToKebab(st.Name)+".type.ts")
+		filePath := ir.JoinFilePath(base, "types", ir.ToKebab(st.Name)+".type.ts")
 		var b strings.Builder
-		b.WriteString(generatedHeader)
+		b.WriteString(ir.GeneratedHeader)
 		b.WriteString(fmt.Sprintf("export interface %s {\n", name))
 		for _, attr := range st.Attributes {
-			field := ToCamel(attr.Name)
+			field := ir.ToCamel(attr.Name)
 			if field == "" {
 				field = "field"
 			}
@@ -584,22 +580,22 @@ func emitReactFeatureTypes(ir IRProject, structLocs map[string]string) ([]toolch
 	return files, barrels
 }
 
-func emitReactBlocks(ir IRProject) ([]toolchain.File, []reactBarrelItem) {
+func emitReactBlocks(proj ir.IRProject) ([]toolchain.File, []reactBarrelItem) {
 	used := map[string]bool{}
 	var files []toolchain.File
 	var barrels []reactBarrelItem
-	for _, bl := range ir.Blocks {
-		comp := uniqueIdent(ToPascal(bl.Name), "BlockComponent", used)
-		filePath := JoinFilePath(reactFeatureBase(ir, bl.FolderID), "components", comp+".tsx")
+	for _, bl := range proj.Blocks {
+		comp := uniqueIdent(ir.ToPascal(bl.Name), "BlockComponent", used)
+		filePath := ir.JoinFilePath(reactFeatureBase(proj, bl.FolderID), "components", comp+".tsx")
 		var b strings.Builder
-		b.WriteString(generatedHeader)
+		b.WriteString(ir.GeneratedHeader)
 		b.WriteString(fmt.Sprintf("export function %s() {\n", comp))
 		b.WriteString("  const onNavigate = (_route: string) => {};\n")
 		b.WriteString("  void onNavigate;\n")
 		b.WriteString("  return (\n")
 		b.WriteString("    <div className=\"space-y-3\">\n")
 		if len(bl.Widgets) == 0 {
-			b.WriteString(fmt.Sprintf("      <span>%s</span>\n", htmlEscapeText(bl.Name)))
+			b.WriteString(fmt.Sprintf("      <span>%s</span>\n", ir.HTMLEscapeText(bl.Name)))
 		} else {
 			for _, w := range bl.Widgets {
 				emitWidgetJSX(&b, w, "      ")
@@ -610,7 +606,7 @@ func emitReactBlocks(ir IRProject) ([]toolchain.File, []reactBarrelItem) {
 		b.WriteString("}\n")
 		files = append(files, toolchain.File{Path: filePath, Content: b.String()})
 		barrels = append(barrels, reactBarrelItem{
-			base:   reactFeatureBase(ir, bl.FolderID),
+			base:   reactFeatureBase(proj, bl.FolderID),
 			tsPath: filePath,
 			clause: fmt.Sprintf("export { %s }", comp),
 		})
@@ -618,9 +614,9 @@ func emitReactBlocks(ir IRProject) ([]toolchain.File, []reactBarrelItem) {
 	return files, barrels
 }
 
-func emitReactServicesAPI(ir IRProject) string {
+func emitReactServicesAPI(proj ir.IRProject) string {
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	b.WriteString(`import { getEnv } from "../lib/env.js";
 
 export interface ApiResponse<T = unknown> {
@@ -655,10 +651,10 @@ export async function callServiceApi<T = unknown>(
 }
 `)
 
-	if len(ir.ServiceImports) > 0 {
+	if len(proj.ServiceImports) > 0 {
 		b.WriteString("\nexport const CONNECTED_SERVICES = [\n")
-		for _, imp := range ir.ServiceImports {
-			envKey := strings.ToUpper(ToSnake(imp.Name)) + "_URL"
+		for _, imp := range proj.ServiceImports {
+			envKey := strings.ToUpper(ir.ToSnake(imp.Name)) + "_URL"
 			if envKey == "_URL" {
 				envKey = "BACKEND_URL"
 			}
@@ -696,24 +692,24 @@ type generatedActionMeta struct {
 	FilePath string
 }
 
-func emitReactActions(ir IRProject, actionLocs map[string]reactPlacement) ([]toolchain.File, []generatedActionMeta) {
+func emitReactActions(proj ir.IRProject, actionLocs map[string]reactPlacement) ([]toolchain.File, []generatedActionMeta) {
 	used := map[string]bool{}
-	files := make([]toolchain.File, 0, len(ir.ClientActions))
-	metas := make([]generatedActionMeta, 0, len(ir.ClientActions))
+	files := make([]toolchain.File, 0, len(proj.ClientActions))
+	metas := make([]generatedActionMeta, 0, len(proj.ClientActions))
 
-	for _, act := range ir.ClientActions {
-		fn := uniqueIdent(ToCamel(act.Name), "clientAction", used)
-		kebab := ToKebab(act.Name)
+	for _, act := range proj.ClientActions {
+		fn := uniqueIdent(ir.ToCamel(act.Name), "clientAction", used)
+		kebab := ir.ToKebab(act.Name)
 		if kebab == "" {
 			kebab = fn
 		}
 		loc := actionLocs[act.ID]
 		if loc.base == "" {
-			loc.base = reactFeatureBase(ir, act.FolderID)
+			loc.base = reactFeatureBase(proj, act.FolderID)
 		}
-		filePath := JoinFilePath(loc.base+"/actions", loc.subdir, kebab+".action.ts")
+		filePath := ir.JoinFilePath(loc.base+"/actions", loc.subdir, kebab+".action.ts")
 		var b strings.Builder
-		b.WriteString(generatedHeader)
+		b.WriteString(ir.GeneratedHeader)
 		b.WriteString(fmt.Sprintf("export async function %s(inputs: Record<string, unknown> = {}): Promise<Record<string, unknown>> {\n", fn))
 		if len(act.Outputs) == 0 {
 			b.WriteString("  return { ...inputs };\n")
@@ -752,11 +748,11 @@ func emitReactActions(ir IRProject, actionLocs map[string]reactPlacement) ([]too
 
 func emitReactActionsIndex(metas []generatedActionMeta) string {
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	b.WriteString("export type ClientActionInput = Record<string, unknown>;\n")
 	b.WriteString("export type ClientActionResult = Record<string, unknown>;\n\n")
 	for _, meta := range metas {
-		rel := RelativeImport("src/actions/index.ts", strings.TrimSuffix(meta.FilePath, ".ts")+".js")
+		rel := ir.RelativeImport("src/actions/index.ts", strings.TrimSuffix(meta.FilePath, ".ts")+".js")
 		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", meta.FnName, rel))
 	}
 	if len(metas) > 0 {
@@ -779,16 +775,16 @@ type generatedScreenMeta struct {
 	Route    string
 }
 
-func emitReactScreens(ir IRProject) ([]toolchain.File, []generatedScreenMeta) {
+func emitReactScreens(proj ir.IRProject) ([]toolchain.File, []generatedScreenMeta) {
 	used := map[string]bool{}
-	files := make([]toolchain.File, 0, len(ir.Screens))
-	metas := make([]generatedScreenMeta, 0, len(ir.Screens))
-	for _, sc := range ir.Screens {
-		comp := uniqueIdent(ToPascal(sc.Name), "ScreenPage", used)
-		filePath := JoinFilePath(reactFeatureBase(ir, sc.FolderID), "pages", comp+".tsx")
+	files := make([]toolchain.File, 0, len(proj.Screens))
+	metas := make([]generatedScreenMeta, 0, len(proj.Screens))
+	for _, sc := range proj.Screens {
+		comp := uniqueIdent(ir.ToPascal(sc.Name), "ScreenPage", used)
+		filePath := ir.JoinFilePath(reactFeatureBase(proj, sc.FolderID), "pages", comp+".tsx")
 		route := sc.Route
 		if strings.TrimSpace(route) == "" {
-			route = "/" + ToKebab(sc.Name)
+			route = "/" + ir.ToKebab(sc.Name)
 		}
 		metas = append(metas, generatedScreenMeta{
 			ID:       sc.ID,
@@ -806,17 +802,17 @@ func emitReactScreens(ir IRProject) ([]toolchain.File, []generatedScreenMeta) {
 	return files, metas
 }
 
-func emitReactScreenFile(sc IRScreen, compName, filePath string) string {
-	propsRel := RelativeImport(filePath, "src/shared/types/screen.js")
+func emitReactScreenFile(sc ir.IRScreen, compName, filePath string) string {
+	propsRel := ir.RelativeImport(filePath, "src/shared/types/screen.js")
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	b.WriteString(fmt.Sprintf("import type { ScreenProps } from %q;\n\n", propsRel))
 	b.WriteString(fmt.Sprintf("export function %s({ onNavigate }: ScreenProps) {\n", compName))
 	b.WriteString("  void onNavigate;\n")
 	b.WriteString("  return (\n")
 	b.WriteString(`    <section className="mx-auto max-w-6xl space-y-4 p-6">` + "\n")
 	if len(sc.Widgets) == 0 {
-		b.WriteString(fmt.Sprintf(`      <h1 className="text-lg font-semibold">%s</h1>`+"\n", htmlEscapeText(sc.Name)))
+		b.WriteString(fmt.Sprintf(`      <h1 className="text-lg font-semibold">%s</h1>`+"\n", ir.HTMLEscapeText(sc.Name)))
 	} else {
 		for _, w := range sc.Widgets {
 			emitWidgetJSX(&b, w, "      ")
@@ -828,7 +824,7 @@ func emitReactScreenFile(sc IRScreen, compName, filePath string) string {
 	return b.String()
 }
 
-func emitWidgetJSX(b *strings.Builder, w IRWidget, indent string) {
+func emitWidgetJSX(b *strings.Builder, w ir.IRWidget, indent string) {
 	cls := strings.TrimSpace(w.Classes)
 	classAttr := ""
 	if cls != "" {
@@ -912,10 +908,10 @@ func emitWidgetJSX(b *strings.Builder, w IRWidget, indent string) {
 
 func emitReactPagesIndex(metas []generatedScreenMeta) string {
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 	b.WriteString("import type { JSX } from \"react\";\n")
 	for _, m := range metas {
-		rel := RelativeImport("src/pages/index.ts", strings.TrimSuffix(m.FilePath, ".tsx")+".js")
+		rel := ir.RelativeImport("src/pages/index.ts", strings.TrimSuffix(m.FilePath, ".tsx")+".js")
 		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", m.CompName, rel))
 	}
 	b.WriteString("\nexport interface ScreenEntry {\n")
@@ -933,12 +929,12 @@ func emitReactPagesIndex(metas []generatedScreenMeta) string {
 	return b.String()
 }
 
-func emitReactAppTSX(ir IRProject, metas []generatedScreenMeta) string {
+func emitReactAppTSX(proj ir.IRProject, metas []generatedScreenMeta) string {
 	defaultRoute := "/"
 	if len(metas) > 0 {
 		defaultRoute = metas[0].Route
 	}
-	appName := ir.Name
+	appName := proj.Name
 	if strings.TrimSpace(appName) == "" {
 		appName = "Masih Awam App"
 	}
@@ -987,11 +983,11 @@ export function App() {
     </div>
   );
 }
-`, generatedHeader, strconv.Quote(defaultRoute), strconv.Quote(appName))
+`, ir.GeneratedHeader, strconv.Quote(defaultRoute), strconv.Quote(appName))
 }
 
 func emitReactMainTSX() string {
-	return generatedHeader + `import { StrictMode } from "react";
+	return ir.GeneratedHeader + `import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 

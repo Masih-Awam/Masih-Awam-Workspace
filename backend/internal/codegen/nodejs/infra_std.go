@@ -1,25 +1,26 @@
-package codegen
+package nodejs
 
 import (
 	"fmt"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
-func emitNodeInfraStd(ir IRProject) []toolchain.File {
+func emitNodeInfraStd(proj ir.IRProject) []toolchain.File {
 	return []toolchain.File{
 		{Path: "src/infra/context.ts", Content: emitNodeInfraContext()},
 		{Path: "src/infra/logger.ts", Content: emitNodeInfraLogger()},
 		{Path: "src/infra/security.ts", Content: emitNodeInfraSecurity()},
 		{Path: "src/infra/problem.ts", Content: emitNodeInfraProblem()},
 		{Path: "src/infra/expr.ts", Content: emitNodeInfraExpr()},
-		{Path: "src/infra/flow.ts", Content: emitNodeInfraFlow(ir)},
+		{Path: "src/infra/flow.ts", Content: emitNodeInfraFlow(proj)},
 		{Path: "src/infra/index.ts", Content: emitNodeInfraBarrel()},
 	}
 }
 
 func emitNodeInfraContext() string {
-	return generatedHeader + `import { AsyncLocalStorage } from "node:async_hooks";
+	return ir.GeneratedHeader + `import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, randomUUID } from "node:crypto";
 
 export interface RequestContext {
@@ -134,7 +135,7 @@ export function outboundTraceHeaders(): Record<string, string> {
 }
 
 func emitNodeInfraLogger() string {
-	return generatedHeader + `import { getRequestContext } from "./context.js";
+	return ir.GeneratedHeader + `import { getRequestContext } from "./context.js";
 
 export type LogLevel = "info" | "warn" | "error";
 
@@ -185,7 +186,7 @@ export const logger = {
 }
 
 func emitNodeInfraSecurity() string {
-	return generatedHeader + `export const OWASP_SECURITY_HEADERS: Readonly<Record<string, string>> = {
+	return ir.GeneratedHeader + `export const OWASP_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "no-referrer",
@@ -198,7 +199,7 @@ func emitNodeInfraSecurity() string {
 }
 
 func emitNodeInfraProblem() string {
-	return generatedHeader + `import { getRequestContext } from "./context.js";
+	return ir.GeneratedHeader + `import { getRequestContext } from "./context.js";
 
 export const PROBLEM_CONTENT_TYPE = "application/problem+json; charset=utf-8";
 
@@ -493,7 +494,7 @@ export function toProblemDetails(
 }
 
 func emitNodeInfraExpr() string {
-	return generatedHeader + `import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+	return ir.GeneratedHeader + `import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
 interface ExprToken {
   kind: "number" | "string" | "name" | "op" | "open" | "close" | "comma";
@@ -870,10 +871,10 @@ export function executeCrypto(req: CryptoExecutionRequest): Record<string, unkno
 `
 }
 
-func emitNodeInfraFlow(ir IRProject) string {
-	l := layoutFor(ir)
-	dbRel := RelativeImport("src/infra/flow.ts", l.jsPath(l.dbPath()))
-	return generatedHeader + fmt.Sprintf("import type { DatabasePort } from %q;\n", dbRel) + `
+func emitNodeInfraFlow(proj ir.IRProject) string {
+	l := layoutFor(proj)
+	dbRel := ir.RelativeImport("src/infra/flow.ts", l.jsPath(l.dbPath()))
+	return ir.GeneratedHeader + fmt.Sprintf("import type { DatabasePort } from %q;\n", dbRel) + `
 
 export type StubHandler = (
   input: Record<string, unknown>,
@@ -891,7 +892,7 @@ export interface ActionExecutionContext {
 }
 
 func emitNodeInfraBarrel() string {
-	return generatedHeader + `export * from "./context.js";
+	return ir.GeneratedHeader + `export * from "./context.js";
 export * from "./logger.js";
 export * from "./security.js";
 export * from "./problem.js";

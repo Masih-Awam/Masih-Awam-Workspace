@@ -1,6 +1,7 @@
-package codegen
+package uiux
 
 import (
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"strings"
 	"testing"
 )
@@ -23,11 +24,11 @@ func TestGenerateUIUXProject(t *testing.T) {
 		]
 	}`
 
-	ir, err := ParseProjectJSON("hr-uiux", raw)
+	ir, err := ir.ParseProjectJSON("hr-uiux", raw)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON failed: %v", err)
+		t.Fatalf("ir.ParseProjectJSON failed: %v", err)
 	}
-	files, err := GenerateUIUX(ir)
+	files, err := Generate(ir)
 	if err != nil {
 		t.Fatalf("GenerateUIUX failed: %v", err)
 	}
@@ -70,11 +71,11 @@ func TestGenerateUIUXRawHTMLVerbatim(t *testing.T) {
 			{"id": "scr-raw", "kind": "screen", "name": "Landing", "folderId": "f-core", "route": "/landing", "access": "anyone", "html": ` + `"` + strings.ReplaceAll(rawHTML, `"`, `\"`) + `"` + `, "widgets": []}
 		]
 	}`
-	ir, err := ParseProjectJSON("raw-uiux", raw)
+	ir, err := ir.ParseProjectJSON("raw-uiux", raw)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON failed: %v", err)
+		t.Fatalf("ir.ParseProjectJSON failed: %v", err)
 	}
-	files, err := GenerateUIUX(ir)
+	files, err := Generate(ir)
 	if err != nil {
 		t.Fatalf("GenerateUIUX failed: %v", err)
 	}

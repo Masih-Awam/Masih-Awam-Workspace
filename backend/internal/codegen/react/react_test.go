@@ -1,6 +1,7 @@
-package codegen
+package react
 
 import (
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"strings"
 	"testing"
 )
@@ -38,15 +39,15 @@ func TestGenerateReactProject(t *testing.T) {
 		]
 	}`
 
-	ir, err := ParseProjectJSON("hr-fe", raw)
+	proj, err := ir.ParseProjectJSON("hr-fe", raw)
 	if err != nil {
-		t.Fatalf("ParseProjectJSON failed: %v", err)
+		t.Fatalf("ir.ParseProjectJSON failed: %v", err)
 	}
-	if len(ir.Screens) != 2 || len(ir.ClientActions) != 4 || len(ir.ServiceImports) != 1 || len(ir.Blocks) != 1 {
-		t.Fatalf("unexpected IR counts: screens=%d actions=%d imports=%d blocks=%d", len(ir.Screens), len(ir.ClientActions), len(ir.ServiceImports), len(ir.Blocks))
+	if len(proj.Screens) != 2 || len(proj.ClientActions) != 4 || len(proj.ServiceImports) != 1 || len(proj.Blocks) != 1 {
+		t.Fatalf("unexpected IR counts: screens=%d actions=%d imports=%d blocks=%d", len(proj.Screens), len(proj.ClientActions), len(proj.ServiceImports), len(proj.Blocks))
 	}
 
-	files, err := GenerateReact(ir)
+	files, err := Generate(proj)
 	if err != nil {
 		t.Fatalf("GenerateReact failed: %v", err)
 	}

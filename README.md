@@ -36,7 +36,7 @@ docker compose up -d --build
 - Open `http://localhost:8787`
 - Default admin: `admin@masihawam.com` / `SecureMasihAwamPassword99!`
 
-### Option B — Local Dev (Go 1.26+ & Node 22+)
+### Option B — Local Dev (Go 1.27+ & Node 26 LTS)
 
 ```bash
 cd apps && npm ci && npm run build

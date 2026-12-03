@@ -1,25 +1,26 @@
-package codegen
+package nodejs
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"sort"
 	"strconv"
 	"strings"
 )
 
 type flowCompileCtx struct {
-	ir           IRProject
-	flow         IRFlow
+	proj         ir.IRProject
+	flow         ir.IRFlow
 	filePath     string
 	isRepo       bool
 	pascal       string
-	nodesByID    map[string]IRNode
-	edgesByFrom  map[string][]IREdge
-	paramByID    map[string]IRParam
-	outputByID   map[string]IRParam
-	localByID    map[string]IRParam
-	inputByID    map[string]IRParam
+	nodesByID    map[string]ir.IRNode
+	edgesByFrom  map[string][]ir.IREdge
+	paramByID    map[string]ir.IRParam
+	outputByID   map[string]ir.IRParam
+	localByID    map[string]ir.IRParam
+	inputByID    map[string]ir.IRParam
 	defaultRet   string
 	seq          int
 	needEval     bool
@@ -41,8 +42,8 @@ type calleeRef struct {
 	importJS string
 }
 
-func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) string {
-	pascal := ToPascal(flow.Name)
+func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRepo bool) string {
+	pascal := ir.ToPascal(flow.Name)
 	usedSymbols := map[string]string{
 		pascal + "Input":  filePath,
 		pascal + "Output": filePath,
@@ -51,33 +52,33 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 
 	var inputFields strings.Builder
 	for _, in := range flow.Inputs {
-		tsType, _, imps := resolveParamTS(ir, filePath, "", in, usedSymbols)
+		tsType, _, imps := resolveParamTS(proj, filePath, "", in, usedSymbols)
 		typeImports = append(typeImports, imps...)
-		inputFields.WriteString(fmt.Sprintf("  %s?: %s;\n", ToCamel(in.Name), tsType))
+		inputFields.WriteString(fmt.Sprintf("  %s?: %s;\n", ir.ToCamel(in.Name), tsType))
 	}
 
 	var outputFields strings.Builder
 	var outputDefaults strings.Builder
 	for _, out := range flow.Outputs {
-		tsType, defExpr, imps := resolveParamTS(ir, filePath, "", out, usedSymbols)
+		tsType, defExpr, imps := resolveParamTS(proj, filePath, "", out, usedSymbols)
 		typeImports = append(typeImports, imps...)
-		name := ToCamel(out.Name)
+		name := ir.ToCamel(out.Name)
 		outputFields.WriteString(fmt.Sprintf("  %s: %s;\n", name, tsType))
 		outputDefaults.WriteString(fmt.Sprintf("    %s: %s,\n", name, defExpr))
 	}
 
 	fc := &flowCompileCtx{
-		ir:          ir,
+		proj:        proj,
 		flow:        flow,
 		filePath:    filePath,
 		isRepo:      isRepo,
 		pascal:      pascal,
-		nodesByID:   make(map[string]IRNode, len(flow.Nodes)),
-		edgesByFrom: make(map[string][]IREdge),
-		paramByID:   make(map[string]IRParam),
-		outputByID:  make(map[string]IRParam),
-		localByID:   make(map[string]IRParam),
-		inputByID:   make(map[string]IRParam),
+		nodesByID:   make(map[string]ir.IRNode, len(flow.Nodes)),
+		edgesByFrom: make(map[string][]ir.IREdge),
+		paramByID:   make(map[string]ir.IRParam),
+		outputByID:  make(map[string]ir.IRParam),
+		localByID:   make(map[string]ir.IRParam),
+		inputByID:   make(map[string]ir.IRParam),
 		calleeRefs:  make(map[string]calleeRef),
 	}
 	for _, n := range flow.Nodes {
@@ -105,19 +106,19 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 	if len(flow.Inputs) > 0 {
 		scopeInits.WriteString("  const _rawIn = input as Record<string, unknown>;\n")
 		for _, in := range flow.Inputs {
-			camel := ToCamel(in.Name)
+			camel := ir.ToCamel(in.Name)
 			if camel != "" {
 				scopeInits.WriteString(fmt.Sprintf("  %s = input.%s ?? %s;\n", propAccess("scope", in.Name), camel, propAccess("_rawIn", in.Name)))
 			}
 		}
 	}
 	for _, loc := range flow.Locals {
-		varName := ToCamel(loc.Name)
+		varName := ir.ToCamel(loc.Name)
 		if varName == "" || seenLocals[varName] {
 			continue
 		}
 		seenLocals[varName] = true
-		tsType, defExpr, imps := resolveParamTS(ir, filePath, "", loc, usedSymbols)
+		tsType, defExpr, imps := resolveParamTS(proj, filePath, "", loc, usedSymbols)
 		typeImports = append(typeImports, imps...)
 		localDecls.WriteString(fmt.Sprintf("  let %s: %s = %s;\n", varName, tsType, defExpr))
 		scopeInits.WriteString(fmt.Sprintf("  %s = %s;\n", propAccess("scope", loc.Name), varName))
@@ -143,11 +144,11 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 
 	// Build imports cleanly (zero unused imports)
 	var b strings.Builder
-	b.WriteString(generatedHeader)
+	b.WriteString(ir.GeneratedHeader)
 
-	l := layoutFor(ir)
+	l := layoutFor(proj)
 	if isRepo {
-		dbImport := RelativeImport(filePath, l.jsPath(l.dbPath()))
+		dbImport := ir.RelativeImport(filePath, l.jsPath(l.dbPath()))
 		dbSpecs := []string{}
 		if fc.needInMemDB {
 			dbSpecs = append(dbSpecs, "InMemoryDatabase")
@@ -155,7 +156,7 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 		dbSpecs = append(dbSpecs, "type DatabasePort")
 		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(dbSpecs, ", "), dbImport))
 
-		errImport := RelativeImport(filePath, l.jsPath(l.repoErrorsPath()))
+		errImport := ir.RelativeImport(filePath, l.jsPath(l.repoErrorsPath()))
 		var errSpecs []string
 		if fc.needErrClass {
 			errSpecs = append(errSpecs, "RepositoryError")
@@ -167,7 +168,7 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 			b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(errSpecs, ", "), errImport))
 		}
 	} else {
-		errImport := RelativeImport(filePath, l.jsPath(l.logicErrorsPath()))
+		errImport := ir.RelativeImport(filePath, l.jsPath(l.logicErrorsPath()))
 		var errSpecs []string
 		if fc.needErrClass {
 			errSpecs = append(errSpecs, "DomainError")
@@ -179,12 +180,12 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 			b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(errSpecs, ", "), errImport))
 		}
 		if fc.needInMemDB {
-			dbImport := RelativeImport(filePath, l.jsPath(l.dbPath()))
+			dbImport := ir.RelativeImport(filePath, l.jsPath(l.dbPath()))
 			b.WriteString(fmt.Sprintf("import { InMemoryDatabase } from %q;\n", dbImport))
 		}
 	}
 
-	infraImport := RelativeImport(filePath, "src/infra/index.js")
+	infraImport := ir.RelativeImport(filePath, "src/infra/index.js")
 	infraSpecs := []string{"type ActionExecutionContext"}
 	if fc.needTruthy {
 		infraSpecs = append(infraSpecs, "asTruthy")
@@ -211,7 +212,7 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 	b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(infraSpecs, ", "), infraImport))
 
 	if fc.needENV {
-		envImport := RelativeImport(filePath, l.jsPath(l.envPath()))
+		envImport := ir.RelativeImport(filePath, l.jsPath(l.envPath()))
 		b.WriteString(fmt.Sprintf("import { ENV } from %q;\n", envImport))
 	}
 
@@ -223,7 +224,7 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 		sort.Strings(keys)
 		for _, k := range keys {
 			ref := fc.calleeRefs[k]
-			rel := RelativeImport(filePath, ref.importJS)
+			rel := ir.RelativeImport(filePath, ref.importJS)
 			b.WriteString(fmt.Sprintf("import { %s } from %q;\n", ref.fnName, rel))
 		}
 	}
@@ -249,10 +250,10 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 	b.WriteString("}\n\n")
 
 	if isRepo {
-		b.WriteString(fmt.Sprintf("export async function %s(db: DatabasePort, input: %sInput = {}, ctx?: ActionExecutionContext): Promise<%sOutput> {\n", ToCamel(flow.Name), pascal, pascal))
+		b.WriteString(fmt.Sprintf("export async function %s(db: DatabasePort, input: %sInput = {}, ctx?: ActionExecutionContext): Promise<%sOutput> {\n", ir.ToCamel(flow.Name), pascal, pascal))
 		b.WriteString("  void db;\n")
 	} else {
-		b.WriteString(fmt.Sprintf("export async function %s(input: %sInput = {}, ctx?: ActionExecutionContext): Promise<%sOutput> {\n", ToCamel(flow.Name), pascal, pascal))
+		b.WriteString(fmt.Sprintf("export async function %s(input: %sInput = {}, ctx?: ActionExecutionContext): Promise<%sOutput> {\n", ir.ToCamel(flow.Name), pascal, pascal))
 	}
 	b.WriteString("  void ctx;\n")
 	if len(flow.Outputs) == 0 {
@@ -292,13 +293,13 @@ func compileFlowAction(ir IRProject, filePath string, flow IRFlow, isRepo bool) 
 	return b.String()
 }
 
-func (fc *flowCompileCtx) findStartNode(nodeType string) (IRNode, bool) {
+func (fc *flowCompileCtx) findStartNode(nodeType string) (ir.IRNode, bool) {
 	for _, n := range fc.flow.Nodes {
 		if n.Type == nodeType {
 			return n, true
 		}
 	}
-	return IRNode{}, false
+	return ir.IRNode{}, false
 }
 
 func (fc *flowCompileCtx) nextSeq() int {
@@ -306,7 +307,7 @@ func (fc *flowCompileCtx) nextSeq() int {
 	return fc.seq
 }
 
-func (fc *flowCompileCtx) findEdgeByPorts(edges []IREdge, ports ...string) (IREdge, bool) {
+func (fc *flowCompileCtx) findEdgeByPorts(edges []ir.IREdge, ports ...string) (ir.IREdge, bool) {
 	for _, want := range ports {
 		for _, e := range edges {
 			if strings.EqualFold(strings.TrimSpace(e.Port), want) {
@@ -314,7 +315,7 @@ func (fc *flowCompileCtx) findEdgeByPorts(edges []IREdge, ports ...string) (IREd
 			}
 		}
 	}
-	return IREdge{}, false
+	return ir.IREdge{}, false
 }
 
 func (fc *flowCompileCtx) copyVisited(v map[string]bool, add string) map[string]bool {
@@ -366,7 +367,7 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 		if fc.isRepo {
 			errClass = "RepositoryError"
 		}
-		code := ToSnake(fc.flow.Name) + "_error"
+		code := ir.ToSnake(fc.flow.Name) + "_error"
 		causeExpr := "undefined"
 		if inCatch {
 			causeExpr = "err"
@@ -383,7 +384,7 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 		}
 		b.WriteString(fmt.Sprintf("%sscope._httpResponse = { status: %d, body: %s };\n", indent, status, bodyExpr))
 		for _, out := range fc.flow.Outputs {
-			cName := ToCamel(out.Name)
+			cName := ir.ToCamel(out.Name)
 			if cName == "status" || cName == "statusCode" {
 				b.WriteString(fmt.Sprintf("%soutput.%s = %d;\n", indent, cName, status))
 			} else if cName == "body" && bodyExpr != "undefined" {
@@ -455,7 +456,7 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 		return hasTrue && hasFalse && trueTerm && falseTerm
 
 	case "checkRole":
-		roleName := fc.ir.RoleNameByID(n.Props["roleId"])
+		roleName := fc.proj.RoleNameByID(n.Props["roleId"])
 		grantedEdge, hasGranted := fc.findEdgeByPorts(edges, "granted", "allow", "true", "out")
 		deniedEdge, hasDenied := fc.findEdgeByPorts(edges, "denied", "deny", "false")
 		b.WriteString(fmt.Sprintf("%sif ((ctx?.roles ?? []).includes(%q)) {\n", indent, roleName))
@@ -572,7 +573,7 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 	return false
 }
 
-func (fc *flowCompileCtx) emitAssignment(a IRAssignment, indent string, b *strings.Builder) {
+func (fc *flowCompileCtx) emitAssignment(a ir.IRAssignment, indent string, b *strings.Builder) {
 	fc.needEval = true
 	valExpr := strings.TrimSpace(a.Value)
 	if valExpr == "" {
@@ -582,7 +583,7 @@ func (fc *flowCompileCtx) emitAssignment(a IRAssignment, indent string, b *strin
 	b.WriteString(fmt.Sprintf("%sconst _val_%d = evalStudioExpr(%q, scope);\n", indent, seq, valExpr))
 
 	if out, ok := fc.outputByID[a.VariableID]; ok {
-		cName := ToCamel(out.Name)
+		cName := ir.ToCamel(out.Name)
 		scopeRef := propAccess("scope", out.Name)
 		if a.Field != "" {
 			fc.needSetScope = true
@@ -596,7 +597,7 @@ func (fc *flowCompileCtx) emitAssignment(a IRAssignment, indent string, b *strin
 	}
 
 	if loc, ok := fc.localByID[a.VariableID]; ok {
-		cName := ToCamel(loc.Name)
+		cName := ir.ToCamel(loc.Name)
 		scopeRef := propAccess("scope", loc.Name)
 		if a.Field != "" {
 			fc.needSetScope = true
@@ -626,14 +627,14 @@ func optionalQuoted(s string) string {
 	return fmt.Sprintf("%q", s)
 }
 
-func (fc *flowCompileCtx) emitCalleeCall(n IRNode, targetIsRepo bool, indent string, b *strings.Builder) {
+func (fc *flowCompileCtx) emitCalleeCall(n ir.IRNode, targetIsRepo bool, indent string, b *strings.Builder) {
 	actionID := n.Props["actionId"]
-	var callee IRFlow
+	var callee ir.IRFlow
 	var ok bool
 	if targetIsRepo {
-		callee, ok = fc.ir.FindRepositoryAction(actionID)
+		callee, ok = fc.proj.FindRepositoryAction(actionID)
 	} else {
-		callee, ok = fc.ir.FindServerAction(actionID)
+		callee, ok = fc.proj.FindServerAction(actionID)
 	}
 
 	seq := fc.nextSeq()
@@ -648,7 +649,7 @@ func (fc *flowCompileCtx) emitCalleeCall(n IRNode, targetIsRepo bool, indent str
 		if ok {
 			for _, in := range callee.Inputs {
 				if in.ID == paramID {
-					keyName = ToCamel(in.Name)
+					keyName = ir.ToCamel(in.Name)
 					break
 				}
 			}
@@ -657,16 +658,16 @@ func (fc *flowCompileCtx) emitCalleeCall(n IRNode, targetIsRepo bool, indent str
 	}
 
 	if ok && callee.ID != fc.flow.ID {
-		fnName := ToCamel(callee.Name)
+		fnName := ir.ToCamel(callee.Name)
 		var importJS string
-		l := layoutFor(fc.ir)
+		l := layoutFor(fc.proj)
 		if targetIsRepo {
-			importJS = l.jsPath(l.repoActionPath(fc.ir, callee))
+			importJS = l.jsPath(l.repoActionPath(fc.proj, callee))
 			if !fc.isRepo {
 				fc.needInMemDB = true
 			}
 		} else {
-			importJS = l.jsPath(l.logicActionPath(fc.ir, callee))
+			importJS = l.jsPath(l.logicActionPath(fc.proj, callee))
 		}
 		fc.calleeRefs[fnName] = calleeRef{fnName: fnName, importJS: importJS}
 		b.WriteString(fmt.Sprintf("%sconst _stub_%d = ctx?.stubs?.[%q];\n", indent, seq, actionID))
@@ -696,7 +697,7 @@ func (fc *flowCompileCtx) emitCalleeCall(n IRNode, targetIsRepo bool, indent str
 			outRawName := outParamID
 			for _, op := range callee.Outputs {
 				if op.ID == outParamID {
-					outCamel = ToCamel(op.Name)
+					outCamel = ir.ToCamel(op.Name)
 					outRawName = op.Name
 					break
 				}
@@ -717,7 +718,7 @@ func (fc *flowCompileCtx) emitCalleeCall(n IRNode, targetIsRepo bool, indent str
 			b.WriteString(fmt.Sprintf("%ssetScopePath(scope, %q, %s, %s);\n", indent, root, optionalQuoted(field), valExpr))
 			for _, out := range fc.flow.Outputs {
 				if out.ID == rawTarget || strings.EqualFold(out.Name, root) {
-					cName := ToCamel(out.Name)
+					cName := ir.ToCamel(out.Name)
 					b.WriteString(fmt.Sprintf("%soutput.%s = %s as typeof output.%s;\n", indent, cName, propAccess("scope", out.Name), cName))
 				}
 			}
@@ -750,7 +751,7 @@ func propAccess(obj, key string) string {
 	return fmt.Sprintf("%s[%q]", obj, key)
 }
 
-func (fc *flowCompileCtx) emitSQLNode(n IRNode, indent string, b *strings.Builder) {
+func (fc *flowCompileCtx) emitSQLNode(n ir.IRNode, indent string, b *strings.Builder) {
 	seq := fc.nextSeq()
 	sqlLit := formatSQLLiteral(n.Props["sql"])
 	dbExpr := fc.dbVarExpr(indent, seq, b)
@@ -759,10 +760,10 @@ func (fc *flowCompileCtx) emitSQLNode(n IRNode, indent string, b *strings.Builde
 		indent, propAccess("scope", n.Name), seq, seq, seq, seq, seq))
 }
 
-func (fc *flowCompileCtx) emitAggregateNode(n IRNode, indent string, b *strings.Builder) {
+func (fc *flowCompileCtx) emitAggregateNode(n ir.IRNode, indent string, b *strings.Builder) {
 	seq := fc.nextSeq()
 	table := "dual"
-	if ent, ok := fc.ir.FindEntity(n.Props["entityId"]); ok {
+	if ent, ok := fc.proj.FindEntity(n.Props["entityId"]); ok {
 		table = ent.TableName
 	}
 	dbExpr := fc.dbVarExpr(indent, seq, b)
@@ -771,10 +772,10 @@ func (fc *flowCompileCtx) emitAggregateNode(n IRNode, indent string, b *strings.
 		indent, propAccess("scope", n.Name), seq, seq, seq, seq, seq))
 }
 
-func (fc *flowCompileCtx) emitEntityActionNode(n IRNode, indent string, b *strings.Builder) {
+func (fc *flowCompileCtx) emitEntityActionNode(n ir.IRNode, indent string, b *strings.Builder) {
 	seq := fc.nextSeq()
 	table := "records"
-	if ent, ok := fc.ir.FindEntity(n.Props["entityId"]); ok {
+	if ent, ok := fc.proj.FindEntity(n.Props["entityId"]); ok {
 		table = ent.TableName
 	}
 	action := strings.ToLower(strings.TrimSpace(n.Props["action"]))
@@ -819,7 +820,7 @@ func (fc *flowCompileCtx) dbVarExpr(indent string, seq int, b *strings.Builder) 
 	return fmt.Sprintf("_db_%d", seq)
 }
 
-func (fc *flowCompileCtx) emitCryptoNode(n IRNode, indent string, b *strings.Builder) {
+func (fc *flowCompileCtx) emitCryptoNode(n ir.IRNode, indent string, b *strings.Builder) {
 	fc.needCrypto = true
 	seq := fc.nextSeq()
 	op := strings.TrimSpace(n.Props["operation"])
@@ -838,9 +839,9 @@ func (fc *flowCompileCtx) emitCryptoNode(n IRNode, indent string, b *strings.Bui
 		hashExpr = fmt.Sprintf("evalStudioExpr(%q, scope)", raw)
 	}
 	secretExpr := "undefined"
-	if env, ok := fc.ir.FindEnvVar(n.Props["secretEnvId"]); ok {
+	if env, ok := fc.proj.FindEnvVar(n.Props["secretEnvId"]); ok {
 		fc.needENV = true
-		secretExpr = fmt.Sprintf("String(ENV.%s ?? %q)", strings.ToUpper(ToSnake(env.Name)), "dev-secret")
+		secretExpr = fmt.Sprintf("String(ENV.%s ?? %q)", strings.ToUpper(ir.ToSnake(env.Name)), "dev-secret")
 	}
 	expSec, _ := strconv.Atoi(strings.TrimSpace(n.Props["expiresIn"]))
 	if expSec <= 0 {
@@ -851,7 +852,7 @@ func (fc *flowCompileCtx) emitCryptoNode(n IRNode, indent string, b *strings.Bui
 	b.WriteString(fmt.Sprintf("%s%s = _crypto_%d;\n", indent, propAccess("scope", n.Name), seq))
 }
 
-func (fc *flowCompileCtx) emitExternalCallNode(n IRNode, indent string, b *strings.Builder) {
+func (fc *flowCompileCtx) emitExternalCallNode(n ir.IRNode, indent string, b *strings.Builder) {
 	fc.needTrace = true
 	seq := fc.nextSeq()
 	urlExpr := fmt.Sprintf("%q", strings.TrimSpace(n.Props["url"]))
@@ -863,11 +864,38 @@ func (fc *flowCompileCtx) emitExternalCallNode(n IRNode, indent string, b *strin
 	b.WriteString(fmt.Sprintf("%s%s = { ok: _ext_%d.ok, status: _ext_%d.status, body: await _ext_%d.json().catch(() => undefined) };\n", indent, propAccess("scope", n.Name), seq, seq, seq))
 }
 
-func (fc *flowCompileCtx) emitStartWorkflowNode(n IRNode, indent string, b *strings.Builder) {
+func (fc *flowCompileCtx) emitStartWorkflowNode(n ir.IRNode, indent string, b *strings.Builder) {
 	wfName := n.Props["workflowId"]
-	if wf, ok := fc.ir.FindWorkflow(wfName); ok {
+	if wf, ok := fc.proj.FindWorkflow(wfName); ok {
 		wfName = wf.Name
 	}
 	b.WriteString(fmt.Sprintf("%s%s = ctx?.workflowEngine ? await ctx.workflowEngine.startRun(%q, { ...input }) : { workflowName: %q, started: true };\n",
 		indent, propAccess("scope", n.Name), wfName, wfName))
+}
+
+func emitServerAction(proj ir.IRProject, filePath string, act ir.IRFlow) string {
+	return compileFlowAction(proj, filePath, act, false)
+}
+
+func emitRepoAction(proj ir.IRProject, filePath string, ra ir.IRFlow) string {
+	return compileFlowAction(proj, filePath, ra, true)
+}
+
+func formatSQLLiteral(sql string) string {
+	trimmed := strings.TrimSpace(sql)
+	if trimmed == "" {
+		return `"SELECT 1"`
+	}
+	if strings.Contains(trimmed, "\n") {
+		return "`" + strings.ReplaceAll(trimmed, "`", "'") + "`"
+	}
+	return fmt.Sprintf("%q", trimmed)
+}
+
+func parseStatusCode(raw string, fallback int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n < 100 || n > 599 {
+		return fallback
+	}
+	return n
 }

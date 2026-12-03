@@ -1,7 +1,8 @@
-package codegen
+package nodejs
 
 import (
 	"fmt"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"sort"
 	"strings"
 
@@ -18,8 +19,8 @@ type nodeLayout struct {
 	actionDir   string
 }
 
-func layoutFor(ir IRProject) nodeLayout {
-	if ir.FrameworkID == "nestjs" {
+func layoutFor(proj ir.IRProject) nodeLayout {
+	if proj.FrameworkID == "nestjs" {
 		return nodeLayout{
 			featureRoot: "src/modules",
 			sharedRoot:  "src/common",
@@ -35,8 +36,8 @@ func layoutFor(ir IRProject) nodeLayout {
 	}
 }
 
-func (l nodeLayout) featureBase(ir IRProject, folderID string) string {
-	fp := ir.FolderPath(folderID)
+func (l nodeLayout) featureBase(proj ir.IRProject, folderID string) string {
+	fp := proj.FolderPath(folderID)
 	if fp == "" {
 		return l.sharedRoot
 	}
@@ -47,32 +48,32 @@ func (l nodeLayout) jsPath(tsPath string) string {
 	return strings.TrimSuffix(tsPath, ".ts") + ".js"
 }
 
-func (l nodeLayout) entityPath(ir IRProject, ent IREntity) string {
-	return JoinFilePath(l.featureBase(ir, ent.FolderID), "entities", ToKebab(ent.Name)+".entity.ts")
+func (l nodeLayout) entityPath(proj ir.IRProject, ent ir.IREntity) string {
+	return ir.JoinFilePath(l.featureBase(proj, ent.FolderID), "entities", ir.ToKebab(ent.Name)+".entity.ts")
 }
 
-func (l nodeLayout) queryPath(ir IRProject, q IRQuery) string {
-	return JoinFilePath(l.featureBase(ir, q.FolderID), "queries", ToKebab(q.Name)+".query.ts")
+func (l nodeLayout) queryPath(proj ir.IRProject, q ir.IRQuery) string {
+	return ir.JoinFilePath(l.featureBase(proj, q.FolderID), "queries", ir.ToKebab(q.Name)+".query.ts")
 }
 
-func (l nodeLayout) structurePath(ir IRProject, st IRStructure) string {
-	return JoinFilePath(l.featureBase(ir, st.FolderID), l.structDir, ToKebab(st.Name)+".structure.ts")
+func (l nodeLayout) structurePath(proj ir.IRProject, st ir.IRStructure) string {
+	return ir.JoinFilePath(l.featureBase(proj, st.FolderID), l.structDir, ir.ToKebab(st.Name)+".structure.ts")
 }
 
-func (l nodeLayout) repoActionPath(ir IRProject, ra IRFlow) string {
-	return JoinFilePath(l.featureBase(ir, ra.FolderID), "repository", ToKebab(ra.Name)+".repository.ts")
+func (l nodeLayout) repoActionPath(proj ir.IRProject, ra ir.IRFlow) string {
+	return ir.JoinFilePath(l.featureBase(proj, ra.FolderID), "repository", ir.ToKebab(ra.Name)+".repository.ts")
 }
 
-func (l nodeLayout) logicActionPath(ir IRProject, act IRFlow) string {
-	return JoinFilePath(l.featureBase(ir, act.FolderID), l.actionDir, ToKebab(act.Name)+".action.ts")
+func (l nodeLayout) logicActionPath(proj ir.IRProject, act ir.IRFlow) string {
+	return ir.JoinFilePath(l.featureBase(proj, act.FolderID), l.actionDir, ir.ToKebab(act.Name)+".action.ts")
 }
 
-func (l nodeLayout) workflowPath(ir IRProject, wf IRFlow) string {
-	return JoinFilePath(l.featureBase(ir, wf.FolderID), "workflows", ToKebab(wf.Name)+".workflow.ts")
+func (l nodeLayout) workflowPath(proj ir.IRProject, wf ir.IRFlow) string {
+	return ir.JoinFilePath(l.featureBase(proj, wf.FolderID), "workflows", ir.ToKebab(wf.Name)+".workflow.ts")
 }
 
-func (l nodeLayout) timerPath(ir IRProject, t IRTimer) string {
-	return JoinFilePath(l.featureBase(ir, t.FolderID), "timers", ToKebab(t.Name)+".timer.ts")
+func (l nodeLayout) timerPath(proj ir.IRProject, t ir.IRTimer) string {
+	return ir.JoinFilePath(l.featureBase(proj, t.FolderID), "timers", ir.ToKebab(t.Name)+".timer.ts")
 }
 
 func (l nodeLayout) dbPath() string             { return l.sharedRoot + "/db.ts" }
@@ -93,46 +94,46 @@ type featureExportItem struct {
 
 // emitNodeFeatureBarrels emits `<featureRoot>/<feature>/index.ts`, `<featureRoot>/index.ts`, and `<sharedRoot>/index.ts`
 // so every generated directory follows the Barrel Pattern while organizing files by feature.
-func emitNodeFeatureBarrels(ir IRProject) []toolchain.File {
-	l := layoutFor(ir)
+func emitNodeFeatureBarrels(proj ir.IRProject) []toolchain.File {
+	l := layoutFor(proj)
 	byBase := map[string][]featureExportItem{}
 	featureBases := map[string]bool{}
 
 	add := func(folderID, tsPath, clause string) {
-		base := l.featureBase(ir, folderID)
+		base := l.featureBase(proj, folderID)
 		byBase[base] = append(byBase[base], featureExportItem{tsPath: tsPath, clause: clause})
 		if base != l.sharedRoot {
 			featureBases[base] = true
 		}
 	}
 
-	for _, ent := range ir.Entities {
-		add(ent.FolderID, l.entityPath(ir, ent), fmt.Sprintf("export type { %s }", ToPascal(ent.Name)))
+	for _, ent := range proj.Entities {
+		add(ent.FolderID, l.entityPath(proj, ent), fmt.Sprintf("export type { %s }", ir.ToPascal(ent.Name)))
 	}
-	for _, q := range ir.Queries {
-		add(q.FolderID, l.queryPath(ir, q), fmt.Sprintf("export { %sQuery }", ToPascal(q.Name)))
+	for _, q := range proj.Queries {
+		add(q.FolderID, l.queryPath(proj, q), fmt.Sprintf("export { %sQuery }", ir.ToPascal(q.Name)))
 	}
-	for _, st := range ir.Structures {
-		add(st.FolderID, l.structurePath(ir, st), fmt.Sprintf("export type { %s }", ToPascal(st.Name)))
+	for _, st := range proj.Structures {
+		add(st.FolderID, l.structurePath(proj, st), fmt.Sprintf("export type { %s }", ir.ToPascal(st.Name)))
 	}
-	for _, ra := range ir.RepositoryActions {
-		add(ra.FolderID, l.repoActionPath(ir, ra), fmt.Sprintf("export { %s, type %sInput, type %sOutput }", ToCamel(ra.Name), ToPascal(ra.Name), ToPascal(ra.Name)))
+	for _, ra := range proj.RepositoryActions {
+		add(ra.FolderID, l.repoActionPath(proj, ra), fmt.Sprintf("export { %s, type %sInput, type %sOutput }", ir.ToCamel(ra.Name), ir.ToPascal(ra.Name), ir.ToPascal(ra.Name)))
 	}
-	for _, act := range ir.ServerActions {
-		add(act.FolderID, l.logicActionPath(ir, act), fmt.Sprintf("export { %s, type %sInput, type %sOutput }", ToCamel(act.Name), ToPascal(act.Name), ToPascal(act.Name)))
+	for _, act := range proj.ServerActions {
+		add(act.FolderID, l.logicActionPath(proj, act), fmt.Sprintf("export { %s, type %sInput, type %sOutput }", ir.ToCamel(act.Name), ir.ToPascal(act.Name), ir.ToPascal(act.Name)))
 	}
-	for _, wf := range ir.Workflows {
-		add(wf.FolderID, l.workflowPath(ir, wf), fmt.Sprintf("export { %sMeta, start%s }", ToCamel(wf.Name), ToPascal(wf.Name)))
+	for _, wf := range proj.Workflows {
+		add(wf.FolderID, l.workflowPath(proj, wf), fmt.Sprintf("export { %sMeta, start%s }", ir.ToCamel(wf.Name), ir.ToPascal(wf.Name)))
 	}
-	for _, t := range ir.Timers {
-		add(t.FolderID, l.timerPath(ir, t), fmt.Sprintf("export { %sTimer }", ToCamel(t.Name)))
+	for _, t := range proj.Timers {
+		add(t.FolderID, l.timerPath(proj, t), fmt.Sprintf("export { %sTimer }", ir.ToCamel(t.Name)))
 	}
 
 	var files []toolchain.File
 
 	// 1. Emit `<sharedRoot>/index.ts`
 	var shared strings.Builder
-	shared.WriteString(generatedHeader)
+	shared.WriteString(ir.GeneratedHeader)
 	shared.WriteString(`export { createDatabasePool, InMemoryDatabase, type DatabasePort, type QueryResult } from "./db.js";
 export { RepositoryError, toRepositoryError } from "./repository-errors.js";
 export { DomainError, DomainForbiddenError, DomainNotFoundError, toDomainError } from "./errors.js";
@@ -140,10 +141,10 @@ export * from "./roles.js";
 export * from "./env.js";
 export * from "./migrations/migrator.js";
 `)
-	if len(ir.ServerVariables) > 0 {
+	if len(proj.ServerVariables) > 0 {
 		shared.WriteString("export * from \"./server-variables.js\";\n")
 	}
-	if len(ir.Workflows) > 0 {
+	if len(proj.Workflows) > 0 {
 		shared.WriteString(`export {
   createBullMQWorkflowQueue,
   InMemoryWorkflowQueue,
@@ -157,7 +158,7 @@ export * from "./migrations/migrator.js";
 `)
 	}
 	for _, item := range byBase[l.sharedRoot] {
-		rel := RelativeImport(l.sharedIndexPath(), l.jsPath(item.tsPath))
+		rel := ir.RelativeImport(l.sharedIndexPath(), l.jsPath(item.tsPath))
 		shared.WriteString(fmt.Sprintf("%s from %q;\n", item.clause, rel))
 	}
 	files = append(files, toolchain.File{Path: l.sharedIndexPath(), Content: shared.String()})
@@ -170,21 +171,21 @@ export * from "./migrations/migrator.js";
 	sort.Strings(sortedBases)
 
 	var featuresRoot strings.Builder
-	featuresRoot.WriteString(generatedHeader)
+	featuresRoot.WriteString(ir.GeneratedHeader)
 	if len(sortedBases) == 0 {
 		featuresRoot.WriteString("export {};\n")
 	} else {
 		for _, base := range sortedBases {
 			idxPath := base + "/index.ts"
 			var fb strings.Builder
-			fb.WriteString(generatedHeader)
+			fb.WriteString(ir.GeneratedHeader)
 			for _, item := range byBase[base] {
-				rel := RelativeImport(idxPath, l.jsPath(item.tsPath))
+				rel := ir.RelativeImport(idxPath, l.jsPath(item.tsPath))
 				fb.WriteString(fmt.Sprintf("%s from %q;\n", item.clause, rel))
 			}
 			files = append(files, toolchain.File{Path: idxPath, Content: fb.String()})
 
-			relFeature := RelativeImport(l.featuresIndexPath(), l.jsPath(idxPath))
+			relFeature := ir.RelativeImport(l.featuresIndexPath(), l.jsPath(idxPath))
 			featuresRoot.WriteString(fmt.Sprintf("export * from %q;\n", relFeature))
 		}
 	}

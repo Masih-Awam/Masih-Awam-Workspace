@@ -1,6 +1,6 @@
 // Package codegen parses Studio project JSON into a language-agnostic Intermediate Representation (IR)
 // and emits Clean Architecture source code, migrations, tests, and ZIP archives.
-package codegen
+package ir
 
 import (
 	"encoding/json"
@@ -1262,4 +1262,16 @@ func (p *IRProject) MergeDatabaseProject(dbIR IRProject) {
 			p.Structures = append(p.Structures, s)
 		}
 	}
+}
+
+// HTMLEscapeText escapes text for safe embedding inside HTML/JSX elements and attributes.
+func HTMLEscapeText(s string) string {
+	r := strings.NewReplacer(
+		"&", "&amp;",
+		"<", "&lt;",
+		">", "&gt;",
+		`"`, "&quot;",
+		"'", "&#39;",
+	)
+	return r.Replace(s)
 }

@@ -32,7 +32,7 @@ flowchart LR
 
 ## Run it
 
-Needs Go 1.26+ (a newer toolchain is downloaded automatically) and Node 22+.
+Needs Go 1.27+ (a newer toolchain is downloaded automatically) and Node 26 LTS.
 
 ```bash
 cd apps && npm ci && npm run build
