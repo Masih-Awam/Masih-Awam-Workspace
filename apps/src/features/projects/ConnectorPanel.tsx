@@ -45,8 +45,8 @@ export function ConnectorPanel({ engine, label, connector }: Props) {
     return (
       <div className="grid gap-3 rounded-md border p-4">
         <div>
-          <p className="text-sm font-medium">The {label} connector is not installed.</p>
-          <p className="text-xs text-muted-foreground">It is installed once, in the sandbox, and can be updated later.</p>
+          <p className="text-sm font-medium">{label} connector not installed</p>
+          <p className="text-xs text-muted-foreground">One-time sandbox install.</p>
         </div>
         {failure}
         <div>
@@ -61,8 +61,7 @@ export function ConnectorPanel({ engine, label, connector }: Props) {
   return (
     <div className="grid gap-2 rounded-md border p-3">
       <p className="text-sm">
-        {label} connector update: {connector?.driver} <span className="font-medium">{connector?.bundled}</span> is available
-        (installed {connector?.installed}).
+        {label} update: <span className="font-medium">{connector?.bundled}</span> available (current {connector?.installed}).
       </p>
       {failure}
       <div className="flex gap-2">

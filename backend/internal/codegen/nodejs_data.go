@@ -62,22 +62,17 @@ func emitNodeData(ir IRProject) []toolchain.File {
 	// 3. Variables barrel (env.ts + server-variables.ts)
 	var varExports strings.Builder
 	varExports.WriteString(generatedHeader)
-	if len(ir.Environments) > 0 {
-		files = append(files, toolchain.File{
-			Path:    "src/data/variables/env.ts",
-			Content: emitStudioEnvTS(ir),
-		})
-		varExports.WriteString("export * from \"./env.js\";\n")
-	}
+	files = append(files, toolchain.File{
+		Path:    "src/data/variables/env.ts",
+		Content: emitStudioEnvTS(ir),
+	})
+	varExports.WriteString("export * from \"./env.js\";\n")
 	if len(ir.ServerVariables) > 0 {
 		files = append(files, toolchain.File{
 			Path:    "src/data/variables/server-variables.ts",
 			Content: emitServerVariablesTS(ir),
 		})
 		varExports.WriteString("export * from \"./server-variables.js\";\n")
-	}
-	if len(ir.Environments) == 0 && len(ir.ServerVariables) == 0 {
-		varExports.WriteString("export {};\n")
 	}
 	files = append(files, toolchain.File{Path: "src/data/variables/index.ts", Content: varExports.String()})
 	dataExports.WriteString("export * from \"./variables/index.js\";\n")
@@ -94,18 +89,45 @@ func emitNodeData(ir IRProject) []toolchain.File {
 }
 
 func emitStudioEnvTS(ir IRProject) string {
-	var b strings.Builder
-	b.WriteString(generatedHeader)
-	b.WriteString("export const studioEnv = {\n")
-	seen := map[string]bool{}
+	type envEntry struct {
+		key      string
+		camel    string
+		fallback string
+	}
+	var entries []envEntry
+	seenKeys := map[string]bool{}
+	seenCamels := map[string]bool{}
+	addEntry := func(key, camel, fallback string) {
+		if key == "" || camel == "" || seenKeys[key] || seenCamels[camel] {
+			return
+		}
+		seenKeys[key] = true
+		seenCamels[camel] = true
+		entries = append(entries, envEntry{key: key, camel: camel, fallback: fallback})
+	}
+
+	for _, g := range collectInfraEnvGroups(ir, false) {
+		for _, e := range g.entries {
+			addEntry(e.key, ToCamel(strings.ToLower(e.key)), e.value)
+		}
+	}
+
 	for _, ev := range ir.Environments {
 		prop := ToCamel(ev.Name)
 		key := strings.ToUpper(ToSnake(ev.Name))
-		if prop == "" || key == "" || seen[prop] {
-			continue
-		}
-		seen[prop] = true
-		b.WriteString(fmt.Sprintf("  %s: process.env.%s ?? %q,\n", prop, key, ev.Value))
+		addEntry(key, prop, ev.Value)
+	}
+
+	var b strings.Builder
+	b.WriteString(generatedHeader)
+	b.WriteString("export const studioEnv = {\n")
+	for _, e := range entries {
+		b.WriteString(fmt.Sprintf("  %s: process.env.%s ?? %q,\n", e.camel, e.key, e.fallback))
+	}
+	b.WriteString("} as const;\n\n")
+	b.WriteString("export const ENV = {\n")
+	for _, e := range entries {
+		b.WriteString(fmt.Sprintf("  %s: studioEnv.%s,\n", e.key, e.camel))
 	}
 	b.WriteString("} as const;\n")
 	return b.String()

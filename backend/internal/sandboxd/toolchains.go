@@ -24,7 +24,7 @@ var (
 	ErrToolchainNotInstalled = errors.New("the toolchain is not installed")
 )
 
-const nodeJSVersion = "22.14.0"
+const nodeJSVersion = "26.14.0"
 
 // ToolchainSpec describes an installable language toolchain in the sandbox catalog.
 type ToolchainSpec struct {
@@ -37,7 +37,7 @@ type ToolchainSpec struct {
 var toolchainCatalog = map[string]ToolchainSpec{
 	"nodejs": {
 		Stack:   "nodejs",
-		Name:    "Node.js 22 (TypeScript)",
+		Name:    "Node.js 26 (TypeScript)",
 		Version: nodeJSVersion,
 		Tools:   []string{"node", "biome", "tsc", "vitest"},
 	},
@@ -233,7 +233,7 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context) error {
     "@biomejs/biome": "1.9.4",
     "typescript": "5.8.2",
     "vitest": "3.1.1",
-    "@types/node": "22.13.10",
+    "@types/node": "26.6.11",
     "express": "4.21.2",
     "@types/express": "5.0.0",
     "fastify": "5.2.1",

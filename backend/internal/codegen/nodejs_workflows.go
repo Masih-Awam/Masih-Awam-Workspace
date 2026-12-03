@@ -164,6 +164,23 @@ export class WorkflowEngine {
     return task;
   }
 
+  async timeoutTask(taskId: string): Promise<WorkflowTask | null> {
+    const task = this.tasks.get(taskId);
+    if (!task || task.status !== "pending") {
+      return null;
+    }
+    task.status = "timeout";
+    task.decidedBy = "sla-timer";
+    task.decidedAt = new Date().toISOString();
+    await this.queue.cancelTimeout(task.id);
+    const run = this.runs.get(task.runId);
+    if (run) {
+      run.status = "cancelled";
+      run.updatedAt = new Date().toISOString();
+    }
+    return task;
+  }
+
   async triggerEvent(eventName: string, payload: Record<string, unknown> = {}): Promise<{ eventName: string; received: boolean; payload: Record<string, unknown> }> {
     return { eventName, received: true, payload };
   }
@@ -183,16 +200,20 @@ func emitWorkflowFile(ir IRProject, filePath string, wf IRFlow) string {
 
 	usesLogger := false
 	var stepLines strings.Builder
+	var approvalNodes []string
+	var events []string
 	for _, n := range wf.Nodes {
 		switch n.Type {
 		case "humanApproval":
 			roleName := ir.RoleNameByID(n.Props["roleId"])
+			approvalNodes = append(approvalNodes, fmt.Sprintf("{ nodeId: %q, roleName: %q }", n.Name, roleName))
 			stepLines.WriteString(fmt.Sprintf("  await engine.createApprovalTask(run.id, %q, %q, 24 * 60 * 60 * 1000);\n", n.Name, roleName))
 		case "waitForEvent":
 			evName := strings.TrimSpace(n.Props["eventName"])
 			if evName == "" {
 				evName = n.Name
 			}
+			events = append(events, fmt.Sprintf("%q", evName))
 			stepLines.WriteString(fmt.Sprintf("  await engine.triggerEvent(%q, { runId: run.id });\n", evName))
 		case "log":
 			usesLogger = true
@@ -214,6 +235,8 @@ func emitWorkflowFile(ir IRProject, filePath string, wf IRFlow) string {
 	b.WriteString(`export const ` + camel + `Meta = {
   name: ` + fmt.Sprintf("%q", wf.Name) + `,
   steps: ` + fmt.Sprintf("%d", len(wf.Nodes)) + `,
+  approvalNodes: [` + strings.Join(approvalNodes, ", ") + `],
+  events: [` + strings.Join(events, ", ") + `],
 } as const;
 
 export async function start` + pascal + `(

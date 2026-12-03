@@ -1,9 +1,12 @@
-import { useEffect } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ChevronRight, Info, Lock, Plus, Trash2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { resetIfInvalid } from "@/domain/default-value";
+import { deriveInfraEnvGroups } from "@/domain/infra-env";
 import { VARIABLE_TITLES, type VariableElement, type VariableKind } from "@/domain/model";
 import { entityChoices } from "@/domain/sharing";
 import { structuresFor } from "@/domain/service-imports";
@@ -32,6 +35,8 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
   const title = VARIABLE_TITLES[kind];
   // Server and Client Variables are structures. Only an Environment holds a basic value.
   const structured = kind !== "siteProperty";
+  const infraEnvGroups = kind === "siteProperty" ? deriveInfraEnvGroups(project, projects) : [];
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const structures = structuresFor(project, projects).filter((entry) => entry.layer === "logic").map(({ id, name }) => ({ id, name }));
   const variables = project.elements.filter((entry): entry is VariableElement => entry.kind === kind);
   const update = (variable: VariableElement, patch: Partial<VariableElement>) =>
@@ -141,6 +146,80 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
               </Button>
             </section>
           ))}
+        </div>
+      )}
+      {infraEnvGroups.length > 0 && (
+        <div className="mt-6 border-t pt-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-sm font-semibold">Infrastructure Connectors</h2>
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label="About Infrastructure Connectors"
+                      className="inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Info className="size-3.5" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="right" className="max-w-xs">
+                    Every internal database, external database import, and cache connector is emitted to{" "}
+                    <code>.env</code>, <code>.env.example</code>, and <code>src/data/variables/env.ts</code>.
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            </div>
+            <Badge variant="outline" className="gap-1 font-normal">
+              <Lock className="size-3" /> Read-only
+            </Badge>
+          </div>
+          <div className="grid gap-2">
+            {infraEnvGroups.map((group) => {
+              const isOpen = Boolean(openGroups[group.id]);
+              return (
+                <div key={group.id} className="overflow-hidden rounded-md border">
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenGroups((prev) => ({ ...prev, [group.id]: !prev[group.id] }))}
+                    className="flex w-full flex-wrap items-center justify-between gap-2 bg-muted/40 px-3 py-2 text-left transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span className="flex items-center gap-1.5 text-xs font-medium">
+                      <ChevronRight
+                        className={cn("size-3.5 text-muted-foreground transition-transform duration-150", isOpen && "rotate-90")}
+                      />
+                      {group.label}
+                      <span className="font-mono text-[11px] font-normal text-muted-foreground">({group.vars.length})</span>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {group.engine && (
+                        <Badge variant="outline" className="font-mono text-[10px] font-normal">
+                          {group.engine}
+                        </Badge>
+                      )}
+                      <Badge variant="secondary" className="text-[10px] font-normal">
+                        {group.kind}
+                      </Badge>
+                    </div>
+                  </button>
+                  {isOpen && (
+                    <div className="divide-y border-t">
+                      {group.vars.map((entry) => (
+                        <div key={entry.key} className="grid gap-2 px-3 py-1.5 text-xs sm:grid-cols-[15rem_minmax(0,1fr)] sm:items-center">
+                          <span className="font-mono font-medium">{entry.key}</span>
+                          <span className="truncate font-mono text-muted-foreground" title={entry.value}>
+                            {entry.value}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

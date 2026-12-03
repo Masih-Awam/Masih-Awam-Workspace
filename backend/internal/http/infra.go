@@ -26,18 +26,26 @@ const (
 
 var traceparentPattern = regexp.MustCompile(`^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$`)
 
+// ValidationError represents a single field-level validation failure per RFC 9457 §3.2 & RFC 6901 JSON Pointer.
+type ValidationError struct {
+	Pointer string `json:"pointer"`
+	Detail  string `json:"detail"`
+	Code    string `json:"code,omitempty"`
+}
+
 // ProblemDetails implements RFC 9457 (Problem Details for HTTP APIs) with W3C Trace Context and ISO 8601 UTC metadata.
 type ProblemDetails struct {
-	Type      string `json:"type"`
-	Title     string `json:"title"`
-	Status    int    `json:"status"`
-	Detail    string `json:"detail"`
-	Instance  string `json:"instance"`
-	Code      string `json:"code"`
-	Error     string `json:"error"`
-	TraceID   string `json:"traceId,omitempty"`
-	RequestID string `json:"requestId,omitempty"`
-	Timestamp string `json:"timestamp"`
+	Type      string            `json:"type"`
+	Title     string            `json:"title"`
+	Status    int               `json:"status"`
+	Detail    string            `json:"detail"`
+	Instance  string            `json:"instance"`
+	Code      string            `json:"code"`
+	Error     string            `json:"error"`
+	TraceID   string            `json:"traceId,omitempty"`
+	RequestID string            `json:"requestId,omitempty"`
+	Timestamp string            `json:"timestamp"`
+	Errors    []ValidationError `json:"errors,omitempty"`
 }
 
 func randomHex(nBytes int) string {
@@ -134,6 +142,18 @@ func problemTypeAndTitle(status int, code string) (string, string) {
 
 // writeProblem writes an RFC 9457 `application/problem+json` response with W3C Trace Context and ISO 8601 UTC timestamp.
 func writeProblem(c *fiber.Ctx, status int, code, detail string) error {
+	return writeProblemWithErrors(c, status, code, detail, nil)
+}
+
+// writeValidationProblem writes an HTTP 422 Unprocessable Entity RFC 9457 response with field-level `errors` (§3.2).
+func writeValidationProblem(c *fiber.Ctx, code, detail string, errs []ValidationError) error {
+	if strings.TrimSpace(code) == "" {
+		code = "validation_error"
+	}
+	return writeProblemWithErrors(c, fiber.StatusUnprocessableEntity, code, detail, errs)
+}
+
+func writeProblemWithErrors(c *fiber.Ctx, status int, code, detail string, errs []ValidationError) error {
 	if status < 400 || status > 599 {
 		status = fiber.StatusInternalServerError
 	}
@@ -162,6 +182,7 @@ func writeProblem(c *fiber.Ctx, status int, code, detail string) error {
 		TraceID:   traceID,
 		RequestID: reqID,
 		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+		Errors:    errs,
 	}
 	body, err := json.Marshal(problem)
 	if err != nil {

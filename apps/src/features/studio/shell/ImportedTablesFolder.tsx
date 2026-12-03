@@ -73,8 +73,8 @@ export function ImportedTablesFolder({ project }: { project: Project }) {
   const deleteFolder = useProjectsStore((state) => state.deleteFolder);
   const moveImport = useProjectsStore((state) => state.moveImport);
 
-  const [expanded, setExpanded] = useState(true);
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [expanded, setExpanded] = useState(false);
+  const [expandedFolders, setExpandedFolders] = useState<ReadonlySet<string>>(new Set());
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
@@ -93,7 +93,7 @@ export function ImportedTablesFolder({ project }: { project: Project }) {
     if (!created) return;
     setExpanded(true);
     if (parentId) {
-      setCollapsed((current) => new Set([...current].filter((id) => id !== parentId)));
+      setExpandedFolders((current) => new Set([...current, parentId]));
     }
     setRenamingId(created.id);
   };
@@ -119,7 +119,7 @@ export function ImportedTablesFolder({ project }: { project: Project }) {
       if (!found) return;
       moveImport(project.id, found.ref, target);
       if (target) {
-        setCollapsed((current) => new Set([...current].filter((entry) => entry !== target)));
+        setExpandedFolders((current) => new Set([...current, target]));
       }
     },
   });
@@ -186,9 +186,9 @@ export function ImportedTablesFolder({ project }: { project: Project }) {
   };
 
   const renderFolder = (userFolder: ProjectFolder): ReactNode => {
-    const open = !collapsed.has(userFolder.id);
+    const open = expandedFolders.has(userFolder.id);
     const toggle = () =>
-      setCollapsed((current) => {
+      setExpandedFolders((current) => {
         const next = new Set(current);
         if (next.has(userFolder.id)) next.delete(userFolder.id);
         else next.add(userFolder.id);

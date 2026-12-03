@@ -77,7 +77,7 @@ export function TestTreePanel({
   const showBottom = useStudioStore((state) => state.showBottom);
   const runningTestIds = useStudioStore((state) => state.runningTestIds);
 
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [renamingId, setRenamingId] = useState<string | null>(null);
 
   const errorIds = new Set(issues.filter((i) => i.severity === "error").map((i) => i.elementId));
@@ -87,7 +87,7 @@ export function TestTreePanel({
   const userFolders = project.folders ?? [];
 
   const toggle = (key: string) =>
-    setCollapsed((prev) => {
+    setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -235,7 +235,7 @@ export function TestTreePanel({
     scope: string,
     targets: readonly ModelElement[],
   ) => {
-    const isExpanded = !collapsed.has(sectionKey);
+    const isExpanded = expanded.has(sectionKey);
     const targetIds = new Set(targets.map((t) => t.id));
     const sectionSuites = suites.filter((s) => targetIds.has(s.targetId));
 
@@ -253,7 +253,7 @@ export function TestTreePanel({
       return (
         <>
           {foldersHere.map((folder) => {
-            const folderExpanded = !collapsed.has(`f:${folder.id}`);
+            const folderExpanded = expanded.has(`f:${folder.id}`);
             const folderSuites = collectFolderSuites(folder.id);
             return (
               <li key={folder.id}>
@@ -349,11 +349,11 @@ export function TestTreePanel({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              aria-expanded={!collapsed.has("e2e-services")}
+              aria-expanded={expanded.has("e2e-services")}
               onClick={() => toggle("e2e-services")}
               className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
             >
-              <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", !collapsed.has("e2e-services") && "rotate-90")} />
+              <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded.has("e2e-services") && "rotate-90")} />
               <span className="truncate">Exposed Services</span>
             </button>
             {serviceSuites.length > 0 && (
@@ -368,13 +368,13 @@ export function TestTreePanel({
               </Button>
             )}
           </div>
-          {!collapsed.has("e2e-services") && (
+          {expanded.has("e2e-services") && (
             <ul className="ml-3 border-l pl-1">
               {services.length === 0 ? (
                 <li className="px-2 py-1 text-xs text-muted-foreground">No Exposed Services yet.</li>
               ) : (
                 services.map((service) => {
-                  const svcExpanded = !collapsed.has(`svc:${service.id}`);
+                  const svcExpanded = expanded.has(`svc:${service.id}`);
                   const svcSuites = suites.filter((s) => s.targetId === service.id);
                   return (
                     <li key={service.id}>
@@ -449,11 +449,11 @@ export function TestTreePanel({
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                aria-expanded={!collapsed.has("e2e-timers")}
+                aria-expanded={expanded.has("e2e-timers")}
                 onClick={() => toggle("e2e-timers")}
                 className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
               >
-                <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", !collapsed.has("e2e-timers") && "rotate-90")} />
+                <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded.has("e2e-timers") && "rotate-90")} />
                 <span className="truncate">Timers</span>
               </button>
               {timerSuites.length > 0 && (
@@ -467,7 +467,7 @@ export function TestTreePanel({
                 </Button>
               )}
             </div>
-            {!collapsed.has("e2e-timers") && (
+            {expanded.has("e2e-timers") && (
               <ul className="ml-3 border-l pl-1">
                 {timers.map((timer) => renderTargetNode(timer))}
               </ul>

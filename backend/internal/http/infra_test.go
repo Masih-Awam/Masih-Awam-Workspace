@@ -182,3 +182,38 @@ func TestRFC9457ProblemDetails5xxAnd4xx(t *testing.T) {
 		})
 	}
 }
+
+func TestRFC9457ValidationProblem422(t *testing.T) {
+	app := fiber.New(fiber.Config{DisableStartupMessage: true})
+	app.Use(traceContext())
+	app.Post("/validate", func(c *fiber.Ctx) error {
+		return writeValidationProblem(c, "validation_error", "One or more fields failed validation.", []ValidationError{
+			{Pointer: "/request/email", Detail: "must be a valid email address", Code: "invalid_format"},
+		})
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/validate", nil)
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("app.Test failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "application/problem+json") {
+		t.Fatalf("Content-Type = %q, want application/problem+json", ct)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	var p ProblemDetails
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatalf("invalid problem json: %v (%s)", err, string(raw))
+	}
+	if p.Status != 422 || p.Code != "validation_error" || len(p.Errors) != 1 {
+		t.Fatalf("unexpected validation problem: %+v", p)
+	}
+	if p.Errors[0].Pointer != "/request/email" || p.Errors[0].Code != "invalid_format" {
+		t.Fatalf("unexpected validation error item: %+v", p.Errors[0])
+	}
+}

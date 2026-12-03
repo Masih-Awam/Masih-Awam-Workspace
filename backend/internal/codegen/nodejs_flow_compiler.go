@@ -389,8 +389,10 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 				b.WriteString(fmt.Sprintf("%soutput.%s = %s as typeof output.%s;\n", indent, cName, bodyExpr, cName))
 			}
 		}
-		b.WriteString(indent + "return output;\n")
-		return true
+		if len(edges) == 0 {
+			b.WriteString(indent + "return output;\n")
+			return true
+		}
 
 	case "log":
 		fc.needLogger = true

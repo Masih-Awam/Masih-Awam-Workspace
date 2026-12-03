@@ -514,7 +514,7 @@ export const NODE_DEFS: Record<NodeType, NodeDef> = {
     fields: [{ key: "status", label: "Status", kind: "httpStatus" }], inPalette: true, layers: LOGIC_ONLY,
   },
   httpResponse: {
-    type: "httpResponse", label: "HTTP Response", group: "Control", ports: [], hasInput: true,
+    type: "httpResponse", label: "HTTP Response", group: "Control", ports: ["out"], hasInput: true,
     fields: [{ key: "status", label: "Status", kind: "httpStatus" }, { key: "body", label: "Body", kind: "expression" }, { key: "location", label: "Location", kind: "expression" }], inPalette: true, layers: LOGIC_ONLY,
   },
   raiseException: {

@@ -198,6 +198,12 @@ func emitNodeInfraProblem() string {
 
 export const PROBLEM_CONTENT_TYPE = "application/problem+json; charset=utf-8";
 
+export interface ValidationError {
+  pointer: string;
+  detail: string;
+  code?: string;
+}
+
 export interface ProblemDetails {
   type: string;
   title: string;
@@ -209,6 +215,7 @@ export interface ProblemDetails {
   traceId?: string;
   requestId?: string;
   timestamp: string;
+  errors?: ValidationError[];
 }
 
 const STATUS_TITLES: Readonly<Record<number, string>> = {
@@ -231,12 +238,14 @@ export class HttpProblemError extends Error {
   readonly title: string;
   readonly type: string;
   readonly retryAfterSeconds?: number;
+  readonly errors?: ValidationError[];
 
   constructor(
     status: number,
     code: string,
     detail: string,
     retryAfterSeconds?: number,
+    errors?: ValidationError[],
   ) {
     super(detail);
     this.name = "HttpProblemError";
@@ -245,6 +254,7 @@ export class HttpProblemError extends Error {
     this.title = STATUS_TITLES[status] ?? "HTTP Error";
     this.type = ` + "`https://masihawam.dev/problems/${code.replaceAll(\"_\", \"-\")}`" + `;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.errors = errors;
   }
 }
 
@@ -279,8 +289,12 @@ export class ConflictError extends HttpProblemError {
 }
 
 export class UnprocessableEntityError extends HttpProblemError {
-  constructor(detail = "The request could not be processed due to validation errors.", code = "unprocessable_entity") {
-    super(422, code, detail);
+  constructor(
+    detail = "The request could not be processed due to validation errors.",
+    code = "unprocessable_entity",
+    errors?: ValidationError[],
+  ) {
+    super(422, code, detail, undefined, errors);
   }
 }
 
@@ -324,6 +338,28 @@ interface ErrorLike {
   status?: unknown;
   statusCode?: unknown;
   message?: unknown;
+  errors?: unknown;
+}
+
+function extractValidationErrors(raw: unknown): ValidationError[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const items: ValidationError[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) {
+      continue;
+    }
+    const rec = entry as Record<string, unknown>;
+    if (typeof rec.pointer === "string" && typeof rec.detail === "string") {
+      const item: ValidationError = { pointer: rec.pointer, detail: rec.detail };
+      if (typeof rec.code === "string" && rec.code !== "") {
+        item.code = rec.code;
+      }
+      items.push(item);
+    }
+  }
+  return items.length > 0 ? items : undefined;
 }
 
 export function classifyError(err: unknown): HttpProblemError {
@@ -404,7 +440,7 @@ export function classifyError(err: unknown): HttpProblemError {
   if (rawStatus !== undefined && rawStatus >= 400 && rawStatus < 600) {
     const slug = code !== "" ? code.toLowerCase() : ` + "`http_${rawStatus}`" + `;
     const retryAfter = rawStatus === 503 ? 30 : rawStatus === 429 ? 60 : undefined;
-    return new HttpProblemError(rawStatus, slug, message, retryAfter);
+    return new HttpProblemError(rawStatus, slug, message, retryAfter, extractValidationErrors(obj.errors));
   }
 
   return new InternalServerError(message);
@@ -442,6 +478,9 @@ export function toProblemDetails(
   if (ctx) {
     body.traceId = ctx.traceId;
     body.requestId = ctx.requestId;
+  }
+  if (problem.errors && problem.errors.length > 0) {
+    body.errors = problem.errors;
   }
 
   return { status: problem.status, headers, body };
@@ -852,5 +891,6 @@ export * from "./security.js";
 export * from "./problem.js";
 export * from "./expr.js";
 export * from "./flow.js";
+export * from "./openapi.js";
 `
 }

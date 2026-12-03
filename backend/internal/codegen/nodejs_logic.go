@@ -52,13 +52,21 @@ func emitLogicErrors() string {
   public readonly code: string;
   public readonly statusCode: number;
   public readonly cause?: unknown;
+  public readonly errors?: { pointer: string; detail: string; code?: string }[];
 
-  constructor(code: string, message: string, statusCode = 400, cause?: unknown) {
+  constructor(
+    code: string,
+    message: string,
+    statusCode = 400,
+    cause?: unknown,
+    errors?: { pointer: string; detail: string; code?: string }[],
+  ) {
     super(message);
     this.name = "DomainError";
     this.code = code;
     this.statusCode = statusCode;
     this.cause = cause;
+    this.errors = errors;
   }
 }
 

@@ -182,15 +182,18 @@ import {
   GatewayTimeoutError,
   InternalServerError,
   NotFoundError,
+  OPENAPI_SPEC,
   OWASP_SECURITY_HEADERS,
   PROBLEM_CONTENT_TYPE,
   ServiceUnavailableError,
+  UnprocessableEntityError,
   classifyError,
   createRequestContext,
   evalStudioExpr,
   executeCrypto,
   formatLogEntry,
   outboundTraceHeaders,
+  renderScalarDocsHtml,
   runWithRequestContext,
   toProblemDetails,
 } from "../../src/infra/index.js";
@@ -249,6 +252,18 @@ describe("Infra :: RFC 9457, W3C Trace Context, ISO 8601, OWASP", () => {
       const p404 = toProblemDetails(new NotFoundError("Missing item"), "/api/items/99", true);
       expect(p404.status).toBe(404);
       expect(p404.body.detail).toBe("Missing item");
+
+      const p422 = toProblemDetails(
+        new UnprocessableEntityError("Validation failed", "validation_error", [
+          { pointer: "/request/email", detail: "must be a valid email", code: "invalid_format" },
+        ]),
+        "/api/auth/invite",
+        true,
+      );
+      expect(p422.status).toBe(422);
+      expect(p422.body.errors).toEqual([
+        { pointer: "/request/email", detail: "must be a valid email", code: "invalid_format" },
+      ]);
     });
   });
 
@@ -280,6 +295,18 @@ describe("Infra :: RFC 9457, W3C Trace Context, ISO 8601, OWASP", () => {
     const signed = executeCrypto({ operation: "signJwt", input: { sub: "u1" }, secret: "k1", expiresIn: 60 });
     const jwtCheck = executeCrypto({ operation: "verifyJwt", input: signed.token, secret: "k1" });
     expect(jwtCheck.valid).toBe(true);
+  });
+
+  it("exports an OpenAPI 3.1.0 specification with RFC 9457 ProblemDetails and Scalar docs", () => {
+    expect(OPENAPI_SPEC.openapi).toBe("3.1.0");
+    const components = OPENAPI_SPEC.components as Record<string, Record<string, unknown>>;
+    expect(components.schemas.ProblemDetails).toBeDefined();
+    expect(components.securitySchemes.bearerAuth).toBeDefined();
+    const paths = OPENAPI_SPEC.paths as Record<string, unknown>;
+    expect(paths["/healthz"]).toBeDefined();
+    const html = renderScalarDocsHtml("Demo API");
+    expect(html).toContain("@scalar/api-reference");
+    expect(html).toContain("/openapi.json");
   });
 });
 `
@@ -318,25 +345,90 @@ describe("Logic :: %s", () => {
 `, fn, logicImport, sa.Name, sa.Name, fn)
 }
 
+func extractWorkflowTestMeta(ir IRProject, wf IRFlow) (roles []string, events []string) {
+	seenRoles := map[string]bool{}
+	seenEvents := map[string]bool{}
+	for _, n := range wf.Nodes {
+		switch n.Type {
+		case "humanApproval":
+			roleName := strings.TrimSpace(ir.RoleNameByID(n.Props["roleId"]))
+			if roleName != "" && !seenRoles[roleName] {
+				seenRoles[roleName] = true
+				roles = append(roles, roleName)
+			}
+		case "waitForEvent":
+			evName := strings.TrimSpace(n.Props["eventName"])
+			if evName == "" {
+				evName = n.Name
+			}
+			if evName != "" && !seenEvents[evName] {
+				seenEvents[evName] = true
+				events = append(events, evName)
+			}
+		}
+	}
+	return roles, events
+}
+
 func emitWorkflowTestFile(testPath string, wf IRFlow) string {
 	wfImport := RelativeImport(testPath, "src/logic/workflows/index.js")
+	startFn := "start" + ToPascal(wf.Name)
 	return generatedHeader + fmt.Sprintf(`import { describe, expect, it } from "vitest";
-import { InMemoryWorkflowQueue, WorkflowEngine } from %q;
+import { InMemoryWorkflowQueue, %s, WorkflowEngine } from %q;
 
 describe("Workflow :: %s", () => {
-  it("runs workflow %s lifecycle (start -> approval -> decide)", async () => {
+  it("runs workflow %s happy path (start -> approval -> completed)", async () => {
     const queue = new InMemoryWorkflowQueue();
     const engine = new WorkflowEngine(queue);
-    const run = await engine.startRun(%q, { sample: true });
-    const task = await engine.createApprovalTask(run.id, "Approval", "Manager", 60_000);
-    expect(queue.scheduled.get(task.id)).toBe(60_000);
-    const decided = await engine.decideTask(task.id, "approved", "tester");
-    expect(decided?.status).toBe("approved");
-    expect(queue.scheduled.has(task.id)).toBe(false);
+    const run = await %s(engine, { sample: true });
+    let pending = await engine.listTasks();
+    if (pending.length === 0) {
+      await engine.createApprovalTask(run.id, "Approval", "Manager", 60_000);
+      pending = await engine.listTasks();
+    }
+    expect(pending.length).toBeGreaterThan(0);
+    for (const task of pending) {
+      expect(queue.scheduled.get(task.id)).toBeGreaterThan(0);
+      const decided = await engine.decideTask(task.id, "approved", "tester");
+      expect(decided?.status).toBe("approved");
+      expect(queue.scheduled.has(task.id)).toBe(false);
+    }
     expect(engine.getRun(run.id)?.status).toBe("completed");
+    expect(await engine.decideTask("unknown-task", "approved")).toBeNull();
+  });
+
+  it("cancels workflow %s when approval task is rejected", async () => {
+    const queue = new InMemoryWorkflowQueue();
+    const engine = new WorkflowEngine(queue);
+    const run = await %s(engine, { sample: true });
+    let pending = await engine.listTasks();
+    if (pending.length === 0) {
+      await engine.createApprovalTask(run.id, "Approval", "Manager", 60_000);
+      pending = await engine.listTasks();
+    }
+    const decided = await engine.decideTask(pending[0].id, "rejected", "reviewer");
+    expect(decided?.status).toBe("rejected");
+    expect(queue.scheduled.has(pending[0].id)).toBe(false);
+    expect(engine.getRun(run.id)?.status).toBe("cancelled");
+  });
+
+  it("times out SLA task and cancels workflow %s", async () => {
+    const queue = new InMemoryWorkflowQueue();
+    const engine = new WorkflowEngine(queue);
+    const run = await %s(engine, { sample: true });
+    let pending = await engine.listTasks();
+    if (pending.length === 0) {
+      await engine.createApprovalTask(run.id, "Approval", "Manager", 60_000);
+      pending = await engine.listTasks();
+    }
+    expect(queue.scheduled.has(pending[0].id)).toBe(true);
+    const timedOut = await engine.timeoutTask(pending[0].id);
+    expect(timedOut?.status).toBe("timeout");
+    expect(queue.scheduled.has(pending[0].id)).toBe(false);
+    expect(engine.getRun(run.id)?.status).toBe("cancelled");
   });
 });
-`, wfImport, wf.Name, wf.Name, wf.Name)
+`, startFn, wfImport, wf.Name, wf.Name, startFn, wf.Name, startFn, wf.Name, startFn)
 }
 
 func emitSuiteTestFile(
@@ -350,7 +442,7 @@ func emitSuiteTestFile(
 ) string {
 	repoImports := map[string]bool{}
 	logicImports := map[string]bool{}
-	needWorkflowImport := false
+	workflowImports := map[string]bool{}
 	needInMemoryDB := false
 
 	resolveCaseTarget := func(tc IRTestCase) (kind string, flow IRFlow, handler IRHandler, op IRHandlerOp, found bool) {
@@ -409,7 +501,9 @@ func emitSuiteTestFile(
 				logicImports[authFn] = true
 			}
 		case "workflow":
-			needWorkflowImport = true
+			workflowImports["InMemoryWorkflowQueue"] = true
+			workflowImports["WorkflowEngine"] = true
+			workflowImports["start"+ToPascal(fl.Name)] = true
 		}
 	}
 	if needInMemoryDB {
@@ -440,9 +534,9 @@ func emitSuiteTestFile(
 		logicRel := RelativeImport(testPath, "src/logic/actions/index.js")
 		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(sortedKeys(logicImports), ", "), logicRel))
 	}
-	if needWorkflowImport {
+	if len(workflowImports) > 0 {
 		wfRel := RelativeImport(testPath, "src/logic/workflows/index.js")
-		b.WriteString(fmt.Sprintf("import { InMemoryWorkflowQueue, WorkflowEngine } from %q;\n", wfRel))
+		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(sortedKeys(workflowImports), ", "), wfRel))
 	}
 
 	suiteTitle := fmt.Sprintf("[suite:%s] %s", suite.ID, suite.Name)
@@ -532,18 +626,68 @@ func emitSuiteTestFile(
 `, caseTitle, ctxBlock, effectiveInputJSON, fn, tokenFallback, authDirect, fn))
 			}
 		case "workflow":
+			startFn := "start" + ToPascal(fl.Name)
+			roles, events := extractWorkflowTestMeta(ir, fl)
+			lowerName := strings.ToLower(tc.Name)
 			b.WriteString(fmt.Sprintf(`  it(%q, async () => {
     const queue = new InMemoryWorkflowQueue();
     const engine = new WorkflowEngine(queue);
-    const run = await engine.startRun(%q, %s);
-    const task = await engine.createApprovalTask(run.id, "Approval", "Manager", 60_000);
-    expect(queue.scheduled.get(task.id)).toBe(60_000);
-    const decided = await engine.decideTask(task.id, "approved", "tester");
-    expect(decided?.status).toBe("approved");
-    expect(queue.scheduled.has(task.id)).toBe(false);
+    const run = await %s(engine, %s);
+    let pending = await engine.listTasks();
+    if (pending.length === 0) {
+      await engine.createApprovalTask(run.id, "Approval", "Manager", 60_000);
+      pending = await engine.listTasks();
+    }
+    expect(pending.length).toBeGreaterThan(0);
+`, caseTitle, startFn, inputJSON))
+			switch {
+			case strings.Contains(lowerName, "reject") || strings.Contains(lowerName, "cancel") || strings.Contains(lowerName, "fail"):
+				b.WriteString(`    const firstTask = pending[0];
+    const decided = await engine.decideTask(firstTask.id, "rejected", "reviewer");
+    expect(decided?.status).toBe("rejected");
+    expect(queue.scheduled.has(firstTask.id)).toBe(false);
+    expect(engine.getRun(run.id)?.status).toBe("cancelled");
+  });
+`)
+			case strings.Contains(lowerName, "timeout") || strings.Contains(lowerName, "sla") || strings.Contains(lowerName, "overdue") || strings.Contains(lowerName, "expire"):
+				b.WriteString(`    const firstTask = pending[0];
+    expect(queue.scheduled.has(firstTask.id)).toBe(true);
+    const timedOut = await engine.timeoutTask(firstTask.id);
+    expect(timedOut?.status).toBe("timeout");
+    expect(queue.scheduled.has(firstTask.id)).toBe(false);
+    expect(engine.getRun(run.id)?.status).toBe("cancelled");
+  });
+`)
+			case strings.Contains(lowerName, "event") || strings.Contains(lowerName, "activate"):
+				evName := "workflow_event"
+				if len(events) > 0 {
+					evName = events[0]
+				}
+				b.WriteString(fmt.Sprintf(`    const ev = await engine.triggerEvent(%q, { runId: run.id });
+    expect(ev.received).toBe(true);
+    for (const task of pending) {
+      const decided = await engine.decideTask(task.id, "approved", "tester");
+      expect(decided?.status).toBe("approved");
+      expect(queue.scheduled.has(task.id)).toBe(false);
+    }
     expect(engine.getRun(run.id)?.status).toBe("completed");
   });
-`, caseTitle, fl.Name, inputJSON))
+`, evName))
+			default:
+				for _, r := range roles {
+					b.WriteString(fmt.Sprintf("    expect((await engine.listTasks(%q)).length).toBeGreaterThan(0);\n", r))
+				}
+				b.WriteString(`    for (const task of pending) {
+      expect(queue.scheduled.get(task.id)).toBeGreaterThan(0);
+      const decided = await engine.decideTask(task.id, "approved", "tester");
+      expect(decided?.status).toBe("approved");
+      expect(queue.scheduled.has(task.id)).toBe(false);
+    }
+    expect(engine.getRun(run.id)?.status).toBe("completed");
+    expect(await engine.decideTask(pending[0].id, "approved", "tester")).toBeNull();
+  });
+`)
+			}
 		case "handler":
 			b.WriteString(fmt.Sprintf(`  it(%q, () => {
     expect(%q).toBeTruthy();

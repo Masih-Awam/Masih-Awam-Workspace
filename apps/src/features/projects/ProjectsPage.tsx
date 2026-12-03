@@ -120,7 +120,6 @@ export function ProjectsPage() {
                 <TabsTrigger value="backend" className="h-7 min-w-fit">Backend</TabsTrigger>
                 <TabsTrigger value="fullstack" className="h-7 min-w-fit">Full-stack</TabsTrigger>
                 <TabsTrigger value="database" className="h-7 min-w-fit">Database</TabsTrigger>
-                <TabsTrigger value="design" className="h-7 min-w-fit">Design System</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>

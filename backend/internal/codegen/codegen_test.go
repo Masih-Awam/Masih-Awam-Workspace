@@ -3,6 +3,7 @@ package codegen
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -440,10 +441,12 @@ func TestRepositoryFlowExceptionHandlingAndSQL(t *testing.T) {
 func TestInfraStandardsAllFrameworks(t *testing.T) {
 	frameworks := []string{"express", "fastify", "nestjs", "hapi"}
 	requiredFiles := []string{
+		"openapi.json",
 		"src/infra/context.ts",
 		"src/infra/logger.ts",
 		"src/infra/security.ts",
 		"src/infra/problem.ts",
+		"src/infra/openapi.ts",
 		"src/infra/index.ts",
 		"tests/infra/infra.test.ts",
 	}
@@ -473,6 +476,15 @@ func TestInfraStandardsAllFrameworks(t *testing.T) {
 				if !strings.Contains(serverCode, snippet) {
 					t.Fatalf("%s: expected %q in src/server.ts, got:\n%s", fw, snippet, serverCode)
 				}
+			}
+			handlerCode := byPath["src/handlers/index.ts"]
+			for _, snippet := range []string{"OPENAPI_SPEC", "renderScalarDocsHtml", "openapi.json", "docs"} {
+				if !strings.Contains(handlerCode, snippet) {
+					t.Fatalf("%s: expected %q in src/handlers/index.ts, got:\n%s", fw, snippet, handlerCode)
+				}
+			}
+			if !strings.Contains(byPath["openapi.json"], `"openapi": "3.1.0"`) || !strings.Contains(byPath["openapi.json"], `"ProblemDetails"`) {
+				t.Fatalf("%s: expected valid OpenAPI 3.1.0 spec with ProblemDetails in openapi.json", fw)
 			}
 		})
 	}
@@ -677,5 +689,441 @@ func TestAlgorithmic1to1CompilerAndHandlerWiring(t *testing.T) {
 	}
 	if strings.Contains(byPath["src/repository/db.ts"], "mysql2/promise") {
 		t.Fatalf("did not expect mysql2/promise import in PostgreSQL src/repository/db.ts")
+	}
+}
+
+func TestOpenAPIFlowAccurateResponses(t *testing.T) {
+	baseIR := func(includeSync bool) IRProject {
+		actions := []IRFlow{
+			{
+				ID:   "sa-auth",
+				Name: "VerifySession",
+				Nodes: []IRNode{
+					{ID: "n1", Type: "raiseException", Props: map[string]string{"status": "401", "message": `"Authentication required"`}},
+				},
+			},
+			{
+				ID:     "sa-login",
+				Name:   "LoginService",
+				Inputs: []IRParam{{ID: "in1", Name: "Email", DataType: "Text"}},
+				Nodes: []IRNode{
+					{ID: "l1", Type: "raiseException", Props: map[string]string{"status": "422", "message": `"Email and password are required."`}},
+					{ID: "l2", Type: "raiseException", Props: map[string]string{"status": "401", "message": `"Invalid email or password."`}},
+				},
+			},
+			{
+				ID:     "sa-invite",
+				Name:   "InviteUserService",
+				Inputs: []IRParam{{ID: "in2", Name: "Email", DataType: "Email"}},
+				Nodes: []IRNode{
+					{ID: "i1", Type: "checkRole", Props: map[string]string{"roleId": "role-hr"}},
+					{ID: "i2", Type: "raiseException", Props: map[string]string{"status": "422", "message": `"Invalid invitation email."`}},
+					{ID: "i3", Type: "raiseException", Props: map[string]string{"status": "409", "message": `"A user with that email already exists."`}},
+					{ID: "i4", Type: "raiseException", Props: map[string]string{"status": "403", "message": `"HRAdmin role is required to invite users."`}},
+				},
+			},
+			{
+				ID:   "sa-items",
+				Name: "ListItems",
+				Nodes: []IRNode{
+					{ID: "it1", Type: "end"},
+				},
+			},
+		}
+		ops := []IRHandlerOp{
+			{ID: "op-login", Name: "Login", Method: "POST", Path: "/auth/login", ActionID: "sa-login", AllowAnonymous: true},
+			{ID: "op-invite", Name: "InviteUser", Method: "POST", Path: "/auth/invite", ActionID: "sa-invite"},
+			{ID: "op-items", Name: "ListItems", Method: "GET", Path: "/items", ActionID: "sa-items"},
+		}
+		if includeSync {
+			actions = append(actions, IRFlow{
+				ID:     "sa-sync",
+				Name:   "SyncExternal",
+				Inputs: []IRParam{{ID: "in3", Name: "Source", DataType: "Text"}},
+				Nodes: []IRNode{
+					{ID: "s1", Type: "callExternalService", Props: map[string]string{"url": `"https://example.com"`}},
+				},
+			})
+			ops = append(ops, IRHandlerOp{ID: "op-sync", Name: "SyncExternal", Method: "POST", Path: "/sync", ActionID: "sa-sync"})
+		}
+		return IRProject{
+			ID:            "test-openapi",
+			Slug:          "test-openapi",
+			Name:          "Test OpenAPI",
+			StackID:       "nodejs",
+			FrameworkID:   "express",
+			RoleDefs:      []IRRole{{ID: "role-hr", Name: "HRAdmin"}},
+			ServerActions: actions,
+			Handlers: []IRHandler{
+				{
+					ID:           "h1",
+					Name:         "API",
+					BasePath:     "/api/v1",
+					AuthActionID: "sa-auth",
+					Ops:          ops,
+				},
+			},
+		}
+	}
+
+	parseSpec := func(ir IRProject) map[string]any {
+		files, err := GenerateNodeJS(ir)
+		if err != nil {
+			t.Fatalf("GenerateNodeJS: %v", err)
+		}
+		for _, f := range files {
+			if f.Path == "openapi.json" {
+				var out map[string]any
+				if err := json.Unmarshal([]byte(f.Content), &out); err != nil {
+					t.Fatalf("unmarshal openapi.json: %v", err)
+				}
+				return out
+			}
+		}
+		t.Fatalf("openapi.json not found")
+		return nil
+	}
+
+	// 1. Project without external calls
+	specNoExt := parseSpec(baseIR(false))
+	servers := specNoExt["servers"].([]any)
+	if servers[0].(map[string]any)["url"] != "/" {
+		t.Fatalf("expected servers[0].url == '/', got %v", servers[0])
+	}
+	compsNoExt := specNoExt["components"].(map[string]any)["responses"].(map[string]any)
+	for _, banned := range []string{"BadGateway", "ServiceUnavailable", "GatewayTimeout"} {
+		if _, ok := compsNoExt[banned]; ok {
+			t.Fatalf("did not expect unused %s in components.responses", banned)
+		}
+	}
+
+	pathsNoExt := specNoExt["paths"].(map[string]any)
+
+	// Login: 200, 400, 401, 422, 500 only; no security
+	loginOp := pathsNoExt["/api/v1/auth/login"].(map[string]any)["post"].(map[string]any)
+	if _, hasSec := loginOp["security"]; hasSec {
+		t.Fatalf("expected anonymous login op to have no security")
+	}
+	loginResps := loginOp["responses"].(map[string]any)
+	for _, want := range []string{"200", "400", "401", "422", "500"} {
+		if _, ok := loginResps[want]; !ok {
+			t.Fatalf("login: expected response %s, got %v", want, loginResps)
+		}
+	}
+	for _, unwanted := range []string{"403", "404", "409", "502", "503", "504"} {
+		if _, ok := loginResps[unwanted]; ok {
+			t.Fatalf("login: did not expect response %s", unwanted)
+		}
+	}
+	login422Ref := loginResps["422"].(map[string]any)["content"].(map[string]any)["application/problem+json"].(map[string]any)["schema"].(map[string]any)["$ref"]
+	if login422Ref != "#/components/schemas/ValidationProblemDetails" {
+		t.Fatalf("login 422: expected ValidationProblemDetails schema ref, got %v", login422Ref)
+	}
+	schemasNoExt := specNoExt["components"].(map[string]any)["schemas"].(map[string]any)
+	if _, ok := schemasNoExt["ValidationError"]; !ok {
+		t.Fatalf("expected components.schemas.ValidationError to be emitted")
+	}
+	if _, ok := schemasNoExt["ValidationProblemDetails"]; !ok {
+		t.Fatalf("expected components.schemas.ValidationProblemDetails to be emitted")
+	}
+
+	// Invite: 200, 400, 401, 403, 409, 422, 500; bearerAuth; description mentions HRAdmin
+	inviteOp := pathsNoExt["/api/v1/auth/invite"].(map[string]any)["post"].(map[string]any)
+	if _, hasSec := inviteOp["security"]; !hasSec {
+		t.Fatalf("expected invite op to require bearerAuth security")
+	}
+	if desc, _ := inviteOp["description"].(string); !strings.Contains(desc, "HRAdmin") {
+		t.Fatalf("expected invite description to mention HRAdmin, got %q", desc)
+	}
+	inviteResps := inviteOp["responses"].(map[string]any)
+	for _, want := range []string{"200", "400", "401", "403", "409", "422", "500"} {
+		if _, ok := inviteResps[want]; !ok {
+			t.Fatalf("invite: expected response %s, got %v", want, inviteResps)
+		}
+	}
+	for _, unwanted := range []string{"404", "502", "503", "504"} {
+		if _, ok := inviteResps[unwanted]; ok {
+			t.Fatalf("invite: did not expect response %s", unwanted)
+		}
+	}
+
+	// Items GET: 200, 401, 500 only
+	itemsOp := pathsNoExt["/api/v1/items"].(map[string]any)["get"].(map[string]any)
+	itemsResps := itemsOp["responses"].(map[string]any)
+	if len(itemsResps) != 3 {
+		t.Fatalf("items: expected exactly 3 responses (200, 401, 500), got %v", itemsResps)
+	}
+	for _, want := range []string{"200", "401", "500"} {
+		if _, ok := itemsResps[want]; !ok {
+			t.Fatalf("items: expected response %s", want)
+		}
+	}
+
+	// 2. Project with callExternalService includes 502, 503, 504 on sync op
+	specWithExt := parseSpec(baseIR(true))
+	syncResps := specWithExt["paths"].(map[string]any)["/api/v1/sync"].(map[string]any)["post"].(map[string]any)["responses"].(map[string]any)
+	for _, want := range []string{"200", "400", "401", "500", "502", "503", "504"} {
+		if _, ok := syncResps[want]; !ok {
+			t.Fatalf("sync: expected response %s, got %v", want, syncResps)
+		}
+	}
+}
+
+func TestWorkflowCodegen1To1Tests(t *testing.T) {
+	ir := IRProject{
+		ID:          "wf-test",
+		Slug:        "wf-test",
+		Name:        "WF Test",
+		StackID:     "nodejs",
+		FrameworkID: "express",
+		RoleDefs: []IRRole{
+			{ID: "r-dm", Name: "DirectManager"},
+			{ID: "r-hrbp", Name: "HRBP"},
+		},
+		Workflows: []IRFlow{
+			{
+				ID:   "wf-leave",
+				Name: "LeaveApproval",
+				Nodes: []IRNode{
+					{ID: "n1", Type: "humanApproval", Name: "ManagerApproval", Props: map[string]string{"roleId": "r-dm"}},
+					{ID: "n2", Type: "humanApproval", Name: "HRBPApproval", Props: map[string]string{"roleId": "r-hrbp"}},
+				},
+			},
+		},
+		TestSuites: []IRTestSuite{
+			{
+				ID:       "ts-wf",
+				Name:     "LeaveApproval Suite",
+				Layer:    "logic",
+				TargetID: "wf-leave",
+				Cases: []IRTestCase{
+					{ID: "c1", Name: "Happy path approved by DirectManager and HRBP", TargetID: "wf-leave"},
+					{ID: "c2", Name: "Leave rejected by DirectManager", TargetID: "wf-leave"},
+					{ID: "c3", Name: "ManagerApproval SLA timeout escalates", TargetID: "wf-leave"},
+				},
+			},
+		},
+	}
+
+	files, err := GenerateNodeJS(ir)
+	if err != nil {
+		t.Fatalf("GenerateNodeJS: %v", err)
+	}
+	byPath := map[string]string{}
+	for _, f := range files {
+		byPath[f.Path] = f.Content
+	}
+
+	engineCode := byPath["src/logic/workflows/engine.ts"]
+	if !strings.Contains(engineCode, "async timeoutTask(") {
+		t.Fatalf("expected timeoutTask in workflow engine.ts")
+	}
+
+	var testCode string
+	for p, c := range byPath {
+		if strings.HasPrefix(p, "tests/logic/") && strings.Contains(c, "LeaveApproval Suite") {
+			testCode = c
+			break
+		}
+	}
+	if testCode == "" {
+		t.Fatalf("expected generated suite test file for LeaveApproval Suite")
+	}
+	for _, want := range []string{
+		"startLeaveApproval(engine,",
+		`engine.listTasks("DirectManager")`,
+		`engine.listTasks("HRBP")`,
+		`"approved"`,
+		`"completed"`,
+		`"rejected"`,
+		`"cancelled"`,
+		"engine.timeoutTask(",
+		`"timeout"`,
+	} {
+		if !strings.Contains(testCode, want) {
+			t.Fatalf("expected %q in generated workflow test:\n%s", want, testCode)
+		}
+	}
+}
+
+func TestEnvAndHandlerStatus1To1(t *testing.T) {
+	ir := IRProject{
+		ID:                  "env-status-test",
+		Slug:                "env-status-test",
+		Name:                "Env Status Test",
+		StackID:             "nodejs",
+		FrameworkID:         "express",
+		HasExplicitDatabase: true,
+		DatabaseEngine:      "postgres",
+		DatabaseHost:        "127.0.0.1",
+		DatabasePort:        5432,
+		DatabaseName:        "appdb",
+		DatabaseUser:        "appuser",
+		DatabaseSchema:      "public",
+		RedisEnabled:        true,
+		RedisHost:           "redis",
+		RedisPort:           6379,
+		Environments: []IREnvVar{
+			{ID: "ev1", Name: "JWT_SECRET", DataType: "Text", Value: "secret-val"},
+		},
+		ServerActions: []IRFlow{
+			{
+				ID:    "sa-create",
+				Name:  "CreateWidget",
+				Nodes: []IRNode{{ID: "n1", Type: "httpResponse", Props: map[string]string{"status": "201"}}},
+			},
+			{
+				ID:    "sa-delete",
+				Name:  "DeleteWidget",
+				Nodes: []IRNode{{ID: "n2", Type: "httpResponse", Props: map[string]string{"status": "204"}}},
+			},
+		},
+		Workflows: []IRFlow{
+			{ID: "wf1", Name: "SampleWF"},
+		},
+		Handlers: []IRHandler{
+			{
+				ID:       "h1",
+				Name:     "Widgets",
+				BasePath: "/api/v1/widgets",
+				Ops: []IRHandlerOp{
+					{ID: "op1", Name: "CreateWidget", Method: "POST", Path: "/", ActionID: "sa-create"},
+					{ID: "op2", Name: "DeleteWidget", Method: "DELETE", Path: "/{id}", ActionID: "sa-delete"},
+				},
+			},
+		},
+	}
+
+	files, err := GenerateNodeJS(ir)
+	if err != nil {
+		t.Fatalf("GenerateNodeJS: %v", err)
+	}
+	byPath := map[string]string{}
+	for _, f := range files {
+		byPath[f.Path] = f.Content
+	}
+
+	envTS := byPath["src/data/variables/env.ts"]
+	for _, want := range []string{
+		"export const ENV =",
+		"export const studioEnv =",
+		"port: process.env.PORT",
+		"databaseUrl: process.env.DATABASE_URL",
+		"redisUrl: process.env.REDIS_URL",
+		"jwtSecret: process.env.JWT_SECRET",
+		"PORT: studioEnv.port",
+		"DATABASE_URL: studioEnv.databaseUrl",
+		"REDIS_URL: studioEnv.redisUrl",
+		"JWT_SECRET: studioEnv.jwtSecret",
+	} {
+		if !strings.Contains(envTS, want) {
+			t.Fatalf("expected %q in src/data/variables/env.ts, got:\n%s", want, envTS)
+		}
+	}
+
+	if !strings.Contains(byPath["package.json"], `"node --env-file-if-exists=.env dist/server.js"`) {
+		t.Fatalf("expected --env-file-if-exists=.env in package.json start script")
+	}
+
+	handlers := byPath["src/handlers/index.ts"]
+	for _, want := range []string{
+		"res.status(201).json(result);",
+		"res.status(204).end();",
+		`throw new NotFoundError("Workflow task was not found.", "task_not_found");`,
+	} {
+		if !strings.Contains(handlers, want) {
+			t.Fatalf("expected %q in src/handlers/index.ts, got:\n%s", want, handlers)
+		}
+	}
+}
+
+func TestMultiDatabaseConnectorsEnv1To1(t *testing.T) {
+	ir, err := ParseProjectJSON("erp-hr", `{
+		"id": "erp-hr",
+		"name": "ERP HR",
+		"kind": "backend",
+		"stackId": "nodejs",
+		"frameworkId": "express",
+		"redis": { "enabled": true, "host": "redis", "port": 6379 },
+		"imports": [
+			{ "projectId": "shared-postgres", "entityId": "ent-1" },
+			{ "projectId": "analytics-mysql", "entityId": "ent-2" }
+		],
+		"elements": [
+			{ "id": "ev1", "kind": "siteProperty", "name": "JWT_SECRET", "dataType": "text", "value": "dev-jwt" }
+		]
+	}`)
+	if err != nil {
+		t.Fatalf("ParseProjectJSON: %v", err)
+	}
+
+	pgDB, err := ParseProjectJSON("shared-postgres", `{
+		"id": "shared-postgres",
+		"name": "Shared Postgres",
+		"kind": "database",
+		"stackId": "postgres",
+		"database": { "engine": "postgres", "host": "100.89.159.121", "port": 5432, "database": "erp_hr", "username": "erp_hr", "schema": "public" }
+	}`)
+	if err != nil {
+		t.Fatalf("ParseProjectJSON pgDB: %v", err)
+	}
+	myDB, err := ParseProjectJSON("analytics-mysql", `{
+		"id": "analytics-mysql",
+		"name": "Analytics MySQL",
+		"kind": "database",
+		"stackId": "mysql",
+		"database": { "engine": "mysql", "host": "10.0.0.5", "port": 3306, "database": "analytics", "username": "analyst" }
+	}`)
+	if err != nil {
+		t.Fatalf("ParseProjectJSON myDB: %v", err)
+	}
+
+	ir.MergeDatabaseProject(pgDB)
+	ir.MergeDatabaseProject(myDB)
+
+	files, err := GenerateNodeJS(ir)
+	if err != nil {
+		t.Fatalf("GenerateNodeJS: %v", err)
+	}
+	byPath := map[string]string{}
+	for _, f := range files {
+		byPath[f.Path] = f.Content
+	}
+
+	for _, fileKey := range []string{".env", ".env.example"} {
+		content := byPath[fileKey]
+		for _, want := range []string{
+			"PORT=3000",
+			"DB_ENGINE=sqlite",
+			"DB_FILE=data/app.db",
+			"DATABASE_URL=file:data/app.db",
+			"DB_SHARED_POSTGRES_ENGINE=postgres",
+			"DB_SHARED_POSTGRES_URL=postgresql://erp_hr",
+			"DB_ANALYTICS_MYSQL_ENGINE=mysql",
+			"DB_ANALYTICS_MYSQL_URL=mysql://analyst",
+			"REDIS_URL=redis://redis:6379",
+		} {
+			if !strings.Contains(content, want) {
+				t.Fatalf("%s: expected %q, got:\n%s", fileKey, want, content)
+			}
+		}
+	}
+	if !strings.Contains(byPath[".env.example"], "JWT_SECRET=\n") {
+		t.Fatalf("expected masked JWT_SECRET in .env.example")
+	}
+
+	envTS := byPath["src/data/variables/env.ts"]
+	for _, want := range []string{
+		"DB_ENGINE: studioEnv.dbEngine",
+		"DB_FILE: studioEnv.dbFile",
+		"DATABASE_URL: studioEnv.databaseUrl",
+		"DB_SHARED_POSTGRES_URL: studioEnv.dbSharedPostgresUrl",
+		"DB_ANALYTICS_MYSQL_URL: studioEnv.dbAnalyticsMysqlUrl",
+		"REDIS_URL: studioEnv.redisUrl",
+		"JWT_SECRET: studioEnv.jwtSecret",
+	} {
+		if !strings.Contains(envTS, want) {
+			t.Fatalf("env.ts: expected %q, got:\n%s", want, envTS)
+		}
 	}
 }

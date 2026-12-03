@@ -263,7 +263,7 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
           </div>
         )}
 
-        {current === "Stack" && stackId === "nodejs" && (
+        {current === "Stack" && (stackId === "nodejs" || kind === "frontend" || kind === "fullstack") && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
             <div className="flex items-center gap-2">
               {nodeToolchain?.installed ? (
@@ -274,21 +274,30 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
               <div className="grid gap-0.5">
                 <span className="font-medium">
                   {nodeToolchain?.installed
-                    ? `Node.js ${nodeToolchain.installed} toolchain installed in sandbox`
-                    : "Node.js toolchain (Sandbox)"}
+                    ? nodeToolchain.bundled && nodeToolchain.installed !== nodeToolchain.bundled
+                      ? `Node.js ${nodeToolchain.installed} (update ${nodeToolchain.bundled})`
+                      : `Node.js ${nodeToolchain.installed} ready`
+                    : `Node.js ${nodeToolchain?.bundled ?? "26"} toolchain`}
                 </span>
                 <span className="text-muted-foreground">
                   {nodeToolchain?.installed
-                    ? "Ready for Biome lint, TypeScript check, and Vitest unit tests on 1-Click Publish."
-                    : "Optional on-demand install in sandbox for 1-Click Publish lint, typecheck & unit tests."}
+                    ? "Biome · TypeScript · Vitest"
+                    : "Optional — enables lint, typecheck, and tests."}
                 </span>
                 {toolchainError && <span className="text-destructive">{toolchainError}</span>}
               </div>
             </div>
-            {!nodeToolchain?.installed && (
+            {(!nodeToolchain?.installed ||
+              (nodeToolchain.bundled && nodeToolchain.installed !== nodeToolchain.bundled)) && (
               <Button type="button" size="xs" variant="outline" disabled={installingToolchain} onClick={() => void installNodeToolchain()}>
                 {installingToolchain && <Loader2 className="size-3.5 animate-spin" />}
-                {installingToolchain ? "Installing..." : "Install Node.js"}
+                {installingToolchain
+                  ? nodeToolchain?.installed
+                    ? "Updating..."
+                    : "Installing..."
+                  : nodeToolchain?.installed
+                    ? "Update Node.js"
+                    : "Install Node.js"}
               </Button>
             )}
           </div>

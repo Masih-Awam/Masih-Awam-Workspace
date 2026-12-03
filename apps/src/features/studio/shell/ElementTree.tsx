@@ -58,7 +58,7 @@ function Folder({
   folder: FolderDef;
   errorIds: ReadonlySet<string>;
 }) {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   // There is no double-click on a phone, so a tap opens the element there.
   const tapOpens = useLayout() === "mobile";
@@ -77,7 +77,7 @@ function Folder({
   const renameFolder = useProjectsStore((state) => state.renameFolder);
   const deleteFolder = useProjectsStore((state) => state.deleteFolder);
   const moveElement = useProjectsStore((state) => state.moveElement);
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [expandedFolders, setExpandedFolders] = useState<ReadonlySet<string>>(new Set());
   // Where a dragged element would land right now: a folder id, or "top" for the section itself.
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   // Actions whose parameters are shown under them.
@@ -104,14 +104,14 @@ function Folder({
     const element = addElement(project.id, folder.kind, variant ?? folder.layer, folderId);
     if (element) openElement(element.id);
     setExpanded(true);
-    if (folderId) setCollapsed((current) => new Set([...current].filter((id) => id !== folderId)));
+    if (folderId) setExpandedFolders((current) => new Set([...current, folderId]));
   };
   /** Makes an empty folder and opens its name for typing. Folders go at most two levels deep. */
   const addNewFolder = (parentId?: string) => {
     const created = addFolder(project.id, folder.id, parentId);
     if (!created) return;
     setExpanded(true);
-    setCollapsed((current) => new Set([...current].filter((id) => id !== parentId)));
+    if (parentId) setExpandedFolders((current) => new Set([...current, parentId]));
     setRenamingId(created.id);
   };
   /** Handlers that make an area a drop target: a folder (by id) or the top level of the section (undefined). */
@@ -134,7 +134,7 @@ function Folder({
       event.preventDefault();
       event.stopPropagation();
       moveElement(project.id, id, target);
-      if (target) setCollapsed((current) => new Set([...current].filter((entry) => entry !== target)));
+      if (target) setExpandedFolders((current) => new Set([...current, target]));
     },
   });
   const pick = (choice: { key: string; variant: ElementVariant | undefined }) =>
@@ -270,9 +270,9 @@ function Folder({
   };
 
   const renderFolder = (userFolder: ProjectFolder, depth: number) => {
-    const open = !collapsed.has(userFolder.id);
+    const open = expandedFolders.has(userFolder.id);
     const toggle = () =>
-      setCollapsed((current) => {
+      setExpandedFolders((current) => {
         const next = new Set(current);
         if (next.has(userFolder.id)) next.delete(userFolder.id);
         else next.add(userFolder.id);
@@ -426,7 +426,7 @@ function Folder({
 
 /** A collapsible heading that holds several folders, such as the three kinds of variables. */
 function FolderGroup({ label, children }: { label: string; children: React.ReactNode }) {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   return (
     <li>
       <button

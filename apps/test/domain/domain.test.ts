@@ -65,22 +65,18 @@ describe("stacks and tree", () => {
   it("filters stacks by project kind", () => {
     expect(stacksFor("frontend").map((s) => s.id)).toContain("react");
     expect(stacksFor("frontend").map((s) => s.id)).not.toContain("go");
-    expect(stacksFor("backend").map((s) => s.id)).toContain("go");
-    expect(stacksFor("fullstack").map((s) => s.id)).toEqual([
-      "nextjs", "nuxt", "sveltekit", "remix", "reactrouter", "tanstackstart", "astro", "solidstart", "qwikcity", "fresh",
-    ]);
-    expect(stacksFor("frontend").map((s) => s.id)).toEqual([
-      "react", "preact", "vue", "svelte", "solid", "angular", "qwik", "lit",
-    ]);
+    expect(stacksFor("backend").map((s) => s.id)).toEqual(["nodejs", "go", "python", "java", "dotnet"]);
+    expect(stacksFor("fullstack").map((s) => s.id)).toEqual(["nextjs", "nuxt", "sveltekit"]);
+    expect(stacksFor("frontend").map((s) => s.id)).toEqual(["react", "vue", "svelte"]);
   });
-  it("marks only React, Node.js (all 4 frameworks), and active kinds as available", () => {
+  it("marks only React, Node.js (Express & NestJS), and active kinds as available", () => {
     expect(PROJECT_KINDS.filter((k) => k.available).map((k) => k.id)).toEqual(["frontend", "backend", "database"]);
     expect(isProjectKindAvailable("fullstack")).toBe(false);
     expect(isProjectKindAvailable("design")).toBe(false);
     expect(stacksFor("frontend").filter((s) => s.available).map((s) => s.id)).toEqual(["react"]);
     expect(stacksFor("backend").filter((s) => s.available).map((s) => s.id)).toEqual(["nodejs"]);
     expect(stacksFor("fullstack").filter((s) => s.available)).toEqual([]);
-    expect(frameworksFor("nodejs").map((f) => f.id)).toEqual(["express", "fastify", "nestjs", "hapi"]);
+    expect(frameworksFor("nodejs").map((f) => f.id)).toEqual(["express", "nestjs"]);
   });
   it("shows different tabs for frontend and backend", () => {
     expect(tabsFor("frontend")).toEqual(["interface", "logic", "data"]);
@@ -786,11 +782,11 @@ describe("encryption settings", () => {
 
 describe("backend frameworks", () => {
   it("offers several frameworks for backend languages but none for frontend or full-stack", () => {
-    expect(frameworksFor("go").map((f) => f.id)).toEqual(["fiber", "gin", "echo", "chi"]);
-    expect(frameworksFor("nodejs").map((f) => f.id)).toContain("nestjs");
-    expect(frameworksFor("bun").map((f) => f.id)).toEqual(["elysia", "hono", "express"]);
-    expect(frameworksFor("php").map((f) => f.id)).toEqual(["laravel", "symfony", "codeigniter"]);
-    expect(stacksFor("backend").map((s) => s.id)).toContain("bun");
+    expect(frameworksFor("nodejs").map((f) => f.id)).toEqual(["express", "nestjs"]);
+    expect(frameworksFor("go").map((f) => f.id)).toEqual(["gin", "fiber"]);
+    expect(frameworksFor("python").map((f) => f.id)).toEqual(["fastapi"]);
+    expect(frameworksFor("java").map((f) => f.id)).toEqual(["spring"]);
+    expect(frameworksFor("dotnet").map((f) => f.id)).toEqual(["core"]);
     expect(frameworksFor("react")).toEqual([]);
     expect(frameworksFor("nextjs")).toEqual([]);
   });
@@ -808,9 +804,9 @@ describe("backend frameworks", () => {
   });
   it("stores the chosen framework, falls back to the default, and ignores it elsewhere", () => {
     const base = { name: "P", description: "", colorId: "amber" };
-    expect(createProject({ ...base, kind: "backend", stackId: "go", frameworkId: "gin" }).frameworkId).toBe("gin");
-    expect(createProject({ ...base, kind: "backend", stackId: "go", frameworkId: "express" }).frameworkId).toBe("fiber");
-    expect(createProject({ ...base, kind: "backend", stackId: "go" }).frameworkId).toBe("fiber");
+    expect(createProject({ ...base, kind: "backend", stackId: "go", frameworkId: "fiber" }).frameworkId).toBe("fiber");
+    expect(createProject({ ...base, kind: "backend", stackId: "go", frameworkId: "express" }).frameworkId).toBe("gin");
+    expect(createProject({ ...base, kind: "backend", stackId: "go" }).frameworkId).toBe("gin");
     expect(createProject({ ...base, kind: "frontend", stackId: "react", frameworkId: "gin" }).frameworkId).toBeUndefined();
   });
   it("preserves imported database tables and omits own database when linking an existing Database project", () => {

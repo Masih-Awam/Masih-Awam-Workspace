@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # 1. The React app, built to static files.
-FROM node:22-alpine AS web
+FROM node:26-alpine AS web
 WORKDIR /src/apps
 COPY apps/package.json apps/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund

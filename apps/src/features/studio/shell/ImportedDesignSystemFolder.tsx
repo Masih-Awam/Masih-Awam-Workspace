@@ -15,7 +15,7 @@ import { useProjectsStore } from "@/store/projects-store";
 export function ImportedDesignSystemFolder({ project }: { project: Project }) {
   const projects = useProjectsStore((state) => state.projects);
   const setDesignSystem = useProjectsStore((state) => state.setDesignSystem);
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const system = designSystemOf(project, projects);
   const choices = projects.filter((entry) => canImportDesignSystem(entry.kind, project.kind));
   const components = system?.elements.filter((element) => element.kind === "uiComponent").length ?? 0;

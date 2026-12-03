@@ -35,12 +35,6 @@ export const PROJECT_KINDS: readonly {
     description: "Shared tables that Backend and Full-stack projects can import.",
     available: true,
   },
-  {
-    id: "design",
-    label: "Design System",
-    description: "Colors, fonts and UI Components that Frontend and Full-stack projects can use.",
-    available: false,
-  },
 ];
 
 export function isProjectKindAvailable(kind: ProjectKind): boolean {

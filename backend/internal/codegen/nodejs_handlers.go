@@ -103,6 +103,17 @@ func workflowImportBlock(ir IRProject) string {
 `
 }
 
+func infraHandlerImportLine(ir IRProject) string {
+	if len(ir.Workflows) > 0 {
+		return "import { DOCS_CSP, NotFoundError, OPENAPI_SPEC, renderScalarDocsHtml } from \"../infra/index.js\";\n"
+	}
+	return "import { DOCS_CSP, OPENAPI_SPEC, renderScalarDocsHtml } from \"../infra/index.js\";\n"
+}
+
+func operationSuccessStatus(ir IRProject, h IRHandler, op IRHandlerOp) int {
+	return analyzeOperationContract(ir, h, op).successStatus
+}
+
 func collectHandlerActionImports(ir IRProject) []string {
 	seen := map[string]bool{}
 	for _, h := range ir.Handlers {
@@ -138,10 +149,14 @@ func emitExpressHandlers(ir IRProject) string {
 `)
 		b.WriteString(fmt.Sprintf("import { %s } from \"../logic/actions/index.js\";\n", strings.Join(actionFns, ", ")))
 		b.WriteString("import { InMemoryDatabase } from \"../repository/index.js\";\n")
+	} else if len(ir.Workflows) > 0 {
+		b.WriteString(`import { type NextFunction, type Request, type Response, Router } from "express";
+`)
 	} else {
 		b.WriteString(`import { Router, type Request, type Response } from "express";
 `)
 	}
+	b.WriteString(infraHandlerImportLine(ir))
 	b.WriteString(workflowImportBlock(ir))
 	b.WriteString("\nexport function createApiRouter(): Router {\n  const router = Router();\n")
 	if len(actionFns) > 0 {
@@ -153,6 +168,15 @@ func emitExpressHandlers(ir IRProject) string {
 	b.WriteString(`
   router.get("/healthz", (_req: Request, res: Response) => {
     res.json({ ok: true, service: ` + fmt.Sprintf("%q", ir.Slug) + ` });
+  });
+
+  router.get("/openapi.json", (_req: Request, res: Response) => {
+    res.json(OPENAPI_SPEC);
+  });
+
+  router.get("/docs", (_req: Request, res: Response) => {
+    res.setHeader("Content-Security-Policy", DOCS_CSP);
+    res.type("text/html; charset=utf-8").send(renderScalarDocsHtml(` + fmt.Sprintf("%q", ir.Name) + `));
   });
 `)
 	wfCtx := ""
@@ -183,19 +207,30 @@ func emitExpressHandlers(ir IRProject) string {
       await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
 `, authFn, authFn, wfCtx)
 				}
+				successStatus := operationSuccessStatus(ir, h, op)
+				sendResult := "res.json(result);"
+				if successStatus == 204 {
+					sendResult = fmt.Sprintf(`await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
+      res.status(204).end();`, fn, fn, wfCtx)
+				} else if successStatus != 200 {
+					sendResult = fmt.Sprintf(`const result = await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
+      res.status(%d).json(result);`, fn, fn, wfCtx, successStatus)
+				} else {
+					sendResult = fmt.Sprintf(`const result = await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
+      res.json(result);`, fn, fn, wfCtx)
+				}
 				b.WriteString(fmt.Sprintf(`
   router.%s(%q, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const rolesHeader = req.headers["x-roles"];
       const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
 %s      const payload = { ...req.params, ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) ?? {}) };
-      const result = await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
-      res.json(result);
+      %s
     } catch (err) {
       next(err);
     }
   });
-`, method, fullPath, authStep, fn, fn, wfCtx))
+`, method, fullPath, authStep, sendResult))
 			} else {
 				b.WriteString(fmt.Sprintf(`
   router.%s(%q, async (req: Request, res: Response) => {
@@ -219,15 +254,18 @@ func emitExpressHandlers(ir IRProject) string {
     res.json({ tasks });
   });
 
-  router.post("/api/workflows/tasks/:taskId/decide", async (req: Request, res: Response) => {
-    const body = (req.body as { decision?: "approved" | "rejected"; actor?: string }) ?? {};
-    const decision = body.decision === "rejected" ? "rejected" : "approved";
-    const task = await workflowEngine.decideTask(String(req.params.taskId ?? ""), decision, body.actor);
-    if (!task) {
-      res.status(404).json({ error: "task_not_found" });
-      return;
+  router.post("/api/workflows/tasks/:taskId/decide", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const body = (req.body as { decision?: "approved" | "rejected"; actor?: string }) ?? {};
+      const decision = body.decision === "rejected" ? "rejected" : "approved";
+      const task = await workflowEngine.decideTask(String(req.params.taskId ?? ""), decision, body.actor);
+      if (!task) {
+        throw new NotFoundError("Workflow task was not found.", "task_not_found");
+      }
+      res.json(task);
+    } catch (err) {
+      next(err);
     }
-    res.json(task);
   });
 
   router.post("/api/workflows/events/:eventName", async (req: Request, res: Response) => {
@@ -304,6 +342,7 @@ func emitFastifyHandlers(ir IRProject) string {
 	b.WriteString(generatedHeader)
 	b.WriteString(`import type { FastifyInstance } from "fastify";
 `)
+	b.WriteString(infraHandlerImportLine(ir))
 	if len(actionFns) > 0 {
 		b.WriteString(fmt.Sprintf("import { %s } from \"../logic/actions/index.js\";\n", strings.Join(actionFns, ", ")))
 		b.WriteString("import { InMemoryDatabase } from \"../repository/index.js\";\n")
@@ -318,6 +357,13 @@ func emitFastifyHandlers(ir IRProject) string {
 	}
 	b.WriteString(`
   app.get("/healthz", async () => ({ ok: true, service: ` + fmt.Sprintf("%q", ir.Slug) + ` }));
+
+  app.get("/openapi.json", async () => OPENAPI_SPEC);
+
+  app.get("/docs", async (_req, reply) => {
+    reply.header("Content-Security-Policy", DOCS_CSP);
+    return reply.type("text/html; charset=utf-8").send(renderScalarDocsHtml(` + fmt.Sprintf("%q", ir.Name) + `));
+  });
 `)
 	wfCtx := ""
 	if len(ir.Workflows) > 0 {
@@ -347,7 +393,29 @@ func emitFastifyHandlers(ir IRProject) string {
     await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
 `, authFn, authFn, wfCtx)
 				}
-				b.WriteString(fmt.Sprintf(`
+				successStatus := operationSuccessStatus(ir, h, op)
+				if successStatus == 204 {
+					b.WriteString(fmt.Sprintf(`
+  app.%s(%q, async (req, reply) => {
+    const rolesHeader = req.headers["x-roles"];
+    const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
+%s    const payload = { ...(req.params as Record<string, unknown>), ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) ?? {}) };
+    await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
+    return reply.code(204).send();
+  });
+`, method, fullPath, authStep, fn, fn, wfCtx))
+				} else if successStatus != 200 {
+					b.WriteString(fmt.Sprintf(`
+  app.%s(%q, async (req, reply) => {
+    const rolesHeader = req.headers["x-roles"];
+    const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
+%s    const payload = { ...(req.params as Record<string, unknown>), ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) ?? {}) };
+    const result = await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
+    return reply.code(%d).send(result);
+  });
+`, method, fullPath, authStep, fn, fn, wfCtx, successStatus))
+				} else {
+					b.WriteString(fmt.Sprintf(`
   app.%s(%q, async (req) => {
     const rolesHeader = req.headers["x-roles"];
     const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
@@ -355,6 +423,7 @@ func emitFastifyHandlers(ir IRProject) string {
     return %s(payload as Parameters<typeof %s>[0], { db, roles%s });
   });
 `, method, fullPath, authStep, fn, fn, wfCtx))
+				}
 			} else {
 				b.WriteString(fmt.Sprintf(`
   app.%s(%q, async (req) => ({
@@ -379,13 +448,13 @@ func emitFastifyHandlers(ir IRProject) string {
     return { tasks: await workflowEngine.listTasks(query.role) };
   });
 
-  app.post("/api/workflows/tasks/:taskId/decide", async (req, reply) => {
+  app.post("/api/workflows/tasks/:taskId/decide", async (req) => {
     const params = req.params as { taskId: string };
     const body = (req.body as { decision?: "approved" | "rejected"; actor?: string }) ?? {};
     const decision = body.decision === "rejected" ? "rejected" : "approved";
     const task = await workflowEngine.decideTask(params.taskId, decision, body.actor);
     if (!task) {
-      return reply.code(404).send({ error: "task_not_found" });
+      throw new NotFoundError("Workflow task was not found.", "task_not_found");
     }
     return task;
   });
@@ -458,6 +527,7 @@ func emitNestJSHandlers(ir IRProject) string {
 	nestImports := map[string]bool{
 		"Controller": true,
 		"Get":        true,
+		"Header":     true,
 		"Module":     true,
 	}
 	if len(ir.Workflows) > 0 {
@@ -499,6 +569,7 @@ func emitNestJSHandlers(ir IRProject) string {
 	var b strings.Builder
 	b.WriteString(generatedHeader)
 	b.WriteString(fmt.Sprintf("import { %s } from \"@nestjs/common\";\n", strings.Join(sortedNest, ", ")))
+	b.WriteString(infraHandlerImportLine(ir))
 	if len(actionFns) > 0 {
 		b.WriteString(fmt.Sprintf("import { %s } from \"../logic/actions/index.js\";\n", strings.Join(actionFns, ", ")))
 		b.WriteString("import { InMemoryDatabase } from \"../repository/index.js\";\n")
@@ -514,6 +585,18 @@ func emitNestJSHandlers(ir IRProject) string {
 	b.WriteString(`  @Get("healthz")
   healthz() {
     return { ok: true, service: ` + fmt.Sprintf("%q", ir.Slug) + ` };
+  }
+
+  @Get("openapi.json")
+  openapi() {
+    return OPENAPI_SPEC;
+  }
+
+  @Get("docs")
+  @Header("Content-Type", "text/html; charset=utf-8")
+  @Header("Content-Security-Policy", DOCS_CSP)
+  docs() {
+    return renderScalarDocsHtml(` + fmt.Sprintf("%q", ir.Name) + `);
   }
 `)
 	wfCtx := ""
@@ -590,7 +673,10 @@ func emitNestJSHandlers(ir IRProject) string {
   ) {
     const decision = body?.decision === "rejected" ? "rejected" : "approved";
     const task = await this.workflowEngine.decideTask(taskId, decision, body?.actor);
-    return task ?? { error: "task_not_found" };
+    if (!task) {
+      throw new NotFoundError("Workflow task was not found.", "task_not_found");
+    }
+    return task;
   }
 
   @Post("api/workflows/events/:eventName")
@@ -688,6 +774,7 @@ func emitHapiHandlers(ir IRProject) string {
 	b.WriteString(generatedHeader)
 	b.WriteString(`import type { Server } from "@hapi/hapi";
 `)
+	b.WriteString(infraHandlerImportLine(ir))
 	if len(actionFns) > 0 {
 		b.WriteString(fmt.Sprintf("import { %s } from \"../logic/actions/index.js\";\n", strings.Join(actionFns, ", ")))
 		b.WriteString("import { InMemoryDatabase } from \"../repository/index.js\";\n")
@@ -705,6 +792,22 @@ func emitHapiHandlers(ir IRProject) string {
     method: "GET",
     path: "/healthz",
     handler: () => ({ ok: true, service: ` + fmt.Sprintf("%q", ir.Slug) + ` }),
+  });
+
+  server.route({
+    method: "GET",
+    path: "/openapi.json",
+    handler: () => OPENAPI_SPEC,
+  });
+
+  server.route({
+    method: "GET",
+    path: "/docs",
+    handler: (_request, h) =>
+      h
+        .response(renderScalarDocsHtml(` + fmt.Sprintf("%q", ir.Name) + `))
+        .type("text/html; charset=utf-8")
+        .header("Content-Security-Policy", DOCS_CSP),
   });
 `)
 	wfCtx := ""
@@ -733,7 +836,37 @@ func emitHapiHandlers(ir IRProject) string {
       await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
 `, authFn, authFn, wfCtx)
 				}
-				b.WriteString(fmt.Sprintf(`
+				successStatus := operationSuccessStatus(ir, h, op)
+				if successStatus == 204 {
+					b.WriteString(fmt.Sprintf(`
+  server.route({
+    method: %q,
+    path: %q,
+    handler: async (request, h) => {
+      const rolesHeader = request.headers["x-roles"];
+      const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
+%s      const payload = { ...request.params, ...request.query, ...((request.payload as Record<string, unknown>) ?? {}) };
+      await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
+      return h.response().code(204);
+    },
+  });
+`, method, fullPath, authStep, fn, fn, wfCtx))
+				} else if successStatus != 200 {
+					b.WriteString(fmt.Sprintf(`
+  server.route({
+    method: %q,
+    path: %q,
+    handler: async (request, h) => {
+      const rolesHeader = request.headers["x-roles"];
+      const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
+%s      const payload = { ...request.params, ...request.query, ...((request.payload as Record<string, unknown>) ?? {}) };
+      const result = await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
+      return h.response(result).code(%d);
+    },
+  });
+`, method, fullPath, authStep, fn, fn, wfCtx, successStatus))
+				} else {
+					b.WriteString(fmt.Sprintf(`
   server.route({
     method: %q,
     path: %q,
@@ -745,6 +878,7 @@ func emitHapiHandlers(ir IRProject) string {
     },
   });
 `, method, fullPath, authStep, fn, fn, wfCtx))
+				}
 			} else {
 				b.WriteString(fmt.Sprintf(`
   server.route({
@@ -786,12 +920,12 @@ func emitHapiHandlers(ir IRProject) string {
   server.route({
     method: "POST",
     path: "/api/workflows/tasks/{taskId}/decide",
-    handler: async (request, h) => {
+    handler: async (request) => {
       const body = (request.payload as { decision?: "approved" | "rejected"; actor?: string }) ?? {};
       const decision = body.decision === "rejected" ? "rejected" : "approved";
       const task = await workflowEngine.decideTask(String(request.params.taskId ?? ""), decision, body.actor);
       if (!task) {
-        return h.response({ error: "task_not_found" }).code(404);
+        throw new NotFoundError("Workflow task was not found.", "task_not_found");
       }
       return task;
     },
@@ -875,6 +1009,9 @@ export function buildApp() {
     }
 
     for (const [key, value] of Object.entries(OWASP_SECURITY_HEADERS)) {
+      if (key === "Content-Security-Policy" && request.path === "/docs") {
+        continue;
+      }
       res.header(key, value);
     }
     if (traceparent) {

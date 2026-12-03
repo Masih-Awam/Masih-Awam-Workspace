@@ -51,6 +51,10 @@ Before running any `git push`, ALL four gates below MUST pass cleanly with zero 
 ## 5. Frontend Rules (`apps/`)
 
 - **UI is shadcn/ui only** (style `new-york`) + Tailwind v4 + lucide. Do NOT add another UI kit.
+- **General Design System for Generated Frontend / Full-stack Code**: Standalone Design System projects are removed from the wizard; every generated Frontend or Full-stack app auto-generates its UI kit using the **shadcn + Tailwind CSS v4** (`@theme`, OKLCH semantic tokens) ecosystem:
+  - **React / Next.js**: `shadcn/ui` (Radix UI / Base UI)
+  - **Vue / Nuxt**: `shadcn-vue` (Reka UI)
+  - **Svelte / SvelteKit**: `shadcn-svelte` (Bits UI)
 - **State is Zustand.** One store per domain; components read the store through selectors.
 - **UI language is English only.** No i18n library. The app supports **dark and light** mode.
 - `web/` is the landing page and docs. Product code lives in `apps/`, never in `web/`.
@@ -74,6 +78,7 @@ Both the Go backend (`backend/internal/http/`) and all generated backend code (`
 
 - **RFC 9457 (Problem Details for HTTP APIs)**:
   - All HTTP error responses MUST use `Content-Type: application/problem+json; charset=utf-8` with `type`, `title`, `status`, `detail`, `instance`, plus extension fields `code`, `error` (backward-compatible slug), `traceId`, `requestId`, and `timestamp` (ISO 8601 UTC).
+  - `422 Unprocessable Entity` validation errors MUST support the RFC 9457 §3.2 `errors` extension array (`[{ pointer, detail, code? }]` using RFC 6901 JSON Pointer) in both runtime responses and OpenAPI `ValidationProblemDetails` schema.
   - Full `5xx` taxonomy MUST be supported and explicitly mapped: `500 Internal Server Error`, `502 Bad Gateway` (upstream invalid response/reset), `503 Service Unavailable` (dependency down + `Retry-After: 30`), and `504 Gateway Timeout` (upstream/DB timeout), alongside `4xx` (`400`, `401`, `403`, `404`, `409`, `422`, `429` + `Retry-After: 60`).
   - In production, `5xx` `detail` MUST be sanitized so internal errors, SQL queries, credentials, and stack traces never leak to callers.
 - **W3C Trace Context & Request Correlation**:
@@ -86,3 +91,7 @@ Both the Go backend (`backend/internal/http/`) and all generated backend code (`
   - Disable framework fingerprinting (`ServerHeader: ""` in Fiber, `app.disable("x-powered-by")` in Express) and enforce request body size limits.
 - **Barrel Pattern**:
   - Every generated directory (including `src/infra/index.ts`, `src/data/*/index.ts`, `src/repository/*/index.ts`, `src/logic/*/index.ts`, `src/handlers/timers/index.ts`) MUST include an `index.ts` barrel export.
+- **OpenAPI 3.1.0 API Contract & Interactive Docs (Mandatory Across All Languages/Stacks)**:
+  - Every generated backend — regardless of target language or framework (Node.js, Go, Python, Rust, PHP, etc.) — MUST emit an **OpenAPI `3.1.0`** specification (`openapi.json`, JSON Schema Draft 2020-12) mapped 1:1 from Studio handlers, entities, structures, workflows, and security schemes (`bearerAuth`).
+  - Per-operation error responses MUST be derived 1:1 from each endpoint's transitive flow graph (`raiseException`, auth middleware `401`, RBAC `checkRole`/`AuthRole` `403`, JSON body `400`, baseline `500`, and `502`/`503`/`504` ONLY when outbound external HTTP calls or explicit raises exist — never blindly stamped onto every endpoint), and `components.responses` MUST only emit referenced RFC 9457 `ProblemDetails` (`application/problem+json`) responses.
+  - Every generated HTTP server MUST expose `GET /openapi.json` (the raw OpenAPI 3.1.0 JSON contract) and `GET /docs` (Scalar API Reference interactive explorer) with a scoped CSP for `/docs` while keeping strict OWASP headers on all API routes.

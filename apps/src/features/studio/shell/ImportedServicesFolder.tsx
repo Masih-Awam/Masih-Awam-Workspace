@@ -40,7 +40,7 @@ function OperationsDialog({ shared, onClose }: { shared: SharedService; onClose:
 export function ImportedServicesFolder({ project }: { project: Project }) {
   const projects = useProjectsStore((state) => state.projects);
   const removeServiceImport = useProjectsStore((state) => state.removeServiceImport);
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const [importing, setImporting] = useState(false);
   const [viewing, setViewing] = useState<SharedService | null>(null);
   const [blocked, setBlocked] = useState<{ shared: SharedService; uses: string[] } | null>(null);

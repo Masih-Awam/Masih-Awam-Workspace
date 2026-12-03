@@ -23,7 +23,7 @@ export function SchemaDiagramsFolder({ project }: Props) {
   const diagramScope = useStudioStore((state) => state.diagramScope);
   const openSchemaDiagram = useStudioStore((state) => state.openSchemaDiagram);
 
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
 
   const diagram = project.elements.find((el) => el.kind === "entityDiagram");
   const schemas = projectSchemas(project);

@@ -31,44 +31,63 @@ type IRMigration struct {
 	CreatedAt string
 }
 
+// IRExternalDatabase represents an imported external Database project connected to this service.
+type IRExternalDatabase struct {
+	ID       string
+	Name     string
+	Engine   string
+	Host     string
+	Port     int
+	Database string
+	Username string
+	Schema   string
+}
+
 // IRProject is the normalized language-agnostic representation of a Studio project.
 type IRProject struct {
-	ID                  string
-	Slug                string
-	Name                string
-	Description         string
-	Kind                string
-	StackID             string
-	FrameworkID         string
-	DatabaseEngine      string
-	DatabaseHost        string
-	DatabasePort        int
-	DatabaseName        string
-	DatabaseUser        string
-	DatabaseSchema      string
-	HasExplicitDatabase bool
-	DatabaseSourceID    string
-	DatabaseSourceName  string
-	Environments        []IREnvVar
-	ServerVariables     []IRParam
-	RedisEnabled        bool
-	RedisHost           string
-	RedisPort           int
-	ImportedProjectIDs  []string
-	ImportedTables      []ImportedTableRef
-	Folders             []IRFolder
-	Migrations          []IRMigration
-	Entities            []IREntity
-	Structures          []IRStructure
-	Roles               []string
-	RoleDefs            []IRRole
-	Queries             []IRQuery
-	RepositoryActions   []IRFlow
-	ServerActions       []IRFlow
-	Workflows           []IRFlow
-	Timers              []IRTimer
-	Handlers            []IRHandler
-	TestSuites          []IRTestSuite
+	ID                     string
+	Slug                   string
+	Name                   string
+	Description            string
+	Kind                   string
+	StackID                string
+	FrameworkID            string
+	DatabaseEngine         string
+	DatabaseHost           string
+	DatabasePort           int
+	DatabaseName           string
+	DatabaseUser           string
+	DatabaseSchema         string
+	HasExplicitDatabase    bool
+	InternalDatabaseEngine string
+	InternalDatabaseHost   string
+	InternalDatabasePort   int
+	InternalDatabaseName   string
+	InternalDatabaseUser   string
+	InternalDatabaseSchema string
+	ExternalDatabases      []IRExternalDatabase
+	DatabaseSourceID       string
+	DatabaseSourceName     string
+	Environments           []IREnvVar
+	ServerVariables        []IRParam
+	RedisEnabled           bool
+	RedisHost              string
+	RedisPort              int
+	ImportedProjectIDs     []string
+	ImportedTables         []ImportedTableRef
+	Folders                []IRFolder
+	Migrations             []IRMigration
+	Entities               []IREntity
+	Structures             []IRStructure
+	Roles                  []string
+	RoleDefs               []IRRole
+	Queries                []IRQuery
+	RepositoryActions      []IRFlow
+	ServerActions          []IRFlow
+	Workflows              []IRFlow
+	Timers                 []IRTimer
+	Handlers               []IRHandler
+	TestSuites             []IRTestSuite
 }
 
 type IREntity struct {
@@ -331,24 +350,51 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 		}
 	}
 
+	internalEngine := ""
+	internalHost := ""
+	internalPort := 0
+	internalName := ""
+	internalUser := ""
+	internalSchema := ""
+	if doc.Database != nil {
+		internalEngine = doc.Database.Engine
+		if internalEngine == "" {
+			internalEngine = dbEngine
+		}
+		internalHost = doc.Database.Host
+		internalPort = doc.Database.Port
+		internalName = doc.Database.Database
+		internalUser = doc.Database.Username
+		internalSchema = doc.Database.Schema
+	} else if doc.Kind == "backend" || doc.Kind == "fullstack" {
+		internalEngine = "sqlite"
+		internalName = "data/app.db"
+	}
+
 	ir := IRProject{
-		ID:                  doc.ID,
-		Slug:                ToKebab(doc.Name),
-		Name:                doc.Name,
-		Description:         doc.Description,
-		Kind:                doc.Kind,
-		StackID:             doc.StackID,
-		FrameworkID:         framework,
-		DatabaseEngine:      dbEngine,
-		DatabaseHost:        dbHost,
-		DatabasePort:        dbPort,
-		DatabaseName:        dbName,
-		DatabaseUser:        dbUser,
-		DatabaseSchema:      dbSchema,
-		HasExplicitDatabase: hasExplicitDB,
-		RedisEnabled:        redisEnabled,
-		RedisHost:           redisHost,
-		RedisPort:           redisPort,
+		ID:                     doc.ID,
+		Slug:                   ToKebab(doc.Name),
+		Name:                   doc.Name,
+		Description:            doc.Description,
+		Kind:                   doc.Kind,
+		StackID:                doc.StackID,
+		FrameworkID:            framework,
+		DatabaseEngine:         dbEngine,
+		DatabaseHost:           dbHost,
+		DatabasePort:           dbPort,
+		DatabaseName:           dbName,
+		DatabaseUser:           dbUser,
+		DatabaseSchema:         dbSchema,
+		HasExplicitDatabase:    hasExplicitDB,
+		InternalDatabaseEngine: internalEngine,
+		InternalDatabaseHost:   internalHost,
+		InternalDatabasePort:   internalPort,
+		InternalDatabaseName:   internalName,
+		InternalDatabaseUser:   internalUser,
+		InternalDatabaseSchema: internalSchema,
+		RedisEnabled:           redisEnabled,
+		RedisHost:              redisHost,
+		RedisPort:              redisPort,
 	}
 	if ir.Slug == "" {
 		ir.Slug = "masih-awam-app"
@@ -972,6 +1018,33 @@ func (p *IRProject) MergeDatabaseProject(dbIR IRProject) {
 	if p.DatabaseSourceID == "" {
 		p.DatabaseSourceID = dbIR.ID
 		p.DatabaseSourceName = dbIR.Name
+	}
+
+	extExists := false
+	for _, existing := range p.ExternalDatabases {
+		if existing.ID == dbIR.ID {
+			extExists = true
+			break
+		}
+	}
+	if !extExists && dbIR.ID != "" {
+		extEngine := dbIR.DatabaseEngine
+		if extEngine == "" {
+			extEngine = dbIR.StackID
+		}
+		if extEngine == "" {
+			extEngine = "postgres"
+		}
+		p.ExternalDatabases = append(p.ExternalDatabases, IRExternalDatabase{
+			ID:       dbIR.ID,
+			Name:     dbIR.Name,
+			Engine:   extEngine,
+			Host:     dbIR.DatabaseHost,
+			Port:     dbIR.DatabasePort,
+			Database: dbIR.DatabaseName,
+			Username: dbIR.DatabaseUser,
+			Schema:   dbIR.DatabaseSchema,
+		})
 	}
 
 	seenFolders := make(map[string]bool, len(p.Folders))

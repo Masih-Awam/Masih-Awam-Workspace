@@ -68,8 +68,8 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
   const closeElement = useStudioStore((state) => state.closeElement);
   const tapOpens = useLayout() === "mobile";
 
-  const [expanded, setExpanded] = useState(true);
-  const [collapsedSchemas, setCollapsedSchemas] = useState<ReadonlySet<string>>(new Set());
+  const [expanded, setExpanded] = useState(false);
+  const [expandedSchemas, setExpandedSchemas] = useState<ReadonlySet<string>>(new Set());
   const [addingSchema, setAddingSchema] = useState(false);
   const [newSchemaName, setNewSchemaName] = useState("");
   const [schemaError, setSchemaError] = useState<string | null>(null);
@@ -84,7 +84,7 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
   const diagram = project.elements.find((el) => el.kind === "entityDiagram");
 
   const toggleSchema = (name: string) => {
-    setCollapsedSchemas((prev) => {
+    setExpandedSchemas((prev) => {
       const next = new Set(prev);
       if (next.has(name)) next.delete(name);
       else next.add(name);
@@ -122,9 +122,9 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
     const created = addElement(project.id, "entity", variant, undefined, schemaName);
     if (created) openElement(created.id);
     setExpanded(true);
-    setCollapsedSchemas((prev) => {
+    setExpandedSchemas((prev) => {
       const next = new Set(prev);
-      next.delete(schemaName);
+      next.add(schemaName);
       return next;
     });
   };
@@ -256,7 +256,7 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
       {expanded && (
         <ul className="ml-3 border-l pl-1">
           {schemas.map((schemaName) => {
-            const isOpen = !collapsedSchemas.has(schemaName);
+            const isOpen = expandedSchemas.has(schemaName);
             const schemaTables = entities.filter((e) => entitySchema(e, project) === schemaName);
 
             return (
