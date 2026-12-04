@@ -1,0 +1,16 @@
+package domain
+
+import "time"
+
+// NexusLink connects a Workspace account to the person's Masih Awam account on Nexus, so the Workspace assistant
+// can chat as them. The tokens are sealed (AES-256-GCM) before they reach the database and never reach the browser.
+type NexusLink struct {
+	UserID          string `gorm:"primaryKey;size:36"`
+	Subject         string `gorm:"size:64;not null"`
+	Email           string `gorm:"size:255;not null"`
+	AccessSealed    string `gorm:"type:text;not null"`
+	RefreshSealed   string `gorm:"type:text;not null"`
+	AccessExpiresAt time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}

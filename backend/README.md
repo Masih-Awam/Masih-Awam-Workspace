@@ -68,6 +68,10 @@ It is created on first boot only, stored as an argon2id hash, and the server log
 | `SANDBOX_URL` | none | Where the sandbox answers (`http://sandbox:9000` in Docker). Without it the database features say the sandbox is not configured |
 | `SANDBOX_TOKEN_FILE`, `SANDBOX_TOKEN` | none | The shared secret the app presents to the sandbox: a file path, or the value (for a local run) |
 | `ADMIN_PASSWORD_FILE`, `OIDC_CLIENTS_FILE` | none | Read that setting from a file (a Docker secret). The file wins over the variable |
+| `NEXUS_URL` | none | Masih Awam Nexus as browsers open it. Set it to turn on the Masih Awam assistant |
+| `NEXUS_INTERNAL_URL` | `NEXUS_URL` | Nexus as this server reaches it (`http://nexus:8790` on the shared `masih-awam` network) |
+| `NEXUS_CLIENT_ID` | `workspace` | The Workspace's client id at Nexus |
+| `NEXUS_CLIENT_SECRET`, `NEXUS_CLIENT_SECRET_FILE` | none | The Workspace's client secret at Nexus (at least 32 characters); also keys the sealing of stored tokens |
 
 SQLite opens with `journal_mode=WAL`, `busy_timeout=5000` and `foreign_keys=ON`, and the server refuses to start if WAL did not take effect. Database files live in `data/` (git-ignored).
 
@@ -82,6 +86,31 @@ export OIDC_CLIENTS='[{"id":"other-app","name":"Other App","secret":"<32+ random
 Then point the app at `ISSUER` (it reads `/.well-known/openid-configuration`). PKCE with `S256` is required for every client, `redirect_uri` is matched exactly, and there is no consent screen because accounts are administrator-provisioned.
 
 Whether a third-party product accepts a custom provider is up to that product. ChatGPT only offers it on Business, Enterprise and Edu plans, and needs an issuer reachable over public HTTPS. Claude and Gemini are not verified yet.
+
+## The Masih Awam assistant
+
+The Workspace keeps its own accounts. Its assistant (chat) runs on Masih Awam Nexus, which is the single sign-on for the Masih Awam apps. Each Workspace user links their own Masih Awam account once from the **Assistant** panel:
+
+```mermaid
+sequenceDiagram
+  participant B as Browser (Workspace)
+  participant W as Workspace server
+  participant N as Masih Awam Nexus
+  B->>W: GET /api/ai/connect
+  W-->>B: 303 to Nexus /oidc/auth (code + PKCE, offline_access, prompt=consent; state, nonce, verifier sealed in a 10-minute cookie)
+  B->>N: Masih Awam sign-in
+  N-->>B: 303 to /api/ai/callback?code=…
+  W->>N: code → tokens (confidential client); ID token checked (RS256 signature, issuer, audience, nonce)
+  W->>W: tokens sealed (AES-256-GCM) in nexus_links
+  B->>W: POST /api/ai/messages
+  W->>N: POST /api/chat/messages (Bearer, app "workspace"), SSE streamed back to the browser
+```
+
+- The browser never sees a Nexus token. Tokens are sealed with a key derived (HKDF-SHA256) from `NEXUS_CLIENT_SECRET`.
+- Access tokens are refreshed shortly before they expire, one refresh at a time per user, because Nexus rotates refresh tokens and treats a reused one as stolen. A link Nexus no longer accepts is forgotten, and the panel asks the person to connect again.
+- Disconnect revokes the refresh token at Nexus and forgets the link.
+- Run it with the overlay: `docker network create masih-awam`, then `COMPOSE_FILE=compose.yaml:compose.nexus.yaml` with `NEXUS_URL` and `NEXUS_CLIENT_SECRET` in `.env`. At Nexus, register the Workspace in `OIDC_CLIENTS` as `{"client_id":"workspace","client_name":"Masih Awam Workspace","client_secret":"<same secret>","redirect_uris":["<ISSUER>/api/ai/callback"]}`.
+- Without `NEXUS_URL` the assistant is off and the panel does not appear.
 
 ## Endpoints
 
@@ -102,6 +131,11 @@ Whether a third-party product accepts a custom provider is up to that product. C
 | `/api/projects/{id}/migrations/{migration}/rollback` | `POST` previews (`dryRun`) or executes rollback `DownSQL` in one transaction and optionally restores the model snapshot |
 | `/api/projects/{id}/connection` | `PUT` saves a project's database connection (password included) in the sandbox, `GET` says who it points at, `DELETE` forgets it |
 | `/api/projects/{id}/data` | One operation on the project's real database: describe a table, list, insert, update or delete rows, create tables |
+| `/api/ai/status` | Whether the assistant is set up and this user has linked their Masih Awam account |
+| `/api/ai/connect`, `/api/ai/callback` | Link the user's Masih Awam account (OIDC code + PKCE at Nexus) |
+| `/api/ai/disconnect` | Revoke and forget the link |
+| `/api/ai/conversations`, `/api/ai/conversations/{id}` | The user's assistant conversations (`GET`, `DELETE`), from Nexus |
+| `/api/ai/messages` | Send a message; the reply streams back as server-sent events |
 | `/oidc/login` | Hosted login page, used when another app signs in through this server |
 | `/oidc/token` | `authorization_code` and `refresh_token` (rotated, reuse revokes the family) |
 | `/oidc/userinfo` | Claims for an access token |

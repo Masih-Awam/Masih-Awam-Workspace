@@ -16,6 +16,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 )
@@ -51,6 +52,12 @@ type Options struct {
 	QueryHistory QueryHistoryStore
 	// ProjectsDir is the directory on disk where per-project files and published artifacts live.
 	ProjectsDir string
+	// Nexus is the Masih Awam assistant (Nexus chat over OIDC). Nil leaves the assistant off.
+	Nexus *nexus.Client
+	// NexusLinks stores each user's link to Nexus. Needed with Nexus.
+	NexusLinks NexusLinkStore
+	// NexusSecret is the Workspace's client secret at Nexus; it also keys the sealing of stored tokens.
+	NexusSecret string
 }
 
 type server struct {
@@ -59,6 +66,8 @@ type server struct {
 	tpl *template.Template
 	// origin is scheme://host of the issuer, which is what a browser sends as Origin.
 	origin string
+	// ai is the Masih Awam assistant, or nil when it is not configured.
+	ai *assistant
 }
 
 // New builds the Fiber app. There is deliberately no registration route.
@@ -84,6 +93,14 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	s := &server{svc: svc, opt: opt, tpl: template.Must(template.ParseFS(templateFS, "templates/*.html"))}
 	if u, err := url.Parse(svc.Issuer()); err == nil {
 		s.origin = u.Scheme + "://" + u.Host
+	}
+	if opt.Nexus != nil && opt.NexusLinks != nil {
+		ai, err := newAssistant(opt.Nexus, opt.NexusLinks, opt.NexusSecret)
+		if err != nil {
+			slog.Error("the Masih Awam assistant is off", "err", err)
+		} else {
+			s.ai = ai
+		}
 	}
 
 	app := fiber.New(fiber.Config{
@@ -162,6 +179,15 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Post("/api/projects/:project/query", s.sameOriginJSON, byIP(opt.DataLimit), s.executeQuery)
 	app.Get("/api/projects/:project/query/history", s.listQueryHistory)
 	app.Delete("/api/projects/:project/query/history", s.sameOriginJSON, s.clearQueryHistory)
+	// The Masih Awam assistant: each user links their own Masih Awam account; chat goes through this server.
+	app.Get("/api/ai/status", s.aiStatus)
+	app.Get("/api/ai/connect", s.aiConnect)
+	app.Get("/api/ai/callback", s.aiCallback)
+	app.Post("/api/ai/disconnect", s.sameOriginJSON, s.aiDisconnect)
+	app.Get("/api/ai/conversations", s.aiConversations)
+	app.Get("/api/ai/conversations/:id", s.aiConversation)
+	app.Delete("/api/ai/conversations/:id", s.sameOriginJSON, s.aiConversation)
+	app.Post("/api/ai/messages", s.sameOriginJSON, byIP(opt.DataLimit), s.aiMessage)
 	app.Post("/oidc/token", byIP(opt.TokenLimit), s.token)
 	app.Get("/oidc/userinfo", s.userinfo)
 	app.Post("/oidc/userinfo", s.userinfo)

@@ -45,7 +45,7 @@ Before running any `git push`, ALL four gates below MUST pass cleanly with zero 
 
 - **Clean Architecture**: dependencies point inward only: `components (UI) -> store/hooks -> domain`. `domain/` holds types and **pure functions** with no React or Zustand imports, so it can be tested without rendering and later ported to Go.
 - **SOLID**: one responsibility per component or function. Extend through **registries** (a new node, widget, or stack is one new entry, never a scattered `switch`). Keep props small and specific.
-- **YAGNI**: no abstraction, config, or feature for a need that does not exist yet. Do NOT build any AI feature until the user asks. The backend is in scope only as far as the user has asked for it (currently: login, testing a project's database connection, and creating its tables in PostgreSQL).
+- **YAGNI**: no abstraction, config, or feature for a need that does not exist yet. Do NOT build any AI feature until the user asks; the one that exists is the Masih Awam assistant, which runs on Masih Awam Nexus (the Workspace only links each user's account and relays chat; see `backend/README.md`). The backend is in scope only as far as the user has asked for it (currently: login, testing a project's database connection, creating its tables in PostgreSQL, and the assistant link).
 - **DRY**: one source of truth per concept (model types in one place, one registry file each for nodes, widgets, and stacks, theme tokens in one place).
 
 ## 5. Frontend Rules (`apps/`)

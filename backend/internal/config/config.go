@@ -44,6 +44,13 @@ type Config struct {
 	AdminEmail       string
 	AdminPassword    string
 	ExtraClients     []ExtraClient
+	// NexusURL is Masih Awam Nexus as browsers open it. Empty leaves the Masih Awam assistant off.
+	NexusURL string
+	// NexusInternalURL is Nexus as this server reaches it (e.g. http://nexus:8790 on a shared network).
+	NexusInternalURL string
+	NexusClientID    string
+	// NexusClientSecret is the Workspace's client secret at Nexus (also keys the sealing of stored tokens).
+	NexusClientSecret string
 }
 
 // Load reads and validates the environment.
@@ -64,6 +71,12 @@ func Load() (*Config, error) {
 	}
 	var err error
 	if c.AdminPassword, err = secret("ADMIN_PASSWORD", DefaultAdminPassword); err != nil {
+		return nil, err
+	}
+	c.NexusURL = strings.TrimRight(os.Getenv("NEXUS_URL"), "/")
+	c.NexusInternalURL = strings.TrimRight(os.Getenv("NEXUS_INTERNAL_URL"), "/")
+	c.NexusClientID = get("NEXUS_CLIENT_ID", "workspace")
+	if c.NexusClientSecret, err = secret("NEXUS_CLIENT_SECRET", ""); err != nil {
 		return nil, err
 	}
 	raw, err := secret("OIDC_CLIENTS", "")
@@ -96,6 +109,20 @@ func (c *Config) validate() error {
 		}
 		if c.SandboxToken == "" && c.SandboxTokenFile == "" {
 			return fmt.Errorf("SANDBOX_URL needs SANDBOX_TOKEN_FILE or SANDBOX_TOKEN")
+		}
+	}
+	if c.NexusURL != "" {
+		for _, raw := range []string{c.NexusURL, c.NexusInternalURL} {
+			if raw == "" {
+				continue
+			}
+			nu, err := url.Parse(raw)
+			if err != nil || (nu.Scheme != "http" && nu.Scheme != "https") || nu.Host == "" || nu.RawQuery != "" || nu.Fragment != "" {
+				return fmt.Errorf("NEXUS_URL and NEXUS_INTERNAL_URL must be absolute http(s) URLs, got %q", raw)
+			}
+		}
+		if len(c.NexusClientSecret) < 32 {
+			return fmt.Errorf("NEXUS_URL needs NEXUS_CLIENT_SECRET (at least 32 characters)")
 		}
 	}
 	if c.AdminEmail == "" || !strings.Contains(c.AdminEmail, "@") {

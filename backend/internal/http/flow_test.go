@@ -87,6 +87,9 @@ func newEnv(t *testing.T, opt httpapi.Options) *env {
 	if opt.QueryHistory == nil {
 		opt.QueryHistory = repo
 	}
+	if opt.Nexus != nil && opt.NexusLinks == nil {
+		opt.NexusLinks = repo
+	}
 	app := httpapi.New(oidc.NewService(repo, keys, oidc.DefaultOptions(issuer)), opt)
 	return &env{t: t, app: app, jar: map[string]string{}, repo: repo}
 }

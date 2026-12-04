@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import { connectUrl, parseEvents, parseStatus, problemDetail } from "../../src/domain/assistant";
+
+describe("parseStatus", () => {
+  it("reads only what the server says, defaulting to off", () => {
+    expect(parseStatus({ configured: true, connected: true, email: "a@b.c" })).toEqual({
+      configured: true,
+      connected: true,
+      email: "a@b.c",
+    });
+    expect(parseStatus(null)).toEqual({ configured: false, connected: false });
+    expect(parseStatus({ configured: "yes" })).toEqual({ configured: false, connected: false });
+  });
+});
+
+describe("connectUrl", () => {
+  it("returns to a path on this Workspace only", () => {
+    expect(connectUrl("/projects/p1?tab=data")).toBe("/api/ai/connect?return_to=%2Fprojects%2Fp1%3Ftab%3Ddata");
+    expect(connectUrl("//evil.example")).toBe("/api/ai/connect?return_to=%2Fprojects");
+    expect(connectUrl("https://evil.example")).toBe("/api/ai/connect?return_to=%2Fprojects");
+  });
+});
+
+describe("parseEvents", () => {
+  it("returns complete events and keeps the unfinished rest", () => {
+    const first = parseEvents('data: {"type":"delta","text":"Hel"}\n\ndata: {"type":"del');
+    expect(first.events).toEqual([{ type: "delta", text: "Hel" }]);
+    expect(parseEvents(first.rest + 'ta","text":"lo"}\n\n').events).toEqual([{ type: "delta", text: "lo" }]);
+    expect(parseEvents("data: nope\n\n").events).toEqual([]);
+  });
+});
+
+describe("problemDetail", () => {
+  it("uses the server's sentence when there is one", () => {
+    expect(problemDetail({ detail: "Connect your Masih Awam account to use the assistant." })).toBe(
+      "Connect your Masih Awam account to use the assistant.",
+    );
+    expect(problemDetail("garbage")).toBe("The assistant is not available right now.");
+  });
+});
+
+describe("assistant focus", () => {
+  it("offers UI/UX projects only, and reads a saved conversation's focus", async () => {
+    const { focusOf, projectsForMode } = await import("../../src/domain/assistant");
+    const projects = [
+      { id: "a", name: "Cafe", kind: "uiux" },
+      { id: "b", name: "Orders DB", kind: "database" },
+    ];
+    expect(projectsForMode("uiux", projects).map((p) => p.id)).toEqual(["a"]);
+    expect(
+      focusOf({ id: "c1", title: "t", context: { mode: "uiux", project: { id: "a", name: "Cafe" } } }),
+    ).toEqual({ mode: "uiux", project: { id: "a", name: "Cafe" } });
+    expect(focusOf({ id: "c2", title: "t", context: null })).toBeNull();
+    expect(focusOf({ id: "c3", title: "t", context: { mode: "retired", project: { id: "a", name: "x" } } })).toBeNull();
+  });
+});
