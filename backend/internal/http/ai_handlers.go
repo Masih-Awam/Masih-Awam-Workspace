@@ -1,0 +1,435 @@
+package httpapi
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/security"
+)
+
+// NexusLinkStore persists each Workspace user's link to their Masih Awam (Nexus) account.
+type NexusLinkStore interface {
+	NexusLinkByUser(ctx context.Context, userID string) (*domain.NexusLink, error)
+	SaveNexusLink(ctx context.Context, l *domain.NexusLink) error
+	DeleteNexusLink(ctx context.Context, userID string) error
+}
+
+const (
+	aiTxCookie = "mawam_ai_tx"
+	aiTxPath   = "/api/ai"
+	aiTxTTL    = 10 * time.Minute
+	// chatApp is the Workspace's context in the Nexus chatbot.
+	chatApp = "workspace"
+	// refreshMargin refreshes an access token a little before it expires.
+	refreshMargin = 30 * time.Second
+	maxChatBody   = 16 * 1024
+)
+
+var (
+	errNotConnected = errors.New("assistant not connected")
+	errNoAssistant  = errors.New("assistant not configured")
+)
+
+// assistant is the Workspace side of the Nexus chatbot. Each user links their own Masih Awam account; the tokens
+// stay on this server, sealed, and the browser only ever talks to the Workspace.
+type assistant struct {
+	client *nexus.Client
+	links  NexusLinkStore
+	sealer *nexus.Sealer
+	now    func() time.Time
+	// One refresh at a time per user: Nexus rotates refresh tokens and treats a reused one as stolen.
+	locks sync.Map
+}
+
+func newAssistant(client *nexus.Client, links NexusLinkStore, secret string) (*assistant, error) {
+	sealer, err := nexus.NewSealer(secret)
+	if err != nil {
+		return nil, err
+	}
+	return &assistant{client: client, links: links, sealer: sealer, now: time.Now}, nil
+}
+
+func (a *assistant) lock(userID string) func() {
+	m, _ := a.locks.LoadOrStore(userID, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+func (a *assistant) save(ctx context.Context, userID string, who nexus.Identity, t nexus.Tokens) error {
+	access, err := a.sealer.Seal(t.Access)
+	if err != nil {
+		return err
+	}
+	refresh, err := a.sealer.Seal(t.Refresh)
+	if err != nil {
+		return err
+	}
+	return a.links.SaveNexusLink(ctx, &domain.NexusLink{
+		UserID: userID, Subject: who.Subject, Email: who.Email,
+		AccessSealed: access, RefreshSealed: refresh, AccessExpiresAt: t.Expiry,
+	})
+}
+
+// access returns a usable access token for the user, refreshing it when it is (about to be) expired or when force
+// is set. A link Nexus no longer accepts is forgotten, so the person is asked to connect again.
+func (a *assistant) access(ctx context.Context, userID string, force bool) (string, error) {
+	unlock := a.lock(userID)
+	defer unlock()
+	link, err := a.links.NexusLinkByUser(ctx, userID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return "", errNotConnected
+	}
+	if err != nil {
+		return "", err
+	}
+	if !force && link.AccessExpiresAt.After(a.now().Add(refreshMargin)) {
+		if token, err := a.sealer.Open(link.AccessSealed); err == nil {
+			return token, nil
+		}
+	}
+	refresh, err := a.sealer.Open(link.RefreshSealed)
+	if err != nil {
+		_ = a.links.DeleteNexusLink(ctx, userID)
+		return "", errNotConnected
+	}
+	t, err := a.client.Refresh(ctx, refresh)
+	if errors.Is(err, nexus.ErrUnauthorized) {
+		_ = a.links.DeleteNexusLink(ctx, userID)
+		return "", errNotConnected
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := a.save(ctx, userID, nexus.Identity{Subject: link.Subject, Email: link.Email}, t); err != nil {
+		return "", err
+	}
+	return t.Access, nil
+}
+
+// call makes a Nexus API request as the user, retrying once with a fresh token if Nexus says the token is no good.
+func (a *assistant) call(ctx context.Context, userID, method, path string, body []byte) (*http.Response, error) {
+	for attempt := 0; ; attempt++ {
+		token, err := a.access(ctx, userID, attempt > 0)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := a.client.Call(ctx, method, path, token, body)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusUnauthorized || attempt > 0 {
+			return resp, nil
+		}
+		_ = resp.Body.Close()
+	}
+}
+
+// aiTx is the pending link, sealed into a short-lived cookie so the server keeps no state for it.
+type aiTx struct {
+	State    string    `json:"state"`
+	Nonce    string    `json:"nonce"`
+	Verifier string    `json:"verifier"`
+	ReturnTo string    `json:"returnTo"`
+	Expires  time.Time `json:"exp"`
+}
+
+// safeReturnPath only allows a path on this server, so the callback can never redirect elsewhere.
+func safeReturnPath(raw string) string {
+	if len(raw) > 512 || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.ContainsAny(raw, "\\\r\n") {
+		return "/projects"
+	}
+	if u, err := url.Parse(raw); err != nil || u.Host != "" || u.Scheme != "" {
+		return "/projects"
+	}
+	return raw
+}
+
+func (s *server) requireAssistant(c *fiber.Ctx) (*domain.User, bool, error) {
+	user, ok, err := s.requireUser(c)
+	if !ok {
+		return nil, false, err
+	}
+	if s.ai == nil {
+		return nil, false, assistantProblem(c, errNoAssistant)
+	}
+	return user, true, nil
+}
+
+func assistantProblem(c *fiber.Ctx, err error) error {
+	switch {
+	case errors.Is(err, errNoAssistant):
+		return writeProblem(c, fiber.StatusServiceUnavailable, "assistant_not_configured", "The Masih Awam assistant is not set up on this Workspace.")
+	case errors.Is(err, errNotConnected):
+		return writeProblem(c, fiber.StatusConflict, "assistant_not_connected", "Connect your Masih Awam account to use the assistant.")
+	case errors.Is(err, nexus.ErrUnavailable), errors.Is(err, nexus.ErrUnauthorized):
+		slog.Warn("nexus request failed", "err", err)
+		return writeProblem(c, fiber.StatusBadGateway, "assistant_unavailable", "Masih Awam is not reachable right now. Try again later.")
+	default:
+		return err
+	}
+}
+
+// aiStatus tells the app whether the assistant is set up and whether this user has connected their account.
+func (s *server) aiStatus(c *fiber.Ctx) error {
+	user, ok, err := s.requireUser(c)
+	if !ok {
+		return err
+	}
+	if s.ai == nil {
+		return c.JSON(fiber.Map{"configured": false, "connected": false})
+	}
+	link, err := s.ai.links.NexusLinkByUser(c.UserContext(), user.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return c.JSON(fiber.Map{"configured": true, "connected": false})
+	}
+	if err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"configured": true, "connected": true, "email": link.Email})
+}
+
+// aiConnect starts linking: it sends the browser to the Masih Awam sign-in (code + PKCE, state, nonce).
+func (s *server) aiConnect(c *fiber.Ctx) error {
+	if _, ok, err := s.requireAssistant(c); !ok {
+		return err
+	}
+	state, err := security.RandomToken(24)
+	if err != nil {
+		return err
+	}
+	nonce, err := security.RandomToken(24)
+	if err != nil {
+		return err
+	}
+	verifier, err := security.RandomToken(32)
+	if err != nil {
+		return err
+	}
+	tx := aiTx{State: state, Nonce: nonce, Verifier: verifier, ReturnTo: safeReturnPath(c.Query("return_to")), Expires: s.ai.now().Add(aiTxTTL)}
+	raw, _ := json.Marshal(tx)
+	sealed, err := s.ai.sealer.Seal(string(raw))
+	if err != nil {
+		return err
+	}
+	c.Cookie(&fiber.Cookie{
+		Name: aiTxCookie, Value: sealed, Path: aiTxPath, Expires: tx.Expires,
+		HTTPOnly: true, Secure: s.opt.SecureCookies, SameSite: "Lax",
+	})
+	sum := sha256.Sum256([]byte(verifier))
+	return c.Redirect(s.ai.client.AuthorizeURL(state, nonce, base64.RawURLEncoding.EncodeToString(sum[:])), fiber.StatusSeeOther)
+}
+
+// aiCallback finishes linking: it checks the state, redeems the code server-side and stores the sealed tokens.
+func (s *server) aiCallback(c *fiber.Ctx) error {
+	user, ok, err := s.requireAssistant(c)
+	if !ok {
+		return err
+	}
+	raw, openErr := s.ai.sealer.Open(c.Cookies(aiTxCookie))
+	s.clearCookie(c, aiTxCookie, aiTxPath)
+	var tx aiTx
+	if openErr != nil || json.Unmarshal([]byte(raw), &tx) != nil || s.ai.now().After(tx.Expires) ||
+		!security.EqualHashes(security.HashToken(tx.State), security.HashToken(c.Query("state"))) {
+		return writeProblem(c, fiber.StatusBadRequest, "link_expired", "This connection attempt has expired. Start again from the Workspace.")
+	}
+	code := c.Query("code")
+	if code == "" {
+		// The person cancelled at Masih Awam: go back without a link.
+		return c.Redirect(tx.ReturnTo, fiber.StatusSeeOther)
+	}
+	ctx := c.UserContext()
+	tokens, who, err := s.ai.client.Exchange(ctx, code, tx.Verifier, tx.Nonce)
+	if err != nil {
+		if errors.Is(err, nexus.ErrIDToken) || errors.Is(err, nexus.ErrUnauthorized) {
+			slog.Warn("nexus link refused", "err", err)
+			return writeProblem(c, fiber.StatusBadGateway, "link_failed", "The connection could not be completed. Start again from the Workspace.")
+		}
+		return assistantProblem(c, err)
+	}
+	if err := s.ai.save(ctx, user.ID, who, tokens); err != nil {
+		return err
+	}
+	return c.Redirect(tx.ReturnTo, fiber.StatusSeeOther)
+}
+
+// aiDisconnect revokes the link at Nexus (best effort) and forgets it here.
+func (s *server) aiDisconnect(c *fiber.Ctx) error {
+	user, ok, err := s.requireAssistant(c)
+	if !ok {
+		return err
+	}
+	ctx := c.UserContext()
+	if link, err := s.ai.links.NexusLinkByUser(ctx, user.ID); err == nil {
+		if refresh, err := s.ai.sealer.Open(link.RefreshSealed); err == nil {
+			if err := s.ai.client.Revoke(ctx, refresh); err != nil {
+				slog.Warn("revoking the nexus link failed", "err", err)
+			}
+		}
+	}
+	if err := s.ai.links.DeleteNexusLink(ctx, user.ID); err != nil {
+		return err
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// relay copies a Nexus JSON answer (or its RFC 9457 problem) back to the browser.
+func relay(c *fiber.Ctx, resp *http.Response) error {
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return assistantProblem(c, nexus.ErrUnavailable)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		c.Set("Content-Type", ct)
+	}
+	return c.Status(resp.StatusCode).Send(body)
+}
+
+func (s *server) aiConversations(c *fiber.Ctx) error {
+	user, ok, err := s.requireAssistant(c)
+	if !ok {
+		return err
+	}
+	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodGet, "/api/chat/conversations?app="+chatApp, nil)
+	if err != nil {
+		return assistantProblem(c, err)
+	}
+	return relay(c, resp)
+}
+
+func validConversationID(id string) bool {
+	_, err := uuid.Parse(id)
+	return err == nil && len(id) == 36
+}
+
+func (s *server) aiConversation(c *fiber.Ctx) error {
+	user, ok, err := s.requireAssistant(c)
+	if !ok {
+		return err
+	}
+	id := c.Params("id")
+	if !validConversationID(id) {
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Conversation not found.")
+	}
+	method := http.MethodGet
+	if c.Method() == fiber.MethodDelete {
+		method = http.MethodDelete
+	}
+	resp, err := s.ai.call(c.UserContext(), user.ID, method, "/api/chat/conversations/"+id, nil)
+	if err != nil {
+		return assistantProblem(c, err)
+	}
+	if resp.StatusCode == http.StatusNoContent {
+		_ = resp.Body.Close()
+		return c.SendStatus(fiber.StatusNoContent)
+	}
+	return relay(c, resp)
+}
+
+// aiMessage sends the person's message to Nexus as the Workspace app and streams the reply (server-sent events)
+// straight through to the browser.
+func (s *server) aiMessage(c *fiber.Ctx) error {
+	user, ok, err := s.requireAssistant(c)
+	if !ok {
+		return err
+	}
+	if len(c.Body()) > maxChatBody {
+		return writeProblem(c, fiber.StatusRequestEntityTooLarge, "payload_too_large", "The message is too long.")
+	}
+	var in struct {
+		ConversationID string `json:"conversation_id"`
+		Content        string `json:"content"`
+		// Mode and project are what the chat is about (chosen on the assistant's start screen).
+		Mode      string `json:"mode"`
+		ProjectID string `json:"project_id"`
+	}
+	if err := json.Unmarshal(c.Body(), &in); err != nil || strings.TrimSpace(in.Content) == "" ||
+		(in.ConversationID != "" && !validConversationID(in.ConversationID)) {
+		return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Write a message first.")
+	}
+	out := map[string]any{"app": chatApp, "content": in.Content}
+	if in.ConversationID != "" {
+		out["conversation_id"] = in.ConversationID
+	}
+	if in.Mode != "" || in.ProjectID != "" {
+		if _, ok := projectKindForMode[in.Mode]; !ok || !domain.ValidProjectID(in.ProjectID) {
+			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Choose what to do and a project first.")
+		}
+		if ok, err := s.requireProjects(c); !ok {
+			return err
+		}
+		project, err := s.opt.Projects.ProjectByID(c.UserContext(), in.ProjectID)
+		if errors.Is(err, domain.ErrNotFound) {
+			return writeProblem(c, fiber.StatusNotFound, "not_found", "Project not found.")
+		}
+		if err != nil {
+			return err
+		}
+		snapshot, err := snapshotFor(project, in.Mode)
+		if errors.Is(err, errWrongProjectKind) {
+			return writeProblem(c, fiber.StatusUnprocessableEntity, "wrong_project", "That project is not a UI/UX project.")
+		}
+		if err != nil {
+			return err
+		}
+		// The screens go with every message (always current); mode and project only start a conversation.
+		out["snapshot"] = snapshot
+		if in.ConversationID == "" {
+			out["mode"] = in.Mode
+			out["project"] = map[string]string{"id": project.ID, "name": project.Name}
+		}
+	}
+	payload, _ := json.Marshal(out)
+
+	// The stream outlives this handler (fasthttp writes it afterwards), so it gets its own deadline.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	resp, err := s.ai.call(ctx, user.ID, http.MethodPost, "/api/chat/messages", payload)
+	if err != nil {
+		cancel()
+		return assistantProblem(c, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		cancel()
+		return relay(c, resp)
+	}
+	c.Set("Content-Type", "text/event-stream; charset=utf-8")
+	c.Set("Cache-Control", "no-store")
+	c.Set("X-Accel-Buffering", "no")
+	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
+		defer cancel()
+		defer func() { _ = resp.Body.Close() }()
+		buf := make([]byte, 4096)
+		for {
+			n, readErr := resp.Body.Read(buf)
+			if n > 0 {
+				if _, err := w.Write(buf[:n]); err != nil {
+					return
+				}
+				if err := w.Flush(); err != nil {
+					return // the browser went away: closing the body stops the reply at Nexus too
+				}
+			}
+			if readErr != nil {
+				return
+			}
+		}
+	})
+	return nil
+}

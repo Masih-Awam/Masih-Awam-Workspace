@@ -1,0 +1,416 @@
+package httpapi_test
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
+)
+
+const nexusSecret = "workspace-client-secret-0123456789abcdef"
+
+// fakeNexus answers like Masih Awam Nexus: OIDC token endpoint with rotating refresh tokens, JWKS, userinfo,
+// revocation, and the chat API behind Bearer tokens.
+type fakeNexus struct {
+	srv *httptest.Server
+	key *rsa.PrivateKey
+
+	mu       sync.Mutex
+	nonce    string
+	access   string
+	refresh  string
+	n        int
+	revoked  []string
+	lastChat map[string]any
+	refusing bool
+}
+
+func newFakeNexus(t *testing.T) *fakeNexus {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeNexus{key: key}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/oidc/jwks", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "k1", Algorithm: "RS256", Use: "sig"}}})
+	})
+	mux.HandleFunc("/oidc/token", f.token)
+	mux.HandleFunc("/oidc/token/revocation", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		f.mu.Lock()
+		f.revoked = append(f.revoked, r.Form.Get("token"))
+		f.mu.Unlock()
+	})
+	mux.HandleFunc("/oidc/me", func(w http.ResponseWriter, r *http.Request) {
+		if !f.authorized(r) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"sub": "nexus-sub", "email": "dev@masihawam.com"})
+	})
+	mux.HandleFunc("/api/chat/conversations", func(w http.ResponseWriter, r *http.Request) {
+		if !f.authorized(r) || r.URL.Query().Get("app") != "workspace" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `[{"id":"11111111-1111-4111-8111-111111111111","app":"workspace","title":"Hi"}]`)
+	})
+	mux.HandleFunc("/api/chat/messages", func(w http.ResponseWriter, r *http.Request) {
+		if !f.authorized(r) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		f.lastChat = body
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		for _, e := range []string{`{"type":"start"}`, `{"type":"delta","text":"Hel"}`, `{"type":"delta","text":"lo"}`, `{"type":"done"}`} {
+			_, _ = io.WriteString(w, "data: "+e+"\n\n")
+			w.(http.Flusher).Flush()
+		}
+	})
+	f.srv = httptest.NewServer(mux)
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeNexus) authorized(r *http.Request) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.access != "" && r.Header.Get("Authorization") == "Bearer "+f.access
+}
+
+func (f *fakeNexus) issue(w http.ResponseWriter, idToken string) {
+	f.n++
+	f.access = "access-" + string(rune('0'+f.n))
+	f.refresh = "refresh-" + string(rune('0'+f.n))
+	out := map[string]any{"access_token": f.access, "refresh_token": f.refresh, "expires_in": 600}
+	if idToken != "" {
+		out["id_token"] = idToken
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (f *fakeNexus) token(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id, pw, ok := r.BasicAuth(); !ok || id != "workspace" || pw != url.QueryEscape(nexusSecret) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	_ = r.ParseForm()
+	switch r.Form.Get("grant_type") {
+	case "authorization_code":
+		if r.Form.Get("code") != "good-code" || r.Form.Get("code_verifier") == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: f.key, KeyID: "k1"}}, nil)
+		idToken, _ := jwt.Signed(signer).Claims(map[string]any{
+			"iss": f.srv.URL + "/oidc", "aud": "workspace", "sub": "nexus-sub", "nonce": f.nonce,
+			"exp": time.Now().Add(time.Minute).Unix(), "iat": time.Now().Unix(),
+		}).Serialize()
+		f.issue(w, idToken)
+	case "refresh_token":
+		if f.refusing || r.Form.Get("refresh_token") != f.refresh {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
+			return
+		}
+		f.issue(w, "")
+	default:
+		w.WriteHeader(http.StatusBadRequest)
+	}
+}
+
+func newAIEnvWithLinks(t *testing.T) (*env, *fakeNexus) {
+	t.Helper()
+	f := newFakeNexus(t)
+	client := nexus.New(nexus.Config{
+		PublicURL: f.srv.URL, ClientID: "workspace", ClientSecret: nexusSecret, RedirectURI: issuer + "/api/ai/callback",
+	})
+	return newEnv(t, httpapi.Options{Nexus: client, NexusSecret: nexusSecret}), f
+}
+
+// connect runs the link flow up to the callback, returning the callback response.
+func connect(t *testing.T, e *env, f *fakeNexus, returnTo string) *http.Response {
+	t.Helper()
+	r := e.do("GET", "/api/ai/connect?return_to="+url.QueryEscape(returnTo), nil, nil)
+	if r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("connect: %d %s", r.StatusCode, readBody(r))
+	}
+	auth := location(t, r)
+	if !strings.HasPrefix(auth.String(), f.srv.URL+"/oidc/auth?") || auth.Query().Get("prompt") != "consent" ||
+		!strings.Contains(auth.Query().Get("scope"), "offline_access") || auth.Query().Get("code_challenge_method") != "S256" {
+		t.Fatalf("authorize URL: %s", auth)
+	}
+	f.mu.Lock()
+	f.nonce = auth.Query().Get("nonce")
+	f.mu.Unlock()
+	return e.do("GET", "/api/ai/callback?code=good-code&state="+url.QueryEscape(auth.Query().Get("state")), nil, nil)
+}
+
+func status(t *testing.T, e *env) map[string]any {
+	t.Helper()
+	r := e.apiCall("GET", "/api/ai/status", "", nil)
+	var out map[string]any
+	_ = json.Unmarshal([]byte(readBody(r)), &out)
+	return out
+}
+
+func TestAssistantIsOffWithoutNexus(t *testing.T) {
+	e := newEnv(t, httpapi.Options{})
+	if r := e.apiCall("GET", "/api/ai/status", "", nil); r.StatusCode != 401 {
+		t.Fatalf("status without session: %d", r.StatusCode)
+	}
+	e.signedIn()
+	if got := status(t, e); got["configured"] != false {
+		t.Fatalf("status: %v", got)
+	}
+	if r := e.do("GET", "/api/ai/connect", nil, nil); r.StatusCode != 503 {
+		t.Fatalf("connect without nexus: %d", r.StatusCode)
+	}
+}
+
+func TestLinkChatRefreshAndDisconnect(t *testing.T) {
+	e, f := newAIEnvWithLinks(t)
+	e.signedIn()
+	if got := status(t, e); got["configured"] != true || got["connected"] != false {
+		t.Fatalf("status before: %v", got)
+	}
+
+	r := connect(t, e, f, "/projects/p1")
+	if r.StatusCode != http.StatusSeeOther || location(t, r).String() != "/projects/p1" {
+		t.Fatalf("callback: %d %v", r.StatusCode, r.Header.Get("Location"))
+	}
+	if got := status(t, e); got["connected"] != true || got["email"] != "dev@masihawam.com" {
+		t.Fatalf("status after: %v", got)
+	}
+	links := e.repo
+	link, err := links.NexusLinkByUser(context.Background(), e.userID())
+	if err != nil || strings.Contains(link.AccessSealed, "access-") || strings.Contains(link.RefreshSealed, "refresh-") {
+		t.Fatalf("tokens must be sealed at rest: %+v %v", link, err)
+	}
+
+	list := e.apiCall("GET", "/api/ai/conversations", "", nil)
+	if body := readBody(list); list.StatusCode != 200 || !strings.Contains(body, `"title":"Hi"`) {
+		t.Fatalf("conversations: %d %s", list.StatusCode, body)
+	}
+
+	msg := e.apiCall("POST", "/api/ai/messages", `{"content":"Explain an index"}`, map[string]string{"Origin": issuer})
+	body := readBody(msg)
+	if msg.StatusCode != 200 || !strings.HasPrefix(msg.Header.Get("Content-Type"), "text/event-stream") ||
+		!strings.Contains(body, `"text":"Hel"`) || !strings.Contains(body, `"type":"done"`) {
+		t.Fatalf("message stream: %d %q", msg.StatusCode, body)
+	}
+	if f.lastChat["app"] != "workspace" || f.lastChat["content"] != "Explain an index" {
+		t.Fatalf("nexus got %v", f.lastChat)
+	}
+
+	// An expired access token is refreshed (and the rotated refresh token stored) before the call.
+	link.AccessExpiresAt = time.Now().Add(-time.Minute)
+	if err := links.SaveNexusLink(context.Background(), link); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.apiCall("GET", "/api/ai/conversations", "", nil); r.StatusCode != 200 {
+		t.Fatalf("after expiry: %d %s", r.StatusCode, readBody(r))
+	}
+	if f.n != 2 {
+		t.Fatalf("expected one refresh, token issues = %d", f.n)
+	}
+
+	if r := e.apiCall("POST", "/api/ai/disconnect", "{}", map[string]string{"Origin": issuer}); r.StatusCode != 204 {
+		t.Fatalf("disconnect: %d", r.StatusCode)
+	}
+	if len(f.revoked) != 1 || f.revoked[0] != "refresh-2" {
+		t.Fatalf("revoked %v", f.revoked)
+	}
+	if got := status(t, e); got["connected"] != false {
+		t.Fatalf("status after disconnect: %v", got)
+	}
+	if r := e.apiCall("GET", "/api/ai/conversations", "", nil); r.StatusCode != 409 {
+		t.Fatalf("chat after disconnect: %d", r.StatusCode)
+	}
+}
+
+func TestARevokedLinkAsksToConnectAgain(t *testing.T) {
+	e, f := newAIEnvWithLinks(t)
+	e.signedIn()
+	connect(t, e, f, "/projects")
+	link, _ := e.repo.NexusLinkByUser(context.Background(), e.userID())
+	link.AccessExpiresAt = time.Now().Add(-time.Minute)
+	_ = e.repo.SaveNexusLink(context.Background(), link)
+	f.mu.Lock()
+	f.refusing = true
+	f.mu.Unlock()
+
+	r := e.apiCall("GET", "/api/ai/conversations", "", nil)
+	if body := readBody(r); r.StatusCode != 409 || !strings.Contains(body, "assistant_not_connected") {
+		t.Fatalf("revoked link: %d %s", r.StatusCode, body)
+	}
+	if got := status(t, e); got["connected"] != false {
+		t.Fatalf("a refused link must be forgotten: %v", got)
+	}
+}
+
+func TestLinkFlowRefusesForgeriesAndOffSiteReturns(t *testing.T) {
+	e, f := newAIEnvWithLinks(t)
+	e.signedIn()
+
+	e.do("GET", "/api/ai/connect?return_to="+url.QueryEscape("//evil.example/x"), nil, nil)
+	if bad := e.do("GET", "/api/ai/callback?code=good-code&state=forged", nil, nil); bad.StatusCode != 400 {
+		t.Fatalf("forged state: %d", bad.StatusCode)
+	}
+	// The failed attempt consumed the pending link; start again and finish it.
+	r := e.do("GET", "/api/ai/connect?return_to="+url.QueryEscape("//evil.example/x"), nil, nil)
+	auth := location(t, r)
+	state := auth.Query().Get("state")
+	f.mu.Lock()
+	f.nonce = auth.Query().Get("nonce")
+	f.mu.Unlock()
+	done := e.do("GET", "/api/ai/callback?code=good-code&state="+url.QueryEscape(state), nil, nil)
+	if done.StatusCode != http.StatusSeeOther || location(t, done).String() != "/projects" {
+		t.Fatalf("off-site return_to must land on /projects: %d %s", done.StatusCode, done.Header.Get("Location"))
+	}
+
+	for _, hdr := range []map[string]string{{"Origin": "https://evil.example"}, {"Sec-Fetch-Site": "cross-site"}} {
+		if r := e.apiCall("POST", "/api/ai/messages", `{"content":"hi"}`, hdr); r.StatusCode != 403 {
+			t.Fatalf("cross-site message %v: %d", hdr, r.StatusCode)
+		}
+	}
+	if r := e.apiCall("POST", "/api/ai/messages", `{"content":"   "}`, map[string]string{"Origin": issuer}); r.StatusCode != 422 {
+		t.Fatalf("empty message: %d", r.StatusCode)
+	}
+	if r := e.apiCall("GET", "/api/ai/conversations/not-an-id", "", nil); r.StatusCode != 404 {
+		t.Fatalf("bad id: %d", r.StatusCode)
+	}
+}
+
+func TestNexusSettingsAreValidated(t *testing.T) {
+	t.Setenv("NEXUS_URL", "http://localhost:8790")
+	t.Setenv("NEXUS_CLIENT_SECRET", "short")
+	if _, err := config.Load(); err == nil {
+		t.Fatal("a short NEXUS_CLIENT_SECRET was accepted")
+	}
+	t.Setenv("NEXUS_CLIENT_SECRET", nexusSecret)
+	t.Setenv("NEXUS_INTERNAL_URL", "ftp://nexus")
+	if _, err := config.Load(); err == nil {
+		t.Fatal("a non-http NEXUS_INTERNAL_URL was accepted")
+	}
+	t.Setenv("NEXUS_INTERNAL_URL", "http://nexus:8790")
+	c, err := config.Load()
+	if err != nil || c.NexusClientID != "workspace" || c.NexusInternalURL != "http://nexus:8790" {
+		t.Fatalf("config: %+v %v", c, err)
+	}
+}
+
+func (e *env) userID() string {
+	e.t.Helper()
+	u, err := e.repo.UserByEmail(context.Background(), configEmail)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return u.ID
+}
+
+func seedProject(t *testing.T, e *env, id, kind, data string) {
+	t.Helper()
+	if err := e.repo.CreateProject(context.Background(), &domain.Project{ID: id, Name: "Cafe " + id, Kind: kind, StackID: "html", Data: data}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUIUXMessageCarriesTheProjectScreens(t *testing.T) {
+	e, f := newAIEnvWithLinks(t)
+	e.signedIn()
+	connect(t, e, f, "/projects")
+	seedProject(t, e, "cafe1", "uiux", `{"elements":[{"kind":"screen","name":"Home","route":"/","html":"<h1>Cafe</h1>"},{"kind":"entity","name":"Ignored"},{"kind":"screen","name":"Menu","route":"/menu","html":"<ul></ul>"}]}`)
+	seedProject(t, e, "db1", "database", `{"elements":[]}`)
+	origin := map[string]string{"Origin": issuer}
+
+	r := e.apiCall("POST", "/api/ai/messages", `{"content":"Review my hero","mode":"uiux","project_id":"cafe1"}`, origin)
+	if body := readBody(r); r.StatusCode != 200 {
+		t.Fatalf("uiux message: %d %s", r.StatusCode, body)
+	}
+	f.mu.Lock()
+	sent := f.lastChat
+	f.mu.Unlock()
+	if sent["mode"] != "uiux" {
+		t.Fatalf("mode not forwarded: %v", sent)
+	}
+	project, _ := sent["project"].(map[string]any)
+	snapshot, _ := sent["snapshot"].(map[string]any)
+	screens, _ := snapshot["screens"].([]any)
+	if project["id"] != "cafe1" || snapshot["name"] != "Cafe cafe1" || len(screens) != 2 {
+		t.Fatalf("project/snapshot: %v %v", project, snapshot)
+	}
+	if first, _ := screens[0].(map[string]any); first["html"] != "<h1>Cafe</h1>" || first["route"] != "/" {
+		t.Fatalf("first screen: %v", screens[0])
+	}
+
+	// A follow-up in the same conversation sends fresh screens but not the mode again.
+	r = e.apiCall("POST", "/api/ai/messages", `{"content":"And spacing?","conversation_id":"11111111-1111-4111-8111-111111111111","mode":"uiux","project_id":"cafe1"}`, origin)
+	readBody(r)
+	f.mu.Lock()
+	sent = f.lastChat
+	f.mu.Unlock()
+	if _, has := sent["mode"]; has || sent["snapshot"] == nil {
+		t.Fatalf("follow-up should carry only the snapshot: %v", sent)
+	}
+
+	for body, want := range map[string]int{
+		`{"content":"hi","mode":"uiux","project_id":"db1"}`:      422,
+		`{"content":"hi","mode":"uiux","project_id":"missing1"}`: 404,
+		`{"content":"hi","mode":"other","project_id":"cafe1"}`:   422,
+		`{"content":"hi","mode":"uiux"}`:                         422,
+	} {
+		if r := e.apiCall("POST", "/api/ai/messages", body, origin); r.StatusCode != want {
+			t.Errorf("%s: %d, want %d", body, r.StatusCode, want)
+		}
+	}
+}
+
+func TestSnapshotHTMLIsCapped(t *testing.T) {
+	e, f := newAIEnvWithLinks(t)
+	e.signedIn()
+	connect(t, e, f, "/projects")
+	big := strings.Repeat("é", 40_000) // 80 KB of two-byte characters
+	data, _ := json.Marshal(map[string]any{"elements": []map[string]string{
+		{"kind": "screen", "name": "A", "route": "/", "html": big},
+		{"kind": "screen", "name": "B", "route": "/b", "html": "<p>b</p>"},
+	}})
+	seedProject(t, e, "big1", "uiux", string(data))
+	r := e.apiCall("POST", "/api/ai/messages", `{"content":"hi","mode":"uiux","project_id":"big1"}`, map[string]string{"Origin": issuer})
+	readBody(r)
+	f.mu.Lock()
+	screens := f.lastChat["snapshot"].(map[string]any)["screens"].([]any)
+	f.mu.Unlock()
+	a := screens[0].(map[string]any)["html"].(string)
+	b := screens[1].(map[string]any)["html"].(string)
+	// The short screen is sent whole; the long one gets the rest of the budget.
+	if len(a)+len(b) > 60_000 || !utf8.ValidString(a) || b != "<p>b</p>" || len(a) < 59_000 {
+		t.Fatalf("cap: first %d bytes (valid %v), second %q", len(a), utf8.ValidString(a), b)
+	}
+}

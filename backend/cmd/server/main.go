@@ -13,6 +13,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/security"
@@ -77,6 +78,15 @@ func run() error {
 		slog.Info("migrated projects from database to files", "count", migrated, "dir", cfg.ProjectsDir)
 	}
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
+	var assistant *nexus.Client
+	if cfg.NexusURL != "" {
+		assistant = nexus.New(nexus.Config{
+			PublicURL: cfg.NexusURL, InternalURL: cfg.NexusInternalURL,
+			ClientID: cfg.NexusClientID, ClientSecret: cfg.NexusClientSecret,
+			RedirectURI: cfg.Issuer + "/api/ai/callback",
+		})
+		slog.Info("the Masih Awam assistant is on", "nexus", cfg.NexusURL)
+	}
 	app := httpapi.New(svc, httpapi.Options{
 		SecureCookies: cfg.SecureCookies(),
 		WebDir:        cfg.WebDir,
@@ -85,6 +95,9 @@ func run() error {
 		Migrations:    repo,
 		QueryHistory:  repo,
 		ProjectsDir:   cfg.ProjectsDir,
+		Nexus:         assistant,
+		NexusLinks:    repo,
+		NexusSecret:   cfg.NexusClientSecret,
 	})
 
 	go purgeLoop(ctx, repo)
