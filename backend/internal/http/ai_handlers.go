@@ -389,8 +389,18 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 	if in.ConversationID != "" {
 		out["conversation_id"] = in.ConversationID
 	}
-	if in.Mode != "" || in.ProjectID != "" {
-		if _, ok := projectKindForMode[in.Mode]; !ok || !domain.ValidProjectID(in.ProjectID) {
+	if in.Mode != "" {
+		if _, ok := projectKindForMode[in.Mode]; !ok {
+			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Choose what to do first.")
+		}
+		if in.Mode == modeUIUX && in.ProjectID == "" {
+			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Choose what to do and a project first.")
+		}
+	} else if in.ProjectID != "" {
+		return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Choose what to do and a project first.")
+	}
+	if in.ProjectID != "" {
+		if !domain.ValidProjectID(in.ProjectID) {
 			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Choose what to do and a project first.")
 		}
 		if ok, err := s.requireProjects(c); !ok {
@@ -416,6 +426,8 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 			out["mode"] = in.Mode
 			out["project"] = map[string]string{"id": project.ID, "name": project.Name}
 		}
+	} else if in.Mode != "" && in.ConversationID == "" {
+		out["mode"] = in.Mode
 	}
 	payload, _ := json.Marshal(out)
 

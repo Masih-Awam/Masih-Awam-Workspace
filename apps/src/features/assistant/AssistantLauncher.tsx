@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useLocation } from "react-router-dom";
 import {
   Check,
@@ -13,12 +13,16 @@ import {
   Loader2,
   MessageCircle,
   MessageSquarePlus,
+  Plus,
+  Search,
   SendHorizontal,
+  Sparkles,
   Square,
   Trash2,
   Unlink,
   X,
 } from "lucide-react";
+import { saveConnection } from "@/adapters/data-api";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -28,15 +32,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  activeProjectIdFromPath,
   ASSISTANT_MODES,
   canApprove,
   connectUrl,
   displayText,
+  filterProjectsForPicker,
   focusOf,
-  projectsForMode,
   SPEC_PHASES,
   specMarkdown,
   type AssistantMessage,
@@ -46,6 +52,10 @@ import {
 import { cn } from "@/lib/utils";
 import { useAssistantStore } from "@/store/assistant-store";
 import { useProjectsStore } from "@/store/projects-store";
+
+const NewProjectWizard = lazy(() =>
+  import("@/features/projects/NewProjectWizard").then((module) => ({ default: module.NewProjectWizard })),
+);
 
 /** Message text is plain text, never HTML, so a reply cannot inject markup. */
 function Bubble({ role, content, pending }: { role: AssistantMessage["role"]; content: string; pending?: boolean }) {
@@ -87,64 +97,179 @@ function ModeIcon({ mode }: { mode: AssistantMode }) {
   return <Icon className="size-5 shrink-0 text-muted-foreground" />;
 }
 
-/** The start of every new chat: what to do, then which project. */
+/** The start of every new chat: implicit active project when compatible, or searchable picker / greenfield. */
 function StartScreen() {
+  const location = useLocation();
   const choose = useAssistantStore((s) => s.choose);
   const projects = useProjectsStore((s) => s.projects);
   const loadProjects = useProjectsStore((s) => s.load);
+  const createProject = useProjectsStore((s) => s.createProject);
   const [mode, setMode] = useState<AssistantMode | null>(null);
+  const [query, setQuery] = useState("");
+  const [wizardOpen, setWizardOpen] = useState(false);
 
   useEffect(() => {
     void loadProjects();
   }, [loadProjects]);
 
+  const activeId = activeProjectIdFromPath(location.pathname);
+  const activeProject = useMemo(
+    () => (activeId ? projects.find((p) => p.id === activeId) ?? null : null),
+    [activeId, projects],
+  );
+
   if (!mode) {
     return (
       <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
-        <p className="text-sm font-medium">What do you want to do?</p>
-        {ASSISTANT_MODES.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => setMode(m.id)}
-            className="flex items-center gap-3 rounded-lg border p-3 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-          >
-            <ModeIcon mode={m.id} />
-            <span className="grid flex-1 gap-0.5">
-              <span className="text-sm font-medium">{m.label}</span>
-              <span className="text-xs text-muted-foreground">{m.description}</span>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm font-medium">What do you want to do?</p>
+          {activeProject && (
+            <span className="max-w-[55%] truncate rounded-full border bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground">
+              Active: {activeProject.name}
             </span>
-            <ChevronRight className="size-4 text-muted-foreground" />
+          )}
+        </div>
+        {ASSISTANT_MODES.map((m) => {
+          const compatible = activeProject && (m.projectKind === null || activeProject.kind === m.projectKind);
+          return (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => {
+                if (compatible) {
+                  choose({ mode: m.id, project: { id: activeProject.id, name: activeProject.name } });
+                } else {
+                  setQuery("");
+                  setMode(m.id);
+                }
+              }}
+              className="flex items-center gap-3 rounded-lg border p-3 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+            >
+              <ModeIcon mode={m.id} />
+              <span className="grid flex-1 gap-0.5">
+                <span className="text-sm font-medium">{m.label}</span>
+                <span className="text-xs text-muted-foreground">
+                  {compatible ? `Uses ${activeProject.name}` : m.description}
+                </span>
+              </span>
+              <ChevronRight className="size-4 text-muted-foreground" />
+            </button>
+          );
+        })}
+        {activeProject ? (
+          <button
+            type="button"
+            onClick={() => {
+              setQuery("");
+              setMode("planner");
+            }}
+            className="w-fit text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          >
+            Pick another project or start from scratch
           </button>
-        ))}
-        <p className="text-xs text-muted-foreground">More kinds of help are coming.</p>
+        ) : (
+          <p className="text-xs text-muted-foreground">More kinds of help are coming.</p>
+        )}
       </div>
     );
   }
 
-  const options = projectsForMode(mode, projects);
+  const modeDef = ASSISTANT_MODES.find((m) => m.id === mode)!;
+  const { items, total, truncated } = filterProjectsForPicker(mode, projects, query);
+
   return (
     <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
       <button type="button" onClick={() => setMode(null)} className="flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
         <ChevronLeft className="size-3.5" /> Back
       </button>
-      <p className="text-sm font-medium">Pick a project</p>
-      {options.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          {mode === "uiux" ? "No UI/UX projects yet." : "No projects yet."} Create one from the Projects page first.
+
+      {!modeDef.requiresProject && (
+        <button
+          type="button"
+          onClick={() => choose({ mode, project: null })}
+          className="flex items-center gap-3 rounded-lg border border-dashed p-3 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+        >
+          <Sparkles className="size-4 shrink-0 text-muted-foreground" />
+          <span className="grid flex-1 gap-0.5">
+            <span className="text-sm font-medium">Start from scratch (new project)</span>
+            <span className="text-xs text-muted-foreground">Plan a brand-new project before creating it.</span>
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+        </button>
+      )}
+
+      <div className="grid gap-1.5">
+        <p className="text-sm font-medium">Pick a project</p>
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
+          <Input
+            aria-label="Search projects"
+            placeholder="Search projects..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="h-8 pl-8 text-sm"
+          />
+        </div>
+      </div>
+
+      {items.length === 0 ? (
+        <p className="py-2 text-xs text-muted-foreground">
+          {query.trim()
+            ? "No matching projects."
+            : mode === "uiux"
+              ? "No UI/UX projects yet."
+              : "No projects yet."}
         </p>
       ) : (
-        options.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            onClick={() => choose({ mode, project: { id: p.id, name: p.name } })}
-            className="flex items-center justify-between gap-2 rounded-lg border p-3 text-left text-sm hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-          >
-            <span className="truncate">{p.name}</span>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-          </button>
-        ))
+        <div className="grid gap-1.5">
+          <p className="text-[11px] font-medium text-muted-foreground">
+            {query.trim() ? "Matching projects" : "Recent projects"}
+          </p>
+          {items.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => choose({ mode, project: { id: p.id, name: p.name } })}
+              className="flex items-center justify-between gap-2 rounded-lg border p-2.5 text-left text-sm hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+            >
+              <span className="truncate">{p.name}</span>
+              <span className="flex shrink-0 items-center gap-1.5">
+                {activeProject?.id === p.id && (
+                  <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                    Current
+                  </span>
+                )}
+                <ChevronRight className="size-4 text-muted-foreground" />
+              </span>
+            </button>
+          ))}
+          {truncated && (
+            <p className="text-[11px] text-muted-foreground">
+              Showing {items.length} of {total} — type to narrow down.
+            </p>
+          )}
+        </div>
+      )}
+
+      <Button type="button" variant="outline" size="sm" className="mt-auto w-full justify-center" onClick={() => setWizardOpen(true)}>
+        <Plus className="size-3.5" /> Create new project
+      </Button>
+
+      {wizardOpen && (
+        <Suspense fallback={null}>
+          <NewProjectWizard
+            databaseProjects={projects.filter((p) => p.kind === "database")}
+            onClose={() => setWizardOpen(false)}
+            onCreate={async (input, password) => {
+              const result = await createProject(input);
+              if (!result.ok) return result.message;
+              if (input.database) await saveConnection(result.project.id, input.database, password);
+              setWizardOpen(false);
+              choose({ mode, project: { id: result.project.id, name: result.project.name } });
+              return null;
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );
@@ -323,7 +448,7 @@ function PlannerChat() {
   return (
     <>
       <SpecBar showSpec={showSpec} onToggle={() => setShowSpec((v) => !v)} />
-      {showSpec ? <SpecView spec={spec} title={focus?.project.name ?? "Project"} /> : <Chat />}
+      {showSpec ? <SpecView spec={spec} title={focus?.project?.name ?? "New project"} /> : <Chat />}
     </>
   );
 }
@@ -350,26 +475,30 @@ function PanelMenu() {
             No conversations yet
           </DropdownMenuItem>
         )}
-        {conversations.slice(0, 15).map((c) => (
-          <DropdownMenuItem key={c.id} onSelect={() => void open(c)} className="justify-between gap-2">
-            <span className="grid min-w-0">
-              <span className="truncate">{c.title}</span>
-              {focusOf(c) && <span className="truncate text-xs text-muted-foreground">{focusOf(c)!.project.name}</span>}
-            </span>
-            <button
-              type="button"
-              aria-label={`Delete ${c.title}`}
-              className="rounded p-0.5 text-muted-foreground hover:text-destructive"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                void remove(c.id);
-              }}
-            >
-              <Trash2 className="size-3.5" />
-            </button>
-          </DropdownMenuItem>
-        ))}
+        {conversations.slice(0, 15).map((c) => {
+          const itemFocus = focusOf(c);
+          const sublabel = itemFocus?.project?.name ?? (itemFocus?.mode === "planner" ? "New project" : null);
+          return (
+            <DropdownMenuItem key={c.id} onSelect={() => void open(c)} className="justify-between gap-2">
+              <span className="grid min-w-0">
+                <span className="truncate">{c.title}</span>
+                {sublabel && <span className="truncate text-xs text-muted-foreground">{sublabel}</span>}
+              </span>
+              <button
+                type="button"
+                aria-label={`Delete ${c.title}`}
+                className="rounded p-0.5 text-muted-foreground hover:text-destructive"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void remove(c.id);
+                }}
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            </DropdownMenuItem>
+          );
+        })}
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
           Connected as {status?.email}
@@ -425,7 +554,7 @@ export function AssistantLauncher() {
           <span className="text-sm font-semibold">Assistant</span>
           {status.connected && focus && (
             <span className="truncate text-xs text-muted-foreground">
-              {ASSISTANT_MODES.find((m) => m.id === focus.mode)?.label} · {focus.project.name}
+              {ASSISTANT_MODES.find((m) => m.id === focus.mode)?.label} · {focus.project?.name ?? "New project"}
             </span>
           )}
         </span>

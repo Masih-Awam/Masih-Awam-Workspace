@@ -113,7 +113,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           {
             content: text,
             ...(activeId ? { conversation_id: activeId } : {}),
-            ...(focus ? { mode: focus.mode, project_id: focus.project.id } : {}),
+            ...(focus ? { mode: focus.mode, ...(focus.project ? { project_id: focus.project.id } : {}) } : {}),
           },
           (event) => {
             if (event.type === "start") {

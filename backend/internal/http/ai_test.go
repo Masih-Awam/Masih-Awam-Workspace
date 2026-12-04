@@ -460,6 +460,18 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 	if screens, _ := snapshot["screens"].([]any); len(screens) != 1 || snapshot["summary"] != nil {
 		t.Fatalf("a project with screens sends them, not an outline: %v", snapshot)
 	}
+
+	// Greenfield planner: starts without an existing project.
+	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Plan a new HR app","mode":"planner"}`, origin)
+	if body := readBody(r); r.StatusCode != 200 {
+		t.Fatalf("greenfield planner: %d %s", r.StatusCode, body)
+	}
+	f.mu.Lock()
+	sent = f.lastChat
+	f.mu.Unlock()
+	if sent["mode"] != "planner" || sent["project"] != nil || sent["snapshot"] != nil {
+		t.Fatalf("greenfield planner payload: %v", sent)
+	}
 }
 
 func TestSpecIsRelayedAndApproved(t *testing.T) {

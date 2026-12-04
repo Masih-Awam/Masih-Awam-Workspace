@@ -52,7 +52,9 @@ describe("problemDetail", () => {
 
 describe("assistant focus", () => {
   it("offers UI/UX projects only, and reads a saved conversation's focus", async () => {
-    const { focusOf, projectsForMode } = await import("../../src/domain/assistant");
+    const { focusOf, projectsForMode, activeProjectIdFromPath, filterProjectsForPicker } = await import(
+      "../../src/domain/assistant"
+    );
     const projects = [
       { id: "a", name: "Cafe", kind: "uiux" },
       { id: "b", name: "Orders DB", kind: "database" },
@@ -61,8 +63,28 @@ describe("assistant focus", () => {
     expect(
       focusOf({ id: "c1", title: "t", context: { mode: "uiux", project: { id: "a", name: "Cafe" } } }),
     ).toEqual({ mode: "uiux", project: { id: "a", name: "Cafe" } });
+    expect(focusOf({ id: "c1b", title: "t", context: { mode: "uiux", project: null } })).toBeNull();
+    expect(focusOf({ id: "c1c", title: "t", context: { mode: "planner", project: null } })).toEqual({
+      mode: "planner",
+      project: null,
+    });
     expect(focusOf({ id: "c2", title: "t", context: null })).toBeNull();
     expect(focusOf({ id: "c3", title: "t", context: { mode: "retired", project: { id: "a", name: "x" } } })).toBeNull();
+
+    expect(activeProjectIdFromPath("/projects/erp-hr")).toBe("erp-hr");
+    expect(activeProjectIdFromPath("/projects/erp-hr/preview")).toBe("erp-hr");
+    expect(activeProjectIdFromPath("/projects")).toBeNull();
+    expect(activeProjectIdFromPath("/")).toBeNull();
+
+    const many = Array.from({ length: 8 }, (_, i) => ({ id: `p-${i}`, name: `Project ${i}`, kind: "backend" }));
+    const recent = filterProjectsForPicker("planner", many, "");
+    expect(recent.items).toHaveLength(5);
+    expect(recent.total).toBe(8);
+    expect(recent.truncated).toBe(true);
+
+    const search = filterProjectsForPicker("planner", many, "p-7");
+    expect(search.items.map((p) => p.id)).toEqual(["p-7"]);
+    expect(search.truncated).toBe(false);
   });
 });
 

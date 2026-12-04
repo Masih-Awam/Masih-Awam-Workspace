@@ -18,6 +18,7 @@ export const ASSISTANT_MODES = [
     label: "UI/UX design",
     description: "Design and review the screens of a UI/UX project.",
     projectKind: "uiux",
+    requiresProject: true,
     hint: "Ask about this project's screens: layout, type, color, copy, or a new section.",
   },
   {
@@ -25,16 +26,24 @@ export const ASSISTANT_MODES = [
     label: "Plan a project",
     description: "Write a spec before building: requirements, then design, then tasks. Plans only; changes nothing.",
     projectKind: null,
+    requiresProject: false,
     hint: "Describe what you want to build or change. The planner writes the requirements first, for you to approve.",
   },
-] as const satisfies readonly { id: string; label: string; description: string; projectKind: string | null; hint: string }[];
+] as const satisfies readonly {
+  id: string;
+  label: string;
+  description: string;
+  projectKind: string | null;
+  requiresProject: boolean;
+  hint: string;
+}[];
 
 export type AssistantMode = (typeof ASSISTANT_MODES)[number]["id"];
 
-/** The mode and project a chat is bound to. */
+/** The mode and project a chat is bound to (`project: null` for greenfield planner). */
 export interface ChatFocus {
   mode: AssistantMode;
-  project: { id: string; name: string };
+  project: { id: string; name: string } | null;
 }
 
 export interface Conversation {
@@ -48,13 +57,54 @@ export interface Conversation {
 export function focusOf(conversation: Conversation): ChatFocus | null {
   const ctx = conversation.context;
   const mode = ASSISTANT_MODES.find((m) => m.id === ctx?.mode);
-  return mode && ctx?.project ? { mode: mode.id, project: { id: ctx.project.id, name: ctx.project.name } } : null;
+  if (!mode) return null;
+  if (ctx?.project) return { mode: mode.id, project: { id: ctx.project.id, name: ctx.project.name } };
+  return mode.requiresProject ? null : { mode: mode.id, project: null };
+}
+
+/** Extracts the active project ID from a Studio URL path (e.g. `/projects/erp-hr`), or null. */
+export function activeProjectIdFromPath(pathname: string): string | null {
+  const match = pathname.match(/^\/projects\/([^/]+)/);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
 }
 
 /** Projects a mode can work on, newest first as the store keeps them. */
 export function projectsForMode<P extends { kind: string }>(mode: AssistantMode, projects: P[]): P[] {
   const kind = ASSISTANT_MODES.find((m) => m.id === mode)?.projectKind;
   return kind === null ? projects : projects.filter((p) => p.kind === kind);
+}
+
+/**
+ * Scales the assistant project picker to thousands of projects: shows only the most recent few when
+ * idle, and narrows by name or ID when searching, capping the rendered list.
+ */
+export function filterProjectsForPicker<P extends { id: string; name: string; kind: string }>(
+  mode: AssistantMode,
+  projects: P[],
+  query: string,
+  recentLimit = 5,
+  searchLimit = 20,
+): { items: P[]; total: number; truncated: boolean } {
+  const eligible = projectsForMode(mode, projects);
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return {
+      items: eligible.slice(0, recentLimit),
+      total: eligible.length,
+      truncated: eligible.length > recentLimit,
+    };
+  }
+  const matches = eligible.filter((p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q));
+  return {
+    items: matches.slice(0, searchLimit),
+    total: matches.length,
+    truncated: matches.length > searchLimit,
+  };
 }
 
 /** A planner's spec phases, in order; `done` once the tasks are approved. */
