@@ -1,6 +1,14 @@
 import { create } from "zustand";
 import * as api from "@/adapters/assistant-api";
-import { focusOf, type AssistantMessage, type AssistantStatus, type ChatFocus, type Conversation } from "@/domain/assistant";
+import {
+  continueMessage,
+  focusOf,
+  type AssistantMessage,
+  type AssistantStatus,
+  type ChatFocus,
+  type Conversation,
+  type Spec,
+} from "@/domain/assistant";
 
 interface AssistantState {
   status: AssistantStatus | null;
@@ -13,6 +21,8 @@ interface AssistantState {
   draft: string | null;
   sending: boolean;
   error: string | null;
+  /** A planner chat's spec so far; null for other chats and before the first reply. */
+  spec: Spec | null;
   loadStatus: () => Promise<void>;
   loadConversations: () => Promise<void>;
   open: (conversation: Conversation) => Promise<void>;
@@ -21,6 +31,8 @@ interface AssistantState {
   send: (content: string) => Promise<void>;
   stop: () => void;
   remove: (id: string) => Promise<void>;
+  /** Approves the spec's current phase and asks the planner for the next one. */
+  approve: () => Promise<void>;
   disconnect: () => Promise<void>;
 }
 
@@ -49,6 +61,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     draft: null,
     sending: false,
     error: null,
+    spec: null,
 
     loadStatus: async () => {
       try {
@@ -69,10 +82,14 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     open: async (conversation) => {
       const id = conversation.id;
       get().stop();
-      set({ activeId: id, focus: focusOf(conversation), messages: [], draft: null, error: null });
+      const focus = focusOf(conversation);
+      set({ activeId: id, focus, messages: [], draft: null, error: null, spec: null });
       try {
-        const { messages } = await api.fetchConversation(id);
-        if (get().activeId === id) set({ messages });
+        const [{ messages }, spec] = await Promise.all([
+          api.fetchConversation(id),
+          focus?.mode === "planner" ? api.fetchSpec(id) : Promise.resolve(null),
+        ]);
+        if (get().activeId === id) set({ messages, spec });
       } catch (err) {
         handle(err);
       }
@@ -80,10 +97,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
 
     startNew: () => {
       get().stop();
-      set({ activeId: null, focus: null, messages: [], draft: null, error: null });
+      set({ activeId: null, focus: null, messages: [], draft: null, error: null, spec: null });
     },
 
-    choose: (focus) => set({ focus, activeId: null, messages: [], draft: null, error: null }),
+    choose: (focus) => set({ focus, activeId: null, messages: [], draft: null, error: null, spec: null }),
 
     send: async (content) => {
       const text = content.trim();
@@ -108,7 +125,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             } else if (event.type === "delta") {
               set((s) => ({ draft: (s.draft ?? "") + event.text }));
             } else if (event.type === "done") {
-              set((s) => ({ messages: event.message ? [...s.messages, event.message] : s.messages, draft: null }));
+              set((s) => ({
+                messages: event.message ? [...s.messages, event.message] : s.messages,
+                draft: null,
+                ...(event.spec ? { spec: event.spec } : {}),
+              }));
             } else {
               set({ error: event.detail });
             }
@@ -134,6 +155,19 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         await api.deleteConversation(id);
         set((s) => ({ conversations: s.conversations.filter((c) => c.id !== id) }));
         if (get().activeId === id) get().startNew();
+      } catch (err) {
+        handle(err);
+      }
+    },
+
+    approve: async () => {
+      const { activeId, sending } = get();
+      if (!activeId || sending) return;
+      try {
+        const spec = await api.approveSpec(activeId);
+        set({ spec, error: null });
+        const next = continueMessage(spec.phase);
+        if (next) await get().send(next);
       } catch (err) {
         handle(err);
       }

@@ -6,6 +6,7 @@ import {
   type AssistantMessage,
   type AssistantStatus,
   type Conversation,
+  type Spec,
 } from "@/domain/assistant";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
@@ -49,6 +50,15 @@ export async function deleteConversation(id: string): Promise<void> {
   });
   if (!response.ok) throw await failure(response);
 }
+
+export const fetchSpec = (id: string) => json<Spec>(`/api/ai/conversations/${encodeURIComponent(id)}/spec`);
+
+export const approveSpec = (id: string) =>
+  json<Spec>(`/api/ai/conversations/${encodeURIComponent(id)}/spec/approve`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: "{}",
+  });
 
 export async function disconnect(): Promise<void> {
   const response = await fetch("/api/ai/disconnect", { method: "POST", headers: JSON_HEADERS, body: "{}" });
