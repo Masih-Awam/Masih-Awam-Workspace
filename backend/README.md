@@ -111,6 +111,10 @@ sequenceDiagram
 - Disconnect revokes the refresh token at Nexus and forgets the link.
 - Run it with the overlay: `docker network create masih-awam`, then `COMPOSE_FILE=compose.yaml:compose.nexus.yaml` with `NEXUS_URL` and `NEXUS_CLIENT_SECRET` in `.env`. At Nexus, register the Workspace in `OIDC_CLIENTS` as `{"client_id":"workspace","client_name":"Masih Awam Workspace","client_secret":"<same secret>","redirect_uris":["<ISSUER>/api/ai/callback"]}`.
 - Without `NEXUS_URL` the assistant is off and the panel does not appear.
+- A chat starts with a mode, then a project. Each message carries a snapshot of the project, built here from the Workspace's own store:
+  - **UI/UX design** works on UI/UX projects and gets their screens' HTML, with a 60 KB budget shared fairly.
+  - **Plan a project** (the planner) works on any project. It gets the screens, or for a project without screens its document compacted to 16 KB.
+- The planner writes a spec in three phases: requirements, then design, then tasks. The panel shows the phases with an **Approve** button and a **Spec** view with Copy and Download (`.md`). Approving asks the planner for the next phase. The planner never changes the project.
 
 ## Endpoints
 
@@ -135,6 +139,7 @@ sequenceDiagram
 | `/api/ai/connect`, `/api/ai/callback` | Link the user's Masih Awam account (OIDC code + PKCE at Nexus) |
 | `/api/ai/disconnect` | Revoke and forget the link |
 | `/api/ai/conversations`, `/api/ai/conversations/{id}` | The user's assistant conversations (`GET`, `DELETE`), from Nexus |
+| `/api/ai/conversations/{id}/spec`, `/spec/approve` | A planner conversation's spec (`GET`), approve its current phase (`POST`), from Nexus |
 | `/api/ai/messages` | Send a message; the reply streams back as server-sent events |
 | `/oidc/login` | Hosted login page, used when another app signs in through this server |
 | `/oidc/token` | `authorization_code` and `refresh_token` (rotated, reuse revokes the family) |

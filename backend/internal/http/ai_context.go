@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -9,16 +10,21 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
 
-// Assistant modes a chat can start in. Only UI/UX design for now; a new mode is one entry here and one at Nexus.
-const modeUIUX = "uiux"
+// Assistant modes a chat can start in; a new mode is one entry here and one at Nexus.
+const (
+	modeUIUX    = "uiux"
+	modePlanner = "planner"
+)
 
-// projectKindForMode is the kind of project each mode works on.
-var projectKindForMode = map[string]string{modeUIUX: "uiux"}
+// projectKindForMode is the kind of project each mode works on; "" means any kind.
+var projectKindForMode = map[string]string{modeUIUX: "uiux", modePlanner: ""}
 
 const (
 	maxSnapshotScreens = 50
 	// maxSnapshotHTML caps the screens' HTML sent with one message (Nexus caps again what reaches the model).
 	maxSnapshotHTML = 60_000
+	// maxSnapshotSummary caps the outline of a project without screens.
+	maxSnapshotSummary = 16_000
 )
 
 var errWrongProjectKind = errors.New("project is not of the mode's kind")
@@ -33,7 +39,11 @@ type screenSnapshot struct {
 // projectSnapshot is what the assistant sees of the project, built here from the Workspace's own store.
 type projectSnapshot struct {
 	Name    string           `json:"name"`
+	Kind    string           `json:"kind"`
+	Stack   string           `json:"stack"`
 	Screens []screenSnapshot `json:"screens"`
+	// Summary outlines a project that has no screens (its document, compacted and capped).
+	Summary string `json:"summary,omitempty"`
 }
 
 // truncateUTF8 cuts s to at most n bytes without splitting a character.
@@ -49,7 +59,7 @@ func truncateUTF8(s string, n int) string {
 
 // snapshotFor builds the capped screens of a project for a mode, or errWrongProjectKind.
 func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
-	if kind, ok := projectKindForMode[mode]; !ok || p.Kind != kind {
+	if kind, ok := projectKindForMode[mode]; !ok || (kind != "" && p.Kind != kind) {
 		return nil, errWrongProjectKind
 	}
 	var doc struct {
@@ -63,7 +73,7 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 	if err := json.Unmarshal([]byte(p.Data), &doc); err != nil {
 		return nil, err
 	}
-	out := &projectSnapshot{Name: p.Name, Screens: []screenSnapshot{}}
+	out := &projectSnapshot{Name: p.Name, Kind: p.Kind, Stack: p.StackID, Screens: []screenSnapshot{}}
 	var htmls []string
 	for _, el := range doc.Elements {
 		if el.Kind != "screen" || len(out.Screens) >= maxSnapshotScreens {
@@ -74,6 +84,12 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 	}
 	for i, n := range fairShares(htmls, maxSnapshotHTML) {
 		out.Screens[i].HTML = truncateUTF8(htmls[i], n)
+	}
+	if len(out.Screens) == 0 {
+		var compact bytes.Buffer
+		if json.Compact(&compact, []byte(p.Data)) == nil {
+			out.Summary = truncateUTF8(compact.String(), maxSnapshotSummary)
+		}
 	}
 	return out, nil
 }

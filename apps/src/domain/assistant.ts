@@ -11,15 +11,23 @@ export interface AssistantStatus {
   email?: string;
 }
 
-/** What a chat can be about. Only UI/UX design for now; a new mode is one entry here. */
+/** What a chat can be about; a new mode is one entry here (and one at Nexus). `projectKind` null: any project. */
 export const ASSISTANT_MODES = [
   {
     id: "uiux",
     label: "UI/UX design",
     description: "Design and review the screens of a UI/UX project.",
     projectKind: "uiux",
+    hint: "Ask about this project's screens: layout, type, color, copy, or a new section.",
   },
-] as const;
+  {
+    id: "planner",
+    label: "Plan a project",
+    description: "Write a spec before building: requirements, then design, then tasks. Plans only; changes nothing.",
+    projectKind: null,
+    hint: "Describe what you want to build or change. The planner writes the requirements first, for you to approve.",
+  },
+] as const satisfies readonly { id: string; label: string; description: string; projectKind: string | null; hint: string }[];
 
 export type AssistantMode = (typeof ASSISTANT_MODES)[number]["id"];
 
@@ -46,7 +54,49 @@ export function focusOf(conversation: Conversation): ChatFocus | null {
 /** Projects a mode can work on, newest first as the store keeps them. */
 export function projectsForMode<P extends { kind: string }>(mode: AssistantMode, projects: P[]): P[] {
   const kind = ASSISTANT_MODES.find((m) => m.id === mode)?.projectKind;
-  return projects.filter((p) => p.kind === kind);
+  return kind === null ? projects : projects.filter((p) => p.kind === kind);
+}
+
+/** A planner's spec phases, in order; `done` once the tasks are approved. */
+export const SPEC_PHASES = [
+  { id: "requirements", label: "Requirements" },
+  { id: "design", label: "Design" },
+  { id: "tasks", label: "Tasks" },
+] as const;
+
+export type SpecPhase = (typeof SPEC_PHASES)[number]["id"];
+
+/** A planner conversation's spec, as Nexus keeps it. */
+export interface Spec {
+  phase: SpecPhase | "done";
+  requirements: string;
+  design: string;
+  tasks: string;
+  updated_at?: string | null;
+}
+
+/** Whether the phase being worked on has been written, so it can be approved. */
+export function canApprove(spec: Spec | null): boolean {
+  return !!spec && spec.phase !== "done" && spec[spec.phase].trim() !== "";
+}
+
+/** What is sent after approving, so the planner writes the next phase. */
+export function continueMessage(next: Spec["phase"]): string | null {
+  if (next === "done") return null;
+  const label = SPEC_PHASES.find((p) => p.id === next)!.label.toLowerCase();
+  return `Approved. Please write the ${label} now.`;
+}
+
+/** The whole spec as one Markdown document, for copying or saving. */
+export function specMarkdown(title: string, spec: Spec): string {
+  const parts = [`# ${title}`];
+  for (const p of SPEC_PHASES) if (spec[p.id].trim()) parts.push(`## ${p.label}\n\n${spec[p.id].trim()}`);
+  return `${parts.join("\n\n")}\n`;
+}
+
+/** A reply as the chat shows it: the planner's spec markers dropped, their content kept. */
+export function displayText(content: string): string {
+  return content.replace(/<spec\s+phase="[a-z]+"\s*>\n?/g, "").replace(/\n?<\/spec>/g, "");
 }
 
 export interface AssistantMessage {
@@ -59,7 +109,7 @@ export interface AssistantMessage {
 export type AssistantEvent =
   | { type: "start"; conversation: Conversation; message: AssistantMessage }
   | { type: "delta"; text: string }
-  | { type: "done"; message: AssistantMessage | null }
+  | { type: "done"; message: AssistantMessage | null; spec?: Spec }
   | { type: "error"; code: string; detail: string };
 
 export function parseStatus(raw: unknown): AssistantStatus {

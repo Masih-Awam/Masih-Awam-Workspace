@@ -343,6 +343,27 @@ func (s *server) aiConversation(c *fiber.Ctx) error {
 	return relay(c, resp)
 }
 
+// aiSpec relays a planner conversation's spec (GET) or approves its current phase (POST .../approve).
+func (s *server) aiSpec(c *fiber.Ctx) error {
+	user, ok, err := s.requireAssistant(c)
+	if !ok {
+		return err
+	}
+	id := c.Params("id")
+	if !validConversationID(id) {
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Conversation not found.")
+	}
+	method, path, body := http.MethodGet, "/api/chat/conversations/"+id+"/spec", []byte(nil)
+	if c.Method() == fiber.MethodPost {
+		method, path, body = http.MethodPost, path+"/approve", []byte("{}")
+	}
+	resp, err := s.ai.call(c.UserContext(), user.ID, method, path, body)
+	if err != nil {
+		return assistantProblem(c, err)
+	}
+	return relay(c, resp)
+}
+
 // aiMessage sends the person's message to Nexus as the Workspace app and streams the reply (server-sent events)
 // straight through to the browser.
 func (s *server) aiMessage(c *fiber.Ctx) error {
@@ -384,7 +405,7 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		}
 		snapshot, err := snapshotFor(project, in.Mode)
 		if errors.Is(err, errWrongProjectKind) {
-			return writeProblem(c, fiber.StatusUnprocessableEntity, "wrong_project", "That project is not a UI/UX project.")
+			return writeProblem(c, fiber.StatusUnprocessableEntity, "wrong_project", "That project is not one this mode works on.")
 		}
 		if err != nil {
 			return err

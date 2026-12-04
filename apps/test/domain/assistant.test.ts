@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { connectUrl, parseEvents, parseStatus, problemDetail } from "../../src/domain/assistant";
+import {
+  connectUrl,
+  parseEvents,
+  parseStatus,
+  problemDetail,
+  canApprove,
+  continueMessage,
+  displayText,
+  projectsForMode,
+  specMarkdown,
+  type Spec,
+} from "../../src/domain/assistant";
 
 describe("parseStatus", () => {
   it("reads only what the server says, defaulting to off", () => {
@@ -52,5 +63,32 @@ describe("assistant focus", () => {
     ).toEqual({ mode: "uiux", project: { id: "a", name: "Cafe" } });
     expect(focusOf({ id: "c2", title: "t", context: null })).toBeNull();
     expect(focusOf({ id: "c3", title: "t", context: { mode: "retired", project: { id: "a", name: "x" } } })).toBeNull();
+  });
+});
+
+describe("planner", () => {
+  const spec = (over: Partial<Spec> = {}): Spec => ({ phase: "requirements", requirements: "", design: "", tasks: "", ...over });
+
+  it("works on any project", () => {
+    const projects = [{ kind: "uiux" }, { kind: "database" }];
+    expect(projectsForMode("planner", projects)).toHaveLength(2);
+    expect(projectsForMode("uiux", projects)).toEqual([{ kind: "uiux" }]);
+  });
+
+  it("approves only a written phase, and asks for the next", () => {
+    expect(canApprove(null)).toBe(false);
+    expect(canApprove(spec())).toBe(false);
+    expect(canApprove(spec({ requirements: "R" }))).toBe(true);
+    expect(canApprove(spec({ phase: "done", tasks: "T" }))).toBe(false);
+    expect(continueMessage("design")).toBe("Approved. Please write the design now.");
+    expect(continueMessage("done")).toBeNull();
+  });
+
+  it("exports the written phases as Markdown", () => {
+    expect(specMarkdown("Shop", spec({ phase: "design", requirements: " R \n" }))).toBe("# Shop\n\n## Requirements\n\nR\n");
+  });
+
+  it("shows replies without the spec markers", () => {
+    expect(displayText('Here:\n<spec phase="requirements">\n## Goal\n</spec>\nOK?')).toBe("Here:\n## Goal\nOK?");
   });
 });

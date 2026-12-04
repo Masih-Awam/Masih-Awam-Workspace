@@ -91,6 +91,22 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 			w.(http.Flusher).Flush()
 		}
 	})
+	mux.HandleFunc("/api/chat/conversations/11111111-1111-4111-8111-111111111111/spec", func(w http.ResponseWriter, r *http.Request) {
+		if !f.authorized(r) || r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"phase":"requirements","requirements":"R","design":"","tasks":""}`)
+	})
+	mux.HandleFunc("/api/chat/conversations/11111111-1111-4111-8111-111111111111/spec/approve", func(w http.ResponseWriter, r *http.Request) {
+		if !f.authorized(r) || r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"phase":"design","requirements":"R","design":"","tasks":""}`)
+	})
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
 	return f
@@ -412,5 +428,54 @@ func TestSnapshotHTMLIsCapped(t *testing.T) {
 	// The short screen is sent whole; the long one gets the rest of the budget.
 	if len(a)+len(b) > 60_000 || !utf8.ValidString(a) || b != "<p>b</p>" || len(a) < 59_000 {
 		t.Fatalf("cap: first %d bytes (valid %v), second %q", len(a), utf8.ValidString(a), b)
+	}
+}
+
+func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T) {
+	e, f := newAIEnvWithLinks(t)
+	e.signedIn()
+	connect(t, e, f, "/projects")
+	seedProject(t, e, "db1", "database", `{ "elements": [ {"kind":"table","name":"orders"} ] }`)
+	seedProject(t, e, "cafe1", "uiux", `{"elements":[{"kind":"screen","name":"Home","route":"/","html":"<h1>Cafe</h1>"}]}`)
+	origin := map[string]string{"Origin": issuer}
+
+	r := e.apiCall("POST", "/api/ai/messages", `{"content":"Plan it","mode":"planner","project_id":"db1"}`, origin)
+	if body := readBody(r); r.StatusCode != 200 {
+		t.Fatalf("planner message: %d %s", r.StatusCode, body)
+	}
+	f.mu.Lock()
+	sent := f.lastChat
+	f.mu.Unlock()
+	snapshot, _ := sent["snapshot"].(map[string]any)
+	if sent["mode"] != "planner" || snapshot["kind"] != "database" || snapshot["stack"] != "html" ||
+		snapshot["summary"] != `{"elements":[{"kind":"table","name":"orders"}]}` {
+		t.Fatalf("planner snapshot: %v", sent)
+	}
+
+	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Plan it","mode":"planner","project_id":"cafe1"}`, origin)
+	readBody(r)
+	f.mu.Lock()
+	snapshot, _ = f.lastChat["snapshot"].(map[string]any)
+	f.mu.Unlock()
+	if screens, _ := snapshot["screens"].([]any); len(screens) != 1 || snapshot["summary"] != nil {
+		t.Fatalf("a project with screens sends them, not an outline: %v", snapshot)
+	}
+}
+
+func TestSpecIsRelayedAndApproved(t *testing.T) {
+	e, f := newAIEnvWithLinks(t)
+	e.signedIn()
+	connect(t, e, f, "/projects")
+	const url = "/api/ai/conversations/11111111-1111-4111-8111-111111111111/spec"
+	r := e.apiCall("GET", url, "", nil)
+	if body := readBody(r); r.StatusCode != 200 || !strings.Contains(body, `"phase":"requirements"`) {
+		t.Fatalf("spec: %d %s", r.StatusCode, body)
+	}
+	r = e.apiCall("POST", url+"/approve", `{}`, map[string]string{"Origin": issuer})
+	if body := readBody(r); r.StatusCode != 200 || !strings.Contains(body, `"phase":"design"`) {
+		t.Fatalf("approve: %d %s", r.StatusCode, body)
+	}
+	if r := e.apiCall("GET", "/api/ai/conversations/not-a-uuid/spec", "", nil); r.StatusCode != 404 {
+		t.Fatalf("bad id: %d", r.StatusCode)
 	}
 }
