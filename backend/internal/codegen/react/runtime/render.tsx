@@ -196,10 +196,15 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
 
   switch (widget.type) {
     case "container":
-      return <div className={className}>{kids()}</div>;
+      return (
+        <div id={props.domId || undefined} className={className}>
+          {kids()}
+        </div>
+      );
     case "form":
       return (
         <form
+          id={props.domId || undefined}
           className={className}
           onSubmit={(event) => {
             event.preventDefault();
@@ -215,11 +220,37 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
       return <span className={className}>{show(props.value, scope)}</span>;
     case "button":
       return (
-        <button type="button" className={className} disabled={!holds(props.enabled, scope)} onClick={() => host.run(props.onClick)}>
+        <button
+          type="button"
+          className={className}
+          aria-label={props.ariaLabel || undefined}
+          aria-pressed={props.pressed?.trim() ? holds(props.pressed, scope, false) : undefined}
+          disabled={!holds(props.enabled, scope)}
+          onClick={() => {
+            if (props.themeToggle === "true") {
+              const root = document.documentElement;
+              const next = root.dataset.theme === "dark" ? "light" : "dark";
+              root.dataset.theme = next;
+              try {
+                localStorage.setItem("theme", next);
+              } catch {
+                // Ignore storage errors in restricted contexts.
+              }
+            }
+            if (props.onClick) host.run(props.onClick);
+          }}
+        >
           {widget.children.length > 0 ? kids() : props.label}
         </button>
       );
     case "link":
+      if (props.href?.trim().startsWith("#")) {
+        return (
+          <a href={props.href.trim()} className={widget.children.length > 0 ? `${className} text-left` : className}>
+            {widget.children.length > 0 ? kids() : props.label}
+          </a>
+        );
+      }
       return (
         <button
           type="button"
@@ -237,21 +268,56 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
     }
     case "input": {
       const path = (props.variable ?? "").split(".").filter(Boolean);
+      const val = show(props.variable, scope);
+      const updateVar = (nextValue: string) => {
+        const [name, ...rest] = path as [string, ...string[]];
+        if (!name) return;
+        const isOwn = host.ownerParams.some((param) => param.name === name);
+        const current = isOwn ? host.frame.get(name) : host.runtime.globals.get(name);
+        const next = setPath(current, rest, nextValue);
+        if (isOwn) host.frame.set(name, next);
+        else host.runtime.globals.set(name, next);
+      };
+      if (props.inputType === "textarea") {
+        return (
+          <textarea
+            className={className}
+            aria-label={props.ariaLabel || undefined}
+            rows={props.rows ? Number(props.rows) || undefined : undefined}
+            placeholder={props.placeholder}
+            value={val}
+            onChange={(event) => updateVar(event.target.value)}
+          />
+        );
+      }
+      if (props.inputType === "select") {
+        let opts: { value: string; label: string }[] = [];
+        if (props.options) {
+          try {
+            const parsed = JSON.parse(props.options);
+            if (Array.isArray(parsed)) opts = parsed;
+          } catch {
+            opts = [];
+          }
+        }
+        return (
+          <select className={className} aria-label={props.ariaLabel || undefined} value={val} onChange={(event) => updateVar(event.target.value)}>
+            {opts.map((opt, idx) => (
+              <option key={`${opt.value}-${idx}`} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        );
+      }
       return (
         <input
           className={className}
+          aria-label={props.ariaLabel || undefined}
           type={props.inputType || "text"}
           placeholder={props.placeholder}
-          value={show(props.variable, scope)}
-          onChange={(event) => {
-            const [name, ...rest] = path as [string, ...string[]];
-            if (!name) return;
-            const isOwn = host.ownerParams.some((param) => param.name === name);
-            const current = isOwn ? host.frame.get(name) : host.runtime.globals.get(name);
-            const next = setPath(current, rest, event.target.value);
-            if (isOwn) host.frame.set(name, next);
-            else host.runtime.globals.set(name, next);
-          }}
+          value={val}
+          onChange={(event) => updateVar(event.target.value)}
         />
       );
     }
@@ -273,7 +339,6 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
               inner.set("Current", row);
               inner.set("Index", index);
               return (
-                // biome-ignore lint/suspicious/noArrayIndexKey: rows have no identity of their own
                 <div key={index} className="contents">
                   {kids(inner)}
                 </div>

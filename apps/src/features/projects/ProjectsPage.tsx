@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, Plus, Search } from "lucide-react";
 import { saveConnection } from "@/adapters/data-api";
+import { listRuntimeStatusesApi, stopRuntimeApi, type RuntimeStatus } from "@/adapters/runtime-api";
 import { useNavigate } from "react-router-dom";
 import { BrandMark } from "@/components/BrandMark";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -23,7 +24,7 @@ const NewProjectWizard = lazy(() =>
   import("./NewProjectWizard").then((module) => ({ default: module.NewProjectWizard })),
 );
 
-type Filter = "all" | ProjectKind;
+type Filter = "all" | "running" | ProjectKind;
 
 export function ProjectsPage() {
   const navigate = useNavigate();
@@ -49,6 +50,44 @@ export function ProjectsPage() {
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [openErrors, setOpenErrors] = useState<Record<string, string>>({});
   const [configuringDb, setConfiguringDb] = useState<Project | null>(null);
+  const [runtimes, setRuntimes] = useState<Record<string, RuntimeStatus>>({});
+  const [stoppingIds, setStoppingIds] = useState<Record<string, boolean>>({});
+
+  const refreshRuntimes = useCallback(async () => {
+    const list = await listRuntimeStatusesApi();
+    setRuntimes(Object.fromEntries(list.map((rt) => [rt.projectId, rt])));
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const sync = () => {
+      void listRuntimeStatusesApi().then((list) => {
+        if (active) setRuntimes(Object.fromEntries(list.map((rt) => [rt.projectId, rt])));
+      });
+    };
+    sync();
+    const timer = window.setInterval(sync, 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const handleStop = async (projectId: string) => {
+    if (stoppingIds[projectId]) return;
+    setStoppingIds((prev) => ({ ...prev, [projectId]: true }));
+    const res = await stopRuntimeApi(projectId);
+    setStoppingIds((prev) => {
+      const next = { ...prev };
+      delete next[projectId];
+      return next;
+    });
+    if (res.ok) {
+      setRuntimes((prev) => ({ ...prev, [projectId]: res.status }));
+    } else {
+      void refreshRuntimes();
+    }
+  };
 
   const handleOpen = async (project: Project) => {
     if (!project.database) {
@@ -73,13 +112,18 @@ export function ProjectsPage() {
     setOpenErrors((prev) => ({ ...prev, [project.id]: res.message }));
   };
 
+  const runningCount = useMemo(
+    () => projects.filter((p) => Boolean(runtimes[p.id]?.running)).length,
+    [projects, runtimes],
+  );
+
   const visible = useMemo(
     () =>
       projects
-        .filter((p) => filter === "all" || p.kind === filter)
+        .filter((p) => filter === "all" || (filter === "running" ? Boolean(runtimes[p.id]?.running) : p.kind === filter))
         .filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()))
         .sort((a, b) => b.updatedAt - a.updatedAt),
-    [projects, filter, query],
+    [projects, filter, query, runtimes],
   );
 
   return (
@@ -116,6 +160,10 @@ export function ProjectsPage() {
             <Tabs value={filter} onValueChange={(value) => setFilter(value as Filter)} className="max-w-full">
               <TabsList className="h-auto flex-wrap justify-start gap-1 p-1 group-data-[orientation=horizontal]/tabs:h-auto">
                 <TabsTrigger value="all" className="h-7 min-w-fit">All</TabsTrigger>
+                <TabsTrigger value="running" className="h-7 min-w-fit gap-1.5">
+                  {runningCount > 0 && <span className="size-1.5 rounded-full bg-emerald-500" />}
+                  Running{runningCount > 0 ? ` (${runningCount})` : ""}
+                </TabsTrigger>
                 <TabsTrigger value="frontend" className="h-7 min-w-fit">Frontend</TabsTrigger>
                 <TabsTrigger value="backend" className="h-7 min-w-fit">Backend</TabsTrigger>
                 <TabsTrigger value="fullstack" className="h-7 min-w-fit">Full-stack</TabsTrigger>
@@ -140,7 +188,9 @@ export function ProjectsPage() {
             <p className="py-16 text-center text-sm text-muted-foreground">
               {projects.length === 0
                 ? "No projects yet. Create your first one."
-                : "No projects match your search."}
+                : filter === "running"
+                  ? "No projects are currently running."
+                  : "No projects match your search."}
             </p>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -150,10 +200,13 @@ export function ProjectsPage() {
                   project={project}
                   checking={openingId === project.id}
                   openError={openErrors[project.id] ?? null}
+                  runtime={runtimes[project.id] ?? null}
+                  stopping={Boolean(stoppingIds[project.id])}
                   onOpen={() => void handleOpen(project)}
                   onRename={() => setRenaming(project)}
                   onDelete={() => setDeleting(project)}
                   onConfigureDatabase={project.database ? () => setConfiguringDb(project) : undefined}
+                  onStop={() => void handleStop(project.id)}
                 />
               ))}
             </div>

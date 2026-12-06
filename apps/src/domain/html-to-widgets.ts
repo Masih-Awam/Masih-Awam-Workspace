@@ -145,6 +145,7 @@ export interface PrototypeTheme {
   colors: Record<string, string>;
   fonts: Record<string, string>;
   vars: Record<string, string>;
+  darkVars: Record<string, string>;
   /** The prototype's own `.name { ... }` rules, written as Tailwind classes (`[prop:value]`), by class name. */
   rules: Record<string, string[]>;
   /** Its element rules (`body { ... }`, `h1 { ... }`), written the same way, by tag. */
@@ -280,7 +281,7 @@ function flattenColors(node: unknown, prefix: string, out: Record<string, string
 }
 
 export function themeOf(scripts: readonly string[], styles: readonly string[]): PrototypeTheme {
-  const theme: PrototypeTheme = { colors: {}, fonts: {}, vars: {}, rules: {}, tags: {}, complex: [] };
+  const theme: PrototypeTheme = { colors: {}, fonts: {}, vars: {}, darkVars: {}, rules: {}, tags: {}, complex: [] };
   for (const script of scripts) {
     const at = script.search(/tailwind\.config\s*=/);
     if (at === -1) continue;
@@ -300,8 +301,11 @@ export function themeOf(scripts: readonly string[], styles: readonly string[]): 
     }
   }
   for (const css of styles) {
-    for (const block of css.matchAll(/:root\s*\{([^}]*)\}/g)) {
+    for (const block of css.matchAll(/:root(?:\s*,\s*:root\[data-theme=["']light["']\])?\s*\{([^}]*)\}/g)) {
       for (const decl of (block[1] ?? "").matchAll(/(--[\w-]+)\s*:\s*([^;]+);?/g)) theme.vars[decl[1]!] = decl[2]!.trim();
+    }
+    for (const block of css.matchAll(/(?:\[data-theme=["']dark["']\]|:root\.dark|\.dark)\s*\{([^}]*)\}/g)) {
+      for (const decl of (block[1] ?? "").matchAll(/(--[\w-]+)\s*:\s*([^;]+);?/g)) theme.darkVars[decl[1]!] = decl[2]!.trim();
     }
   }
   for (const css of styles) readRules(css, theme);
@@ -310,11 +314,21 @@ export function themeOf(scripts: readonly string[], styles: readonly string[]): 
 
 const STATES: Record<string, string> = { ":hover": "hover:", ":focus": "focus:", ":active": "active:", ":focus-visible": "focus-visible:", ":disabled": "disabled:", "::placeholder": "placeholder:" };
 
-/** One declaration as a Tailwind arbitrary property, so a rule of the prototype's own CSS travels with the widget. */
-function declClass(prop: string, rawValue: string, theme: PrototypeTheme): string | null {
-  const value = rawValue.replace(/\s*!important\s*$/i, "").replace(/var\((--[\w-]+)\)/g, (whole, name: string) => theme.vars[name] ?? whole).trim();
-  if (!prop || !value || prop.startsWith("--") || /[;{}[\]]/.test(value)) return null;
-  return `[${prop}:${value.replace(/\s*,\s*/g, ",").replace(/\s+/g, "_")}]`;
+function resolveVarRefs(raw: string, vars: Record<string, string>, fallbackVars?: Record<string, string>): string {
+  return raw.replace(/var\((--[\w-]+)\)/g, (whole, name: string) => vars[name] ?? fallbackVars?.[name] ?? whole);
+}
+
+/** One declaration as Tailwind arbitrary properties (including `dark:` when CSS vars differ under dark theme). */
+function declClasses(prop: string, rawValue: string, theme: PrototypeTheme): string[] {
+  const cleaned = rawValue.replace(/\s*!important\s*$/i, "").trim();
+  const value = resolveVarRefs(cleaned, theme.vars).trim();
+  if (!prop || !value || prop.startsWith("--") || /[;{}[\]]/.test(value)) return [];
+  const out = [`[${prop}:${value.replace(/\s*,\s*/g, ",").replace(/\s+/g, "_")}]`];
+  const darkVal = resolveVarRefs(cleaned, theme.darkVars, theme.vars).trim();
+  if (darkVal !== value && !/[;{}[\]]/.test(darkVal)) {
+    out.push(`dark:[${prop}:${darkVal.replace(/\s*,\s*/g, ",").replace(/\s+/g, "_")}]`);
+  }
+  return out;
 }
 
 /** The plain `.name`, `.name:hover` and `tag` rules of a stylesheet. Media queries, animations and combinators are left alone. */
@@ -334,14 +348,13 @@ function readRules(css: string, theme: PrototypeTheme): void {
     }
     const body = text.slice(open + 1, j - 1);
     i = j;
-    if (selector.startsWith("@") || selector.startsWith(":root") || selector.includes("*")) continue;
+    if (selector.startsWith("@") || selector.startsWith(":root") || selector.includes("[data-theme") || selector.startsWith(".dark") || selector.includes("*")) continue;
     const classes = body
       .split(";")
-      .map((d) => {
+      .flatMap((d) => {
         const cut = d.indexOf(":");
-        return cut === -1 ? null : declClass(d.slice(0, cut).trim().toLowerCase(), d.slice(cut + 1), theme);
-      })
-      .filter((c): c is string => c !== null);
+        return cut === -1 ? [] : declClasses(d.slice(0, cut).trim().toLowerCase(), d.slice(cut + 1), theme);
+      });
     if (classes.length === 0) continue;
     for (const part of selector.split(",")) {
       const sel = part.trim();
@@ -392,21 +405,29 @@ const COLOR_PREFIX = /^(bg|text|border(?:-[trblxy])?|ring|fill|stroke|from|via|t
 export function resolveClasses(classes: string, theme: PrototypeTheme): string {
   return [...new Set(classes.split(/\s+/).filter(Boolean))]
     .flatMap((token) => (theme.rules[token] ? [token, ...theme.rules[token]!] : [token]))
-    .map((token) => {
+    .flatMap((token) => {
       const cut = token.lastIndexOf(":");
       const variants = cut === -1 ? "" : token.slice(0, cut + 1);
       let utility = cut === -1 ? token : token.slice(cut + 1);
       const important = utility.startsWith("!") ? "!" : "";
       utility = important ? utility.slice(1) : utility;
-      utility = utility.replace(/var\((--[\w-]+)\)/g, (whole, name: string) => theme.vars[name] ?? whole);
+      const rawUtility = utility;
+      utility = resolveVarRefs(rawUtility, theme.vars);
       const color = COLOR_PREFIX.exec(utility);
       if (color && !color[2]!.startsWith("[") && theme.colors[color[2]!]) {
         const value = theme.colors[color[2]!]!.replace(/\s+/g, "_");
-        return `${variants}${important}${color[1]}-[${value}]${color[3] ? `/${color[3]}` : ""}`;
+        return [`${variants}${important}${color[1]}-[${value}]${color[3] ? `/${color[3]}` : ""}`];
       }
       const font = /^font-([\w-]+)$/.exec(utility);
-      if (font && theme.fonts[font[1]!]) return `${variants}${important}font-['${theme.fonts[font[1]!]!.replace(/\s+/g, "_")}']`;
-      return `${variants}${important}${utility}`;
+      if (font && theme.fonts[font[1]!]) return [`${variants}${important}font-['${theme.fonts[font[1]!]!.replace(/\s+/g, "_")}']`];
+      const lightToken = `${variants}${important}${utility}`;
+      if (!variants.includes("dark:")) {
+        const darkUtility = resolveVarRefs(rawUtility, theme.darkVars, theme.vars);
+        if (darkUtility !== utility) {
+          return [lightToken, `dark:${variants}${important}${darkUtility}`];
+        }
+      }
+      return [lightToken];
     })
     .join(" ");
 }
@@ -498,11 +519,11 @@ export function styleClasses(style: string | undefined, theme: PrototypeTheme): 
   if (!style) return "";
   return style
     .split(";")
-    .map((d) => {
+    .flatMap((d) => {
       const cut = d.indexOf(":");
-      return cut === -1 ? null : declClass(d.slice(0, cut).trim().toLowerCase(), d.slice(cut + 1), theme);
+      return cut === -1 ? [] : declClasses(d.slice(0, cut).trim().toLowerCase(), d.slice(cut + 1), theme);
     })
-    .filter((c): c is string => c !== null && !c.startsWith("[display:none"))
+    .filter((c) => !c.startsWith("[display:none"))
     .join(" ");
 }
 
@@ -546,11 +567,20 @@ function convertNode(node: HNode, theme: PrototypeTheme, options: ConvertOptions
     return [widget("icon", iconName, { name: iconName }, classes)];
   }
   if (node.tag === "svg") {
+    const lucideClass = (node.attrs.class ?? "")
+      .split(/\s+/)
+      .map((c) => /^lucide-([a-z0-9-]+)$/.exec(c)?.[1])
+      .find((name): name is string => Boolean(name));
+    if (lucideClass) {
+      return [widget("icon", lucideClass, { name: lucideClass }, classes)];
+    }
     const written = (n: HNode) => Object.entries(n.attrs).map(([k, v]) => `${n.names?.[k] ?? k}="${v.replace(/"/g, "&quot;")}"`).join(" ");
     const attrs = written(node);
     const inner = (n: HNode | string): string =>
       typeof n === "string" ? n : `<${n.tag} ${written(n)}>${n.children.map(inner).join("")}</${n.tag}>`;
-    const color = node.attrs["data-color"] || "#e6f2ef";
+    const classColor = /(?:^|\s)(?:text-\[(#[0-9a-fA-F]{3,8})\]|\[color:(#[0-9a-fA-F]{3,8})\])/.exec(classes);
+    const themeInk = theme.vars["--ink"] || theme.vars["--fg"] || theme.vars["--text"] || theme.vars["--foreground"];
+    const color = node.attrs["data-color"] || classColor?.[1] || classColor?.[2] || themeInk || "#18181B";
     const xml = `<svg xmlns="http://www.w3.org/2000/svg" ${attrs.replace(/(^|\s)(?:class|data-color|xmlns)="[^"]*"/g, "$1")}>${node.children.map(inner).join("")}</svg>`.replace(/currentColor/g, color);
     return [widget("image", "icon", { src: literal(`data:image/svg+xml;utf8,${encodeURIComponent(xml)}`), alt: "" }, classes)];
   }
@@ -562,9 +592,39 @@ function convertNode(node: HNode, theme: PrototypeTheme, options: ConvertOptions
     }
     return [widget("image", "image", { src: literal(rawSrc), alt: node.attrs.alt ?? "" }, classes)];
   }
-  if (node.tag === "input" || node.tag === "textarea" || node.tag === "select") {
-    const first = node.tag === "select" ? squash(textOf(node)).split(" ")[0] ?? "" : "";
-    return [widget("input", "input", { placeholder: node.attrs.placeholder ?? first }, classes)];
+  if (node.tag === "textarea") {
+    const props: Record<string, string> = {
+      inputType: "textarea",
+      placeholder: node.attrs.placeholder ?? "",
+    };
+    if (node.attrs.rows) props.rows = node.attrs.rows;
+    if (node.attrs["aria-label"]) props.ariaLabel = node.attrs["aria-label"];
+    return [widget("input", "input", props, classes)];
+  }
+  if (node.tag === "select") {
+    const opts = node.children
+      .filter((c): c is HNode => typeof c !== "string" && c.tag === "option")
+      .map((opt) => ({
+        value: opt.attrs.value ?? squash(textOf(opt)),
+        label: squash(textOf(opt)) || (opt.attrs.value ?? ""),
+      }))
+      .filter((o) => o.label !== "" || o.value !== "");
+    const props: Record<string, string> = {
+      inputType: "select",
+      placeholder: opts[0]?.label ?? "",
+    };
+    if (opts.length > 0) props.options = JSON.stringify(opts);
+    if (node.attrs["aria-label"]) props.ariaLabel = node.attrs["aria-label"];
+    return [widget("input", "input", props, classes)];
+  }
+  if (node.tag === "input") {
+    const inputType = (node.attrs.type ?? "text").trim() || "text";
+    const props: Record<string, string> = {
+      placeholder: node.attrs.placeholder ?? "",
+    };
+    if (inputType !== "text") props.inputType = inputType;
+    if (node.attrs["aria-label"]) props.ariaLabel = node.attrs["aria-label"];
+    return [widget("input", "input", props, classes)];
   }
   if (node.tag === "br") return [widget("container", "break", {}, "block")];
   if (node.tag === "hr") return [widget("container", "rule", {}, classes || "border-t w-full")];
@@ -586,10 +646,35 @@ function convertNode(node: HNode, theme: PrototypeTheme, options: ConvertOptions
   };
 
   if (node.tag === "button") {
-    return [widget("button", "button", { label: hasElement(node) ? "" : squash(textOf(node)) }, classes, hasElement(node) ? kids() : [])];
+    const toggleHint = [
+      node.attrs["data-theme-toggle"] !== undefined ? "theme-toggle" : "",
+      node.attrs.id ?? "",
+      node.attrs["aria-label"] ?? "",
+      node.attrs.title ?? "",
+      node.attrs.class ?? "",
+      node.attrs.onclick ?? "",
+    ].join(" ");
+    const isThemeToggle = /(?:theme[\s_-]?toggle|toggle[\s_-]?theme|dark[\s_-]?mode|theme[\s_-]?switch|theme[-_]?btn|data-theme)/i.test(toggleHint);
+    return [
+      widget(
+        "button",
+        "button",
+        {
+          label: hasElement(node) ? "" : squash(textOf(node)),
+          ...(node.attrs["aria-label"] ? { ariaLabel: node.attrs["aria-label"] } : {}),
+          ...(isThemeToggle ? { themeToggle: "true" } : {}),
+        },
+        classes,
+        hasElement(node) ? kids() : [],
+      ),
+    ];
   }
   if (node.tag === "a") {
-    const href = (node.attrs.href ?? "").split("#")[0]!.split("?")[0]!;
+    const rawHref = (node.attrs.href ?? "").trim();
+    if (rawHref.startsWith("#")) {
+      return [widget("link", "link", { label: hasElement(node) ? "" : squash(textOf(node)), href: rawHref }, classes, hasElement(node) ? kids() : [])];
+    }
+    const href = rawHref.split("#")[0]!.split("?")[0]!;
     const route = href.startsWith("/") ? href : href ? `/${href.replace(/^\.\.?\//, "").replace(/\.html$/, "")}` : "";
     if (route && options.routes.has(route.toLowerCase())) {
       // A button does not stretch the way a block-level `<a>` does, so one that holds elements fills its row when the page's link did.
@@ -604,7 +689,7 @@ function convertNode(node: HNode, theme: PrototypeTheme, options: ConvertOptions
   if (isWords(node) && squash(textOf(node))) {
     return [widget("text", node.tag, { text: squash(textOf(node)) }, classes)];
   }
-  return [widget(node.tag === "form" ? "form" : "container", node.tag, {}, classes, kids())];
+  return [widget(node.tag === "form" ? "form" : "container", node.tag, node.attrs.id?.trim() ? { domId: node.attrs.id.trim() } : {}, classes, kids())];
 }
 
 /** The widgets of one prototype screen, written as it is: the page's own body classes become the outermost container. */

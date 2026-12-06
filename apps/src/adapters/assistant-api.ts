@@ -97,6 +97,7 @@ export async function sendMessage(
     mode?: string;
     project_id?: string;
     reference_project_ids?: string[];
+    attachments?: { name: string; mimeType: string; data: string }[];
   },
   onEvent: (event: AssistantEvent) => void,
   signal: AbortSignal,

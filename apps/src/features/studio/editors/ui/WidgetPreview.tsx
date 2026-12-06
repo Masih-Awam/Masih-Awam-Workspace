@@ -24,6 +24,17 @@ import { effectiveStyle, styleForViewport, VIEWPORTS } from "@/domain/ui-styles"
 /** A block inside a block inside a block, no deeper: a block that holds itself is a mistake flagged elsewhere, not a loop here. */
 const MAX_DEPTH = 6;
 
+function toggleDocumentTheme(): void {
+  const root = document.documentElement;
+  const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  root.setAttribute("data-theme", next);
+  try {
+    localStorage.setItem("theme", next);
+  } catch {
+    // Ignore storage errors in preview.
+  }
+}
+
 const TEXT_STYLE: Record<string, string> = {
   body: "text-sm",
   heading: "text-lg font-semibold",
@@ -259,7 +270,7 @@ function Node({
   switch (widget.type) {
     case "container":
       return (
-        <div {...domEditProps} className={fullCls}>
+        <div {...domEditProps} id={p.domId || undefined} className={fullCls}>
           {children()}
         </div>
       );
@@ -378,6 +389,7 @@ function Node({
           {...domEditProps}
           type="button"
           className={fullCls}
+          aria-pressed={p.pressed?.trim() ? isShown(p.pressed, scope) : undefined}
           disabled={ctx.mode === "preview" && !isShown(p.enabled, scope)}
           onClick={(event) => {
             if (ctx.mode === "edit" && ctx.canEditContent) {
@@ -403,6 +415,14 @@ function Node({
               return;
             }
             event.stopPropagation();
+            if (p.href?.trim().startsWith("#")) {
+              document.getElementById(p.href.trim().slice(1))?.scrollIntoView({ behavior: "smooth" });
+              return;
+            }
+            if (p.themeToggle === "true") {
+              toggleDocumentTheme();
+              if (!p.screenId) return;
+            }
             const targetScreen = ctx.project.elements.find((entry) => entry.kind === "screen" && entry.id === p.screenId);
             const passedInputs: Record<string, unknown> = {};
             if (targetScreen?.kind === "screen") {
@@ -422,7 +442,53 @@ function Node({
           {widget.children.length > 0 ? children() : p.label}
         </button>
       );
-    case "input":
+    case "input": {
+      const val = showValue(p.variable ?? "", scope).text;
+      if (p.inputType === "textarea") {
+        return (
+          <textarea
+            {...domEditProps}
+            readOnly={ctx.mode !== "preview"}
+            tabIndex={ctx.mode === "preview" ? 0 : -1}
+            rows={p.rows ? Number(p.rows) || undefined : undefined}
+            placeholder={p.placeholder}
+            value={val}
+            onChange={(event) => {
+              if (ctx.mode === "preview") ctx.changeInput(p.variable, event.target.value, p.inputType);
+            }}
+            className={cls}
+          />
+        );
+      }
+      if (p.inputType === "select") {
+        let opts: { value: string; label: string }[] = [];
+        if (p.options) {
+          try {
+            const parsed = JSON.parse(p.options);
+            if (Array.isArray(parsed)) opts = parsed;
+          } catch {
+            opts = [];
+          }
+        }
+        return (
+          <select
+            {...domEditProps}
+            disabled={ctx.mode !== "preview"}
+            tabIndex={ctx.mode === "preview" ? 0 : -1}
+            value={val}
+            onChange={(event) => {
+              if (ctx.mode === "preview") ctx.changeInput(p.variable, event.target.value, p.inputType);
+            }}
+            className={cls}
+          >
+            {opts.map((opt, idx) => (
+              <option key={`${opt.value}-${idx}`} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        );
+      }
       return (
         <input
           {...domEditProps}
@@ -430,13 +496,14 @@ function Node({
           tabIndex={ctx.mode === "preview" ? 0 : -1}
           type={p.inputType || "text"}
           placeholder={p.placeholder}
-          value={showValue(p.variable ?? "", scope).text}
+          value={val}
           onChange={(event) => {
             if (ctx.mode === "preview") ctx.changeInput(p.variable, event.target.value, p.inputType);
           }}
           className={cls}
         />
       );
+    }
     case "list": {
       const { rows, sample } = listRows(ctx.project, ctx.owner, p.source ?? "", scope, ctx.projects);
       const displayRows = ctx.mode === "preview" && sample ? [] : rows;
@@ -794,6 +861,15 @@ export function WidgetPreview({
     syncIframeFonts(doc);
     setIframeDoc(doc);
   }, [syncIframeFonts]);
+
+  useEffect(() => {
+    if (iframeDoc) return;
+    const raf = requestAnimationFrame(() => {
+      const doc = iframeRef.current?.contentDocument;
+      if (doc && doc.readyState === "complete" && doc.body) initIframe();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [iframeDoc, initIframe]);
 
   useEffect(() => {
     if (iframeDoc) syncIframeFonts(iframeDoc);

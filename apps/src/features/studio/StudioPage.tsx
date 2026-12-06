@@ -10,7 +10,7 @@ import { simulatePublish } from "@/domain/publish";
 import { databaseConnectionKey, databaseSchemaSignature, projectPublishSignature, resolvePublishButtonState } from "@/domain/publish-state";
 import { techLabel } from "@/domain/project";
 import { syncBackendServiceEnvs } from "@/domain/service-env";
-import { listRuntimeStatusesApi } from "@/adapters/runtime-api";
+import { getRuntimeStatusApi, listRuntimeStatusesApi } from "@/adapters/runtime-api";
 import { hasToolbox, tabsFor } from "@/domain/tree";
 import { validateProject } from "@/domain/validate";
 import { isUiElement } from "@/domain/model";
@@ -205,16 +205,37 @@ export function StudioPage() {
     [issues],
   );
   const [publishingApp, setPublishingApp] = useState(false);
+  const [appRuntime, setAppRuntime] = useState<{ projectId: string; running: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!project || project.kind !== "frontend" || project.stackId !== "react") return;
+    let active = true;
+    void getRuntimeStatusApi(project.id).then((rt) => {
+      if (!active || !rt) return;
+      setAppRuntime({ projectId: project.id, running: Boolean(rt.running) });
+      if (rt.running && !useMigrationsStore.getState().simulatedPublished[project.id] && !storedPublishedSignature(project.id)) {
+        const sig = projectPublishSignature(project);
+        markSimulatedPublished(project.id, sig);
+        rememberPublishedSignature(project.id, sig);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [project, markSimulatedPublished]);
+
   const publishState = useMemo(() => {
     if (!project) return { status: "checking" as const };
     if (publishingApp) return { status: "publishing" as const };
+    const isReactApp = project.kind === "frontend" && project.stackId === "react";
+    const stoppedApp = isReactApp && appRuntime?.projectId === project.id && !appRuntime.running;
     return resolvePublishButtonState({
       project,
       errorCount,
       dbSync: publishCheck.projectId === project.id ? publishCheck : null,
-      lastSimulatedSignature: simulatedPublished[project.id] ?? storedPublishedSignature(project.id),
+      lastSimulatedSignature: stoppedApp ? null : (simulatedPublished[project.id] ?? storedPublishedSignature(project.id)),
     });
-  }, [project, errorCount, publishCheck, simulatedPublished, publishingApp]);
+  }, [project, errorCount, publishCheck, simulatedPublished, publishingApp, appRuntime]);
 
   if (!project) {
     if (projectsStatus === "unknown" || projectsStatus === "loading") {
@@ -341,7 +362,8 @@ export function StudioPage() {
           const signature = projectPublishSignature(useProjectsStore.getState().projects.find((p) => p.id === project.id) ?? project);
           markSimulatedPublished(project.id, signature);
           rememberPublishedSignature(project.id, signature);
-          setPublishLog(["Generated the app, built it and started it.", "Use View app to open it."]);
+          setAppRuntime({ projectId: project.id, running: true });
+          setPublishLog(["Generated the app, built it and started it.", "Use Open app to open it."]);
         } else {
           setPublishLog([result.message, ...(result.logs ?? [])]);
         }

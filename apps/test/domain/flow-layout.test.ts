@@ -194,5 +194,93 @@ describe("autoLayoutFlow", () => {
       ],
     };
     expect(findFlowLayoutIssues(autoLayoutFlow(simpleLoop, 24))).toEqual([]);
+
+    // 6. Asymmetric If (short FeedbackMessage1 -> End vs long Assign1 -> Assign2 -> Assign3 -> FeedbackMessage2 -> End)
+    const asymmetricIf: ServerActionElement = {
+      id: "ca-asym",
+      kind: "serverAction",
+      name: "SimpanPO",
+      inputs: [],
+      outputs: [],
+      locals: [],
+      nodes: [
+        { id: "s", type: "start", name: "Start", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "c", type: "if", name: "If1", x: 0, y: 0, props: { condition: "True" }, assignments: [] },
+        { id: "fb1", type: "feedbackMessage", name: "FeedbackMessage1", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "a1", type: "assign", name: "Assign1", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "a2", type: "assign", name: "Assign2", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "a3", type: "assign", name: "Assign3", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "fb2", type: "feedbackMessage", name: "FeedbackMessage2", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "e", type: "end", name: "End", x: 0, y: 0, props: {}, assignments: [] },
+      ],
+      edges: [
+        { id: "e1", from: "s", to: "c", port: "out" },
+        { id: "e2", from: "c", to: "fb1", port: "true" },
+        { id: "e3", from: "fb1", to: "e", port: "out" },
+        { id: "e4", from: "c", to: "a1", port: "false" },
+        { id: "e5", from: "a1", to: "a2", port: "out" },
+        { id: "e6", from: "a2", to: "a3", port: "out" },
+        { id: "e7", from: "a3", to: "fb2", port: "out" },
+        { id: "e8", from: "fb2", to: "e", port: "out" },
+      ],
+    };
+    expect(findFlowLayoutIssues(autoLayoutFlow(asymmetricIf, 24))).toEqual([]);
+
+    // 7. Nested If (SimpanPO topology: FeedbackMessage1 -> End must not cross Assign1 -> Assign2 -> Assign3 -> FeedbackMessage2)
+    const simpanPO: ServerActionElement = {
+      id: "ca-simpan-po",
+      kind: "serverAction",
+      name: "SimpanPO",
+      inputs: [],
+      outputs: [],
+      locals: [],
+      nodes: [
+        { id: "s", type: "start", name: "Start", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "if1", type: "if", name: "If1", x: 0, y: 0, props: { condition: "True" }, assignments: [] },
+        { id: "fb1", type: "feedbackMessage", name: "FeedbackMessage1", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "if2", type: "if", name: "If2", x: 0, y: 0, props: { condition: "True" }, assignments: [] },
+        { id: "a1", type: "assign", name: "Assign1", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "a2", type: "assign", name: "Assign2", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "a3", type: "assign", name: "Assign3", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "fb2", type: "feedbackMessage", name: "FeedbackMessage2", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "fb3", type: "feedbackMessage", name: "FeedbackMessage3", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "e", type: "end", name: "End", x: 0, y: 0, props: {}, assignments: [] },
+      ],
+      edges: [
+        { id: "e1", from: "s", to: "if1", port: "out" },
+        { id: "e2", from: "if1", to: "fb1", port: "true" },
+        { id: "e3", from: "if1", to: "if2", port: "false" },
+        { id: "e4", from: "if2", to: "a1", port: "true" },
+        { id: "e5", from: "a1", to: "a2", port: "out" },
+        { id: "e6", from: "a2", to: "a3", port: "out" },
+        { id: "e7", from: "a3", to: "fb2", port: "out" },
+        { id: "e8", from: "if2", to: "fb3", port: "false" },
+        { id: "e9", from: "fb1", to: "e", port: "out" },
+        { id: "e10", from: "fb2", to: "e", port: "out" },
+        { id: "e11", from: "fb3", to: "e", port: "out" },
+      ],
+    };
+    expect(findFlowLayoutIssues(autoLayoutFlow(simpanPO, 24))).toEqual([]);
+
+    // 8. Shorter Nested If (SimpanStokMasuk topology: 2 assigns)
+    const simpanStok: ServerActionElement = {
+      ...simpanPO,
+      id: "ca-simpan-stok",
+      name: "SimpanStokMasuk",
+      nodes: simpanPO.nodes.filter((n) => n.id !== "a3"),
+      edges: [
+        { id: "e1", from: "s", to: "if1", port: "out" },
+        { id: "e2", from: "if1", to: "fb1", port: "true" },
+        { id: "e3", from: "if1", to: "if2", port: "false" },
+        { id: "e4", from: "if2", to: "a1", port: "true" },
+        { id: "e5", from: "a1", to: "a2", port: "out" },
+        { id: "e7", from: "a2", to: "fb2", port: "out" },
+        { id: "e8", from: "if2", to: "fb3", port: "false" },
+        { id: "e9", from: "fb1", to: "e", port: "out" },
+        { id: "e10", from: "fb2", to: "e", port: "out" },
+        { id: "e11", from: "fb3", to: "e", port: "out" },
+      ],
+    };
+    expect(findFlowLayoutIssues(autoLayoutFlow(simpanStok, 24))).toEqual([]);
   });
 });

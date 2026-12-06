@@ -38,7 +38,7 @@ const (
 	chatApp = "workspace"
 	// refreshMargin refreshes an access token a little before it expires.
 	refreshMargin = 30 * time.Second
-	maxChatBody   = 16 * 1024
+	maxChatBody   = 20 * 1024 * 1024
 )
 
 var (
@@ -390,15 +390,23 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		ReferenceProjectIDs []string `json:"reference_project_ids"`
 		Action              string   `json:"action"`
 		ValidationIssues    []string `json:"validation_issues"`
+		Attachments         []struct {
+			Name     string `json:"name"`
+			MimeType string `json:"mimeType"`
+			Data     string `json:"data"`
+		} `json:"attachments"`
 	}
 	if err := json.Unmarshal(c.Body(), &in); err != nil ||
-		(strings.TrimSpace(in.Content) == "" && in.Action == "") ||
+		(strings.TrimSpace(in.Content) == "" && in.Action == "" && len(in.Attachments) == 0) ||
 		(in.ConversationID != "" && !validConversationID(in.ConversationID)) {
 		return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Write a message first.")
 	}
 	out := map[string]any{"app": chatApp}
 	if strings.TrimSpace(in.Content) != "" {
 		out["content"] = in.Content
+	}
+	if len(in.Attachments) > 0 {
+		out["attachments"] = in.Attachments
 	}
 	if in.Action != "" {
 		if in.Action != "approve_handoff" && in.Action != "fix_validation" && in.Action != "continue_without_molab" {

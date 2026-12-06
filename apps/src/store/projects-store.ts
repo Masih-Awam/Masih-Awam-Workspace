@@ -99,6 +99,8 @@ interface ProjectsState {
   applyFrontendModel: (projectId: string, spec: ModelSpec, extras?: CompileExtras) => string[];
   /** Remembers the Google Fonts stylesheets the project's classes name fonts from. */
   addFontStylesheets: (projectId: string, urls: readonly string[]) => void;
+  /** Stores the linked UI/UX prototype's stylesheet CSS so generated React apps render 1:1. */
+  setPrototypeCss: (projectId: string, css: string) => void;
 }
 
 function withoutSaveError(errors: Record<string, string>, projectId: string): Record<string, string> {
@@ -478,8 +480,8 @@ export const useProjectsStore = create<ProjectsState>()(
       applyFrontendModel: (projectId, spec, extras) => {
         const project = get().projects.find((p) => p.id === projectId);
         if (!project) return [];
-        const { elements, problems } = compileFrontendModel(spec, project, extras);
-        set((state) => edit(state, projectId, (p) => ({ ...p, elements })));
+        const { elements, folders, problems } = compileFrontendModel(spec, project, extras);
+        set((state) => edit(state, projectId, (p) => ({ ...p, elements, folders })));
         return problems;
       },
       addFontStylesheets: (projectId, urls) => {
@@ -487,6 +489,9 @@ export const useProjectsStore = create<ProjectsState>()(
         set((state) =>
           edit(state, projectId, (p) => ({ ...p, fontStylesheets: [...new Set([...(p.fontStylesheets ?? []), ...urls])].slice(0, 4) })),
         );
+      },
+      setPrototypeCss: (projectId, css) => {
+        set((state) => edit(state, projectId, (p) => ({ ...p, prototypeCss: css || undefined })));
       },
       renameElement: (projectId, elementId, name) =>
         set((state) =>

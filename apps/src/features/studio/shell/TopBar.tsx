@@ -72,7 +72,7 @@ function PublishActionButton({
         <TooltipTrigger asChild>
           <Button size="sm" onClick={viewApp} className="rounded-sm bg-emerald-600 px-3 font-semibold sm:px-4 text-white shadow-none hover:bg-emerald-700">
             <ExternalLink className="size-3.5" />
-            <span>View app</span>
+            <span>Open app</span>
           </Button>
         </TooltipTrigger>
         <TooltipContent>Published. Open the running app in a new tab.</TooltipContent>

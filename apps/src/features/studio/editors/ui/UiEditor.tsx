@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, ExternalLink, Eye, Loader2, Monitor, Pencil, Play, RotateCcw, Smartphone, Square, Tablet, Type } from "lucide-react";
+import { ArrowLeft, ChevronRight, Crosshair, ExternalLink, Eye, Loader2, Monitor, Pencil, Play, RotateCcw, Smartphone, Square, Tablet, Type } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { executeCrypto } from "@/adapters/crypto-executor";
@@ -33,11 +33,14 @@ import { structuresFor } from "@/domain/service-imports";
 import { VIEWPORTS } from "@/domain/ui-styles";
 import { WIDGET_DEFS, classesOf, findWidget, patchWidget, widgetPath } from "@/domain/widgets";
 import { tailwindTheme } from "@/lib/tailwind-theme";
+import { extractElementTarget } from "@/domain/ui-annotations";
+import { useAnnotationStore } from "@/store/annotation-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { startRun, stopRun } from "../../debug";
 import { EditableTitle } from "../EditableTitle";
 import { BlockInserter } from "./BlockInserter";
+import { PreviewAnnotator } from "./PreviewAnnotator";
 import { WidgetPreview } from "./WidgetPreview";
 import { useWidgetActions } from "./use-widget-actions";
 
@@ -58,6 +61,11 @@ export function UiEditor({ project: own, element }: { project: Project; element:
   const setTreePanel = useStudioStore((state) => state.setTreePanel);
   const updateElement = useProjectsStore((state) => state.updateElement);
   const actions = useWidgetActions(project, element);
+  const annotateMode = useAnnotationStore((s) => s.annotateMode);
+  const setAnnotateMode = useAnnotationStore((s) => s.setAnnotateMode);
+  const setPendingTarget = useAnnotationStore((s) => s.setPendingTarget);
+  const setPreviewContext = useAnnotationStore((s) => s.setPreviewContext);
+  const annotations = useAnnotationStore((s) => s.annotations);
 
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   // A Frontend project is previewed as the real app, which 1-Click Publish builds and starts; Studio has no preview of its own for it.
@@ -75,6 +83,8 @@ export function UiEditor({ project: own, element }: { project: Project; element:
   const [protoState, setProtoState] = useState<Map<string, unknown>>(() => new Map());
   const protoStateRef = useRef<Map<string, unknown>>(new Map());
   const protoSeqRef = useRef(0);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [hoverRect, setHoverRect] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
 
   const activePreviewOwner = useMemo<UiElement>(() => {
     if (mode !== "preview") return element;
@@ -329,6 +339,145 @@ export function UiEditor({ project: own, element }: { project: Project; element:
     else selectRoot();
   };
 
+  const annotationCount = useMemo(
+    () => annotations.filter((a) => a.screenId === activePreviewOwner.id).length,
+    [annotations, activePreviewOwner.id],
+  );
+
+  useEffect(() => {
+    setPreviewContext({
+      projectId: project.id,
+      projectName: project.name,
+      projectKind: project.kind === "uiux" ? "uiux" : "frontend",
+      screenId: activePreviewOwner.id,
+      screenName: activePreviewOwner.name,
+      screenRoute: activePreviewOwner.kind === "screen" ? activePreviewOwner.route : `block:${activePreviewOwner.name}`,
+    });
+    return () => setPreviewContext(null);
+  }, [activePreviewOwner, project.id, project.kind, project.name, setPreviewContext]);
+
+  useEffect(() => {
+    if (!annotateMode) return;
+    const root = canvasRef.current;
+    if (!root) return;
+
+    const isElement = (target: EventTarget | null): target is Element =>
+      Boolean(target && typeof target === "object" && "nodeType" in target && (target as Node).nodeType === 1);
+
+    const iframe = root.querySelector("iframe");
+    const doc = iframe?.contentDocument;
+
+    if (iframe && doc) {
+      const prevCursor = doc.body?.style.cursor ?? "";
+      if (doc.body) doc.body.style.cursor = "crosshair";
+
+      const isFrameTarget = (target: EventTarget | null): target is Element => {
+        if (!isElement(target)) return false;
+        if (target === doc.documentElement || target === doc.body) return false;
+        return !target.closest("[data-mawam-annotator], [data-mawam-assistant]");
+      };
+
+      const onMouseMove = (e: MouseEvent) => {
+        if (!isFrameTarget(e.target)) {
+          setHoverRect(null);
+          return;
+        }
+        const ir = iframe.getBoundingClientRect();
+        const r = e.target.getBoundingClientRect();
+        setHoverRect({ x: ir.left + r.left, y: ir.top + r.top, width: r.width, height: r.height });
+      };
+
+      const onMouseLeave = () => setHoverRect(null);
+
+      const onMouseDown = (e: MouseEvent) => {
+        if (!isFrameTarget(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+      };
+
+      const onClick = (e: MouseEvent) => {
+        if (!isFrameTarget(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setHoverRect(null);
+        const ir = iframe.getBoundingClientRect();
+        setPendingTarget(
+          extractElementTarget(e.target, ir.left + e.clientX, ir.top + e.clientY, window.innerWidth, window.innerHeight),
+        );
+      };
+
+      const onSubmit = (e: SubmitEvent) => {
+        if (!isFrameTarget(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+      };
+
+      doc.addEventListener("mousemove", onMouseMove, true);
+      doc.addEventListener("mouseleave", onMouseLeave, true);
+      doc.addEventListener("mousedown", onMouseDown, true);
+      doc.addEventListener("click", onClick, true);
+      doc.addEventListener("submit", onSubmit, true);
+      return () => {
+        if (doc.body) doc.body.style.cursor = prevCursor;
+        doc.removeEventListener("mousemove", onMouseMove, true);
+        doc.removeEventListener("mouseleave", onMouseLeave, true);
+        doc.removeEventListener("mousedown", onMouseDown, true);
+        doc.removeEventListener("click", onClick, true);
+        doc.removeEventListener("submit", onSubmit, true);
+        setHoverRect(null);
+      };
+    }
+
+    const isAnnotateTarget = (target: EventTarget | null): target is Element => {
+      if (!isElement(target)) return false;
+      if (!root.contains(target)) return false;
+      return !target.closest("[data-mawam-annotator], [data-mawam-assistant]");
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (!isAnnotateTarget(e.target) || e.target === root) {
+        setHoverRect(null);
+        return;
+      }
+      const r = e.target.getBoundingClientRect();
+      setHoverRect({ x: r.left, y: r.top, width: r.width, height: r.height });
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (!isAnnotateTarget(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    const onClick = (e: MouseEvent) => {
+      if (!isAnnotateTarget(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      setHoverRect(null);
+      setPendingTarget(extractElementTarget(e.target, e.clientX, e.clientY, window.innerWidth, window.innerHeight));
+    };
+
+    const onSubmit = (e: SubmitEvent) => {
+      if (!isAnnotateTarget(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    root.addEventListener("mousemove", onMouseMove, true);
+    root.addEventListener("mousedown", onMouseDown, true);
+    root.addEventListener("click", onClick, true);
+    root.addEventListener("submit", onSubmit, true);
+    return () => {
+      root.removeEventListener("mousemove", onMouseMove, true);
+      root.removeEventListener("mousedown", onMouseDown, true);
+      root.removeEventListener("click", onClick, true);
+      root.removeEventListener("submit", onSubmit, true);
+      setHoverRect(null);
+    };
+  }, [annotateMode, activePreviewOwner.id, mode, setPendingTarget]);
+
   const hasLiveBackend = (own.serviceImports?.length ?? 0) > 0 || Boolean(designSystemOf(own, projects));
 
   return (
@@ -415,10 +564,34 @@ export function UiEditor({ project: own, element }: { project: Project; element:
               {running ? <Square className="size-3.5" /> : <Play className="size-3.5" />} {running ? "Stop" : "Run"}
             </Button>
           )}
+          <Button
+            type="button"
+            variant={annotateMode ? "default" : "outline"}
+            size="xs"
+            aria-pressed={annotateMode}
+            title={annotateMode ? "Exit Annotate mode (Esc)" : "Annotate UI elements"}
+            className={annotateMode ? "bg-blue-600 text-white hover:bg-blue-700" : undefined}
+            onClick={() => {
+              const next = !annotateMode;
+              setAnnotateMode(next);
+              if (next) {
+                setEditingTextId(null);
+                setInserterOpen(false);
+              }
+            }}
+          >
+            <Crosshair className="size-3.5" />
+            <span>{annotateMode ? "Annotating" : "Annotate"}</span>
+            {annotationCount > 0 && (
+              <span className="ml-0.5 rounded-full bg-background/20 px-1 text-[10px] font-semibold">
+                {annotationCount}
+              </span>
+            )}
+          </Button>
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div ref={canvasRef} className={annotateMode ? "relative flex min-h-0 flex-1 flex-col cursor-crosshair" : "flex min-h-0 flex-1 flex-col"}>
         <WidgetPreview
           project={project}
           owner={activePreviewOwner}
@@ -447,6 +620,19 @@ export function UiEditor({ project: own, element }: { project: Project; element:
           onPreviewNavigate={navigatePrototype}
           onPreviewRunAction={(actionId, blockHandlers) => void runPrototypeAction(actionId, blockHandlers)}
         />
+        {annotateMode && hoverRect && (
+          <div
+            data-mawam-annotator="true"
+            style={{
+              left: `${hoverRect.x}px`,
+              top: `${hoverRect.y}px`,
+              width: `${hoverRect.width}px`,
+              height: `${hoverRect.height}px`,
+            }}
+            className="pointer-events-none fixed z-30 rounded border-2 border-blue-600 bg-blue-600/10 transition-all duration-75"
+          />
+        )}
+        <PreviewAnnotator />
       </div>
 
       {mode === "edit" && (

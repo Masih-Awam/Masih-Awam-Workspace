@@ -6,6 +6,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
+  type DragEvent,
   type FormEvent,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -32,6 +34,7 @@ import {
   MessageSquare,
   MessageSquarePlus,
   Minimize2,
+  Paperclip,
   Pencil,
   Plus,
   Search,
@@ -56,6 +59,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  ACCEPTED_ATTACHMENT_EXTENSIONS,
   activeProjectIdFromPath,
   canApprove,
   compactErrorSummary,
@@ -66,6 +70,7 @@ import {
   focusOf,
   formatQuestionAnswers,
   IMAGE_GENERATOR_UNAVAILABLE,
+  inferAttachmentMime,
   isApprovalMarker,
   parsePersistedError,
   parseQuestions,
@@ -78,6 +83,7 @@ import {
   uiuxScreenIssues,
   type AssistantMessage,
   type AssistantQuestion,
+  type ChatAttachment,
   type QuestionAnswer,
   type Spec,
   type SpecPhase,
@@ -191,10 +197,15 @@ function Bubble({
     );
     const names = (kind: string) => new Set(boundProject.elements.filter((e) => e.kind === kind).map((e) => e.name.toLowerCase()));
     const blocks = names("block");
+    const screenNames = names("screen");
     // A model is in the project when every screen and block it describes is.
     return screens.every((s) =>
       s.model
-        ? (s.model.screens ?? []).every((sc) => savedRoutes.has((sc.route.startsWith("/") ? sc.route : `/${sc.route}`).toLowerCase())) &&
+        ? (s.model.screens ?? []).every((sc) =>
+            sc.route
+              ? savedRoutes.has((sc.route.startsWith("/") ? sc.route : `/${sc.route}`).toLowerCase())
+              : screenNames.has(sc.name.replace(/[^A-Za-z0-9_]+/g, "").toLowerCase()),
+          ) &&
           (s.model.blocks ?? []).every((b) => blocks.has(b.name.replace(/[^A-Za-z0-9_]+/g, "").toLowerCase()))
         : savedRoutes.has(s.route.toLowerCase()),
     );
@@ -800,6 +811,9 @@ function Chat({
   const setInput = useAssistantStore((s) => s.setComposerInput);
   const lastFailedInput = useAssistantStore((s) => s.lastFailedInput);
   const retryLastFailed = useAssistantStore((s) => s.retryLastFailed);
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [showJump, setShowJump] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   // The chat follows new text only while the person is at the bottom: scrolling up to read stays where it is.
@@ -830,14 +844,72 @@ function Chat({
     if (following.current) box.scrollTop = box.scrollHeight;
   }, [messages, draft, activity]);
 
+  const addFiles = useCallback((files: FileList | File[]) => {
+    setAttachError(null);
+    const list = Array.from(files);
+    for (const file of list) {
+      const mimeType = inferAttachmentMime(file);
+      if (!mimeType) {
+        setAttachError(`Unsupported file: ${file.name}. Use PNG, JPG, WebP, GIF, TXT, MD, or PDF.`);
+        continue;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        setAttachError(`${file.name} exceeds the 10 MB limit.`);
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const comma = result.indexOf(",");
+        const data = comma >= 0 ? result.slice(comma + 1) : result;
+        if (!data) return;
+        const previewUrl = mimeType.startsWith("image/") ? result : undefined;
+        setAttachments((prev) => {
+          if (prev.length >= 5) {
+            setAttachError("At most 5 attachments per message.");
+            return prev;
+          }
+          return [...prev, { name: file.name, mimeType, data, ...(previewUrl ? { previewUrl } : {}) }];
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  }, []);
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.kind === "file") {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      event.preventDefault();
+      addFiles(files);
+    }
+  };
+
+  const onDrop = (event: DragEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (event.dataTransfer?.files?.length) {
+      addFiles(event.dataTransfer.files);
+    }
+  };
+
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
-    if (!project || !input.trim() || sending) return;
+    if (!project || (!input.trim() && attachments.length === 0) || sending) return;
     const text = input;
+    const toSend = attachments;
     setInput("");
+    setAttachments([]);
+    setAttachError(null);
     following.current = true;
     setShowJump(false);
-    void send(text);
+    void send(text, undefined, undefined, toSend);
   };
 
   const jumpToLatest = () => {
@@ -962,7 +1034,64 @@ function Chat({
         <QuestionCard key={lastMessage.id} questions={pendingQuestions} disabled={sending} onSubmit={(reply) => void send(reply)} />
       )}
       <ComposerBar onUserSelectProject={onUserSelectProject} />
-      <form onSubmit={submit} className="flex items-end gap-2 border-t p-2.5">
+      {(attachments.length > 0 || attachError) && (
+        <div className="border-t bg-muted/20 px-2.5 py-1.5">
+          {attachError && <p className="mb-1 text-[11px] text-destructive">{attachError}</p>}
+          {attachments.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {attachments.map((att, idx) => (
+                <div
+                  key={`${att.name}-${idx}`}
+                  className="flex items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-xs"
+                >
+                  {att.previewUrl ? (
+                    <img src={att.previewUrl} alt={att.name} className="size-5 rounded object-cover" />
+                  ) : (
+                    <FileText className="size-3.5 text-muted-foreground" />
+                  )}
+                  <span className="max-w-[140px] truncate">{att.name}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${att.name}`}
+                    onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <form
+        onSubmit={submit}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={onDrop}
+        className="flex items-end gap-1.5 border-t p-2.5"
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept={ACCEPTED_ATTACHMENT_EXTENSIONS}
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) addFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Attach reference file"
+          title="Attach image, TXT, MD, or PDF (or paste image)"
+          disabled={!project || sending}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Paperclip className="size-3.5" />
+        </Button>
         <label htmlFor="assistant-input" className="sr-only">
           Message
         </label>
@@ -975,12 +1104,13 @@ function Chat({
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
           placeholder={
             !project
               ? "Select a project above before chatting..."
               : mode === "planner"
-                ? "Describe what to plan (Shift+Tab for Chat)"
-                : "Message the assistant (Shift+Tab for Plan)"
+                ? "Describe what to plan or paste/attach ref (Shift+Tab for Chat)"
+                : "Message or paste/attach ref (Shift+Tab for Plan)"
           }
           className="max-h-32 min-h-9 resize-none"
         />
@@ -989,7 +1119,7 @@ function Chat({
             <Square className="size-3.5" />
           </Button>
         ) : (
-          <Button type="submit" size="icon-sm" aria-label="Send" disabled={!project || !input.trim()}>
+          <Button type="submit" size="icon-sm" aria-label="Send" disabled={!project || (!input.trim() && attachments.length === 0)}>
             <SendHorizontal className="size-3.5" />
           </Button>
         )}

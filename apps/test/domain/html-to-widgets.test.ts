@@ -200,4 +200,84 @@ describe("a model screen that is a prototype screen", () => {
     const errors = validateProject({ ...project, elements }).filter((i) => i.severity === "error" && !/Gone/.test(i.message)).map((i) => i.message);
     expect(errors).toEqual([]);
   });
+
+  it("emits dual-theme dark: classes, themeToggle, native select/textarea, lucide/currentColor svg, and asset-backed images", () => {
+    const registered: { src: string; alt?: string }[] = [];
+    const html = `
+      <style>
+        :root { --surface: #ffffff; --ink: #111827; }
+        [data-theme="dark"] { --surface: #09090b; --ink: #f4f4f5; }
+        .card { background-color: var(--surface); color: var(--ink); }
+      </style>
+      <body>
+        <div class="card">
+          <div class="bg-[var(--surface)]">inner</div>
+          <button data-theme-toggle aria-label="Toggle theme"><svg class="lucide lucide-sun"></svg></button>
+          <svg class="text-[#2563eb]" viewBox="0 0 24 24"><path fill="currentColor" d="M0 0h24v24H0z"/></svg>
+          <textarea rows="4" placeholder="Notes"></textarea>
+          <select><option value="id">Indonesia</option><option value="en">English</option></select>
+          <input type="email" placeholder="Email" />
+          <img src="data:image/png;base64,iVBORw0KGgo=" alt="Hero" />
+        </div>
+      </body>
+    `;
+    const ws = walk(
+      widgetsFromHtml(html, {
+        routes: new Set(),
+        registerAsset: (input) => {
+          registered.push(input);
+          return "asset-hero-1";
+        },
+      }),
+    );
+
+    const card = ws.find((w) => w.classes?.includes("card"))!;
+    expect(card.classes).toContain("[background-color:#ffffff]");
+    expect(card.classes).toContain("dark:[background-color:#09090b]");
+    const innerDiv = ws.find((w) => w.classes?.includes("bg-[#ffffff]"))!;
+    expect(innerDiv.classes).toContain("dark:bg-[#09090b]");
+
+    const toggleBtn = ws.find((w) => w.type === "button")!;
+    expect(toggleBtn.props.themeToggle).toBe("true");
+
+    const lucideIcon = ws.find((w) => w.type === "icon")!;
+    expect(lucideIcon.props.name).toBe("sun");
+
+    const customSvg = ws.find((w) => w.type === "image" && w.name === "icon")!;
+    expect(decodeURIComponent(customSvg.props.src ?? "")).toContain("#2563eb");
+    expect(decodeURIComponent(customSvg.props.src ?? "")).not.toContain("#e6f2ef");
+
+    const textarea = ws.find((w) => w.type === "input" && w.props.inputType === "textarea")!;
+    expect(textarea.props.rows).toBe("4");
+
+    const select = ws.find((w) => w.type === "input" && w.props.inputType === "select")!;
+    expect(JSON.parse(select.props.options ?? "[]")).toEqual([
+      { value: "id", label: "Indonesia" },
+      { value: "en", label: "English" },
+    ]);
+
+    const email = ws.find((w) => w.type === "input" && w.props.inputType === "email")!;
+    expect(email.props.placeholder).toBe("Email");
+
+    const img = ws.find((w) => w.type === "image" && w.name === "image")!;
+    expect(img.props.asset).toBe("asset-hero-1");
+    expect(img.props.src).toBeUndefined();
+    expect(registered).toHaveLength(1);
+    expect(registered[0]?.src).toBe("data:image/png;base64,iVBORw0KGgo=");
+  });
+
+  it("preserves hash anchor links (#section), section domId, and themeBtn aria-label toggle", () => {
+    const html = `<body>
+      <header><a href="#studio">Studio</a><button id="themeBtn" aria-label="Toggle theme">Theme</button></header>
+      <section id="studio"><p>Studio section</p></section>
+    </body>`;
+    const ws = walk(widgetsFromHtml(html, { routes: new Set() }));
+    const link = ws.find((w) => w.type === "link")!;
+    expect(link.props.href).toBe("#studio");
+    expect(link.props.label).toBe("Studio");
+    const themeBtn = ws.find((w) => w.type === "button")!;
+    expect(themeBtn.props.themeToggle).toBe("true");
+    const section = ws.find((w) => w.name === "section")!;
+    expect(section.props.domId).toBe("studio");
+  });
 });

@@ -324,5 +324,283 @@ describe("a model written with maps where lists belong", () => {
     expect(dlg.props.onClose).toBeTruthy();
     expect(elements.some((e) => e.kind === "asset" && e.id === "asset-1")).toBe(true);
   });
+
+  it("compiles { if, then, else } validation steps into an if node with true/false branches", () => {
+    const project = createProject({ name: "Racik", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const { elements, problems } = compileFrontendModel(
+      {
+        structures: [{ name: "Form", fields: [{ name: "name", type: "text" }] }],
+        variables: [{ name: "FormState", type: "Form", value: { name: "" } }],
+        actions: [
+          {
+            name: "SubmitForm",
+            steps: [
+              {
+                if: 'Trim(FormState.name) = ""',
+                then: [{ feedback: '"Nama wajib diisi"', kind: "error" }],
+                else: [{ assign: [{ to: "FormState.name", value: "Trim(FormState.name)" }] }, { feedback: '"Tersimpan"', kind: "success" }],
+              },
+            ],
+          },
+        ],
+      },
+      project,
+    );
+    expect(problems).toEqual([]);
+    const action = elements.find((e) => e.kind === "clientAction" && e.name === "SubmitForm");
+    expect(action && "nodes" in action && action.nodes.some((n) => n.type === "if" && n.props.condition === 'Trim(FormState.name) = ""')).toBe(true);
+    expect(action && "edges" in action && action.edges.some((edge) => edge.port === "true")).toBe(true);
+    expect(action && "edges" in action && action.edges.some((edge) => edge.port === "false")).toBe(true);
+    expect(validateProject({ ...project, elements })).toEqual([]);
+  });
+
+  it("auto-layouts nested { if, then, else } branches without TrueChange layout warnings", () => {
+    const project = createProject({ name: "Karsa", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const { elements, problems } = compileFrontendModel(
+      {
+        structures: [{ name: "Wizard", fields: [{ name: "step", type: "integer" }] }],
+        variables: [{ name: "State", type: "Wizard", value: { step: 1 } }],
+        actions: [
+          {
+            name: "NextStep",
+            steps: [
+              {
+                if: "State.step = 1",
+                then: [{ assign: [{ to: "State.step", value: "2" }] }],
+                else: [
+                  {
+                    if: "State.step = 2",
+                    then: [{ assign: [{ to: "State.step", value: "3" }] }],
+                    else: [{ feedback: '"Already at final step"', kind: "info" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      project,
+    );
+    expect(problems).toEqual([]);
+    expect(validateProject({ ...project, elements })).toEqual([]);
+  });
+
+  it("creates and reuses up to 2-level feature folders for structures, blocks, shared actions, and screens", () => {
+    const project = createProject({ name: "Karsa", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const { elements, folders, problems } = compileFrontendModel(
+      {
+        structures: [{ name: "Invoice", folder: "Checkout/Payment", fields: [{ name: "status", type: "text" }] }],
+        variables: [{ name: "InvState", type: "Invoice", value: { status: "UNPAID" } }],
+        blocks: [{ name: "StatusBadge", folder: "Shared", inputs: [{ name: "Label", type: "Invoice" }], widgets: [{ type: "expression", props: { value: "Label.status" } }] }],
+        actions: [{ name: "MarkPaid", folder: "Checkout/Payment", steps: [{ assign: [{ to: "InvState.status", value: '"PAID"' }] }] }],
+        screens: [
+          {
+            name: "CheckoutPage",
+            route: "/checkout",
+            folder: "Checkout/Payment/IgnoredDepth",
+            actions: [{ name: "LocalClick", folder: "ShouldNotCreate", steps: [{ run: "MarkPaid" }] }],
+            widgets: [{ type: "block", block: "StatusBadge", in: { Label: "InvState" } }],
+          },
+        ],
+      },
+      project,
+    );
+    expect(problems).toEqual([]);
+    expect(validateProject({ ...project, elements, folders })).toEqual([]);
+
+    const structFolder = folders.find((f) => f.scope === "logic-structures" && f.name === "Payment");
+    expect(structFolder?.parentId).toBeTruthy();
+    const structParent = folders.find((f) => f.id === structFolder?.parentId);
+    expect(structParent?.name).toBe("Checkout");
+
+    const blockFolder = folders.find((f) => f.scope === "blocks" && f.name === "Shared");
+    expect(blockFolder).toBeTruthy();
+
+    const actionFolder = folders.find((f) => f.scope === "client-actions" && f.name === "Payment");
+    expect(actionFolder).toBeTruthy();
+
+    // Max depth 2: IgnoredDepth should not be created
+    expect(folders.some((f) => f.name === "IgnoredDepth")).toBe(false);
+    // Screen-owned action must not create client-actions folder
+    expect(folders.some((f) => f.name === "ShouldNotCreate")).toBe(false);
+
+    const invStruct = elements.find((e) => e.kind === "structure" && e.name === "Invoice");
+    const badgeBlock = elements.find((e) => e.kind === "block" && e.name === "StatusBadge");
+    const markPaid = elements.find((e) => e.kind === "clientAction" && e.name === "MarkPaid");
+    const screen = elements.find((e) => e.kind === "screen" && e.name === "CheckoutPage");
+    expect(invStruct?.folderId).toBe(structFolder?.id);
+    expect(badgeBlock?.folderId).toBe(blockFolder?.id);
+    expect(markPaid?.folderId).toBe(actionFolder?.id);
+    expect(screen?.folderId).toBe(folders.find((f) => f.scope === "screens" && f.name === "Payment")?.id);
+  });
+
+  it("applies surgical patches (classes, props) by widgetId on an existing screen without wiping widgets or metadata", () => {
+    const project = createProject({ name: "Racik", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const first = compileFrontendModel(
+      {
+        structures: [{ name: "UiState", fields: [{ name: "title", type: "text" }] }],
+        actions: [{ name: "InitHome", steps: [{ feedback: '"ready"' }] }],
+        screens: [
+          {
+            name: "LandingPage",
+            route: "/landing",
+            inputs: [{ name: "Initial", type: "UiState" }],
+            locals: [{ name: "LocalState", type: "UiState" }],
+            handlers: { onInitialize: "InitHome" },
+            widgets: [
+              {
+                type: "container",
+                name: "Header",
+                classes: "flex items-center justify-between px-4",
+                children: [{ type: "text", name: "Title", props: { text: "MasihAwam" } }],
+              },
+              { type: "text", name: "Hero", props: { text: "Welcome" } },
+            ],
+          },
+          {
+            name: "OtherPage",
+            route: "/other",
+            widgets: [{ type: "text", name: "Keep", props: { text: "Stay" } }],
+          },
+        ],
+      },
+      project,
+    );
+    expect(first.problems).toEqual([]);
+    const landingBefore = first.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === "LandingPage")!;
+    const headerId = landingBefore.widgets[0]!.id;
+    const titleId = landingBefore.widgets[0]!.children[0]!.id;
+
+    const second = compileFrontendModel(
+      {
+        screens: [
+          {
+            name: "LandingPage",
+            patches: [
+              { widgetId: headerId, removeClasses: "px-4", addClasses: "px-6 gap-4 bg-slate-950" },
+              { widgetId: titleId, props: { text: "Racik ERP" } },
+            ],
+          },
+        ],
+      },
+      { ...project, elements: first.elements, folders: first.folders },
+    );
+
+    expect(second.problems).toEqual([]);
+    const landingAfter = second.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === "LandingPage")!;
+    expect(landingAfter.route).toBe("/landing");
+    expect(landingAfter.inputs).toHaveLength(1);
+    expect(landingAfter.locals).toHaveLength(1);
+    expect(landingAfter.handlers.onInitialize).toBeTruthy();
+    expect(landingAfter.widgets).toHaveLength(2);
+    expect(landingAfter.widgets[0]!.classes).toBe("flex items-center justify-between px-6 gap-4 bg-slate-950");
+    expect(landingAfter.widgets[0]!.children[0]!.props.text).toBe("Racik ERP");
+    expect(landingAfter.widgets[1]!.props.text).toBe("Welcome");
+    const otherAfter = second.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === "OtherPage")!;
+    expect(otherAfter.widgets[0]!.props.text).toBe("Stay");
+  });
+
+  it("replaces an annotated widget with a reusable block via replaceWith patch", () => {
+    const project = createProject({ name: "Racik", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const html = `<body>
+      <header class="sticky top-0"><div class="mx-auto flex justify-between"><span>Racik ERP</span><button>Coba gratis</button></div></header>
+      <main><p>Hero Content</p></main>
+    </body>`;
+    const prototypeWidgets = new Map([["/", widgetsFromHtml(html, { routes: new Set(["/"]) })]]);
+    const first = compileFrontendModel(
+      { screens: [{ name: "LandingPage", route: "/", from: "/" }] },
+      project,
+      { prototypeWidgets },
+    );
+    expect(first.problems).toEqual([]);
+    const landingBefore = first.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === "LandingPage")!;
+    const headerRowId = landingBefore.widgets[0]!.children[0]!.id;
+
+    const second = compileFrontendModel(
+      {
+        structures: [{ name: "HeaderCfg", fields: [{ name: "cta", type: "text" }] }],
+        variables: [{ name: "SiteCfg", type: "HeaderCfg", value: { cta: "Coba gratis" } }],
+        blocks: [
+          {
+            name: "SiteHeader",
+            folder: "Shared",
+            inputs: [{ name: "CtaLabel", type: "HeaderCfg" }],
+            widgets: [
+              {
+                type: "container",
+                name: "HeaderInner",
+                classes: "mx-auto flex items-center justify-between gap-6 px-6",
+                children: [{ type: "expression", name: "CtaText", props: { value: "CtaLabel.cta" } }],
+              },
+            ],
+          },
+        ],
+        screens: [
+          {
+            name: "LandingPage",
+            patches: [
+              {
+                widgetId: headerRowId,
+                replaceWith: { type: "block", block: "SiteHeader", in: { CtaLabel: "SiteCfg" } },
+              },
+            ],
+          },
+        ],
+      },
+      { ...project, elements: first.elements, folders: first.folders },
+    );
+
+    expect(second.problems).toEqual([]);
+    expect(validateProject({ ...project, elements: second.elements, folders: second.folders })).toEqual([]);
+    const landingAfter = second.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === "LandingPage")!;
+    const patchedSlot = landingAfter.widgets[0]!.children[0]!;
+    expect(patchedSlot.id).toBe(headerRowId);
+    expect(patchedSlot.type).toBe("blockInstance");
+    const siteHeader = second.elements.find((e) => e.kind === "block" && e.name === "SiteHeader")!;
+    expect(patchedSlot.props.blockId).toBe(siteHeader.id);
+    expect(landingAfter.widgets.length).toBe(landingBefore.widgets.length);
+  });
+
+  it("reports a problem when a patch targets a missing widgetId", () => {
+    const project = createProject({ name: "Racik", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const first = compileFrontendModel(
+      { screens: [{ name: "Home", route: "/", widgets: [{ type: "text", name: "T", props: { text: "Hi" } }] }] },
+      project,
+    );
+    const second = compileFrontendModel(
+      { screens: [{ name: "Home", patches: [{ widgetId: "non-existent-id", addClasses: "text-red-500" }] }] },
+      { ...project, elements: first.elements, folders: first.folders },
+    );
+    expect(second.problems).toContain('screen Home: widget "non-existent-id" not found for patch.');
+  });
+
+  it("hoists top-level patches fallback onto the matching screen", () => {
+    const project = createProject({ name: "Racik", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const html = `<body><header><div class="mx-auto flex justify-between"><span>Racik</span><button>Go</button></div></header></body>`;
+    const prototypeWidgets = new Map([["/", widgetsFromHtml(html, { routes: new Set(["/"]) })]]);
+    const first = compileFrontendModel(
+      { screens: [{ name: "LandingPage", route: "/", from: "/" }] },
+      project,
+      { prototypeWidgets },
+    );
+    const landingBefore = first.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === "LandingPage")!;
+    const headerRowId = landingBefore.widgets[0]!.children[0]!.id;
+
+    const second = compileFrontendModel(
+      {
+        blocks: [{ name: "SiteHeader", folder: "Shared", widgets: [{ type: "text", name: "Brand", props: { text: "Racik" } }] }],
+        screens: [{ name: "LandingPage", route: "/" }],
+        patches: {
+          name: "LandingPage",
+          patches: [{ widgetId: headerRowId, replaceWith: { type: "block", block: "SiteHeader", in: {} } }],
+        },
+      } as unknown as ModelSpec,
+      { ...project, elements: first.elements, folders: first.folders },
+    );
+
+    expect(second.problems).toEqual([]);
+    const landingAfter = second.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === "LandingPage")!;
+    expect(landingAfter.widgets[0]!.children[0]!.type).toBe("blockInstance");
+  });
 });
 

@@ -11,10 +11,19 @@ import (
 )
 
 func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []toolchain.File {
+	hasCases := false
+	for _, suite := range proj.TestSuites {
+		if len(suite.Cases) > 0 {
+			hasCases = true
+			break
+		}
+	}
 	var b strings.Builder
 	b.WriteString(ir.GeneratedHeader)
 	b.WriteString("import { describe, expect, it } from \"vitest\";\n")
-	b.WriteString("import { CLIENT_ACTIONS } from \"../src/actions\";\n")
+	if hasCases {
+		b.WriteString("import { CLIENT_ACTIONS } from \"../src/actions\";\n")
+	}
 	b.WriteString("import { SCREENS } from \"../src/pages\";\n")
 	b.WriteString("import { ENV_DEFAULTS, getEnv } from \"../src/shared/lib/env\";\n\n")
 

@@ -11,6 +11,7 @@ import {
   type AssistantEvent,
   type AssistantMessage,
   type AssistantStatus,
+  type ChatAttachment,
   type ComposerMode,
   type Conversation,
   type ParsedScreen,
@@ -19,12 +20,19 @@ import {
 } from "@/domain/assistant";
 import { uploadProjectAsset } from "@/adapters/assets-api";
 import { renderPrototypeBody } from "@/adapters/prototype-render";
-import { fontStylesheetsOf } from "@/domain/frontend-screens";
+import { fontStylesheetsOf, prototypeStylesOf } from "@/domain/frontend-screens";
 import { composeUiuxHtml } from "@/domain/uiux-shell";
 import { widgetsFromHtml } from "@/domain/html-to-widgets";
 import { createId, uniqueName } from "@/domain/ids";
 import type { AssetElement, ScreenElement, Widget } from "@/domain/model";
+import type { Project } from "@/domain/project";
+import { validateProject } from "@/domain/validate";
 import { useProjectsStore } from "@/store/projects-store";
+
+function trueChangeIssues(project: Project, allProjects: readonly Project[]): string[] {
+  if (project.kind === "uiux") return [];
+  return validateProject(project, allProjects).map((i) => `[TrueChange ${i.severity}] ${i.message}`);
+}
 
 export interface SelectedProject {
   id: string;
@@ -76,7 +84,7 @@ interface AssistantState {
   setComposerDraft: (draft: string | null) => void;
   setComposerInput: (input: string) => void;
   sendExternalPrompt: (text: string, opts?: { autoSend?: boolean }) => Promise<void>;
-  send: (content: string, action?: AssistantAction, validationIssues?: string[]) => Promise<void>;
+  send: (content: string, action?: AssistantAction, validationIssues?: string[], attachments?: ChatAttachment[]) => Promise<void>;
   retryLastFailed: () => Promise<void>;
   /** Re-runs the stopped turn without the image generator. */
   continueWithoutImages: () => Promise<void>;
@@ -217,7 +225,9 @@ async function applyGeneratedScreens(
       );
     const routes = new Set([
       ...prototypes.map((p) => p.screen.route.toLowerCase()),
-      ...(entry.model.screens ?? []).map((sc) => (sc.route.startsWith("/") ? sc.route : `/${sc.route}`).toLowerCase()),
+      ...(entry.model.screens ?? [])
+        .filter((sc): sc is typeof sc & { route: string } => Boolean(sc.route))
+        .map((sc) => (sc.route.startsWith("/") ? sc.route : `/${sc.route}`).toLowerCase()),
     ]);
     const prototypeWidgets = new Map<string, Widget[]>();
     const existingAssets = bound.elements.filter((e): e is AssetElement => e.kind === "asset");
@@ -238,13 +248,16 @@ async function applyGeneratedScreens(
       const name = uniqueName(safeBase, assetNames);
       assetNames.push(name);
       const id = createId();
+      const mimeExtMatch = /^data:image\/([a-z0-9.+-]+);base64,/i.exec(trimmed);
+      const subtype = (mimeExtMatch?.[1] ?? "").toLowerCase();
+      const ext = subtype === "jpeg" ? "jpg" : subtype === "svg+xml" ? "svg" : ["png", "webp", "gif", "avif"].includes(subtype) ? subtype : "png";
       const asset: AssetElement = {
         id,
         name,
         kind: "asset",
         assetKind: "image",
-        mimeType: "",
-        fileName: `${name.toLowerCase()}.png`,
+        mimeType: mimeExtMatch ? `image/${subtype}` : "",
+        fileName: `${name.toLowerCase()}.${ext}`,
         ...(isHttp ? { url: trimmed } : { dataUrl: trimmed }),
       };
       pendingAssets.set(trimmed, { asset, rawSrc: trimmed });
@@ -282,10 +295,18 @@ async function applyGeneratedScreens(
       }),
     );
     problems = useProjectsStore.getState().applyFrontendModel(bound.id, entry.model, { prototypeWidgets, prototypeAssets });
-    // The prototype's fonts come along, so the classes that name them draw as they do there.
+    // The prototype's fonts and full CSS come along, so the classes, variables, and @media rules draw 1:1.
     const fonts = new Set<string>();
-    for (const el of prototypes) fontStylesheetsOf(composeUiuxHtml(el.screen, el.uiuxShell)).forEach((f) => fonts.add(f));
+    const cssSet = new Set<string>();
+    for (const el of prototypes) {
+      const composed = composeUiuxHtml(el.screen, el.uiuxShell);
+      fontStylesheetsOf(composed).forEach((f) => fonts.add(f));
+      const css = prototypeStylesOf(composed);
+      if (css) cssSet.add(css);
+    }
     useProjectsStore.getState().addFontStylesheets(bound.id, [...fonts]);
+    const combinedCss = [...cssSet].join("\n").trim();
+    if (combinedCss) useProjectsStore.getState().setPrototypeCss(bound.id, combinedCss);
   }
 
   // Wait briefly if another save is already in-flight so screens aren't dropped by the guard.
@@ -494,6 +515,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               resumedValidationIssues = [
                 ...(applied.problems ?? []),
                 ...(targetProject ? uiuxScreenIssues(targetProject, latestProjects) : []),
+                ...(targetProject ? trueChangeIssues(targetProject, latestProjects) : []),
               ];
             }
           } catch (err) {
@@ -584,9 +606,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       });
     },
 
-    send: async (content, action, validationIssues) => {
+    send: async (content, action, validationIssues, attachments) => {
       const initialText = content.trim();
-      if ((!initialText && !action) || get().sending) return;
+      const wireAttachments = attachments?.map(({ name, mimeType, data }) => ({ name, mimeType, data })) ?? [];
+      if ((!initialText && !action && wireAttachments.length === 0) || get().sending) return;
       if (!get().project) {
         set({ error: "Select a project before sending a message." });
         return;
@@ -595,7 +618,12 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       set({ sending: true, error: null, imageIssue: null, lastFailedInput: null });
 
       const runTurn = async (
-        payload: { content?: string; action?: AssistantAction; validationIssues?: string[] },
+        payload: {
+          content?: string;
+          action?: AssistantAction;
+          validationIssues?: string[];
+          attachments?: { name: string; mimeType: string; data: string }[];
+        },
         fixCount: number,
       ): Promise<void> => {
         controller = new AbortController();
@@ -636,6 +664,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               ...(payload.content ? { content: payload.content } : {}),
               ...(payload.action ? { action: payload.action } : {}),
               ...(payload.validationIssues ? { validation_issues: payload.validationIssues } : {}),
+              ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
               ...(activeId ? { conversation_id: activeId } : {}),
               mode,
               ...(project ? { project_id: project.id } : {}),
@@ -701,7 +730,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           if (get().mode === "chat" && generatedCount > 0 && appliedProjectId && fixCount < 2) {
             const latestProjects = useProjectsStore.getState().projects;
             const targetProject = latestProjects.find((p) => p.id === appliedProjectId);
-            const issues = [...(applied.problems ?? []), ...(targetProject ? uiuxScreenIssues(targetProject, latestProjects) : [])];
+            const issues = [
+              ...(applied.problems ?? []),
+              ...(targetProject ? uiuxScreenIssues(targetProject, latestProjects) : []),
+              ...(targetProject ? trueChangeIssues(targetProject, latestProjects) : []),
+            ];
             if (issues.length > 0) {
               await runTurn({ action: "fix_validation", validationIssues: issues.slice(0, 30).map((m) => m.slice(0, 400)) }, fixCount + 1);
               return;
@@ -732,7 +765,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         await runTurn(
           action
             ? { action, ...(validationIssues ? { validationIssues } : {}) }
-            : { content: initialText },
+            : {
+                ...(initialText ? { content: initialText } : {}),
+                ...(wireAttachments.length > 0 ? { attachments: wireAttachments } : {}),
+              },
           0,
         );
       } finally {

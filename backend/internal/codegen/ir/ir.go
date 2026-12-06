@@ -98,6 +98,8 @@ type IRProject struct {
 	UIUXImports            []IRUIUXImport
 	// FontStylesheets are the Google Fonts stylesheets the screens' classes name fonts from.
 	FontStylesheets []string
+	// PrototypeCSS holds the linked UI/UX prototype's stylesheet CSS (`:root`, `[data-theme="dark"]`, `@media`, custom classes).
+	PrototypeCSS string
 	// UIUXShell is the shared HTML5 App Shell for UI/UX prototype screens with shell == "app".
 	UIUXShell string
 	// BundledFontCSS is true when local bundled fonts CSS is emitted at public/assets/fonts.css.
@@ -385,6 +387,7 @@ type rawProjectDoc struct {
 	ServiceImports  []IRServiceImport `json:"serviceImports"`
 	UIUXImports     []IRUIUXImport    `json:"uiuxImports"`
 	FontStylesheets []string          `json:"fontStylesheets"`
+	PrototypeCSS    string            `json:"prototypeCss"`
 	UIUXShell       string            `json:"uiuxShell"`
 	Folders         []struct {
 		ID       string `json:"id"`
@@ -510,6 +513,7 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 		ir.UIUXImports = append(ir.UIUXImports, doc.UIUXImports...)
 	}
 	ir.UIUXShell = doc.UIUXShell
+	ir.PrototypeCSS = doc.PrototypeCSS
 	for _, u := range doc.FontStylesheets {
 		if strings.HasPrefix(u, "https://fonts.googleapis.com/") && len(u) <= 600 {
 			ir.FontStylesheets = append(ir.FontStylesheets, u)

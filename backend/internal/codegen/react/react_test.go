@@ -152,3 +152,85 @@ func TestModelCarriesWhatTheRuntimeNeeds(t *testing.T) {
 		}
 	}
 }
+
+func TestAdaptiveSecurityProfile(t *testing.T) {
+	standaloneFiles, err := Generate(ir.IRProject{ID: "fe-solo", Name: "Solo FE", Kind: "frontend", StackID: "react"})
+	if err != nil {
+		t.Fatalf("Generate standalone failed: %v", err)
+	}
+	soloMap := map[string]string{}
+	for _, f := range standaloneFiles {
+		soloMap[f.Path] = f.Content
+	}
+	if !strings.Contains(soloMap["server.mjs"], `const SECURITY_PROFILE = "standalone-mock";`) {
+		t.Fatalf("expected standalone-mock profile in server.mjs")
+	}
+	if !strings.Contains(soloMap["server.mjs"], `"X-Frame-Options", "SAMEORIGIN"`) {
+		t.Fatalf("expected SAMEORIGIN in standalone-mock server.mjs")
+	}
+	if !strings.Contains(soloMap["index.html"], `<script src="theme-init.js"></script>`) {
+		t.Fatalf("expected external theme-init.js in index.html")
+	}
+	if !strings.Contains(soloMap["public/theme-init.js"], `prefers-color-scheme: dark`) {
+		t.Fatalf("expected theme-init.js content")
+	}
+	if !strings.Contains(soloMap["src/index.css"], `@custom-variant dark`) {
+		t.Fatalf("expected @custom-variant dark in src/index.css")
+	}
+
+	strictFiles, err := Generate(ir.IRProject{
+		ID:             "fe-be",
+		Name:           "Connected FE",
+		Kind:           "frontend",
+		StackID:        "react",
+		ServiceImports: []ir.IRServiceImport{{ProjectID: "be-1", ServiceID: "svc-1", Name: "Backend"}},
+	})
+	if err != nil {
+		t.Fatalf("Generate strict failed: %v", err)
+	}
+	strictMap := map[string]string{}
+	for _, f := range strictFiles {
+		strictMap[f.Path] = f.Content
+	}
+	if !strings.Contains(strictMap["server.mjs"], `const SECURITY_PROFILE = "strict-backend";`) {
+		t.Fatalf("expected strict-backend profile in server.mjs")
+	}
+	if !strings.Contains(strictMap["server.mjs"], `"X-Frame-Options", "DENY"`) {
+		t.Fatalf("expected DENY in strict-backend server.mjs")
+	}
+	if !strings.Contains(strictMap["server.mjs"], `"Cross-Origin-Opener-Policy", "same-origin"`) {
+		t.Fatalf("expected COOP in strict-backend server.mjs")
+	}
+	if !strings.Contains(strictMap["server.mjs"], `"frame-ancestors 'none'"`) {
+		t.Fatalf("expected frame-ancestors 'none' in strict-backend server.mjs")
+	}
+	if !strings.Contains(strictMap["server.mjs"], `"script-src 'self'"`) {
+		t.Fatalf("expected script-src 'self' in strict-backend server.mjs")
+	}
+}
+
+func TestPrototypeCSSEmittedAndLinked(t *testing.T) {
+	files, err := Generate(ir.IRProject{
+		ID:           "fe-proto",
+		Name:         "Proto FE",
+		Kind:         "frontend",
+		StackID:      "react",
+		PrototypeCSS: `:root{--canvas:#F3EDE2}.wrap{max-width:1200px}`,
+	})
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	byPath := map[string]string{}
+	for _, f := range files {
+		byPath[f.Path] = f.Content
+	}
+	if !strings.Contains(byPath["public/prototype.css"], "--canvas:#F3EDE2") {
+		t.Fatalf("expected public/prototype.css to preserve prototype CSS")
+	}
+	if !strings.Contains(byPath["index.html"], `<link rel="stylesheet" href="prototype.css" />`) {
+		t.Fatalf("expected index.html to link prototype.css")
+	}
+	if strings.Contains(byPath["index.html"], "bg-white") {
+		t.Fatalf("expected index.html body not to override prototype body background")
+	}
+}

@@ -107,6 +107,8 @@ export interface Project {
   uiuxImports?: UIUXImport[];
   /** Google Fonts stylesheets the project's screens use, carried over from a UI/UX prototype it follows. */
   fontStylesheets?: string[];
+  /** Raw CSS rules from the linked UI/UX prototype (`:root`, `[data-theme="dark"]`, `@media`, `@keyframes`, custom classes). */
+  prototypeCss?: string;
   /** Shared HTML5 App Shell (sidebar, topbar, mobile nav, design tokens, store seed) for UI/UX projects. */
   uiuxShell?: string;
   /** The Design System this project uses: the id of a Design System project. Frontend and Full-stack projects have one. */

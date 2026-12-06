@@ -658,7 +658,7 @@ const BEND_MARGIN = 18;
  * A straight line, one that goes back up, and one with no room to spare are left as they are.
  */
 export function edgeBends(action: Flow): Map<string, number> {
-  interface Run { id: string; left: number; right: number; middle: number; from: number; to: number }
+  interface Run { id: string; fromId: string; toId: string; startX: number; endX: number; left: number; right: number; middle: number; from: number; to: number }
   const runs: Run[] = [];
   for (const edge of action.edges) {
     const source = action.nodes.find((node) => node.id === edge.from);
@@ -667,24 +667,64 @@ export function edgeBends(action: Flow): Map<string, number> {
     const start = exitPoint(source, edge.port);
     const end = { x: target.x + NODE_WIDTH / 2, y: target.y };
     if (start.x === end.x || end.y - start.y <= 2 * BEND_MARGIN) continue;
-    runs.push({ id: edge.id, left: Math.min(start.x, end.x), right: Math.max(start.x, end.x), middle: (start.y + end.y) / 2, from: start.y, to: end.y });
+    runs.push({ id: edge.id, fromId: edge.from, toId: edge.to, startX: start.x, endX: end.x, left: Math.min(start.x, end.x), right: Math.max(start.x, end.x), middle: (start.y + end.y) / 2, from: start.y, to: end.y });
   }
-  runs.sort((a, b) => a.middle - b.middle || a.left - b.left);
-  const placed: { left: number; right: number; y: number }[] = [];
+  const nodeRects = action.nodes.map((n) => ({
+    id: n.id,
+    left: n.x - 4,
+    right: n.x + NODE_WIDTH + 4,
+    top: n.y - 4,
+    bottom: n.y + nodeHeight(n.type) + 4,
+  }));
+  const verticalEdges: { fromId: string; toId: string; x: number; top: number; bottom: number }[] = [];
+  for (const edge of action.edges) {
+    const source = action.nodes.find((node) => node.id === edge.from);
+    const target = action.nodes.find((node) => node.id === edge.to);
+    if (!source || !target) continue;
+    const start = exitPoint(source, edge.port);
+    const end = { x: target.x + NODE_WIDTH / 2, y: target.y };
+    if (Math.abs(start.x - end.x) < 1 && end.y > start.y) {
+      verticalEdges.push({ fromId: edge.from, toId: edge.to, x: start.x, top: start.y, bottom: end.y });
+    }
+  }
+  runs.sort((a, b) => a.to - b.to || (a.to - a.from) - (b.to - b.from) || (a.right - a.left) - (b.right - b.left) || a.left - b.left);
+  const placed: { fromId: string; toId: string; left: number; right: number; y: number; startX: number; from: number; endX: number; to: number }[] = [];
   const bends = new Map<string, number>();
   for (const run of runs) {
-    const free = (y: number) => y >= run.from + BEND_MARGIN && y <= run.to - BEND_MARGIN
-      && !placed.some((other) => other.left < run.right && run.left < other.right && Math.abs(other.y - y) < LANE_GAP);
-    // The middle if it is free, then a step down, a step up, two down, and so on.
+    const free = (y: number) =>
+      y >= run.from + BEND_MARGIN &&
+      y <= run.to - BEND_MARGIN &&
+      !placed.some((other) => {
+        if (other.left < run.right && run.left < other.right && Math.abs(other.y - y) < LANE_GAP) return true;
+        const diffFrom = other.fromId !== run.fromId;
+        const diffTo = other.toId !== run.toId;
+        const runCrossesOther =
+          (diffFrom && other.startX > run.left && other.startX < run.right && y >= other.from && y <= other.y) ||
+          (diffTo && other.endX > run.left && other.endX < run.right && y >= other.y && y <= other.to);
+        const otherCrossesRun =
+          (diffFrom && run.startX > other.left && run.startX < other.right && other.y >= run.from && other.y <= y) ||
+          (diffTo && run.endX > other.left && run.endX < other.right && other.y >= y && other.y <= run.to);
+        return runCrossesOther || otherCrossesRun;
+      }) &&
+      !nodeRects.some((n) => n.id !== run.fromId && n.id !== run.toId && n.left < run.right && run.left < n.right && y >= n.top && y <= n.bottom) &&
+      !verticalEdges.some((v) => v.fromId !== run.fromId && v.toId !== run.toId && v.x > run.left && v.x < run.right && y >= v.top && y <= v.bottom);
     let y: number | undefined;
+    // Try the middle first, then a step down, a step up, and so on.
     for (let step = 0; step <= 12 && y === undefined; step += 1) {
       y = [run.middle + step * LANE_GAP, run.middle - step * LANE_GAP].find(free);
     }
+    // Fallback for multi-row downward jumps whose middle is blocked by intermediate nodes: bend right above the target.
+    if (y === undefined && run.to - run.from > 160) {
+      for (let step = 0; step <= 12 && y === undefined; step += 1) {
+        const candidate = run.to - BEND_MARGIN - step * LANE_GAP;
+        if (free(candidate)) y = candidate;
+      }
+    }
     if (y === undefined) {
-      placed.push({ left: run.left, right: run.right, y: run.middle });
+      placed.push({ fromId: run.fromId, toId: run.toId, left: run.left, right: run.right, y: run.middle, startX: run.startX, from: run.from, endX: run.endX, to: run.to });
       continue;
     }
-    placed.push({ left: run.left, right: run.right, y });
+    placed.push({ fromId: run.fromId, toId: run.toId, left: run.left, right: run.right, y, startX: run.startX, from: run.from, endX: run.endX, to: run.to });
     if (y !== run.middle) bends.set(run.id, (y - run.from) / (run.to - run.from));
   }
   return bends;

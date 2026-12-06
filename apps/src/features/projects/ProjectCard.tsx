@@ -1,4 +1,5 @@
-import { AlertCircle, Database, Loader2, MoreHorizontal, RotateCw } from "lucide-react";
+import { AlertCircle, Database, ExternalLink, Loader2, MoreHorizontal, RotateCw, Square } from "lucide-react";
+import { appAddress, type RuntimeStatus } from "@/adapters/runtime-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -16,20 +17,26 @@ interface Props {
   project: Project;
   checking?: boolean;
   openError?: string | null;
+  runtime?: RuntimeStatus | null;
+  stopping?: boolean;
   onOpen: () => void;
   onRename: () => void;
   onDelete: () => void;
   onConfigureDatabase?: () => void;
+  onStop?: () => void;
 }
 
 export function ProjectCard({
   project,
   checking = false,
   openError = null,
+  runtime = null,
+  stopping = false,
   onOpen,
   onRename,
   onDelete,
   onConfigureDatabase,
+  onStop,
 }: Props) {
   return (
     <Card className="group relative gap-3 p-4 transition-colors hover:border-ring/60">
@@ -63,6 +70,11 @@ export function ProjectCard({
             <DropdownMenuItem disabled={checking} onSelect={onOpen}>
               Open
             </DropdownMenuItem>
+            {runtime?.running && onStop && (
+              <DropdownMenuItem disabled={stopping} onSelect={onStop}>
+                Stop server
+              </DropdownMenuItem>
+            )}
             {onConfigureDatabase && (
               <DropdownMenuItem onSelect={onConfigureDatabase}>Database settings</DropdownMenuItem>
             )}
@@ -84,6 +96,38 @@ export function ProjectCard({
           })}
         </span>
       </div>
+      {runtime?.running && (
+        <div className="relative z-10 flex items-center justify-between gap-2 rounded-md border border-emerald-500/25 bg-emerald-500/5 px-2.5 py-1.5 text-xs">
+          <div className="flex min-w-0 items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+            <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+            <span className="font-medium">Running</span>
+            {runtime.port > 0 && <span className="text-muted-foreground">:{runtime.port}</span>}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <a
+              href={appAddress(runtime)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-xs font-medium text-foreground hover:bg-muted"
+            >
+              <ExternalLink className="size-3" /> Open
+            </a>
+            {onStop && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                disabled={stopping}
+                onClick={onStop}
+                className="h-6 px-1.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+              >
+                {stopping ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-3 fill-current" />}
+                Stop
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       {checking && (
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Loader2 className="size-3.5 animate-spin" />

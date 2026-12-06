@@ -214,6 +214,7 @@ function segmentHitsRect(seg: Segment, rect: FlowRect): boolean {
 }
 
 function segmentsCrossOrOverlap(s1: Segment, s2: Segment, allowSharedTargetBus: boolean): boolean {
+  if (allowSharedTargetBus) return false;
   const h1 = Math.abs(s1.p1.y - s1.p2.y) < 1;
   const v1 = Math.abs(s1.p1.x - s1.p2.x) < 1;
   const h2 = Math.abs(s2.p1.y - s2.p2.y) < 1;
@@ -238,13 +239,11 @@ function segmentsCrossOrOverlap(s1: Segment, s2: Segment, allowSharedTargetBus: 
     return vX > hMin + 2 && vX < hMax - 2 && hY > vMin + 2 && hY < vMax - 2;
   }
   if (h1 && h2) {
-    if (allowSharedTargetBus) return false;
     if (Math.abs(s1.p1.y - s2.p1.y) >= 4) return false;
     const overlap = Math.min(Math.max(s1.p1.x, s1.p2.x), Math.max(s2.p1.x, s2.p2.x)) - Math.max(Math.min(s1.p1.x, s1.p2.x), Math.min(s2.p1.x, s2.p2.x));
     return overlap > 4;
   }
   if (v1 && v2) {
-    if (allowSharedTargetBus) return false;
     if (Math.abs(s1.p1.x - s2.p1.x) >= 4) return false;
     const overlap = Math.min(Math.max(s1.p1.y, s1.p2.y), Math.max(s2.p1.y, s2.p2.y)) - Math.max(Math.min(s1.p1.y, s1.p2.y), Math.min(s2.p1.y, s2.p2.y));
     return overlap > 4;
@@ -331,11 +330,8 @@ function findWorkflowLayoutIssues(
           const s2 = e2.segments[s2Idx];
           const isSharedTargetBus =
             e1.edge.to === e2.edge.to &&
-            ((s1Idx === e1.segments.length - 1 && s2Idx === e2.segments.length - 1) ||
-              (e1.segments.length >= 2 &&
-                e2.segments.length >= 2 &&
-                s1Idx === e1.segments.length - 2 &&
-                s2Idx === e2.segments.length - 2));
+            s1Idx >= e1.segments.length - 2 &&
+            s2Idx >= e2.segments.length - 2;
           if (segmentsCrossOrOverlap(s1, s2, isSharedTargetBus)) {
             crossed = true;
             break;
@@ -428,11 +424,8 @@ export function findFlowLayoutIssues(
           const s2 = e2.segments[s2Idx];
           const isSharedTargetBus =
             e1.edge.to === e2.edge.to &&
-            ((s1Idx === e1.segments.length - 1 && s2Idx === e2.segments.length - 1) ||
-              (e1.segments.length >= 2 &&
-                e2.segments.length >= 2 &&
-                s1Idx === e1.segments.length - 2 &&
-                s2Idx === e2.segments.length - 2));
+            s1Idx >= e1.segments.length - 2 &&
+            s2Idx >= e2.segments.length - 2;
           if (segmentsCrossOrOverlap(s1, s2, isSharedTargetBus)) {
             crossed = true;
             break;

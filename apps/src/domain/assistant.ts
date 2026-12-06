@@ -593,3 +593,33 @@ export function problemDetail(body: unknown): string {
   const detail = body && typeof body === "object" ? (body as Record<string, unknown>).detail : undefined;
   return typeof detail === "string" && detail.trim() ? detail : "The assistant is not available right now.";
 }
+
+export interface ChatAttachment {
+  name: string;
+  mimeType: string;
+  /** Base64 payload without `data:` prefix. */
+  data: string;
+  /** Optional object/data URL for image thumbnail preview in the composer. */
+  previewUrl?: string;
+}
+
+export const ACCEPTED_ATTACHMENT_EXTENSIONS = "image/png,image/jpeg,image/webp,image/gif,.txt,.md,.markdown,.pdf";
+
+const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+/** Resolves a supported MIME type for image, `.txt`, `.md`, or `.pdf` files, or `null` if unsupported. */
+export function inferAttachmentMime(file: Pick<File, "name" | "type">): string | null {
+  if (IMAGE_MIMES.has(file.type)) return file.type;
+  if (file.type === "application/pdf") return "application/pdf";
+  if (file.type === "text/markdown") return "text/markdown";
+  if (file.type === "text/plain") return "text/plain";
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "text/markdown";
+  if (lower.endsWith(".txt")) return "text/plain";
+  if (lower.endsWith(".pdf")) return "application/pdf";
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".gif")) return "image/gif";
+  return null;
+}

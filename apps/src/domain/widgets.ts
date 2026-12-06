@@ -173,6 +173,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
       { key: "variant", label: "Look", kind: "choice", options: [{ id: "primary", label: "Primary" }, { id: "outline", label: "Outline" }], manualOnly: true },
       { key: "onClick", label: "On Click", kind: "clientAction" },
       { key: "enabled", label: "Enabled", kind: "expression", placeholder: "Always, unless an expression says no" },
+      { key: "pressed", label: "Pressed", kind: "expression", placeholder: "Optional active toggle expression (aria-pressed)" },
       VISIBLE,
     ],
     defaults: { label: "Button", variant: "primary" },
@@ -548,7 +549,7 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
         break;
       case "link":
         if (widget.children.length === 0) need("label", "a label");
-        if (!screens.has(widget.props.screenId ?? "")) report(widget, "screenId", "needs a screen to go to.");
+        if (!widget.props.href?.trim().startsWith("#") && !screens.has(widget.props.screenId ?? "")) report(widget, "screenId", "needs a screen to go to.");
         break;
       case "input":
         if (projectKind !== "uiux") need("variable", "a variable to put what is typed in");
