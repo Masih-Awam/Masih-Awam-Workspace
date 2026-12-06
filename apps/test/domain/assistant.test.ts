@@ -143,6 +143,35 @@ describe("planner", () => {
     };
     expect(uiuxScreenIssues(good, [good])).toEqual([]);
 
+    const badMotion = {
+      ...proj,
+      elements: [
+        {
+          ...newScreen("m1", "Scene_1"),
+          route: "/scene-1",
+          html:
+            '<!doctype html><html><body><nav>Menu</nav><svg viewBox="0 0 1920 1080"><text x="100" y="100">' +
+            "A".repeat(95) +
+            "</text></svg><script>window.__mawamTimeline={duration:12,fps:30,seek(){}};</script></body></html>",
+        },
+      ],
+    };
+    const motionIssues = uiuxScreenIssues(badMotion, [badMotion]);
+    expect(motionIssues.some((i) => i.includes("web chrome"))).toBe(true);
+    expect(motionIssues.some((i) => i.includes("long sentence"))).toBe(true);
+
+    const goodMotion = {
+      ...proj,
+      elements: [
+        {
+          ...newScreen("m2", "Scene_2"),
+          route: "/scene-2",
+          html: '<!doctype html><html><body><svg viewBox="0 0 1920 1080"><text x="100" y="100">RAYLEIGH</text></svg><script>window.__mawamTimeline={duration:12,fps:30,seek(){}};</script></body></html>',
+        },
+      ],
+    };
+    expect(uiuxScreenIssues(goodMotion, [goodMotion])).toEqual([]);
+
     expect(sanitizeScreenName("Dashboard HR")).toBe("Dashboard_HR");
     expect(sanitizeScreenName("2FA TOTP")).toBe("Screen_2FA_TOTP");
     expect(sanitizeScreenName("   ")).toBe("Screen");

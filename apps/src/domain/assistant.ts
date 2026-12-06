@@ -368,6 +368,8 @@ const UNRESOLVED_MOLAB_RE = /src\s*=\s*["']molab:\/\//i;
 const WIREFRAME_LEAK_RE = /\b(?:lorem ipsum|image to be supplied|address to be supplied|to be supplied by studio|diisi\s+(?:atelier|studio|klien|admin|nanti|sendiri)|belum\s+diisi)\b/i;
 const UI_EMOJI_RE = /[⏳⚠📍📶🤳✔✅❌🚀✨🔥💡👋🎉]/u;
 const INTERNAL_HREF_RE = /<a\b[^>]*\bhref\s*=\s*["'](\/[^"'#?]*)["']/gi;
+const MOTION_CHROME_RE = /<(?:nav|aside|footer)\b/i;
+const MOTION_LONG_SVG_TEXT_RE = /<text\b[^>]*>([^<]{90,})<\/text>/i;
 
 function normalizeUiuxRoute(route: string): string {
   const trimmed = (route || "/").trim().toLowerCase();
@@ -424,6 +426,18 @@ export function uiuxScreenIssues(project: Project, allProjects: readonly Project
       issues.push(
         `[warning] Screen "${s.name}" (${s.route}) uses raw Unicode emoji; replace with Lucide or inline SVG icons.`,
       );
+    }
+    if (html.includes("__mawamTimeline")) {
+      if (MOTION_CHROME_RE.test(visibleHtml)) {
+        issues.push(
+          `[warning] Motion screen "${s.name}" (${s.route}) contains web chrome (<nav>/<aside>/<footer>); motion canvases must be pure video stage.`,
+        );
+      }
+      if (MOTION_LONG_SVG_TEXT_RE.test(html)) {
+        issues.push(
+          `[warning] Motion screen "${s.name}" (${s.route}) puts a long sentence (>90 chars) inside SVG <text>; keep on-screen labels short (1–4 words) to avoid overlap.`,
+        );
+      }
     }
     for (const m of html.matchAll(INTERNAL_HREF_RE)) {
       const href = m[1]!;

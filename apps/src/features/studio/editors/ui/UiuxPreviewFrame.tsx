@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { AnnotationTarget } from "@/domain/ui-annotations";
 
 const EMPTY_STARTER_HTML = `<!doctype html>
@@ -36,6 +36,22 @@ const EMPTY_STARTER_HTML = `<!doctype html>
   </body>
 </html>`;
 
+export interface PreviewTimelineInfo {
+  duration: number;
+  fps: number;
+  aspect: string | null;
+  supportsMultiAspect: boolean;
+  time: number;
+  paused: boolean;
+}
+
+export interface UiuxPreviewFrameHandle {
+  seek: (time: number) => void;
+  play: () => void;
+  pause: () => void;
+  setAspect: (aspect: "16:9" | "9:16" | "1:1") => void;
+}
+
 interface UiuxPreviewFrameProps {
   html: string;
   title: string;
@@ -43,6 +59,8 @@ interface UiuxPreviewFrameProps {
   onNavigateHref?: (href: string) => void;
   annotateMode?: boolean;
   onAnnotatePick?: (target: AnnotationTarget) => void;
+  onTimelineReady?: (info: PreviewTimelineInfo | null) => void;
+  onTimelineTick?: (state: { time: number; paused: boolean }) => void;
 }
 
 /**
@@ -50,73 +68,148 @@ interface UiuxPreviewFrameProps {
  * unrestricted runtime CSP (any HTTPS fonts, animations, CDNs, inline scripts/styles)
  * without weakening the Studio SPA's own strict CSP.
  */
-export function UiuxPreviewFrame({
-  html,
-  title,
-  className = "h-full w-full border-0 bg-white",
-  onNavigateHref,
-  annotateMode = false,
-  onAnnotatePick,
-}: UiuxPreviewFrameProps) {
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const [shellReady, setShellReady] = useState(false);
-  const navigateRef = useRef(onNavigateHref);
-  const annotatePickRef = useRef(onAnnotatePick);
+export const UiuxPreviewFrame = forwardRef<UiuxPreviewFrameHandle, UiuxPreviewFrameProps>(
+  function UiuxPreviewFrame(
+    {
+      html,
+      title,
+      className = "h-full w-full border-0 bg-white",
+      onNavigateHref,
+      annotateMode = false,
+      onAnnotatePick,
+      onTimelineReady,
+      onTimelineTick,
+    },
+    ref,
+  ) {
+    const iframeRef = useRef<HTMLIFrameElement | null>(null);
+    const [shellReady, setShellReady] = useState(false);
+    const navigateRef = useRef(onNavigateHref);
+    const annotatePickRef = useRef(onAnnotatePick);
+    const timelineReadyRef = useRef(onTimelineReady);
+    const timelineTickRef = useRef(onTimelineTick);
 
-  useEffect(() => {
-    navigateRef.current = onNavigateHref;
-  }, [onNavigateHref]);
+    useEffect(() => {
+      navigateRef.current = onNavigateHref;
+    }, [onNavigateHref]);
 
-  useEffect(() => {
-    annotatePickRef.current = onAnnotatePick;
-  }, [onAnnotatePick]);
+    useEffect(() => {
+      annotatePickRef.current = onAnnotatePick;
+    }, [onAnnotatePick]);
 
-  useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
-      if (event.source !== iframeRef.current?.contentWindow) return;
-      const data = event.data as { type?: string; href?: string; target?: AnnotationTarget } | null;
-      if (data?.type === "preview-shell-ready") {
-        setShellReady(true);
-      } else if (data?.type === "preview-navigate" && typeof data.href === "string") {
-        navigateRef.current?.(data.href);
-      } else if (data?.type === "preview-annotate-pick" && data.target) {
-        annotatePickRef.current?.(data.target);
-      }
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, []);
+    useEffect(() => {
+      timelineReadyRef.current = onTimelineReady;
+    }, [onTimelineReady]);
 
-  useEffect(() => {
-    if (!shellReady) return;
-    iframeRef.current?.contentWindow?.postMessage(
-      { type: "annotate-mode", enabled: annotateMode },
-      window.location.origin,
+    useEffect(() => {
+      timelineTickRef.current = onTimelineTick;
+    }, [onTimelineTick]);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        seek: (time: number) => {
+          iframeRef.current?.contentWindow?.postMessage(
+            { type: "preview-timeline-seek", time },
+            window.location.origin,
+          );
+        },
+        play: () => {
+          iframeRef.current?.contentWindow?.postMessage(
+            { type: "preview-timeline-play" },
+            window.location.origin,
+          );
+        },
+        pause: () => {
+          iframeRef.current?.contentWindow?.postMessage(
+            { type: "preview-timeline-pause" },
+            window.location.origin,
+          );
+        },
+        setAspect: (aspect: "16:9" | "9:16" | "1:1") => {
+          iframeRef.current?.contentWindow?.postMessage(
+            { type: "preview-timeline-aspect", aspect },
+            window.location.origin,
+          );
+        },
+      }),
+      [],
     );
-  }, [annotateMode, shellReady]);
 
-  useEffect(() => {
-    if (!shellReady) return;
-    const content = html.trim() ? html : EMPTY_STARTER_HTML;
-    const timer = window.setTimeout(() => {
+    useEffect(() => {
+      const onMessage = (event: MessageEvent) => {
+        if (event.origin !== window.location.origin) return;
+        if (event.source !== iframeRef.current?.contentWindow) return;
+        const data = event.data as
+          | {
+              type?: string;
+              href?: string;
+              target?: AnnotationTarget;
+              duration?: number;
+              fps?: number;
+              aspect?: string | null;
+              supportsMultiAspect?: boolean;
+              time?: number;
+              paused?: boolean;
+            }
+          | null;
+        if (data?.type === "preview-shell-ready") {
+          setShellReady(true);
+        } else if (data?.type === "preview-navigate" && typeof data.href === "string") {
+          navigateRef.current?.(data.href);
+        } else if (data?.type === "preview-annotate-pick" && data.target) {
+          annotatePickRef.current?.(data.target);
+        } else if (data?.type === "preview-timeline-ready") {
+          timelineReadyRef.current?.({
+            duration: Number(data.duration) || 5,
+            fps: Number(data.fps) || 30,
+            aspect: typeof data.aspect === "string" ? data.aspect : null,
+            supportsMultiAspect: Boolean(data.supportsMultiAspect),
+            time: Number(data.time) || 0,
+            paused: Boolean(data.paused),
+          });
+        } else if (data?.type === "preview-timeline-tick") {
+          timelineTickRef.current?.({
+            time: Number(data.time) || 0,
+            paused: Boolean(data.paused),
+          });
+        }
+      };
+      window.addEventListener("message", onMessage);
+      return () => window.removeEventListener("message", onMessage);
+    }, []);
+
+    useEffect(() => {
+      if (!shellReady) return;
       iframeRef.current?.contentWindow?.postMessage(
-        { type: "render", html: content },
+        { type: "annotate-mode", enabled: annotateMode },
         window.location.origin,
       );
-    }, 120);
-    return () => window.clearTimeout(timer);
-  }, [html, shellReady]);
+    }, [annotateMode, shellReady]);
 
-  return (
-    <iframe
-      ref={iframeRef}
-      src="/api/runtime/_preview-shell"
-      title={title}
-      className={className}
-      onLoad={() => {
-        iframeRef.current?.contentWindow?.postMessage({ type: "preview-ping" }, window.location.origin);
-      }}
-    />
-  );
-}
+    useEffect(() => {
+      if (!shellReady) return;
+      timelineReadyRef.current?.(null);
+      const content = html.trim() ? html : EMPTY_STARTER_HTML;
+      const timer = window.setTimeout(() => {
+        iframeRef.current?.contentWindow?.postMessage(
+          { type: "render", html: content },
+          window.location.origin,
+        );
+      }, 120);
+      return () => window.clearTimeout(timer);
+    }, [html, shellReady]);
+
+    return (
+      <iframe
+        ref={iframeRef}
+        src="/api/runtime/_preview-shell"
+        title={title}
+        className={className}
+        onLoad={() => {
+          iframeRef.current?.contentWindow?.postMessage({ type: "preview-ping" }, window.location.origin);
+        }}
+      />
+    );
+  },
+);

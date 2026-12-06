@@ -291,13 +291,23 @@ func (c *Client) ProxyRuntime(ctx context.Context, project, method, tailPath, ra
 	return c.http.Do(req)
 }
 
-// VideoRenderRequest describes an HTML-to-MP4 render job executed by the sandbox video toolchain.
-type VideoRenderRequest struct {
+// VideoSceneInput describes a single scene in a multi-scene video render request.
+type VideoSceneInput struct {
 	HTML      string  `json:"html"`
-	Width     int     `json:"width"`
-	Height    int     `json:"height"`
-	FPS       int     `json:"fps"`
 	DurationS float64 `json:"durationS"`
+}
+
+// VideoRenderRequest describes an HTML-to-video render job executed by the sandbox video toolchain.
+type VideoRenderRequest struct {
+	HTML        string            `json:"html"`
+	Scenes      []VideoSceneInput `json:"scenes,omitempty"`
+	Width       int               `json:"width"`
+	Height      int               `json:"height"`
+	FPS         int               `json:"fps"`
+	DurationS   float64           `json:"durationS"`
+	Format      string            `json:"format,omitempty"`
+	AudioBase64 string            `json:"audioBase64,omitempty"`
+	AudioExt    string            `json:"audioExt,omitempty"`
 }
 
 // RenderVideo asks the sandbox to render an HTML screen to an MP4 stream.

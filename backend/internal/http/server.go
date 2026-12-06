@@ -108,7 +108,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		DisableStartupMessage: true,
 		ServerHeader:          "",
 		Immutable:             true,
-		BodyLimit:             maxProjectBody,
+		BodyLimit:             32 * 1024 * 1024,
 		StreamRequestBody:     true,
 		ReadTimeout:           10 * time.Second,
 		WriteTimeout:          10 * time.Minute,

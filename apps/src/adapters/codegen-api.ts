@@ -80,6 +80,10 @@ export interface RenderVideoOptions {
   height: number;
   fps: number;
   durationS: number;
+  format?: "mp4" | "webm-alpha";
+  allScenes?: boolean;
+  audioBase64?: string;
+  audioExt?: string;
 }
 
 export type RenderVideoResult =
@@ -117,7 +121,8 @@ export async function renderScreenVideo(
     }
     const disp = res.headers.get("Content-Disposition") || "";
     const match = disp.match(/filename="([^"]+)"/);
-    const filename = match?.[1] || "screen.mp4";
+    const fallbackName = options.format === "webm-alpha" ? "screen.webm" : "screen.mp4";
+    const filename = match?.[1] || fallbackName;
     const blob = await res.blob();
     return { ok: true, blob, filename };
   } catch {

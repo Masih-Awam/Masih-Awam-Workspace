@@ -508,10 +508,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             void get().send("", "fix_validation", resumedValidationIssues.slice(0, 30).map((m) => m.slice(0, 400)));
           }
         } else if (project) {
-          // If the background run completed while away, ensure any unapplied screens are synced to the project.
+          // If the background run completed while away, ensure any unapplied screens and shell are synced to the project.
           const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
           const generated = latestAssistant ? parseScreens(latestAssistant.content) : [];
-          if (generated.length > 0) {
+          const shell = latestAssistant ? parseShell(latestAssistant.content) : null;
+          if (generated.length > 0 || shell) {
             const pStore = useProjectsStore.getState();
             if (pStore.projects.length === 0) await pStore.load();
             const bound = useProjectsStore.getState().projects.find((p) => p.id === project.id);
@@ -521,9 +522,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   .filter((e) => e.kind === "screen")
                   .map((e) => (e.route ?? "").toLowerCase()),
               );
-              const missing = generated.some((g) => !existingRoutes.has(g.route.toLowerCase()));
+              const missing =
+                generated.some((g) => !existingRoutes.has(g.route.toLowerCase())) ||
+                Boolean(shell && !bound.uiuxShell?.trim());
               if (missing) {
-                const applied = await applyGeneratedScreens(generated, project);
+                const applied = await applyGeneratedScreens(generated, project, shell);
                 if (applied.error) set({ error: `Failed to save screens to project: ${applied.error}` });
               }
             }

@@ -191,6 +191,65 @@ const previewShellHTML = `<!doctype html>
       (function () {
         var frame = document.getElementById("frame");
         var annotateEnabled = false;
+        var tlRaf = 0;
+        var tlLastPost = 0;
+        var tlDetectTimers = [];
+        var tlAnnounced = false;
+        function stopTimelineLoop() {
+          if (tlRaf) { cancelAnimationFrame(tlRaf); tlRaf = 0; }
+          while (tlDetectTimers.length) { clearTimeout(tlDetectTimers.pop()); }
+        }
+        function getTimeline() {
+          try {
+            var w = frame.contentWindow;
+            var tl = w && w.__mawamTimeline;
+            return tl && typeof tl.seek === "function" ? tl : null;
+          } catch (_) { return null; }
+        }
+        function readTimelineTime(tl) {
+          try { return typeof tl.getTime === "function" ? (Number(tl.getTime()) || 0) : 0; } catch (_) { return 0; }
+        }
+        function readTimelinePaused(tl) {
+          try { return typeof tl.isPaused === "function" ? Boolean(tl.isPaused()) : false; } catch (_) { return false; }
+        }
+        function postToParent(msg) {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage(msg, window.location.origin);
+          }
+        }
+        function startTickLoop() {
+          if (tlRaf) cancelAnimationFrame(tlRaf);
+          function tick(now) {
+            var tl = getTimeline();
+            if (!tl || readTimelinePaused(tl)) { tlRaf = 0; return; }
+            if (now - tlLastPost >= 50) {
+              tlLastPost = now;
+              postToParent({ type: "preview-timeline-tick", time: readTimelineTime(tl), paused: false });
+            }
+            tlRaf = requestAnimationFrame(tick);
+          }
+          tlRaf = requestAnimationFrame(tick);
+        }
+        function announceTimeline() {
+          if (tlAnnounced) return;
+          var tl = getTimeline();
+          if (!tl) return;
+          tlAnnounced = true;
+          var duration = Math.max(0.5, Number(tl.duration) || 5);
+          var fps = Math.max(1, Number(tl.fps) || 30);
+          var aspect = typeof tl.aspect === "string" ? tl.aspect : null;
+          var paused = readTimelinePaused(tl);
+          postToParent({
+            type: "preview-timeline-ready",
+            duration: duration,
+            fps: fps,
+            aspect: aspect,
+            supportsMultiAspect: typeof tl.setAspect === "function",
+            time: readTimelineTime(tl),
+            paused: paused
+          });
+          if (!paused) startTickLoop();
+        }
         window.__mawamProtoState = window.__mawamProtoState || {};
         var navHelper =
           "<script>(function(){window.__previewNav=function(h){var s=String(h==null?'':h);if(!s||s.charAt(0)==='#'||/^(https?:|mailto:|tel:|javascript:)/i.test(s)){if(s){location.assign(s);}return;}if(window.parent&&window.parent!==window){try{window.parent.postMessage({type:'preview-navigate',href:s},'*');}catch(_){}}};var localMem=Object.create(null);function parentMem(){try{return window.parent&&window.parent.__mawamProtoState?window.parent.__mawamProtoState:null;}catch(_){return null;}}window.__mawamStore={get:function(k,fb){var mem=parentMem();if(mem&&Object.prototype.hasOwnProperty.call(mem,k))return JSON.parse(JSON.stringify(mem[k]));if(Object.prototype.hasOwnProperty.call(localMem,k))return JSON.parse(JSON.stringify(localMem[k]));try{var raw=localStorage.getItem('mawam_proto_'+k);if(raw!=null){var parsed=JSON.parse(raw);localMem[k]=parsed;if(mem)mem[k]=parsed;return parsed;}}catch(_){}return fb;},set:function(k,v){var copy=JSON.parse(JSON.stringify(v));localMem[k]=copy;var mem=parentMem();if(mem)mem[k]=JSON.parse(JSON.stringify(copy));try{localStorage.setItem('mawam_proto_'+k,JSON.stringify(copy));}catch(_){}return copy;},update:function(k,fb,fn){var next=fn(this.get(k,fb));return this.set(k,next);},reset:function(k){delete localMem[k];var mem=parentMem();if(mem)delete mem[k];try{localStorage.removeItem('mawam_proto_'+k);}catch(_){}}};})();<\/script>";
@@ -482,6 +541,10 @@ const previewShellHTML = `<!doctype html>
             var doc = frame.contentDocument;
             if (!doc) return;
             syncAnnotate(doc);
+            tlAnnounced = false;
+            announceTimeline();
+            tlDetectTimers.push(setTimeout(announceTimeline, 150));
+            tlDetectTimers.push(setTimeout(announceTimeline, 600));
             doc.addEventListener("click", function (event) {
               if (annotateEnabled) return;
               var link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
@@ -550,7 +613,47 @@ const previewShellHTML = `<!doctype html>
             })();
             return;
           }
+          if (data.type === "preview-timeline-seek") {
+            if (tlRaf) { cancelAnimationFrame(tlRaf); tlRaf = 0; }
+            var tlSeek = getTimeline();
+            var tTarget = Math.max(0, Number(data.time) || 0);
+            if (tlSeek) {
+              try {
+                if (typeof tlSeek.pause === "function") tlSeek.pause();
+                tlSeek.seek(tTarget);
+              } catch (_) {}
+              postToParent({ type: "preview-timeline-tick", time: tTarget, paused: true });
+            }
+            return;
+          }
+          if (data.type === "preview-timeline-play") {
+            var tlPlay = getTimeline();
+            if (tlPlay) {
+              try { if (typeof tlPlay.play === "function") tlPlay.play(); } catch (_) {}
+              postToParent({ type: "preview-timeline-tick", time: readTimelineTime(tlPlay), paused: false });
+              startTickLoop();
+            }
+            return;
+          }
+          if (data.type === "preview-timeline-pause") {
+            if (tlRaf) { cancelAnimationFrame(tlRaf); tlRaf = 0; }
+            var tlPause = getTimeline();
+            if (tlPause) {
+              try { if (typeof tlPause.pause === "function") tlPause.pause(); } catch (_) {}
+              postToParent({ type: "preview-timeline-tick", time: readTimelineTime(tlPause), paused: true });
+            }
+            return;
+          }
+          if (data.type === "preview-timeline-aspect") {
+            var tlAspect = getTimeline();
+            if (tlAspect && typeof tlAspect.setAspect === "function" && typeof data.aspect === "string") {
+              try { tlAspect.setAspect(data.aspect); } catch (_) {}
+            }
+            return;
+          }
           if (data.type !== "render" || typeof data.html !== "string") return;
+          stopTimelineLoop();
+          tlAnnounced = false;
           frame.srcdoc = rewritePreviewNav(data.html);
         });
         if (window.parent && window.parent !== window) {
@@ -618,10 +721,14 @@ func (s *server) renderScreenVideo(c *fiber.Ctx) error {
 	}
 
 	var body struct {
-		Width     int     `json:"width"`
-		Height    int     `json:"height"`
-		FPS       int     `json:"fps"`
-		DurationS float64 `json:"durationS"`
+		Width       int     `json:"width"`
+		Height      int     `json:"height"`
+		FPS         int     `json:"fps"`
+		DurationS   float64 `json:"durationS"`
+		Format      string  `json:"format"`
+		AllScenes   bool    `json:"allScenes"`
+		AudioBase64 string  `json:"audioBase64"`
+		AudioExt    string  `json:"audioExt"`
 	}
 	if len(c.Body()) > 0 {
 		if err := c.BodyParser(&body); err != nil {
@@ -629,13 +736,34 @@ func (s *server) renderScreenVideo(c *fiber.Ctx) error {
 		}
 	}
 
-	resp, err := s.opt.Sandbox.RenderVideo(c.UserContext(), sandbox.VideoRenderRequest{
-		HTML:      screenHTML,
-		Width:     body.Width,
-		Height:    body.Height,
-		FPS:       body.FPS,
-		DurationS: body.DurationS,
-	})
+	req := sandbox.VideoRenderRequest{
+		HTML:        screenHTML,
+		Width:       body.Width,
+		Height:      body.Height,
+		FPS:         body.FPS,
+		DurationS:   body.DurationS,
+		Format:      body.Format,
+		AudioBase64: body.AudioBase64,
+		AudioExt:    body.AudioExt,
+	}
+	if body.AllScenes {
+		var scenes []sandbox.VideoSceneInput
+		for _, el := range doc.Elements {
+			if el.Kind != "screen" || strings.TrimSpace(el.HTML) == "" {
+				continue
+			}
+			composed := uiux.ComposeHTML(el.Name, el.Route, el.HTML, el.Shell, doc.UIUXShell)
+			scenes = append(scenes, sandbox.VideoSceneInput{
+				HTML:      composed,
+				DurationS: 0, // Let each scene read its own window.__mawamTimeline.duration
+			})
+		}
+		if len(scenes) > 0 {
+			req.Scenes = scenes
+		}
+	}
+
+	resp, err := s.opt.Sandbox.RenderVideo(c.UserContext(), req)
 	if errors.Is(err, sandbox.ErrToolchainNotInstalled) {
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
 			"error": "toolchain_not_installed",
@@ -660,9 +788,19 @@ func (s *server) renderScreenVideo(c *fiber.Ctx) error {
 	if filename == "" {
 		filename = "screen"
 	}
+	if body.AllScenes {
+		filename += "-full"
+	}
 
-	c.Set("Content-Type", "video/mp4")
-	c.Set("Content-Disposition", `attachment; filename="`+filename+`.mp4"`)
+	contentType := "video/mp4"
+	ext := ".mp4"
+	if strings.TrimSpace(body.Format) == "webm-alpha" {
+		contentType = "video/webm"
+		ext = ".webm"
+	}
+
+	c.Set("Content-Type", contentType)
+	c.Set("Content-Disposition", `attachment; filename="`+filename+ext+`"`)
 	if cl := resp.Header.Get("Content-Length"); cl != "" {
 		c.Set("Content-Length", cl)
 	}

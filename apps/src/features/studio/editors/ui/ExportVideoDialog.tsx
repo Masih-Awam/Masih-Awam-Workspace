@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, Film, Loader2, PackageCheck, Sparkles, Video, X } from "lucide-react";
+import { Download, Film, Loader2, Music, Video, X } from "lucide-react";
 import {
   installToolchainApi,
   listToolchainsApi,
@@ -14,14 +14,20 @@ interface ExportVideoDialogProps {
   screenId: string;
   screenName: string;
   screenHtml: string;
+  initialDurationS?: number;
+  initialFps?: number;
+  initialAspect?: string | null;
+  sceneCount?: number;
 }
 
 const ASPECT_PRESETS = [
-  { id: "16:9", label: "16:9 Landscape", width: 1280, height: 720 },
-  { id: "1080p", label: "16:9 Full HD", width: 1920, height: 1080 },
-  { id: "9:16", label: "9:16 Vertical", width: 1080, height: 1920 },
-  { id: "1:1", label: "1:1 Square", width: 1080, height: 1080 },
+  { id: "16:9", label: "16:9 · 1280×720", width: 1280, height: 720 },
+  { id: "1080p", label: "16:9 · 1920×1080", width: 1920, height: 1080 },
+  { id: "9:16", label: "9:16 · 1080×1920", width: 1080, height: 1920 },
+  { id: "1:1", label: "1:1 · 1080×1080", width: 1080, height: 1080 },
 ] as const;
+
+const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -34,6 +40,26 @@ function triggerDownload(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(new Error("Failed to read audio file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function mapAspectToPreset(aspect?: string | null): (typeof ASPECT_PRESETS)[number]["id"] {
+  if (aspect === "9:16") return "9:16";
+  if (aspect === "1:1") return "1:1";
+  if (aspect === "16:9") return "1080p";
+  return "16:9";
+}
+
 export function ExportVideoDialog({
   open,
   onClose,
@@ -41,10 +67,21 @@ export function ExportVideoDialog({
   screenId,
   screenName,
   screenHtml,
+  initialDurationS,
+  initialFps,
+  initialAspect,
+  sceneCount = 1,
 }: ExportVideoDialogProps) {
-  const [presetId, setPresetId] = useState<(typeof ASPECT_PRESETS)[number]["id"]>("16:9");
-  const [fps, setFps] = useState<number>(30);
-  const [durationS, setDurationS] = useState<number>(5);
+  const [presetId, setPresetId] = useState<(typeof ASPECT_PRESETS)[number]["id"]>(() =>
+    mapAspectToPreset(initialAspect),
+  );
+  const [format, setFormat] = useState<"mp4" | "webm-alpha">("mp4");
+  const [allScenes, setAllScenes] = useState(false);
+  const [fps, setFps] = useState<number>(initialFps || 30);
+  const [durationS, setDurationS] = useState<number>(() =>
+    initialDurationS ? Math.min(180, Math.max(1, Math.round(initialDurationS * 10) / 10)) : 5,
+  );
+  const [audioFile, setAudioFile] = useState<File | null>(null);
   const [videoToolchain, setVideoToolchain] = useState<ToolchainItem | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [installing, setInstalling] = useState(false);
@@ -53,6 +90,7 @@ export function ExportVideoDialog({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const captureFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -76,7 +114,7 @@ export function ExportVideoDialog({
 
   async function handleInstallToolchain() {
     setErrorMsg(null);
-    setStatusMsg("Installing Node.js, Remotion, Chromium, and FFmpeg into the sandbox...");
+    setStatusMsg("Installing video renderer...");
     setInstalling(true);
     const res = await installToolchainApi("video");
     setInstalling(false);
@@ -86,18 +124,38 @@ export function ExportVideoDialog({
       return;
     }
     setVideoToolchain(res.item);
-    setStatusMsg("Video renderer toolchain installed. Ready to export HD MP4.");
+    setStatusMsg("Renderer ready.");
   }
 
-  async function handleStudioRenderMp4() {
+  async function handleStudioRender() {
     setErrorMsg(null);
-    setStatusMsg("Rendering deterministic HD MP4 in sandbox...");
+    let audioBase64: string | undefined;
+    let audioExt: string | undefined;
+    if (audioFile) {
+      if (audioFile.size > MAX_AUDIO_BYTES) {
+        setErrorMsg("Audio file exceeds 15 MB.");
+        return;
+      }
+      const extMatch = audioFile.name.toLowerCase().match(/\.(mp3|wav|m4a|ogg|aac|webm)$/);
+      if (!extMatch) {
+        setErrorMsg("Use .mp3, .wav, .m4a, .ogg, .aac, or .webm.");
+        return;
+      }
+      audioExt = `.${extMatch[1]}`;
+      audioBase64 = await readFileAsBase64(audioFile);
+    }
+
+    setStatusMsg(allScenes ? `Rendering ${sceneCount} scenes...` : "Rendering video...");
     setRendering(true);
     const res = await renderScreenVideo(projectId, screenId, {
       width: preset.width,
       height: preset.height,
       fps,
       durationS,
+      format,
+      allScenes,
+      audioBase64,
+      audioExt,
     });
     setRendering(false);
     if (!res.ok) {
@@ -109,14 +167,14 @@ export function ExportVideoDialog({
       return;
     }
     triggerDownload(res.blob, res.filename);
-    setStatusMsg(`Downloaded ${res.filename} (${(res.blob.size / 1024 / 1024).toFixed(2)} MB).`);
+    setStatusMsg(`Saved ${res.filename} (${(res.blob.size / 1024 / 1024).toFixed(1)} MB)`);
   }
 
   async function handleQuickCaptureWebm() {
     const iframe = captureFrameRef.current;
     if (!iframe) return;
     setErrorMsg(null);
-    setStatusMsg(`Recording ${durationS}s live canvas WebM in browser...`);
+    setStatusMsg(`Capturing ${durationS}s WebM...`);
     setCapturingWebm(true);
 
     const cleanup = () => {
@@ -144,7 +202,7 @@ export function ExportVideoDialog({
         const blob = new Blob([data.buffer], { type: data.mimeType || "video/webm" });
         const safeName = (screenName || "screen").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-|-$/g, "") || "screen";
         triggerDownload(blob, `${safeName}.webm`);
-        setStatusMsg(`Downloaded ${safeName}.webm.`);
+        setStatusMsg(`Saved ${safeName}.webm`);
         cleanup();
         return;
       }
@@ -152,8 +210,8 @@ export function ExportVideoDialog({
         setStatusMsg(null);
         setErrorMsg(
           data.error === "no_canvas_or_mediarecorder"
-            ? "Quick WebM capture requires a <canvas> (Three.js / Canvas 2D). Use Studio Render (HD MP4) for HTML/SVG/GSAP screens."
-            : data.error || "Browser capture failed.",
+            ? "Canvas WebM requires a <canvas> element. Use Export MP4 instead."
+            : data.error || "Capture failed.",
         );
         cleanup();
       }
@@ -165,142 +223,234 @@ export function ExportVideoDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-lg rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl">
-        <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <Film className="size-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold">Export Video</h2>
-              <p className="text-xs text-muted-foreground">{screenName || "Animated Screen"}</p>
-            </div>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Export video"
+        className="w-full max-w-md overflow-hidden rounded-xl border border-border/80 bg-card text-card-foreground shadow-2xl"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <Film className="size-4 shrink-0 text-muted-foreground" />
+            <span className="text-[13px] font-medium">Export video</span>
+            <span className="truncate text-xs text-muted-foreground">· {screenName || "Screen"}</span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             aria-label="Close"
           >
-            <X className="size-4" />
+            <X className="size-3.5" />
           </button>
         </div>
 
-        <div className="mt-4 space-y-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <label className="col-span-2 block sm:col-span-1">
-              <span className="mb-1 block text-xs font-medium text-muted-foreground">Aspect & Size</span>
-              <select
-                value={presetId}
-                onChange={(e) => setPresetId(e.target.value as typeof presetId)}
-                className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
-              >
-                {ASPECT_PRESETS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-muted-foreground">Frame Rate</span>
+        {/* Property Rows */}
+        <div className="space-y-2.5 px-4 py-3.5 text-xs">
+          <div className="grid grid-cols-[84px_1fr] items-center gap-3">
+            <span className="text-muted-foreground">Size</span>
+            <select
+              value={presetId}
+              onChange={(e) => setPresetId(e.target.value as typeof presetId)}
+              className="h-7 w-full rounded-md border border-border bg-background px-2 font-mono text-[11px] focus:border-ring focus:outline-none"
+            >
+              {ASPECT_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-[84px_1fr] items-center gap-3">
+            <span className="text-muted-foreground">Format</span>
+            <div className="grid grid-cols-2 rounded-md border border-border bg-muted/40 p-0.5">
+              {(
+                [
+                  { id: "mp4", label: "MP4" },
+                  { id: "webm-alpha", label: "WebM Alpha" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setFormat(opt.id)}
+                  className={`h-6 rounded text-[11px] font-medium transition-colors ${
+                    format === opt.id
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-[84px_1fr] items-center gap-3">
+            <span className="text-muted-foreground">Timing</span>
+            <div className="grid grid-cols-2 gap-2">
               <select
                 value={fps}
                 onChange={(e) => setFps(Number(e.target.value))}
-                className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
+                className="h-7 w-full rounded-md border border-border bg-background px-2 font-mono text-[11px] focus:border-ring focus:outline-none"
               >
                 <option value={24}>24 fps</option>
                 <option value={30}>30 fps</option>
                 <option value={60}>60 fps</option>
               </select>
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-muted-foreground">Duration (sec)</span>
-              <input
-                type="number"
-                min={1}
-                max={30}
-                value={durationS}
-                onChange={(e) => setDurationS(Math.min(30, Math.max(1, Number(e.target.value) || 5)))}
-                className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
-              />
-            </label>
+              {allScenes ? (
+                <div className="flex h-7 items-center rounded-md border border-border bg-muted/30 px-2 font-mono text-[11px] text-muted-foreground">
+                  Auto / scene
+                </div>
+              ) : (
+                <div className="relative">
+                  <input
+                    type="number"
+                    min={1}
+                    max={180}
+                    step="0.5"
+                    value={durationS}
+                    onChange={(e) => setDurationS(Math.min(180, Math.max(1, Number(e.target.value) || 5)))}
+                    className="h-7 w-full rounded-md border border-border bg-background pl-2 pr-5 font-mono text-[11px] focus:border-ring focus:outline-none"
+                  />
+                  <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[10px] text-muted-foreground">
+                    s
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="rounded-lg border border-border bg-muted/30 p-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Sparkles className="size-4 text-primary" />
-                <span className="text-xs font-semibold">Studio Render (HD MP4)</span>
+          {sceneCount > 1 && (
+            <div className="grid grid-cols-[84px_1fr] items-center gap-3">
+              <span className="text-muted-foreground">Scope</span>
+              <div className="grid grid-cols-2 rounded-md border border-border bg-muted/40 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setAllScenes(false)}
+                  className={`h-6 rounded text-[11px] font-medium transition-colors ${
+                    !allScenes
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Current
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAllScenes(true)}
+                  className={`h-6 rounded text-[11px] font-medium transition-colors ${
+                    allScenes
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  All ({sceneCount})
+                </button>
               </div>
-              {loadingStatus ? (
-                <span className="text-[11px] text-muted-foreground">Checking toolchain...</span>
-              ) : isInstalled ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                  <PackageCheck className="size-3" />
-                  Installed ({videoToolchain?.installed})
-                </span>
-              ) : (
-                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                  Not installed
-                </span>
-              )}
             </div>
-            <p className="mt-1.5 text-xs text-muted-foreground">
-              Frame-accurate headless Chromium + FFmpeg render of HTML, SVG/GSAP, and 3D WebGL screens.
-            </p>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              {!isInstalled ? (
-                <button
-                  type="button"
-                  disabled={installing || loadingStatus}
-                  onClick={handleInstallToolchain}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                >
-                  {installing ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
-                  {installing ? "Installing Video Toolchain..." : "Install Video Renderer Toolchain"}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={rendering || capturingWebm}
-                  onClick={handleStudioRenderMp4}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                >
-                  {rendering ? <Loader2 className="size-3.5 animate-spin" /> : <Video className="size-3.5" />}
-                  {rendering ? "Rendering MP4..." : `Render ${preset.width}×${preset.height} MP4`}
-                </button>
-              )}
-            </div>
-          </div>
+          )}
 
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3.5 py-2.5">
+          <div className="grid grid-cols-[84px_1fr] items-center gap-3">
+            <span className="text-muted-foreground">Audio</span>
             <div>
-              <div className="text-xs font-medium">Quick Capture (Browser WebM)</div>
-              <div className="text-[11px] text-muted-foreground">
-                Instant client-side capture for Three.js / Canvas 2D scenes.
-              </div>
+              <input
+                ref={audioInputRef}
+                type="file"
+                accept=".mp3,.wav,.m4a,.ogg,.aac,.webm"
+                className="hidden"
+                onChange={(e) => {
+                  setAudioFile(e.target.files?.[0] ?? null);
+                  setErrorMsg(null);
+                }}
+              />
+              {audioFile ? (
+                <div className="flex h-7 items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-2">
+                  <span className="flex min-w-0 items-center gap-1.5 truncate text-[11px]">
+                    <Music className="size-3 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{audioFile.name}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAudioFile(null);
+                      if (audioInputRef.current) audioInputRef.current.value = "";
+                    }}
+                    className="shrink-0 text-muted-foreground hover:text-foreground"
+                    aria-label="Remove audio"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => audioInputRef.current?.click()}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+                >
+                  <Music className="size-3 text-muted-foreground" />
+                  Attach audio
+                </button>
+              )}
             </div>
-            <button
-              type="button"
-              disabled={capturingWebm || rendering}
-              onClick={handleQuickCaptureWebm}
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
-            >
-              {capturingWebm ? <Loader2 className="size-3 animate-spin" /> : <Download className="size-3" />}
-              {capturingWebm ? "Recording..." : "Capture WebM"}
-            </button>
           </div>
 
           {statusMsg && (
-            <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">
+            <div className="rounded-md border border-border/70 bg-muted/40 px-2.5 py-1.5 text-[11px] text-foreground">
               {statusMsg}
             </div>
           )}
           {errorMsg && (
-            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
               {errorMsg}
             </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-4 py-2.5">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span
+                className={`size-1.5 rounded-full ${
+                  loadingStatus ? "bg-muted-foreground/50" : isInstalled ? "bg-emerald-500" : "bg-amber-500"
+                }`}
+              />
+              {loadingStatus ? "Checking" : isInstalled ? "Ready" : "Not installed"}
+            </span>
+            <button
+              type="button"
+              disabled={capturingWebm || rendering}
+              onClick={handleQuickCaptureWebm}
+              title="Instant browser capture for <canvas> scenes"
+              className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-50"
+            >
+              {capturingWebm ? "Capturing..." : "Canvas WebM"}
+            </button>
+          </div>
+
+          {!isInstalled ? (
+            <button
+              type="button"
+              disabled={installing || loadingStatus}
+              onClick={handleInstallToolchain}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              {installing ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+              {installing ? "Installing..." : "Install renderer"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={rendering || capturingWebm}
+              onClick={handleStudioRender}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              {rendering ? <Loader2 className="size-3.5 animate-spin" /> : <Video className="size-3.5" />}
+              {rendering ? "Rendering..." : `Export ${format === "webm-alpha" ? "WebM" : "MP4"}`}
+            </button>
           )}
         </div>
 
