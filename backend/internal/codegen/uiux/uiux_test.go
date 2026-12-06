@@ -89,3 +89,34 @@ func TestGenerateUIUXRawHTMLVerbatim(t *testing.T) {
 	}
 	t.Fatalf("missing screens/core/landing.html")
 }
+
+func TestGenerateUIUXComposesSharedAppShell(t *testing.T) {
+	shell := `<!doctype html><html><head><title>App</title></head><body><aside><a href="/dash">Dash</a></aside><main><!-- @slot:content --></main></body></html>`
+	raw := `{
+		"id": "erp-uiux",
+		"name": "ERP",
+		"kind": "uiux",
+		"stackId": "html",
+		"uiuxShell": ` + `"` + strings.ReplaceAll(shell, `"`, `\"`) + `"` + `,
+		"elements": [
+			{"id": "scr-1", "kind": "screen", "name": "Dashboard", "route": "/dash", "shell": "app", "html": "<section>KPI</section>", "widgets": []}
+		]
+	}`
+	projIR, err := ir.ParseProjectJSON("erp-uiux", raw)
+	if err != nil {
+		t.Fatalf("ir.ParseProjectJSON failed: %v", err)
+	}
+	files, err := Generate(projIR)
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	for _, f := range files {
+		if f.Path == "screens/dashboard.html" {
+			if !strings.Contains(f.Content, "<section>KPI</section>") || !strings.Contains(f.Content, `window.__MAWAM_ROUTE__="/dash"`) || !strings.Contains(f.Content, "<title>Dashboard</title>") {
+				t.Fatalf("expected composed shell HTML, got:\n%s", f.Content)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing screens/dashboard.html")
+}

@@ -2,6 +2,11 @@
  * The Masih Awam assistant: chat with Masih Awam Nexus through this Workspace. Each person links their own
  * Masih Awam account once; the Workspace keeps the tokens on the server, so the browser never sees them.
  */
+import type { ScreenElement } from "./model";
+import type { ModelSpec } from "./frontend-model";
+import type { Project } from "./project";
+import { composeUiuxHtml, uiuxShellIssues } from "./uiux-shell";
+import { validateProject } from "./validate";
 
 export interface AssistantStatus {
   /** The Workspace is set up to talk to Nexus. */
@@ -39,6 +44,7 @@ export const ASSISTANT_MODES = [
 }[];
 
 export type AssistantMode = (typeof ASSISTANT_MODES)[number]["id"];
+export type ComposerMode = "chat" | "planner";
 
 /** The mode and project a chat is bound to (`project: null` for greenfield planner). */
 export interface ChatFocus {
@@ -50,6 +56,7 @@ export interface Conversation {
   id: string;
   title: string;
   updated_at?: string;
+  running?: boolean;
   context?: { mode: string; project: { id: string; name: string } | null } | null;
 }
 
@@ -74,7 +81,8 @@ export function activeProjectIdFromPath(pathname: string): string | null {
 }
 
 /** Projects a mode can work on, newest first as the store keeps them. */
-export function projectsForMode<P extends { kind: string }>(mode: AssistantMode, projects: P[]): P[] {
+export function projectsForMode<P extends { kind: string }>(mode: AssistantMode | ComposerMode, projects: P[]): P[] {
+  if (mode === "chat") return projects;
   const kind = ASSISTANT_MODES.find((m) => m.id === mode)?.projectKind;
   return kind === null ? projects : projects.filter((p) => p.kind === kind);
 }
@@ -84,7 +92,7 @@ export function projectsForMode<P extends { kind: string }>(mode: AssistantMode,
  * idle, and narrows by name or ID when searching, capping the rendered list.
  */
 export function filterProjectsForPicker<P extends { id: string; name: string; kind: string }>(
-  mode: AssistantMode,
+  mode: AssistantMode | ComposerMode,
   projects: P[],
   query: string,
   recentLimit = 5,
@@ -99,7 +107,9 @@ export function filterProjectsForPicker<P extends { id: string; name: string; ki
       truncated: eligible.length > recentLimit,
     };
   }
-  const matches = eligible.filter((p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q));
+  const matches = eligible.filter(
+    (p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q) || p.kind.toLowerCase().includes(q),
+  );
   return {
     items: matches.slice(0, searchLimit),
     total: matches.length,
@@ -144,9 +154,364 @@ export function specMarkdown(title: string, spec: Spec): string {
   return `${parts.join("\n\n")}\n`;
 }
 
-/** A reply as the chat shows it: the planner's spec markers dropped, their content kept. */
+export interface ParsedSpecBlock {
+  phase: SpecPhase;
+  content: string;
+  heading: string;
+  lineCount: number;
+}
+
+/** Extracts `<spec phase="...">...</spec>` blocks from an assistant reply for compact Spec Card rendering. */
+export function parseSpecBlocks(content: string): ParsedSpecBlock[] {
+  const out: ParsedSpecBlock[] = [];
+  for (const m of content.matchAll(/<spec\s+phase="(requirements|design|tasks)"\s*>([\s\S]*?)<\/spec>/gi)) {
+    const phase = m[1]!.toLowerCase() as SpecPhase;
+    const body = (m[2] ?? "").trim();
+    if (!body) continue;
+    const lines = body.split(/\r?\n/);
+    const firstHeading =
+      lines.find((l) => /^#{1,3}\s+/.test(l.trim()))?.replace(/^#+\s*/, "").trim() ??
+      SPEC_PHASES.find((p) => p.id === phase)!.label;
+    out.push({ phase, content: body, heading: firstHeading, lineCount: lines.length });
+  }
+  return out;
+}
+
+/** Whether a persisted user message is a concise approval handoff marker rather than typed text. */
+export function isApprovalMarker(content: string): boolean {
+  return /^\[Approved [^\]]+\]$/.test(content.trim());
+}
+
+/** A reply as plain text with spec markers unwrapped, screen HTML blocks, and structured question blocks dropped. */
 export function displayText(content: string): string {
-  return content.replace(/<spec\s+phase="[a-z]+"\s*>\n?/g, "").replace(/\n?<\/spec>/g, "");
+  return content
+    .replace(/<spec\s+phase="[a-z]+"\s*>[\s\S]*?<\/spec>/g, (block) =>
+      block.replace(/<spec\s+phase="[a-z]+"\s*>\n?/, "").replace(/\n?<\/spec>/, ""),
+    )
+    .replace(/<spec\s+phase="[a-z]+"\s*>\n?/g, "")
+    .replace(/\n?<\/spec>/g, "")
+    .replace(/<screen\b[^>]*>[\s\S]*?<\/screen>/gi, "")
+    .replace(/<screen\b[\s\S]*$/i, "")
+    .replace(/<shell\b[^>]*>[\s\S]*?<\/shell>/gi, "")
+    .replace(/<shell\b[\s\S]*$/i, "")
+    .replace(/<model>[\s\S]*?<\/model>/gi, "")
+    .replace(/<model>[\s\S]*$/i, "")
+    .replace(/<questions>[\s\S]*?<\/questions>/gi, "")
+    .replace(/<questions\b[\s\S]*$/i, "")
+    .trim();
+}
+
+export interface PersistedError {
+  code: string;
+  detail: string;
+}
+
+const PERSISTED_ERROR_RE = /(?:^|\n\n)\[Error:\s*([a-z0-9_]+)\]\s*([^\n]+)$/i;
+
+/** Extracts a persisted Nexus turn error notice (`[Error: <code>] <detail>`) from an assistant message. */
+export function parsePersistedError(content: string): { text: string; error: PersistedError | null } {
+  const match = PERSISTED_ERROR_RE.exec(content);
+  if (!match) return { text: content, error: null };
+  return {
+    text: content.slice(0, match.index).trim(),
+    error: { code: match[1]!.toLowerCase(), detail: match[2]!.trim() },
+  };
+}
+
+/** Normalizes a turn error into a concise Linear-style title and single-line technical reason. */
+export function compactErrorSummary(code: string, detail: string): { title: string; reason: string } {
+  const clean = detail
+    .trim()
+    .replace(/^Molab image generator is unavailable:\s*/i, "")
+    .replace(/\.+$/, "");
+  const title = code === IMAGE_GENERATOR_UNAVAILABLE ? "Image generator offline" : "Request failed";
+  return { title, reason: clean || detail.trim() };
+}
+
+/** A reply as the chat bubble shows it: `<spec>` blocks, screen HTML, `<questions>`, and persisted error notices dropped (rendered as cards). */
+export function displayTextForChat(content: string): string {
+  return parsePersistedError(content).text
+    .replace(/<spec\s+phase="[a-z]+"\s*>[\s\S]*?<\/spec>/gi, "")
+    .replace(/<spec\b[\s\S]*$/i, "")
+    .replace(/<screen\b[^>]*>[\s\S]*?<\/screen>/gi, "")
+    .replace(/<screen\b[\s\S]*$/i, "")
+    .replace(/<shell\b[^>]*>[\s\S]*?<\/shell>/gi, "")
+    .replace(/<shell\b[\s\S]*$/i, "")
+    .replace(/<model>[\s\S]*?<\/model>/gi, "")
+    .replace(/<model>[\s\S]*$/i, "")
+    .replace(/<questions>[\s\S]*?<\/questions>/gi, "")
+    .replace(/<questions\b[\s\S]*$/i, "")
+    .trim();
+}
+
+export interface ParsedScreen {
+  name: string;
+  route: string;
+  html: string;
+  shell?: "app";
+  /** For the one entry that stands for a `<model>` block: the blocks, actions, variables and screens it describes. */
+  model?: ModelSpec;
+}
+
+/** The route the entry of a `<model>` block carries, so it is told apart from a real screen. */
+export const MODEL_ROUTE = "model:";
+
+const SCREEN_BLOCK = /<screen\s+([^>]*)>([\s\S]*?)<\/screen>/gi;
+
+function readAttr(attrs: string, key: string): string | null {
+  const m = attrs.match(new RegExp(`\\b${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i"));
+  return (m?.[1] ?? m?.[2] ?? "").trim() || null;
+}
+
+function slugRoute(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `/${slug || "screen"}`;
+}
+
+export function sanitizeScreenName(raw: string, fallback = "Screen"): string {
+  const cleaned = raw
+    .trim()
+    .replace(/[^A-Za-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (!cleaned) return fallback;
+  return /^[A-Za-z]/.test(cleaned) ? cleaned : `${fallback}_${cleaned}`;
+}
+
+/** Extracts the shared `<shell>...</shell>` block emitted by the UI/UX agent, or null. */
+export function parseShell(content: string): string | null {
+  let found: string | null = null;
+  for (const m of content.matchAll(/<shell\b[^>]*>([\s\S]*?)<\/shell>/gi)) {
+    const raw = (m[1] ?? "")
+      .trim()
+      .replace(/^```(?:html)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+    if (raw) found = raw;
+  }
+  return found;
+}
+
+/** Extracts `<screen name="..." route="...">...</screen>` blocks emitted by the UI/UX agent. */
+export function parseScreens(content: string): ParsedScreen[] {
+  const out: ParsedScreen[] = [];
+  const spec = parseModel(content);
+  if (spec) out.push({ name: "Reusable model", route: MODEL_ROUTE, html: "", model: spec });
+  let idx = 0;
+  for (const m of content.matchAll(SCREEN_BLOCK)) {
+    idx += 1;
+    const attrs = m[1] ?? "";
+    const rawBody = (m[2] ?? "")
+      .trim()
+      .replace(/^```(?:html)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+    if (!rawBody) continue;
+    const name = readAttr(attrs, "name") ?? `Screen ${idx}`;
+    const rawRoute = readAttr(attrs, "route");
+    const route = rawRoute ? (rawRoute.startsWith("/") ? rawRoute : `/${rawRoute}`) : slugRoute(name);
+    const shell = readAttr(attrs, "shell")?.toLowerCase() === "app" ? ("app" as const) : undefined;
+    out.push({ name, route, html: rawBody, ...(shell ? { shell } : {}) });
+  }
+  return out;
+}
+
+/** The `<model>{...}</model>` of a Frontend build, or null when there is none or it is not JSON. */
+export function parseModel(content: string): ModelSpec | null {
+  let found: ModelSpec | null = null;
+  for (const m of content.matchAll(/<model>([\s\S]*?)<\/model>/gi)) {
+    const body = (m[1] ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+    try {
+      const parsed: unknown = JSON.parse(body);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) found = mergeModels(found, parsed as ModelSpec);
+    } catch {
+      // A model that is cut off or is not JSON is not applied.
+    }
+  }
+  return found;
+}
+
+/** Later batches add to earlier ones: what they name again replaces it. */
+function mergeModels(a: ModelSpec | null, b: ModelSpec): ModelSpec {
+  if (!a) return b;
+  return {
+    structures: [...(a.structures ?? []), ...(b.structures ?? [])],
+    variables: [...(a.variables ?? []), ...(b.variables ?? [])],
+    blocks: [...(a.blocks ?? []), ...(b.blocks ?? [])],
+    actions: [...(a.actions ?? []), ...(b.actions ?? [])],
+    screens: [...(a.screens ?? []), ...(b.screens ?? [])],
+  };
+}
+
+/** Name of a `<screen ...>` or `<shell>` currently being streamed (before its closing tag), or null. */
+export function streamingScreenName(content: string): string | null {
+  const modelOpen = content.toLowerCase().lastIndexOf("<model>");
+  if (modelOpen !== -1 && content.toLowerCase().lastIndexOf("</model>") < modelOpen) return "reusable blocks and actions";
+  const lower = content.toLowerCase();
+  const shellOpen = lower.lastIndexOf("<shell");
+  if (shellOpen !== -1 && lower.lastIndexOf("</shell>") < shellOpen) return "App Shell";
+  const openIdx = lower.lastIndexOf("<screen");
+  if (openIdx === -1) return null;
+  const closeIdx = content.toLowerCase().lastIndexOf("</screen>");
+  if (closeIdx > openIdx) return null;
+  const tail = content.slice(openIdx);
+  const tagEnd = tail.indexOf(">");
+  const header = tagEnd === -1 ? tail : tail.slice(0, tagEnd);
+  return readAttr(header, "name") ?? "screen";
+}
+
+const LOCAL_ASSET_RE = /<(?:link[^>]+href|script[^>]+src)\s*=\s*["'](?!https?:|data:|#|\/\/)[^"']+["']/i;
+const PLACEHOLDER_IMG_RE = /https?:\/\/(?:via\.placeholder\.com|picsum\.photos|placehold\.co|source\.unsplash\.com|loremflickr\.com)\b/i;
+const UNRESOLVED_MOLAB_RE = /src\s*=\s*["']molab:\/\//i;
+const WIREFRAME_LEAK_RE = /\b(?:lorem ipsum|image to be supplied|address to be supplied|to be supplied by studio|diisi\s+(?:atelier|studio|klien|admin|nanti|sendiri)|belum\s+diisi)\b/i;
+const UI_EMOJI_RE = /[⏳⚠📍📶🤳✔✅❌🚀✨🔥💡👋🎉]/u;
+const INTERNAL_HREF_RE = /<a\b[^>]*\bhref\s*=\s*["'](\/[^"'#?]*)["']/gi;
+
+function normalizeUiuxRoute(route: string): string {
+  const trimmed = (route || "/").trim().toLowerCase();
+  const withSlash = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return withSlash.length > 1 ? withSlash.replace(/\/+$/, "") : withSlash;
+}
+
+/** Validates all UI/UX screens in a project for errors/warnings (routes, empty HTML, links, emojis, placeholders). */
+export function uiuxScreenIssues(project: Project, allProjects: readonly Project[]): string[] {
+  const issues = [
+    ...validateProject(project, allProjects).map((i) => `[${i.severity}] ${i.message}`),
+    ...uiuxShellIssues(project),
+  ];
+  const definedRoutes = new Set(
+    project.elements
+      .filter((e): e is ScreenElement => e.kind === "screen")
+      .map((s) => normalizeUiuxRoute(s.route ?? "/")),
+  );
+  for (const el of project.elements) {
+    // Only a UI/UX screen is HTML; a Frontend screen is a widget tree, which the model checks above already cover.
+    if (el.kind !== "screen" || project.kind !== "uiux") continue;
+    const s: ScreenElement = el;
+    const rawHtml = (s.html ?? "").trim();
+    if (!rawHtml) {
+      issues.push(`[error] Screen "${s.name}" (${s.route}) has empty HTML.`);
+      continue;
+    }
+    const html = composeUiuxHtml(s, project.uiuxShell);
+    if (LOCAL_ASSET_RE.test(html)) {
+      issues.push(`[warning] Screen "${s.name}" (${s.route}) references an external local file; inline all CSS/JS inside <screen>.`);
+    }
+    if (/<(?:!doctype|html)\b/i.test(html) && !/<\/(?:html|body)>/i.test(html)) {
+      issues.push(`[error] Screen "${s.name}" (${s.route}) has truncated/unclosed HTML.`);
+    }
+    if (PLACEHOLDER_IMG_RE.test(html)) {
+      issues.push(
+        `[error] Screen "${s.name}" (${s.route}) uses an external placeholder image URL; use a Molab generated image or inline SVG/styled slot.`,
+      );
+    }
+    if (UNRESOLVED_MOLAB_RE.test(html)) {
+      issues.push(
+        `[error] Screen "${s.name}" (${s.route}) contains an unresolved molab:// image reference.`,
+      );
+    }
+    const visibleHtml = html
+      .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style\b[\s\S]*?<\/style>/gi, " ");
+    if (WIREFRAME_LEAK_RE.test(visibleHtml)) {
+      issues.push(
+        `[warning] Screen "${s.name}" (${s.route}) contains placeholder/wireframe copy ("Image/Address to be supplied" or "Lorem ipsum"); replace with realistic domain content or a text-only archive layout.`,
+      );
+    }
+    if (UI_EMOJI_RE.test(visibleHtml)) {
+      issues.push(
+        `[warning] Screen "${s.name}" (${s.route}) uses raw Unicode emoji; replace with Lucide or inline SVG icons.`,
+      );
+    }
+    for (const m of html.matchAll(INTERNAL_HREF_RE)) {
+      const href = m[1]!;
+      const norm = normalizeUiuxRoute(href);
+      if (norm === "/assets" || norm.startsWith("/assets/") || norm === "/api" || norm.startsWith("/api/")) continue;
+      if (!definedRoutes.has(norm)) {
+        issues.push(`[error] Screen "${s.name}" (${s.route}) links to missing route "${href}".`);
+      }
+    }
+  }
+  return issues;
+}
+
+export interface AssistantQuestion {
+  question: string;
+  options: string[];
+  multiSelect?: boolean;
+}
+
+/** Extracts the structured `<questions>[...]</questions>` block from an assistant reply, or `[]`. */
+export function parseQuestions(content: string): AssistantQuestion[] {
+  let raw: string | null = null;
+  for (const m of content.matchAll(/<questions>([\s\S]*?)<\/questions>/g)) raw = m[1] ?? null;
+  if (!raw) return [];
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  try {
+    const parsed: unknown = JSON.parse(cleaned);
+    if (!Array.isArray(parsed)) return [];
+    const out: AssistantQuestion[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const question = typeof rec.question === "string" ? rec.question.trim() : "";
+      const options = Array.isArray(rec.options)
+        ? rec.options
+            .filter((o): o is string => typeof o === "string")
+            .map((o) => o.trim())
+            .filter((o) => o.length > 0 && !/^other$/i.test(o))
+        : [];
+      if (!question || options.length === 0) continue;
+      out.push({ question, options, ...(rec.multiSelect === true ? { multiSelect: true } : {}) });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export interface QuestionAnswer {
+  selected: string[];
+  other: string;
+}
+
+/** Formats interactive question answers into a concise user reply. */
+export function formatQuestionAnswers(
+  questions: readonly AssistantQuestion[],
+  answers: readonly QuestionAnswer[],
+): string {
+  const lines: string[] = [];
+  questions.forEach((q, i) => {
+    const a = answers[i];
+    if (!a) return;
+    const parts = [...a.selected, ...(a.other.trim() ? [a.other.trim()] : [])];
+    if (parts.length > 0) lines.push(`${i + 1}. ${q.question}\n   Answer: ${parts.join(", ")}`);
+  });
+  return lines.join("\n\n");
+}
+
+/** Extracts unique `#RGB` / `#RRGGBB` hex colors from an option label (max 5) for swatch previews. */
+export function extractHexColors(text: string): string[] {
+  const seen = new Set<string>();
+  for (const m of text.matchAll(/#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g)) {
+    seen.add(m[0].toUpperCase());
+    if (seen.size >= 5) break;
+  }
+  return [...seen];
+}
+
+/** Picks the `(Recommended)` option for each question (or first option) for one-click default acceptance. */
+export function recommendedAnswers(questions: readonly AssistantQuestion[]): QuestionAnswer[] {
+  return questions.map((q) => {
+    const rec = q.options.find((o) => o.startsWith("(Recommended)")) ?? q.options[0];
+    return { selected: rec ? [rec] : [], other: "" };
+  });
 }
 
 export interface AssistantMessage {
@@ -155,9 +520,17 @@ export interface AssistantMessage {
   content: string;
 }
 
-/** Streamed events of a reply, in order: start, deltas, then done or error. */
+/** Streamed events of a reply, in order: start, status/thinking/deltas, then done or error. */
+/** Opaque signals Workspace sends to Nexus, which turns them into its own prompts. */
+export type AssistantAction = "approve_handoff" | "fix_validation" | "continue_without_molab";
+
+/** Error code of a turn that stopped because Nexus could not reach its image generator. */
+export const IMAGE_GENERATOR_UNAVAILABLE = "molab_unavailable";
+
 export type AssistantEvent =
   | { type: "start"; conversation: Conversation; message: AssistantMessage }
+  | { type: "status"; label: string }
+  | { type: "thinking"; text: string }
   | { type: "delta"; text: string }
   | { type: "done"; message: AssistantMessage | null; spec?: Spec }
   | { type: "error"; code: string; detail: string };

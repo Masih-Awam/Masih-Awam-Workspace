@@ -1,11 +1,13 @@
+import { useState } from "react";
 import { Contrast, Settings2 } from "lucide-react";
+import { uploadProjectAsset } from "@/adapters/assets-api";
 import { WIDGET_ICONS } from "../editors/ui/widget-style";
 import { InfoTip } from "@/components/info-tip";
 import { SearchableSelect } from "@/components/searchable-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { scopeForWidget } from "@/domain/expression-catalog";
-import type { BlockElement, UiElement, Widget } from "@/domain/model";
+import type { AssetElement, BlockElement, UiElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { handlerChoices } from "@/domain/ui";
 import { WIDGET_DEFS, blockReaches, blockUses, classesOf, componentOf, instanceHandler, instanceInput, patchWidget, propsOf, resetToComponent, type WidgetField } from "@/domain/widgets";
@@ -23,8 +25,11 @@ const NONE = "__none__";
 
 /** The settings of the widget selected in a screen or block, as its type declares them. */
 export function WidgetProperties({ project: own, owner, widget }: { project: Project; owner: UiElement; widget: Widget }) {
+  const addElement = useProjectsStore((state) => state.addElement);
   const updateElement = useProjectsStore((state) => state.updateElement);
   const projects = useProjectsStore((state) => state.projects);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   // A use of a component of the project's Design System finds it as if it were the project's own.
   const project = withDesignSystem(own, projects);
   const def = WIDGET_DEFS[widget.type];
@@ -39,6 +44,7 @@ export function WidgetProperties({ project: own, owner, widget }: { project: Pro
   const setProp = (key: string, value: string) => patch({ props: { [key]: value } });
   const actions = handlerChoices(project.elements, owner).map((choice) => ({ value: choice.id, label: choice.own ? `${choice.name} (own)` : choice.name }));
   const screens = project.elements.filter((element) => element.kind === "screen");
+  const assets = project.elements.filter((element): element is AssetElement => element.kind === "asset");
   const uses = blockUses(project.elements);
   // A block cannot hold itself, and one that holds this one cannot be put inside it.
   const blocks = project.elements.filter((element): element is BlockElement => element.kind === "block" && element.id !== owner.id && !blockReaches(uses, element.id, owner.id));
@@ -67,6 +73,16 @@ export function WidgetProperties({ project: own, owner, widget }: { project: Pro
         return actionPicker(field.key, field.label);
       case "screen":
         return <SearchableSelect label={field.label} value={value || undefined} placeholder="Select screen" options={screens.map((screen) => ({ value: screen.id, label: screen.name }))} onChange={(id) => setProp(field.key, id)} />;
+      case "asset":
+        return (
+          <SearchableSelect
+            label={field.label}
+            value={value || NONE}
+            placeholder="None"
+            options={[{ value: NONE, label: "None" }, ...assets.map((asset) => ({ value: asset.id, label: `${asset.name} (${asset.assetKind})` }))]}
+            onChange={(id) => setProp(field.key, id === NONE ? "" : id)}
+          />
+        );
       case "block":
         // Another block has other inputs and events, so what was set for the old one no longer applies.
         return (
@@ -124,15 +140,50 @@ export function WidgetProperties({ project: own, owner, widget }: { project: Pro
           </div>
         </Row>
       )}
-      {widget.type === "image" && <label className="grid gap-2 border-b px-3 py-2 text-sm">Upload image
-        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={async event => {
-          const file = event.target.files?.[0];
-          if (!file) return;
-          const reader = new FileReader();
-          reader.onload = () => setProp("src", JSON.stringify(reader.result));
-          reader.readAsDataURL(file);
-        }}/>
-      </label>}
+      {widget.type === "image" && (
+        <div className="grid gap-1.5 border-b px-3 py-2 text-sm">
+          <label className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">Upload as Asset</span>
+            <input
+              type="file"
+              disabled={uploading}
+              accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/avif"
+              onChange={async (event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                setUploading(true);
+                setUploadError(null);
+                const res = await uploadProjectAsset(own.id, file, file.name);
+                setUploading(false);
+                if (!res.ok) {
+                  setUploadError(res.message);
+                  return;
+                }
+                const created = addElement(own.id, "asset");
+                if (created) {
+                  updateElement<AssetElement>(own.id, created.id, (current) => ({
+                    ...current,
+                    assetKind: "image",
+                    fileName: res.asset.fileName,
+                    mimeType: res.asset.mimeType,
+                    storageKey: res.asset.storageKey,
+                    size: res.asset.size,
+                    dataUrl: undefined,
+                    url: undefined,
+                  }));
+                  patch({ props: { asset: created.id, src: "" } });
+                }
+              }}
+            />
+          </label>
+          {uploadError && (
+            <p role="alert" className="text-xs text-destructive">
+              {uploadError}
+            </p>
+          )}
+        </div>
+      )}
       {def.fields
         .filter((field) => !(field.manualOnly && (widget.classes !== undefined || widget.componentId)))
         .filter((field) => own.kind !== "uiux" || (field.kind !== "clientAction" && field.kind !== "variable" && field.kind !== "expression" && field.kind !== "block"))

@@ -1,7 +1,10 @@
 // Package toolchain defines the shared request/response types for on-demand language toolchains in the sandbox.
 package toolchain
 
-import "strings"
+import (
+	"encoding/base64"
+	"strings"
+)
 
 // NodeJSVersion is the one pinned version: the language runtime. Every npm package is resolved to "latest" instead.
 const NodeJSVersion = "26.14.0"
@@ -18,7 +21,7 @@ var (
 		"express", "@types/express", "fastify", "@nestjs/common", "@nestjs/core", "reflect-metadata",
 		"@hapi/hapi", "bullmq", "ioredis", "pg", "@types/pg", "mysql2",
 	}
-	NodeFrontendPackages = []string{"react", "react-dom", "@types/react", "@types/react-dom", "vite", "@vitejs/plugin-react"}
+	NodeFrontendPackages = []string{"react", "react-dom", "@types/react", "@types/react-dom", "vite", "@vitejs/plugin-react", "tailwindcss", "@tailwindcss/vite", "lucide-react"}
 )
 
 // PackageJSONDeps renders a JSON object body ("name": "latest", ...) for the given packages, plus @types/node pinned to
@@ -49,7 +52,22 @@ type Item struct {
 type File struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
+	// Encoding is "base64" for a binary file (an image, a font), whose Content is then its bytes written in base64.
+	Encoding string `json:"encoding,omitempty"`
 }
+
+// Bytes is what the file holds on disk.
+func (f File) Bytes() []byte {
+	if f.Encoding == "base64" {
+		if b, err := base64.StdEncoding.DecodeString(f.Content); err == nil {
+			return b
+		}
+	}
+	return []byte(f.Content)
+}
+
+// IsBinary reports whether the file is not text, so tools that read and rewrite text leave it as it is.
+func (f File) IsBinary() bool { return f.Encoding == "base64" }
 
 // VerifyRequest asks the sandbox to format, lint, typecheck, and unit-test a generated project bundle.
 type VerifyRequest struct {

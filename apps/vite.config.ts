@@ -29,6 +29,6 @@ export default defineConfig({
   },
   test: {
     // The widgets' Tailwind engine reads Tailwind's own stylesheets as text, so tests must not blank them out.
-    css: { include: [/tailwindcss\/(theme|utilities)\.css/] },
+    css: { include: [/tailwindcss\/(preflight|theme|utilities)\.css/] },
   },
 });

@@ -121,3 +121,16 @@ Both the Go backend (`backend/internal/http/`) and all generated backend code (`
 
 - `AGENTS.md` is the detailed engineering rulebook for AI agents.
 - `README.md` and `docs/` are **human guides**: keep them **diagram-first** (Mermaid + directory trees), concise, and scannable (bullet points and tables; avoid long prose paragraphs).
+
+## 11. UI Copy & Default Language
+
+- **Default app language is English (`en`)**: all Workspace UI copy in `apps/src/` and `backend/` (labels, buttons, placeholders, tooltips, empty states, status banners, and error messages) MUST be written in clear, natural English — never Indonesian — regardless of the language used in conversation with the user.
+
+## 12. Proprietary Harness Boundary (Public Repo Security)
+
+- **`Masih-Awam-Workspace` is a public repository** and MUST remain strictly a **thin client** for AI features.
+- **NEVER place proprietary AI harness logic in this repo**:
+  - No system prompts, persona instructions, handoff/continuation/fix prompt strings, or prompt templates.
+  - No agent routing heuristics, multi-batch continuation loops, or LLM orchestration logic.
+  - No internal Nexus protocol XML tags (`<continue>`, `<generate_image>`), image-generation pipelines, or model-runner code.
+- **What belongs here**: pure client UX and project mechanics (Floating Assistant UI, Full-UI Forensic Annotation, `_preview-shell`, `<screen>`/`<questions>`/`<spec>` rendering, and raw `uiuxScreenIssues` data passed via opaque `action` signals to Nexus).

@@ -55,6 +55,7 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
   interface: [
     { id: "screens", label: "Screens", kind: "screen", projectKinds: [...WITH_UI, "uiux"], nested: true },
     { id: "blocks", label: "Blocks", kind: "block", projectKinds: WITH_UI, nested: true },
+    { id: "assets", label: "Assets", kind: "asset", projectKinds: WITH_UI, nested: true },
     // What a Design System decides for the projects that use it: one entry, which opens its editor.
     { id: "design-tokens", label: "Tokens", kind: "designTokens", projectKinds: ["design", ...WITH_UI], group: "Design System", fixed: true },
     // A component is one widget with its look decided once, so it is made from the widget it is a version of.

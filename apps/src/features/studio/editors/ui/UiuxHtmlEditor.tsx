@@ -1,9 +1,12 @@
 import { useState } from "react";
-import { ExternalLink, Monitor, Smartphone, Tablet } from "lucide-react";
+import { ExternalLink, Film, Layers, Monitor, Smartphone, Tablet, X } from "lucide-react";
 import type { ScreenElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { composeUiuxHtml } from "@/domain/uiux-shell";
+import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { EditableTitle } from "../EditableTitle";
+import { ExportVideoDialog } from "./ExportVideoDialog";
 import { UiuxPreviewFrame } from "./UiuxPreviewFrame";
 import { resolveUiuxScreenByHref } from "./uiux-navigation";
 
@@ -15,9 +18,13 @@ type PreviewViewport = "desktop" | "tablet" | "mobile";
  */
 export function UiuxHtmlEditor({ project, element }: { project: Project; element: ScreenElement }) {
   const openElement = useStudioStore((state) => state.openElement);
+  const setUiuxShell = useProjectsStore((state) => state.setUiuxShell);
   const [viewport, setViewport] = useState<PreviewViewport>("desktop");
+  const [exportVideoOpen, setExportVideoOpen] = useState(false);
+  const [shellEditorOpen, setShellEditorOpen] = useState(false);
+  const [shellDraft, setShellDraft] = useState("");
 
-  const html = element.html ?? "";
+  const composedHtml = composeUiuxHtml(element, project.uiuxShell);
 
   const previewWidthClass =
     viewport === "mobile"
@@ -35,6 +42,12 @@ export function UiuxHtmlEditor({ project, element }: { project: Project; element
           <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
             {element.route || "/"}
           </span>
+          {element.shell === "app" && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+              <Layers className="size-3" />
+              App Shell
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -63,6 +76,27 @@ export function UiuxHtmlEditor({ project, element }: { project: Project; element
             ))}
           </div>
 
+          {project.uiuxShell && (
+            <button
+              type="button"
+              onClick={() => {
+                setShellDraft(project.uiuxShell ?? "");
+                setShellEditorOpen(true);
+              }}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+            >
+              <Layers className="size-3.5" />
+              Edit Shell
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setExportVideoOpen(true)}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+          >
+            <Film className="size-3.5" />
+            Export Video
+          </button>
           <a
             href={`/projects/${project.id}/preview?screen=${encodeURIComponent(element.id)}`}
             target="_blank"
@@ -87,7 +121,7 @@ export function UiuxHtmlEditor({ project, element }: { project: Project; element
           }`}
         >
           <UiuxPreviewFrame
-            html={html}
+            html={composedHtml}
             title={`${element.name} preview`}
             className="h-full w-full border-0 bg-white"
             onNavigateHref={(href) => {
@@ -97,6 +131,67 @@ export function UiuxHtmlEditor({ project, element }: { project: Project; element
           />
         </div>
       </div>
+      {shellEditorOpen && (
+        <div role="dialog" aria-modal="true" aria-label="Edit Shared App Shell" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="flex h-[min(680px,85vh)] w-full max-w-3xl flex-col overflow-hidden rounded-lg border bg-background shadow-xl">
+            <div className="flex items-center justify-between border-b px-4 py-2.5">
+              <div>
+                <h2 className="text-sm font-semibold">Shared App Shell</h2>
+                <p className="text-[11px] text-muted-foreground">
+                  Applies to every screen with <code className="font-mono">shell="app"</code>. Keep <code className="font-mono">&lt;!-- @slot:content --&gt;</code> where page content injects.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close shell editor"
+                onClick={() => setShellEditorOpen(false)}
+                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 p-3">
+              <textarea
+                aria-label="Shared App Shell HTML"
+                spellCheck={false}
+                value={shellDraft}
+                onChange={(e) => setShellDraft(e.target.value)}
+                className="h-full w-full resize-none rounded-md border border-border bg-muted/30 p-3 font-mono text-xs leading-relaxed focus:border-ring focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t px-4 py-2.5">
+              <button
+                type="button"
+                onClick={() => setShellEditorOpen(false)}
+                className="inline-flex h-8 items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!shellDraft.trim()}
+                onClick={() => {
+                  setUiuxShell(project.id, shellDraft);
+                  setShellEditorOpen(false);
+                }}
+                className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                Save Shell
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {exportVideoOpen && (
+        <ExportVideoDialog
+          open={exportVideoOpen}
+          onClose={() => setExportVideoOpen(false)}
+          projectId={project.id}
+          screenId={element.id}
+          screenName={element.name}
+          screenHtml={composedHtml}
+        />
+      )}
     </div>
   );
 }

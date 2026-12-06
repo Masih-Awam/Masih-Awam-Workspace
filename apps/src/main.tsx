@@ -3,6 +3,20 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./index.css";
 
+window.addEventListener("vite:preloadError", (event) => {
+  try {
+    const key = "mawam_chunk_reload_at";
+    const last = Number(sessionStorage.getItem(key) ?? "0");
+    if (!last || Date.now() - last > 10_000) {
+      sessionStorage.setItem(key, String(Date.now()));
+      event.preventDefault();
+      window.location.reload();
+    }
+  } catch {
+    // If sessionStorage is blocked, let the error boundary display the reload prompt.
+  }
+});
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />

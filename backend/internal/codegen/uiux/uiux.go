@@ -4,11 +4,64 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
+	"html"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
+
+var (
+	shellSlotRe  = regexp.MustCompile(`(?i)<!--\s*@slot:content\s*-->|\{\{\s*content\s*\}\}`)
+	shellTitleRe = regexp.MustCompile(`(?is)<title\b[^>]*>[\s\S]*?</title>`)
+	shellHeadRe  = regexp.MustCompile(`(?i)<head\b[^>]*>`)
+	shellBodyEnd = regexp.MustCompile(`(?i)</body>`)
+)
+
+const activeNavScript = `<script data-mawam-nav-active>(function(){function norm(p){var s=String(p||'/').trim().toLowerCase();if(!s.startsWith('/'))s='/'+s;return s.length>1?s.replace(/\/+$/,''):s;}function sync(){var cur=norm(window.__MAWAM_ROUTE__||'/');document.querySelectorAll('a[href]').forEach(function(a){var href=a.getAttribute('href')||'';if(!href.startsWith('/'))return;var match=norm(href)===cur;if(match){a.setAttribute('aria-current','page');a.classList.add('is-active');}else{a.removeAttribute('aria-current');a.classList.remove('is-active');}});}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',sync);}else{sync();}})();</script>`
+
+// ComposeHTML injects a shell="app" screen fragment into projectShell at <!-- @slot:content -->,
+// sets window.__MAWAM_ROUTE__, updates <title>, and activates matching nav links.
+func ComposeHTML(screenName, screenRoute, screenHTML, screenShell, projectShell string) string {
+	if screenShell != "app" {
+		return screenHTML
+	}
+	shell := strings.TrimSpace(projectShell)
+	if shell == "" || !shellSlotRe.MatchString(shell) {
+		return screenHTML
+	}
+	route := strings.TrimSpace(screenRoute)
+	if route == "" {
+		route = "/"
+	} else if !strings.HasPrefix(route, "/") {
+		route = "/" + route
+	}
+	if len(route) > 1 {
+		route = strings.TrimRight(route, "/")
+	}
+	routeJSON, _ := json.Marshal(route)
+	routeScript := `<script>window.__MAWAM_ROUTE__=` + string(routeJSON) + `;</script>`
+	out := shellTitleRe.ReplaceAllStringFunc(shell, func(string) string {
+		return "<title>" + html.EscapeString(screenName) + "</title>"
+	})
+	if shellHeadRe.MatchString(out) {
+		loc := shellHeadRe.FindStringIndex(out)
+		out = out[:loc[1]] + routeScript + out[loc[1]:]
+	} else {
+		out = routeScript + out
+	}
+	slotLoc := shellSlotRe.FindStringIndex(out)
+	out = out[:slotLoc[0]] + screenHTML + out[slotLoc[1]:]
+	if !strings.Contains(out, "data-mawam-nav-active") {
+		if bodyLoc := shellBodyEnd.FindStringIndex(out); bodyLoc != nil {
+			out = out[:bodyLoc[0]] + activeNavScript + out[bodyLoc[0]:]
+		} else {
+			out += activeNavScript
+		}
+	}
+	return out
+}
 
 type uiuxScreenEntry struct {
 	ID     string `json:"id"`
@@ -88,10 +141,11 @@ func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 
 func emitUIUXScreenHTML(proj ir.IRProject, sc ir.IRScreen, entry uiuxScreenEntry, routeToFile, idToFile map[string]string) string {
 	if strings.TrimSpace(sc.HTML) != "" {
-		if strings.HasSuffix(sc.HTML, "\n") {
-			return sc.HTML
+		composed := ComposeHTML(sc.Name, sc.Route, sc.HTML, sc.Shell, proj.UIUXShell)
+		if strings.HasSuffix(composed, "\n") {
+			return composed
 		}
-		return sc.HTML + "\n"
+		return composed + "\n"
 	}
 	title := sc.Name
 	if strings.TrimSpace(title) == "" {

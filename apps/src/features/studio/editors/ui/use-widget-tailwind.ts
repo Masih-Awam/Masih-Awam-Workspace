@@ -1,25 +1,40 @@
 import { useEffect } from "react";
-import { buildTailwind } from "@/lib/tailwind-runtime";
+import { buildIframeTailwind, buildTailwind } from "@/lib/tailwind-runtime";
 
 const STYLE_ID = "ma-widget-tailwind";
+const DEBOUNCE_MS = 120;
 
-/** Keeps one stylesheet in the page with the CSS for every class the widgets use. */
-export function useWidgetTailwind(classes: readonly string[]) {
+/** Keeps one stylesheet in the target document with the CSS for every class the active widgets use. */
+export function useWidgetTailwind(classes: readonly string[], targetDoc?: Document | null) {
   const key = classes.join(" ");
   useEffect(() => {
-    let current = true;
-    void buildTailwind(key.split(" ").filter(Boolean)).then((css) => {
-      if (!current) return;
-      let style = document.getElementById(STYLE_ID);
-      if (!style) {
-        style = document.createElement("style");
-        style.id = STYLE_ID;
-        document.head.appendChild(style);
-      }
-      style.textContent = css;
-    });
+    const doc = targetDoc ?? document;
+    const isIframe = Boolean(targetDoc && targetDoc !== document);
+    let active = true;
+    const timer = window.setTimeout(() => {
+      const list = key.split(" ").filter(Boolean);
+      const compileFn = isIframe ? buildIframeTailwind : buildTailwind;
+      void compileFn(list).then((css) => {
+        if (!active || !doc.head) return;
+        let style = doc.getElementById(STYLE_ID);
+        if (!style) {
+          style = doc.createElement("style");
+          style.id = STYLE_ID;
+          doc.head.appendChild(style);
+        }
+        style.textContent = css;
+      });
+    }, DEBOUNCE_MS);
     return () => {
-      current = false;
+      active = false;
+      window.clearTimeout(timer);
     };
-  }, [key]);
+  }, [key, targetDoc]);
+
+  useEffect(() => {
+    const doc = targetDoc ?? document;
+    return () => {
+      doc.getElementById(STYLE_ID)?.remove();
+    };
+  }, [targetDoc]);
 }

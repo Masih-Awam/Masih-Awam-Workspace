@@ -129,8 +129,9 @@ func TestRuntimePreviewShellAndUnrestrictedCSP(t *testing.T) {
 		}
 	}
 	body := readBody(r)
-	if !strings.Contains(body, "preview-shell-ready") || !strings.Contains(body, "frame.srcdoc") {
-		t.Errorf("preview shell HTML missing postMessage srcdoc bridge")
+	if !strings.Contains(body, "preview-shell-ready") || !strings.Contains(body, "frame.srcdoc") ||
+		!strings.Contains(body, "__previewNav") || !strings.Contains(body, `addEventListener("submit"`) {
+		t.Errorf("preview shell HTML missing postMessage srcdoc bridge or nav interception")
 	}
 }
 

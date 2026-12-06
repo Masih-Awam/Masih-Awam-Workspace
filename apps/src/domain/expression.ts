@@ -80,7 +80,9 @@ const num = (value: unknown): number => {
 };
 
 const FUNCTIONS: Record<string, (...args: unknown[]) => unknown> = {
-  Length: (value) => text(value).length,
+  Length: (value) => (Array.isArray(value) ? value.length : text(value).length),
+  ListAppend: (list, item) => [...(Array.isArray(list) ? list : []), item],
+  ListRemoveAt: (list, index) => (Array.isArray(list) ? list.filter((_, i) => i !== Math.trunc(num(index))) : []),
   Substr: (value, start, length) => text(value).substr(num(start), num(length)),
   Index: (value, search) => text(value).indexOf(text(search)),
   Trim: (value) => text(value).trim(),

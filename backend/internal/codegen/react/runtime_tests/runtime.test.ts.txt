@@ -1,0 +1,141 @@
+import { renderToString } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { type Runtime, RuntimeProvider, ScreenView } from "../src/shared/runtime/render";
+import { evaluate } from "../src/shared/runtime/expression";
+import { runAction } from "../src/shared/runtime/flow";
+import { Globals } from "../src/shared/runtime/store";
+import type { ActionDef, Model, WidgetNode } from "../src/shared/runtime/types";
+
+const text = (name: string): { id: string; name: string; dataType: string } => ({ id: name, name, dataType: "text" });
+const structure = (id: string, fields: string[]) => ({ id, name: id, attributes: fields.map(text) });
+const widget = (id: string, type: string, props: Record<string, string>, classes = "", children: WidgetNode[] = []): WidgetNode => ({ id, type, name: id, classes, props, children });
+const node = (id: string, type: string, props: Record<string, string> = {}, assignments: ActionDef["nodes"][number]["assignments"] = []) => ({ id, type, name: id, props, assignments });
+
+const model: Model = {
+  projectId: "runtime-test",
+  structures: [structure("Item", ["nama"]), structure("Counter", ["value"])],
+  variables: [
+    {
+      id: "v-items",
+      name: "Items",
+      dataType: "list",
+      item: { dataType: "structure", refStructureId: "Item" },
+      value: JSON.stringify([{ nama: "Gula" }, { nama: "Tepung" }]),
+    },
+    { id: "v-chosen", name: "Chosen", dataType: "structure", refStructureId: "Item", value: "" },
+  ],
+  actions: [
+    {
+      id: "a-pick",
+      name: "Pick",
+      inputs: [],
+      outputs: [],
+      locals: [],
+      nodes: [
+        node("s", "start"),
+        node("i", "if", { condition: "Length(\"abc\") > 0" }),
+        node("assign", "assign", {}, [{ variableId: "v-chosen", field: "nama", value: '"Gula"' }]),
+        node("msg", "feedbackMessage", { message: '"Dipilih"', messageType: "success" }),
+        node("e", "end"),
+      ],
+      edges: [
+        { from: "s", port: "out", to: "i" },
+        { from: "i", port: "true", to: "assign" },
+        { from: "assign", port: "out", to: "msg" },
+        { from: "msg", port: "out", to: "e" },
+      ],
+    },
+  ],
+  blocks: [
+    {
+      id: "b-row",
+      name: "Row",
+      inputs: [{ id: "in-data", name: "Data", dataType: "structure", refStructureId: "Item" }],
+      locals: [],
+      events: [],
+      handlers: {},
+      widgets: [widget("b-w", "expression", { value: "Data.nama" }, "font-bold")],
+    },
+  ],
+  screens: [
+    {
+      id: "s-home",
+      name: "Home",
+      route: "/",
+      inputs: [],
+      locals: [],
+      handlers: {},
+      widgets: [
+        widget("list", "list", { source: "Items", emptyText: "Kosong" }, "grid", [
+          widget("inst", "blockInstance", { blockId: "b-row", "in:in-data": "Current" }),
+        ]),
+        widget("shown", "if", { condition: "Length(\"abc\") > 5" }, "", [widget("hidden-text", "text", { text: "HIDDEN" })]),
+        widget("btn", "button", { label: "Pilih", onClick: "a-pick" }, "px-4"),
+      ],
+    },
+  ],
+};
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const data = new Map(Object.entries(initial));
+  return {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => void data.set(key, value),
+    data,
+  };
+}
+
+function context(globals: Globals, sink: { notices: string[]; navigated: string[] } = { notices: [], navigated: [] }) {
+  return {
+    model,
+    globals,
+    ownerParams: [],
+    navigate: (screenId: string) => void sink.navigated.push(screenId),
+    feedback: (_kind: string, message: string) => void sink.notices.push(message),
+    trigger: () => undefined,
+  };
+}
+
+describe("client variables", () => {
+  it("start from their mock data and keep what is assigned in the browser", () => {
+    const storage = memoryStorage();
+    const globals = new Globals(model, storage);
+    expect(globals.get("Items")).toEqual([{ nama: "Gula" }, { nama: "Tepung" }]);
+    globals.set("Chosen", { nama: "Tepung" });
+    const again = new Globals(model, storage);
+    expect(again.get("Chosen")).toEqual({ nama: "Tepung" });
+  });
+});
+
+describe("expressions", () => {
+  it("read variables and their fields", () => {
+    expect(evaluate('Chosen.nama + "!"', new Map([["Chosen", { nama: "Gula" }]]))).toBe("Gula!");
+  });
+});
+
+describe("client actions", () => {
+  it("take the branch the condition picks, assign a field of a variable, and tell the person", async () => {
+    const globals = new Globals(model, memoryStorage());
+    const sink = { notices: [] as string[], navigated: [] as string[] };
+    await runAction(model.actions[0] as ActionDef, {}, context(globals, sink));
+    expect(globals.get("Chosen")).toEqual({ nama: "Gula" });
+    expect(sink.notices).toEqual(["Dipilih"]);
+  });
+});
+
+describe("screens", () => {
+  it("draw a list through a reusable block, skip what a condition hides, and show buttons", () => {
+    const globals = new Globals(model, memoryStorage());
+    const runtime: Runtime = { model, globals, navigate: () => undefined, feedback: () => undefined };
+    const html = renderToString(
+      <RuntimeProvider value={runtime}>
+        <ScreenView screen={model.screens[0] as never} inputs={{}} />
+      </RuntimeProvider>,
+    );
+    expect(html).toContain("Gula");
+    expect(html).toContain("Tepung");
+    expect(html).toContain("font-bold");
+    expect(html).not.toContain("HIDDEN");
+    expect(html).toContain("Pilih");
+  });
+});

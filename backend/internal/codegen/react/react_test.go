@@ -2,6 +2,7 @@ package react
 
 import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
+	"os"
 	"strings"
 	"testing"
 )
@@ -85,6 +86,14 @@ func TestGenerateReactProject(t *testing.T) {
 		"src/App.tsx",
 		"src/main.tsx",
 		"tests/frontend.test.ts",
+		"src/model.ts",
+		"src/shared/runtime/expression.ts",
+		"src/shared/runtime/flow.ts",
+		"src/shared/runtime/store.ts",
+		"src/shared/runtime/render.tsx",
+		"src/shared/runtime/app.tsx",
+		"src/shared/runtime/headless.ts",
+		"src/shared/runtime/types.ts",
 	}
 	for _, path := range required {
 		if _, ok := byPath[path]; !ok {
@@ -97,5 +106,49 @@ func TestGenerateReactProject(t *testing.T) {
 	}
 	if !strings.Contains(byPath["tests/frontend.test.ts"], "[suite:ts-1]") || !strings.Contains(byPath["tests/frontend.test.ts"], "[case:tc-1]") {
 		t.Fatalf("expected suite/case tags in tests/frontend.test.ts")
+	}
+}
+
+func TestIndexHTMLLoadsOnlyGoogleFontStylesheets(t *testing.T) {
+	proj := ir.IRProject{Name: "Racik", FontStylesheets: []string{"https://fonts.googleapis.com/css2?family=Sora&display=swap"}}
+	html := emitReactIndexHTML(proj)
+	if !strings.Contains(html, `href="https://fonts.googleapis.com/css2?family=Sora&amp;display=swap"`) && !strings.Contains(html, `href="https://fonts.googleapis.com/css2?family=Sora&display=swap"`) {
+		t.Fatalf("font stylesheet missing from index.html:\n%s", html)
+	}
+	if strings.Contains(emitReactIndexHTML(ir.IRProject{Name: "x"}), "fonts.googleapis.com") {
+		t.Fatal("a project without fonts must not load any")
+	}
+}
+
+func TestRuntimeExpressionIsTheOneStudioRuns(t *testing.T) {
+	studio, err := os.ReadFile("../../../../apps/src/domain/expression.ts")
+	if err != nil {
+		t.Skipf("Studio source not available: %v", err)
+	}
+	shipped, err := os.ReadFile("runtime/expression.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(studio) != string(shipped) {
+		t.Fatal("runtime/expression.ts differs from apps/src/domain/expression.ts: copy the Studio file so expressions mean the same in both")
+	}
+}
+
+func TestModelCarriesWhatTheRuntimeNeeds(t *testing.T) {
+	raw := `{"id":"p1","name":"X","kind":"frontend","stackId":"react","elements":[
+		{"id":"st","kind":"structure","name":"Material","attributes":[{"id":"a","name":"nama","dataType":"text"}]},
+		{"id":"v1","kind":"clientVariable","name":"Materials","dataType":"list","item":{"dataType":"structure","refStructureId":"st"},"value":"[{\"nama\":\"Gula\"}]"},
+		{"id":"b1","kind":"block","name":"Card","events":[{"id":"e1","name":"Picked"}],"widgets":[{"id":"w","type":"text","name":"T","props":{"text":"hi"},"children":[]}]},
+		{"id":"s1","kind":"screen","name":"Home","route":"/","widgets":[]}
+	]}`
+	proj, err := ir.ParseProjectJSON("p1", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := emitReactModelTS(proj)
+	for _, want := range []string{`"projectId": "p1"`, `Gula`, `"Picked"`, `"route": "/"`, "export const MODEL: Model"} {
+		if !strings.Contains(model, want) {
+			t.Fatalf("model.ts lacks %q:\n%s", want, model)
+		}
 	}
 }

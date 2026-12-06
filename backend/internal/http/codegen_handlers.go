@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -180,7 +182,26 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 		files, err = codegen.GenerateUIUX(ir)
 	case isReactFrontend:
 		verifyStack = "react"
+		if assetsDir := s.projectAssetsDir(proj.ID); assetsDir != "" {
+			for i := range ir.Assets {
+				if len(ir.Assets[i].Data) == 0 && ir.Assets[i].StorageKey != "" {
+					if key, ok := safeAssetStorageKey(ir.Assets[i].StorageKey); ok {
+						if data, rErr := os.ReadFile(filepath.Join(assetsDir, key)); rErr == nil {
+							ir.Assets[i].Data = data
+						}
+					}
+				}
+			}
+		}
+		var fontCache string
+		if s.opt.ProjectsDir != "" {
+			fontCache = filepath.Join(s.opt.ProjectsDir, "_font-cache")
+		}
+		fontFiles := codegen.BundleReactFonts(c.UserContext(), fontCache, &ir, nil)
 		files, err = codegen.GenerateReact(ir)
+		if err == nil && len(fontFiles) > 0 {
+			files = append(files, fontFiles...)
+		}
 	default:
 		files, err = codegen.GenerateNodeJS(ir)
 	}
@@ -349,10 +370,12 @@ func (s *server) runGeneratedTests(c *fiber.Ctx) error {
 				"message": "Generated source files are incomplete on disk. Run 1-Click Publish to regenerate.",
 			})
 		}
-		files = append(files, toolchain.File{
-			Path:    entry.Path,
-			Content: string(contentBytes),
-		})
+		file := toolchain.File{Path: entry.Path, Content: string(contentBytes)}
+		if !utf8.Valid(contentBytes) {
+			// An image or a font, read back from disk: it travels as base64, since JSON cannot hold raw bytes.
+			file = toolchain.File{Path: entry.Path, Content: base64.StdEncoding.EncodeToString(contentBytes), Encoding: "base64"}
+		}
+		files = append(files, file)
 	}
 
 	var req struct {

@@ -73,6 +73,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/toolchains/{stack}/install", d.installToolchain)
 	mux.HandleFunc("POST /v1/toolchains/{stack}/verify", d.verifyToolchain)
 	mux.HandleFunc("POST /v1/toolchains/{stack}/test", d.testToolchain)
+	mux.HandleFunc("POST /v1/video/render", d.handleRenderVideo)
 	mux.HandleFunc("POST /v1/runtime/{project}/start", d.handleStartRuntime)
 	mux.HandleFunc("POST /v1/runtime/{project}/stop", d.handleStopRuntime)
 	mux.HandleFunc("GET /v1/runtime/{project}/status", d.handleStatusRuntime)
@@ -316,7 +317,7 @@ func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req toolchain.VerifyRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 48<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}
@@ -367,7 +368,7 @@ func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req toolchain.TestRunRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 48<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}

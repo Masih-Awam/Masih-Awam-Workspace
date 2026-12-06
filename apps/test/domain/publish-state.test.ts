@@ -163,3 +163,10 @@ describe("publish-state", () => {
     ).toEqual({ status: "changes" });
   });
 });
+
+import { stableStringify } from "@/domain/publish-state";
+describe("stableStringify", () => {
+  it("reads the same whatever order the keys were written in", () => {
+    expect(stableStringify({ b: 1, a: { d: [{ y: 1, x: 2 }], c: 3 } })).toBe(stableStringify({ a: { c: 3, d: [{ x: 2, y: 1 }] }, b: 1 }));
+  });
+});

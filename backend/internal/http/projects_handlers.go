@@ -16,7 +16,7 @@ import (
 
 const (
 	defaultBodyLimit = 64 * 1024
-	maxProjectBody   = 4 * 1024 * 1024
+	maxProjectBody   = 8 * 1024 * 1024
 )
 
 // ProjectStore persists workspace projects on the server.
@@ -39,7 +39,7 @@ func isProjectDocumentPath(p string) bool {
 
 func limitBody(limit int) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		if !isProjectDocumentPath(c.Path()) && len(c.Body()) > limit {
+		if !isProjectDocumentPath(c.Path()) && !isProjectAssetPath(c.Path()) && len(c.Body()) > limit {
 			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "request too large")
 		}
 		return c.Next()

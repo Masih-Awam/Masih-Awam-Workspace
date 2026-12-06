@@ -21,6 +21,7 @@ export type ElementKind =
   | "block"
   | "uiComponent"
   | "designTokens"
+  | "asset"
   | "timer"
   | "testSuite";
 
@@ -298,6 +299,8 @@ export type WidgetType =
   | "list"
   | "if"
   | "image"
+  | "icon"
+  | "dialog"
   | "blockInstance";
 
 export interface Widget {
@@ -379,8 +382,10 @@ export interface ScreenElement extends UiBody {
   kind: "screen";
   route: string;
   access: "anyone" | "signedIn";
-  /** Raw standalone HTML5 source for UI/UX prototype screens. */
+  /** Raw standalone HTML5 source (or content fragment when `shell === "app"`) for UI/UX prototype screens. */
   html?: string;
+  /** When `"app"`, `html` is composed inside `project.uiuxShell` at `<!-- @slot:content -->`. */
+  shell?: "app";
 }
 
 /** A reusable part of a screen: no address of its own. Data goes in as inputs and out as events. */
@@ -401,6 +406,20 @@ export interface UiComponentElement extends Base {
   /** What the widgets that use it start with, such as a button's label. */
   props: Record<string, string>;
   classes: string;
+}
+
+export type AssetKind = "image" | "font" | "file";
+
+/** A project resource: an uploaded binary file (stored on disk via storageKey or legacy dataUrl) or an external URL. */
+export interface AssetElement extends Base {
+  kind: "asset";
+  assetKind: AssetKind;
+  mimeType: string;
+  fileName: string;
+  storageKey?: string;
+  size?: number;
+  dataUrl?: string;
+  url?: string;
 }
 
 /**
@@ -586,6 +605,7 @@ interface SimpleElement extends Base {
     | "block"
     | "uiComponent"
     | "designTokens"
+    | "asset"
     | "timer"
     | "exposedService"
     | "externalService"
@@ -686,6 +706,7 @@ export type ModelElement =
   | BlockElement
   | UiComponentElement
   | DesignTokensElement
+  | AssetElement
   | TimerElement
   | ExposedServiceElement
   | ExternalServiceElement
@@ -712,6 +733,7 @@ export const ELEMENT_LABELS: Record<ElementKind, string> = {
   block: "Block",
   uiComponent: "UI Component",
   designTokens: "Design Tokens",
+  asset: "Asset",
   timer: "Timer",
   testSuite: "Test Suite",
 };

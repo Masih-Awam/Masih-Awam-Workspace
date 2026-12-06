@@ -105,6 +105,10 @@ export interface Project {
   serviceImports?: ServiceImport[];
   /** UI/UX Prototype projects linked as visual & AI references for Frontend and Full-stack projects. */
   uiuxImports?: UIUXImport[];
+  /** Google Fonts stylesheets the project's screens use, carried over from a UI/UX prototype it follows. */
+  fontStylesheets?: string[];
+  /** Shared HTML5 App Shell (sidebar, topbar, mobile nav, design tokens, store seed) for UI/UX projects. */
+  uiuxShell?: string;
   /** The Design System this project uses: the id of a Design System project. Frontend and Full-stack projects have one. */
   designSystemId?: string;
   /** Folders the user made in the Interface, Logic and Repository sections. */

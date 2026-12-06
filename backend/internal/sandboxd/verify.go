@@ -80,7 +80,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			return toolchain.VerifyResult{}, err
 		}
-		if err := os.WriteFile(full, []byte(f.Content), 0o644); err != nil {
+		if err := os.WriteFile(full, f.Bytes(), 0o644); err != nil {
 			return toolchain.VerifyResult{}, err
 		}
 	}
@@ -110,10 +110,11 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 	formatted := make([]toolchain.File, len(files))
 	for i, f := range files {
 		content := f.Content
-		if b, err := os.ReadFile(filepath.Join(tmpDir, cleanPaths[i])); err == nil {
+		// A binary file is kept as it was sent; only text is read back after formatting.
+		if b, err := os.ReadFile(filepath.Join(tmpDir, cleanPaths[i])); err == nil && !f.IsBinary() {
 			content = string(b)
 		}
-		formatted[i] = toolchain.File{Path: f.Path, Content: content}
+		formatted[i] = toolchain.File{Path: f.Path, Content: content, Encoding: f.Encoding}
 	}
 
 	// 2. TypeScript Typecheck
@@ -179,7 +180,7 @@ func RunNodeJSTests(ctx context.Context, toolchainDir string, files []toolchain.
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			return toolchain.TestRunResult{}, err
 		}
-		if err := os.WriteFile(full, []byte(f.Content), 0o644); err != nil {
+		if err := os.WriteFile(full, f.Bytes(), 0o644); err != nil {
 			return toolchain.TestRunResult{}, err
 		}
 	}

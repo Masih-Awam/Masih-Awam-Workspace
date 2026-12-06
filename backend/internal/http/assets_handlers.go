@@ -1,0 +1,253 @@
+package httpapi
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+)
+
+const maxAssetUploadBytes = 15 << 20 // 15 MiB per uploaded asset file
+
+func (s *server) sameOriginCheck(c *fiber.Ctx) error {
+	if origin := c.Get("Origin"); origin != "" && origin != s.origin {
+		return fiber.NewError(fiber.StatusForbidden, "cross-origin request refused")
+	}
+	if site := c.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		return fiber.NewError(fiber.StatusForbidden, "cross-site request refused")
+	}
+	return nil
+}
+
+func (s *server) sameOriginMultipart(c *fiber.Ctx) error {
+	if err := s.sameOriginCheck(c); err != nil {
+		return err
+	}
+	return c.Next()
+}
+
+func isProjectAssetPath(p string) bool {
+	rest, ok := strings.CutPrefix(p, "/api/projects/")
+	if !ok {
+		return false
+	}
+	parts := strings.Split(rest, "/")
+	return (len(parts) == 2 || len(parts) == 3) && parts[1] == "assets" && parts[0] != ""
+}
+
+func safeAssetStorageKey(raw string) (string, bool) {
+	if raw == "" || strings.Contains(raw, "/") || strings.Contains(raw, `\`) || strings.Contains(raw, "..") {
+		return "", false
+	}
+	base := filepath.Base(raw)
+	if base != raw || base == "." || base == ".." {
+		return "", false
+	}
+	return base, true
+}
+
+func allowedAssetMime(m string) bool {
+	m = strings.ToLower(strings.TrimSpace(strings.Split(m, ";")[0]))
+	if m == "" {
+		return true
+	}
+	if strings.HasPrefix(m, "image/") || strings.HasPrefix(m, "font/") || strings.HasPrefix(m, "application/font-") {
+		return true
+	}
+	switch m {
+	case "application/vnd.ms-fontobject", "application/pdf", "application/octet-stream", "text/plain", "text/css", "application/json":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *server) projectAssetsDir(projectID string) string {
+	if s.opt.ProjectsDir == "" {
+		return ""
+	}
+	return filepath.Join(s.opt.ProjectsDir, projectID, "assets")
+}
+
+func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
+	if ok, err := s.requireProjects(c); !ok {
+		return err
+	}
+	if s.opt.ProjectsDir == "" {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "storage_not_configured"})
+	}
+	projectID := c.Params("project")
+	if !domain.ValidProjectID(projectID) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+	}
+	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID); err != nil {
+		return projectError(c, err)
+	}
+
+	mediaType, params, err := mime.ParseMediaType(c.Get("Content-Type"))
+	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
+		return fiber.NewError(fiber.StatusUnsupportedMediaType, "multipart/form-data required")
+	}
+
+	stream := c.Context().RequestBodyStream()
+	if stream == nil {
+		stream = bytes.NewReader(c.Body())
+	}
+	reader := multipart.NewReader(stream, params["boundary"])
+
+	var filePart *multipart.Part
+	for {
+		part, nextErr := reader.NextPart()
+		if errors.Is(nextErr, io.EOF) {
+			break
+		}
+		if nextErr != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "invalid multipart payload")
+		}
+		if part.FormName() == "file" {
+			filePart = part
+			break
+		}
+		_ = part.Close()
+	}
+	if filePart == nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "missing_file", "message": "Form field 'file' is required."})
+	}
+	defer filePart.Close()
+
+	partMime := strings.TrimSpace(strings.Split(filePart.Header.Get("Content-Type"), ";")[0])
+	sniffBuf := make([]byte, 512)
+	n, readErr := io.ReadFull(filePart, sniffBuf)
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return fiber.NewError(fiber.StatusBadRequest, "failed to read upload")
+	}
+	sniffBuf = sniffBuf[:n]
+	if partMime == "" || partMime == "application/octet-stream" {
+		if n > 0 {
+			partMime = http.DetectContentType(sniffBuf)
+		} else {
+			partMime = "application/octet-stream"
+		}
+	}
+	if !allowedAssetMime(partMime) {
+		return c.Status(fiber.StatusUnsupportedMediaType).JSON(fiber.Map{"error": "unsupported_asset_type", "message": "Unsupported asset file type."})
+	}
+
+	safeFileName := ir.SafeAssetFileName(filePart.FileName(), "asset", partMime)
+	assetsDir := s.projectAssetsDir(projectID)
+	if err := os.MkdirAll(assetsDir, 0o750); err != nil {
+		return err
+	}
+
+	tmp, err := os.CreateTemp(assetsDir, ".upload-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}
+
+	var written int64
+	if n > 0 {
+		nw, wErr := tmp.Write(sniffBuf)
+		written += int64(nw)
+		if wErr != nil {
+			cleanupTmp()
+			return wErr
+		}
+	}
+
+	remaining := maxAssetUploadBytes - written + 1
+	copied, copyErr := io.Copy(tmp, io.LimitReader(filePart, remaining))
+	written += copied
+	if copyErr != nil {
+		cleanupTmp()
+		return copyErr
+	}
+	if written > maxAssetUploadBytes {
+		cleanupTmp()
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "asset file exceeds 15 MiB limit")
+	}
+	if err := tmp.Chmod(0o640); err != nil {
+		cleanupTmp()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+
+	storedName := uuid.NewString() + "-" + safeFileName
+	dstPath := filepath.Join(assetsDir, storedName)
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+		"storageKey": storedName,
+		"fileName":   safeFileName,
+		"mimeType":   partMime,
+		"size":       written,
+		"url":        "/api/projects/" + projectID + "/assets/" + storedName,
+	})
+}
+
+func (s *server) getProjectAsset(c *fiber.Ctx) error {
+	if ok, err := s.requireProjects(c); !ok {
+		return err
+	}
+	if s.opt.ProjectsDir == "" {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+	}
+	projectID := c.Params("project")
+	if !domain.ValidProjectID(projectID) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+	}
+	key, ok := safeAssetStorageKey(c.Params("file"))
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+	}
+	fullPath := filepath.Join(s.projectAssetsDir(projectID), key)
+	info, err := os.Stat(fullPath)
+	if err != nil || info.IsDir() {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+	}
+	c.Set("X-Content-Type-Options", "nosniff")
+	c.Set("Cache-Control", "private, max-age=3600")
+	c.Set("Content-Security-Policy", "sandbox")
+	return c.SendFile(fullPath, false)
+}
+
+func (s *server) deleteProjectAsset(c *fiber.Ctx) error {
+	if ok, err := s.requireProjects(c); !ok {
+		return err
+	}
+	projectID := c.Params("project")
+	if !domain.ValidProjectID(projectID) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+	}
+	key, ok := safeAssetStorageKey(c.Params("file"))
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+	}
+	if assetsDir := s.projectAssetsDir(projectID); assetsDir != "" {
+		if err := os.Remove(filepath.Join(assetsDir, key)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}

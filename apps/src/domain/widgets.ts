@@ -6,7 +6,7 @@ import { applyStyleToClasses, styleFromClasses, type TailwindTheme } from "./tai
 import { effectiveStyle, mergeStyles } from "./ui-styles";
 
 /** How a widget setting is chosen in Properties. */
-export type WidgetFieldKind = "text" | "expression" | "variable" | "clientAction" | "screen" | "block" | "choice";
+export type WidgetFieldKind = "text" | "expression" | "variable" | "clientAction" | "screen" | "block" | "asset" | "choice";
 
 export interface WidgetField {
   key: string;
@@ -123,6 +123,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     group: "Content",
     container: false,
     fields: [
+      { key: "asset", label: "Asset", kind: "asset" },
       { key: "src", label: "Source", kind: "expression", placeholder: '"https://…" or a variable' },
       { key: "alt", label: "Alt text", kind: "text" },
       VISIBLE,
@@ -131,6 +132,36 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     classes: "max-w-full rounded-md",
     legacyClasses: () => "max-h-full max-w-full",
     styleSupports: ["padding", "margin", "width", "maxWidth", "maxHeight", "borderColor", "borderWidth", "borderStyle", "borderRadius", "objectFit", "aspectRatio"],
+  },
+  icon: {
+    type: "icon",
+    label: "Icon",
+    group: "Content",
+    container: false,
+    fields: [
+      { key: "name", label: "Icon name", kind: "text", placeholder: "e.g. play, check, plus" },
+      VISIBLE,
+    ],
+    defaults: { name: "circle" },
+    classes: "size-4 shrink-0",
+    legacyClasses: () => "size-4 shrink-0",
+    styleSupports: ["padding", "margin", "width", "maxWidth", "maxHeight", "color"],
+  },
+  dialog: {
+    type: "dialog",
+    label: "Dialog",
+    group: "Structure",
+    container: true,
+    fields: [
+      { key: "open", label: "Open", kind: "expression", placeholder: "Boolean expression (e.g. ShowModal)" },
+      { key: "title", label: "Title", kind: "text" },
+      { key: "onClose", label: "On Close", kind: "clientAction" },
+      VISIBLE,
+    ],
+    defaults: { open: "False", title: "" },
+    classes: "relative w-full max-w-lg rounded-xl border border-border bg-background p-6 text-foreground shadow-xl",
+    legacyClasses: () => "relative w-full max-w-lg rounded-xl border border-border bg-background p-6 shadow-xl",
+    styleSupports: ["padding", "margin", "gap", "width", "maxWidth", "maxHeight", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   button: {
     type: "button",
@@ -319,6 +350,29 @@ export function codeClasses(project: Project, theme: TailwindTheme): string[] {
   return [...classes].sort();
 }
 
+/** Tailwind classes used by one Screen or Block (plus any Blocks it embeds transitively and UI Components). */
+export function ownerCodeClasses(owner: UiElement, project: Project, theme: TailwindTheme): string[] {
+  const classes = new Set<string>();
+  const visited = new Set<string>();
+  const stack: UiElement[] = [owner];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (visited.has(current.id)) continue;
+    visited.add(current.id);
+    for (const { widget } of walkWidgets(current.widgets)) {
+      for (const name of classesOf(widget, project, theme).split(/\s+/)) if (name) classes.add(name);
+      if (widget.type === "blockInstance" && widget.props.blockId) {
+        const block = project.elements.find((e): e is BlockElement => e.kind === "block" && e.id === widget.props.blockId);
+        if (block && !visited.has(block.id)) stack.push(block);
+      }
+    }
+  }
+  for (const element of project.elements) {
+    if (element.kind === "uiComponent") for (const name of element.classes.split(/\s+/)) if (name) classes.add(name);
+  }
+  return [...classes].sort();
+}
+
 /**
  * Puts a new widget into a screen or block: inside the container given, at the end, or at the top level. One put
  * into something that holds nothing goes after it instead.
@@ -452,6 +506,7 @@ export function blockReaches(uses: ReadonlyMap<string, readonly string[]>, from:
 const ACTION_FIELDS: readonly { type: WidgetType; key: string; label: string }[] = [
   { type: "button", key: "onClick", label: "On Click" },
   { type: "form", key: "onSubmit", label: "On Submit" },
+  { type: "dialog", key: "onClose", label: "On Close" },
 ];
 
 /**
@@ -474,7 +529,7 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
     if (used.componentId && !componentOf(used, elements)) report(used, "component", "is a use of a UI Component that is gone.");
     const def = WIDGET_DEFS[widget.type];
     for (const field of def.fields) {
-      const value = (widget.props[field.key] ?? "").trim();
+      const value = String(widget.props[field.key] ?? "").trim();
       if (field.kind === "expression" && value) {
         const bad = expressionProblem(value);
         if (bad) report(widget, field.key, `${field.label} does not read right. ${bad}`);
@@ -485,14 +540,14 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
       if (widget.type === type && id && !runnable.has(id)) report(widget, key, `${label} runs a Client Action that is gone.`);
     }
     const need = (key: string, what: string) => {
-      if (!(widget.props[key] ?? "").trim()) report(widget, key, `needs ${what}.`);
+      if (!String(widget.props[key] ?? "").trim()) report(widget, key, `needs ${what}.`);
     };
     switch (widget.type) {
       case "button":
-        need("label", "a label");
+        if (widget.children.length === 0) need("label", "a label");
         break;
       case "link":
-        need("label", "a label");
+        if (widget.children.length === 0) need("label", "a label");
         if (!screens.has(widget.props.screenId ?? "")) report(widget, "screenId", "needs a screen to go to.");
         break;
       case "input":
@@ -507,8 +562,18 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
       case "expression":
         need("value", "a value");
         break;
-      case "image":
-        need("src", "a source");
+      case "image": {
+        const assetId = String(widget.props.asset ?? "").trim();
+        const hasAsset = assetId !== "" && elements.some((e) => e.kind === "asset" && e.id === assetId);
+        if (assetId !== "" && !hasAsset) {
+          report(widget, "asset", "points to an Asset that is gone.");
+        } else if (!hasAsset && !String(widget.props.src ?? "").trim()) {
+          report(widget, "src", "needs an Asset or a source.");
+        }
+        break;
+      }
+      case "icon":
+        need("name", "an icon name");
         break;
       case "blockInstance": {
         const block = blocks.find((entry) => entry.id === widget.props.blockId);
@@ -525,7 +590,7 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
           if (event.mandatory && !handler) report(widget, instanceHandler(event.id), `needs something to run when ${block.name} triggers ${event.name}.`);
         }
         for (const input of block.inputs) {
-          const value = (widget.props[instanceInput(input)] ?? "").trim();
+          const value = String(widget.props[instanceInput(input)] ?? "").trim();
           const bad = value ? expressionProblem(value) : null;
           if (bad) report(widget, instanceInput(input), `${input.name} does not read right. ${bad}`);
         }

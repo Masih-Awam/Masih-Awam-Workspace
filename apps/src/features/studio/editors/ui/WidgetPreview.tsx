@@ -1,22 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import * as LucideIcons from "lucide-react";
 import { ArrowDown, ArrowUp, ChevronUp, Copy, EllipsisVertical, Plus, SquareArrowOutUpRight, Trash2 } from "lucide-react";
+import { assetPreviewUrl } from "@/adapters/assets-api";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Label } from "@/components/ui/label";
-import type { BlockElement, UiElement, Viewport, Widget } from "@/domain/model";
+import type { AssetElement, BlockElement, UiElement, Viewport, Widget } from "@/domain/model";
 import type { Scope } from "@/domain/expression";
 import { evaluate } from "@/domain/expression";
 import { designSystemOf, pageVariables, tokensOf } from "@/domain/design-system";
-import { WIDGET_DEFS, classesOf, findWidget, instanceHandler, instanceInput, propsOf } from "@/domain/widgets";
+import { WIDGET_DEFS, classesOf, findWidget, instanceHandler, instanceInput, ownerCodeClasses, propsOf } from "@/domain/widgets";
 import { isShown, listRows, previewScope, showValue, withItem } from "@/domain/preview";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
-import { withPrefix } from "@/lib/tailwind-runtime";
 import { tailwindTheme } from "@/lib/tailwind-theme";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { startRun } from "../../debug";
 import { WIDGET_MOVE_TYPE, isWidgetDrag } from "./use-widget-actions";
+import { useWidgetTailwind } from "./use-widget-tailwind";
 import { effectiveStyle, styleForViewport, VIEWPORTS } from "@/domain/ui-styles";
 
 /** A block inside a block inside a block, no deeper: a block that holds itself is a mistake flagged elsewhere, not a loop here. */
@@ -30,6 +32,23 @@ const TEXT_STYLE: Record<string, string> = {
 
 /** Only an address that is safe to put in an image: https, a data image, or one on this site. */
 const safeImage = (value: string): boolean => /^(https:\/\/|data:image\/|\/)/i.test(value.trim());
+
+type LucideComp = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
+const LUCIDE_REGISTRY = LucideIcons as unknown as Record<string, LucideComp | undefined>;
+
+function resolveLucideIcon(name: string | undefined): LucideComp {
+  const pascal = (name ?? "")
+    .trim()
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join("");
+  return (pascal && LUCIDE_REGISTRY[pascal]) || LucideIcons.Circle;
+}
+
+function LucideIconView({ name, className, ...rest }: { name?: string; className?: string } & Record<string, unknown>) {
+  return createElement(resolveLucideIcon(name), { ...rest, className, "aria-hidden": true });
+}
 
 interface RectBox {
   top: number;
@@ -81,6 +100,11 @@ function editAttrs(widget: Widget, parentId: string | null, index: number, ctx: 
   return {
     "data-widget": widget.type,
     "data-widget-id": widget.id,
+    "data-ma-edit": "1",
+    ...(isSelected ? { "data-ma-selected": "1" } : {}),
+    ...(isHovered ? { "data-ma-hovered": "1" } : {}),
+    ...(isDrop ? { "data-ma-drop": "1" } : {}),
+    ...(!shown ? { "data-ma-hidden": "1" } : {}),
     draggable: ctx.editingTextId !== widget.id,
     title: shown ? undefined : "Hidden when the page runs: its Visible expression is false.",
     onDragStart: (event: DragEvent) => {
@@ -115,13 +139,6 @@ function editAttrs(widget: Widget, parentId: string | null, index: number, ctx: 
       if (ctx.editingTextId && ctx.editingTextId !== widget.id) ctx.finishEditingText();
       ctx.select(widget.id);
     },
-    editClass: cn(
-      "cursor-pointer transition-[outline-color] duration-100",
-      isSelected && "outline-2 outline-blue-600 -outline-offset-2",
-      !isSelected && isHovered && "outline-1 outline-blue-500/75 -outline-offset-1",
-      isDrop && "outline-2 outline-dashed outline-blue-500 -outline-offset-2",
-      !shown && "opacity-40",
-    ),
   };
 }
 
@@ -232,10 +249,9 @@ function Node({
   if (!shown && ctx.mode === "preview") return null;
 
   const p = propsOf(widget, ctx.project.elements);
-  const cls = withPrefix(classesOf(widget, ctx.project, tailwindTheme));
-  const ea = editAttrs(widget, parentId, index, ctx, shown);
-  const { editClass, ...domEditProps } = ea;
-  const fullCls = cn(cls, editClass);
+  const cls = classesOf(widget, ctx.project, tailwindTheme);
+  const domEditProps = editAttrs(widget, parentId, index, ctx, shown);
+  const fullCls = cls;
   const children = (inner: Scope = scope) => (
     <WidgetList widgets={widget.children} parentId={widget.id} scope={inner} ctx={ctx} depth={depth} bare />
   );
@@ -284,17 +300,75 @@ function Node({
           <Value expression={p.value} scope={scope} />
         </span>
       ) : (
-        <div {...domEditProps} className={cn("rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground", editClass)}>
+        <div {...domEditProps} className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
           Expression
         </div>
       );
     case "image": {
+      const asset = p.asset ? ctx.project.elements.find((entry) => entry.kind === "asset" && entry.id === p.asset) : undefined;
+      const assetUrl = asset?.kind === "asset" ? assetPreviewUrl(ctx.project.id, asset) : "";
+      if (assetUrl && safeImage(assetUrl)) {
+        return <img {...domEditProps} src={assetUrl} alt={p.alt ?? ""} className={fullCls} />;
+      }
       const src = showValue(p.src ?? "", scope);
       return src.text && !src.failed && safeImage(src.text) ? (
         <img {...domEditProps} src={src.text} alt={p.alt ?? ""} className={fullCls} />
       ) : (
-        <div {...domEditProps} className={cn("rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground", editClass)}>
+        <div {...domEditProps} className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
           {src.text && !src.failed ? "Image (only https and data images are drawn)" : "Image"}
+        </div>
+      );
+    }
+    case "icon":
+      return <LucideIconView {...domEditProps} name={p.name} className={cls || "size-4 shrink-0"} />;
+    case "dialog": {
+      if (ctx.mode === "edit") {
+        return (
+          <div {...domEditProps} className={cn("rounded-lg border border-dashed border-blue-400/70 bg-background/80 p-3", fullCls)}>
+            <div className="mb-2 flex items-center justify-between text-xs font-medium text-muted-foreground">
+              <span>Dialog{p.title ? ` · ${p.title}` : ""}</span>
+              <span className="font-mono text-[10px]">open: {p.open || "False"}</span>
+            </div>
+            {children()}
+          </div>
+        );
+      }
+      let isOpen = false;
+      if (p.open?.trim()) {
+        try {
+          isOpen = Boolean(evaluate(p.open, scope));
+        } catch {
+          isOpen = false;
+        }
+      }
+      if (!isOpen) return null;
+      return (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && p.onClose) ctx.run(p.onClose, ctx.blockHandlers);
+          }}
+        >
+          <div className={cls || "relative w-full max-w-lg rounded-xl border bg-background p-6 shadow-xl"}>
+            {(p.title || p.onClose) && (
+              <div className="mb-3 flex items-center justify-between gap-2">
+                {p.title ? <h2 className="text-base font-semibold">{p.title}</h2> : <span />}
+                {p.onClose && (
+                  <button
+                    type="button"
+                    aria-label="Close dialog"
+                    onClick={() => ctx.run(p.onClose, ctx.blockHandlers)}
+                    className="rounded p-1 text-sm opacity-70 hover:opacity-100"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
+            {children()}
+          </div>
         </div>
       );
     }
@@ -307,14 +381,14 @@ function Node({
           disabled={ctx.mode === "preview" && !isShown(p.enabled, scope)}
           onClick={(event) => {
             if (ctx.mode === "edit" && ctx.canEditContent) {
-              domEditProps.onClick?.(event);
+              if ("onClick" in domEditProps && typeof domEditProps.onClick === "function") domEditProps.onClick(event);
               return;
             }
             event.stopPropagation();
             ctx.run(p.onClick, ctx.blockHandlers);
           }}
         >
-          {p.label}
+          {widget.children.length > 0 ? children() : p.label}
         </button>
       );
     case "link":
@@ -322,10 +396,10 @@ function Node({
         <button
           {...domEditProps}
           type="button"
-          className={fullCls}
+          className={widget.children.length > 0 ? `${fullCls} text-left` : fullCls}
           onClick={(event) => {
             if (ctx.mode === "edit" && ctx.canEditContent) {
-              domEditProps.onClick?.(event);
+              if ("onClick" in domEditProps && typeof domEditProps.onClick === "function") domEditProps.onClick(event);
               return;
             }
             event.stopPropagation();
@@ -345,28 +419,23 @@ function Node({
             ctx.open(p.screenId, passedInputs);
           }}
         >
-          {p.label}
+          {widget.children.length > 0 ? children() : p.label}
         </button>
       );
     case "input":
       return (
-        <div {...domEditProps} className={cn("grid gap-1.5", editClass)}>
-          <Label>
-            {p.label}
-            {p.required === "true" && <span className="text-destructive"> *</span>}
-          </Label>
-          <input
-            readOnly={ctx.mode !== "preview"}
-            tabIndex={ctx.mode === "preview" ? 0 : -1}
-            type={p.inputType || "text"}
-            placeholder={p.placeholder}
-            value={showValue(p.variable ?? "", scope).text}
-            onChange={(event) => {
-              if (ctx.mode === "preview") ctx.changeInput(p.variable, event.target.value, p.inputType);
-            }}
-            className={cls}
-          />
-        </div>
+        <input
+          {...domEditProps}
+          readOnly={ctx.mode !== "preview"}
+          tabIndex={ctx.mode === "preview" ? 0 : -1}
+          type={p.inputType || "text"}
+          placeholder={p.placeholder}
+          value={showValue(p.variable ?? "", scope).text}
+          onChange={(event) => {
+            if (ctx.mode === "preview") ctx.changeInput(p.variable, event.target.value, p.inputType);
+          }}
+          className={cls}
+        />
       );
     case "list": {
       const { rows, sample } = listRows(ctx.project, ctx.owner, p.source ?? "", scope, ctx.projects);
@@ -389,7 +458,7 @@ function Node({
       const holds = isShown(p.condition, scope);
       if (!holds && ctx.mode === "preview") return null;
       return (
-        <div {...domEditProps} className={cn("contents", editClass)}>
+        <div {...domEditProps} className="contents">
           {children()}
         </div>
       );
@@ -398,14 +467,14 @@ function Node({
       const block = ctx.project.elements.find((element): element is BlockElement => element.kind === "block" && element.id === p.blockId);
       if (!block) {
         return (
-          <div {...domEditProps} className={cn("rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground", editClass)}>
+          <div {...domEditProps} className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
             Choose a block
           </div>
         );
       }
       if (depth >= MAX_DEPTH) {
         return (
-          <div {...domEditProps} className={cn("rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground", editClass)}>
+          <div {...domEditProps} className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
             Too many blocks inside blocks to draw
           </div>
         );
@@ -438,7 +507,7 @@ function Node({
       return (
         <div
           {...domEditProps}
-          className={cn(block.widgets.length === 1 && !cls ? "contents" : cls, editClass)}
+          className={block.widgets.length === 1 && !cls ? "contents" : cls}
         >
           <WidgetList widgets={block.widgets} parentId={null} scope={own} ctx={innerCtx} depth={depth + 1} bare />
         </div>
@@ -457,6 +526,8 @@ function Empty({ children }: { children: ReactNode }) {
  */
 function SelectionOverlay({
   canvasRef,
+  iframeRef,
+  iframeDoc,
   owner,
   selectedWidget,
   hoveredWidget,
@@ -468,6 +539,8 @@ function SelectionOverlay({
   onOpenBlock,
 }: {
   canvasRef: React.RefObject<HTMLDivElement | null>;
+  iframeRef: React.RefObject<HTMLIFrameElement | null>;
+  iframeDoc: Document | null;
   owner: UiElement;
   selectedWidget: Widget | undefined;
   hoveredWidget: Widget | undefined;
@@ -484,22 +557,26 @@ function SelectionOverlay({
   const measure = useCallback(
     (widgetId: string | null): RectBox | null => {
       const container = canvasRef.current;
-      if (!container || !widgetId) return null;
-      const el = container.querySelector<HTMLElement>(`[data-widget-id="${CSS.escape(widgetId)}"]`);
+      const iframe = iframeRef.current;
+      const doc = iframeDoc;
+      if (!container || !iframe || !doc || !widgetId) return null;
+      const el = doc.querySelector<HTMLElement>(`[data-widget-id="${CSS.escape(widgetId)}"]`);
       if (!el) return null;
       // If `display: contents` is used, fall back to its first rendered child for bounding box.
-      const target = getComputedStyle(el).display === "contents" && el.firstElementChild instanceof HTMLElement ? el.firstElementChild : el;
+      const win = doc.defaultView;
+      const target = win && win.getComputedStyle(el).display === "contents" && el.firstElementChild instanceof HTMLElement ? el.firstElementChild : el;
       const cr = container.getBoundingClientRect();
+      const ir = iframe.getBoundingClientRect();
       const er = target.getBoundingClientRect();
       if (er.width === 0 && er.height === 0) return null;
       return {
-        top: er.top - cr.top + container.scrollTop,
-        left: er.left - cr.left + container.scrollLeft,
+        top: ir.top - cr.top + er.top + container.scrollTop,
+        left: ir.left - cr.left + er.left + container.scrollLeft,
         width: er.width,
         height: er.height,
       };
     },
-    [canvasRef],
+    [canvasRef, iframeDoc, iframeRef],
   );
 
   const refresh = useCallback(() => {
@@ -513,15 +590,21 @@ function SelectionOverlay({
     if (!container) return () => cancelAnimationFrame(raf);
     const ro = new ResizeObserver(() => refresh());
     ro.observe(container);
+    if (iframeDoc?.body) ro.observe(iframeDoc.body);
     container.addEventListener("scroll", refresh, { passive: true });
+    const iframeWin = iframeDoc?.defaultView;
+    iframeWin?.addEventListener("scroll", refresh, { passive: true });
+    iframeWin?.addEventListener("resize", refresh);
     window.addEventListener("resize", refresh);
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
       container.removeEventListener("scroll", refresh);
+      iframeWin?.removeEventListener("scroll", refresh);
+      iframeWin?.removeEventListener("resize", refresh);
       window.removeEventListener("resize", refresh);
     };
-  }, [canvasRef, owner, refresh]);
+  }, [canvasRef, iframeDoc, owner, refresh]);
 
   const placeToolbarBelow = selectedRect ? selectedRect.top < 40 : false;
   const insertParentId = selectedWidget && WIDGET_DEFS[selectedWidget.type].container ? selectedWidget.id : null;
@@ -640,8 +723,81 @@ export function WidgetPreview({
   onPreviewRunAction?: (actionId: string | undefined, blockHandlers?: Record<string, string>) => void;
 }) {
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [iframeDoc, setIframeDoc] = useState<Document | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  const ownerClasses = useMemo(() => ownerCodeClasses(owner, project, tailwindTheme), [owner, project]);
+  useWidgetTailwind(ownerClasses, iframeDoc);
+
+  const syncIframeFonts = useCallback(
+    (doc: Document) => {
+      if (!doc.head) return;
+      const desiredSheets = new Set((project.fontStylesheets ?? []).filter((u) => /^https:\/\/fonts\.googleapis\.com\//i.test(u)));
+      for (const existing of [...doc.head.querySelectorAll<HTMLLinkElement>('link[data-ma-font="1"]')]) {
+        if (!desiredSheets.has(existing.href)) existing.remove();
+      }
+      for (const href of desiredSheets) {
+        if (!doc.head.querySelector(`link[data-ma-font="1"][href="${CSS.escape(href)}"]`)) {
+          const link = doc.createElement("link");
+          link.rel = "stylesheet";
+          link.href = href;
+          link.dataset.maFont = "1";
+          doc.head.appendChild(link);
+        }
+      }
+      const fontAssets = project.elements.filter((e): e is AssetElement => e.kind === "asset" && e.assetKind === "font");
+      const rules = fontAssets
+        .map((a) => {
+          const src = assetPreviewUrl(project.id, a);
+          if (!src) return "";
+          const ext = a.fileName.toLowerCase().split(".").pop();
+          const fmt = ext === "woff" ? "woff" : ext === "ttf" ? "truetype" : ext === "otf" ? "opentype" : "woff2";
+          return `@font-face { font-family: ${JSON.stringify(a.name)}; src: url(${JSON.stringify(src)}) format(${JSON.stringify(fmt)}); font-display: swap; }`;
+        })
+        .filter(Boolean)
+        .join("\n");
+      let fontStyle = doc.getElementById("ma-project-fonts");
+      if (rules) {
+        if (!fontStyle) {
+          fontStyle = doc.createElement("style");
+          fontStyle.id = "ma-project-fonts";
+          doc.head.appendChild(fontStyle);
+        }
+        fontStyle.textContent = rules;
+      } else {
+        fontStyle?.remove();
+      }
+    },
+    [project.elements, project.fontStylesheets, project.id],
+  );
+
+  const initIframe = useCallback(() => {
+    const doc = iframeRef.current?.contentDocument;
+    if (!doc) return;
+    if (!doc.getElementById("ma-canvas-base") && doc.head) {
+      const base = doc.createElement("style");
+      base.id = "ma-canvas-base";
+      base.textContent =
+        "html, body { margin: 0; padding: 0; min-height: 100%; } " +
+        '[data-ma-edit="1"] { cursor: pointer; transition: outline-color 100ms; } ' +
+        '[data-ma-selected="1"] { outline: 2px solid #2563eb; outline-offset: -2px; } ' +
+        '[data-ma-hovered="1"] { outline: 1px solid rgba(59, 130, 246, 0.75); outline-offset: -1px; } ' +
+        '[data-ma-drop="1"] { outline: 2px dashed #3b82f6; outline-offset: -2px; } ' +
+        '[data-ma-hidden="1"] { opacity: 0.4; }';
+      doc.head.appendChild(base);
+    }
+    if (doc.body) {
+      doc.body.className = "bg-white text-zinc-900 antialiased";
+    }
+    syncIframeFonts(doc);
+    setIframeDoc(doc);
+  }, [syncIframeFonts]);
+
+  useEffect(() => {
+    if (iframeDoc) syncIframeFonts(iframeDoc);
+  }, [iframeDoc, syncIframeFonts]);
   const projects = useProjectsStore((state) => state.projects);
   const selectedId = useStudioStore((state) => state.selectedNodeId);
   const select = useStudioStore((state) => state.selectNode);
@@ -720,14 +876,19 @@ export function WidgetPreview({
   const tokens = tokensOf(designSystemOf(project, projects)) ?? tokensOf(project);
   const page = pageVariables(tokens);
   const isFrameless = frameless && mode === "preview";
-  return (
+  const canvasContent = (
     <div
-      ref={canvasRef}
-      className={cn(
-        "relative min-h-0 flex-1 overflow-auto",
-        isFrameless ? "min-h-screen w-full bg-background" : "bg-zinc-100/80 dark:bg-zinc-900/60",
-        mode === "edit" && "p-6",
-      )}
+      data-canvas={viewport}
+      className="min-h-full w-full bg-white text-zinc-900"
+      style={
+        {
+          minHeight: "100vh",
+          "--ma-content-width": design?.contentWidth ?? "720px",
+          "--ma-wide-width": design?.wideWidth ?? "1200px",
+          ...page,
+          ...(tokens ? { fontFamily: tokens.fonts.sans, backgroundColor: tokens.colors.background, color: tokens.colors.foreground } : {}),
+        } as CSSProperties
+      }
       onMouseLeave={() => setHoveredId(null)}
       onDragOver={(event) => {
         if (mode === "edit" && isWidgetDrag(event.dataTransfer)) event.preventDefault();
@@ -749,40 +910,54 @@ export function WidgetPreview({
       }}
     >
       <div
-        data-canvas={viewport}
-        className={cn(isFrameless ? "min-h-screen w-full bg-background" : "mx-auto min-h-full bg-background", mode === "edit" && "rounded-lg border border-zinc-200/90 shadow-xs dark:border-zinc-800")}
-        style={
-          {
-            width: isFrameless ? "100%" : `${viewportSize}px`,
-            maxWidth: isFrameless ? "none" : "100%",
-            minHeight: "100%",
-            "--ma-content-width": design?.contentWidth ?? "720px",
-            "--ma-wide-width": design?.wideWidth ?? "1200px",
-            ...page,
-            ...(tokens ? { fontFamily: tokens.fonts.sans, backgroundColor: tokens.colors.background, color: tokens.colors.foreground } : {}),
-          } as CSSProperties
-        }
+        className={cn("min-h-full w-full", owner.widgets.length === 0 && "grid place-content-center")}
+        style={{ width: rootStyles.width ?? "100%", maxWidth: rootStyles.maxWidth ?? "none", ...rootStyles }}
       >
-        <div
-          className={cn("mx-auto min-h-full", owner.widgets.length === 0 && "grid place-content-center")}
-          style={{ width: rootStyles.width ?? "100%", maxWidth: isFrameless ? "none" : (rootStyles.maxWidth ?? tokens?.wideWidth ?? design?.wideWidth ?? "1200px"), marginInline: "auto", ...rootStyles }}
-        >
-          {owner.widgets.length === 0 ? (
-            <div className="grid min-h-52 place-content-center gap-2 text-center">
-              {mode === "edit" && (
-                <Button type="button" variant="outline" onClick={() => onInsertAt(null, 0)}>
-                  <Plus /> Add block
-                </Button>
-              )}
-            </div>
-          ) : (
-            <WidgetList widgets={owner.widgets} parentId={null} scope={scope} ctx={ctx} depth={0} gap={String(rootStyles.gap ?? "16px")} />
-          )}
-        </div>
+        {owner.widgets.length === 0 ? (
+          <div className="grid min-h-52 place-content-center gap-2 text-center">
+            {mode === "edit" && (
+              <Button type="button" variant="outline" onClick={() => onInsertAt(null, 0)}>
+                <Plus /> Add block
+              </Button>
+            )}
+          </div>
+        ) : (
+          <WidgetList widgets={owner.widgets} parentId={null} scope={scope} ctx={ctx} depth={0} bare />
+        )}
       </div>
+    </div>
+  );
+
+  return (
+    <div
+      ref={canvasRef}
+      className={cn(
+        "relative flex min-h-0 flex-1 flex-col overflow-auto",
+        isFrameless ? "min-h-screen w-full bg-background" : "bg-zinc-100/80 dark:bg-zinc-900/60",
+        mode === "edit" && "p-6",
+      )}
+    >
+      <iframe
+        ref={iframeRef}
+        title={`${owner.name} canvas`}
+        src="about:blank"
+        onLoad={initIframe}
+        className={cn(
+          "block min-h-full flex-1 border-0 bg-white",
+          isFrameless ? "w-full" : "mx-auto",
+          mode === "edit" && "rounded-lg border border-zinc-200/90 shadow-xs dark:border-zinc-800",
+        )}
+        style={{
+          width: isFrameless ? "100%" : `${viewportSize}px`,
+          maxWidth: isFrameless ? "none" : "100%",
+        }}
+      />
+      {iframeDoc?.body ? createPortal(canvasContent, iframeDoc.body) : null}
       {mode === "edit" && (
         <SelectionOverlay
           canvasRef={canvasRef}
+          iframeRef={iframeRef}
+          iframeDoc={iframeDoc}
           owner={owner}
           selectedWidget={selectedWidget}
           hoveredWidget={hoveredWidget}

@@ -31,6 +31,10 @@ const DesignTokensEditor = lazy(() =>
   import("./DesignTokensEditor").then((module) => ({ default: module.DesignTokensEditor })),
 );
 
+const AssetEditor = lazy(() =>
+  import("./AssetEditor").then((module) => ({ default: module.AssetEditor })),
+);
+
 const UiComponentEditor = lazy(() =>
   import("./ui/UiComponentEditor").then((module) => ({ default: module.UiComponentEditor })),
 );
@@ -100,6 +104,12 @@ export function EditorFor({ project, element }: { project: Project; element: Mod
       return (
         <Suspense fallback={null}>
           <DesignTokensEditor project={project} element={element} />
+        </Suspense>
+      );
+    case "asset":
+      return (
+        <Suspense fallback={null}>
+          <AssetEditor project={project} element={element} />
         </Suspense>
       );
     case "uiComponent":

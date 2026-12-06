@@ -328,6 +328,22 @@ export function defaultOf(type: Typed, structures: readonly StructureElement[], 
   }
 }
 
+/**
+ * What a variable holds before anything is assigned or stored: its starting value when it has one (a structure or a
+ * list may carry mock data as JSON until a backend is connected), otherwise the empty value of its type.
+ */
+export function startingValue(variable: Typed & { value?: string }, structures: readonly StructureElement[]): unknown {
+  const text = (variable.value ?? "").trim();
+  if (text && (variable.dataType === "structure" || variable.dataType === "list")) {
+    try {
+      return fromJson(JSON.parse(text), variable, structures);
+    } catch {
+      // A value that is not JSON is reported by the checks; here it is as good as none.
+    }
+  }
+  return defaultOf(variable, structures);
+}
+
 /** Reads JSON into the shape a structure has: fields it names are filled, the rest start empty, extra keys are left out. */
 export function fromJson(value: unknown, type: Typed, structures: readonly StructureElement[], depth = 0): unknown {
   switch (type.dataType) {
@@ -973,7 +989,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             const navInputs: Record<string, unknown> = {};
             if (screen.kind === "screen") {
               for (const input of screen.inputs) {
-                const expr = (node.props[`in:${input.id}`] ?? "").trim();
+                const expr = String(node.props[`in:${input.id}`] ?? "").trim();
                 if (expr) navInputs[input.name] = withContext(node, () => evaluate(expr, scope));
               }
             }

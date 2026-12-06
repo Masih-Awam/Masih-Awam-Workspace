@@ -1,6 +1,8 @@
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, CircleAlert, Loader2, MoreVertical, Redo2, Undo2 } from "lucide-react";
+import { useState } from "react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, Loader2, MoreVertical, Redo2, Undo2, Wrench, X } from "lucide-react";
 import { useStore } from "zustand";
 import { Link } from "react-router-dom";
+import { viewAppApi } from "@/adapters/runtime-api";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +19,7 @@ import { kindLabel, techLabel, type Project } from "@/domain/project";
 import type { PublishButtonState } from "@/domain/publish-state";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
+import { ToolchainsDialog } from "./ToolchainsDialog";
 
 function IconButton({
   label,
@@ -41,13 +44,42 @@ function IconButton({
   );
 }
 
+/** A Frontend project on React is an app that 1-Click Publish builds and runs. */
+const isApp = (project: Project) => project.kind === "frontend" && project.stackId === "react";
+
 function PublishActionButton({
   publishState,
   onPublish,
+  viewApp,
 }: {
   publishState: PublishButtonState;
   onPublish: () => void;
+  /** Set for a project that is a running app: once published with nothing new, the button opens it. */
+  viewApp?: () => void;
 }) {
+  if (publishState.status === "publishing") {
+    return (
+      <Button size="sm" disabled className="rounded-sm bg-emerald-600 px-3 font-semibold sm:px-4 text-white shadow-none">
+        <Loader2 className="size-3.5 animate-spin" />
+        <span>Publishing…</span>
+      </Button>
+    );
+  }
+
+  if (publishState.status === "up_to_date" && viewApp) {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button size="sm" onClick={viewApp} className="rounded-sm bg-emerald-600 px-3 font-semibold sm:px-4 text-white shadow-none hover:bg-emerald-700">
+            <ExternalLink className="size-3.5" />
+            <span>View app</span>
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Published. Open the running app in a new tab.</TooltipContent>
+      </Tooltip>
+    );
+  }
+
   if (publishState.status === "checking") {
     return (
       <Tooltip>
@@ -139,6 +171,14 @@ export function TopBar({
   const temporal = useProjectsStore.temporal;
   const canUndo = useStore(temporal, (state) => state.pastStates.length > 0);
   const canRedo = useStore(temporal, (state) => state.futureStates.length > 0);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [viewError, setViewError] = useState<{ message: string; url?: string } | null>(null);
+
+  const handleViewApp = async () => {
+    setViewError(null);
+    const res = await viewAppApi(project.id);
+    if (!res.ok) setViewError({ message: res.message, url: res.url });
+  };
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2 md:px-3">
@@ -190,10 +230,49 @@ export function TopBar({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <PublishActionButton publishState={publishState} onPublish={onPublish} />
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setToolsOpen(true)}
+          className="h-8 gap-1.5 px-2.5 text-xs"
+          aria-label="Sandbox Tools"
+        >
+          <Wrench className="size-3.5" />
+          <span className="hidden sm:inline">Tools</span>
+        </Button>
+        <PublishActionButton publishState={publishState} onPublish={onPublish} viewApp={isApp(project) ? () => void handleViewApp() : undefined} />
         <ThemeToggle />
         <UserMenu />
       </div>
+      {viewError && (
+        <div
+          role="alert"
+          className="fixed top-14 right-3 z-50 flex max-w-sm items-center gap-2 rounded-md border border-destructive/40 bg-background px-3 py-2 text-xs text-destructive shadow-md"
+        >
+          <CircleAlert className="size-3.5 shrink-0" />
+          <span className="flex-1">{viewError.message}</span>
+          {viewError.url && (
+            <a
+              href={viewError.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setViewError(null)}
+              className="shrink-0 font-medium underline underline-offset-2"
+            >
+              Open app
+            </a>
+          )}
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setViewError(null)}
+            className="rounded p-0.5 hover:bg-muted"
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      )}
+      {toolsOpen && <ToolchainsDialog open={toolsOpen} onClose={() => setToolsOpen(false)} />}
     </header>
   );
 }

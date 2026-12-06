@@ -123,6 +123,18 @@ function defaultIssue(
 }
 
 function valueIssue(element: VariableElement, label: string): Issue[] {
+  // A structure or a list may start with mock data, written as JSON, until a backend is connected.
+  if (element.dataType === "structure" || element.dataType === "list") {
+    const text = element.value.trim();
+    if (!text) return [];
+    try {
+      const parsed: unknown = JSON.parse(text);
+      const fits = element.dataType === "list" ? Array.isArray(parsed) : parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
+      return fits ? [] : [error(element.id, "value", `${label}: the starting value must be a JSON ${element.dataType === "list" ? "list" : "object"}.`)];
+    } catch {
+      return [error(element.id, "value", `${label}: the starting value is not valid JSON.`)];
+    }
+  }
   const problem = validateDefaultValue(element.dataType, element.value, 0, "value");
   return problem ? [error(element.id, "value", `${label}: ${problem}`)] : [];
 }
@@ -817,6 +829,19 @@ const testSuiteRule: Rule = (element, context) => {
   return issues;
 };
 
+const assetRule: Rule = (element) => {
+  if (element.kind !== "asset") return [];
+  const hasFile = Boolean(element.storageKey?.trim() || element.dataUrl?.trim());
+  const url = (element.url ?? "").trim();
+  if (!hasFile && !url) {
+    return [error(element.id, "source", `Asset "${element.name}" needs an uploaded file or a URL.`)];
+  }
+  if (!hasFile && url && !/^https?:\/\//i.test(url)) {
+    return [error(element.id, "url", `Asset "${element.name}" URL must start with https:// or http://.`)];
+  }
+  return [];
+};
+
 const RULES: readonly Rule[] = [
   attributeRule,
   structureRule,
@@ -824,6 +849,7 @@ const RULES: readonly Rule[] = [
   variableRule,
   flowRule,
   uiRule,
+  assetRule,
   timerRule,
   serviceRule,
   testSuiteRule,

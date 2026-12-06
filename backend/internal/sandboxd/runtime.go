@@ -63,6 +63,50 @@ func NewRuntimeManager() *RuntimeManager {
 	return &RuntimeManager{procs: make(map[string]*managedProcess)}
 }
 
+// appPortRange is where a React app is served on a port of its own, so it has its own origin. The compose file publishes it.
+func appPortRange() (int, int) {
+	lo, hi := 9100, 9199
+	if v, err := strconv.Atoi(os.Getenv("APP_PORT_MIN")); err == nil && v > 0 {
+		lo = v
+	}
+	if v, err := strconv.Atoi(os.Getenv("APP_PORT_MAX")); err == nil && v >= lo {
+		hi = v
+	}
+	return lo, hi
+}
+
+// allocateAppPort gives a project a free port of the published range. It starts from a port the project name points to, so the
+// same project keeps its address from one start to the next.
+func (rm *RuntimeManager) allocateAppPort(projectID string) (int, error) {
+	lo, hi := appPortRange()
+	size := hi - lo + 1
+	sum := 0
+	for _, r := range projectID {
+		sum = (sum*31 + int(r)) & 0x7fffffff
+	}
+	rm.mu.Lock()
+	taken := make(map[int]bool, len(rm.procs))
+	for id, p := range rm.procs {
+		if id != projectID && p.running {
+			taken[p.port] = true
+		}
+	}
+	rm.mu.Unlock()
+	for i := 0; i < size; i++ {
+		port := lo + (sum+i)%size
+		if taken[port] {
+			continue
+		}
+		ln, err := net.Listen("tcp", "0.0.0.0:"+strconv.Itoa(port))
+		if err != nil {
+			continue
+		}
+		_ = ln.Close()
+		return port, nil
+	}
+	return 0, fmt.Errorf("no free port in %d-%d for the app; stop another app first", lo, hi)
+}
+
 func allocateFreePort() (int, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -176,7 +220,7 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			return toolchain.RuntimeStatus{}, err
 		}
-		if err := os.WriteFile(full, []byte(f.Content), 0o644); err != nil {
+		if err := os.WriteFile(full, f.Bytes(), 0o644); err != nil {
 			return toolchain.RuntimeStatus{}, err
 		}
 	}
@@ -211,8 +255,8 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 	}
 	if stack == "react" {
 		viteBin := filepath.Join(workDir, "node_modules", ".bin", "vite")
-		basePath := "/api/runtime/" + projectID + "/"
-		buildStep := runToolStep(ctx, workDir, runtimeBinDir, "vite", viteBin, "build", "--base="+basePath)
+		// The app has a port and an origin of its own, so it lives at the root of it.
+		buildStep := runToolStep(ctx, workDir, runtimeBinDir, "vite", viteBin, "build", "--base=/")
 		if !buildStep.OK {
 			st := toolchain.RuntimeStatus{
 				ProjectID: projectID,
@@ -236,7 +280,7 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 			return toolchain.RuntimeStatus{}, err
 		}
 
-		port, err := allocateFreePort()
+		port, err := rm.allocateAppPort(projectID)
 		if err != nil {
 			return toolchain.RuntimeStatus{}, err
 		}
@@ -245,9 +289,9 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		envList := []string{
 			"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
 			"HOME=/tmp",
-			"HOST=127.0.0.1",
+			"HOST=0.0.0.0",
 			"PORT=" + strconv.Itoa(port),
-			"BASE_PATH=/api/runtime/" + projectID,
+			"BASE_PATH=",
 			"NODE_ENV=production",
 		}
 		for k, v := range req.Env {
@@ -441,7 +485,7 @@ func (d *Daemon) handleStartRuntime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req toolchain.RuntimeStartRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 48<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}

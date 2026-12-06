@@ -354,7 +354,14 @@ func (s *server) aiSpec(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Conversation not found.")
 	}
 	method, path, body := http.MethodGet, "/api/chat/conversations/"+id+"/spec", []byte(nil)
-	if c.Method() == fiber.MethodPost {
+	switch c.Method() {
+	case fiber.MethodPut:
+		if len(c.Body()) > 200*1024 {
+			return writeProblem(c, fiber.StatusRequestEntityTooLarge, "payload_too_large", "The spec is too long.")
+		}
+		method = http.MethodPut
+		body = append([]byte(nil), c.Body()...)
+	case fiber.MethodPost:
 		method, path, body = http.MethodPost, path+"/approve", []byte("{}")
 	}
 	resp, err := s.ai.call(c.UserContext(), user.ID, method, path, body)
@@ -378,14 +385,30 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		ConversationID string `json:"conversation_id"`
 		Content        string `json:"content"`
 		// Mode and project are what the chat is about (chosen on the assistant's start screen).
-		Mode      string `json:"mode"`
-		ProjectID string `json:"project_id"`
+		Mode                string   `json:"mode"`
+		ProjectID           string   `json:"project_id"`
+		ReferenceProjectIDs []string `json:"reference_project_ids"`
+		Action              string   `json:"action"`
+		ValidationIssues    []string `json:"validation_issues"`
 	}
-	if err := json.Unmarshal(c.Body(), &in); err != nil || strings.TrimSpace(in.Content) == "" ||
+	if err := json.Unmarshal(c.Body(), &in); err != nil ||
+		(strings.TrimSpace(in.Content) == "" && in.Action == "") ||
 		(in.ConversationID != "" && !validConversationID(in.ConversationID)) {
 		return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Write a message first.")
 	}
-	out := map[string]any{"app": chatApp, "content": in.Content}
+	out := map[string]any{"app": chatApp}
+	if strings.TrimSpace(in.Content) != "" {
+		out["content"] = in.Content
+	}
+	if in.Action != "" {
+		if in.Action != "approve_handoff" && in.Action != "fix_validation" && in.Action != "continue_without_molab" {
+			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Unknown assistant action.")
+		}
+		out["action"] = in.Action
+	}
+	if len(in.ValidationIssues) > 0 {
+		out["validation_issues"] = in.ValidationIssues
+	}
 	if in.ConversationID != "" {
 		out["conversation_id"] = in.ConversationID
 	}
@@ -396,12 +419,10 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		if in.Mode == modeUIUX && in.ProjectID == "" {
 			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Choose what to do and a project first.")
 		}
-	} else if in.ProjectID != "" {
-		return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Choose what to do and a project first.")
 	}
 	if in.ProjectID != "" {
 		if !domain.ValidProjectID(in.ProjectID) {
-			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Choose what to do and a project first.")
+			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Choose a valid project first.")
 		}
 		if ok, err := s.requireProjects(c); !ok {
 			return err
@@ -420,14 +441,56 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		// The screens go with every message (always current); mode and project only start a conversation.
+		// The screens go with every message (always current); project binds new conversations,
+		// and planner/chat mode can be toggled per-turn.
 		out["snapshot"] = snapshot
 		if in.ConversationID == "" {
-			out["mode"] = in.Mode
 			out["project"] = map[string]string{"id": project.ID, "name": project.Name}
 		}
-	} else if in.Mode != "" && in.ConversationID == "" {
+		if in.ConversationID == "" && in.Mode != "" {
+			out["mode"] = in.Mode
+		} else if in.Mode == modePlanner || in.Mode == modeChat {
+			out["mode"] = in.Mode
+		}
+	} else if in.Mode == modePlanner || in.Mode == modeChat || (in.Mode != "" && in.ConversationID == "") {
 		out["mode"] = in.Mode
+	}
+	if len(in.ReferenceProjectIDs) > 0 {
+		if ok, err := s.requireProjects(c); !ok {
+			return err
+		}
+		seen := map[string]bool{in.ProjectID: true}
+		var validRefIDs []string
+		var refSnapshots []*referenceSnapshot
+		for _, refID := range in.ReferenceProjectIDs {
+			if len(validRefIDs) >= 5 {
+				break
+			}
+			if !domain.ValidProjectID(refID) {
+				return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Invalid reference project ID.")
+			}
+			if seen[refID] {
+				continue
+			}
+			seen[refID] = true
+			refProj, err := s.opt.Projects.ProjectByID(c.UserContext(), refID)
+			if errors.Is(err, domain.ErrNotFound) {
+				return writeProblem(c, fiber.StatusNotFound, "not_found", "Referenced project not found.")
+			}
+			if err != nil {
+				return err
+			}
+			refSnap, err := referenceSnapshotFor(refProj)
+			if err != nil {
+				return err
+			}
+			validRefIDs = append(validRefIDs, refID)
+			refSnapshots = append(refSnapshots, refSnap)
+		}
+		if len(validRefIDs) > 0 {
+			out["reference_project_ids"] = validRefIDs
+			out["reference_snapshots"] = refSnapshots
+		}
 	}
 	payload, _ := json.Marshal(out)
 
@@ -442,6 +505,48 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		cancel()
 		return relay(c, resp)
 	}
+	return relaySSE(c, resp, cancel)
+}
+
+func (s *server) aiConversationStream(c *fiber.Ctx) error {
+	user, ok, err := s.requireAssistant(c)
+	if !ok {
+		return err
+	}
+	id := c.Params("id")
+	if !validConversationID(id) {
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Conversation not found.")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/chat/conversations/"+id+"/stream", nil)
+	if err != nil {
+		cancel()
+		return assistantProblem(c, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		cancel()
+		return relay(c, resp)
+	}
+	return relaySSE(c, resp, cancel)
+}
+
+func (s *server) aiConversationStop(c *fiber.Ctx) error {
+	user, ok, err := s.requireAssistant(c)
+	if !ok {
+		return err
+	}
+	id := c.Params("id")
+	if !validConversationID(id) {
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Conversation not found.")
+	}
+	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodPost, "/api/chat/conversations/"+id+"/stop", []byte("{}"))
+	if err != nil {
+		return assistantProblem(c, err)
+	}
+	return relay(c, resp)
+}
+
+func relaySSE(c *fiber.Ctx, resp *http.Response, cancel context.CancelFunc) error {
 	c.Set("Content-Type", "text/event-stream; charset=utf-8")
 	c.Set("Cache-Control", "no-store")
 	c.Set("X-Accel-Buffering", "no")
@@ -456,7 +561,7 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 					return
 				}
 				if err := w.Flush(); err != nil {
-					return // the browser went away: closing the body stops the reply at Nexus too
+					return
 				}
 			}
 			if readErr != nil {

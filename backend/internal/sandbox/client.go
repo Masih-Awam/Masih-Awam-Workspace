@@ -100,7 +100,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return ErrUnavailable
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 48<<20))
 	if err != nil {
 		return ErrUnavailable
 	}
@@ -289,4 +289,51 @@ func (c *Client) ProxyRuntime(ctx context.Context, project, method, tailPath, ra
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	return c.http.Do(req)
+}
+
+// VideoRenderRequest describes an HTML-to-MP4 render job executed by the sandbox video toolchain.
+type VideoRenderRequest struct {
+	HTML      string  `json:"html"`
+	Width     int     `json:"width"`
+	Height    int     `json:"height"`
+	FPS       int     `json:"fps"`
+	DurationS float64 `json:"durationS"`
+}
+
+// RenderVideo asks the sandbox to render an HTML screen to an MP4 stream.
+func (c *Client) RenderVideo(ctx context.Context, in VideoRenderRequest) (*http.Response, error) {
+	if c.base == "" {
+		return nil, ErrNotConfigured
+	}
+	token, err := c.bearer()
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/v1/video/render", bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	if resp.StatusCode == http.StatusConflict {
+		_ = resp.Body.Close()
+		return nil, ErrToolchainNotInstalled
+	}
+	if resp.StatusCode >= 400 {
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		if len(bodyBytes) > 0 {
+			return nil, errors.New(strings.TrimSpace(string(bodyBytes)))
+		}
+		return nil, ErrFailed
+	}
+	return resp, nil
 }

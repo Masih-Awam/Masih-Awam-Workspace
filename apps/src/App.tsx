@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import { ThemeProvider } from "@/components/theme-provider";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { RequireAuth } from "@/features/auth/RequireAuth";
@@ -19,38 +20,40 @@ const StandalonePreviewPage = lazy(() =>
 export function App() {
   return (
     <ThemeProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route element={<RequireAuth />}>
-            <Route
-              path="/projects"
-              element={
-                <Suspense fallback={null}>
-                  <ProjectsPage />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/projects/:projectId"
-              element={
-                <Suspense fallback={null}>
-                  <StudioPage />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/projects/:projectId/preview"
-              element={
-                <Suspense fallback={null}>
-                  <StandalonePreviewPage />
-                </Suspense>
-              }
-            />
-          </Route>
-          <Route path="*" element={<Navigate to="/projects" replace />} />
-        </Routes>
-      </BrowserRouter>
+      <AppErrorBoundary>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route element={<RequireAuth />}>
+              <Route
+                path="/projects"
+                element={
+                  <Suspense fallback={null}>
+                    <ProjectsPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/projects/:projectId"
+                element={
+                  <Suspense fallback={null}>
+                    <StudioPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/projects/:projectId/preview"
+                element={
+                  <Suspense fallback={null}>
+                    <StandalonePreviewPage />
+                  </Suspense>
+                }
+              />
+            </Route>
+            <Route path="*" element={<Navigate to="/projects" replace />} />
+          </Routes>
+        </BrowserRouter>
+      </AppErrorBoundary>
     </ThemeProvider>
   );
 }

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,11 +42,24 @@ var toolchainCatalog = map[string]ToolchainSpec{
 		Version: nodeJSVersion,
 		Tools:   []string{"node", "biome", "tsc", "vitest"},
 	},
+	"video": {
+		Stack:   "video",
+		Name:    "Remotion & Chromium Video Renderer",
+		Version: "4.0",
+		Tools:   []string{"remotion", "chromium", "ffmpeg", "playwright"},
+	},
 }
 
 type toolchainState struct {
 	Installed string `json:"installed,omitempty"`
 }
+
+type cachedVersion struct {
+	version   string
+	fetchedAt time.Time
+}
+
+const latestCacheTTL = 2 * time.Minute
 
 // ToolchainStore manages on-demand language toolchains installed into /state/toolchains/<stack>.
 type ToolchainStore struct {
@@ -53,6 +67,8 @@ type ToolchainStore struct {
 	dir         string
 	catalog     map[string]ToolchainSpec
 	installFunc func(ctx context.Context, stack string) error
+	lookupFunc  func(ctx context.Context, stack string) (string, error)
+	latestCache map[string]cachedVersion
 }
 
 // NewToolchainStore creates a toolchain state store under stateDir.
@@ -60,7 +76,11 @@ func NewToolchainStore(stateDir string) (*ToolchainStore, error) {
 	if err := os.MkdirAll(filepath.Join(stateDir, "toolchains"), 0o755); err != nil {
 		return nil, err
 	}
-	return &ToolchainStore{dir: stateDir, catalog: toolchainCatalog}, nil
+	return &ToolchainStore{
+		dir:         stateDir,
+		catalog:     toolchainCatalog,
+		latestCache: map[string]cachedVersion{},
+	}, nil
 }
 
 func (s *ToolchainStore) statePath() string { return filepath.Join(s.dir, "toolchains.json") }
@@ -110,18 +130,151 @@ func (s *ToolchainStore) isInstalledOnDisk(stack string, st toolchainState) bool
 		}
 		return true
 	}
+	if stack == "video" {
+		nodeBin := filepath.Join(s.stackDir("nodejs"), "runtime", "bin", "node")
+		if _, err := os.Stat(nodeBin); err != nil {
+			return false
+		}
+		dir := s.stackDir("video")
+		if _, err := os.Stat(filepath.Join(dir, "node_modules", ".bin", "remotion")); err != nil {
+			return false
+		}
+		if _, err := os.Stat(filepath.Join(dir, "node_modules", "playwright-core", "package.json")); err != nil {
+			return false
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".cache")); err != nil {
+			return false
+		}
+		if _, err := os.Stat(filepath.Join(dir, "sysroot")); err != nil {
+			return false
+		}
+		return true
+	}
 	return false
 }
 
-func (s *ToolchainStore) item(stack string, spec ToolchainSpec, st toolchainState) toolchain.Item {
+// IsInstalled reports whether the given toolchain stack is currently installed on disk.
+func (s *ToolchainStore) IsInstalled(stack string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.load()
+	if err != nil {
+		return false
+	}
+	return s.isInstalledOnDisk(stack, m[stack])
+}
+
+func (s *ToolchainStore) installedVersionOnDisk(stack string, st toolchainState) string {
+	if stack == "video" {
+		pkgPath := filepath.Join(s.stackDir("video"), "node_modules", "remotion", "package.json")
+		if b, err := os.ReadFile(pkgPath); err == nil {
+			var pkg struct {
+				Version string `json:"version"`
+			}
+			if json.Unmarshal(b, &pkg) == nil && strings.TrimSpace(pkg.Version) != "" {
+				return strings.TrimSpace(pkg.Version)
+			}
+		}
+	}
+	return st.Installed
+}
+
+func defaultLookupLatestVersion(ctx context.Context, stack string) (string, error) {
+	lookupCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	client := &http.Client{Timeout: 4 * time.Second}
+
+	switch stack {
+	case "nodejs":
+		req, err := http.NewRequestWithContext(lookupCtx, http.MethodGet, "https://nodejs.org/dist/index.json", nil)
+		if err != nil {
+			return "", err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("nodejs index status %d", resp.StatusCode)
+		}
+		var releases []struct {
+			Version string `json:"version"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&releases); err != nil {
+			return "", err
+		}
+		for _, r := range releases {
+			if strings.HasPrefix(r.Version, "v26.") {
+				return strings.TrimPrefix(r.Version, "v"), nil
+			}
+		}
+		return "", fmt.Errorf("no v26.x release found")
+	case "video":
+		req, err := http.NewRequestWithContext(lookupCtx, http.MethodGet, "https://registry.npmjs.org/remotion/latest", nil)
+		if err != nil {
+			return "", err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("npm registry status %d", resp.StatusCode)
+		}
+		var pkg struct {
+			Version string `json:"version"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&pkg); err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(pkg.Version) == "" {
+			return "", fmt.Errorf("empty remotion version")
+		}
+		return strings.TrimSpace(pkg.Version), nil
+	default:
+		return "", fmt.Errorf("no upstream lookup for %s", stack)
+	}
+}
+
+func (s *ToolchainStore) resolveTargetVersion(ctx context.Context, stack string, spec ToolchainSpec) string {
+	if s.lookupFunc != nil {
+		if ver, err := s.lookupFunc(ctx, stack); err == nil && strings.TrimSpace(ver) != "" {
+			return strings.TrimSpace(ver)
+		}
+		return spec.Version
+	}
+	if s.installFunc != nil {
+		return spec.Version
+	}
+	if s.latestCache != nil {
+		if c, ok := s.latestCache[stack]; ok && time.Since(c.fetchedAt) < latestCacheTTL && c.version != "" {
+			return c.version
+		}
+	}
+	if ver, err := defaultLookupLatestVersion(ctx, stack); err == nil && ver != "" {
+		if s.latestCache == nil {
+			s.latestCache = map[string]cachedVersion{}
+		}
+		s.latestCache[stack] = cachedVersion{version: ver, fetchedAt: time.Now()}
+		return ver
+	}
+	return spec.Version
+}
+
+func (s *ToolchainStore) itemWithLatest(stack string, spec ToolchainSpec, st toolchainState, latest string) toolchain.Item {
 	installed := ""
 	if s.isInstalledOnDisk(stack, st) {
-		installed = st.Installed
+		installed = s.installedVersionOnDisk(stack, st)
+	}
+	if latest == "" {
+		latest = spec.Version
 	}
 	return toolchain.Item{
 		Stack:     stack,
 		Name:      spec.Name,
-		Bundled:   spec.Version,
+		Bundled:   latest,
 		Installed: installed,
 		Tools:     spec.Tools,
 	}
@@ -130,14 +283,64 @@ func (s *ToolchainStore) item(stack string, spec ToolchainSpec, st toolchainStat
 // List returns every supported toolchain and whether it is currently installed on disk.
 func (s *ToolchainStore) List() ([]toolchain.Item, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	m, err := s.load()
 	if err != nil {
+		s.mu.Unlock()
 		return nil, err
 	}
+	type pendingLookup struct {
+		stack string
+		spec  ToolchainSpec
+	}
+	var toLookup []pendingLookup
+	cached := make(map[string]string, len(s.catalog))
+	for stack, spec := range s.catalog {
+		if s.lookupFunc == nil && s.installFunc != nil {
+			cached[stack] = spec.Version
+			continue
+		}
+		if s.lookupFunc == nil && s.latestCache != nil {
+			if c, ok := s.latestCache[stack]; ok && time.Since(c.fetchedAt) < latestCacheTTL && c.version != "" {
+				cached[stack] = c.version
+				continue
+			}
+		}
+		toLookup = append(toLookup, pendingLookup{stack: stack, spec: spec})
+	}
+	lookupFn := s.lookupFunc
+	s.mu.Unlock()
+
+	if len(toLookup) > 0 {
+		fetched := make(map[string]string, len(toLookup))
+		for _, p := range toLookup {
+			var ver string
+			var lErr error
+			if lookupFn != nil {
+				ver, lErr = lookupFn(context.Background(), p.stack)
+			} else {
+				ver, lErr = defaultLookupLatestVersion(context.Background(), p.stack)
+			}
+			if lErr == nil && strings.TrimSpace(ver) != "" {
+				fetched[p.stack] = strings.TrimSpace(ver)
+			}
+		}
+		s.mu.Lock()
+		if s.latestCache == nil {
+			s.latestCache = map[string]cachedVersion{}
+		}
+		now := time.Now()
+		for stack, ver := range fetched {
+			s.latestCache[stack] = cachedVersion{version: ver, fetchedAt: now}
+			cached[stack] = ver
+		}
+		s.mu.Unlock()
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	items := make([]toolchain.Item, 0, len(s.catalog))
 	for stack, spec := range s.catalog {
-		items = append(items, s.item(stack, spec, m[stack]))
+		items = append(items, s.itemWithLatest(stack, spec, m[stack], cached[stack]))
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Stack < items[j].Stack })
 	return items, nil
@@ -155,8 +358,10 @@ func (s *ToolchainStore) Install(ctx context.Context, stack string) (toolchain.I
 	if err != nil {
 		return toolchain.Item{}, err
 	}
-	if m[stack].Installed == spec.Version && s.isInstalledOnDisk(stack, m[stack]) {
-		return s.item(stack, spec, m[stack]), nil
+	targetVer := s.resolveTargetVersion(ctx, stack, spec)
+	currentInstalled := s.installedVersionOnDisk(stack, m[stack])
+	if currentInstalled == targetVer && s.isInstalledOnDisk(stack, m[stack]) {
+		return s.itemWithLatest(stack, spec, m[stack], targetVer), nil
 	}
 
 	if s.installFunc != nil {
@@ -164,24 +369,35 @@ func (s *ToolchainStore) Install(ctx context.Context, stack string) (toolchain.I
 			return toolchain.Item{}, err
 		}
 	} else if stack == "nodejs" {
-		if err := s.installNodeJS(ctx); err != nil {
+		if err := s.installNodeJS(ctx, targetVer); err != nil {
+			return toolchain.Item{}, err
+		}
+	} else if stack == "video" {
+		if err := s.installVideoToolchain(ctx, m, targetVer); err != nil {
 			return toolchain.Item{}, err
 		}
 	}
 
-	m[stack] = toolchainState{Installed: spec.Version}
+	actualVer := s.installedVersionOnDisk(stack, toolchainState{Installed: targetVer})
+	if actualVer == "" {
+		actualVer = targetVer
+	}
+	m[stack] = toolchainState{Installed: actualVer}
 	if err := s.save(m); err != nil {
 		return toolchain.Item{}, err
 	}
-	return s.item(stack, spec, m[stack]), nil
+	return s.itemWithLatest(stack, spec, m[stack], targetVer), nil
 }
 
-func (s *ToolchainStore) installNodeJS(ctx context.Context) error {
+func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string) error {
+	if targetVer == "" {
+		targetVer = nodeJSVersion
+	}
 	arch := "x64"
 	if runtime.GOARCH == "arm64" {
 		arch = "arm64"
 	}
-	tarURL := fmt.Sprintf("https://nodejs.org/dist/v%s/node-v%s-linux-%s.tar.xz", nodeJSVersion, nodeJSVersion, arch)
+	tarURL := fmt.Sprintf("https://nodejs.org/dist/v%s/node-v%s-linux-%s.tar.xz", targetVer, targetVer, arch)
 
 	installCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -297,6 +513,162 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context) error {
 	return nil
 }
 
+func (s *ToolchainStore) installVideoToolchain(ctx context.Context, stateMap map[string]toolchainState, targetVer string) error {
+	// Ensure nodejs runtime is present first (without re-locking s.mu).
+	if !s.isInstalledOnDisk("nodejs", toolchainState{Installed: nodeJSVersion}) {
+		nodeVer := s.resolveTargetVersion(ctx, "nodejs", s.catalog["nodejs"])
+		if err := s.installNodeJS(ctx, nodeVer); err != nil {
+			return fmt.Errorf("ensure nodejs for video toolchain: %w", err)
+		}
+		stateMap["nodejs"] = toolchainState{Installed: nodeVer}
+	}
+
+	installCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+	defer cancel()
+
+	videoRoot := s.stackDir("video")
+	cacheDir := filepath.Join(videoRoot, ".cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		return err
+	}
+
+	remotionVer := "^4.0.0"
+	if targetVer != "" && targetVer != "4.0" {
+		remotionVer = targetVer
+	}
+	pkgJSON := fmt.Sprintf(`{
+  "name": "masih-awam-toolchain-video",
+  "private": true,
+  "dependencies": {
+    "remotion": %q,
+    "@remotion/renderer": %q,
+    "@remotion/cli": %q,
+    "playwright-core": "^1.49.0"
+  }
+}
+`, remotionVer, remotionVer, remotionVer)
+	if err := os.WriteFile(filepath.Join(videoRoot, "package.json"), []byte(pkgJSON), 0o644); err != nil {
+		return err
+	}
+
+	if _, err := os.Stat(filepath.Join(videoRoot, "sysroot", "usr", "lib")); err != nil {
+		if err := s.installVideoSysroot(installCtx, videoRoot); err != nil {
+			return err
+		}
+	}
+
+	nodeBinDir := filepath.Join(s.stackDir("nodejs"), "runtime", "bin")
+	npmBin := filepath.Join(nodeBinDir, "npm")
+	npxBin := filepath.Join(nodeBinDir, "npx")
+	npmCacheDir := filepath.Join(cacheDir, "npm")
+	_ = os.MkdirAll(npmCacheDir, 0o755)
+	sysrootDir := filepath.Join(videoRoot, "sysroot")
+
+	env := []string{
+		"PATH=" + nodeBinDir + ":/usr/local/bin:/usr/bin:/bin",
+		"HOME=" + cacheDir,
+		"NPM_CONFIG_CACHE=" + npmCacheDir,
+		"LD_LIBRARY_PATH=" + videoSysrootLDLibraryPath(sysrootDir),
+		"FONTCONFIG_PATH=" + filepath.Join(sysrootDir, "etc", "fonts"),
+	}
+
+	var npmOut bytes.Buffer
+	npmCmd := exec.CommandContext(installCtx, npmBin, "install", "--no-audit", "--no-fund", "--no-package-lock")
+	npmCmd.Dir = videoRoot
+	npmCmd.Env = env
+	npmCmd.Stdout = &npmOut
+	npmCmd.Stderr = &npmOut
+	if err := npmCmd.Run(); err != nil {
+		return fmt.Errorf("npm install video toolchain: %w (%s)", err, npmOut.String())
+	}
+
+	var browserOut bytes.Buffer
+	browserCmd := exec.CommandContext(installCtx, npxBin, "--no-install", "remotion", "browser", "ensure")
+	browserCmd.Dir = videoRoot
+	browserCmd.Env = env
+	browserCmd.Stdout = &browserOut
+	browserCmd.Stderr = &browserOut
+	if err := browserCmd.Run(); err != nil {
+		return fmt.Errorf("remotion browser ensure: %w (%s)", err, browserOut.String())
+	}
+	return nil
+}
+
+func videoSysrootLDLibraryPath(sysrootDir string) string {
+	return strings.Join([]string{
+		filepath.Join(sysrootDir, "usr", "lib", "x86_64-linux-gnu"),
+		filepath.Join(sysrootDir, "lib", "x86_64-linux-gnu"),
+		filepath.Join(sysrootDir, "usr", "lib", "aarch64-linux-gnu"),
+		filepath.Join(sysrootDir, "lib", "aarch64-linux-gnu"),
+		filepath.Join(sysrootDir, "usr", "lib"),
+		filepath.Join(sysrootDir, "lib"),
+	}, ":")
+}
+
+func (s *ToolchainStore) installVideoSysroot(ctx context.Context, videoRoot string) error {
+	sysrootDir := filepath.Join(videoRoot, "sysroot")
+	_ = os.RemoveAll(sysrootDir)
+	if err := os.MkdirAll(sysrootDir, 0o755); err != nil {
+		return err
+	}
+
+	workDir, err := os.MkdirTemp("", "apt-video-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(workDir)
+
+	script := `set -eu
+mkdir -p "$WORK/state/lists/partial" "$WORK/cache/archives/partial" "$WORK/debs" "$WORK/empty"
+APT_OPTS="-o Dir::Etc::Parts=$WORK/empty -o Dir::State=$WORK/state -o Dir::State::Lists=$WORK/state/lists -o Dir::Cache=$WORK/cache -o Dir::Cache::archives=$WORK/cache/archives -o Dir::State::status=/var/lib/dpkg/status"
+apt-get $APT_OPTS update -qq
+ROOT_PKGS="libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 libpango-1.0-0 libcairo2 libdbus-1-3 libexpat1 libfontconfig1 libglib2.0-0 libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxext6 libxi6 libxrender1 libxss1 libxtst6 fonts-liberation"
+ALL_PKGS=$(apt-cache $APT_OPTS depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances $ROOT_PKGS \
+  | awk '/^[a-zA-Z0-9]/ { print $1 } /Depends:/ { pkg=$NF; if (pkg !~ /^</ && pkg !~ /:/) print pkg }' \
+  | sort -u)
+INSTALLED=$(dpkg-query -W -f='${Package}\n' 2>/dev/null | sort -u)
+TO_DL=""
+for p in $ALL_PKGS; do
+  if ! printf '%s\n' "$INSTALLED" | grep -qx "$p"; then
+    CAND=$(apt-cache $APT_OPTS policy "$p" 2>/dev/null | awk '/Candidate:/ { print $2; exit }')
+    if [ -n "$CAND" ] && [ "$CAND" != "(none)" ]; then
+      TO_DL="$TO_DL $p"
+    fi
+  fi
+done
+cd "$WORK/debs"
+if [ -n "$TO_DL" ]; then
+  apt-get $APT_OPTS download $TO_DL >/dev/null
+  for deb in *.deb; do
+    dpkg-deb -x "$deb" "$SYSROOT"
+  done
+fi
+`
+	var out bytes.Buffer
+	cmd := exec.CommandContext(ctx, "sh", "-c", script)
+	cmd.Env = []string{
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"WORK=" + workDir,
+		"SYSROOT=" + sysrootDir,
+	}
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("install chromium shared libraries: %w (%s)", err, out.String())
+	}
+	return nil
+}
+
+// allExist reports whether every path exists.
+func allExist(paths ...string) bool {
+	for _, p := range paths {
+		if _, err := os.Stat(p); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // EnsureFrontendPackages ensures React and Vite packages are installed into the nodejs toolchain directory.
 func (s *ToolchainStore) EnsureFrontendPackages(ctx context.Context) error {
 	s.mu.Lock()
@@ -305,12 +677,12 @@ func (s *ToolchainStore) EnsureFrontendPackages(ctx context.Context) error {
 	viteDir := filepath.Join(stackRoot, "node_modules", "vite")
 	reactDir := filepath.Join(stackRoot, "node_modules", "react")
 	pluginDir := filepath.Join(stackRoot, "node_modules", "@vitejs", "plugin-react")
-	if _, err := os.Stat(viteDir); err == nil {
-		if _, err2 := os.Stat(reactDir); err2 == nil {
-			if _, err3 := os.Stat(pluginDir); err3 == nil {
-				return nil
-			}
-		}
+	// A toolchain installed before a package joined the list is topped up with it.
+	if allExist(viteDir, reactDir, pluginDir,
+		filepath.Join(stackRoot, "node_modules", "tailwindcss"),
+		filepath.Join(stackRoot, "node_modules", "@tailwindcss", "vite"),
+		filepath.Join(stackRoot, "node_modules", "lucide-react")) {
+		return nil
 	}
 
 	npmBin := filepath.Join(stackRoot, "runtime", "bin", "npm")

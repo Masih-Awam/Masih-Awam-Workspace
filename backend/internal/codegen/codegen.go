@@ -1,6 +1,9 @@
 package codegen
 
 import (
+	"context"
+	"net/http"
+
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/nodejs"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/react"
@@ -28,6 +31,11 @@ func GenerateNodeJS(p IRProject) ([]toolchain.File, error) {
 // GenerateReact emits a feature-based React + Vite + Tailwind frontend project.
 func GenerateReact(p IRProject) ([]toolchain.File, error) {
 	return react.Generate(p)
+}
+
+// BundleReactFonts downloads external font stylesheets/woff2 files into public/assets/fonts/ and builds fonts.css.
+func BundleReactFonts(ctx context.Context, cacheDir string, p *IRProject, client *http.Client) []toolchain.File {
+	return react.BundleFonts(ctx, cacheDir, p, client)
 }
 
 // GenerateUIUX emits standalone HTML5 prototype files (1 screen = 1 HTML).

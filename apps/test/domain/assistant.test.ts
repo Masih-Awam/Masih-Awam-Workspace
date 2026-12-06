@@ -7,8 +7,12 @@ import {
   canApprove,
   continueMessage,
   displayText,
+  parseScreens,
   projectsForMode,
+  sanitizeScreenName,
   specMarkdown,
+  streamingScreenName,
+  uiuxScreenIssues,
   type Spec,
 } from "../../src/domain/assistant";
 
@@ -81,6 +85,7 @@ describe("assistant focus", () => {
     expect(recent.items).toHaveLength(5);
     expect(recent.total).toBe(8);
     expect(recent.truncated).toBe(true);
+    expect(filterProjectsForPicker("chat", many, "").items).toHaveLength(5);
 
     const search = filterProjectsForPicker("planner", many, "p-7");
     expect(search.items.map((p) => p.id)).toEqual(["p-7"]);
@@ -106,11 +111,73 @@ describe("planner", () => {
     expect(continueMessage("done")).toBeNull();
   });
 
+  it("parses <screen> blocks and validates UI/UX screens", async () => {
+    const reply =
+      'Created 2 screens.\n<screen name="Dashboard HR" route="/dashboard">\n```html\n<h1>Dashboard</h1>\n```\n</screen>\n<screen name=\'Absen PWA\'><div>Absen</div></screen>';
+    expect(displayText(reply)).toBe("Created 2 screens.");
+    expect(parseScreens(reply)).toEqual([
+      { name: "Dashboard HR", route: "/dashboard", html: "<h1>Dashboard</h1>" },
+      { name: "Absen PWA", route: "/absen-pwa", html: "<div>Absen</div>" },
+    ]);
+    expect(streamingScreenName('Intro\n<screen name="Payroll" route="/payroll"><h1>')).toBe("Payroll");
+    expect(streamingScreenName(reply)).toBeNull();
+
+    const { createProject } = await import("../../src/domain/factories");
+    const { newScreen } = await import("../../src/domain/ui");
+    const proj = createProject({ name: "HR", description: "", kind: "uiux", stackId: "html", colorId: "amber" });
+    const bad = {
+      ...proj,
+      elements: [
+        { ...newScreen("s1", "A"), route: "/a", html: '<!doctype html><html><link rel="stylesheet" href="tokens.css"><body>' },
+        { ...newScreen("s2", "B"), route: "/a", html: "<div>ok</div>" },
+      ],
+    };
+    const issues = uiuxScreenIssues(bad, [bad]);
+    expect(issues.some((i) => i.includes("address /a"))).toBe(true);
+    expect(issues.some((i) => i.includes("external local file"))).toBe(true);
+    expect(issues.some((i) => i.includes("truncated/unclosed HTML"))).toBe(true);
+
+    const good = {
+      ...proj,
+      elements: [{ ...newScreen("s1", "A"), route: "/a", html: "<!doctype html><html><body><h1>OK</h1></body></html>" }],
+    };
+    expect(uiuxScreenIssues(good, [good])).toEqual([]);
+
+    expect(sanitizeScreenName("Dashboard HR")).toBe("Dashboard_HR");
+    expect(sanitizeScreenName("2FA TOTP")).toBe("Screen_2FA_TOTP");
+    expect(sanitizeScreenName("   ")).toBe("Screen");
+  });
+
   it("exports the written phases as Markdown", () => {
     expect(specMarkdown("Shop", spec({ phase: "design", requirements: " R \n" }))).toBe("# Shop\n\n## Requirements\n\nR\n");
   });
 
   it("shows replies without the spec markers", () => {
     expect(displayText('Here:\n<spec phase="requirements">\n## Goal\n</spec>\nOK?')).toBe("Here:\n## Goal\nOK?");
+    expect(displayText('Research summary.\n<questions>[{"question":"Q?","options":["A"]}]</questions>')).toBe(
+      "Research summary.",
+    );
+    expect(displayText('Streaming...\n<questions>[{"question":"Q?')).toBe("Streaming...");
+  });
+
+  it("parses structured planner questions and formats answers", async () => {
+    const { parseQuestions, formatQuestionAnswers } = await import("../../src/domain/assistant");
+    const qs = parseQuestions(
+      'Summary\n<questions>[{"question":"Auth?","options":["(Recommended) OIDC","Session","Other"]},{"question":"Modules?","multiSelect":true,"options":["Leave","Payroll"]}]</questions>',
+    );
+    expect(qs).toEqual([
+      { question: "Auth?", options: ["(Recommended) OIDC", "Session"] },
+      { question: "Modules?", multiSelect: true, options: ["Leave", "Payroll"] },
+    ]);
+    expect(parseQuestions("<questions>not-json</questions>")).toEqual([]);
+    expect(parseQuestions('<questions>\n```json\n[{"question":"DB?","options":["Postgres"]}]\n```\n</questions>')).toEqual([
+      { question: "DB?", options: ["Postgres"] },
+    ]);
+    expect(
+      formatQuestionAnswers(qs, [
+        { selected: ["(Recommended) OIDC"], other: "" },
+        { selected: ["Leave"], other: "Attendance" },
+      ]),
+    ).toBe("1. Auth?\n   Answer: (Recommended) OIDC\n\n2. Modules?\n   Answer: Leave, Attendance");
   });
 });

@@ -4,6 +4,7 @@ import type { Project } from "./project";
 
 export type PublishButtonState =
   | { status: "checking" }
+  | { status: "publishing" }
   | { status: "up_to_date" }
   | { status: "changes"; changeCount?: number }
   | { status: "errors"; errorCount: number };
@@ -64,9 +65,20 @@ export function databaseSchemaSignature(project: Project): string {
   });
 }
 
+/** JSON with its keys in order, so the same project reads the same whichever side wrote it. */
+export function stableStringify(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v,
+  );
+}
+
 /** Deterministic signature for non-database projects (app/library/service) used to track simulated publish state. */
+/** Changes whenever the code generated from a project changes in kind, so an app built by an older generator asks to be published again. */
+const GENERATOR_VERSION = 2;
+
 export function projectPublishSignature(project: Project): string {
-  return JSON.stringify({
+  const text = stableStringify({
+    generator: GENERATOR_VERSION,
     name: project.name,
     designSystemId: project.designSystemId ?? null,
     redis: project.redis ?? null,
@@ -74,6 +86,17 @@ export function projectPublishSignature(project: Project): string {
     imports: project.imports ?? [],
     serviceImports: project.serviceImports ?? [],
   });
+  return `${text.length}:${fnv1a(text, 0x811c9dc5)}${fnv1a(text, 0x01000193)}`;
+}
+
+/** A short fingerprint of a long text (32 bits, two seeds), enough to tell one saved project from another. */
+function fnv1a(text: string, seed: number): string {
+  let hash = seed >>> 0;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
 }
 
 export function resolvePublishButtonState({

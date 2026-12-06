@@ -3,6 +3,7 @@
 package ir
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -95,6 +96,26 @@ type IRProject struct {
 	SessionVariables       []IRParam
 	ServiceImports         []IRServiceImport
 	UIUXImports            []IRUIUXImport
+	// FontStylesheets are the Google Fonts stylesheets the screens' classes name fonts from.
+	FontStylesheets []string
+	// UIUXShell is the shared HTML5 App Shell for UI/UX prototype screens with shell == "app".
+	UIUXShell string
+	// BundledFontCSS is true when local bundled fonts CSS is emitted at public/assets/fonts.css.
+	BundledFontCSS bool
+	// Assets are the project's images, fonts and files, which screens point at by name.
+	Assets []IRAsset
+}
+
+// IRAsset is one resource of the project: an uploaded file (Data / StorageKey) or a file kept at an address (URL).
+type IRAsset struct {
+	ID         string
+	Name       string
+	Kind       string // "image", "font" or "file"
+	MimeType   string
+	FileName   string
+	StorageKey string
+	Data       []byte
+	URL        string
 }
 
 // IRUIUXImport represents a linked UI/UX Prototype project used as a design/AI reference.
@@ -120,6 +141,7 @@ type IRScreen struct {
 	Route    string
 	Access   string
 	HTML     string
+	Shell    string
 	Inputs   []IRParam
 	Locals   []IRParam
 	Handlers map[string]string
@@ -133,7 +155,15 @@ type IRBlock struct {
 	FolderID string
 	Inputs   []IRParam
 	Locals   []IRParam
+	Events   []IREventDef
+	Handlers map[string]string
 	Widgets  []IRWidget
+}
+
+// IREventDef is an event a block can tell its parent about.
+type IREventDef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // IRServiceImport represents a connected backend project imported into a frontend project.
@@ -188,6 +218,8 @@ type IRParam struct {
 	RefEntityID    string
 	RefStructureID string
 	Item           *IRTypeRef
+	// Value is a variable's starting value, as JSON for a structure or a list.
+	Value string
 }
 
 type ImportedTableRef struct {
@@ -350,9 +382,11 @@ type rawProjectDoc struct {
 		EntityID  string `json:"entityId"`
 		FolderID  string `json:"folderId"`
 	} `json:"imports"`
-	ServiceImports []IRServiceImport `json:"serviceImports"`
-	UIUXImports    []IRUIUXImport    `json:"uiuxImports"`
-	Folders        []struct {
+	ServiceImports  []IRServiceImport `json:"serviceImports"`
+	UIUXImports     []IRUIUXImport    `json:"uiuxImports"`
+	FontStylesheets []string          `json:"fontStylesheets"`
+	UIUXShell       string            `json:"uiuxShell"`
+	Folders         []struct {
 		ID       string `json:"id"`
 		Name     string `json:"name"`
 		Scope    string `json:"scope"`
@@ -475,6 +509,12 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 	if len(doc.UIUXImports) > 0 {
 		ir.UIUXImports = append(ir.UIUXImports, doc.UIUXImports...)
 	}
+	ir.UIUXShell = doc.UIUXShell
+	for _, u := range doc.FontStylesheets {
+		if strings.HasPrefix(u, "https://fonts.googleapis.com/") && len(u) <= 600 {
+			ir.FontStylesheets = append(ir.FontStylesheets, u)
+		}
+	}
 	for _, f := range doc.Folders {
 		ir.Folders = append(ir.Folders, IRFolder{
 			ID:       f.ID,
@@ -501,6 +541,43 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 			continue
 		}
 		switch hdr.Kind {
+		case "asset":
+			var a struct {
+				AssetKind  string `json:"assetKind"`
+				MimeType   string `json:"mimeType"`
+				FileName   string `json:"fileName"`
+				StorageKey string `json:"storageKey"`
+				DataURL    string `json:"dataUrl"`
+				URL        string `json:"url"`
+			}
+			if err := json.Unmarshal(rawEl, &a); err != nil {
+				continue
+			}
+			asset := IRAsset{
+				ID:         hdr.ID,
+				Name:       hdr.Name,
+				Kind:       a.AssetKind,
+				MimeType:   a.MimeType,
+				FileName:   SafeAssetFileName(a.FileName, hdr.Name, a.MimeType),
+				StorageKey: strings.TrimSpace(a.StorageKey),
+			}
+			if payload, mime, ok := splitDataURL(a.DataURL); ok {
+				if decoded, err := base64.StdEncoding.DecodeString(payload); err == nil {
+					asset.Data = decoded
+					if asset.MimeType == "" {
+						asset.MimeType = mime
+					}
+				}
+			}
+			if strings.HasPrefix(a.URL, "https://") || strings.HasPrefix(a.URL, "http://") {
+				asset.URL = a.URL
+			}
+			if asset.Kind == "font" && strings.HasPrefix(asset.URL, "https://fonts.googleapis.com/") && len(asset.URL) <= 600 {
+				ir.FontStylesheets = append(ir.FontStylesheets, asset.URL)
+			}
+			if len(asset.Data) > 0 || asset.URL != "" || asset.StorageKey != "" {
+				ir.Assets = append(ir.Assets, asset)
+			}
 		case "role":
 			ir.Roles = append(ir.Roles, hdr.Name)
 			ir.RoleDefs = append(ir.RoleDefs, IRRole{ID: hdr.ID, Name: hdr.Name})
@@ -765,6 +842,7 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 				Route    string            `json:"route"`
 				Access   string            `json:"access"`
 				HTML     string            `json:"html"`
+				Shell    string            `json:"shell"`
 				Inputs   []rawParam        `json:"inputs"`
 				Locals   []rawParam        `json:"locals"`
 				Handlers map[string]string `json:"handlers"`
@@ -778,6 +856,7 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 					Route:    sc.Route,
 					Access:   sc.Access,
 					HTML:     sc.HTML,
+					Shell:    sc.Shell,
 					Handlers: sc.Handlers,
 					Widgets:  sc.Widgets,
 				}
@@ -791,17 +870,21 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 			}
 		case "block":
 			var bl struct {
-				ID      string     `json:"id"`
-				Name    string     `json:"name"`
-				Inputs  []rawParam `json:"inputs"`
-				Locals  []rawParam `json:"locals"`
-				Widgets []IRWidget `json:"widgets"`
+				ID       string            `json:"id"`
+				Name     string            `json:"name"`
+				Inputs   []rawParam        `json:"inputs"`
+				Locals   []rawParam        `json:"locals"`
+				Events   []IREventDef      `json:"events"`
+				Handlers map[string]string `json:"handlers"`
+				Widgets  []IRWidget        `json:"widgets"`
 			}
 			if err := json.Unmarshal(rawEl, &bl); err == nil {
 				block := IRBlock{
 					ID:       bl.ID,
 					Name:     bl.Name,
 					FolderID: hdr.FolderID,
+					Events:   bl.Events,
+					Handlers: bl.Handlers,
 					Widgets:  bl.Widgets,
 				}
 				for _, p := range bl.Inputs {
@@ -966,6 +1049,7 @@ type rawParam struct {
 	RefEntityID    string      `json:"refEntityId"`
 	RefStructureID string      `json:"refStructureId"`
 	Item           *rawTypeRef `json:"item"`
+	Value          string      `json:"value"`
 }
 
 func (rp rawParam) toIRParam() IRParam {
@@ -975,6 +1059,7 @@ func (rp rawParam) toIRParam() IRParam {
 		DataType:       rp.DataType,
 		RefEntityID:    rp.RefEntityID,
 		RefStructureID: rp.RefStructureID,
+		Value:          rp.Value,
 	}
 	if rp.Item != nil {
 		out.Item = &IRTypeRef{
@@ -1274,4 +1359,49 @@ func HTMLEscapeText(s string) string {
 		"'", "&#39;",
 	)
 	return r.Replace(s)
+}
+
+// splitDataURL reads `data:<mime>;base64,<payload>`.
+func splitDataURL(value string) (payload, mime string, ok bool) {
+	rest, found := strings.CutPrefix(value, "data:")
+	if !found {
+		return "", "", false
+	}
+	head, body, found := strings.Cut(rest, ",")
+	if !found || !strings.HasSuffix(head, ";base64") {
+		return "", "", false
+	}
+	return body, strings.TrimSuffix(head, ";base64"), true
+}
+
+var assetNameChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// SafeAssetFileName is a file name that is safe on disk and in a URL, with an extension from the file or its type.
+func SafeAssetFileName(fileName, name, mime string) string {
+	base := strings.TrimSpace(fileName)
+	if base == "" {
+		base = name
+	}
+	base = assetNameChars.ReplaceAllString(path.Base(base), "-")
+	base = strings.Trim(base, "-.")
+	if base == "" {
+		base = "asset"
+	}
+	if path.Ext(base) == "" {
+		switch mime {
+		case "image/png":
+			base += ".png"
+		case "image/jpeg":
+			base += ".jpg"
+		case "image/webp":
+			base += ".webp"
+		case "image/svg+xml":
+			base += ".svg"
+		case "image/gif":
+			base += ".gif"
+		case "font/woff2":
+			base += ".woff2"
+		}
+	}
+	return base
 }

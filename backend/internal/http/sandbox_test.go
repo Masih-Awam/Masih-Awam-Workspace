@@ -103,6 +103,9 @@ func (f *fakeSandbox) ListRuntimeStatuses(_ context.Context) ([]toolchain.Runtim
 func (f *fakeSandbox) ProxyRuntime(_ context.Context, _, _, _, _ string, _ http.Header, _ []byte) (*http.Response, error) {
 	return nil, f.err
 }
+func (f *fakeSandbox) RenderVideo(_ context.Context, _ sandbox.VideoRenderRequest) (*http.Response, error) {
+	return nil, f.err
+}
 
 func newSandboxEnv(t *testing.T) (*env, *fakeSandbox) {
 	t.Helper()

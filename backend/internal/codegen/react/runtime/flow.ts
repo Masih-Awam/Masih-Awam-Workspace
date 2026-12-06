@@ -1,0 +1,181 @@
+import { evaluate, truthy } from "./expression";
+import type { Globals } from "./store";
+import type { ActionDef, FlowNode, Model, Param } from "./types";
+
+/** The variables of the screen or block an action belongs to. */
+export interface Frame {
+  get(name: string): unknown;
+  set(name: string, value: unknown): void;
+}
+
+export interface RunContext {
+  model: Model;
+  globals: Globals;
+  frame?: Frame;
+  /** The inputs and locals of the screen or block the action belongs to. */
+  ownerParams: readonly Param[];
+  navigate(screenId: string, inputs: Record<string, unknown>): void;
+  feedback(kind: string, text: string): void;
+  trigger(eventId: string): void;
+}
+
+const MAX_STEPS = 10_000;
+
+function setField(target: Record<string, unknown>, path: string, value: unknown): void {
+  const parts = path.split(".").filter(Boolean);
+  if (parts.length === 0) throw new Error("A field needs a name.");
+  let at: Record<string, unknown> = target;
+  for (const part of parts.slice(0, -1)) {
+    const key = Object.keys(at).find((entry) => entry.toLowerCase() === part.toLowerCase()) ?? part;
+    const inner = at[key];
+    if (typeof inner !== "object" || inner === null || Array.isArray(inner)) at[key] = {};
+    at = at[key] as Record<string, unknown>;
+  }
+  const last = parts[parts.length - 1] as string;
+  const key = Object.keys(at).find((entry) => entry.toLowerCase() === last.toLowerCase()) ?? last;
+  at[key] = value;
+}
+
+/** Runs one client action; returns what its outputs ended up as. Errors are told to the person, not thrown into the page. */
+export async function runAction(
+  action: ActionDef,
+  inputs: Record<string, unknown>,
+  ctx: RunContext,
+  depth = 0,
+): Promise<Record<string, unknown>> {
+  if (depth > 20) throw new Error(`${action.name} runs itself too deeply.`);
+  const own = new Map<string, unknown>();
+  const params = [...action.inputs, ...action.outputs, ...action.locals];
+  for (const param of action.inputs) {
+    own.set(param.name, param.name in inputs ? inputs[param.name] : undefined);
+  }
+  for (const param of [...action.outputs, ...action.locals]) own.set(param.name, undefined);
+
+  const scope = (): Map<string, unknown> => {
+    const out = new Map<string, unknown>(ctx.globals.snapshot());
+    for (const param of ctx.ownerParams) out.set(param.name, ctx.frame?.get(param.name));
+    for (const [name, value] of own) out.set(name, value);
+    return out;
+  };
+
+  const write = (variableId: string, field: string | undefined, value: unknown): void => {
+    const local = params.find((entry) => entry.id === variableId);
+    const owner = ctx.ownerParams.find((entry) => entry.id === variableId);
+    const global = ctx.model.variables.find((entry) => entry.id === variableId);
+    const target = local ?? owner ?? global;
+    if (!target) throw new Error("An assignment has no variable.");
+    const current = local ? own.get(target.name) : owner ? ctx.frame?.get(target.name) : ctx.globals.get(target.name);
+    let next = value;
+    if (field?.trim()) {
+      const copy = structuredClone((current ?? {}) as Record<string, unknown>);
+      setField(copy, field.trim(), value);
+      next = copy;
+    }
+    if (local) own.set(target.name, next);
+    else if (owner) ctx.frame?.set(target.name, next);
+    else ctx.globals.set(target.name, next);
+  };
+
+  const target = (node: FlowNode, port: string): string | undefined =>
+    action.edges.find((edge) => edge.from === node.id && edge.port === port)?.to;
+  const byId = new Map(action.nodes.map((node) => [node.id, node]));
+  const start = action.nodes.find((node) => node.type === "start");
+  let steps = 0;
+
+  const runFrom = async (firstId: string | undefined): Promise<"end" | "done"> => {
+    let currentId = firstId;
+    while (currentId) {
+      steps += 1;
+      if (steps > MAX_STEPS) throw new Error(`${action.name} runs for too long.`);
+      const node = byId.get(currentId);
+      if (!node) return "done";
+      let next: string | undefined;
+      switch (node.type) {
+        case "start":
+        case "comment":
+        case "log":
+          next = target(node, "out");
+          break;
+        case "end":
+          return "end";
+        case "assign": {
+          for (const assignment of node.assignments) {
+            write(assignment.variableId, assignment.field, evaluate(assignment.value, scope()));
+          }
+          next = target(node, "out");
+          break;
+        }
+        case "if":
+          next = target(node, truthy(evaluate(node.props.condition ?? "", scope())) ? "true" : "false");
+          break;
+        case "switch": {
+          let cases: { id: string; condition: string }[] = [];
+          try {
+            cases = JSON.parse(node.props.cases ?? "[]") as { id: string; condition: string }[];
+          } catch {
+            cases = [];
+          }
+          const hit = cases.find((entry) => truthy(evaluate(entry.condition, scope())));
+          next = target(node, hit ? `case:${hit.id}` : "otherwise");
+          break;
+        }
+        case "forEach": {
+          const list = evaluate(node.props.source ?? "", scope());
+          if (!Array.isArray(list)) throw new Error(`${node.name}: the list is not a list.`);
+          for (let index = 0; index < list.length; index += 1) {
+            own.set(node.name, { Current: list[index], Index: index });
+            if ((await runFrom(target(node, "each"))) === "end") return "end";
+          }
+          next = target(node, "done");
+          break;
+        }
+        case "navigate": {
+          const screen = ctx.model.screens.find((entry) => entry.id === node.props.screenId);
+          if (!screen) throw new Error(`${node.name} has no screen to go to.`);
+          const carried: Record<string, unknown> = {};
+          for (const input of screen.inputs) {
+            const expression = (node.props[`in:${input.id}`] ?? "").trim();
+            if (expression) carried[input.name] = evaluate(expression, scope());
+          }
+          ctx.navigate(screen.id, carried);
+          next = target(node, "out");
+          if (!next) return "end";
+          break;
+        }
+        case "feedbackMessage": {
+          const text = evaluate(node.props.message ?? "", scope());
+          ctx.feedback(node.props.messageType || "info", typeof text === "string" ? text : String(text ?? ""));
+          next = target(node, "out");
+          break;
+        }
+        case "triggerEvent":
+          if (node.props.eventId) ctx.trigger(node.props.eventId);
+          next = target(node, "out");
+          break;
+        case "runClientAction": {
+          const callee = ctx.model.actions.find((entry) => entry.id === node.props.actionId);
+          if (!callee) throw new Error(`${node.name} has no action to run.`);
+          const given: Record<string, unknown> = {};
+          for (const input of callee.inputs) {
+            const expression = (node.props[`in:${input.id}`] ?? "").trim();
+            if (expression) given[input.name] = evaluate(expression, scope());
+          }
+          const result = await runAction(callee, given, ctx, depth + 1);
+          for (const output of callee.outputs) {
+            const variableId = node.props[`out:${output.id}`];
+            if (variableId) write(variableId, undefined, result[output.name]);
+          }
+          next = target(node, "out");
+          break;
+        }
+        default:
+          throw new Error(`${node.name}: ${node.type} is not available in the browser.`);
+      }
+      currentId = next;
+    }
+    return "done";
+  };
+
+  await runFrom(start ? target(start, "out") : undefined);
+  return Object.fromEntries(action.outputs.map((output) => [output.name, own.get(output.name)]));
+}

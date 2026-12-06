@@ -25,11 +25,49 @@ import { DatabaseDialog } from "./shell/DatabaseDialog";
 import { EditorArea } from "./shell/EditorArea";
 import { SideTreePanel } from "./shell/SideTreePanel";
 import { PropertiesPanel } from "./shell/PropertiesPanel";
+import { runAppApi } from "@/adapters/runtime-api";
 import { PublishDialog } from "./shell/PublishDialog";
 import { RunInputsDialog } from "./shell/RunInputsDialog";
 import { Toolbox } from "./shell/Toolbox";
 import { TopBar } from "./shell/TopBar";
 import { StudioMobile } from "./StudioMobile";
+
+/** Loads the Google Fonts a project's screens use, while it is open, so the canvas draws them as they will look. */
+function useProjectFonts(urls: readonly string[] | undefined) {
+  const key = (urls ?? []).join("\n");
+  useEffect(() => {
+    const links = key
+      .split("\n")
+      .filter((u) => u.startsWith("https://fonts.googleapis.com/"))
+      .map((href) => {
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = href;
+        document.head.appendChild(link);
+        return link;
+      });
+    return () => links.forEach((l) => l.remove());
+  }, [key]);
+}
+
+const SIGNATURE_KEY = (projectId: string) => `mawam:published-signature:${projectId}`;
+
+/** What was last published for an app, kept in this browser so the button still says "View app" after a reload. */
+function storedPublishedSignature(projectId: string): string | null {
+  try {
+    return window.localStorage.getItem(SIGNATURE_KEY(projectId));
+  } catch {
+    return null;
+  }
+}
+
+function rememberPublishedSignature(projectId: string, signature: string): void {
+  try {
+    window.localStorage.setItem(SIGNATURE_KEY(projectId), signature);
+  } catch {
+    // Without storage the button simply asks to publish again after a reload.
+  }
+}
 
 export function StudioPage() {
   const { projectId = "" } = useParams();
@@ -41,6 +79,7 @@ export function StudioPage() {
   const setDatabase = useProjectsStore((state) => state.setDatabase);
   const saveProject = useProjectsStore((state) => state.saveProject);
   const project = projects.find((p) => p.id === projectId);
+  useProjectFonts(project?.fontStylesheets);
   const enter = useStudioStore((state) => state.enter);
   const activeId = useStudioStore((state) => state.activeId);
   const showBottom = useStudioStore((state) => state.showBottom);
@@ -165,15 +204,17 @@ export function StudioPage() {
     () => issues.filter((issue) => issue.severity === "error").length,
     [issues],
   );
+  const [publishingApp, setPublishingApp] = useState(false);
   const publishState = useMemo(() => {
     if (!project) return { status: "checking" as const };
+    if (publishingApp) return { status: "publishing" as const };
     return resolvePublishButtonState({
       project,
       errorCount,
       dbSync: publishCheck.projectId === project.id ? publishCheck : null,
-      lastSimulatedSignature: simulatedPublished[project.id] ?? null,
+      lastSimulatedSignature: simulatedPublished[project.id] ?? storedPublishedSignature(project.id),
     });
-  }, [project, errorCount, publishCheck, simulatedPublished]);
+  }, [project, errorCount, publishCheck, simulatedPublished, publishingApp]);
 
   if (!project) {
     if (projectsStatus === "unknown" || projectsStatus === "loading") {
@@ -287,9 +328,28 @@ export function StudioPage() {
       showBottom("truechange");
       return;
     }
+    if (project.kind === "frontend" && project.stackId === "react") {
+      // The app is generated, built and started; the button then says "View app" until the model changes.
+      void (async () => {
+        setPublishingApp(true);
+        setPublishLog(["Saving the project…"]);
+        showBottom("publish");
+        const saved = useProjectsStore.getState();
+        const result = await runAppApi(project.id, () => saved.saveProject(project.id));
+        setPublishingApp(false);
+        if (result.ok) {
+          const signature = projectPublishSignature(useProjectsStore.getState().projects.find((p) => p.id === project.id) ?? project);
+          markSimulatedPublished(project.id, signature);
+          rememberPublishedSignature(project.id, signature);
+          setPublishLog(["Generated the app, built it and started it.", "Use View app to open it."]);
+        } else {
+          setPublishLog([result.message, ...(result.logs ?? [])]);
+        }
+      })();
+      return;
+    }
     if (
       (project.kind === "backend" && project.stackId === "nodejs") ||
-      (project.kind === "frontend" && project.stackId === "react") ||
       (project.kind === "uiux" && project.stackId === "html")
     ) {
       showBottom("publish");

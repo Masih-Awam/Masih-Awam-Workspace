@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { AnnotationTarget } from "@/domain/ui-annotations";
 
 const EMPTY_STARTER_HTML = `<!doctype html>
 <html lang="en">
@@ -40,6 +41,8 @@ interface UiuxPreviewFrameProps {
   title: string;
   className?: string;
   onNavigateHref?: (href: string) => void;
+  annotateMode?: boolean;
+  onAnnotatePick?: (target: AnnotationTarget) => void;
 }
 
 /**
@@ -52,29 +55,46 @@ export function UiuxPreviewFrame({
   title,
   className = "h-full w-full border-0 bg-white",
   onNavigateHref,
+  annotateMode = false,
+  onAnnotatePick,
 }: UiuxPreviewFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [shellReady, setShellReady] = useState(false);
   const navigateRef = useRef(onNavigateHref);
+  const annotatePickRef = useRef(onAnnotatePick);
 
   useEffect(() => {
     navigateRef.current = onNavigateHref;
   }, [onNavigateHref]);
 
   useEffect(() => {
+    annotatePickRef.current = onAnnotatePick;
+  }, [onAnnotatePick]);
+
+  useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
       if (event.source !== iframeRef.current?.contentWindow) return;
-      const data = event.data as { type?: string; href?: string } | null;
+      const data = event.data as { type?: string; href?: string; target?: AnnotationTarget } | null;
       if (data?.type === "preview-shell-ready") {
         setShellReady(true);
       } else if (data?.type === "preview-navigate" && typeof data.href === "string") {
         navigateRef.current?.(data.href);
+      } else if (data?.type === "preview-annotate-pick" && data.target) {
+        annotatePickRef.current?.(data.target);
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
+
+  useEffect(() => {
+    if (!shellReady) return;
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: "annotate-mode", enabled: annotateMode },
+      window.location.origin,
+    );
+  }, [annotateMode, shellReady]);
 
   useEffect(() => {
     if (!shellReady) return;
@@ -94,6 +114,9 @@ export function UiuxPreviewFrame({
       src="/api/runtime/_preview-shell"
       title={title}
       className={className}
+      onLoad={() => {
+        iframeRef.current?.contentWindow?.postMessage({ type: "preview-ping" }, window.location.origin);
+      }}
     />
   );
 }

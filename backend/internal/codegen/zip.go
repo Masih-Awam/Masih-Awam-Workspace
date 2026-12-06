@@ -21,7 +21,7 @@ func BuildZIP(files []toolchain.File) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := w.Write([]byte(f.Content)); err != nil {
+		if _, err := w.Write(f.Bytes()); err != nil {
 			return nil, err
 		}
 	}

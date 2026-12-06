@@ -149,7 +149,7 @@ describe("UI Components", () => {
     const second = createElement("uiComponent", [text], "text");
     expect(second.name).toBe("Text2");
     // Only the widgets that have a look of their own can be one.
-    expect(foldersFor("interface", "design").find((folder) => folder.kind === "uiComponent")?.variants?.map((variant) => variant.id)).toEqual(["container", "folder", "form", "text", "expression", "image", "button", "link", "input", "list", "if"]);
+    expect(foldersFor("interface", "design").find((folder) => folder.kind === "uiComponent")?.variants?.map((variant) => variant.id)).toEqual(["container", "folder", "form", "dialog", "text", "expression", "image", "icon", "button", "link", "input", "list", "if"]);
     // Frontend and full-stack projects include built-in UI Components; backend does not.
     for (const kind of ["frontend", "fullstack"] as const) expect(foldersFor("interface", kind).some((folder) => folder.kind === "uiComponent")).toBe(true);
     expect(foldersFor("interface", "backend").some((folder) => folder.kind === "uiComponent")).toBe(false);
@@ -281,7 +281,7 @@ describe("what is wrong with the widgets", () => {
     expect(messages(withWidget("list", { source: "" }))).toEqual(["List1 in Page: needs a list to show."]);
     expect(messages(withWidget("if", {}))).toEqual(["If1 in Page: needs a condition."]);
     expect(messages(withWidget("expression", {}))).toEqual(["Expression1 in Page: needs a value."]);
-    expect(messages(withWidget("image", {}))).toEqual(["Image1 in Page: needs a source."]);
+    expect(messages(withWidget("image", {}))).toEqual(["Image1 in Page: needs an Asset or a source."]);
     expect(messages(withWidget("blockInstance", {}))).toEqual(["Block1 in Page: needs a block."]);
     expect(messages(withWidget("text", {}))).toEqual([]);
     expect(messages(withWidget("folder", {}))).toEqual([]);

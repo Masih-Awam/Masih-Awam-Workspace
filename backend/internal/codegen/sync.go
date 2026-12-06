@@ -94,7 +94,7 @@ func SyncDirectory(rootDir, manifestPath string, files []toolchain.File) (SyncRe
 			continue
 		}
 		nextByPath[clean] = f
-		sum := sha256.Sum256([]byte(f.Content))
+		sum := sha256.Sum256(f.Bytes())
 		nextHashes[clean] = hex.EncodeToString(sum[:])
 	}
 
@@ -122,7 +122,7 @@ func SyncDirectory(rootDir, manifestPath string, files []toolchain.File) (SyncRe
 			report.Unchanged++
 			continue
 		}
-		if err := writeSyncFile(diskPath, f.Content); err != nil {
+		if err := writeSyncFile(diskPath, f.Bytes()); err != nil {
 			return SyncReport{}, err
 		}
 		report.Modified = append(report.Modified, p)
@@ -160,7 +160,7 @@ func SyncDirectory(rootDir, manifestPath string, files []toolchain.File) (SyncRe
 		if matchedOld[oldPath] {
 			continue
 		}
-		if err := relocateSyncFile(rootDir, oldPath, newPath, nextByPath[newPath].Content); err != nil {
+		if err := relocateSyncFile(rootDir, oldPath, newPath, nextByPath[newPath].Bytes()); err != nil {
 			return SyncReport{}, err
 		}
 		matchedOld[oldPath] = true
@@ -192,7 +192,7 @@ func SyncDirectory(rootDir, manifestPath string, files []toolchain.File) (SyncRe
 		news := newBaseCount[base]
 		if len(olds) == 1 && len(news) == 1 && !matchedOld[olds[0]] {
 			oldPath := olds[0]
-			if err := relocateSyncFile(rootDir, oldPath, newPath, nextByPath[newPath].Content); err != nil {
+			if err := relocateSyncFile(rootDir, oldPath, newPath, nextByPath[newPath].Bytes()); err != nil {
 				return SyncReport{}, err
 			}
 			matchedOld[oldPath] = true
@@ -207,7 +207,7 @@ func SyncDirectory(rootDir, manifestPath string, files []toolchain.File) (SyncRe
 			continue
 		}
 		diskPath := filepath.Join(rootDir, filepath.FromSlash(newPath))
-		if err := writeSyncFile(diskPath, nextByPath[newPath].Content); err != nil {
+		if err := writeSyncFile(diskPath, nextByPath[newPath].Bytes()); err != nil {
 			return SyncReport{}, err
 		}
 		report.Added = append(report.Added, newPath)
@@ -252,14 +252,14 @@ func SyncDirectory(rootDir, manifestPath string, files []toolchain.File) (SyncRe
 	return report, nil
 }
 
-func writeSyncFile(diskPath, content string) error {
+func writeSyncFile(diskPath string, content []byte) error {
 	if err := os.MkdirAll(filepath.Dir(diskPath), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(diskPath, []byte(content), 0o644)
+	return os.WriteFile(diskPath, content, 0o644)
 }
 
-func relocateSyncFile(rootDir, oldRel, newRel, content string) error {
+func relocateSyncFile(rootDir, oldRel, newRel string, content []byte) error {
 	oldDisk := filepath.Join(rootDir, filepath.FromSlash(oldRel))
 	newDisk := filepath.Join(rootDir, filepath.FromSlash(newRel))
 	if err := writeSyncFile(newDisk, content); err != nil {

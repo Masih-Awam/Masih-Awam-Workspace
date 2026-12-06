@@ -92,11 +92,20 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		}
 	})
 	mux.HandleFunc("/api/chat/conversations/11111111-1111-4111-8111-111111111111/spec", func(w http.ResponseWriter, r *http.Request) {
-		if !f.authorized(r) || r.Method != http.MethodGet {
+		if !f.authorized(r) || (r.Method != http.MethodGet && r.Method != http.MethodPut) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPut {
+			raw, _ := io.ReadAll(r.Body)
+			if !strings.Contains(string(raw), `"requirements"`) {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				return
+			}
+			_, _ = io.WriteString(w, `{"phase":"requirements","requirements":"R-edited","design":"","tasks":""}`)
+			return
+		}
 		_, _ = io.WriteString(w, `{"phase":"requirements","requirements":"R","design":"","tasks":""}`)
 	})
 	mux.HandleFunc("/api/chat/conversations/11111111-1111-4111-8111-111111111111/spec/approve", func(w http.ResponseWriter, r *http.Request) {
@@ -408,6 +417,28 @@ func TestUIUXMessageCarriesTheProjectScreens(t *testing.T) {
 	}
 }
 
+func TestOnlyKnownOpaqueActionsReachNexus(t *testing.T) {
+	e, f := newAIEnvWithLinks(t)
+	e.signedIn()
+	connect(t, e, f, "/projects")
+	seedProject(t, e, "cafe1", "uiux", `{"elements":[]}`)
+	origin := map[string]string{"Origin": issuer}
+
+	r := e.apiCall("POST", "/api/ai/messages", `{"action":"continue_without_molab","mode":"uiux","project_id":"cafe1","conversation_id":"11111111-1111-4111-8111-111111111111"}`, origin)
+	if body := readBody(r); r.StatusCode != 200 {
+		t.Fatalf("continue without images: %d %s", r.StatusCode, body)
+	}
+	f.mu.Lock()
+	sent := f.lastChat
+	f.mu.Unlock()
+	if sent["action"] != "continue_without_molab" {
+		t.Fatalf("nexus should get the action: %v", sent)
+	}
+	if r := e.apiCall("POST", "/api/ai/messages", `{"action":"drop_tables","mode":"uiux","project_id":"cafe1"}`, origin); r.StatusCode != 422 {
+		t.Fatalf("unknown action: %d", r.StatusCode)
+	}
+}
+
 func TestSnapshotHTMLIsCapped(t *testing.T) {
 	e, f := newAIEnvWithLinks(t)
 	e.signedIn()
@@ -472,6 +503,59 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 	if sent["mode"] != "planner" || sent["project"] != nil || sent["snapshot"] != nil {
 		t.Fatalf("greenfield planner payload: %v", sent)
 	}
+
+	// Plain chat with a project attached sends snapshot without mode.
+	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Review UI","project_id":"cafe1"}`, origin)
+	if body := readBody(r); r.StatusCode != 200 {
+		t.Fatalf("plain chat with project: %d %s", r.StatusCode, body)
+	}
+	f.mu.Lock()
+	sent = f.lastChat
+	f.mu.Unlock()
+	if sent["mode"] != nil || sent["snapshot"] == nil {
+		t.Fatalf("plain chat with project payload: %v", sent)
+	}
+
+	// Switching an existing conversation into planner mode forwards mode="planner".
+	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Now plan it","conversation_id":"11111111-1111-4111-8111-111111111111","mode":"planner","project_id":"cafe1"}`, origin)
+	if body := readBody(r); r.StatusCode != 200 {
+		t.Fatalf("follow-up planner toggle: %d %s", r.StatusCode, body)
+	}
+	f.mu.Lock()
+	sent = f.lastChat
+	f.mu.Unlock()
+	if sent["mode"] != "planner" || sent["snapshot"] == nil {
+		t.Fatalf("follow-up planner toggle payload: %v", sent)
+	}
+
+	// Switching an existing conversation into chat orchestrator mode forwards mode="chat".
+	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Execute UI/UX","conversation_id":"11111111-1111-4111-8111-111111111111","mode":"chat","project_id":"cafe1"}`, origin)
+	if body := readBody(r); r.StatusCode != 200 {
+		t.Fatalf("follow-up chat toggle: %d %s", r.StatusCode, body)
+	}
+	f.mu.Lock()
+	sent = f.lastChat
+	f.mu.Unlock()
+	if sent["mode"] != "chat" || sent["snapshot"] == nil {
+		t.Fatalf("follow-up chat toggle payload: %v", sent)
+	}
+
+	// Read-only reference projects forward compact reference_project_ids and reference_snapshots (excluding active project_id).
+	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Connect UI to DB","mode":"chat","project_id":"cafe1","reference_project_ids":["db1","cafe1"]}`, origin)
+	if body := readBody(r); r.StatusCode != 200 {
+		t.Fatalf("reference projects: %d %s", r.StatusCode, body)
+	}
+	f.mu.Lock()
+	sent = f.lastChat
+	f.mu.Unlock()
+	refIDs, _ := sent["reference_project_ids"].([]any)
+	refSnaps, _ := sent["reference_snapshots"].([]any)
+	if len(refIDs) != 1 || refIDs[0] != "db1" || len(refSnaps) != 1 || sent["project"] == nil {
+		t.Fatalf("reference payload: %v", sent)
+	}
+	if r := e.apiCall("POST", "/api/ai/messages", `{"content":"Connect UI to DB","mode":"chat","project_id":"cafe1","reference_project_ids":["missing-proj"]}`, origin); r.StatusCode != 404 {
+		t.Fatalf("missing reference project: want 404, got %d %s", r.StatusCode, readBody(r))
+	}
 }
 
 func TestSpecIsRelayedAndApproved(t *testing.T) {
@@ -482,6 +566,10 @@ func TestSpecIsRelayedAndApproved(t *testing.T) {
 	r := e.apiCall("GET", url, "", nil)
 	if body := readBody(r); r.StatusCode != 200 || !strings.Contains(body, `"phase":"requirements"`) {
 		t.Fatalf("spec: %d %s", r.StatusCode, body)
+	}
+	r = e.apiCall("PUT", url, `{"phase":"requirements","content":"R-edited"}`, map[string]string{"Origin": issuer})
+	if body := readBody(r); r.StatusCode != 200 || !strings.Contains(body, `"requirements":"R-edited"`) {
+		t.Fatalf("update spec: %d %s", r.StatusCode, body)
 	}
 	r = e.apiCall("POST", url+"/approve", `{}`, map[string]string{"Origin": issuer})
 	if body := readBody(r); r.StatusCode != 200 || !strings.Contains(body, `"phase":"design"`) {

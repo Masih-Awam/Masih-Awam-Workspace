@@ -2,11 +2,13 @@ import {
   parseEvents,
   parseStatus,
   problemDetail,
+  type AssistantAction,
   type AssistantEvent,
   type AssistantMessage,
   type AssistantStatus,
   type Conversation,
   type Spec,
+  type SpecPhase,
 } from "@/domain/assistant";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
@@ -40,7 +42,7 @@ export const fetchStatus = async (): Promise<AssistantStatus> => parseStatus(awa
 export const fetchConversations = () => json<Conversation[]>("/api/ai/conversations");
 
 export const fetchConversation = (id: string) =>
-  json<{ messages: AssistantMessage[] }>(`/api/ai/conversations/${encodeURIComponent(id)}`);
+  json<{ messages: AssistantMessage[]; running?: boolean }>(`/api/ai/conversations/${encodeURIComponent(id)}`);
 
 export async function deleteConversation(id: string): Promise<void> {
   const response = await fetch(`/api/ai/conversations/${encodeURIComponent(id)}`, {
@@ -52,6 +54,13 @@ export async function deleteConversation(id: string): Promise<void> {
 }
 
 export const fetchSpec = (id: string) => json<Spec>(`/api/ai/conversations/${encodeURIComponent(id)}/spec`);
+
+export const updateSpec = (id: string, phase: SpecPhase, content: string) =>
+  json<Spec>(`/api/ai/conversations/${encodeURIComponent(id)}/spec`, {
+    method: "PUT",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ phase, content }),
+  });
 
 export const approveSpec = (id: string) =>
   json<Spec>(`/api/ai/conversations/${encodeURIComponent(id)}/spec/approve`, {
@@ -65,9 +74,30 @@ export async function disconnect(): Promise<void> {
   if (!response.ok) throw await failure(response);
 }
 
-/** Sends a message and calls `onEvent` for every streamed event; rejects with an AssistantError up front. */
+async function consumeSse(response: Response, onEvent: (event: AssistantEvent) => void): Promise<void> {
+  if (!response.body) return;
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    const parsed = parseEvents(buffer + value);
+    buffer = parsed.rest;
+    parsed.events.forEach(onEvent);
+  }
+}
+
+/** Sends a message (or opaque server-side action) and calls `onEvent` for every streamed event. */
 export async function sendMessage(
-  body: { conversation_id?: string; content: string; mode?: string; project_id?: string },
+  body: {
+    conversation_id?: string;
+    content?: string;
+    action?: AssistantAction;
+    validation_issues?: string[];
+    mode?: string;
+    project_id?: string;
+    reference_project_ids?: string[];
+  },
   onEvent: (event: AssistantEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
@@ -78,13 +108,32 @@ export async function sendMessage(
     signal,
   });
   if (!response.ok || !response.body) throw await failure(response);
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    const parsed = parseEvents(buffer + value);
-    buffer = parsed.rest;
-    parsed.events.forEach(onEvent);
-  }
+  await consumeSse(response, onEvent);
+}
+
+/** Re-attaches to an active background run for a conversation, or returns false if none is running. */
+export async function attachConversationStream(
+  id: string,
+  onEvent: (event: AssistantEvent) => void,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const response = await fetch(`/api/ai/conversations/${encodeURIComponent(id)}/stream`, {
+    headers: { Accept: "text/event-stream" },
+    cache: "no-store",
+    signal,
+  });
+  if (response.status === 204) return false;
+  if (!response.ok) throw await failure(response);
+  await consumeSse(response, onEvent);
+  return true;
+}
+
+/** Explicitly stops an active background run at Nexus. */
+export async function stopConversationRun(id: string): Promise<void> {
+  const response = await fetch(`/api/ai/conversations/${encodeURIComponent(id)}/stop`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: "{}",
+  });
+  if (!response.ok && response.status !== 204) throw await failure(response);
 }

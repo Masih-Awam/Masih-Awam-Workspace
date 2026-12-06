@@ -95,3 +95,61 @@ func TestToolchainStoreInstallAndUpgrade(t *testing.T) {
 		t.Fatalf("expected persisted installed %s, got %q", nodeJSVersion, m["nodejs"].Installed)
 	}
 }
+
+func TestToolchainStoreDynamicUpdateDetection(t *testing.T) {
+	stateDir := t.TempDir()
+	store, err := NewToolchainStore(stateDir)
+	if err != nil {
+		t.Fatalf("NewToolchainStore: %v", err)
+	}
+
+	upstreamNode := "26.14.0"
+	store.lookupFunc = func(_ context.Context, stack string) (string, error) {
+		if stack == "nodejs" {
+			return upstreamNode, nil
+		}
+		return "4.0.250", nil
+	}
+	store.installFunc = func(_ context.Context, stack string) error {
+		if stack == "nodejs" {
+			createFakeNodeBinaries(t, stateDir)
+		}
+		return nil
+	}
+
+	ctx := context.Background()
+	item, err := store.Install(ctx, "nodejs")
+	if err != nil {
+		t.Fatalf("Install initial: %v", err)
+	}
+	if item.Installed != "26.14.0" || item.Bundled != "26.14.0" {
+		t.Fatalf("unexpected initial item: %+v", item)
+	}
+
+	// Simulate upstream Node.js release bump without changing hardcoded constants.
+	upstreamNode = "26.15.0"
+	items, err := store.List()
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	var found bool
+	for _, it := range items {
+		if it.Stack == "nodejs" {
+			found = true
+			if it.Installed != "26.14.0" || it.Bundled != "26.15.0" {
+				t.Fatalf("expected Installed=26.14.0 Bundled=26.15.0, got %+v", it)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("nodejs item missing from List()")
+	}
+
+	upgraded, err := store.Install(ctx, "nodejs")
+	if err != nil {
+		t.Fatalf("Install upgrade: %v", err)
+	}
+	if upgraded.Installed != "26.15.0" || upgraded.Bundled != "26.15.0" {
+		t.Fatalf("expected upgraded to 26.15.0, got %+v", upgraded)
+	}
+}

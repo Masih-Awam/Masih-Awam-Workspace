@@ -109,6 +109,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		ServerHeader:          "",
 		Immutable:             true,
 		BodyLimit:             maxProjectBody,
+		StreamRequestBody:     true,
 		ReadTimeout:           10 * time.Second,
 		WriteTimeout:          10 * time.Minute,
 		IdleTimeout:           60 * time.Second,
@@ -158,6 +159,9 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Get("/api/projects/:project", s.getProject)
 	app.Put("/api/projects/:project", s.sameOriginJSON, projectLimit, s.saveProject)
 	app.Delete("/api/projects/:project", s.sameOriginJSON, projectLimit, s.deleteProject)
+	app.Post("/api/projects/:project/assets", s.sameOriginMultipart, projectLimit, s.uploadProjectAsset)
+	app.Get("/api/projects/:project/assets/:file", s.getProjectAsset)
+	app.Delete("/api/projects/:project/assets/:file", s.sameOriginMultipart, projectLimit, s.deleteProjectAsset)
 	app.Get("/api/projects/:project/migrations", s.listMigrations)
 	app.Post("/api/projects/:project/publish", s.sameOriginJSON, projectLimit, s.publishProject)
 	app.Post("/api/projects/:project/codegen", s.sameOriginJSON, projectLimit, s.runCodegen)
@@ -168,6 +172,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Get("/api/projects/:project/runtime/status", s.getRuntimeStatus)
 	app.Get("/api/runtime/statuses", s.listRuntimeStatuses)
 	app.Get("/api/runtime/_preview-shell", s.servePreviewShell)
+	app.Post("/api/projects/:project/screens/:screenId/render-video", s.sameOriginJSON, projectLimit, s.renderScreenVideo)
 	app.All("/api/runtime/:project", s.proxyRuntime)
 	app.All("/api/runtime/:project/*", s.proxyRuntime)
 	app.Post("/api/projects/:project/tests/run", s.sameOriginJSON, projectLimit, s.runGeneratedTests)
@@ -186,8 +191,11 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Post("/api/ai/disconnect", s.sameOriginJSON, s.aiDisconnect)
 	app.Get("/api/ai/conversations", s.aiConversations)
 	app.Get("/api/ai/conversations/:id", s.aiConversation)
+	app.Get("/api/ai/conversations/:id/stream", s.aiConversationStream)
+	app.Post("/api/ai/conversations/:id/stop", s.sameOriginJSON, s.aiConversationStop)
 	app.Delete("/api/ai/conversations/:id", s.sameOriginJSON, s.aiConversation)
 	app.Get("/api/ai/conversations/:id/spec", s.aiSpec)
+	app.Put("/api/ai/conversations/:id/spec", s.sameOriginJSON, s.aiSpec)
 	app.Post("/api/ai/conversations/:id/spec/approve", s.sameOriginJSON, s.aiSpec)
 	app.Post("/api/ai/messages", s.sameOriginJSON, byIP(opt.DataLimit), s.aiMessage)
 	app.Post("/oidc/token", byIP(opt.TokenLimit), s.token)
@@ -271,6 +279,7 @@ const (
 		"font-src 'self' data: blob: https:; " +
 		"img-src 'self' data: blob: https:; " +
 		"media-src 'self' data: blob: https:; " +
+		"worker-src 'self' blob: data:; " +
 		"connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; " +
 		"frame-src 'self' https: data: blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
 )

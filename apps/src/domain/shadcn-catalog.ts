@@ -20,7 +20,7 @@ export interface ShadcnComponentSpec {
 export const SHADCN_UI_COMPONENTS: readonly ShadcnComponentSpec[] = [
   { slug: "accordion", name: "Accordion", widget: "container", classes: "divide-y divide-border rounded-md border border-border bg-card text-card-foreground" },
   { slug: "alert", name: "Alert", widget: "container", classes: "relative w-full rounded-lg border border-border bg-card px-4 py-3 text-sm text-card-foreground" },
-  { slug: "alert-dialog", name: "AlertDialog", widget: "container", classes: "grid gap-4 rounded-lg border border-border bg-background p-6 text-foreground shadow-lg" },
+  { slug: "alert-dialog", name: "AlertDialog", widget: "dialog", classes: "grid gap-4 rounded-lg border border-border bg-background p-6 text-foreground shadow-lg" },
   { slug: "aspect-ratio", name: "AspectRatio", widget: "container", classes: "relative w-full overflow-hidden rounded-md bg-muted" },
   { slug: "attachment", name: "Attachment", widget: "container", classes: "inline-flex items-center gap-2 rounded-md border border-border bg-muted/50 px-3 py-1.5 text-sm text-foreground" },
   { slug: "avatar", name: "Avatar", widget: "image", classes: "size-10 shrink-0 overflow-hidden rounded-full border border-border bg-muted object-cover" },
@@ -39,7 +39,7 @@ export const SHADCN_UI_COMPONENTS: readonly ShadcnComponentSpec[] = [
   { slug: "combobox", name: "Combobox", widget: "input", classes: "flex h-9 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs", defaults: { label: "Combobox", placeholder: "Select option..." } },
   { slug: "command", name: "Command", widget: "container", classes: "flex flex-col overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-md" },
   { slug: "context-menu", name: "ContextMenu", widget: "container", classes: "min-w-40 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md" },
-  { slug: "dialog", name: "Dialog", widget: "container", classes: "grid w-full max-w-lg gap-4 rounded-lg border border-border bg-background p-6 text-foreground shadow-lg" },
+  { slug: "dialog", name: "Dialog", widget: "dialog", classes: "grid w-full max-w-lg gap-4 rounded-lg border border-border bg-background p-6 text-foreground shadow-lg" },
   { slug: "direction", name: "Direction", widget: "container", classes: "flex flex-col gap-2" },
   { slug: "drawer", name: "Drawer", widget: "container", classes: "flex flex-col rounded-t-xl border border-border bg-background p-4 text-foreground shadow-lg" },
   { slug: "dropdown-menu", name: "DropdownMenu", widget: "container", classes: "min-w-40 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md" },

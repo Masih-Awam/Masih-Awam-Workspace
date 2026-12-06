@@ -132,7 +132,7 @@ describe("factories", () => {
     expect(fe.elements.filter((e) => e.kind === "designTokens").map((e) => e.name)).toEqual(["Tokens"]);
     expect(fe.elements.filter((e) => e.kind === "uiComponent" && e.shadcn)).toHaveLength(65);
     const ds = createProject({ ...base, kind: "design", stackId: "tailwind" });
-    expect(ds.elements.filter((e) => e.kind === "uiComponent").map((e) => e.name)).toEqual(["Container", "Folder", "Form", "Text", "Expression", "Image", "Button", "Link", "Input", "List", "If"]);
+    expect(ds.elements.filter((e) => e.kind === "uiComponent").map((e) => e.name)).toEqual(["Container", "Folder", "Form", "Dialog", "Text", "Expression", "Image", "Icon", "Button", "Link", "Input", "List", "If"]);
     expect(be.elements.map((e) => e.kind)).toEqual(["entityDiagram"]);
   });
 });
@@ -1764,7 +1764,7 @@ describe("folders in the Interface, Logic and Repository sections", () => {
 
   it("lets the tree sections for screens, logic, repository and queries group elements", () => {
     const nested = (tab: "interface" | "logic" | "repository" | "data", kind: "fullstack" | "database") => foldersFor(tab, kind).filter((f) => f.nested).map((f) => f.kind);
-    expect(nested("interface", "fullstack")).toEqual(["screen", "block", "uiComponent"]);
+    expect(nested("interface", "fullstack")).toEqual(["screen", "block", "asset", "uiComponent"]);
     expect(nested("logic", "fullstack")).toEqual(["clientAction", "serverAction", "workflow", "role", "structure"]);
     expect(nested("repository", "fullstack")).toEqual(["repositoryAction", "externalService", "structure"]);
     expect(nested("data", "fullstack")).toEqual(["sqlQuery"]);

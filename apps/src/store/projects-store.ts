@@ -14,7 +14,11 @@ import {
   type ElementVariant,
   type NewProjectInput,
 } from "@/domain/factories";
-import type { ElementKind, ModelElement, TestSuiteElement } from "@/domain/model";
+import { type CompileExtras, compileFrontendModel, type ModelSpec } from "@/domain/frontend-model";
+import type { ElementKind, ModelElement, ScreenElement, TestSuiteElement } from "@/domain/model";
+import { createId } from "@/domain/ids";
+import { sanitizeScreenName } from "@/domain/assistant";
+import { newScreen, routeFor } from "@/domain/ui";
 import { entitySchema, projectSchemas, redactConnection, supportsSchemas, validateSchemaName, type DbConnection } from "@/domain/database";
 import type { Project, RedisConfig, ServiceImport, TableImport } from "@/domain/project";
 import { addFolder, moveElement, moveImport, removeFolder, renameFolder, type ProjectFolder } from "@/domain/folders";
@@ -83,6 +87,18 @@ interface ProjectsState {
     elementId: string,
     change: (element: T) => T,
   ) => void;
+  /** Inserts or updates UI/UX screens in a project from assistant-generated `<screen>` blocks and optionally the shared App Shell. */
+  upsertUiuxScreens: (
+    projectId: string,
+    screens: readonly { name: string; route: string; html: string; shell?: "app" }[],
+    uiuxShell?: string | null,
+  ) => ScreenElement[];
+  /** Updates the shared HTML5 App Shell for a UI/UX project. */
+  setUiuxShell: (projectId: string, uiuxShell: string) => void;
+  /** Builds a Frontend project's structures, variables, blocks, actions and screens from an assistant's model; returns what it could not build. */
+  applyFrontendModel: (projectId: string, spec: ModelSpec, extras?: CompileExtras) => string[];
+  /** Remembers the Google Fonts stylesheets the project's classes name fonts from. */
+  addFontStylesheets: (projectId: string, urls: readonly string[]) => void;
 }
 
 function withoutSaveError(errors: Record<string, string>, projectId: string): Record<string, string> {
@@ -418,6 +434,60 @@ export const useProjectsStore = create<ProjectsState>()(
           pending: withoutPending(state.pending, [project.id]),
           saveError: withoutSaveError(state.saveError, project.id),
         })),
+      upsertUiuxScreens: (projectId, screens, uiuxShell) => {
+        const project = get().projects.find((p) => p.id === projectId);
+        const nextShell = uiuxShell?.trim() || undefined;
+        if (!project || (screens.length === 0 && !nextShell)) return [];
+        const elements = [...project.elements];
+        const applied: ScreenElement[] = [];
+        for (const s of screens) {
+          const name = sanitizeScreenName(s.name, "Screen");
+          const route = s.route.trim().startsWith("/") ? s.route.trim() : routeFor(name);
+          const idx = elements.findIndex(
+            (e): e is ScreenElement =>
+              e.kind === "screen" &&
+              (e.route.toLowerCase() === route.toLowerCase() || e.name.toLowerCase() === name.toLowerCase()),
+          );
+          if (idx >= 0) {
+            const prev = elements[idx] as ScreenElement;
+            const updated: ScreenElement = { ...prev, name, route, html: s.html, shell: s.shell };
+            elements[idx] = updated;
+            applied.push(updated);
+          } else {
+            const created: ScreenElement = {
+              ...newScreen(createId(), name),
+              route,
+              html: s.html,
+              ...(s.shell ? { shell: s.shell } : {}),
+            };
+            elements.push(created);
+            applied.push(created);
+          }
+        }
+        set((state) =>
+          edit(state, projectId, (p) => ({
+            ...p,
+            elements,
+            ...(nextShell ? { uiuxShell: nextShell } : {}),
+          })),
+        );
+        return applied;
+      },
+      setUiuxShell: (projectId, uiuxShell) =>
+        set((state) => edit(state, projectId, (p) => ({ ...p, uiuxShell }))),
+      applyFrontendModel: (projectId, spec, extras) => {
+        const project = get().projects.find((p) => p.id === projectId);
+        if (!project) return [];
+        const { elements, problems } = compileFrontendModel(spec, project, extras);
+        set((state) => edit(state, projectId, (p) => ({ ...p, elements })));
+        return problems;
+      },
+      addFontStylesheets: (projectId, urls) => {
+        if (urls.length === 0) return;
+        set((state) =>
+          edit(state, projectId, (p) => ({ ...p, fontStylesheets: [...new Set([...(p.fontStylesheets ?? []), ...urls])].slice(0, 4) })),
+        );
+      },
       renameElement: (projectId, elementId, name) =>
         set((state) =>
           edit(state, projectId, (p) => ({

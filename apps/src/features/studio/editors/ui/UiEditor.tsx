@@ -28,10 +28,10 @@ function writeProtoVar(projectId: string, kind: "clientVariable" | "sessionVaria
     // Ignore storage quota/privacy errors in preview.
   }
 }
-import { defaultOf, runFlow } from "@/domain/run";
+import { defaultOf, runFlow, startingValue } from "@/domain/run";
 import { structuresFor } from "@/domain/service-imports";
 import { VIEWPORTS } from "@/domain/ui-styles";
-import { WIDGET_DEFS, classesOf, codeClasses, findWidget, patchWidget, widgetPath } from "@/domain/widgets";
+import { WIDGET_DEFS, classesOf, findWidget, patchWidget, widgetPath } from "@/domain/widgets";
 import { tailwindTheme } from "@/lib/tailwind-theme";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
@@ -40,7 +40,6 @@ import { EditableTitle } from "../EditableTitle";
 import { BlockInserter } from "./BlockInserter";
 import { WidgetPreview } from "./WidgetPreview";
 import { useWidgetActions } from "./use-widget-actions";
-import { useWidgetTailwind } from "./use-widget-tailwind";
 
 /**
  * A screen or a block: in Edit mode, a WYSIWYG canvas with floating Figma/WordPress controls and a bottom
@@ -59,9 +58,10 @@ export function UiEditor({ project: own, element }: { project: Project; element:
   const setTreePanel = useStudioStore((state) => state.setTreePanel);
   const updateElement = useProjectsStore((state) => state.updateElement);
   const actions = useWidgetActions(project, element);
-  useWidgetTailwind(codeClasses(project, tailwindTheme));
 
   const [mode, setMode] = useState<"edit" | "preview">("edit");
+  // A Frontend project is previewed as the real app, which 1-Click Publish builds and starts; Studio has no preview of its own for it.
+  const runsAsApp = project.kind === "frontend";
   const [inserterOpen, setInserterOpen] = useState(false);
   const [insertionPoint, setInsertionPoint] = useState<{ parentId: string | null; index: number }>({ parentId: null, index: element.widgets.length });
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
@@ -91,7 +91,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
       if (el.kind === "clientVariable" || el.kind === "sessionVariable") {
         const variable = el as VariableElement;
         const stored = readProtoVar(project.id, variable.kind as "clientVariable" | "sessionVariable", variable.id);
-        next.set(variable.id, stored !== undefined ? stored : defaultOf(variable, structures));
+        next.set(variable.id, stored !== undefined ? stored : startingValue(variable, structures));
       }
     }
     protoStateRef.current = next;
@@ -370,24 +370,28 @@ export function UiEditor({ project: own, element }: { project: Project; element:
               <Type className="size-3.5" /> Edit text
             </Button>
           )}
-          <Button type="button" variant={mode === "edit" ? "secondary" : "ghost"} size="xs" aria-pressed={mode === "edit"} onClick={() => setMode("edit")}>
-            <Pencil className="size-3.5" /> Edit
-          </Button>
-          <Button
-            type="button"
-            variant={mode === "preview" ? "secondary" : "ghost"}
-            size="xs"
-            aria-pressed={mode === "preview"}
-            title={hasLiveBackend ? "Interactive Preview (Live Backend)" : "Interactive Preview"}
-            onClick={() => {
-              setEditingTextId(null);
-              setInserterOpen(false);
-              setMode("preview");
-              startPrototype(element);
-            }}
-          >
-            <Eye className="size-3.5" /> Preview
-          </Button>
+          {!runsAsApp && (
+            <>
+              <Button type="button" variant={mode === "edit" ? "secondary" : "ghost"} size="xs" aria-pressed={mode === "edit"} onClick={() => setMode("edit")}>
+                <Pencil className="size-3.5" /> Edit
+              </Button>
+              <Button
+                type="button"
+                variant={mode === "preview" ? "secondary" : "ghost"}
+                size="xs"
+                aria-pressed={mode === "preview"}
+                title={hasLiveBackend ? "Interactive Preview (Live Backend)" : "Interactive Preview"}
+                onClick={() => {
+                  setEditingTextId(null);
+                  setInserterOpen(false);
+                  setMode("preview");
+                  startPrototype(element);
+                }}
+              >
+                <Eye className="size-3.5" /> Preview
+              </Button>
+            </>
+          )}
           {mode === "preview" && (
             <>
               {protoHistory.length > 0 && (
@@ -406,7 +410,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
               </Button>
             </>
           )}
-          {project.kind !== "uiux" && (
+          {project.kind !== "uiux" && !runsAsApp && (
             <Button type="button" variant="outline" size="xs" onClick={() => (running ? stopRun() : void startRun(project, element))}>
               {running ? <Square className="size-3.5" /> : <Play className="size-3.5" />} {running ? "Stop" : "Run"}
             </Button>

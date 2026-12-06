@@ -75,6 +75,56 @@ export async function installToolchainApi(
   }
 }
 
+export interface RenderVideoOptions {
+  width: number;
+  height: number;
+  fps: number;
+  durationS: number;
+}
+
+export type RenderVideoResult =
+  | { ok: true; blob: Blob; filename: string }
+  | { ok: false; code: "toolchain_not_installed" | "error"; message: string };
+
+export async function renderScreenVideo(
+  projectId: string,
+  screenId: string,
+  options: RenderVideoOptions,
+): Promise<RenderVideoResult> {
+  try {
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(projectId)}/screens/${encodeURIComponent(screenId)}/render-video`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(options),
+      },
+    );
+    if (res.status === 409) {
+      return {
+        ok: false,
+        code: "toolchain_not_installed",
+        message: "The Video Renderer toolchain is not installed yet.",
+      };
+    }
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+      return {
+        ok: false,
+        code: "error",
+        message: err.message || err.error || "Failed to render video.",
+      };
+    }
+    const disp = res.headers.get("Content-Disposition") || "";
+    const match = disp.match(/filename="([^"]+)"/);
+    const filename = match?.[1] || "screen.mp4";
+    const blob = await res.blob();
+    return { ok: true, blob, filename };
+  } catch {
+    return { ok: false, code: "error", message: "Video render request failed." };
+  }
+}
+
 export async function runCodegenApi(projectId: string): Promise<CodegenRunResult> {
   try {
     const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/codegen`, {

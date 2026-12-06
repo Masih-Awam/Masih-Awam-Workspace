@@ -24,6 +24,7 @@ import {
   type CodegenArtifact,
 } from "@/adapters/codegen-api";
 import {
+  appAddress,
   getRuntimeStatusApi,
   startRuntimeApi,
   stopRuntimeApi,
@@ -341,7 +342,7 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
             )}
             {(project.kind === "frontend" || project.kind === "uiux") && runtime?.running && runtime.proxyUrl && (
               <Button type="button" variant="outline" size="xs" asChild>
-                <a href={`${runtime.proxyUrl}/`} target="_blank" rel="noreferrer">
+                <a href={appAddress(runtime)} target="_blank" rel="noreferrer">
                   <ExternalLink className="size-3.5" /> Open App
                 </a>
               </Button>
@@ -397,7 +398,7 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
       {showLogs && runtime && (
         <div className="rounded-md border bg-muted/40 p-2">
           <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
-            <span className="font-mono">Proxy: {runtime.proxyUrl || `/api/runtime/${project.id}`}</span>
+            <span className="font-mono">{runtime.stack === "react" ? appAddress(runtime) : `Proxy: ${runtime.proxyUrl || `/api/runtime/${project.id}`}`}</span>
             {runtime.running && <span className="font-mono">127.0.0.1:{runtime.port}</span>}
           </div>
           <pre className="max-h-28 overflow-auto font-mono text-[11px] leading-relaxed text-foreground/85">

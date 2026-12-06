@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTailwind, withPrefix } from "../../src/lib/tailwind-runtime";
+import { buildIframeTailwind, buildTailwind, withPrefix } from "../../src/lib/tailwind-runtime";
 
 describe("the Tailwind engine for widgets", () => {
   it("names every class for the widgets, variants included, and ignores extra spaces", () => {
@@ -17,5 +17,14 @@ describe("the Tailwind engine for widgets", () => {
     // Nothing is written under a name the studio's own CSS uses.
     expect(css).not.toMatch(/(^|[^:\\a-z-])\.inline-flex/);
     expect(css).not.toMatch(/--color-blue-600/);
+  });
+
+  it("builds unprefixed CSS with Tailwind preflight for the isolated iframe canvas", async () => {
+    const css = await buildIframeTailwind(["inline-flex", "bg-blue-600", "md:p-4"]);
+    expect(css).toContain(".inline-flex");
+    expect(css).toContain(".bg-blue-600");
+    expect(css).toContain("@media (width >= 48rem)");
+    // Includes preflight reset rules (e.g. box-sizing / margin reset).
+    expect(css).toContain("box-sizing: border-box");
   });
 });

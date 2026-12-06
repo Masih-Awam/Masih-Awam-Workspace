@@ -54,7 +54,7 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [toolchains, setToolchains] = useState<ToolchainItem[]>([]);
-  const [installingToolchain, setInstallingToolchain] = useState(false);
+  const [installingStack, setInstallingStack] = useState<string | null>(null);
   const [toolchainError, setToolchainError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -63,18 +63,18 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
   }, []);
 
   const nodeToolchain = toolchains.find((t) => t.stack === "nodejs");
-  const installNodeToolchain = async () => {
-    setInstallingToolchain(true);
+  const installToolchain = async (stack: string) => {
+    setInstallingStack(stack);
     setToolchainError(null);
-    const res = await installToolchainApi("nodejs");
-    setInstallingToolchain(false);
+    const res = await installToolchainApi(stack);
+    setInstallingStack(null);
     if (!res.ok) {
       setToolchainError(res.message);
       return;
     }
     setToolchains((prev) =>
-      prev.some((t) => t.stack === "nodejs")
-        ? prev.map((t) => (t.stack === "nodejs" ? res.item : t))
+      prev.some((t) => t.stack === stack)
+        ? prev.map((t) => (t.stack === stack ? res.item : t))
         : [...prev, res.item],
     );
   };
@@ -154,25 +154,30 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
             entityId: entity.id,
           }))
         : undefined;
-      const err = await onCreate(
-        {
-          name,
-          description,
-          kind,
-          stackId: chosenStackId,
-          frameworkId,
-          colorId,
-          logo,
-          database: hasDatabase && !useExistingDb ? database : undefined,
-          redis: (kind === "backend" || kind === "fullstack") && redisEnabled
-            ? { enabled: true, host: "redis", port: 6379 }
-            : undefined,
-          imports,
-        },
-        useExistingDb ? "" : dbPassword,
-      );
-      setCreating(false);
-      if (err) setCreateError(err);
+      try {
+        const err = await onCreate(
+          {
+            name,
+            description,
+            kind,
+            stackId: chosenStackId,
+            frameworkId,
+            colorId,
+            logo,
+            database: hasDatabase && !useExistingDb ? database : undefined,
+            redis: (kind === "backend" || kind === "fullstack") && redisEnabled
+              ? { enabled: true, host: "redis", port: 6379 }
+              : undefined,
+            imports,
+          },
+          useExistingDb ? "" : dbPassword,
+        );
+        if (err) setCreateError(err);
+      } catch (error) {
+        setCreateError(error instanceof Error ? error.message : "Failed to create project.");
+      } finally {
+        setCreating(false);
+      }
     }
   };
 
@@ -291,9 +296,9 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
             </div>
             {(!nodeToolchain?.installed ||
               (nodeToolchain.bundled && nodeToolchain.installed !== nodeToolchain.bundled)) && (
-              <Button type="button" size="xs" variant="outline" disabled={installingToolchain} onClick={() => void installNodeToolchain()}>
-                {installingToolchain && <Loader2 className="size-3.5 animate-spin" />}
-                {installingToolchain
+              <Button type="button" size="xs" variant="outline" disabled={installingStack !== null} onClick={() => void installToolchain("nodejs")}>
+                {installingStack === "nodejs" && <Loader2 className="size-3.5 animate-spin" />}
+                {installingStack === "nodejs"
                   ? nodeToolchain?.installed
                     ? "Updating..."
                     : "Installing..."
@@ -399,6 +404,51 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
                 ))}
               </div>
             </div>
+            {kind === "uiux" && toolchains.length > 0 && (
+              <div className="grid gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium">Optional Sandbox Tools</span>
+                  <span className="text-[11px] text-muted-foreground">Install only when needed</span>
+                </div>
+                <div className="grid gap-2">
+                  {toolchains.map((tc) => {
+                    const installed = Boolean(tc.installed);
+                    const needsUpdate = installed && Boolean(tc.bundled) && tc.installed !== tc.bundled;
+                    const isBusy = installingStack === tc.stack;
+                    return (
+                      <div key={tc.stack} className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {installed ? (
+                            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
+                          ) : (
+                            <Wrench className="size-3.5 shrink-0 text-muted-foreground" />
+                          )}
+                          <span>{tc.name}</span>
+                          {installed && (
+                            <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                              {needsUpdate ? `v${tc.installed} → ${tc.bundled}` : `v${tc.installed}`}
+                            </span>
+                          )}
+                        </div>
+                        {(!installed || needsUpdate) && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={installingStack !== null}
+                            onClick={() => void installToolchain(tc.stack)}
+                          >
+                            {isBusy && <Loader2 className="size-3 animate-spin" />}
+                            {isBusy ? (needsUpdate ? "Updating..." : "Installing...") : needsUpdate ? "Update" : "Install"}
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                {toolchainError && <span className="text-destructive">{toolchainError}</span>}
+              </div>
+            )}
           </div>
         )}
 

@@ -1,3 +1,4 @@
+import { runCodegenApi } from "@/adapters/codegen-api";
 export interface RuntimeStatus {
   projectId: string;
   stack: string;
@@ -7,6 +8,54 @@ export interface RuntimeStatus {
   startedAt?: string;
   error?: string;
   logs?: string[];
+}
+
+/**
+ * Where a running project is opened. A React app has a port of its own, so it is a page of its own origin; anything else
+ * (a UI/UX prototype, a backend) is reached through the workspace.
+ */
+export function appAddress(status: Pick<RuntimeStatus, "stack" | "port" | "proxyUrl" | "projectId">): string {
+  if (status.stack === "react" && status.port > 0) return `${window.location.protocol}//${window.location.hostname}:${status.port}/`;
+  return `${status.proxyUrl ?? `/api/runtime/${status.projectId}`}/`;
+}
+
+/** Opens a published app in a new tab, starting it first if it is not running (after the sandbox restarted, say). */
+export async function viewAppApi(projectId: string): Promise<{ ok: true } | { ok: false; message: string; url?: string }> {
+  // The tab opens while the click still counts, so the browser does not block it.
+  const tab = window.open("about:blank", "_blank");
+  if (tab) {
+    try {
+      tab.document.title = "Starting app...";
+      if (tab.document.body && tab.document.body.childElementCount === 0) {
+        const msg = tab.document.createElement("p");
+        msg.textContent = "Starting app, please wait...";
+        msg.style.cssText = "font-family:system-ui,sans-serif;padding:24px;color:#52525b;";
+        tab.document.body.appendChild(msg);
+      }
+    } catch {
+      // Ignore cross-origin restrictions on blank window if any.
+    }
+  }
+  let status = await getRuntimeStatusApi(projectId);
+  if (!status?.running) {
+    const started = await startRuntimeApi(projectId);
+    if (!started.ok) {
+      tab?.close();
+      return { ok: false, message: started.message };
+    }
+    status = started.status;
+  }
+  if (!status.running) {
+    tab?.close();
+    return { ok: false, message: status.error || "The app did not start." };
+  }
+  const url = appAddress(status);
+  if (!tab || tab.closed) {
+    return { ok: false, message: "Popup blocked by browser.", url };
+  }
+  tab.opener = null;
+  tab.location.href = url;
+  return { ok: true };
 }
 
 export async function getRuntimeStatusApi(projectId: string): Promise<RuntimeStatus | null> {
@@ -45,6 +94,30 @@ export async function startRuntimeApi(projectId: string): Promise<{ ok: true; st
   } catch {
     return { ok: false, message: "Could not reach workspace server." };
   }
+}
+
+/**
+ * Runs a project as the real app: saves it, generates and builds its code, starts its server, and gives the address.
+ * Nothing here is a preview inside Studio, so the page runs without Studio's limits.
+ */
+export async function runAppApi(
+  projectId: string,
+  saveFirst: () => Promise<{ ok: boolean; message?: string }>,
+): Promise<{ ok: true; url: string } | { ok: false; message: string; logs?: string[] }> {
+  const saved = await saveFirst();
+  if (!saved.ok) return { ok: false, message: saved.message || "Could not save the project." };
+  const built = await runCodegenApi(projectId);
+  if (!built.ok) return { ok: false, message: built.message };
+  if (!built.artifact.ok) {
+    const failed = built.artifact.steps?.find((step) => !step.ok);
+    return { ok: false, message: built.artifact.message || `The app did not build${failed ? `: ${failed.name} failed` : ""}.`, logs: failed?.output ? [failed.output] : undefined };
+  }
+  const started = await startRuntimeApi(projectId);
+  if (!started.ok) return { ok: false, message: started.message };
+  if (started.status.error || !started.status.running) {
+    return { ok: false, message: started.status.error || "The server did not start.", logs: started.status.logs };
+  }
+  return { ok: true, url: appAddress(started.status) };
 }
 
 export async function stopRuntimeApi(projectId: string): Promise<{ ok: true; status: RuntimeStatus } | { ok: false; message: string }> {

@@ -62,10 +62,13 @@ export function BottomPanel({ project, issues, publishLog, codegenTrigger = 0, o
     if (issue.nodeId) selectNode(issue.nodeId);
   };
 
+  const isUiux = project.kind === "uiux";
+  const activeBottomTab = isUiux && bottomTab === "tests" ? "truechange" : bottomTab;
+
   return (
     <section aria-label="Output" className="flex h-full min-h-0 flex-col">
       <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1">
-        <Tabs value={bottomTab} onValueChange={(value) => showBottom(value as BottomTab)}>
+        <Tabs value={activeBottomTab} onValueChange={(value) => showBottom(value as BottomTab)}>
           <TabsList className="h-7">
             <TabsTrigger value="truechange" className="text-xs">
               TrueChange
@@ -83,23 +86,25 @@ export function BottomPanel({ project, issues, publishLog, codegenTrigger = 0, o
             <TabsTrigger value="debugger" className="text-xs">
               Debugger
             </TabsTrigger>
-            <TabsTrigger value="tests" className="text-xs">
-              Tests
-              {testSuites.length > 0 && (
-                <span
-                  className={cn(
-                    "ml-1 rounded-full px-1.5 text-[10px] font-semibold",
-                    testRan
-                      ? testFailed > 0
-                        ? "bg-destructive text-white"
-                        : "bg-emerald-600 text-white"
-                      : "bg-muted text-muted-foreground",
-                  )}
-                >
-                  {testRan ? (testFailed > 0 ? `${testFailed} failed` : `${testPassed}/${testPassed}`) : testSuites.length}
-                </span>
-              )}
-            </TabsTrigger>
+            {!isUiux && (
+              <TabsTrigger value="tests" className="text-xs">
+                Tests
+                {testSuites.length > 0 && (
+                  <span
+                    className={cn(
+                      "ml-1 rounded-full px-1.5 text-[10px] font-semibold",
+                      testRan
+                        ? testFailed > 0
+                          ? "bg-destructive text-white"
+                          : "bg-emerald-600 text-white"
+                        : "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    {testRan ? (testFailed > 0 ? `${testFailed} failed` : `${testPassed}/${testPassed}`) : testSuites.length}
+                  </span>
+                )}
+              </TabsTrigger>
+            )}
             <TabsTrigger value="publish" className="text-xs">
               1-Click Publish
             </TabsTrigger>
@@ -114,12 +119,12 @@ export function BottomPanel({ project, issues, publishLog, codegenTrigger = 0, o
           {errors} error{errors === 1 ? "" : "s"}, {warnings} warning{warnings === 1 ? "" : "s"}
         </span>
         <div className="ml-auto flex items-center gap-1">
-          {bottomTab === "debugger" && debugLines.length > 0 && (
+          {activeBottomTab === "debugger" && debugLines.length > 0 && (
             <Button variant="ghost" size="xs" className="text-xs" disabled={debugRunning} onClick={clearDebug}>
               <Trash2 className="size-3.5" /> Clear
             </Button>
           )}
-          {bottomTab === "tests" && testRan && (
+          {!isUiux && activeBottomTab === "tests" && testRan && (
             <Button variant="ghost" size="xs" className="text-xs" disabled={runningTestIds.length > 0} onClick={clearTestResults}>
               <Trash2 className="size-3.5" /> Clear
             </Button>
@@ -134,7 +139,7 @@ export function BottomPanel({ project, issues, publishLog, codegenTrigger = 0, o
 
       {open && (
         <div className="min-h-0 flex-1 overflow-y-auto p-2 text-sm">
-          {bottomTab === "truechange" &&
+          {activeBottomTab === "truechange" &&
             (issues.length === 0 ? (
               <p className="flex items-center gap-2 p-1 text-muted-foreground">
                 <CircleCheck className="size-4 text-success" /> No errors or warnings.
@@ -160,11 +165,11 @@ export function BottomPanel({ project, issues, publishLog, codegenTrigger = 0, o
               </ul>
             ))}
 
-          {bottomTab === "debugger" && <DebuggerPanel project={project} showRun={embedded} />}
+          {activeBottomTab === "debugger" && <DebuggerPanel project={project} showRun={embedded} />}
 
-          {bottomTab === "tests" && <TestResultsPanel project={project} onGenerateCode={onGenerateCode} />}
+          {!isUiux && activeBottomTab === "tests" && <TestResultsPanel project={project} onGenerateCode={onGenerateCode} />}
 
-          {bottomTab === "publish" && (
+          {activeBottomTab === "publish" && (
             <CodegenPublishPanel
               project={project}
               publishLog={publishLog}
@@ -173,7 +178,7 @@ export function BottomPanel({ project, issues, publishLog, codegenTrigger = 0, o
             />
           )}
 
-          {bottomTab === "migrations" && project.database && <MigrationsPanel project={project} />}
+          {activeBottomTab === "migrations" && project.database && <MigrationsPanel project={project} />}
         </div>
       )}
     </section>

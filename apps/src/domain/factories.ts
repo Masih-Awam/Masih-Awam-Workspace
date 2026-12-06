@@ -77,6 +77,7 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
   block: newBlock,
   uiComponent: (id, name) => buildUiComponent(id, name, "button"),
   designTokens: buildDesignTokens,
+  asset: (id, name) => ({ id, name, kind: "asset", assetKind: "image", mimeType: "", fileName: "", url: "" }),
   timer: (id, name) => ({
     id,
     name,
