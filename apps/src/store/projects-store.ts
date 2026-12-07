@@ -15,6 +15,7 @@ import {
   type NewProjectInput,
 } from "@/domain/factories";
 import { type CompileExtras, compileFrontendModel, type ModelSpec } from "@/domain/frontend-model";
+import { type BackendModelSpec, compileBackendModel } from "@/domain/backend-model";
 import type { ElementKind, ModelElement, ScreenElement, TestSuiteElement } from "@/domain/model";
 import { createId } from "@/domain/ids";
 import { sanitizeScreenName } from "@/domain/assistant";
@@ -97,6 +98,8 @@ interface ProjectsState {
   setUiuxShell: (projectId: string, uiuxShell: string) => void;
   /** Builds a Frontend project's structures, variables, blocks, actions and screens from an assistant's model; returns what it could not build. */
   applyFrontendModel: (projectId: string, spec: ModelSpec, extras?: CompileExtras) => string[];
+  /** Builds a Backend project's entities, structures, roles, actions, services and timers from an assistant's model; returns what it could not build. */
+  applyBackendModel: (projectId: string, spec: BackendModelSpec) => string[];
   /** Remembers the Google Fonts stylesheets the project's classes name fonts from. */
   addFontStylesheets: (projectId: string, urls: readonly string[]) => void;
   /** Stores the linked UI/UX prototype's stylesheet CSS so generated React apps render 1:1. */
@@ -481,6 +484,13 @@ export const useProjectsStore = create<ProjectsState>()(
         const project = get().projects.find((p) => p.id === projectId);
         if (!project) return [];
         const { elements, folders, problems } = compileFrontendModel(spec, project, extras);
+        set((state) => edit(state, projectId, (p) => ({ ...p, elements, folders })));
+        return problems;
+      },
+      applyBackendModel: (projectId, spec) => {
+        const project = get().projects.find((p) => p.id === projectId);
+        if (!project) return [];
+        const { elements, folders, problems } = compileBackendModel(spec, project);
         set((state) => edit(state, projectId, (p) => ({ ...p, elements, folders })));
         return problems;
       },

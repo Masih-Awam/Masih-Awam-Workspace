@@ -23,6 +23,7 @@ export default tseslint.config(
         "warn",
         { allowConstantExport: true },
       ],
+      "max-lines": ["error", { max: 800, skipBlankLines: false, skipComments: false }],
     },
   }
 );

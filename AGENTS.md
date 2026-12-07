@@ -40,6 +40,7 @@ Before running any `git push`, ALL four gates below MUST pass cleanly with zero 
 2. **Zero Linter & TypeScript Warnings/Errors (`npm run lint` & `npm run build`)**: Run `npm run lint` (`--max-warnings 0`) and `npm run build` (`tsc -b && vite build`, or the project's equivalent typecheck and build command). Fix every warning and error before pushing.
 3. **Zero Unused Code, Files, Assets, or Dependencies**: Audit and delete any unused code, exports, imports, files, `public/` assets, legacy folders, or npm packages before pushing.
 4. **Zero OWASP Security Violations**: Perform a security review of all changed and existing code against **OWASP Top 10** risks before every push — verify zero XSS/injection sinks (`dangerouslySetInnerHTML`, `innerHTML`, `document.write`, `eval`, `new Function`, unvalidated `javascript:` URLs), zero hardcoded secrets/tokens/Molab URLs/API keys/credentials, safe external link attributes (`rel="noopener noreferrer"` with `target="_blank"`), strict input validation, and no broken access control or insecure data exposure. Fix every security finding before pushing.
+5. **Max File Length (800 Lines)**: Every source and test file MUST be **at most 800 lines** (physical line count, excluding lockfiles and binary assets). If a file approaches or exceeds 800 lines, split it into cohesive modules by responsibility. Enforced via ESLint `max-lines` (`max: 800, skipBlankLines: false, skipComments: false`) in TS/TSX and line-count gate in Go.
 
 ## 4. Mandatory Code Architecture
 

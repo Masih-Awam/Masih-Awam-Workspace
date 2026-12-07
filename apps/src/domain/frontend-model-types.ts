@@ -1,0 +1,233 @@
+import type { ProjectFolder } from "./folders";
+import type {
+  AssetElement,
+  LifecycleEvent,
+  ModelElement,
+  Widget,
+  WidgetType } from "./model";
+
+/**
+ * The model an assistant writes for a Frontend project, in names instead of ids: structures, client variables (kept in
+ * the browser until there is a backend), reusable blocks, client actions, and screens that use them. `compileFrontendModel`
+ * turns it into the project's own elements, so what the assistant writes is checked by the same rules as what a person builds.
+ */
+export interface ModelSpec {
+  structures?: { name: string; folder?: string; fields: { name: string; type: string }[] }[];
+  variables?: { name: string; type: string; value?: unknown }[];
+  blocks?: BlockSpec[];
+  actions?: ActionSpec[];
+  screens?: ScreenSpec[];
+}
+
+export interface FieldSpec {
+  name: string;
+  type: string;
+}
+
+export interface ActionSpec {
+  name: string;
+  /** The screen or block this action belongs to, by name. Empty for a shared one. */
+  owner?: string;
+  folder?: string;
+  inputs?: FieldSpec[];
+  locals?: FieldSpec[];
+  steps: StepSpec[];
+}
+
+export type StepSpec =
+  | { assign: { to: string; value: string }[] }
+  | { if: string; then: StepSpec[]; else?: StepSpec[] }
+  | { navigate: string }
+  | { feedback: string; kind?: "success" | "error" | "info" | "warning" }
+  | { run: string }
+  | { trigger: string };
+
+export interface WidgetSpec {
+  type: WidgetType | "block";
+  name?: string;
+  classes?: string;
+  props?: Record<string, string>;
+  children?: WidgetSpec[];
+  /** The client action a button runs, by name. */
+  onClick?: string;
+  /** For a form: the action that runs on submit, by name. */
+  onSubmit?: string;
+  /** For a dialog: the action that runs on close, by name. */
+  onClose?: string;
+  /** For a link: the route of the screen it goes to. */
+  to?: string;
+  /** For a use of a block: its name, what it is given by input name, and what runs for each of its events by event name. */
+  block?: string;
+  in?: Record<string, string>;
+  on?: Record<string, string>;
+}
+
+export interface BlockSpec {
+  name: string;
+  folder?: string;
+  inputs?: FieldSpec[];
+  locals?: FieldSpec[];
+  events?: { name: string }[];
+  widgets?: WidgetSpec[];
+  /** Targeted edits or replacements on existing block widgets by `widgetId`. */
+  patches?: WidgetPatchSpec[];
+  handlers?: Partial<Record<LifecycleEvent, string>>;
+  actions?: ActionSpec[];
+}
+
+export interface WidgetPatchSpec {
+  /** Target widget id (`data-widget-id` from UI Forensic Annotations). */
+  widgetId: string;
+  /** Replace the widget's full class string. */
+  classes?: string;
+  /** Space-separated classes to add (deduplicated). */
+  addClasses?: string;
+  /** Space-separated classes to remove. */
+  removeClasses?: string;
+  /** Partial props to merge into the widget's existing props. */
+  props?: Record<string, string>;
+  /** Replace this entire widget node with a newly compiled widget (e.g. a reusable `block` or updated container). */
+  replaceWith?: WidgetSpec;
+}
+
+export interface ScreenSpec {
+  name: string;
+  route?: string;
+  folder?: string;
+  /** The route of the linked UI/UX screen this one is: Workspace translates that prototype screen as it is, so it is not written out. */
+  from?: string;
+  /** Which Client Action each button of that prototype screen runs, by the button's words: [{"text":"Buat PO","action":"BuatPO"}]. */
+  bind?: { text: string; action: string }[];
+  /** Static text numbers/labels on the prototype screen to replace with reactive expressions: [{"text":"24","expr":"Length(Items)"}]. */
+  values?: { text: string; expr: string }[];
+  /** Sample rows on the prototype screen to convert into reactive List widgets. */
+  lists?: { itemText: string; source: string; fields: { text: string; expr: string }[] }[];
+  /** Dialogs on the prototype screen to bind to open expressions and close actions. */
+  dialogs?: { title?: string; open: string; onClose?: string }[];
+  inputs?: FieldSpec[];
+  locals?: FieldSpec[];
+  handlers?: Partial<Record<LifecycleEvent, string>>;
+  widgets?: WidgetSpec[];
+  /** Targeted edits or replacements on existing widgets by `widgetId` (`data-widget-id`). */
+  patches?: WidgetPatchSpec[];
+  actions?: ActionSpec[];
+}
+
+/** What compiling needs from outside the model: the widgets of the prototype screens a model points at, by their route. */
+export interface CompileExtras {
+  prototypeWidgets?: ReadonlyMap<string, readonly Widget[]>;
+  prototypeAssets?: readonly AssetElement[];
+}
+
+export const BASIC = new Set(["text", "integer", "longInteger", "decimal", "currency", "boolean", "date", "time", "dateTime", "email", "phoneNumber"]);
+export const WIDGETS = new Set<string>(["container", "form", "text", "expression", "button", "link", "input", "image", "icon", "dialog", "list", "if", "block"]);
+
+/** A name as the model may write it: `metric-card`, `MetricCard` and `Metric Card` are the same name. */
+export const nameKey = (name: string | undefined): string => String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+export class Names<T extends { id: string; name: string }> {
+  private readonly byName = new Map<string, T>();
+  constructor(items: readonly T[] = []) {
+    items.forEach((item) => this.byName.set(nameKey(item.name), item));
+  }
+  get(name: string | undefined): T | undefined {
+    return name ? this.byName.get(nameKey(name)) : undefined;
+  }
+  put(item: T): T {
+    this.byName.set(nameKey(item.name), item);
+    return item;
+  }
+  all(): T[] {
+    return [...this.byName.values()];
+  }
+}
+
+export interface CompileResult {
+  elements: ModelElement[];
+  folders: ProjectFolder[];
+  /** What could not be built, in plain words, for the assistant to correct. */
+  problems: string[];
+}
+
+export const identifier = (name: string | undefined): string => String(name ?? "").replace(/[^A-Za-z0-9_]+/g, "") || "Item";
+export const uniq = <T,>(items: readonly T[], key: (item: T) => string): T[] => [...new Map(items.map((i) => [key(i).toLowerCase(), i])).values()];
+
+/** Builds the elements a model describes and puts them into a project's elements, replacing the ones of the same name. */
+const LISTS = new Set(["structures", "variables", "blocks", "actions", "screens", "widgets", "patches", "children", "steps", "then", "else", "assign", "fields", "inputs", "locals", "events"]);
+const TYPED = new Set(["fields", "inputs", "locals"]);
+
+/** A model written with a map where a list belongs (`"fields": {"name": "text"}`) or a list left out reads as the list it means. */
+export function normalizeModel(value: unknown, key = ""): unknown {
+  // Mock rows and expressions are the author's own data: a field there called "events" is not a list of events.
+  if (key === "value" || key === "props" || key === "in" || key === "on") return value;
+  if (Array.isArray(value)) {
+    return value.map((v) => {
+      if (typeof v === "string") {
+        if (key === "events") return { name: v };
+        if (TYPED.has(key) && v.includes(":")) {
+          const idx = v.indexOf(":");
+          return { name: v.slice(0, idx).trim(), type: v.slice(idx + 1).trim() };
+        }
+      }
+      return normalizeModel(v);
+    });
+  }
+  if (value && typeof value === "object") {
+    const object = value as Record<string, unknown>;
+    if (LISTS.has(key)) {
+      const entries = Object.entries(object);
+      return entries.map(([name, v]) => (TYPED.has(key) && typeof v === "string" ? { name, type: v } : normalizeModel(v && typeof v === "object" ? { name, ...(v as object) } : v)));
+    }
+    return Object.fromEntries(Object.entries(object).map(([k, v]) => [k, normalizeModel(v, k)]));
+  }
+  return LISTS.has(key) ? [] : value;
+}
+
+export function hoistTopLevelPatches(rawInput: ModelSpec): ModelSpec {
+  const rawRecord = rawInput as unknown as Record<string, unknown>;
+  const topPatches = rawRecord?.patches;
+  if (!topPatches || typeof topPatches !== "object") return rawInput;
+
+  const rest = { ...rawRecord };
+  delete rest.patches;
+  const screens: ScreenSpec[] = Array.isArray(rawInput.screens)
+    ? rawInput.screens.map((s) => ({ ...s, ...(s.patches ? { patches: [...s.patches] } : {}) }))
+    : [];
+
+  const attach = (screenName: string | undefined, list: WidgetPatchSpec[]) => {
+    if (!screenName || list.length === 0) return;
+    const target = screens.find((s) => nameKey(s.name) === nameKey(screenName));
+    if (target) target.patches = [...(target.patches ?? []), ...list];
+    else screens.push({ name: screenName, patches: list });
+  };
+
+  if (Array.isArray(topPatches)) {
+    const flat: WidgetPatchSpec[] = [];
+    for (const item of topPatches) {
+      if (!item || typeof item !== "object") continue;
+      const obj = item as Record<string, unknown>;
+      if (Array.isArray(obj.patches)) {
+        attach(typeof obj.name === "string" ? obj.name : typeof obj.screen === "string" ? obj.screen : undefined, obj.patches as WidgetPatchSpec[]);
+      } else if (typeof obj.widgetId === "string") {
+        flat.push(item as WidgetPatchSpec);
+      }
+    }
+    if (flat.length > 0 && screens.length === 1) attach(screens[0]!.name, flat);
+  } else {
+    const obj = topPatches as Record<string, unknown>;
+    if (Array.isArray(obj.patches)) {
+      const targetName =
+        typeof obj.name === "string"
+          ? obj.name
+          : typeof obj.screen === "string"
+            ? obj.screen
+            : screens.length === 1
+              ? screens[0]!.name
+              : undefined;
+      attach(targetName, obj.patches as WidgetPatchSpec[]);
+    }
+  }
+
+  return { ...(rest as ModelSpec), screens };
+}
+

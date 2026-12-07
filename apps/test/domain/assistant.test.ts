@@ -178,7 +178,10 @@ describe("planner", () => {
   });
 
   it("exports the written phases as Markdown", () => {
-    expect(specMarkdown("Shop", spec({ phase: "design", requirements: " R \n" }))).toBe("# Shop\n\n## Requirements\n\nR\n");
+    expect(specMarkdown("Shop", spec({ phase: "done", requirements: " R \n" }))).toBe("# Shop\n\nR\n");
+    expect(specMarkdown("Shop", spec({ phase: "done", requirements: " R ", design: " D " }))).toBe(
+      "# Shop\n\n## Requirements\n\nR\n\n## Design\n\nD\n",
+    );
   });
 
   it("shows replies without the spec markers", () => {

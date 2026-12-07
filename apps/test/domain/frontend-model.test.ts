@@ -602,5 +602,94 @@ describe("a model written with maps where lists belong", () => {
     const landingAfter = second.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === "LandingPage")!;
     expect(landingAfter.widgets[0]!.children[0]!.type).toBe("blockInstance");
   });
+
+  it("resolves dialog props.onClose to action ID inside blocks and via widget patches", () => {
+    const project = createProject({ name: "Opname", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const first = compileFrontendModel(
+      {
+        structures: [{ name: "DlgState", fields: [{ name: "open", type: "boolean" }] }],
+        variables: [{ name: "Dlg", type: "DlgState", value: { open: false } }],
+        actions: [{ name: "CloseDlg", steps: [{ assign: [{ to: "Dlg.open", value: "false" }] }] }],
+        blocks: [
+          {
+            name: "ConfirmDialog",
+            actions: [{ name: "ConfirmNo", steps: [{ feedback: '"cancelled"' }] }],
+            widgets: [
+              {
+                type: "dialog",
+                name: "ConfirmDialog",
+                props: { open: "true", title: "Confirm", onClose: "ConfirmNo" },
+                children: [],
+              },
+            ],
+          },
+        ],
+        screens: [
+          {
+            name: "Tinjauan",
+            route: "/tinjauan",
+            widgets: [
+              { type: "dialog", name: "ReviewDlg", props: { open: "Dlg.open", title: "Review" }, children: [] },
+            ],
+          },
+        ],
+      },
+      project,
+    );
+    expect(first.problems).toEqual([]);
+    expect(validateProject({ ...project, elements: first.elements, folders: first.folders })).toEqual([]);
+    const confirmBlock = first.elements.find((e): e is BlockElement => e.kind === "block" && e.name === "ConfirmDialog")!;
+    const confirmNo = first.elements.find((e) => e.kind === "clientAction" && e.name === "ConfirmNo")!;
+    expect(confirmBlock.widgets[0]!.props.onClose).toBe(confirmNo.id);
+
+    const tinjauan = first.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === "Tinjauan")!;
+    const dlgId = tinjauan.widgets[0]!.id;
+    const second = compileFrontendModel(
+      {
+        screens: [{ name: "Tinjauan", patches: [{ widgetId: dlgId, props: { onClose: "CloseDlg" } }] }],
+      },
+      { ...project, elements: first.elements, folders: first.folders },
+    );
+    expect(second.problems).toEqual([]);
+    expect(validateProject({ ...project, elements: second.elements, folders: second.folders })).toEqual([]);
+    const closeDlg = second.elements.find((e) => e.kind === "clientAction" && e.name === "CloseDlg")!;
+    const tinjauanAfter = second.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === "Tinjauan")!;
+    expect(tinjauanAfter.widgets[0]!.props.onClose).toBe(closeDlg.id);
+  });
+
+  it("supports surgical patches on existing blocks without rewriting widgets or wiping inputs/events", () => {
+    const project = createProject({ name: "Opname", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const first = compileFrontendModel(
+      {
+        structures: [{ name: "Dlg", fields: [{ name: "open", type: "boolean" }] }],
+        blocks: [
+          {
+            name: "ConfirmDialog",
+            inputs: [{ name: "dlg", type: "Dlg" }],
+            events: [{ name: "Confirm" }, { name: "Cancel" }],
+            actions: [{ name: "ConfirmNo", steps: [{ trigger: "Cancel" }] }],
+            widgets: [{ type: "dialog", name: "ConfirmDialog", props: { open: "dlg.open", title: "Confirm" }, children: [] }],
+          },
+        ],
+      },
+      project,
+    );
+    const blockBefore = first.elements.find((e): e is BlockElement => e.kind === "block" && e.name === "ConfirmDialog")!;
+    const dlgWidgetId = blockBefore.widgets[0]!.id;
+
+    const second = compileFrontendModel(
+      {
+        blocks: [{ name: "ConfirmDialog", patches: [{ widgetId: dlgWidgetId, props: { onClose: "ConfirmNo" } }] }],
+      },
+      { ...project, elements: first.elements, folders: first.folders },
+    );
+    expect(second.problems).toEqual([]);
+    expect(validateProject({ ...project, elements: second.elements, folders: second.folders })).toEqual([]);
+    const blockAfter = second.elements.find((e): e is BlockElement => e.kind === "block" && e.name === "ConfirmDialog")!;
+    const confirmNo = second.elements.find((e) => e.kind === "clientAction" && e.name === "ConfirmNo")!;
+    expect(blockAfter.inputs).toHaveLength(1);
+    expect(blockAfter.events).toHaveLength(2);
+    expect(blockAfter.widgets[0]!.props.onClose).toBe(confirmNo.id);
+  });
 });
 

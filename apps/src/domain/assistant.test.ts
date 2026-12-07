@@ -34,6 +34,15 @@ describe("assistant planner helpers", () => {
       },
     ]);
 
+    expect(parseSpecBlocks('<spec phase="plan">\n# Unified Plan\n\n- Step 1\n</spec>')).toEqual([
+      {
+        phase: "requirements",
+        content: "# Unified Plan\n\n- Step 1",
+        heading: "Unified Plan",
+        lineCount: 3,
+      },
+    ]);
+
     expect(displayTextForChat(reply)).toBe("I drafted the requirements below.\n\n\n\nPlease review.");
   });
 

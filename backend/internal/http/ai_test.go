@@ -492,6 +492,26 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 		t.Fatalf("a project with screens sends them, not an outline: %v", snapshot)
 	}
 
+	// Widget-based Frontend projects have screens without HTML, so snapshotFor builds a compact outline skipping uiComponent/designTokens bloat.
+	seedProject(t, e, "fe1", "frontend", `{"elements":[
+		{"id":"ui1","kind":"uiComponent","name":"HugeNoise","html":"`+strings.Repeat("x", 30000)+`"},
+		{"id":"st1","kind":"structure","name":"DlgState","attributes":[{"name":"open","dataType":"boolean"}]},
+		{"id":"b1","kind":"block","name":"ConfirmDialog","inputs":[{"name":"dlg","dataType":"structure","refStructureId":"st1"}],"events":[{"name":"Confirm"}],"widgets":[{"id":"d1","type":"dialog","name":"ConfirmDialog","props":{"onClose":"ConfirmNo"}}]},
+		{"id":"a1","kind":"clientAction","name":"CloseDlg"},
+		{"id":"s1","kind":"screen","name":"Opname","route":"/opname","widgets":[{"id":"w1","type":"container","children":[{"id":"btn1","type":"button","props":{"label":"Simpan"}}]}]}
+	]}`)
+	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Fix","mode":"chat","project_id":"fe1"}`, origin)
+	if body := readBody(r); r.StatusCode != 200 {
+		t.Fatalf("frontend snapshot message: %d %s", r.StatusCode, body)
+	}
+	f.mu.Lock()
+	feSnap, _ := f.lastChat["snapshot"].(map[string]any)
+	f.mu.Unlock()
+	sum, _ := feSnap["summary"].(string)
+	if !strings.Contains(sum, "ConfirmDialog") || !strings.Contains(sum, "DlgState") || !strings.Contains(sum, `"name":"Confirm"`) || !strings.Contains(sum, "CloseDlg") || !strings.Contains(sum, "Simpan") || strings.Contains(sum, "HugeNoise") {
+		t.Fatalf("frontend compact summary should resolve types/events and drop uiComponent noise: %s", sum)
+	}
+
 	// Greenfield planner: starts without an existing project.
 	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Plan a new HR app","mode":"planner"}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
@@ -552,6 +572,22 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 	refSnaps, _ := sent["reference_snapshots"].([]any)
 	if len(refIDs) != 1 || refIDs[0] != "db1" || len(refSnaps) != 1 || sent["project"] == nil {
 		t.Fatalf("reference payload: %v", sent)
+	}
+
+	// Backend project referencing a Frontend project receives the Frontend's structured summary (entities, actions, screens).
+	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Build API for FE","mode":"planner","project_id":"db1","reference_project_ids":["fe1"]}`, origin)
+	if body := readBody(r); r.StatusCode != 200 {
+		t.Fatalf("frontend reference snapshot: %d %s", r.StatusCode, body)
+	}
+	f.mu.Lock()
+	feRefSnaps, _ := f.lastChat["reference_snapshots"].([]any)
+	f.mu.Unlock()
+	if len(feRefSnaps) != 1 {
+		t.Fatalf("expected 1 fe reference snapshot: %v", feRefSnaps)
+	}
+	feRefSum, _ := feRefSnaps[0].(map[string]any)["summary"].(string)
+	if !strings.Contains(feRefSum, "DlgState") || !strings.Contains(feRefSum, "CloseDlg") || !strings.Contains(feRefSum, "Opname") {
+		t.Fatalf("frontend reference summary should include structures/actions/screens: %s", feRefSum)
 	}
 	if r := e.apiCall("POST", "/api/ai/messages", `{"content":"Connect UI to DB","mode":"chat","project_id":"cafe1","reference_project_ids":["missing-proj"]}`, origin); r.StatusCode != 404 {
 		t.Fatalf("missing reference project: want 404, got %d %s", r.StatusCode, readBody(r))

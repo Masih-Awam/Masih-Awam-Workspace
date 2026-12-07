@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"sort"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
@@ -25,9 +26,9 @@ const (
 	maxSnapshotScreens = 50
 	// maxSnapshotHTML caps the screens' HTML sent with one message (Nexus caps again what reaches the model).
 	maxSnapshotHTML = 60_000
-	// maxSnapshotSummary caps the outline of a project without screens.
-	maxSnapshotSummary = 16_000
-	maxRefSummary      = 6_000
+	// maxSnapshotSummary caps the outline of a project without HTML screens.
+	maxSnapshotSummary = 32_000
+	maxRefSummary      = 12_000
 	// A UI/UX prototype's first screens go along as a reference so the design tokens can be read.
 	maxRefDesignScreens = 8
 	maxRefScreenHTML    = 60_000
@@ -112,7 +113,11 @@ func referenceSnapshotFor(p *domain.Project) (*referenceSnapshot, error) {
 		}
 		out.Screens = append(out.Screens, screen)
 	}
-	if len(out.Screens) == 0 {
+	if p.Kind == "frontend" {
+		if sum := frontendSummaryFor(p.Data); sum != "" {
+			out.Summary = truncateUTF8(sum, maxRefSummary)
+		}
+	} else if len(out.Screens) == 0 {
 		var compact bytes.Buffer
 		if json.Compact(&compact, []byte(p.Data)) == nil {
 			out.Summary = truncateUTF8(compact.String(), maxRefSummary)
@@ -160,9 +165,13 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 		Screens: []screenSnapshot{},
 	}
 	var htmls []string
+	hasAnyHTML := false
 	for _, el := range doc.Elements {
 		if el.Kind != "screen" || len(out.Screens) >= maxSnapshotScreens {
 			continue
+		}
+		if strings.TrimSpace(el.HTML) != "" {
+			hasAnyHTML = true
 		}
 		out.Screens = append(out.Screens, screenSnapshot{
 			Name:  truncateUTF8(el.Name, 200),
@@ -174,13 +183,180 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 	for i, n := range fairShares(htmls, maxSnapshotHTML) {
 		out.Screens[i].HTML = truncateUTF8(htmls[i], n)
 	}
-	if len(out.Screens) == 0 {
+	if len(out.Screens) == 0 || !hasAnyHTML {
+		if p.Kind == "frontend" {
+			if sum := frontendSummaryFor(p.Data); sum != "" {
+				out.Summary = truncateUTF8(sum, maxSnapshotSummary)
+				return out, nil
+			}
+		}
 		var compact bytes.Buffer
 		if json.Compact(&compact, []byte(p.Data)) == nil {
 			out.Summary = truncateUTF8(compact.String(), maxSnapshotSummary)
 		}
 	}
 	return out, nil
+}
+
+type compactWidget struct {
+	ID       string            `json:"id"`
+	Type     string            `json:"type"`
+	Name     string            `json:"name,omitempty"`
+	Classes  string            `json:"classes,omitempty"`
+	Props    map[string]string `json:"props,omitempty"`
+	Children []compactWidget   `json:"children,omitempty"`
+}
+
+var compactPropKeys = map[string]bool{
+	"label": true, "text": true, "value": true, "open": true, "title": true, "condition": true,
+	"onClick": true, "onSubmit": true, "onClose": true, "blockId": true,
+	"source": true, "screenId": true, "inputType": true,
+}
+
+type rawWidget struct {
+	ID       string            `json:"id"`
+	Type     string            `json:"type"`
+	Name     string            `json:"name"`
+	Classes  string            `json:"classes"`
+	Props    map[string]string `json:"props"`
+	Children []rawWidget       `json:"children"`
+}
+
+var screenKeyWidgetTypes = map[string]bool{
+	"dialog": true, "blockInstance": true, "button": true, "link": true, "list": true, "form": true, "input": true, "if": true,
+}
+
+func collectKeyScreenWidgets(ws []rawWidget, depth int, out *[]compactWidget) {
+	for _, w := range ws {
+		if depth == 0 || screenKeyWidgetTypes[w.Type] {
+			cw := compactWidget{
+				ID:      w.ID,
+				Type:    w.Type,
+				Name:    truncateUTF8(w.Name, 40),
+				Classes: truncateUTF8(w.Classes, 80),
+			}
+			for k, v := range w.Props {
+				if compactPropKeys[k] && v != "" {
+					if cw.Props == nil {
+						cw.Props = map[string]string{}
+					}
+					cw.Props[k] = truncateUTF8(v, 60)
+				}
+			}
+			*out = append(*out, cw)
+		}
+		if len(w.Children) > 0 && len(*out) < 25 {
+			collectKeyScreenWidgets(w.Children, depth+1, out)
+		}
+	}
+}
+
+func formatParamType(dataType, refStructureID string, structNames map[string]string) string {
+	if refStructureID != "" {
+		if name := structNames[refStructureID]; name != "" {
+			if dataType == "list" {
+				return "list:" + name
+			}
+			return name
+		}
+	}
+	return dataType
+}
+
+func frontendSummaryFor(rawData string) string {
+	var doc struct {
+		Elements []struct {
+			ID             string `json:"id"`
+			Kind           string `json:"kind"`
+			Name           string `json:"name"`
+			Route          string `json:"route"`
+			OwnerID        string `json:"ownerId"`
+			DataType       string `json:"dataType"`
+			RefStructureID string `json:"refStructureId"`
+			Attributes     []struct {
+				Name           string `json:"name"`
+				DataType       string `json:"dataType"`
+				RefStructureID string `json:"refStructureId"`
+			} `json:"attributes"`
+			Inputs []struct {
+				Name           string `json:"name"`
+				DataType       string `json:"dataType"`
+				RefStructureID string `json:"refStructureId"`
+			} `json:"inputs"`
+			Events []struct {
+				Name string `json:"name"`
+			} `json:"events"`
+			Widgets []rawWidget `json:"widgets"`
+		} `json:"elements"`
+	}
+	if err := json.Unmarshal([]byte(rawData), &doc); err != nil {
+		return ""
+	}
+	structNames := map[string]string{}
+	for _, el := range doc.Elements {
+		if el.Kind == "structure" && el.ID != "" {
+			structNames[el.ID] = el.Name
+		}
+	}
+	type namedSummary map[string]any
+	var structures, variables, actions, blocks, screens []namedSummary
+	for _, el := range doc.Elements {
+		switch el.Kind {
+		case "structure":
+			fields := make([]namedSummary, 0, len(el.Attributes))
+			for _, a := range el.Attributes {
+				fields = append(fields, namedSummary{"name": a.Name, "type": formatParamType(a.DataType, a.RefStructureID, structNames)})
+			}
+			structures = append(structures, namedSummary{"name": el.Name, "fields": fields})
+		case "clientVariable":
+			variables = append(variables, namedSummary{"name": el.Name, "type": formatParamType(el.DataType, el.RefStructureID, structNames)})
+		case "clientAction":
+			m := namedSummary{"id": el.ID, "name": el.Name}
+			if el.OwnerID != "" {
+				m["ownerId"] = el.OwnerID
+			}
+			actions = append(actions, m)
+		case "block":
+			var blockWidgets []compactWidget
+			collectKeyScreenWidgets(el.Widgets, 0, &blockWidgets)
+			m := namedSummary{"id": el.ID, "name": el.Name, "widgets": blockWidgets}
+			if len(el.Inputs) > 0 {
+				ins := make([]namedSummary, 0, len(el.Inputs))
+				for _, in := range el.Inputs {
+					ins = append(ins, namedSummary{"name": in.Name, "type": formatParamType(in.DataType, in.RefStructureID, structNames)})
+				}
+				m["inputs"] = ins
+			}
+			if len(el.Events) > 0 {
+				evs := make([]namedSummary, 0, len(el.Events))
+				for _, ev := range el.Events {
+					evs = append(evs, namedSummary{"name": ev.Name})
+				}
+				m["events"] = evs
+			}
+			blocks = append(blocks, m)
+		case "screen":
+			var keyWidgets []compactWidget
+			collectKeyScreenWidgets(el.Widgets, 0, &keyWidgets)
+			screens = append(screens, namedSummary{
+				"id":      el.ID,
+				"name":    el.Name,
+				"route":   el.Route,
+				"widgets": keyWidgets,
+			})
+		}
+	}
+	b, err := json.Marshal(map[string]any{
+		"structures": structures,
+		"variables":  variables,
+		"actions":    actions,
+		"blocks":     blocks,
+		"screens":    screens,
+	})
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // fairShares splits budget bytes across texts so every one gets some: short ones whole, the rest an equal share of

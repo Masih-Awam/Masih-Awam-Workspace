@@ -1,0 +1,382 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import {
+  ArrowDown,
+  Check,
+  FileText,
+  Loader2,
+  Paperclip,
+  SendHorizontal,
+  Square,
+  X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  ACCEPTED_ATTACHMENT_EXTENSIONS,
+  compactErrorSummary,
+  IMAGE_GENERATOR_UNAVAILABLE,
+  inferAttachmentMime,
+  parseQuestions,
+  type ChatAttachment,
+  SpecPhase } from "@/domain/assistant";
+import { useAssistantStore } from "@/store/assistant-store";
+
+import { Bubble,  InlineNotice, QuestionCard } from "./AssistantMessageParts";
+import { ComposerBar } from "./AssistantContextControls";
+
+export function Chat({
+  onUserSelectProject,
+  onOpenSpec,
+  focusSignal,
+}: {
+  onUserSelectProject: () => void;
+  onOpenSpec: (phase: SpecPhase) => void;
+  focusSignal: number;
+}) {
+  const mode = useAssistantStore((s) => s.mode);
+  const setMode = useAssistantStore((s) => s.setMode);
+  const project = useAssistantStore((s) => s.project);
+  const messages = useAssistantStore((s) => s.messages);
+  const draft = useAssistantStore((s) => s.draft);
+  const activity = useAssistantStore((s) => s.activity);
+  const activitySteps = useAssistantStore((s) => s.activitySteps);
+  const sending = useAssistantStore((s) => s.sending);
+  const error = useAssistantStore((s) => s.error);
+  const imageIssue = useAssistantStore((s) => s.imageIssue);
+  const continueWithoutImages = useAssistantStore((s) => s.continueWithoutImages);
+  const dismissImageIssue = useAssistantStore((s) => s.dismissImageIssue);
+  const send = useAssistantStore((s) => s.send);
+  const approve = useAssistantStore((s) => s.approve);
+  const stop = useAssistantStore((s) => s.stop);
+  const composerDraft = useAssistantStore((s) => s.composerDraft);
+  const setComposerDraft = useAssistantStore((s) => s.setComposerDraft);
+  const input = useAssistantStore((s) => s.composerInput);
+  const setInput = useAssistantStore((s) => s.setComposerInput);
+  const lastFailedInput = useAssistantStore((s) => s.lastFailedInput);
+  const retryLastFailed = useAssistantStore((s) => s.retryLastFailed);
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [showJump, setShowJump] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  // The chat follows new text only while the person is at the bottom: scrolling up to read stays where it is.
+  const following = useRef(true);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (focusSignal > 0) textareaRef.current?.focus();
+  }, [focusSignal]);
+
+  useEffect(() => {
+    if (!composerDraft) return;
+    const raf = requestAnimationFrame(() => {
+      const prev = useAssistantStore.getState().composerInput;
+      setInput(prev.trim() ? `${prev.trim()}\n\n${composerDraft}` : composerDraft);
+      setComposerDraft(null);
+      textareaRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [composerDraft, setComposerDraft, setInput]);
+
+  useEffect(() => {
+    const box = scroller.current;
+    if (!box) return;
+    if (messages[messages.length - 1]?.role === "user") {
+      following.current = true;
+    }
+    if (following.current) box.scrollTop = box.scrollHeight;
+  }, [messages, draft, activity]);
+
+  const addFiles = useCallback((files: FileList | File[]) => {
+    setAttachError(null);
+    const list = Array.from(files);
+    for (const file of list) {
+      const mimeType = inferAttachmentMime(file);
+      if (!mimeType) {
+        setAttachError(`Unsupported file: ${file.name}. Use PNG, JPG, WebP, GIF, TXT, MD, or PDF.`);
+        continue;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        setAttachError(`${file.name} exceeds the 10 MB limit.`);
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const comma = result.indexOf(",");
+        const data = comma >= 0 ? result.slice(comma + 1) : result;
+        if (!data) return;
+        const previewUrl = mimeType.startsWith("image/") ? result : undefined;
+        setAttachments((prev) => {
+          if (prev.length >= 5) {
+            setAttachError("At most 5 attachments per message.");
+            return prev;
+          }
+          return [...prev, { name: file.name, mimeType, data, ...(previewUrl ? { previewUrl } : {}) }];
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  }, []);
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.kind === "file") {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      event.preventDefault();
+      addFiles(files);
+    }
+  };
+
+  const onDrop = (event: DragEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (event.dataTransfer?.files?.length) {
+      addFiles(event.dataTransfer.files);
+    }
+  };
+
+  const submit = (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!project || (!input.trim() && attachments.length === 0) || sending) return;
+    const text = input;
+    const toSend = attachments;
+    setInput("");
+    setAttachments([]);
+    setAttachError(null);
+    following.current = true;
+    setShowJump(false);
+    void send(text, undefined, undefined, toSend);
+  };
+
+  const jumpToLatest = () => {
+    const box = scroller.current;
+    if (!box) return;
+    following.current = true;
+    setShowJump(false);
+    box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Tab" && event.shiftKey && !sending) {
+      event.preventDefault();
+      setMode(mode === "chat" ? "planner" : "chat");
+      return;
+    }
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) submit(event);
+  };
+
+  const lastMessage = !sending && draft === null && messages.length > 0 ? messages[messages.length - 1]! : null;
+  const pendingQuestions = lastMessage?.role === "assistant" ? parseQuestions(lastMessage.content) : [];
+
+  return (
+    <>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={scroller}
+        className="flex-1 overflow-y-auto"
+        onScroll={(event) => {
+          const box = event.currentTarget;
+          const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+          following.current = atBottom;
+          setShowJump(!atBottom && (sending || messages.length > 0));
+        }}
+      >
+        <div className="flex flex-col gap-2.5 p-3">
+          {messages.length === 0 && draft === null && (
+            <div className="py-10 text-center">
+              <p className="text-sm text-muted-foreground">
+                {!project
+                  ? "Select or create a project below to start a Chat or Plan."
+                  : mode === "planner"
+                    ? "Describe what to build. Plan starts with UI/UX first, then full FE & BE after your confirmation."
+                    : `Ask about ${project.name}, or switch to Plan (Shift+Tab) for a spec.`}
+              </p>
+            </div>
+          )}
+          {messages.map((m, idx) => (
+            <Bubble
+              key={m.id}
+              role={m.role}
+              content={m.content}
+              isLatestApplied={!sending && lastMessage?.id === m.id}
+              suppressError={idx === messages.length - 1 && Boolean(imageIssue)}
+              onReviewSpec={onOpenSpec}
+              onApproveSpec={() => void approve()}
+            />
+          ))}
+          {draft !== null && <Bubble role="assistant" content={draft} pending />}
+          {sending && (
+            <div className="grid gap-1 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+              {activitySteps.slice(0, -1).map((step, idx) => (
+                <div key={`${idx}-${step}`} className="flex items-center gap-2 text-[11px] text-muted-foreground/80">
+                  <Check className="size-3 shrink-0 text-emerald-600" />
+                  <span className="truncate">{step}</span>
+                </div>
+              ))}
+              <div className="flex items-center gap-2 text-foreground/90">
+                <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
+                <span className="truncate">{activity ?? "Working..."}</span>
+              </div>
+            </div>
+          )}
+          {error && (
+            <InlineNotice
+              tone="error"
+              title="Request failed"
+              reason={error.replace(/\.+$/, "")}
+              actions={
+                lastFailedInput && !sending ? (
+                  <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void retryLastFailed()}>
+                    Retry
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+          {imageIssue && (() => {
+            const summary = compactErrorSummary(IMAGE_GENERATOR_UNAVAILABLE, imageIssue);
+            return (
+              <InlineNotice
+                tone="warning"
+                title={summary.title}
+                reason={summary.reason}
+                actions={
+                  <>
+                    <Button type="button" size="sm" variant="secondary" className="h-6 px-2 text-[11px]" disabled={sending} onClick={() => void continueWithoutImages()}>
+                      Continue without images
+                    </Button>
+                    <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-[11px] text-muted-foreground" disabled={sending} onClick={dismissImageIssue}>
+                      Dismiss
+                    </Button>
+                  </>
+                }
+              />
+            );
+          })()}
+        </div>
+      </div>
+      {showJump && (
+        <button
+          type="button"
+          onClick={jumpToLatest}
+          className="absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full border bg-background/95 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-md backdrop-blur hover:bg-accent"
+        >
+          <ArrowDown className="size-3" />
+          <span>Jump to latest</span>
+        </button>
+      )}
+      </div>
+      {pendingQuestions.length > 0 && lastMessage && (
+        <QuestionCard key={lastMessage.id} questions={pendingQuestions} disabled={sending} onSubmit={(reply) => void send(reply)} />
+      )}
+      <ComposerBar onUserSelectProject={onUserSelectProject} />
+      {(attachments.length > 0 || attachError) && (
+        <div className="border-t bg-muted/20 px-2.5 py-1.5">
+          {attachError && <p className="mb-1 text-[11px] text-destructive">{attachError}</p>}
+          {attachments.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {attachments.map((att, idx) => (
+                <div
+                  key={`${att.name}-${idx}`}
+                  className="flex items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-xs"
+                >
+                  {att.previewUrl ? (
+                    <img src={att.previewUrl} alt={att.name} className="size-5 rounded object-cover" />
+                  ) : (
+                    <FileText className="size-3.5 text-muted-foreground" />
+                  )}
+                  <span className="max-w-[140px] truncate">{att.name}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${att.name}`}
+                    onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <form
+        onSubmit={submit}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={onDrop}
+        className="flex items-end gap-1.5 border-t p-2.5"
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept={ACCEPTED_ATTACHMENT_EXTENSIONS}
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) addFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Attach reference file"
+          title="Attach image, TXT, MD, or PDF (or paste image)"
+          disabled={!project || sending}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Paperclip className="size-3.5" />
+        </Button>
+        <label htmlFor="assistant-input" className="sr-only">
+          Message
+        </label>
+        <Textarea
+          ref={textareaRef}
+          id="assistant-input"
+          rows={1}
+          maxLength={8000}
+          disabled={!project}
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+          placeholder={
+            !project
+              ? "Select a project above before chatting..."
+              : mode === "planner"
+                ? "Describe what to plan or paste/attach ref (Shift+Tab for Chat)"
+                : "Message or paste/attach ref (Shift+Tab for Plan)"
+          }
+          className="max-h-32 min-h-9 resize-none"
+        />
+        {sending ? (
+          <Button type="button" variant="outline" size="icon-sm" aria-label="Stop" onClick={stop}>
+            <Square className="size-3.5" />
+          </Button>
+        ) : (
+          <Button type="submit" size="icon-sm" aria-label="Send" disabled={!project || (!input.trim() && attachments.length === 0)}>
+            <SendHorizontal className="size-3.5" />
+          </Button>
+        )}
+      </form>
+    </>
+  );
+}
+
+/** Where a planner chat is: single-plan status, spec toggle, and one-click Approve & Build. */

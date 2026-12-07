@@ -29,10 +29,10 @@ export const ASSISTANT_MODES = [
   {
     id: "planner",
     label: "Plan a project",
-    description: "Write a spec before building: requirements, then design, then tasks. Plans only; changes nothing.",
+    description: "Write a complete implementation plan before building, then approve once to start building.",
     projectKind: null,
     requiresProject: false,
-    hint: "Describe what you want to build or change. The planner writes the requirements first, for you to approve.",
+    hint: "Describe what you want to build or change. The planner writes a unified plan for you to approve.",
   },
 ] as const satisfies readonly {
   id: string;
@@ -149,8 +149,12 @@ export function continueMessage(next: Spec["phase"]): string | null {
 
 /** The whole spec as one Markdown document, for copying or saving. */
 export function specMarkdown(title: string, spec: Spec): string {
+  const populated = SPEC_PHASES.filter((p) => spec[p.id].trim());
+  if (populated.length === 1 && populated[0]!.id === "requirements") {
+    return `# ${title}\n\n${spec.requirements.trim()}\n`;
+  }
   const parts = [`# ${title}`];
-  for (const p of SPEC_PHASES) if (spec[p.id].trim()) parts.push(`## ${p.label}\n\n${spec[p.id].trim()}`);
+  for (const p of populated) parts.push(`## ${p.label}\n\n${spec[p.id].trim()}`);
   return `${parts.join("\n\n")}\n`;
 }
 
@@ -164,14 +168,15 @@ export interface ParsedSpecBlock {
 /** Extracts `<spec phase="...">...</spec>` blocks from an assistant reply for compact Spec Card rendering. */
 export function parseSpecBlocks(content: string): ParsedSpecBlock[] {
   const out: ParsedSpecBlock[] = [];
-  for (const m of content.matchAll(/<spec\s+phase="(requirements|design|tasks)"\s*>([\s\S]*?)<\/spec>/gi)) {
-    const phase = m[1]!.toLowerCase() as SpecPhase;
+  for (const m of content.matchAll(/<spec\s+phase="(plan|requirements|design|tasks)"\s*>([\s\S]*?)<\/spec>/gi)) {
+    const rawPhase = m[1]!.toLowerCase();
+    const phase: SpecPhase = rawPhase === "plan" ? "requirements" : (rawPhase as SpecPhase);
     const body = (m[2] ?? "").trim();
     if (!body) continue;
     const lines = body.split(/\r?\n/);
     const firstHeading =
       lines.find((l) => /^#{1,3}\s+/.test(l.trim()))?.replace(/^#+\s*/, "").trim() ??
-      SPEC_PHASES.find((p) => p.id === phase)!.label;
+      (rawPhase === "plan" ? "Implementation Plan" : SPEC_PHASES.find((p) => p.id === phase)!.label);
     out.push({ phase, content: body, heading: firstHeading, lineCount: lines.length });
   }
   return out;
