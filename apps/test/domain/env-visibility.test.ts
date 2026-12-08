@@ -12,7 +12,8 @@ describe("env visibility classification", () => {
     expect(resolveEnvVisibility("secret", "APP_ENV", "frontend")).toBe("secret");
     expect(resolveEnvVisibility(undefined, "API_TOKEN", "frontend")).toBe("secret");
     expect(resolveEnvVisibility(undefined, "JwtSecret", "backend")).toBe("secret");
-    expect(resolveEnvVisibility(undefined, "HR_BACKEND_URL", "frontend")).toBe("public");
+    expect(resolveEnvVisibility(undefined, "HR_BACKEND_URL", "frontend")).toBe("private");
+    expect(resolveEnvVisibility("public", "HR_BACKEND_URL", "frontend")).toBe("public");
     expect(resolveEnvVisibility(undefined, "APP_ENV", "backend")).toBe("private");
   });
 

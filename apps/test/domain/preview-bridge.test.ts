@@ -10,7 +10,7 @@ describe("preview-bridge", () => {
   it("enforces opaque-origin sandbox without allow-same-origin or escape tokens", () => {
     const tokens = PREVIEW_IFRAME_SANDBOX.split(/\s+/);
     expect(tokens).toContain("allow-scripts");
-    expect(tokens).toContain("allow-forms");
+    expect(tokens).not.toContain("allow-forms");
     expect(tokens).not.toContain("allow-same-origin");
     expect(tokens).not.toContain("allow-top-navigation");
     expect(tokens).not.toContain("allow-popups");

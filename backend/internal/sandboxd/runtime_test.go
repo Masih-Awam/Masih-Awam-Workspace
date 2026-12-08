@@ -66,7 +66,7 @@ func TestDaemonProxyBoundaryStripsInternalAuthAndWorkspaceCookies(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	d := New(Config{Token: sandboxToken}, nil, nil)
+	d := New(Config{Token: sandboxToken, AllowLocalWorkloads: true}, nil, nil)
 	d.runtime.mu.Lock()
 	d.runtime.procs["p1"] = &managedProcess{
 		projectID: "p1",

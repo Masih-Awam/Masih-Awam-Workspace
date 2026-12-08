@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"flag"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -24,13 +26,15 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
 		os.Exit(healthcheck())
 	}
-	if err := run(); err != nil {
+	resetAdmin := flag.Bool("reset-admin-password", false, "reset the administrator password from ADMIN_PASSWORD_FILE or ADMIN_PASSWORD and exit")
+	flag.Parse()
+	if err := run(*resetAdmin); err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(resetAdmin bool) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -47,14 +51,25 @@ func run() error {
 	}
 	repo := store.NewRepo(db)
 
-	created, generatedPassword, err := store.SeedAdmin(ctx, repo, cfg.AdminEmail, cfg.AdminPassword)
-	if err != nil {
-		return err
+	if resetAdmin {
+		if cfg.AdminPassword == "" {
+			return fmt.Errorf("-reset-admin-password requires ADMIN_PASSWORD_FILE or ADMIN_PASSWORD")
+		}
+		if err := config.ValidateAdminPassword(cfg.AdminPassword); err != nil {
+			return err
+		}
+		if err := store.ResetAdminPassword(ctx, repo, cfg.AdminEmail, cfg.AdminPassword); err != nil {
+			return fmt.Errorf("reset admin password: %w", err)
+		}
+		if cfg.AdminBootstrapFile != "" {
+			_ = os.Remove(cfg.AdminBootstrapFile)
+		}
+		slog.Info("administrator password updated", "email", cfg.AdminEmail)
+		return nil
 	}
-	if created && generatedPassword != "" {
-		slog.Warn("generated one-time bootstrap administrator password; save it now or configure ADMIN_PASSWORD_FILE before first boot", "email", cfg.AdminEmail, "password", generatedPassword)
-	} else if created {
-		slog.Info("created administrator account", "email", cfg.AdminEmail)
+
+	if err := bootstrapAdmin(ctx, repo, cfg); err != nil {
+		return err
 	}
 	for _, c := range cfg.ExtraClients {
 		if err := store.SeedClient(ctx, repo, c.ID, c.Name, c.Secret, c.RedirectURIs, c.PostLogoutURIs); err != nil {
@@ -95,9 +110,10 @@ func run() error {
 		Migrations:    repo,
 		QueryHistory:  repo,
 		ProjectsDir:   cfg.ProjectsDir,
-		Nexus:         assistant,
-		NexusLinks:    repo,
-		NexusSecret:   cfg.NexusClientSecret,
+		Nexus:              assistant,
+		NexusLinks:         repo,
+		NexusSecret:        cfg.NexusClientSecret,
+		AdminBootstrapFile: cfg.AdminBootstrapFile,
 	})
 
 	go purgeLoop(ctx, repo)
@@ -117,6 +133,25 @@ func run() error {
 		slog.Info("shutting down")
 		return app.ShutdownWithTimeout(10 * time.Second)
 	}
+}
+
+// bootstrapAdmin creates the initial administrator account and writes any generated
+// one-time password to a mode-0600 file rather than logging plaintext credentials.
+// Ref: OWASP Logging Cheat Sheet — Data to Exclude.
+func bootstrapAdmin(ctx context.Context, repo *store.Repo, cfg *config.Config) error {
+	created, generatedPassword, err := store.SeedAdmin(ctx, repo, cfg.AdminEmail, cfg.AdminPassword)
+	if err != nil {
+		return err
+	}
+	if created && generatedPassword != "" {
+		if err := store.WriteBootstrapPasswordFile(cfg.AdminBootstrapFile, generatedPassword); err != nil {
+			return err
+		}
+		slog.Warn("generated one-time bootstrap administrator password; written to mode-0600 file and removed on first sign-in (or configure ADMIN_PASSWORD_FILE)", "email", cfg.AdminEmail, "bootstrap_file", cfg.AdminBootstrapFile)
+	} else if created {
+		slog.Info("created administrator account", "email", cfg.AdminEmail)
+	}
+	return nil
 }
 
 func purgeLoop(ctx context.Context, repo *store.Repo) {

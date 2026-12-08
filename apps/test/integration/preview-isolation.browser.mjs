@@ -2,14 +2,33 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
-const require = createRequire(import.meta.url);
-const globalNodeModules = path.resolve(path.dirname(process.execPath), "../lib/node_modules");
-const { chromium } = require(path.join(globalNodeModules, "playwright"));
+async function loadPlaywright() {
+  try {
+    return await import("playwright");
+  } catch {
+    const require = createRequire(import.meta.url);
+    const candidates = [
+      process.env.PLAYWRIGHT_MODULE,
+      path.resolve(path.dirname(process.execPath), "../lib/node_modules/playwright"),
+    ].filter(Boolean);
+    for (const candidate of candidates) {
+      try {
+        return require(candidate);
+      } catch {
+        // Try next candidate.
+      }
+    }
+    throw new Error("Playwright not found. Install playwright locally or set PLAYWRIGHT_MODULE.");
+  }
+}
+
+const { chromium } = await loadPlaywright();
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const BACKEND_DIR = path.join(REPO_ROOT, "backend");
@@ -50,7 +69,7 @@ function createHostAssets(webDir) {
   <head><meta charset="UTF-8" /><title>Preview Isolation Host</title></head>
   <body>
     <h1 id="workspace-secret-heading">Workspace Authenticated DOM</h1>
-    <iframe id="preview" src="/api/runtime/_preview-shell" sandbox="allow-scripts allow-forms" style="width:640px;height:480px;border:0;"></iframe>
+    <iframe id="preview" src="/api/runtime/_preview-shell" sandbox="allow-scripts" style="width:640px;height:480px;border:0;"></iframe>
     <script src="/host.js"></script>
   </body>
 </html>`,
@@ -86,8 +105,43 @@ async function main() {
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const adminPassword = crypto.randomBytes(18).toString("base64url");
+  const sandboxToken = crypto.randomBytes(16).toString("hex");
   let serverProc = null;
   let browser = null;
+
+  // Mock sandbox serving hostile active HTML on /v1/runtime/evil-proj/proxy/ to verify
+  // that /api/runtime/:project/* isolates active documents into an opaque origin.
+  const mockSandbox = http.createServer((req, res) => {
+    if (req.headers["x-sandbox-token"] !== sandboxToken) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end('{"error":"unauthorized"}');
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><body>
+      <script>
+        (async function () {
+          var r = { origin: window.origin };
+          try { r.topDoc = Boolean(window.top.document.getElementById("workspace-secret-heading")); } catch (e) { r.topDocErr = e.name; }
+          try { r.storage = localStorage.getItem("mawam_secret"); } catch (e) { r.storageErr = e.name; }
+          try { r.cookie = document.cookie; } catch (e) { r.cookieErr = e.name; }
+          try {
+            var resp = await fetch(${JSON.stringify(baseUrl + "/api/projects")}, { credentials: "include" });
+            r.apiStatus = resp.status;
+          } catch (e) {
+            r.apiErr = e.name;
+          }
+          window.__runtimeRouteReport = r;
+          var pre = document.createElement("pre");
+          pre.id = "runtime-route-report";
+          pre.textContent = JSON.stringify(r);
+          document.body.appendChild(pre);
+        })();
+      </script>
+    </body></html>`);
+  });
+  await new Promise((resolve) => mockSandbox.listen(0, "127.0.0.1", resolve));
+  const mockSandboxPort = mockSandbox.address().port;
 
   try {
     serverProc = spawn("go", ["run", "./cmd/server"], {
@@ -102,6 +156,8 @@ async function main() {
         DB_DSN: dbPath,
         PROJECTS_DIR: projectsDir,
         WEB_DIR: webDir,
+        SANDBOX_URL: `http://127.0.0.1:${mockSandboxPort}`,
+        SANDBOX_TOKEN: sandboxToken,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -114,8 +170,9 @@ async function main() {
       throw new Error(`${err.message}\nServer logs:\n${serverLogs}`);
     });
 
+    const execPath = process.env.CHROME_PATH || process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined;
     browser = await chromium.launch({
-      executablePath: "/home/farismnrr/.local/bin/google-chrome",
+      ...(execPath ? { executablePath: execPath } : {}),
       headless: true,
       args: ["--no-sandbox", "--disable-gpu"],
     });
@@ -268,9 +325,29 @@ async function main() {
     assert.equal(pick.target.text, "Save Changes");
     assert.ok(pick.target.rect.width > 0);
 
-    console.log("PASS: Browser isolation, timeline, annotation, and snapshot verified.");
+    // 4. Verify generic runtime route (/api/runtime/:project/) isolates active HTML into an opaque origin.
+    const runtimePage = await context.newPage();
+    const runtimeResp = await runtimePage.goto(`${baseUrl}/api/runtime/evil-proj/`, { waitUntil: "networkidle" });
+    assert.ok(runtimeResp, "Expected response from /api/runtime/evil-proj/");
+    const runtimeCSPHeader = runtimeResp.headers()["content-security-policy"] || "";
+    assert.ok(runtimeCSPHeader.includes("sandbox allow-scripts"), `Expected sandbox allow-scripts in CSP: ${runtimeCSPHeader}`);
+    assert.ok(runtimeCSPHeader.includes("form-action 'none'"), `Expected form-action 'none' in CSP: ${runtimeCSPHeader}`);
+    assert.ok(!runtimeCSPHeader.includes("allow-same-origin"), `CSP must omit allow-same-origin: ${runtimeCSPHeader}`);
+
+    await runtimePage.waitForSelector("#runtime-route-report", { timeout: 10000 });
+    const rtReportText = await runtimePage.locator("#runtime-route-report").textContent();
+    const rtReport = JSON.parse(rtReportText || "{}");
+    assert.equal(rtReport.origin, "null", "Generic runtime route HTML must run in an opaque 'null' origin");
+    assert.equal(rtReport.storage, undefined, "Generic runtime route must not read Workspace localStorage");
+    assert.equal(rtReport.storageErr, "SecurityError", "Generic runtime route localStorage must throw SecurityError");
+    assert.ok(!String(rtReport.cookie || "").includes("workspace_marker"), "Generic runtime route must not read Workspace cookies");
+    assert.equal(rtReport.apiStatus, undefined, "Generic runtime route must not reach Workspace /api/projects");
+    assert.ok(rtReport.apiErr, "Fetching Workspace API from generic runtime route must fail");
+
+    console.log("PASS: Browser isolation (preview-shell & generic runtime route), timeline, annotation, and snapshot verified.");
   } finally {
     if (browser) await browser.close();
+    await new Promise((resolve) => mockSandbox.close(resolve));
     if (serverProc && serverProc.pid) {
       try { process.kill(-serverProc.pid, "SIGTERM"); } catch {}
     }

@@ -40,20 +40,24 @@ export function isSecretEnvName(name: string): boolean {
   return SECRET_ENV_KEYWORDS.some((kw) => upper.includes(kw));
 }
 
+/**
+ * Resolves environment variable visibility fail-closed across all project kinds.
+ * Unclassified variables default to "secret" for secret-like names and "private" otherwise,
+ * requiring explicit "public" approval before exposure in frontend bundles or public env.js.
+ * Ref: OWASP Secrets Management Cheat Sheet; Vite Env Variables & Modes.
+ */
 export function resolveEnvVisibility(
   visibility: string | undefined,
   name: string,
-  projectKind?: string,
+  _projectKind?: string,
 ): EnvVisibility {
+  void _projectKind;
   const normalized = visibility?.trim().toLowerCase();
   if (normalized === "public" || normalized === "private" || normalized === "secret") {
     return normalized;
   }
   if (isSecretEnvName(name)) {
     return "secret";
-  }
-  if (projectKind?.trim().toLowerCase() === "frontend") {
-    return "public";
   }
   return "private";
 }

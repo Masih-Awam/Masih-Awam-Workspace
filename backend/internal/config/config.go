@@ -45,9 +45,10 @@ type Config struct {
 	SandboxURL       string
 	SandboxTokenFile string
 	SandboxToken     string
-	AdminEmail       string
-	AdminPassword    string
-	ExtraClients     []ExtraClient
+	AdminEmail         string
+	AdminPassword      string
+	AdminBootstrapFile string
+	ExtraClients       []ExtraClient
 	// NexusURL is Masih Awam Nexus as browsers open it. Empty leaves the Masih Awam assistant off.
 	NexusURL string
 	// NexusInternalURL is Nexus as this server reaches it (e.g. http://nexus:8790 on a shared network).
@@ -67,10 +68,11 @@ func Load() (*Config, error) {
 		Issuer:           strings.TrimRight(get("ISSUER", "http://localhost:8787"), "/"),
 		DBDriver:         driver,
 		DBDSN:            dsn,
-		ProjectsDir:      get("PROJECTS_DIR", defaultProjectsDir(driver, dsn)),
-		WebDir:           get("WEB_DIR", "../apps/dist"),
-		AdminEmail:       strings.ToLower(strings.TrimSpace(get("ADMIN_EMAIL", DefaultAdminEmail))),
-		SandboxURL:       strings.TrimRight(os.Getenv("SANDBOX_URL"), "/"),
+		ProjectsDir:        get("PROJECTS_DIR", defaultProjectsDir(driver, dsn)),
+		WebDir:             get("WEB_DIR", "../apps/dist"),
+		AdminEmail:         strings.ToLower(strings.TrimSpace(get("ADMIN_EMAIL", DefaultAdminEmail))),
+		AdminBootstrapFile: get("ADMIN_BOOTSTRAP_FILE", defaultBootstrapFile(driver, dsn)),
+		SandboxURL:         strings.TrimRight(os.Getenv("SANDBOX_URL"), "/"),
 		SandboxTokenFile: os.Getenv("SANDBOX_TOKEN_FILE"),
 		SandboxToken:     os.Getenv("SANDBOX_TOKEN"),
 	}
@@ -137,12 +139,8 @@ func (c *Config) validate() error {
 		return fmt.Errorf("ADMIN_EMAIL must be an email address")
 	}
 	if c.AdminPassword != "" {
-		if len(c.AdminPassword) < 12 {
-			return fmt.Errorf("ADMIN_PASSWORD must be at least 12 characters")
-		}
-		sum := sha256.Sum256([]byte(c.AdminPassword))
-		if hex.EncodeToString(sum[:]) == retiredDefaultAdminPasswordHash {
-			return fmt.Errorf("ADMIN_PASSWORD cannot use the retired public default password")
+		if err := ValidateAdminPassword(c.AdminPassword); err != nil {
+			return err
 		}
 	}
 	for _, cl := range c.ExtraClients {
@@ -174,6 +172,25 @@ func secret(name, def string) (string, error) {
 		return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"), nil
 	}
 	return get(name, def), nil
+}
+
+// ValidateAdminPassword enforces minimum length and rejects the retired public default password.
+func ValidateAdminPassword(password string) error {
+	if len(password) < 12 {
+		return fmt.Errorf("ADMIN_PASSWORD must be at least 12 characters")
+	}
+	sum := sha256.Sum256([]byte(password))
+	if hex.EncodeToString(sum[:]) == retiredDefaultAdminPasswordHash {
+		return fmt.Errorf("ADMIN_PASSWORD cannot use the retired public default password")
+	}
+	return nil
+}
+
+func defaultBootstrapFile(driver, dsn string) string {
+	if driver == "sqlite" && dsn != "" && !strings.HasPrefix(dsn, "file:") && dsn != ":memory:" {
+		return filepath.Join(filepath.Dir(dsn), ".admin-bootstrap-password")
+	}
+	return filepath.Join(defaultProjectsDir(driver, dsn), ".admin-bootstrap-password")
 }
 
 func defaultProjectsDir(driver, dsn string) string {

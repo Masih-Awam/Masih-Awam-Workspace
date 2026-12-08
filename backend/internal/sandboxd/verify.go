@@ -46,15 +46,14 @@ func runToolStep(ctx context.Context, dir, runtimeBinDir, name, bin string, args
 		"TMP=" + tmpDir,
 	}, nil, lim.MemoryMB)
 	configureWorkloadCmd(cmd, true)
+	if err := wrapCmdWithPreExecLimits(cmd, lim); err != nil {
+		return toolchain.VerifyStep{Name: name, OK: false, Output: err.Error()}
+	}
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 
-	var err error
-	if err = cmd.Start(); err == nil {
-		_ = applyWorkloadRlimits(cmd.Process.Pid, lim)
-		err = cmd.Wait()
-	}
+	err := cmd.Run()
 	elapsed := time.Since(start).Milliseconds()
 	text := strings.TrimSpace(out.String())
 	if len(text) > maxVerifyOutputBytes {

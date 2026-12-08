@@ -234,7 +234,9 @@ func TestRuntimeManagerStopKillsProcessGroupAndCleansWorkDir(t *testing.T) {
 	// Parent spawns a background child in the same process group and waits.
 	cmd := exec.Command("sh", "-c", fmt.Sprintf("sleep 30 & echo $! > %q; wait", pidFile))
 	cmd.Dir = workDir
-	st, err := rm.launchProcess("pg-test", 1, "html", workDir, 0, cmd, DefaultRuntimeLimits())
+	lim := DefaultRuntimeLimits()
+	lim.MaxProcs = 0 // Avoid RLIMIT_NPROC blocking fork on shared developer UID in unprivileged unit test.
+	st, err := rm.launchProcess("pg-test", 1, "html", workDir, 0, cmd, lim)
 	if err != nil {
 		t.Fatalf("launchProcess failed: %v", err)
 	}
@@ -367,5 +369,100 @@ func TestDaemonDelegatesRuntimeLifecycleToRunner(t *testing.T) {
 	_ = json.Unmarshal(recStop.Body.Bytes(), &stopped)
 	if stopped.Running {
 		t.Fatalf("expected running=false after stop, got %+v", stopped)
+	}
+}
+
+func TestWrapCmdWithPreExecLimitsEnforcesBeforeExec(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("pre-exec prlimit test only runs on linux")
+	}
+	lim := WorkloadLimits{
+		CPUSeconds: 15,
+		MaxFSizeMB: 1,
+		MaxNoFile:  128,
+		MaxProcs:   32,
+	}
+	cmd := exec.Command("cat", "/proc/self/limits")
+	configureWorkloadCmd(cmd, false)
+	if err := wrapCmdWithPreExecLimits(cmd, lim); err != nil {
+		t.Fatalf("wrapCmdWithPreExecLimits failed: %v", err)
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("child command failed: %v\n%s", err, string(out))
+	}
+	limitsText := string(out)
+	for _, want := range []string{"Max cpu time", "Max file size", "Max open files", "Max processes"} {
+		if !strings.Contains(limitsText, want) {
+			t.Fatalf("expected %q in /proc/self/limits:\n%s", want, limitsText)
+		}
+	}
+	if !strings.Contains(limitsText, "1048576") {
+		t.Fatalf("expected Max file size 1048576 (1MB) before exec:\n%s", limitsText)
+	}
+
+	// Verify writing >1MB fails immediately under pre-exec RLIMIT_FSIZE.
+	outFile := filepath.Join(t.TempDir(), "big.bin")
+	ddCmd := exec.Command("dd", "if=/dev/zero", "of="+outFile, "bs=1024", "count=2048")
+	configureWorkloadCmd(ddCmd, false)
+	if err := wrapCmdWithPreExecLimits(ddCmd, lim); err != nil {
+		t.Fatalf("wrapCmdWithPreExecLimits(dd) failed: %v", err)
+	}
+	if err := ddCmd.Run(); err == nil {
+		t.Fatalf("expected dd exceeding pre-exec RLIMIT_FSIZE (1MB) to fail")
+	}
+}
+
+func TestApplyProjectIsolationFailsClosedWhenRootRequired(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("UID isolation test only runs on linux")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("running as root; non-root fail-closed check skipped")
+	}
+	t.Setenv("WORKLOAD_REQUIRE_UID_ISOLATION", "true")
+	cmd := exec.Command("true")
+	if err := applyProjectIsolation("proj-a", t.TempDir(), cmd); err == nil {
+		t.Fatalf("expected applyProjectIsolation to fail closed when WORKLOAD_REQUIRE_UID_ISOLATION=true without root")
+	}
+}
+
+func TestSandboxFailsClosedWithoutRunner(t *testing.T) {
+	const sandboxToken = "sandbox-secret-token-1234567890abcde"
+	tcStore, err := NewToolchainStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mark nodejs installed so routes reach the runner delegation check.
+	if err := os.MkdirAll(filepath.Join(tcStore.stackDir("nodejs"), "runtime", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tcStore.stackDir("nodejs"), "runtime", "bin", "node"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(Config{Token: sandboxToken}, nil, nil)
+	d.SetToolchains(tcStore)
+	h := d.Handler()
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/v1/runtime/proj-1/start", `{"stack":"html","files":[]}`},
+		{http.MethodPost, "/v1/runtime/proj-1/stop", `{}`},
+		{http.MethodGet, "/v1/runtime/proj-1/status", ""},
+		{http.MethodGet, "/v1/runtime/statuses", ""},
+		{http.MethodPost, "/v1/toolchains/nodejs/verify", `{"files":[]}`},
+		{http.MethodPost, "/v1/toolchains/nodejs/test", `{"files":[]}`},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+sandboxToken)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 runner_required for %s %s without runner, got %d (%s)", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
 	}
 }

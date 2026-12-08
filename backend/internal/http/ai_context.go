@@ -419,15 +419,7 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 		}
 		if (el.Kind == "clientVariable" || el.Kind == "sessionVariable" || el.Kind == "siteProperty") && el.ID != "" {
 			varNames[el.ID] = el.Name
-			if el.Kind == "siteProperty" {
-				if ir.NormalizeEnvVisibility(el.Visibility, el.Name, "frontend") != ir.EnvVisibilityPublic {
-					secretVarIDs[el.ID] = true
-				}
-			} else if strings.TrimSpace(el.Visibility) != "" {
-				if ir.NormalizeEnvVisibility(el.Visibility, el.Name, "frontend") != ir.EnvVisibilityPublic {
-					secretVarIDs[el.ID] = true
-				}
-			} else if ir.IsSecretEnvName(el.Name) {
+			if ir.NormalizeEnvVisibility(el.Visibility, el.Name, "frontend") != ir.EnvVisibilityPublic {
 				secretVarIDs[el.ID] = true
 			}
 		}
@@ -469,14 +461,14 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 			if el.StorageKey != "" && pid != "" {
 				m["url"] = "/api/projects/" + url.PathEscape(pid) + "/assets/" + url.PathEscape(el.StorageKey)
 			} else if u := strings.TrimSpace(el.URL); u != "" {
-				m["url"] = redactSensitiveText(u)
+				m["url"] = sanitizeStructuredURL(u)
 			}
 			assets = append(assets, m)
 		case "designTokens":
 			designTokensSummary = map[string]any{
-				"colors": el.Colors,
-				"fonts":  el.Fonts,
-				"radius": el.Radius,
+				"colors": sanitizeColorMap(el.Colors),
+				"fonts":  sanitizeFontMap(el.Fonts),
+				"radius": sanitizeRadius(el.Radius),
 			}
 		case "uiComponent":
 			slug := strings.TrimSpace(el.Shadcn)
@@ -550,7 +542,7 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 			collectKeyScreenWidgets(el.Widgets, 0, 80, &blockWidgets)
 			m := namedSummary{"id": el.ID, "name": el.Name, "widgets": blockWidgets}
 			if len(el.Handlers) > 0 {
-				m["handlers"] = el.Handlers
+				m["handlers"] = sanitizeHandlersMap(el.Handlers)
 			}
 			if len(el.Inputs) > 0 {
 				ins := make([]namedSummary, 0, len(el.Inputs))
@@ -601,7 +593,7 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 				"widgets": keyWidgets,
 			}
 			if len(sc.Handlers) > 0 {
-				m["handlers"] = sc.Handlers
+				m["handlers"] = sanitizeHandlersMap(sc.Handlers)
 			}
 			out = append(out, m)
 		}

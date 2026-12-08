@@ -333,6 +333,19 @@ const ARGON2ID_DEFAULT_PARALLELISM = 2;
 const ARGON2ID_DEFAULT_TAG_LEN = 32;
 const ARGON2ID_DEFAULT_SALT_LEN = 16;
 
+// OWASP Password Storage Cheat Sheet scrypt baseline (N=2^17=131072, r=8, p=1).
+// Ref: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#scrypt
+const SCRYPT_DEFAULT_LN = 17;
+const SCRYPT_DEFAULT_R = 8;
+const SCRYPT_DEFAULT_P = 1;
+const SCRYPT_MIN_LN = 14;
+const SCRYPT_MAX_LN = 20;
+const SCRYPT_MAX_R = 16;
+const SCRYPT_MAX_P = 8;
+const SCRYPT_DEFAULT_KEYLEN = 64;
+const SCRYPT_DEFAULT_SALT_LEN = 16;
+const SCRYPT_BASE_MAXMEM = 256 * 1024 * 1024;
+
 function decodeUnpaddedBase64(encoded: string): Buffer | null {
   if (!encoded || encoded.length % 4 === 1 || !/^[A-Za-z0-9+/]+$/.test(encoded)) {
     return null;
@@ -407,6 +420,63 @@ function verifyArgon2idPassword(stored: string, password: string): boolean {
   }
 }
 
+// hashPasswordScrypt produces a PHC-formatted scrypt hash with explicit OWASP-aligned parameters.
+// Ref: OWASP Password Storage Cheat Sheet; PHC String Format Spec.
+function hashPasswordScrypt(password: string): string {
+  const salt = randomBytes(SCRYPT_DEFAULT_SALT_LEN);
+  const cost = 1 << SCRYPT_DEFAULT_LN;
+  const derived = scryptSync(password, salt, SCRYPT_DEFAULT_KEYLEN, {
+    N: cost,
+    r: SCRYPT_DEFAULT_R,
+    p: SCRYPT_DEFAULT_P,
+    maxmem: SCRYPT_BASE_MAXMEM,
+  });
+  const saltB64 = salt.toString("base64").replace(/=+$/, "");
+  const hashB64 = derived.toString("base64").replace(/=+$/, "");
+  return ` + "`$scrypt$ln=${SCRYPT_DEFAULT_LN},r=${SCRYPT_DEFAULT_R},p=${SCRYPT_DEFAULT_P}$${saltB64}$${hashB64}`" + `;
+}
+
+function verifyVersionedScryptPassword(stored: string, password: string): boolean {
+  const parts = stored.split("$");
+  if (parts.length !== 5 || parts[0] !== "" || parts[1] !== "scrypt") {
+    return false;
+  }
+  const paramMatch = /^ln=(\d+),r=(\d+),p=(\d+)$/.exec(parts[2]);
+  if (!paramMatch) {
+    return false;
+  }
+  const ln = Number.parseInt(paramMatch[1], 10);
+  const r = Number.parseInt(paramMatch[2], 10);
+  const p = Number.parseInt(paramMatch[3], 10);
+  if (
+    !Number.isSafeInteger(ln) ||
+    !Number.isSafeInteger(r) ||
+    !Number.isSafeInteger(p) ||
+    ln < SCRYPT_MIN_LN ||
+    ln > SCRYPT_MAX_LN ||
+    r < 1 ||
+    r > SCRYPT_MAX_R ||
+    p < 1 ||
+    p > SCRYPT_MAX_P
+  ) {
+    return false;
+  }
+  const salt = decodeUnpaddedBase64(parts[3]);
+  const expected = decodeUnpaddedBase64(parts[4]);
+  if (!salt || salt.length < 8 || !expected || expected.length < 16) {
+    return false;
+  }
+  try {
+    const cost = 1 << ln;
+    const maxmem = Math.max(SCRYPT_BASE_MAXMEM, 256 * cost * r);
+    const derived = scryptSync(password, salt, expected.length, { N: cost, r, p, maxmem });
+    return derived.length === expected.length && timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+// verifyScryptPassword verifies legacy salt:hex scrypt hashes for backward compatibility only.
 function verifyScryptPassword(stored: string, password: string): boolean {
   const parts = stored.split(":");
   if (parts.length !== 2) {
@@ -463,7 +533,14 @@ function resolveJwtAlgorithm(raw?: string): string | null {
   return ALLOWED_JWT_ALGORITHMS.has(upper) ? upper : null;
 }
 
-function resolveAllowedJwtAlgorithms(req: CryptoExecutionRequest): string[] | null {
+// resolvePinnedJwtAlgorithm enforces RFC 8725 §3.1: each symmetric key must be bound to
+// exactly one algorithm. Multi-algorithm lists or conflicting algorithm/algorithms fail closed.
+// Ref: https://www.rfc-editor.org/rfc/rfc8725.html#section-3.1
+function resolvePinnedJwtAlgorithm(req: CryptoExecutionRequest): string | null {
+  const single = req.algorithm !== undefined && req.algorithm.trim().length > 0 ? resolveJwtAlgorithm(req.algorithm) : null;
+  if (req.algorithm !== undefined && req.algorithm.trim().length > 0 && !single) {
+    return null;
+  }
   if (Array.isArray(req.algorithms)) {
     if (req.algorithms.length === 0) {
       return null;
@@ -481,10 +558,15 @@ function resolveAllowedJwtAlgorithms(req: CryptoExecutionRequest): string[] | nu
         resolved.push(alg);
       }
     }
-    return resolved;
+    if (resolved.length !== 1) {
+      return null;
+    }
+    if (single && resolved[0] !== single) {
+      return null;
+    }
+    return resolved[0];
   }
-  const single = resolveJwtAlgorithm(req.algorithm);
-  return single ? [single] : null;
+  return single ?? resolveJwtAlgorithm(req.algorithm);
 }
 
 export async function executeCrypto(req: CryptoExecutionRequest): Promise<Record<string, unknown>> {
@@ -492,19 +574,28 @@ export async function executeCrypto(req: CryptoExecutionRequest): Promise<Record
   const inputText = asText(req.input);
 
   if (op === "hashpassword") {
-    if ((req.algorithm ?? "").trim().toLowerCase() === "argon2id") {
+    // Default new password hashes to Argon2id (OWASP primary recommendation);
+    // explicit "scrypt" uses versioned PHC scrypt with OWASP-aligned N=2^17, r=8, p=1.
+    // Ref: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
+    const hashAlg = (req.algorithm ?? "").trim().toLowerCase();
+    if (hashAlg === "" || hashAlg === "argon2id") {
       const combined = hashPasswordArgon2id(inputText);
       return { value: combined, hash: combined, valid: true };
     }
-    const salt = randomBytes(16).toString("hex");
-    const derived = scryptSync(inputText, salt, 64).toString("hex");
-    const combined = ` + "`${salt}:${derived}`" + `;
-    return { value: combined, hash: combined, valid: true };
+    if (hashAlg === "scrypt") {
+      const combined = hashPasswordScrypt(inputText);
+      return { value: combined, hash: combined, valid: true };
+    }
+    throw new Error("Unsupported password hashing algorithm.");
   }
   if (op === "verifypassword") {
     const stored = asText(req.hash);
     if (stored.startsWith("$argon2")) {
       const valid = verifyArgon2idPassword(stored, inputText);
+      return { valid, value: valid };
+    }
+    if (stored.startsWith("$scrypt$")) {
+      const valid = verifyVersionedScryptPassword(stored, inputText);
       return { valid, value: valid };
     }
     if (stored.startsWith("$")) {
@@ -586,11 +677,11 @@ export async function executeCrypto(req: CryptoExecutionRequest): Promise<Record
     ) {
       return { valid: false, payload: null };
     }
-    const algorithms = resolveAllowedJwtAlgorithms(req);
-    if (!algorithms) {
+    const alg = resolvePinnedJwtAlgorithm(req);
+    if (!alg) {
       return { valid: false, payload: null };
     }
-    const minBytes = Math.max(...algorithms.map((a) => JWT_MIN_SECRET_BYTES[a] ?? 32));
+    const minBytes = JWT_MIN_SECRET_BYTES[alg] ?? 32;
     const key = encodeJwtSecret(secret, minBytes);
     if (!key) {
       return { valid: false, payload: null };
@@ -604,7 +695,7 @@ export async function executeCrypto(req: CryptoExecutionRequest): Promise<Record
     try {
       const { jwtVerify } = await loadJose();
       const verifyOpts: Parameters<typeof jwtVerify>[2] = {
-        algorithms,
+        algorithms: [alg],
         typ: expectedTyp,
         requiredClaims,
         clockTolerance: typeof req.clockTolerance === "number" && req.clockTolerance >= 0 ? req.clockTolerance : 0,
@@ -622,7 +713,7 @@ export async function executeCrypto(req: CryptoExecutionRequest): Promise<Record
         verifyOpts.subject = req.subject.trim();
       }
       const { payload, protectedHeader } = await jwtVerify(inputText, key, verifyOpts);
-      if (protectedHeader.typ !== expectedTyp) {
+      if (protectedHeader.alg !== alg || protectedHeader.typ !== expectedTyp) {
         return { valid: false, payload: null };
       }
       return { valid: true, payload, value: payload };

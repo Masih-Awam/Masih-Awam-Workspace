@@ -89,7 +89,11 @@ func run(role string) error {
 			"PROJECT_DB_HOSTS=" + os.Getenv("PROJECT_DB_HOSTS"),
 			"PROJECT_DB_DIR=" + env("PROJECT_DB_DIR", "/data/projects"),
 		}
-		daemon := sandboxd.New(sandboxd.Config{Token: token, ConnectorEnv: connectorEnv}, store, conns)
+		daemon := sandboxd.New(sandboxd.Config{
+			Token:               token,
+			ConnectorEnv:        connectorEnv,
+			AllowLocalWorkloads: strings.EqualFold(os.Getenv("SANDBOX_ALLOW_LOCAL_WORKLOADS"), "true"),
+		}, store, conns)
 		daemon.SetToolchains(tcStore)
 		if runnerURL := strings.TrimSpace(os.Getenv("RUNNER_URL")); runnerURL != "" {
 			runnerToken, err := loadOrGenerateToken("RUNNER_TOKEN", "RUNNER_TOKEN_FILE", true)

@@ -119,7 +119,8 @@ func TestRuntimePreviewShellAndIsolatedCSP(t *testing.T) {
 	}
 	csp := r.Header.Get("Content-Security-Policy")
 	for _, want := range []string{
-		"sandbox allow-scripts allow-forms",
+		"sandbox allow-scripts",
+		"form-action 'none'",
 		"connect-src 'none'",
 		"frame-ancestors 'self'",
 		"base-uri 'none'",
@@ -128,8 +129,28 @@ func TestRuntimePreviewShellAndIsolatedCSP(t *testing.T) {
 			t.Errorf("preview shell CSP missing %q in %q", want, csp)
 		}
 	}
-	if strings.Contains(csp, "allow-same-origin") {
-		t.Errorf("preview shell CSP must omit allow-same-origin, got %q", csp)
+	for _, forbidden := range []string{"allow-same-origin", "allow-forms"} {
+		if strings.Contains(csp, forbidden) {
+			t.Errorf("preview shell CSP must omit %q, got %q", forbidden, csp)
+		}
+	}
+
+	rt := e.do("GET", "/api/runtime/test-proj", nil, nil)
+	rtCSP := rt.Header.Get("Content-Security-Policy")
+	for _, want := range []string{
+		"sandbox allow-scripts",
+		"form-action 'none'",
+		"connect-src 'none'",
+		"base-uri 'none'",
+	} {
+		if !strings.Contains(rtCSP, want) {
+			t.Errorf("generic runtime route CSP missing %q in %q", want, rtCSP)
+		}
+	}
+	for _, forbidden := range []string{"allow-same-origin", "allow-forms"} {
+		if strings.Contains(rtCSP, forbidden) {
+			t.Errorf("generic runtime route CSP must omit %q, got %q", forbidden, rtCSP)
+		}
 	}
 	body := readBody(r)
 	if !strings.Contains(body, "preview-shell-ready") || !strings.Contains(body, "preview-snapshot-body") ||

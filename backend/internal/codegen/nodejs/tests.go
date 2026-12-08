@@ -290,10 +290,16 @@ describe("Infra :: RFC 9457, W3C Trace Context, ISO 8601, OWASP", () => {
 
     const hashed = await executeCrypto({ operation: "hashPassword", input: "s3cr3t!" });
     expect(typeof hashed.hash).toBe("string");
+    expect(String(hashed.hash)).toMatch(/^\$argon2id\$v=19\$m=65536,t=3,p=2\$/);
     const verified = await executeCrypto({ operation: "verifyPassword", input: "s3cr3t!", hash: hashed.hash });
     expect(verified.valid).toBe(true);
     expect((await executeCrypto({ operation: "verifyPassword", input: "wrong-password", hash: hashed.hash })).valid).toBe(false);
-    for (const badScrypt of ["", "nosalt", "salt:nothex", "salt:abcd", "a:b:c"]) {
+
+    const scryptHashed = await executeCrypto({ operation: "hashPassword", algorithm: "scrypt", input: "s3cr3t!" });
+    expect(String(scryptHashed.hash)).toMatch(/^\$scrypt\$ln=17,r=8,p=1\$/);
+    expect((await executeCrypto({ operation: "verifyPassword", input: "s3cr3t!", hash: scryptHashed.hash })).valid).toBe(true);
+    expect((await executeCrypto({ operation: "verifyPassword", input: "wrong-password", hash: scryptHashed.hash })).valid).toBe(false);
+    for (const badScrypt of ["", "nosalt", "salt:nothex", "salt:abcd", "a:b:c", "$scrypt$ln=10,r=8,p=1$aIArD+rnBm0999tu+BkvCQ$NXA1/GbxvsiOMRvfRcHXeu89eXV2fS4TCbnQHjCg06w", "$scrypt$bad$a$b"]) {
       expect((await executeCrypto({ operation: "verifyPassword", input: "s3cr3t!", hash: badScrypt })).valid).toBe(false);
     }
 

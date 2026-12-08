@@ -624,8 +624,8 @@ func TestFrontendSummaryExposesImagesContainersCSSAndScript(t *testing.T) {
 		"elements": [
 			{"id": "as-1", "kind": "asset", "name": "StudioPhoto", "assetKind": "image", "fileName": "studio-1.webp", "storageKey": "studio-1.webp"},
 			{"id": "st-1", "kind": "structure", "name": "Project", "attributes": [{"name": "Title", "dataType": "text"}]},
-			{"id": "var-1", "kind": "clientVariable", "name": "AllProjects", "dataType": "list", "refStructureId": "st-1", "value": "[{\"Title\":\"Meridian\",\"Photo\":\"/api/projects/p-1/assets/studio-1.webp\",\"Raw\":\"data:image/png;base64,` + b64 + `\"}]"},
-			{"id": "var-2", "kind": "sessionVariable", "name": "FilterType", "dataType": "text", "value": "All"},
+			{"id": "var-1", "kind": "clientVariable", "name": "AllProjects", "dataType": "list", "refStructureId": "st-1", "visibility": "public", "value": "[{\"Title\":\"Meridian\",\"Photo\":\"/api/projects/p-1/assets/studio-1.webp\",\"Raw\":\"data:image/png;base64,` + b64 + `\"}]"},
+			{"id": "var-2", "kind": "sessionVariable", "name": "FilterType", "dataType": "text", "visibility": "public", "value": "All"},
 			{"id": "act-1", "kind": "clientAction", "name": "SetFilter", "inputs": [{"id": "in-1", "name": "Kind", "dataType": "text"}], "nodes": [{"id": "n-1", "type": "start", "name": "Start"}, {"id": "n-2", "type": "assign", "name": "Apply", "assignments": [{"variableId": "var-2", "value": "Kind"}]}]},
 			{"id": "ts-1", "kind": "testSuite", "name": "SetFilter Test", "layer": "logic", "targetId": "act-1", "cases": [{"name": "Default"}]},
 			{"id": "sc-1", "kind": "screen", "name": "About", "route": "/about", "handlers": {"onReady": "act-1"}, "widgets": [

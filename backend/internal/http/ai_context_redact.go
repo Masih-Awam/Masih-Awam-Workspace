@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -24,8 +25,138 @@ var (
 		regexp.MustCompile(`\bxox[baprs]-[0-9A-Za-z-]{10,}\b`),
 		regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
 	}
-	authHeaderPattern = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/-]{16,}=*`)
+	authHeaderPattern    = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/-]{16,}=*`)
+	safeIdentifierRe     = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,80}$`)
+	safeColorValueRe     = regexp.MustCompile(`^(?:#[0-9A-Fa-f]{3,8}|(?:rgb|rgba|hsl|hsla|oklch|oklab)\([^;{}]{1,64}\)|var\(--[A-Za-z0-9_-]{1,48}\)|[a-zA-Z]{3,24})$`)
+	safeFontValueRe      = regexp.MustCompile(`^[A-Za-z0-9 ,'"_-]{1,120}$`)
+	safeRadiusValueRe    = regexp.MustCompile(`^(?:\d+(?:\.\d+)?(?:px|rem|em|%)|0|none|sm|md|lg|xl|2xl|3xl|full)$`)
+	safePrimitiveDefault = regexp.MustCompile(`^(?:true|false|-?\d+(?:\.\d+)?)$`)
 )
+
+var allowedFlowPropKeys = map[string]bool{
+	"operation": true, "algorithm": true, "method": true, "path": true, "route": true,
+	"entityId": true, "queryId": true, "actionId": true, "workflowId": true, "screenId": true,
+	"secretEnvId": true, "table": true, "kind": true, "typ": true, "issuer": true,
+	"audience": true, "subject": true, "requiredClaims": true, "expiresIn": true,
+	"branch": true, "label": true, "domId": true, "shellRole": true, "variant": true,
+	"size": true, "icon": true, "name": true, "title": true,
+}
+
+// sanitizeStructuredURL strips userinfo, query parameters, and fragments from URLs/addresses
+// so opaque credentials in ?api_key=... or user:pass@host are removed before AI calls.
+// Ref: OWASP Secrets Management Cheat Sheet; OWASP LLM02.
+func sanitizeStructuredURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return redactedSecretPlaceholder
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	u.RawFragment = ""
+	if u.Scheme == "" && u.Host == "" && !strings.HasPrefix(u.Path, "/") {
+		if safeIdentifierRe.MatchString(u.Path) {
+			return u.Path
+		}
+		return redactedSecretPlaceholder
+	}
+	return redactSensitiveText(u.String())
+}
+
+func sanitizeIdentifierValue(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if safeIdentifierRe.MatchString(trimmed) {
+		return trimmed
+	}
+	return redactedSecretPlaceholder
+}
+
+func sanitizeHandlersMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		sk := sanitizeIdentifierValue(k)
+		if sk == "" {
+			continue
+		}
+		out[sk] = sanitizeIdentifierValue(v)
+	}
+	return out
+}
+
+func sanitizeColorMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		sk := sanitizeIdentifierValue(k)
+		if sk == "" {
+			continue
+		}
+		trimmed := strings.TrimSpace(v)
+		if safeColorValueRe.MatchString(trimmed) {
+			out[sk] = trimmed
+		} else {
+			out[sk] = redactedSecretPlaceholder
+		}
+	}
+	return out
+}
+
+func sanitizeFontMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		sk := sanitizeIdentifierValue(k)
+		if sk == "" {
+			continue
+		}
+		trimmed := strings.TrimSpace(v)
+		if safeFontValueRe.MatchString(trimmed) && !strings.Contains(strings.ToLower(trimmed), "url(") {
+			out[sk] = trimmed
+		} else {
+			out[sk] = redactedSecretPlaceholder
+		}
+	}
+	return out
+}
+
+func sanitizeRadius(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if safeRadiusValueRe.MatchString(trimmed) {
+		return trimmed
+	}
+	return redactedSecretPlaceholder
+}
+
+func sanitizeDefaultValue(name, val string) string {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return ""
+	}
+	if ir.IsSecretEnvName(name) {
+		return redactedSecretPlaceholder
+	}
+	if safePrimitiveDefault.MatchString(trimmed) {
+		return redactSensitiveText(trimmed)
+	}
+	return redactedSecretPlaceholder
+}
 
 // redactSensitiveText strips inline base64 images and scrubs high-confidence secret patterns
 // (PEM keys, DSNs with credentials, URL userinfo, provider tokens, JWTs, and auth headers).
@@ -57,17 +188,14 @@ func redactSitePropertyValue(name, value, rawVisibility, projectKind string) (ir
 	return vis, redactSensitiveText(value)
 }
 
-// redactVariableValue scrubs client/session/server variable values when visibility is non-public
-// or when the variable name matches secret-naming heuristics.
+// redactVariableValue enforces Workspace #18 fail-closed visibility on variable values:
+// only explicitly "public" variables retain values; private, secret, and unclassified variables
+// are redacted so opaque literal secrets are never disclosed to external AI providers.
 func redactVariableValue(name, value, rawVisibility, projectKind string) string {
 	if strings.TrimSpace(value) == "" {
 		return ""
 	}
-	if strings.TrimSpace(rawVisibility) != "" {
-		if ir.NormalizeEnvVisibility(rawVisibility, name, projectKind) != ir.EnvVisibilityPublic {
-			return redactedSecretPlaceholder
-		}
-	} else if ir.IsSecretEnvName(name) {
+	if ir.NormalizeEnvVisibility(rawVisibility, name, projectKind) != ir.EnvVisibilityPublic {
 		return redactedSecretPlaceholder
 	}
 	return redactSensitiveText(value)
@@ -208,11 +336,7 @@ func sanitizeParams(in []sanitizedParam) []sanitizedParam {
 	out := make([]sanitizedParam, len(in))
 	for i, p := range in {
 		if p.DefaultValue != "" {
-			if ir.IsSecretEnvName(p.Name) {
-				p.DefaultValue = redactedSecretPlaceholder
-			} else {
-				p.DefaultValue = redactSensitiveText(p.DefaultValue)
-			}
+			p.DefaultValue = sanitizeDefaultValue(p.Name, p.DefaultValue)
 		}
 		out[i] = p
 	}
@@ -221,13 +345,8 @@ func sanitizeParams(in []sanitizedParam) []sanitizedParam {
 
 func isSecretElement(el sanitizedElement, projectKind string) bool {
 	switch el.Kind {
-	case "siteProperty":
+	case "siteProperty", "clientVariable", "sessionVariable", "serverVariable":
 		return ir.NormalizeEnvVisibility(el.Visibility, el.Name, projectKind) != ir.EnvVisibilityPublic
-	case "clientVariable", "sessionVariable", "serverVariable":
-		if strings.TrimSpace(el.Visibility) != "" {
-			return ir.NormalizeEnvVisibility(el.Visibility, el.Name, projectKind) != ir.EnvVisibilityPublic
-		}
-		return ir.IsSecretEnvName(el.Name)
 	default:
 		return ir.IsSecretEnvName(el.Name)
 	}
@@ -275,15 +394,16 @@ func sanitizedProjectSummary(rawData, projectKind string) string {
 
 		el.Description = redactSensitiveText(el.Description)
 		el.SQL = redactSensitiveText(el.SQL)
-		el.URL = redactSensitiveText(el.URL)
+		el.URL = sanitizeStructuredURL(el.URL)
+		el.Address = sanitizeStructuredURL(el.Address)
+		el.Handlers = sanitizeHandlersMap(el.Handlers)
+		el.Colors = sanitizeColorMap(el.Colors)
+		el.Fonts = sanitizeFontMap(el.Fonts)
+		el.Radius = sanitizeRadius(el.Radius)
 
 		for i := range el.Attributes {
 			if el.Attributes[i].DefaultValue != "" {
-				if ir.IsSecretEnvName(el.Attributes[i].Name) {
-					el.Attributes[i].DefaultValue = redactedSecretPlaceholder
-				} else {
-					el.Attributes[i].DefaultValue = redactSensitiveText(el.Attributes[i].DefaultValue)
-				}
+				el.Attributes[i].DefaultValue = sanitizeDefaultValue(el.Attributes[i].Name, el.Attributes[i].DefaultValue)
 			}
 		}
 
@@ -295,10 +415,13 @@ func sanitizedProjectSummary(rawData, projectKind string) string {
 			if len(el.Nodes[i].Props) > 0 {
 				cleanProps := make(map[string]string, len(el.Nodes[i].Props))
 				for k, v := range el.Nodes[i].Props {
-					if ir.IsSecretEnvName(k) {
-						cleanProps[k] = redactedSecretPlaceholder
-					} else {
+					switch {
+					case k == "url" || k == "href" || k == "src":
+						cleanProps[k] = sanitizeStructuredURL(v)
+					case allowedFlowPropKeys[k] && !ir.IsSecretEnvName(k):
 						cleanProps[k] = redactSensitiveText(v)
+					default:
+						cleanProps[k] = redactedSecretPlaceholder
 					}
 				}
 				el.Nodes[i].Props = cleanProps

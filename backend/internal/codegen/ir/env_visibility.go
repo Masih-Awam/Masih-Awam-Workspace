@@ -38,9 +38,12 @@ func IsSecretEnvName(name string) bool {
 }
 
 // NormalizeEnvVisibility resolves explicit or legacy environment variable visibility.
-// Legacy variables without an explicit visibility fail closed: secret-like names become
-// "secret", frontend non-secret variables stay "public", and all other variables default to "private".
+// Legacy/unclassified variables fail closed across all project kinds (including frontend):
+// secret-like names become "secret", and all other unclassified variables default to "private"
+// so no sensitive value is ever exposed to client bundles or public env without explicit "public" approval.
+// Ref: OWASP Secrets Management Cheat Sheet; Vite Env Variables & Modes (VITE_ public opt-in).
 func NormalizeEnvVisibility(raw, name, projectKind string) EnvVisibility {
+	_ = projectKind
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case string(EnvVisibilityPublic):
 		return EnvVisibilityPublic
@@ -51,9 +54,6 @@ func NormalizeEnvVisibility(raw, name, projectKind string) EnvVisibility {
 	}
 	if IsSecretEnvName(name) {
 		return EnvVisibilitySecret
-	}
-	if strings.EqualFold(strings.TrimSpace(projectKind), "frontend") {
-		return EnvVisibilityPublic
 	}
 	return EnvVisibilityPrivate
 }

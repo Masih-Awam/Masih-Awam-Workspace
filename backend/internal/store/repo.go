@@ -53,6 +53,17 @@ func (r *Repo) CreateUser(ctx context.Context, u *domain.User) error {
 	return r.q(ctx).Create(u).Error
 }
 
+func (r *Repo) UpdateUserPasswordHash(ctx context.Context, email, hash string) error {
+	res := r.q(ctx).Model(&domain.User{}).Where("email = ?", email).Update("password_hash", hash)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
 // Clients
 
 func (r *Repo) ClientByID(ctx context.Context, id string) (*domain.Client, error) {

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -49,11 +50,19 @@ func (s *server) loginSubmit(c *fiber.Ctx) error {
 	if err := s.startSession(c, user.ID); err != nil {
 		return err
 	}
+	s.consumeBootstrapFile()
 	s.clearCookie(c, csrfCookie, "/oidc/login")
 	if next != "" {
 		return c.Redirect(next, fiber.StatusSeeOther)
 	}
 	return s.message(c, fiber.StatusOK, "Signed in", "You are signed in to Masih Awam Workspace.")
+}
+
+// consumeBootstrapFile removes the one-time bootstrap password file after a successful sign-in.
+func (s *server) consumeBootstrapFile() {
+	if s.opt.AdminBootstrapFile != "" {
+		_ = os.Remove(s.opt.AdminBootstrapFile)
+	}
 }
 
 // startSession signs the user in by setting the session cookie.
@@ -111,6 +120,7 @@ func (s *server) apiLogin(c *fiber.Ctx) error {
 	if err := s.startSession(c, user.ID); err != nil {
 		return err
 	}
+	s.consumeBootstrapFile()
 	return c.SendStatus(fiber.StatusNoContent)
 }
 

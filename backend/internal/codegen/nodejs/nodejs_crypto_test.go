@@ -88,23 +88,27 @@ for (const wrong of ["AnotherLongPassword123!", "Wrong", ""]) {
   assert.deepEqual(res, { valid: false, value: false }, "expected wrong password to fail: " + wrong);
 }
 
-// 2. Node-generated Argon2id PHC hash verification
+// 2. Default hashPassword uses Argon2id (OWASP primary) and verifies correctly
 const nodePassword = "NodeGeneratedPass!42";
-const nodeHashed = await executeCrypto({ operation: "hashPassword", algorithm: "argon2id", input: nodePassword });
-assert.equal(typeof nodeHashed.hash, "string");
-assert.match(String(nodeHashed.hash), /^\$argon2id\$v=19\$m=65536,t=3,p=2\$/);
+const defaultHashed = await executeCrypto({ operation: "hashPassword", input: nodePassword });
+assert.equal(typeof defaultHashed.hash, "string");
+assert.match(String(defaultHashed.hash), /^\$argon2id\$v=19\$m=65536,t=3,p=2\$/);
 assert.deepEqual(
-  await executeCrypto({ operation: "verifyPassword", input: nodePassword, hash: nodeHashed.hash }),
+  await executeCrypto({ operation: "verifyPassword", input: nodePassword, hash: defaultHashed.hash }),
   { valid: true, value: true },
 );
 assert.deepEqual(
-  await executeCrypto({ operation: "verifyPassword", input: "WrongLongPassword!42", hash: nodeHashed.hash }),
+  await executeCrypto({ operation: "verifyPassword", input: "WrongLongPassword!42", hash: defaultHashed.hash }),
   { valid: false, value: false },
 );
 
-// 3. Scrypt hash verification (positive + negative + malformed)
+const nodeHashed = await executeCrypto({ operation: "hashPassword", algorithm: "argon2id", input: nodePassword });
+assert.match(String(nodeHashed.hash), /^\$argon2id\$v=19\$m=65536,t=3,p=2\$/);
+
+// 3. Versioned OWASP scrypt (explicit algorithm: "scrypt") + legacy scrypt backward compatibility
 const scryptPass = "ScryptPass!99";
-const scryptHashed = await executeCrypto({ operation: "hashPassword", input: scryptPass });
+const scryptHashed = await executeCrypto({ operation: "hashPassword", algorithm: "scrypt", input: scryptPass });
+assert.match(String(scryptHashed.hash), /^\$scrypt\$ln=17,r=8,p=1\$/);
 assert.deepEqual(
   await executeCrypto({ operation: "verifyPassword", input: scryptPass, hash: scryptHashed.hash }),
   { valid: true, value: true },
@@ -113,7 +117,27 @@ assert.deepEqual(
   await executeCrypto({ operation: "verifyPassword", input: "WrongScryptPass!99", hash: scryptHashed.hash }),
   { valid: false, value: false },
 );
-for (const badScrypt of ["", "nosalt", "salt:nothex", "salt:abcd", "a:b:c"]) {
+const { scryptSync } = await import("node:crypto");
+const legacySalt = "00112233445566778899aabbccddeeff";
+const legacyHash = legacySalt + ":" + scryptSync(scryptPass, legacySalt, 64).toString("hex");
+assert.deepEqual(
+  await executeCrypto({ operation: "verifyPassword", input: scryptPass, hash: legacyHash }),
+  { valid: true, value: true },
+);
+assert.deepEqual(
+  await executeCrypto({ operation: "verifyPassword", input: "WrongScryptPass!99", hash: legacyHash }),
+  { valid: false, value: false },
+);
+await assert.rejects(() => executeCrypto({ operation: "hashPassword", algorithm: "md5", input: scryptPass }));
+for (const badScrypt of [
+  "",
+  "nosalt",
+  "salt:nothex",
+  "salt:abcd",
+  "a:b:c",
+  "$scrypt$ln=10,r=8,p=1$aIArD+rnBm0999tu+BkvCQ$NXA1/GbxvsiOMRvfRcHXeu89eXV2fS4TCbnQHjCg06w",
+  "$scrypt$ln=17,r=8,p=1$!!$!!",
+]) {
   assert.deepEqual(
     await executeCrypto({ operation: "verifyPassword", input: scryptPass, hash: badScrypt }),
     { valid: false, value: false },
@@ -204,10 +228,11 @@ func TestGeneratedJWTHardeningAndRegressionTests(t *testing.T) {
 						Type: "crypto",
 						Name: "Verified",
 						Props: map[string]string{
-							"operation":   "verifyJwt",
-							"algorithm":   "HS256",
-							"input":       "Signed.token",
-							"secretEnvId": "ev-jwt",
+							"operation":      "verifyJwt",
+							"algorithm":      "HS256",
+							"input":          "Signed.token",
+							"secretEnvId":    "ev-jwt",
+							"requiredClaims": "role, tenantId",
 						},
 					},
 					{
@@ -279,6 +304,9 @@ func TestGeneratedJWTHardeningAndRegressionTests(t *testing.T) {
 	}
 	if !strings.Contains(actionTS, "secret: undefined") {
 		t.Fatalf("expected compiled flow to fail closed (secret: undefined) when secretEnvId is public:\n%s", actionTS)
+	}
+	if !strings.Contains(actionTS, `requiredClaims: ["role","tenantId"]`) {
+		t.Fatalf("expected compiled flow to forward requiredClaims from crypto node:\n%s", actionTS)
 	}
 
 	for _, envFile := range []string{".env", ".env.example"} {
@@ -447,6 +475,19 @@ for (const badAlg of ["none", "NONE", "RS256", "HS128"]) {
 }
 assert.deepEqual(
   await executeCrypto({ operation: "verifyJwt", algorithm: "HS256", input: signed512.token, secret }),
+  { valid: false, payload: null },
+);
+// RFC 8725 §3.1: single symmetric key must be pinned to exactly one algorithm.
+assert.deepEqual(
+  await executeCrypto({ operation: "verifyJwt", algorithms: ["HS256", "HS384"], input: signed256.token, secret: secret512 }),
+  { valid: false, payload: null },
+);
+assert.deepEqual(
+  await executeCrypto({ operation: "verifyJwt", algorithm: "HS256", algorithms: ["HS384"], input: signed256.token, secret: secret512 }),
+  { valid: false, payload: null },
+);
+assert.deepEqual(
+  await executeCrypto({ operation: "verifyJwt", algorithms: [], input: signed256.token, secret }),
   { valid: false, payload: null },
 );
 

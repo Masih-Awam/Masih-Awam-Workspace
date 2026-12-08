@@ -431,15 +431,11 @@ func emitEnvFile(proj ir.IRProject, includeValues bool) string {
 			}
 			vis := ir.NormalizeEnvVisibility(string(ev.Visibility), ev.Name, proj.Kind)
 			val := ""
-			switch vis {
-			case ir.EnvVisibilityPublic:
+			// Only explicitly public values may be emitted into .env / .env.example artifacts;
+			// private and secret configuration must be injected at runtime via environment variables.
+			// Ref: Twelve-Factor App III. Config; OWASP Secrets Management Cheat Sheet.
+			if vis == ir.EnvVisibilityPublic {
 				val = ev.Value
-			case ir.EnvVisibilityPrivate:
-				if includeValues || !ir.IsSecretEnvName(key) {
-					val = ev.Value
-				}
-			case ir.EnvVisibilitySecret:
-				val = ""
 			}
 			b.WriteString(fmt.Sprintf("%s=%s\n", key, val))
 		}

@@ -331,8 +331,11 @@ func (c *Client) ProxyRuntime(ctx context.Context, project, method, tailPath, ra
 			req.Header.Add(k, v)
 		}
 	}
-	if filteredCookies := filterAppCookies(headers.Values("Cookie")); filteredCookies != "" {
-		req.Header.Set("Cookie", filteredCookies)
+	// Honor RFC 9110 §7.6.1: if Cookie is nominated in Connection, do not reconstruct it.
+	if !connNominated["Cookie"] {
+		if filteredCookies := filterAppCookies(headers.Values("Cookie")); filteredCookies != "" {
+			req.Header.Set("Cookie", filteredCookies)
+		}
 	}
 
 	// Authenticate to sandboxd with a dedicated internal header so app-level Authorization is preserved.

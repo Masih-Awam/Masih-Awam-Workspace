@@ -20,7 +20,7 @@ func TestGenerateReactProject(t *testing.T) {
 		],
 		"serviceImports": [{"projectId": "hr-be", "serviceId": "svc-1", "name": "HR Backend"}],
 		"elements": [
-			{"id": "env-1", "kind": "siteProperty", "name": "HR_BACKEND_URL", "dataType": "text", "value": "/api/runtime/hr-be"},
+			{"id": "env-1", "kind": "siteProperty", "name": "HR_BACKEND_URL", "dataType": "text", "visibility": "public", "value": "/api/runtime/hr-be"},
 			{"id": "cv-1", "kind": "clientVariable", "name": "SelectedTab", "dataType": "text"},
 			{"id": "sv-1", "kind": "sessionVariable", "name": "CurrentUser", "dataType": "text"},
 			{"id": "st-1", "kind": "structure", "name": "EmployeeFilter", "attributes": [{"id": "a1", "name": "search", "dataType": "text"}]},
@@ -409,14 +409,52 @@ func TestReactEnvExcludesPrivateAndSecretVariables(t *testing.T) {
 		}
 	}
 
-	for _, want := range []string{"PUBLIC_API_URL", "https://api.example.com", "LEGACY_FE_FLAG", "enabled"} {
+	for _, want := range []string{"PUBLIC_API_URL", "https://api.example.com"} {
 		if !strings.Contains(envTS, want) {
 			t.Fatalf("expected public setting %q in src/shared/lib/env.ts, got:\n%s", want, envTS)
 		}
 	}
-	for _, forbidden := range []string{"INTERNAL_HOST", "STRIPE_SECRET", "API_TOKEN"} {
+	for _, forbidden := range []string{"LEGACY_FE_FLAG", "enabled", "INTERNAL_HOST", "STRIPE_SECRET", "API_TOKEN"} {
 		if strings.Contains(envTS, forbidden) {
 			t.Fatalf("did not expect non-public variable %q in src/shared/lib/env.ts, got:\n%s", forbidden, envTS)
+		}
+	}
+}
+
+func TestReactCodegenExcludesUnclassifiedAndPrivateCanaries(t *testing.T) {
+	raw := `{
+		"id": "fe-vis",
+		"name": "Frontend Visibility",
+		"kind": "frontend",
+		"stackId": "react",
+		"elements": [
+			{"id": "e1", "kind": "siteProperty", "name": "PUBLIC_APP_TITLE", "dataType": "text", "visibility": "public", "value": "MasihAwam"},
+			{"id": "e2", "kind": "siteProperty", "name": "LEGACY_BENIGN_NAME", "dataType": "text", "value": "CANARY_UNCLASSIFIED_FE_7721"},
+			{"id": "e3", "kind": "siteProperty", "name": "INTERNAL_ENDPOINT", "dataType": "text", "visibility": "private", "value": "CANARY_PRIVATE_FE_8832"},
+			{"id": "e4", "kind": "siteProperty", "name": "ADMIN_TOKEN", "dataType": "text", "visibility": "secret", "value": "CANARY_SECRET_FE_9943"}
+		]
+	}`
+	proj, err := ir.ParseProjectJSON("fe-vis", raw)
+	if err != nil {
+		t.Fatalf("ParseProjectJSON failed: %v", err)
+	}
+	files, err := Generate(proj)
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	var envTS string
+	for _, f := range files {
+		if f.Path == "src/shared/lib/env.ts" {
+			envTS = f.Content
+			break
+		}
+	}
+	if !strings.Contains(envTS, `"PUBLIC_APP_TITLE": "MasihAwam"`) {
+		t.Fatalf("expected explicit public env in src/shared/lib/env.ts, got:\n%s", envTS)
+	}
+	for _, canary := range []string{"CANARY_UNCLASSIFIED_FE_7721", "CANARY_PRIVATE_FE_8832", "CANARY_SECRET_FE_9943"} {
+		if strings.Contains(envTS, canary) {
+			t.Fatalf("src/shared/lib/env.ts leaked non-public canary %q:\n%s", canary, envTS)
 		}
 	}
 }

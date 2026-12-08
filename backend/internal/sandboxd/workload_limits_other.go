@@ -9,9 +9,10 @@ import (
 )
 
 func configureWorkloadCmd(cmd *exec.Cmd, withCancel bool) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setpgid: true,
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
+	cmd.SysProcAttr.Setpgid = true
 	if withCancel {
 		cmd.Cancel = func() error {
 			if cmd.Process == nil {
@@ -28,6 +29,14 @@ func terminateProcessGroup(pid int, sig syscall.Signal) error {
 		return nil
 	}
 	return syscall.Kill(-pid, sig)
+}
+
+func wrapCmdWithPreExecLimits(_ *exec.Cmd, _ WorkloadLimits) error {
+	return nil
+}
+
+func applyProjectIsolation(_ string, _ string, _ *exec.Cmd) error {
+	return nil
 }
 
 func applyWorkloadRlimits(_ int, _ WorkloadLimits) error {

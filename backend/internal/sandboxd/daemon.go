@@ -26,6 +26,9 @@ type Config struct {
 	ApplyTimeout time.Duration
 	// MaxRuns bounds how many connectors run at once.
 	MaxRuns int
+	// AllowLocalWorkloads permits legacy in-process workload execution when no runner is configured.
+	// Production deployments leave this false so sandbox fails closed with 503 runner_required.
+	AllowLocalWorkloads bool
 }
 
 type Daemon struct {
@@ -316,6 +319,10 @@ func (d *Daemon) installToolchain(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
+	if d.runner == nil && !d.cfg.AllowLocalWorkloads {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
+		return
+	}
 	if d.toolchains == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
 		return
@@ -372,6 +379,10 @@ func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
+	if d.runner == nil && !d.cfg.AllowLocalWorkloads {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
+		return
+	}
 	if d.toolchains == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "toolchains_disabled"})
 		return

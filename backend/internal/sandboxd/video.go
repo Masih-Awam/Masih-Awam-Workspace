@@ -245,6 +245,10 @@ func (d *Daemon) handleRenderVideo(w http.ResponseWriter, r *http.Request) {
 		d.runner.ProxyVideoRender(w, r)
 		return
 	}
+	if !d.cfg.AllowLocalWorkloads {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
+		return
+	}
 	renderVideoHTTP(w, r, d.toolchains, d.slots)
 }
 
@@ -426,14 +430,17 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 		"AUDIO_PATH=" + audioPath,
 	}
 	configureWorkloadCmd(cmd, true)
+	if err := wrapCmdWithPreExecLimits(cmd, lim); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{
+			"error":  "video_render_failed",
+			"detail": err.Error(),
+		})
+		return
+	}
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf
 
-	var runErr error
-	if runErr = cmd.Start(); runErr == nil {
-		_ = applyWorkloadRlimits(cmd.Process.Pid, lim)
-		runErr = cmd.Wait()
-	}
+	runErr := cmd.Run()
 	if runErr != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{
 			"error":  "video_render_failed",

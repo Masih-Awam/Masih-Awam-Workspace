@@ -22,7 +22,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
@@ -371,6 +370,12 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 
 func (rm *RuntimeManager) launchProcess(projectID string, gen uint64, stack, workDir string, port int, cmd *exec.Cmd, lim WorkloadLimits) (toolchain.RuntimeStatus, error) {
 	configureWorkloadCmd(cmd, false)
+	if err := applyProjectIsolation(projectID, workDir, cmd); err != nil {
+		return toolchain.RuntimeStatus{}, fmt.Errorf("workload UID isolation failed: %w", err)
+	}
+	if err := wrapCmdWithPreExecLimits(cmd, lim); err != nil {
+		return toolchain.RuntimeStatus{}, fmt.Errorf("workload pre-exec limits failed: %w", err)
+	}
 
 	pr, pw := io.Pipe()
 	cmd.Stdout = pw
@@ -381,7 +386,6 @@ func (rm *RuntimeManager) launchProcess(projectID string, gen uint64, stack, wor
 		_ = pr.Close()
 		return toolchain.RuntimeStatus{}, err
 	}
-	_ = applyWorkloadRlimits(cmd.Process.Pid, lim)
 
 	proc := &managedProcess{
 		projectID:  projectID,
@@ -504,6 +508,13 @@ func (rm *RuntimeManager) Proxy(w http.ResponseWriter, r *http.Request, projectI
 }
 
 func (d *Daemon) handleStartRuntime(w http.ResponseWriter, r *http.Request) {
+	if d.runner == nil && !d.cfg.AllowLocalWorkloads {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error":   "runner_required",
+			"message": "Isolated workload runner is required.",
+		})
+		return
+	}
 	if d.toolchains == nil || d.runtime == nil {
 		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "runtime_not_configured"})
 		return
@@ -555,6 +566,10 @@ func (d *Daemon) handleStopRuntime(w http.ResponseWriter, r *http.Request) {
 		d.runner.ForwardRuntimeStop(w, r, project)
 		return
 	}
+	if !d.cfg.AllowLocalWorkloads {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
+		return
+	}
 	if d.runtime == nil {
 		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "runtime_not_configured"})
 		return
@@ -572,6 +587,10 @@ func (d *Daemon) handleStatusRuntime(w http.ResponseWriter, r *http.Request) {
 		d.runner.ForwardRuntimeStatus(w, r, project)
 		return
 	}
+	if !d.cfg.AllowLocalWorkloads {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
+		return
+	}
 	if d.runtime == nil {
 		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "runtime_not_configured"})
 		return
@@ -582,6 +601,10 @@ func (d *Daemon) handleStatusRuntime(w http.ResponseWriter, r *http.Request) {
 func (d *Daemon) handleListRuntimeStatuses(w http.ResponseWriter, r *http.Request) {
 	if d.runner != nil {
 		d.runner.ForwardRuntimeListStatuses(w, r)
+		return
+	}
+	if !d.cfg.AllowLocalWorkloads {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
 		return
 	}
 	if d.runtime == nil {
@@ -606,6 +629,10 @@ func (d *Daemon) handleProxyRuntime(w http.ResponseWriter, r *http.Request) {
 		d.runner.ProxyRuntime(w, r, project, tail)
 		return
 	}
+	if !d.cfg.AllowLocalWorkloads {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
+		return
+	}
 	if d.runtime == nil {
 		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "runtime_not_configured"})
 		return
@@ -613,22 +640,15 @@ func (d *Daemon) handleProxyRuntime(w http.ResponseWriter, r *http.Request) {
 	d.runtime.Proxy(w, r, project, tail)
 }
 
+// resolveReactPublicEnv enforces the single #18 explicit-public contract at the React runtime boundary.
+// It never falls back to the unclassified req.Env map when PublicEnv is absent or explicitly empty.
+// Ref: OWASP Secrets Management Cheat Sheet; Vite Env Variables & Modes.
 func resolveReactPublicEnv(req toolchain.RuntimeStartRequest) map[string]string {
-	if req.PublicEnv != nil {
-		out := make(map[string]string, len(req.PublicEnv))
-		for k, v := range req.PublicEnv {
-			if ir.IsSecretEnvName(k) {
-				continue
-			}
-			out[k] = v
-		}
-		return out
+	if len(req.PublicEnv) == 0 {
+		return map[string]string{}
 	}
-	out := make(map[string]string)
-	for k, v := range req.Env {
-		if ir.IsSecretEnvName(k) {
-			continue
-		}
+	out := make(map[string]string, len(req.PublicEnv))
+	for k, v := range req.PublicEnv {
 		out[k] = v
 	}
 	return out

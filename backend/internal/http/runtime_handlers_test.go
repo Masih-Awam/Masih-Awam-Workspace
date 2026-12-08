@@ -29,19 +29,22 @@ func TestExtractRuntimeEnvs(t *testing.T) {
 	}
 }
 
-func TestExtractRuntimeEnvsLegacyFrontendDefault(t *testing.T) {
+func TestExtractRuntimeEnvsLegacyFrontendFailsClosed(t *testing.T) {
 	raw := `{
 		"kind": "frontend",
 		"elements": [
-			{"kind": "siteProperty", "name": "HR_BACKEND_URL", "value": "/api/runtime/hr-be"},
+			{"kind": "siteProperty", "name": "HR_BACKEND_URL", "visibility": "public", "value": "/api/runtime/hr-be"},
+			{"kind": "siteProperty", "name": "UNCLASSIFIED_OPAQUE_ENDPOINT", "value": "CANARY_UNCLASSIFIED_9911"},
 			{"kind": "siteProperty", "name": "API_KEY", "value": "synthetic-key"}
 		]
 	}`
 	_, publicEnv := extractRuntimeEnvs(raw)
 	if publicEnv["HR_BACKEND_URL"] != "/api/runtime/hr-be" {
-		t.Fatalf("expected legacy frontend non-secret HR_BACKEND_URL in publicEnv, got %+v", publicEnv)
+		t.Fatalf("expected explicit public HR_BACKEND_URL in publicEnv, got %+v", publicEnv)
 	}
-	if _, ok := publicEnv["API_KEY"]; ok {
-		t.Fatalf("expected legacy secret-named API_KEY to fail closed out of publicEnv")
+	for _, hidden := range []string{"UNCLASSIFIED_OPAQUE_ENDPOINT", "API_KEY"} {
+		if _, ok := publicEnv[hidden]; ok {
+			t.Fatalf("expected unclassified %q to fail closed out of publicEnv", hidden)
+		}
 	}
 }

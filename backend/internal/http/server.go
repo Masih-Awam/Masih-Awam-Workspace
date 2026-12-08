@@ -58,6 +58,9 @@ type Options struct {
 	NexusLinks NexusLinkStore
 	// NexusSecret is the Workspace's client secret at Nexus; it also keys the sealing of stored tokens.
 	NexusSecret string
+	// AdminBootstrapFile is deleted on the first successful sign-in so generated bootstrap
+	// credentials remain single-use.
+	AdminBootstrapFile string
 }
 
 type server struct {
@@ -271,20 +274,25 @@ const (
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; " +
 		"img-src 'self' data: blob: https:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; " +
 		"frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
-	// Runtime previews (/api/runtime/*) host generated React SPAs with unrestricted HTML5,
-	// CSS animations, custom fonts, scripts, media, and same-origin preview frames.
-	runtimeCSP = "default-src 'self' https: data: blob:; " +
-		"script-src 'self' 'unsafe-inline' 'unsafe-eval' https: data: blob:; " +
-		"style-src 'self' 'unsafe-inline' https: data: blob:; " +
-		"font-src 'self' data: blob: https:; " +
-		"img-src 'self' data: blob: https:; " +
-		"media-src 'self' data: blob: https:; " +
-		"worker-src 'self' blob: data:; " +
-		"connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; " +
-		"frame-src 'self' https: data: blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
-	// previewShellCSP isolates /api/runtime/_preview-shell into an opaque origin via `sandbox allow-scripts allow-forms`
-	// (omitting allow-same-origin) and blocks outbound/same-origin network requests via `connect-src 'none'`.
-	previewShellCSP = "sandbox allow-scripts allow-forms; " +
+	// /api/runtime/:project/* is scoped to backend API proxy traffic. Applying `sandbox allow-scripts`
+	// (without `allow-same-origin` or `allow-forms`) and `form-action 'none'` forces any HTML or
+	// active document returned by a generated backend into an opaque `null` origin so it cannot
+	// execute with Workspace privileges, while JSON API fetch() calls from clients are unaffected.
+	// Ref: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/sandbox
+	runtimeCSP = "sandbox allow-scripts; form-action 'none'; " +
+		"default-src 'none'; " +
+		"script-src 'unsafe-inline' https: data: blob:; " +
+		"style-src 'unsafe-inline' https: data: blob:; " +
+		"font-src data: blob: https:; " +
+		"img-src data: blob: https:; " +
+		"media-src data: blob: https:; " +
+		"worker-src blob: data:; " +
+		"connect-src 'none'; " +
+		"frame-src data: blob: https:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
+	// previewShellCSP isolates /api/runtime/_preview-shell into an opaque origin via `sandbox allow-scripts`
+	// (omitting allow-same-origin and allow-forms) and blocks outbound/same-origin network requests via `connect-src 'none'`.
+	// Ref: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/form-action
+	previewShellCSP = "sandbox allow-scripts; form-action 'none'; " +
 		"default-src https: data: blob:; " +
 		"script-src 'unsafe-inline' 'unsafe-eval' https: data: blob:; " +
 		"style-src 'unsafe-inline' https: data: blob:; " +

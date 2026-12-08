@@ -48,19 +48,17 @@ func isBlockedRuntimeRequestHeader(canon string, connNominated map[string]bool) 
 	return false
 }
 
-func isBlockedRuntimeResponseHeader(canon string, connNominated map[string]bool) bool {
-	if isHopByHopHeader(canon, connNominated) {
-		return true
-	}
-	if strings.HasPrefix(canon, "Access-Control-Allow-") {
-		return true
-	}
+// isAllowedRuntimeResponseHeader enforces a strict safe response header allowlist for
+// generated runtime proxies so untrusted backends cannot emit origin-wide browser controls
+// such as Clear-Site-Data, Service-Worker-Allowed, CORS, or CSP/HSTS overrides.
+// Ref: RFC 9110 §7.6.1; MDN Clear-Site-Data; OWASP Secrets Management.
+func isAllowedRuntimeResponseHeader(canon string) bool {
 	switch canon {
-	case "Content-Length", "Transfer-Encoding", sandboxTokenHeader,
-		"Strict-Transport-Security", "Content-Security-Policy", "Content-Security-Policy-Report-Only",
-		"X-Frame-Options", "X-Content-Type-Options", "Referrer-Policy", "Permissions-Policy",
-		"Cross-Origin-Opener-Policy", "Cross-Origin-Embedder-Policy", "Cross-Origin-Resource-Policy",
-		"Access-Control-Expose-Headers":
+	case "Accept-Ranges", "Age", "Cache-Control", "Content-Disposition",
+		"Content-Encoding", "Content-Language", "Content-Range", "Content-Type",
+		"Date", "Etag", "Expires", "Last-Modified", "Link", "Location",
+		"Retry-After", "Set-Cookie", "Traceparent", "Tracestate", "Vary",
+		"Www-Authenticate", "X-Correlation-Id", "X-Request-Id":
 		return true
 	}
 	return false
@@ -97,8 +95,11 @@ func filterRuntimeRequestHeaders(in http.Header) http.Header {
 			out.Add(canon, v)
 		}
 	}
-	if filtered := filterRequestCookies(in.Values("Cookie")); filtered != "" {
-		out.Set("Cookie", filtered)
+	// Honor RFC 9110 §7.6.1: if Cookie is nominated in Connection, do not reconstruct it.
+	if !connNominated["Cookie"] {
+		if filtered := filterRequestCookies(in.Values("Cookie")); filtered != "" {
+			out.Set("Cookie", filtered)
+		}
 	}
 	return out
 }
@@ -139,7 +140,7 @@ func filterRuntimeResponseHeaders(in http.Header, projectID string, secureCookie
 	connNominated := connectionNominatedHeaders(in)
 	for k, vals := range in {
 		canon := http.CanonicalHeaderKey(k)
-		if isBlockedRuntimeResponseHeader(canon, connNominated) {
+		if isHopByHopHeader(canon, connNominated) || !isAllowedRuntimeResponseHeader(canon) {
 			continue
 		}
 		if canon == "Set-Cookie" {

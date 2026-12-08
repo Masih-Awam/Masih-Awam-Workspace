@@ -2,10 +2,11 @@ import type { AnnotationTarget } from "./ui-annotations";
 
 /**
  * Restrictive iframe sandbox attribute for generated HTML previews.
- * Omitting `allow-same-origin` forces the preview into a unique opaque origin (`"null"`),
- * blocking access to the Workspace DOM, cookies, storage, and authenticated APIs.
+ * Omitting `allow-same-origin` and `allow-forms` forces the preview into a unique opaque origin (`"null"`),
+ * blocking access to the Workspace DOM, cookies, storage, form submissions, and authenticated APIs.
+ * Ref: https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe#sandbox
  */
-export const PREVIEW_IFRAME_SANDBOX = "allow-scripts allow-forms";
+export const PREVIEW_IFRAME_SANDBOX = "allow-scripts";
 
 export type PreviewShellCommand =
   | { type: "preview-ping" }

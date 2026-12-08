@@ -1,6 +1,7 @@
 package nodejs
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -291,9 +292,38 @@ func (fc *flowCompileCtx) emitCryptoNode(n ir.IRNode, indent string, b *strings.
 			extraFields.WriteString(fmt.Sprintf(", %s: %q", field, val))
 		}
 	}
+	if claims := parseRequiredClaimsProp(n.Props["requiredClaims"]); len(claims) > 0 {
+		if rawClaims, err := json.Marshal(claims); err == nil {
+			extraFields.WriteString(fmt.Sprintf(", requiredClaims: %s", string(rawClaims)))
+		}
+	}
 	b.WriteString(fmt.Sprintf("%sconst _crypto_%d = await executeCrypto({ operation: %q, algorithm: %q, input: %s, hash: %s, secret: %s, expiresIn: %d%s });\n",
 		indent, seq, op, alg, inputExpr, hashExpr, secretExpr, expSec, extraFields.String()))
 	b.WriteString(fmt.Sprintf("%s%s = _crypto_%d;\n", indent, propAccess("scope", n.Name), seq))
+}
+
+// parseRequiredClaimsProp parses either a JSON string array or a comma-separated list of required JWT claims.
+func parseRequiredClaimsProp(raw string) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	var items []string
+	if strings.HasPrefix(trimmed, "[") {
+		if err := json.Unmarshal([]byte(trimmed), &items); err != nil {
+			items = nil
+		}
+	}
+	if items == nil {
+		items = strings.Split(trimmed, ",")
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if c := strings.TrimSpace(item); c != "" {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func (fc *flowCompileCtx) emitExternalCallNode(n ir.IRNode, indent string, b *strings.Builder) {

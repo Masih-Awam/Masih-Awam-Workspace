@@ -108,7 +108,7 @@ func TestFrontendSummaryRedactsSecretsWhileKeepingNamesAndTypes(t *testing.T) {
 			{"id":"sp-3","kind":"siteProperty","name":"InternalEndpoint","dataType":"text","visibility":"private","value":"CANARY_FE_INTERNAL_URL"},
 			{"id":"cv-1","kind":"clientVariable","name":"SessionToken","dataType":"text","value":"CANARY_SESSION_TOKEN"},
 			{"id":"cv-2","kind":"sessionVariable","name":"UserNote","dataType":"text","value":"Authorization Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456"},
-			{"id":"cv-3","kind":"clientVariable","name":"FilterMode","dataType":"text","value":"active"},
+			{"id":"cv-3","kind":"clientVariable","name":"FilterMode","dataType":"text","visibility":"public","value":"active"},
 			{"id":"act-1","kind":"clientAction","name":"UpdateToken","nodes":[
 				{"id":"n1","type":"assign","name":"WriteTok","assignments":[{"variableId":"cv-1","value":"CANARY_ASSIGN_TOKEN"}]}
 			]}
@@ -161,5 +161,89 @@ func TestUIUXSnapshotRedactsEmbeddedCredentialsInHTMLAndShell(t *testing.T) {
 	}
 	if !strings.Contains(sentStr, "Hello") || !strings.Contains(sentStr, "[REDACTED]") {
 		t.Fatalf("expected normal HTML content and [REDACTED] placeholder in UI/UX snapshot:\n%s", sentStr)
+	}
+}
+
+func TestOpaqueSyntheticCanariesAcrossAllRetainedFields(t *testing.T) {
+	e, f := newAIEnvWithLinks(t)
+	e.signedIn()
+	connect(t, e, f, "/projects")
+
+	// Opaque, non-pattern synthetic canaries that no regex heuristic can recognize.
+	opaqueCanaries := []string{
+		"CANARY_ADDR_7f9a",
+		"CANARY_URL_QUERY_6c7d",
+		"CANARY_HANDLER_8b2c",
+		"CANARY_COLOR_3d4e",
+		"CANARY_FONT_5f6a",
+		"CANARY_RADIUS_1c2d",
+		"CANARY_UNCLASSIFIED_VAR_9e0f",
+		"CANARY_UNCLASSIFIED_PROP_2b3c",
+		"CANARY_NODE_PROP_4a5b",
+		"CANARY_ATTR_DEFAULT_7e8f",
+		"CANARY_INPUT_DEFAULT_9a1b",
+	}
+
+	backendDoc := `{
+		"elements": [
+			{"id":"sp-unclass","kind":"siteProperty","name":"BenignEndpointFlag","dataType":"text","value":"CANARY_UNCLASSIFIED_PROP_2b3c"},
+			{"id":"sv-unclass","kind":"serverVariable","name":"BenignCacheMode","dataType":"text","value":"CANARY_UNCLASSIFIED_VAR_9e0f"},
+			{"id":"ent-1","kind":"entity","name":"Orders","attributes":[{"id":"a1","name":"Code","dataType":"text","defaultValue":"CANARY_ATTR_DEFAULT_7e8f"}]},
+			{"id":"act-1","kind":"serverAction","name":"CallWebhook","inputs":[{"id":"i1","name":"Label","dataType":"text","defaultValue":"CANARY_INPUT_DEFAULT_9a1b"}],"nodes":[
+				{"id":"n1","type":"externalCall","name":"FetchExt","props":{"url":"https://api.partner.test/v1/hook?api_key=CANARY_URL_QUERY_6c7d","customHeaders":"CANARY_NODE_PROP_4a5b"}}
+			]},
+			{"id":"svc-1","kind":"exposedService","name":"PartnerSvc","address":"https://svc.partner.test/api?token=CANARY_ADDR_7f9a","url":"https://docs.partner.test/spec?secret=CANARY_URL_QUERY_6c7d"}
+		]
+	}`
+
+	frontendDoc := `{
+		"elements": [
+			{"id":"dt-1","kind":"designTokens","name":"Tokens","colors":{"primary":"#0016ec","opaque":"CANARY_COLOR_3d4e"},"fonts":{"sans":"Inter, sans-serif","evil":"url(https://evil.test/CANARY_FONT_5f6a)"},"radius":"CANARY_RADIUS_1c2d"},
+			{"id":"as-1","kind":"asset","name":"Logo","assetKind":"image","url":"https://cdn.partner.test/logo.png?sig=CANARY_URL_QUERY_6c7d"},
+			{"id":"bl-1","kind":"block","name":"HeaderBlock","handlers":{"onInit":"act-1","onEvil":"CANARY_HANDLER_8b2c with spaces"}},
+			{"id":"sc-1","kind":"screen","name":"Home","route":"/","handlers":{"onReady":"CANARY_HANDLER_8b2c with spaces"},"widgets":[]},
+			{"id":"cv-unclass","kind":"clientVariable","name":"OpaqueFlag","dataType":"text","value":"CANARY_UNCLASSIFIED_VAR_9e0f"}
+		]
+	}`
+
+	seedProject(t, e, "be-opaque", "backend", backendDoc)
+	seedProject(t, e, "fe-opaque", "frontend", frontendDoc)
+
+	origin := map[string]string{"Origin": issuer}
+
+	// Active backend + reference frontend
+	r1 := e.apiCall("POST", "/api/ai/messages", `{"content":"Review","mode":"chat","project_id":"be-opaque","reference_project_ids":["fe-opaque"]}`, origin)
+	if r1.StatusCode != 200 {
+		t.Fatalf("be-opaque active + fe-opaque ref: %d %s", r1.StatusCode, readBody(r1))
+	}
+	f.mu.Lock()
+	b1, _ := json.Marshal(f.lastChat)
+	f.mu.Unlock()
+	s1 := string(b1)
+	for _, c := range opaqueCanaries {
+		if strings.Contains(s1, c) {
+			t.Fatalf("opaque canary %q leaked in active backend + ref frontend:\n%s", c, s1)
+		}
+	}
+
+	// Active frontend + reference backend
+	r2 := e.apiCall("POST", "/api/ai/messages", `{"content":"Review","mode":"chat","project_id":"fe-opaque","reference_project_ids":["be-opaque"]}`, origin)
+	if r2.StatusCode != 200 {
+		t.Fatalf("fe-opaque active + be-opaque ref: %d %s", r2.StatusCode, readBody(r2))
+	}
+	f.mu.Lock()
+	b2, _ := json.Marshal(f.lastChat)
+	f.mu.Unlock()
+	s2 := string(b2)
+	for _, c := range opaqueCanaries {
+		if strings.Contains(s2, c) {
+			t.Fatalf("opaque canary %q leaked in active frontend + ref backend:\n%s", c, s2)
+		}
+	}
+	// Valid structural metadata & safe tokens must still be preserved.
+	for _, want := range []string{"#0016ec", "Inter, sans-serif", "https://api.partner.test/v1/hook", "https://svc.partner.test/api", "https://cdn.partner.test/logo.png"} {
+		if !strings.Contains(s1, want) && !strings.Contains(s2, want) {
+			t.Fatalf("expected sanitized safe value %q to be preserved", want)
+		}
 	}
 }

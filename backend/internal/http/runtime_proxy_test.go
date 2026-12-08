@@ -27,7 +27,13 @@ func TestRuntimeProxyCredentialAndCookieBoundaryEndToEnd(t *testing.T) {
 		w.Header().Set("X-Frame-Options", "ALLOWALL")
 		w.Header().Set("Content-Security-Policy", "default-src * 'unsafe-inline'")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Clear-Site-Data", `"cookies", "storage"`)
+		w.Header().Set("Service-Worker-Allowed", "/")
 		w.Header().Set("X-App-Custom", "from-generated-app")
+		w.Header().Set("X-Correlation-Id", "req-allowlisted-123")
+		w.Header().Add("Connection", "Etag")
+		w.Header().Set("Etag", `"should-be-stripped-by-connection"`)
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
@@ -110,12 +116,14 @@ func TestRuntimeProxyCredentialAndCookieBoundaryEndToEnd(t *testing.T) {
 		t.Fatalf("expected X-Forwarded-For stripped, got %q", got)
 	}
 
-	// Verify response header policy & Set-Cookie isolation.
-	if got := resp.Header.Get("X-App-Custom"); got != "from-generated-app" {
-		t.Fatalf("expected custom app header preserved, got %q", got)
+	// Verify response header allowlist & Set-Cookie isolation.
+	if got := resp.Header.Get("X-Correlation-Id"); got != "req-allowlisted-123" {
+		t.Fatalf("expected allowlisted X-Correlation-Id preserved, got %q", got)
 	}
-	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "" {
-		t.Fatalf("expected CORS header from generated app stripped, got %q", got)
+	for _, blocked := range []string{"X-App-Custom", "Clear-Site-Data", "Service-Worker-Allowed", "Access-Control-Allow-Origin", "Etag"} {
+		if got := resp.Header.Get(blocked); got != "" {
+			t.Fatalf("expected non-allowlisted/hop-by-hop response header %s stripped, got %q", blocked, got)
+		}
 	}
 	// Workspace's own securityHeaders middleware sets X-Frame-Options/CSP; generated app's ALLOWALL must not win.
 	if got := resp.Header.Get("X-Frame-Options"); got == "ALLOWALL" {
@@ -145,5 +153,95 @@ func TestRuntimeProxyCredentialAndCookieBoundaryEndToEnd(t *testing.T) {
 	appSub := cookies["app_sub"]
 	if appSub == nil || appSub.Path != "/api/runtime/proj-1/sub" {
 		t.Fatalf("expected sub-path /api/runtime/proj-1/sub preserved, got %+v", appSub)
+	}
+}
+
+func TestRuntimeProxyConnectionCookieAndFourHopChain(t *testing.T) {
+	const sandboxToken = "sandbox-secret-token-1234567890"
+	const runnerToken = "runner-secret-token-0987654321"
+
+	var appHeaders http.Header
+	appServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		appHeaders = r.Header.Clone()
+		w.Header().Set("Clear-Site-Data", `"*"`)
+		w.Header().Set("X-Correlation-Id", "hop4-ok")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"hop":4}`))
+	}))
+	defer appServer.Close()
+	appURL, _ := url.Parse(appServer.URL)
+
+	// Hop 3: runner
+	runnerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Runner-Token")), []byte(runnerToken)) != 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		r.Header.Del("X-Runner-Token")
+		r.Header.Del("X-Sandbox-Token")
+		rp := &httputil.ReverseProxy{
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.SetURL(appURL)
+				pr.Out.URL.Path = strings.TrimPrefix(r.URL.Path, "/v1/workloads/runtime/proj-chain/proxy")
+				if pr.Out.URL.Path == "" {
+					pr.Out.URL.Path = "/"
+				}
+			},
+		}
+		rp.ServeHTTP(w, r)
+	}))
+	defer runnerServer.Close()
+	runnerURL, _ := url.Parse(runnerServer.URL)
+
+	// Hop 2: sandbox
+	sandboxServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Sandbox-Token")), []byte(sandboxToken)) != 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		r.Header.Del("X-Sandbox-Token")
+		rp := &httputil.ReverseProxy{
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.SetURL(runnerURL)
+				pr.Out.URL.Path = strings.Replace(r.URL.Path, "/v1/runtime/", "/v1/workloads/runtime/", 1)
+				pr.Out.Header.Set("X-Runner-Token", runnerToken)
+			},
+		}
+		rp.ServeHTTP(w, r)
+	}))
+	defer sandboxServer.Close()
+
+	// Hop 1: Workspace
+	e := newEnv(t, httpapi.Options{
+		SecureCookies: true,
+		Sandbox:       sandbox.New(sandboxServer.URL, "", sandboxToken),
+	})
+	e.signedIn()
+	e.jar["app_session"] = "user-99"
+
+	// Connection: Cookie must strip Cookie rather than reconstructing app_session.
+	resp := e.do("GET", "/api/runtime/proj-chain/ping", nil, map[string]string{
+		"Authorization": "Bearer app-user-token",
+		"Connection":    "Cookie",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 across 4-hop chain, got %d", resp.StatusCode)
+	}
+	if got := appHeaders.Get("Cookie"); got != "" {
+		t.Fatalf("RFC 9110 §7.6.1 violation: Cookie was reconstructed despite Connection: Cookie: %q", got)
+	}
+	if got := appHeaders.Get("Authorization"); got != "Bearer app-user-token" {
+		t.Fatalf("expected app Authorization preserved across 4 hops, got %q", got)
+	}
+	for _, leaked := range []string{"X-Sandbox-Token", "X-Runner-Token"} {
+		if got := appHeaders.Get(leaked); got != "" {
+			t.Fatalf("internal header %s leaked to app: %q", leaked, got)
+		}
+	}
+	if got := resp.Header.Get("Clear-Site-Data"); got != "" {
+		t.Fatalf("expected Clear-Site-Data stripped across 4-hop chain, got %q", got)
+	}
+	if got := resp.Header.Get("X-Correlation-Id"); got != "hop4-ok" {
+		t.Fatalf("expected X-Correlation-Id preserved across 4-hop chain, got %q", got)
 	}
 }

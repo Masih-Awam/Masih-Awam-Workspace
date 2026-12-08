@@ -209,8 +209,8 @@ func TestGenerateNodeJSAllFrameworksFoldersAndMigrationJournal(t *testing.T) {
 		if !strings.Contains(paths[".env"], "JWT_SECRET=\n") || strings.Contains(paths[".env"], "super-secret-dev") || !strings.Contains(paths[".env"], "REDIS_URL=redis://redis:6379") {
 			t.Fatalf("%s expected .env to mask JWT_SECRET and include REDIS_URL, got:\n%s", fw, paths[".env"])
 		}
-		if !strings.Contains(paths[".env.example"], "JWT_SECRET=\n") || !strings.Contains(paths[".env.example"], "APP_ENV=development\n") {
-			t.Fatalf("%s expected .env.example to mask secret and keep non-secret default, got:\n%s", fw, paths[".env.example"])
+		if !strings.Contains(paths[".env.example"], "JWT_SECRET=\n") || !strings.Contains(paths[".env.example"], "APP_ENV=\n") || strings.Contains(paths[".env.example"], "APP_ENV=development") {
+			t.Fatalf("%s expected .env.example to mask non-public values, got:\n%s", fw, paths[".env.example"])
 		}
 	}
 }
@@ -586,8 +586,8 @@ func TestEnvVisibilityClassificationInNodeJSCodegen(t *testing.T) {
 		"frameworkId": "express",
 		"elements": [
 			{"id": "e1", "kind": "siteProperty", "name": "PUBLIC_REGION", "dataType": "text", "visibility": "public", "value": "ap-southeast-1"},
-			{"id": "e2", "kind": "siteProperty", "name": "INTERNAL_TIMEOUT_MS", "dataType": "text", "visibility": "private", "value": "5000"},
-			{"id": "e3", "kind": "siteProperty", "name": "SIGNING_SECRET", "dataType": "text", "visibility": "secret", "value": "synthetic-secret-value-xyz"}
+			{"id": "e2", "kind": "siteProperty", "name": "INTERNAL_TIMEOUT_MS", "dataType": "text", "visibility": "private", "value": "CANARY_OPAQUE_PRIV_5000"},
+			{"id": "e3", "kind": "siteProperty", "name": "SIGNING_SECRET", "dataType": "text", "visibility": "secret", "value": "CANARY_OPAQUE_SEC_9911"}
 		]
 	}`
 	proj, err := ir.ParseProjectJSON("svc-vis", raw)
@@ -607,20 +607,24 @@ func TestEnvVisibilityClassificationInNodeJSCodegen(t *testing.T) {
 	if !strings.Contains(envTS, `publicRegion: process.env.PUBLIC_REGION ?? "ap-southeast-1"`) {
 		t.Fatalf("expected public env default in env.ts, got:\n%s", envTS)
 	}
-	if !strings.Contains(envTS, `internalTimeoutMs: process.env.INTERNAL_TIMEOUT_MS ?? ""`) || strings.Contains(envTS, `"5000"`) {
+	if !strings.Contains(envTS, `internalTimeoutMs: process.env.INTERNAL_TIMEOUT_MS ?? ""`) || strings.Contains(envTS, "CANARY_OPAQUE_PRIV_5000") {
 		t.Fatalf("expected private env to omit hardcoded source fallback in env.ts, got:\n%s", envTS)
 	}
-	if !strings.Contains(envTS, `signingSecret: process.env.SIGNING_SECRET ?? ""`) || strings.Contains(envTS, "synthetic-secret-value-xyz") {
+	if !strings.Contains(envTS, `signingSecret: process.env.SIGNING_SECRET ?? ""`) || strings.Contains(envTS, "CANARY_OPAQUE_SEC_9911") {
 		t.Fatalf("expected secret env to omit hardcoded source fallback in env.ts, got:\n%s", envTS)
 	}
 
 	for _, envFile := range []string{".env", ".env.example"} {
 		content := byPath[envFile]
-		if strings.Contains(content, "synthetic-secret-value-xyz") || !strings.Contains(content, "SIGNING_SECRET=\n") {
-			t.Fatalf("%s must mask secret value, got:\n%s", envFile, content)
+		for _, canary := range []string{"CANARY_OPAQUE_PRIV_5000", "CANARY_OPAQUE_SEC_9911"} {
+			if strings.Contains(content, canary) {
+				t.Fatalf("%s must not emit non-public canary %q, got:\n%s", envFile, canary, content)
+			}
 		}
-		if !strings.Contains(content, "PUBLIC_REGION=ap-southeast-1\n") || !strings.Contains(content, "INTERNAL_TIMEOUT_MS=5000\n") {
-			t.Fatalf("%s expected public and non-secret private defaults, got:\n%s", envFile, content)
+		if !strings.Contains(content, "PUBLIC_REGION=ap-southeast-1\n") ||
+			!strings.Contains(content, "INTERNAL_TIMEOUT_MS=\n") ||
+			!strings.Contains(content, "SIGNING_SECRET=\n") {
+			t.Fatalf("%s must emit only public values and empty placeholders for private/secret, got:\n%s", envFile, content)
 		}
 	}
 }
