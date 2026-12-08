@@ -20,6 +20,7 @@ import { widgetsFromHtml } from "@/domain/html-to-widgets";
 import type { AssetElement, ScreenElement, TestSuiteElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import type { BackendModelSpec } from "@/domain/backend-model";
+import { validateAiModelBeforeApply } from "@/domain/ai-model-guard";
 import { runTestSuite, type TestSuiteResult } from "@/domain/test-runner";
 import { validateProject } from "@/domain/validate";
 import { useProjectsStore } from "@/store/projects-store";
@@ -342,10 +343,14 @@ export async function applyGeneratedScreens(
   } else if (bound.kind === "backend") {
     const entry = screens.find((s) => s.model);
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
+    const guard = validateAiModelBeforeApply("backend", { id: bound.id, kind: bound.kind }, entry.model);
+    if (!guard.ok) return { projectId: null, error: guard.error ?? "AI backend model failed validation." };
     problems = useProjectsStore.getState().applyBackendModel(bound.id, entry.model as unknown as BackendModelSpec);
   } else {
     const entry = screens.find((s) => s.model);
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
+    const guard = validateAiModelBeforeApply("frontend", { id: bound.id, kind: bound.kind }, entry.model);
+    if (!guard.ok) return { projectId: null, error: guard.error ?? "AI frontend model failed validation." };
     // A screen that says which prototype screen it is gets that screen translated as it is, by code, not rewritten by the model.
     const allProjects = useProjectsStore.getState().projects;
     const prototypes = (bound.uiuxImports ?? [])

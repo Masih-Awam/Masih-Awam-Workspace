@@ -21,12 +21,14 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/security"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 )
 
 // NexusLinkStore persists each Workspace user's link to their Masih Awam (Nexus) account.
 type NexusLinkStore interface {
 	NexusLinkByUser(ctx context.Context, userID string) (*domain.NexusLink, error)
 	SaveNexusLink(ctx context.Context, l *domain.NexusLink) error
+	CompareAndSwapNexusLink(ctx context.Context, expectedVersion int64, l *domain.NexusLink) error
 	DeleteNexusLink(ctx context.Context, userID string) error
 }
 
@@ -72,19 +74,27 @@ func (a *assistant) lock(userID string) func() {
 	return mu.Unlock
 }
 
-func (a *assistant) save(ctx context.Context, userID string, who nexus.Identity, t nexus.Tokens) error {
+func (a *assistant) sealLink(userID string, who nexus.Identity, t nexus.Tokens) (*domain.NexusLink, error) {
 	access, err := a.sealer.Seal(t.Access)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	refresh, err := a.sealer.Seal(t.Refresh)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return a.links.SaveNexusLink(ctx, &domain.NexusLink{
+	return &domain.NexusLink{
 		UserID: userID, Subject: who.Subject, Email: who.Email,
 		AccessSealed: access, RefreshSealed: refresh, AccessExpiresAt: t.Expiry,
-	})
+	}, nil
+}
+
+func (a *assistant) save(ctx context.Context, userID string, who nexus.Identity, t nexus.Tokens) error {
+	link, err := a.sealLink(userID, who, t)
+	if err != nil {
+		return err
+	}
+	return a.links.SaveNexusLink(ctx, link)
 }
 
 // access returns a usable access token for the user, refreshing it when it is (about to be) expired or when force
@@ -117,7 +127,15 @@ func (a *assistant) access(ctx context.Context, userID string, force bool) (stri
 	if err != nil {
 		return "", err
 	}
-	if err := a.save(ctx, userID, nexus.Identity{Subject: link.Subject, Email: link.Email}, t); err != nil {
+	updated, err := a.sealLink(userID, nexus.Identity{Subject: link.Subject, Email: link.Email}, t)
+	if err != nil {
+		return "", err
+	}
+	if err := a.links.CompareAndSwapNexusLink(ctx, link.Version, updated); err != nil {
+		// If a concurrent callback/disconnect mutated or removed the link, do not clobber it.
+		if errors.Is(err, store.ErrNexusLinkConflict) {
+			return "", errNotConnected
+		}
 		return "", err
 	}
 	return t.Access, nil
@@ -263,7 +281,10 @@ func (s *server) aiCallback(c *fiber.Ctx) error {
 		}
 		return assistantProblem(c, err)
 	}
-	if err := s.ai.save(ctx, user.ID, who, tokens); err != nil {
+	unlock := s.ai.lock(user.ID)
+	err = s.ai.save(ctx, user.ID, who, tokens)
+	unlock()
+	if err != nil {
 		return err
 	}
 	return c.Redirect(tx.ReturnTo, fiber.StatusSeeOther)
@@ -276,6 +297,8 @@ func (s *server) aiDisconnect(c *fiber.Ctx) error {
 		return err
 	}
 	ctx := c.UserContext()
+	unlock := s.ai.lock(user.ID)
+	defer unlock()
 	if link, err := s.ai.links.NexusLinkByUser(ctx, user.ID); err == nil {
 		if refresh, err := s.ai.sealer.Open(link.RefreshSealed); err == nil {
 			if err := s.ai.client.Revoke(ctx, refresh); err != nil {

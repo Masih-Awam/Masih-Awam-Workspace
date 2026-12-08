@@ -22,15 +22,20 @@ import (
 )
 
 type codegenArtifact struct {
-	OK          bool                   `json:"ok"`
-	Stack       string                 `json:"stack"`
-	Framework   string                 `json:"framework"`
-	Steps       []toolchain.VerifyStep `json:"steps"`
-	Files       []toolchain.File       `json:"files"`
-	Sync        *codegen.SyncReport    `json:"sync,omitempty"`
-	HasZip      bool                   `json:"hasZip"`
-	GeneratedAt time.Time              `json:"generatedAt"`
-	Message     string                 `json:"message,omitempty"`
+	// OK reports whether generation AND verification both succeeded (fail-closed:
+	// unverified sandbox-skipped builds report OK=false; see Verified & VerificationStatus).
+	OK                 bool                   `json:"ok"`
+	Generated          bool                   `json:"generated"`
+	Verified           bool                   `json:"verified"`
+	VerificationStatus string                 `json:"verificationStatus"`
+	Stack              string                 `json:"stack"`
+	Framework          string                 `json:"framework"`
+	Steps              []toolchain.VerifyStep `json:"steps"`
+	Files              []toolchain.File       `json:"files"`
+	Sync               *codegen.SyncReport    `json:"sync,omitempty"`
+	HasZip             bool                   `json:"hasZip"`
+	GeneratedAt        time.Time              `json:"generatedAt"`
+	Message            string                 `json:"message,omitempty"`
 }
 
 func (s *server) listToolchains(c *fiber.Ctx) error {
@@ -224,6 +229,7 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 	}
 
 	var verifyRes toolchain.VerifyResult
+	verificationStatus := "failed"
 	if isUIUX {
 		verifyRes = toolchain.VerifyResult{
 			OK:      true,
@@ -231,6 +237,7 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 			Steps:   []toolchain.VerifyStep{{Name: "Validate Standalone HTML", OK: true, DurationMs: 1, Output: "Static HTML5 + Tailwind CDN screens ready."}},
 			Message: "Standalone UI/UX HTML prototype generated.",
 		}
+		verificationStatus = "verified"
 	} else {
 		var verifyErr error
 		verifyRes, verifyErr = s.opt.Sandbox.VerifyToolchain(c.UserContext(), verifyStack, files)
@@ -242,13 +249,18 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 			})
 		}
 		if errors.Is(verifyErr, sandbox.ErrNotConfigured) {
+			// Fail-closed verification state: code was generated, but sandbox verification
+			// did not run, so it must NOT be surfaced as OK/verified.
 			verifyRes = toolchain.VerifyResult{
-				OK:      true,
+				OK:      false,
 				Files:   files,
-				Message: "Generated code (sandbox not configured).",
+				Message: "Generated code (unverified: sandbox not configured).",
 			}
+			verificationStatus = "unverified"
 		} else if verifyErr != nil {
 			return sandboxProblem(c, verifyErr)
+		} else if verifyRes.OK {
+			verificationStatus = "verified"
 		}
 	}
 
@@ -271,15 +283,18 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 	}
 
 	artifact := codegenArtifact{
-		OK:          verifyRes.OK,
-		Stack:       ir.StackID,
-		Framework:   ir.FrameworkID,
-		Steps:       allSteps,
-		Files:       finalFiles,
-		Sync:        syncReport,
-		HasZip:      len(zipBytes) > 0,
-		GeneratedAt: time.Now().UTC(),
-		Message:     verifyRes.Message,
+		OK:                 verifyRes.OK,
+		Generated:          true,
+		Verified:           verificationStatus == "verified",
+		VerificationStatus: verificationStatus,
+		Stack:              ir.StackID,
+		Framework:          ir.FrameworkID,
+		Steps:              allSteps,
+		Files:              finalFiles,
+		Sync:               syncReport,
+		HasZip:             len(zipBytes) > 0,
+		GeneratedAt:        time.Now().UTC(),
+		Message:            verifyRes.Message,
 	}
 
 	if dir, metaPath, zipPath := s.artifactPaths(projectID); dir != "" {

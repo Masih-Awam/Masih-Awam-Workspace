@@ -55,14 +55,39 @@ func (m *managedProcess) appendLog(line string) {
 }
 
 // RuntimeManager supervises generated backend processes on random free ports inside the sandbox.
+//
+// Per-project lifecycle operations (Start, Stop) are serialized with a per-project mutex
+// so concurrent start/stop/restart calls cannot race on process teardown, workdir cleanup,
+// or stale generation updates (CWE-362 / CWE-416 prevention).
 type RuntimeManager struct {
-	mu      sync.Mutex
-	nextGen uint64
-	procs   map[string]*managedProcess
+	mu           sync.Mutex
+	opMu         sync.Mutex
+	projectLocks map[string]*sync.Mutex
+	nextGen      uint64
+	procs        map[string]*managedProcess
 }
 
 func NewRuntimeManager() *RuntimeManager {
-	return &RuntimeManager{procs: make(map[string]*managedProcess)}
+	return &RuntimeManager{
+		projectLocks: make(map[string]*sync.Mutex),
+		procs:        make(map[string]*managedProcess),
+	}
+}
+
+// lockProject acquires an exclusive per-project lifecycle lock and returns its unlock function.
+// Serializing Start/Stop per projectID prevents overlapping teardown and launch races while
+// allowing independent projects to start and stop concurrently.
+func (rm *RuntimeManager) lockProject(projectID string) func() {
+	rm.opMu.Lock()
+	lk, ok := rm.projectLocks[projectID]
+	if !ok {
+		lk = &sync.Mutex{}
+		rm.projectLocks[projectID] = lk
+	}
+	rm.opMu.Unlock()
+
+	lk.Lock()
+	return lk.Unlock
 }
 
 // appPortRange is where a React app is served on a port of its own, so it has its own origin. The compose file publishes it.
@@ -161,7 +186,14 @@ func (rm *RuntimeManager) ListStatuses() []toolchain.RuntimeStatus {
 	return out
 }
 
+// Stop terminates any active runtime process for projectID and removes its work directory.
 func (rm *RuntimeManager) Stop(projectID string) toolchain.RuntimeStatus {
+	unlock := rm.lockProject(projectID)
+	defer unlock()
+	return rm.stopLocked(projectID)
+}
+
+func (rm *RuntimeManager) stopLocked(projectID string) toolchain.RuntimeStatus {
 	rm.mu.Lock()
 	p := rm.procs[projectID]
 	if p == nil || !p.running || p.cmd == nil || p.cmd.Process == nil {
@@ -173,6 +205,7 @@ func (rm *RuntimeManager) Stop(projectID string) toolchain.RuntimeStatus {
 		return st
 	}
 	cmd := p.cmd
+	gen := p.generation
 	done := p.done
 	workDir := p.dir
 	rm.mu.Unlock()
@@ -192,7 +225,7 @@ func (rm *RuntimeManager) Stop(projectID string) toolchain.RuntimeStatus {
 
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	if cur := rm.procs[projectID]; cur != nil && cur.cmd == cmd {
+	if cur := rm.procs[projectID]; cur != nil && cur.cmd == cmd && cur.generation == gen {
 		cur.running = false
 	}
 	return rm.statusOfLocked(projectID, rm.procs[projectID])
@@ -210,8 +243,16 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		return toolchain.RuntimeStatus{}, fmt.Errorf("runtime does not support stack %q", stack)
 	}
 
+	// Serialize Start/Stop per project so concurrent restarts cannot interleave teardown and launch.
+	unlock := rm.lockProject(projectID)
+	defer unlock()
+
+	if err := ctx.Err(); err != nil {
+		return toolchain.RuntimeStatus{}, err
+	}
+
 	// Stop existing process if running.
-	rm.Stop(projectID)
+	rm.stopLocked(projectID)
 
 	rm.mu.Lock()
 	rm.nextGen++
@@ -276,7 +317,7 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 			"BASE_PATH=/api/runtime/" + projectID,
 			"NODE_ENV=production",
 		}, nil, lim.MemoryMB)
-		return rm.launchProcess(projectID, gen, stack, workDir, port, cmd, lim)
+		return rm.launchProcessWithContext(ctx, projectID, gen, stack, workDir, port, cmd, lim)
 	}
 	if stack == "react" {
 		viteBin := filepath.Join(workDir, "node_modules", ".bin", "vite")
@@ -325,7 +366,7 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		}, publicEnv, lim.MemoryMB)
 
 		// Use allocated port below
-		return rm.launchProcess(projectID, gen, stack, workDir, port, cmd, lim)
+		return rm.launchProcessWithContext(ctx, projectID, gen, stack, workDir, port, cmd, lim)
 	}
 
 	tscBin := filepath.Join(workDir, "node_modules", ".bin", "tsc")
@@ -365,10 +406,18 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		"PORT=" + strconv.Itoa(port),
 		"NODE_ENV=development",
 	}, req.Env, lim.MemoryMB)
-	return rm.launchProcess(projectID, gen, stack, workDir, port, cmd, lim)
+	return rm.launchProcessWithContext(ctx, projectID, gen, stack, workDir, port, cmd, lim)
 }
 
 func (rm *RuntimeManager) launchProcess(projectID string, gen uint64, stack, workDir string, port int, cmd *exec.Cmd, lim WorkloadLimits) (toolchain.RuntimeStatus, error) {
+	return rm.launchProcessWithContext(context.Background(), projectID, gen, stack, workDir, port, cmd, lim)
+}
+
+func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectID string, gen uint64, stack, workDir string, port int, cmd *exec.Cmd, lim WorkloadLimits) (toolchain.RuntimeStatus, error) {
+	if err := ctx.Err(); err != nil {
+		_ = os.RemoveAll(workDir)
+		return toolchain.RuntimeStatus{}, err
+	}
 	configureWorkloadCmd(cmd, false)
 	if err := applyProjectIsolation(projectID, workDir, cmd); err != nil {
 		return toolchain.RuntimeStatus{}, fmt.Errorf("workload UID isolation failed: %w", err)

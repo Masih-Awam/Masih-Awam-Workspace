@@ -11,6 +11,8 @@ type NexusLink struct {
 	AccessSealed    string `gorm:"type:text;not null"`
 	RefreshSealed   string `gorm:"type:text;not null"`
 	AccessExpiresAt time.Time
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// Version provides optimistic concurrency control across refresh, OAuth callback, and disconnect.
+	Version   int64 `gorm:"not null;default:1"`
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
