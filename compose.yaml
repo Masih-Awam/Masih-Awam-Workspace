@@ -36,7 +36,7 @@ services:
     image: ${APP_IMAGE:-ghcr.io/masih-awam/masih-awam-workspace:latest}
     ports:
       # Local only. Put a reverse proxy with HTTPS in front to expose it, and set ISSUER to its public URL.
-      - "127.0.0.1:${APP_PORT:-8787}:8787"
+      - "${APP_BIND_HOST:-0.0.0.0}:${APP_PORT:-8787}:8787"
     environment:
       # The public URL, exactly as the browser opens it. https:// also turns on Secure cookies.
       ISSUER: ${ISSUER:-http://localhost:8787}
@@ -74,7 +74,7 @@ services:
       APP_PORT_MAX: ${APP_PORT_MAX:-9199}
     ports:
       # Local only by default. Anyone who can reach a port can open the app on it, and the app has no sign-in of the workspace.
-      - "127.0.0.1:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}"
+      - "${APP_BIND_HOST:-0.0.0.0}:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}"
     volumes:
       - sandbox-state:/state
       - sandbox-data:/data

@@ -171,11 +171,14 @@ func TestAdaptiveSecurityProfile(t *testing.T) {
 	if !strings.Contains(soloMap["index.html"], `<script src="theme-init.js"></script>`) {
 		t.Fatalf("expected external theme-init.js in index.html")
 	}
-	if !strings.Contains(soloMap["public/theme-init.js"], `prefers-color-scheme: dark`) {
-		t.Fatalf("expected theme-init.js content")
+	if !strings.Contains(soloMap["index.html"], `data-theme="light"`) {
+		t.Fatalf("expected default light data-theme in index.html")
 	}
-	if !strings.Contains(soloMap["src/index.css"], `@custom-variant dark`) {
-		t.Fatalf("expected @custom-variant dark in src/index.css")
+	if !strings.Contains(soloMap["public/theme-init.js"], `stored === "dark" ? "dark" : "light"`) {
+		t.Fatalf("expected light-default theme-init.js content")
+	}
+	if !strings.Contains(soloMap["src/index.css"], `@custom-variant dark`) || !strings.Contains(soloMap["src/index.css"], `@theme inline`) {
+		t.Fatalf("expected @custom-variant dark and @theme inline in src/index.css")
 	}
 
 	strictFiles, err := Generate(ir.IRProject{
@@ -232,5 +235,102 @@ func TestPrototypeCSSEmittedAndLinked(t *testing.T) {
 	}
 	if strings.Contains(byPath["index.html"], "bg-white") {
 		t.Fatalf("expected index.html body not to override prototype body background")
+	}
+}
+
+func TestMotionAndEmbedCodegen(t *testing.T) {
+	files, err := Generate(ir.IRProject{
+		ID:           "fe-motion",
+		Name:         "Motion FE",
+		Kind:         "frontend",
+		StackID:      "react",
+		MotionScript: "libs.gsap.from('.hero', { opacity: 0 });",
+		Screens: []ir.IRScreen{
+			{
+				ID: "s1", Name: "Home", Route: "/",
+				Widgets: []ir.IRWidget{
+					{ID: "w1", Type: "container", Name: "Hero3D", Props: map[string]string{"domId": "hero-3d"}},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	byPath := map[string]string{}
+	for _, f := range files {
+		byPath[f.Path] = f.Content
+	}
+	if !strings.Contains(byPath["index.html"], "three@") || !strings.Contains(byPath["index.html"], "gsap@") {
+		t.Fatalf("expected index.html to load Three.js and GSAP scripts:\n%s", byPath["index.html"])
+	}
+	if !strings.Contains(byPath["server.mjs"], "https://cdn.jsdelivr.net") {
+		t.Fatalf("expected server.mjs CSP to allow jsdelivr for motion/embed projects")
+	}
+	if !strings.Contains(byPath["src/model.ts"], "motionScript") {
+		t.Fatalf("expected src/model.ts to serialize motionScript")
+	}
+}
+
+func TestReactShadcnComponentsAndTokensResolved(t *testing.T) {
+	raw := `{
+		"id": "fe-shadcn",
+		"name": "Shadcn App",
+		"kind": "frontend",
+		"stackId": "react",
+		"elements": [
+			{"id": "dt-1", "kind": "designTokens", "name": "Tokens", "colors": {"primary": "#0f766e", "background": "#ffffff"}, "fonts": {"sans": "Inter, sans-serif", "serif": "Georgia", "mono": "monospace"}, "radius": "0.75rem"},
+			{"id": "uc-btn", "kind": "uiComponent", "name": "Button", "widget": "button", "shadcn": "button", "props": {"label": "Save", "variant": "default"}, "classes": "inline-flex h-9 items-center rounded-md bg-primary px-4 text-primary-foreground"},
+			{"id": "scr-1", "kind": "screen", "name": "Home", "route": "/", "widgets": [
+				{"id": "w-btn", "type": "button", "name": "Button1", "componentId": "uc-btn", "props": {}, "children": []}
+			]}
+		]
+	}`
+	proj, err := ir.ParseProjectJSON("fe-shadcn", raw)
+	if err != nil {
+		t.Fatalf("ParseProjectJSON failed: %v", err)
+	}
+	files, err := Generate(proj)
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	byPath := map[string]string{}
+	for _, f := range files {
+		byPath[f.Path] = f.Content
+	}
+	for _, want := range []string{`"shadcn": "button"`, `bg-primary`, `"label": "Save"`} {
+		if !strings.Contains(byPath["src/model.ts"], want) {
+			t.Fatalf("expected %q in src/model.ts", want)
+		}
+	}
+	for _, want := range []string{"--primary: #0f766e;", "--radius: 0.75rem;", "--color-primary: var(--primary);", "@theme inline", "*::-webkit-scrollbar"} {
+		if !strings.Contains(byPath["src/index.css"], want) {
+			t.Fatalf("expected %q in src/index.css", want)
+		}
+	}
+	if !strings.Contains(byPath["src/shared/runtime/app.tsx"], "ScrollArea") {
+		t.Fatalf("expected ScrollArea in src/shared/runtime/app.tsx")
+	}
+	if !strings.Contains(byPath["package.json"], `"radix-ui"`) {
+		t.Fatalf("expected radix-ui dependency in package.json")
+	}
+	for _, path := range []string{
+		"src/shared/runtime/shadcn-renderer.tsx",
+		"src/shared/runtime/shadcn-form-parts.tsx",
+		"src/shared/runtime/shadcn-display-parts.tsx",
+	} {
+		if _, ok := byPath[path]; !ok {
+			t.Fatalf("expected %s to be emitted", path)
+		}
+	}
+	if !strings.Contains(byPath["src/shared/runtime/render.tsx"], "resolveImageSrc") ||
+		!strings.Contains(byPath["src/shared/runtime/render.tsx"], `case "folder":`) {
+		t.Fatalf("expected resolveImageSrc and folder case in src/shared/runtime/render.tsx")
+	}
+	if !strings.Contains(byPath["src/shared/runtime/app.tsx"], "ScrollTrigger.defaults") {
+		t.Fatalf("expected ScrollTrigger.defaults({ scroller }) in src/shared/runtime/app.tsx")
+	}
+	if !strings.Contains(byPath["src/shared/runtime/store.ts"], `variable.dataType === "boolean"`) {
+		t.Fatalf("expected primitive startingValue handling in src/shared/runtime/store.ts")
 	}
 }

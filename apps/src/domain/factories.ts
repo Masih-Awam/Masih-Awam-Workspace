@@ -7,7 +7,7 @@ import { defaultAuth, defaultTls } from "./services";
 import { newBlock, newScreen } from "./ui";
 import { ELEMENT_LABELS, type Attribute, type ElementKind, type EntityElement, type ModelElement, type UiComponentElement, type WidgetType } from "./model";
 import { buildDesignTokens } from "./design-system";
-import { SHADCN_UI_COMPONENTS, buildShadcnUiComponent } from "./shadcn-catalog";
+import { SHADCN_UI_COMPONENTS, buildShadcnUiComponent, shadcnSpecBySlug } from "./shadcn-catalog";
 import { COMPONENT_BASES, WIDGET_DEFS } from "./widgets";
 import { redactConnection, type DbConnection } from "./database";
 import type { Project, ProjectKind, RedisConfig, TableImport } from "./project";
@@ -123,15 +123,85 @@ export function withDefaultUiComponents(project: Project): Project {
   return project.kind === "design" && !project.elements.some((element) => element.kind === "uiComponent") ? { ...project, elements: [...project.elements, ...defaultUiComponents()] } : project;
 }
 
-/** Ensures a Frontend or Full-stack project has built-in shadcn Design Tokens and all 65 shadcn/ui components. */
+/** Legacy v1 shadcn classes from before interactive Radix/shadcn renderers, so saved projects upgrade cleanly. */
+const LEGACY_SHADCN_CLASSES: Readonly<Record<string, string>> = {
+  accordion: "divide-y divide-border rounded-md border border-border bg-card text-card-foreground",
+  "aspect-ratio": "relative w-full overflow-hidden rounded-md bg-muted",
+  carousel: "relative flex w-full gap-4 overflow-x-auto rounded-lg",
+  chart: "flex aspect-video flex-col justify-center rounded-lg border border-border bg-card p-4 text-xs text-card-foreground",
+  checkbox: "size-4 shrink-0 rounded-sm border border-primary text-primary shadow-xs",
+  command: "flex flex-col overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-md",
+  "context-menu": "min-w-40 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md",
+  drawer: "flex flex-col rounded-t-xl border border-border bg-background p-4 text-foreground shadow-lg",
+  "dropdown-menu": "min-w-40 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md",
+  empty: "flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground",
+  "hover-card": "w-64 rounded-md border border-border bg-popover p-4 text-popover-foreground shadow-md",
+  input: "h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs placeholder:text-muted-foreground",
+  "input-group": "flex w-full items-center overflow-hidden rounded-md border border-input bg-background shadow-xs",
+  "input-otp": "h-9 w-28 rounded-md border border-input bg-background px-3 text-center font-mono text-sm tracking-widest text-foreground",
+  item: "flex items-center gap-3 rounded-md border border-border bg-card p-3 text-sm text-card-foreground",
+  menubar: "flex h-9 items-center gap-1 rounded-md border border-border bg-background p-1 shadow-xs",
+  "message-scroller": "flex max-h-96 flex-col gap-3 overflow-y-auto p-2",
+  "navigation-menu": "flex items-center gap-1 text-sm font-medium text-foreground",
+  popover: "w-72 rounded-md border border-border bg-popover p-4 text-popover-foreground shadow-md",
+  resizable: "flex h-full w-full overflow-hidden rounded-lg border border-border",
+  "scroll-area": "relative overflow-auto rounded-md border border-border",
+  sheet: "flex flex-col gap-4 border-l border-border bg-background p-6 text-foreground shadow-lg",
+  sidebar: "flex h-full w-64 flex-col gap-2 border-r border-border bg-card p-3 text-card-foreground",
+  skeleton: "h-4 w-full animate-pulse rounded-md bg-muted",
+  slider: "w-full accent-primary",
+  sonner: "flex items-center gap-3 rounded-lg border border-border bg-background px-4 py-3 text-sm text-foreground shadow-lg",
+  spinner: "inline-flex items-center text-sm text-muted-foreground",
+  switch: "inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent bg-input shadow-xs",
+  table: "w-full divide-y divide-border overflow-hidden rounded-md border border-border bg-card text-sm text-card-foreground",
+  tabs: "flex flex-col gap-2",
+  textarea: "min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-xs placeholder:text-muted-foreground",
+  toast: "flex items-center justify-between gap-4 rounded-md border border-border bg-background p-4 text-sm text-foreground shadow-lg",
+  "toggle-group": "inline-flex items-center gap-1 rounded-md border border-border p-1",
+  tooltip: "inline-block rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground shadow-sm",
+};
+
+function upgradeShadcnComponent(element: UiComponentElement): { element: UiComponentElement; changed: boolean } {
+  const spec = shadcnSpecBySlug(element.shadcn);
+  if (!spec) return { element, changed: false };
+  let changed = false;
+  let classes = element.classes;
+  if (element.shadcn && LEGACY_SHADCN_CLASSES[element.shadcn] === element.classes && spec.classes !== element.classes) {
+    classes = spec.classes;
+    changed = true;
+  }
+  const nextProps = { ...element.props };
+  if (spec.defaults) {
+    for (const [key, value] of Object.entries(spec.defaults)) {
+      if (nextProps[key] === undefined) {
+        nextProps[key] = value;
+        changed = true;
+      }
+    }
+  }
+  if (spec.slug === "button" && nextProps.variant === "primary") {
+    nextProps.variant = "default";
+    changed = true;
+  }
+  return changed ? { element: { ...element, classes, props: nextProps }, changed: true } : { element, changed: false };
+}
+
+/** Ensures a Frontend or Full-stack project has built-in shadcn Design Tokens and all 68 shadcn/ui components. */
 export function withDefaultDesignSystem(project: Project): Project {
   if ((project.kind !== "frontend" && project.kind !== "fullstack") || project.designSystemId) {
     return project;
   }
-  const hasTokens = project.elements.some((element) => element.kind === "designTokens");
+  let upgradedAny = false;
+  const upgradedElements = project.elements.map((element) => {
+    if (element.kind !== "uiComponent") return element;
+    const res = upgradeShadcnComponent(element);
+    if (res.changed) upgradedAny = true;
+    return res.element;
+  });
+  const hasTokens = upgradedElements.some((element) => element.kind === "designTokens");
   const existingSlugs = new Set<string>();
   const existingNames = new Set<string>();
-  for (const element of project.elements) {
+  for (const element of upgradedElements) {
     if (element.kind !== "uiComponent") continue;
     if (element.shadcn) existingSlugs.add(element.shadcn);
     existingNames.add(element.name.toLowerCase());
@@ -139,11 +209,11 @@ export function withDefaultDesignSystem(project: Project): Project {
   const missingComponents = defaultShadcnUiComponents().filter(
     (component) => !(component.shadcn && existingSlugs.has(component.shadcn)) && !existingNames.has(component.name.toLowerCase()),
   );
-  if (hasTokens && missingComponents.length === 0) return project;
+  if (!upgradedAny && hasTokens && missingComponents.length === 0) return project;
   return {
     ...project,
     elements: [
-      ...project.elements,
+      ...upgradedElements,
       ...(hasTokens ? [] : [buildElement("designTokens", "Tokens")]),
       ...missingComponents,
     ],

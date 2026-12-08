@@ -1,6 +1,5 @@
-import { useState } from "react";
 import { Contrast, Settings2 } from "lucide-react";
-import { uploadProjectAsset } from "@/adapters/assets-api";
+import { assetPreviewUrl } from "@/adapters/assets-api";
 import { WIDGET_ICONS } from "../editors/ui/widget-style";
 import { InfoTip } from "@/components/info-tip";
 import { SearchableSelect } from "@/components/searchable-select";
@@ -11,6 +10,9 @@ import type { AssetElement, BlockElement, UiElement, Widget } from "@/domain/mod
 import type { Project } from "@/domain/project";
 import { handlerChoices } from "@/domain/ui";
 import { WIDGET_DEFS, blockReaches, blockUses, classesOf, componentOf, instanceHandler, instanceInput, patchWidget, propsOf, resetToComponent, type WidgetField } from "@/domain/widgets";
+import { shadcnFieldsFor } from "@/domain/shadcn-props";
+import { ContainerLayoutControls } from "./ContainerLayoutControls";
+import { PhotoUploadField } from "./PhotoUploadField";
 import { withDesignSystem } from "@/domain/design-system";
 import { tailwindTheme } from "@/lib/tailwind-theme";
 import { useProjectsStore } from "@/store/projects-store";
@@ -20,16 +22,74 @@ import { Row } from "./PropertyRow";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PANEL_TAB, PANEL_TABS_LIST } from "./panel-tabs";
 import { ClassStyleEditor } from "./ClassStyleEditor";
+import { ShadcnListEditor } from "./ShadcnListEditor";
 
 const NONE = "__none__";
+
+const BRAND_FIELDS: readonly WidgetField[] = [
+  { key: "title", label: "App Name", kind: "expression" },
+  { key: "subtitle", label: "Subtitle", kind: "expression" },
+  { key: "asset", label: "Logo Asset", kind: "asset" },
+  { key: "src", label: "Logo URL", kind: "expression", placeholder: 'https://... or "data:image/..."' },
+];
+
+const USER_MENU_FIELDS: readonly WidgetField[] = [
+  { key: "name", label: "Name", kind: "expression" },
+  { key: "email", label: "Email", kind: "expression" },
+  { key: "asset", label: "Avatar Asset", kind: "asset" },
+  { key: "src", label: "Avatar URL", kind: "expression", placeholder: 'https://... or "data:image/..."' },
+  { key: "onClick", label: "On Logout", kind: "clientAction" },
+  { key: "screenId", label: "Logout Screen", kind: "screen" },
+];
+
+const PASSWORD_GROUP_FIELDS: readonly WidgetField[] = [
+  { key: "label", label: "Password Label", kind: "expression", placeholder: '"Password"' },
+  { key: "placeholder", label: "Placeholder", kind: "expression", placeholder: '"Create a password"' },
+  { key: "confirmLabel", label: "Confirm Label", kind: "expression", placeholder: '"Confirm Password"' },
+  { key: "confirmPlaceholder", label: "Confirm Placeholder", kind: "expression", placeholder: '"Re-enter your password"' },
+  { key: "minLength", label: "Min Length", kind: "expression", placeholder: "8" },
+  { key: "variable", label: "Password Var", kind: "variable" },
+  { key: "confirmVariable", label: "Confirm Var", kind: "variable" },
+];
+
+const HERO_PHOTO_STYLES = new Set(["style-3", "style-4", "style-5", "style-6"]);
+
+const HERO_STYLE_FIELD: WidgetField = {
+  key: "heroStyle",
+  label: "Hero Style",
+  kind: "choice",
+  options: [
+    { id: "style-1", label: "Style 1 — Centered Typography (No Photo)" },
+    { id: "style-2", label: "Style 2 — Editorial Minimal (No Photo)" },
+    { id: "style-3", label: "Style 3 — Split (Photo Right)" },
+    { id: "style-4", label: "Style 4 — Split (Photo Left)" },
+    { id: "style-5", label: "Style 5 — Full-Bleed Photo" },
+    { id: "style-6", label: "Style 6 — Centered + Screenshot" },
+  ],
+};
+
+const HERO_IMAGE_FIELDS: readonly WidgetField[] = [
+  { key: "asset", label: "Hero Asset", kind: "asset" },
+  { key: "src", label: "Hero Image URL", kind: "expression", placeholder: '"https://images.unsplash.com/..."' },
+  { key: "alt", label: "Image Alt", kind: "expression", placeholder: '"Hero cover photo"' },
+];
+
+const HERO_COPY_FIELDS: readonly WidgetField[] = [
+  { key: "badge", label: "Badge", kind: "expression", placeholder: '"New · Studio v2.0 is live"' },
+  { key: "title", label: "Headline", kind: "expression" },
+  { key: "subtitle", label: "Subtitle", kind: "expression" },
+  { key: "primaryLabel", label: "Primary CTA", kind: "expression", placeholder: '"Get Started"' },
+  { key: "onClick", label: "Primary Action", kind: "clientAction" },
+  { key: "screenId", label: "Primary Screen", kind: "screen" },
+  { key: "secondaryLabel", label: "Secondary CTA", kind: "expression", placeholder: '"View Live Demo"' },
+  { key: "secondaryScreenId", label: "Secondary Screen", kind: "screen" },
+];
 
 /** The settings of the widget selected in a screen or block, as its type declares them. */
 export function WidgetProperties({ project: own, owner, widget }: { project: Project; owner: UiElement; widget: Widget }) {
   const addElement = useProjectsStore((state) => state.addElement);
   const updateElement = useProjectsStore((state) => state.updateElement);
   const projects = useProjectsStore((state) => state.projects);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
   // A use of a component of the project's Design System finds it as if it were the project's own.
   const project = withDesignSystem(own, projects);
   const def = WIDGET_DEFS[widget.type];
@@ -63,8 +123,6 @@ export function WidgetProperties({ project: own, owner, widget }: { project: Pro
   const control = (field: WidgetField) => {
     const value = props[field.key] ?? "";
     switch (field.kind) {
-      case "text":
-        return <Input aria-label={field.label} className="h-7 text-xs" value={value} onChange={(event) => setProp(field.key, event.target.value)} />;
       case "expression":
         return <ExpressionField label={field.label} value={value} scope={scope} onChange={(next) => setProp(field.key, next)} />;
       case "variable":
@@ -105,6 +163,8 @@ export function WidgetProperties({ project: own, owner, widget }: { project: Pro
             onChange={(id) => setProp(field.key, id)}
           />
         );
+      case "listEditor":
+        return <ShadcnListEditor schema={field.listSchema ?? "strings"} value={value} onChange={(next) => setProp(field.key, next)} />;
     }
   };
 
@@ -140,51 +200,83 @@ export function WidgetProperties({ project: own, owner, widget }: { project: Pro
           </div>
         </Row>
       )}
-      {widget.type === "image" && (
-        <div className="grid gap-1.5 border-b px-3 py-2 text-sm">
-          <label className="grid gap-1.5">
-            <span className="text-xs font-medium text-muted-foreground">Upload as Asset</span>
-            <input
-              type="file"
-              disabled={uploading}
-              accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/avif"
-              onChange={async (event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (!file) return;
-                setUploading(true);
-                setUploadError(null);
-                const res = await uploadProjectAsset(own.id, file, file.name);
-                setUploading(false);
-                if (!res.ok) {
-                  setUploadError(res.message);
-                  return;
-                }
-                const created = addElement(own.id, "asset");
-                if (created) {
-                  updateElement<AssetElement>(own.id, created.id, (current) => ({
-                    ...current,
-                    assetKind: "image",
-                    fileName: res.asset.fileName,
-                    mimeType: res.asset.mimeType,
-                    storageKey: res.asset.storageKey,
-                    size: res.asset.size,
-                    dataUrl: undefined,
-                    url: undefined,
-                  }));
-                  patch({ props: { asset: created.id, src: "" } });
-                }
-              }}
-            />
-          </label>
-          {uploadError && (
-            <p role="alert" className="text-xs text-destructive">
-              {uploadError}
-            </p>
-          )}
-        </div>
-      )}
-      {def.fields
+      {(widget.type === "image" ||
+        component?.shadcn === "avatar" ||
+        (widget.type === "container" &&
+          (props.shellRole === "brand" ||
+            props.shellRole === "user-menu" ||
+            (props.shellRole === "hero" && HERO_PHOTO_STYLES.has(props.heroStyle || "style-1"))))) && (() => {
+        const matchedAsset = props.asset ? assets.find((entry) => entry.id === props.asset) : undefined;
+        const assetUrl = matchedAsset ? assetPreviewUrl(own.id, matchedAsset) : "";
+        const rawSrc = (props.src ?? "").trim().replace(/^"(.*)"$/, "$1");
+        const directUrl = /^(https:\/\/|data:image\/|\/)/i.test(rawSrc) ? rawSrc : "";
+        const previewUrl = assetUrl || directUrl;
+        return (
+          <PhotoUploadField
+            projectId={own.id}
+            previewUrl={previewUrl}
+            label={
+              props.shellRole === "brand"
+                ? "Brand Logo"
+                : props.shellRole === "user-menu" || component?.shadcn === "avatar"
+                  ? "Avatar Photo"
+                  : props.shellRole === "hero"
+                    ? "Hero Photo"
+                    : "Photo"
+            }
+            onUploaded={(uploaded) => {
+              const created = addElement(own.id, "asset");
+              if (created) {
+                updateElement<AssetElement>(own.id, created.id, (current) => ({
+                  ...current,
+                  assetKind: "image",
+                  fileName: uploaded.fileName,
+                  mimeType: uploaded.mimeType,
+                  storageKey: uploaded.storageKey,
+                  size: uploaded.size,
+                  dataUrl: undefined,
+                  url: undefined,
+                }));
+                patch({
+                  props: {
+                    asset: created.id,
+                    src: component?.shadcn === "avatar" ? uploaded.url : "",
+                  },
+                });
+              }
+            }}
+            onRemove={
+              previewUrl
+                ? () => patch({ props: { asset: "", src: "" } })
+                : undefined
+            }
+          />
+        );
+      })()}
+      {(() => {
+        const mergedFields: WidgetField[] = [];
+        const seenKeys = new Set<string>();
+        const extraFields =
+          widget.type === "container" && props.shellRole === "brand"
+            ? BRAND_FIELDS
+            : widget.type === "container" && props.shellRole === "user-menu"
+              ? USER_MENU_FIELDS
+              : widget.type === "container" && props.shellRole === "password-group"
+                ? PASSWORD_GROUP_FIELDS
+                : widget.type === "container" && props.shellRole === "hero"
+                  ? [
+                      HERO_STYLE_FIELD,
+                      ...(HERO_PHOTO_STYLES.has(props.heroStyle || "style-1") ? HERO_IMAGE_FIELDS : []),
+                      ...HERO_COPY_FIELDS,
+                    ]
+                  : shadcnFieldsFor(component?.shadcn);
+        for (const f of [...def.fields, ...extraFields]) {
+          if (seenKeys.has(f.key)) continue;
+          seenKeys.add(f.key);
+          mergedFields.push(f);
+        }
+        return mergedFields;
+      })()
         .filter((field) => !(field.manualOnly && (widget.classes !== undefined || widget.componentId)))
         .filter((field) => own.kind !== "uiux" || (field.kind !== "clientAction" && field.kind !== "variable" && field.kind !== "expression" && field.kind !== "block"))
         .map((field) => (
@@ -193,6 +285,18 @@ export function WidgetProperties({ project: own, owner, widget }: { project: Pro
           {control(field)}
         </div>
       ))}
+      {widget.type === "container" && !component?.shadcn && props.shellRole !== "brand" && props.shellRole !== "user-menu" && props.shellRole !== "password-group" && props.shellRole !== "hero" && (
+        <ContainerLayoutControls
+          classes={classes}
+          props={props}
+          onChange={(next) =>
+            patch({
+              classes: next.classes,
+              ...(next.layoutProp ? { props: { layout: next.layoutProp } } : {}),
+            })
+          }
+        />
+      )}
       {widget.type === "blockInstance" && props.blockId && !chosenBlock && (
         <p role="status" className="border-b px-3 py-2 text-xs text-muted-foreground">
           This Block source is missing. Choose another source above or remove this instance from List View.

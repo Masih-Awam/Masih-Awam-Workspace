@@ -9,11 +9,9 @@ import {
 import {
   Check,
   ChevronDown,
-  ClipboardList,
   Eye,
   FolderKanban,
   Lock,
-  MessageSquare,
   Plus,
   Search,
   X } from "lucide-react";
@@ -243,42 +241,10 @@ export function ProjectContextChip({ onUserSelect }: { onUserSelect: () => void 
   );
 }
 
-/** Claude Code-style mode toggle (`Chat` | `Plan`) + optional project chip above the input. */
+/** Project context chip above the composer input (mode routing is automatic). */
 export function ComposerBar({ onUserSelectProject }: { onUserSelectProject: () => void }) {
-  const mode = useAssistantStore((s) => s.mode);
-  const setMode = useAssistantStore((s) => s.setMode);
-  const sending = useAssistantStore((s) => s.sending);
-
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/20 px-2.5 py-1.5">
-      <div role="tablist" aria-label="Assistant mode" className="inline-flex rounded-md border bg-background p-0.5">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "chat"}
-          disabled={sending}
-          onClick={() => setMode("chat")}
-          className={cn(
-            "inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium transition-colors",
-            mode === "chat" ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <MessageSquare className="size-3" /> Chat
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "planner"}
-          disabled={sending}
-          onClick={() => setMode("planner")}
-          className={cn(
-            "inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium transition-colors",
-            mode === "planner" ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <ClipboardList className="size-3" /> Plan
-        </button>
-      </div>
+    <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-muted/20 px-2.5 py-1.5">
       <ProjectContextChip onUserSelect={onUserSelectProject} />
     </div>
   );

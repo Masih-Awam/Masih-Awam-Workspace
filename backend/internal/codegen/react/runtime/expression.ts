@@ -220,8 +220,8 @@ export function evaluate(source: string, scope: Scope): unknown {
       return value;
     }
     if (token.kind === "name") {
-      if (token.text === "True") return true;
-      if (token.text === "False") return false;
+      if (token.text === "True" || token.text === "true") return true;
+      if (token.text === "False" || token.text === "false") return false;
       if (peek()?.kind === "open") {
         next();
         const args: unknown[] = [];
@@ -279,4 +279,97 @@ export function asText(value: unknown): string {
 /** Whether a condition holds. Only a real False, zero, or nothing is false. */
 export function truthy(value: unknown): boolean {
   return value !== false && value !== 0 && value !== "" && value !== null && value !== undefined;
+}
+
+/** Wraps a plain string as a double-quoted expression literal (`"..."` with `""` escaping). Empty stays `""`. */
+export function quoteLiteral(value: string): string {
+  if (value === "") return "";
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+/**
+ * Extracts the plain text from a single quoted string literal expression (`"..."` or `'...'`).
+ * Returns `""` for empty input, or `null` if the source is a non-literal expression (e.g. `User.name`).
+ */
+export function unquoteLiteral(source: string): string | null {
+  if (!source.trim()) return "";
+  try {
+    const tokens = tokenize(source);
+    if (tokens.length === 0) return "";
+    if (tokens.length === 1 && tokens[0].kind === "string") return tokens[0].text;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Widget prop keys that hold OutSystems-style expressions for text or numeric values. */
+export const EXPRESSION_TEXT_KEYS: ReadonlySet<string> = new Set([
+  "text",
+  "label",
+  "title",
+  "subtitle",
+  "description",
+  "placeholder",
+  "confirmLabel",
+  "confirmPlaceholder",
+  "emptyText",
+  "alt",
+  "fallback",
+  "badge",
+  "primaryLabel",
+  "secondaryLabel",
+  "triggerLabel",
+  "name",
+  "email",
+  "ariaLabel",
+  "icon",
+  "min",
+  "max",
+  "length",
+  "minLength",
+  "labelField",
+  "valueField",
+  "page",
+  "totalPages",
+]);
+
+/** Whether a widget prop key holds an expression-evaluated text/numeric property. */
+export function isExpressionTextKey(key: string, widgetType: string): boolean {
+  return EXPRESSION_TEXT_KEYS.has(key) || (widgetType !== "expression" && key === "value");
+}
+
+const NUMERIC_LITERAL = /^-?\d+(\.\d+)?$/;
+
+/** Quotes plain string defaults in a widget prop map while preserving numbers and already-quoted literals. */
+export function quoteWidgetTextProps(props: Readonly<Record<string, string>>, widgetType: string): Record<string, string> {
+  const out: Record<string, string> = { ...props };
+  for (const [key, val] of Object.entries(props)) {
+    if (!isExpressionTextKey(key, widgetType) || val === "") continue;
+    if (unquoteLiteral(val) === null && !NUMERIC_LITERAL.test(val.trim())) {
+      out[key] = quoteLiteral(val);
+    }
+  }
+  return out;
+}
+
+/**
+ * Evaluates all expression-text props of a widget strictly via `evaluate(raw, scope)`.
+ * Empty or invalid/failed expressions resolve to `""` (no literal fallback).
+ */
+export function resolveWidgetExpressionProps(props: Readonly<Record<string, string>>, widgetType: string, scope: Scope): Record<string, string> {
+  const out: Record<string, string> = { ...props };
+  for (const [key, raw] of Object.entries(props)) {
+    if (!isExpressionTextKey(key, widgetType)) continue;
+    if (!raw.trim()) {
+      out[key] = "";
+      continue;
+    }
+    try {
+      out[key] = text(evaluate(raw, scope));
+    } catch {
+      out[key] = "";
+    }
+  }
+  return out;
 }

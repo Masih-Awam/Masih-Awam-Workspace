@@ -255,9 +255,13 @@ export function Bubble({
           <div className={cn("flex flex-col gap-1", text && "mt-2 border-t pt-2")}>
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                {allSavedInProject
-                  ? `Saved to project (${screens.length} ${screens.length === 1 ? "screen" : "screens"})`
-                  : `Generated (${screens.length} ${screens.length === 1 ? "screen" : "screens"}) — not yet saved`}
+                {screens.length === 1 && screens[0]?.model
+                  ? allSavedInProject
+                    ? "Saved model to project"
+                    : "Generated model — not yet saved"
+                  : allSavedInProject
+                    ? `Saved to project (${screens.length} ${screens.length === 1 ? "screen" : "screens"})`
+                    : `Generated (${screens.length} ${screens.length === 1 ? "screen" : "screens"}) — not yet saved`}
               </p>
               {!allSavedInProject && !pending && (
                 <button

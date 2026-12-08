@@ -95,10 +95,10 @@ describe("factories", () => {
     const fe = createProject({ ...base, kind: "frontend" });
     const be = createProject({ ...base, kind: "backend", stackId: "go" });
     expect(fe.name).toBe("X");
-    // Frontend projects start with a Home screen and the built-in shadcn Design System (Tokens + all 65 shadcn/ui components + Studio primitives).
+    // Frontend projects start with a Home screen and the built-in shadcn Design System (Tokens + all 68 shadcn/ui components + Studio primitives).
     expect(fe.elements.filter((e) => e.kind === "screen").map((e) => e.name)).toEqual(["Home"]);
     expect(fe.elements.filter((e) => e.kind === "designTokens").map((e) => e.name)).toEqual(["Tokens"]);
-    expect(fe.elements.filter((e) => e.kind === "uiComponent" && e.shadcn)).toHaveLength(65);
+    expect(fe.elements.filter((e) => e.kind === "uiComponent" && e.shadcn)).toHaveLength(68);
     const ds = createProject({ ...base, kind: "design", stackId: "tailwind" });
     expect(ds.elements.filter((e) => e.kind === "uiComponent").map((e) => e.name)).toEqual(["Container", "Folder", "Form", "Dialog", "Text", "Expression", "Image", "Icon", "Button", "Link", "Input", "List", "If"]);
     expect(be.elements.map((e) => e.kind)).toEqual(["entityDiagram"]);

@@ -5,6 +5,8 @@ import {
   isApprovalMarker,
   compactErrorSummary,
   parsePersistedError,
+  parseModel,
+  parseModelErrors,
   parseScreens,
   parseShell,
   parseSpecBlocks,
@@ -199,5 +201,41 @@ describe("assistant planner helpers", () => {
       elements: [{ ...newScreen("s2", "Footer"), route: "/footer", html: "<html><body><p>Alamat atelier: diisi atelier, Bandung</p></body></html>" }],
     };
     expect(uiuxScreenIssues(indoLeak, [indoLeak]).some((i) => i.includes("placeholder/wireframe copy"))).toBe(true);
+  });
+
+  it("recovers valid <model> JSON with stray trailing closing braces but still rejects real syntax errors", () => {
+    const strayTrailing = '<model>{"screens":[{"name":"Home","route":"/"}]}]}</model>';
+    expect(parseModel(strayTrailing)).toEqual({ screens: [{ name: "Home", route: "/" }] });
+    expect(parseModelErrors(strayTrailing)).toEqual([]);
+
+    const realError = '<model>{"screens":[{"name":"Home","route":"/"}]}foo</model>';
+    expect(parseModel(realError)).toBeNull();
+    expect(parseModelErrors(realError)).toHaveLength(1);
+    expect(parseModelErrors(realError)[0]).toContain("Invalid <model> JSON");
+
+    const missingQuote = '<model>{"screens":[{"name":"Home}]}</model>';
+    expect(parseModel(missingQuote)).toBeNull();
+    expect(parseModelErrors(missingQuote)).toHaveLength(1);
+  });
+
+  it("preserves and merges fontStylesheets and custom css across <model> blocks", () => {
+    const batched = [
+      '<model>{"fontStylesheets":["https://fonts.googleapis.com/css2?family=Space+Grotesk&display=swap"],"css":"@keyframes floatSlow { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }"}</model>',
+      '<model>{"css":".animate-float { animation: floatSlow 4s ease-in-out infinite; }","screens":[{"name":"Home","route":"/"}]}</model>',
+    ].join("\n");
+    const parsed = parseModel(batched);
+    expect(parsed?.fontStylesheets).toEqual(["https://fonts.googleapis.com/css2?family=Space+Grotesk&display=swap"]);
+    expect(parsed?.css).toContain("@keyframes floatSlow");
+    expect(parsed?.css).toContain(".animate-float");
+  });
+
+  it("merges top-level <model>.script across batches", () => {
+    const batched = [
+      '<model>{"script":"const { gsap } = libs;"}</model>',
+      '<model>{"script":"gsap.from(\'.hero\', { opacity: 0 });","screens":[{"name":"Home","route":"/"}]}</model>',
+    ].join("\n");
+    const parsed = parseModel(batched);
+    expect(parsed?.script).toContain("const { gsap } = libs;");
+    expect(parsed?.script).toContain("gsap.from");
   });
 });

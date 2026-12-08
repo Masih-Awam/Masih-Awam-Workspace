@@ -691,5 +691,75 @@ describe("a model written with maps where lists belong", () => {
     expect(blockAfter.events).toHaveLength(2);
     expect(blockAfter.widgets[0]!.props.onClose).toBe(confirmNo.id);
   });
+
+  it("instantiates Toolbox components and patterns with Tailwind overrides and flags unknown refs", () => {
+    const proj = project();
+    const res = compileFrontendModel(
+      {
+        actions: [{ name: "SaveItem", steps: [{ feedback: '"Saved"', kind: "success" }] }],
+        screens: [
+          {
+            name: "Catalog",
+            route: "/catalog",
+            folder: "Catalog",
+            widgets: [
+              { pattern: "stat-cards", addClasses: "mt-4" },
+              { component: "card", name: "ItemCard" },
+              { component: "button", name: "SaveBtn", props: { label: '"Save"' }, onClick: "SaveItem", addClasses: "w-full" },
+            ],
+          },
+        ],
+      },
+      proj,
+    );
+
+    expect(res.problems).toEqual([]);
+    const screen = res.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === "Catalog")!;
+    expect(screen.widgets).toHaveLength(3);
+    expect(screen.widgets[0]!.classes).toContain("mt-4");
+    expect(screen.widgets[1]!.componentId).toBeTruthy();
+    expect(screen.widgets[1]!.children.length).toBeGreaterThan(0);
+    expect(screen.widgets[2]!.componentId).toBeTruthy();
+    expect(screen.widgets[2]!.classes).toContain("w-full");
+
+    const bad = compileFrontendModel(
+      {
+        screens: [
+          {
+            name: "Broken",
+            route: "/broken",
+            widgets: [
+              { component: "non-existent-widget" },
+              { pattern: "non-existent-pattern" },
+            ],
+          },
+        ],
+      },
+      proj,
+    );
+    expect(bad.problems.some((p) => p.includes('unknown Toolbox component "non-existent-widget"'))).toBe(true);
+    expect(bad.problems.some((p) => p.includes('unknown Toolbox pattern "non-existent-pattern"'))).toBe(true);
+  });
+
+  it("applies top-level tokens (colors, fonts, radius) onto the project's designTokens element", () => {
+    const proj = createProject({ name: "TokensApp", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const res = compileFrontendModel(
+      {
+        tokens: {
+          colors: { primary: "#0016ec", background: "#f0f1fa" },
+          fonts: { sans: "'DM Sans', sans-serif", mono: "'IBM Plex Mono', monospace" },
+          radius: "1.25rem",
+        },
+      },
+      proj,
+    );
+    expect(res.problems).toEqual([]);
+    const tokensEl = res.elements.find((e) => e.kind === "designTokens");
+    expect(tokensEl?.colors.primary).toBe("#0016ec");
+    expect(tokensEl?.colors.background).toBe("#f0f1fa");
+    expect(tokensEl?.fonts.sans).toBe("'DM Sans', sans-serif");
+    expect(tokensEl?.fonts.mono).toBe("'IBM Plex Mono', monospace");
+    expect(tokensEl?.radius).toBe("1.25rem");
+  });
 });
 

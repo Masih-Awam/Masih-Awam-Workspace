@@ -323,31 +323,114 @@ export function parseScreens(content: string): ParsedScreen[] {
   return out;
 }
 
+function tryParseModelJson(raw: string): { ok: true; value: ModelSpec } | { ok: false; error: string } {
+  const body = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  const isPlainObject = (v: unknown): v is ModelSpec => Boolean(v && typeof v === "object" && !Array.isArray(v));
+
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (!isPlainObject(parsed)) {
+      return { ok: false, error: "[error] Invalid <model> JSON: root must be a JSON object." };
+    }
+    return { ok: true, value: parsed };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const posMatch = /\bposition\s+(\d+)\b/i.exec(msg);
+    const pos = posMatch ? Number(posMatch[1]) : -1;
+
+    // LLM outputs occasionally append 1-2 stray closing brackets (`}` / `]}`) after a complete root JSON object.
+    if (pos > 0 && /after JSON/i.test(msg)) {
+      const tail = body.slice(pos);
+      if (/^[\s}\]]+$/.test(tail)) {
+        try {
+          const recovered: unknown = JSON.parse(body.slice(0, pos));
+          if (isPlainObject(recovered)) {
+            return { ok: true, value: recovered };
+          }
+        } catch {
+          // Fall through to normal error reporting.
+        }
+      }
+    }
+
+    const near =
+      pos >= 0
+        ? ` (near: ${JSON.stringify(body.slice(Math.max(0, pos - 40), pos + 40))})`
+        : "";
+    return { ok: false, error: `[error] Invalid <model> JSON: ${msg}${near}` };
+  }
+}
+
 /** The `<model>{...}</model>` of a Frontend build, or null when there is none or it is not JSON. */
 export function parseModel(content: string): ModelSpec | null {
   let found: ModelSpec | null = null;
   for (const m of content.matchAll(/<model>([\s\S]*?)<\/model>/gi)) {
-    const body = (m[1] ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-    try {
-      const parsed: unknown = JSON.parse(body);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) found = mergeModels(found, parsed as ModelSpec);
-    } catch {
-      // A model that is cut off or is not JSON is not applied.
-    }
+    const parsed = tryParseModelJson(m[1] ?? "");
+    if (parsed.ok) found = mergeModels(found, parsed.value);
   }
   return found;
+}
+
+/** Returns diagnostic strings for any `<model>` blocks in `content` that fail JSON parsing. */
+export function parseModelErrors(content: string): string[] {
+  const errors: string[] = [];
+  for (const m of content.matchAll(/<model>([\s\S]*?)<\/model>/gi)) {
+    const raw = m[1] ?? "";
+    if (!raw.trim()) continue;
+    const parsed = tryParseModelJson(raw);
+    if (!parsed.ok) errors.push(parsed.error);
+  }
+  return errors;
 }
 
 /** Later batches add to earlier ones: what they name again replaces it. */
 function mergeModels(a: ModelSpec | null, b: ModelSpec): ModelSpec {
   if (!a) return b;
-  return {
-    structures: [...(a.structures ?? []), ...(b.structures ?? [])],
-    variables: [...(a.variables ?? []), ...(b.variables ?? [])],
-    blocks: [...(a.blocks ?? []), ...(b.blocks ?? [])],
-    actions: [...(a.actions ?? []), ...(b.actions ?? [])],
-    screens: [...(a.screens ?? []), ...(b.screens ?? [])],
-  };
+  const merged: Record<string, unknown> = { ...a, ...b };
+  if (a.tokens || b.tokens) {
+    merged.tokens = {
+      ...(a.tokens ?? {}),
+      ...(b.tokens ?? {}),
+      ...(a.tokens?.colors || b.tokens?.colors
+        ? { colors: { ...(a.tokens?.colors ?? {}), ...(b.tokens?.colors ?? {}) } }
+        : {}),
+      ...(a.tokens?.fonts || b.tokens?.fonts
+        ? { fonts: { ...(a.tokens?.fonts ?? {}), ...(b.tokens?.fonts ?? {}) } }
+        : {}),
+    };
+  }
+  const arrayKeys = [
+    "fontStylesheets",
+    "structures",
+    "variables",
+    "blocks",
+    "actions",
+    "screens",
+    "environments",
+    "roles",
+    "entities",
+    "repositoryActions",
+    "serverActions",
+    "exposedServices",
+    "timers",
+  ];
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  for (const key of arrayKeys) {
+    if (Array.isArray(recA[key]) || Array.isArray(recB[key])) {
+      merged[key] = [
+        ...(Array.isArray(recA[key]) ? recA[key] : []),
+        ...(Array.isArray(recB[key]) ? recB[key] : []),
+      ];
+    }
+  }
+  if (a.css || b.css) {
+    merged.css = [a.css?.trim(), b.css?.trim()].filter(Boolean).join("\n");
+  }
+  if (a.script || b.script) {
+    merged.script = [a.script?.trim(), b.script?.trim()].filter(Boolean).join("\n");
+  }
+  return merged as ModelSpec;
 }
 
 /** Name of a `<screen ...>` or `<shell>` currently being streamed (before its closing tag), or null. */
@@ -541,7 +624,7 @@ export interface AssistantMessage {
 
 /** Streamed events of a reply, in order: start, status/thinking/deltas, then done or error. */
 /** Opaque signals Workspace sends to Nexus, which turns them into its own prompts. */
-export type AssistantAction = "approve_handoff" | "fix_validation" | "continue_without_molab";
+export type AssistantAction = "approve_handoff" | "fix_validation" | "continue_without_molab" | "retry_with_molab";
 
 /** Error code of a turn that stopped because Nexus could not reach its image generator. */
 export const IMAGE_GENERATOR_UNAVAILABLE = "molab_unavailable";

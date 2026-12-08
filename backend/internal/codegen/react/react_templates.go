@@ -37,7 +37,7 @@ func emitReactPackageJSON(proj ir.IRProject) string {
   }
 }
 `, strconv.Quote(slug),
-		toolchain.PackageJSONDeps(false, []string{"react", "react-dom", "lucide-react"}),
+		toolchain.PackageJSONDeps(false, []string{"react", "react-dom", "lucide-react", "radix-ui", "class-variance-authority", "clsx", "tailwind-merge"}),
 		toolchain.PackageJSONDeps(true, []string{"@biomejs/biome", "@tailwindcss/vite", "@types/react", "@types/react-dom", "@vitejs/plugin-react", "tailwindcss", "typescript", "vite", "vitest"}))
 }
 
@@ -83,6 +83,10 @@ export default defineConfig({
 `
 }
 
+func hasMotionScript(proj ir.IRProject) bool {
+	return strings.TrimSpace(proj.MotionScript) != ""
+}
+
 func emitReactIndexHTML(proj ir.IRProject) string {
 	title := proj.Name
 	if strings.TrimSpace(title) == "" {
@@ -95,13 +99,18 @@ func emitReactIndexHTML(proj ir.IRProject) string {
 	for _, u := range proj.FontStylesheets {
 		fonts.WriteString(fmt.Sprintf("    <link rel=\"stylesheet\" href=\"%s\" />\n", ir.HTMLEscapeText(u)))
 	}
-	bodyClass := "bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 antialiased"
+	bodyClass := "bg-background text-foreground antialiased"
 	if strings.TrimSpace(proj.PrototypeCSS) != "" {
 		fonts.WriteString("    <link rel=\"stylesheet\" href=\"prototype.css\" />\n")
 		bodyClass = "antialiased"
 	}
+	if hasMotionScript(proj) {
+		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js\"></script>\n")
+		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js\"></script>\n")
+		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/ScrollTrigger.min.js\"></script>\n")
+	}
 	return fmt.Sprintf(`<!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -120,13 +129,10 @@ func emitReactIndexHTML(proj ir.IRProject) string {
 func emitReactThemeInitJS() string {
 	return ir.GeneratedHeader + `(function () {
   try {
-    let t = localStorage.getItem("theme");
-    if (!t) {
-      t = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-    }
-    document.documentElement.dataset.theme = t;
+    const stored = localStorage.getItem("theme");
+    document.documentElement.dataset.theme = stored === "dark" ? "dark" : "light";
   } catch {
-    // Ignore storage errors in restricted contexts.
+    document.documentElement.dataset.theme = "light";
   }
 })();
 `
@@ -137,6 +143,10 @@ func emitReactServerMJS(proj ir.IRProject) string {
 	if len(proj.ServiceImports) > 0 {
 		securityProfile = "strict-backend"
 	}
+	scriptSrc := "script-src 'self'"
+	if hasMotionScript(proj) {
+		scriptSrc = "script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net"
+	}
 	return ir.GeneratedHeader + fmt.Sprintf(`import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
@@ -146,6 +156,7 @@ const host = process.env.HOST || "127.0.0.1";
 const port = Number(process.env.PORT || 3000);
 const basePath = (process.env.BASE_PATH || "").replace(/\/+$/, "");
 const SECURITY_PROFILE = %q;
+const SCRIPT_SRC = %q;
 const EXTRA_CONNECT_SRC = (process.env.CSP_CONNECT_SRC || "").trim();
 
 const MIME_TYPES = {
@@ -191,7 +202,7 @@ function applySecurityHeaders(req, res, fileName) {
       "Content-Security-Policy",
       [
         "default-src 'self'",
-        "script-src 'self'",
+        SCRIPT_SRC,
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' data: https://fonts.gstatic.com",
         "img-src 'self' data: blob: https:",
@@ -214,7 +225,7 @@ function applySecurityHeaders(req, res, fileName) {
       "Content-Security-Policy",
       [
         "default-src 'self'",
-        "script-src 'self'",
+        SCRIPT_SRC,
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' data: https://fonts.gstatic.com",
         "img-src 'self' data: blob: https:",
@@ -273,7 +284,7 @@ const server = createServer((req, res) => {
 server.listen(port, host, () => {
   console.log(["Frontend server listening on http://", host, ":", port, " (", SECURITY_PROFILE, ")"].join(""));
 });
-`, securityProfile)
+`, securityProfile, scriptSrc)
 }
 
 func emitReactEnvTS(proj ir.IRProject) string {

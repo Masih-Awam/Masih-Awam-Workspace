@@ -21,7 +21,11 @@ var (
 		"express", "@types/express", "fastify", "@nestjs/common", "@nestjs/core", "reflect-metadata",
 		"@hapi/hapi", "bullmq", "ioredis", "pg", "@types/pg", "mysql2",
 	}
-	NodeFrontendPackages = []string{"react", "react-dom", "@types/react", "@types/react-dom", "vite", "@vitejs/plugin-react", "tailwindcss", "@tailwindcss/vite", "lucide-react"}
+	NodeFrontendPackages = []string{
+		"react", "react-dom", "@types/react", "@types/react-dom",
+		"vite", "@vitejs/plugin-react", "tailwindcss", "@tailwindcss/vite",
+		"lucide-react", "radix-ui", "class-variance-authority", "clsx", "tailwind-merge",
+	}
 )
 
 // PackageJSONDeps renders a JSON object body ("name": "latest", ...) for the given packages, plus @types/node pinned to

@@ -10,8 +10,9 @@ export function useWidgetTailwind(classes: readonly string[], targetDoc?: Docume
   useEffect(() => {
     const doc = targetDoc ?? document;
     const isIframe = Boolean(targetDoc && targetDoc !== document);
+    const hasStyle = Boolean(doc.getElementById(STYLE_ID));
     let active = true;
-    const timer = window.setTimeout(() => {
+    const run = () => {
       const list = key.split(" ").filter(Boolean);
       const compileFn = isIframe ? buildIframeTailwind : buildTailwind;
       void compileFn(list).then((css) => {
@@ -24,7 +25,14 @@ export function useWidgetTailwind(classes: readonly string[], targetDoc?: Docume
         }
         style.textContent = css;
       });
-    }, DEBOUNCE_MS);
+    };
+    if (!hasStyle) {
+      run();
+      return () => {
+        active = false;
+      };
+    }
+    const timer = window.setTimeout(run, DEBOUNCE_MS);
     return () => {
       active = false;
       window.clearTimeout(timer);

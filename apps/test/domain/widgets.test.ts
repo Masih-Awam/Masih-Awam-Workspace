@@ -9,6 +9,10 @@ import { isShown, listItemType, listRows, previewScope, showValue, withItem } fr
 import { createElement, createProject, withDefaultUiComponents } from "../../src/domain/factories";
 import { foldersFor } from "../../src/domain/tree";
 import { COMPONENT_BASES, WIDGET_DEFS, addComponentAt, addWidget, classesOf, codeClasses, componentFields, componentOf, propsOf, resetToComponent, addWidgetAt, blockReaches, blockUses, createWidget, findWidget, instanceHandler, instanceInput, moveWidget, duplicateWidget, nudgeWidget, patchWidget, removeWidget, walkWidgets, widgetPath, widgetProblems } from "../../src/domain/widgets";
+import { applyContainerLayout, gapClassForPx, readContainerLayout } from "../../src/domain/container-layout";
+import { SHADCN_CATEGORIES, SHADCN_UI_COMPONENTS } from "../../src/domain/shadcn-catalog";
+import { LAYOUT_PATTERNS, addPatternAt } from "../../src/domain/shadcn-patterns";
+import { shadcnFieldsFor } from "../../src/domain/shadcn-props";
 
 const screen = (name = "Home") => buildElement("screen", name) as ScreenElement;
 const block = (name = "Header") => buildElement("block", name) as BlockElement;
@@ -164,7 +168,7 @@ describe("UI Components", () => {
       const uiProject = withDefaultUiComponents(createProject({ name: "App", description: "", kind, stackId: "react", colorId: "blue" }));
       const widgets = new Set(uiProject.elements.filter((element) => element.kind === "uiComponent").map((element) => (element as UiComponentElement).widget));
       for (const base of COMPONENT_BASES) expect(widgets.has(base)).toBe(true);
-      expect(uiProject.elements.filter((element) => element.kind === "uiComponent" && element.shadcn)).toHaveLength(65);
+      expect(uiProject.elements.filter((element) => element.kind === "uiComponent" && element.shadcn)).toHaveLength(68);
     }
     const backend = withDefaultUiComponents(createProject({ name: "Api", description: "", kind: "backend", stackId: "go", colorId: "blue" }));
     expect(backend.elements.some((element) => element.kind === "uiComponent")).toBe(false);
@@ -182,7 +186,7 @@ describe("UI Components", () => {
     expect(widget.name).toBe("Primary1");
     expect(componentOf(widget, [owner, component])).toBe(component);
     expect(componentOf(widget, [owner])).toBeUndefined();
-    expect(componentFields("button").map((field) => field.key)).toEqual(["label"]);
+    expect(componentFields("button").map((field) => field.key)).toEqual(["label", "icon"]);
     expect(componentFields("text").map((field) => field.key)).toEqual(["text"]);
   });
 
@@ -232,6 +236,34 @@ describe("UI Components", () => {
     const classes = codeClasses({ ...project(), elements: [owner, { ...component, classes: "ring-2 rounded-xl" }] }, theme);
     expect(classes).toContain("ring-2");
     expect(classes).toContain("rounded-xl");
+  });
+
+  it("populates styled default children when dropping a compound shadcn container component", () => {
+    const app = project();
+    const card = app.elements.find((e): e is UiComponentElement => e.kind === "uiComponent" && e.shadcn === "card")!;
+    const { owner, widget } = addComponentAt(screen("Page"), card, null, 0);
+    expect(widget.children.length).toBeGreaterThanOrEqual(3);
+    const allNames = walkWidgets(owner.widgets).map((w) => w.widget.name);
+    expect(new Set(allNames).size).toBe(allNames.length);
+  });
+
+  it("inserts all OutSystems-style layout patterns with unique IDs/names and provides shadcn list/event fields", () => {
+    let owner = screen("Page");
+    for (const pattern of LAYOUT_PATTERNS) {
+      const res = addPatternAt(owner, pattern.id, null, owner.widgets.length);
+      owner = res.owner;
+      expect(res.widget).toBeDefined();
+      if (res.widget!.props.shellRole === "hero") {
+        expect(res.widget!.props.heroStyle).toBeTruthy();
+      } else {
+        expect(res.widget!.children.length).toBeGreaterThan(0);
+      }
+    }
+    const allNames = walkWidgets(owner.widgets).map((w) => w.widget.name);
+    expect(new Set(allNames).size).toBe(allNames.length);
+    expect(shadcnFieldsFor("select").some((f) => f.kind === "listEditor" && f.listSchema === "options")).toBe(true);
+    expect(shadcnFieldsFor("chart").some((f) => f.key === "chartType")).toBe(true);
+    expect(shadcnFieldsFor("sheet").some((f) => f.key === "side")).toBe(true);
   });
 });
 
@@ -370,5 +402,77 @@ describe("the preview", () => {
     expect(scopeForWidget(project, inside.owner, list.widget.id).map((group) => group.title)).not.toContain("List Item");
     const bare = scopeForWidget(project, { ...owner, widgets: [] }, "none").map((group) => group.title);
     expect(bare).toEqual(["Screen Inputs", "Screen Variables", "Client Variables"]);
+  });
+});
+
+describe("container layout and shadcn toolbox metadata", () => {
+  it("switches container direction, gap, and align cleanly", () => {
+    const start = "flex w-full flex-row flex-wrap gap-4";
+    expect(readContainerLayout(start)).toEqual({ direction: "horizontal", gapPx: 16, align: "stretch" });
+    const vert = applyContainerLayout(start, { direction: "vertical", gapPx: 24, align: "center" });
+    expect(vert.layoutProp).toBe("column");
+    expect(vert.classes).toContain("flex-col");
+    expect(vert.classes).toContain("gap-6");
+    expect(vert.classes).not.toContain("flex-row");
+    expect(readContainerLayout(vert.classes, { layout: vert.layoutProp! })).toEqual({ direction: "vertical", gapPx: 24, align: "center" });
+    const horiz = applyContainerLayout(vert.classes, { direction: "horizontal", gapPx: 18 });
+    expect(horiz.layoutProp).toBe("row");
+    expect(horiz.classes).toContain("flex-row");
+    expect(horiz.classes).toContain("gap-[18px]");
+    expect(readContainerLayout(horiz.classes, { layout: horiz.layoutProp! })).toEqual({ direction: "horizontal", gapPx: 18, align: "center" });
+    expect(gapClassForPx(0)).toBe("gap-0");
+    expect(gapClassForPx(16)).toBe("gap-4");
+    expect(gapClassForPx(20)).toBe("gap-5");
+  });
+
+  it("exposes orientation for all 10 orientable shadcn components", () => {
+    const orientable = [
+      "separator",
+      "carousel",
+      "tabs",
+      "radio-group",
+      "toggle-group",
+      "button-group",
+      "resizable",
+      "slider",
+      "field",
+      "navigation-menu",
+    ];
+    for (const slug of orientable) {
+      expect(shadcnFieldsFor(slug).some((f) => f.key === "orientation")).toBe(true);
+    }
+  });
+
+  it("maps all 68 shadcn catalog components to declared SHADCN_CATEGORIES", () => {
+    const allowed = new Set<string>(SHADCN_CATEGORIES);
+    expect(SHADCN_UI_COMPONENTS.length).toBe(68);
+    for (const spec of SHADCN_UI_COMPONENTS) {
+      expect(allowed.has(spec.category)).toBe(true);
+    }
+  });
+
+  it("builds Dashboard Page (and app-shell alias) with logo, user logout menu, toggles, leaf button navs, and zero TrueChange errors", () => {
+    const page = screen("Home");
+    const { owner, widget } = addPatternAt(page, "dashboard-page", null, 0);
+    expect(widget?.classes).toContain("min-h-screen");
+    expect(widgetProblems(owner, [owner])).toEqual([]);
+    const all = walkWidgets(owner.widgets).map((w) => w.widget);
+    const brand = all.find((w) => w.name.startsWith("AppBrand"));
+    expect(brand?.props.shellRole).toBe("brand");
+    expect(brand?.props.title).toBe('"Masih Awam"');
+    expect(brand?.props.src).toBeTruthy();
+    const userMenu = all.find((w) => w.name.startsWith("UserProfile"));
+    expect(userMenu?.props.shellRole).toBe("user-menu");
+    expect(userMenu?.props.name).toBe('"Alex Doe"');
+    expect(all.find((w) => w.name.startsWith("SidebarToggleBtn"))?.props.sidebarToggle).toBe("true");
+    expect(all.find((w) => w.name.startsWith("ThemeToggleBtn"))?.props.themeToggle).toBe("true");
+    for (const navName of ["NavOverview", "NavCustomers", "NavSettings"]) {
+      const nav = all.find((w) => w.name.startsWith(navName));
+      expect(nav?.type).toBe("button");
+      expect(nav?.children).toEqual([]);
+      expect(nav?.props.icon).toBeTruthy();
+    }
+    expect(all.find((w) => w.name.startsWith("NavOverview"))?.props.screenId).toBe(page.id);
+    expect(addPatternAt(page, "app-shell", null, 0).widget?.name).toContain("DashboardPage");
   });
 });

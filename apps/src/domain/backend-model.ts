@@ -344,13 +344,16 @@ export function compileBackendModel(rawInput: BackendModelSpec, project: Project
 
   const typeOf = (raw: string | undefined, layer: StructureLayer, where: string): Omit<Parameter, "id" | "name"> | null => {
     const t = String(raw ?? "text").trim();
+    const listMatch = /^list:(.+)$/i.exec(t);
+    if (listMatch) {
+      const item = typeOf(listMatch[1]!, layer, where);
+      return item ? { dataType: "list", item } : null;
+    }
     if (BASIC.has(t)) return { dataType: t as DataTypeId };
-    const isList = t.toLowerCase().startsWith("list:");
-    const targetName = isList ? t.slice(5).trim() : t;
-    const struct = (layer === "repository" ? repoStructures : logicStructures).get(targetName);
-    if (struct) return { dataType: isList ? "list" : "structure", refStructureId: struct.id };
-    const ent = entities.get(targetName);
-    if (ent && !isList) return { dataType: "identifier", refEntityId: ent.id };
+    const struct = (layer === "repository" ? repoStructures : logicStructures).get(t);
+    if (struct) return { dataType: "structure", refStructureId: struct.id };
+    const ent = entities.get(t);
+    if (ent) return { dataType: "identifier", refEntityId: ent.id };
     problems.push(`${where}: unknown type "${raw}".`);
     return null;
   };

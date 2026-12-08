@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -266,10 +267,16 @@ func formatParamType(dataType, refStructureID string, structNames map[string]str
 func frontendSummaryFor(rawData string) string {
 	var doc struct {
 		Elements []struct {
-			ID             string `json:"id"`
-			Kind           string `json:"kind"`
-			Name           string `json:"name"`
-			Route          string `json:"route"`
+			ID             string            `json:"id"`
+			Kind           string            `json:"kind"`
+			Name           string            `json:"name"`
+			Shadcn         string            `json:"shadcn"`
+			Widget         string            `json:"widget"`
+			Props          map[string]string `json:"props"`
+			Colors         map[string]string `json:"colors"`
+			Fonts          map[string]string `json:"fonts"`
+			Radius         string            `json:"radius"`
+			Route          string            `json:"route"`
 			OwnerID        string `json:"ownerId"`
 			DataType       string `json:"dataType"`
 			RefStructureID string `json:"refStructureId"`
@@ -300,8 +307,32 @@ func frontendSummaryFor(rawData string) string {
 	}
 	type namedSummary map[string]any
 	var structures, variables, actions, blocks, screens []namedSummary
+	var toolboxComponents []string
+	var designTokensSummary map[string]any
+	seenToolbox := map[string]bool{}
 	for _, el := range doc.Elements {
 		switch el.Kind {
+		case "designTokens":
+			designTokensSummary = map[string]any{
+				"colors": el.Colors,
+				"fonts":  el.Fonts,
+				"radius": el.Radius,
+			}
+		case "uiComponent":
+			slug := strings.TrimSpace(el.Shadcn)
+			if slug != "" && !seenToolbox[slug] {
+				seenToolbox[slug] = true
+				if len(el.Props) > 0 {
+					keys := make([]string, 0, len(el.Props))
+					for k := range el.Props {
+						keys = append(keys, k)
+					}
+					sort.Strings(keys)
+					toolboxComponents = append(toolboxComponents, fmt.Sprintf("%s(%s)", slug, strings.Join(keys, ",")))
+				} else {
+					toolboxComponents = append(toolboxComponents, slug)
+				}
+			}
 		case "structure":
 			fields := make([]namedSummary, 0, len(el.Attributes))
 			for _, a := range el.Attributes {
@@ -346,13 +377,25 @@ func frontendSummaryFor(rawData string) string {
 			})
 		}
 	}
-	b, err := json.Marshal(map[string]any{
-		"structures": structures,
-		"variables":  variables,
-		"actions":    actions,
-		"blocks":     blocks,
-		"screens":    screens,
-	})
+	sort.Strings(toolboxComponents)
+	layoutPatterns := []string{
+		"cols-2", "cols-3", "cols-4", "dashboard-page", "login-screen", "signup-screen",
+		"page-header", "stat-cards", "data-table-card", "activity-feed", "settings-card", "empty-state",
+		"site-header", "hero-section", "feature-grid", "pricing-section", "cta-banner", "site-footer",
+	}
+	summaryPayload := map[string]any{
+		"toolboxComponents": toolboxComponents,
+		"layoutPatterns":    layoutPatterns,
+		"structures":        structures,
+		"variables":         variables,
+		"actions":           actions,
+		"blocks":            blocks,
+		"screens":           screens,
+	}
+	if designTokensSummary != nil {
+		summaryPayload["designTokens"] = designTokensSummary
+	}
+	b, err := json.Marshal(summaryPayload)
 	if err != nil {
 		return ""
 	}

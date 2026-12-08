@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { AssetElement, AssetKind } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { useProjectsStore } from "@/store/projects-store";
+import { IMAGE_ACCEPT, isSupportedImageFile } from "../shell/photo-upload";
 import { EditableTitle } from "./EditableTitle";
 
 function formatBytes(bytes: number | undefined): string {
@@ -28,6 +29,7 @@ export function AssetEditor({ project, element }: { project: Project; element: A
   const updateElement = useProjectsStore((state) => state.updateElement);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sourceMode, setSourceMode] = useState<"file" | "url">(
     element.url && !element.storageKey && !element.dataUrl ? "url" : "file",
@@ -41,6 +43,10 @@ export function AssetEditor({ project, element }: { project: Project; element: A
 
   const handleFileChange = async (file: File | undefined) => {
     if (!file) return;
+    if (element.assetKind === "image" && !isSupportedImageFile(file)) {
+      setError("Please choose a photo (PNG, JPG, WebP, GIF, SVG, or AVIF).");
+      return;
+    }
     setUploading(true);
     setError(null);
     const oldKey = element.storageKey;
@@ -131,7 +137,7 @@ export function AssetEditor({ project, element }: { project: Project; element: A
                   className="hidden"
                   accept={
                     element.assetKind === "image"
-                      ? "image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/avif"
+                      ? IMAGE_ACCEPT
                       : element.assetKind === "font"
                         ? ".woff2,.woff,.ttf,.otf,font/woff2,font/woff,font/ttf,font/otf"
                         : "*/*"
@@ -142,7 +148,27 @@ export function AssetEditor({ project, element }: { project: Project; element: A
                     void handleFileChange(file);
                   }}
                 />
-                <div className="flex flex-wrap items-center gap-2">
+                <div
+                  onDragOver={(event) => {
+                    if (element.assetKind !== "image") return;
+                    event.preventDefault();
+                    if (!uploading) setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={(event) => {
+                    if (element.assetKind !== "image") return;
+                    event.preventDefault();
+                    setDragging(false);
+                    if (!uploading) void handleFileChange(event.dataTransfer.files?.[0]);
+                  }}
+                  className={
+                    element.assetKind === "image"
+                      ? `flex flex-wrap items-center gap-2 rounded-lg border border-dashed p-3 transition-colors ${
+                          dragging ? "border-primary bg-primary/5" : "border-border bg-muted/20"
+                        }`
+                      : "flex flex-wrap items-center gap-2"
+                  }
+                >
                   <Button
                     type="button"
                     size="sm"
@@ -151,8 +177,11 @@ export function AssetEditor({ project, element }: { project: Project; element: A
                     onClick={() => fileInputRef.current?.click()}
                   >
                     <Upload className="size-3.5" />
-                    {uploading ? "Uploading..." : hasFile ? "Replace File" : "Choose File"}
+                    {uploading ? "Uploading..." : hasFile ? "Replace Photo" : element.assetKind === "image" ? "Choose or Drop Photo" : "Choose File"}
                   </Button>
+                  {element.assetKind === "image" && !hasFile && (
+                    <span className="text-xs text-muted-foreground">PNG, JPG, WebP, GIF, SVG, AVIF · Max 15 MB</span>
+                  )}
                   {hasFile && (
                     <span className="text-xs text-muted-foreground">
                       <span className="font-mono text-foreground">{element.fileName || "asset"}</span>

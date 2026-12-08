@@ -104,6 +104,8 @@ interface ProjectsState {
   addFontStylesheets: (projectId: string, urls: readonly string[]) => void;
   /** Stores the linked UI/UX prototype's stylesheet CSS so generated React apps render 1:1. */
   setPrototypeCss: (projectId: string, css: string) => void;
+  /** Stores GSAP / Three.js page choreography script executed in 1-Click Publish React builds. */
+  setMotionScript: (projectId: string, script: string) => void;
 }
 
 function withoutSaveError(errors: Record<string, string>, projectId: string): Record<string, string> {
@@ -502,6 +504,9 @@ export const useProjectsStore = create<ProjectsState>()(
       },
       setPrototypeCss: (projectId, css) => {
         set((state) => edit(state, projectId, (p) => ({ ...p, prototypeCss: css || undefined })));
+      },
+      setMotionScript: (projectId, script) => {
+        set((state) => edit(state, projectId, (p) => ({ ...p, motionScript: script || undefined })));
       },
       renameElement: (projectId, elementId, name) =>
         set((state) =>

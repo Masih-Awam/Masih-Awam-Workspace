@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, Trash2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Project } from "@/domain/project";
 import { tabOfKind } from "@/domain/tree";
@@ -138,7 +139,8 @@ export function BottomPanel({ project, issues, publishLog, codegenTrigger = 0, o
       </div>
 
       {open && (
-        <div className="min-h-0 flex-1 overflow-y-auto p-2 text-sm">
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="p-2 text-sm">
           {activeBottomTab === "truechange" &&
             (issues.length === 0 ? (
               <p className="flex items-center gap-2 p-1 text-muted-foreground">
@@ -179,7 +181,8 @@ export function BottomPanel({ project, issues, publishLog, codegenTrigger = 0, o
           )}
 
           {activeBottomTab === "migrations" && project.database && <MigrationsPanel project={project} />}
-        </div>
+          </div>
+        </ScrollArea>
       )}
     </section>
   );

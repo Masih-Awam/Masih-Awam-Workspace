@@ -1,6 +1,7 @@
 import type { DragEvent } from "react";
 import { PanelLeftClose } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { ELEMENT_LABELS, isFlowElement, isUiElement, type ModelElement, type UiElement } from "@/domain/model";
 import { BlockPicker } from "../editors/ui/BlockPicker";
 import { useWidgetActions } from "../editors/ui/use-widget-actions";
@@ -87,17 +88,27 @@ function NodePalette({ project, action }: { project: Project; action: FlowElemen
 function WidgetPalette({ project: own, owner }: { project: Project; owner: UiElement }) {
   const projects = useProjectsStore((state) => state.projects);
   const project = withDesignSystem(own, projects);
-  const { addBlockAtSelection, addComponentAtSelection } = useWidgetActions(project, owner);
+  const { addBlockAtSelection, addComponentAtSelection, addPatternAtSelection } = useWidgetActions(project, owner);
   const mobile = useLayout() === "mobile";
   const setMobilePane = useStudioStore((state) => state.setMobilePane);
-  // A phone cannot drag from the toolbox, so a tap adds the widget and shows it in the editor. On a desktop it is dragged.
-  if (!mobile) return <BlockPicker project={project} owner={owner} draggable />;
+  // Desktop supports both drag-and-drop and click-to-insert; mobile switches back to the editor pane on tap.
   return (
     <BlockPicker
       project={project}
       owner={owner}
-      onInsertBlock={(blockId) => { addBlockAtSelection(blockId); setMobilePane("editor"); }}
-      onInsertComponent={(componentId) => { addComponentAtSelection(componentId); setMobilePane("editor"); }}
+      draggable={!mobile}
+      onInsertBlock={(blockId) => {
+        addBlockAtSelection(blockId);
+        if (mobile) setMobilePane("editor");
+      }}
+      onInsertComponent={(componentId) => {
+        addComponentAtSelection(componentId);
+        if (mobile) setMobilePane("editor");
+      }}
+      onInsertPattern={(patternId) => {
+        addPatternAtSelection(patternId);
+        if (mobile) setMobilePane("editor");
+      }}
     />
   );
 }
@@ -123,7 +134,7 @@ export function Toolbox({
           </Button>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollArea className="min-h-0 flex-1">
         {isFlowElement(active) ? (
           <NodePalette project={project} action={active} />
         ) : isUiElement(active) ? (
@@ -137,7 +148,7 @@ export function Toolbox({
               : "Open an element from the tree to see its toolbox."}
           </p>
         )}
-      </div>
+      </ScrollArea>
     </section>
   );
 }

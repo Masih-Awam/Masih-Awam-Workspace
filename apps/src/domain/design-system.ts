@@ -4,7 +4,7 @@ import type { Project, ProjectKind } from "./project";
 /** The colors a widget can name, as `bg-primary` or `text-muted-foreground`. A Design System gives each one a value. */
 export const STUDIO_COLORS = [
   "background", "foreground", "card", "card-foreground", "popover", "popover-foreground", "primary", "primary-foreground",
-  "secondary", "secondary-foreground", "muted", "muted-foreground", "accent", "accent-foreground", "destructive", "border",
+  "secondary", "secondary-foreground", "muted", "muted-foreground", "accent", "accent-foreground", "destructive", "destructive-foreground", "border",
   "input", "ring", "success", "warning",
 ] as const;
 
@@ -25,6 +25,7 @@ export const DEFAULT_COLORS: Readonly<Record<string, string>> = {
   accent: "#f4f4f5",
   "accent-foreground": "#18181b",
   destructive: "#ef4444",
+  "destructive-foreground": "#fafafa",
   border: "#e4e4e7",
   input: "#e4e4e7",
   ring: "#18181b",

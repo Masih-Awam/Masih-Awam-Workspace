@@ -109,6 +109,8 @@ export interface Project {
   fontStylesheets?: string[];
   /** Raw CSS rules from the linked UI/UX prototype (`:root`, `[data-theme="dark"]`, `@media`, `@keyframes`, custom classes). */
   prototypeCss?: string;
+  /** Optional GSAP / Three.js page choreography script executed in 1-Click Publish React builds. */
+  motionScript?: string;
   /** Shared HTML5 App Shell (sidebar, topbar, mobile nav, design tokens, store seed) for UI/UX projects. */
   uiuxShell?: string;
   /** The Design System this project uses: the id of a Design System project. Frontend and Full-stack projects have one. */

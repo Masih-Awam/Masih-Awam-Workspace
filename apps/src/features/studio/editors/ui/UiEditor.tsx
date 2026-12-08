@@ -328,6 +328,10 @@ export function UiEditor({ project: own, element }: { project: Project; element:
     actions.addComponent(componentId, insertionPoint.parentId, insertionPoint.index);
     setTreePanel("widgets");
   };
+  const insertPattern = (patternId: string) => {
+    actions.addPattern(patternId, insertionPoint.parentId, insertionPoint.index);
+    setTreePanel("widgets");
+  };
   const selectRoot = () => {
     selectElement(element.id);
     select(null);
@@ -700,6 +704,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
         onOpenChange={setInserterOpen}
         onInsertBlock={insertBlock}
         onInsertComponent={insertComponent}
+        onInsertPattern={insertPattern}
       />
       {mode === "preview" && protoNotice && (
         <div

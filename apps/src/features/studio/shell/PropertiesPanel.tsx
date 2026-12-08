@@ -9,6 +9,7 @@ import { useStudioStore } from "@/store/studio-store";
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { connectionSummary, entitySchema, projectSchemas, supportsSchemas } from "@/domain/database";
 import { DatabaseDialog } from "./DatabaseDialog";
 import { NodeProperties } from "./NodeProperties";
@@ -60,7 +61,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
           </Button>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+      <ScrollArea className="min-h-0 flex-1">
         {selectedParameter && hasParameters(parameterOwner) ? (
           <ParameterProperties project={project} action={parameterOwner} group={selectedParameter.group} parameterId={selectedParameter.parameterId} />
         ) : isFlowElement(activeElement) && node ? (
@@ -320,7 +321,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
             )}
           </>
         )}
-      </div>
+      </ScrollArea>
       {editingDatabase && (
         <DatabaseDialog
           projectId={project.id}

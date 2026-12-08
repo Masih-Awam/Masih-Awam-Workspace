@@ -1,3 +1,4 @@
+import { quoteWidgetTextProps } from "./expression";
 import { createId } from "./ids";
 import type { Widget, WidgetType } from "./model";
 import { WIDGET_DEFS } from "./widgets";
@@ -538,7 +539,7 @@ const widget = (type: WidgetType, name: string, props: Record<string, string>, c
   id: createId(),
   type,
   name,
-  props: { ...WIDGET_DEFS[type].defaults, ...props },
+  props: quoteWidgetTextProps({ ...WIDGET_DEFS[type].defaults, ...props }, type),
   children,
   classes,
 });

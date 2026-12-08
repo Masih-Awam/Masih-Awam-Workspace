@@ -3,6 +3,8 @@ package react
 import (
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
+	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -62,6 +64,7 @@ type modelWidget struct {
 	ID       string            `json:"id"`
 	Type     string            `json:"type"`
 	Name     string            `json:"name"`
+	Shadcn   string            `json:"shadcn,omitempty"`
 	Classes  string            `json:"classes,omitempty"`
 	Props    map[string]string `json:"props"`
 	Children []modelWidget     `json:"children"`
@@ -101,8 +104,9 @@ type modelAsset struct {
 }
 
 type modelDoc struct {
-	ProjectID  string           `json:"projectId"`
-	Structures []modelStructure `json:"structures"`
+	ProjectID    string           `json:"projectId"`
+	MotionScript string           `json:"motionScript,omitempty"`
+	Structures   []modelStructure `json:"structures"`
 	Variables  []modelVariable  `json:"variables"`
 	Actions    []modelAction    `json:"actions"`
 	Blocks     []modelBlock     `json:"blocks"`
@@ -133,14 +137,58 @@ func toModelParams(in []ir.IRParam) []modelParam {
 	return out
 }
 
-func toModelWidgets(in []ir.IRWidget) []modelWidget {
+func assetReplacer(proj ir.IRProject) *strings.Replacer {
+	var pairs []string
+	for _, as := range proj.Assets {
+		if as.StorageKey == "" || len(as.Data) == 0 {
+			continue
+		}
+		target := "assets/" + as.FileName
+		rawPath := "/api/projects/" + proj.ID + "/assets/" + as.StorageKey
+		pairs = append(pairs, rawPath, target)
+		if escaped := url.PathEscape(as.StorageKey); escaped != as.StorageKey {
+			pairs = append(pairs, "/api/projects/"+proj.ID+"/assets/"+escaped, target)
+		}
+	}
+	if len(pairs) == 0 {
+		return nil
+	}
+	return strings.NewReplacer(pairs...)
+}
+
+func rewriteAssetRefs(s string, r *strings.Replacer) string {
+	if r == nil || s == "" {
+		return s
+	}
+	return r.Replace(s)
+}
+
+func rewritePropsMap(m map[string]string, r *strings.Replacer) map[string]string {
+	if m == nil {
+		return map[string]string{}
+	}
+	if r == nil {
+		return m
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = r.Replace(v)
+	}
+	return out
+}
+
+func toModelWidgets(in []ir.IRWidget, r *strings.Replacer) []modelWidget {
 	out := make([]modelWidget, 0, len(in))
 	for _, w := range in {
-		props := w.Props
-		if props == nil {
-			props = map[string]string{}
-		}
-		out = append(out, modelWidget{ID: w.ID, Type: w.Type, Name: w.Name, Classes: w.Classes, Props: props, Children: toModelWidgets(w.Children)})
+		out = append(out, modelWidget{
+			ID:       w.ID,
+			Type:     w.Type,
+			Name:     w.Name,
+			Shadcn:   w.Shadcn,
+			Classes:  w.Classes,
+			Props:    rewritePropsMap(w.Props, r),
+			Children: toModelWidgets(w.Children, r),
+		})
 	}
 	return out
 }
@@ -154,14 +202,16 @@ func nonNilMap(m map[string]string) map[string]string {
 
 // emitReactModelTS writes the project's model as data: the one thing the browser runtime reads.
 func emitReactModelTS(proj ir.IRProject) string {
+	replacer := assetReplacer(proj)
 	doc := modelDoc{
-		ProjectID:  proj.ID,
-		Structures: []modelStructure{},
-		Variables:  []modelVariable{},
-		Actions:    []modelAction{},
-		Blocks:     []modelBlock{},
-		Screens:    []modelScreen{},
-		Assets:     []modelAsset{},
+		ProjectID:    proj.ID,
+		MotionScript: rewriteAssetRefs(proj.MotionScript, replacer),
+		Structures:   []modelStructure{},
+		Variables:    []modelVariable{},
+		Actions:      []modelAction{},
+		Blocks:       []modelBlock{},
+		Screens:      []modelScreen{},
+		Assets:       []modelAsset{},
 	}
 	for _, as := range proj.Assets {
 		doc.Assets = append(doc.Assets, modelAsset{ID: as.ID, Name: as.Name, Kind: as.Kind, URL: assetURL(as)})
@@ -173,7 +223,7 @@ func emitReactModelTS(proj ir.IRProject) string {
 		doc.Structures = append(doc.Structures, modelStructure{ID: st.ID, Name: st.Name, Attributes: toModelParams(st.Attributes)})
 	}
 	for _, v := range proj.ClientVariables {
-		doc.Variables = append(doc.Variables, modelVariable{modelParam: toModelParam(v), Value: v.Value})
+		doc.Variables = append(doc.Variables, modelVariable{modelParam: toModelParam(v), Value: rewriteAssetRefs(v.Value, replacer)})
 	}
 	for _, a := range proj.ClientActions {
 		act := modelAction{
@@ -182,9 +232,9 @@ func emitReactModelTS(proj ir.IRProject) string {
 			Nodes: []modelNode{}, Edges: []modelEdge{},
 		}
 		for _, n := range a.Nodes {
-			node := modelNode{ID: n.ID, Type: n.Type, Name: n.Name, Props: nonNilMap(n.Props), Assignments: []modelAssignment{}}
+			node := modelNode{ID: n.ID, Type: n.Type, Name: n.Name, Props: rewritePropsMap(n.Props, replacer), Assignments: []modelAssignment{}}
 			for _, as := range n.Assignments {
-				node.Assignments = append(node.Assignments, modelAssignment{VariableID: as.VariableID, Field: as.Field, Value: as.Value})
+				node.Assignments = append(node.Assignments, modelAssignment{VariableID: as.VariableID, Field: as.Field, Value: rewriteAssetRefs(as.Value, replacer)})
 			}
 			act.Nodes = append(act.Nodes, node)
 		}
@@ -200,13 +250,13 @@ func emitReactModelTS(proj ir.IRProject) string {
 		}
 		doc.Blocks = append(doc.Blocks, modelBlock{
 			ID: b.ID, Name: b.Name, Inputs: toModelParams(b.Inputs), Locals: toModelParams(b.Locals),
-			Events: events, Handlers: nonNilMap(b.Handlers), Widgets: toModelWidgets(b.Widgets),
+			Events: events, Handlers: nonNilMap(b.Handlers), Widgets: toModelWidgets(b.Widgets, replacer),
 		})
 	}
 	for _, s := range proj.Screens {
 		doc.Screens = append(doc.Screens, modelScreen{
 			ID: s.ID, Name: s.Name, Route: s.Route, Inputs: toModelParams(s.Inputs), Locals: toModelParams(s.Locals),
-			Handlers: nonNilMap(s.Handlers), Widgets: toModelWidgets(s.Widgets),
+			Handlers: nonNilMap(s.Handlers), Widgets: toModelWidgets(s.Widgets, replacer),
 		})
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")

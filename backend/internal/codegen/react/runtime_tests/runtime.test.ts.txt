@@ -66,11 +66,11 @@ const model: Model = {
       locals: [],
       handlers: {},
       widgets: [
-        widget("list", "list", { source: "Items", emptyText: "Kosong" }, "grid", [
+        widget("list", "list", { source: "Items", emptyText: '"Kosong"' }, "grid", [
           widget("inst", "blockInstance", { blockId: "b-row", "in:in-data": "Current" }),
         ]),
-        widget("shown", "if", { condition: "Length(\"abc\") > 5" }, "", [widget("hidden-text", "text", { text: "HIDDEN" })]),
-        widget("btn", "button", { label: "Pilih", onClick: "a-pick" }, "px-4"),
+        widget("shown", "if", { condition: "Length(\"abc\") > 5" }, "", [widget("hidden-text", "text", { text: '"HIDDEN"' })]),
+        widget("btn", "button", { label: '"Pilih"', onClick: "a-pick" }, "px-4"),
       ],
     },
   ],
@@ -137,5 +137,84 @@ describe("screens", () => {
     expect(html).toContain("font-bold");
     expect(html).not.toContain("HIDDEN");
     expect(html).toContain("Pilih");
+  });
+
+  it("evaluates OutSystems-style expressions inside text, button labels, and hero badges", () => {
+    const globals = new Globals(model, memoryStorage());
+    globals.set("Chosen", { nama: "Kopi" });
+    const interpolatedModel: Model = {
+      ...model,
+      screens: [
+        {
+          id: "s-tpl",
+          name: "TemplateScreen",
+          route: "/tpl",
+          inputs: [],
+          locals: [],
+          handlers: {},
+          widgets: [
+            widget("list-tpl", "list", { source: "Items", emptyText: '"Kosong"' }, "grid", [
+              widget("item-txt", "text", { text: '"Item: " + Current.nama' }),
+            ]),
+            widget("btn-tpl", "button", { label: '"Pick " + Chosen.nama' }),
+            widget("hero-tpl", "container", { shellRole: "hero", badge: 'Chosen.nama + " v2"', title: '"Hero Title"' }),
+          ],
+        },
+      ],
+    };
+    const runtime: Runtime = { model: interpolatedModel, globals, navigate: () => undefined, feedback: () => undefined };
+    const html = renderToString(
+      <RuntimeProvider value={runtime}>
+        <ScreenView screen={interpolatedModel.screens[0] as never} inputs={{}} />
+      </RuntimeProvider>,
+    );
+    expect(html).toContain("Item: Gula");
+    expect(html).toContain("Item: Tepung");
+    expect(html).toContain("Pick Kopi");
+    expect(html).toContain("Kopi v2");
+    expect(html).toContain("Hero Title");
+  });
+
+  it("initializes primitive Client Variables, renders folder children, domId, and https image src", () => {
+    const primModel: Model = {
+      ...model,
+      variables: [
+        ...model.variables,
+        { id: "v-title", name: "PageTitle", dataType: "text", value: '"Studio Live"' },
+        { id: "v-count", name: "ItemCount", dataType: "integer", value: "42" },
+        { id: "v-flag", name: "MenuOpen", dataType: "boolean", value: "true" },
+      ],
+      screens: [
+        {
+          id: "s-prim",
+          name: "PrimScreen",
+          route: "/prim",
+          inputs: [],
+          locals: [],
+          handlers: {},
+          widgets: [
+            widget("f-1", "folder", {}, "", [
+              widget("c-1", "container", { domId: "hero-stage" }, "relative", [
+                widget("t-1", "expression", { value: "PageTitle" }),
+                widget("img-1", "image", { src: "https://example.com/hero.webp", alt: '"Hero"' }),
+              ]),
+            ]),
+          ],
+        },
+      ],
+    };
+    const globals = new Globals(primModel, memoryStorage());
+    expect(globals.get("PageTitle")).toBe("Studio Live");
+    expect(globals.get("ItemCount")).toBe(42);
+    expect(globals.get("MenuOpen")).toBe(true);
+    const runtime: Runtime = { model: primModel, globals, navigate: () => undefined, feedback: () => undefined };
+    const html = renderToString(
+      <RuntimeProvider value={runtime}>
+        <ScreenView screen={primModel.screens[0] as never} inputs={{}} />
+      </RuntimeProvider>,
+    );
+    expect(html).toContain('id="hero-stage"');
+    expect(html).toContain("Studio Live");
+    expect(html).toContain('src="https://example.com/hero.webp"');
   });
 });

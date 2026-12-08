@@ -1,17 +1,22 @@
-import { expressionProblem } from "./expression";
+import { expressionProblem, isExpressionTextKey } from "./expression";
 import { createId, uniqueName } from "./ids";
 import type { BlockElement, BlockStyle, ClientActionElement, ModelElement, Parameter, UiComponentElement, UiElement, Widget, WidgetType } from "./model";
 import type { Project, ProjectKind } from "./project";
+import { buildShadcnChildren } from "./shadcn-templates";
 import { applyStyleToClasses, styleFromClasses, type TailwindTheme } from "./tailwind-style";
 import { effectiveStyle, mergeStyles } from "./ui-styles";
 
 /** How a widget setting is chosen in Properties. */
-export type WidgetFieldKind = "text" | "expression" | "variable" | "clientAction" | "screen" | "block" | "asset" | "choice";
+export type WidgetFieldKind = "expression" | "variable" | "clientAction" | "screen" | "block" | "asset" | "choice" | "listEditor";
+
+export type ListEditorSchema = "options" | "strings" | "accordion" | "tabs" | "chart";
 
 export interface WidgetField {
   key: string;
   label: string;
   kind: WidgetFieldKind;
+  /** Schema for `listEditor` fields. */
+  listSchema?: ListEditorSchema;
   /** For a choice: what it offers. The first is what the widget does when it is left alone. */
   options?: readonly { id: string; label: string }[];
   placeholder?: string;
@@ -93,11 +98,11 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     group: "Content",
     container: false,
     fields: [
-      { key: "text", label: "Text", kind: "text" },
+      { key: "text", label: "Text", kind: "expression" },
       { key: "style", label: "Style", kind: "choice", options: TEXT_STYLES, manualOnly: true },
       VISIBLE,
     ],
-    defaults: { text: "Text", style: "body" },
+    defaults: { text: '"Text"', style: "body" },
     classes: "text-base",
     legacyClasses: (props) => TEXT_LOOK[props.style] ?? TEXT_LOOK.body,
     styleSupports: ["padding", "margin", "width", "maxWidth", "color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign"],
@@ -125,7 +130,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     fields: [
       { key: "asset", label: "Asset", kind: "asset" },
       { key: "src", label: "Source", kind: "expression", placeholder: '"https://…" or a variable' },
-      { key: "alt", label: "Alt text", kind: "text" },
+      { key: "alt", label: "Alt text", kind: "expression" },
       VISIBLE,
     ],
     defaults: {},
@@ -139,10 +144,10 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     group: "Content",
     container: false,
     fields: [
-      { key: "name", label: "Icon name", kind: "text", placeholder: "e.g. play, check, plus" },
+      { key: "name", label: "Icon name", kind: "expression", placeholder: 'e.g. "play", "check", "plus"' },
       VISIBLE,
     ],
-    defaults: { name: "circle" },
+    defaults: { name: '"circle"' },
     classes: "size-4 shrink-0",
     legacyClasses: () => "size-4 shrink-0",
     styleSupports: ["padding", "margin", "width", "maxWidth", "maxHeight", "color"],
@@ -154,7 +159,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     container: true,
     fields: [
       { key: "open", label: "Open", kind: "expression", placeholder: "Boolean expression (e.g. ShowModal)" },
-      { key: "title", label: "Title", kind: "text" },
+      { key: "title", label: "Title", kind: "expression" },
       { key: "onClose", label: "On Close", kind: "clientAction" },
       VISIBLE,
     ],
@@ -169,14 +174,16 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     group: "Input",
     container: false,
     fields: [
-      { key: "label", label: "Label", kind: "text" },
+      { key: "label", label: "Label", kind: "expression" },
+      { key: "icon", label: "Icon", kind: "expression", placeholder: 'e.g. "layout-dashboard"' },
+      { key: "screenId", label: "Screen", kind: "screen" },
       { key: "variant", label: "Look", kind: "choice", options: [{ id: "primary", label: "Primary" }, { id: "outline", label: "Outline" }], manualOnly: true },
       { key: "onClick", label: "On Click", kind: "clientAction" },
       { key: "enabled", label: "Enabled", kind: "expression", placeholder: "Always, unless an expression says no" },
       { key: "pressed", label: "Pressed", kind: "expression", placeholder: "Optional active toggle expression (aria-pressed)" },
       VISIBLE,
     ],
-    defaults: { label: "Button", variant: "primary" },
+    defaults: { label: '"Button"', variant: "primary" },
     classes: "inline-flex items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700",
     legacyClasses: (props) => `inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap ${props.variant === "outline" ? "border border-border bg-background shadow-xs hover:bg-accent" : "bg-primary text-primary-foreground hover:bg-primary/90"}`,
     styleSupports: ["padding", "margin", "width", "maxWidth", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
@@ -186,8 +193,8 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     label: "Link",
     group: "Input",
     container: false,
-    fields: [{ key: "label", label: "Label", kind: "text" }, { key: "screenId", label: "Screen", kind: "screen" }, VISIBLE],
-    defaults: { label: "Link" },
+    fields: [{ key: "label", label: "Label", kind: "expression" }, { key: "screenId", label: "Screen", kind: "screen" }, VISIBLE],
+    defaults: { label: '"Link"' },
     classes: "text-sm text-blue-600 underline underline-offset-4 hover:text-blue-700",
     legacyClasses: () => "text-sm text-primary underline underline-offset-4",
     styleSupports: ["padding", "margin", "width", "maxWidth", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
@@ -198,7 +205,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     group: "Input",
     container: false,
     fields: [
-      { key: "label", label: "Label", kind: "text" },
+      { key: "label", label: "Label", kind: "expression" },
       { key: "variable", label: "Variable", kind: "variable", placeholder: "Where what is typed goes" },
       {
         key: "inputType",
@@ -206,11 +213,11 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
         kind: "choice",
         options: [{ id: "text", label: "Text" }, { id: "number", label: "Number" }, { id: "email", label: "Email" }, { id: "password", label: "Password" }],
       },
-      { key: "placeholder", label: "Placeholder", kind: "text" },
+      { key: "placeholder", label: "Placeholder", kind: "expression" },
       { key: "required", label: "Required", kind: "choice", options: [{ id: "false", label: "No" }, { id: "true", label: "Yes" }] },
       VISIBLE,
     ],
-    defaults: { label: "Label", inputType: "text", required: "false" },
+    defaults: { label: '"Label"', inputType: "text", required: "false" },
     classes: "h-9 w-full rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-900 placeholder:text-gray-400",
     legacyClasses: () => "h-8 w-full rounded-md border border-input bg-transparent px-3 text-sm",
     styleSupports: ["padding", "margin", "width", "maxWidth", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
@@ -221,8 +228,8 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     group: "Logic",
     container: true,
     // What is inside is drawn once for each item, and can read it as Current and its place as Index.
-    fields: [{ key: "source", label: "Source", kind: "expression", placeholder: "A list variable" }, { key: "emptyText", label: "When empty", kind: "text" }, VISIBLE],
-    defaults: { emptyText: "Nothing to show." },
+    fields: [{ key: "source", label: "Source", kind: "expression", placeholder: "A list variable" }, { key: "emptyText", label: "When empty", kind: "expression" }, VISIBLE],
+    defaults: { emptyText: '"Nothing to show."' },
     classes: "grid gap-2",
     legacyClasses: () => "grid",
     styleSupports: ["margin", "width", "maxWidth"],
@@ -324,12 +331,14 @@ export function propsOf(widget: Widget, elements: readonly ModelElement[]): Reco
 }
 
 /** The settings of a widget that a UI Component can start with: the plain ones, not an expression or an action. */
-export const componentFields = (type: WidgetType): WidgetField[] => WIDGET_DEFS[type].fields.filter((field) => (field.kind === "text" || field.kind === "choice") && !field.manualOnly);
+export const componentFields = (type: WidgetType): WidgetField[] => WIDGET_DEFS[type].fields.filter((field) => (isExpressionTextKey(field.key, type) || field.kind === "choice") && !field.manualOnly);
 
 /** A new use of a component, at an exact place. It sets nothing itself, so it is the component until it is changed. */
 export function addComponentAt<T extends UiElement>(owner: T, component: UiComponentElement, parentId: string | null, index: number): { owner: T; widget: Widget } {
   const names = walkWidgets(owner.widgets).map((entry) => entry.widget.name);
-  const widget: Widget = { id: createId(), type: component.widget, name: uniqueName(component.name, names), props: {}, children: [], componentId: component.id };
+  const name = uniqueName(component.name, names);
+  const children = component.shadcn && WIDGET_DEFS[component.widget].container ? buildShadcnChildren(component.shadcn, [...names, name]) : [];
+  const widget: Widget = { id: createId(), type: component.widget, name, props: {}, children, componentId: component.id };
   return { owner: { ...owner, widgets: insertAt(owner.widgets, parentId, widget, index) }, widget };
 }
 
@@ -451,6 +460,11 @@ export function moveWidget<T extends UiElement>(owner: T, id: string, intoId: st
   return { ...owner, widgets: insertAt(without, intoId, moving, index) };
 }
 
+/** Inserts an already-constructed widget subtree at an exact sibling position. */
+export function insertWidgetAt<T extends UiElement>(owner: T, widget: Widget, parentId: string | null, index: number): T {
+  return { ...owner, widgets: insertAt(owner.widgets, parentId, widget, index) };
+}
+
 function insertAt(widgets: readonly Widget[], parentId: string | null, widget: Widget, index: number): Widget[] {
   const place = (list: readonly Widget[]) => {
     const at = Math.max(0, Math.min(index, list.length));
@@ -526,36 +540,50 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
 
   for (const { widget: used } of walkWidgets(owner.widgets)) {
     // A use of a component has the component's settings besides its own.
+    const resolvedComponent = componentOf(used, elements);
+    const shadcnSlug = resolvedComponent?.shadcn;
     const widget: Widget = { ...used, props: propsOf(used, elements) };
-    if (used.componentId && !componentOf(used, elements)) report(used, "component", "is a use of a UI Component that is gone.");
+    if (used.componentId && !resolvedComponent) report(used, "component", "is a use of a UI Component that is gone.");
     const def = WIDGET_DEFS[widget.type];
+    const validatedKeys = new Set<string>();
     for (const field of def.fields) {
       const value = String(widget.props[field.key] ?? "").trim();
       if (field.kind === "expression" && value) {
+        validatedKeys.add(field.key);
         const bad = expressionProblem(value);
         if (bad) report(widget, field.key, `${field.label} does not read right. ${bad}`);
       }
     }
+    for (const [key, raw] of Object.entries(widget.props)) {
+      if (validatedKeys.has(key) || !isExpressionTextKey(key, widget.type)) continue;
+      const value = String(raw ?? "").trim();
+      if (!value) continue;
+      const bad = expressionProblem(value);
+      if (bad) report(widget, key, `${key} does not read right. ${bad}`);
+    }
     for (const { type, key, label } of ACTION_FIELDS) {
       const id = widget.props[key];
       if (widget.type === type && id && !runnable.has(id)) report(widget, key, `${label} runs a Client Action that is gone.`);
+    }
+    if (widget.props.onChange && !runnable.has(widget.props.onChange)) {
+      report(widget, "onChange", "On Change runs a Client Action that is gone.");
     }
     const need = (key: string, what: string) => {
       if (!String(widget.props[key] ?? "").trim()) report(widget, key, `needs ${what}.`);
     };
     switch (widget.type) {
       case "button":
-        if (widget.children.length === 0) need("label", "a label");
+        if (widget.children.length === 0 && !String(widget.props.icon ?? "").trim()) need("label", "a label");
         break;
       case "link":
         if (widget.children.length === 0) need("label", "a label");
         if (!widget.props.href?.trim().startsWith("#") && !screens.has(widget.props.screenId ?? "")) report(widget, "screenId", "needs a screen to go to.");
         break;
       case "input":
-        if (projectKind !== "uiux") need("variable", "a variable to put what is typed in");
+        if (projectKind !== "uiux" && !shadcnSlug) need("variable", "a variable to put what is typed in");
         break;
       case "list":
-        need("source", "a list to show");
+        if (!shadcnSlug) need("source", "a list to show");
         break;
       case "if":
         need("condition", "a condition");
@@ -568,7 +596,7 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
         const hasAsset = assetId !== "" && elements.some((e) => e.kind === "asset" && e.id === assetId);
         if (assetId !== "" && !hasAsset) {
           report(widget, "asset", "points to an Asset that is gone.");
-        } else if (!hasAsset && !String(widget.props.src ?? "").trim()) {
+        } else if (!hasAsset && !String(widget.props.src ?? "").trim() && shadcnSlug !== "avatar") {
           report(widget, "src", "needs an Asset or a source.");
         }
         break;

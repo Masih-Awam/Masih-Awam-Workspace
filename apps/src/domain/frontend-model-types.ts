@@ -11,7 +11,19 @@ import type {
  * the browser until there is a backend), reusable blocks, client actions, and screens that use them. `compileFrontendModel`
  * turns it into the project's own elements, so what the assistant writes is checked by the same rules as what a person builds.
  */
+export interface DesignTokensSpec {
+  colors?: Record<string, string>;
+  fonts?: Partial<{ sans: string; serif: string; mono: string }>;
+  radius?: string;
+  contentWidth?: string;
+  wideWidth?: string;
+}
+
 export interface ModelSpec {
+  tokens?: DesignTokensSpec;
+  fontStylesheets?: string[];
+  css?: string;
+  script?: string;
   structures?: { name: string; folder?: string; fields: { name: string; type: string }[] }[];
   variables?: { name: string; type: string; value?: unknown }[];
   blocks?: BlockSpec[];
@@ -43,9 +55,17 @@ export type StepSpec =
   | { trigger: string };
 
 export interface WidgetSpec {
-  type: WidgetType | "block";
+  type?: WidgetType | "block";
+  /** Slug or name of an existing Toolbox `uiComponent` (e.g. `"button"`, `"card"`, `"table"`). */
+  component?: string;
+  /** ID of an existing Toolbox layout pattern from `LAYOUT_PATTERNS` (e.g. `"stat-cards"`, `"page-header"`). */
+  pattern?: string;
   name?: string;
   classes?: string;
+  /** Space-separated Tailwind classes merged onto the Toolbox component/pattern base classes. */
+  addClasses?: string;
+  /** Space-separated Tailwind classes removed from the Toolbox component/pattern base classes. */
+  removeClasses?: string;
   props?: Record<string, string>;
   children?: WidgetSpec[];
   /** The client action a button runs, by name. */

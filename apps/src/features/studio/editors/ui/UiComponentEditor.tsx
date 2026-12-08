@@ -6,6 +6,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { BlockStyle, ScreenElement, UiComponentElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { WIDGET_DEFS, codeClasses, componentFields, walkWidgets } from "@/domain/widgets";
+import { buildShadcnChildren } from "@/domain/shadcn-templates";
 import { newScreen } from "@/domain/ui";
 import { tailwindTheme } from "@/lib/tailwind-theme";
 import { useProjectsStore } from "@/store/projects-store";
@@ -55,9 +56,22 @@ export function UiComponentEditor({ project, element }: { project: Project; elem
     () => ({
       ...newScreen("component-stage", element.name),
       style: CENTERED,
-      widgets: [{ id: "use", type: element.widget, name: element.name, props: {}, children: def.container ? [SAMPLE] : [], componentId: element.id }],
+      widgets: [
+        {
+          id: "use",
+          type: element.widget,
+          name: element.name,
+          props: {},
+          children: def.container
+            ? element.shadcn
+              ? buildShadcnChildren(element.shadcn, [element.name])
+              : [SAMPLE]
+            : [],
+          componentId: element.id,
+        },
+      ],
     }),
-    [element.id, element.name, element.widget, def.container],
+    [element.id, element.name, element.shadcn, element.widget, def.container],
   );
   const uses = project.elements.reduce(
     (count, entry) => (entry.kind === "screen" || entry.kind === "block" ? count + walkWidgets(entry.widgets).filter(({ widget }) => widget.componentId === element.id).length : count),
@@ -85,7 +99,7 @@ export function UiComponentEditor({ project, element }: { project: Project; elem
               <TabsTrigger value="code">Code</TabsTrigger>
             </TabsList>
           </div>
-          <TabsContent value="preview" className="flex h-64 flex-col">
+          <TabsContent value="preview" className="flex h-96 flex-col">
             <WidgetPreview
               project={project}
               owner={stage}

@@ -182,6 +182,14 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 		files, err = codegen.GenerateUIUX(ir)
 	case isReactFrontend:
 		verifyStack = "react"
+		if ir.DesignSystemID != "" {
+			if dsProj, dsErr := s.opt.Projects.ProjectByID(c.UserContext(), ir.DesignSystemID); dsErr == nil && dsProj != nil && dsProj.Kind == "design" {
+				if dsIR, parseErr := codegen.ParseProjectJSON(dsProj.ID, dsProj.Data); parseErr == nil {
+					ir.MergeDesignSystem(dsIR)
+					ir.ResolveComponentWidgets()
+				}
+			}
+		}
 		if assetsDir := s.projectAssetsDir(proj.ID); assetsDir != "" {
 			for i := range ir.Assets {
 				if len(ir.Assets[i].Data) == 0 && ir.Assets[i].StorageKey != "" {

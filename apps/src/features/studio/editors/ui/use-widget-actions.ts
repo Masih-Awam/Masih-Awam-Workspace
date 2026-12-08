@@ -1,16 +1,19 @@
 import { addComponentAt, addWidget, addWidgetAt, duplicateWidget, findWidget, moveWidget, nudgeWidget, patchWidget, removeWidget, resetToComponent, widgetPath, WIDGET_DEFS } from "@/domain/widgets";
+import { addPatternAt } from "@/domain/shadcn-patterns";
 import type { UiComponentElement, UiElement, Widget, WidgetType } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 
-/** Drag-and-drop data types: a Block or a UI Component from the toolbox, and a widget already in the tree being moved. */
+/** Drag-and-drop data types: a Block, UI Component, or Layout Pattern from the toolbox, and a widget being moved. */
 export const WIDGET_MOVE_TYPE = "application/x-mawam-widget-move";
 export const BLOCK_DRAG_TYPE = "application/x-mawam-block";
 export const COMPONENT_DRAG_TYPE = "application/x-mawam-component";
+export const PATTERN_DRAG_TYPE = "application/x-mawam-pattern";
 
-/** Whether a drag carries something that can be dropped among the widgets: a Block or component, or a widget being moved. */
-export const isWidgetDrag = (data: DataTransfer): boolean => [BLOCK_DRAG_TYPE, COMPONENT_DRAG_TYPE, WIDGET_MOVE_TYPE].some((type) => data.types.includes(type));
+/** Whether a drag carries something that can be dropped among the widgets: a Block, component, pattern, or a widget being moved. */
+export const isWidgetDrag = (data: DataTransfer): boolean =>
+  [BLOCK_DRAG_TYPE, COMPONENT_DRAG_TYPE, PATTERN_DRAG_TYPE, WIDGET_MOVE_TYPE].some((type) => data.types.includes(type));
 
 /** What can be done to the widgets of a screen or block, each as one change the undo history keeps. */
 export function useWidgetActions(project: Project, owner: UiElement) {
@@ -39,6 +42,12 @@ export function useWidgetActions(project: Project, owner: UiElement) {
     const component = project.elements.find((element): element is UiComponentElement => element.kind === "uiComponent" && element.id === componentId);
     if (component) addBuilt((current) => addComponentAt(current, component, parentId, index));
   };
+  const addPatternTo = (patternId: string, parentId: string | null, index: number) => {
+    addBuilt((current) => {
+      const res = addPatternAt(current, patternId, parentId, index);
+      return res.widget ? { owner: res.owner, widget: res.widget } : addWidgetAt(current, "container", parentId, index);
+    });
+  };
   /** Where something chosen from the toolbox lands: inside the selected container, or after the selected widget. */
   const selectionPoint = (): { parentId: string | null; index: number } => {
     const path = selectedId ? widgetPath(owner.widgets, selectedId) : [];
@@ -58,13 +67,17 @@ export function useWidgetActions(project: Project, owner: UiElement) {
     addBlock: addBlockAt,
     /** Adds a use of a UI Component at an exact sibling position. */
     addComponent: addComponentTo,
+    /** Adds an OutSystems-style Layout Pattern at an exact sibling position. */
+    addPattern: addPatternTo,
     /** Puts what a drag carries at an exact sibling position: something from the toolbox, or a widget being moved. */
     place: (data: DataTransfer, parentId: string | null, index: number) => {
       const blockId = data.getData(BLOCK_DRAG_TYPE);
       const componentId = data.getData(COMPONENT_DRAG_TYPE);
+      const patternId = data.getData(PATTERN_DRAG_TYPE);
       const movingId = data.getData(WIDGET_MOVE_TYPE);
       if (blockId) addBlockAt(blockId, parentId, index);
       else if (componentId) addComponentTo(componentId, parentId, index);
+      else if (patternId) addPatternTo(patternId, parentId, index);
       else if (movingId) {
         // Taking it out of its place first moves everything after it up one.
         const siblings = parentId ? findWidget(owner.widgets, parentId)?.children ?? [] : owner.widgets;
@@ -82,6 +95,11 @@ export function useWidgetActions(project: Project, owner: UiElement) {
     addComponentAtSelection: (componentId: string) => {
       const point = selectionPoint();
       addComponentTo(componentId, point.parentId, point.index);
+    },
+    /** Adds an OutSystems-style Layout Pattern where `add` would put a widget. */
+    addPatternAtSelection: (patternId: string) => {
+      const point = selectionPoint();
+      addPatternTo(patternId, point.parentId, point.index);
     },
     remove: (id: string) => {
       change((current) => removeWidget(current, id));

@@ -2,16 +2,22 @@ import { create } from "zustand";
 import * as api from "@/adapters/assistant-api";
 import {
   IMAGE_GENERATOR_UNAVAILABLE,
+  parseModelErrors,
   parsePersistedError,
+  parseQuestions,
   parseScreens,
   parseShell,
-  uiuxScreenIssues,
   type AssistantAction,
   type AssistantEvent,
-  type ComposerMode } from "@/domain/assistant";
+  type AssistantMessage,
+  type ComposerMode,
+  type Spec,
+} from "@/domain/assistant";
 import { useProjectsStore } from "@/store/projects-store";
 import {
   applyGeneratedScreens,
+  collectCodegenIssues,
+  collectProjectIssues,
   controller,
   createDeltaBatcher,
   message,
@@ -23,12 +29,14 @@ import {
   setController,
   setUserStopped,
   streamingActivityLabel,
-  trueChangeIssues,
   userStopped,
   type AssistantState,
-  type SelectedProject } from "./assistant-store-helpers";
+  type SelectedProject,
+} from "./assistant-store-helpers";
 
 export type { SelectedProject };
+
+const MAX_VALIDATION_FIX_ROUNDS = 5;
 
 export const useAssistantStore = create<AssistantState>()((set, get) => {
   /** A link Masih Awam no longer accepts sends the person back to "Connect". */
@@ -158,6 +166,9 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           set({ sending: true, draft: "", activity: "Resuming response...", activitySteps: ["Resuming response..."], error: null });
           let pendingResumeApply: Promise<{ projectId: string | null; error?: string; problems?: string[] }> = Promise.resolve({ projectId: null });
           let resumedValidationIssues: string[] = [];
+          let resumedDoneMessage: AssistantMessage | null = null;
+          let resumedDoneSpec: Spec | undefined;
+          let resumedShouldHold = false;
           const resumeBatcher = createDeltaBatcher((chunk) => {
             set((s) => {
               const nextDraft = (s.draft ?? "") + chunk;
@@ -191,18 +202,22 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   resumeBatcher.flushNow();
                   const generated = event.message ? parseScreens(event.message.content) : [];
                   const shell = event.message ? parseShell(event.message.content) : null;
-                  if ((generated.length > 0 || shell) && get().project) {
+                  const holdForVerify = Boolean((generated.length > 0 || shell) && get().project);
+                  if (holdForVerify) {
+                    resumedShouldHold = true;
+                    resumedDoneMessage = event.message;
+                    resumedDoneSpec = event.spec;
                     pendingResumeApply = applyGeneratedScreens(generated, get().project, shell);
                   }
                   set((s) => ({
                     messages:
-                      event.message && !s.messages.some((m) => m.id === event.message!.id)
+                      !holdForVerify && event.message && !s.messages.some((m) => m.id === event.message!.id)
                         ? [...s.messages, event.message]
                         : s.messages,
                     draft: null,
-                    activity: null,
-                    activitySteps: [],
-                    ...(event.spec ? { spec: event.spec } : {}),
+                    activity: holdForVerify ? "Verifying 0 errors & 0 warnings..." : null,
+                    activitySteps: holdForVerify ? pushActivityStep(s.activitySteps, "Verifying 0 errors & 0 warnings...") : [],
+                    ...(!holdForVerify && event.spec ? { spec: event.spec } : {}),
                   }));
                 } else if (event.type === "error") {
                   resumeBatcher.flushNow();
@@ -216,16 +231,33 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               resumeCtrl.signal,
             );
             const applied = await pendingResumeApply;
+            const commitResumedDone = () => {
+              if (!resumedDoneMessage && !resumedDoneSpec) return;
+              set((s) => ({
+                messages:
+                  resumedDoneMessage && !s.messages.some((m) => m.id === resumedDoneMessage!.id)
+                    ? [...s.messages, resumedDoneMessage]
+                    : s.messages,
+                ...(resumedDoneSpec ? { spec: resumedDoneSpec } : {}),
+              }));
+            };
             if (applied.error) {
+              commitResumedDone();
               set({ error: `Failed to save screens to project: ${applied.error}` });
-            } else if (applied.projectId && get().mode === "chat") {
-              const latestProjects = useProjectsStore.getState().projects;
-              const targetProject = latestProjects.find((p) => p.id === applied.projectId);
-              resumedValidationIssues = [
-                ...(applied.problems ?? []),
-                ...(targetProject ? uiuxScreenIssues(targetProject, latestProjects) : []),
-                ...(targetProject ? trueChangeIssues(targetProject, latestProjects) : []),
-              ];
+            } else if (applied.projectId) {
+              resumedValidationIssues = collectProjectIssues(applied.projectId, applied.problems ?? []);
+              if (resumedValidationIssues.length === 0 && !userStopped) {
+                set((s) => ({
+                  activity: "Running linter & build verification...",
+                  activitySteps: pushActivityStep(s.activitySteps, "Running linter & build verification..."),
+                }));
+                resumedValidationIssues = await collectCodegenIssues(applied.projectId);
+              }
+              if (resumedValidationIssues.length === 0) {
+                commitResumedDone();
+              }
+            } else if (resumedShouldHold) {
+              commitResumedDone();
             }
           } catch (err) {
             resumeBatcher.flushNow();
@@ -236,7 +268,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             set({ sending: false, draft: null, activity: null });
           }
           if (!userStopped && resumedValidationIssues.length > 0) {
-            void get().send("", "fix_validation", resumedValidationIssues.slice(0, 30).map((m) => m.slice(0, 400)));
+            void get().send("", "fix_validation", resumedValidationIssues);
           }
         } else if (project) {
           // If the background run completed while away, ensure any unapplied screens and shell are synced to the project.
@@ -334,14 +366,23 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           attachments?: { name: string; mimeType: string; data: string }[];
         },
         fixCount: number,
+        previousIssueSignature?: string,
       ): Promise<void> => {
         const activeCtrl = new AbortController();
         setController(activeCtrl);
-        const initialActivity = get().mode === "planner" ? "Researching & thinking..." : "Thinking...";
+        const initialActivity =
+          payload.action === "fix_validation"
+            ? `Fixing diagnostics (attempt ${fixCount}/${MAX_VALIDATION_FIX_ROUNDS})...`
+            : get().mode === "planner"
+              ? "Researching & thinking..."
+              : "Thinking...";
         set({ draft: "", activity: initialActivity, activitySteps: [initialActivity], thinking: "" });
         let pendingApply: Promise<{ projectId: string | null; error?: string; problems?: string[] }> = Promise.resolve({ projectId: null });
         let finalContent = "";
-        let generatedCount = 0;
+        let doneMessage: AssistantMessage | null = null;
+        let doneSpec: Spec | undefined;
+        let appliedAny = false;
+        let streamErrored = false;
         let receivedStart = false;
         const deltaBatcher = createDeltaBatcher((chunk) => {
           set((s) => {
@@ -401,7 +442,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           ]
             .filter((id) => id && id !== project?.id)
             .slice(0, 5);
-          const liveIssues = payload.validationIssues ?? (boundProject ? trueChangeIssues(boundProject, allProjects) : []);
+          const liveIssues = payload.validationIssues ?? (boundProject ? collectProjectIssues(boundProject.id) : []);
           await api.sendMessage(
             {
               ...(payload.content ? { content: payload.content } : {}),
@@ -435,25 +476,34 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               } else if (event.type === "done") {
                 deltaBatcher.flushNow();
                 finalContent = event.message?.content ?? "";
+                doneMessage = event.message;
+                doneSpec = event.spec;
                 const generated = event.message ? parseScreens(finalContent) : [];
                 const shell = event.message ? parseShell(finalContent) : null;
-                generatedCount = generated.length;
-                if (generated.length > 0 || shell) {
+                const modelErrors = event.message ? parseModelErrors(finalContent) : [];
+                const hasGenerated = generated.length > 0 || shell !== null;
+                const hasQuestionsOnly =
+                  !hasGenerated && modelErrors.length === 0 && Boolean(event.message && parseQuestions(finalContent).length > 0);
+                if (hasGenerated) {
                   if (!get().project) {
                     set({ error: "Select or create a UI/UX project first so the assistant can save screens." });
                   } else {
+                    appliedAny = true;
                     pendingApply = applyGeneratedScreens(generated, get().project, shell);
                   }
                 }
+                const shouldHoldForVerify =
+                  !hasQuestionsOnly && (appliedAny || modelErrors.length > 0 || payload.action === "fix_validation");
                 set((s) => ({
-                  messages: event.message ? [...s.messages, event.message] : s.messages,
+                  messages: !shouldHoldForVerify && event.message ? [...s.messages, event.message] : s.messages,
                   draft: null,
-                  activity: null,
-                  activitySteps: [],
+                  activity: shouldHoldForVerify ? "Verifying 0 errors & 0 warnings..." : null,
+                  activitySteps: shouldHoldForVerify ? pushActivityStep(s.activitySteps, "Verifying 0 errors & 0 warnings...") : [],
                   thinking: "",
-                  ...(event.spec ? { spec: event.spec } : {}),
+                  ...(!shouldHoldForVerify && event.spec ? { spec: event.spec } : {}),
                 }));
               } else {
+                streamErrored = true;
                 deltaBatcher.flushNow();
                 set(
                   event.code === IMAGE_GENERATOR_UNAVAILABLE
@@ -465,23 +515,63 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             activeCtrl.signal,
           );
           const applied = await pendingApply;
+          const commitDoneMessage = () => {
+            if (!doneMessage && !doneSpec) return;
+            set((s) => ({
+              messages:
+                doneMessage && !s.messages.some((m) => m.id === doneMessage!.id)
+                  ? [...s.messages, doneMessage]
+                  : s.messages,
+              ...(doneSpec ? { spec: doneSpec } : {}),
+            }));
+          };
           if (applied.error) {
+            commitDoneMessage();
             set({ error: `Failed to save screens to project: ${applied.error}` });
+            return;
           }
-          const appliedProjectId = applied.projectId;
 
-          if (get().mode === "chat" && generatedCount > 0 && appliedProjectId && fixCount < 2) {
-            const latestProjects = useProjectsStore.getState().projects;
-            const targetProject = latestProjects.find((p) => p.id === appliedProjectId);
-            const issues = [
-              ...(applied.problems ?? []),
-              ...(targetProject ? uiuxScreenIssues(targetProject, latestProjects) : []),
-              ...(targetProject ? trueChangeIssues(targetProject, latestProjects) : []),
-            ];
-            if (issues.length > 0) {
-              await runTurn({ action: "fix_validation", validationIssues: issues.slice(0, 30).map((m) => m.slice(0, 400)) }, fixCount + 1);
+          const modelErrors = doneMessage ? parseModelErrors(finalContent) : [];
+          const hasQuestionsOnly =
+            !appliedAny && modelErrors.length === 0 && Boolean(doneMessage && parseQuestions(finalContent).length > 0);
+          const shouldVerify =
+            !hasQuestionsOnly &&
+            !streamErrored &&
+            !userStopped &&
+            (Boolean(applied.projectId) || modelErrors.length > 0 || payload.action === "fix_validation");
+          if (shouldVerify) {
+            const verifyProjectId = applied.projectId ?? get().project?.id ?? null;
+            const projectIssues = verifyProjectId ? collectProjectIssues(verifyProjectId, applied.problems ?? []) : [];
+            const issues = [...modelErrors, ...projectIssues];
+            if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
+              set((s) => ({
+                activity: "Running linter & build verification...",
+                activitySteps: pushActivityStep(s.activitySteps, "Running linter & build verification..."),
+              }));
+              const codegenIssues = await collectCodegenIssues(verifyProjectId);
+              if (codegenIssues.length > 0) issues.push(...codegenIssues);
+            }
+            if (issues.length === 0) {
+              commitDoneMessage();
               return;
             }
+            const sig = issues.join("\n");
+            const stagnated = previousIssueSignature !== undefined && sig === previousIssueSignature;
+            if (fixCount < MAX_VALIDATION_FIX_ROUNDS && !stagnated) {
+              const nextLabel = `Fixing ${issues.length} diagnostic(s) (attempt ${fixCount + 1}/${MAX_VALIDATION_FIX_ROUNDS})...`;
+              set((s) => ({
+                activity: nextLabel,
+                activitySteps: pushActivityStep(s.activitySteps, nextLabel),
+              }));
+              await runTurn({ action: "fix_validation", validationIssues: issues }, fixCount + 1, sig);
+              return;
+            }
+            commitDoneMessage();
+            set({
+              error: `Verification blocked: ${issues.length} error(s)/warning(s) remain after ${fixCount} auto-fix attempt(s). First issue: ${issues[0]}`,
+            });
+          } else if (appliedAny || payload.action === "fix_validation") {
+            commitDoneMessage();
           }
         } catch (err) {
           deltaBatcher.flushNow();
@@ -566,6 +656,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     },
 
     continueWithoutImages: () => get().send("", "continue_without_molab"),
+
+    retryWithImages: () => get().send("", "retry_with_molab"),
 
     dismissImageIssue: () => set({ imageIssue: null }),
 

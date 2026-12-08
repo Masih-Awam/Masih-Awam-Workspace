@@ -168,4 +168,59 @@ describe("compileBackendModel", () => {
     expect(res.problems.some((p) => p.includes('exposedService BadMethodApi.BadOp: invalid HTTP method "TRACE"'))).toBe(true);
     expect(res.problems.some((p) => p.includes('exposedService BadAuthApi: invalid auth type "magic"'))).toBe(true);
   });
+
+  it("compiles list:<Structure> and list:<basic> with item type so validateProject reports 0 errors and 0 warnings", () => {
+    const project = createProject({
+      name: "ProblemDetail Backend",
+      description: "",
+      kind: "backend",
+      stackId: "nodejs",
+      colorId: "zinc",
+    });
+
+    const res = compileBackendModel(
+      {
+        structures: [
+          {
+            name: "FieldError",
+            layer: "logic",
+            folder: "Shared",
+            fields: [
+              { name: "Pointer", type: "text" },
+              { name: "Detail", type: "text" },
+            ],
+          },
+          {
+            name: "ProblemDetail",
+            layer: "logic",
+            folder: "Shared",
+            fields: [
+              { name: "Title", type: "text" },
+              { name: "Errors", type: "list:FieldError" },
+              { name: "Tags", type: "list:text" },
+            ],
+          },
+        ],
+      },
+      project,
+    );
+
+    expect(res.problems).toEqual([]);
+    const fieldError = res.elements.find((e) => e.kind === "structure" && e.name === "FieldError");
+    const problemDetail = res.elements.find((e) => e.kind === "structure" && e.name === "ProblemDetail");
+    expect(fieldError).toBeDefined();
+    expect(problemDetail?.kind === "structure").toBe(true);
+    if (problemDetail?.kind === "structure") {
+      const errorsAttr = problemDetail.attributes.find((a) => a.name === "Errors");
+      const tagsAttr = problemDetail.attributes.find((a) => a.name === "Tags");
+      expect(errorsAttr?.dataType).toBe("list");
+      expect(errorsAttr?.item).toEqual({ dataType: "structure", refStructureId: fieldError!.id });
+      expect(tagsAttr?.dataType).toBe("list");
+      expect(tagsAttr?.item).toEqual({ dataType: "text" });
+    }
+
+    const updated = { ...project, elements: res.elements, folders: res.folders };
+    const issues = validateProject(updated, [updated]);
+    expect(issues).toEqual([]);
+  });
 });

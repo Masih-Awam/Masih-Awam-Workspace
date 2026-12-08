@@ -6,6 +6,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"strings"
 	"testing"
 
@@ -82,5 +83,51 @@ func TestProjectAssetsMultipartUploadServeDelete(t *testing.T) {
 	afterDel := e.apiCall("GET", meta.URL, "", nil)
 	if afterDel.StatusCode != 404 {
 		t.Errorf("get after delete: %d, want 404", afterDel.StatusCode)
+	}
+}
+
+func TestProjectAssetsRejectSpoofedHTMLAndMissingProject(t *testing.T) {
+	e := newEnv(t, httpapi.Options{ProjectsDir: t.TempDir()})
+	e.signedIn()
+
+	createResp := e.apiCall("POST", "/api/projects", sampleProjectJSON("proj-sec", "Sec App", "frontend", "react", "", ""), map[string]string{"Origin": issuer})
+	if createResp.StatusCode != 201 {
+		t.Fatalf("create project: %d %s", createResp.StatusCode, readBody(createResp))
+	}
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	h := make(textproto.MIMEHeader)
+	h.Set("Content-Disposition", `form-data; name="file"; filename="evil.png"`)
+	h.Set("Content-Type", "image/png")
+	fw, err := mw.CreatePart(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write([]byte("<html><script>alert(1)</script></html>"))
+	_ = mw.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/projects/proj-sec/assets", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Origin", issuer)
+	for k, v := range e.jar {
+		req.AddCookie(&http.Cookie{Name: k, Value: v})
+	}
+	spoofResp, err := e.app.Test(req, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spoofResp.StatusCode != 415 {
+		t.Errorf("spoofed HTML as image/png: got %d, want 415", spoofResp.StatusCode)
+	}
+
+	missingGet := e.apiCall("GET", "/api/projects/proj-missing/assets/logo.png", "", nil)
+	if missingGet.StatusCode != 404 {
+		t.Errorf("missing project GET: got %d, want 404", missingGet.StatusCode)
+	}
+
+	missingDel := e.apiCall("DELETE", "/api/projects/proj-missing/assets/logo.png", "", map[string]string{"Origin": issuer})
+	if missingDel.StatusCode != 404 {
+		t.Errorf("missing project DELETE: got %d, want 404", missingDel.StatusCode)
 	}
 }

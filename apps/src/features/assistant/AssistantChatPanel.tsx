@@ -42,7 +42,6 @@ export function Chat({
   focusSignal: number;
 }) {
   const mode = useAssistantStore((s) => s.mode);
-  const setMode = useAssistantStore((s) => s.setMode);
   const project = useAssistantStore((s) => s.project);
   const messages = useAssistantStore((s) => s.messages);
   const draft = useAssistantStore((s) => s.draft);
@@ -52,6 +51,7 @@ export function Chat({
   const error = useAssistantStore((s) => s.error);
   const imageIssue = useAssistantStore((s) => s.imageIssue);
   const continueWithoutImages = useAssistantStore((s) => s.continueWithoutImages);
+  const retryWithImages = useAssistantStore((s) => s.retryWithImages);
   const dismissImageIssue = useAssistantStore((s) => s.dismissImageIssue);
   const send = useAssistantStore((s) => s.send);
   const approve = useAssistantStore((s) => s.approve);
@@ -172,11 +172,6 @@ export function Chat({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Tab" && event.shiftKey && !sending) {
-      event.preventDefault();
-      setMode(mode === "chat" ? "planner" : "chat");
-      return;
-    }
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) submit(event);
   };
 
@@ -257,6 +252,9 @@ export function Chat({
                 reason={summary.reason}
                 actions={
                   <>
+                    <Button type="button" size="sm" variant="default" className="h-6 px-2 text-[11px]" disabled={sending} onClick={() => void retryWithImages()}>
+                      Retry with images
+                    </Button>
                     <Button type="button" size="sm" variant="secondary" className="h-6 px-2 text-[11px]" disabled={sending} onClick={() => void continueWithoutImages()}>
                       Continue without images
                     </Button>

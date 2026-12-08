@@ -1,0 +1,51 @@
+import { quoteWidgetTextProps } from "./expression";
+import { createId, uniqueName } from "./ids";
+import type { Widget, WidgetType } from "./model";
+
+export type LayoutPatternIcon =
+  | "cols2"
+  | "cols3"
+  | "cols4"
+  | "appShell"
+  | "loginScreen"
+  | "signupScreen"
+  | "pageHeader"
+  | "statCards"
+  | "dataTableCard"
+  | "activityFeed"
+  | "settingsCard"
+  | "emptyState"
+  | "siteHeader"
+  | "heroSection"
+  | "featureGrid"
+  | "pricingSection"
+  | "ctaBanner"
+  | "siteFooter";
+
+export interface LayoutPatternSpec {
+  id: string;
+  name: string;
+  description: string;
+  group: "patterns" | "blocks";
+  icon: LayoutPatternIcon;
+  build: (takenNames: readonly string[], defaultScreenId?: string) => Widget;
+}
+
+export const DEFAULT_BRAND_LOGO_SRC =
+  '"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27 fill=%27none%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2318181b%27/%3E%3Cpath d=%27M10 21V11l6 5 6-5v10%27 stroke=%27%23ffffff%27 stroke-width=%272.2%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3C/svg%3E"';
+
+export const INPUT_CLS =
+  "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs placeholder:text-muted-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
+
+export function makeNode(
+  type: WidgetType,
+  baseName: string,
+  taken: string[],
+  props: Record<string, string>,
+  classes: string,
+  children: Widget[] = [],
+): Widget {
+  const name = uniqueName(baseName, taken);
+  taken.push(name);
+  return { id: createId(), type, name, props: quoteWidgetTextProps(props, type), classes, children };
+}

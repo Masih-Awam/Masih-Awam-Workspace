@@ -47,22 +47,22 @@ describe("widgetsFromHtml", () => {
   });
 
   it("keeps the words and the classes of what it translates", () => {
-    const heading = all.find((w) => w.props.text === "Produksi" && w.classes?.includes("text-2xl"))!;
+    const heading = all.find((w) => w.props.text === '"Produksi"' && w.classes?.includes("text-2xl"))!;
     expect(heading.classes).toContain("font-['Sora']");
     expect(heading.classes).toContain("[border:1px_solid_#2dd4a7]");
-    expect(all.some((w) => w.props.text === "Total 24 bahan & lainnya")).toBe(true);
+    expect(all.some((w) => w.props.text === '"Total 24 bahan & lainnya"')).toBe(true);
   });
 
   it("makes a link only for a route the project has, and a button of every button", () => {
     expect(all.filter((w) => w.type === "link").map((w) => w.props.to)).toEqual(["/produksi"]);
-    expect(all.some((w) => w.props.text === "Luar")).toBe(true);
-    expect(all.filter((w) => w.type === "button").map((w) => w.props.label)).toEqual(["", "Simpan"]);
+    expect(all.some((w) => w.props.text === '"Luar"')).toBe(true);
+    expect(all.filter((w) => w.type === "button").map((w) => w.props.label)).toEqual(["", '"Simpan"']);
   });
 
   it("turns icons into icon widgets, inputs into inputs, and drops scripts", () => {
     const icon = all.find((w) => w.type === "icon")!;
-    expect(icon.props.name).toBe("play");
-    expect(all.find((w) => w.type === "input")!.props.placeholder).toBe("Cari bahan");
+    expect(icon.props.name).toBe('"play"');
+    expect(all.find((w) => w.type === "input")!.props.placeholder).toBe('"Cari bahan"');
     expect(JSON.stringify(widgets)).not.toContain("document.title");
   });
 
@@ -86,7 +86,7 @@ describe("widgetsFromHtml", () => {
     expect(img.props.src).toBeUndefined();
     const dlg = ws.find((w) => w.type === "dialog")!;
     expect(dlg.props.open).toBe("False");
-    expect(dlg.props.title).toBe("Confirm");
+    expect(dlg.props.title).toBe('"Confirm"');
     expect(dlg.classes).not.toContain("hidden");
   });
 
@@ -102,7 +102,7 @@ describe("widgetsFromHtml", () => {
   it("keeps an element's style attribute as classes and a dot drawn by an empty span", () => {
     const ws = widgetsFromHtml('<body><h1 class="font-bold" style="font-size:clamp(2.5rem,6vw,5rem);display:none">Judul</h1><p><span class="h-1.5 w-1.5 rounded-full bg-accent"></span>Eyebrow</p></body>', { routes: new Set() });
     const all2 = walk(ws);
-    expect(all2.find((w) => w.props.text === "Judul")!.classes).toContain("[font-size:clamp(2.5rem,6vw,5rem)]");
+    expect(all2.find((w) => w.props.text === '"Judul"')!.classes).toContain("[font-size:clamp(2.5rem,6vw,5rem)]");
     const eyebrow = all2.find((w) => w.name === "p")!;
     expect(eyebrow.type).toBe("container");
     expect(eyebrow.children.map((c) => c.classes)).toContain("inline h-1.5 w-1.5 rounded-full bg-accent");
@@ -128,7 +128,7 @@ describe("widgetsFromHtml", () => {
     expect(links[1]!.classes).not.toContain("[background:#111]");
     const five = ws.find((w) => w.props.text === "5")!;
     expect(five.classes).toContain("text-3xl");
-    expect(ws.find((w) => w.props.text === " bahan")!.classes).toContain("inline");
+    expect(ws.find((w) => w.props.text === '" bahan"')!.classes).toContain("inline");
   });
 
   it("lets a utility on the element win over the same property from the page's CSS", () => {
@@ -142,7 +142,7 @@ describe("widgetsFromHtml", () => {
 
   it("keeps only the last of the page's rules for one property", () => {
     const ws = walk(widgetsFromHtml('<style>[role="tab"]{background:transparent;color:#999}[role="tab"][aria-selected="true"]{background:#2dd4a7}</style><body><div role="tab" aria-selected="true">Semua</div></body>', { routes: new Set() }));
-    const tab = ws.find((w) => w.name === "div" && w.props.text === "Semua")!;
+    const tab = ws.find((w) => w.name === "div" && w.props.text === '"Semua"')!;
     expect(tab.classes).toContain("[background:#2dd4a7]");
     expect(tab.classes).not.toContain("[background:transparent]");
     expect(tab.classes).toContain("[color:#999]");
@@ -153,7 +153,7 @@ describe("widgetsFromHtml", () => {
     const chip = ws.find((w) => w.classes?.includes("chip"))!;
     expect(chip.classes).toContain("[display:inline-flex]");
     expect(chip.classes?.split(" ")).not.toContain("inline");
-    expect(ws.find((w) => w.props.text === "Biasa")!.classes?.split(" ")).toContain("inline");
+    expect(ws.find((w) => w.props.text === '"Biasa"')!.classes?.split(" ")).toContain("inline");
   });
 
   it("keeps a button's icon and words together and lets a screen bind its action", () => {
@@ -241,7 +241,7 @@ describe("a model screen that is a prototype screen", () => {
     expect(toggleBtn.props.themeToggle).toBe("true");
 
     const lucideIcon = ws.find((w) => w.type === "icon")!;
-    expect(lucideIcon.props.name).toBe("sun");
+    expect(lucideIcon.props.name).toBe('"sun"');
 
     const customSvg = ws.find((w) => w.type === "image" && w.name === "icon")!;
     expect(decodeURIComponent(customSvg.props.src ?? "")).toContain("#2563eb");
@@ -257,7 +257,7 @@ describe("a model screen that is a prototype screen", () => {
     ]);
 
     const email = ws.find((w) => w.type === "input" && w.props.inputType === "email")!;
-    expect(email.props.placeholder).toBe("Email");
+    expect(email.props.placeholder).toBe('"Email"');
 
     const img = ws.find((w) => w.type === "image" && w.name === "image")!;
     expect(img.props.asset).toBe("asset-hero-1");
@@ -274,7 +274,7 @@ describe("a model screen that is a prototype screen", () => {
     const ws = walk(widgetsFromHtml(html, { routes: new Set() }));
     const link = ws.find((w) => w.type === "link")!;
     expect(link.props.href).toBe("#studio");
-    expect(link.props.label).toBe("Studio");
+    expect(link.props.label).toBe('"Studio"');
     const themeBtn = ws.find((w) => w.type === "button")!;
     expect(themeBtn.props.themeToggle).toBe("true");
     const section = ws.find((w) => w.name === "section")!;

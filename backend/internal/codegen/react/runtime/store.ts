@@ -57,14 +57,35 @@ export function fromJson(value: unknown, type: TypeRef, structures: readonly Str
 /** A variable's starting value: the mock data it was given, otherwise the empty value of its type. */
 export function startingValue(variable: VariableDef, structures: readonly StructureDef[]): unknown {
   const text = variable.value.trim();
-  if (text && (variable.dataType === "structure" || variable.dataType === "list")) {
+  if (!text) return defaultOf(variable, structures);
+  if (variable.dataType === "structure" || variable.dataType === "list") {
     try {
       return fromJson(JSON.parse(text), variable, structures);
     } catch {
-      // A value that is not JSON is as good as none.
+      return defaultOf(variable, structures);
     }
   }
-  return defaultOf(variable, structures);
+  if (
+    variable.dataType === "boolean" ||
+    variable.dataType === "integer" ||
+    variable.dataType === "longInteger" ||
+    variable.dataType === "decimal" ||
+    variable.dataType === "currency"
+  ) {
+    try {
+      return fromJson(JSON.parse(text), variable, structures);
+    } catch {
+      return fromJson(text, variable, structures);
+    }
+  }
+  if (text.startsWith('"') && text.endsWith('"')) {
+    try {
+      return fromJson(JSON.parse(text), variable, structures);
+    } catch {
+      return text;
+    }
+  }
+  return text;
 }
 
 /** The client variables: kept in the browser (localStorage) until a backend is connected. */

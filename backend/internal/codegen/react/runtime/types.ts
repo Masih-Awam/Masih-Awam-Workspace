@@ -13,6 +13,7 @@ export interface WidgetNode {
   id: string;
   type: string;
   name: string;
+  shadcn?: string;
   classes?: string;
   props: Record<string, string>;
   children: WidgetNode[];
@@ -82,7 +83,7 @@ export interface AssetDef {
 
 export interface Model {
   projectId: string;
-  /** The project's images, fonts and files; a widget names one by its id. */
+  motionScript?: string;
   assets?: AssetDef[];
   structures: StructureDef[];
   variables: VariableDef[];

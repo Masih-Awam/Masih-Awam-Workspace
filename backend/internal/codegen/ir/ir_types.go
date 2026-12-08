@@ -81,6 +81,9 @@ type IRProject struct {
 	TestSuites             []IRTestSuite
 	Screens                []IRScreen
 	Blocks                 []IRBlock
+	DesignSystemID         string
+	UiComponents           []IRUiComponent
+	DesignTokens           *IRDesignTokens
 	ClientActions          []IRFlow
 	ClientVariables        []IRParam
 	SessionVariables       []IRParam
@@ -90,6 +93,8 @@ type IRProject struct {
 	FontStylesheets []string
 	// PrototypeCSS holds the linked UI/UX prototype's stylesheet CSS (`:root`, `[data-theme="dark"]`, `@media`, custom classes).
 	PrototypeCSS string
+	// MotionScript holds optional GSAP/Three.js page choreography executed in 1-Click Publish React builds.
+	MotionScript string
 	// UIUXShell is the shared HTML5 App Shell for UI/UX prototype screens with shell == "app".
 	UIUXShell string
 	// BundledFontCSS is true when local bundled fonts CSS is emitted at public/assets/fonts.css.
@@ -117,12 +122,33 @@ type IRUIUXImport struct {
 
 // IRWidget represents a UI widget node on a Screen or Block.
 type IRWidget struct {
-	ID       string            `json:"id"`
-	Type     string            `json:"type"`
-	Name     string            `json:"name"`
-	Classes  string            `json:"classes"`
-	Props    map[string]string `json:"props"`
-	Children []IRWidget        `json:"children"`
+	ID          string            `json:"id"`
+	Type        string            `json:"type"`
+	Name        string            `json:"name"`
+	Classes     string            `json:"classes"`
+	Props       map[string]string `json:"props"`
+	Children    []IRWidget        `json:"children"`
+	ComponentID string            `json:"componentId,omitempty"`
+	Shadcn      string            `json:"shadcn,omitempty"`
+}
+
+// IRUiComponent represents a reusable UI Component (including built-in shadcn/ui components).
+type IRUiComponent struct {
+	ID      string            `json:"id"`
+	Name    string            `json:"name"`
+	Widget  string            `json:"widget"`
+	Shadcn  string            `json:"shadcn,omitempty"`
+	Props   map[string]string `json:"props"`
+	Classes string            `json:"classes"`
+}
+
+// IRDesignTokens holds the theme colors, fonts, and border radius for a project.
+type IRDesignTokens struct {
+	Colors       map[string]string `json:"colors"`
+	Fonts        map[string]string `json:"fonts"`
+	Radius       string            `json:"radius"`
+	ContentWidth string            `json:"contentWidth"`
+	WideWidth    string            `json:"wideWidth"`
 }
 
 // IRScreen represents a frontend Screen page.

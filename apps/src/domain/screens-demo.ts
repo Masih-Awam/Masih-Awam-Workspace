@@ -1,4 +1,5 @@
 import { buildElement } from "./factories";
+import { quoteWidgetTextProps } from "./expression";
 import { flow, withInvoiceClientActions } from "./frontend-demo";
 import { createId } from "./ids";
 import type { BlockElement, ClientActionElement, ModelElement, Parameter, ScreenElement, StructureElement, Widget, WidgetType } from "./model";
@@ -9,7 +10,7 @@ const widget = (type: WidgetType, name: string, props: Record<string, string> = 
   id: createId(),
   type,
   name,
-  props: { ...WIDGET_DEFS[type].defaults, ...props },
+  props: quoteWidgetTextProps({ ...WIDGET_DEFS[type].defaults, ...props }, type),
   children,
 });
 

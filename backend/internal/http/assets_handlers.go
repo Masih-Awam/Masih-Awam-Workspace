@@ -73,6 +73,42 @@ func allowedAssetMime(m string) bool {
 	}
 }
 
+func isDangerousSniffedPayload(sniffBuf []byte, sniffed string) bool {
+	if strings.HasPrefix(sniffed, "text/html") {
+		return true
+	}
+	if bytes.HasPrefix(sniffBuf, []byte("\x7fELF")) ||
+		bytes.HasPrefix(sniffBuf, []byte("#!")) ||
+		(len(sniffBuf) >= 2 && sniffBuf[0] == 'M' && sniffBuf[1] == 'Z' && sniffed == "application/octet-stream") {
+		return true
+	}
+	if len(sniffBuf) >= 4 {
+		magic := string(sniffBuf[:4])
+		if magic == "\xfe\xed\xfa\xce" || magic == "\xce\xfa\xed\xfe" || magic == "\xfe\xed\xfa\xcf" || magic == "\xcf\xfa\xed\xfe" {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesClaimedImage(partMime string, sniffBuf []byte, sniffed string) bool {
+	lower := strings.ToLower(strings.TrimSpace(partMime))
+	if lower == "image/svg+xml" {
+		trimmed := strings.ToLower(strings.TrimSpace(string(sniffBuf)))
+		return strings.Contains(trimmed, "<svg")
+	}
+	if strings.HasPrefix(sniffed, "image/") {
+		return true
+	}
+	if len(sniffBuf) >= 12 && string(sniffBuf[4:8]) == "ftyp" {
+		brand := string(sniffBuf[8:12])
+		if brand == "avif" || brand == "avis" {
+			return true
+		}
+	}
+	return len(sniffBuf) >= 4 && bytes.HasPrefix(sniffBuf, []byte{0x00, 0x00, 0x01, 0x00})
+}
+
 func (s *server) projectAssetsDir(projectID string) string {
 	if s.opt.ProjectsDir == "" {
 		return ""
@@ -133,14 +169,21 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "failed to read upload")
 	}
 	sniffBuf = sniffBuf[:n]
+	sniffed := ""
+	if n > 0 {
+		sniffed = strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(sniffBuf), ";")[0]))
+	}
+	if isDangerousSniffedPayload(sniffBuf, sniffed) {
+		return c.Status(fiber.StatusUnsupportedMediaType).JSON(fiber.Map{"error": "unsupported_asset_type", "message": "Unsupported asset file type."})
+	}
 	if partMime == "" || partMime == "application/octet-stream" {
-		if n > 0 {
-			partMime = http.DetectContentType(sniffBuf)
+		if sniffed != "" {
+			partMime = sniffed
 		} else {
 			partMime = "application/octet-stream"
 		}
 	}
-	if !allowedAssetMime(partMime) {
+	if !allowedAssetMime(partMime) || (n > 0 && strings.HasPrefix(strings.ToLower(partMime), "image/") && !matchesClaimedImage(partMime, sniffBuf, sniffed)) {
 		return c.Status(fiber.StatusUnsupportedMediaType).JSON(fiber.Map{"error": "unsupported_asset_type", "message": "Unsupported asset file type."})
 	}
 
@@ -217,6 +260,9 @@ func (s *server) getProjectAsset(c *fiber.Ctx) error {
 	if !domain.ValidProjectID(projectID) {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
 	}
+	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID); err != nil {
+		return projectError(c, err)
+	}
 	key, ok := safeAssetStorageKey(c.Params("file"))
 	if !ok {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
@@ -239,6 +285,9 @@ func (s *server) deleteProjectAsset(c *fiber.Ctx) error {
 	projectID := c.Params("project")
 	if !domain.ValidProjectID(projectID) {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+	}
+	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID); err != nil {
+		return projectError(c, err)
 	}
 	key, ok := safeAssetStorageKey(c.Params("file"))
 	if !ok {

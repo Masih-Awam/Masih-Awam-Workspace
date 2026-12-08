@@ -19,10 +19,13 @@ describe("the Tailwind engine for widgets", () => {
     expect(css).not.toMatch(/--color-blue-600/);
   });
 
-  it("builds unprefixed CSS with Tailwind preflight for the isolated iframe canvas", async () => {
-    const css = await buildIframeTailwind(["inline-flex", "bg-blue-600", "md:p-4"]);
+  it("builds unprefixed CSS with Tailwind preflight and shadcn semantic tokens for the isolated iframe canvas", async () => {
+    const css = await buildIframeTailwind(["inline-flex", "bg-blue-600", "bg-primary", "text-primary-foreground", "bg-card", "border-border", "md:p-4"]);
     expect(css).toContain(".inline-flex");
     expect(css).toContain(".bg-blue-600");
+    expect(css).toContain(".bg-primary");
+    expect(css).toContain(".bg-card");
+    expect(css).toContain(".border-border");
     expect(css).toContain("@media (width >= 48rem)");
     // Includes preflight reset rules (e.g. box-sizing / margin reset).
     expect(css).toContain("box-sizing: border-box");

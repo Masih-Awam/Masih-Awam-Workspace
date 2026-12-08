@@ -674,14 +674,12 @@ func (s *ToolchainStore) EnsureFrontendPackages(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	stackRoot := s.stackDir("nodejs")
-	viteDir := filepath.Join(stackRoot, "node_modules", "vite")
-	reactDir := filepath.Join(stackRoot, "node_modules", "react")
-	pluginDir := filepath.Join(stackRoot, "node_modules", "@vitejs", "plugin-react")
 	// A toolchain installed before a package joined the list is topped up with it.
-	if allExist(viteDir, reactDir, pluginDir,
-		filepath.Join(stackRoot, "node_modules", "tailwindcss"),
-		filepath.Join(stackRoot, "node_modules", "@tailwindcss", "vite"),
-		filepath.Join(stackRoot, "node_modules", "lucide-react")) {
+	requiredDirs := make([]string, 0, len(toolchain.NodeFrontendPackages))
+	for _, pkg := range toolchain.NodeFrontendPackages {
+		requiredDirs = append(requiredDirs, filepath.Join(stackRoot, "node_modules", filepath.FromSlash(pkg)))
+	}
+	if allExist(requiredDirs...) {
 		return nil
 	}
 

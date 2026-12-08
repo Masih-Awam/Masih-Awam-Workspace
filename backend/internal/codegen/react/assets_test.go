@@ -36,3 +36,58 @@ func TestAssetsBecomePublicFilesAndModelData(t *testing.T) {
 		t.Fatal("an asset kept at an address keeps that address")
 	}
 }
+
+func TestStorageKeyAssetURLsAreRewrittenInModelTS(t *testing.T) {
+	proj := ir.IRProject{
+		ID:   "p1",
+		Name: "Lusion",
+		Kind: "frontend",
+		Assets: []ir.IRAsset{
+			{
+				ID:         "a1",
+				Name:       "HeroImg",
+				Kind:       "image",
+				FileName:   "hero.png",
+				StorageKey: "uuid-123-hero.png",
+				Data:       []byte("fakepng"),
+			},
+		},
+		ClientVariables: []ir.IRParam{
+			{
+				ID:       "v1",
+				Name:     "projects",
+				DataType: "text",
+				Value:    `[{"title":"Oak","image":"/api/projects/p1/assets/uuid-123-hero.png"}]`,
+			},
+		},
+		MotionScript: "const { THREE } = libs;",
+		Screens: []ir.IRScreen{
+			{
+				ID:    "s1",
+				Name:  "Home",
+				Route: "/",
+				Widgets: []ir.IRWidget{
+					{
+						ID:   "w1",
+						Type: "container",
+						Name: "Hero3D",
+						Props: map[string]string{
+							"domId": "hero-3d",
+						},
+					},
+				},
+			},
+		},
+	}
+	model := emitReactModelTS(proj)
+	if strings.Contains(model, "/api/projects/p1/assets/uuid-123-hero.png") {
+		t.Fatalf("expected storageKey URL to be rewritten in model.ts:\n%s", model)
+	}
+	if !strings.Contains(model, "assets/hero.png") {
+		t.Fatalf("expected rewritten relative assets/hero.png in model.ts:\n%s", model)
+	}
+	html := emitReactIndexHTML(proj)
+	if !strings.Contains(html, "three@0.149.0/build/three.min.js") {
+		t.Fatalf("expected Three.js r149 UMD CDN script in index.html:\n%s", html)
+	}
+}

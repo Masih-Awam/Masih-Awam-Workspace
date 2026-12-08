@@ -5,12 +5,17 @@ import { assetPreviewUrl } from "@/adapters/assets-api";
 import { Button } from "@/components/ui/button";
 import type {  BlockElement, UiElement, Viewport, Widget } from "@/domain/model";
 import type { Scope } from "@/domain/expression";
-import { evaluate } from "@/domain/expression";
-import { WIDGET_DEFS, classesOf,  instanceHandler, instanceInput,  propsOf } from "@/domain/widgets";
+import { evaluate, quoteLiteral, resolveWidgetExpressionProps, unquoteLiteral } from "@/domain/expression";
+import { scopeForWidget } from "@/domain/expression-catalog";
+import { ExpressionEditorDialog } from "../../expression/ExpressionEditorDialog";
+import { WIDGET_DEFS, classesOf, componentOf, instanceHandler, instanceInput, propsOf } from "@/domain/widgets";
 import { isShown, listRows, previewScope, showValue, withItem } from "@/domain/preview";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
 import { tailwindTheme } from "@/lib/tailwind-theme";
+import { renderShadcnWidget } from "./shadcn/shadcn-renderer";
+import { StudioHeroView } from "./shadcn/hero-block";
+import { StudioBrandView, StudioPasswordGroupView, StudioUserMenuView } from "./shadcn/shell-blocks";
 import { WIDGET_MOVE_TYPE, isWidgetDrag } from "./use-widget-actions";
 
 /** A block inside a block inside a block, no deeper: a block that holds itself is a mistake flagged elsewhere, not a loop here. */
@@ -60,6 +65,13 @@ export interface RectBox {
   height: number;
 }
 
+export type DropPosition = "before" | "after" | "inside";
+
+export interface DropIndicator {
+  widgetId: string;
+  position: DropPosition;
+}
+
 export interface Context {
   project: Project;
   projects: readonly Project[];
@@ -70,6 +82,7 @@ export interface Context {
   mode: "edit" | "preview";
   editingTextId: string | null;
   canEditContent: boolean;
+  portalContainer: HTMLElement | null;
   select: (id: string) => void;
   setHovered: (id: string | null) => void;
   selectParent: (id: string) => void;
@@ -83,12 +96,26 @@ export interface Context {
   insertAt: (parentId: string | null, index: number) => void;
   /** A widget dragged from the Toolbox and dropped here, and the widget it is being dropped on. */
   place: (data: DataTransfer, parentId: string | null, index: number) => void;
-  dropTarget: string | null;
-  setDropTarget: (id: string | null) => void;
+  dropTarget: DropIndicator | null;
+  setDropTarget: (target: DropIndicator | null) => void;
   run: (actionId: string | undefined, blockHandlers?: Record<string, string>) => void;
   open: (elementId: string | undefined, inputs?: Record<string, unknown>) => void;
   changeInput: (variableExpr: string | undefined, value: string, inputType?: string) => void;
   blockHandlers?: Record<string, string>;
+}
+
+function calculateDropPosition(event: DragEvent, isContainer: boolean): DropPosition {
+  const target = event.currentTarget;
+  if (!(target instanceof HTMLElement)) return isContainer ? "inside" : "after";
+  const rect = target.getBoundingClientRect();
+  if (rect.height <= 0) return isContainer ? "inside" : "after";
+  const y = event.clientY - rect.top;
+  if (isContainer) {
+    if (y < rect.height * 0.25) return "before";
+    if (y > rect.height * 0.75) return "after";
+    return "inside";
+  }
+  return y < rect.height * 0.5 ? "before" : "after";
 }
 
 /**
@@ -99,7 +126,8 @@ function editAttrs(widget: Widget, parentId: string | null, index: number, ctx: 
   if (ctx.mode !== "edit" || !ctx.canEditContent) return {};
   const isSelected = ctx.selectedId === widget.id;
   const isHovered = ctx.hoveredId === widget.id && !isSelected;
-  const isDrop = ctx.dropTarget === widget.id;
+  const isDrop = ctx.dropTarget?.widgetId === widget.id;
+  const isContainer = WIDGET_DEFS[widget.type].container;
   return {
     "data-widget": widget.type,
     "data-widget-id": widget.id,
@@ -119,14 +147,19 @@ function editAttrs(widget: Widget, parentId: string | null, index: number, ctx: 
       if (!isWidgetDrag(event.dataTransfer)) return;
       event.preventDefault();
       event.stopPropagation();
-      ctx.setDropTarget(widget.id);
+      const position = calculateDropPosition(event, isContainer);
+      if (ctx.dropTarget?.widgetId !== widget.id || ctx.dropTarget?.position !== position) {
+        ctx.setDropTarget({ widgetId: widget.id, position });
+      }
     },
     onDrop: (event: DragEvent) => {
       if (!isWidgetDrag(event.dataTransfer)) return;
       event.preventDefault();
       event.stopPropagation();
+      const position = calculateDropPosition(event, isContainer);
       ctx.setDropTarget(null);
-      if (WIDGET_DEFS[widget.type].container) ctx.place(event.dataTransfer, widget.id, widget.children.length);
+      if (position === "inside" && isContainer) ctx.place(event.dataTransfer, widget.id, widget.children.length);
+      else if (position === "before") ctx.place(event.dataTransfer, parentId, index);
       else ctx.place(event.dataTransfer, parentId, index + 1);
     },
     onMouseEnter: (event: MouseEvent) => {
@@ -151,9 +184,22 @@ function Value({ expression, scope, className, style }: { expression: string; sc
 }
 
 function InlineTextEditor({ widget, ctx }: { widget: Widget; ctx: Context }) {
-  const [initialText] = useState(propsOf(widget, ctx.project.elements).text ?? "");
-  const [text, setText] = useState(initialText);
+  const rawText = propsOf(widget, ctx.project.elements).text ?? "";
+  const unquoted = unquoteLiteral(rawText);
+  const [initialRaw] = useState(rawText);
+  const [text, setText] = useState(unquoted ?? "");
   const style = TEXT_STYLE[propsOf(widget, ctx.project.elements).style] ?? TEXT_STYLE.body;
+  if (unquoted === null) {
+    return (
+      <ExpressionEditorDialog
+        label="Text"
+        value={rawText}
+        scope={scopeForWidget(ctx.project, ctx.owner, widget.id, ctx.projects)}
+        onApply={(next) => ctx.changeText(widget.id, next)}
+        onClose={ctx.finishEditingText}
+      />
+    );
+  }
   return (
     <textarea
       autoFocus
@@ -163,14 +209,14 @@ function InlineTextEditor({ widget, ctx }: { widget: Widget; ctx: Context }) {
       onClick={(event) => event.stopPropagation()}
       onChange={(event) => {
         setText(event.target.value);
-        ctx.changeText(widget.id, event.target.value);
+        ctx.changeText(widget.id, quoteLiteral(event.target.value));
       }}
       onBlur={ctx.finishEditingText}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
-          ctx.changeText(widget.id, initialText);
+          ctx.changeText(widget.id, initialRaw);
           ctx.finishEditingText();
         } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
           event.preventDefault();
@@ -252,6 +298,7 @@ export function Node({
   if (!shown && ctx.mode === "preview") return null;
 
   const p = propsOf(widget, ctx.project.elements);
+  const r = resolveWidgetExpressionProps(p, widget.type, scope);
   const cls = classesOf(widget, ctx.project, tailwindTheme);
   const domEditProps = editAttrs(widget, parentId, index, ctx, shown);
   const fullCls = cls;
@@ -259,13 +306,122 @@ export function Node({
     <WidgetList widgets={widget.children} parentId={widget.id} scope={inner} ctx={ctx} depth={depth} bare />
   );
 
+  const shadcnSlug = componentOf(widget, ctx.project.elements)?.shadcn ?? p.shadcn;
+  if (shadcnSlug && !(widget.type === "text" && ctx.mode === "edit" && ctx.canEditContent && ctx.editingTextId === widget.id)) {
+    const listData =
+      p.source?.trim() && (shadcnSlug === "table" || shadcnSlug === "data-table" || shadcnSlug === "chart" || shadcnSlug === "carousel")
+        ? listRows(ctx.project, ctx.owner, p.source, scope, ctx.projects).rows
+        : undefined;
+    const rendered = renderShadcnWidget({
+      slug: shadcnSlug,
+      props: r,
+      className: fullCls,
+      domEditProps,
+      mode: ctx.mode,
+      portalContainer: ctx.portalContainer,
+      children: children(),
+      hasChildren: widget.children.length > 0,
+      currentValue: p.variable ? showValue(p.variable, scope).text : undefined,
+      listData,
+      onChangeValue: (val) => {
+        if (ctx.mode === "preview" && p.variable) ctx.changeInput(p.variable, val, p.inputType);
+      },
+      onChangeAction: () => {
+        if (ctx.mode === "preview" && p.onChange) ctx.run(p.onChange, ctx.blockHandlers);
+      },
+      onAction: () => {
+        if (ctx.mode === "preview") ctx.run(p.onClick ?? p.onSubmit ?? p.onClose, ctx.blockHandlers);
+      },
+    });
+    if (rendered !== undefined) return rendered;
+  }
+
   switch (widget.type) {
-    case "container":
+    case "container": {
+      if (p.shellRole === "brand") {
+        return (
+          <StudioBrandView
+            props={r}
+            domId={p.domId || undefined}
+            className={fullCls}
+            domEditProps={domEditProps}
+            project={ctx.project}
+            scope={scope}
+            extraChildren={widget.children.length > 0 ? children() : null}
+          />
+        );
+      }
+      if (p.shellRole === "user-menu") {
+        return (
+          <StudioUserMenuView
+            props={r}
+            domId={p.domId || undefined}
+            className={fullCls}
+            domEditProps={domEditProps}
+            project={ctx.project}
+            scope={scope}
+            isEdit={ctx.mode === "edit"}
+            portalContainer={ctx.portalContainer}
+            onLogout={() => {
+              if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers);
+              else if (p.screenId) ctx.open(p.screenId, {});
+            }}
+          />
+        );
+      }
+      if (p.shellRole === "password-group") {
+        const hasPwdVar = Boolean(p.variable?.trim());
+        const hasConfirmVar = Boolean(p.confirmVariable?.trim());
+        return (
+          <StudioPasswordGroupView
+            props={r}
+            domId={p.domId || undefined}
+            className={fullCls}
+            domEditProps={domEditProps}
+            isEdit={ctx.mode !== "preview"}
+            passwordValue={hasPwdVar ? showValue(p.variable ?? "", scope).text : undefined}
+            confirmValue={hasConfirmVar ? showValue(p.confirmVariable ?? "", scope).text : undefined}
+            onPasswordChange={(val) => {
+              if (ctx.mode === "preview" && hasPwdVar) ctx.changeInput(p.variable, val, "password");
+            }}
+            onConfirmChange={(val) => {
+              if (ctx.mode === "preview" && hasConfirmVar) ctx.changeInput(p.confirmVariable, val, "password");
+            }}
+          />
+        );
+      }
+      if (p.shellRole === "hero") {
+        return (
+          <StudioHeroView
+            props={r}
+            domId={p.domId || undefined}
+            className={fullCls}
+            domEditProps={domEditProps}
+            project={ctx.project}
+            scope={scope}
+            isEdit={ctx.mode !== "preview"}
+            onPrimary={() => {
+              if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers);
+              else if (p.screenId) ctx.open(p.screenId, {});
+            }}
+            onSecondary={() => {
+              if (p.secondaryScreenId) ctx.open(p.secondaryScreenId, {});
+            }}
+          />
+        );
+      }
       return (
-        <div {...domEditProps} id={p.domId || undefined} className={fullCls}>
+        <div
+          {...domEditProps}
+          id={p.domId || undefined}
+          data-app-shell={p.shellRole === "shell" ? "1" : undefined}
+          data-sidebar={p.shellRole === "sidebar" ? "1" : undefined}
+          className={fullCls}
+        >
           {children()}
         </div>
       );
+    }
     case "form":
       return (
         <form
@@ -286,6 +442,7 @@ export function Node({
       return (
         <p
           {...domEditProps}
+          data-page-title={p.shellRole === "page-title" ? "1" : undefined}
           className={fullCls}
           onDoubleClick={(event) => {
             if (ctx.mode === "edit" && ctx.canEditContent) {
@@ -294,7 +451,7 @@ export function Node({
             }
           }}
         >
-          {p.text}
+          {r.text}
         </p>
       );
     case "expression":
@@ -311,11 +468,11 @@ export function Node({
       const asset = p.asset ? ctx.project.elements.find((entry) => entry.kind === "asset" && entry.id === p.asset) : undefined;
       const assetUrl = asset?.kind === "asset" ? assetPreviewUrl(ctx.project.id, asset) : "";
       if (assetUrl && safeImage(assetUrl)) {
-        return <img {...domEditProps} src={assetUrl} alt={p.alt ?? ""} className={fullCls} />;
+        return <img {...domEditProps} src={assetUrl} alt={r.alt ?? ""} className={fullCls} />;
       }
       const src = showValue(p.src ?? "", scope);
       return src.text && !src.failed && safeImage(src.text) ? (
-        <img {...domEditProps} src={src.text} alt={p.alt ?? ""} className={fullCls} />
+        <img {...domEditProps} src={src.text} alt={r.alt ?? ""} className={fullCls} />
       ) : (
         <div {...domEditProps} className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
           {src.text && !src.failed ? "Image (only https and data images are drawn)" : "Image"}
@@ -323,13 +480,13 @@ export function Node({
       );
     }
     case "icon":
-      return <LucideIconView {...domEditProps} name={p.name} className={cls || "size-4 shrink-0"} />;
+      return <LucideIconView {...domEditProps} name={r.name} className={cls || "size-4 shrink-0"} />;
     case "dialog": {
       if (ctx.mode === "edit") {
         return (
           <div {...domEditProps} className={cn("rounded-lg border border-dashed border-blue-400/70 bg-background/80 p-3", fullCls)}>
             <div className="mb-2 flex items-center justify-between text-xs font-medium text-muted-foreground">
-              <span>Dialog{p.title ? ` · ${p.title}` : ""}</span>
+              <span>Dialog{r.title ? ` · ${r.title}` : ""}</span>
               <span className="font-mono text-[10px]">open: {p.open || "False"}</span>
             </div>
             {children()}
@@ -355,9 +512,9 @@ export function Node({
           }}
         >
           <div className={cls || "relative w-full max-w-lg rounded-xl border bg-background p-6 shadow-xl"}>
-            {(p.title || p.onClose) && (
+            {(r.title || p.onClose) && (
               <div className="mb-3 flex items-center justify-between gap-2">
-                {p.title ? <h2 className="text-base font-semibold">{p.title}</h2> : <span />}
+                {r.title ? <h2 className="text-base font-semibold">{r.title}</h2> : <span />}
                 {p.onClose && (
                   <button
                     type="button"
@@ -381,6 +538,8 @@ export function Node({
           {...domEditProps}
           type="button"
           className={fullCls}
+          aria-label={r.ariaLabel || undefined}
+          data-nav-item={p.navItem === "true" ? "1" : undefined}
           aria-pressed={p.pressed?.trim() ? isShown(p.pressed, scope) : undefined}
           disabled={ctx.mode === "preview" && !isShown(p.enabled, scope)}
           onClick={(event) => {
@@ -389,10 +548,45 @@ export function Node({
               return;
             }
             event.stopPropagation();
-            ctx.run(p.onClick, ctx.blockHandlers);
+            if (p.sidebarToggle === "true") {
+              const sidebar = event.currentTarget.closest("[data-app-shell]")?.querySelector("[data-sidebar]");
+              if (sidebar instanceof HTMLElement) {
+                const collapsed = sidebar.classList.toggle("hidden");
+                event.currentTarget.setAttribute("aria-expanded", String(!collapsed));
+              }
+            }
+            if (p.themeToggle === "true") {
+              const root = event.currentTarget.ownerDocument.documentElement;
+              const next = root.dataset.theme === "dark" ? "light" : "dark";
+              root.dataset.theme = next;
+            }
+            if (p.navItem === "true") {
+              const shell = event.currentTarget.closest("[data-app-shell]");
+              const navButtons = shell?.querySelectorAll("[data-nav-item]") ?? [];
+              for (const btn of navButtons) {
+                const active = btn === event.currentTarget;
+                btn.classList.toggle("bg-accent", active);
+                btn.classList.toggle("font-medium", active);
+                btn.classList.toggle("text-accent-foreground", active);
+                btn.classList.toggle("text-muted-foreground", !active);
+              }
+              const titleEl = shell?.querySelector("[data-page-title]");
+              if (titleEl && r.label) titleEl.textContent = r.label;
+            }
+            if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers);
+            else if (p.screenId) ctx.open(p.screenId, {});
           }}
         >
-          {widget.children.length > 0 ? children() : p.label}
+          {widget.children.length > 0 ? (
+            children()
+          ) : r.icon?.trim() ? (
+            <>
+              <LucideIconView name={r.icon} className="size-4 shrink-0" />
+              {r.label ? <span>{r.label}</span> : null}
+            </>
+          ) : (
+            r.label
+          )}
         </button>
       );
     case "link":
@@ -431,11 +625,12 @@ export function Node({
             ctx.open(p.screenId, passedInputs);
           }}
         >
-          {widget.children.length > 0 ? children() : p.label}
+          {widget.children.length > 0 ? children() : r.label}
         </button>
       );
     case "input": {
-      const val = showValue(p.variable ?? "", scope).text;
+      const hasVar = Boolean(p.variable?.trim());
+      const val = hasVar ? showValue(p.variable ?? "", scope).text : "";
       if (p.inputType === "textarea") {
         return (
           <textarea
@@ -443,8 +638,9 @@ export function Node({
             readOnly={ctx.mode !== "preview"}
             tabIndex={ctx.mode === "preview" ? 0 : -1}
             rows={p.rows ? Number(p.rows) || undefined : undefined}
-            placeholder={p.placeholder}
-            value={val}
+            placeholder={r.placeholder}
+            value={hasVar ? val : undefined}
+            defaultValue={hasVar ? undefined : ""}
             onChange={(event) => {
               if (ctx.mode === "preview") ctx.changeInput(p.variable, event.target.value, p.inputType);
             }}
@@ -487,8 +683,9 @@ export function Node({
           readOnly={ctx.mode !== "preview"}
           tabIndex={ctx.mode === "preview" ? 0 : -1}
           type={p.inputType || "text"}
-          placeholder={p.placeholder}
-          value={val}
+          placeholder={r.placeholder}
+          value={hasVar ? val : undefined}
+          defaultValue={hasVar ? undefined : ""}
           onChange={(event) => {
             if (ctx.mode === "preview") ctx.changeInput(p.variable, event.target.value, p.inputType);
           }}
@@ -502,7 +699,7 @@ export function Node({
       return (
         <div {...domEditProps} className={fullCls}>
           {displayRows.length === 0 ? (
-            <p className="px-4 py-3 text-sm text-muted-foreground">{p.emptyText || "Nothing to show."}</p>
+            <p className="px-4 py-3 text-sm text-muted-foreground">{r.emptyText || "Nothing to show."}</p>
           ) : (
             displayRows.map((row, rowIndex) => (
               <div key={rowIndex} className="contents">

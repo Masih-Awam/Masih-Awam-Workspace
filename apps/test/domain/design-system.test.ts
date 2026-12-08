@@ -28,8 +28,8 @@ describe("a Design System project", () => {
     expect(foldersFor("interface", "frontend").some((folder) => folder.kind === "designTokens")).toBe(true);
     const frontendApp = make("frontend", "WebApp");
     expect(tokensOf(frontendApp)?.colors.primary).toBe("#18181b");
-    expect(SHADCN_UI_COMPONENTS).toHaveLength(65);
-    expect(new Set(SHADCN_UI_COMPONENTS.map((c) => c.slug)).size).toBe(65);
+    expect(SHADCN_UI_COMPONENTS).toHaveLength(68);
+    expect(new Set(SHADCN_UI_COMPONENTS.map((c) => c.slug)).size).toBe(68);
     const shadcnSlugs = components(frontendApp).map((component) => component.shadcn).filter(Boolean);
     expect(shadcnSlugs).toEqual(SHADCN_UI_COMPONENTS.map((c) => c.slug));
     for (const widget of COMPONENT_BASES) {

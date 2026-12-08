@@ -41,6 +41,16 @@ const IFRAME_ENTRY = `@layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/preflight.css" layer(base);
 @import "tailwindcss/utilities.css" layer(utilities);
+@layer base {
+  *, ::after, ::before {
+    border-color: var(--border);
+    outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+}
 ${THEME_BLOCK}`;
 
 let compiler: ReturnType<typeof compile> | null = null;

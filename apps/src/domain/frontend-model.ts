@@ -1,3 +1,4 @@
+import { unquoteLiteral } from "./expression";
 import { buildElement } from "./factories";
 import { addNode, connect, patchNode, type NodePatch } from "./flow";
 import { autoLayoutFlow } from "./flow-layout";
@@ -5,10 +6,17 @@ import { MAX_FOLDER_DEPTH, type ProjectFolder } from "./folders";
 import { createId } from "./ids";
 import type {
   AssetElement, BlockElement, ClientActionElement, LifecycleEvent, ModelElement, NodeType,
-  Parameter, ScreenElement, StructureElement, VariableElement, Widget, WidgetType,
+  Parameter, ScreenElement, StructureElement, UiComponentElement, VariableElement, Widget, WidgetType,
 } from "./model";
 import type { Project } from "./project";
 import { WIDGET_DEFS } from "./widgets";
+import {
+  applyDesignTokensSpec,
+  compilePatternWidget,
+  resolveCompiledWidgetStyle,
+  resolveToolboxComponent,
+} from "./frontend-model-toolbox";
+import { buildShadcnChildren } from "./shadcn-templates";
 import {
   BASIC, WIDGETS, Names, hoistTopLevelPatches, identifier, nameKey, normalizeModel, uniq,
   type ActionSpec, type CompileExtras, type CompileResult,
@@ -25,6 +33,7 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
     ...new Map((items ?? []).map((item) => [nameKey(scope(item)), item])).values(),
   ];
   const spec: ModelSpec = {
+    ...(input.tokens ? { tokens: input.tokens } : {}),
     structures: lastByName(input.structures),
     variables: lastByName(input.variables),
     blocks: lastByName(input.blocks),
@@ -43,6 +52,7 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
   const screens = new Names<ScreenElement>(pool.filter((e): e is ScreenElement => e.kind === "screen"));
   const blocks = new Names<BlockElement>(pool.filter((e): e is BlockElement => e.kind === "block"));
   const actions = new Names<ClientActionElement>(pool.filter((e): e is ClientActionElement => e.kind === "clientAction" && !e.ownerId));
+  const uiComponents = pool.filter((e): e is UiComponentElement => e.kind === "uiComponent");
 
   const folders: ProjectFolder[] = [...(project.folders ?? [])];
   const resolveFolder = (scope: string, rawPath: string | undefined): string | undefined => {
@@ -315,14 +325,44 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
   const builtAction = (name: string, owner?: string) => built.get(actionKey(name, owner))?.element;
 
   const widgetOf = (w: WidgetSpec, ownerName: string, scope: { actions: (n: string) => ClientActionElement | undefined }): Widget[] => {
-    if (!WIDGETS.has(w.type)) {
-      problems.push(`${ownerName}: widget type "${w.type}" is not one of ${[...WIDGETS].join(", ")}.`);
+    if (w.pattern) {
+      const customChildren = w.children?.length ? w.children.flatMap((c) => widgetOf(c, ownerName, scope)) : [];
+      return compilePatternWidget(w.pattern, w, customChildren, ownerName, problems);
+    }
+
+    const toolboxComp = w.component ? resolveToolboxComponent(uiComponents, w.component) : undefined;
+    if (w.component && !toolboxComp) {
+      problems.push(`${ownerName}: unknown Toolbox component "${w.component}". Use a component slug from toolboxComponents.`);
       return [];
     }
+
+    if (!toolboxComp && (!w.type || !WIDGETS.has(w.type))) {
+      problems.push(`${ownerName}: widget type "${w.type ?? ""}" is not one of ${[...WIDGETS].join(", ")}.`);
+      return [];
+    }
+
     const anchor = [w.to, w.props?.to, w.props?.route, w.props?.href].find((v) => typeof v === "string" && v.trim().startsWith("#"));
-    const type: WidgetType = w.type === "block" ? "blockInstance" : w.type === "link" && anchor ? "button" : w.type;
+    const type: WidgetType = toolboxComp
+      ? toolboxComp.widget
+      : w.type === "block"
+        ? "blockInstance"
+        : w.type === "link" && anchor
+          ? "button"
+          : (w.type as WidgetType);
     const def = WIDGET_DEFS[type];
-    const props: Record<string, string> = { ...def.defaults, ...(w.props ?? {}) };
+    const widgetName = identifier(w.name ?? toolboxComp?.name ?? def.label);
+    const { props, classes: mergedClasses } = resolveCompiledWidgetStyle({
+      toolboxComp,
+      defaults: def.defaults,
+      rawProps: w.props,
+      classes: w.classes,
+      addClasses: w.addClasses,
+      removeClasses: w.removeClasses,
+      enforceTokens: Boolean(spec.tokens),
+      ownerName,
+      widgetName,
+      problems,
+    });
     // The action a widget runs is written by name, at the top or inside props; either way it becomes the action's id.
     for (const [key, given, verb] of [
       ["onClick", w.onClick ?? props.onClick, "runs"],
@@ -333,7 +373,7 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
       if (!given) continue;
       const action = scope.actions(given);
       if (action) props[key] = action.id;
-      else problems.push(`${ownerName}: ${w.name ?? type} ${verb} "${given}", which is not an action it can run (a block runs its own or shared actions).`);
+      else problems.push(`${ownerName}: ${w.name ?? toolboxComp?.name ?? type} ${verb} "${given}", which is not an action it can run (a block runs its own or shared actions).`);
     }
     // A link's target is written as `to`, or inside props as `to`, `route` or `href`.
     const goesTo = w.to ?? props.to ?? props.route ?? props.href;
@@ -347,7 +387,7 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
     delete props.href;
     delete props.block;
     delete props.blockName;
-    if (w.type === "block") {
+    if (!toolboxComp && w.type === "block") {
       const blockName = w.block ?? props.block ?? props.blockName ?? props.name ?? w.name;
       const block = blocks.get(blockName);
       if (!block) problems.push(`${ownerName}: block "${blockName}" is not a block you defined.`);
@@ -370,12 +410,32 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
     for (const [key, value] of Object.entries(props)) {
       if (typeof value !== "string") props[key] = value === null || value === undefined ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
     }
-    const children = HOLDS.has(type) ? (w.children ?? []).flatMap((c) => widgetOf(c, ownerName, scope)) : [];
-    return [{ id: createId(), type, name: identifier(w.name ?? def.label), props, children, ...(w.classes !== undefined ? { classes: w.classes } : {}) }];
+    const children = HOLDS.has(type)
+      ? w.children && w.children.length > 0
+        ? w.children.flatMap((c) => widgetOf(c, ownerName, scope))
+        : toolboxComp?.shadcn
+          ? buildShadcnChildren(toolboxComp.shadcn, [widgetName])
+          : []
+      : [];
+    return [
+      {
+        id: createId(),
+        type,
+        name: widgetName,
+        props,
+        children,
+        ...(toolboxComp ? { componentId: toolboxComp.id } : {}),
+        ...(mergedClasses !== undefined ? { classes: mergedClasses } : {}),
+      },
+    ];
   };
   const HOLDS = new Set<WidgetType>(["container", "form", "list", "if", "dialog"]);
 
-  const wordsOf = (w: Widget): string => String(w.props.label ?? w.props.text ?? "").trim() || w.children.map(wordsOf).join(" ").replace(/\s+/g, " ").trim();
+  const plainText = (raw: string | undefined): string => {
+    const s = String(raw ?? "").trim();
+    return s ? (unquoteLiteral(s) ?? s) : "";
+  };
+  const wordsOf = (w: Widget): string => plainText(w.props.label ?? w.props.text) || w.children.map(wordsOf).join(" ").replace(/\s+/g, " ").trim();
   // A button of a translated prototype screen runs the Client Action its words were bound to.
   const bound = (widgets: readonly Widget[], binds: { text: string; action: string }[], screenName: string): Widget[] => {
     const known = [...built.values()].map((b) => b.element).concat(actions.all());
@@ -428,7 +488,7 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
     const walk = (ws: readonly Widget[]): Widget[] =>
       ws.map((w) => {
         if (w.type === "text") {
-          const t = (w.props.text ?? "").trim();
+          const t = plainText(w.props.text);
           const idx = values.findIndex((v, i) => !used.has(i) && v.text.trim() === t && v.expr.trim() !== "");
           if (idx >= 0) {
             used.add(idx);
@@ -442,12 +502,12 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
   const containsText = (w: Widget, needle: string): boolean => {
     const low = needle.trim().toLowerCase();
     if (!low) return false;
-    if ((w.props.text ?? "").toLowerCase().includes(low) || (w.props.label ?? "").toLowerCase().includes(low)) return true;
+    if (plainText(w.props.text).toLowerCase().includes(low) || plainText(w.props.label).toLowerCase().includes(low)) return true;
     return w.children.some((c) => containsText(c, low));
   };
   const replaceFields = (w: Widget, fields: { text: string; expr: string }[]): Widget => {
     if (w.type === "text") {
-      const t = (w.props.text ?? "").trim();
+      const t = plainText(w.props.text);
       const hit = fields.find((f) => f.text.trim() === t && f.expr.trim() !== "");
       if (hit) return { ...w, type: "expression", props: { value: hit.expr } };
     }
@@ -720,5 +780,10 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
       .filter((e) => e.kind === "clientAction" && /\d+$/.test(e.name) && names.has(e.name.replace(/\d+$/, "").toLowerCase()) && !live.includes(e.id))
       .map((e) => e.id),
   );
-  return { elements: everything.filter((e) => !stale.has(e.id)), folders, problems };
+  const finalElements = applyDesignTokensSpec(
+    everything.filter((e) => !stale.has(e.id)),
+    spec.tokens,
+    problems,
+  );
+  return { elements: finalElements, folders, problems };
 }

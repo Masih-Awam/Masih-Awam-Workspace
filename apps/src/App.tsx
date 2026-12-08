@@ -5,6 +5,10 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { RequireAuth } from "@/features/auth/RequireAuth";
 
+const Agentation = lazy(() =>
+  import("agentation").then((module) => ({ default: module.Agentation })),
+);
+
 const ProjectsPage = lazy(() =>
   import("@/features/projects/ProjectsPage").then((module) => ({ default: module.ProjectsPage })),
 );
@@ -54,6 +58,9 @@ export function App() {
           </Routes>
         </BrowserRouter>
       </AppErrorBoundary>
+      <Suspense fallback={null}>
+        <Agentation />
+      </Suspense>
     </ThemeProvider>
   );
 }

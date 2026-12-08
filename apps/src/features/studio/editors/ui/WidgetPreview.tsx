@@ -5,7 +5,7 @@ import { assetPreviewUrl } from "@/adapters/assets-api";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { AssetElement,  UiElement, Viewport, Widget } from "@/domain/model";
-import { designSystemOf, pageVariables, tokensOf } from "@/domain/design-system";
+import { DEFAULT_COLORS, designSystemOf, pageVariables, tokensOf } from "@/domain/design-system";
 import { WIDGET_DEFS,  findWidget,   ownerCodeClasses } from "@/domain/widgets";
 import {   previewScope } from "@/domain/preview";
 import type { Project } from "@/domain/project";
@@ -14,11 +14,12 @@ import { tailwindTheme } from "@/lib/tailwind-theme";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { startRun } from "../../debug";
+import { SHADCN_INTERNAL_CLASSES } from "./shadcn/shadcn-utils";
 import {  isWidgetDrag } from "./use-widget-actions";
 import { useWidgetTailwind } from "./use-widget-tailwind";
 import { effectiveStyle, styleForViewport, VIEWPORTS } from "@/domain/ui-styles";
 
-import { WidgetList, type Context, type RectBox } from "./WidgetPreviewNodes";
+import { WidgetList, type Context, type DropIndicator, type RectBox } from "./WidgetPreviewNodes";
 
 
 /**
@@ -32,6 +33,7 @@ function SelectionOverlay({
   owner,
   selectedWidget,
   hoveredWidget,
+  dropTarget,
   onSelectParent,
   onNudge,
   onInsertAt,
@@ -45,6 +47,7 @@ function SelectionOverlay({
   owner: UiElement;
   selectedWidget: Widget | undefined;
   hoveredWidget: Widget | undefined;
+  dropTarget: DropIndicator | null;
   onSelectParent: (id: string) => void;
   onNudge: (id: string, by: -1 | 1) => void;
   onInsertAt: (parentId: string | null, index: number) => void;
@@ -54,6 +57,7 @@ function SelectionOverlay({
 }) {
   const [selectedRect, setSelectedRect] = useState<RectBox | null>(null);
   const [hoveredRect, setHoveredRect] = useState<RectBox | null>(null);
+  const [dropRect, setDropRect] = useState<RectBox | null>(null);
 
   const measure = useCallback(
     (widgetId: string | null): RectBox | null => {
@@ -83,7 +87,8 @@ function SelectionOverlay({
   const refresh = useCallback(() => {
     setSelectedRect(measure(selectedWidget?.id ?? null));
     setHoveredRect(hoveredWidget && hoveredWidget.id !== selectedWidget?.id ? measure(hoveredWidget.id) : null);
-  }, [hoveredWidget, measure, selectedWidget]);
+    setDropRect(measure(dropTarget?.widgetId ?? null));
+  }, [dropTarget, hoveredWidget, measure, selectedWidget]);
 
   useEffect(() => {
     const raf = requestAnimationFrame(refresh);
@@ -111,8 +116,34 @@ function SelectionOverlay({
   const insertParentId = selectedWidget && WIDGET_DEFS[selectedWidget.type].container ? selectedWidget.id : null;
   const insertIndex = selectedWidget && WIDGET_DEFS[selectedWidget.type].container ? selectedWidget.children.length : owner.widgets.length;
 
+  const dropTargetWidget = dropTarget ? findWidget(owner.widgets, dropTarget.widgetId) : undefined;
+
   return (
     <div className="pointer-events-none absolute inset-0 z-30">
+      {dropRect && dropTarget && (
+        dropTarget.position === "inside" ? (
+          <div
+            style={{ top: dropRect.top, left: dropRect.left, width: dropRect.width, height: dropRect.height }}
+            className="absolute rounded border-2 border-dashed border-blue-600 bg-blue-600/10"
+          >
+            <span className="absolute -top-5 left-0 rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-xs">
+              Drop inside {dropTargetWidget?.name ?? "container"}
+            </span>
+          </div>
+        ) : (
+          <div
+            style={{
+              top: dropTarget.position === "before" ? dropRect.top - 1 : dropRect.top + dropRect.height - 1,
+              left: dropRect.left,
+              width: dropRect.width,
+            }}
+            className="absolute h-0.5 bg-blue-600 shadow-xs"
+          >
+            <span className="absolute -top-1 -left-1 size-2 rounded-full bg-blue-600" />
+            <span className="absolute -top-1 -right-1 size-2 rounded-full bg-blue-600" />
+          </div>
+        )
+      )}
       {hoveredRect && hoveredWidget && (
         <div
           style={{ top: Math.max(4, hoveredRect.top - 20), left: hoveredRect.left }}
@@ -226,11 +257,13 @@ export function WidgetPreview({
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [iframeDoc, setIframeDoc] = useState<Document | null>(null);
-  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropIndicator | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const ownerClasses = useMemo(() => ownerCodeClasses(owner, project, tailwindTheme), [owner, project]);
-  useWidgetTailwind(ownerClasses, iframeDoc);
+  const allIframeClasses = useMemo(() => [...new Set([...ownerClasses, ...SHADCN_INTERNAL_CLASSES])], [ownerClasses]);
+  useWidgetTailwind(allIframeClasses, iframeDoc);
 
   const syncIframeFonts = useCallback(
     (doc: Document) => {
@@ -270,8 +303,20 @@ export function WidgetPreview({
       } else {
         fontStyle?.remove();
       }
+      let protoStyle = doc.getElementById("ma-prototype-css");
+      const customCss = project.prototypeCss?.trim() ?? "";
+      if (customCss) {
+        if (!protoStyle) {
+          protoStyle = doc.createElement("style");
+          protoStyle.id = "ma-prototype-css";
+          doc.head.appendChild(protoStyle);
+        }
+        protoStyle.textContent = customCss;
+      } else {
+        protoStyle?.remove();
+      }
     },
-    [project.elements, project.fontStylesheets, project.id],
+    [project.elements, project.fontStylesheets, project.prototypeCss, project.id],
   );
 
   const initIframe = useCallback(() => {
@@ -282,6 +327,12 @@ export function WidgetPreview({
       base.id = "ma-canvas-base";
       base.textContent =
         "html, body { margin: 0; padding: 0; min-height: 100%; } " +
+        "*::-webkit-scrollbar { width: 8px; height: 8px; } " +
+        "*::-webkit-scrollbar-thumb { border-radius: 9999px; border: 2px solid transparent; background-clip: content-box; background-color: #e4e4e7; } " +
+        "*::-webkit-scrollbar-thumb:hover { background-color: rgba(113, 113, 122, 0.5); } " +
+        "*::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; } " +
+        "*::-webkit-scrollbar-button { display: none; } " +
+        "@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: #e4e4e7 transparent; } } " +
         '[data-ma-edit="1"] { cursor: pointer; transition: outline-color 100ms; } ' +
         '[data-ma-selected="1"] { outline: 2px solid #2563eb; outline-offset: -2px; } ' +
         '[data-ma-hovered="1"] { outline: 1px solid rgba(59, 130, 246, 0.75); outline-offset: -1px; } ' +
@@ -290,8 +341,9 @@ export function WidgetPreview({
       doc.head.appendChild(base);
     }
     if (doc.body) {
-      doc.body.className = "bg-white text-zinc-900 antialiased";
+      doc.body.className = "bg-background text-foreground antialiased";
     }
+    doc.documentElement.dataset.theme = "light";
     syncIframeFonts(doc);
     setIframeDoc(doc);
   }, [syncIframeFonts]);
@@ -341,6 +393,7 @@ export function WidgetPreview({
     mode,
     editingTextId,
     canEditContent: true,
+    portalContainer,
     select: (id) => {
       select(id);
       useStudioStore.getState().setTreePanel("widgets");
@@ -384,7 +437,14 @@ export function WidgetPreview({
   const design = project.design;
   // The page is drawn in the Design System's colors, fonts and widths, set on the page so the studio around it keeps its own.
   const tokens = tokensOf(designSystemOf(project, projects)) ?? tokensOf(project);
-  const page = pageVariables(tokens);
+  const fallbackVars = useMemo(
+    () => ({
+      ...Object.fromEntries(Object.entries(DEFAULT_COLORS).map(([name, value]) => [`--${name}`, value])),
+      "--ds-radius": "0.5rem",
+    }),
+    [],
+  );
+  const page = useMemo(() => ({ ...fallbackVars, ...pageVariables(tokens) }), [fallbackVars, tokens]);
   const isFrameless = frameless && mode === "preview";
   const canvasContent = (
     <div
@@ -435,6 +495,7 @@ export function WidgetPreview({
           <WidgetList widgets={owner.widgets} parentId={null} scope={scope} ctx={ctx} depth={0} bare />
         )}
       </div>
+      <div ref={setPortalContainer} data-theme="light" style={page as CSSProperties} />
     </div>
   );
 
@@ -471,6 +532,7 @@ export function WidgetPreview({
           owner={owner}
           selectedWidget={selectedWidget}
           hoveredWidget={hoveredWidget}
+          dropTarget={dropTarget}
           onSelectParent={onSelectParent}
           onNudge={onNudge}
           onInsertAt={onInsertAt}

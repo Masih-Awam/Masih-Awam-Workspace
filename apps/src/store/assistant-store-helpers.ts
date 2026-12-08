@@ -1,5 +1,6 @@
 import {
   streamingScreenName,
+  uiuxScreenIssues,
   type AssistantAction,
   type AssistantMessage,
   type AssistantStatus,
@@ -10,16 +11,17 @@ import {
   type Spec,
   type SpecPhase } from "@/domain/assistant";
 import { uploadProjectAsset } from "@/adapters/assets-api";
+import { runCodegenApi } from "@/adapters/codegen-api";
 import { renderPrototypeBody } from "@/adapters/prototype-render";
 import { fontStylesheetsOf, prototypeStylesOf } from "@/domain/frontend-screens";
 import { composeUiuxHtml } from "@/domain/uiux-shell";
 import { widgetsFromHtml } from "@/domain/html-to-widgets";
-import { createId, uniqueName } from "@/domain/ids";
 import type { AssetElement, ScreenElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import type { BackendModelSpec } from "@/domain/backend-model";
 import { validateProject } from "@/domain/validate";
 import { useProjectsStore } from "@/store/projects-store";
+import { createPendingAssetCollector, extractAndUploadModelAssets } from "@/store/assistant-asset-extract";
 
 export function trueChangeIssues(project: Project, allProjects: readonly Project[]): string[] {
   if (project.kind === "uiux") return [];
@@ -27,6 +29,52 @@ export function trueChangeIssues(project: Project, allProjects: readonly Project
   const errors = issues.filter((i) => i.severity === "error");
   const warnings = issues.filter((i) => i.severity !== "error");
   return [...errors, ...warnings].slice(0, 50).map((i) => `[TrueChange ${i.severity}] ${i.message}`);
+}
+
+/** Collects deduplicated errors and warnings (errors first) for a project, capped for wire transport. */
+export function collectProjectIssues(projectId: string, appliedProblems: readonly string[] = []): string[] {
+  const latestProjects = useProjectsStore.getState().projects;
+  const targetProject = latestProjects.find((p) => p.id === projectId);
+  const raw = [
+    ...appliedProblems,
+    ...(targetProject
+      ? targetProject.kind === "uiux"
+        ? uiuxScreenIssues(targetProject, latestProjects)
+        : trueChangeIssues(targetProject, latestProjects)
+      : []),
+  ];
+  const seen = new Set<string>();
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  for (const item of raw) {
+    const trimmed = item.trim().slice(0, 400);
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    if (/\berror\b/i.test(trimmed)) errors.push(trimmed);
+    else warnings.push(trimmed);
+  }
+  return [...errors, ...warnings].slice(0, 30);
+}
+
+/** Runs server-side codegen/linter/build verification for Frontend and Backend projects before reporting completion. */
+export async function collectCodegenIssues(projectId: string): Promise<string[]> {
+  const targetProject = useProjectsStore.getState().projects.find((p) => p.id === projectId);
+  if (!targetProject || (targetProject.kind !== "frontend" && targetProject.kind !== "backend")) return [];
+  const res = await runCodegenApi(projectId);
+  if (!res.ok) {
+    if (res.code === "toolchain_not_installed" || res.code === "network_error" || res.code === "unsupported_stack") {
+      return [];
+    }
+    return [`[Codegen error] ${res.message.slice(0, 380)}`];
+  }
+  if (res.artifact.ok) return [];
+  const raw = res.artifact.steps
+    .filter((step) => !step.ok)
+    .map((step) => `[Codegen error] ${step.name}: ${(step.output ?? "Failed").trim().slice(0, 320)}`);
+  if (raw.length === 0 && res.artifact.message?.trim()) {
+    raw.push(`[Codegen error] ${res.artifact.message.trim().slice(0, 350)}`);
+  }
+  return [...new Set(raw)].slice(0, 10);
 }
 
 export interface SelectedProject {
@@ -83,6 +131,8 @@ export interface AssistantState {
   retryLastFailed: () => Promise<void>;
   /** Re-runs the stopped turn without the image generator. */
   continueWithoutImages: () => Promise<void>;
+  /** Retries the stopped turn WITH the image generator after the user fixed Molab. */
+  retryWithImages: () => Promise<void>;
   dismissImageIssue: () => void;
   applyScreens: (screens: readonly ParsedScreen[], uiuxShell?: string | null) => Promise<void>;
   stop: () => void;
@@ -236,82 +286,71 @@ export async function applyGeneratedScreens(
     ]);
     const prototypeWidgets = new Map<string, Widget[]>();
     const existingAssets = bound.elements.filter((e): e is AssetElement => e.kind === "asset");
-    const assetNames = existingAssets.map((a) => a.name);
-    const pendingAssets = new Map<string, { asset: AssetElement; rawSrc: string }>();
-    const registerAsset = ({ src, alt }: { src: string; alt?: string }): string | null => {
-      const trimmed = src.trim();
-      if (!trimmed || trimmed.startsWith("data:image/svg+xml;utf8,")) return null;
-      const isData = /^data:image\/[a-z0-9.+-]+;base64,/i.test(trimmed);
-      const isHttp = /^https?:\/\//i.test(trimmed);
-      if (!isData && !isHttp) return null;
-      const existing = existingAssets.find((a) => (isHttp ? a.url === trimmed : a.dataUrl === trimmed));
-      if (existing) return existing.id;
-      const queued = pendingAssets.get(trimmed);
-      if (queued) return queued.asset.id;
-      const baseName = (alt ?? "").replace(/[^A-Za-z0-9_]+/g, "") || "Image";
-      const safeBase = /^[A-Za-z]/.test(baseName) ? baseName : `Img${baseName}`;
-      const name = uniqueName(safeBase, assetNames);
-      assetNames.push(name);
-      const id = createId();
-      const mimeExtMatch = /^data:image\/([a-z0-9.+-]+);base64,/i.exec(trimmed);
-      const subtype = (mimeExtMatch?.[1] ?? "").toLowerCase();
-      const ext = subtype === "jpeg" ? "jpg" : subtype === "svg+xml" ? "svg" : ["png", "webp", "gif", "avif"].includes(subtype) ? subtype : "png";
-      const asset: AssetElement = {
-        id,
-        name,
-        kind: "asset",
-        assetKind: "image",
-        mimeType: mimeExtMatch ? `image/${subtype}` : "",
-        fileName: `${name.toLowerCase()}.${ext}`,
-        ...(isHttp ? { url: trimmed } : { dataUrl: trimmed }),
-      };
-      pendingAssets.set(trimmed, { asset, rawSrc: trimmed });
-      return id;
-    };
+    const collector = createPendingAssetCollector(existingAssets);
     for (const sc of entry.model.screens ?? []) {
       const from = sc.from?.toLowerCase();
       if (!from || prototypeWidgets.has(from)) continue;
       const original = prototypes.find((p) => p.screen.route.toLowerCase() === from);
       if (original?.screen.html?.trim()) {
         const composed = composeUiuxHtml(original.screen, original.uiuxShell);
-        prototypeWidgets.set(from, widgetsFromHtml(composed, { routes, registerAsset }, await renderPrototypeBody(composed)));
+        prototypeWidgets.set(
+          from,
+          widgetsFromHtml(composed, { routes, registerAsset: collector.registerAsset }, await renderPrototypeBody(composed)),
+        );
       }
     }
-    const prototypeAssets = await Promise.all(
-      [...pendingAssets.values()].map(async ({ asset, rawSrc }) => {
-        const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(rawSrc);
-        if (!match) return asset;
-        const binary = atob(match[2]!);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-        const blob = new Blob([bytes], { type: match[1] });
-        const uploaded = await uploadProjectAsset(bound.id, blob, asset.fileName);
-        if (!uploaded.ok) {
-          throw new Error(uploaded.message || `Failed to upload prototype asset ${asset.fileName}.`);
-        }
-        return {
-          ...asset,
-          mimeType: uploaded.asset.mimeType,
-          fileName: uploaded.asset.fileName,
-          storageKey: uploaded.asset.storageKey,
-          size: uploaded.asset.size,
-          dataUrl: undefined,
-        };
-      }),
-    );
+    const prototypeAssets = await extractAndUploadModelAssets(bound.id, entry.model, collector, uploadProjectAsset);
     problems = useProjectsStore.getState().applyFrontendModel(bound.id, entry.model, { prototypeWidgets, prototypeAssets });
-    // The prototype's fonts and full CSS come along, so the classes, variables, and @media rules draw 1:1.
+    // Bring prototype fonts/CSS plus any `<model>` fontStylesheets, token webfonts, and custom `@keyframes` CSS.
     const fonts = new Set<string>();
     const cssSet = new Set<string>();
+    const systemFonts = new Set([
+      "inter",
+      "ui-sans-serif",
+      "system-ui",
+      "sans-serif",
+      "ui-serif",
+      "georgia",
+      "serif",
+      "ui-monospace",
+      "menlo",
+      "consolas",
+      "monospace",
+      "arial",
+      "helvetica",
+      "roboto",
+      "segoe ui",
+      "inherit",
+    ]);
+    for (const rawSheet of entry.model.fontStylesheets ?? []) {
+      if (typeof rawSheet === "string" && /^https:\/\/fonts\.googleapis\.com\//i.test(rawSheet.trim())) {
+        fonts.add(rawSheet.trim());
+      }
+    }
+    for (const stack of [entry.model.tokens?.fonts?.sans, entry.model.tokens?.fonts?.serif, entry.model.tokens?.fonts?.mono]) {
+      const primary = stack?.split(",")[0]?.replace(/['"]/g, "").trim();
+      if (primary && !systemFonts.has(primary.toLowerCase())) {
+        const alreadyLoaded = [...fonts].some((u) => u.toLowerCase().includes(encodeURIComponent(primary).toLowerCase()) || u.toLowerCase().includes(primary.replace(/\s+/g, "+").toLowerCase()));
+        if (!alreadyLoaded) {
+          fonts.add(`https://fonts.googleapis.com/css2?family=${encodeURIComponent(primary)}:wght@400;500;600;700&display=swap`);
+        }
+      }
+    }
+    if (typeof entry.model.css === "string" && entry.model.css.trim()) {
+      cssSet.add(entry.model.css.trim());
+    }
     for (const el of prototypes) {
       const composed = composeUiuxHtml(el.screen, el.uiuxShell);
       fontStylesheetsOf(composed).forEach((f) => fonts.add(f));
       const css = prototypeStylesOf(composed);
       if (css) cssSet.add(css);
     }
-    useProjectsStore.getState().addFontStylesheets(bound.id, [...fonts]);
+    if (fonts.size > 0) useProjectsStore.getState().addFontStylesheets(bound.id, [...fonts]);
     const combinedCss = [...cssSet].join("\n").trim();
     if (combinedCss) useProjectsStore.getState().setPrototypeCss(bound.id, combinedCss);
+    if (typeof entry.model.script === "string" && entry.model.script.trim()) {
+      useProjectsStore.getState().setMotionScript(bound.id, entry.model.script.trim());
+    }
   }
 
   // Wait briefly if another save is already in-flight so screens aren't dropped by the guard.

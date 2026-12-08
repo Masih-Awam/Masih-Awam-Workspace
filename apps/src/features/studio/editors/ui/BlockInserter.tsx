@@ -12,6 +12,7 @@ export function BlockInserter({
   onOpenChange,
   onInsertBlock,
   onInsertComponent,
+  onInsertPattern,
 }: {
   open: boolean;
   project: Project;
@@ -19,6 +20,7 @@ export function BlockInserter({
   onOpenChange: (open: boolean) => void;
   onInsertBlock: (blockId: string) => void;
   onInsertComponent: (componentId: string) => void;
+  onInsertPattern?: (patternId: string) => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -39,6 +41,14 @@ export function BlockInserter({
               onInsertComponent(componentId);
               onOpenChange(false);
             }}
+            onInsertPattern={
+              onInsertPattern
+                ? (patternId) => {
+                    onInsertPattern(patternId);
+                    onOpenChange(false);
+                  }
+                : undefined
+            }
           />
         </DialogBody>
       </ScrollableDialogContent>

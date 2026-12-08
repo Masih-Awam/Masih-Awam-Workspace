@@ -8,13 +8,14 @@ import (
 )
 
 type rawProjectDoc struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Kind        string `json:"kind"`
-	StackID     string `json:"stackId"`
-	FrameworkID string `json:"frameworkId"`
-	Database    *struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Description    string `json:"description"`
+	Kind           string `json:"kind"`
+	StackID        string `json:"stackId"`
+	FrameworkID    string `json:"frameworkId"`
+	DesignSystemID string `json:"designSystemId"`
+	Database       *struct {
 		Engine   string `json:"engine"`
 		Host     string `json:"host"`
 		Port     int    `json:"port"`
@@ -36,6 +37,7 @@ type rawProjectDoc struct {
 	UIUXImports     []IRUIUXImport    `json:"uiuxImports"`
 	FontStylesheets []string          `json:"fontStylesheets"`
 	PrototypeCSS    string            `json:"prototypeCss"`
+	MotionScript    string            `json:"motionScript"`
 	UIUXShell       string            `json:"uiuxShell"`
 	Folders         []struct {
 		ID       string `json:"id"`
@@ -120,6 +122,7 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 		Kind:                   doc.Kind,
 		StackID:                doc.StackID,
 		FrameworkID:            framework,
+		DesignSystemID:         doc.DesignSystemID,
 		DatabaseEngine:         dbEngine,
 		DatabaseHost:           dbHost,
 		DatabasePort:           dbPort,
@@ -162,6 +165,7 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 	}
 	ir.UIUXShell = doc.UIUXShell
 	ir.PrototypeCSS = doc.PrototypeCSS
+	ir.MotionScript = doc.MotionScript
 	for _, u := range doc.FontStylesheets {
 		if strings.HasPrefix(u, "https://fonts.googleapis.com/") && len(u) <= 600 {
 			ir.FontStylesheets = append(ir.FontStylesheets, u)
@@ -552,6 +556,42 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 			if err := json.Unmarshal(rawEl, &cv); err == nil && strings.TrimSpace(cv.Name) != "" {
 				ir.ClientVariables = append(ir.ClientVariables, cv.toIRParam())
 			}
+		case "uiComponent":
+			var uc struct {
+				ID      string            `json:"id"`
+				Name    string            `json:"name"`
+				Widget  string            `json:"widget"`
+				Shadcn  string            `json:"shadcn"`
+				Props   map[string]string `json:"props"`
+				Classes string            `json:"classes"`
+			}
+			if err := json.Unmarshal(rawEl, &uc); err == nil {
+				ir.UiComponents = append(ir.UiComponents, IRUiComponent{
+					ID:      uc.ID,
+					Name:    uc.Name,
+					Widget:  uc.Widget,
+					Shadcn:  uc.Shadcn,
+					Props:   uc.Props,
+					Classes: uc.Classes,
+				})
+			}
+		case "designTokens":
+			var dt struct {
+				Colors       map[string]string `json:"colors"`
+				Fonts        map[string]string `json:"fonts"`
+				Radius       string            `json:"radius"`
+				ContentWidth string            `json:"contentWidth"`
+				WideWidth    string            `json:"wideWidth"`
+			}
+			if err := json.Unmarshal(rawEl, &dt); err == nil {
+				ir.DesignTokens = &IRDesignTokens{
+					Colors:       dt.Colors,
+					Fonts:        dt.Fonts,
+					Radius:       dt.Radius,
+					ContentWidth: dt.ContentWidth,
+					WideWidth:    dt.WideWidth,
+				}
+			}
 		case "sessionVariable":
 			var sv rawParam
 			if err := json.Unmarshal(rawEl, &sv); err == nil && strings.TrimSpace(sv.Name) != "" {
@@ -602,6 +642,7 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 			}
 		}
 	}
+	ir.ResolveComponentWidgets()
 	return ir, nil
 }
 

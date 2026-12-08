@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantEvent } from "../../src/domain/assistant";
 
-type SendBody = { content?: string; action?: string; conversation_id?: string };
+type SendBody = { content?: string; action?: string; conversation_id?: string; validation_issues?: string[] };
 const sendMessage = vi.fn<(body: SendBody, onEvent: (e: AssistantEvent) => void, signal: AbortSignal) => Promise<void>>();
 vi.mock("@/adapters/assistant-api", () => ({
   sendMessage: (body: SendBody, onEvent: (e: AssistantEvent) => void, signal: AbortSignal) => sendMessage(body, onEvent, signal),
@@ -15,6 +15,8 @@ vi.stubGlobal("localStorage", storage);
 vi.stubGlobal("sessionStorage", storage);
 
 const { useAssistantStore } = await import("../../src/store/assistant-store");
+const { collectProjectIssues } = await import("../../src/store/assistant-store-helpers");
+const { useProjectsStore } = await import("../../src/store/projects-store");
 
 const stopped: AssistantEvent = {
   type: "error",
@@ -70,5 +72,114 @@ describe("assistant store when the image generator is down", () => {
     useAssistantStore.getState().dismissImageIssue();
     expect(useAssistantStore.getState().imageIssue).toBeNull();
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("collects deduplicated errors first then warnings for zero-warning verification", () => {
+    useProjectsStore.setState({
+      projects: [
+        {
+          id: "p1",
+          name: "Cafe",
+          kind: "uiux",
+          stackId: "html",
+          elements: [
+            {
+              id: "s1",
+              name: "Home",
+              kind: "screen",
+              route: "/",
+              inputs: [],
+              locals: [],
+              handlers: {},
+              widgets: [],
+              actions: [],
+              html: "<html><body><a href='/missing'>Go</a><p>⏳ Pending</p></body></html>",
+            },
+          ],
+        } as never,
+      ],
+    });
+    const issues = collectProjectIssues("p1", [
+      "[warning] Duplicate warning",
+      "[warning] Duplicate warning",
+      "[error] Critical broken tag",
+    ]);
+    expect(issues[0]).toBe("[error] Critical broken tag");
+    expect(issues.filter((i) => i === "[warning] Duplicate warning")).toHaveLength(1);
+    expect(issues.some((i) => i.includes("raw Unicode emoji"))).toBe(true);
+  });
+
+  it("holds unverified completion replies and auto-fixes until 0 errors and 0 warnings remain", async () => {
+    useProjectsStore.setState({
+      projects: [
+        {
+          id: "p1",
+          name: "Cafe",
+          kind: "uiux",
+          stackId: "html",
+          elements: [],
+        } as never,
+      ],
+      saveProject: vi.fn().mockResolvedValue({ ok: true }),
+    });
+
+    sendMessage
+      .mockImplementationOnce((_b, onEvent) => {
+        onEvent({
+          type: "done",
+          message: {
+            id: "m1",
+            role: "assistant",
+            content: '<screen name="Home" route="/"><html><body><a href="/missing">Go</a><p>⏳ Pending</p></body></html></screen>\n\nBuilt Home.',
+          },
+        });
+        return Promise.resolve();
+      })
+      .mockImplementationOnce((_b, onEvent) => {
+        onEvent({
+          type: "done",
+          message: {
+            id: "m2",
+            role: "assistant",
+            content: '<screen name="Home" route="/"><html><body><main><h1>Home</h1></main></body></html></screen>\n\nVerified clean.',
+          },
+        });
+        return Promise.resolve();
+      });
+
+    await useAssistantStore.getState().send("Build Home");
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(sendMessage.mock.calls[1]![0].action).toBe("fix_validation");
+    expect(sendMessage.mock.calls[1]![0].validation_issues?.length).toBeGreaterThanOrEqual(2);
+    expect(useAssistantStore.getState().error).toBeNull();
+    expect(useAssistantStore.getState().messages.map((m) => m.id)).toEqual(["m2"]);
+  });
+
+  it("stops and reports a blocker if diagnostics stagnate across auto-fix rounds", async () => {
+    useProjectsStore.setState({
+      projects: [
+        {
+          id: "p1",
+          name: "Cafe",
+          kind: "uiux",
+          stackId: "html",
+          elements: [],
+        } as never,
+      ],
+      saveProject: vi.fn().mockResolvedValue({ ok: true }),
+    });
+
+    const brokenReply = '<screen name="Home" route="/"><html><body><p>⏳ Still broken</p></body></html></screen>';
+    sendMessage.mockImplementation((_b, onEvent) => {
+      onEvent({
+        type: "done",
+        message: { id: `m-${sendMessage.mock.calls.length}`, role: "assistant", content: brokenReply },
+      });
+      return Promise.resolve();
+    });
+
+    await useAssistantStore.getState().send("Build Home");
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(useAssistantStore.getState().error).toContain("Verification blocked:");
   });
 });
