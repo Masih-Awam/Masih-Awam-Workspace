@@ -43,27 +43,27 @@ Open <http://localhost:8787>. Working on the UI: run `npm run dev` in `apps/` (i
 
 Do not open the app through any other port (for example a Vite dev server on 5173): the sign-in needs the Go server's own origin, and the form will say it is on the wrong server.
 
-## Default account
+## Initial administrator account
 
-There is no registration (this is on-premise software, not a SaaS). A fresh install has exactly one account:
+There is no registration (this is on-premise software, not a SaaS). A fresh install creates one administrator account on first boot only:
 
-| | |
-| --- | --- |
-| Email | `admin@masihawam.com` |
-| Password | `SecureMasihAwamPassword99!` |
+- Email: `ADMIN_EMAIL` (default `admin@masihawam.com`)
+- Password: `ADMIN_PASSWORD` / `ADMIN_PASSWORD_FILE` (min 12 characters). If unset, the server generates a unique cryptographically random password, stores its argon2id hash, and logs it **once** at startup.
 
-It is created on first boot only, stored as an argon2id hash, and the server logs a warning on every start while this password still works. Override it before the first boot with `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Changing or resetting a password is not built yet.
+Changing `ADMIN_PASSWORD` after the first boot has no effect on an existing database. Changing or resetting a password is not built yet.
 
 ## Configuration
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `BIND_HOST` | `127.0.0.1` | Listen host (`0.0.0.0` inside Docker `app` container; Compose still publishes on `127.0.0.1` by default) |
 | `PORT` | `8787` | The one port |
 | `ISSUER` | `http://localhost:8787` | Public URL of this server, exactly as the browser uses it (it is the OIDC issuer and the allowed `Origin`). `https://` also turns on `Secure` cookies |
 | `WEB_DIR` | `../apps/dist` | Built React app. Missing → API only, with a warning |
 | `DB_DRIVER` | `sqlite` | `sqlite`, `postgres`, `mysql` or `mariadb` |
 | `DB_DSN` | `data/masihawam.db` | SQLite path, or the DSN for the other drivers |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | see above | First-boot account (password at least 12 characters) |
+| `ADMIN_EMAIL` | `admin@masihawam.com` | First-boot administrator email |
+| `ADMIN_PASSWORD` | auto-generated | First-boot administrator password (min 12 characters); auto-generated once if unset |
 | `OIDC_CLIENTS` | none | JSON array of extra apps that sign in through this server |
 | `SANDBOX_URL` | none | Where the sandbox answers (`http://sandbox:9000` in Docker). Without it the database features say the sandbox is not configured |
 | `SANDBOX_TOKEN_FILE`, `SANDBOX_TOKEN` | none | The shared secret the app presents to the sandbox: a file path, or the value (for a local run) |
@@ -241,8 +241,8 @@ docker compose pull && docker compose up -d --no-build
 
 - **External databases (primary & projects)**: By default `app` keeps accounts and metadata in SQLite on the `data` volume. Set `DB_DRIVER` / `DB_DSN` in `.env` to point `app` at an external primary database, and set `PROJECT_DB_HOSTS` in `.env` to allow external project database hosts.
 - **Optional local shared dev DBs**: Adding [compose.shared.yaml](../compose.shared.yaml) attaches the **sandbox** (not the app) to an existing external network (`SHARED_NETWORK`, default `shared`) and sets `PROJECT_DB_HOSTS` to `shared-postgres,shared-mysql,shared-mariadb`.
-- **Exposure**: put a reverse proxy with HTTPS in front of the app and set `ISSUER` to its public URL.
-- **Admin password**: to replace the documented default, create `secrets/admin_password` (git-ignored) and enable the `ADMIN_PASSWORD_FILE` lines in `compose.yaml`.
+- **Exposure**: `compose.yaml` binds `app` and `runner` to `127.0.0.1` by default. Put a reverse proxy with HTTPS in front of the app and set `ISSUER` to its public URL (see [docs/docker-and-env.md](../docs/docker-and-env.md)).
+- **Admin password**: if unset, a unique one-time password is generated and logged on first boot. To pre-seed one instead, create `secrets/admin_password` (git-ignored) and enable the `ADMIN_PASSWORD_FILE` lines in `compose.yaml`.
 
 If `go mod download` fails with "connection reset by peer" during a build (seen on WSL2), build both images with the host network and then start without building:
 

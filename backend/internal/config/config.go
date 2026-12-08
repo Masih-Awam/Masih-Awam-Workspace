@@ -2,20 +2,23 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-// Default bootstrap account. There is no registration: this is the only account on a fresh install.
-// It is documented in backend/README.md and the server warns on every boot while it is still in use.
-const (
-	DefaultAdminEmail    = "admin@masihawam.com"
-	DefaultAdminPassword = "SecureMasihAwamPassword99!"
-)
+// Default bootstrap email. There is no registration: on a fresh install the first administrator
+// account is created with ADMIN_EMAIL and ADMIN_PASSWORD (or a generated one-time password if unset).
+const DefaultAdminEmail = "admin@masihawam.com"
+
+// SHA-256 hex of the retired public default password so it is rejected without keeping it in source.
+const retiredDefaultAdminPasswordHash = "5d5a02b1c8aa022dfec1e6708aa9aaf9e558d3bf0af311e47bae634ce884caee"
 
 // ExtraClient is an additional relying party (another app signing in through this provider).
 // An empty Secret makes it a public PKCE client; otherwise the secret must be at least 32 characters.
@@ -28,6 +31,7 @@ type ExtraClient struct {
 }
 
 type Config struct {
+	BindHost string
 	Port     string
 	Issuer   string
 	DBDriver string
@@ -58,6 +62,7 @@ func Load() (*Config, error) {
 	driver := strings.ToLower(get("DB_DRIVER", "sqlite"))
 	dsn := get("DB_DSN", "data/masihawam.db")
 	c := &Config{
+		BindHost:         strings.TrimSpace(get("BIND_HOST", "127.0.0.1")),
 		Port:             get("PORT", "8787"),
 		Issuer:           strings.TrimRight(get("ISSUER", "http://localhost:8787"), "/"),
 		DBDriver:         driver,
@@ -70,7 +75,7 @@ func Load() (*Config, error) {
 		SandboxToken:     os.Getenv("SANDBOX_TOKEN"),
 	}
 	var err error
-	if c.AdminPassword, err = secret("ADMIN_PASSWORD", DefaultAdminPassword); err != nil {
+	if c.AdminPassword, err = secret("ADMIN_PASSWORD", ""); err != nil {
 		return nil, err
 	}
 	c.NexusURL = strings.TrimRight(os.Getenv("NEXUS_URL"), "/")
@@ -98,6 +103,9 @@ func Load() (*Config, error) {
 func (c *Config) SecureCookies() bool { return strings.HasPrefix(c.Issuer, "https://") }
 
 func (c *Config) validate() error {
+	if c.BindHost != "localhost" && net.ParseIP(c.BindHost) == nil {
+		return fmt.Errorf("BIND_HOST must be an IP address or localhost, got %q", c.BindHost)
+	}
 	u, err := url.Parse(c.Issuer)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
 		return fmt.Errorf("ISSUER must be an absolute http(s) URL without query or fragment, got %q", c.Issuer)
@@ -128,8 +136,14 @@ func (c *Config) validate() error {
 	if c.AdminEmail == "" || !strings.Contains(c.AdminEmail, "@") {
 		return fmt.Errorf("ADMIN_EMAIL must be an email address")
 	}
-	if len(c.AdminPassword) < 12 {
-		return fmt.Errorf("ADMIN_PASSWORD must be at least 12 characters")
+	if c.AdminPassword != "" {
+		if len(c.AdminPassword) < 12 {
+			return fmt.Errorf("ADMIN_PASSWORD must be at least 12 characters")
+		}
+		sum := sha256.Sum256([]byte(c.AdminPassword))
+		if hex.EncodeToString(sum[:]) == retiredDefaultAdminPasswordHash {
+			return fmt.Errorf("ADMIN_PASSWORD cannot use the retired public default password")
+		}
 	}
 	for _, cl := range c.ExtraClients {
 		if cl.ID == "" || cl.Name == "" || len(cl.RedirectURIs) == 0 {

@@ -16,7 +16,6 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/security"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 )
 
@@ -48,19 +47,20 @@ func run() error {
 	}
 	repo := store.NewRepo(db)
 
-	created, err := store.SeedAdmin(ctx, repo, cfg.AdminEmail, cfg.AdminPassword)
+	created, generatedPassword, err := store.SeedAdmin(ctx, repo, cfg.AdminEmail, cfg.AdminPassword)
 	if err != nil {
 		return err
 	}
-	if created {
-		slog.Info("created the default administrator account", "email", cfg.AdminEmail)
+	if created && generatedPassword != "" {
+		slog.Warn("generated one-time bootstrap administrator password; save it now or configure ADMIN_PASSWORD_FILE before first boot", "email", cfg.AdminEmail, "password", generatedPassword)
+	} else if created {
+		slog.Info("created administrator account", "email", cfg.AdminEmail)
 	}
 	for _, c := range cfg.ExtraClients {
 		if err := store.SeedClient(ctx, repo, c.ID, c.Name, c.Secret, c.RedirectURIs, c.PostLogoutURIs); err != nil {
 			return err
 		}
 	}
-	warnDefaultPassword(ctx, repo)
 
 	keys, err := oidc.LoadKeys(ctx, repo)
 	if err != nil {
@@ -102,7 +102,7 @@ func run() error {
 
 	go purgeLoop(ctx, repo)
 
-	ln, err := net.Listen("tcp", ":"+cfg.Port)
+	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.BindHost, cfg.Port))
 	if err != nil {
 		return err
 	}
@@ -116,17 +116,6 @@ func run() error {
 	case <-ctx.Done():
 		slog.Info("shutting down")
 		return app.ShutdownWithTimeout(10 * time.Second)
-	}
-}
-
-// warnDefaultPassword nags on every boot while the documented default credentials still work.
-func warnDefaultPassword(ctx context.Context, repo *store.Repo) {
-	u, err := repo.UserByEmail(ctx, config.DefaultAdminEmail)
-	if err != nil {
-		return // the default account was renamed or removed: nothing to warn about
-	}
-	if security.VerifyPassword(u.PasswordHash, config.DefaultAdminPassword) {
-		slog.Warn("the default administrator password is still in use; it is public in the repository", "email", u.Email)
 	}
 }
 
@@ -151,8 +140,12 @@ func healthcheck() int {
 	if port == "" {
 		port = "8787"
 	}
+	host := "127.0.0.1"
+	if bh := os.Getenv("BIND_HOST"); bh == "::1" || bh == "localhost" {
+		host = bh
+	}
 	client := http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get("http://127.0.0.1:" + port + "/healthz")
+	resp, err := client.Get("http://" + net.JoinHostPort(host, port) + "/healthz")
 	if err != nil {
 		return 1
 	}

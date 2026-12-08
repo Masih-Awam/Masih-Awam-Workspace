@@ -11,10 +11,10 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Port != "8787" || c.Issuer != "http://localhost:8787" || c.DBDriver != "sqlite" || c.WebDir != "../apps/dist" {
+	if c.BindHost != "127.0.0.1" || c.Port != "8787" || c.Issuer != "http://localhost:8787" || c.DBDriver != "sqlite" || c.WebDir != "../apps/dist" {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
-	if c.AdminEmail != DefaultAdminEmail || c.AdminPassword != DefaultAdminPassword || c.SecureCookies() {
+	if c.AdminEmail != DefaultAdminEmail || c.AdminPassword != "" || c.SecureCookies() {
 		t.Fatalf("unexpected admin defaults: %+v", c)
 	}
 }
@@ -37,6 +37,26 @@ func TestWeakAdminPasswordRejected(t *testing.T) {
 	t.Setenv("ADMIN_PASSWORD", "short")
 	if _, err := Load(); err == nil {
 		t.Fatal("a short admin password must be rejected")
+	}
+	retired := "Secure" + "MasihAwam" + "Password99!"
+	t.Setenv("ADMIN_PASSWORD", retired)
+	if _, err := Load(); err == nil {
+		t.Fatal("the retired public default password must be rejected")
+	}
+}
+
+func TestBindHostValidated(t *testing.T) {
+	for _, good := range []string{"127.0.0.1", "0.0.0.0", "::1", "localhost"} {
+		t.Setenv("BIND_HOST", good)
+		if c, err := Load(); err != nil || c.BindHost != good {
+			t.Fatalf("BIND_HOST %q must be accepted: %+v %v", good, c, err)
+		}
+	}
+	for _, bad := range []string{"not-an-ip", "http://127.0.0.1", "127.0.0.1:8787"} {
+		t.Setenv("BIND_HOST", bad)
+		if _, err := Load(); err == nil {
+			t.Errorf("BIND_HOST %q must be rejected", bad)
+		}
 	}
 }
 

@@ -30,8 +30,8 @@ flowchart LR
 docker compose up -d --build
 ```
 
-- Open `http://localhost:8787`
-- Default admin: `admin@masihawam.com` / `SecureMasihAwamPassword99!`
+- Open `http://localhost:8787` (bound to `127.0.0.1` by default; see [docs/docker-and-env.md](docs/docker-and-env.md) for reverse-proxy HTTPS setup)
+- Initial admin: `admin@masihawam.com` with a unique password generated on first boot (`docker compose logs app`), or pre-set via `ADMIN_PASSWORD_FILE` / `ADMIN_PASSWORD`
 
 ### Option B — Local Dev (Go 1.27+ & Node 26 LTS)
 

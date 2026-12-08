@@ -35,9 +35,11 @@ services:
       dockerfile: Dockerfile
     image: ${APP_IMAGE:-ghcr.io/masih-awam/masih-awam-workspace:latest}
     ports:
-      # Local only. Put a reverse proxy with HTTPS in front to expose it, and set ISSUER to its public URL.
-      - "${APP_BIND_HOST:-0.0.0.0}:${APP_PORT:-8787}:8787"
+      # Local only by default. Put a reverse proxy with HTTPS in front to expose it, and set ISSUER to its public URL.
+      - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-8787}:8787"
     environment:
+      # Listen on all container interfaces so Docker's host port publishing (127.0.0.1 by default) can reach the app.
+      BIND_HOST: 0.0.0.0
       # The public URL, exactly as the browser opens it. https:// also turns on Secure cookies.
       ISSUER: ${ISSUER:-http://localhost:8787}
       DB_DRIVER: ${DB_DRIVER:-sqlite}
@@ -45,7 +47,8 @@ services:
       PROJECTS_DIR: ${PROJECTS_DIR:-/data/workspace-projects}
       SANDBOX_URL: http://sandbox:9000
       SANDBOX_TOKEN_FILE: /run/sandbox/token
-    # To replace the documented default administrator password, create secrets/admin_password and uncomment:
+    # On first boot, a unique random administrator password is generated and logged once if unset.
+    # To pre-seed a known password instead, create secrets/admin_password and uncomment:
     #   environment: ADMIN_PASSWORD_FILE: /run/secrets/admin_password
     #   secrets: [admin_password]
     volumes:
@@ -103,7 +106,7 @@ services:
       APP_PORT_MAX: ${APP_PORT_MAX:-9199}
     ports:
       # Local only by default. Anyone who can reach a port can open the app on it, and the app has no sign-in of the workspace.
-      - "${APP_BIND_HOST:-0.0.0.0}:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}"
+      - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}"
     volumes:
       - sandbox-toolchains:/toolchains:ro
       - runner-token:/run/runner:ro

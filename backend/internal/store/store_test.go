@@ -42,7 +42,7 @@ func TestSQLiteUsesWAL(t *testing.T) {
 		t.Fatalf("foreign_keys = %d (err %v), want 1", fk, err)
 	}
 	// A write goes through the log first, so the -wal file must exist while the connection is open.
-	if _, err := SeedAdmin(context.Background(), repo, "a@b.co", "a-long-enough-password"); err != nil {
+	if _, _, err := SeedAdmin(context.Background(), repo, "a@b.co", "a-long-enough-password"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path + "-wal"); err != nil {
@@ -53,28 +53,54 @@ func TestSQLiteUsesWAL(t *testing.T) {
 func TestSeedAdminIsIdempotentAndHashed(t *testing.T) {
 	ctx := context.Background()
 	repo, _ := openTemp(t)
+	const testPassword = "test-admin-password-123456"
 
-	created, err := SeedAdmin(ctx, repo, config.DefaultAdminEmail, config.DefaultAdminPassword)
-	if err != nil || !created {
-		t.Fatalf("first seed: created=%v err=%v", created, err)
+	created, generated, err := SeedAdmin(ctx, repo, config.DefaultAdminEmail, testPassword)
+	if err != nil || !created || generated != "" {
+		t.Fatalf("first seed: created=%v generated=%q err=%v", created, generated, err)
 	}
 	u, err := repo.UserByEmail(ctx, config.DefaultAdminEmail)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.PasswordHash == config.DefaultAdminPassword || strings.Contains(u.PasswordHash, "SecureMasihAwam") {
+	if u.PasswordHash == testPassword || strings.Contains(u.PasswordHash, "test-admin-password") {
 		t.Fatal("the password must be stored hashed")
 	}
-	if !security.VerifyPassword(u.PasswordHash, config.DefaultAdminPassword) {
+	if !security.VerifyPassword(u.PasswordHash, testPassword) {
 		t.Fatal("seeded password must verify")
 	}
 
-	created, err = SeedAdmin(ctx, repo, "other@masihawam.com", "another-long-password")
-	if err != nil || created {
-		t.Fatalf("second seed must be a no-op: created=%v err=%v", created, err)
+	created, generated, err = SeedAdmin(ctx, repo, "other@masihawam.com", "another-long-password")
+	if err != nil || created || generated != "" {
+		t.Fatalf("second seed must be a no-op: created=%v generated=%q err=%v", created, generated, err)
 	}
 	if n, _ := repo.CountUsers(ctx); n != 1 {
 		t.Fatalf("users = %d, want 1", n)
+	}
+}
+
+func TestSeedAdminGeneratesUniquePasswordWhenEmpty(t *testing.T) {
+	ctx := context.Background()
+	repo1, _ := openTemp(t)
+	repo2, _ := openTemp(t)
+
+	created, pw1, err := SeedAdmin(ctx, repo1, config.DefaultAdminEmail, "")
+	if err != nil || !created || len(pw1) < 24 {
+		t.Fatalf("first auto-seed: created=%v len=%d err=%v", created, len(pw1), err)
+	}
+	u1, err := repo1.UserByEmail(ctx, config.DefaultAdminEmail)
+	if err != nil || !security.VerifyPassword(u1.PasswordHash, pw1) {
+		t.Fatalf("generated password must verify against stored hash: %v", err)
+	}
+
+	created2, pw2, err := SeedAdmin(ctx, repo1, config.DefaultAdminEmail, "")
+	if err != nil || created2 || pw2 != "" {
+		t.Fatalf("repeat seed must be a no-op: created=%v generated=%q err=%v", created2, pw2, err)
+	}
+
+	_, pwOther, err := SeedAdmin(ctx, repo2, config.DefaultAdminEmail, "")
+	if err != nil || pwOther == "" || pwOther == pw1 {
+		t.Fatalf("fresh installs must generate distinct passwords: err=%v", err)
 	}
 }
 

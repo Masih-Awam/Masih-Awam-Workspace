@@ -10,7 +10,10 @@ import urllib.request
 
 BASE_URL = os.environ.get("BASE_URL", "http://127.0.0.1:8787").rstrip("/")
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@masihawam.com")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "SecureMasihAwamPassword99!")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+if not ADMIN_PASSWORD:
+    print("FAIL: ADMIN_PASSWORD environment variable must be set", file=sys.stderr)
+    sys.exit(1)
 
 jar = http.cookiejar.CookieJar()
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))

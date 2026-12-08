@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import { createRequire } from "node:module";
@@ -84,6 +85,7 @@ async function main() {
 
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
+  const adminPassword = crypto.randomBytes(18).toString("base64url");
   let serverProc = null;
   let browser = null;
 
@@ -95,6 +97,7 @@ async function main() {
         ...process.env,
         PORT: String(port),
         ISSUER: baseUrl,
+        ADMIN_PASSWORD: adminPassword,
         DB_DRIVER: "sqlite",
         DB_DSN: dbPath,
         PROJECTS_DIR: projectsDir,
@@ -120,18 +123,18 @@ async function main() {
     const context = await browser.newContext();
     const page = await context.newPage();
 
-    // 1. Authenticate as the default admin so the browser holds a real HttpOnly mawam_session cookie.
+    // 1. Authenticate as the bootstrapped admin so the browser holds a real HttpOnly mawam_session cookie.
     await page.goto(baseUrl, { waitUntil: "networkidle" });
-    const loginStatus = await page.evaluate(async () => {
+    const loginStatus = await page.evaluate(async (password) => {
       localStorage.setItem("mawam_secret", "top-secret-workspace-value");
       document.cookie = "workspace_marker=client_secret_cookie; path=/";
       const res = await fetch("/api/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: "admin@masihawam.com", password: "SecureMasihAwamPassword99!" }),
+        body: JSON.stringify({ email: "admin@masihawam.com", password }),
       });
       return res.status;
-    });
+    }, adminPassword);
     assert.equal(loginStatus, 204, "Host login should succeed with 204");
 
     // Verify the authenticated host itself CAN reach /api/projects.

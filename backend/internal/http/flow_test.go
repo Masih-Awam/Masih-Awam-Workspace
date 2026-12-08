@@ -27,7 +27,7 @@ import (
 
 const (
 	configEmail    = config.DefaultAdminEmail
-	configPassword = config.DefaultAdminPassword
+	configPassword = "test-admin-password-0123456789"
 	issuer         = "http://idp.test"
 	clientID       = "test-spa"
 	redirectURI    = "https://app.example/cb"
@@ -58,7 +58,7 @@ func newEnv(t *testing.T, opt httpapi.Options) *env {
 		t.Fatal(err)
 	}
 	repo := store.NewRepo(db)
-	if _, err := store.SeedAdmin(ctx, repo, config.DefaultAdminEmail, config.DefaultAdminPassword); err != nil {
+	if _, _, err := store.SeedAdmin(ctx, repo, config.DefaultAdminEmail, configPassword); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SeedClient(ctx, repo, clientID, "Test App", "", []string{redirectURI}, []string{logoutURI}); err != nil {
@@ -192,7 +192,7 @@ func (e *env) getCode(challenge string) string {
 	if r.StatusCode != 302 || !strings.HasPrefix(r.Header.Get("Location"), "/oidc/login?next=") {
 		e.t.Fatalf("anonymous authorize should redirect to login, got %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
-	r = e.signIn(target, config.DefaultAdminEmail, config.DefaultAdminPassword)
+	r = e.signIn(target, config.DefaultAdminEmail, configPassword)
 	if r.StatusCode != 303 || r.Header.Get("Location") != target {
 		e.t.Fatalf("login should return to authorize, got %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
@@ -425,13 +425,13 @@ func TestLoginErrorsAreIndistinguishable(t *testing.T) {
 func TestLoginRequiresCSRFToken(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
 	e.do("GET", "/oidc/login", nil, nil)
-	r := e.do("POST", "/oidc/login", url.Values{"csrf": {"forged"}, "email": {config.DefaultAdminEmail}, "password": {config.DefaultAdminPassword}}, nil)
+	r := e.do("POST", "/oidc/login", url.Values{"csrf": {"forged"}, "email": {config.DefaultAdminEmail}, "password": {configPassword}}, nil)
 	if r.StatusCode != 403 {
 		t.Fatalf("forged csrf: got %d, want 403", r.StatusCode)
 	}
 	// And with no csrf cookie at all.
 	fresh := newEnv(t, httpapi.Options{})
-	r = fresh.do("POST", "/oidc/login", url.Values{"email": {config.DefaultAdminEmail}, "password": {config.DefaultAdminPassword}}, nil)
+	r = fresh.do("POST", "/oidc/login", url.Values{"email": {config.DefaultAdminEmail}, "password": {configPassword}}, nil)
 	if r.StatusCode != 403 {
 		t.Fatalf("no csrf cookie: got %d, want 403", r.StatusCode)
 	}
@@ -440,7 +440,7 @@ func TestLoginRequiresCSRFToken(t *testing.T) {
 func TestLoginCannotRedirectOffSite(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
 	for _, next := range []string{"https://evil.example/", "//evil.example/oidc/authorize", "/somewhere-else", `/oidc/authorize\@evil.example`} {
-		r := e.signIn(next, config.DefaultAdminEmail, config.DefaultAdminPassword)
+		r := e.signIn(next, config.DefaultAdminEmail, configPassword)
 		if r.StatusCode != 200 || r.Header.Get("Location") != "" {
 			t.Errorf("next=%q: want the plain signed-in page, got %d -> %q", next, r.StatusCode, r.Header.Get("Location"))
 		}
@@ -560,7 +560,7 @@ func TestInAppLoginThenAuthorizeSkipsTheHostedPage(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
 	_, challenge := pkcePair(t)
 
-	r := e.apiLogin(loginBody(config.DefaultAdminEmail, config.DefaultAdminPassword), map[string]string{"Origin": issuer})
+	r := e.apiLogin(loginBody(config.DefaultAdminEmail, configPassword), map[string]string{"Origin": issuer})
 	if r.StatusCode != 204 || e.jar["mawam_session"] == "" {
 		t.Fatalf("login: %d, session cookie %q", r.StatusCode, e.jar["mawam_session"])
 	}
@@ -590,10 +590,10 @@ func TestInAppLoginRejectsBadCredentialsIdentically(t *testing.T) {
 
 func TestInAppLoginRefusesForgeries(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
-	good := loginBody(config.DefaultAdminEmail, config.DefaultAdminPassword)
+	good := loginBody(config.DefaultAdminEmail, configPassword)
 
 	// A cross-site <form> can only send form encodings.
-	r := e.do("POST", "/api/login", url.Values{"email": {config.DefaultAdminEmail}, "password": {config.DefaultAdminPassword}}, nil)
+	r := e.do("POST", "/api/login", url.Values{"email": {config.DefaultAdminEmail}, "password": {configPassword}}, nil)
 	if r.StatusCode != 415 {
 		t.Errorf("form-encoded login: %d, want 415", r.StatusCode)
 	}
@@ -615,7 +615,7 @@ func TestBothLoginFormsShareOneRateLimit(t *testing.T) {
 		e.apiLogin(loginBody(config.DefaultAdminEmail, "bad-password-1"), nil)
 	}
 	e.signIn("", config.DefaultAdminEmail, "bad-password-2")
-	if r := e.apiLogin(loginBody(config.DefaultAdminEmail, config.DefaultAdminPassword), nil); r.StatusCode != 429 {
+	if r := e.apiLogin(loginBody(config.DefaultAdminEmail, configPassword), nil); r.StatusCode != 429 {
 		t.Fatalf("4th attempt across both endpoints: %d, want 429", r.StatusCode)
 	}
 }
@@ -658,7 +658,7 @@ func TestSessionCookieIsTheOnlyCredentialTheAppGets(t *testing.T) {
 		t.Fatalf("/api/me without a session: %d, want 401", r.StatusCode)
 	}
 
-	login := e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, config.DefaultAdminPassword), map[string]string{"Origin": issuer})
+	login := e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, configPassword), map[string]string{"Origin": issuer})
 	if login.StatusCode != 204 {
 		t.Fatalf("login: %d", login.StatusCode)
 	}
@@ -691,7 +691,7 @@ func TestSessionCookieIsTheOnlyCredentialTheAppGets(t *testing.T) {
 
 func TestLogoutKillsTheSessionOnTheServer(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
-	e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, config.DefaultAdminPassword), nil)
+	e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, configPassword), nil)
 	stolen := e.jar["mawam_session"]
 	if stolen == "" {
 		t.Fatal("no session")
@@ -723,7 +723,7 @@ func TestLogoutKillsTheSessionOnTheServer(t *testing.T) {
 
 func TestStateChangingAPIRequestsRefuseForgeries(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
-	e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, config.DefaultAdminPassword), nil)
+	e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, configPassword), nil)
 
 	cases := map[string]struct {
 		hdr  map[string]string
@@ -750,7 +750,7 @@ func TestStateChangingAPIRequestsRefuseForgeries(t *testing.T) {
 			t.Errorf("%s: a refused request must not end the session", name)
 		}
 		if tc.want == 204 {
-			e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, config.DefaultAdminPassword), nil)
+			e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, configPassword), nil)
 		}
 	}
 }
@@ -760,7 +760,7 @@ func TestForgedLoginsDoNotBurnTheAttemptCounter(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, "x"), map[string]string{"Origin": "https://evil.example"})
 	}
-	if r := e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, config.DefaultAdminPassword), nil); r.StatusCode != 204 {
+	if r := e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, configPassword), nil); r.StatusCode != 204 {
 		t.Fatalf("a real login after forged attempts: %d, want 204", r.StatusCode)
 	}
 }

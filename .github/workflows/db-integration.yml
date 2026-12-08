@@ -259,11 +259,14 @@ jobs:
           done
           curl -sf http://127.0.0.1:9000/healthz >/dev/null
 
+          E2E_ADMIN_PASSWORD="$(openssl rand -base64 24)"
+
           PORT=8787 \
           ISSUER=http://127.0.0.1:8787 \
           DB_DRIVER=sqlite \
           DB_DSN=/tmp/e2e/app.db \
           WEB_DIR=/tmp/e2e/web \
+          ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" \
           SANDBOX_URL=http://127.0.0.1:9000 \
           SANDBOX_TOKEN_FILE=/tmp/e2e/token \
             /tmp/e2e/server > /tmp/e2e/server.log 2>&1 &
@@ -277,4 +280,4 @@ jobs:
           done
           curl -sf http://127.0.0.1:8787/healthz >/dev/null
 
-          python3 .github/scripts/db-e2e-smoke.py
+          ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" python3 .github/scripts/db-e2e-smoke.py
