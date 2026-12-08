@@ -450,7 +450,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           ]
             .filter((id) => id && id !== project?.id)
             .slice(0, 5);
-          const liveIssues = payload.validationIssues ?? (boundProject ? collectProjectIssues(boundProject.id) : []);
+          const liveIssues = (payload.validationIssues ?? (boundProject ? collectProjectIssues(boundProject.id) : []))
+            .map((s) => s.trim().slice(0, 1800))
+            .filter(Boolean)
+            .slice(0, 30);
           await api.sendMessage(
             {
               ...(payload.content ? { content: payload.content } : {}),

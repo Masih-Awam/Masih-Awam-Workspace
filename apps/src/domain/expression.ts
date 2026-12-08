@@ -83,6 +83,37 @@ const FUNCTIONS: Record<string, (...args: unknown[]) => unknown> = {
   Length: (value) => (Array.isArray(value) ? value.length : text(value).length),
   ListAppend: (list, item) => [...(Array.isArray(list) ? list : []), item],
   ListRemoveAt: (list, index) => (Array.isArray(list) ? list.filter((_, i) => i !== Math.trunc(num(index))) : []),
+  ListSetAt: (list, index, item) => {
+    if (!Array.isArray(list)) return [];
+    const idx = Math.trunc(num(index));
+    return list.map((entry, i) => (i === idx ? item : entry));
+  },
+  ListFind: (list, keyField, keyValue) => {
+    if (!Array.isArray(list)) return {};
+    const k = text(keyField);
+    const v = text(keyValue);
+    return list.find((entry) => entry && typeof entry === "object" && text((entry as Record<string, unknown>)[k]) === v) ?? {};
+  },
+  ListGetField: (list, keyField, keyValue, field) => {
+    if (!Array.isArray(list)) return "";
+    const k = text(keyField);
+    const v = text(keyValue);
+    const f = text(field);
+    const found = list.find((entry) => entry && typeof entry === "object" && text((entry as Record<string, unknown>)[k]) === v) as Record<string, unknown> | undefined;
+    const val = found ? found[f] : undefined;
+    return val === undefined || val === null ? "" : val;
+  },
+  ListUpdateWhere: (list, keyField, keyValue, field, value) => {
+    if (!Array.isArray(list)) return [];
+    const k = text(keyField);
+    const v = text(keyValue);
+    const f = text(field);
+    return list.map((entry) =>
+      entry && typeof entry === "object" && text((entry as Record<string, unknown>)[k]) === v
+        ? { ...(entry as Record<string, unknown>), [f]: value }
+        : entry,
+    );
+  },
   Substr: (value, start, length) => text(value).substr(num(start), num(length)),
   Index: (value, search) => text(value).indexOf(text(search)),
   Trim: (value) => text(value).trim(),
@@ -91,6 +122,7 @@ const FUNCTIONS: Record<string, (...args: unknown[]) => unknown> = {
   Replace: (value, find, replacement) => text(value).split(text(find)).join(text(replacement)),
   Abs: (value) => Math.abs(num(value)),
   Round: (value, decimals) => Number(num(value).toFixed(num(decimals))),
+  Floor: (value) => Math.floor(num(value)),
   Min: (a, b) => Math.min(num(a), num(b)),
   Max: (a, b) => Math.max(num(a), num(b)),
   Mod: (a, b) => num(a) % num(b),

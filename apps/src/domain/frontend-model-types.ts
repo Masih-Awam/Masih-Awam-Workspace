@@ -317,3 +317,20 @@ export function preserveEventIds<T extends { id: string; name: string }>(next: T
   });
 }
 
+/** Normalizes a variable starting value to JSON text without double-encoding pre-serialized JSON objects/arrays. */
+export function serializeVariableValue(value: unknown): string {
+  if (value === undefined) return "";
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        JSON.parse(trimmed);
+        return trimmed;
+      } catch {
+        // Not valid JSON; fall through to JSON.stringify
+      }
+    }
+  }
+  return JSON.stringify(value);
+}
+

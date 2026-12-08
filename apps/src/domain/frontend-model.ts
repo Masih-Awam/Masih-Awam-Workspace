@@ -18,7 +18,7 @@ import {
 } from "./frontend-model-toolbox";
 import { buildShadcnChildren } from "./shadcn-templates";
 import {
-  BASIC, WIDGETS, Names, filterRemovedElements, hoistTopLevelPatches, identifier, nameKey, normalizeModel, preserveEventIds, preserveParamIds, uniq,
+  BASIC, WIDGETS, Names, filterRemovedElements, hoistTopLevelPatches, identifier, nameKey, normalizeModel, preserveEventIds, preserveParamIds, serializeVariableValue, uniq,
   type ActionSpec, type CompileExtras, type CompileResult,
   type FieldSpec, type ModelSpec, type StepSpec, type WidgetPatchSpec, type WidgetSpec,
 } from "./frontend-model-types";
@@ -131,7 +131,7 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
       ...(buildElement("clientVariable", identifier(v.name)) as VariableElement),
       ...(before ? { id: before.id, folderId: before.folderId } : {}),
       ...type,
-      value: v.value === undefined ? "" : JSON.stringify(v.value),
+      value: serializeVariableValue(v.value),
     });
     keep(undefined, () => element);
   }

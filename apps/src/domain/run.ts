@@ -678,6 +678,15 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       }
     }
   }
+  if (rawInputs && action.kind === "clientAction") {
+    for (const element of project.elements) {
+      if ((element.kind === "clientVariable" || element.kind === "sessionVariable") && rawInputs.has(element.name)) {
+        const coerced = fromJson(rawInputs.get(element.name), element as VariableElement, structures);
+        clientState.set(element.id, coerced);
+        initialInputs.set(element.name, coerced);
+      }
+    }
+  }
   const binding: Binding | undefined =
     operation || initialInputs.size > 0
       ? { ...(operation ? { operationId: operation.id } : {}), inputs: initialInputs }
