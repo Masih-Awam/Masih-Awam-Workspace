@@ -46,6 +46,7 @@ func emitPackageJSON(proj ir.IRProject) string {
 	if proj.RedisEnabled || len(proj.Workflows) > 0 {
 		pkgs = append(pkgs, "bullmq", "ioredis")
 	}
+	pkgs = append(pkgs, "jose")
 	devPkgs := []string{"@biomejs/biome"}
 	if proj.FrameworkID == "" || proj.FrameworkID == "express" {
 		devPkgs = append(devPkgs, "@types/express")

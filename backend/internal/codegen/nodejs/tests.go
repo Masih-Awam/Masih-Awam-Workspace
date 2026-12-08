@@ -283,25 +283,25 @@ describe("Infra :: RFC 9457, W3C Trace Context, ISO 8601, OWASP", () => {
     expect(OWASP_SECURITY_HEADERS["Cache-Control"]).toBe("no-store");
   });
 
-  it("evaluates Studio expressions and executes crypto operations", () => {
+  it("evaluates Studio expressions and executes crypto operations", async () => {
     expect(evalStudioExpr("1 + 2 * 3", {})).toBe(7);
     expect(evalStudioExpr('ToUpper("hello")', {})).toBe("HELLO");
     expect(evalStudioExpr("User.Role = \"HRAdmin\"", { User: { Role: "HRAdmin" } })).toBe(true);
 
-    const hashed = executeCrypto({ operation: "hashPassword", input: "s3cr3t!" });
+    const hashed = await executeCrypto({ operation: "hashPassword", input: "s3cr3t!" });
     expect(typeof hashed.hash).toBe("string");
-    const verified = executeCrypto({ operation: "verifyPassword", input: "s3cr3t!", hash: hashed.hash });
+    const verified = await executeCrypto({ operation: "verifyPassword", input: "s3cr3t!", hash: hashed.hash });
     expect(verified.valid).toBe(true);
-    expect(executeCrypto({ operation: "verifyPassword", input: "wrong-password", hash: hashed.hash }).valid).toBe(false);
+    expect((await executeCrypto({ operation: "verifyPassword", input: "wrong-password", hash: hashed.hash })).valid).toBe(false);
     for (const badScrypt of ["", "nosalt", "salt:nothex", "salt:abcd", "a:b:c"]) {
-      expect(executeCrypto({ operation: "verifyPassword", input: "s3cr3t!", hash: badScrypt }).valid).toBe(false);
+      expect((await executeCrypto({ operation: "verifyPassword", input: "s3cr3t!", hash: badScrypt })).valid).toBe(false);
     }
 
-    const argonHashed = executeCrypto({ operation: "hashPassword", algorithm: "argon2id", input: "CorrectHorseBatteryStaple!" });
+    const argonHashed = await executeCrypto({ operation: "hashPassword", algorithm: "argon2id", input: "CorrectHorseBatteryStaple!" });
     expect(String(argonHashed.hash)).toMatch(/^\$argon2id\$v=19\$/);
-    expect(executeCrypto({ operation: "verifyPassword", input: "CorrectHorseBatteryStaple!", hash: argonHashed.hash }).valid).toBe(true);
+    expect((await executeCrypto({ operation: "verifyPassword", input: "CorrectHorseBatteryStaple!", hash: argonHashed.hash })).valid).toBe(true);
     for (const wrongPass of ["AnotherLongPassword123!", "Wrong", ""]) {
-      expect(executeCrypto({ operation: "verifyPassword", input: wrongPass, hash: argonHashed.hash }).valid).toBe(false);
+      expect((await executeCrypto({ operation: "verifyPassword", input: wrongPass, hash: argonHashed.hash })).valid).toBe(false);
     }
     for (const badArgon of [
       "$argon2i$v=19$m=65536,t=3,p=2$aIArD+rnBm0999tu+BkvCQ$NXA1/GbxvsiOMRvfRcHXeu89eXV2fS4TCbnQHjCg06w",
@@ -313,12 +313,48 @@ describe("Infra :: RFC 9457, W3C Trace Context, ISO 8601, OWASP", () => {
       "$argon2id$v=19$m=65536,t=3,p=2",
       "$2b$10$abcdefghijklmnopqrstuv",
     ]) {
-      expect(executeCrypto({ operation: "verifyPassword", input: "CorrectHorseBatteryStaple!", hash: badArgon }).valid).toBe(false);
+      expect((await executeCrypto({ operation: "verifyPassword", input: "CorrectHorseBatteryStaple!", hash: badArgon })).valid).toBe(false);
     }
 
-    const signed = executeCrypto({ operation: "signJwt", input: { sub: "u1" }, secret: "k1", expiresIn: 60 });
-    const jwtCheck = executeCrypto({ operation: "verifyJwt", input: signed.token, secret: "k1" });
+    const jwtSecret = "test-jwt-signing-secret-at-least-32-bytes-long";
+    await expect(executeCrypto({ operation: "signJwt", input: { sub: "u1" }, expiresIn: 60 })).rejects.toThrow();
+    await expect(executeCrypto({ operation: "signJwt", input: { sub: "u1" }, secret: "   ", expiresIn: 60 })).rejects.toThrow();
+    await expect(executeCrypto({ operation: "signJwt", algorithm: "none", input: { sub: "u1" }, secret: jwtSecret, expiresIn: 60 })).rejects.toThrow();
+    await expect(executeCrypto({ operation: "signJwt", algorithm: "RS256", input: { sub: "u1" }, secret: jwtSecret, expiresIn: 60 })).rejects.toThrow();
+
+    const signed = await executeCrypto({
+      operation: "signJwt",
+      input: { sub: "u1", role: "admin" },
+      secret: jwtSecret,
+      expiresIn: 60,
+      issuer: "urn:app:issuer",
+      audience: "urn:app:api",
+    });
+    const jwtCheck = await executeCrypto({
+      operation: "verifyJwt",
+      input: signed.token,
+      secret: jwtSecret,
+      issuer: "urn:app:issuer",
+      audience: "urn:app:api",
+      requiredClaims: ["role"],
+    });
     expect(jwtCheck.valid).toBe(true);
+    expect((jwtCheck.payload as Record<string, unknown>).sub).toBe("u1");
+
+    // Negative JWT checks: missing secret, wrong secret, wrong algorithm/typ/claims, and malformed tokens
+    expect((await executeCrypto({ operation: "verifyJwt", input: signed.token })).valid).toBe(false);
+    expect((await executeCrypto({ operation: "verifyJwt", input: signed.token, secret: "wrong-jwt-signing-secret-value-123456" })).valid).toBe(false);
+    expect((await executeCrypto({ operation: "verifyJwt", input: signed.token, secret: jwtSecret, algorithm: "HS512" })).valid).toBe(false);
+    expect((await executeCrypto({ operation: "verifyJwt", input: signed.token, secret: jwtSecret, typ: "at+jwt" })).valid).toBe(false);
+    expect((await executeCrypto({ operation: "verifyJwt", input: signed.token, secret: jwtSecret, issuer: "urn:other:issuer" })).valid).toBe(false);
+    expect((await executeCrypto({ operation: "verifyJwt", input: signed.token, secret: jwtSecret, audience: "urn:other:api" })).valid).toBe(false);
+    expect((await executeCrypto({ operation: "verifyJwt", input: signed.token, secret: jwtSecret, requiredClaims: ["missingClaim"] })).valid).toBe(false);
+
+    const algNoneHeader = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
+    const algNonePayload = Buffer.from(JSON.stringify({ sub: "u1", iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 60 })).toString("base64url");
+    for (const badToken of ["", "not-a-jwt", "a.b", "!!!.!!!.!!!", algNoneHeader + "." + algNonePayload + "."]) {
+      expect((await executeCrypto({ operation: "verifyJwt", input: badToken, secret: jwtSecret })).valid).toBe(false);
+    }
   });
 
   it("exports an OpenAPI 3.1.0 specification with RFC 9457 ProblemDetails and Scalar docs", () => {

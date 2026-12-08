@@ -310,10 +310,17 @@ export function evalStudioExpr(source: string, scope: Record<string, unknown>): 
 export interface CryptoExecutionRequest {
   operation: string;
   algorithm?: string;
+  algorithms?: string[];
   input?: unknown;
   hash?: unknown;
   secret?: string;
   expiresIn?: number;
+  typ?: string;
+  issuer?: string;
+  audience?: string | string[];
+  subject?: string;
+  requiredClaims?: string[];
+  clockTolerance?: number;
 }
 
 const ARGON2ID_VERSION = 19;
@@ -418,10 +425,58 @@ function verifyScryptPassword(stored: string, password: string): boolean {
   }
 }
 
-export function executeCrypto(req: CryptoExecutionRequest): Record<string, unknown> {
+const ALLOWED_JWT_ALGORITHMS = new Set(["HS256", "HS384", "HS512"]);
+const MAX_JWT_LENGTH = 64 * 1024;
+let joseModulePromise: Promise<typeof import("jose")> | null = null;
+
+function loadJose(): Promise<typeof import("jose")> {
+  joseModulePromise ??= import("jose");
+  return joseModulePromise;
+}
+
+function resolveRequiredSecret(secret: unknown): string | null {
+  if (typeof secret !== "string" || secret.trim().length === 0) {
+    return null;
+  }
+  return secret;
+}
+
+function resolveJwtAlgorithm(raw?: string): string | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) {
+    return "HS256";
+  }
+  const upper = trimmed.toUpperCase();
+  return ALLOWED_JWT_ALGORITHMS.has(upper) ? upper : null;
+}
+
+function resolveAllowedJwtAlgorithms(req: CryptoExecutionRequest): string[] | null {
+  if (Array.isArray(req.algorithms)) {
+    if (req.algorithms.length === 0) {
+      return null;
+    }
+    const resolved: string[] = [];
+    for (const item of req.algorithms) {
+      if (typeof item !== "string" || item.trim().length === 0) {
+        return null;
+      }
+      const alg = resolveJwtAlgorithm(item);
+      if (!alg) {
+        return null;
+      }
+      if (!resolved.includes(alg)) {
+        resolved.push(alg);
+      }
+    }
+    return resolved;
+  }
+  const single = resolveJwtAlgorithm(req.algorithm);
+  return single ? [single] : null;
+}
+
+export async function executeCrypto(req: CryptoExecutionRequest): Promise<Record<string, unknown>> {
   const op = (req.operation ?? "hash").trim().toLowerCase();
   const inputText = asText(req.input);
-  const secret = req.secret || "dev-secret";
 
   if (op === "hashpassword") {
     if ((req.algorithm ?? "").trim().toLowerCase() === "argon2id") {
@@ -446,6 +501,10 @@ export function executeCrypto(req: CryptoExecutionRequest): Record<string, unkno
     return { valid, value: valid };
   }
   if (op === "hmac") {
+    const secret = resolveRequiredSecret(req.secret);
+    if (!secret) {
+      throw new Error("HMAC signing secret is required.");
+    }
     const alg = req.algorithm === "sha512" ? "sha512" : "sha256";
     const digest = createHmac(alg, secret).update(inputText).digest("hex");
     return { value: digest, hash: digest };
@@ -455,28 +514,99 @@ export function executeCrypto(req: CryptoExecutionRequest): Record<string, unkno
     return { value: token, token };
   }
   if (op === "signjwt") {
-    const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+    const secret = resolveRequiredSecret(req.secret);
+    if (!secret) {
+      throw new Error("JWT signing secret is required.");
+    }
+    const alg = resolveJwtAlgorithm(req.algorithm);
+    if (!alg) {
+      throw new Error("Unsupported JWT signing algorithm.");
+    }
+    const expiresIn = req.expiresIn === undefined ? 3600 : req.expiresIn;
+    if (typeof expiresIn !== "number" || !Number.isSafeInteger(expiresIn) || expiresIn <= 0) {
+      throw new Error("JWT expiresIn must be a positive integer.");
+    }
+    const typ = typeof req.typ === "string" && req.typ.trim().length > 0 ? req.typ.trim() : "JWT";
+    const payloadObj: Record<string, unknown> =
+      typeof req.input === "object" && req.input !== null && !Array.isArray(req.input)
+        ? { ...(req.input as Record<string, unknown>) }
+        : { sub: inputText };
+    delete payloadObj.iat;
+    delete payloadObj.exp;
+
+    const { SignJWT } = await loadJose();
+    const key = new TextEncoder().encode(secret);
     const now = Math.floor(Date.now() / 1000);
-    const payloadObj =
-      typeof req.input === "object" && req.input !== null
-        ? { ...(req.input as Record<string, unknown>), iat: now, exp: now + (req.expiresIn || 3600) }
-        : { sub: inputText, iat: now, exp: now + (req.expiresIn || 3600) };
-    const payload = Buffer.from(JSON.stringify(payloadObj)).toString("base64url");
-    const sig = createHmac("sha256", secret).update(` + "`${header}.${payload}`" + `).digest("base64url");
-    const jwt = ` + "`${header}.${payload}.${sig}`" + `;
+    const signer = new SignJWT(payloadObj)
+      .setProtectedHeader({ alg, typ })
+      .setIssuedAt(now)
+      .setExpirationTime(now + expiresIn);
+    if (typeof req.issuer === "string" && req.issuer.trim().length > 0) {
+      signer.setIssuer(req.issuer.trim());
+    }
+    if (
+      (typeof req.audience === "string" && req.audience.trim().length > 0) ||
+      (Array.isArray(req.audience) && req.audience.length > 0)
+    ) {
+      signer.setAudience(req.audience);
+    }
+    if (typeof req.subject === "string" && req.subject.trim().length > 0) {
+      signer.setSubject(req.subject.trim());
+    }
+    const jwt = await signer.sign(key);
     return { value: jwt, token: jwt };
   }
   if (op === "verifyjwt") {
-    const parts = inputText.split(".");
-    if (parts.length !== 3) return { valid: false, payload: null };
-    const [header, payload, sig] = parts;
-    const expected = createHmac("sha256", secret).update(` + "`${header}.${payload}`" + `).digest("base64url");
-    if (sig !== expected) return { valid: false, payload: null };
-    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
-    if (typeof decoded.exp === "number" && decoded.exp < Math.floor(Date.now() / 1000)) {
+    const secret = resolveRequiredSecret(req.secret);
+    if (!secret) {
       return { valid: false, payload: null };
     }
-    return { valid: true, payload: decoded, value: decoded };
+    if (
+      typeof req.input !== "string" ||
+      inputText.length === 0 ||
+      inputText.length > MAX_JWT_LENGTH ||
+      inputText.split(".").length !== 3
+    ) {
+      return { valid: false, payload: null };
+    }
+    const algorithms = resolveAllowedJwtAlgorithms(req);
+    if (!algorithms) {
+      return { valid: false, payload: null };
+    }
+    const expectedTyp = typeof req.typ === "string" && req.typ.trim().length > 0 ? req.typ.trim() : "JWT";
+    const extraClaims = Array.isArray(req.requiredClaims)
+      ? req.requiredClaims.filter((c) => typeof c === "string" && c.trim().length > 0).map((c) => c.trim())
+      : [];
+    const requiredClaims = Array.from(new Set(["exp", "iat", ...extraClaims]));
+
+    try {
+      const { jwtVerify } = await loadJose();
+      const key = new TextEncoder().encode(secret);
+      const verifyOpts: Parameters<typeof jwtVerify>[2] = {
+        algorithms,
+        requiredClaims,
+        clockTolerance: typeof req.clockTolerance === "number" && req.clockTolerance >= 0 ? req.clockTolerance : 0,
+      };
+      if (typeof req.issuer === "string" && req.issuer.trim().length > 0) {
+        verifyOpts.issuer = req.issuer.trim();
+      }
+      if (
+        (typeof req.audience === "string" && req.audience.trim().length > 0) ||
+        (Array.isArray(req.audience) && req.audience.length > 0)
+      ) {
+        verifyOpts.audience = req.audience;
+      }
+      if (typeof req.subject === "string" && req.subject.trim().length > 0) {
+        verifyOpts.subject = req.subject.trim();
+      }
+      const { payload, protectedHeader } = await jwtVerify(inputText, key, verifyOpts);
+      if (protectedHeader.typ !== expectedTyp) {
+        return { valid: false, payload: null };
+      }
+      return { valid: true, payload, value: payload };
+    } catch {
+      return { valid: false, payload: null };
+    }
   }
   const alg = req.algorithm === "sha512" ? "sha512" : "sha256";
   const digest = createHash(alg).update(inputText).digest("hex");

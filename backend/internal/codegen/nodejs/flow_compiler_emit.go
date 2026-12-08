@@ -276,14 +276,20 @@ func (fc *flowCompileCtx) emitCryptoNode(n ir.IRNode, indent string, b *strings.
 	secretExpr := "undefined"
 	if env, ok := fc.proj.FindEnvVar(n.Props["secretEnvId"]); ok {
 		fc.needENV = true
-		secretExpr = fmt.Sprintf("String(ENV.%s ?? %q)", strings.ToUpper(ir.ToSnake(env.Name)), "dev-secret")
+		secretExpr = fmt.Sprintf("ENV.%s", strings.ToUpper(ir.ToSnake(env.Name)))
 	}
 	expSec, _ := strconv.Atoi(strings.TrimSpace(n.Props["expiresIn"]))
 	if expSec <= 0 {
 		expSec = 3600
 	}
-	b.WriteString(fmt.Sprintf("%sconst _crypto_%d = executeCrypto({ operation: %q, algorithm: %q, input: %s, hash: %s, secret: %s, expiresIn: %d });\n",
-		indent, seq, op, alg, inputExpr, hashExpr, secretExpr, expSec))
+	var extraFields strings.Builder
+	for _, field := range []string{"typ", "issuer", "audience", "subject"} {
+		if val := strings.TrimSpace(n.Props[field]); val != "" {
+			extraFields.WriteString(fmt.Sprintf(", %s: %q", field, val))
+		}
+	}
+	b.WriteString(fmt.Sprintf("%sconst _crypto_%d = await executeCrypto({ operation: %q, algorithm: %q, input: %s, hash: %s, secret: %s, expiresIn: %d%s });\n",
+		indent, seq, op, alg, inputExpr, hashExpr, secretExpr, expSec, extraFields.String()))
 	b.WriteString(fmt.Sprintf("%s%s = _crypto_%d;\n", indent, propAccess("scope", n.Name), seq))
 }
 

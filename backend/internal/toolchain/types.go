@@ -19,7 +19,7 @@ var (
 	NodeToolPackages    = []string{"@biomejs/biome", "typescript", "vitest"}
 	NodeBackendPackages = []string{
 		"express", "@types/express", "fastify", "@nestjs/common", "@nestjs/core", "reflect-metadata",
-		"@hapi/hapi", "bullmq", "ioredis", "pg", "@types/pg", "mysql2",
+		"@hapi/hapi", "bullmq", "ioredis", "jose", "pg", "@types/pg", "mysql2",
 	}
 	NodeFrontendPackages = []string{
 		"react", "react-dom", "@types/react", "@types/react-dom",
