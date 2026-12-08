@@ -271,8 +271,8 @@ const (
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; " +
 		"img-src 'self' data: blob: https:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; " +
 		"frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
-	// Runtime previews (/api/runtime/*) host generated React SPAs and standalone UI/UX HTML prototypes
-	// with unrestricted HTML5, CSS animations, custom fonts, scripts, media, and same-origin preview frames.
+	// Runtime previews (/api/runtime/*) host generated React SPAs with unrestricted HTML5,
+	// CSS animations, custom fonts, scripts, media, and same-origin preview frames.
 	runtimeCSP = "default-src 'self' https: data: blob:; " +
 		"script-src 'self' 'unsafe-inline' 'unsafe-eval' https: data: blob:; " +
 		"style-src 'self' 'unsafe-inline' https: data: blob:; " +
@@ -282,6 +282,18 @@ const (
 		"worker-src 'self' blob: data:; " +
 		"connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; " +
 		"frame-src 'self' https: data: blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
+	// previewShellCSP isolates /api/runtime/_preview-shell into an opaque origin via `sandbox allow-scripts allow-forms`
+	// (omitting allow-same-origin) and blocks outbound/same-origin network requests via `connect-src 'none'`.
+	previewShellCSP = "sandbox allow-scripts allow-forms; " +
+		"default-src https: data: blob:; " +
+		"script-src 'unsafe-inline' 'unsafe-eval' https: data: blob:; " +
+		"style-src 'unsafe-inline' https: data: blob:; " +
+		"font-src data: blob: https:; " +
+		"img-src data: blob: https:; " +
+		"media-src data: blob: https:; " +
+		"worker-src blob: data:; " +
+		"connect-src 'none'; " +
+		"frame-src data: blob: https:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
 )
 
 func securityHeaders(secure bool) fiber.Handler {
@@ -292,7 +304,12 @@ func securityHeaders(secure bool) fiber.Handler {
 		if secure {
 			c.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
-		if strings.HasPrefix(c.Path(), "/api/runtime/") {
+		if c.Path() == "/api/runtime/_preview-shell" {
+			c.Set("X-Frame-Options", "SAMEORIGIN")
+			c.Set("Content-Security-Policy", previewShellCSP)
+			c.Set("Cache-Control", "no-store")
+			c.Set("Pragma", "no-cache")
+		} else if strings.HasPrefix(c.Path(), "/api/runtime/") {
 			c.Set("X-Frame-Options", "SAMEORIGIN")
 			c.Set("Content-Security-Policy", runtimeCSP)
 			c.Set("Cache-Control", "no-store")

@@ -105,7 +105,7 @@ func TestSPAAndIdPGetTheirOwnPolicies(t *testing.T) {
 	}
 }
 
-func TestRuntimePreviewShellAndUnrestrictedCSP(t *testing.T) {
+func TestRuntimePreviewShellAndIsolatedCSP(t *testing.T) {
 	e := newSPAEnv(t)
 	r := e.do("GET", "/api/runtime/_preview-shell", nil, nil)
 	if r.StatusCode != http.StatusOK {
@@ -119,19 +119,23 @@ func TestRuntimePreviewShellAndUnrestrictedCSP(t *testing.T) {
 	}
 	csp := r.Header.Get("Content-Security-Policy")
 	for _, want := range []string{
-		"script-src 'self' 'unsafe-inline' 'unsafe-eval' https:",
-		"style-src 'self' 'unsafe-inline' https:",
-		"font-src 'self' data: blob: https:",
+		"sandbox allow-scripts allow-forms",
+		"connect-src 'none'",
 		"frame-ancestors 'self'",
+		"base-uri 'none'",
 	} {
 		if !strings.Contains(csp, want) {
-			t.Errorf("runtime CSP missing %q in %q", want, csp)
+			t.Errorf("preview shell CSP missing %q in %q", want, csp)
 		}
 	}
+	if strings.Contains(csp, "allow-same-origin") {
+		t.Errorf("preview shell CSP must omit allow-same-origin, got %q", csp)
+	}
 	body := readBody(r)
-	if !strings.Contains(body, "preview-shell-ready") || !strings.Contains(body, "frame.srcdoc") ||
-		!strings.Contains(body, "__previewNav") || !strings.Contains(body, `addEventListener("submit"`) {
-		t.Errorf("preview shell HTML missing postMessage srcdoc bridge or nav interception")
+	if !strings.Contains(body, "preview-shell-ready") || !strings.Contains(body, "preview-snapshot-body") ||
+		!strings.Contains(body, "frame.srcdoc") || !strings.Contains(body, "__previewNav") ||
+		!strings.Contains(body, `addEventListener(\"submit\"`) {
+		t.Errorf("preview shell HTML missing postMessage srcdoc bridge, snapshot handler, or nav interception")
 	}
 }
 

@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Film, Loader2, Music, Video, X } from "lucide-react";
 import {
+  isIsolatedPreviewEvent,
+  parsePreviewMessage,
+  postToPreviewShell,
+  PREVIEW_IFRAME_SANDBOX,
+} from "@/domain/preview-bridge";
+import {
   installToolchainApi,
   listToolchainsApi,
   renderScreenVideo,
@@ -183,35 +189,30 @@ export function ExportVideoDialog({
     };
 
     const onMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
-      const data = event.data as
-        | { type?: string; mimeType?: string; buffer?: ArrayBuffer; error?: string }
-        | undefined;
-      if (!data) return;
-      if (data.type === "preview-shell-ready") {
-        iframe.contentWindow?.postMessage({ type: "render", html: screenHtml }, window.location.origin);
+      if (!isIsolatedPreviewEvent(event, iframe.contentWindow)) return;
+      const msg = parsePreviewMessage(event.data);
+      if (!msg) return;
+      if (msg.type === "preview-shell-ready") {
+        postToPreviewShell(iframe.contentWindow, { type: "render", html: screenHtml });
         setTimeout(() => {
-          iframe.contentWindow?.postMessage(
-            { type: "preview-record-canvas", fps, durationS },
-            window.location.origin,
-          );
+          postToPreviewShell(iframe.contentWindow, { type: "preview-record-canvas", fps, durationS });
         }, 700);
         return;
       }
-      if (data.type === "preview-record-complete" && data.buffer) {
-        const blob = new Blob([data.buffer], { type: data.mimeType || "video/webm" });
+      if (msg.type === "preview-record-complete") {
+        const blob = new Blob([msg.buffer], { type: msg.mimeType || "video/webm" });
         const safeName = (screenName || "screen").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-|-$/g, "") || "screen";
         triggerDownload(blob, `${safeName}.webm`);
         setStatusMsg(`Saved ${safeName}.webm`);
         cleanup();
         return;
       }
-      if (data.type === "preview-record-error") {
+      if (msg.type === "preview-record-error") {
         setStatusMsg(null);
         setErrorMsg(
-          data.error === "no_canvas_or_mediarecorder"
+          msg.error === "no_canvas_or_mediarecorder"
             ? "Canvas WebM requires a <canvas> element. Use Export MP4 instead."
-            : data.error || "Capture failed.",
+            : msg.error || "Capture failed.",
         );
         cleanup();
       }
@@ -457,7 +458,7 @@ export function ExportVideoDialog({
         <iframe
           ref={captureFrameRef}
           title="WebM Capture Frame"
-          sandbox="allow-scripts allow-same-origin"
+          sandbox={PREVIEW_IFRAME_SANDBOX}
           style={{ width: preset.width, height: preset.height }}
           className="pointer-events-none fixed -left-[9999px] -top-[9999px] opacity-0"
         />

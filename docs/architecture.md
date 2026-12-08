@@ -40,6 +40,6 @@ sequenceDiagram
 | `/` (Studio SPA) | `DENY` | `script-src 'self'` (strict, `frame-src 'self'`) | Studio editor |
 | `/api/*` & `/oidc/*` | `DENY` | `default-src 'none'` on IdP | Auth & API |
 | `/api/runtime/*` | `SAMEORIGIN` | Unrestricted `https:`, `'unsafe-inline'`, `'unsafe-eval'`, custom fonts/CSS | Live app previews |
-| `/api/runtime/_preview-shell` | `SAMEORIGIN` | Same as `runtimeCSP` | Isolated `srcdoc` host for Studio preview |
+| `/api/runtime/_preview-shell` | `SAMEORIGIN` | `sandbox allow-scripts allow-forms`, `connect-src 'none'` (opaque origin) | Isolated `srcdoc` host for Studio preview |
 
 - **Encrypted DB Credentials**: Project DB passwords are encrypted at rest (`AES-256-GCM`) inside `sandbox` and never returned to the browser.
