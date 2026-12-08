@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
 
@@ -98,7 +98,7 @@ func referenceSnapshotFor(p *domain.Project) (*referenceSnapshot, error) {
 		Name:    p.Name,
 		Kind:    p.Kind,
 		Stack:   p.StackID,
-		Shell:   truncateUTF8(inlineImages.ReplaceAllString(doc.UIUXShell, "data:…"), maxRefScreenHTML),
+		Shell:   truncateUTF8(redactSensitiveText(doc.UIUXShell), maxRefScreenHTML),
 		Screens: []referenceScreen{},
 	}
 	for _, el := range doc.Elements {
@@ -111,7 +111,7 @@ func referenceSnapshotFor(p *domain.Project) (*referenceSnapshot, error) {
 			Shell: truncateUTF8(el.Shell, 20),
 		}
 		if p.Kind == "uiux" && len(out.Screens) < maxRefDesignScreens {
-			screen.HTML = truncateUTF8(inlineImages.ReplaceAllString(el.HTML, "data:…"), maxRefScreenHTML)
+			screen.HTML = truncateUTF8(redactSensitiveText(el.HTML), maxRefScreenHTML)
 		}
 		out.Screens = append(out.Screens, screen)
 	}
@@ -120,9 +120,8 @@ func referenceSnapshotFor(p *domain.Project) (*referenceSnapshot, error) {
 			out.Summary = truncateUTF8(sum, maxRefSummary)
 		}
 	} else if len(out.Screens) == 0 {
-		var compact bytes.Buffer
-		if json.Compact(&compact, []byte(p.Data)) == nil {
-			out.Summary = truncateUTF8(inlineImages.ReplaceAllString(compact.String(), "data:…"), maxRefSummary)
+		if sum := sanitizedProjectSummary(p.Data, p.Kind); sum != "" {
+			out.Summary = truncateUTF8(sum, maxRefSummary)
 		}
 	}
 	return out, nil
@@ -163,7 +162,7 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 		Name:    p.Name,
 		Kind:    p.Kind,
 		Stack:   p.StackID,
-		Shell:   truncateUTF8(inlineImages.ReplaceAllString(doc.UIUXShell, "data:…"), maxSnapshotHTML),
+		Shell:   truncateUTF8(redactSensitiveText(doc.UIUXShell), maxSnapshotHTML),
 		Screens: []screenSnapshot{},
 	}
 	var htmls []string
@@ -180,7 +179,7 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 			Route: truncateUTF8(el.Route, 300),
 			Shell: truncateUTF8(el.Shell, 20),
 		})
-		htmls = append(htmls, inlineImages.ReplaceAllString(el.HTML, "data:…"))
+		htmls = append(htmls, redactSensitiveText(el.HTML))
 	}
 	for i, n := range fairShares(htmls, maxSnapshotHTML) {
 		out.Screens[i].HTML = truncateUTF8(htmls[i], n)
@@ -192,9 +191,8 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 				return out, nil
 			}
 		}
-		var compact bytes.Buffer
-		if json.Compact(&compact, []byte(p.Data)) == nil {
-			out.Summary = truncateUTF8(inlineImages.ReplaceAllString(compact.String(), "data:…"), maxSnapshotSummary)
+		if sum := sanitizedProjectSummary(p.Data, p.Kind); sum != "" {
+			out.Summary = truncateUTF8(sum, maxSnapshotSummary)
 		}
 	}
 	return out, nil
@@ -251,7 +249,7 @@ func collectKeyScreenWidgets(ws []rawWidget, depth, maxWidgets int, out *[]compa
 					if cw.Props == nil {
 						cw.Props = map[string]string{}
 					}
-					cleanVal := inlineImages.ReplaceAllString(v, "data:…")
+					cleanVal := redactSensitiveText(v)
 					cw.Props[k] = truncateUTF8(cleanVal, 180)
 				}
 			}
@@ -292,7 +290,7 @@ type frontendSummaryDoc struct {
 	LayoutPatterns    []string         `json:"layoutPatterns,omitempty"`
 }
 
-func summarizeActionSteps(nodes []rawFlowNode, varNames map[string]string) []map[string]any {
+func summarizeActionSteps(nodes []rawFlowNode, varNames map[string]string, secretVarIDs map[string]bool) []map[string]any {
 	var steps []map[string]any
 	for _, n := range nodes {
 		if n.Type == "start" || n.Type == "end" {
@@ -312,13 +310,17 @@ func summarizeActionSteps(nodes []rawFlowNode, varNames map[string]string) []map
 				if a.Field != "" {
 					target += "." + a.Field
 				}
-				assigns = append(assigns, truncateUTF8(target+" = "+a.Value, 160))
+				val := redactSensitiveText(a.Value)
+				if secretVarIDs[a.VariableID] || ir.IsSecretEnvName(target) {
+					val = redactedSecretPlaceholder
+				}
+				assigns = append(assigns, truncateUTF8(target+" = "+val, 160))
 			}
 			step["assign"] = assigns
 		}
 		for _, k := range []string{"screenId", "condition", "message", "kind", "actionId"} {
 			if v := strings.TrimSpace(n.Props[k]); v != "" {
-				step[k] = truncateUTF8(v, 100)
+				step[k] = truncateUTF8(redactSensitiveText(v), 100)
 			}
 		}
 		steps = append(steps, step)
@@ -357,6 +359,7 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 			StorageKey     string            `json:"storageKey"`
 			FileName       string            `json:"fileName"`
 			URL            string            `json:"url"`
+			Visibility     string            `json:"visibility"`
 			Value          string            `json:"value"`
 			Shadcn         string            `json:"shadcn"`
 			Widget         string            `json:"widget"`
@@ -406,6 +409,7 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 	structNames := map[string]string{}
 	varNames := map[string]string{}
 	targetNames := map[string]string{}
+	secretVarIDs := map[string]bool{}
 	for _, el := range doc.Elements {
 		if el.ID != "" && el.Name != "" {
 			targetNames[el.ID] = el.Name
@@ -413,8 +417,19 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 		if el.Kind == "structure" && el.ID != "" {
 			structNames[el.ID] = el.Name
 		}
-		if (el.Kind == "clientVariable" || el.Kind == "sessionVariable") && el.ID != "" {
+		if (el.Kind == "clientVariable" || el.Kind == "sessionVariable" || el.Kind == "siteProperty") && el.ID != "" {
 			varNames[el.ID] = el.Name
+			if el.Kind == "siteProperty" {
+				if ir.NormalizeEnvVisibility(el.Visibility, el.Name, "frontend") != ir.EnvVisibilityPublic {
+					secretVarIDs[el.ID] = true
+				}
+			} else if strings.TrimSpace(el.Visibility) != "" {
+				if ir.NormalizeEnvVisibility(el.Visibility, el.Name, "frontend") != ir.EnvVisibilityPublic {
+					secretVarIDs[el.ID] = true
+				}
+			} else if ir.IsSecretEnvName(el.Name) {
+				secretVarIDs[el.ID] = true
+			}
 		}
 		for _, p := range el.Inputs {
 			if p.ID != "" {
@@ -454,7 +469,7 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 			if el.StorageKey != "" && pid != "" {
 				m["url"] = "/api/projects/" + url.PathEscape(pid) + "/assets/" + url.PathEscape(el.StorageKey)
 			} else if u := strings.TrimSpace(el.URL); u != "" {
-				m["url"] = u
+				m["url"] = redactSensitiveText(u)
 			}
 			assets = append(assets, m)
 		case "designTokens":
@@ -484,10 +499,22 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 				fields = append(fields, namedSummary{"name": a.Name, "type": formatParamType(a.DataType, a.RefStructureID, structNames)})
 			}
 			structures = append(structures, namedSummary{"name": el.Name, "fields": fields})
+		case "siteProperty":
+			vis, safeVal := redactSitePropertyValue(el.Name, el.Value, el.Visibility, "frontend")
+			m := namedSummary{
+				"kind":       el.Kind,
+				"name":       el.Name,
+				"type":       formatParamType(el.DataType, el.RefStructureID, structNames),
+				"visibility": string(vis),
+			}
+			if safeVal != "" {
+				m["value"] = truncateUTF8(safeVal, 3_000)
+			}
+			variables = append(variables, m)
 		case "clientVariable", "sessionVariable":
 			m := namedSummary{"kind": el.Kind, "name": el.Name, "type": formatParamType(el.DataType, el.RefStructureID, structNames)}
-			if val := strings.TrimSpace(el.Value); val != "" {
-				m["value"] = truncateUTF8(inlineImages.ReplaceAllString(val, "data:…"), 3_000)
+			if safeVal := redactVariableValue(el.Name, el.Value, el.Visibility, "frontend"); safeVal != "" {
+				m["value"] = truncateUTF8(safeVal, 3_000)
 			}
 			variables = append(variables, m)
 		case "clientAction":
@@ -502,7 +529,7 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 				}
 				m["inputs"] = ins
 			}
-			if steps := summarizeActionSteps(el.Nodes, varNames); len(steps) > 0 {
+			if steps := summarizeActionSteps(el.Nodes, varNames, secretVarIDs); len(steps) > 0 {
 				m["steps"] = steps
 			}
 			actions = append(actions, m)
@@ -588,8 +615,8 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 		Actions:           actions,
 		TestSuites:        testSuites,
 		Blocks:            blocks,
-		CSS:               truncateUTF8(strings.TrimSpace(inlineImages.ReplaceAllString(doc.PrototypeCSS, "data:…")), 4_000),
-		Script:            truncateUTF8(strings.TrimSpace(doc.MotionScript), 4_000),
+		CSS:               truncateUTF8(strings.TrimSpace(redactSensitiveText(doc.PrototypeCSS)), 4_000),
+		Script:            truncateUTF8(strings.TrimSpace(redactSensitiveText(doc.MotionScript)), 4_000),
 		ToolboxComponents: toolboxComponents,
 		LayoutPatterns:    layoutPatterns,
 	}
