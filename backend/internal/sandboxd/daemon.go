@@ -34,12 +34,18 @@ type Daemon struct {
 	conns      *Connections
 	toolchains *ToolchainStore
 	runtime    *RuntimeManager
+	runner     *RunnerClient
 	slots      chan struct{}
 }
 
 // SetToolchains attaches an optional on-demand language toolchain store to the sandbox daemon.
 func (d *Daemon) SetToolchains(ts *ToolchainStore) {
 	d.toolchains = ts
+}
+
+// SetRunner attaches an optional isolated runner client to delegate untrusted workloads.
+func (d *Daemon) SetRunner(rc *RunnerClient) {
+	d.runner = rc
 }
 
 func New(cfg Config, store *Store, conns *Connections) *Daemon {
@@ -344,6 +350,11 @@ func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if d.runner != nil {
+		d.runner.ForwardVerify(w, r, stack, req)
+		return
+	}
+
 	select {
 	case d.slots <- struct{}{}:
 		defer func() { <-d.slots }()
@@ -393,6 +404,11 @@ func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "test_failed", "message": ensureErr.Error()})
 			return
 		}
+	}
+
+	if d.runner != nil {
+		d.runner.ForwardTest(w, r, stack, req)
+		return
 	}
 
 	select {

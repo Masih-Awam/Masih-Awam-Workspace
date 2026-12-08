@@ -29,16 +29,17 @@ import (
 const maxRuntimeLogs = 200
 
 type managedProcess struct {
-	projectID string
-	stack     string
-	dir       string
-	port      int
-	startedAt time.Time
-	cmd       *exec.Cmd
-	running   bool
-	lastErr   string
-	logs      []string
-	done      chan struct{}
+	projectID  string
+	generation uint64
+	stack      string
+	dir        string
+	port       int
+	startedAt  time.Time
+	cmd        *exec.Cmd
+	running    bool
+	lastErr    string
+	logs       []string
+	done       chan struct{}
 }
 
 func (m *managedProcess) appendLog(line string) {
@@ -55,8 +56,9 @@ func (m *managedProcess) appendLog(line string) {
 
 // RuntimeManager supervises generated backend processes on random free ports inside the sandbox.
 type RuntimeManager struct {
-	mu    sync.Mutex
-	procs map[string]*managedProcess
+	mu      sync.Mutex
+	nextGen uint64
+	procs   map[string]*managedProcess
 }
 
 func NewRuntimeManager() *RuntimeManager {
@@ -172,19 +174,25 @@ func (rm *RuntimeManager) Stop(projectID string) toolchain.RuntimeStatus {
 	}
 	cmd := p.cmd
 	done := p.done
+	workDir := p.dir
 	rm.mu.Unlock()
 
-	_ = cmd.Process.Signal(syscall.SIGTERM)
+	pid := cmd.Process.Pid
+	_ = terminateProcessGroup(pid, syscall.SIGTERM)
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		_ = cmd.Process.Kill()
+		_ = terminateProcessGroup(pid, syscall.SIGKILL)
 		<-done
+	}
+
+	if workDir != "" {
+		_ = os.RemoveAll(workDir)
 	}
 
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	if cur := rm.procs[projectID]; cur != nil {
+	if cur := rm.procs[projectID]; cur != nil && cur.cmd == cmd {
 		cur.running = false
 	}
 	return rm.statusOfLocked(projectID, rm.procs[projectID])
@@ -205,11 +213,25 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 	// Stop existing process if running.
 	rm.Stop(projectID)
 
-	workDir := filepath.Join(os.TempDir(), "mawam-runtime", projectID)
-	_ = os.RemoveAll(workDir)
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
+	rm.mu.Lock()
+	rm.nextGen++
+	gen := rm.nextGen
+	rm.mu.Unlock()
+
+	baseRuntimeDir := filepath.Join(os.TempDir(), "mawam-runtime")
+	if err := os.MkdirAll(baseRuntimeDir, 0o700); err != nil {
 		return toolchain.RuntimeStatus{}, err
 	}
+	workDir, err := os.MkdirTemp(baseRuntimeDir, fmt.Sprintf("%s-g%d-", projectID, gen))
+	if err != nil {
+		return toolchain.RuntimeStatus{}, err
+	}
+	homeDir, tmpDir, err := prepareWorkloadDirs(workDir)
+	if err != nil {
+		_ = os.RemoveAll(workDir)
+		return toolchain.RuntimeStatus{}, err
+	}
+	lim := DefaultRuntimeLimits()
 
 	for _, f := range req.Files {
 		rel, err := cleanRelativePath(f.Path)
@@ -243,15 +265,18 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		}
 		cmd = exec.Command(nodeBin, "server.mjs")
 		cmd.Dir = workDir
-		cmd.Env = []string{
+		cmd.Env = buildWorkloadEnv([]string{
 			"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
-			"HOME=/tmp",
+			"HOME=" + homeDir,
+			"TMPDIR=" + tmpDir,
+			"TEMP=" + tmpDir,
+			"TMP=" + tmpDir,
 			"HOST=127.0.0.1",
 			"PORT=" + strconv.Itoa(port),
 			"BASE_PATH=/api/runtime/" + projectID,
 			"NODE_ENV=production",
-		}
-		return rm.launchProcess(projectID, stack, workDir, port, cmd)
+		}, nil, lim.MemoryMB)
+		return rm.launchProcess(projectID, gen, stack, workDir, port, cmd, lim)
 	}
 	if stack == "react" {
 		viteBin := filepath.Join(workDir, "node_modules", ".bin", "vite")
@@ -286,24 +311,20 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		}
 		cmd = exec.Command(nodeBin, "server.mjs")
 		cmd.Dir = workDir
-		envList := []string{
+		cmd.Env = buildWorkloadEnv([]string{
 			"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
-			"HOME=/tmp",
+			"HOME=" + homeDir,
+			"TMPDIR=" + tmpDir,
+			"TEMP=" + tmpDir,
+			"TMP=" + tmpDir,
 			"HOST=0.0.0.0",
 			"PORT=" + strconv.Itoa(port),
 			"BASE_PATH=",
 			"NODE_ENV=production",
-		}
-		for k, v := range req.Env {
-			if k == "" || k == "PORT" || k == "HOST" || k == "PATH" || k == "HOME" || k == "BASE_PATH" {
-				continue
-			}
-			envList = append(envList, k+"="+v)
-		}
-		cmd.Env = envList
+		}, req.Env, lim.MemoryMB)
 
 		// Use allocated port below
-		return rm.launchProcess(projectID, stack, workDir, port, cmd)
+		return rm.launchProcess(projectID, gen, stack, workDir, port, cmd, lim)
 	}
 
 	tscBin := filepath.Join(workDir, "node_modules", ".bin", "tsc")
@@ -333,24 +354,21 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 
 	cmd = exec.Command(nodeBin, "--env-file-if-exists=.env", "dist/server.js")
 	cmd.Dir = workDir
-	envList := []string{
+	cmd.Env = buildWorkloadEnv([]string{
 		"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME=/tmp",
+		"HOME=" + homeDir,
+		"TMPDIR=" + tmpDir,
+		"TEMP=" + tmpDir,
+		"TMP=" + tmpDir,
 		"HOST=127.0.0.1",
 		"PORT=" + strconv.Itoa(port),
 		"NODE_ENV=development",
-	}
-	for k, v := range req.Env {
-		if k == "" || k == "PORT" || k == "HOST" || k == "PATH" || k == "HOME" {
-			continue
-		}
-		envList = append(envList, k+"="+v)
-	}
-	cmd.Env = envList
-	return rm.launchProcess(projectID, stack, workDir, port, cmd)
+	}, req.Env, lim.MemoryMB)
+	return rm.launchProcess(projectID, gen, stack, workDir, port, cmd, lim)
 }
 
-func (rm *RuntimeManager) launchProcess(projectID, stack, workDir string, port int, cmd *exec.Cmd) (toolchain.RuntimeStatus, error) {
+func (rm *RuntimeManager) launchProcess(projectID string, gen uint64, stack, workDir string, port int, cmd *exec.Cmd, lim WorkloadLimits) (toolchain.RuntimeStatus, error) {
+	configureWorkloadCmd(cmd, false)
 
 	pr, pw := io.Pipe()
 	cmd.Stdout = pw
@@ -361,16 +379,18 @@ func (rm *RuntimeManager) launchProcess(projectID, stack, workDir string, port i
 		_ = pr.Close()
 		return toolchain.RuntimeStatus{}, err
 	}
+	_ = applyWorkloadRlimits(cmd.Process.Pid, lim)
 
 	proc := &managedProcess{
-		projectID: projectID,
-		stack:     stack,
-		dir:       workDir,
-		port:      port,
-		startedAt: time.Now().UTC(),
-		cmd:       cmd,
-		running:   true,
-		done:      make(chan struct{}),
+		projectID:  projectID,
+		generation: gen,
+		stack:      stack,
+		dir:        workDir,
+		port:       port,
+		startedAt:  time.Now().UTC(),
+		cmd:        cmd,
+		running:    true,
+		done:       make(chan struct{}),
 	}
 
 	rm.mu.Lock()
@@ -511,6 +531,10 @@ func (d *Daemon) handleStartRuntime(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if d.runner != nil {
+		d.runner.ForwardRuntimeStart(w, r, project, req)
+		return
+	}
 	st, err := d.runtime.Start(r.Context(), project, stackDir, req)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -520,32 +544,44 @@ func (d *Daemon) handleStartRuntime(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) handleStopRuntime(w http.ResponseWriter, r *http.Request) {
-	if d.runtime == nil {
-		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "runtime_not_configured"})
-		return
-	}
 	project := r.PathValue("project")
 	if !domain.ValidProjectID(project) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_project"})
+		return
+	}
+	if d.runner != nil {
+		d.runner.ForwardRuntimeStop(w, r, project)
+		return
+	}
+	if d.runtime == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "runtime_not_configured"})
 		return
 	}
 	writeJSON(w, http.StatusOK, d.runtime.Stop(project))
 }
 
 func (d *Daemon) handleStatusRuntime(w http.ResponseWriter, r *http.Request) {
-	if d.runtime == nil {
-		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "runtime_not_configured"})
-		return
-	}
 	project := r.PathValue("project")
 	if !domain.ValidProjectID(project) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_project"})
 		return
 	}
+	if d.runner != nil {
+		d.runner.ForwardRuntimeStatus(w, r, project)
+		return
+	}
+	if d.runtime == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "runtime_not_configured"})
+		return
+	}
 	writeJSON(w, http.StatusOK, d.runtime.Status(project))
 }
 
-func (d *Daemon) handleListRuntimeStatuses(w http.ResponseWriter, _ *http.Request) {
+func (d *Daemon) handleListRuntimeStatuses(w http.ResponseWriter, r *http.Request) {
+	if d.runner != nil {
+		d.runner.ForwardRuntimeListStatuses(w, r)
+		return
+	}
 	if d.runtime == nil {
 		writeJSON(w, http.StatusOK, []toolchain.RuntimeStatus{})
 		return
@@ -554,10 +590,6 @@ func (d *Daemon) handleListRuntimeStatuses(w http.ResponseWriter, _ *http.Reques
 }
 
 func (d *Daemon) handleProxyRuntime(w http.ResponseWriter, r *http.Request) {
-	if d.runtime == nil {
-		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "runtime_not_configured"})
-		return
-	}
 	project := r.PathValue("project")
 	if !domain.ValidProjectID(project) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_project"})
@@ -567,6 +599,14 @@ func (d *Daemon) handleProxyRuntime(w http.ResponseWriter, r *http.Request) {
 	tail := strings.TrimPrefix(r.URL.Path, prefix)
 	if tail == "" {
 		tail = "/"
+	}
+	if d.runner != nil {
+		d.runner.ProxyRuntime(w, r, project, tail)
+		return
+	}
+	if d.runtime == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "runtime_not_configured"})
+		return
 	}
 	d.runtime.Proxy(w, r, project, tail)
 }

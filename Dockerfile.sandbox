@@ -15,7 +15,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     go build -ldflags="-s -w" -o /out/connectors/mysql/connector ./cmd/connector-mysql && \
     go build -ldflags="-s -w" -o /out/connectors/mariadb/connector ./cmd/connector-mariadb
 # Empty folders the unprivileged user owns, so volumes mounted on them start out writable.
-RUN mkdir -p /out/state /out/data/projects /out/token
+RUN mkdir -p /out/state /out/toolchains/toolchains /out/data/projects /out/token /out/runner-token
 
 # Slim runtime with only ca-certificates + libatomic1 + tar + xz-utils so language toolchains (e.g. Node.js) can be
 # downloaded and installed on demand into /state/toolchains without bloating the base sandbox image.
@@ -26,11 +26,14 @@ RUN apt-get update && \
 COPY --from=build /out/sandbox /sandbox
 COPY --from=build /out/connectors /opt/connectors
 COPY --from=build --chown=65532:65532 /out/state /state
+COPY --from=build --chown=65532:65532 /out/toolchains /toolchains
 COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=build --chown=65532:65532 /out/token /run/sandbox
+COPY --from=build --chown=65532:65532 /out/runner-token /run/runner
 ENV SANDBOX_ADDR=:9000 \
     SANDBOX_BUNDLE_DIR=/opt/connectors \
     SANDBOX_STATE_DIR=/state \
+    SANDBOX_TOOLCHAINS_DIR=/toolchains \
     SANDBOX_TOKEN_FILE=/run/sandbox/token \
     PROJECT_DB_DIR=/data/projects \
     GOMEMLIMIT=64MiB

@@ -66,9 +66,38 @@ services:
       dockerfile: Dockerfile.sandbox
     image: ${SANDBOX_IMAGE:-ghcr.io/masih-awam/masih-awam-sandbox:latest}
     environment:
+      SANDBOX_ROLE: sandbox
+      SANDBOX_TOOLCHAINS_DIR: /toolchains
+      RUNNER_URL: http://runner:9001
+      RUNNER_TOKEN_FILE: /run/runner/token
       # Allow-list of external project database hosts a connector may dial (comma-separated).
       # Leave empty for SQLite-only, or set your external DB hosts in .env.
       PROJECT_DB_HOSTS: ${PROJECT_DB_HOSTS:-}
+    volumes:
+      - sandbox-state:/state
+      - sandbox-toolchains:/toolchains
+      - sandbox-data:/data
+      - sandbox-token:/run/sandbox
+      - runner-token:/run/runner
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    mem_limit: 512m
+    cpus: 1.0
+
+  runner:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    image: ${SANDBOX_IMAGE:-ghcr.io/masih-awam/masih-awam-sandbox:latest}
+    depends_on:
+      sandbox:
+        condition: service_healthy
+    environment:
+      SANDBOX_ROLE: runner
+      SANDBOX_ADDR: :9001
+      SANDBOX_TOKEN_FILE: /run/runner/token
+      SANDBOX_TOOLCHAINS_DIR: /toolchains
       # A published React app runs on a port of its own in this range, so it has its own origin.
       APP_PORT_MIN: ${APP_PORT_MIN:-9100}
       APP_PORT_MAX: ${APP_PORT_MAX:-9199}
@@ -76,9 +105,8 @@ services:
       # Local only by default. Anyone who can reach a port can open the app on it, and the app has no sign-in of the workspace.
       - "${APP_BIND_HOST:-0.0.0.0}:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}"
     volumes:
-      - sandbox-state:/state
-      - sandbox-data:/data
-      - sandbox-token:/run/sandbox
+      - sandbox-toolchains:/toolchains:ro
+      - runner-token:/run/runner:ro
     tmpfs:
       - /tmp:size=512m,mode=1777
     mem_limit: 2g
@@ -88,8 +116,10 @@ services:
 volumes:
   data:
   sandbox-state:
+  sandbox-toolchains:
   sandbox-data:
   sandbox-token:
+  runner-token:
 
 # secrets:
 #   admin_password:

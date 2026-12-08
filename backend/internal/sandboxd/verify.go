@@ -31,16 +31,30 @@ func cleanRelativePath(p string) (string, error) {
 
 func runToolStep(ctx context.Context, dir, runtimeBinDir, name, bin string, args ...string) toolchain.VerifyStep {
 	start := time.Now()
+	homeDir, tmpDir, dirErr := prepareWorkloadDirs(dir)
+	if dirErr != nil {
+		return toolchain.VerifyStep{Name: name, OK: false, Output: dirErr.Error()}
+	}
+	lim := DefaultBuildLimits()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
-	cmd.Env = []string{
+	cmd.Env = buildWorkloadEnv([]string{
 		"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME=/tmp",
-	}
+		"HOME=" + homeDir,
+		"TMPDIR=" + tmpDir,
+		"TEMP=" + tmpDir,
+		"TMP=" + tmpDir,
+	}, nil, lim.MemoryMB)
+	configureWorkloadCmd(cmd, true)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	err := cmd.Run()
+
+	var err error
+	if err = cmd.Start(); err == nil {
+		_ = applyWorkloadRlimits(cmd.Process.Pid, lim)
+		err = cmd.Wait()
+	}
 	elapsed := time.Since(start).Milliseconds()
 	text := strings.TrimSpace(out.String())
 	if len(text) > maxVerifyOutputBytes {
@@ -68,6 +82,9 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 		return toolchain.VerifyResult{}, err
 	}
 	defer os.RemoveAll(tmpDir)
+	if err := os.Chmod(tmpDir, 0o700); err != nil {
+		return toolchain.VerifyResult{}, err
+	}
 
 	cleanPaths := make([]string, len(files))
 	for i, f := range files {
@@ -170,6 +187,9 @@ func RunNodeJSTests(ctx context.Context, toolchainDir string, files []toolchain.
 		return toolchain.TestRunResult{}, err
 	}
 	defer os.RemoveAll(tmpDir)
+	if err := os.Chmod(tmpDir, 0o700); err != nil {
+		return toolchain.TestRunResult{}, err
+	}
 
 	for _, f := range files {
 		rel, err := cleanRelativePath(f.Path)

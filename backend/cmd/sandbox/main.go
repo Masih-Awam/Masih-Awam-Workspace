@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net"
@@ -25,7 +26,13 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
 		os.Exit(healthcheck())
 	}
-	if err := run(); err != nil {
+	roleFlag := flag.String("role", "", "sandbox role: sandbox or runner")
+	flag.Parse()
+	role := strings.TrimSpace(*roleFlag)
+	if role == "" {
+		role = env("SANDBOX_ROLE", "sandbox")
+	}
+	if err := run(role); err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)
 	}
@@ -38,54 +45,87 @@ func env(key, def string) string {
 	return def
 }
 
-func run() error {
+func run(role string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	token, err := loadToken()
+	toolchainsDir := env("SANDBOX_TOOLCHAINS_DIR", env("SANDBOX_STATE_DIR", "/state"))
+	tcStore, err := sandboxd.NewToolchainStore(toolchainsDir)
 	if err != nil {
 		return err
 	}
-	bundled, err := sandboxd.Scan(ctx, env("SANDBOX_BUNDLE_DIR", "/opt/connectors"))
-	if err != nil {
-		return err
+
+	var handler http.Handler
+	var defaultAddr string
+	switch role {
+	case "runner":
+		token, err := loadOrGenerateToken("SANDBOX_TOKEN", "SANDBOX_TOKEN_FILE", false)
+		if err != nil {
+			return err
+		}
+		rd := sandboxd.NewRunnerDaemon(token, tcStore, 4)
+		handler = rd.Handler()
+		defaultAddr = ":9001"
+		slog.Info("runner configured", "toolchains_dir", toolchainsDir)
+	case "sandbox":
+		token, err := loadOrGenerateToken("SANDBOX_TOKEN", "SANDBOX_TOKEN_FILE", true)
+		if err != nil {
+			return err
+		}
+		bundled, err := sandboxd.Scan(ctx, env("SANDBOX_BUNDLE_DIR", "/opt/connectors"))
+		if err != nil {
+			return err
+		}
+		store, err := sandboxd.NewStore(env("SANDBOX_STATE_DIR", "/state"), bundled)
+		if err != nil {
+			return err
+		}
+		conns, err := sandboxd.NewConnections(env("SANDBOX_STATE_DIR", "/state"))
+		if err != nil {
+			return err
+		}
+		// A connector sees only these two limits: which database servers it may dial and where SQLite files live.
+		connectorEnv := []string{
+			"PROJECT_DB_HOSTS=" + os.Getenv("PROJECT_DB_HOSTS"),
+			"PROJECT_DB_DIR=" + env("PROJECT_DB_DIR", "/data/projects"),
+		}
+		daemon := sandboxd.New(sandboxd.Config{Token: token, ConnectorEnv: connectorEnv}, store, conns)
+		daemon.SetToolchains(tcStore)
+		if runnerURL := strings.TrimSpace(os.Getenv("RUNNER_URL")); runnerURL != "" {
+			runnerToken, err := loadOrGenerateToken("RUNNER_TOKEN", "RUNNER_TOKEN_FILE", true)
+			if err != nil {
+				return err
+			}
+			rc, err := sandboxd.NewRunnerClient(runnerURL, runnerToken)
+			if err != nil {
+				return err
+			}
+			daemon.SetRunner(rc)
+			slog.Info("runner delegation enabled", "runner_url", runnerURL)
+		}
+		handler = daemon.Handler()
+		defaultAddr = ":9000"
+		names := make([]string, 0, len(bundled))
+		for engine, b := range bundled {
+			names = append(names, engine+" "+b.Version)
+		}
+		slog.Info("sandbox configured", "bundled", strings.Join(names, ", "))
+	default:
+		return fmt.Errorf("unknown SANDBOX_ROLE %q (expected sandbox or runner)", role)
 	}
-	store, err := sandboxd.NewStore(env("SANDBOX_STATE_DIR", "/state"), bundled)
-	if err != nil {
-		return err
-	}
-	conns, err := sandboxd.NewConnections(env("SANDBOX_STATE_DIR", "/state"))
-	if err != nil {
-		return err
-	}
-	// A connector sees only these two limits: which database servers it may dial and where SQLite files live.
-	connectorEnv := []string{
-		"PROJECT_DB_HOSTS=" + os.Getenv("PROJECT_DB_HOSTS"),
-		"PROJECT_DB_DIR=" + env("PROJECT_DB_DIR", "/data/projects"),
-	}
-	daemon := sandboxd.New(sandboxd.Config{Token: token, ConnectorEnv: connectorEnv}, store, conns)
-	tcStore, err := sandboxd.NewToolchainStore(env("SANDBOX_STATE_DIR", "/state"))
-	if err != nil {
-		return err
-	}
-	daemon.SetToolchains(tcStore)
 
 	srv := &http.Server{
-		Handler:           daemon.Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      10 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	}
-	ln, err := net.Listen("tcp", env("SANDBOX_ADDR", ":9000"))
+	ln, err := net.Listen("tcp", env("SANDBOX_ADDR", defaultAddr))
 	if err != nil {
 		return err
 	}
-	names := make([]string, 0, len(bundled))
-	for engine, b := range bundled {
-		names = append(names, engine+" "+b.Version)
-	}
-	slog.Info("sandbox listening", "addr", ln.Addr().String(), "bundled", strings.Join(names, ", "))
+	slog.Info("listening", "role", role, "addr", ln.Addr().String())
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
@@ -99,18 +139,18 @@ func run() error {
 	}
 }
 
-// loadToken reads the shared secret the app presents. SANDBOX_TOKEN_FILE names a file; when it does not exist yet
-// the sandbox creates it with a random value, so the app and the sandbox share a secret nobody had to invent.
-func loadToken() (string, error) {
-	if v := os.Getenv("SANDBOX_TOKEN"); v != "" {
+// loadOrGenerateToken reads a shared secret from directEnv or fileEnv; when allowGenerate is true and the file
+// does not exist yet, it creates a random 32-byte hex secret.
+func loadOrGenerateToken(directEnv, fileEnv string, allowGenerate bool) (string, error) {
+	if v := os.Getenv(directEnv); v != "" {
 		return checkToken(v)
 	}
-	path := os.Getenv("SANDBOX_TOKEN_FILE")
+	path := os.Getenv(fileEnv)
 	if path == "" {
-		return "", errors.New("set SANDBOX_TOKEN_FILE (or SANDBOX_TOKEN): the sandbox refuses to run without a token")
+		return "", fmt.Errorf("set %s (or %s): refusing to run without a token", fileEnv, directEnv)
 	}
 	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && allowGenerate {
 		raw := make([]byte, 32)
 		if _, err := rand.Read(raw); err != nil {
 			return "", err

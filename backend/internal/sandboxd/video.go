@@ -234,7 +234,22 @@ var allowedAudioExts = map[string]bool{
 }
 
 func (d *Daemon) handleRenderVideo(w http.ResponseWriter, r *http.Request) {
-	if !d.toolchains.IsInstalled("video") {
+	if d.toolchains == nil || !d.toolchains.IsInstalled("video") {
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": "toolchain_not_installed",
+			"stack": "video",
+		})
+		return
+	}
+	if d.runner != nil {
+		d.runner.ProxyVideoRender(w, r)
+		return
+	}
+	renderVideoHTTP(w, r, d.toolchains, d.slots)
+}
+
+func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *ToolchainStore, slots chan struct{}) {
+	if toolchains == nil || !toolchains.IsInstalled("video") {
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"error": "toolchain_not_installed",
 			"stack": "video",
@@ -315,8 +330,8 @@ func (d *Daemon) handleRenderVideo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	select {
-	case d.slots <- struct{}{}:
-		defer func() { <-d.slots }()
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
 	case <-r.Context().Done():
 		return
 	}
@@ -327,6 +342,11 @@ func (d *Daemon) handleRenderVideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer os.RemoveAll(jobDir)
+	homeDir, tmpDir, err := prepareWorkloadDirs(jobDir)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
 
 	manifest := make([]videoSceneManifestItem, 0, len(scenes))
 	for i, sc := range scenes {
@@ -375,19 +395,26 @@ func (d *Daemon) handleRenderVideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	nodeBin := filepath.Join(d.toolchains.stackDir("nodejs"), "runtime", "bin", "node")
-	videoRoot := d.toolchains.stackDir("video")
+	nodeBin := filepath.Join(toolchains.stackDir("nodejs"), "runtime", "bin", "node")
+	videoRoot := toolchains.stackDir("video")
 	sysrootDir := filepath.Join(videoRoot, "sysroot")
 
 	renderCtx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)
 	defer cancel()
 
+	lim := DefaultBuildLimits()
+	lim.CPUSeconds = 300
+	lim.MaxFSizeMB = 512
+
 	var outBuf bytes.Buffer
 	cmd := exec.CommandContext(renderCtx, nodeBin, scriptPath)
 	cmd.Dir = jobDir
 	cmd.Env = []string{
-		"PATH=" + filepath.Join(d.toolchains.stackDir("nodejs"), "runtime", "bin") + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME=" + filepath.Join(videoRoot, ".cache"),
+		"PATH=" + filepath.Join(toolchains.stackDir("nodejs"), "runtime", "bin") + ":/usr/local/bin:/usr/bin:/bin",
+		"HOME=" + homeDir,
+		"TMPDIR=" + tmpDir,
+		"TEMP=" + tmpDir,
+		"TMP=" + tmpDir,
 		"LD_LIBRARY_PATH=" + videoSysrootLDLibraryPath(sysrootDir),
 		"FONTCONFIG_PATH=" + filepath.Join(sysrootDir, "etc", "fonts"),
 		"VIDEO_TOOLCHAIN_DIR=" + videoRoot,
@@ -398,10 +425,16 @@ func (d *Daemon) handleRenderVideo(w http.ResponseWriter, r *http.Request) {
 		"VIDEO_FORMAT=" + format,
 		"AUDIO_PATH=" + audioPath,
 	}
+	configureWorkloadCmd(cmd, true)
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf
 
-	if err := cmd.Run(); err != nil {
+	var runErr error
+	if runErr = cmd.Start(); runErr == nil {
+		_ = applyWorkloadRlimits(cmd.Process.Pid, lim)
+		runErr = cmd.Wait()
+	}
+	if runErr != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{
 			"error":  "video_render_failed",
 			"detail": outBuf.String(),
