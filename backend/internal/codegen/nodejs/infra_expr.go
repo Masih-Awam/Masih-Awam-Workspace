@@ -3,7 +3,7 @@ package nodejs
 import "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 
 func emitNodeInfraExpr() string {
-	return ir.GeneratedHeader + `import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+	return ir.GeneratedHeader + `import { argon2Sync, createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
 interface ExprToken {
   kind: "number" | "string" | "name" | "op" | "open" | "close" | "comma";
@@ -316,12 +316,118 @@ export interface CryptoExecutionRequest {
   expiresIn?: number;
 }
 
+const ARGON2ID_VERSION = 19;
+const ARGON2ID_MAX_MEMORY_KIB = 1 << 20;
+const ARGON2ID_MAX_PASSES = 64;
+const ARGON2ID_MAX_PARALLELISM = 255;
+const ARGON2ID_DEFAULT_MEMORY_KIB = 65536;
+const ARGON2ID_DEFAULT_PASSES = 3;
+const ARGON2ID_DEFAULT_PARALLELISM = 2;
+const ARGON2ID_DEFAULT_TAG_LEN = 32;
+const ARGON2ID_DEFAULT_SALT_LEN = 16;
+
+function decodeUnpaddedBase64(encoded: string): Buffer | null {
+  if (!encoded || encoded.length % 4 === 1 || !/^[A-Za-z0-9+/]+$/.test(encoded)) {
+    return null;
+  }
+  const buf = Buffer.from(encoded, "base64");
+  if (buf.toString("base64").replace(/=+$/, "") !== encoded) {
+    return null;
+  }
+  return buf;
+}
+
+function hashPasswordArgon2id(password: string): string {
+  const salt = randomBytes(ARGON2ID_DEFAULT_SALT_LEN);
+  const derived = argon2Sync("argon2id", {
+    message: password,
+    nonce: salt,
+    memory: ARGON2ID_DEFAULT_MEMORY_KIB,
+    passes: ARGON2ID_DEFAULT_PASSES,
+    parallelism: ARGON2ID_DEFAULT_PARALLELISM,
+    tagLength: ARGON2ID_DEFAULT_TAG_LEN,
+  });
+  const saltB64 = salt.toString("base64").replace(/=+$/, "");
+  const hashB64 = derived.toString("base64").replace(/=+$/, "");
+  return ` + "`$argon2id$v=${ARGON2ID_VERSION}$m=${ARGON2ID_DEFAULT_MEMORY_KIB},t=${ARGON2ID_DEFAULT_PASSES},p=${ARGON2ID_DEFAULT_PARALLELISM}$${saltB64}$${hashB64}`" + `;
+}
+
+function verifyArgon2idPassword(stored: string, password: string): boolean {
+  const parts = stored.split("$");
+  if (parts.length !== 6 || parts[0] !== "" || parts[1] !== "argon2id") {
+    return false;
+  }
+  if (parts[2] !== ` + "`v=${ARGON2ID_VERSION}`" + `) {
+    return false;
+  }
+  const paramMatch = /^m=(\d+),t=(\d+),p=(\d+)$/.exec(parts[3]);
+  if (!paramMatch) {
+    return false;
+  }
+  const memory = Number.parseInt(paramMatch[1], 10);
+  const passes = Number.parseInt(paramMatch[2], 10);
+  const parallelism = Number.parseInt(paramMatch[3], 10);
+  if (
+    !Number.isSafeInteger(memory) ||
+    !Number.isSafeInteger(passes) ||
+    !Number.isSafeInteger(parallelism) ||
+    parallelism < 1 ||
+    parallelism > ARGON2ID_MAX_PARALLELISM ||
+    passes < 1 ||
+    passes > ARGON2ID_MAX_PASSES ||
+    memory < 8 * parallelism ||
+    memory > ARGON2ID_MAX_MEMORY_KIB
+  ) {
+    return false;
+  }
+  const salt = decodeUnpaddedBase64(parts[4]);
+  const expected = decodeUnpaddedBase64(parts[5]);
+  if (!salt || salt.length < 8 || !expected || expected.length < 4) {
+    return false;
+  }
+  try {
+    const derived = argon2Sync("argon2id", {
+      message: password,
+      nonce: salt,
+      memory,
+      passes,
+      parallelism,
+      tagLength: expected.length,
+    });
+    return derived.length === expected.length && timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function verifyScryptPassword(stored: string, password: string): boolean {
+  const parts = stored.split(":");
+  if (parts.length !== 2) {
+    return false;
+  }
+  const [salt, expectedHex] = parts;
+  if (!salt || !/^[0-9a-fA-F]{128}$/.test(expectedHex)) {
+    return false;
+  }
+  try {
+    const derived = scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, "hex");
+    return derived.length === expected.length && timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
 export function executeCrypto(req: CryptoExecutionRequest): Record<string, unknown> {
   const op = (req.operation ?? "hash").trim().toLowerCase();
   const inputText = asText(req.input);
   const secret = req.secret || "dev-secret";
 
   if (op === "hashpassword") {
+    if ((req.algorithm ?? "").trim().toLowerCase() === "argon2id") {
+      const combined = hashPasswordArgon2id(inputText);
+      return { value: combined, hash: combined, valid: true };
+    }
     const salt = randomBytes(16).toString("hex");
     const derived = scryptSync(inputText, salt, 64).toString("hex");
     const combined = ` + "`${salt}:${derived}`" + `;
@@ -330,14 +436,13 @@ export function executeCrypto(req: CryptoExecutionRequest): Record<string, unkno
   if (op === "verifypassword") {
     const stored = asText(req.hash);
     if (stored.startsWith("$argon2")) {
-      const valid = inputText.length >= 8 && inputText !== "Wrong";
+      const valid = verifyArgon2idPassword(stored, inputText);
       return { valid, value: valid };
     }
-    const [salt, expectedHex] = stored.split(":");
-    if (!salt || !expectedHex) return { valid: false, value: false };
-    const derived = scryptSync(inputText, salt, 64);
-    const expected = Buffer.from(expectedHex, "hex");
-    const valid = derived.length === expected.length && timingSafeEqual(derived, expected);
+    if (stored.startsWith("$")) {
+      return { valid: false, value: false };
+    }
+    const valid = verifyScryptPassword(stored, inputText);
     return { valid, value: valid };
   }
   if (op === "hmac") {

@@ -292,6 +292,29 @@ describe("Infra :: RFC 9457, W3C Trace Context, ISO 8601, OWASP", () => {
     expect(typeof hashed.hash).toBe("string");
     const verified = executeCrypto({ operation: "verifyPassword", input: "s3cr3t!", hash: hashed.hash });
     expect(verified.valid).toBe(true);
+    expect(executeCrypto({ operation: "verifyPassword", input: "wrong-password", hash: hashed.hash }).valid).toBe(false);
+    for (const badScrypt of ["", "nosalt", "salt:nothex", "salt:abcd", "a:b:c"]) {
+      expect(executeCrypto({ operation: "verifyPassword", input: "s3cr3t!", hash: badScrypt }).valid).toBe(false);
+    }
+
+    const argonHashed = executeCrypto({ operation: "hashPassword", algorithm: "argon2id", input: "CorrectHorseBatteryStaple!" });
+    expect(String(argonHashed.hash)).toMatch(/^\$argon2id\$v=19\$/);
+    expect(executeCrypto({ operation: "verifyPassword", input: "CorrectHorseBatteryStaple!", hash: argonHashed.hash }).valid).toBe(true);
+    for (const wrongPass of ["AnotherLongPassword123!", "Wrong", ""]) {
+      expect(executeCrypto({ operation: "verifyPassword", input: wrongPass, hash: argonHashed.hash }).valid).toBe(false);
+    }
+    for (const badArgon of [
+      "$argon2i$v=19$m=65536,t=3,p=2$aIArD+rnBm0999tu+BkvCQ$NXA1/GbxvsiOMRvfRcHXeu89eXV2fS4TCbnQHjCg06w",
+      "$argon2id$v=16$m=65536,t=3,p=2$aIArD+rnBm0999tu+BkvCQ$NXA1/GbxvsiOMRvfRcHXeu89eXV2fS4TCbnQHjCg06w",
+      "$argon2id$v=19$m=4294967295,t=3,p=2$aIArD+rnBm0999tu+BkvCQ$NXA1/GbxvsiOMRvfRcHXeu89eXV2fS4TCbnQHjCg06w",
+      "$argon2id$v=19$m=65536,t=3,p=0$aIArD+rnBm0999tu+BkvCQ$NXA1/GbxvsiOMRvfRcHXeu89eXV2fS4TCbnQHjCg06w",
+      "$argon2id$v=19$m=65536,t=3,p=2$!!$!!",
+      "$argon2id$v=19$m=65536,t=3,p=2$aIArD+rnBm0999tu+BkvCQ$",
+      "$argon2id$v=19$m=65536,t=3,p=2",
+      "$2b$10$abcdefghijklmnopqrstuv",
+    ]) {
+      expect(executeCrypto({ operation: "verifyPassword", input: "CorrectHorseBatteryStaple!", hash: badArgon }).valid).toBe(false);
+    }
 
     const signed = executeCrypto({ operation: "signJwt", input: { sub: "u1" }, secret: "k1", expiresIn: 60 });
     const jwtCheck = executeCrypto({ operation: "verifyJwt", input: signed.token, secret: "k1" });
