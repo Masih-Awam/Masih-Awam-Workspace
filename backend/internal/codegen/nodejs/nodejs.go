@@ -11,6 +11,9 @@ func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 	if err := ValidateProtectedRoutes(proj); err != nil {
 		return nil, err
 	}
+	if _, err := ResolveProjectJWTKeyPolicies(proj); err != nil {
+		return nil, err
+	}
 	var all []toolchain.File
 	all = append(all, emitNodeData(proj)...)
 	all = append(all, emitNodeStructures(proj)...)

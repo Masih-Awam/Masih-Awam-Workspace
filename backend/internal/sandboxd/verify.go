@@ -45,10 +45,11 @@ func runToolStep(ctx context.Context, dir, runtimeBinDir, name, bin string, args
 		"TEMP=" + tmpDir,
 		"TMP=" + tmpDir,
 	}, nil, lim.MemoryMB)
-	configureWorkloadCmd(cmd, true)
-	if err := wrapCmdWithPreExecLimits(cmd, lim); err != nil {
-		return toolchain.VerifyStep{Name: name, OK: false, Output: err.Error()}
+	releaseUID, isoErr := prepareIsolatedWorkload("build:"+filepath.Base(dir), dir, cmd, lim, true)
+	if isoErr != nil {
+		return toolchain.VerifyStep{Name: name, OK: false, Output: isoErr.Error()}
 	}
+	defer releaseUID()
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out

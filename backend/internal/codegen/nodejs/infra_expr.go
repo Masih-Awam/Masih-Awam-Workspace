@@ -1,8 +1,31 @@
 package nodejs
 
-import "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
+import (
+	"encoding/json"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
+)
 
 func emitNodeInfraExpr() string {
+	return emitNodeInfraExprWithPolicies(nil)
+}
+
+func emitNodeInfraExprForProject(proj ir.IRProject) string {
+	policies, err := ResolveProjectJWTKeyPolicies(proj)
+	if err != nil {
+		policies = nil
+	}
+	return emitNodeInfraExprWithPolicies(policies)
+}
+
+func emitNodeInfraExprWithPolicies(policies map[string]string) string {
+	if policies == nil {
+		policies = map[string]string{}
+	}
+	policyJSON, err := json.Marshal(policies)
+	if err != nil {
+		policyJSON = []byte("{}")
+	}
 	return ir.GeneratedHeader + `import { argon2Sync, createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
 interface ExprToken {
@@ -309,6 +332,7 @@ export function evalStudioExpr(source: string, scope: Record<string, unknown>): 
 
 export interface CryptoExecutionRequest {
   operation: string;
+  keyId?: string;
   algorithm?: string;
   algorithms?: string[];
   input?: unknown;
@@ -495,6 +519,7 @@ function verifyScryptPassword(stored: string, password: string): boolean {
   }
 }
 
+const JWT_KEY_POLICIES: Record<string, string> = ` + string(policyJSON) + `;
 const ALLOWED_JWT_ALGORITHMS = new Set(["HS256", "HS384", "HS512"]);
 const JWT_MIN_SECRET_BYTES: Record<string, number> = {
   HS256: 32,
@@ -569,6 +594,22 @@ function resolvePinnedJwtAlgorithm(req: CryptoExecutionRequest): string | null {
   return single ?? resolveJwtAlgorithm(req.algorithm);
 }
 
+// resolveKeyPinnedJwtAlgorithm binds each configured keyId to its single project-wide
+// algorithm (RFC 8725 §3.1) for both signing and verification.
+function resolveKeyPinnedJwtAlgorithm(req: CryptoExecutionRequest): string | null {
+  const alg = resolvePinnedJwtAlgorithm(req);
+  if (!alg) {
+    return null;
+  }
+  if (typeof req.keyId === "string" && req.keyId.trim().length > 0) {
+    const pinned = JWT_KEY_POLICIES[req.keyId.trim()];
+    if (pinned && pinned !== alg) {
+      return null;
+    }
+  }
+  return alg;
+}
+
 export async function executeCrypto(req: CryptoExecutionRequest): Promise<Record<string, unknown>> {
   const op = (req.operation ?? "hash").trim().toLowerCase();
   const inputText = asText(req.input);
@@ -622,7 +663,7 @@ export async function executeCrypto(req: CryptoExecutionRequest): Promise<Record
     if (!secret) {
       throw new Error("JWT signing secret is required.");
     }
-    const alg = resolveJwtAlgorithm(req.algorithm);
+    const alg = resolveKeyPinnedJwtAlgorithm(req);
     if (!alg) {
       throw new Error("Unsupported JWT signing algorithm.");
     }
@@ -677,7 +718,7 @@ export async function executeCrypto(req: CryptoExecutionRequest): Promise<Record
     ) {
       return { valid: false, payload: null };
     }
-    const alg = resolvePinnedJwtAlgorithm(req);
+    const alg = resolveKeyPinnedJwtAlgorithm(req);
     if (!alg) {
       return { valid: false, payload: null };
     }

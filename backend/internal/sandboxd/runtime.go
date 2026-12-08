@@ -40,6 +40,7 @@ type managedProcess struct {
 	lastErr    string
 	logs       []string
 	done       chan struct{}
+	releaseUID func()
 }
 
 func (m *managedProcess) appendLog(line string) {
@@ -260,11 +261,20 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 	rm.mu.Unlock()
 
 	baseRuntimeDir := filepath.Join(os.TempDir(), "mawam-runtime")
-	if err := os.MkdirAll(baseRuntimeDir, 0o700); err != nil {
+	// 0711 allows isolated workload UIDs to traverse to their own 0700 workDir while
+	// preventing directory listing (enumeration) of sibling projects' runtime folders.
+	if err := os.MkdirAll(baseRuntimeDir, 0o711); err != nil {
+		return toolchain.RuntimeStatus{}, err
+	}
+	if err := os.Chmod(baseRuntimeDir, 0o711); err != nil {
 		return toolchain.RuntimeStatus{}, err
 	}
 	workDir, err := os.MkdirTemp(baseRuntimeDir, fmt.Sprintf("%s-g%d-", projectID, gen))
 	if err != nil {
+		return toolchain.RuntimeStatus{}, err
+	}
+	if err := os.Chmod(workDir, 0o700); err != nil {
+		_ = os.RemoveAll(workDir)
 		return toolchain.RuntimeStatus{}, err
 	}
 	homeDir, tmpDir, err := prepareWorkloadDirs(workDir)
@@ -418,12 +428,9 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 		_ = os.RemoveAll(workDir)
 		return toolchain.RuntimeStatus{}, err
 	}
-	configureWorkloadCmd(cmd, false)
-	if err := applyProjectIsolation(projectID, workDir, cmd); err != nil {
-		return toolchain.RuntimeStatus{}, fmt.Errorf("workload UID isolation failed: %w", err)
-	}
-	if err := wrapCmdWithPreExecLimits(cmd, lim); err != nil {
-		return toolchain.RuntimeStatus{}, fmt.Errorf("workload pre-exec limits failed: %w", err)
+	releaseUID, err := prepareIsolatedWorkload("runtime:"+projectID, workDir, cmd, lim, false)
+	if err != nil {
+		return toolchain.RuntimeStatus{}, err
 	}
 
 	pr, pw := io.Pipe()
@@ -431,6 +438,7 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 	cmd.Stderr = pw
 
 	if err := cmd.Start(); err != nil {
+		releaseUID()
 		_ = pw.Close()
 		_ = pr.Close()
 		return toolchain.RuntimeStatus{}, err
@@ -446,6 +454,7 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 		cmd:        cmd,
 		running:    true,
 		done:       make(chan struct{}),
+		releaseUID: releaseUID,
 	}
 
 	rm.mu.Lock()
@@ -468,6 +477,9 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 	// Monitor exit
 	go func() {
 		waitErr := cmd.Wait()
+		if proc.releaseUID != nil {
+			proc.releaseUID()
+		}
 		_ = pw.Close()
 		rm.mu.Lock()
 		proc.running = false

@@ -193,10 +193,10 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Post("/api/projects/:project/runtime/stop", s.sameOriginJSON, projectLimit, s.stopRuntime)
 	app.Get("/api/projects/:project/runtime/status", s.getRuntimeStatus)
 	app.Get("/api/runtime/statuses", s.listRuntimeStatuses)
-	app.Get("/api/runtime/_preview-shell", s.servePreviewShell)
+	app.Get("/api/runtime/_preview-shell", previewShellIsolationMiddleware, s.servePreviewShell)
 	app.Post("/api/projects/:project/screens/:screenId/render-video", s.sameOriginJSON, projectLimit, s.renderScreenVideo)
-	app.All("/api/runtime/:project", s.proxyRuntime)
-	app.All("/api/runtime/:project/*", s.proxyRuntime)
+	app.All("/api/runtime/:project", runtimeIsolationMiddleware, s.proxyRuntime)
+	app.All("/api/runtime/:project/*", runtimeIsolationMiddleware, s.proxyRuntime)
 	app.Post("/api/projects/:project/tests/run", s.sameOriginJSON, projectLimit, s.runGeneratedTests)
 	app.Post("/api/projects/:project/migrations/:migration/rollback", s.sameOriginJSON, projectLimit, s.rollbackMigration)
 	app.Put("/api/projects/:project/connection", s.sameOriginJSON, s.saveConnection)
@@ -233,6 +233,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 var apiPrefixes = []string{"/oidc", "/api", "/.well-known", "/healthz"}
 
 func isAPIPath(p string) bool {
+	p = strings.ToLower(p)
 	for _, prefix := range apiPrefixes {
 		if p == prefix || strings.HasPrefix(p, prefix+"/") {
 			return true
@@ -323,6 +324,30 @@ const (
 		"frame-src data: blob: https:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
 )
 
+func applyPreviewShellIsolation(c *fiber.Ctx) {
+	c.Set("X-Frame-Options", "SAMEORIGIN")
+	c.Set("Content-Security-Policy", previewShellCSP)
+	c.Set("Cache-Control", "no-store")
+	c.Set("Pragma", "no-cache")
+}
+
+func applyRuntimeIsolation(c *fiber.Ctx) {
+	c.Set("X-Frame-Options", "SAMEORIGIN")
+	c.Set("Content-Security-Policy", runtimeCSP)
+	c.Set("Cache-Control", "no-store")
+	c.Set("Pragma", "no-cache")
+}
+
+func previewShellIsolationMiddleware(c *fiber.Ctx) error {
+	applyPreviewShellIsolation(c)
+	return c.Next()
+}
+
+func runtimeIsolationMiddleware(c *fiber.Ctx) error {
+	applyRuntimeIsolation(c)
+	return c.Next()
+}
+
 func securityHeaders(secure bool) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		c.Set("X-Content-Type-Options", "nosniff")
@@ -331,17 +356,13 @@ func securityHeaders(secure bool) fiber.Handler {
 		if secure {
 			c.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
-		if c.Path() == "/api/runtime/_preview-shell" {
-			c.Set("X-Frame-Options", "SAMEORIGIN")
-			c.Set("Content-Security-Policy", previewShellCSP)
-			c.Set("Cache-Control", "no-store")
-			c.Set("Pragma", "no-cache")
-		} else if strings.HasPrefix(c.Path(), "/api/runtime/") {
-			c.Set("X-Frame-Options", "SAMEORIGIN")
-			c.Set("Content-Security-Policy", runtimeCSP)
-			c.Set("Cache-Control", "no-store")
-			c.Set("Pragma", "no-cache")
-		} else if isAPIPath(c.Path()) {
+		// Canonicalize path to lowercase to match Fiber's default case-insensitive router.
+		path := strings.ToLower(c.Path())
+		if path == "/api/runtime/_preview-shell" {
+			applyPreviewShellIsolation(c)
+		} else if strings.HasPrefix(path, "/api/runtime/") && path != "/api/runtime/statuses" {
+			applyRuntimeIsolation(c)
+		} else if isAPIPath(path) {
 			c.Set("X-Frame-Options", "DENY")
 			c.Set("Content-Security-Policy", idpCSP)
 			c.Set("Cache-Control", "no-store")

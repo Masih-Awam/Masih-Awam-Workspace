@@ -182,6 +182,10 @@ func TestOpaqueSyntheticCanariesAcrossAllRetainedFields(t *testing.T) {
 		"CANARY_NODE_PROP_4a5b",
 		"CANARY_ATTR_DEFAULT_7e8f",
 		"CANARY_INPUT_DEFAULT_9a1b",
+		"CANARY_WIDGET_URL_3c4d",
+		"CANARY_WIDGET_BINDING_5e6f",
+		"CANARY_SQL_LITERAL_7a8b",
+		"CANARY_FLOW_LOCAL_ASSIGN_9c0d",
 	}
 
 	backendDoc := `{
@@ -189,8 +193,10 @@ func TestOpaqueSyntheticCanariesAcrossAllRetainedFields(t *testing.T) {
 			{"id":"sp-unclass","kind":"siteProperty","name":"BenignEndpointFlag","dataType":"text","value":"CANARY_UNCLASSIFIED_PROP_2b3c"},
 			{"id":"sv-unclass","kind":"serverVariable","name":"BenignCacheMode","dataType":"text","value":"CANARY_UNCLASSIFIED_VAR_9e0f"},
 			{"id":"ent-1","kind":"entity","name":"Orders","attributes":[{"id":"a1","name":"Code","dataType":"text","defaultValue":"CANARY_ATTR_DEFAULT_7e8f"}]},
-			{"id":"act-1","kind":"serverAction","name":"CallWebhook","inputs":[{"id":"i1","name":"Label","dataType":"text","defaultValue":"CANARY_INPUT_DEFAULT_9a1b"}],"nodes":[
-				{"id":"n1","type":"externalCall","name":"FetchExt","props":{"url":"https://api.partner.test/v1/hook?api_key=CANARY_URL_QUERY_6c7d","customHeaders":"CANARY_NODE_PROP_4a5b"}}
+			{"id":"q-1","kind":"query","name":"FindOrder","sql":"SELECT id, status FROM orders WHERE api_key = 'CANARY_SQL_LITERAL_7a8b' AND id = $1"},
+			{"id":"act-1","kind":"serverAction","name":"CallWebhook","inputs":[{"id":"i1","name":"Label","dataType":"text","defaultValue":"CANARY_INPUT_DEFAULT_9a1b"}],"locals":[{"id":"loc-1","name":"localNote","dataType":"text"}],"nodes":[
+				{"id":"n1","type":"externalCall","name":"FetchExt","props":{"url":"https://api.partner.test/v1/hook?api_key=CANARY_URL_QUERY_6c7d","customHeaders":"CANARY_NODE_PROP_4a5b"}},
+				{"id":"n2","type":"assign","name":"SetLocal","assignments":[{"variableId":"loc-1","field":"note","value":"\"CANARY_FLOW_LOCAL_ASSIGN_9c0d\""},{"variableId":"loc-2","field":"orderRef","value":"inputs.orderId"}]}
 			]},
 			{"id":"svc-1","kind":"exposedService","name":"PartnerSvc","address":"https://svc.partner.test/api?token=CANARY_ADDR_7f9a","url":"https://docs.partner.test/spec?secret=CANARY_URL_QUERY_6c7d"}
 		]
@@ -201,7 +207,9 @@ func TestOpaqueSyntheticCanariesAcrossAllRetainedFields(t *testing.T) {
 			{"id":"dt-1","kind":"designTokens","name":"Tokens","colors":{"primary":"#0016ec","opaque":"CANARY_COLOR_3d4e"},"fonts":{"sans":"Inter, sans-serif","evil":"url(https://evil.test/CANARY_FONT_5f6a)"},"radius":"CANARY_RADIUS_1c2d"},
 			{"id":"as-1","kind":"asset","name":"Logo","assetKind":"image","url":"https://cdn.partner.test/logo.png?sig=CANARY_URL_QUERY_6c7d"},
 			{"id":"bl-1","kind":"block","name":"HeaderBlock","handlers":{"onInit":"act-1","onEvil":"CANARY_HANDLER_8b2c with spaces"}},
-			{"id":"sc-1","kind":"screen","name":"Home","route":"/","handlers":{"onReady":"CANARY_HANDLER_8b2c with spaces"},"widgets":[]},
+			{"id":"sc-1","kind":"screen","name":"Home","route":"/","handlers":{"onReady":"CANARY_HANDLER_8b2c with spaces"},"widgets":[
+				{"id":"w-img","type":"image","name":"HeroImg","props":{"src":"https://cdn.partner.test/img.png?token=CANARY_WIDGET_URL_3c4d","href":"https://app.partner.test/cb?secret=CANARY_WIDGET_URL_3c4d","in:apiKey":"CANARY_WIDGET_BINDING_5e6f","in:title":"\"CANARY_WIDGET_BINDING_5e6f\"","in:subtitle":"state.user.name"}}
+			]},
 			{"id":"cv-unclass","kind":"clientVariable","name":"OpaqueFlag","dataType":"text","value":"CANARY_UNCLASSIFIED_VAR_9e0f"}
 		]
 	}`
@@ -240,8 +248,19 @@ func TestOpaqueSyntheticCanariesAcrossAllRetainedFields(t *testing.T) {
 			t.Fatalf("opaque canary %q leaked in active frontend + ref backend:\n%s", c, s2)
 		}
 	}
-	// Valid structural metadata & safe tokens must still be preserved.
-	for _, want := range []string{"#0016ec", "Inter, sans-serif", "https://api.partner.test/v1/hook", "https://svc.partner.test/api", "https://cdn.partner.test/logo.png"} {
+	// Valid structural metadata & safe tokens/references must still be preserved.
+	for _, want := range []string{
+		"#0016ec",
+		"Inter, sans-serif",
+		"https://api.partner.test/v1/hook",
+		"https://svc.partner.test/api",
+		"https://cdn.partner.test/logo.png",
+		"https://cdn.partner.test/img.png",
+		"https://app.partner.test/cb",
+		"state.user.name",
+		"inputs.orderId",
+		"$1",
+	} {
 		if !strings.Contains(s1, want) && !strings.Contains(s2, want) {
 			t.Fatalf("expected sanitized safe value %q to be preserved", want)
 		}

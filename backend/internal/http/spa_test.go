@@ -160,6 +160,52 @@ func TestRuntimePreviewShellAndIsolatedCSP(t *testing.T) {
 	}
 }
 
+func TestRuntimeRouteCaseVariantsAndJSONAPIPolicy(t *testing.T) {
+	e := newSPAEnv(t)
+
+	for _, previewPath := range []string{
+		"/API/RUNTIME/_PREVIEW-SHELL",
+		"/Api/Runtime/_Preview-Shell",
+	} {
+		r := e.do("GET", previewPath, nil, nil)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", previewPath, r.StatusCode)
+		}
+		csp := r.Header.Get("Content-Security-Policy")
+		if !strings.Contains(csp, "sandbox allow-scripts") || !strings.Contains(csp, "form-action 'none'") {
+			t.Errorf("%s missing sandbox CSP, got %q", previewPath, csp)
+		}
+		if xfo := r.Header.Get("X-Frame-Options"); xfo != "SAMEORIGIN" {
+			t.Errorf("%s X-Frame-Options = %q, want SAMEORIGIN", previewPath, xfo)
+		}
+	}
+
+	for _, rtPath := range []string{
+		"/API/RUNTIME/test-proj",
+		"/Api/Runtime/test-proj/index.html",
+	} {
+		r := e.do("GET", rtPath, nil, nil)
+		csp := r.Header.Get("Content-Security-Policy")
+		if !strings.Contains(csp, "sandbox allow-scripts") || !strings.Contains(csp, "form-action 'none'") {
+			t.Errorf("%s missing sandbox CSP, got %q", rtPath, csp)
+		}
+		if xfo := r.Header.Get("X-Frame-Options"); xfo != "SAMEORIGIN" {
+			t.Errorf("%s X-Frame-Options = %q, want SAMEORIGIN", rtPath, xfo)
+		}
+	}
+
+	// JSON API endpoints (including /api/runtime/statuses) must keep DENY + API CSP.
+	for _, apiPath := range []string{"/api/runtime/statuses", "/API/RUNTIME/STATUSES", "/api/me"} {
+		r := e.do("GET", apiPath, nil, nil)
+		if xfo := r.Header.Get("X-Frame-Options"); xfo != "DENY" {
+			t.Errorf("%s X-Frame-Options = %q, want DENY", apiPath, xfo)
+		}
+		if csp := r.Header.Get("Content-Security-Policy"); strings.Contains(csp, "sandbox") {
+			t.Errorf("%s JSON API route must not get sandbox CSP, got %q", apiPath, csp)
+		}
+	}
+}
+
 func TestMissingWebDirServesAPIOnly(t *testing.T) {
 	e := newEnv(t, httpapi.Options{WebDir: filepath.Join(t.TempDir(), "not-built")})
 	if r := e.do("GET", "/projects", nil, nil); r.StatusCode != http.StatusNotFound {

@@ -5,24 +5,72 @@ package sandboxd
 import (
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
 )
 
 const (
-	rlimitNoFile = syscall.RLIMIT_NOFILE
-	rlimitNProc  = 6 // Linux RLIMIT_NPROC
+	rlimitNoFile    = syscall.RLIMIT_NOFILE
+	rlimitNProc     = 6 // Linux RLIMIT_NPROC
 	workloadUIDBase = 60000
-	workloadUIDSpan = 1000
+	workloadUIDSpan = 5000
 )
+
+// workloadUIDPool tracks active per-workload UIDs so concurrent workloads never collide
+// onto the same unprivileged UID.
+type workloadUIDPool struct {
+	mu    sync.Mutex
+	base  uint32
+	span  uint32
+	next  uint32
+	inUse map[uint32]string
+}
+
+func newWorkloadUIDPool(base, span uint32) *workloadUIDPool {
+	return &workloadUIDPool{
+		base:  base,
+		span:  span,
+		inUse: make(map[uint32]string),
+	}
+}
+
+var defaultWorkloadUIDPool = newWorkloadUIDPool(workloadUIDBase, workloadUIDSpan)
+
+// allocate reserves an unused UID from the pool and returns an idempotent release function.
+// Fails closed if every slot in the pool is currently occupied.
+func (p *workloadUIDPool) allocate(workloadKey string) (uint32, func(), error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.span == 0 {
+		return 0, nil, errors.New("workload UID pool span must be positive")
+	}
+	for offset := uint32(0); offset < p.span; offset++ {
+		candidate := p.base + ((p.next + offset) % p.span)
+		if _, busy := p.inUse[candidate]; busy {
+			continue
+		}
+		p.inUse[candidate] = workloadKey
+		p.next = (p.next + offset + 1) % p.span
+		var once sync.Once
+		release := func() {
+			once.Do(func() {
+				p.mu.Lock()
+				delete(p.inUse, candidate)
+				p.mu.Unlock()
+			})
+		}
+		return candidate, release, nil
+	}
+	return 0, nil, errors.New("workload UID pool exhausted")
+}
 
 // configureWorkloadCmd isolates the child process into its own process group and ensures
 // parent death or (when withCancel is true) context cancellation kills the entire process tree.
@@ -90,21 +138,22 @@ func wrapCmdWithPreExecLimits(cmd *exec.Cmd, lim WorkloadLimits) error {
 	return nil
 }
 
-// applyProjectIsolation assigns a deterministic unprivileged per-project UID/GID (60000-60999)
-// when running as root (or fails closed when WORKLOAD_REQUIRE_UID_ISOLATION=true without root),
-// isolating each project's processes and 0700 workdir from the runner daemon and other projects.
+// applyWorkloadIdentity allocates a collision-free unprivileged UID/GID when running as root
+// (or fails closed when WORKLOAD_REQUIRE_UID_ISOLATION=true without root), chowns workDir
+// (skipping symlinks such as shared read-only toolchain node_modules), and sets cmd.SysProcAttr.Credential.
 // Ref: OWASP Least Privilege / Docker Engine Security.
-func applyProjectIsolation(projectID, workDir string, cmd *exec.Cmd) error {
+func applyWorkloadIdentity(workloadKey, workDir string, cmd *exec.Cmd) (func(), error) {
 	requireUID := strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_UID_ISOLATION")), "true")
 	if os.Geteuid() != 0 {
 		if requireUID {
-			return errors.New("WORKLOAD_REQUIRE_UID_ISOLATION=true requires runner UID/GID isolation capability")
+			return nil, errors.New("WORKLOAD_REQUIRE_UID_ISOLATION=true requires runner UID/GID isolation capability")
 		}
-		return nil
+		return func() {}, nil
 	}
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(projectID))
-	uid := uint32(workloadUIDBase) + (h.Sum32() % workloadUIDSpan)
+	uid, release, err := defaultWorkloadUIDPool.allocate(workloadKey)
+	if err != nil {
+		return nil, err
+	}
 	if workDir != "" {
 		if err := filepath.WalkDir(workDir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -116,7 +165,8 @@ func applyProjectIsolation(projectID, workDir string, cmd *exec.Cmd) error {
 			}
 			return os.Chown(p, int(uid), int(uid))
 		}); err != nil {
-			return fmt.Errorf("chown workload dir: %w", err)
+			release()
+			return nil, fmt.Errorf("chown workload dir: %w", err)
 		}
 	}
 	if cmd.SysProcAttr == nil {
@@ -127,7 +177,24 @@ func applyProjectIsolation(projectID, workDir string, cmd *exec.Cmd) error {
 		Gid:         uid,
 		NoSetGroups: true,
 	}
-	return nil
+	return release, nil
+}
+
+// prepareIsolatedWorkload is the single mandatory isolation boundary for all untrusted
+// execution classes (build/lint, generated tests, video rendering, and app runtime).
+// It configures process-group/cancellation isolation, drops privileges to a collision-free
+// unprivileged UID/GID, and wraps execve with pre-exec prlimit resource bounds.
+func prepareIsolatedWorkload(workloadKey, workDir string, cmd *exec.Cmd, lim WorkloadLimits, withCancel bool) (func(), error) {
+	configureWorkloadCmd(cmd, withCancel)
+	release, err := applyWorkloadIdentity(workloadKey, workDir, cmd)
+	if err != nil {
+		return nil, fmt.Errorf("workload UID isolation failed: %w", err)
+	}
+	if err := wrapCmdWithPreExecLimits(cmd, lim); err != nil {
+		release()
+		return nil, fmt.Errorf("workload pre-exec limits failed: %w", err)
+	}
+	return release, nil
 }
 
 // applyWorkloadRlimits enforces CPU, file size, open-file, and process limits on pid using prlimit64.

@@ -275,11 +275,14 @@ func (fc *flowCompileCtx) emitCryptoNode(n ir.IRNode, indent string, b *strings.
 		hashExpr = fmt.Sprintf("evalStudioExpr(%q, scope)", raw)
 	}
 	secretExpr := "undefined"
+	jwtKeyID := ""
 	if env, ok := fc.proj.FindEnvVar(n.Props["secretEnvId"]); ok {
 		vis := ir.NormalizeEnvVisibility(string(env.Visibility), env.Name, fc.proj.Kind)
 		if vis != ir.EnvVisibilityPublic {
 			fc.needENV = true
-			secretExpr = fmt.Sprintf("ENV.%s", strings.ToUpper(ir.ToSnake(env.Name)))
+			envKey := strings.ToUpper(ir.ToSnake(env.Name))
+			secretExpr = fmt.Sprintf("ENV.%s", envKey)
+			jwtKeyID = envKey
 		}
 	}
 	expSec, _ := strconv.Atoi(strings.TrimSpace(n.Props["expiresIn"]))
@@ -287,6 +290,10 @@ func (fc *flowCompileCtx) emitCryptoNode(n ir.IRNode, indent string, b *strings.
 		expSec = 3600
 	}
 	var extraFields strings.Builder
+	opLower := strings.ToLower(op)
+	if (opLower == "signjwt" || opLower == "verifyjwt") && jwtKeyID != "" {
+		extraFields.WriteString(fmt.Sprintf(", keyId: %q", jwtKeyID))
+	}
 	for _, field := range []string{"typ", "issuer", "audience", "subject"} {
 		if val := strings.TrimSpace(n.Props[field]); val != "" {
 			extraFields.WriteString(fmt.Sprintf(", %s: %q", field, val))

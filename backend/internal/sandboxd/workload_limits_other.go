@@ -35,8 +35,9 @@ func wrapCmdWithPreExecLimits(_ *exec.Cmd, _ WorkloadLimits) error {
 	return nil
 }
 
-func applyProjectIsolation(_ string, _ string, _ *exec.Cmd) error {
-	return nil
+func prepareIsolatedWorkload(_ string, _ string, cmd *exec.Cmd, _ WorkloadLimits, withCancel bool) (func(), error) {
+	configureWorkloadCmd(cmd, withCancel)
+	return func() {}, nil
 }
 
 func applyWorkloadRlimits(_ int, _ WorkloadLimits) error {

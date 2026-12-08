@@ -13,7 +13,7 @@ func emitNodeInfraStd(proj ir.IRProject) []toolchain.File {
 		{Path: "src/infra/logger.ts", Content: emitNodeInfraLogger()},
 		{Path: "src/infra/security.ts", Content: emitNodeInfraSecurity()},
 		{Path: "src/infra/problem.ts", Content: emitNodeInfraProblem()},
-		{Path: "src/infra/expr.ts", Content: emitNodeInfraExpr()},
+		{Path: "src/infra/expr.ts", Content: emitNodeInfraExprForProject(proj)},
 		{Path: "src/infra/flow.ts", Content: emitNodeInfraFlow(proj)},
 		{Path: "src/infra/index.ts", Content: emitNodeInfraBarrel()},
 	}

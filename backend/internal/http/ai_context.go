@@ -249,7 +249,7 @@ func collectKeyScreenWidgets(ws []rawWidget, depth, maxWidgets int, out *[]compa
 					if cw.Props == nil {
 						cw.Props = map[string]string{}
 					}
-					cleanVal := redactSensitiveText(v)
+					cleanVal := sanitizeWidgetProp(k, v)
 					cw.Props[k] = truncateUTF8(cleanVal, 180)
 				}
 			}
@@ -310,10 +310,7 @@ func summarizeActionSteps(nodes []rawFlowNode, varNames map[string]string, secre
 				if a.Field != "" {
 					target += "." + a.Field
 				}
-				val := redactSensitiveText(a.Value)
-				if secretVarIDs[a.VariableID] || ir.IsSecretEnvName(target) {
-					val = redactedSecretPlaceholder
-				}
+				val := sanitizeAssignmentValue(target, a.Value, secretVarIDs[a.VariableID])
 				assigns = append(assigns, truncateUTF8(target+" = "+val, 160))
 			}
 			step["assign"] = assigns

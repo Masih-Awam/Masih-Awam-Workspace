@@ -31,7 +31,16 @@ var (
 	safeFontValueRe      = regexp.MustCompile(`^[A-Za-z0-9 ,'"_-]{1,120}$`)
 	safeRadiusValueRe    = regexp.MustCompile(`^(?:\d+(?:\.\d+)?(?:px|rem|em|%)|0|none|sm|md|lg|xl|2xl|3xl|full)$`)
 	safePrimitiveDefault = regexp.MustCompile(`^(?:true|false|-?\d+(?:\.\d+)?)$`)
+	safeBindingRefRe     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+|\[[0-9]+\])*$`)
+	sqlStringLiteralRe   = regexp.MustCompile(`'(?:[^']|'')*'`)
 )
+
+// Intentional sharing vs. structured redaction policy (OWASP LLM02 / Secrets Management):
+// - Structural metadata (IDs, routes, element names, CSS classes, design tokens, safe variable
+//   references like `state.user.name` / `inputs.id`, SQL bind placeholders `$1`) and scrubbed UI
+//   display labels are intentionally shared so the assistant can reason about the project.
+// - URLs, widget `in:*` bindings, SQL string literals, flow assignments, and secret env/var values
+//   are sanitized through structured field policies rather than relying on regex scrubbing alone.
 
 var allowedFlowPropKeys = map[string]bool{
 	"operation": true, "algorithm": true, "method": true, "path": true, "route": true,
@@ -142,6 +151,73 @@ func sanitizeRadius(raw string) string {
 		return trimmed
 	}
 	return redactedSecretPlaceholder
+}
+
+func sanitizeExpressionOrLiteral(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if safePrimitiveDefault.MatchString(trimmed) {
+		return trimmed
+	}
+	if safeBindingRefRe.MatchString(trimmed) && !ir.IsSecretEnvName(trimmed) {
+		return trimmed
+	}
+	return redactedSecretPlaceholder
+}
+
+func sanitizeSQLLiterals(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	scrubbed := sqlStringLiteralRe.ReplaceAllString(trimmed, "'"+redactedSecretPlaceholder+"'")
+	return redactSensitiveText(scrubbed)
+}
+
+func sanitizeAssignmentValue(targetName, raw string, isSecretVar bool) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	if isSecretVar || ir.IsSecretEnvName(targetName) {
+		return redactedSecretPlaceholder
+	}
+	return sanitizeExpressionOrLiteral(raw)
+}
+
+func isWidgetURLPropKey(key string) bool {
+	lower := strings.ToLower(strings.TrimSpace(key))
+	switch lower {
+	case "src", "href", "url", "action", "poster", "endpoint", "backgroundimage":
+		return true
+	}
+	return strings.HasSuffix(lower, "url") || strings.HasSuffix(lower, "href") || strings.HasSuffix(lower, "src")
+}
+
+// sanitizeWidgetProp applies structured field policies to widget properties:
+// URL-like props strip query/userinfo/fragment, `on:*` handlers allow identifiers only,
+// `in:*` bindings preserve safe variable references and redact opaque literals, and other
+// allowlisted UI/design props are scrubbed for known secret patterns.
+func sanitizeWidgetProp(key, val string) string {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return ""
+	}
+	if isWidgetURLPropKey(key) {
+		return sanitizeStructuredURL(trimmed)
+	}
+	if strings.HasPrefix(key, "on:") {
+		return sanitizeIdentifierValue(trimmed)
+	}
+	if strings.HasPrefix(key, "in:") {
+		bindingName := strings.TrimPrefix(key, "in:")
+		if ir.IsSecretEnvName(bindingName) {
+			return redactedSecretPlaceholder
+		}
+		return sanitizeExpressionOrLiteral(trimmed)
+	}
+	return redactSensitiveText(trimmed)
 }
 
 func sanitizeDefaultValue(name, val string) string {
@@ -393,7 +469,7 @@ func sanitizedProjectSummary(rawData, projectKind string) string {
 		}
 
 		el.Description = redactSensitiveText(el.Description)
-		el.SQL = redactSensitiveText(el.SQL)
+		el.SQL = sanitizeSQLLiterals(el.SQL)
 		el.URL = sanitizeStructuredURL(el.URL)
 		el.Address = sanitizeStructuredURL(el.Address)
 		el.Handlers = sanitizeHandlersMap(el.Handlers)
@@ -431,11 +507,7 @@ func sanitizedProjectSummary(rawData, projectKind string) string {
 				if a.Value == "" {
 					continue
 				}
-				if secretVarIDs[a.VariableID] || ir.IsSecretEnvName(a.Field) {
-					a.Value = redactedSecretPlaceholder
-				} else {
-					a.Value = redactSensitiveText(a.Value)
-				}
+				a.Value = sanitizeAssignmentValue(a.Field, a.Value, secretVarIDs[a.VariableID])
 			}
 		}
 

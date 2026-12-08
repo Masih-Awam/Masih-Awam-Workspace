@@ -346,6 +346,10 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 		return
 	}
 	defer os.RemoveAll(jobDir)
+	if err := os.Chmod(jobDir, 0o700); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
 	homeDir, tmpDir, err := prepareWorkloadDirs(jobDir)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -429,14 +433,15 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 		"VIDEO_FORMAT=" + format,
 		"AUDIO_PATH=" + audioPath,
 	}
-	configureWorkloadCmd(cmd, true)
-	if err := wrapCmdWithPreExecLimits(cmd, lim); err != nil {
+	releaseUID, isoErr := prepareIsolatedWorkload("video:"+filepath.Base(jobDir), jobDir, cmd, lim, true)
+	if isoErr != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{
 			"error":  "video_render_failed",
-			"detail": err.Error(),
+			"detail": isoErr.Error(),
 		})
 		return
 	}
+	defer releaseUID()
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf
 

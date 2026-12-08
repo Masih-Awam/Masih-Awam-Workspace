@@ -422,8 +422,8 @@ func TestApplyProjectIsolationFailsClosedWhenRootRequired(t *testing.T) {
 	}
 	t.Setenv("WORKLOAD_REQUIRE_UID_ISOLATION", "true")
 	cmd := exec.Command("true")
-	if err := applyProjectIsolation("proj-a", t.TempDir(), cmd); err == nil {
-		t.Fatalf("expected applyProjectIsolation to fail closed when WORKLOAD_REQUIRE_UID_ISOLATION=true without root")
+	if _, err := prepareIsolatedWorkload("proj-a", t.TempDir(), cmd, DefaultRuntimeLimits(), false); err == nil {
+		t.Fatalf("expected prepareIsolatedWorkload to fail closed when WORKLOAD_REQUIRE_UID_ISOLATION=true without root")
 	}
 }
 
@@ -464,5 +464,56 @@ func TestSandboxFailsClosedWithoutRunner(t *testing.T) {
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("expected 503 runner_required for %s %s without runner, got %d (%s)", tc.method, tc.path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestWorkloadUIDPool_CollisionFreeAndExhaustion(t *testing.T) {
+	pool := newWorkloadUIDPool(60000, 3)
+	u1, r1, err := pool.allocate("proj-a")
+	if err != nil {
+		t.Fatalf("alloc 1 failed: %v", err)
+	}
+	u2, r2, err := pool.allocate("proj-b")
+	if err != nil {
+		t.Fatalf("alloc 2 failed: %v", err)
+	}
+	u3, r3, err := pool.allocate("proj-c")
+	if err != nil {
+		t.Fatalf("alloc 3 failed: %v", err)
+	}
+	if u1 == u2 || u1 == u3 || u2 == u3 {
+		t.Fatalf("expected distinct UIDs, got %d, %d, %d", u1, u2, u3)
+	}
+	if _, _, err := pool.allocate("proj-d"); err == nil {
+		t.Fatal("expected pool exhaustion error when all slots are active")
+	}
+
+	// Idempotent release returns slot to pool.
+	r2()
+	r2()
+	u4, r4, err := pool.allocate("proj-d")
+	if err != nil {
+		t.Fatalf("alloc after release failed: %v", err)
+	}
+	if u4 != u2 {
+		t.Fatalf("expected released UID %d to be reused, got %d", u2, u4)
+	}
+	r1()
+	r3()
+	r4()
+}
+
+func TestRunToolStepUsesUnifiedWorkloadIsolation(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("test verifies non-root fail-closed enforcement")
+	}
+	t.Setenv("WORKLOAD_REQUIRE_UID_ISOLATION", "true")
+	dir := t.TempDir()
+	step := runToolStep(t.Context(), dir, dir, "build-step", "echo", "hi")
+	if step.OK {
+		t.Fatalf("expected runToolStep to fail closed when WORKLOAD_REQUIRE_UID_ISOLATION=true without root")
+	}
+	if !strings.Contains(step.Output, "WORKLOAD_REQUIRE_UID_ISOLATION") {
+		t.Fatalf("expected WORKLOAD_REQUIRE_UID_ISOLATION error in output, got %q", step.Output)
 	}
 }
