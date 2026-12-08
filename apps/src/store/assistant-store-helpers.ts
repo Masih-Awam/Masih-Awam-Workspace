@@ -13,12 +13,14 @@ import {
 import { uploadProjectAsset } from "@/adapters/assets-api";
 import { runCodegenApi } from "@/adapters/codegen-api";
 import { renderPrototypeBody } from "@/adapters/prototype-render";
+import { computeProjectCoverage } from "@/domain/coverage";
 import { fontStylesheetsOf, prototypeStylesOf } from "@/domain/frontend-screens";
 import { composeUiuxHtml } from "@/domain/uiux-shell";
 import { widgetsFromHtml } from "@/domain/html-to-widgets";
-import type { AssetElement, ScreenElement, Widget } from "@/domain/model";
+import type { AssetElement, ScreenElement, TestSuiteElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import type { BackendModelSpec } from "@/domain/backend-model";
+import { runTestSuite, type TestSuiteResult } from "@/domain/test-runner";
 import { validateProject } from "@/domain/validate";
 import { useProjectsStore } from "@/store/projects-store";
 import { createPendingAssetCollector, extractAndUploadModelAssets } from "@/store/assistant-asset-extract";
@@ -75,6 +77,83 @@ export async function collectCodegenIssues(projectId: string): Promise<string[]>
     raw.push(`[Codegen error] ${res.artifact.message.trim().slice(0, 350)}`);
   }
   return [...new Set(raw)].slice(0, 10);
+}
+
+/** Runs all project Test Suites and enforces 100% pass rate + 100% target/node/branch coverage before completion. */
+export async function collectTestAndCoverageIssues(projectId: string): Promise<string[]> {
+  const allProjects = useProjectsStore.getState().projects;
+  const targetProject = allProjects.find((p) => p.id === projectId);
+  if (!targetProject || (targetProject.kind !== "frontend" && targetProject.kind !== "backend")) return [];
+
+  const suites = targetProject.elements.filter((e): e is TestSuiteElement => e.kind === "testSuite");
+  const results: Record<string, TestSuiteResult> = {};
+  const issues: string[] = [];
+
+  for (const suite of suites) {
+    const res = await runTestSuite(targetProject, allProjects, suite);
+    results[suite.id] = res;
+    for (const c of res.cases) {
+      if (c.passed) continue;
+      const failedMsgs = c.assertions
+        .filter((a) => !a.passed)
+        .map((a) => a.message)
+        .join("; ");
+      const detail = failedMsgs || c.outcome.errorMessage || "Failed";
+      issues.push(`[Test error] Suite "${suite.name}" / Case "${c.caseName}": ${detail.slice(0, 260)}`);
+    }
+  }
+
+  const report = computeProjectCoverage(targetProject, results);
+  if (report.targets.total > 0 && report.targets.pct < 100) {
+    const suiteKeys = new Set(suites.map((s) => `${s.layer}:${s.targetId}:${s.operationId ?? ""}`));
+    const missingTargets: string[] = [];
+    for (const el of targetProject.elements) {
+      if (el.kind === "screen" && !suiteKeys.has(`interface:${el.id}:`)) {
+        missingTargets.push(`screen "${el.name}" (layer: interface)`);
+      } else if (
+        (el.kind === "serverAction" || el.kind === "workflow" || (el.kind === "clientAction" && !el.ownerId)) &&
+        !suiteKeys.has(`logic:${el.id}:`)
+      ) {
+        missingTargets.push(`${el.kind} "${el.name}" (layer: logic)`);
+      } else if (
+        (el.kind === "repositoryAction" || el.kind === "externalService") &&
+        !suiteKeys.has(`repository:${el.id}:`)
+      ) {
+        missingTargets.push(`${el.kind} "${el.name}" (layer: repository)`);
+      } else if (el.kind === "exposedService") {
+        for (const op of el.operations) {
+          if (!suiteKeys.has(`handlers:${el.id}:${op.id}`)) {
+            missingTargets.push(`${el.name}.${op.httpMethod} ${op.route} (layer: handlers)`);
+          }
+        }
+      } else if (el.kind === "timer" && !suiteKeys.has(`handlers:${el.id}:`)) {
+        missingTargets.push(`timer "${el.name}" (layer: handlers)`);
+      }
+    }
+    issues.push(
+      `[Coverage error] Target test coverage is ${report.targets.pct}% (${report.targets.covered}/${report.targets.total}) — 100% required. Add testSuites for: ${missingTargets.slice(0, 8).join(", ")}.`,
+    );
+  }
+
+  if ((report.nodes.total > 0 && report.nodes.pct < 100) || (report.branches.total > 0 && report.branches.pct < 100)) {
+    const uncoveredDetails: string[] = [];
+    for (const suite of suites) {
+      const cov = report.bySuiteId[suite.id];
+      if (!cov) continue;
+      if (cov.nodes.uncoveredNames.length > 0) {
+        uncoveredDetails.push(`${suite.name} uncovered nodes: ${cov.nodes.uncoveredNames.slice(0, 4).join(", ")}`);
+      }
+      if (cov.branches.uncoveredLabels.length > 0) {
+        uncoveredDetails.push(`${suite.name} uncovered branches: ${cov.branches.uncoveredLabels.slice(0, 4).join(", ")}`);
+      }
+    }
+    const suffix = uncoveredDetails.length > 0 ? ` (${uncoveredDetails.slice(0, 4).join("; ")})` : "";
+    issues.push(
+      `[Coverage error] Flow coverage is nodes ${report.nodes.pct}% (${report.nodes.covered}/${report.nodes.total}) / branches ${report.branches.pct}% (${report.branches.covered}/${report.branches.total}) — 100% required${suffix}.`,
+    );
+  }
+
+  return [...new Set(issues)].slice(0, 20);
 }
 
 export interface SelectedProject {

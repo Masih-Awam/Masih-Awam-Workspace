@@ -3,6 +3,7 @@ import type {
   AssetElement,
   LifecycleEvent,
   ModelElement,
+  Parameter,
   Widget,
   WidgetType } from "./model";
 
@@ -19,16 +20,47 @@ export interface DesignTokensSpec {
   wideWidth?: string;
 }
 
+export interface TestAssertionSpec {
+  kind: "succeeded" | "outputField" | "bodyField" | "errorContains" | "nodeExecuted" | "nodeNotExecuted" | "maxDurationMs";
+  target?: string;
+  operator?: "eq" | "neq" | "contains" | "gt" | "gte" | "lt" | "lte" | "exists";
+  expected?: string;
+}
+
+export interface TestCaseSpec {
+  name: string;
+  inputs?: Record<string, unknown>;
+  assertions?: TestAssertionSpec[];
+}
+
+export interface TestSuiteSpec {
+  name: string;
+  layer?: "interface" | "logic";
+  target: string;
+  cases: TestCaseSpec[];
+}
+
+export interface ModelRemoveSpec {
+  structures?: string[];
+  variables?: string[];
+  blocks?: string[];
+  actions?: string[];
+  screens?: string[];
+  testSuites?: string[];
+}
+
 export interface ModelSpec {
   tokens?: DesignTokensSpec;
   fontStylesheets?: string[];
   css?: string;
   script?: string;
+  remove?: ModelRemoveSpec;
   structures?: { name: string; folder?: string; fields: { name: string; type: string }[] }[];
   variables?: { name: string; type: string; value?: unknown }[];
   blocks?: BlockSpec[];
   actions?: ActionSpec[];
   screens?: ScreenSpec[];
+  testSuites?: TestSuiteSpec[];
 }
 
 export interface FieldSpec {
@@ -177,9 +209,9 @@ const LISTS = new Set(["structures", "variables", "blocks", "actions", "screens"
 const TYPED = new Set(["fields", "inputs", "locals"]);
 
 /** A model written with a map where a list belongs (`"fields": {"name": "text"}`) or a list left out reads as the list it means. */
-export function normalizeModel(value: unknown, key = ""): unknown {
-  // Mock rows and expressions are the author's own data: a field there called "events" is not a list of events.
-  if (key === "value" || key === "props" || key === "in" || key === "on") return value;
+export function normalizeModel(value: unknown, key = "", parentKey = ""): unknown {
+  // Mock rows, expressions, and test case inputs are key-value data, not model lists.
+  if (key === "value" || key === "props" || key === "in" || key === "on" || (key === "inputs" && parentKey === "cases")) return value;
   if (Array.isArray(value)) {
     return value.map((v) => {
       if (typeof v === "string") {
@@ -189,16 +221,16 @@ export function normalizeModel(value: unknown, key = ""): unknown {
           return { name: v.slice(0, idx).trim(), type: v.slice(idx + 1).trim() };
         }
       }
-      return normalizeModel(v);
+      return normalizeModel(v, "", key);
     });
   }
   if (value && typeof value === "object") {
     const object = value as Record<string, unknown>;
     if (LISTS.has(key)) {
       const entries = Object.entries(object);
-      return entries.map(([name, v]) => (TYPED.has(key) && typeof v === "string" ? { name, type: v } : normalizeModel(v && typeof v === "object" ? { name, ...(v as object) } : v)));
+      return entries.map(([name, v]) => (TYPED.has(key) && typeof v === "string" ? { name, type: v } : normalizeModel(v && typeof v === "object" ? { name, ...(v as object) } : v, "", key)));
     }
-    return Object.fromEntries(Object.entries(object).map(([k, v]) => [k, normalizeModel(v, k)]));
+    return Object.fromEntries(Object.entries(object).map(([k, v]) => [k, normalizeModel(v, k, key || parentKey)]));
   }
   return LISTS.has(key) ? [] : value;
 }
@@ -249,5 +281,39 @@ export function hoistTopLevelPatches(rawInput: ModelSpec): ModelSpec {
   }
 
   return { ...(rest as ModelSpec), screens };
+}
+
+/** Filters out elements explicitly listed in `remove` by kind and case-insensitive name. */
+export function filterRemovedElements(elements: readonly ModelElement[], remove?: ModelRemoveSpec): ModelElement[] {
+  if (!remove) return [...elements];
+  const byKind: Record<string, Set<string>> = {
+    structure: new Set((remove.structures ?? []).map(nameKey).filter(Boolean)),
+    clientVariable: new Set((remove.variables ?? []).map(nameKey).filter(Boolean)),
+    block: new Set((remove.blocks ?? []).map(nameKey).filter(Boolean)),
+    clientAction: new Set((remove.actions ?? []).map(nameKey).filter(Boolean)),
+    screen: new Set((remove.screens ?? []).map(nameKey).filter(Boolean)),
+    testSuite: new Set((remove.testSuites ?? []).map(nameKey).filter(Boolean)),
+  };
+  return elements.filter((el) => !byKind[el.kind]?.has(nameKey(el.name)));
+}
+
+/** Reuses existing parameter IDs by case-insensitive name so screen `blockInstance` bindings stay intact across block updates. */
+export function preserveParamIds(next: Parameter[], prev: readonly Parameter[] | undefined): Parameter[] {
+  if (!prev || prev.length === 0) return next;
+  const prevByName = new Map(prev.map((p) => [nameKey(p.name), p]));
+  return next.map((p) => {
+    const existing = prevByName.get(nameKey(p.name));
+    return existing ? { ...p, id: existing.id } : p;
+  });
+}
+
+/** Reuses existing block event IDs by case-insensitive name so screen `on:<id>` handlers stay intact across block updates. */
+export function preserveEventIds<T extends { id: string; name: string }>(next: T[], prev: readonly T[] | undefined): T[] {
+  if (!prev || prev.length === 0) return next;
+  const prevByName = new Map(prev.map((e) => [nameKey(e.name), e]));
+  return next.map((e) => {
+    const existing = prevByName.get(nameKey(e.name));
+    return existing ? { ...e, id: existing.id } : e;
+  });
 }
 

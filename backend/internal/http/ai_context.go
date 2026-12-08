@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -28,7 +29,7 @@ const (
 	// maxSnapshotHTML caps the screens' HTML sent with one message (Nexus caps again what reaches the model).
 	maxSnapshotHTML = 60_000
 	// maxSnapshotSummary caps the outline of a project without HTML screens.
-	maxSnapshotSummary = 32_000
+	maxSnapshotSummary = 96_000
 	maxRefSummary      = 12_000
 	// A UI/UX prototype's first screens go along as a reference so the design tokens can be read.
 	maxRefDesignScreens = 8
@@ -115,13 +116,13 @@ func referenceSnapshotFor(p *domain.Project) (*referenceSnapshot, error) {
 		out.Screens = append(out.Screens, screen)
 	}
 	if p.Kind == "frontend" {
-		if sum := frontendSummaryFor(p.Data); sum != "" {
+		if sum := FrontendSummaryFor(p.Data, p.ID); sum != "" {
 			out.Summary = truncateUTF8(sum, maxRefSummary)
 		}
 	} else if len(out.Screens) == 0 {
 		var compact bytes.Buffer
 		if json.Compact(&compact, []byte(p.Data)) == nil {
-			out.Summary = truncateUTF8(compact.String(), maxRefSummary)
+			out.Summary = truncateUTF8(inlineImages.ReplaceAllString(compact.String(), "data:…"), maxRefSummary)
 		}
 	}
 	return out, nil
@@ -179,21 +180,21 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 			Route: truncateUTF8(el.Route, 300),
 			Shell: truncateUTF8(el.Shell, 20),
 		})
-		htmls = append(htmls, el.HTML)
+		htmls = append(htmls, inlineImages.ReplaceAllString(el.HTML, "data:…"))
 	}
 	for i, n := range fairShares(htmls, maxSnapshotHTML) {
 		out.Screens[i].HTML = truncateUTF8(htmls[i], n)
 	}
 	if len(out.Screens) == 0 || !hasAnyHTML {
 		if p.Kind == "frontend" {
-			if sum := frontendSummaryFor(p.Data); sum != "" {
+			if sum := FrontendSummaryFor(p.Data, p.ID); sum != "" {
 				out.Summary = truncateUTF8(sum, maxSnapshotSummary)
 				return out, nil
 			}
 		}
 		var compact bytes.Buffer
 		if json.Compact(&compact, []byte(p.Data)) == nil {
-			out.Summary = truncateUTF8(compact.String(), maxSnapshotSummary)
+			out.Summary = truncateUTF8(inlineImages.ReplaceAllString(compact.String(), "data:…"), maxSnapshotSummary)
 		}
 	}
 	return out, nil
@@ -212,6 +213,7 @@ var compactPropKeys = map[string]bool{
 	"label": true, "text": true, "value": true, "open": true, "title": true, "condition": true,
 	"onClick": true, "onSubmit": true, "onClose": true, "blockId": true,
 	"source": true, "screenId": true, "inputType": true,
+	"domId": true, "src": true, "asset": true, "alt": true, "shellRole": true, "loading": true, "href": true, "visible": true, "icon": true,
 }
 
 type rawWidget struct {
@@ -225,31 +227,106 @@ type rawWidget struct {
 
 var screenKeyWidgetTypes = map[string]bool{
 	"dialog": true, "blockInstance": true, "button": true, "link": true, "list": true, "form": true, "input": true, "if": true,
+	"image": true, "text": true, "expression": true, "container": true, "icon": true,
 }
 
-func collectKeyScreenWidgets(ws []rawWidget, depth int, out *[]compactWidget) {
+func collectKeyScreenWidgets(ws []rawWidget, depth, maxWidgets int, out *[]compactWidget) {
 	for _, w := range ws {
-		if depth == 0 || screenKeyWidgetTypes[w.Type] {
+		if len(*out) >= maxWidgets {
+			return
+		}
+		include := depth == 0 || screenKeyWidgetTypes[w.Type]
+		if w.Type == "container" && depth > 0 {
+			include = w.Props["domId"] != "" || w.Props["shellRole"] != "" || w.Classes != "" || w.Name != ""
+		}
+		if include {
 			cw := compactWidget{
 				ID:      w.ID,
 				Type:    w.Type,
 				Name:    truncateUTF8(w.Name, 40),
-				Classes: truncateUTF8(w.Classes, 80),
+				Classes: truncateUTF8(w.Classes, 100),
 			}
 			for k, v := range w.Props {
-				if compactPropKeys[k] && v != "" {
+				if v != "" && (compactPropKeys[k] || strings.HasPrefix(k, "in:") || strings.HasPrefix(k, "on:")) {
 					if cw.Props == nil {
 						cw.Props = map[string]string{}
 					}
-					cw.Props[k] = truncateUTF8(v, 60)
+					cleanVal := inlineImages.ReplaceAllString(v, "data:…")
+					cw.Props[k] = truncateUTF8(cleanVal, 180)
 				}
 			}
 			*out = append(*out, cw)
 		}
-		if len(w.Children) > 0 && len(*out) < 25 {
-			collectKeyScreenWidgets(w.Children, depth+1, out)
+		if len(w.Children) > 0 && len(*out) < maxWidgets {
+			collectKeyScreenWidgets(w.Children, depth+1, maxWidgets, out)
 		}
 	}
+}
+
+type rawFlowAssignment struct {
+	VariableID string `json:"variableId"`
+	Field      string `json:"field"`
+	Value      string `json:"value"`
+}
+
+type rawFlowNode struct {
+	ID          string              `json:"id"`
+	Type        string              `json:"type"`
+	Name        string              `json:"name"`
+	Props       map[string]string   `json:"props"`
+	Assignments []rawFlowAssignment `json:"assignments"`
+}
+
+type frontendSummaryDoc struct {
+	DesignTokens      map[string]any   `json:"designTokens,omitempty"`
+	Structures        []map[string]any `json:"structures,omitempty"`
+	Variables         []map[string]any `json:"variables,omitempty"`
+	Assets            []map[string]any `json:"assets,omitempty"`
+	Actions           []map[string]any `json:"actions,omitempty"`
+	TestSuites        []map[string]any `json:"testSuites,omitempty"`
+	Blocks            []map[string]any `json:"blocks,omitempty"`
+	CSS               string           `json:"css,omitempty"`
+	Script            string           `json:"script,omitempty"`
+	Screens           []map[string]any `json:"screens,omitempty"`
+	ToolboxComponents []string         `json:"toolboxComponents,omitempty"`
+	LayoutPatterns    []string         `json:"layoutPatterns,omitempty"`
+}
+
+func summarizeActionSteps(nodes []rawFlowNode, varNames map[string]string) []map[string]any {
+	var steps []map[string]any
+	for _, n := range nodes {
+		if n.Type == "start" || n.Type == "end" {
+			continue
+		}
+		step := map[string]any{"type": n.Type}
+		if n.Name != "" {
+			step["name"] = truncateUTF8(n.Name, 50)
+		}
+		if len(n.Assignments) > 0 {
+			assigns := make([]string, 0, len(n.Assignments))
+			for _, a := range n.Assignments {
+				target := varNames[a.VariableID]
+				if target == "" {
+					target = a.VariableID
+				}
+				if a.Field != "" {
+					target += "." + a.Field
+				}
+				assigns = append(assigns, truncateUTF8(target+" = "+a.Value, 160))
+			}
+			step["assign"] = assigns
+		}
+		for _, k := range []string{"screenId", "condition", "message", "kind", "actionId"} {
+			if v := strings.TrimSpace(n.Props[k]); v != "" {
+				step[k] = truncateUTF8(v, 100)
+			}
+		}
+		steps = append(steps, step)
+		if len(steps) >= 20 {
+			break
+		}
+	}
+	return steps
 }
 
 func formatParamType(dataType, refStructureID string, structNames map[string]string) string {
@@ -264,12 +341,23 @@ func formatParamType(dataType, refStructureID string, structNames map[string]str
 	return dataType
 }
 
-func frontendSummaryFor(rawData string) string {
+func FrontendSummaryFor(rawData string, projectID ...string) string {
+	pid := ""
+	if len(projectID) > 0 {
+		pid = strings.TrimSpace(projectID[0])
+	}
 	var doc struct {
-		Elements []struct {
+		PrototypeCSS string `json:"prototypeCss"`
+		MotionScript string `json:"motionScript"`
+		Elements     []struct {
 			ID             string            `json:"id"`
 			Kind           string            `json:"kind"`
 			Name           string            `json:"name"`
+			AssetKind      string            `json:"assetKind"`
+			StorageKey     string            `json:"storageKey"`
+			FileName       string            `json:"fileName"`
+			URL            string            `json:"url"`
+			Value          string            `json:"value"`
 			Shadcn         string            `json:"shadcn"`
 			Widget         string            `json:"widget"`
 			Props          map[string]string `json:"props"`
@@ -277,41 +365,98 @@ func frontendSummaryFor(rawData string) string {
 			Fonts          map[string]string `json:"fonts"`
 			Radius         string            `json:"radius"`
 			Route          string            `json:"route"`
-			OwnerID        string `json:"ownerId"`
-			DataType       string `json:"dataType"`
-			RefStructureID string `json:"refStructureId"`
+			OwnerID        string            `json:"ownerId"`
+			Handlers       map[string]string `json:"handlers"`
+			DataType       string            `json:"dataType"`
+			RefStructureID string            `json:"refStructureId"`
 			Attributes     []struct {
 				Name           string `json:"name"`
 				DataType       string `json:"dataType"`
 				RefStructureID string `json:"refStructureId"`
 			} `json:"attributes"`
 			Inputs []struct {
+				ID             string `json:"id"`
 				Name           string `json:"name"`
 				DataType       string `json:"dataType"`
 				RefStructureID string `json:"refStructureId"`
 			} `json:"inputs"`
+			Outputs []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"outputs"`
+			Locals []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"locals"`
 			Events []struct {
 				Name string `json:"name"`
 			} `json:"events"`
-			Widgets []rawWidget `json:"widgets"`
+			Nodes   []rawFlowNode `json:"nodes"`
+			Widgets []rawWidget   `json:"widgets"`
+			Layer   string        `json:"layer"`
+			TargetID string       `json:"targetId"`
+			Cases   []struct {
+				Name string `json:"name"`
+			} `json:"cases"`
 		} `json:"elements"`
 	}
 	if err := json.Unmarshal([]byte(rawData), &doc); err != nil {
 		return ""
 	}
 	structNames := map[string]string{}
+	varNames := map[string]string{}
+	targetNames := map[string]string{}
 	for _, el := range doc.Elements {
+		if el.ID != "" && el.Name != "" {
+			targetNames[el.ID] = el.Name
+		}
 		if el.Kind == "structure" && el.ID != "" {
 			structNames[el.ID] = el.Name
 		}
+		if (el.Kind == "clientVariable" || el.Kind == "sessionVariable") && el.ID != "" {
+			varNames[el.ID] = el.Name
+		}
+		for _, p := range el.Inputs {
+			if p.ID != "" {
+				varNames[p.ID] = p.Name
+			}
+		}
+		for _, p := range el.Outputs {
+			if p.ID != "" {
+				varNames[p.ID] = p.Name
+			}
+		}
+		for _, p := range el.Locals {
+			if p.ID != "" {
+				varNames[p.ID] = p.Name
+			}
+		}
 	}
-	type namedSummary map[string]any
-	var structures, variables, actions, blocks, screens []namedSummary
+	type namedSummary = map[string]any
+	var structures, variables, actions, testSuites, blocks, assets []namedSummary
+	var rawScreens []struct {
+		ID       string
+		Name     string
+		Route    string
+		Handlers map[string]string
+		Widgets  []rawWidget
+	}
 	var toolboxComponents []string
 	var designTokensSummary map[string]any
 	seenToolbox := map[string]bool{}
 	for _, el := range doc.Elements {
 		switch el.Kind {
+		case "asset":
+			m := namedSummary{"id": el.ID, "name": el.Name, "kind": el.AssetKind}
+			if fn := strings.TrimSpace(el.FileName); fn != "" {
+				m["fileName"] = fn
+			}
+			if el.StorageKey != "" && pid != "" {
+				m["url"] = "/api/projects/" + url.PathEscape(pid) + "/assets/" + url.PathEscape(el.StorageKey)
+			} else if u := strings.TrimSpace(el.URL); u != "" {
+				m["url"] = u
+			}
+			assets = append(assets, m)
 		case "designTokens":
 			designTokensSummary = map[string]any{
 				"colors": el.Colors,
@@ -339,18 +484,47 @@ func frontendSummaryFor(rawData string) string {
 				fields = append(fields, namedSummary{"name": a.Name, "type": formatParamType(a.DataType, a.RefStructureID, structNames)})
 			}
 			structures = append(structures, namedSummary{"name": el.Name, "fields": fields})
-		case "clientVariable":
-			variables = append(variables, namedSummary{"name": el.Name, "type": formatParamType(el.DataType, el.RefStructureID, structNames)})
+		case "clientVariable", "sessionVariable":
+			m := namedSummary{"kind": el.Kind, "name": el.Name, "type": formatParamType(el.DataType, el.RefStructureID, structNames)}
+			if val := strings.TrimSpace(el.Value); val != "" {
+				m["value"] = truncateUTF8(inlineImages.ReplaceAllString(val, "data:…"), 3_000)
+			}
+			variables = append(variables, m)
 		case "clientAction":
 			m := namedSummary{"id": el.ID, "name": el.Name}
 			if el.OwnerID != "" {
 				m["ownerId"] = el.OwnerID
 			}
+			if len(el.Inputs) > 0 {
+				ins := make([]namedSummary, 0, len(el.Inputs))
+				for _, in := range el.Inputs {
+					ins = append(ins, namedSummary{"name": in.Name, "type": formatParamType(in.DataType, in.RefStructureID, structNames)})
+				}
+				m["inputs"] = ins
+			}
+			if steps := summarizeActionSteps(el.Nodes, varNames); len(steps) > 0 {
+				m["steps"] = steps
+			}
 			actions = append(actions, m)
+		case "testSuite":
+			caseNames := make([]string, 0, len(el.Cases))
+			for _, c := range el.Cases {
+				caseNames = append(caseNames, c.Name)
+			}
+			m := namedSummary{
+				"name":   el.Name,
+				"layer":  el.Layer,
+				"target": targetNames[el.TargetID],
+				"cases":  caseNames,
+			}
+			testSuites = append(testSuites, m)
 		case "block":
 			var blockWidgets []compactWidget
-			collectKeyScreenWidgets(el.Widgets, 0, &blockWidgets)
+			collectKeyScreenWidgets(el.Widgets, 0, 80, &blockWidgets)
 			m := namedSummary{"id": el.ID, "name": el.Name, "widgets": blockWidgets}
+			if len(el.Handlers) > 0 {
+				m["handlers"] = el.Handlers
+			}
 			if len(el.Inputs) > 0 {
 				ins := make([]namedSummary, 0, len(el.Inputs))
 				for _, in := range el.Inputs {
@@ -367,13 +541,18 @@ func frontendSummaryFor(rawData string) string {
 			}
 			blocks = append(blocks, m)
 		case "screen":
-			var keyWidgets []compactWidget
-			collectKeyScreenWidgets(el.Widgets, 0, &keyWidgets)
-			screens = append(screens, namedSummary{
-				"id":      el.ID,
-				"name":    el.Name,
-				"route":   el.Route,
-				"widgets": keyWidgets,
+			rawScreens = append(rawScreens, struct {
+				ID       string
+				Name     string
+				Route    string
+				Handlers map[string]string
+				Widgets  []rawWidget
+			}{
+				ID:       el.ID,
+				Name:     el.Name,
+				Route:    el.Route,
+				Handlers: el.Handlers,
+				Widgets:  el.Widgets,
 			})
 		}
 	}
@@ -383,21 +562,48 @@ func frontendSummaryFor(rawData string) string {
 		"page-header", "stat-cards", "data-table-card", "activity-feed", "settings-card", "empty-state",
 		"site-header", "hero-section", "feature-grid", "pricing-section", "cta-banner", "site-footer",
 	}
-	summaryPayload := map[string]any{
-		"toolboxComponents": toolboxComponents,
-		"layoutPatterns":    layoutPatterns,
-		"structures":        structures,
-		"variables":         variables,
-		"actions":           actions,
-		"blocks":            blocks,
-		"screens":           screens,
+	buildScreens := func(maxWidgets int) []namedSummary {
+		out := make([]namedSummary, 0, len(rawScreens))
+		for _, sc := range rawScreens {
+			var keyWidgets []compactWidget
+			collectKeyScreenWidgets(sc.Widgets, 0, maxWidgets, &keyWidgets)
+			m := namedSummary{
+				"id":      sc.ID,
+				"name":    sc.Name,
+				"route":   sc.Route,
+				"widgets": keyWidgets,
+			}
+			if len(sc.Handlers) > 0 {
+				m["handlers"] = sc.Handlers
+			}
+			out = append(out, m)
+		}
+		return out
 	}
-	if designTokensSummary != nil {
-		summaryPayload["designTokens"] = designTokensSummary
+	summaryDoc := frontendSummaryDoc{
+		DesignTokens:      designTokensSummary,
+		Structures:        structures,
+		Variables:         variables,
+		Assets:            assets,
+		Actions:           actions,
+		TestSuites:        testSuites,
+		Blocks:            blocks,
+		CSS:               truncateUTF8(strings.TrimSpace(inlineImages.ReplaceAllString(doc.PrototypeCSS, "data:…")), 4_000),
+		Script:            truncateUTF8(strings.TrimSpace(doc.MotionScript), 4_000),
+		ToolboxComponents: toolboxComponents,
+		LayoutPatterns:    layoutPatterns,
 	}
-	b, err := json.Marshal(summaryPayload)
-	if err != nil {
-		return ""
+	var b []byte
+	for _, capWidgets := range []int{80, 40, 20, 10} {
+		summaryDoc.Screens = buildScreens(capWidgets)
+		var err error
+		b, err = json.Marshal(summaryDoc)
+		if err != nil {
+			return ""
+		}
+		if len(b) <= maxSnapshotSummary {
+			break
+		}
 	}
 	return string(b)
 }

@@ -677,8 +677,13 @@ function BlockView({
   const runtime = host.runtime;
   const block: BlockDef | undefined = runtime.model.blocks.find((entry) => entry.id === widget.props.blockId);
   const given: Record<string, unknown> = { ...(provided ?? {}) };
+  const singleInFallback =
+    block && block.inputs.length === 1
+      ? Object.entries(widget.props).filter(([k, v]) => k.startsWith("in:") && v.trim() !== "")
+      : [];
   for (const input of block?.inputs ?? []) {
-    const expression = (widget.props[`in:${input.id}`] ?? "").trim();
+    let expression = (widget.props[`in:${input.id}`] ?? widget.props[`in:${input.name}`] ?? "").trim();
+    if (!expression && singleInFallback.length === 1) expression = singleInFallback[0]![1].trim();
     if (!expression) continue;
     try {
       given[input.name] = evaluate(expression, scope);

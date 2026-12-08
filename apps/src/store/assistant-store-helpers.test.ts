@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runCodegenApi } from "@/adapters/codegen-api";
-import { collectCodegenIssues } from "./assistant-store-helpers";
+import { compileFrontendModel } from "@/domain/frontend-model";
+import { createProject } from "@/domain/factories";
+import { collectCodegenIssues, collectTestAndCoverageIssues } from "./assistant-store-helpers";
 import { useProjectsStore } from "./projects-store";
 
 vi.mock("@/adapters/codegen-api", () => ({
@@ -69,5 +71,69 @@ describe("collectCodegenIssues", () => {
       message: "Toolchain missing",
     });
     expect(await collectCodegenIssues("fe-1")).toEqual([]);
+  });
+});
+
+describe("collectTestAndCoverageIssues", () => {
+  it("blocks when a screen or shared clientAction lacks a testSuite (<100% target coverage)", async () => {
+    const base = createProject({ name: "App", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const compiled = compileFrontendModel(
+      {
+        actions: [{ name: "Ping", steps: [{ feedback: '"ok"' }] }],
+        screens: [{ name: "Home", route: "/", widgets: [{ type: "text", name: "T", props: { text: '"Hi"' } }] }],
+      },
+      base,
+    );
+    useProjectsStore.setState({ projects: [{ ...base, elements: compiled.elements }] });
+    const issues = await collectTestAndCoverageIssues(base.id);
+    expect(issues.some((m) => m.includes("[Coverage error] Target test coverage is 0%"))).toBe(true);
+  });
+
+  it("blocks when a branch is uncovered or a test case fails, and passes at 100% coverage", async () => {
+    const base = createProject({ name: "App2", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const partial = compileFrontendModel(
+      {
+        variables: [{ name: "Status", type: "text", value: "" }],
+        actions: [
+          {
+            name: "CheckMode",
+            inputs: [{ name: "Flag", type: "boolean" }],
+            steps: [
+              { if: "Flag", then: [{ assign: [{ to: "Status", value: '"yes"' }] }], else: [{ assign: [{ to: "Status", value: '"no"' }] }] },
+            ],
+          },
+        ],
+        screens: [{ name: "Home", route: "/", widgets: [{ type: "text", name: "T", props: { text: '"Hi"' } }] }],
+        testSuites: [
+          { name: "HomeE2E", layer: "interface", target: "Home", cases: [{ name: "Loads" }] },
+          { name: "CheckModeTest", layer: "logic", target: "CheckMode", cases: [{ name: "TrueBranch", inputs: { Flag: true } }] },
+        ],
+      },
+      base,
+    );
+    expect(partial.problems).toEqual([]);
+    useProjectsStore.setState({ projects: [{ ...base, elements: partial.elements }] });
+    const partialIssues = await collectTestAndCoverageIssues(base.id);
+    expect(partialIssues.some((m) => m.includes("Flow coverage") && m.includes("100% required"))).toBe(true);
+
+    const full = compileFrontendModel(
+      {
+        testSuites: [
+          {
+            name: "CheckModeTest",
+            layer: "logic",
+            target: "CheckMode",
+            cases: [
+              { name: "TrueBranch", inputs: { Flag: true } },
+              { name: "FalseBranch", inputs: { Flag: false } },
+            ],
+          },
+        ],
+      },
+      { ...base, elements: partial.elements },
+    );
+    expect(full.problems).toEqual([]);
+    useProjectsStore.setState({ projects: [{ ...base, elements: full.elements }] });
+    expect(await collectTestAndCoverageIssues(base.id)).toEqual([]);
   });
 });

@@ -615,3 +615,48 @@ func TestSpecIsRelayedAndApproved(t *testing.T) {
 		t.Fatalf("bad id: %d", r.StatusCode)
 	}
 }
+
+func TestFrontendSummaryExposesImagesContainersCSSAndScript(t *testing.T) {
+	b64 := strings.Repeat("A", 220)
+	raw := `{
+		"prototypeCss": "@keyframes marquee-loop { from { transform: translateX(0); } to { transform: translateX(-50%); } }",
+		"motionScript": "gsap.from('#hero-3d-stage', { opacity: 0 });",
+		"elements": [
+			{"id": "as-1", "kind": "asset", "name": "StudioPhoto", "assetKind": "image", "fileName": "studio-1.webp", "storageKey": "studio-1.webp"},
+			{"id": "st-1", "kind": "structure", "name": "Project", "attributes": [{"name": "Title", "dataType": "text"}]},
+			{"id": "var-1", "kind": "clientVariable", "name": "AllProjects", "dataType": "list", "refStructureId": "st-1", "value": "[{\"Title\":\"Meridian\",\"Photo\":\"/api/projects/p-1/assets/studio-1.webp\",\"Raw\":\"data:image/png;base64,` + b64 + `\"}]"},
+			{"id": "var-2", "kind": "sessionVariable", "name": "FilterType", "dataType": "text", "value": "All"},
+			{"id": "act-1", "kind": "clientAction", "name": "SetFilter", "inputs": [{"id": "in-1", "name": "Kind", "dataType": "text"}], "nodes": [{"id": "n-1", "type": "start", "name": "Start"}, {"id": "n-2", "type": "assign", "name": "Apply", "assignments": [{"variableId": "var-2", "value": "Kind"}]}]},
+			{"id": "ts-1", "kind": "testSuite", "name": "SetFilter Test", "layer": "logic", "targetId": "act-1", "cases": [{"name": "Default"}]},
+			{"id": "sc-1", "kind": "screen", "name": "About", "route": "/about", "handlers": {"onReady": "act-1"}, "widgets": [
+				{"id": "w-wrap", "type": "container", "name": "AboutSection", "classes": "py-20", "props": {}, "children": [
+					{"id": "w-marq", "type": "container", "name": "PartnerMarquee", "classes": "animate-marquee", "props": {"domId": "partner-marquee"}, "children": []},
+					{"id": "w-img", "type": "image", "name": "HowWeWorkImg", "props": {"asset": "as-1", "alt": "Workshop", "loading": "lazy"}, "children": []},
+					{"id": "w-txt", "type": "text", "name": "AboutLead", "props": {"text": "\"Hello\""}, "children": []},
+					{"id": "w-blk", "type": "blockInstance", "name": "Card", "props": {"blockId": "blk-1", "in:Project": "Current"}, "children": []}
+				]}
+			]}
+		]
+	}`
+	sum := httpapi.FrontendSummaryFor(raw, "proj-1")
+	if !json.Valid([]byte(sum)) {
+		t.Fatalf("expected valid JSON from FrontendSummaryFor, got:\n%s", sum)
+	}
+	for _, want := range []string{
+		"w-marq", "partner-marquee", "w-img", "w-txt", "marquee-loop", "hero-3d-stage",
+		"StudioPhoto", "studio-1.webp", "/api/projects/proj-1/assets/studio-1.webp",
+		"Meridian", "data:…", "FilterType", "sessionVariable",
+		"FilterType = Kind", "onReady", "in:Project", "SetFilter Test",
+	} {
+		if !strings.Contains(sum, want) {
+			t.Fatalf("expected %q in frontendSummaryFor output, got:\n%s", want, sum)
+		}
+	}
+	if strings.Index(sum, `"structures"`) > strings.Index(sum, `"screens"`) ||
+		strings.Index(sum, `"variables"`) > strings.Index(sum, `"screens"`) {
+		t.Fatalf("expected structures and variables before screens in priority order, got:\n%s", sum)
+	}
+	if strings.Contains(sum, "AAAA") {
+		t.Fatalf("expected base64 payload to be stripped from variable value, got:\n%s", sum)
+	}
+}

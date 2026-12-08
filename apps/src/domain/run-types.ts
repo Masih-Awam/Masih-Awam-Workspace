@@ -323,11 +323,23 @@ export function defaultOf(type: Typed, structures: readonly StructureElement[], 
  */
 export function startingValue(variable: Typed & { value?: string }, structures: readonly StructureElement[]): unknown {
   const text = (variable.value ?? "").trim();
-  if (text && (variable.dataType === "structure" || variable.dataType === "list")) {
-    try {
-      return fromJson(JSON.parse(text), variable, structures);
-    } catch {
-      // A value that is not JSON is reported by the checks; here it is as good as none.
+  if (text) {
+    if (variable.dataType === "structure" || variable.dataType === "list") {
+      try {
+        return fromJson(JSON.parse(text), variable, structures);
+      } catch {
+        // A value that is not JSON is reported by the checks; here it is as good as none.
+      }
+    } else if (variable.dataType === "integer" || variable.dataType === "longInteger") {
+      const n = Number(text);
+      if (!Number.isNaN(n)) return Math.trunc(n);
+    } else if (variable.dataType === "decimal" || variable.dataType === "currency") {
+      const n = Number(text);
+      if (!Number.isNaN(n)) return n;
+    } else if (variable.dataType === "boolean") {
+      return text.toLowerCase() === "true";
+    } else if (variable.dataType !== "record") {
+      return text;
     }
   }
   return defaultOf(variable, structures);

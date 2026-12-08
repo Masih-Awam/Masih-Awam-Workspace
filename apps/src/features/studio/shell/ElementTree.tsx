@@ -40,7 +40,6 @@ import { dataTabId, useStudioStore } from "@/store/studio-store";
 import { ElementIcon } from "./ElementIcon";
 import { ActionParameters, AddParameterButton, AddParameterMenuItems } from "./ActionParameters";
 import { ImportedServicesFolder } from "./ImportedServicesFolder";
-import { UiuxReferencesFolder } from "./UiuxReferencesFolder";
 import { OwnedActions } from "./OwnedActions";
 import { SchemaDiagramsFolder } from "./SchemaDiagramsFolder";
 import { ImportedTablesFolder } from "./ImportedTablesFolder";
@@ -503,9 +502,6 @@ export function ElementTreeList({ project, issues }: { project: Project; issues:
                 <SchemaDiagramsFolder project={project} />
               ) : (
                 <Folder project={project} folder={folder} errorIds={errorIds} />
-              )}
-              {folder.id === "screens" && (project.kind === "frontend" || project.kind === "fullstack") && (
-                <UiuxReferencesFolder project={project} />
               )}
               {folder.id === "entities" && canImport("database", project.kind) && (
                 <ImportedTablesFolder project={project} />

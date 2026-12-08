@@ -107,16 +107,10 @@ Both the Go backend (`backend/internal/http/`) and all generated backend code (`
   - **Future Backend Frameworks**: Go (`internal/features/<feature>/`), Python FastAPI (`app/features/<feature>/`), Spring Boot (package-by-feature), .NET (`Features/<Feature>/`).
 - Cross-cutting HTTP infrastructure (RFC 9457, W3C Trace Context, OWASP, structured logger) remains in `src/infra/`. Elements without a Studio folder are placed in `src/shared/` (or `src/common/` for NestJS).
 
-## 9. UI/UX Prototype Mode (`kind: "uiux"`, `stackId: "html"`)
+## 9. Direct Frontend / Full-stack Workflow (No Separate UI/UX Mode)
 
-- **Pure Editable HTML5**: `ScreenElement.html` stores raw HTML5/CSS/JS; `codegen/uiux.go` emits `sc.HTML` verbatim to `screens/<folder>/<slug>.html` alongside `index.html`, `manifest.json`, and `server.mjs`.
-- **Studio UX**:
-  - Center canvas (`UiuxHtmlEditor.tsx`) is a **clean full-width live preview** (minimal toolbar + viewport switcher + `Full UI` link; no `"Unrestricted"` badge or split code pane).
-  - Raw HTML editing lives in the right `Properties` panel under the `HTML` tab (`PropertiesPanel.tsx`).
-  - Left `TOOLBOX` auto-collapses for `project.kind === "uiux"`.
-- **Preview Isolation & Navigation**:
-  - `/api/runtime/*` and `/api/runtime/_preview-shell` use `runtimeCSP` (allowing `https:` scripts, styles, fonts, animations, media, inline `<script>`/`<style>`, `data:`, `blob:`, and `X-Frame-Options: SAMEORIGIN`) while `spaCSP` keeps `script-src 'self'`.
-  - `_preview-shell` intercepts relative `.html` link clicks inside `srcdoc` and posts `preview-navigate` to `UiuxPreviewFrame`, which resolves the target screen in both `StandalonePreviewPage` (`Full UI`) and `UiuxHtmlEditor` (`openElement`).
+- **UI/UX prototype creation is retired**: new projects start directly as **Frontend**, **Full-stack**, **Backend**, or **Database** (legacy `kind: "uiux"` types remain only for safe backward-compatible deserialization).
+- **Preview Isolation**: `/api/runtime/*` and `/api/runtime/_preview-shell` use `runtimeCSP` while `spaCSP` keeps `script-src 'self'`.
 
 ## 10. Documentation Style
 
@@ -134,4 +128,4 @@ Both the Go backend (`backend/internal/http/`) and all generated backend code (`
   - No system prompts, persona instructions, handoff/continuation/fix prompt strings, or prompt templates.
   - No agent routing heuristics, multi-batch continuation loops, or LLM orchestration logic.
   - No internal Nexus protocol XML tags (`<continue>`, `<generate_image>`), image-generation pipelines, or model-runner code.
-- **What belongs here**: pure client UX and project mechanics (Floating Assistant UI, Full-UI Forensic Annotation, `_preview-shell`, `<screen>`/`<questions>`/`<spec>` rendering, and raw `uiuxScreenIssues` data passed via opaque `action` signals to Nexus).
+- **What belongs here**: pure client UX and project mechanics (Floating Assistant UI, Full-UI Forensic Annotation, `_preview-shell`, `<model>`/`<questions>`/`<spec>` rendering, and raw validation diagnostics passed via opaque `action` signals to Nexus).

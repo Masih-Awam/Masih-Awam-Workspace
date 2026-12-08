@@ -107,29 +107,45 @@ export async function extractAndUploadModelAssets(
     return uriToId.size > 0 ? uriToId : null;
   };
 
+  const scanWidgetProps = (props: Record<string, string>, altHint: string, isPattern = false) => {
+    for (const [key, rawVal] of Object.entries(props)) {
+      if (typeof rawVal !== "string") continue;
+      const unquoted = unquoteProp(rawVal);
+      if (key === "src" && !isPattern && PURE_DATA_IMAGE_RE.test(unquoted)) {
+        const assetId = registerAsset({ src: unquoted, alt: altHint });
+        if (assetId) {
+          imagePropTargets.push({ props, assetId });
+        }
+        continue;
+      }
+      const uriToId = registerMatchesInString(rawVal, altHint);
+      if (uriToId) {
+        stringPropTargets.push({ props, key, uriToId });
+      }
+    }
+  };
+
   const walkWidgets = (
     widgets: { name?: string; pattern?: string; props?: Record<string, string>; children?: unknown[] }[] | undefined,
   ) => {
     for (const w of widgets ?? []) {
       if (w.props) {
-        const altHint = w.props.alt || w.name || "Image";
-        for (const [key, rawVal] of Object.entries(w.props)) {
-          if (typeof rawVal !== "string") continue;
-          const unquoted = unquoteProp(rawVal);
-          if (key === "src" && !w.pattern && PURE_DATA_IMAGE_RE.test(unquoted)) {
-            const assetId = registerAsset({ src: unquoted, alt: altHint });
-            if (assetId) {
-              imagePropTargets.push({ props: w.props, assetId });
-            }
-            continue;
-          }
-          const uriToId = registerMatchesInString(rawVal, altHint);
-          if (uriToId) {
-            stringPropTargets.push({ props: w.props, key, uriToId });
-          }
-        }
+        scanWidgetProps(w.props, w.props.alt || w.name || "Image", Boolean(w.pattern));
       }
       if (Array.isArray(w.children)) walkWidgets(w.children as typeof widgets);
+    }
+  };
+
+  const walkPatches = (
+    patches: { widgetId?: string; props?: Record<string, string>; replaceWith?: { name?: string; pattern?: string; props?: Record<string, string>; children?: unknown[] } }[] | undefined,
+  ) => {
+    for (const p of patches ?? []) {
+      if (p.props) {
+        scanWidgetProps(p.props, p.props.alt || p.widgetId || "Image", false);
+      }
+      if (p.replaceWith) {
+        walkWidgets([p.replaceWith]);
+      }
     }
   };
 
@@ -159,8 +175,14 @@ export async function extractAndUploadModelAssets(
     }
   };
 
-  for (const sc of model.screens ?? []) walkWidgets(sc.widgets);
-  for (const blk of model.blocks ?? []) walkWidgets(blk.widgets);
+  for (const sc of model.screens ?? []) {
+    walkWidgets(sc.widgets);
+    walkPatches(sc.patches);
+  }
+  for (const blk of model.blocks ?? []) {
+    walkWidgets(blk.widgets);
+    walkPatches(blk.patches);
+  }
   for (const v of model.variables ?? []) {
     if (v.value !== undefined) {
       walkValue(v as unknown as Record<string, unknown>, "value", v.name || "VarImage");

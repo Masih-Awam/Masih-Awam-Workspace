@@ -13,29 +13,10 @@ import { useAnnotationStore } from "@/store/annotation-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { PreviewAnnotator } from "./PreviewAnnotator";
+import { readProtoVar, writeProtoVar } from "./proto-storage";
 import { UiuxPreviewFrame } from "./UiuxPreviewFrame";
 import { resolveUiuxScreenByHref } from "./uiux-navigation";
 import { WidgetPreview } from "./WidgetPreview";
-
-function readProtoVar(projectId: string, kind: "clientVariable" | "sessionVariable", varId: string): unknown {
-  try {
-    const store = kind === "sessionVariable" ? window.sessionStorage : window.localStorage;
-    const raw = store.getItem(`mawam:proto:${projectId}:${varId}`);
-    return raw ? JSON.parse(raw) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function writeProtoVar(projectId: string, kind: "clientVariable" | "sessionVariable", varId: string, value: unknown): void {
-  try {
-    const store = kind === "sessionVariable" ? window.sessionStorage : window.localStorage;
-    if (value === undefined) store.removeItem(`mawam:proto:${projectId}:${varId}`);
-    else store.setItem(`mawam:proto:${projectId}:${varId}`, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota/privacy errors in standalone preview.
-  }
-}
 
 const noop = () => {};
 
@@ -102,7 +83,7 @@ export function StandalonePreviewPage() {
     for (const el of project.elements) {
       if (el.kind === "clientVariable" || el.kind === "sessionVariable") {
         const variable = el as VariableElement;
-        writeProtoVar(project.id, variable.kind as "clientVariable" | "sessionVariable", variable.id, protoStateRef.current.get(variable.id));
+        writeProtoVar(project.id, variable.kind as "clientVariable" | "sessionVariable", variable.id, protoStateRef.current.get(variable.id), variable.value);
       }
     }
   }, [project]);
@@ -166,16 +147,25 @@ export function StandalonePreviewPage() {
     [persistGlobals, project, projects, setSearchParams],
   );
 
-  // Hydrate browser variables once per project
+  const seedSig = useMemo(() => {
+    if (!project) return "";
+    return project.elements
+      .filter((el): el is VariableElement => el.kind === "clientVariable" || el.kind === "sessionVariable")
+      .map((v) => `${v.id}:${v.value ?? ""}`)
+      .join("|");
+  }, [project]);
+
+  // Hydrate browser variables when the project or any variable's model seed changes
   useEffect(() => {
-    if (!project || hydratedProjectRef.current === project.id) return;
-    hydratedProjectRef.current = project.id;
+    const hydrateKey = project ? `${project.id}:${seedSig}` : "";
+    if (!project || hydratedProjectRef.current === hydrateKey) return;
+    hydratedProjectRef.current = hydrateKey;
     const structures = structuresFor(project, projects);
     const next = new Map<string, unknown>();
     for (const el of project.elements) {
       if (el.kind === "clientVariable" || el.kind === "sessionVariable") {
         const variable = el as VariableElement;
-        const stored = readProtoVar(project.id, variable.kind as "clientVariable" | "sessionVariable", variable.id);
+        const stored = readProtoVar(project.id, variable.kind as "clientVariable" | "sessionVariable", variable.id, variable.value);
         next.set(variable.id, stored !== undefined ? stored : startingValue(variable, structures));
       }
     }
@@ -185,7 +175,7 @@ export function StandalonePreviewPage() {
       setProtoTick((t) => t + 1);
     });
     return () => cancelAnimationFrame(raf);
-  }, [project, projects]);
+  }, [project, projects, seedSig]);
 
   // Run active screen's onReady/onInitialize lifecycle automatically
   useEffect(() => {

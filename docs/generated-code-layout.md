@@ -4,17 +4,6 @@ All generated apps group domain code by **Studio folder (feature-based)** while 
 
 ## Directory Trees
 
-### UI/UX Prototype (`stackId: html`)
-
-```text
-├── index.html                  # Gallery linking all screens
-├── manifest.json               # Screen/route index for AI & Frontend refs
-├── server.mjs                  # Static preview server
-└── screens/
-    └── <folder>/
-        └── <screen>.html       # Standalone raw HTML5 (verbatim)
-```
-
 ### Frontend (`React + Vite + Tailwind`)
 
 ```text

@@ -386,7 +386,9 @@ func emitReactFeatureTypes(proj ir.IRProject, structLocs map[string]string) ([]t
 		barrels = append(barrels, reactBarrelItem{
 			base:   base,
 			tsPath: filePath,
-			clause: fmt.Sprintf("export type { %s }", name),
+			symbol: name,
+			suffix: "Type",
+			isType: true,
 		})
 	}
 	return files, barrels
@@ -410,7 +412,8 @@ func emitReactBlocks(proj ir.IRProject) ([]toolchain.File, []reactBarrelItem) {
 		barrels = append(barrels, reactBarrelItem{
 			base:   reactFeatureBase(proj, bl.FolderID),
 			tsPath: filePath,
-			clause: fmt.Sprintf("export { %s }", comp),
+			symbol: comp,
+			suffix: "Block",
 		})
 	}
 	return files, barrels

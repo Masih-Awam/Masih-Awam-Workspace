@@ -18,10 +18,11 @@ import {
 } from "./frontend-model-toolbox";
 import { buildShadcnChildren } from "./shadcn-templates";
 import {
-  BASIC, WIDGETS, Names, hoistTopLevelPatches, identifier, nameKey, normalizeModel, uniq,
+  BASIC, WIDGETS, Names, filterRemovedElements, hoistTopLevelPatches, identifier, nameKey, normalizeModel, preserveEventIds, preserveParamIds, uniq,
   type ActionSpec, type CompileExtras, type CompileResult,
   type FieldSpec, type ModelSpec, type StepSpec, type WidgetPatchSpec, type WidgetSpec,
 } from "./frontend-model-types";
+import { compileTestSuitesSpec } from "./frontend-model-tests";
 
 export * from "./frontend-model-types";
 
@@ -46,7 +47,7 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
   for (const e of project.elements) {
     if (["structure", "clientVariable", "block", "screen", "clientAction"].includes(e.kind)) unique.set(keyOf(e), e);
   }
-  const pool = project.elements.filter((e) => !["structure", "clientVariable", "block", "screen", "clientAction"].includes(e.kind) || unique.get(keyOf(e)) === e);
+  const pool = filterRemovedElements(project.elements, input.remove).filter((e) => !["structure", "clientVariable", "block", "screen", "clientAction"].includes(e.kind) || unique.get(keyOf(e)) === e);
   const structures = new Names<StructureElement>(pool.filter((e): e is StructureElement => e.kind === "structure"));
   const variables = new Names<VariableElement>(pool.filter((e): e is VariableElement => e.kind === "clientVariable"));
   const screens = new Names<ScreenElement>(pool.filter((e): e is ScreenElement => e.kind === "screen"));
@@ -164,12 +165,15 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
   for (const b of spec.blocks ?? []) {
     const block = blocks.get(b.name)!;
     const patchOnly = patchOnlyBlocks.has(block.id);
-    blockInputs.set(block.id, patchOnly && b.inputs === undefined ? block.inputs : params(b.inputs, `block ${b.name}`));
+    blockInputs.set(block.id, patchOnly && b.inputs === undefined ? block.inputs : preserveParamIds(params(b.inputs, `block ${b.name}`), block.inputs));
     blockEvents.set(
       block.id,
       patchOnly && b.events === undefined
         ? block.events
-        : uniq(b.events ?? [], (e) => identifier(e.name)).map((e) => ({ id: createId(), name: identifier(e.name), mandatory: false, params: [] })),
+        : preserveEventIds(
+            uniq(b.events ?? [], (e) => identifier(e.name)).map((e) => ({ id: createId(), name: identifier(e.name), mandatory: false, params: [] })),
+            block.events,
+          ),
     );
   }
   // What a screen or block holds is known before the actions that assign to it are built.
@@ -179,13 +183,13 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
     const block = blocks.get(b.name)!;
     const patchOnly = patchOnlyBlocks.has(block.id);
     heldInputs.set(block.id, blockInputs.get(block.id) ?? []);
-    heldLocals.set(block.id, patchOnly && b.locals === undefined ? block.locals : params(b.locals, `block ${b.name}`));
+    heldLocals.set(block.id, patchOnly && b.locals === undefined ? block.locals : preserveParamIds(params(b.locals, `block ${b.name}`), block.locals));
   }
   for (const sc of spec.screens ?? []) {
     const screen = screens.get(sc.name)!;
     const patchOnly = patchOnlyScreens.has(screen.id);
-    heldInputs.set(screen.id, patchOnly && sc.inputs === undefined ? screen.inputs : params(sc.inputs, `screen ${sc.name}`));
-    heldLocals.set(screen.id, patchOnly && sc.locals === undefined ? screen.locals : params(sc.locals, `screen ${sc.name}`));
+    heldInputs.set(screen.id, patchOnly && sc.inputs === undefined ? screen.inputs : preserveParamIds(params(sc.inputs, `screen ${sc.name}`), screen.inputs));
+    heldLocals.set(screen.id, patchOnly && sc.locals === undefined ? screen.locals : preserveParamIds(params(sc.locals, `screen ${sc.name}`), screen.locals));
   }
 
   const owners = (name: string | undefined): ScreenElement | BlockElement | undefined => (name ? (screens.get(name) ?? blocks.get(name)) : undefined);
@@ -614,6 +618,8 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
           }
           const nextClasses = applyClasses(w.classes, patch);
           let nextProps = patch.props ? { ...w.props, ...patch.props } : w.props;
+          if (patch.props?.asset && !patch.props.src) delete nextProps.src;
+          if (patch.props?.src && !patch.props.asset) delete nextProps.asset;
           if (patch.props) {
             const knownIds = new Set([...poolActions.map((a) => a.id), ...[...built.values()].map((b) => b.element.id)]);
             for (const key of ["onClick", "onSubmit", "onClose"] as const) {
@@ -780,9 +786,13 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
       .filter((e) => e.kind === "clientAction" && /\d+$/.test(e.name) && names.has(e.name.replace(/\d+$/, "").toLowerCase()) && !live.includes(e.id))
       .map((e) => e.id),
   );
-  const finalElements = applyDesignTokensSpec(
-    everything.filter((e) => !stale.has(e.id)),
-    spec.tokens,
+  const finalElements = compileTestSuitesSpec(
+    input.testSuites,
+    applyDesignTokensSpec(
+      everything.filter((e) => !stale.has(e.id)),
+      spec.tokens,
+      problems,
+    ),
     problems,
   );
   return { elements: finalElements, folders, problems };

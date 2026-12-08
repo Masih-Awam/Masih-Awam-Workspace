@@ -430,6 +430,19 @@ function mergeModels(a: ModelSpec | null, b: ModelSpec): ModelSpec {
   if (a.script || b.script) {
     merged.script = [a.script?.trim(), b.script?.trim()].filter(Boolean).join("\n");
   }
+  if (a.remove || b.remove) {
+    const mergeRemove = (k: "structures" | "variables" | "blocks" | "actions" | "screens") => [
+      ...(a.remove?.[k] ?? []),
+      ...(b.remove?.[k] ?? []),
+    ];
+    merged.remove = {
+      structures: mergeRemove("structures"),
+      variables: mergeRemove("variables"),
+      blocks: mergeRemove("blocks"),
+      actions: mergeRemove("actions"),
+      screens: mergeRemove("screens"),
+    };
+  }
   return merged as ModelSpec;
 }
 

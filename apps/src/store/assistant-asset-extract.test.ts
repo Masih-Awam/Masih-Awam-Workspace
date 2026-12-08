@@ -69,4 +69,38 @@ describe("extractAndUploadModelAssets", () => {
     const patternWidget = model.screens?.[0]?.widgets?.[1];
     expect(patternWidget?.props?.src).toMatch(/^\/api\/projects\/p1\/assets\/uuid-/);
   });
+
+  it("extracts base64 images from screen/block patches (props.src and replaceWith)", async () => {
+    const webpBase64 = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4";
+    const model: ModelSpec = {
+      screens: [
+        {
+          name: "About",
+          route: "/about",
+          patches: [
+            { widgetId: "w-photo", props: { src: `"${webpBase64}"`, alt: "TeamPhoto" } },
+            { widgetId: "w-slot", replaceWith: { type: "image", name: "LabsImg", props: { src: `"${webpBase64}"`, alt: "Labs" } } },
+          ],
+        },
+      ],
+    };
+    const uploader = vi.fn(async (_projectId: string, blob: Blob, fileName?: string) => ({
+      ok: true as const,
+      asset: {
+        storageKey: `k-${fileName ?? "img"}`,
+        fileName: fileName ?? "img.webp",
+        mimeType: blob.type || "image/webp",
+        size: blob.size,
+        url: `/api/projects/p1/assets/k-${fileName ?? "img"}`,
+      },
+    }));
+
+    const collector = createPendingAssetCollector([]);
+    const assets = await extractAndUploadModelAssets("p1", model, collector, uploader);
+    expect(uploader).toHaveBeenCalledTimes(1);
+    expect(assets).toHaveLength(1);
+    expect(model.screens?.[0]?.patches?.[0]?.props?.asset).toBe(assets[0]?.id);
+    expect(model.screens?.[0]?.patches?.[0]?.props?.src).toBeUndefined();
+    expect(model.screens?.[0]?.patches?.[1]?.replaceWith?.props?.asset).toBe(assets[0]?.id);
+  });
 });

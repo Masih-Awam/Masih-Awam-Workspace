@@ -345,6 +345,9 @@ describe("what is wrong with the widgets", () => {
     const selfUse = addWidget(full, "blockInstance");
     const loop = patchWidget(selfUse.owner, selfUse.widget.id, { props: { blockId: full.id, [instanceHandler(event.id)]: action.id } });
     expect(widgetProblems(loop, [loop, action]).map((problem) => problem.message)).toEqual(["Block1 in Header: would put Header inside itself through Header."]);
+    expect(messages(use({ blockId: full.id, [instanceHandler(event.id)]: action.id, "in:dead-input-id": "Current" }), [full, action])).toEqual([
+      "Block1 in Page: binds an obsolete input (dead-input-id) that Header no longer has.",
+    ]);
   });
 });
 

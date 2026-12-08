@@ -761,5 +761,58 @@ describe("a model written with maps where lists belong", () => {
     expect(tokensEl?.fonts.mono).toBe("'IBM Plex Mono', monospace");
     expect(tokensEl?.radius).toBe("1.25rem");
   });
+
+  it("removes obsolete structures, variables, and blocks listed in remove", () => {
+    const proj = createProject({ name: "RemoveApp", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const first = compileFrontendModel(
+      {
+        structures: [
+          { name: "PageIntro", fields: [{ name: "title", type: "text" }] },
+          { name: "PageIntroContent", fields: [{ name: "title", type: "text" }] },
+        ],
+        variables: [{ name: "OldVar", type: "text", value: "hi" }],
+      },
+      proj,
+    );
+    const second = compileFrontendModel(
+      { remove: { structures: ["PageIntro"], variables: ["OldVar"] } },
+      { ...proj, elements: first.elements, folders: first.folders },
+    );
+    expect(second.problems).toEqual([]);
+    expect(second.elements.some((e) => e.kind === "structure" && e.name === "PageIntro")).toBe(false);
+    expect(second.elements.some((e) => e.kind === "clientVariable" && e.name === "OldVar")).toBe(false);
+    expect(second.elements.some((e) => e.kind === "structure" && e.name === "PageIntroContent")).toBe(true);
+  });
+
+  it("preserves existing block input and event IDs when a block is updated", () => {
+    const base = project();
+    const initial = compileFrontendModel(SPEC, base);
+    const compiledProj: Project = { ...base, elements: initial.elements, folders: initial.folders };
+    const firstBlock = compiledProj.elements.find((e): e is BlockElement => e.kind === "block" && e.name === "StatCard")!;
+    const firstInputId = firstBlock.inputs[0]!.id;
+    const firstEventId = firstBlock.events[0]!.id;
+
+    const updated = compileFrontendModel(
+      {
+        blocks: [
+          {
+            name: "StatCard",
+            inputs: [{ name: "Data", type: "Stat" }],
+            events: [{ name: "Picked" }],
+            widgets: [
+              { type: "container", name: "Card", classes: "rounded-xl p-6", children: [{ type: "expression", name: "Label", props: { value: "Data.label" } }] },
+            ],
+          },
+        ],
+      },
+      compiledProj,
+    );
+    expect(updated.problems).toEqual([]);
+    const nextBlock = updated.elements.find((e): e is BlockElement => e.kind === "block" && e.name === "StatCard")!;
+    expect(nextBlock.inputs[0]!.id).toBe(firstInputId);
+    expect(nextBlock.events[0]!.id).toBe(firstEventId);
+    const errors = validateProject({ ...compiledProj, elements: updated.elements }).filter((i) => i.severity === "error").map((i) => i.message);
+    expect(errors).toEqual([]);
+  });
 });
 

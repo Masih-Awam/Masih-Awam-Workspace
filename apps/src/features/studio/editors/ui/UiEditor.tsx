@@ -9,25 +9,7 @@ import { designSystemOf, withDesignSystem } from "@/domain/design-system";
 import type { ClientActionElement, Parameter, ScreenElement, UiElement, VariableElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 
-function readProtoVar(projectId: string, kind: "clientVariable" | "sessionVariable", varId: string): unknown {
-  try {
-    const store = kind === "sessionVariable" ? window.sessionStorage : window.localStorage;
-    const raw = store.getItem(`mawam:proto:${projectId}:${varId}`);
-    return raw ? JSON.parse(raw) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function writeProtoVar(projectId: string, kind: "clientVariable" | "sessionVariable", varId: string, value: unknown): void {
-  try {
-    const store = kind === "sessionVariable" ? window.sessionStorage : window.localStorage;
-    if (value === undefined) store.removeItem(`mawam:proto:${projectId}:${varId}`);
-    else store.setItem(`mawam:proto:${projectId}:${varId}`, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota/privacy errors in preview.
-  }
-}
+import { readProtoVar, writeProtoVar } from "./proto-storage";
 import { defaultOf, runFlow, startingValue } from "@/domain/run";
 import { structuresFor } from "@/domain/service-imports";
 import { VIEWPORTS } from "@/domain/ui-styles";
@@ -100,7 +82,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
     for (const el of project.elements) {
       if (el.kind === "clientVariable" || el.kind === "sessionVariable") {
         const variable = el as VariableElement;
-        const stored = readProtoVar(project.id, variable.kind as "clientVariable" | "sessionVariable", variable.id);
+        const stored = readProtoVar(project.id, variable.kind as "clientVariable" | "sessionVariable", variable.id, variable.value);
         next.set(variable.id, stored !== undefined ? stored : startingValue(variable, structures));
       }
     }
@@ -113,7 +95,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
     for (const el of project.elements) {
       if (el.kind === "clientVariable" || el.kind === "sessionVariable") {
         const variable = el as VariableElement;
-        writeProtoVar(project.id, variable.kind as "clientVariable" | "sessionVariable", variable.id, protoStateRef.current.get(variable.id));
+        writeProtoVar(project.id, variable.kind as "clientVariable" | "sessionVariable", variable.id, protoStateRef.current.get(variable.id), variable.value);
       }
     }
   }, [project]);

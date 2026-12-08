@@ -49,7 +49,7 @@ function renderInline(text: string): ReactNode[] {
       const inner = part.slice(1, -1);
       const isHex = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/.test(inner.trim());
       return (
-        <code key={idx} className="inline-flex items-center rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">
+        <code key={idx} className="inline rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] break-words [overflow-wrap:anywhere]">
           {isHex && renderHexSwatch(inner.trim())}
           {inner}
         </code>
@@ -178,25 +178,25 @@ function renderLines(block: string, baseKey: number): ReactNode {
           i += 1;
         }
         nodes.push(
-          <div key={`${baseKey}-${i}-tbl`} className="my-2 overflow-x-auto rounded-lg border border-border bg-background/60">
-            <table className="w-full border-collapse text-xs">
+          <div key={`${baseKey}-${i}-tbl`} className="my-2.5 w-full max-w-full overflow-x-auto rounded-lg border border-border/80 bg-background shadow-2xs">
+            <table className="w-full border-collapse text-xs leading-relaxed">
               <thead>
-                <tr className="border-b border-border bg-muted/60">
+                <tr className="border-b border-border bg-muted/70 text-[11px] font-semibold tracking-wide text-muted-foreground">
                   {headers.map((h, hIdx) => (
                     <th
                       key={hIdx}
-                      className={cn("px-2.5 py-1.5 font-semibold text-foreground", alignClass(aligns[hIdx]))}
+                      className={cn("px-3 py-2 font-semibold whitespace-nowrap text-foreground/90", alignClass(aligns[hIdx]))}
                     >
                       {renderInline(h)}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/70">
+              <tbody className="divide-y divide-border/60">
                 {rows.map((row, rIdx) => (
-                  <tr key={rIdx} className="transition-colors even:bg-muted/20 hover:bg-muted/35">
+                  <tr key={rIdx} className="transition-colors even:bg-muted/25 hover:bg-muted/45">
                     {headers.map((_, cIdx) => (
-                      <td key={cIdx} className={cn("px-2.5 py-1.5 align-top", alignClass(aligns[cIdx]))}>
+                      <td key={cIdx} className={cn("px-3 py-2 align-top text-foreground/90 [overflow-wrap:anywhere]", alignClass(aligns[cIdx]))}>
                         {renderInline(row[cIdx] ?? "")}
                       </td>
                     ))}
@@ -314,7 +314,7 @@ function renderLines(block: string, baseKey: number): ReactNode {
 export function MarkdownText({ text, className }: { text: string; className?: string }) {
   const segments = text.split(/(```[\s\S]*?```)/g);
   return (
-    <div className={cn("text-sm leading-relaxed break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0", className)}>
+    <div className={cn("min-w-0 max-w-full text-sm leading-relaxed break-words [overflow-wrap:anywhere] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0", className)}>
       {segments.map((seg, idx) => {
         if (!seg) return null;
         if (seg.startsWith("```") && seg.endsWith("```") && seg.length >= 6) {
@@ -322,7 +322,7 @@ export function MarkdownText({ text, className }: { text: string; className?: st
           const lang = langMatch?.[1]?.trim();
           const inner = langMatch ? langMatch[2]! : seg.slice(3, -3).replace(/^\n/, "");
           return (
-            <div key={idx} className="my-2 overflow-hidden rounded-lg border border-border bg-muted/60">
+            <div key={idx} className="my-2 max-w-full overflow-hidden rounded-lg border border-border bg-muted/60">
               {lang && (
                 <div className="border-b border-border bg-muted px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                   {lang}

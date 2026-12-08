@@ -334,3 +334,42 @@ func TestReactShadcnComponentsAndTokensResolved(t *testing.T) {
 		t.Fatalf("expected primitive startingValue handling in src/shared/runtime/store.ts")
 	}
 }
+
+func TestReactBarrelDeduplicatesSameNameStructureAndBlock(t *testing.T) {
+	proj := ir.IRProject{
+		ID:      "fe-dup",
+		Name:    "Dup Barrel App",
+		Kind:    "frontend",
+		StackID: "react",
+		Folders: []ir.IRFolder{
+			{ID: "f-struct", Name: "Shared", Scope: "logic-structures"},
+			{ID: "f-block", Name: "Shared", Scope: "blocks"},
+		},
+		Structures: []ir.IRStructure{
+			{ID: "st-1", Name: "PageIntro", FolderID: "f-struct", Attributes: []ir.IRParam{{ID: "p1", Name: "title", DataType: "text"}}},
+		},
+		Blocks: []ir.IRBlock{
+			{ID: "bl-1", Name: "PageIntro", FolderID: "f-block", Widgets: []ir.IRWidget{{ID: "w1", Type: "text", Name: "T", Props: map[string]string{"text": `"Hi"`}}}},
+		},
+		Screens: []ir.IRScreen{
+			{ID: "sc-1", Name: "Home", Route: "/"},
+		},
+	}
+	files, err := Generate(proj)
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	var barrel string
+	for _, f := range files {
+		if f.Path == "src/features/shared/index.ts" {
+			barrel = f.Content
+			break
+		}
+	}
+	if !strings.Contains(barrel, `export type { PageIntro }`) {
+		t.Fatalf("expected structure type export in barrel, got:\n%s", barrel)
+	}
+	if !strings.Contains(barrel, `export { PageIntro as PageIntroBlock }`) {
+		t.Fatalf("expected deduplicated block alias export in barrel, got:\n%s", barrel)
+	}
+}

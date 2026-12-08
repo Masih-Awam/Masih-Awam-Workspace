@@ -180,10 +180,10 @@ export function Chat({
 
   return (
     <>
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={scroller}
-        className="flex-1 overflow-y-auto"
+        className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
         onScroll={(event) => {
           const box = event.currentTarget;
           const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
@@ -191,7 +191,7 @@ export function Chat({
           setShowJump(!atBottom && (sending || messages.length > 0));
         }}
       >
-        <div className="flex flex-col gap-2.5 p-3">
+        <div className="flex min-w-0 flex-col gap-2.5 p-3">
           {messages.length === 0 && draft === null && (
             <div className="py-10 text-center">
               <p className="text-sm text-muted-foreground">

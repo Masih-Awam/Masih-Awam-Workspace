@@ -35,12 +35,6 @@ export const PROJECT_KINDS: readonly {
     description: "Shared tables that Backend and Full-stack projects can import.",
     available: true,
   },
-  {
-    id: "uiux",
-    label: "UI/UX",
-    description: "Figma-like standalone HTML screens for prototyping and AI reference.",
-    available: true,
-  },
 ];
 
 export function isProjectKindAvailable(kind: ProjectKind): boolean {

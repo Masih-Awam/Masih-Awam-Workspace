@@ -6,21 +6,18 @@ Agentic AI workspace: **prompt → low-code → production code**.
 
 ```mermaid
 flowchart LR
-  UIUX["UI/UX Prototype (Pure HTML5)"] -. "design reference" .-> FE["Frontend (React + Vite)"]
   DB["Database (Tables & Schema)"] -- "shared tables" --> BE["Backend (Express / NestJS)"]
-  BE -- "exposed APIs & OpenAPI" --> FE
+  BE -- "exposed APIs & OpenAPI" --> FE["Frontend (React + Vite)"]
   FS["Full-stack (FE + BE)"] --- DB
   BE -- "1-Click Publish" --> SB["Sandbox (:9000)"]
   FE -- "1-Click Publish" --> SB
-  UIUX -- "1-Click Publish" --> SB
 ```
 
 ## Project Types
 
 | Kind | Output | Purpose |
 | --- | --- | --- |
-| **UI/UX** | Pure HTML5 (`1 screen = 1 .html`) + `manifest.json` | Interactive prototype & AI design reference |
-| **Frontend** | React + Vite + Tailwind + Feature-based modules | Client SPA consuming Backend APIs & UI/UX refs |
+| **Frontend** | React + Vite + Tailwind + Feature-based modules | Client SPA consuming Backend APIs & design tokens |
 | **Backend** | Node.js (Express / NestJS) + OpenAPI 3.1.0 + Scalar `/docs` | REST APIs, flows, workflows, timers, DB access |
 | **Full-stack** | Frontend + Backend in one project | End-to-end app |
 | **Database** | Shared entity model + SQL migrations | Single source of truth for tables & rollbacks |
@@ -72,8 +69,12 @@ cd ../backend && go run ./cmd/server
 | Guide | Covers |
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | System topology, auth flow, CSP & sandbox isolation |
-| [docs/projects-and-workflow.md](docs/projects-and-workflow.md) | Prompt → UI/UX → FE/BE → 1-Click Publish workflow |
+| [docs/projects-and-workflow.md](docs/projects-and-workflow.md) | Prompt → Frontend / Backend / Full-stack → 1-Click Publish workflow |
 | [docs/generated-code-layout.md](docs/generated-code-layout.md) | Feature-based output trees & infra standards |
 | [docs/docker-and-env.md](docs/docker-and-env.md) | Containers, shared DB overlay & environment variables |
 | [backend/README.md](backend/README.md) | Go server, OIDC PKCE & DB connector internals |
 | [AGENTS.md](AGENTS.md) | Strict engineering rules for AI coding agents |
+
+## License
+
+Licensed under **GNU AGPL-3.0** (`AGPL-3.0-only`). See [LICENSE](LICENSE) and [NOTICE](NOTICE) for mandatory attribution and source disclosure requirements.

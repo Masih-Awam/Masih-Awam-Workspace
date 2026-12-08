@@ -18,6 +18,7 @@ import {
   applyGeneratedScreens,
   collectCodegenIssues,
   collectProjectIssues,
+  collectTestAndCoverageIssues,
   controller,
   createDeltaBatcher,
   message,
@@ -246,6 +247,13 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               set({ error: `Failed to save screens to project: ${applied.error}` });
             } else if (applied.projectId) {
               resumedValidationIssues = collectProjectIssues(applied.projectId, applied.problems ?? []);
+              if (resumedValidationIssues.length === 0 && !userStopped) {
+                set((s) => ({
+                  activity: "Running unit tests & 100% coverage check...",
+                  activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check..."),
+                }));
+                resumedValidationIssues = await collectTestAndCoverageIssues(applied.projectId);
+              }
               if (resumedValidationIssues.length === 0 && !userStopped) {
                 set((s) => ({
                   activity: "Running linter & build verification...",
@@ -486,7 +494,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   !hasGenerated && modelErrors.length === 0 && Boolean(event.message && parseQuestions(finalContent).length > 0);
                 if (hasGenerated) {
                   if (!get().project) {
-                    set({ error: "Select or create a UI/UX project first so the assistant can save screens." });
+                    set({ error: "Select or create a project first so the assistant can save changes." });
                   } else {
                     appliedAny = true;
                     pendingApply = applyGeneratedScreens(generated, get().project, shell);
@@ -543,6 +551,14 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             const verifyProjectId = applied.projectId ?? get().project?.id ?? null;
             const projectIssues = verifyProjectId ? collectProjectIssues(verifyProjectId, applied.problems ?? []) : [];
             const issues = [...modelErrors, ...projectIssues];
+            if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
+              set((s) => ({
+                activity: "Running unit tests & 100% coverage check...",
+                activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check..."),
+              }));
+              const testIssues = await collectTestAndCoverageIssues(verifyProjectId);
+              if (testIssues.length > 0) issues.push(...testIssues);
+            }
             if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
               set((s) => ({
                 activity: "Running linter & build verification...",

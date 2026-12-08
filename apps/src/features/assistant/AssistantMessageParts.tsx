@@ -195,10 +195,10 @@ export function Bubble({
     );
   }
   return (
-    <div className={cn("flex", mine ? "justify-end" : "justify-start")}>
+    <div className={cn("flex min-w-0", mine ? "justify-end" : "justify-start")}>
       <div
         className={cn(
-          "max-w-[85%] rounded-lg px-3 py-2 text-sm leading-relaxed break-words",
+          "min-w-0 max-w-[85%] overflow-hidden rounded-lg px-3 py-2 text-sm leading-relaxed break-words [overflow-wrap:anywhere]",
           mine ? "whitespace-pre-wrap bg-primary text-primary-foreground" : "border bg-card",
         )}
       >
@@ -275,10 +275,10 @@ export function Bubble({
               )}
             </div>
             {screens.map((s) => (
-              <div key={`${s.route}:${s.name}`} className="flex items-center gap-1.5 text-xs">
+              <div key={`${s.route}:${s.name}`} className="flex min-w-0 items-center gap-1.5 text-xs">
                 <Check className={cn("size-3.5 shrink-0", allSavedInProject ? "text-emerald-600" : "text-muted-foreground")} />
-                <span className="font-medium">{s.name}</span>
-                <span className="text-muted-foreground">{s.route}</span>
+                <span className="truncate font-medium">{s.name}</span>
+                <span className="truncate text-muted-foreground">{s.route}</span>
               </div>
             ))}
             {validationIssues !== null && (

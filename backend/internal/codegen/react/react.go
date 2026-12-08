@@ -208,7 +208,8 @@ func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 		barrelItems = append(barrelItems, reactBarrelItem{
 			base:   am.Base,
 			tsPath: am.FilePath,
-			clause: fmt.Sprintf("export { %s }", am.FnName),
+			symbol: am.FnName,
+			suffix: "Action",
 		})
 	}
 	files = append(files, toolchain.File{Path: "src/actions/index.ts", Content: emitReactActionsIndex(actionMetas)})
@@ -219,7 +220,8 @@ func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 		barrelItems = append(barrelItems, reactBarrelItem{
 			base:   reactFeatureBase(proj, sm.FolderID),
 			tsPath: sm.FilePath,
-			clause: fmt.Sprintf("export { %s }", sm.CompName),
+			symbol: sm.CompName,
+			suffix: "Page",
 		})
 	}
 
@@ -268,7 +270,22 @@ func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 type reactBarrelItem struct {
 	base   string
 	tsPath string
-	clause string
+	symbol string
+	suffix string
+	isType bool
+}
+
+func formatBarrelExport(it reactBarrelItem, used map[string]bool) string {
+	kw := "export"
+	if it.isType {
+		kw = "export type"
+	}
+	if !used[it.symbol] {
+		used[it.symbol] = true
+		return fmt.Sprintf("%s { %s }", kw, it.symbol)
+	}
+	alias := uniqueIdent(it.symbol+it.suffix, it.symbol, used)
+	return fmt.Sprintf("%s { %s as %s }", kw, it.symbol, alias)
 }
 
 func emitReactFeatureBarrels(items []reactBarrelItem) []toolchain.File {
@@ -285,6 +302,16 @@ func emitReactFeatureBarrels(items []reactBarrelItem) []toolchain.File {
 
 	// Shared barrel
 	sharedIdx := "src/shared/index.ts"
+	sharedUsed := map[string]bool{
+		"ENV_DEFAULTS":        true,
+		"getEnv":              true,
+		"ApiResponse":         true,
+		"callServiceApi":      true,
+		"CONNECTED_SERVICES":  true,
+		"ScreenProps":         true,
+		"AppClientVariables":  true,
+		"AppSessionVariables": true,
+	}
 	var sb strings.Builder
 	sb.WriteString(ir.GeneratedHeader)
 	sb.WriteString("export * from \"./lib/env.js\";\n")
@@ -297,7 +324,7 @@ func emitReactFeatureBarrels(items []reactBarrelItem) []toolchain.File {
 		if strings.HasSuffix(it.tsPath, ".tsx") {
 			rel = strings.TrimSuffix(ir.RelativeImport(sharedIdx, it.tsPath), ".tsx") + ".js"
 		}
-		sb.WriteString(fmt.Sprintf("%s from %q;\n", it.clause, rel))
+		sb.WriteString(fmt.Sprintf("%s from %q;\n", formatBarrelExport(it, sharedUsed), rel))
 	}
 	files = append(files, toolchain.File{Path: sharedIdx, Content: sb.String()})
 
@@ -309,12 +336,13 @@ func emitReactFeatureBarrels(items []reactBarrelItem) []toolchain.File {
 	sort.Strings(sortedBases)
 	for _, base := range sortedBases {
 		idxPath := base + "/index.ts"
+		used := map[string]bool{}
 		var fb strings.Builder
 		fb.WriteString(ir.GeneratedHeader)
 		for _, it := range byBase[base] {
 			targetJS := strings.TrimSuffix(strings.TrimSuffix(it.tsPath, ".tsx"), ".ts") + ".js"
 			rel := ir.RelativeImport(idxPath, targetJS)
-			fb.WriteString(fmt.Sprintf("%s from %q;\n", it.clause, rel))
+			fb.WriteString(fmt.Sprintf("%s from %q;\n", formatBarrelExport(it, used), rel))
 		}
 		files = append(files, toolchain.File{Path: idxPath, Content: fb.String()})
 	}

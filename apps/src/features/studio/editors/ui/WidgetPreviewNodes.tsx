@@ -736,8 +736,18 @@ export function Node({
         );
       }
       const own = new Map(previewScope(ctx.project, block, ctx.projects));
+      for (const el of ctx.project.elements) {
+        if ((el.kind === "clientVariable" || el.kind === "sessionVariable") && scope.has(el.name)) {
+          own.set(el.name, scope.get(el.name));
+        }
+      }
+      const singleInFallback =
+        block.inputs.length === 1
+          ? Object.entries(p).filter(([k, v]) => k.startsWith("in:") && String(v ?? "").trim() !== "")
+          : [];
       for (const input of block.inputs) {
-        const expression = (p[instanceInput(input)] ?? "").trim();
+        let expression = (p[instanceInput(input)] ?? p[`in:${input.name}`] ?? "").trim();
+        if (!expression && singleInFallback.length === 1) expression = String(singleInFallback[0]![1]).trim();
         if (!expression) continue;
         try {
           own.set(input.name, evaluate(expression, scope));

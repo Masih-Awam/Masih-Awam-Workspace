@@ -623,6 +623,22 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
           const bad = value ? expressionProblem(value) : null;
           if (bad) report(widget, instanceInput(input), `${input.name} does not read right. ${bad}`);
         }
+        const validInputIds = new Set(block.inputs.map((i) => i.id));
+        const validEventIds = new Set(block.events.map((e) => e.id));
+        for (const [key, val] of Object.entries(widget.props)) {
+          if (String(val ?? "").trim() === "") continue;
+          if (key.startsWith("in:")) {
+            const id = key.slice(3);
+            if (!validInputIds.has(id)) {
+              report(widget, key, `binds an obsolete input (${id}) that ${block.name} no longer has.`);
+            }
+          } else if (key.startsWith("on:")) {
+            const id = key.slice(3);
+            if (!validEventIds.has(id)) {
+              report(widget, key, `handles an obsolete event (${id}) that ${block.name} no longer has.`);
+            }
+          }
+        }
         break;
       }
       default:

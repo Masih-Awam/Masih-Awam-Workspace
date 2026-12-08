@@ -1,7 +1,7 @@
 import { asText, evaluate, truthy, type Scope } from "./expression";
 import type { Parameter, TypeRef, UiElement, VariableElement } from "./model";
 import type { Project } from "./project";
-import { defaultOf } from "./run";
+import { defaultOf, startingValue } from "./run";
 import { structuresFor } from "./service-imports";
 
 /** What a screen or block can read: its own inputs and variables and the Client Variables, each with the value it starts with. */
@@ -12,7 +12,7 @@ function readable(project: Project, owner: UiElement): (Parameter | VariableElem
 /** The values the preview draws with: every name a widget can read, set to its default. */
 export function previewScope(project: Project, owner: UiElement, projects: readonly Project[] = [project]): Scope {
   const structures = structuresFor(project, projects);
-  return new Map(readable(project, owner).map((variable) => [variable.name, defaultOf(variable, structures)]));
+  return new Map(readable(project, owner).map((variable) => [variable.name, startingValue(variable, structures)]));
 }
 
 /** The type of what a list holds, when the list is a variable by name. Nothing for any other expression. */
