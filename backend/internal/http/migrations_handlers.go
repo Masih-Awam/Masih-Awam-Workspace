@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"slices"
@@ -20,25 +22,29 @@ type MigrationStore interface {
 	ListMigrations(ctx context.Context, projectID string) ([]domain.MigrationJournal, error)
 	MigrationByID(ctx context.Context, projectID, id string) (*domain.MigrationJournal, error)
 	LatestAppliedMigration(ctx context.Context, projectID string) (*domain.MigrationJournal, error)
+	LatestPendingMigration(ctx context.Context, projectID string) (*domain.MigrationJournal, error)
 	NextMigrationVersion(ctx context.Context, projectID string) (int, error)
 	CreateMigration(ctx context.Context, m *domain.MigrationJournal) error
+	CreatePendingMigration(ctx context.Context, m *domain.MigrationJournal) error
+	FinalizeMigration(ctx context.Context, projectID, id, status, summary, stmtsJSON, errMsg string) error
 	MarkMigrationRolledBack(ctx context.Context, projectID, id, by string, at time.Time) error
 	DeleteProjectMigrations(ctx context.Context, projectID string) error
 }
 
 type migrationDTO struct {
-	ID           string                `json:"id"`
-	ProjectID    string                `json:"projectId"`
-	Version      int                   `json:"version"`
-	Status       string                `json:"status"`
-	Summary      string                `json:"summary"`
-	PublishedBy  string                `json:"publishedBy"`
-	Engine       string                `json:"engine"`
-	Statements   []projectdb.Statement `json:"statements"`
-	ErrorMessage string                `json:"errorMessage,omitempty"`
-	RolledBackBy string                `json:"rolledBackBy,omitempty"`
-	RolledBackAt *time.Time            `json:"rolledBackAt,omitempty"`
-	CreatedAt    time.Time             `json:"createdAt"`
+	ID              string                `json:"id"`
+	ProjectID       string                `json:"projectId"`
+	Version         int                   `json:"version"`
+	Status          string                `json:"status"`
+	PlanFingerprint string                `json:"planFingerprint,omitempty"`
+	Summary         string                `json:"summary"`
+	PublishedBy     string                `json:"publishedBy"`
+	Engine          string                `json:"engine"`
+	Statements      []projectdb.Statement `json:"statements"`
+	ErrorMessage    string                `json:"errorMessage,omitempty"`
+	RolledBackBy    string                `json:"rolledBackBy,omitempty"`
+	RolledBackAt    *time.Time            `json:"rolledBackAt,omitempty"`
+	CreatedAt       time.Time             `json:"createdAt"`
 }
 
 func toMigrationDTO(m domain.MigrationJournal) migrationDTO {
@@ -48,16 +54,17 @@ func toMigrationDTO(m domain.MigrationJournal) migrationDTO {
 		stmts = []projectdb.Statement{}
 	}
 	return migrationDTO{
-		ID:           m.ID,
-		ProjectID:    m.ProjectID,
-		Version:      m.Version,
-		Status:       m.Status,
-		Summary:      m.Summary,
-		PublishedBy:  m.PublishedBy,
-		Engine:       m.Engine,
-		Statements:   stmts,
-		ErrorMessage: m.ErrorMessage,
-		RolledBackBy: m.RolledBackBy,
+		ID:              m.ID,
+		ProjectID:       m.ProjectID,
+		Version:         m.Version,
+		Status:          m.Status,
+		PlanFingerprint: m.PlanFingerprint,
+		Summary:         m.Summary,
+		PublishedBy:     m.PublishedBy,
+		Engine:          m.Engine,
+		Statements:      stmts,
+		ErrorMessage:    m.ErrorMessage,
+		RolledBackBy:    m.RolledBackBy,
 		RolledBackAt: m.RolledBackAt,
 		CreatedAt:    m.CreatedAt,
 	}
@@ -256,6 +263,15 @@ func (s *server) listMigrations(c *fiber.Ctx) error {
 	return c.JSON(out)
 }
 
+func computePlanFingerprint(engine string, stmts []projectdb.Statement) string {
+	payload, _ := json.Marshal(struct {
+		Engine     string                `json:"engine"`
+		Statements []projectdb.Statement `json:"statements"`
+	}{Engine: engine, Statements: stmts})
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *server) publishProject(c *fiber.Ctx) error {
 	user, ok, err := s.requireMigrations(c)
 	if !ok {
@@ -266,14 +282,19 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
 	}
 	var body struct {
-		DryRun             bool `json:"dryRun"`
-		ConfirmDestructive bool `json:"confirmDestructive"`
+		DryRun             bool   `json:"dryRun"`
+		ConfirmDestructive bool   `json:"confirmDestructive"`
+		PlanFingerprint    string `json:"planFingerprint"`
 	}
 	if len(c.Body()) > 0 {
 		if err := c.BodyParser(&body); err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid body")
 		}
 	}
+
+	// Serialize per project so concurrent publishes cannot race on version numbers or DDL.
+	unlock := s.lockProjectPublish(id)
+	defer unlock()
 
 	proj, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
 	if err != nil {
@@ -296,6 +317,8 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 		}
 	}
 
+	pending, _ := s.opt.Migrations.LatestPendingMigration(c.UserContext(), id)
+
 	syncReq := projectdb.DataRequest{
 		Action:          projectdb.ActionSync,
 		Schemas:         schemas,
@@ -309,39 +332,61 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 		return sandboxProblem(c, err)
 	}
 	changes, destructive := statementStats(preview.Statements)
+	fp := computePlanFingerprint(engine, preview.Statements)
+
+	// Reconcile an interrupted pending migration if the target schema already matches.
+	if pending != nil {
+		if preview.OK && changes == 0 && !body.DryRun {
+			const reconciledSummary = "Reconciled after interrupted publish."
+			if err := s.opt.Migrations.FinalizeMigration(c.UserContext(), id, pending.ID, domain.MigrationApplied, reconciledSummary, "", ""); err != nil {
+				return err
+			}
+			pending.Status = domain.MigrationApplied
+			pending.Summary = reconciledSummary
+			dto := toMigrationDTO(*pending)
+			return c.JSON(fiber.Map{
+				"ok":              true,
+				"applied":         true,
+				"reconciled":      true,
+				"hasChanges":      false,
+				"hasDestructive":  false,
+				"planFingerprint": fp,
+				"message":         reconciledSummary,
+				"statements":      preview.Statements,
+				"migration":       dto,
+			})
+		}
+		if changes > 0 && pending.PlanFingerprint != fp && !body.DryRun {
+			_ = s.opt.Migrations.FinalizeMigration(c.UserContext(), id, pending.ID, domain.MigrationFailed, "Superseded by updated migration plan.", "", "superseded")
+			pending = nil
+		}
+	}
+
 	if body.DryRun || !preview.OK || changes == 0 {
 		return c.JSON(fiber.Map{
-			"ok":             preview.OK,
-			"applied":        false,
-			"hasChanges":     changes > 0,
-			"hasDestructive": destructive,
-			"message":        preview.Message,
-			"statements":     preview.Statements,
+			"ok":              preview.OK,
+			"applied":         false,
+			"hasChanges":      changes > 0,
+			"hasDestructive":  destructive,
+			"planFingerprint": fp,
+			"message":         preview.Message,
+			"statements":      preview.Statements,
+		})
+	}
+	if strings.TrimSpace(body.PlanFingerprint) != "" && body.PlanFingerprint != fp {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error":           "plan_changed",
+			"planFingerprint": fp,
 		})
 	}
 	if destructive && !body.ConfirmDestructive {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "confirmation_required"})
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":           "confirmation_required",
+			"planFingerprint": fp,
+		})
 	}
 
-	syncReq.DryRun = false
-	res, err := s.opt.Sandbox.Data(c.UserContext(), id, syncReq)
-	if err != nil {
-		return sandboxProblem(c, err)
-	}
-
-	version, err := s.opt.Migrations.NextMigrationVersion(c.UserContext(), id)
-	if err != nil {
-		return err
-	}
-	mid, err := security.RandomToken(16)
-	if err != nil {
-		return err
-	}
-	stmts := res.Statements
-	if stmts == nil {
-		stmts = preview.Statements
-	}
-	stmtsJSON, _ := json.Marshal(stmts)
+	stmtsJSON, _ := json.Marshal(preview.Statements)
 	snapJSON, _ := json.Marshal(migrationSnapshot{
 		Schemas:          schemas,
 		Tables:           tables,
@@ -349,38 +394,69 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 		PreviousSchemas:  prevSchemas,
 		PreviousElements: prevElements,
 	})
+
+	// Compensating Transaction Pattern: persist pending journal BEFORE external DDL runs.
+	var journal *domain.MigrationJournal
+	if pending != nil && pending.PlanFingerprint == fp {
+		journal = pending
+	} else {
+		mid, err := security.RandomToken(16)
+		if err != nil {
+			return err
+		}
+		journal = &domain.MigrationJournal{
+			ID:              mid,
+			ProjectID:       id,
+			PlanFingerprint: fp,
+			Summary:         "Migration pending execution.",
+			PublishedBy:     user.Email,
+			Engine:          engine,
+			StatementsJSON:  string(stmtsJSON),
+			SnapshotJSON:    string(snapJSON),
+			CreatedAt:       time.Now().UTC(),
+		}
+		if err := s.opt.Migrations.CreatePendingMigration(c.UserContext(), journal); err != nil {
+			return err
+		}
+	}
+
+	syncReq.DryRun = false
+	res, err := s.opt.Sandbox.Data(c.UserContext(), id, syncReq)
+	if err != nil {
+		// Leave journal in pending state so a subsequent publish can reconcile or retry idempotently.
+		return sandboxProblem(c, err)
+	}
+
+	stmts := res.Statements
+	if stmts == nil {
+		stmts = preview.Statements
+	}
+	finalStmtsJSON, _ := json.Marshal(stmts)
 	status := domain.MigrationApplied
 	errMsg := ""
 	if !res.OK || !res.Applied {
 		status = domain.MigrationFailed
 		errMsg = res.Message
 	}
-	journal := &domain.MigrationJournal{
-		ID:             mid,
-		ProjectID:      id,
-		Version:        version,
-		Status:         status,
-		Summary:        res.Message,
-		PublishedBy:    user.Email,
-		Engine:         engine,
-		StatementsJSON: string(stmtsJSON),
-		SnapshotJSON:   string(snapJSON),
-		ErrorMessage:   errMsg,
-		CreatedAt:      time.Now().UTC(),
-	}
-	if err := s.opt.Migrations.CreateMigration(c.UserContext(), journal); err != nil {
+	if err := s.opt.Migrations.FinalizeMigration(c.UserContext(), id, journal.ID, status, res.Message, string(finalStmtsJSON), errMsg); err != nil {
 		return err
 	}
-	slog.Info("project published", "user", user.Email, "project", id, "version", version, "status", status)
+	journal.Status = status
+	journal.Summary = res.Message
+	journal.StatementsJSON = string(finalStmtsJSON)
+	journal.ErrorMessage = errMsg
+
+	slog.Info("project published", "user", user.Email, "project", id, "version", journal.Version, "status", status)
 	dto := toMigrationDTO(*journal)
 	return c.JSON(fiber.Map{
-		"ok":             res.OK,
-		"applied":        res.Applied,
-		"hasChanges":     changes > 0,
-		"hasDestructive": destructive,
-		"message":        res.Message,
-		"statements":     stmts,
-		"migration":      dto,
+		"ok":              res.OK,
+		"applied":         res.Applied,
+		"hasChanges":      changes > 0,
+		"hasDestructive":  destructive,
+		"planFingerprint": fp,
+		"message":         res.Message,
+		"statements":      stmts,
+		"migration":       dto,
 	})
 }
 

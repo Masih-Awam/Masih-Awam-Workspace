@@ -282,11 +282,24 @@ func emitExpressHandlers(proj ir.IRProject) string {
   });
 `, method, fullPath, authStep, sendResult))
 			} else {
+				authStep := ""
+				if authFn != "" && !op.AllowAnonymous {
+					authStep = fmt.Sprintf(`      const authHeader = req.headers.authorization ?? "";
+      const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      const rolesHeader = req.headers["x-roles"];
+      const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
+      await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
+`, authFn, authFn, wfCtx)
+				}
 				b.WriteString(fmt.Sprintf(`
-  router.%s(%q, async (req: Request, res: Response) => {
-    res.json({ ok: true, operation: %q, params: req.params });
+  router.%s(%q, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+%s      res.json({ ok: true, operation: %q, params: req.params });
+    } catch (err) {
+      next(err);
+    }
   });
-`, method, fullPath, op.Name))
+`, method, fullPath, authStep, op.Name))
 			}
 		}
 	}
@@ -474,13 +487,24 @@ func emitFastifyHandlers(proj ir.IRProject) string {
 `, method, fullPath, authStep, fn, fn, wfCtx))
 				}
 			} else {
+				authStep := ""
+				if authFn != "" && !op.AllowAnonymous {
+					authStep = fmt.Sprintf(`    const authHeader = req.headers.authorization ?? "";
+    const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const rolesHeader = req.headers["x-roles"];
+    const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
+    await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
+`, authFn, authFn, wfCtx)
+				}
 				b.WriteString(fmt.Sprintf(`
-  app.%s(%q, async (req) => ({
-    ok: true,
-    operation: %q,
-    params: req.params,
-  }));
-`, method, fullPath, op.Name))
+  app.%s(%q, async (req) => {
+%s    return {
+      ok: true,
+      operation: %q,
+      params: req.params,
+    };
+  });
+`, method, fullPath, authStep, op.Name))
 			}
 		}
 	}

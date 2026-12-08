@@ -304,6 +304,7 @@ type IRHandler struct {
 	FolderID     string
 	Protocol     string
 	BasePath     string
+	AuthType     string
 	AuthActionID string
 	Ops          []IRHandlerOp
 }

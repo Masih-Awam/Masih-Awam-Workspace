@@ -29,8 +29,10 @@ type Config struct {
 	RedirectURI string
 }
 
-// Scopes the Workspace asks for: who the person is, plus a refresh token so the link outlives one access token.
-const Scopes = "openid email profile offline_access"
+// Scopes the Workspace asks for: identity, resource-specific API scopes (ai:chat, account:read),
+// and offline_access for refresh tokens.
+// Ref: RFC 9700 (OAuth 2.0 Security BCP); RFC 8707 (Resource Indicators).
+const Scopes = "openid email profile ai:chat account:read offline_access"
 
 var (
 	// ErrUnauthorized means Nexus refused the credentials (an expired or revoked link, or a wrong client secret).
@@ -83,6 +85,9 @@ func New(cfg Config) *Client {
 // Issuer is the OpenID issuer the ID tokens must carry.
 func (c *Client) Issuer() string { return c.cfg.PublicURL + "/oidc" }
 
+// Resource is the RFC 8707 OAuth 2.0 resource indicator URI for Nexus API endpoints.
+func (c *Client) Resource() string { return c.cfg.PublicURL + "/api" }
+
 // AuthorizeURL is where the browser goes to link the account. prompt=consent is what lets Nexus issue a refresh
 // token; Nexus grants it without a screen because the Workspace is one of its own apps.
 func (c *Client) AuthorizeURL(state, nonce, challenge string) string {
@@ -91,6 +96,7 @@ func (c *Client) AuthorizeURL(state, nonce, challenge string) string {
 		"redirect_uri":          {c.cfg.RedirectURI},
 		"response_type":         {"code"},
 		"scope":                 {Scopes},
+		"resource":              {c.Resource()},
 		"prompt":                {"consent"},
 		"state":                 {state},
 		"nonce":                 {nonce},
@@ -149,6 +155,7 @@ func (c *Client) Exchange(ctx context.Context, code, verifier, nonce string) (To
 		"code":          {code},
 		"redirect_uri":  {c.cfg.RedirectURI},
 		"code_verifier": {verifier},
+		"resource":      {c.Resource()},
 	})
 	if err != nil {
 		return Tokens{}, Identity{}, err
@@ -173,7 +180,11 @@ func (c *Client) Exchange(ctx context.Context, code, verifier, nonce string) (To
 // Refresh trades the refresh token for new tokens. Nexus rotates refresh tokens, so callers must store the new one
 // and must never refresh the same link twice at once.
 func (c *Client) Refresh(ctx context.Context, refresh string) (Tokens, error) {
-	t, err := c.token(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
+	t, err := c.token(ctx, url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {refresh},
+		"resource":      {c.Resource()},
+	})
 	if err != nil {
 		return Tokens{}, err
 	}

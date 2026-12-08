@@ -81,3 +81,55 @@ func TestMigrationJournalCRUD(t *testing.T) {
 		t.Fatalf("expected 0 migrations after delete, got %d", len(list))
 	}
 }
+
+func TestPendingMigrationLifecycleAndUniqueVersion(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := openTemp(t)
+
+	p1 := &domain.MigrationJournal{
+		ID:              "pend-1",
+		ProjectID:       "p-rec",
+		PlanFingerprint: "fp-abc",
+		Summary:         "pending",
+		PublishedBy:     "admin@masihawam.com",
+		Engine:          "sqlite",
+		StatementsJSON:  `[{"schema":"main","action":"create table","sql":"CREATE TABLE t(id int)"}]`,
+		SnapshotJSON:    `{}`,
+		CreatedAt:       time.Now().UTC(),
+	}
+	if err := repo.CreatePendingMigration(ctx, p1); err != nil {
+		t.Fatalf("CreatePendingMigration: %v", err)
+	}
+	if p1.Version != 1 || p1.Status != domain.MigrationPending {
+		t.Fatalf("expected v1 pending, got v=%d status=%q", p1.Version, p1.Status)
+	}
+
+	got, err := repo.LatestPendingMigration(ctx, "p-rec")
+	if err != nil || got.ID != "pend-1" {
+		t.Fatalf("LatestPendingMigration: %+v %v", got, err)
+	}
+
+	// Duplicate (project_id, version) must be rejected by the unique index.
+	dup := &domain.MigrationJournal{
+		ID:             "dup-1",
+		ProjectID:      "p-rec",
+		Version:        1,
+		Status:         domain.MigrationApplied,
+		Summary:        "dup",
+		PublishedBy:    "admin@masihawam.com",
+		Engine:         "sqlite",
+		StatementsJSON: `[]`,
+		SnapshotJSON:   `{}`,
+		CreatedAt:      time.Now().UTC(),
+	}
+	if err := repo.CreateMigration(ctx, dup); err == nil {
+		t.Fatalf("expected unique index error on duplicate (project_id, version)")
+	}
+
+	if err := repo.FinalizeMigration(ctx, "p-rec", "pend-1", domain.MigrationApplied, "ok", "", ""); err != nil {
+		t.Fatalf("FinalizeMigration: %v", err)
+	}
+	if _, err := repo.LatestPendingMigration(ctx, "p-rec"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("expected no pending migration after finalize, got %v", err)
+	}
+}

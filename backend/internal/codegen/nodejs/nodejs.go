@@ -8,6 +8,9 @@ import (
 // Generate emits a complete, Biome-clean, strict-TypeScript project organized 1:1 with Studio tabs
 // and user folders (`src/data/`, `src/repository/`, `src/logic/`, `src/handlers/`, `migrations/`).
 func Generate(proj ir.IRProject) ([]toolchain.File, error) {
+	if err := ValidateProtectedRoutes(proj); err != nil {
+		return nil, err
+	}
 	var all []toolchain.File
 	all = append(all, emitNodeData(proj)...)
 	all = append(all, emitNodeStructures(proj)...)

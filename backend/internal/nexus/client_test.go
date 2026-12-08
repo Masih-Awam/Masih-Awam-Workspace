@@ -87,7 +87,9 @@ func TestAuthorizeURLAsksForAConsentedRefreshToken(t *testing.T) {
 	}
 	q := u.Query()
 	if u.Path != "/oidc/auth" || q.Get("scope") != nexus.Scopes || q.Get("prompt") != "consent" ||
-		q.Get("code_challenge_method") != "S256" || q.Get("client_id") != clientID {
+		q.Get("code_challenge_method") != "S256" || q.Get("client_id") != clientID ||
+		!strings.Contains(nexus.Scopes, "ai:chat") || !strings.Contains(nexus.Scopes, "account:read") ||
+		q.Get("resource") == "" || !strings.HasSuffix(q.Get("resource"), "/api") {
 		t.Fatalf("authorize URL: %s", u)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -71,6 +72,24 @@ type server struct {
 	origin string
 	// ai is the Masih Awam assistant, or nil when it is not configured.
 	ai *assistant
+	// publishLocks serializes concurrent 1-Click Publish / migration runs per project.
+	publishMu    sync.Mutex
+	publishLocks map[string]*sync.Mutex
+}
+
+func (s *server) lockProjectPublish(projectID string) func() {
+	s.publishMu.Lock()
+	if s.publishLocks == nil {
+		s.publishLocks = make(map[string]*sync.Mutex)
+	}
+	mu := s.publishLocks[projectID]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		s.publishLocks[projectID] = mu
+	}
+	s.publishMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
 }
 
 // New builds the Fiber app. There is deliberately no registration route.

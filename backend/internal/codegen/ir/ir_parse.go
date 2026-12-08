@@ -403,9 +403,11 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 				} `json:"operations"`
 			}
 			if err := json.Unmarshal(rawEl, &svc); err == nil {
+				authType := ""
 				authActionID := ""
-				if svc.Auth != nil && svc.Auth.Type == "action" {
-					authActionID = svc.Auth.AuthActionID
+				if svc.Auth != nil {
+					authType = strings.TrimSpace(svc.Auth.Type)
+					authActionID = strings.TrimSpace(svc.Auth.AuthActionID)
 				}
 				h := IRHandler{
 					ID:           svc.ID,
@@ -413,6 +415,7 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 					FolderID:     hdr.FolderID,
 					Protocol:     svc.Protocol,
 					BasePath:     svc.Address,
+					AuthType:     authType,
 					AuthActionID: authActionID,
 				}
 				for _, op := range svc.Operations {

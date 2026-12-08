@@ -364,17 +364,28 @@ func emitHapiHandlers(proj ir.IRProject) string {
 `, method, fullPath, authStep, fn, fn, wfCtx))
 				}
 			} else {
+				authStep := ""
+				if authFn != "" && !op.AllowAnonymous {
+					authStep = fmt.Sprintf(`      const authHeader = request.headers.authorization ?? "";
+      const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      const rolesHeader = request.headers["x-roles"];
+      const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
+      await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
+`, authFn, authFn, wfCtx)
+				}
 				b.WriteString(fmt.Sprintf(`
   server.route({
     method: %q,
     path: %q,
-    handler: (request) => ({
-      ok: true,
-      operation: %q,
-      params: request.params,
-    }),
+    handler: async (request) => {
+%s      return {
+        ok: true,
+        operation: %q,
+        params: request.params,
+      };
+    },
   });
-`, method, fullPath, op.Name))
+`, method, fullPath, authStep, op.Name))
 			}
 		}
 	}
