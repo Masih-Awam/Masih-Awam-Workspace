@@ -426,6 +426,11 @@ function verifyScryptPassword(stored: string, password: string): boolean {
 }
 
 const ALLOWED_JWT_ALGORITHMS = new Set(["HS256", "HS384", "HS512"]);
+const JWT_MIN_SECRET_BYTES: Record<string, number> = {
+  HS256: 32,
+  HS384: 48,
+  HS512: 64,
+};
 const MAX_JWT_LENGTH = 64 * 1024;
 let joseModulePromise: Promise<typeof import("jose")> | null = null;
 
@@ -439,6 +444,14 @@ function resolveRequiredSecret(secret: unknown): string | null {
     return null;
   }
   return secret;
+}
+
+function encodeJwtSecret(secret: string, minBytes: number): Uint8Array | null {
+  const encoded = new TextEncoder().encode(secret);
+  if (encoded.byteLength < minBytes) {
+    return null;
+  }
+  return encoded;
 }
 
 function resolveJwtAlgorithm(raw?: string): string | null {
@@ -522,6 +535,11 @@ export async function executeCrypto(req: CryptoExecutionRequest): Promise<Record
     if (!alg) {
       throw new Error("Unsupported JWT signing algorithm.");
     }
+    const minBytes = JWT_MIN_SECRET_BYTES[alg] ?? 32;
+    const key = encodeJwtSecret(secret, minBytes);
+    if (!key) {
+      throw new Error("JWT signing secret must be at least " + minBytes + " bytes for " + alg + ".");
+    }
     const expiresIn = req.expiresIn === undefined ? 3600 : req.expiresIn;
     if (typeof expiresIn !== "number" || !Number.isSafeInteger(expiresIn) || expiresIn <= 0) {
       throw new Error("JWT expiresIn must be a positive integer.");
@@ -535,7 +553,6 @@ export async function executeCrypto(req: CryptoExecutionRequest): Promise<Record
     delete payloadObj.exp;
 
     const { SignJWT } = await loadJose();
-    const key = new TextEncoder().encode(secret);
     const now = Math.floor(Date.now() / 1000);
     const signer = new SignJWT(payloadObj)
       .setProtectedHeader({ alg, typ })
@@ -573,6 +590,11 @@ export async function executeCrypto(req: CryptoExecutionRequest): Promise<Record
     if (!algorithms) {
       return { valid: false, payload: null };
     }
+    const minBytes = Math.max(...algorithms.map((a) => JWT_MIN_SECRET_BYTES[a] ?? 32));
+    const key = encodeJwtSecret(secret, minBytes);
+    if (!key) {
+      return { valid: false, payload: null };
+    }
     const expectedTyp = typeof req.typ === "string" && req.typ.trim().length > 0 ? req.typ.trim() : "JWT";
     const extraClaims = Array.isArray(req.requiredClaims)
       ? req.requiredClaims.filter((c) => typeof c === "string" && c.trim().length > 0).map((c) => c.trim())
@@ -581,9 +603,9 @@ export async function executeCrypto(req: CryptoExecutionRequest): Promise<Record
 
     try {
       const { jwtVerify } = await loadJose();
-      const key = new TextEncoder().encode(secret);
       const verifyOpts: Parameters<typeof jwtVerify>[2] = {
         algorithms,
+        typ: expectedTyp,
         requiredClaims,
         clockTolerance: typeof req.clockTolerance === "number" && req.clockTolerance >= 0 ? req.clockTolerance : 0,
       };

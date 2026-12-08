@@ -319,6 +319,7 @@ describe("Infra :: RFC 9457, W3C Trace Context, ISO 8601, OWASP", () => {
     const jwtSecret = "test-jwt-signing-secret-at-least-32-bytes-long";
     await expect(executeCrypto({ operation: "signJwt", input: { sub: "u1" }, expiresIn: 60 })).rejects.toThrow();
     await expect(executeCrypto({ operation: "signJwt", input: { sub: "u1" }, secret: "   ", expiresIn: 60 })).rejects.toThrow();
+    await expect(executeCrypto({ operation: "signJwt", input: { sub: "u1" }, secret: "too-short-secret", expiresIn: 60 })).rejects.toThrow();
     await expect(executeCrypto({ operation: "signJwt", algorithm: "none", input: { sub: "u1" }, secret: jwtSecret, expiresIn: 60 })).rejects.toThrow();
     await expect(executeCrypto({ operation: "signJwt", algorithm: "RS256", input: { sub: "u1" }, secret: jwtSecret, expiresIn: 60 })).rejects.toThrow();
 
@@ -341,8 +342,9 @@ describe("Infra :: RFC 9457, W3C Trace Context, ISO 8601, OWASP", () => {
     expect(jwtCheck.valid).toBe(true);
     expect((jwtCheck.payload as Record<string, unknown>).sub).toBe("u1");
 
-    // Negative JWT checks: missing secret, wrong secret, wrong algorithm/typ/claims, and malformed tokens
+    // Negative JWT checks: missing secret, short secret, wrong secret, wrong algorithm/typ/claims, and malformed tokens
     expect((await executeCrypto({ operation: "verifyJwt", input: signed.token })).valid).toBe(false);
+    expect((await executeCrypto({ operation: "verifyJwt", input: signed.token, secret: "too-short-secret" })).valid).toBe(false);
     expect((await executeCrypto({ operation: "verifyJwt", input: signed.token, secret: "wrong-jwt-signing-secret-value-123456" })).valid).toBe(false);
     expect((await executeCrypto({ operation: "verifyJwt", input: signed.token, secret: jwtSecret, algorithm: "HS512" })).valid).toBe(false);
     expect((await executeCrypto({ operation: "verifyJwt", input: signed.token, secret: jwtSecret, typ: "at+jwt" })).valid).toBe(false);

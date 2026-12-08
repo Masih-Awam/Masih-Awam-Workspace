@@ -179,6 +179,7 @@ func TestGeneratedJWTHardeningAndRegressionTests(t *testing.T) {
 		FrameworkID: "express",
 		Environments: []ir.IREnvVar{
 			{ID: "ev-jwt", Name: "JWT_SECRET", DataType: "Text", Value: "test-secret"},
+			{ID: "ev-public", Name: "PUBLIC_HINT", DataType: "Text", Value: "public-val", Visibility: ir.EnvVisibilityPublic},
 		},
 		ServerActions: []ir.IRFlow{
 			{
@@ -209,12 +210,25 @@ func TestGeneratedJWTHardeningAndRegressionTests(t *testing.T) {
 							"secretEnvId": "ev-jwt",
 						},
 					},
+					{
+						ID:   "signPublic",
+						Type: "crypto",
+						Name: "SignedPublic",
+						Props: map[string]string{
+							"operation":   "signJwt",
+							"algorithm":   "HS256",
+							"input":       "\"u1\"",
+							"secretEnvId": "ev-public",
+							"expiresIn":   "120",
+						},
+					},
 					{ID: "end", Type: "end"},
 				},
 				Edges: []ir.IREdge{
 					{From: "start", To: "sign"},
 					{From: "sign", To: "verify"},
-					{From: "verify", To: "end"},
+					{From: "verify", To: "signPublic"},
+					{From: "signPublic", To: "end"},
 				},
 			},
 		},
@@ -257,9 +271,35 @@ func TestGeneratedJWTHardeningAndRegressionTests(t *testing.T) {
 	if !strings.Contains(actionTS, "await executeCrypto(") {
 		t.Fatalf("expected compiled flow to await executeCrypto, got:\n%s", actionTS)
 	}
+	if !strings.Contains(actionTS, "secret: ENV.JWT_SECRET") {
+		t.Fatalf("expected compiled flow to pass ENV.JWT_SECRET for secret env, got:\n%s", actionTS)
+	}
+	if strings.Contains(actionTS, "ENV.PUBLIC_HINT") {
+		t.Fatalf("compiled flow must not use public env var as crypto secret:\n%s", actionTS)
+	}
+	if !strings.Contains(actionTS, "secret: undefined") {
+		t.Fatalf("expected compiled flow to fail closed (secret: undefined) when secretEnvId is public:\n%s", actionTS)
+	}
+
+	for _, envFile := range []string{".env", ".env.example"} {
+		content := byPath[envFile]
+		if !strings.Contains(content, "JWT_SECRET=\n") || strings.Contains(content, "JWT_SECRET=test-secret") {
+			t.Fatalf("expected %s to mask JWT_SECRET, got:\n%s", envFile, content)
+		}
+	}
+	var envTS string
+	for path, content := range byPath {
+		if strings.HasSuffix(path, "/env.ts") {
+			envTS = content
+			break
+		}
+	}
+	if !strings.Contains(envTS, `process.env.JWT_SECRET ?? ""`) || strings.Contains(envTS, "test-secret") {
+		t.Fatalf("expected generated env.ts to omit fallback literal for JWT_SECRET, got:\n%s", envTS)
+	}
 
 	infraTestTS := byPath["tests/infra/infra.test.ts"]
-	for _, want := range []string{"signJwt", "verifyJwt", "requiredClaims", `algorithm: "none"`, `typ: "at+jwt"`} {
+	for _, want := range []string{"signJwt", "verifyJwt", "requiredClaims", `algorithm: "none"`, `typ: "at+jwt"`, "too-short-secret"} {
 		if !strings.Contains(infraTestTS, want) {
 			t.Fatalf("expected tests/infra/infra.test.ts to contain %q", want)
 		}
@@ -301,9 +341,10 @@ const exprUrl = pathToFileURL(process.argv[2]).href;
 const { executeCrypto } = await import(exprUrl);
 
 const secret = "runtime-jwt-signing-secret-at-least-32-bytes";
+const secret512 = "runtime-jwt-signing-secret-hs512-at-least-64-bytes-long-0123456789";
 const key = new TextEncoder().encode(secret);
 
-// 1. Missing/blank secrets must fail closed on both signJwt and verifyJwt
+// 1. Missing/blank/short secrets must fail closed on both signJwt and verifyJwt
 for (const badSecret of [undefined, "", "   "]) {
   await assert.rejects(
     () => executeCrypto({ operation: "signJwt", input: { sub: "u1" }, secret: badSecret, expiresIn: 60 }),
@@ -311,6 +352,17 @@ for (const badSecret of [undefined, "", "   "]) {
   );
   assert.deepEqual(
     await executeCrypto({ operation: "verifyJwt", input: "a.b.c", secret: badSecret }),
+    { valid: false, payload: null },
+  );
+}
+for (const [alg, minBytes] of [["HS256", 32], ["HS384", 48], ["HS512", 64]]) {
+  const shortSecret = "x".repeat(minBytes - 1);
+  await assert.rejects(
+    () => executeCrypto({ operation: "signJwt", algorithm: alg, input: { sub: "u1" }, secret: shortSecret, expiresIn: 60 }),
+    new RegExp("at least " + minBytes + " bytes", "i"),
+  );
+  assert.deepEqual(
+    await executeCrypto({ operation: "verifyJwt", algorithm: alg, input: "a.b.c", secret: shortSecret }),
     { valid: false, payload: null },
   );
 }
@@ -348,14 +400,14 @@ const signed512 = await executeCrypto({
   operation: "signJwt",
   algorithm: "HS512",
   input: { sub: "u512" },
-  secret,
+  secret: secret512,
   expiresIn: 60,
 });
 const verified512 = await executeCrypto({
   operation: "verifyJwt",
   algorithms: ["HS512"],
   input: signed512.token,
-  secret,
+  secret: secret512,
 });
 assert.equal(verified512.valid, true);
 assert.equal(verified512.payload.sub, "u512");

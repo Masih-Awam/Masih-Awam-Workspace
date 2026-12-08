@@ -275,8 +275,11 @@ func (fc *flowCompileCtx) emitCryptoNode(n ir.IRNode, indent string, b *strings.
 	}
 	secretExpr := "undefined"
 	if env, ok := fc.proj.FindEnvVar(n.Props["secretEnvId"]); ok {
-		fc.needENV = true
-		secretExpr = fmt.Sprintf("ENV.%s", strings.ToUpper(ir.ToSnake(env.Name)))
+		vis := ir.NormalizeEnvVisibility(string(env.Visibility), env.Name, fc.proj.Kind)
+		if vis != ir.EnvVisibilityPublic {
+			fc.needENV = true
+			secretExpr = fmt.Sprintf("ENV.%s", strings.ToUpper(ir.ToSnake(env.Name)))
+		}
 	}
 	expSec, _ := strconv.Atoi(strings.TrimSpace(n.Props["expiresIn"]))
 	if expSec <= 0 {
