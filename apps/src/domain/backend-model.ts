@@ -2,6 +2,7 @@ import { createAttribute, entityActions } from "./attributes";
 import { setTrackTimes } from "./audit";
 import { buildElement } from "./factories";
 import type { DataTypeId } from "./data-types";
+import { resolveEnvVisibility, type EnvVisibility } from "./env-visibility";
 import { addNode, connect, patchNode } from "./flow";
 import { autoLayoutFlow } from "./flow-layout";
 import { addFolder, MAX_FOLDER_DEPTH, renameFolder, type ProjectFolder } from "./folders";
@@ -43,6 +44,7 @@ export interface BackendEnvSpec {
   name: string;
   type?: string;
   value?: string;
+  visibility?: EnvVisibility;
 }
 
 export interface BackendRoleSpec {
@@ -240,13 +242,24 @@ export function compileBackendModel(rawInput: BackendModelSpec, project: Project
       problems.push(`environment ${env.name}: unknown type "${env.type}".`);
       continue;
     }
+    if (
+      env.visibility !== undefined &&
+      env.visibility !== "public" &&
+      env.visibility !== "private" &&
+      env.visibility !== "secret"
+    ) {
+      problems.push(`environment ${env.name}: unknown visibility "${env.visibility}".`);
+      continue;
+    }
     const dataType: DataTypeId = env.type ? (env.type as DataTypeId) : "text";
+    const visibility = resolveEnvVisibility(env.visibility ?? before?.visibility, env.name, "backend");
     keep(
       envs.put({
         ...(buildElement("siteProperty", identifier(env.name)) as VariableElement),
         ...(before ? { id: before.id, folderId: before.folderId } : {}),
         dataType,
         value: env.value ?? before?.value ?? "",
+        visibility,
       }),
     );
   }

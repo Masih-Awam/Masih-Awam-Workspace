@@ -66,14 +66,23 @@ func emitStudioEnvTS(proj ir.IRProject) string {
 
 	for _, g := range collectInfraEnvGroups(proj, false) {
 		for _, e := range g.entries {
-			addEntry(e.key, ir.ToCamel(strings.ToLower(e.key)), e.value)
+			fallback := e.value
+			if ir.IsSecretEnvName(e.key) {
+				fallback = ""
+			}
+			addEntry(e.key, ir.ToCamel(strings.ToLower(e.key)), fallback)
 		}
 	}
 
 	for _, ev := range proj.Environments {
 		prop := ir.ToCamel(ev.Name)
 		key := strings.ToUpper(ir.ToSnake(ev.Name))
-		addEntry(key, prop, ev.Value)
+		vis := ir.NormalizeEnvVisibility(string(ev.Visibility), ev.Name, proj.Kind)
+		fallback := ""
+		if vis == ir.EnvVisibilityPublic {
+			fallback = ev.Value
+		}
+		addEntry(key, prop, fallback)
 	}
 
 	var b strings.Builder

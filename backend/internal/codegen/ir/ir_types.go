@@ -319,10 +319,11 @@ type IRHandlerOp struct {
 }
 
 type IREnvVar struct {
-	ID       string
-	Name     string
-	DataType string
-	Value    string
+	ID         string
+	Name       string
+	DataType   string
+	Value      string
+	Visibility EnvVisibility
 }
 
 type IRTestSuite struct {

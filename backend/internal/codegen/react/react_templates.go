@@ -290,9 +290,14 @@ server.listen(port, host, () => {
 func emitReactEnvTS(proj ir.IRProject) string {
 	defaults := map[string]string{}
 	for _, env := range proj.Environments {
-		if strings.TrimSpace(env.Name) != "" {
-			defaults[strings.TrimSpace(env.Name)] = env.Value
+		name := strings.TrimSpace(env.Name)
+		if name == "" {
+			continue
 		}
+		if ir.NormalizeEnvVisibility(string(env.Visibility), name, proj.Kind) != ir.EnvVisibilityPublic {
+			continue
+		}
+		defaults[name] = env.Value
 	}
 	rawDefaults, err := json.MarshalIndent(defaults, "", "  ")
 	if err != nil {

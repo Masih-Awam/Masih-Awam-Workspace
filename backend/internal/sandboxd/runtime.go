@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
@@ -296,7 +297,8 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 			return st, nil
 		}
 
-		envBytes, err := json.Marshal(req.Env)
+		publicEnv := resolveReactPublicEnv(req)
+		envBytes, err := json.Marshal(publicEnv)
 		if err != nil {
 			envBytes = []byte("{}")
 		}
@@ -321,7 +323,7 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 			"PORT=" + strconv.Itoa(port),
 			"BASE_PATH=",
 			"NODE_ENV=production",
-		}, req.Env, lim.MemoryMB)
+		}, publicEnv, lim.MemoryMB)
 
 		// Use allocated port below
 		return rm.launchProcess(projectID, gen, stack, workDir, port, cmd, lim)
@@ -609,6 +611,27 @@ func (d *Daemon) handleProxyRuntime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.runtime.Proxy(w, r, project, tail)
+}
+
+func resolveReactPublicEnv(req toolchain.RuntimeStartRequest) map[string]string {
+	if req.PublicEnv != nil {
+		out := make(map[string]string, len(req.PublicEnv))
+		for k, v := range req.PublicEnv {
+			if ir.IsSecretEnvName(k) {
+				continue
+			}
+			out[k] = v
+		}
+		return out
+	}
+	out := make(map[string]string)
+	for k, v := range req.Env {
+		if ir.IsSecretEnvName(k) {
+			continue
+		}
+		out[k] = v
+	}
+	return out
 }
 
 var _ = bytes.NewReader

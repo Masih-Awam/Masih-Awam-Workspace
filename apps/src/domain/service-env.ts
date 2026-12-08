@@ -63,14 +63,15 @@ export function syncBackendServiceEnvs(
         name,
         dataType: "text",
         value,
+        visibility: "public",
       };
       nextElements.push(el);
       changed = true;
       return;
     }
     const existing = nextElements[idx] as VariableElement;
-    if (existing.value !== value || existing.name !== name) {
-      nextElements[idx] = { ...existing, name, value };
+    if (existing.value !== value || existing.name !== name || existing.visibility !== "public") {
+      nextElements[idx] = { ...existing, name, value, visibility: "public" };
       changed = true;
     }
   };

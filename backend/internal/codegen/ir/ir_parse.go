@@ -441,17 +441,19 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 			}
 		case "siteProperty":
 			var ev struct {
-				ID       string `json:"id"`
-				Name     string `json:"name"`
-				DataType string `json:"dataType"`
-				Value    string `json:"value"`
+				ID         string `json:"id"`
+				Name       string `json:"name"`
+				DataType   string `json:"dataType"`
+				Value      string `json:"value"`
+				Visibility string `json:"visibility"`
 			}
 			if err := json.Unmarshal(rawEl, &ev); err == nil && strings.TrimSpace(ev.Name) != "" {
 				ir.Environments = append(ir.Environments, IREnvVar{
-					ID:       ev.ID,
-					Name:     ev.Name,
-					DataType: ev.DataType,
-					Value:    ev.Value,
+					ID:         ev.ID,
+					Name:       ev.Name,
+					DataType:   ev.DataType,
+					Value:      ev.Value,
+					Visibility: NormalizeEnvVisibility(ev.Visibility, ev.Name, ir.Kind),
 				})
 			}
 		case "serverVariable":

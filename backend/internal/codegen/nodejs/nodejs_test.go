@@ -200,14 +200,14 @@ func TestGenerateNodeJSAllFrameworksFoldersAndMigrationJournal(t *testing.T) {
 		if !strings.Contains(paths[featRoot+"/approvals/"+actionDir+"/approve-leave.action.ts"], "let draftDto: LeaveDecisionDto = {} as LeaveDecisionDto;") {
 			t.Fatalf("%s expected typed local variable in server action", fw)
 		}
-		if !strings.Contains(paths[sharedRoot+"/env.ts"], "jwtSecret: process.env.JWT_SECRET ?? \"super-secret-dev\"") {
-			t.Fatalf("%s expected studioEnv in %s/env.ts", fw, sharedRoot)
+		if !strings.Contains(paths[sharedRoot+"/env.ts"], "jwtSecret: process.env.JWT_SECRET ?? \"\"") || strings.Contains(paths[sharedRoot+"/env.ts"], "super-secret-dev") {
+			t.Fatalf("%s expected studioEnv in %s/env.ts to exclude secret fallback", fw, sharedRoot)
 		}
 		if !strings.Contains(paths[sharedRoot+"/server-variables.ts"], "sessionFilters: LeaveDecisionDto;") {
 			t.Fatalf("%s expected typed ServerVariablesState in server-variables.ts", fw)
 		}
-		if !strings.Contains(paths[".env"], "JWT_SECRET=super-secret-dev") || !strings.Contains(paths[".env"], "REDIS_URL=redis://redis:6379") {
-			t.Fatalf("%s expected .env to include JWT_SECRET and REDIS_URL, got:\n%s", fw, paths[".env"])
+		if !strings.Contains(paths[".env"], "JWT_SECRET=\n") || strings.Contains(paths[".env"], "super-secret-dev") || !strings.Contains(paths[".env"], "REDIS_URL=redis://redis:6379") {
+			t.Fatalf("%s expected .env to mask JWT_SECRET and include REDIS_URL, got:\n%s", fw, paths[".env"])
 		}
 		if !strings.Contains(paths[".env.example"], "JWT_SECRET=\n") || !strings.Contains(paths[".env.example"], "APP_ENV=development\n") {
 			t.Fatalf("%s expected .env.example to mask secret and keep non-secret default, got:\n%s", fw, paths[".env.example"])
@@ -574,5 +574,53 @@ func TestLogicFlowExceptionHandlingAndMirroring(t *testing.T) {
 	}
 	if _, dup := byPath["tests/logic/workflows/approvals/invoice-approval.test.ts"]; dup {
 		t.Fatalf("did not expect duplicate auto-generated workflow test when covered by Studio TestSuite")
+	}
+}
+
+func TestEnvVisibilityClassificationInNodeJSCodegen(t *testing.T) {
+	raw := `{
+		"id": "svc-vis",
+		"name": "Visibility Service",
+		"kind": "backend",
+		"stackId": "nodejs",
+		"frameworkId": "express",
+		"elements": [
+			{"id": "e1", "kind": "siteProperty", "name": "PUBLIC_REGION", "dataType": "text", "visibility": "public", "value": "ap-southeast-1"},
+			{"id": "e2", "kind": "siteProperty", "name": "INTERNAL_TIMEOUT_MS", "dataType": "text", "visibility": "private", "value": "5000"},
+			{"id": "e3", "kind": "siteProperty", "name": "SIGNING_SECRET", "dataType": "text", "visibility": "secret", "value": "synthetic-secret-value-xyz"}
+		]
+	}`
+	proj, err := ir.ParseProjectJSON("svc-vis", raw)
+	if err != nil {
+		t.Fatalf("ParseProjectJSON failed: %v", err)
+	}
+	files, err := Generate(proj)
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	byPath := map[string]string{}
+	for _, f := range files {
+		byPath[f.Path] = f.Content
+	}
+
+	envTS := byPath["src/shared/env.ts"]
+	if !strings.Contains(envTS, `publicRegion: process.env.PUBLIC_REGION ?? "ap-southeast-1"`) {
+		t.Fatalf("expected public env default in env.ts, got:\n%s", envTS)
+	}
+	if !strings.Contains(envTS, `internalTimeoutMs: process.env.INTERNAL_TIMEOUT_MS ?? ""`) || strings.Contains(envTS, `"5000"`) {
+		t.Fatalf("expected private env to omit hardcoded source fallback in env.ts, got:\n%s", envTS)
+	}
+	if !strings.Contains(envTS, `signingSecret: process.env.SIGNING_SECRET ?? ""`) || strings.Contains(envTS, "synthetic-secret-value-xyz") {
+		t.Fatalf("expected secret env to omit hardcoded source fallback in env.ts, got:\n%s", envTS)
+	}
+
+	for _, envFile := range []string{".env", ".env.example"} {
+		content := byPath[envFile]
+		if strings.Contains(content, "synthetic-secret-value-xyz") || !strings.Contains(content, "SIGNING_SECRET=\n") {
+			t.Fatalf("%s must mask secret value, got:\n%s", envFile, content)
+		}
+		if !strings.Contains(content, "PUBLIC_REGION=ap-southeast-1\n") || !strings.Contains(content, "INTERNAL_TIMEOUT_MS=5000\n") {
+			t.Fatalf("%s expected public and non-secret private defaults, got:\n%s", envFile, content)
+		}
 	}
 }

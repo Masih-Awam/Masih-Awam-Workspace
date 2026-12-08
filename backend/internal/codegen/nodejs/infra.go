@@ -161,16 +161,6 @@ func emitDockerCompose(proj ir.IRProject) string {
 	return b.String()
 }
 
-func isSecretEnvName(name string) bool {
-	upper := strings.ToUpper(name)
-	for _, kw := range []string{"SECRET", "PASSWORD", "TOKEN", "KEY", "PASS"} {
-		if strings.Contains(upper, kw) {
-			return true
-		}
-	}
-	return false
-}
-
 func formatDatabaseURL(proj ir.IRProject, includeCredentials bool) string {
 	engine := strings.ToLower(strings.TrimSpace(proj.DatabaseEngine))
 	if engine == "sqlite" {
@@ -439,9 +429,17 @@ func emitEnvFile(proj ir.IRProject, includeValues bool) string {
 			if key == "" {
 				continue
 			}
+			vis := ir.NormalizeEnvVisibility(string(ev.Visibility), ev.Name, proj.Kind)
 			val := ""
-			if includeValues || !isSecretEnvName(key) {
+			switch vis {
+			case ir.EnvVisibilityPublic:
 				val = ev.Value
+			case ir.EnvVisibilityPrivate:
+				if includeValues || !ir.IsSecretEnvName(key) {
+					val = ev.Value
+				}
+			case ir.EnvVisibilitySecret:
+				val = ""
 			}
 			b.WriteString(fmt.Sprintf("%s=%s\n", key, val))
 		}

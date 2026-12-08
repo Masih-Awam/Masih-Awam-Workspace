@@ -373,3 +373,50 @@ func TestReactBarrelDeduplicatesSameNameStructureAndBlock(t *testing.T) {
 		t.Fatalf("expected deduplicated block alias export in barrel, got:\n%s", barrel)
 	}
 }
+
+func TestReactEnvExcludesPrivateAndSecretVariables(t *testing.T) {
+	raw := `{
+		"id": "fe-sec",
+		"name": "Secure Frontend",
+		"kind": "frontend",
+		"stackId": "react",
+		"elements": [
+			{"id": "e1", "kind": "siteProperty", "name": "PUBLIC_API_URL", "dataType": "text", "visibility": "public", "value": "https://api.example.com"},
+			{"id": "e2", "kind": "siteProperty", "name": "LEGACY_FE_FLAG", "dataType": "text", "value": "enabled"},
+			{"id": "e3", "kind": "siteProperty", "name": "INTERNAL_HOST", "dataType": "text", "visibility": "private", "value": "internal.svc.local"},
+			{"id": "e4", "kind": "siteProperty", "name": "STRIPE_SECRET", "dataType": "text", "visibility": "secret", "value": "sk_test_synthetic_secret_123"},
+			{"id": "e5", "kind": "siteProperty", "name": "API_TOKEN", "dataType": "text", "value": "tok_synthetic_legacy_456"}
+		]
+	}`
+	proj, err := ir.ParseProjectJSON("fe-sec", raw)
+	if err != nil {
+		t.Fatalf("ParseProjectJSON failed: %v", err)
+	}
+	files, err := Generate(proj)
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+
+	var envTS string
+	for _, f := range files {
+		if strings.Contains(f.Content, "sk_test_synthetic_secret_123") ||
+			strings.Contains(f.Content, "tok_synthetic_legacy_456") ||
+			strings.Contains(f.Content, "internal.svc.local") {
+			t.Fatalf("generated frontend file %s leaked private/secret value:\n%s", f.Path, f.Content)
+		}
+		if f.Path == "src/shared/lib/env.ts" {
+			envTS = f.Content
+		}
+	}
+
+	for _, want := range []string{"PUBLIC_API_URL", "https://api.example.com", "LEGACY_FE_FLAG", "enabled"} {
+		if !strings.Contains(envTS, want) {
+			t.Fatalf("expected public setting %q in src/shared/lib/env.ts, got:\n%s", want, envTS)
+		}
+	}
+	for _, forbidden := range []string{"INTERNAL_HOST", "STRIPE_SECRET", "API_TOKEN"} {
+		if strings.Contains(envTS, forbidden) {
+			t.Fatalf("did not expect non-public variable %q in src/shared/lib/env.ts, got:\n%s", forbidden, envTS)
+		}
+	}
+}

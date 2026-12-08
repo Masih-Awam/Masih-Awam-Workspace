@@ -1,4 +1,7 @@
 import type { DataTypeId } from "./data-types";
+import type { EnvVisibility } from "./env-visibility";
+
+export type { EnvVisibility };
 import type { CertFile } from "./database-ssl";
 
 export type ElementKind =
@@ -134,6 +137,7 @@ export interface VariableElement extends Base, TypeRef {
   kind: VariableKind;
   item?: TypeRef;
   value: string;
+  visibility?: EnvVisibility;
 }
 
 export interface DiagramElement extends Base {

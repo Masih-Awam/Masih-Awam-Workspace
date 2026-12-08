@@ -10,28 +10,40 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
-func extractBackendEnv(raw string) map[string]string {
-	env := make(map[string]string)
+func extractRuntimeEnvs(raw string) (allEnv map[string]string, publicEnv map[string]string) {
+	allEnv = make(map[string]string)
+	publicEnv = make(map[string]string)
 	var doc struct {
+		Kind     string `json:"kind"`
 		Elements []struct {
-			Kind  string `json:"kind"`
-			Name  string `json:"name"`
-			Value string `json:"value"`
+			Kind       string `json:"kind"`
+			Name       string `json:"name"`
+			Value      string `json:"value"`
+			Visibility string `json:"visibility"`
 		} `json:"elements"`
 	}
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
-		return env
+		return allEnv, publicEnv
 	}
 	for _, el := range doc.Elements {
-		if el.Kind == "siteProperty" && strings.TrimSpace(el.Name) != "" {
-			env[strings.TrimSpace(el.Name)] = el.Value
+		name := strings.TrimSpace(el.Name)
+		if el.Kind != "siteProperty" || name == "" {
+			continue
+		}
+		allEnv[name] = el.Value
+		if snake := strings.ToUpper(ir.ToSnake(name)); snake != "" && snake != name {
+			allEnv[snake] = el.Value
+		}
+		if ir.NormalizeEnvVisibility(el.Visibility, name, doc.Kind) == ir.EnvVisibilityPublic {
+			publicEnv[name] = el.Value
 		}
 	}
-	return env
+	return allEnv, publicEnv
 }
 
 func (s *server) withProxyURL(st toolchain.RuntimeStatus) toolchain.RuntimeStatus {
@@ -74,11 +86,16 @@ func (s *server) startRuntime(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "no_published_artifact", "message": "Published artifact has no files."})
 	}
 
-	st, err := s.opt.Sandbox.StartRuntime(c.UserContext(), projectID, toolchain.RuntimeStartRequest{
-		Stack: proj.StackID,
-		Files: art.Files,
-		Env:   extractBackendEnv(proj.Data),
-	})
+	allEnv, publicEnv := extractRuntimeEnvs(proj.Data)
+	runtimeReq := toolchain.RuntimeStartRequest{
+		Stack:     proj.StackID,
+		Files:     art.Files,
+		PublicEnv: publicEnv,
+	}
+	if proj.StackID != "react" {
+		runtimeReq.Env = allEnv
+	}
+	st, err := s.opt.Sandbox.StartRuntime(c.UserContext(), projectID, runtimeReq)
 	if err != nil {
 		return sandboxProblem(c, err)
 	}

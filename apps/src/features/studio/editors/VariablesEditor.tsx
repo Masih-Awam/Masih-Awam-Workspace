@@ -5,8 +5,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { resetIfInvalid } from "@/domain/default-value";
+import { ENV_VISIBILITY_OPTIONS, resolveEnvVisibility, type EnvVisibility } from "@/domain/env-visibility";
 import { deriveInfraEnvGroups } from "@/domain/infra-env";
 import { VARIABLE_TITLES, type VariableElement, type VariableKind } from "@/domain/model";
 import { backendUrlEnvName, importedBackendProjects, runtimeProxyUrl, syncBackendServiceEnvs } from "@/domain/service-env";
@@ -172,72 +174,102 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
         <p className="text-sm text-muted-foreground">No {title.toLowerCase()} yet.</p>
       ) : (
         <div className="grid gap-3">
-          {variables.map((variable) => (
-            <section
-              key={variable.id}
-              id={`variable-${variable.id}`}
-              className={cn(
-                structured
-                  ? "@2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto] @2xl:items-end"
-                  : "@3xl:grid-cols-[minmax(0,1fr)_minmax(0,11rem)_minmax(0,1.2fr)_auto] @3xl:items-end",
-                "grid gap-3 rounded-md border p-3 transition-shadow",
-                focusedId === variable.id && "ring-2 ring-primary",
-              )}
-            >
-              <div className="grid min-w-0 gap-1.5">
-                <Label htmlFor={`variable-name-${variable.id}`}>Name</Label>
-                <Input
-                  id={`variable-name-${variable.id}`}
-                  className="h-8 w-full"
-                  value={variable.name}
-                  onChange={(event) => renameElement(project.id, variable.id, event.target.value)}
-                />
-              </div>
-              <div className="grid min-w-0 gap-1.5">
-                <Label>Data Type</Label>
-                {structured ? (
-                  <TypeSelect
-                    label={variable.name}
-                    value={variable}
-                    layer="logic"
-                    mode="structured"
-                    structures={structures}
-                    entities={[]}
-                    onChange={(type) => updateElement<VariableElement>(project.id, variable.id, (current) => retype(current, type))}
-                  />
-                ) : (
-                  <DataTypeSelect
-                    label={variable.name}
-                    dataType={variable.dataType}
-                    refEntityId={variable.refEntityId}
-                    entities={entityChoices(project, projects)}
-                    onChange={(patch) => update(variable, patch)}
-                  />
+          {variables.map((variable) => {
+            const visibility = !structured ? resolveEnvVisibility(variable.visibility, variable.name, project.kind) : undefined;
+            return (
+              <section
+                key={variable.id}
+                id={`variable-${variable.id}`}
+                className={cn(
+                  structured
+                    ? "@2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto] @2xl:items-end"
+                    : "@3xl:grid-cols-[minmax(0,1fr)_minmax(0,10rem)_minmax(0,8.5rem)_minmax(0,1.2fr)_auto] @3xl:items-end",
+                  "grid gap-3 rounded-md border p-3 transition-shadow",
+                  focusedId === variable.id && "ring-2 ring-primary",
                 )}
-              </div>
-              {!structured && (
+              >
                 <div className="grid min-w-0 gap-1.5">
-                  <Label>Value</Label>
-                  <DefaultValueInput
-                    dataType={variable.dataType}
-                    value={variable.value}
-                    label={`${variable.name} value`}
-                    noun="value"
-                    onChange={(value) => update(variable, { value })}
+                  <Label htmlFor={`variable-name-${variable.id}`}>Name</Label>
+                  <Input
+                    id={`variable-name-${variable.id}`}
+                    className="h-8 w-full"
+                    value={variable.name}
+                    onChange={(event) => renameElement(project.id, variable.id, event.target.value)}
                   />
                 </div>
-              )}
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="justify-self-end"
-                aria-label={`Delete ${variable.name}`}
-                onClick={() => deleteElement(project.id, variable.id)}
-              >
-                <Trash2 className="size-4" />
-              </Button>
-            </section>
-          ))}
+                <div className="grid min-w-0 gap-1.5">
+                  <Label>Data Type</Label>
+                  {structured ? (
+                    <TypeSelect
+                      label={variable.name}
+                      value={variable}
+                      layer="logic"
+                      mode="structured"
+                      structures={structures}
+                      entities={[]}
+                      onChange={(type) => updateElement<VariableElement>(project.id, variable.id, (current) => retype(current, type))}
+                    />
+                  ) : (
+                    <DataTypeSelect
+                      label={variable.name}
+                      dataType={variable.dataType}
+                      refEntityId={variable.refEntityId}
+                      entities={entityChoices(project, projects)}
+                      onChange={(patch) => update(variable, patch)}
+                    />
+                  )}
+                </div>
+                {!structured && visibility && (
+                  <div className="grid min-w-0 gap-1.5">
+                    <Label htmlFor={`variable-visibility-${variable.id}`}>Visibility</Label>
+                    <Select
+                      value={visibility}
+                      onValueChange={(next) => update(variable, { visibility: next as EnvVisibility })}
+                    >
+                      <SelectTrigger id={`variable-visibility-${variable.id}`} size="sm" className="w-full" aria-label={`${variable.name} visibility`}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {ENV_VISIBILITY_OPTIONS.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+                {!structured && (
+                  <div className="grid min-w-0 gap-1.5">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <Label>Value</Label>
+                      {visibility === "secret" && (
+                        <Badge variant="outline" className="h-4 gap-1 px-1.5 text-[10px] font-normal text-amber-600 dark:text-amber-400">
+                          <Lock className="size-2.5" /> Secret
+                        </Badge>
+                      )}
+                    </div>
+                    <DefaultValueInput
+                      dataType={variable.dataType}
+                      value={variable.value}
+                      label={`${variable.name} value`}
+                      noun="value"
+                      onChange={(value) => update(variable, { value })}
+                    />
+                  </div>
+                )}
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="justify-self-end"
+                  aria-label={`Delete ${variable.name}`}
+                  onClick={() => deleteElement(project.id, variable.id)}
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+              </section>
+            );
+          })}
         </div>
       )}
       {infraEnvGroups.length > 0 && (
