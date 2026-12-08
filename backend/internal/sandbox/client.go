@@ -255,6 +255,40 @@ func (c *Client) ListRuntimeStatuses(ctx context.Context) ([]toolchain.RuntimeSt
 	return items, nil
 }
 
+const sandboxTokenHeader = "X-Sandbox-Token"
+
+func isHopByHopOrInternalProxyHeader(name string, connNominated map[string]bool) bool {
+	if connNominated[http.CanonicalHeaderKey(name)] {
+		return true
+	}
+	switch http.CanonicalHeaderKey(name) {
+	case "Host", "Content-Length", sandboxTokenHeader,
+		"Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
+		"Te", "Trailer", "Transfer-Encoding", "Upgrade",
+		"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port", "X-Real-Ip":
+		return true
+	}
+	return false
+}
+
+func filterAppCookies(cookieVals []string) string {
+	if len(cookieVals) == 0 {
+		return ""
+	}
+	parsed := (&http.Request{Header: http.Header{"Cookie": cookieVals}}).Cookies()
+	if len(parsed) == 0 {
+		return ""
+	}
+	out := &http.Request{Header: make(http.Header)}
+	for _, ck := range parsed {
+		if ck.Name == "" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(ck.Name)), "mawam_") {
+			continue
+		}
+		out.AddCookie(ck)
+	}
+	return out.Header.Get("Cookie")
+}
+
 // ProxyRuntime forwards an HTTP request to a running backend process inside the sandbox.
 func (c *Client) ProxyRuntime(ctx context.Context, project, method, tailPath, rawQuery string, headers http.Header, body []byte) (*http.Response, error) {
 	if c.base == "" {
@@ -279,16 +313,36 @@ func (c *Client) ProxyRuntime(ctx context.Context, project, method, tailPath, ra
 	if err != nil {
 		return nil, err
 	}
+
+	connNominated := make(map[string]bool)
+	for _, conn := range headers.Values("Connection") {
+		for _, field := range strings.Split(conn, ",") {
+			if name := strings.TrimSpace(field); name != "" {
+				connNominated[http.CanonicalHeaderKey(name)] = true
+			}
+		}
+	}
+
 	for k, vals := range headers {
-		if strings.EqualFold(k, "Host") || strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Content-Length") {
+		if isHopByHopOrInternalProxyHeader(k, connNominated) || strings.EqualFold(k, "Cookie") {
 			continue
 		}
 		for _, v := range vals {
 			req.Header.Add(k, v)
 		}
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	return c.http.Do(req)
+	if filteredCookies := filterAppCookies(headers.Values("Cookie")); filteredCookies != "" {
+		req.Header.Set("Cookie", filteredCookies)
+	}
+
+	// Authenticate to sandboxd with a dedicated internal header so app-level Authorization is preserved.
+	req.Header.Set(sandboxTokenHeader, token)
+
+	proxyClient := *c.http
+	proxyClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return proxyClient.Do(req)
 }
 
 // VideoSceneInput describes a single scene in a multi-scene video render request.

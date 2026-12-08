@@ -89,10 +89,22 @@ func (d *Daemon) authenticated(next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if r.URL.Path != "/healthz" {
-			got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if !ok || len(want) == 0 || subtle.ConstantTimeCompare([]byte(got), want) != 1 {
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-				return
+			var got string
+			if isRuntimeProxyPath(r.URL.Path) {
+				got = r.Header.Get(SandboxTokenHeader)
+				if len(want) == 0 || subtle.ConstantTimeCompare([]byte(got), want) != 1 {
+					writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+					return
+				}
+				// Consume the internal credential at the boundary so it never reaches generated workloads.
+				r.Header.Del(SandboxTokenHeader)
+			} else {
+				var ok bool
+				got, ok = strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+				if !ok || len(want) == 0 || subtle.ConstantTimeCompare([]byte(got), want) != 1 {
+					writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+					return
+				}
 			}
 		}
 		next.ServeHTTP(w, r)

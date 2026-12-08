@@ -131,3 +131,78 @@ func TestTokenFileIsReadOnEveryCall(t *testing.T) {
 		t.Fatalf("after: %v", err)
 	}
 }
+
+func TestProxyRuntimeSeparatesInternalTokenAndFiltersHeaders(t *testing.T) {
+	var gotHeaders http.Header
+	var gotPath, gotQuery string
+	redirectCalls := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirected" {
+			redirectCalls++
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		gotHeaders = r.Header.Clone()
+		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+		if r.URL.Query().Get("redir") == "1" {
+			http.Redirect(w, r, "/redirected", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "", token)
+	inHeaders := http.Header{
+		"Authorization":   {"Bearer app-token"},
+		"Cookie":          {"mawam_session=ws-secret; app_cookie=val1; mawam_ai_tx=tx-secret"},
+		"Connection":      {"X-Hop-Secret"},
+		"X-Hop-Secret":    {"should-drop"},
+		"X-Forwarded-For": {"10.0.0.1"},
+		"X-App-Header":    {"hello"},
+	}
+
+	resp, err := c.ProxyRuntime(context.Background(), "proj-1", http.MethodGet, "/api/orders", "page=2", inHeaders, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if gotPath != "/v1/runtime/proj-1/proxy/api/orders" || gotQuery != "page=2" {
+		t.Fatalf("unexpected target %q?%q", gotPath, gotQuery)
+	}
+	if got := gotHeaders.Get("X-Sandbox-Token"); got != token {
+		t.Fatalf("expected X-Sandbox-Token=%q, got %q", token, got)
+	}
+	if got := gotHeaders.Get("Authorization"); got != "Bearer app-token" {
+		t.Fatalf("expected app Authorization preserved, got %q", got)
+	}
+	if got := gotHeaders.Get("Cookie"); got != "app_cookie=val1" {
+		t.Fatalf("expected mawam_* cookies stripped, got %q", got)
+	}
+	if got := gotHeaders.Get("X-Hop-Secret"); got != "" {
+		t.Fatalf("expected Connection-nominated header stripped, got %q", got)
+	}
+	if got := gotHeaders.Get("X-Forwarded-For"); got != "" {
+		t.Fatalf("expected X-Forwarded-For stripped, got %q", got)
+	}
+	if got := gotHeaders.Get("X-App-Header"); got != "hello" {
+		t.Fatalf("expected X-App-Header preserved, got %q", got)
+	}
+
+	// Redirects must not be followed by ProxyRuntime (prevents leaking X-Sandbox-Token).
+	respRedir, err := c.ProxyRuntime(context.Background(), "proj-1", http.MethodGet, "/login", "redir=1", http.Header{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respRedir.Body.Close()
+	if respRedir.StatusCode != http.StatusFound {
+		t.Fatalf("expected 302 returned verbatim, got %d", respRedir.StatusCode)
+	}
+	if redirectCalls != 0 {
+		t.Fatalf("expected ProxyRuntime not to follow redirects, got %d calls", redirectCalls)
+	}
+}

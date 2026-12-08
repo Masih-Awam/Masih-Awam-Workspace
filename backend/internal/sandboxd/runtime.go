@@ -457,12 +457,19 @@ func (rm *RuntimeManager) Proxy(w http.ResponseWriter, r *http.Request, projectI
 	}
 
 	proxy := &httputil.ReverseProxy{
-		Director: func(req *http.Request) {
-			req.URL.Scheme = target.Scheme
-			req.URL.Host = target.Host
-			req.URL.Path = tailPath
-			req.URL.RawPath = ""
-			req.Host = target.Host
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.URL.Path = tailPath
+			pr.Out.URL.RawPath = ""
+			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+
+			stripHopByHopHeaders(pr.Out.Header)
+			stripInternalProxyHeaders(pr.Out.Header)
+			if filtered := filterAppCookies(pr.Out.Header.Values("Cookie")); filtered != "" {
+				pr.Out.Header.Set("Cookie", filtered)
+			} else {
+				pr.Out.Header.Del("Cookie")
+			}
 		},
 		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, proxyErr error) {
 			writeJSON(rw, http.StatusBadGateway, map[string]string{

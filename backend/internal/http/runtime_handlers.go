@@ -148,7 +148,7 @@ func (s *server) proxyRuntime(c *fiber.Ctx) error {
 		c.Method(),
 		tail,
 		string(c.Request().URI().QueryString()),
-		hdrs,
+		filterRuntimeRequestHeaders(hdrs),
 		c.Body(),
 	)
 	if err != nil {
@@ -156,10 +156,7 @@ func (s *server) proxyRuntime(c *fiber.Ctx) error {
 	}
 	defer resp.Body.Close()
 
-	for k, vals := range resp.Header {
-		if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Transfer-Encoding") {
-			continue
-		}
+	for k, vals := range filterRuntimeResponseHeaders(resp.Header, projectID, s.opt.SecureCookies) {
 		for _, v := range vals {
 			c.Response().Header.Add(k, v)
 		}
