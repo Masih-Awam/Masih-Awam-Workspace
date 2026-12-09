@@ -57,7 +57,7 @@ interface Host {
   ownerParams: readonly Param[];
   frame: Frame;
   /** Runs an action of this screen or block (or a shared one) by id. */
-  run(actionId: string | undefined, inputs?: Record<string, unknown>): Promise<void>;
+  run(actionId: string | undefined, inputs?: Record<string, unknown>, opts?: { ignoreAbort?: boolean }): Promise<void>;
   /** What runs in the parent for each event of this block, by event id. */
   handlers: Record<string, string>;
 }
@@ -73,8 +73,8 @@ function useHost(
   instanceId?: string,
 ): Host {
   const run = useCallback(
-    async (actionId: string | undefined, inputs: Record<string, unknown> = {}): Promise<void> => {
-      const signal = acRef?.current?.signal;
+    async (actionId: string | undefined, inputs: Record<string, unknown> = {}, opts?: { ignoreAbort?: boolean }): Promise<void> => {
+      const signal = opts?.ignoreAbort ? undefined : acRef?.current?.signal;
       if (!actionId || signal?.aborted) return;
       const action: ActionDef | undefined = runtime.model.actions.find((entry) => entry.id === actionId);
       if (!action) return;
@@ -737,7 +737,7 @@ function BlockView({
       if (!ac.signal.aborted) await inner.run(block.handlers.onReady);
       if (!ac.signal.aborted) await inner.run(block.handlers.onRender);
     })();
-    return () => { ac.abort(); if (block?.handlers.onDestroy) void inner.run(block.handlers.onDestroy); };
+    return () => { ac.abort(); if (block?.handlers.onDestroy) void inner.run(block.handlers.onDestroy, {}, { ignoreAbort: true }); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [block?.id]);
   if (!block) return null;
@@ -772,7 +772,7 @@ export function ScreenView({ screen, inputs }: { screen: ScreenDef; inputs: Reco
       if (!ac.signal.aborted) await host.run(screen.handlers.onReady);
       if (!ac.signal.aborted) await host.run(screen.handlers.onRender);
     })();
-    return () => { ac.abort(); if (screen.handlers.onDestroy) void host.run(screen.handlers.onDestroy); };
+    return () => { ac.abort(); if (screen.handlers.onDestroy) void host.run(screen.handlers.onDestroy, {}, { ignoreAbort: true }); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen.id]);
   const scope = new Map(runtime.globals.snapshot());

@@ -518,6 +518,7 @@ export async function applyGeneratedScreens(
     const pendingPreviewAssets = [...collector.pendingAssets.values()].map((p) => p.asset);
     const preStaged = compileFrontendModel(entry.model, structuredClone(bound), {
       prototypeWidgets,
+      projects: allProjects,
       ...(pendingPreviewAssets.length > 0 ? { prototypeAssets: pendingPreviewAssets } : {}),
     });
     if (preStaged.problems.length > 0) {
@@ -649,11 +650,13 @@ async function finalizeAndCommitFrontend(
     assetPlan.collector,
     uploadProjectAsset,
   );
+  const allProjects = useProjectsStore.getState().projects;
   const finalCompiled =
     prototypeAssets.length > 0
       ? compileFrontendModel(assetPlan.model, structuredClone(bound), {
           prototypeWidgets: assetPlan.prototypeWidgets,
           prototypeAssets,
+          projects: allProjects,
         })
       : { elements: stagedCompiled.elements, folders: stagedCompiled.folders, problems: [] as string[] };
   if (finalCompiled.problems.length > 0) {
@@ -663,7 +666,6 @@ async function finalizeAndCommitFrontend(
       error: `Compiled frontend model failed validation: ${finalCompiled.problems[0]}`,
     };
   }
-  const allProjects = useProjectsStore.getState().projects;
   const latestBound = allProjects.find((p) => p.id === bound.id);
   if (!latestBound || projectBaseRevision(latestBound) !== baseRevision) {
     return { projectId: null, error: "Base project changed before commit; approval invalidated." };

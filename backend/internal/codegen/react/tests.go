@@ -193,7 +193,67 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 		b.WriteString("});\n")
 	}
 
-	return []toolchain.File{
+	files := []toolchain.File{
 		{Path: "tests/frontend.test.ts", Content: b.String()},
 	}
+	if e2e := emitReactPlaywrightE2E(proj); e2e != nil {
+		files = append(files, *e2e)
+	}
+	return files
+}
+
+func emitReactPlaywrightE2E(proj ir.IRProject) *toolchain.File {
+	var interactiveSuites []ir.IRTestSuite
+	for _, suite := range proj.TestSuites {
+		hasInteractive := false
+		for _, tc := range suite.Cases {
+			for _, st := range tc.Steps {
+				if st.Action == "goto" || st.Action == "click" || st.Action == "fill" {
+					hasInteractive = true
+					break
+				}
+			}
+			if hasInteractive {
+				break
+			}
+		}
+		if hasInteractive {
+			interactiveSuites = append(interactiveSuites, suite)
+		}
+	}
+	if len(interactiveSuites) == 0 {
+		return nil
+	}
+
+	var b strings.Builder
+	b.WriteString(ir.GeneratedHeader)
+	b.WriteString("import { test, expect } from \"@playwright/test\";\n\n")
+	for _, suite := range interactiveSuites {
+		fmt.Fprintf(&b, "test.describe(%s, () => {\n", strconv.Quote(suite.Name))
+		for _, tc := range suite.Cases {
+			fmt.Fprintf(&b, "  test(%s, async ({ page }) => {\n", strconv.Quote(tc.Name))
+			for _, step := range tc.Steps {
+				switch step.Action {
+				case "goto":
+					fmt.Fprintf(&b, "    await page.goto(%s);\n", strconv.Quote(step.Target))
+				case "fill":
+					fmt.Fprintf(&b, "    await page.getByLabel(%s).fill(%s);\n", strconv.Quote(step.Target), strconv.Quote(step.Value))
+				case "click":
+					qTarget := strconv.Quote(step.Target)
+					fmt.Fprintf(&b, "    await page.getByRole(\"button\", { name: %s }).or(page.getByRole(\"link\", { name: %s })).first().click();\n", qTarget, qTarget)
+				case "expectUrl":
+					fmt.Fprintf(&b, "    await expect(page).toHaveURL(%s);\n", strconv.Quote(step.Value))
+				case "expectVisible":
+					fmt.Fprintf(&b, "    await expect(page.getByText(%s).first()).toBeVisible();\n", strconv.Quote(step.Target))
+				case "expectText":
+					fmt.Fprintf(&b, "    await expect(page.getByText(%s).first()).toBeVisible();\n", strconv.Quote(step.Value))
+				default:
+					fmt.Fprintf(&b, "    throw new Error(%s);\n", strconv.Quote(fmt.Sprintf("Unsupported Playwright step %q", step.Action)))
+				}
+			}
+			b.WriteString("  });\n")
+		}
+		b.WriteString("});\n")
+	}
+	return &toolchain.File{Path: "tests/frontend.e2e.spec.ts", Content: b.String()}
 }

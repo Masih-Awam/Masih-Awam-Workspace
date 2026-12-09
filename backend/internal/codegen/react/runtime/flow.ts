@@ -23,6 +23,12 @@ export interface RunContext {
   instanceId?: string;
 }
 
+class ActionCancelledError extends Error {
+  constructor() {
+    super("Action cancelled.");
+  }
+}
+
 const serviceCallSeq = new Map<string, number>();
 
 const MAX_STEPS = 10_000;
@@ -92,7 +98,7 @@ export async function runAction(
     let currentId = firstId;
     while (currentId) {
       if (stopNodeId && currentId === stopNodeId) return "done";
-      if (ctx.signal?.aborted) return "done";
+      if (ctx.signal?.aborted) throw new ActionCancelledError();
       steps += 1;
       if (steps > MAX_STEPS) throw new Error(`${action.name} runs for too long.`);
       const node = byId.get(currentId);
@@ -209,7 +215,9 @@ export async function runAction(
           const payload: Record<string, unknown> = {};
           for (const [k, expr] of Object.entries(node.props)) {
             if (k.startsWith("in:") && expr.trim()) {
-              payload[k.slice(3)] = evaluate(expr.trim(), scope());
+              const rawKey = k.slice(3);
+              const fieldName = node.props[`inName:${rawKey}`] || rawKey;
+              payload[fieldName] = evaluate(expr.trim(), scope());
             }
           }
           const basePath = (node.props.basePath || svc?.basePath || "/api").replace(/\/+$/, "");
@@ -245,11 +253,11 @@ export async function runAction(
           try {
             res = await doFetch(url, init);
           } catch (err) {
-            if (ctx.signal?.aborted) return "end";
+            if (ctx.signal?.aborted) throw new ActionCancelledError();
             throw err;
           }
           if (ctx.signal?.aborted || serviceCallSeq.get(seqKey) !== seq) {
-            return "end";
+            throw new ActionCancelledError();
           }
           if (!res.ok) {
             throw new Error(`${node.name}: service request failed with status ${res.status}.`);
@@ -258,16 +266,17 @@ export async function runAction(
           try {
             body = await res.json();
           } catch {
-            if (ctx.signal?.aborted) return "end";
+            if (ctx.signal?.aborted) throw new ActionCancelledError();
             body = null;
           }
           if (ctx.signal?.aborted || serviceCallSeq.get(seqKey) !== seq) {
-            return "end";
+            throw new ActionCancelledError();
           }
           const bodyObj = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
           for (const [k, varId] of Object.entries(node.props)) {
             if (!k.startsWith("out:") || !varId) continue;
-            const outKey = k.slice(4);
+            const rawOutKey = k.slice(4);
+            const outKey = node.props[`outName:${rawOutKey}`] || rawOutKey;
             if (bodyObj && outKey in bodyObj) {
               write(varId, undefined, bodyObj[outKey]);
             } else if (outKey === "response" || outKey === "body") {
@@ -304,6 +313,14 @@ export async function runAction(
     return "done";
   };
 
-  await runFrom(start ? target(start, "out") : undefined);
+  try {
+    await runFrom(start ? target(start, "out") : undefined);
+  } catch (err) {
+    if (err instanceof ActionCancelledError) {
+      if (depth > 0) throw err;
+      return {};
+    }
+    throw err;
+  }
   return Object.fromEntries(action.outputs.map((output) => [output.name, own.get(output.name)]));
 }

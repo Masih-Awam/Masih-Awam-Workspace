@@ -338,3 +338,34 @@ func VerifyVerificationReceipt(r VerificationReceipt, secret []byte) (bool, erro
 	}
 	return hmac.Equal(expectedBytes, actualBytes), nil
 }
+
+// BuildServerVerifiedReceipt constructs and signs a v2 VerificationReceipt exclusively from
+// server-owned execution results (never from untrusted client-supplied verification claims).
+func BuildServerVerifiedReceipt(
+	accountID, projectID, appliedRevision, runID, issuedAt string,
+	ok bool,
+	diagnostics []string,
+	toolchainAvailable bool,
+	secret []byte,
+) (VerificationReceipt, error) {
+	status := "failed"
+	if !toolchainAvailable {
+		status = "blocked"
+	} else if ok && len(diagnostics) == 0 {
+		status = "passed"
+	}
+	return SignVerificationReceipt(VerificationReceipt{
+		SchemaVersion:       2,
+		AccountID:           accountID,
+		ProjectID:           projectID,
+		AppliedRevision:     appliedRevision,
+		RunID:               runID,
+		IssuedAt:            issuedAt,
+		Status:              status,
+		Applied:             ok,
+		CompilerDiagnostics: diagnostics,
+		CompilerWarnings:    0,
+		TestsPassed:         ok && toolchainAvailable,
+		ToolchainAvailable:  toolchainAvailable,
+	}, secret)
+}

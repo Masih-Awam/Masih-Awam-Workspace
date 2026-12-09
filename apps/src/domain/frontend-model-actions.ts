@@ -314,7 +314,8 @@ export function compileAllActions(ctx: CompileActionsContext): CompiledActionsRe
               problems.push(`${at}: service "${svcName}.${op.name}" has no input "${inName}".`);
               continue;
             }
-            props[`in:${param.name}`] = expr;
+            props[`in:${param.id}`] = expr;
+            props[`inName:${param.id}`] = param.name;
           } else {
             props[`in:${inName}`] = expr;
           }
@@ -328,7 +329,8 @@ export function compileAllActions(ctx: CompileActionsContext): CompiledActionsRe
               problems.push(`${at}: service "${svcName}.${op.name}" has no output "${outName}".`);
               continue;
             }
-            props[`out:${outParam.name}`] = dest.id;
+            props[`out:${outParam.id}`] = dest.id;
+            props[`outName:${outParam.id}`] = outParam.name;
           } else {
             props[`out:${outName}`] = dest.id;
           }

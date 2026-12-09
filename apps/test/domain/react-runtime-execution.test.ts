@@ -145,6 +145,10 @@ describe("generated React runtime execution (loops, services, events, exceptions
     expect(compiled.problems).toEqual([]);
 
     const loadAct = compiled.elements.find((e): e is ClientActionElement => e.kind === "clientAction" && e.name === "LoadStock")!;
+    const loadSvcNode = loadAct.nodes.find((n) => n.type === "callServiceOperation")!;
+    expect(loadSvcNode.props["in:sp-wh"]).toBe("WarehouseId");
+    expect(loadSvcNode.props["inName:sp-wh"]).toBe("warehouseId");
+    expect(loadSvcNode.props["outName:sp-items"]).toBe("items");
     const saveAct = compiled.elements.find((e): e is ClientActionElement => e.kind === "clientAction" && e.name === "SaveCount")!;
     const model: Model = {
       projectId: frontendProj.id,
@@ -363,5 +367,85 @@ describe("generated React runtime execution (loops, services, events, exceptions
     releaseInstA();
     await blockA;
     expect(feedbackCalls).toEqual(["loaded", "loaded"]);
+  });
+
+  it("propagates nested child action cancellation so parent does not run downstream feedback or assignments", async () => {
+    const model: Model = {
+      projectId: "p-nested",
+      structures: [],
+      variables: [{ id: "v-done", name: "ParentDone", dataType: "boolean", kind: "client", value: "false" }],
+      services: [{ id: "svc-1", projectId: "svc-proj", name: "InventoryApi", basePath: "/api" }],
+      actions: [
+        {
+          id: "a-child",
+          name: "ChildFetch",
+          inputs: [],
+          outputs: [],
+          locals: [],
+          nodes: [
+            { id: "c-s", type: "start", name: "Start", props: {}, assignments: [] },
+            {
+              id: "c-svc",
+              type: "callServiceOperation",
+              name: "GetInventory",
+              props: { serviceId: "svc-1", operationId: "op-1", method: "GET", path: "/inventory" },
+              assignments: [],
+            },
+            { id: "c-e", type: "end", name: "End", props: {}, assignments: [] },
+          ],
+          edges: [
+            { from: "c-s", port: "out", to: "c-svc" },
+            { from: "c-svc", port: "out", to: "c-e" },
+          ],
+        },
+        {
+          id: "a-parent",
+          name: "ParentFlow",
+          inputs: [],
+          outputs: [],
+          locals: [],
+          nodes: [
+            { id: "p-s", type: "start", name: "Start", props: {}, assignments: [] },
+            { id: "p-call", type: "runClientAction", name: "RunChild", props: { actionId: "a-child" }, assignments: [] },
+            { id: "p-assign", type: "assign", name: "MarkDone", props: {}, assignments: [{ variableId: "v-done", value: "true" }] },
+            { id: "p-fb", type: "feedbackMessage", name: "Toast", props: { message: '"parent-done"', messageType: "success" }, assignments: [] },
+            { id: "p-e", type: "end", name: "End", props: {}, assignments: [] },
+          ],
+          edges: [
+            { from: "p-s", port: "out", to: "p-call" },
+            { from: "p-call", port: "out", to: "p-assign" },
+            { from: "p-assign", port: "out", to: "p-fb" },
+            { from: "p-fb", port: "out", to: "p-e" },
+          ],
+        },
+      ],
+      blocks: [],
+      screens: [],
+    };
+    const globals = makeMemGlobals(model);
+    const feedbackCalls: string[] = [];
+    const ac = new AbortController();
+
+    const abortingFetch = (async () => {
+      ac.abort();
+      return new Response(JSON.stringify({}), { status: 200 });
+    }) as typeof fetch;
+
+    await runAction(
+      model.actions[1]!,
+      {},
+      {
+        model,
+        globals,
+        ownerParams: [],
+        signal: ac.signal,
+        navigate: () => undefined,
+        feedback: (_k, text) => feedbackCalls.push(text),
+        trigger: () => undefined,
+        fetch: abortingFetch,
+      },
+    );
+    expect(globals.get("ParentDone")).toBe(false);
+    expect(feedbackCalls).toEqual([]);
   });
 });

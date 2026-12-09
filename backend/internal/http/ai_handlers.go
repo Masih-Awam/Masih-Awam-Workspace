@@ -424,34 +424,12 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		ConversationID string `json:"conversation_id"`
 		Content        string `json:"content"`
 		// Mode and project are what the chat is about (chosen on the assistant's start screen).
-		Mode                 string   `json:"mode"`
-		ProjectID            string   `json:"project_id"`
-		ReferenceProjectIDs  []string `json:"reference_project_ids"`
-		Action               string   `json:"action"`
-		ValidationIssues     []string `json:"validation_issues"`
-		VerificationEvidence *struct {
-			ContractRevision        int                    `json:"contract_revision"`
-			ContractDigest          string                 `json:"contract_digest"`
-			BaseRevision            string                 `json:"base_revision"`
-			CandidateDigest         string                 `json:"candidate_digest"`
-			GenerationRunID         string                 `json:"generation_run_id"`
-			VerificationRunID       string                 `json:"verification_run_id"`
-			Status                  string                 `json:"status"`
-			Applied                 bool                   `json:"applied"`
-			RequirementResults      map[string]string      `json:"requirement_results"`
-			CompilerDiagnostics     []string               `json:"compiler_diagnostics"`
-			CompilerWarnings        int                    `json:"compiler_warnings"`
-			TestsPassed             bool                   `json:"tests_passed"`
-			CoveragePercent         float64                `json:"coverage_percent"`
-			ExactCoverage           *ExactCoverageEvidence `json:"exact_coverage,omitempty"`
-			MeaningfulAssertions    int                    `json:"meaningful_assertions"`
-			UnavailableCapabilities []string               `json:"unavailable_capabilities,omitempty"`
-			BrowserVerified         bool                   `json:"browser_verified"`
-			BrowserErrors           []string               `json:"browser_errors"`
-			Viewports               []string               `json:"viewports"`
-			ToolchainAvailable      bool                   `json:"toolchain_available"`
-		} `json:"verification_evidence"`
-		Attachments []struct {
+		Mode                string   `json:"mode"`
+		ProjectID           string   `json:"project_id"`
+		ReferenceProjectIDs []string `json:"reference_project_ids"`
+		Action              string   `json:"action"`
+		ValidationIssues    []string `json:"validation_issues"`
+		Attachments         []struct {
 			Name     string `json:"name"`
 			MimeType string `json:"mimeType"`
 			Data     string `json:"data"`
@@ -513,48 +491,6 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		// The screens go with every message (always current); project binds new conversations,
 		// and planner/chat mode can be toggled per-turn.
 		out["snapshot"] = snapshot
-		if in.VerificationEvidence != nil && s.opt.VerificationReceiptSecret != "" {
-			link, linkErr := s.ai.links.NexusLinkByUser(c.UserContext(), user.ID)
-			if linkErr != nil {
-				return assistantProblem(c, linkErr)
-			}
-			ev := in.VerificationEvidence
-			runID := strings.TrimSpace(ev.VerificationRunID)
-			if runID == "" {
-				runID = uuid.NewString()
-			}
-			receipt, signErr := SignVerificationReceipt(VerificationReceipt{
-				SchemaVersion:           2,
-				AccountID:               link.Subject,
-				ProjectID:               project.ID,
-				ContractRevision:        ev.ContractRevision,
-				ContractDigest:          ev.ContractDigest,
-				BaseRevision:            ev.BaseRevision,
-				AppliedRevision:         snapshot.Revision,
-				CandidateDigest:         ev.CandidateDigest,
-				GenerationRunID:         ev.GenerationRunID,
-				RunID:                   runID,
-				IssuedAt:                s.ai.now().UTC().Format(time.RFC3339),
-				Status:                  ev.Status,
-				Applied:                 ev.Applied,
-				RequirementResults:      ev.RequirementResults,
-				CompilerDiagnostics:     ev.CompilerDiagnostics,
-				CompilerWarnings:        ev.CompilerWarnings,
-				TestsPassed:             ev.TestsPassed,
-				CoveragePercent:         ev.CoveragePercent,
-				ExactCoverage:           ev.ExactCoverage,
-				MeaningfulAssertions:    ev.MeaningfulAssertions,
-				UnavailableCapabilities: ev.UnavailableCapabilities,
-				BrowserVerified:         ev.BrowserVerified,
-				BrowserErrors:           ev.BrowserErrors,
-				Viewports:               ev.Viewports,
-				ToolchainAvailable:      ev.ToolchainAvailable,
-			}, []byte(s.opt.VerificationReceiptSecret))
-			if signErr != nil {
-				return signErr
-			}
-			out["verification_receipt"] = receipt
-		}
 		if in.ConversationID == "" {
 			out["project"] = map[string]string{"id": project.ID, "name": project.Name}
 		}
