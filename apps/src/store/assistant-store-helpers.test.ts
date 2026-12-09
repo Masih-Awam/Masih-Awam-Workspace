@@ -109,8 +109,18 @@ describe("collectTestAndCoverageIssues", () => {
         ],
         screens: [{ name: "Home", route: "/", widgets: [{ type: "text", name: "T", props: { text: '"Hi"' } }] }],
         testSuites: [
-          { name: "HomeE2E", layer: "interface", target: "Home", cases: [{ name: "Loads" }] },
-          { name: "CheckModeTest", layer: "logic", target: "CheckMode", cases: [{ name: "TrueBranch", inputs: { Flag: true } }] },
+          {
+            name: "HomeE2E",
+            layer: "interface",
+            target: "Home",
+            cases: [{ name: "Loads", steps: [{ action: "expectText", target: "T", value: "Hi" }] }],
+          },
+          {
+            name: "CheckModeTest",
+            layer: "logic",
+            target: "CheckMode",
+            cases: [{ name: "TrueBranch", inputs: { Flag: true }, assertions: [{ kind: "nodeExecuted", target: "Start" }] }],
+          },
         ],
       },
       base,
@@ -128,8 +138,8 @@ describe("collectTestAndCoverageIssues", () => {
             layer: "logic",
             target: "CheckMode",
             cases: [
-              { name: "TrueBranch", inputs: { Flag: true } },
-              { name: "FalseBranch", inputs: { Flag: false } },
+              { name: "TrueBranch", inputs: { Flag: true }, assertions: [{ kind: "nodeExecuted", target: "Start" }] },
+              { name: "FalseBranch", inputs: { Flag: false }, assertions: [{ kind: "nodeExecuted", target: "Start" }] },
             ],
           },
         ],

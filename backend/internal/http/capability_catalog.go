@@ -6,6 +6,35 @@ import (
 	"strings"
 )
 
+// CatalogField describes a typed parameter or event field in the authoritative v2 catalog.
+type CatalogField struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+// CatalogAction describes an existing client action signature in the project.
+type CatalogAction struct {
+	Name    string         `json:"name"`
+	Scope   string         `json:"scope"`
+	OwnerID string         `json:"ownerId,omitempty"`
+	Inputs  []CatalogField `json:"inputs,omitempty"`
+	Outputs []CatalogField `json:"outputs,omitempty"`
+}
+
+// CatalogBlockEvent describes a block event and its typed payload parameters.
+type CatalogBlockEvent struct {
+	Name      string         `json:"name"`
+	Mandatory bool           `json:"mandatory,omitempty"`
+	Params    []CatalogField `json:"params,omitempty"`
+}
+
+// CatalogBlock describes a reusable block interface in the project.
+type CatalogBlock struct {
+	Name   string              `json:"name"`
+	Inputs []CatalogField      `json:"inputs,omitempty"`
+	Events []CatalogBlockEvent `json:"events,omitempty"`
+}
+
 // CatalogComponent describes an available UI component in the Studio toolbox.
 type CatalogComponent struct {
 	ID               string   `json:"id"`
@@ -37,6 +66,8 @@ type FrontendCapabilityCatalog struct {
 	SchemaVersion      string             `json:"schemaVersion"`
 	ProjectID          string             `json:"projectId,omitempty"`
 	Components         []CatalogComponent `json:"components"`
+	Actions            []CatalogAction    `json:"actions,omitempty"`
+	Blocks             []CatalogBlock     `json:"blocks,omitempty"`
 	ActionSteps        []string           `json:"actionSteps"`
 	LifecycleEvents    []string           `json:"lifecycleEvents"`
 	VariableKinds      []string           `json:"variableKinds"`
@@ -69,6 +100,12 @@ var defaultLifecycleEvents = []string{
 	"onDestroy",
 }
 
+type rawCatalogParam struct {
+	Name           string `json:"name"`
+	DataType       string `json:"dataType"`
+	RefStructureID string `json:"refStructureId"`
+}
+
 // BuildFrontendCapabilityCatalog derives a versioned, redacted v2 capability catalog from project JSON data.
 func BuildFrontendCapabilityCatalog(rawData string, projectID ...string) *FrontendCapabilityCatalog {
 	pid := ""
@@ -83,8 +120,9 @@ func BuildFrontendCapabilityCatalog(rawData string, projectID ...string) *Fronte
 		LifecycleEvents:    append([]string(nil), defaultLifecycleEvents...),
 		VariableKinds:      []string{"client", "session"},
 		MotionCapabilities: []string{"css", "gsap", "scrollTrigger", "threejs", "prefersReducedMotion"},
-		SupportedStacks:    []string{"react", "nextjs", "vue", "nuxt", "svelte", "sveltekit"},
+		SupportedStacks:    []string{"react"},
 		Limitations: []string{
+			"Only the React stack is currently active for frontend projects.",
 			"Backend services must be explicitly linked; mock-only projects do not perform production auth.",
 			"Motion scripts are scoped to explicit widget hosts and respect prefers-reduced-motion.",
 		},
@@ -95,12 +133,20 @@ func BuildFrontendCapabilityCatalog(rawData string, projectID ...string) *Fronte
 	}
 	var doc struct {
 		Elements []struct {
-			ID         string `json:"id"`
-			Kind       string `json:"kind"`
-			Name       string `json:"name"`
-			Slug       string `json:"slug"`
-			Widget     string `json:"widget"`
-			Protocol   string `json:"protocol"`
+			ID       string            `json:"id"`
+			Kind     string            `json:"kind"`
+			Name     string            `json:"name"`
+			Slug     string            `json:"slug"`
+			Widget   string            `json:"widget"`
+			OwnerID  string            `json:"ownerId"`
+			Protocol string            `json:"protocol"`
+			Inputs   []rawCatalogParam `json:"inputs"`
+			Outputs  []rawCatalogParam `json:"outputs"`
+			Events   []struct {
+				Name      string            `json:"name"`
+				Mandatory bool              `json:"mandatory"`
+				Params    []rawCatalogParam `json:"params"`
+			} `json:"events"`
 			Operations []struct {
 				ID         string `json:"id"`
 				Name       string `json:"name"`
@@ -114,6 +160,26 @@ func BuildFrontendCapabilityCatalog(rawData string, projectID ...string) *Fronte
 	}
 	if err := json.Unmarshal([]byte(rawData), &doc); err != nil {
 		return cat
+	}
+
+	structNames := map[string]string{}
+	for _, el := range doc.Elements {
+		if el.Kind == "structure" && el.ID != "" {
+			structNames[el.ID] = el.Name
+		}
+	}
+	toFields := func(raw []rawCatalogParam) []CatalogField {
+		if len(raw) == 0 {
+			return nil
+		}
+		out := make([]CatalogField, 0, len(raw))
+		for _, p := range raw {
+			out = append(out, CatalogField{
+				Name: p.Name,
+				Type: formatParamType(p.DataType, p.RefStructureID, structNames),
+			})
+		}
+		return out
 	}
 
 	holderWidgets := map[string]bool{
@@ -145,6 +211,32 @@ func BuildFrontendCapabilityCatalog(rawData string, projectID ...string) *Fronte
 				Widget:           el.Widget,
 				Props:            propNames,
 				SupportsChildren: holderWidgets[el.Widget],
+			})
+		case "clientAction":
+			scope := "shared"
+			if el.OwnerID != "" {
+				scope = "scoped"
+			}
+			cat.Actions = append(cat.Actions, CatalogAction{
+				Name:    el.Name,
+				Scope:   scope,
+				OwnerID: el.OwnerID,
+				Inputs:  toFields(el.Inputs),
+				Outputs: toFields(el.Outputs),
+			})
+		case "block":
+			var evs []CatalogBlockEvent
+			for _, ev := range el.Events {
+				evs = append(evs, CatalogBlockEvent{
+					Name:      ev.Name,
+					Mandatory: ev.Mandatory,
+					Params:    toFields(ev.Params),
+				})
+			}
+			cat.Blocks = append(cat.Blocks, CatalogBlock{
+				Name:   el.Name,
+				Inputs: toFields(el.Inputs),
+				Events: evs,
 			})
 		case "externalService":
 			ops := make([]CatalogServiceOperation, 0, len(el.Operations))

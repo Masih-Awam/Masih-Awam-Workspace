@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,8 +59,9 @@ type projectSnapshot struct {
 	Shell   string           `json:"shell,omitempty"`
 	Screens []screenSnapshot `json:"screens"`
 	// Summary outlines a project that has no screens (its document, compacted and capped).
-	Summary string                     `json:"summary,omitempty"`
-	Catalog *FrontendCapabilityCatalog `json:"catalog,omitempty"`
+	Summary  string                     `json:"summary,omitempty"`
+	Revision string                     `json:"revision,omitempty"`
+	Catalog  *FrontendCapabilityCatalog `json:"catalog,omitempty"`
 }
 
 type referenceScreen struct {
@@ -186,6 +189,8 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 		out.Screens[i].HTML = truncateUTF8(htmls[i], n)
 	}
 	if p.Kind == "frontend" {
+		sum := sha256.Sum256([]byte(p.Data))
+		out.Revision = "rev-" + hex.EncodeToString(sum[:8])
 		out.Catalog = BuildFrontendCapabilityCatalog(p.Data, p.ID)
 	}
 	if len(out.Screens) == 0 || !hasAnyHTML {

@@ -352,12 +352,16 @@ export async function runTestCase(
     };
     const assertions = testCase.assertions.map((assertion) => evaluateAssertion(assertion, outcome));
     const passed = assertions.length > 0 ? assertions.every((result) => result.passed) : outcome.ok;
+    const meaningfulAssertions =
+      testCase.assertions.filter((a) => a.kind !== "succeeded" || a.expected === "false").length +
+      (testCase.steps?.filter((s) => s.action.startsWith("expect")).length ?? 0);
     return {
       caseId: testCase.id,
       caseName: testCase.name,
       passed,
       durationMs: trace.totalMs,
       dbCount: trace.summary.dbCount,
+      meaningfulAssertions,
       outcome,
       assertions,
       logs,

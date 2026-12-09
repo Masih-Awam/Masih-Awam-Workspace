@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,19 @@ func TestBuildFrontendCapabilityCatalogV2(t *testing.T) {
 				"slug": "stock-table",
 				"widget": "container",
 				"props": [{"name": "rows"}, {"name": "title"}]
+			},
+			{
+				"id": "act-1",
+				"kind": "clientAction",
+				"name": "CalculateVariance",
+				"inputs": [{"name": "Expected", "dataType": "decimal"}],
+				"outputs": [{"name": "Variance", "dataType": "decimal"}]
+			},
+			{
+				"id": "blk-1",
+				"kind": "block",
+				"name": "CountRow",
+				"events": [{"name": "OnRecorded", "mandatory": true, "params": [{"name": "Variance", "dataType": "decimal"}]}]
 			},
 			{
 				"id": "svc-1",
@@ -35,6 +49,15 @@ func TestBuildFrontendCapabilityCatalogV2(t *testing.T) {
 	if len(cat.Components) != 1 || cat.Components[0].Slug != "stock-table" || !cat.Components[0].SupportsChildren {
 		t.Fatalf("unexpected components: %+v", cat.Components)
 	}
+	if len(cat.Actions) != 1 || cat.Actions[0].Name != "CalculateVariance" || len(cat.Actions[0].Outputs) != 1 {
+		t.Fatalf("unexpected actions: %+v", cat.Actions)
+	}
+	if len(cat.Blocks) != 1 || len(cat.Blocks[0].Events) != 1 || len(cat.Blocks[0].Events[0].Params) != 1 {
+		t.Fatalf("unexpected blocks: %+v", cat.Blocks)
+	}
+	if len(cat.SupportedStacks) != 1 || cat.SupportedStacks[0] != "react" {
+		t.Fatalf("unexpected supportedStacks: %+v", cat.SupportedStacks)
+	}
 	if len(cat.Services) != 1 || len(cat.Services[0].Operations) != 1 {
 		t.Fatalf("unexpected services: %+v", cat.Services)
 	}
@@ -47,16 +70,45 @@ func TestBuildFrontendCapabilityCatalogV2(t *testing.T) {
 	}
 }
 
-func TestCanonicalJSONAndVerificationEvidence(t *testing.T) {
-	// Golden vector matching RFC 8785 key ordering and number formatting.
-	ev := VerificationEvidence{
-		SchemaVersion:   2,
-		ProjectID:       "proj-1",
-		BaseRevision:    "rev-10",
-		AppliedRevision: "rev-11",
-		CandidateDigest: "sha256:abc",
-		Passed:          true,
-		CoveragePercent: 100,
+func TestCanonicalJSONAppendixBAndSignedReceipt(t *testing.T) {
+	// RFC 8785 Appendix B number formatting vectors (ECMAScript Number.toString()).
+	numCase := map[string]any{
+		"a": 333333333.33333329,
+		"b": 1e30,
+		"c": 4.50,
+		"d": 2e-3,
+		"e": 1e-7,
+		"f": math.Copysign(0, -1),
+	}
+	numCanonical, err := CanonicalJSON(numCase)
+	if err != nil {
+		t.Fatalf("CanonicalJSON numbers failed: %v", err)
+	}
+	wantNums := `{"a":333333333.3333333,"b":1e+30,"c":4.5,"d":0.002,"e":1e-7,"f":0}`
+	if string(numCanonical) != wantNums {
+		t.Fatalf("Appendix B mismatch:\ngot:  %s\nwant: %s", string(numCanonical), wantNums)
+	}
+
+	// Full schema-valid v2 VerificationReceipt aligned with Nexus VerificationReceiptSchema.
+	receipt := VerificationReceipt{
+		SchemaVersion:       2,
+		AccountID:           "acc-1",
+		ProjectID:           "proj-1",
+		ContractRevision:    1,
+		ContractDigest:      strings.Repeat("a", 64),
+		BaseRevision:        "rev-10",
+		AppliedRevision:     "rev-11",
+		CandidateDigest:     strings.Repeat("b", 64),
+		GenerationRunID:     "gen-1",
+		RunID:               "run-1",
+		IssuedAt:            "2026-12-09T07:00:00.000Z",
+		Status:              "passed",
+		Applied:             true,
+		RequirementResults:  map[string]string{"req-1": "passed"},
+		CompilerDiagnostics: []string{},
+		CompilerWarnings:    0,
+		TestsPassed:         true,
+		CoveragePercent:     100,
 		ExactCoverage: &ExactCoverageEvidence{
 			TargetsCovered:  3,
 			TargetsTotal:    3,
@@ -67,26 +119,23 @@ func TestCanonicalJSONAndVerificationEvidence(t *testing.T) {
 			Status:          "pass",
 		},
 		MeaningfulAssertions: 6,
-		CompilerWarnings:     0,
-		IssuedAt:             1700000000,
-	}
-	canonical, err := CanonicalJSON(ev)
-	if err != nil {
-		t.Fatalf("CanonicalJSON failed: %v", err)
-	}
-	expected := `{"applied_revision":"rev-11","base_revision":"rev-10","candidate_digest":"sha256:abc","compiler_warnings":0,"coverage_percent":100,"exact_coverage":{"branches_covered":4,"branches_total":4,"nodes_covered":12,"nodes_total":12,"status":"pass","targets_covered":3,"targets_total":3},"issued_at":1700000000,"meaningful_assertions":6,"passed":true,"project_id":"proj-1","schema_version":2}`
-	if string(canonical) != expected {
-		t.Fatalf("JCS mismatch:\ngot:  %s\nwant: %s", string(canonical), expected)
+		BrowserVerified:      true,
+		BrowserErrors:        []string{},
+		Viewports:            []string{"1280x800", "320x640"},
+		ToolchainAvailable:   true,
 	}
 
 	secret := []byte("test-signing-secret")
-	sig, err := SignVerificationEvidence(ev, secret)
+	signed, err := SignVerificationReceipt(receipt, secret)
 	if err != nil {
-		t.Fatalf("SignVerificationEvidence failed: %v", err)
+		t.Fatalf("SignVerificationReceipt failed: %v", err)
 	}
-	ok, err := VerifyVerificationEvidence(ev, sig, secret)
+	if len(signed.Signature) != 64 {
+		t.Fatalf("expected 64-char hex signature, got %q", signed.Signature)
+	}
+	ok, err := VerifyVerificationReceipt(signed, secret)
 	if err != nil || !ok {
-		t.Fatalf("VerifyVerificationEvidence failed: ok=%v err=%v", ok, err)
+		t.Fatalf("VerifyVerificationReceipt failed: ok=%v err=%v", ok, err)
 	}
 
 	// Invalid UTF-8 must be rejected.

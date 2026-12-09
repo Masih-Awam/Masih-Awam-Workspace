@@ -19,6 +19,7 @@ export interface RunContext {
   trigger(eventId: string, args?: Record<string, unknown>): void;
   onAfterFetch?: () => void;
   fetch?: typeof fetch;
+  signal?: AbortSignal;
 }
 
 const serviceCallSeq = new Map<string, number>();
@@ -86,9 +87,11 @@ export async function runAction(
   const start = action.nodes.find((node) => node.type === "start");
   let steps = 0;
 
-  const runFrom = async (firstId: string | undefined): Promise<"end" | "done"> => {
+  const runFrom = async (firstId: string | undefined, stopNodeId?: string): Promise<"end" | "done"> => {
     let currentId = firstId;
     while (currentId) {
+      if (stopNodeId && currentId === stopNodeId) return "done";
+      if (ctx.signal?.aborted) return "done";
       steps += 1;
       if (steps > MAX_STEPS) throw new Error(`${action.name} runs for too long.`);
       const node = byId.get(currentId);
@@ -128,7 +131,7 @@ export async function runAction(
           if (!Array.isArray(list)) throw new Error(`${node.name}: the list is not a list.`);
           for (let index = 0; index < list.length; index += 1) {
             own.set(node.name, { Current: list[index], Index: index });
-            if ((await runFrom(target(node, "each"))) === "end") return "end";
+            if ((await runFrom(target(node, "each"), node.id)) === "end") return "end";
           }
           next = target(node, "done");
           break;
@@ -190,10 +193,14 @@ export async function runAction(
         }
         case "callServiceOperation": {
           const svcId = node.props.serviceId;
-          const opId = node.props.operationId;
           const svc = ctx.model.services?.find((s) => s.id === svcId || s.projectId === svcId);
           const doFetch = ctx.fetch ?? (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : undefined);
           if (!doFetch) throw new Error(`${node.name}: fetch is not available in this runtime.`);
+          const rawPath = (node.props.path || "").trim();
+          const method = (node.props.method || "").trim().toUpperCase();
+          if (!rawPath || !method) {
+            throw new Error(`${node.name}: missing service operation method or route path.`);
+          }
           const seqKey = `${action.id}:${node.id}`;
           const seq = (serviceCallSeq.get(seqKey) ?? 0) + 1;
           serviceCallSeq.set(seqKey, seq);
@@ -205,17 +212,36 @@ export async function runAction(
             }
           }
           const basePath = (svc?.basePath || "/api").replace(/\/+$/, "");
-          const opPath = (node.props.path || `/${encodeURIComponent(opId || "call")}`).replace(/^\/?/, "/");
-          const method = (node.props.method || "POST").toUpperCase();
-          const url = `${basePath}${opPath}`;
+          let opPath = rawPath.replace(/^\/?/, "/");
+          const remaining: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(payload)) {
+            const placeholder = `{${k}}`;
+            if (opPath.includes(placeholder)) {
+              opPath = opPath.split(placeholder).join(encodeURIComponent(String(v ?? "")));
+            } else {
+              remaining[k] = v;
+            }
+          }
+          let url = opPath.startsWith("/api/") || basePath === "/api" && opPath.startsWith("/api")
+            ? opPath
+            : `${basePath}${opPath}`;
+          const isQueryMethod = method === "GET" || method === "HEAD" || method === "DELETE";
+          if (isQueryMethod && Object.keys(remaining).length > 0) {
+            const qs = new URLSearchParams();
+            for (const [k, v] of Object.entries(remaining)) {
+              if (v !== undefined && v !== null) qs.set(k, String(v));
+            }
+            const qStr = qs.toString();
+            if (qStr) url += (url.includes("?") ? "&" : "?") + qStr;
+          }
           const init: RequestInit = {
             method,
             headers: { "Content-Type": "application/json" },
-            ...(method !== "GET" && method !== "HEAD" ? { body: JSON.stringify(payload) } : {}),
+            ...(ctx.signal ? { signal: ctx.signal } : {}),
+            ...(!isQueryMethod ? { body: JSON.stringify(remaining) } : {}),
           };
           const res = await doFetch(url, init);
-          if (serviceCallSeq.get(seqKey) !== seq) {
-            // Stale response superseded by a newer call; ignore without overwriting state.
+          if (ctx.signal?.aborted || serviceCallSeq.get(seqKey) !== seq) {
             next = target(node, "out");
             break;
           }
@@ -228,12 +254,21 @@ export async function runAction(
           } catch {
             body = null;
           }
+          if (ctx.signal?.aborted || serviceCallSeq.get(seqKey) !== seq) {
+            next = target(node, "out");
+            break;
+          }
           const bodyObj = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
           for (const [k, varId] of Object.entries(node.props)) {
             if (!k.startsWith("out:") || !varId) continue;
             const outKey = k.slice(4);
-            const val = bodyObj && outKey in bodyObj ? bodyObj[outKey] : body;
-            write(varId, undefined, val);
+            if (bodyObj && outKey in bodyObj) {
+              write(varId, undefined, bodyObj[outKey]);
+            } else if (outKey === "response" || outKey === "body") {
+              write(varId, undefined, body);
+            } else {
+              throw new Error(`${node.name}: service response does not contain expected output "${outKey}".`);
+            }
           }
           ctx.onAfterFetch?.();
           next = target(node, "out");

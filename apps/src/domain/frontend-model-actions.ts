@@ -99,6 +99,7 @@ export function compileAllActions(ctx: CompileActionsContext): CompiledActionsRe
   const built = new Map<string, { spec: ActionSpec; element: ClientActionElement }>();
   const actionKey = (name: string, owner?: string) => `${nameKey(owner ?? "")}::${nameKey(name)}`;
 
+  // Pass 1: register all action signatures (inputs, outputs, locals) and preserve prior IDs before compiling any flow body.
   for (const a of uniq(allActions, (x) => actionKey(x.name, x.owner))) {
     const owner = owners(a.owner);
     if (a.owner && !owner) problems.push(`action ${a.name}: owner "${a.owner}" is not a screen or block you defined.`);
@@ -107,10 +108,17 @@ export function compileAllActions(ctx: CompileActionsContext): CompiledActionsRe
         e.kind === "clientAction" && nameKey(e.name) === nameKey(a.name) && (e.ownerId ?? "") === (owner?.id ?? ""),
     );
     const folderId = !owner ? (resolveFolder("client-actions", a.folder) ?? before?.folderId) : before?.folderId;
+    const where = `action ${a.name}`;
+    const inputs = preserveParamIds(params(a.inputs, where), before?.inputs);
+    const outputs = preserveParamIds(params(a.outputs, where), before?.outputs);
+    const locals = preserveParamIds(params(a.locals, where), before?.locals);
     const base = {
       ...(buildElement("clientAction", identifier(a.name)) as ClientActionElement),
       ...(before ? { id: before.id } : {}),
       ...(folderId ? { folderId } : {}),
+      inputs,
+      outputs,
+      locals,
     };
     built.set(actionKey(a.name, owner ? a.owner : undefined), {
       spec: a,
@@ -118,8 +126,20 @@ export function compileAllActions(ctx: CompileActionsContext): CompiledActionsRe
     });
   }
 
-  const findAction = (name: string, ownerName?: string): ClientActionElement | undefined =>
-    built.get(actionKey(name, ownerName))?.element ?? built.get(actionKey(name))?.element ?? actions.get(name);
+  const findAction = (name: string, ownerName?: string): ClientActionElement | undefined => {
+    const own = owners(ownerName);
+    return (
+      built.get(actionKey(name, ownerName))?.element ??
+      built.get(actionKey(name))?.element ??
+      (own
+        ? pool.find(
+            (e): e is ClientActionElement =>
+              e.kind === "clientAction" && nameKey(e.name) === nameKey(name) && e.ownerId === own.id,
+          )
+        : undefined) ??
+      actions.get(name)
+    );
+  };
 
   const services = pool.filter((e): e is ExternalServiceElement => e.kind === "externalService");
   const findService = (name: string) => services.find((s) => nameKey(s.name) === nameKey(name));
@@ -132,12 +152,11 @@ export function compileAllActions(ctx: CompileActionsContext): CompiledActionsRe
   ): Parameter | VariableElement | undefined =>
     [...locals, ...outputs, ...inputs].find((p) => p.name.toLowerCase() === name.toLowerCase()) ?? variables.get(name);
 
+  // Pass 2: compile flow bodies against complete Pass 1 signatures (supports caller-before-callee).
   for (const { spec: a, element: base } of built.values()) {
     const where = `action ${a.name}`;
     const own = owners(a.owner);
-    const inputs = preserveParamIds(params(a.inputs, where), base.inputs);
-    const outputs = preserveParamIds(params(a.outputs, where), base.outputs);
-    const locals = preserveParamIds(params(a.locals, where), base.locals);
+    const { inputs, outputs, locals } = base;
     const ownerParams = own ? [...(heldInputs.get(own.id) ?? []), ...(heldLocals.get(own.id) ?? [])] : [];
     const assignableCandidates = [...locals, ...outputs, ...ownerParams, ...inputs];
 
@@ -264,17 +283,39 @@ export function compileAllActions(ctx: CompileActionsContext): CompiledActionsRe
           problems.push(`${at}: service "${svc.name}" has no operation "${step.callService.operation}".`);
           return [];
         }
-        const props: Record<string, string> = { serviceId: svc.id, operationId: op.id };
+        const props: Record<string, string> = {
+          serviceId: svc.id,
+          operationId: op.id,
+          serviceName: svc.name,
+          operationName: op.name,
+          method: op.httpMethod || "POST",
+          path: op.route || "",
+        };
         for (const [inName, expr] of Object.entries(step.callService.inputs ?? {})) {
-          const param = svc.inputs.find((p) => nameKey(p.name) === nameKey(inName));
-          if (param) props[`in:${param.id}`] = expr;
-          else props[`in:${inName}`] = expr;
+          if (svc.inputs.length > 0) {
+            const param = svc.inputs.find((p) => nameKey(p.name) === nameKey(inName));
+            if (!param) {
+              problems.push(`${at}: service "${svc.name}.${op.name}" has no input "${inName}".`);
+              continue;
+            }
+            props[`in:${param.name}`] = expr;
+          } else {
+            props[`in:${inName}`] = expr;
+          }
         }
         for (const [outName, targetVarName] of Object.entries(step.callService.outputs ?? {})) {
           const dest = resolveOutputTarget(targetVarName, at);
           if (!dest) continue;
-          const outParam = svc.outputs.find((p) => nameKey(p.name) === nameKey(outName));
-          props[`out:${outParam ? outParam.id : outName}`] = dest.id;
+          if (svc.outputs.length > 0) {
+            const outParam = svc.outputs.find((p) => nameKey(p.name) === nameKey(outName));
+            if (!outParam) {
+              problems.push(`${at}: service "${svc.name}.${op.name}" has no output "${outName}".`);
+              continue;
+            }
+            props[`out:${outParam.name}`] = dest.id;
+          } else {
+            props[`out:${outName}`] = dest.id;
+          }
         }
         return [{ type: "callServiceOperation" as const, patch: { props } }];
       }

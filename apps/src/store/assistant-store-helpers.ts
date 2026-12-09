@@ -99,6 +99,11 @@ export async function collectTestAndCoverageIssues(projectId: string): Promise<s
   for (const suite of suites) {
     const res = await runTestSuite(targetProject, allProjects, suite);
     results[suite.id] = res;
+    if (res.cases.length === 0) {
+      issues.push(`[Coverage error] Suite "${suite.name}" has 0 test cases.`);
+    } else if ((res.meaningfulAssertions ?? 0) === 0) {
+      issues.push(`[Coverage error] Suite "${suite.name}" has 0 meaningful assertions (output, state, error, or DOM checks required).`);
+    }
     for (const c of res.cases) {
       if (c.passed) continue;
       const failedMsgs = c.assertions

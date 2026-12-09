@@ -93,7 +93,14 @@ export function computeProjectCoverage(
   testResults: Readonly<Record<string, TestSuiteResult>>,
 ): ProjectCoverageReport {
   const suites = project.elements.filter((e): e is TestSuiteElement => e.kind === "testSuite");
-  const suiteKeys = new Set(suites.map((s) => `${s.layer}:${s.targetId}:${s.operationId ?? ""}`));
+  const executedPassingKeys = new Set(
+    suites
+      .filter((s) => {
+        const res = testResults[s.id];
+        return Boolean(res && res.cases.length > 0 && res.failedCount === 0);
+      })
+      .map((s) => `${s.layer}:${s.targetId}:${s.operationId ?? ""}`),
+  );
 
   const handlerTargets: { targetId: string; operationId?: string }[] = [];
   for (const el of project.elements) {
@@ -147,7 +154,8 @@ export function computeProjectCoverage(
   }
 
   const computeFlowLayer = (layer: "logic" | "repository", flows: readonly FlowElement[]): LayerCoverageReport => {
-    const coveredTargets = flows.filter((f) => suiteKeys.has(`${layer}:${f.id}:`)).length;
+    const hasAnyExec = flows.some((f) => executedPassingKeys.has(`${layer}:${f.id}:`));
+    const coveredTargets = flows.filter((f) => executedPassingKeys.has(`${layer}:${f.id}:`)).length;
     let nodesCov = 0;
     let nodesTot = 0;
     let branchesCov = 0;
@@ -165,13 +173,13 @@ export function computeProjectCoverage(
     }
     return {
       layer,
-      targets: metric(coveredTargets, flows.length),
-      nodes: metric(nodesCov, nodesTot),
-      branches: metric(branchesCov, branchesTot),
+      targets: metric(coveredTargets, flows.length, flows.length === 0 || hasAnyExec || Object.keys(testResults).length > 0),
+      nodes: metric(nodesCov, nodesTot, nodesTot === 0 || hasAnyExec || Object.keys(testResults).length > 0),
+      branches: metric(branchesCov, branchesTot, branchesTot === 0 || hasAnyExec || Object.keys(testResults).length > 0),
     };
   };
 
-  const interfaceCovered = interfaceScreens.filter((s) => suiteKeys.has(`interface:${s.id}:`)).length;
+  const interfaceCovered = interfaceScreens.filter((s) => executedPassingKeys.has(`interface:${s.id}:`)).length;
   const interfaceReport: LayerCoverageReport = {
     layer: "interface",
     targets: metric(interfaceCovered, interfaceScreens.length),
@@ -179,7 +187,7 @@ export function computeProjectCoverage(
     branches: metric(0, 0),
   };
   const handlersCovered = handlerTargets.filter((t) =>
-    suiteKeys.has(`handlers:${t.targetId}:${t.operationId ?? ""}`),
+    executedPassingKeys.has(`handlers:${t.targetId}:${t.operationId ?? ""}`),
   ).length;
   const handlersReport: LayerCoverageReport = {
     layer: "handlers",

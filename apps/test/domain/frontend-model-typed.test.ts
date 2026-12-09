@@ -230,4 +230,60 @@ describe("declarative frontend typed actions, events, services, and exact covera
     expect(fullCov.branches.status).toBe("pass");
     expect((p2.elements.find((e) => e.kind === "screen") as ScreenElement).name).toBe("Home");
   });
+
+  it("supports caller-before-callee forward references and preserves parameter IDs across patches", () => {
+    const project = createProject({ name: "TwoPassApp", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const first = compileFrontendModel(
+      {
+        schemaVersion: 2,
+        actions: [
+          {
+            name: "CallerFirst",
+            inputs: [{ name: "RawVal", type: "integer" }],
+            outputs: [{ name: "Doubled", type: "integer" }],
+            steps: [
+              {
+                run: {
+                  action: "CalleeSecond",
+                  inputs: { X: "RawVal" },
+                  outputs: { Y: "Doubled" },
+                },
+              },
+            ],
+          },
+          {
+            name: "CalleeSecond",
+            inputs: [{ name: "X", type: "integer" }],
+            outputs: [{ name: "Y", type: "integer" }],
+            steps: [{ assign: [{ to: "Y", value: "X * 2" }] }],
+          },
+        ],
+      },
+      project,
+    );
+    expect(first.problems).toEqual([]);
+    const callee1 = first.elements.find((e): e is ClientActionElement => e.kind === "clientAction" && e.name === "CalleeSecond")!;
+    const prevInputId = callee1.inputs[0]!.id;
+    const prevOutputId = callee1.outputs[0]!.id;
+
+    // Re-compile with an updated step; parameter IDs must remain stable!
+    const patched = compileFrontendModel(
+      {
+        schemaVersion: 2,
+        actions: [
+          {
+            name: "CalleeSecond",
+            inputs: [{ name: "X", type: "integer" }],
+            outputs: [{ name: "Y", type: "integer" }],
+            steps: [{ assign: [{ to: "Y", value: "X * 3" }] }],
+          },
+        ],
+      },
+      { ...project, elements: first.elements },
+    );
+    expect(patched.problems).toEqual([]);
+    const callee2 = patched.elements.find((e): e is ClientActionElement => e.kind === "clientAction" && e.name === "CalleeSecond")!;
+    expect(callee2.inputs[0]!.id).toBe(prevInputId);
+    expect(callee2.outputs[0]!.id).toBe(prevOutputId);
+  });
 });

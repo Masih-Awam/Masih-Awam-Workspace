@@ -57,7 +57,7 @@ interface Host {
   ownerParams: readonly Param[];
   frame: Frame;
   /** Runs an action of this screen or block (or a shared one) by id. */
-  run(actionId: string | undefined, inputs?: Record<string, unknown>): void;
+  run(actionId: string | undefined, inputs?: Record<string, unknown>): Promise<void>;
   /** What runs in the parent for each event of this block, by event id. */
   handlers: Record<string, string>;
 }
@@ -67,26 +67,32 @@ function useHost(
   ownerParams: readonly Param[],
   frame: Frame,
   handlers: Record<string, string>,
-  parentRun?: (actionId: string | undefined, inputs?: Record<string, unknown>) => void,
+  parentRun?: (actionId: string | undefined, inputs?: Record<string, unknown>) => Promise<void>,
   onAfterFetch?: () => void,
+  signal?: AbortSignal,
 ): Host {
   const run = useCallback(
-    (actionId: string | undefined, inputs: Record<string, unknown> = {}) => {
-      if (!actionId) return;
+    async (actionId: string | undefined, inputs: Record<string, unknown> = {}): Promise<void> => {
+      if (!actionId || signal?.aborted) return;
       const action: ActionDef | undefined = runtime.model.actions.find((entry) => entry.id === actionId);
       if (!action) return;
-      runAction(action, inputs, {
-        model: runtime.model,
-        globals: runtime.globals,
-        frame,
-        ownerParams,
-        navigate: runtime.navigate,
-        feedback: runtime.feedback,
-        trigger: (eventId, args) => parentRun?.(handlers[eventId], args),
-        onAfterFetch,
-      }).catch((error: unknown) => runtime.feedback("error", error instanceof Error ? error.message : String(error)));
+      try {
+        await runAction(action, inputs, {
+          model: runtime.model,
+          globals: runtime.globals,
+          frame,
+          ownerParams,
+          navigate: runtime.navigate,
+          feedback: runtime.feedback,
+          trigger: (eventId, args) => void parentRun?.(handlers[eventId], args),
+          onAfterFetch,
+          signal,
+        });
+      } catch (error: unknown) {
+        if (!signal?.aborted) runtime.feedback("error", error instanceof Error ? error.message : String(error));
+      }
     },
-    [runtime, frame, ownerParams, handlers, parentRun, onAfterFetch],
+    [runtime, frame, ownerParams, handlers, parentRun, onAfterFetch, signal],
   );
   return { runtime, ownerParams, frame, run, handlers };
 }
@@ -706,30 +712,31 @@ function BlockView({
     }
     return out;
   }, [block, widget.props]);
+  const acRef = useRef<AbortController | null>(null);
+  if (!acRef.current) acRef.current = new AbortController();
   const innerRef = useRef<Host | null>(null);
-  const inner = useHost(runtime, params, frame, handlers, host.run, () => innerRef.current?.run(block?.handlers.onAfterFetch));
+  const inner = useHost(runtime, params, frame, handlers, host.run, () => void innerRef.current?.run(block?.handlers.onAfterFetch), acRef.current.signal);
   innerRef.current = inner;
   useEffect(() => {
     for (const input of block?.inputs ?? []) {
       if (input.name in given) frame.set(input.name, given[input.name]);
     }
-    if (paramsMounted.current) inner.run(block?.handlers.onParametersChanged);
+    if (paramsMounted.current) void inner.run(block?.handlers.onParametersChanged);
     else paramsMounted.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [givenKey, block?.id]);
-  const started = useRef(false);
   useEffect(() => {
-    if (!started.current && block) {
-      started.current = true;
-      inner.run(block.handlers.onInitialize);
-      inner.run(block.handlers.onReady);
-    }
-    return () => { if (block?.handlers.onDestroy) inner.run(block.handlers.onDestroy); };
+    const ac = new AbortController();
+    acRef.current = ac;
+    void (async () => {
+      if (!block) return;
+      await inner.run(block.handlers.onInitialize);
+      if (!ac.signal.aborted) await inner.run(block.handlers.onReady);
+      if (!ac.signal.aborted) await inner.run(block.handlers.onRender);
+    })();
+    return () => { ac.abort(); if (block?.handlers.onDestroy) void inner.run(block.handlers.onDestroy); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [block?.id]);
-  useEffect(() => {
-    if (block?.handlers.onRender) inner.run(block.handlers.onRender);
-  });
   if (!block) return null;
   const blockScope = new Map(runtime.globals.snapshot());
   for (const [name, value] of values) blockScope.set(name, value);
@@ -749,22 +756,22 @@ export function ScreenView({ screen, inputs }: { screen: ScreenDef; inputs: Reco
   useGlobalsVersion(runtime.globals);
   const params = useMemo(() => [...screen.inputs, ...screen.locals], [screen]);
   const { frame, values } = useFrame(runtime, params, inputs);
+  const acRef = useRef<AbortController | null>(null);
+  if (!acRef.current) acRef.current = new AbortController();
   const hostRef = useRef<Host | null>(null);
-  const host = useHost(runtime, params, frame, {}, undefined, () => hostRef.current?.run(screen.handlers.onAfterFetch));
+  const host = useHost(runtime, params, frame, {}, undefined, () => void hostRef.current?.run(screen.handlers.onAfterFetch), acRef.current.signal);
   hostRef.current = host;
-  const started = useRef(false);
   useEffect(() => {
-    if (!started.current) {
-      started.current = true;
-      host.run(screen.handlers.onInitialize);
-      host.run(screen.handlers.onReady);
-    }
-    return () => { if (screen.handlers.onDestroy) host.run(screen.handlers.onDestroy); };
+    const ac = new AbortController();
+    acRef.current = ac;
+    void (async () => {
+      await host.run(screen.handlers.onInitialize);
+      if (!ac.signal.aborted) await host.run(screen.handlers.onReady);
+      if (!ac.signal.aborted) await host.run(screen.handlers.onRender);
+    })();
+    return () => { ac.abort(); if (screen.handlers.onDestroy) void host.run(screen.handlers.onDestroy); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen.id]);
-  useEffect(() => {
-    if (screen.handlers.onRender) host.run(screen.handlers.onRender);
-  });
   const scope = new Map(runtime.globals.snapshot());
   for (const [name, value] of values) scope.set(name, value);
   return (

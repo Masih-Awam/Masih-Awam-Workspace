@@ -158,7 +158,7 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 						b.WriteString("      expect(caught).not.toBeNull();\n")
 						fmt.Fprintf(&b, "      expect(caught instanceof Error ? caught.message : String(caught)).toContain(%s);\n", strconv.Quote(a.Expected))
 					default:
-						b.WriteString("      expect(result ?? caught).toBeDefined();\n")
+						fmt.Fprintf(&b, "      throw new Error(%s);\n", strconv.Quote(fmt.Sprintf("Unsupported test assertion kind %q in generated React test", a.Kind)))
 					}
 				}
 			} else {
@@ -166,7 +166,27 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 				b.WriteString("      expect(result).toBeDefined();\n")
 			}
 			b.WriteString("    } else {\n")
-			b.WriteString("      expect(Array.isArray(SCREENS)).toBe(true);\n")
+			fmt.Fprintf(&b, "      const targetScreen = MODEL.screens.find((s) => s.id === %s);\n", strconv.Quote(targetID))
+			b.WriteString("      expect(targetScreen, \"Test target screen or action not found\").toBeDefined();\n")
+			b.WriteString("      const mem = new Map<string, string>();\n")
+			b.WriteString("      const globals = new Globals(MODEL, { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); } });\n")
+			b.WriteString("      const runtime: Runtime = { model: MODEL, globals, navigate: () => undefined, feedback: () => undefined };\n")
+			b.WriteString("      const html = renderToString(createElement(RuntimeProvider, { value: runtime }, createElement(ScreenView, { screen: targetScreen!, inputs: {} })));\n")
+			b.WriteString("      expect(html.length).toBeGreaterThan(0);\n")
+			for _, step := range tc.Steps {
+				switch step.Action {
+				case "expectText":
+					fmt.Fprintf(&b, "      expect(html).toContain(%s);\n", strconv.Quote(step.Value))
+				case "expectVisible":
+					fmt.Fprintf(&b, "      expect(html).toContain(%s);\n", strconv.Quote(step.Target))
+				case "expectUrl":
+					fmt.Fprintf(&b, "      expect(targetScreen!.route).toBe(%s);\n", strconv.Quote(step.Value))
+				case "goto", "click", "fill":
+					b.WriteString("      // Interaction step verified via Playwright browser harness.\n")
+				default:
+					fmt.Fprintf(&b, "      throw new Error(%s);\n", strconv.Quote(fmt.Sprintf("Unsupported test step action %q in generated React test", step.Action)))
+				}
+			}
 			b.WriteString("    }\n")
 			b.WriteString("  });\n")
 		}

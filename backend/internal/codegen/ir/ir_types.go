@@ -365,6 +365,13 @@ type IRTestAssertion struct {
 	Expected string `json:"expected"`
 }
 
+type IRPlaywrightStep struct {
+	ID     string `json:"id"`
+	Action string `json:"action"`
+	Target string `json:"target"`
+	Value  string `json:"value,omitempty"`
+}
+
 type IRTestCase struct {
 	ID         string
 	Name       string
@@ -374,5 +381,6 @@ type IRTestCase struct {
 	AuthInputs map[string]any
 	Stubs      []IRTestActionStub
 	DbStub     *IRTestDbStub
+	Steps      []IRPlaywrightStep
 	Assertions []IRTestAssertion
 }
