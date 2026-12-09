@@ -557,3 +557,187 @@ const vitest = await import("vitest");
 		t.Fatalf("expected NestJS POST 200 test to fail when @HttpCode(200) is removed, but it passed:\n%s", string(out))
 	}
 }
+
+func TestGeneratedNestJSStandalonePost200ImportsHttpCodeAndExecutes(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available in PATH")
+	}
+	proj := ir.IRProject{
+		ID:          "p-nest-post-200",
+		Name:        "NestPost200Only",
+		Kind:        "backend",
+		StackID:     "nodejs",
+		FrameworkID: "nestjs",
+		ServerActions: []ir.IRFlow{
+			{
+				ID:   "sa-post-200",
+				Name: "PostOk",
+				Nodes: []ir.IRNode{
+					{ID: "p1", Type: "start"},
+					{ID: "p2", Type: "httpResponse", Props: map[string]string{"status": "200"}},
+					{ID: "p3", Type: "end"},
+				},
+				Edges: []ir.IREdge{
+					{ID: "pe1", From: "p1", Port: "out", To: "p2"},
+					{ID: "pe2", From: "p2", Port: "out", To: "p3"},
+				},
+			},
+		},
+		Handlers: []ir.IRHandler{
+			{
+				ID:       "h-items",
+				Name:     "ItemsApi",
+				BasePath: "/api/items",
+				Ops: []ir.IRHandlerOp{
+					{ID: "op-post", Name: "PostOk", Method: "POST", Path: "/", ActionID: "sa-post-200", AllowAnonymous: true},
+				},
+			},
+		},
+		TestSuites: []ir.IRTestSuite{
+			{
+				ID:          "ts-nest-post-200",
+				Name:        "NestStandalonePost200Suite",
+				Layer:       "handlers",
+				TargetID:    "h-items",
+				OperationID: "op-post",
+				Cases: []ir.IRTestCase{
+					{
+						ID:         "tc-post-200",
+						Name:       "ReturnsExplicit200",
+						Assertions: []ir.IRTestAssertion{{Kind: "httpStatus", Expected: "200"}},
+					},
+				},
+			},
+		},
+	}
+
+	files, err := Generate(proj)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	dir := t.TempDir()
+	var suiteRel string
+	for _, f := range files {
+		full := filepath.Join(dir, f.Path)
+		_ = os.MkdirAll(filepath.Dir(full), 0o755)
+		_ = os.WriteFile(full, []byte(f.Content), 0o644)
+		if strings.HasSuffix(f.Path, ".test.ts") && strings.Contains(f.Content, "NestStandalonePost200Suite") {
+			suiteRel = f.Path
+		}
+	}
+	handlersPath := filepath.Join(dir, "src/handlers/index.ts")
+	rawHandlers, err := os.ReadFile(handlersPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(rawHandlers)
+	if !strings.Contains(src, "HttpCode") || !strings.Contains(src, `from "@nestjs/common"`) || !strings.Contains(src, "@HttpCode(200)") {
+		t.Fatalf("expected standalone POST 200 NestJS controller to import HttpCode and emit @HttpCode(200):\n%s", src)
+	}
+
+	writeShim := func(pkg, body string) {
+		p := filepath.Join(dir, "node_modules", pkg, "index.mjs")
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		_ = os.WriteFile(p, []byte(body), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "node_modules", pkg, "package.json"), []byte(`{"name":"`+pkg+`","type":"module","exports":"./index.mjs"}`), 0o644)
+	}
+	writeShim("@nestjs/common", `
+const meta = new WeakMap();
+if (typeof Reflect.defineMetadata !== "function") {
+  Reflect.defineMetadata = (key, val, target) => {
+    let map = meta.get(target);
+    if (!map) { map = new Map(); meta.set(target, map); }
+    map.set(key, val);
+  };
+}
+if (typeof Reflect.getMetadata !== "function") {
+  Reflect.getMetadata = (key, target) => meta.get(target)?.get(key);
+}
+export function Controller() { return (t) => t; }
+export function Get() { return () => {}; }
+export function Post() { return () => {}; }
+export function Put() { return () => {}; }
+export function Patch() { return () => {}; }
+export function Delete() { return () => {}; }
+export function HttpCode(code) { return (_target, _key, descriptor) => { Reflect.defineMetadata("__httpCode__", code, descriptor.value); return descriptor; }; }
+export function Header() { return () => {}; }
+export function Body() { return () => {}; }
+export function Headers() { return () => {}; }
+export function Param() { return () => {}; }
+export function Query() { return () => {}; }
+export function Module() { return (t) => t; }
+`)
+	writeShim("vitest", `import assert from "node:assert/strict";
+const tests = [];
+export function describe(_name, fn) { fn(); }
+export function it(name, fn) { tests.push({ name, fn }); }
+export function expect(val, msg) {
+  return {
+    toBeDefined() { assert.notEqual(val, undefined, msg); },
+    toBe(exp) { assert.equal(val, exp, msg); },
+    toBeLessThan(n) { assert.ok(val < n, msg); },
+    toBeGreaterThanOrEqual(n) { assert.ok(val >= n, msg); },
+    toContain(sub) { assert.ok(String(val).includes(sub), msg); },
+    toBeInstanceOf(cls) { assert.ok(val instanceof cls, msg); },
+  };
+}
+export async function __runAll() { for (const t of tests) await t.fn(); }
+`)
+	runner := `
+import { existsSync, readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { fileURLToPath } from "node:url";
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try { return nextResolve(specifier, context); } catch (err) {
+      if (specifier.endsWith(".js") && context.parentURL) {
+        const tsSpec = specifier.slice(0, -3) + ".ts";
+        if (existsSync(fileURLToPath(new URL(tsSpec, context.parentURL)))) return nextResolve(tsSpec, context);
+      }
+      throw err;
+    }
+  },
+  load(url, context, nextLoad) {
+    if (url.endsWith("src/handlers/index.ts")) {
+      const raw = readFileSync(fileURLToPath(url), "utf8");
+      const lines = raw.split("\n");
+      const out = [];
+      const httpCodeAttach = [];
+      let pendingCode = null;
+      for (const line of lines) {
+        if (line.startsWith("@Module(")) break;
+        const hc = line.match(/@HttpCode\((\d+)\)/);
+        if (hc) { pendingCode = Number(hc[1]); continue; }
+        if (/^\s*@(Controller|Get|Post|Put|Patch|Delete|Header|Module)\(/.test(line)) continue;
+        const m = line.match(/async\s+(handle\w+)\(/);
+        if (m && pendingCode !== null) {
+          httpCodeAttach.push("HttpCode(" + pendingCode + ")(AppController.prototype, " + JSON.stringify(m[1]) + ", Object.getOwnPropertyDescriptor(AppController.prototype, " + JSON.stringify(m[1]) + "));");
+          pendingCode = null;
+        }
+        out.push(line.replace(/@(Param|Query|Body|Headers)\([^)]*\)\s*/g, ""));
+      }
+      return { format: "module-typescript", shortCircuit: true, source: out.join("\n") + "\n" + httpCodeAttach.join("\n") };
+    }
+    return nextLoad(url, context);
+  },
+});
+const vitest = await import("vitest");
+await import("./` + suiteRel + `");
+await vitest.__runAll();
+`
+	_ = os.WriteFile(filepath.Join(dir, "run.mjs"), []byte(runner), 0o644)
+	cmd := exec.Command(nodeBin, "--experimental-strip-types", "run.mjs")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("NestJS standalone POST 200 test failed: %v\n%s", err, string(out))
+	}
+
+	_ = os.WriteFile(handlersPath, []byte(strings.ReplaceAll(src, "@HttpCode(200)", "")), 0o644)
+	cmdMut := exec.Command(nodeBin, "--experimental-strip-types", "run.mjs")
+	cmdMut.Dir = dir
+	if out, err := cmdMut.CombinedOutput(); err == nil {
+		t.Fatalf("expected standalone POST 200 test to fail when @HttpCode(200) is removed, but it passed:\n%s", string(out))
+	}
+}

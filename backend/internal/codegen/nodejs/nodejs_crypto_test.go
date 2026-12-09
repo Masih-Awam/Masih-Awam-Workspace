@@ -451,7 +451,11 @@ assert.deepEqual(
   { valid: false, payload: null },
 );
 const parts = String(signed256.token).split(".");
-const tamperedSig = parts[2].slice(0, -1) + (parts[2].endsWith("A") ? "B" : "A");
+const origSigBytes = Buffer.from(parts[2], "base64url");
+const tamperedSigBytes = Buffer.from(origSigBytes);
+tamperedSigBytes[0] ^= 0xff;
+assert.notDeepEqual(tamperedSigBytes, origSigBytes);
+const tamperedSig = tamperedSigBytes.toString("base64url");
 assert.deepEqual(
   await executeCrypto({
     operation: "verifyJwt",

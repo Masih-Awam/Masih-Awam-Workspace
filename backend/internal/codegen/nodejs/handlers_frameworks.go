@@ -8,6 +8,18 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 )
 
+func nestDefaultStatus(method string) int {
+	if strings.EqualFold(method, "POST") {
+		return 201
+	}
+	return 200
+}
+
+func nestNeedsHttpCode(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp) (int, bool) {
+	status := operationSuccessStatus(proj, h, op)
+	return status, status != nestDefaultStatus(op.Method)
+}
+
 func emitNestJSHandlers(proj ir.IRProject) string {
 	actionFns := collectHandlerActionImports(proj)
 	nestImports := map[string]bool{
@@ -42,7 +54,7 @@ func emitNestJSHandlers(proj ir.IRProject) string {
 					default:
 						nestImports["Get"] = true
 					}
-					if operationSuccessStatus(proj, h, op) != 200 {
+					if _, needs := nestNeedsHttpCode(proj, h, op); needs {
 						nestImports["HttpCode"] = true
 					}
 				}
@@ -127,13 +139,9 @@ func emitNestJSHandlers(proj ir.IRProject) string {
     await %s({ request: { token } } as Parameters<typeof %s>[0], { db: this.db, roles%s });
 `, authFn, authFn, wfCtx)
 			}
-			defaultNestStatus := 200
-			if strings.EqualFold(op.Method, "POST") {
-				defaultNestStatus = 201
-			}
 			httpCodeAttr := ""
-			if successStatus := operationSuccessStatus(proj, h, op); successStatus != defaultNestStatus {
-				httpCodeAttr = fmt.Sprintf("\n  @HttpCode(%d)", successStatus)
+			if status, needs := nestNeedsHttpCode(proj, h, op); needs {
+				httpCodeAttr = fmt.Sprintf("\n  @HttpCode(%d)", status)
 			}
 			b.WriteString(fmt.Sprintf(`
   @%s(%q)%s
