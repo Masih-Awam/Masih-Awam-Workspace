@@ -94,6 +94,7 @@ services:
     networks:
       - app_sandbox
       - sandbox_runner
+      - sandbox_egress
     mem_limit: 512m
     cpus: 1.0
 
@@ -154,6 +155,8 @@ networks:
     internal: true
   # Egress/ingress network for Workspace app (published port 8787 and Nexus HTTPS).
   app_egress: {}
+  # Controlled HTTPS egress for trusted sandbox toolchain provisioning only (never attached to runner/workloads).
+  sandbox_egress: {}
   # Isolated publish network for generated React previews (9100-9199), unreachable from app/sandbox.
   runner_publish: {}
 

@@ -71,6 +71,12 @@ func writeRawJSON(w http.ResponseWriter, status int, raw []byte) {
 	_, _ = w.Write(raw)
 }
 
+// Health checks whether the isolated runner service answers GET /healthz.
+func (c *RunnerClient) Health(ctx context.Context) bool {
+	status, _, err := c.forwardJSON(ctx, http.MethodGet, "/healthz", nil)
+	return err == nil && status == http.StatusOK
+}
+
 func (c *RunnerClient) ForwardVerify(w http.ResponseWriter, r *http.Request, stack string, req toolchain.VerifyRequest) {
 	status, raw, err := c.forwardJSON(r.Context(), http.MethodPost, "/v1/workloads/verify/"+url.PathEscape(stack), req)
 	if err != nil {
