@@ -182,7 +182,7 @@ func (s *ToolchainStore) installedVersionOnDisk(stack string, st toolchainState)
 func defaultLookupLatestVersion(ctx context.Context, stack string) (string, error) {
 	lookupCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	client := &http.Client{Timeout: 4 * time.Second}
+	client := newToolchainHTTPClient(4 * time.Second)
 
 	switch stack {
 	case "nodejs":
@@ -397,7 +397,8 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string) er
 	if runtime.GOARCH == "arm64" {
 		arch = "arm64"
 	}
-	tarURL := fmt.Sprintf("https://nodejs.org/dist/v%s/node-v%s-linux-%s.tar.xz", targetVer, targetVer, arch)
+	tarFileName := fmt.Sprintf("node-v%s-linux-%s.tar.xz", targetVer, arch)
+	tarURL := fmt.Sprintf("https://nodejs.org/dist/v%s/%s", targetVer, tarFileName)
 
 	installCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -413,6 +414,7 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string) er
 	tmpTarPath := tmpFile.Name()
 	defer func() { _ = os.Remove(tmpTarPath) }()
 
+	dlClient := newToolchainHTTPClient(2 * time.Minute)
 	var dlErr error
 	for attempt := 1; attempt <= 3; attempt++ {
 		if _, err := tmpFile.Seek(0, io.SeekStart); err != nil {
@@ -429,13 +431,13 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string) er
 			_ = tmpFile.Close()
 			return err
 		}
-		resp, err := (&http.Client{Timeout: 2 * time.Minute}).Do(req)
+		resp, err := dlClient.Do(req)
 		if err != nil {
-			dlErr = fmt.Errorf("download node.js: %w", err)
+			dlErr = fmt.Errorf("%w: download node.js: %w", ErrToolchainEgress, err)
 		} else {
 			if resp.StatusCode != http.StatusOK {
 				_ = resp.Body.Close()
-				dlErr = fmt.Errorf("download node.js: unexpected status %d", resp.StatusCode)
+				dlErr = fmt.Errorf("%w: download node.js: unexpected status %d", ErrToolchainDownload, resp.StatusCode)
 			} else {
 				_, copyErr := io.Copy(tmpFile, resp.Body)
 				_ = resp.Body.Close()
@@ -443,7 +445,7 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string) er
 					dlErr = nil
 					break
 				}
-				dlErr = fmt.Errorf("save node.js archive: %w", copyErr)
+				dlErr = fmt.Errorf("%w: save node.js archive: %w", ErrToolchainDownload, copyErr)
 			}
 		}
 
@@ -461,6 +463,9 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string) er
 		return dlErr
 	}
 	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	if err := verifyNodeTarballChecksum(installCtx, dlClient, targetVer, tarFileName, tmpTarPath); err != nil {
 		return err
 	}
 
