@@ -69,7 +69,7 @@ func emitNestJSHandlers(proj ir.IRProject) string {
 
 	var b strings.Builder
 	b.WriteString(ir.GeneratedHeader)
-	b.WriteString(fmt.Sprintf("import { %s } from \"@nestjs/common\";\n", strings.Join(sortedNest, ", ")))
+	fmt.Fprintf(&b, "import { %s } from \"@nestjs/common\";\n", strings.Join(sortedNest, ", "))
 	b.WriteString(infraHandlerImportLine(proj))
 	if len(actionFns) > 0 {
 		b.WriteString(emitHandlerDomainImports(proj))
@@ -143,7 +143,7 @@ func emitNestJSHandlers(proj ir.IRProject) string {
 			if status, needs := nestNeedsHttpCode(proj, h, op); needs {
 				httpCodeAttr = fmt.Sprintf("\n  @HttpCode(%d)", status)
 			}
-			b.WriteString(fmt.Sprintf(`
+			fmt.Fprintf(&b, `
   @%s(%q)%s
   async %s(
     @Param() params: Record<string, unknown>,
@@ -155,7 +155,7 @@ func emitNestJSHandlers(proj ir.IRProject) string {
 %s    const payload = { ...params, ...query, ...(body ?? {}) };
     return %s(payload as Parameters<typeof %s>[0], { db: this.db, roles%s });
   }
-`, dec, routePath, httpCodeAttr, methodName, authParam, authStep, fn, fn, wfCtx))
+`, dec, routePath, httpCodeAttr, methodName, authParam, authStep, fn, fn, wfCtx)
 		}
 	}
 	if len(proj.Workflows) > 0 {
@@ -341,7 +341,7 @@ func emitHapiHandlers(proj ir.IRProject) string {
 				}
 				successStatus := operationSuccessStatus(proj, h, op)
 				if successStatus == 204 {
-					b.WriteString(fmt.Sprintf(`
+					fmt.Fprintf(&b, `
   server.route({
     method: %q,
     path: %q,
@@ -353,9 +353,9 @@ func emitHapiHandlers(proj ir.IRProject) string {
       return h.response().code(204);
     },
   });
-`, method, fullPath, authStep, fn, fn, wfCtx))
+`, method, fullPath, authStep, fn, fn, wfCtx)
 				} else if successStatus != 200 {
-					b.WriteString(fmt.Sprintf(`
+					fmt.Fprintf(&b, `
   server.route({
     method: %q,
     path: %q,
@@ -367,9 +367,9 @@ func emitHapiHandlers(proj ir.IRProject) string {
       return h.response(result).code(%d);
     },
   });
-`, method, fullPath, authStep, fn, fn, wfCtx, successStatus))
+`, method, fullPath, authStep, fn, fn, wfCtx, successStatus)
 				} else {
-					b.WriteString(fmt.Sprintf(`
+					fmt.Fprintf(&b, `
   server.route({
     method: %q,
     path: %q,
@@ -380,7 +380,7 @@ func emitHapiHandlers(proj ir.IRProject) string {
       return %s(payload as Parameters<typeof %s>[0], { db, roles%s });
     },
   });
-`, method, fullPath, authStep, fn, fn, wfCtx))
+`, method, fullPath, authStep, fn, fn, wfCtx)
 				}
 			} else {
 				authStep := ""
@@ -392,7 +392,7 @@ func emitHapiHandlers(proj ir.IRProject) string {
       await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
 `, authFn, authFn, wfCtx)
 				}
-				b.WriteString(fmt.Sprintf(`
+				fmt.Fprintf(&b, `
   server.route({
     method: %q,
     path: %q,
@@ -404,7 +404,7 @@ func emitHapiHandlers(proj ir.IRProject) string {
       };
     },
   });
-`, method, fullPath, authStep, op.Name))
+`, method, fullPath, authStep, op.Name)
 			}
 		}
 	}

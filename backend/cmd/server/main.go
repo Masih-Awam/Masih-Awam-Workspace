@@ -103,13 +103,13 @@ func run(resetAdmin bool) error {
 		slog.Info("the Masih Awam assistant is on", "nexus", cfg.NexusURL)
 	}
 	app := httpapi.New(svc, httpapi.Options{
-		SecureCookies: cfg.SecureCookies(),
-		WebDir:        cfg.WebDir,
-		Sandbox:       sandbox.New(cfg.SandboxURL, cfg.SandboxTokenFile, cfg.SandboxToken),
-		Projects:      fileProjects,
-		Migrations:    repo,
-		QueryHistory:  repo,
-		ProjectsDir:   cfg.ProjectsDir,
+		SecureCookies:      cfg.SecureCookies(),
+		WebDir:             cfg.WebDir,
+		Sandbox:            sandbox.New(cfg.SandboxURL, cfg.SandboxTokenFile, cfg.SandboxToken),
+		Projects:           fileProjects,
+		Migrations:         repo,
+		QueryHistory:       repo,
+		ProjectsDir:        cfg.ProjectsDir,
 		Nexus:              assistant,
 		NexusLinks:         repo,
 		NexusSecret:        cfg.NexusClientSecret,
@@ -184,7 +184,7 @@ func healthcheck() int {
 	if err != nil {
 		return 1
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return 1
 	}

@@ -80,7 +80,7 @@ func emitLogicRoles(proj ir.IRProject) string {
 	}
 	b.WriteString("export const ROLES = [\n")
 	for _, r := range proj.Roles {
-		b.WriteString(fmt.Sprintf("  %q,\n", r))
+		fmt.Fprintf(&b, "  %q,\n", r)
 	}
 	b.WriteString("] as const;\n\nexport type RoleName = (typeof ROLES)[number];\n")
 	return b.String()

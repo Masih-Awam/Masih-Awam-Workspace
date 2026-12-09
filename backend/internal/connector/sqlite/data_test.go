@@ -36,7 +36,7 @@ func (r *rig) sql(query string, args ...any) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	if _, err := db.Exec(query, args...); err != nil {
 		r.t.Fatalf("%s: %v", query, err)
 	}

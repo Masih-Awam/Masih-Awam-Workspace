@@ -107,11 +107,11 @@ type modelDoc struct {
 	ProjectID    string           `json:"projectId"`
 	MotionScript string           `json:"motionScript,omitempty"`
 	Structures   []modelStructure `json:"structures"`
-	Variables  []modelVariable  `json:"variables"`
-	Actions    []modelAction    `json:"actions"`
-	Blocks     []modelBlock     `json:"blocks"`
-	Screens    []modelScreen    `json:"screens"`
-	Assets     []modelAsset     `json:"assets"`
+	Variables    []modelVariable  `json:"variables"`
+	Actions      []modelAction    `json:"actions"`
+	Blocks       []modelBlock     `json:"blocks"`
+	Screens      []modelScreen    `json:"screens"`
+	Assets       []modelAsset     `json:"assets"`
 }
 
 func toModelType(t *ir.IRTypeRef) *modelType {

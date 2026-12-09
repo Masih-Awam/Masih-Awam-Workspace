@@ -65,7 +65,7 @@ func TestSQLiteTest(t *testing.T) {
 	if _, err := db.Exec("CREATE TABLE t (id INTEGER)"); err != nil {
 		t.Fatal(err)
 	}
-	db.Close()
+	_ = db.Close()
 	if res := tester.Test(ctx, projectdb.Request{Engine: "sqlite", Database: "real.db"}); !res.OK || !strings.Contains(res.Message, "found") {
 		t.Fatalf("real database: %+v", res)
 	}

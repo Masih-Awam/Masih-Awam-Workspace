@@ -52,7 +52,7 @@ func (c *Connector) Data(ctx context.Context, req projectdb.DataRequest) project
 	if failed != nil {
 		return dataFail("%s", failed.Message)
 	}
-	defer conn.Close(context.Background())
+	defer func() { _ = conn.Close(context.Background()) }()
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if _, err := conn.Exec(runCtx, "SET statement_timeout = '15s'").ReadAll(); err != nil {

@@ -96,7 +96,7 @@ func (c *Connector) Test(ctx context.Context, req projectdb.Request) projectdb.R
 	if failed != nil {
 		return *failed
 	}
-	defer conn.Close(context.Background())
+	defer func() { _ = conn.Close(context.Background()) }()
 
 	version := ""
 	if rr := conn.ExecParams(ctx, "SHOW server_version", nil, nil, nil, nil).Read(); rr.Err == nil && len(rr.Rows) == 1 {

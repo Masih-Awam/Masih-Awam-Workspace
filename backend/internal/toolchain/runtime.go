@@ -16,9 +16,9 @@ type RuntimeStatus struct {
 
 // RuntimeStartRequest carries the published backend files and the backend project's own env vars.
 type RuntimeStartRequest struct {
-	Stack     string            `json:"stack"`
-	Files     []File            `json:"files"`
-	Env       map[string]string `json:"env,omitempty"`
+	Stack string            `json:"stack"`
+	Files []File            `json:"files"`
+	Env   map[string]string `json:"env,omitempty"`
 	// PublicEnv is non-omitempty so an explicitly empty map {} is preserved vs omitted nil.
 	PublicEnv map[string]string `json:"publicEnv"`
 }

@@ -157,8 +157,8 @@ func emitUIUXScreenHTML(proj ir.IRProject, sc ir.IRScreen, entry uiuxScreenEntry
 	}
 	var body strings.Builder
 	if len(sc.Widgets) == 0 {
-		body.WriteString(fmt.Sprintf("      <div class=\"m-8 rounded-xl border border-dashed border-[#E0E2E0] bg-white p-8 text-center text-sm text-[#444746]\">%s — empty canvas</div>\n",
-			ir.HTMLEscapeText(title)))
+		fmt.Fprintf(&body, "      <div class=\"m-8 rounded-xl border border-dashed border-[#E0E2E0] bg-white p-8 text-center text-sm text-[#444746]\">%s — empty canvas</div>\n",
+			ir.HTMLEscapeText(title))
 	} else {
 		for _, w := range sc.Widgets {
 			emitWidgetHTML(&body, w, entry.File, routeToFile, idToFile, "    ")
@@ -207,13 +207,13 @@ func emitWidgetHTML(b *strings.Builder, w ir.IRWidget, fromFile string, routeToF
 		if content == "" {
 			content = w.Name
 		}
-		b.WriteString(fmt.Sprintf("%s<p%s>%s</p>\n", indent, classAttr, ir.HTMLEscapeText(content)))
+		fmt.Fprintf(b, "%s<p%s>%s</p>\n", indent, classAttr, ir.HTMLEscapeText(content))
 	case "expression":
 		expr := w.Props["value"]
 		if expr == "" {
 			expr = w.Name
 		}
-		b.WriteString(fmt.Sprintf("%s<span%s>%s</span>\n", indent, classAttr, ir.HTMLEscapeText(expr)))
+		fmt.Fprintf(b, "%s<span%s>%s</span>\n", indent, classAttr, ir.HTMLEscapeText(expr))
 	case "button":
 		label := w.Props["label"]
 		if label == "" {
@@ -223,8 +223,8 @@ func emitWidgetHTML(b *strings.Builder, w ir.IRWidget, fromFile string, routeToF
 		if btnCls == "" {
 			btnCls = "inline-flex items-center rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-900 hover:bg-zinc-50"
 		}
-		b.WriteString(fmt.Sprintf("%s<button type=\"button\" class=\"%s\">%s</button>\n",
-			indent, ir.HTMLEscapeText(btnCls), ir.HTMLEscapeText(label)))
+		fmt.Fprintf(b, "%s<button type=\"button\" class=\"%s\">%s</button>\n",
+			indent, ir.HTMLEscapeText(btnCls), ir.HTMLEscapeText(label))
 	case "link":
 		label := w.Props["label"]
 		if label == "" {
@@ -243,8 +243,8 @@ func emitWidgetHTML(b *strings.Builder, w ir.IRWidget, fromFile string, routeToF
 		if linkCls == "" {
 			linkCls = "text-sm font-medium text-blue-600 hover:underline"
 		}
-		b.WriteString(fmt.Sprintf("%s<a href=\"%s\" class=\"%s\">%s</a>\n",
-			indent, ir.HTMLEscapeText(href), ir.HTMLEscapeText(linkCls), ir.HTMLEscapeText(label)))
+		fmt.Fprintf(b, "%s<a href=\"%s\" class=\"%s\">%s</a>\n",
+			indent, ir.HTMLEscapeText(href), ir.HTMLEscapeText(linkCls), ir.HTMLEscapeText(label))
 	case "input":
 		placeholder := w.Props["placeholder"]
 		if placeholder == "" {
@@ -254,30 +254,30 @@ func emitWidgetHTML(b *strings.Builder, w ir.IRWidget, fromFile string, routeToF
 		if inputCls == "" {
 			inputCls = "w-full rounded-md border border-zinc-300 px-3 py-1.5 text-sm"
 		}
-		b.WriteString(fmt.Sprintf("%s<input type=\"text\" placeholder=\"%s\" class=\"%s\" />\n",
-			indent, ir.HTMLEscapeText(placeholder), ir.HTMLEscapeText(inputCls)))
+		fmt.Fprintf(b, "%s<input type=\"text\" placeholder=\"%s\" class=\"%s\" />\n",
+			indent, ir.HTMLEscapeText(placeholder), ir.HTMLEscapeText(inputCls))
 	case "image":
 		src := w.Props["src"]
 		alt := w.Props["alt"]
 		if alt == "" {
 			alt = w.Name
 		}
-		b.WriteString(fmt.Sprintf("%s<img src=\"%s\" alt=\"%s\"%s />\n",
-			indent, ir.HTMLEscapeText(src), ir.HTMLEscapeText(alt), classAttr))
+		fmt.Fprintf(b, "%s<img src=\"%s\" alt=\"%s\"%s />\n",
+			indent, ir.HTMLEscapeText(src), ir.HTMLEscapeText(alt), classAttr)
 	default:
 		tag := "div"
 		if w.Type == "form" {
 			tag = "form"
 		}
 		if len(w.Children) == 0 {
-			b.WriteString(fmt.Sprintf("%s<%s%s></%s>\n", indent, tag, classAttr, tag))
+			fmt.Fprintf(b, "%s<%s%s></%s>\n", indent, tag, classAttr, tag)
 			return
 		}
-		b.WriteString(fmt.Sprintf("%s<%s%s>\n", indent, tag, classAttr))
+		fmt.Fprintf(b, "%s<%s%s>\n", indent, tag, classAttr)
 		for _, child := range w.Children {
 			emitWidgetHTML(b, child, fromFile, routeToFile, idToFile, indent+"  ")
 		}
-		b.WriteString(fmt.Sprintf("%s</%s>\n", indent, tag))
+		fmt.Fprintf(b, "%s</%s>\n", indent, tag)
 	}
 }
 
@@ -297,11 +297,11 @@ func emitUIUXGalleryHTML(proj ir.IRProject, entries []uiuxScreenEntry) string {
 		if e.Folder != "" {
 			folderBadge = fmt.Sprintf(`<span class="text-[10px] text-zinc-400 font-mono">%s</span>`, ir.HTMLEscapeText(e.Folder))
 		}
-		nav.WriteString(fmt.Sprintf(`        <button type="button" data-screen=%q class="screen-btn flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-700 hover:bg-zinc-100">
+		fmt.Fprintf(&nav, `        <button type="button" data-screen=%q class="screen-btn flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-700 hover:bg-zinc-100">
           <span class="truncate font-medium">%s</span>
           %s
         </button>
-`, e.File, ir.HTMLEscapeText(e.Name), folderBadge))
+`, e.File, ir.HTMLEscapeText(e.Name), folderBadge)
 	}
 
 	return fmt.Sprintf(`<!doctype html>
@@ -415,11 +415,11 @@ server.listen(port, host, () => {
 
 func emitUIUXReadme(proj ir.IRProject, entries []uiuxScreenEntry) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("# %s (UI/UX Prototype)\n\n", proj.Name))
+	fmt.Fprintf(&b, "# %s (UI/UX Prototype)\n\n", proj.Name)
 	b.WriteString("Standalone HTML prototype (`1 screen = 1 HTML`) generated for visual review and AI implementation reference.\n\n")
 	b.WriteString("## Screens\n\n")
 	for _, e := range entries {
-		b.WriteString(fmt.Sprintf("- **%s** (`%s`) → `%s`\n", e.Name, e.Route, path.Clean(e.File)))
+		fmt.Fprintf(&b, "- **%s** (`%s`) → `%s`\n", e.Name, e.Route, path.Clean(e.File))
 	}
 	b.WriteString("\n## Run Locally\n\n```bash\nnode server.mjs\n```\n")
 	return b.String()

@@ -204,7 +204,7 @@ func (c *Connector) Test(ctx context.Context, req projectdb.Request) projectdb.R
 	if failed != nil {
 		return *failed
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	var version string
 	_ = db.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version)

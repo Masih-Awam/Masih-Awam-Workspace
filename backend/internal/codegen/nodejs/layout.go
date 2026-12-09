@@ -159,7 +159,7 @@ export * from "./migrations/migrator.js";
 	}
 	for _, item := range byBase[l.sharedRoot] {
 		rel := ir.RelativeImport(l.sharedIndexPath(), l.jsPath(item.tsPath))
-		shared.WriteString(fmt.Sprintf("%s from %q;\n", item.clause, rel))
+		fmt.Fprintf(&shared, "%s from %q;\n", item.clause, rel)
 	}
 	files = append(files, toolchain.File{Path: l.sharedIndexPath(), Content: shared.String()})
 
@@ -181,12 +181,12 @@ export * from "./migrations/migrator.js";
 			fb.WriteString(ir.GeneratedHeader)
 			for _, item := range byBase[base] {
 				rel := ir.RelativeImport(idxPath, l.jsPath(item.tsPath))
-				fb.WriteString(fmt.Sprintf("%s from %q;\n", item.clause, rel))
+				fmt.Fprintf(&fb, "%s from %q;\n", item.clause, rel)
 			}
 			files = append(files, toolchain.File{Path: idxPath, Content: fb.String()})
 
 			relFeature := ir.RelativeImport(l.featuresIndexPath(), l.jsPath(idxPath))
-			featuresRoot.WriteString(fmt.Sprintf("export * from %q;\n", relFeature))
+			fmt.Fprintf(&featuresRoot, "export * from %q;\n", relFeature)
 		}
 	}
 	files = append(files, toolchain.File{Path: l.featuresIndexPath(), Content: featuresRoot.String()})

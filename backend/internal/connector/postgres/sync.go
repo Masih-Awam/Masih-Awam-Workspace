@@ -451,7 +451,7 @@ func (c *Connector) Sync(ctx context.Context, req projectdb.DataRequest) project
 	if failed != nil {
 		return dataFail("%s", failed.Message)
 	}
-	defer conn.Close(context.Background())
+	defer func() { _ = conn.Close(context.Background()) }()
 
 	desiredSchemas, err := desiredSchemaList(req)
 	if err != nil {
@@ -522,7 +522,7 @@ func (c *Connector) Rollback(ctx context.Context, req projectdb.DataRequest) pro
 	if failed != nil {
 		return dataFail("%s", failed.Message)
 	}
-	defer conn.Close(context.Background())
+	defer func() { _ = conn.Close(context.Background()) }()
 
 	plan := make([]projectdb.Statement, 0, len(req.RollbackStatements))
 	for _, s := range req.RollbackStatements {

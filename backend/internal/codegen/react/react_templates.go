@@ -97,7 +97,7 @@ func emitReactIndexHTML(proj ir.IRProject) string {
 		fonts.WriteString("    <link rel=\"stylesheet\" href=\"assets/fonts.css\" />\n")
 	}
 	for _, u := range proj.FontStylesheets {
-		fonts.WriteString(fmt.Sprintf("    <link rel=\"stylesheet\" href=\"%s\" />\n", ir.HTMLEscapeText(u)))
+		fmt.Fprintf(&fonts, "    <link rel=\"stylesheet\" href=\"%s\" />\n", ir.HTMLEscapeText(u))
 	}
 	bodyClass := "bg-background text-foreground antialiased"
 	if strings.TrimSpace(proj.PrototypeCSS) != "" {
@@ -351,13 +351,13 @@ func emitReactVariablesTypesTS(proj ir.IRProject) string {
 			if field == "" {
 				continue
 			}
-			fields.WriteString(fmt.Sprintf("  %s?: %s;\n", field, reactTSType(v)))
+			fmt.Fprintf(&fields, "  %s?: %s;\n", field, reactTSType(v))
 		}
 		if fields.Len() == 0 {
-			b.WriteString(fmt.Sprintf("export type %s = Record<string, never>;\n", name))
+			fmt.Fprintf(&b, "export type %s = Record<string, never>;\n", name)
 			return
 		}
-		b.WriteString(fmt.Sprintf("export interface %s {\n%s}\n", name, fields.String()))
+		fmt.Fprintf(&b, "export interface %s {\n%s}\n", name, fields.String())
 	}
 	emit("AppClientVariables", proj.ClientVariables)
 	b.WriteString("\n")
@@ -378,13 +378,13 @@ func emitReactFeatureTypes(proj ir.IRProject, structLocs map[string]string) ([]t
 		filePath := ir.JoinFilePath(base, "types", ir.ToKebab(st.Name)+".type.ts")
 		var b strings.Builder
 		b.WriteString(ir.GeneratedHeader)
-		b.WriteString(fmt.Sprintf("export interface %s {\n", name))
+		fmt.Fprintf(&b, "export interface %s {\n", name)
 		for _, attr := range st.Attributes {
 			field := ir.ToCamel(attr.Name)
 			if field == "" {
 				field = "field"
 			}
-			b.WriteString(fmt.Sprintf("  %s?: %s;\n", field, reactTSType(attr)))
+			fmt.Fprintf(&b, "  %s?: %s;\n", field, reactTSType(attr))
 		}
 		b.WriteString("}\n")
 		files = append(files, toolchain.File{Path: filePath, Content: b.String()})
@@ -408,10 +408,10 @@ func emitReactBlocks(proj ir.IRProject) ([]toolchain.File, []reactBarrelItem) {
 		filePath := ir.JoinFilePath(reactFeatureBase(proj, bl.FolderID), "components", comp+".tsx")
 		var b strings.Builder
 		b.WriteString(ir.GeneratedHeader)
-		b.WriteString(fmt.Sprintf("import { MODEL } from %q;\n", ir.RelativeImport(filePath, "src/model.js")))
-		b.WriteString(fmt.Sprintf("import { BlockById } from %q;\n\n", ir.RelativeImport(filePath, "src/shared/runtime/render.js")))
-		b.WriteString(fmt.Sprintf("export function %s({ inputs = {} }: { inputs?: Record<string, unknown> }) {\n", comp))
-		b.WriteString(fmt.Sprintf("  return <BlockById model={MODEL} blockId={%s} inputs={inputs} />;\n", strconv.Quote(bl.ID)))
+		fmt.Fprintf(&b, "import { MODEL } from %q;\n", ir.RelativeImport(filePath, "src/model.js"))
+		fmt.Fprintf(&b, "import { BlockById } from %q;\n\n", ir.RelativeImport(filePath, "src/shared/runtime/render.js"))
+		fmt.Fprintf(&b, "export function %s({ inputs = {} }: { inputs?: Record<string, unknown> }) {\n", comp)
+		fmt.Fprintf(&b, "  return <BlockById model={MODEL} blockId={%s} inputs={inputs} />;\n", strconv.Quote(bl.ID))
 		b.WriteString("}\n")
 		files = append(files, toolchain.File{Path: filePath, Content: b.String()})
 		barrels = append(barrels, reactBarrelItem{
@@ -468,8 +468,8 @@ export async function callServiceApi<T = unknown>(
 			if envKey == "_URL" {
 				envKey = "BACKEND_URL"
 			}
-			b.WriteString(fmt.Sprintf("  { projectId: %s, name: %s, envKey: %s },\n",
-				strconv.Quote(imp.ProjectID), strconv.Quote(imp.Name), strconv.Quote(envKey)))
+			fmt.Fprintf(&b, "  { projectId: %s, name: %s, envKey: %s },\n",
+				strconv.Quote(imp.ProjectID), strconv.Quote(imp.Name), strconv.Quote(envKey))
 		}
 		b.WriteString("] as const;\n")
 	}
@@ -520,10 +520,10 @@ func emitReactActions(proj ir.IRProject, actionLocs map[string]reactPlacement) (
 		filePath := ir.JoinFilePath(loc.base+"/actions", loc.subdir, kebab+".action.ts")
 		var b strings.Builder
 		b.WriteString(ir.GeneratedHeader)
-		b.WriteString(fmt.Sprintf("import { MODEL } from %q;\n", ir.RelativeImport(filePath, "src/model.js")))
-		b.WriteString(fmt.Sprintf("import { runActionById } from %q;\n\n", ir.RelativeImport(filePath, "src/shared/runtime/headless.js")))
-		b.WriteString(fmt.Sprintf("export async function %s(inputs: Record<string, unknown> = {}): Promise<Record<string, unknown>> {\n", fn))
-		b.WriteString(fmt.Sprintf("  return runActionById(MODEL, %s, inputs);\n", strconv.Quote(act.ID)))
+		fmt.Fprintf(&b, "import { MODEL } from %q;\n", ir.RelativeImport(filePath, "src/model.js"))
+		fmt.Fprintf(&b, "import { runActionById } from %q;\n\n", ir.RelativeImport(filePath, "src/shared/runtime/headless.js"))
+		fmt.Fprintf(&b, "export async function %s(inputs: Record<string, unknown> = {}): Promise<Record<string, unknown>> {\n", fn)
+		fmt.Fprintf(&b, "  return runActionById(MODEL, %s, inputs);\n", strconv.Quote(act.ID))
 		b.WriteString("}\n")
 		files = append(files, toolchain.File{Path: filePath, Content: b.String()})
 		metas = append(metas, generatedActionMeta{
@@ -544,14 +544,14 @@ func emitReactActionsIndex(metas []generatedActionMeta) string {
 	b.WriteString("export type ClientActionResult = Record<string, unknown>;\n\n")
 	for _, meta := range metas {
 		rel := ir.RelativeImport("src/actions/index.ts", strings.TrimSuffix(meta.FilePath, ".ts")+".js")
-		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", meta.FnName, rel))
+		fmt.Fprintf(&b, "import { %s } from %q;\n", meta.FnName, rel)
 	}
 	if len(metas) > 0 {
 		b.WriteString("\n")
 	}
 	b.WriteString("export const CLIENT_ACTIONS: Record<string, (inputs?: ClientActionInput) => Promise<ClientActionResult>> = {\n")
 	for _, meta := range metas {
-		b.WriteString(fmt.Sprintf("  %s: %s,\n", strconv.Quote(meta.ID), meta.FnName))
+		fmt.Fprintf(&b, "  %s: %s,\n", strconv.Quote(meta.ID), meta.FnName)
 	}
 	b.WriteString("};\n")
 	return b.String()
@@ -597,11 +597,11 @@ func emitReactScreenFile(sc ir.IRScreen, compName, filePath string) string {
 	propsRel := ir.RelativeImport(filePath, "src/shared/types/screen.js")
 	var b strings.Builder
 	b.WriteString(ir.GeneratedHeader)
-	b.WriteString(fmt.Sprintf("import { MODEL } from %q;\n", ir.RelativeImport(filePath, "src/model.js")))
-	b.WriteString(fmt.Sprintf("import { ScreenView } from %q;\n", ir.RelativeImport(filePath, "src/shared/runtime/render.js")))
-	b.WriteString(fmt.Sprintf("import type { ScreenProps } from %q;\n\n", propsRel))
-	b.WriteString(fmt.Sprintf("export function %s({ inputs = {} }: ScreenProps) {\n", compName))
-	b.WriteString(fmt.Sprintf("  const screen = MODEL.screens.find((entry) => entry.id === %s);\n", strconv.Quote(sc.ID)))
+	fmt.Fprintf(&b, "import { MODEL } from %q;\n", ir.RelativeImport(filePath, "src/model.js"))
+	fmt.Fprintf(&b, "import { ScreenView } from %q;\n", ir.RelativeImport(filePath, "src/shared/runtime/render.js"))
+	fmt.Fprintf(&b, "import type { ScreenProps } from %q;\n\n", propsRel)
+	fmt.Fprintf(&b, "export function %s({ inputs = {} }: ScreenProps) {\n", compName)
+	fmt.Fprintf(&b, "  const screen = MODEL.screens.find((entry) => entry.id === %s);\n", strconv.Quote(sc.ID))
 	b.WriteString("  return screen ? <ScreenView screen={screen} inputs={inputs} /> : null;\n")
 	b.WriteString("}\n")
 	return b.String()
@@ -613,7 +613,7 @@ func emitReactPagesIndex(metas []generatedScreenMeta) string {
 	b.WriteString("import type { JSX } from \"react\";\n")
 	for _, m := range metas {
 		rel := ir.RelativeImport("src/pages/index.ts", strings.TrimSuffix(m.FilePath, ".tsx")+".js")
-		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", m.CompName, rel))
+		fmt.Fprintf(&b, "import { %s } from %q;\n", m.CompName, rel)
 	}
 	b.WriteString("\nexport interface ScreenEntry {\n")
 	b.WriteString("  id: string;\n")
@@ -623,8 +623,8 @@ func emitReactPagesIndex(metas []generatedScreenMeta) string {
 	b.WriteString("}\n\n")
 	b.WriteString("export const SCREENS: ScreenEntry[] = [\n")
 	for _, m := range metas {
-		b.WriteString(fmt.Sprintf("  { id: %s, name: %s, route: %s, component: %s },\n",
-			strconv.Quote(m.ID), strconv.Quote(m.Name), strconv.Quote(m.Route), m.CompName))
+		fmt.Fprintf(&b, "  { id: %s, name: %s, route: %s, component: %s },\n",
+			strconv.Quote(m.ID), strconv.Quote(m.Name), strconv.Quote(m.Route), m.CompName)
 	}
 	b.WriteString("];\n")
 	return b.String()

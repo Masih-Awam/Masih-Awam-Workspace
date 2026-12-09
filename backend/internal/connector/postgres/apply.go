@@ -33,7 +33,7 @@ func (c *Connector) Apply(ctx context.Context, req projectdb.ApplyRequest) proje
 	if failed != nil {
 		return projectdb.ApplyResult{Message: failed.Message}
 	}
-	defer conn.Close(context.Background())
+	defer func() { _ = conn.Close(context.Background()) }()
 
 	// The schema must be one the server really has and the user may use, so the name never comes from a guess.
 	schemas, err := listSchemas(ctx, conn)

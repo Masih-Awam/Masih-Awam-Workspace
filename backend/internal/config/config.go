@@ -42,9 +42,9 @@ type Config struct {
 	WebDir string
 	// SandboxURL is where the sandbox answers (the database connectors live there). Empty means there is none.
 	// The token is read from SandboxTokenFile, or taken from SandboxToken.
-	SandboxURL       string
-	SandboxTokenFile string
-	SandboxToken     string
+	SandboxURL         string
+	SandboxTokenFile   string
+	SandboxToken       string
 	AdminEmail         string
 	AdminPassword      string
 	AdminBootstrapFile string
@@ -63,18 +63,18 @@ func Load() (*Config, error) {
 	driver := strings.ToLower(get("DB_DRIVER", "sqlite"))
 	dsn := get("DB_DSN", "data/masihawam.db")
 	c := &Config{
-		BindHost:         strings.TrimSpace(get("BIND_HOST", "127.0.0.1")),
-		Port:             get("PORT", "8787"),
-		Issuer:           strings.TrimRight(get("ISSUER", "http://localhost:8787"), "/"),
-		DBDriver:         driver,
-		DBDSN:            dsn,
+		BindHost:           strings.TrimSpace(get("BIND_HOST", "127.0.0.1")),
+		Port:               get("PORT", "8787"),
+		Issuer:             strings.TrimRight(get("ISSUER", "http://localhost:8787"), "/"),
+		DBDriver:           driver,
+		DBDSN:              dsn,
 		ProjectsDir:        get("PROJECTS_DIR", defaultProjectsDir(driver, dsn)),
 		WebDir:             get("WEB_DIR", "../apps/dist"),
 		AdminEmail:         strings.ToLower(strings.TrimSpace(get("ADMIN_EMAIL", DefaultAdminEmail))),
 		AdminBootstrapFile: get("ADMIN_BOOTSTRAP_FILE", defaultBootstrapFile(driver, dsn)),
 		SandboxURL:         strings.TrimRight(os.Getenv("SANDBOX_URL"), "/"),
-		SandboxTokenFile: os.Getenv("SANDBOX_TOKEN_FILE"),
-		SandboxToken:     os.Getenv("SANDBOX_TOKEN"),
+		SandboxTokenFile:   os.Getenv("SANDBOX_TOKEN_FILE"),
+		SandboxToken:       os.Getenv("SANDBOX_TOKEN"),
 	}
 	var err error
 	if c.AdminPassword, err = secret("ADMIN_PASSWORD", ""); err != nil {
@@ -152,7 +152,7 @@ func (c *Config) validate() error {
 		}
 		for _, u := range append(append([]string{}, cl.RedirectURIs...), cl.PostLogoutURIs...) {
 			pu, err := url.Parse(u)
-			if err != nil || pu.Host == "" || pu.Fragment != "" || (pu.Scheme != "https" && !(pu.Scheme == "http" && isLoopback(pu.Hostname()))) {
+			if err != nil || pu.Host == "" || pu.Fragment != "" || (pu.Scheme != "https" && (pu.Scheme != "http" || !isLoopback(pu.Hostname()))) {
 				return fmt.Errorf("OIDC_CLIENTS entry %q: %q must be https (http only for localhost) without a fragment", cl.ID, u)
 			}
 		}

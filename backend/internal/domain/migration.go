@@ -18,12 +18,12 @@ type MigrationJournal struct {
 	Status          string `gorm:"size:32;not null"`
 	PlanFingerprint string `gorm:"size:64;index"`
 	Summary         string `gorm:"size:500;not null"`
-	PublishedBy    string `gorm:"size:255;not null"`
-	Engine         string `gorm:"size:32;not null"`
-	StatementsJSON string `gorm:"type:text;not null"`
-	SnapshotJSON   string `gorm:"type:text;not null"`
-	ErrorMessage   string `gorm:"type:text"`
-	RolledBackAt   *time.Time
-	RolledBackBy   string `gorm:"size:255"`
-	CreatedAt      time.Time
+	PublishedBy     string `gorm:"size:255;not null"`
+	Engine          string `gorm:"size:32;not null"`
+	StatementsJSON  string `gorm:"type:text;not null"`
+	SnapshotJSON    string `gorm:"type:text;not null"`
+	ErrorMessage    string `gorm:"type:text"`
+	RolledBackAt    *time.Time
+	RolledBackBy    string `gorm:"size:255"`
+	CreatedAt       time.Time
 }
