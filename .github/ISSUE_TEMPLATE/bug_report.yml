@@ -70,8 +70,8 @@ body:
     id: progress-verification
     attributes:
       label: "6. Progress and verification"
-      description: "Update as work proceeds: branch name, meaningful steps, commits, test evidence, blockers, decisions, and PR link."
-      placeholder: "To be updated during implementation (branch, commands run, test summary, PR link)."
+      description: "Update as work proceeds: branch name, commits, test evidence, PR link, mandatory CONTRIBUTOR handoff comment, and independent REVIEWER comment."
+      placeholder: "To be updated during implementation (branch, commands run, test summary, PR link, CONTRIBUTOR/REVIEWER handoff)."
     validations:
       required: false
 
@@ -82,5 +82,5 @@ body:
       options:
         - label: "I verified this is the public Masih-Awam-Workspace repository and confirmed no secrets, credentials, private Nexus code, or exploitable security details are included."
           required: true
-        - label: "I will follow CONTRIBUTING.md and AGENTS.md (dedicated branch from main, all quality gates, PR review — no direct push to main)."
+        - label: "I will follow CONTRIBUTING.md and AGENTS.md (dedicated branch from main, all quality gates, mandatory CONTRIBUTOR handoff & independent REVIEWER issue comments, PR review — no direct push to main)."
           required: true

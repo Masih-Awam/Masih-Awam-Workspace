@@ -33,3 +33,6 @@ Record the exact commands run on this branch and their observed results (do not 
 - [ ] No secrets, credentials, private Nexus code/harness logic, or unrelated refactors included.
 - [ ] `LICENSE` and `NOTICE` preserved unchanged; `Masih-Awam-Nexus` untouched.
 - [ ] Developed on a dedicated branch from `main`; no direct pushes to `main` or self-merge.
+- [ ] Posted mandatory `CONTRIBUTOR — READY FOR REVIEW` (or `CONTRIBUTOR — BLOCKED`) handoff comment on the linked issue (diagram-first, evidence, commit SHA, standards references).
+
+> Merge requires passing CI, an independent `REVIEWER — APPROVED` comment on the linked issue, and formal PR approval by an authorized maintainer.

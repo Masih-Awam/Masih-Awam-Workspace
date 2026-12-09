@@ -30,6 +30,16 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
 4. **Rule Compliance & Conflict Escalation**:
    - Read and follow every applicable section of `AGENTS.md` (architecture, foldering, `test/` placement, coding conventions, security/infra standards, Molab asset rules, AI ownership boundary, pre-push gates, and the 800-line file limit).
    - Never silently relax rules or perform unrelated refactors. If a rule conflicts with framework tooling or actual repository structure, stop and ask the maintainer.
+   - See `CONTRIBUTING.md` for the human-facing workflow guide and copy-paste comment templates.
+5. **Mandatory Contributor Handoff Comment**:
+   - After implementation and verification (and after each material revision submitted for re-review), post a handoff comment on the **original linked GitHub issue** before requesting review. A PR description, commit message, checklist tick, or chat report alone is NOT sufficient.
+   - First line MUST be `CONTRIBUTOR — READY FOR REVIEW` or `CONTRIBUTOR — BLOCKED`.
+   - Follow a diagram-first, general-to-details structure in concise English (meaningful Mermaid diagram or directory tree before detailed explanation): (1) Overview & diagram, (2) Implementation details, (3) Verification (actual commands, results, CI links, acceptance criteria, limitations/blockers), (4) Traceability (branch, exact commit SHA, source permalinks, linked PR), (5) Standards & references (authoritative official docs/RFCs/OWASP/repo rules with exact section/version and why each applies; never invent sources; if no external standard applies, explain why and cite the relevant repository rule or tool docs).
+6. **Mandatory Independent Reviewer Comment**:
+   - Every reviewer (human or agent) MUST independently verify the linked issue's scope and acceptance criteria, read changed code and affected paths/tests, check repository rules, recheck repository visibility/authorization, and compare against authoritative standards — never rely solely on the contributor's summary.
+   - Post a review comment on the **same original GitHub issue** (in addition to formal PR review) using exact first-line headings without round numbers: `REVIEWER — APPROVED`, `REVIEWER — CHANGES REQUESTED`, or `REVIEWER — BLOCKED`.
+   - Follow the same diagram-first, general-to-details 5-part structure: (1) Verdict & diagram, (2) Findings, (3) Verification (distinguishing contributor-reported vs independently verified), (4) Required action (exact blockers/order/fix for rejected/blocked; rationale for approved), (5) Standards & references + reviewed PR and exact commit SHA.
+   - Never invent test results, approve incomplete work, self-review a contribution as independent, add unrelated scope to block acceptance, bypass branch protection, or close an unmerged issue. Keep public comments free of secrets, private Nexus details, or exploitable security details.
 
 ## 1. Mandatory Asset Generation Engine (Molab Only)
 

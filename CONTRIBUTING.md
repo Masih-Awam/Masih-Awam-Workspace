@@ -19,8 +19,10 @@ flowchart TD
     H --> G
     G -- Yes --> I["Push contribution branch only"]
     I --> J["Open PR to main and link issue"]
-    J --> K{"Maintainer review and required CI pass?"}
-    K -- Changes requested --> E
+    J --> Q["CONTRIBUTOR handoff comment: diagram, details, evidence, standards"]
+    Q --> R["Independent review and REVIEWER issue comment"]
+    R --> K{"Maintainer review and required CI pass?"}
+    K -- Changes requested or blocked --> E
     K -- Approved --> L["Authorized maintainer merges PR"]
     L --> M["Close linked issue with verification evidence"]
 ```
@@ -127,7 +129,107 @@ flowchart LR
 
 ---
 
-## 5. CI & `main` Branch Enforcement
+## 5. Mandatory Contributor Handoff Comment
+
+Every contributor (human, agent, bot, or delegated subagent) MUST post a completion/handoff comment on the **original linked GitHub issue** after implementation and verification, before requesting review. A PR description, commit message, checklist tick, or chat report alone is NOT sufficient. Post another handoff comment after each material revision submitted for re-review; retain the history. If work is incomplete, explicitly report the blocker instead of declaring completion.
+
+- **First line**: `CONTRIBUTOR — READY FOR REVIEW` or `CONTRIBUTOR — BLOCKED`.
+- **Format**: Diagram-first (meaningful Mermaid diagram or directory tree before detailed explanation), general to details, concise English.
+- **Standards citations**: Cite relevant official standards and primary documentation (e.g., RFC sections, OWASP guidance, official framework/tool docs, or repository rules) with exact document/section/version and why each applies. Never invent sources; if no external standard applies, explain why and cite the relevant repository rule or tool docs.
+
+```mermaid
+flowchart LR
+    A["Problem / objective"] --> B["Before and after diagram"]
+    B --> C["Implementation details"]
+    C --> D["Verification and traceability"]
+    D --> E["Applicable standards and sources"]
+```
+
+| Order | Required Content |
+| --- | --- |
+| **1** | **Overview and diagram**: What changed, why, and before/after behavior or implementation flow |
+| **2** | **Implementation details**: Affected modules, root cause, changes, decisions, and execution order |
+| **3** | **Verification**: Actual commands, results, regression tests, CI links, acceptance criteria, and unresolved limitations/blockers |
+| **4** | **Traceability**: Branch, exact commit SHA, source permalinks, and linked PR |
+| **5** | **Standards and references**: Authoritative sources supporting the implementation and how each applies |
+
+<details>
+<summary>Copy-paste CONTRIBUTOR handoff template</summary>
+
+```markdown
+CONTRIBUTOR — READY FOR REVIEW
+
+Brief objective statement (1-2 sentences).
+
+```mermaid
+flowchart LR
+    A["Before"] --> B["After"]
+```
+
+### 1. Overview & Implementation Details
+- Affected modules / files:
+- Decisions & execution order:
+
+### 2. Verification & Acceptance Criteria
+- Commands & results:
+- CI & acceptance checklist status:
+- Residual limitations / blockers:
+
+### 3. Traceability
+- Branch: `<branch>`
+- Commit SHA: `<sha>`
+- Source permalinks:
+- PR: `#<number>`
+
+### 4. Standards & References
+- `<Standard / Doc (Section/Version)>` — why it applies to this change.
+```
+
+</details>
+
+---
+
+## 6. Mandatory Independent Reviewer Comment
+
+Every reviewer (human or agent) MUST independently verify the linked issue's original scope and acceptance criteria against the submitted PR/commit, read all relevant changed code and affected execution paths/tests, check applicable repository rules, recheck repository visibility and authorization, and compare the implementation with relevant authoritative standards. Never rely solely on the contributor's summary or reported test results.
+
+Post a review comment on the **same original GitHub issue** for each review submission, even when a formal PR review is also submitted. Use **exact** first-line headings without round numbers:
+
+- `REVIEWER — APPROVED`
+- `REVIEWER — CHANGES REQUESTED`
+- `REVIEWER — BLOCKED` (when required evidence/access is unavailable)
+
+```mermaid
+flowchart TD
+    A["Contributor handoff on linked issue"] --> B["Independently inspect code and acceptance criteria"]
+    B --> C["Compare against applicable standards and verify evidence"]
+    C --> D{"Meets scope and required checks?"}
+    D -- Yes --> E["REVIEWER — APPROVED: diagram + rationale + references"]
+    D -- No --> F["REVIEWER — CHANGES REQUESTED: diagram + blockers + references"]
+    D -- Evidence unavailable --> G["REVIEWER — BLOCKED: exact missing evidence"]
+    F --> H["Contributor fixes and posts updated handoff"]
+    G --> H
+    H --> B
+    E --> I["Formal PR approval and authorized merge"]
+    I --> J["Close issue with final evidence"]
+```
+
+| Order | Required Content |
+| --- | --- |
+| **1** | **Verdict and diagram**: Reviewed behavior, accepted flow, or current vs expected fix flow |
+| **2** | **Findings**: Concrete accepted/rejected criteria, affected source permalinks, root causes, and impact |
+| **3** | **Verification**: Independently observed CI/test evidence, checks performed, and limitations (distinguish contributor-reported vs independently verified) |
+| **4** | **Required action**: For rejected/blocked work, exact blockers, prerequisites, execution order, proposed correction, and checklist; for approved work, concise approval rationale |
+| **5** | **Standards and references**: Authoritative source links with specific section/requirement supporting each material conclusion, plus reviewed PR and exact commit SHA |
+
+**Reviewer rules:**
+- Never invent test results, approve incomplete work, self-review a contribution as independent, or add unrelated scope to prevent acceptance.
+- Approval does not authorize bypassing branch protection or closing an unmerged issue; close the issue only after the approved PR is merged and required verification is complete.
+- Keep public comments safe for disclosure (no secrets, private Nexus details, or exploitable security details).
+
+---
+
+## 7. CI & `main` Branch Enforcement
 
 - **PR CI Workflows**:
   - [.github/workflows/ci-ghcr.yml](.github/workflows/ci-ghcr.yml): Runs `Frontend Fast Check` (`apps/` test, lint, build) and `Backend Fast Check` (`backend/` `go vet`, `go test -race`) on every PR to `main`.
