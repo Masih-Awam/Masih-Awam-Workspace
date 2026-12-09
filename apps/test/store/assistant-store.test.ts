@@ -160,6 +160,7 @@ describe("assistant store when the image generator is down", () => {
       .mockImplementationOnce((_b, onEvent) => {
         onEvent({
           type: "done",
+          outcome: "generated_unapplied",
           message: {
             id: "m1",
             role: "assistant",
@@ -171,6 +172,7 @@ describe("assistant store when the image generator is down", () => {
       .mockImplementationOnce((_b, onEvent) => {
         onEvent({
           type: "done",
+          outcome: "generated_unapplied",
           message: {
             id: "m2",
             role: "assistant",
@@ -213,6 +215,7 @@ describe("assistant store when the image generator is down", () => {
     sendMessage.mockImplementation((_b, onEvent) => {
       onEvent({
         type: "done",
+        outcome: "generated_unapplied",
         message: { id: `m-${sendMessage.mock.calls.length}`, role: "assistant", content: brokenReply },
       });
       return Promise.resolve();
@@ -379,6 +382,7 @@ describe("assistant spec approval and build handoff", () => {
       .mockImplementationOnce((_b, onEvent) => {
         onEvent({
           type: "done",
+          outcome: "generated_unapplied",
           message: { id: "m-bad", role: "assistant", content: `<model>${JSON.stringify(invalidModel)}</model>` },
         });
         return Promise.resolve();
@@ -386,6 +390,7 @@ describe("assistant spec approval and build handoff", () => {
       .mockImplementationOnce((_b, onEvent) => {
         onEvent({
           type: "done",
+          outcome: "generated_unapplied",
           message: { id: "m-good", role: "assistant", content: `<model>${JSON.stringify(validModel)}</model>` },
         });
         return Promise.resolve();
@@ -430,6 +435,7 @@ describe("assistant spec approval and build handoff", () => {
     sendMessage.mockImplementation((_b, onEvent) => {
       onEvent({
         type: "done",
+        outcome: "generated_unapplied",
         message: { id: `m-${sendMessage.mock.calls.length}`, role: "assistant", content: brokenReply },
       });
       return Promise.resolve();

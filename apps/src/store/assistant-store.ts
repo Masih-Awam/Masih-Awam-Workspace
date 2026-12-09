@@ -1,3 +1,5 @@
+import { ledgerActions } from "./assistant-ledger-actions";
+import { authorizeNextGroup, beginOperation, terminalAllowsApply } from "./assistant-terminal";
 import { create } from "zustand";
 import * as api from "@/adapters/assistant-api";
 import {
@@ -14,7 +16,7 @@ import {
   type Spec,
 } from "@/domain/assistant";
 import { useProjectsStore } from "@/store/projects-store";
-import { discardRetainedCandidate, restoreLedgerState } from "./assistant-candidate";
+import { restoreLedgerState } from "./assistant-candidate";
 import { approvedActionsOf, approvedRoutesOf } from "./assistant-scope";
 import { collectReferenceProjectIds, createOperationTrace, formatCausalError } from "./assistant-trace";
 import {
@@ -233,8 +235,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   resumeBatcher.push(event.text);
                 } else if (event.type === "done") {
                   resumeBatcher.flushNow();
-                  const generated = event.message ? parseScreens(event.message.content) : [];
-                  const shell = event.message ? parseShell(event.message.content) : null;
+                  const mayApply = terminalAllowsApply(event);
+                  const generated = event.message && mayApply ? parseScreens(event.message.content) : [];
+                  const shell = event.message && mayApply ? parseShell(event.message.content) : null;
+                  if (!mayApply) set({ error: event.failure ? formatCausalError(event.failure, event.failure.message, event.traceId) : `The operation ended as "${event.outcome ?? "unknown"}", so nothing was applied.` });
                   resumedScreens = generated;
                   resumedShell = shell;
                   const holdForVerify = Boolean((generated.length > 0 || shell) && get().project);
@@ -256,11 +260,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   }));
                 } else if (event.type === "error") {
                   resumeBatcher.flushNow();
-                  set(
-                  event.code === IMAGE_GENERATOR_UNAVAILABLE
-                    ? { imageIssue: event.detail, error: null, activity: null }
-                    : { error: event.detail, activity: null },
-                );
+                  set(event.code === IMAGE_GENERATOR_UNAVAILABLE ? { imageIssue: event.detail, error: null, activity: null } : { error: event.detail, activity: null });
                 }
               },
               resumeCtrl.signal,
@@ -415,6 +415,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         return;
       }
       setUserStopped(false);
+      beginOperation();
+      let nextGroup = false;
       set({ sending: true, error: null, imageIssue: null, lastFailedInput: null, blockedIssues: [] });
       const opTrace = createOperationTrace();
 
@@ -514,8 +516,9 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 doneOutcome = event.outcome;
                 doneFailureRaw = event.failure ?? null;
                 doneFailure = doneFailureRaw ? formatCausalError(doneFailureRaw, doneFailureRaw.message, doneTraceId) : null;
-                const generated = event.message ? parseScreens(finalContent) : [];
-                const shell = event.message ? parseShell(finalContent) : null;
+                const mayApply = terminalAllowsApply(event);
+                const generated = event.message && mayApply ? parseScreens(finalContent) : [];
+                const shell = event.message && mayApply ? parseShell(finalContent) : null;
                 lastGeneratedScreens = generated;
                 lastGeneratedShell = shell;
                 const modelErrors = event.message ? parseModelErrors(finalContent) : [];
@@ -602,7 +605,9 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             const issues = [...modelErrors, ...projectIssues, ...(noOpFix ? [`[error] Explicit fix produced no model changes to apply. [Trace: ${doneTraceId}]`] : [])];
             if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
               set((s) => ({ activity: "Running unit tests & 100% coverage check...", activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check...") }));
-              const testIssues = await collectTestAndCoverageIssues(verifyProjectId, approvedRoutesOf(get().spec), approvedActionsOf(get().spec));
+              // Between dependency groups the saved scope is checked against what exists; the full approved scope is checked once no group remains.
+              const midBuild = doneOutcome === "incomplete_resumable" && !doneFailureRaw;
+              const testIssues = await collectTestAndCoverageIssues(verifyProjectId, midBuild ? [] : approvedRoutesOf(get().spec), midBuild ? [] : approvedActionsOf(get().spec));
               if (testIssues.length > 0) issues.push(...testIssues);
             }
             if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
@@ -612,6 +617,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             }
             if (issues.length === 0) {
               commitDoneMessage();
+              nextGroup = authorizeNextGroup({ outcome: doneOutcome, failure: doneFailureRaw });
               return;
             }
             // Fail closed: stop at the first failed gate, keep the original causal diagnostics, and wait for an explicit fix.
@@ -664,25 +670,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           approvalStatus: s.approvalStatus === "handoff_failed" ? "handoff_failed" : "idle",
         }));
       }
+      if (nextGroup && !userStopped && !get().error) await get().send("", "approve_handoff");
     },
 
-    fixBlockedIssues: async () => {
-      const issues = get().blockedIssues;
-      if (issues.length === 0 || get().sending) return;
-      set({ blockedIssues: [] });
-      await get().send("", "fix_validation", issues);
-    },
-
-    discardStaleCandidate: async () => {
-      const projectId = get().project?.id;
-      if (!projectId || !get().candidateStale || get().sending) return;
-      const failure = await discardRetainedCandidate(projectId);
-      if (failure) {
-        set({ error: `Failed to discard the stale candidate: ${failure}` });
-        return;
-      }
-      set({ candidateStale: false, error: null });
-    },
+    ...ledgerActions(set, get),
 
     retryLastFailed: async () => {
       const text = get().lastFailedInput?.trim();
