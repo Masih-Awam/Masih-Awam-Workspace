@@ -403,6 +403,7 @@ export async function applyGeneratedScreens(
   projectId: string | null;
   error?: string;
   problems?: string[];
+  repairable?: boolean;
   requiresApproval?: boolean;
   securityDiff?: string[];
   candidateHash?: string;
@@ -443,6 +444,7 @@ export async function applyGeneratedScreens(
       return {
         projectId: null,
         problems: staged.problems,
+        repairable: true,
         error: `Staged backend model failed reference validation: ${staged.problems[0]}`,
       };
     }
@@ -453,6 +455,7 @@ export async function applyGeneratedScreens(
       return {
         projectId: null,
         problems: validationErrors.map((i) => i.message),
+        repairable: true,
         error: `Staged backend candidate failed project validation: ${validationErrors[0]!.message}`,
       };
     }
@@ -529,6 +532,7 @@ export async function applyGeneratedScreens(
       return {
         projectId: null,
         problems: preStaged.problems,
+        repairable: true,
         error: `Staged frontend model failed validation: ${preStaged.problems[0]}`,
       };
     }
@@ -538,6 +542,7 @@ export async function applyGeneratedScreens(
       return {
         projectId: null,
         problems: validationErrors.map((i) => i.message),
+        repairable: true,
         error: `Staged frontend candidate failed project validation: ${validationErrors[0]!.message}`,
       };
     }

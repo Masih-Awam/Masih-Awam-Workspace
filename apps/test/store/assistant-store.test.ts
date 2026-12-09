@@ -281,4 +281,132 @@ describe("assistant spec approval and build handoff", () => {
     expect(useAssistantStore.getState().spec?.approvable).toBe(false);
     expect(useAssistantStore.getState().error).toContain("409 invalid_phase");
   });
+
+  it("routes repairable staged frontend compiler diagnostics into fix_validation and applies once repaired", async () => {
+    const saveProject = vi.fn().mockResolvedValue({ ok: true });
+    useProjectsStore.setState({
+      projects: [
+        {
+          id: "p-fe",
+          name: "Stock Opname",
+          kind: "frontend",
+          stackId: "react",
+          updatedAt: "2026-12-09T00:00:00Z",
+          elements: [],
+          folders: [],
+        } as never,
+      ],
+      saveProject,
+    });
+    useAssistantStore.setState({ project: { id: "p-fe", name: "Stock Opname", kind: "frontend" } });
+
+    const invalidModel = {
+      variables: [],
+      actions: [{ name: "SaveSku", steps: [{ assign: [{ to: "Skus", value: "[]" }] }] }],
+      screens: [{ name: "MasterDataScreen", route: "/master-data", widgets: [] }],
+    };
+    const validModel = {
+      structures: [{ name: "Sku", fields: [{ name: "kode", type: "text" }] }],
+      variables: [
+        { name: "Skus", type: "list:Sku", value: [] },
+        { name: "SkuDraft", type: "Sku", value: { kode: "K1" } },
+      ],
+      actions: [
+        {
+          name: "SaveSku",
+          outputs: [{ name: "Result", type: "Sku" }],
+          steps: [{ assign: [{ to: "Skus", value: "ListAppend(Skus, SkuDraft)" }, { to: "Result.kode", value: "\"K1\"" }] }],
+        },
+      ],
+      screens: [{ name: "MasterDataScreen", route: "/master-data", widgets: [{ type: "text", name: "Heading", props: { text: "Master Data" } }] }],
+      testSuites: [
+        {
+          name: "SaveSkuTest",
+          layer: "logic",
+          target: "SaveSku",
+          cases: [
+            {
+              name: "sets Skus",
+              assertions: [
+                { kind: "succeeded", operator: "eq", expected: "true" },
+                { kind: "outputField", target: "Result.kode", operator: "eq", expected: "K1" },
+              ],
+            },
+          ],
+        },
+        {
+          name: "MasterDataScreenTest",
+          layer: "interface",
+          target: "MasterDataScreen",
+          cases: [{ name: "renders", steps: [{ action: "expectVisible", target: "Master Data" }], assertions: [{ kind: "succeeded", operator: "eq", expected: "true" }] }],
+        },
+      ],
+    };
+
+    sendMessage
+      .mockImplementationOnce((_b, onEvent) => {
+        onEvent({
+          type: "done",
+          message: { id: "m-bad", role: "assistant", content: `<model>${JSON.stringify(invalidModel)}</model>` },
+        });
+        return Promise.resolve();
+      })
+      .mockImplementationOnce((_b, onEvent) => {
+        onEvent({
+          type: "done",
+          message: { id: "m-good", role: "assistant", content: `<model>${JSON.stringify(validModel)}</model>` },
+        });
+        return Promise.resolve();
+      });
+
+    await useAssistantStore.getState().send("", "approve_handoff");
+    expect(sendMessage.mock.calls.map((c) => c[0]?.validation_issues ?? c[0]?.action)).toEqual([
+      "approve_handoff",
+      expect.arrayContaining([expect.stringContaining('assign target "Skus"')]),
+    ]);
+    expect(sendMessage.mock.calls[1]![0]).toMatchObject({ action: "fix_validation" });
+    expect(sendMessage.mock.calls[1]![0].validation_issues?.[0]).toContain('assign target "Skus"');
+    expect(useAssistantStore.getState().error).toBeNull();
+    expect(useAssistantStore.getState().messages.map((m) => m.id)).toEqual(["m-good"]);
+  });
+
+  it("stops staged frontend compiler repair on stagnating diagnostics without looping", async () => {
+    useProjectsStore.setState({
+      projects: [
+        {
+          id: "p-fe-2",
+          name: "Stock Opname",
+          kind: "frontend",
+          stackId: "react",
+          updatedAt: "2026-12-09T00:00:00Z",
+          elements: [],
+          folders: [],
+        } as never,
+      ],
+      saveProject: vi.fn().mockResolvedValue({ ok: true }),
+    });
+    useAssistantStore.setState({ project: { id: "p-fe-2", name: "Stock Opname", kind: "frontend" } });
+
+    const brokenReply = `<model>${JSON.stringify({
+      variables: [],
+      actions: [{ name: "SaveSku", steps: [{ assign: [{ to: "Skus", value: "[]" }] }] }],
+      screens: [{ name: "MasterDataScreen", route: "/master-data", widgets: [] }],
+    })}</model>`;
+
+    sendMessage.mockImplementation((_b, onEvent) => {
+      onEvent({
+        type: "done",
+        message: { id: `m-${sendMessage.mock.calls.length}`, role: "assistant", content: brokenReply },
+      });
+      return Promise.resolve();
+    });
+
+    await useAssistantStore.getState().send("", "approve_handoff");
+    expect(sendMessage.mock.calls.map((c) => c[0]?.validation_issues ?? c[0]?.action)).toEqual([
+      "approve_handoff",
+      expect.arrayContaining([expect.stringContaining('assign target "Skus"')]),
+    ]);
+    expect(useAssistantStore.getState().error).toContain("Verification blocked:");
+    expect(useAssistantStore.getState().error).toContain('assign target "Skus"');
+  });
 });
