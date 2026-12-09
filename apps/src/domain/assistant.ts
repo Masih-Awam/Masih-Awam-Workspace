@@ -149,7 +149,7 @@ export interface Spec {
     blockers?: string[];
     contract?: {
       approvalRevision?: number;
-      routes?: { route: string; required?: boolean }[];
+      routes?: { route: string; required?: boolean; requiredActions?: string[] }[];
     } | null;
   } | null;
 }

@@ -22,6 +22,7 @@ import { composeUiuxHtml } from "@/domain/uiux-shell";
 import { widgetsFromHtml } from "@/domain/html-to-widgets";
 import type { AssetElement, ModelElement, ScreenElement, TestSuiteElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { approvedActionScopeIssues, approvedRouteScopeIssues } from "./assistant-scope";
 import { discardRetainedCandidate, loadRetainedModel, retainRejectedCandidate } from "./assistant-candidate";
 import { compileBackendModel, type BackendModelSpec } from "@/domain/backend-model";
 import {
@@ -92,31 +93,16 @@ export async function collectCodegenIssues(projectId: string): Promise<string[]>
   return [...new Set(raw)].slice(0, 10);
 }
 
-/** Extracts required normalized routes from an approved spec contract. */
-export function approvedRoutesOf(spec: Spec | null): string[] {
-  return (spec?.harness?.contract?.routes ?? [])
-    .filter((r) => r.required !== false && typeof r.route === "string" && r.route.trim().length > 0)
-    .map((r) => {
-      const n = r.route.trim().toLowerCase();
-      return n === "/" ? "/" : (n.startsWith("/") ? n : `/${n}`).replace(/\/+$/, "");
-    });
-}
-
 /** Runs all project Test Suites and enforces 100% pass rate + 100% target/node/branch coverage before completion. */
-export async function collectTestAndCoverageIssues(projectId: string, approvedRoutes: string[] = []): Promise<string[]> {
+export async function collectTestAndCoverageIssues(projectId: string, approvedRoutes: string[] = [], approvedActions: string[] = []): Promise<string[]> {
   const allProjects = useProjectsStore.getState().projects;
   const targetProject = allProjects.find((p) => p.id === projectId);
   if (!targetProject || (targetProject.kind !== "frontend" && targetProject.kind !== "backend")) return [];
 
   const issues: string[] = [];
-  if (targetProject.kind === "frontend" && approvedRoutes.length > 0) {
-    const norm = (raw: string) => { const n = raw.trim().toLowerCase(); return n === "/" ? "/" : (n.startsWith("/") ? n : `/${n}`).replace(/\/+$/, ""); };
-    const saved = new Set(targetProject.elements.filter((e): e is ScreenElement => e.kind === "screen").map((e) => norm(e.route ?? "")));
-    const missing = approvedRoutes.filter((r) => !saved.has(r));
-    if (missing.length > 0) issues.push(`[Coverage error] Approved plan requires ${approvedRoutes.length} route(s), but saved project is missing ${missing.length} route(s): ${missing.join(", ")}.`);
-  }
-
+  issues.push(...approvedRouteScopeIssues(targetProject, approvedRoutes));
   const suites = targetProject.elements.filter((e): e is TestSuiteElement => e.kind === "testSuite");
+  issues.push(...approvedActionScopeIssues(targetProject, approvedActions, suites));
   const results: Record<string, TestSuiteResult> = {};
 
   for (const suite of suites) {

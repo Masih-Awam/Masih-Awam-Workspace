@@ -15,10 +15,10 @@ import {
 } from "@/domain/assistant";
 import { useProjectsStore } from "@/store/projects-store";
 import { discardRetainedCandidate } from "./assistant-candidate";
+import { approvedActionsOf, approvedRoutesOf } from "./assistant-scope";
 import { collectReferenceProjectIds, createOperationTrace, formatCausalError } from "./assistant-trace";
 import {
   applyGeneratedScreens,
-  approvedRoutesOf,
   collectCodegenIssues,
   collectProjectIssues,
   collectTestAndCoverageIssues,
@@ -285,7 +285,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   activity: "Running unit tests & 100% coverage check...",
                   activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check..."),
                 }));
-                resumedValidationIssues = await collectTestAndCoverageIssues(applied.projectId, approvedRoutesOf(get().spec));
+                resumedValidationIssues = await collectTestAndCoverageIssues(applied.projectId, approvedRoutesOf(get().spec), approvedActionsOf(get().spec));
               }
               if (resumedValidationIssues.length === 0 && !userStopped) {
                 set((s) => ({
@@ -595,7 +595,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             const issues = [...modelErrors, ...projectIssues, ...(noOpFix ? [`[error] Explicit fix produced no model changes to apply. [Trace: ${doneTraceId}]`] : [])];
             if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
               set((s) => ({ activity: "Running unit tests & 100% coverage check...", activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check...") }));
-              const testIssues = await collectTestAndCoverageIssues(verifyProjectId, approvedRoutesOf(get().spec));
+              const testIssues = await collectTestAndCoverageIssues(verifyProjectId, approvedRoutesOf(get().spec), approvedActionsOf(get().spec));
               if (testIssues.length > 0) issues.push(...testIssues);
             }
             if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {

@@ -3,9 +3,9 @@ import { parseModel } from "../../src/domain/assistant";
 import { createProject } from "../../src/domain/factories";
 import {
   applyGeneratedScreens,
-  approvedRoutesOf,
   collectTestAndCoverageIssues,
 } from "../../src/store/assistant-store-helpers";
+import { approvedRoutesOf } from "../../src/store/assistant-scope";
 import { useProjectsStore } from "../../src/store/projects-store";
 import { installCandidateServerFake, type CandidateServerFake } from "../support/candidate-server-fake";
 
