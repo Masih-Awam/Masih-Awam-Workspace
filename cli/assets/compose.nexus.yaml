@@ -1,0 +1,16 @@
+# Optional overlay: Masih Awam assistant (Nexus OIDC integration).
+services:
+  app:
+    environment:
+      NEXUS_URL: ${NEXUS_URL:-http://localhost:8790}
+      NEXUS_INTERNAL_URL: ${NEXUS_INTERNAL_URL:-http://nexus:8790}
+      NEXUS_CLIENT_ID: ${NEXUS_CLIENT_ID:-workspace}
+      NEXUS_CLIENT_SECRET: ${NEXUS_CLIENT_SECRET:?set NEXUS_CLIENT_SECRET in .env}
+    networks:
+      - default
+      - masih-awam
+
+networks:
+  masih-awam:
+    external: true
+    name: ${MASIH_AWAM_NETWORK:-masih-awam}

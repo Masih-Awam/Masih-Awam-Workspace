@@ -36,6 +36,12 @@ var (
 	ErrNoConnection = errors.New("the project has no saved database connection")
 	// ErrFailed: the sandbox answered, but not with a result.
 	ErrFailed = errors.New("the sandbox could not do that")
+	// ErrEgressUnavailable: the sandbox could not reach the allowlisted toolchain registry.
+	ErrEgressUnavailable = errors.New("toolchain egress unavailable")
+	// ErrToolchainDownload: downloading or extracting the toolchain failed.
+	ErrToolchainDownload = errors.New("toolchain download failed")
+	// ErrToolchainChecksum: SHA-256 verification failed for the downloaded toolchain.
+	ErrToolchainChecksum = errors.New("toolchain checksum mismatch")
 )
 
 type Client struct {
@@ -138,6 +144,20 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return ErrNotInstalled
 	case http.StatusBadRequest:
 		return ErrBadRequest
+	case http.StatusBadGateway:
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		switch e.Error {
+		case "sandbox_egress_unavailable":
+			return ErrEgressUnavailable
+		case "toolchain_checksum_mismatch":
+			return ErrToolchainChecksum
+		case "toolchain_download_failed":
+			return ErrToolchainDownload
+		}
+		return ErrFailed
 	case http.StatusNoContent:
 		return nil
 	}
@@ -202,6 +222,12 @@ func (c *Client) ListToolchains(ctx context.Context) ([]toolchain.Item, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+func (c *Client) Readiness(ctx context.Context) (toolchain.ReadinessStatus, error) {
+	var status toolchain.ReadinessStatus
+	err := c.do(ctx, http.MethodGet, "/v1/readiness", nil, &status)
+	return status, err
 }
 
 func (c *Client) InstallToolchain(ctx context.Context, stack string) (toolchain.Item, error) {

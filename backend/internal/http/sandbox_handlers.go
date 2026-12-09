@@ -27,6 +27,7 @@ type Sandbox interface {
 	DeleteConnection(ctx context.Context, project string) error
 	Data(ctx context.Context, project string, req projectdb.DataRequest) (projectdb.DataResult, error)
 	ListToolchains(ctx context.Context) ([]toolchain.Item, error)
+	Readiness(ctx context.Context) (toolchain.ReadinessStatus, error)
 	InstallToolchain(ctx context.Context, stack string) (toolchain.Item, error)
 	VerifyToolchain(ctx context.Context, stack string, files []toolchain.File) (toolchain.VerifyResult, error)
 	RunToolchainTests(ctx context.Context, stack string, files []toolchain.File, nameRegex string) (toolchain.TestRunResult, error)
@@ -67,6 +68,12 @@ func sandboxProblem(c *fiber.Ctx, err error) error {
 		return writeProblem(c, fiber.StatusConflict, "no_connection", "No database connection is configured for this project.")
 	case errors.Is(err, sandbox.ErrNotConfigured):
 		return writeProblem(c, fiber.StatusServiceUnavailable, "sandbox_not_configured", "The sandbox service is not configured.")
+	case errors.Is(err, sandbox.ErrEgressUnavailable):
+		return writeProblem(c, fiber.StatusBadGateway, "sandbox_egress_unavailable", "The sandbox could not reach the allowlisted toolchain registry. Check sandbox HTTPS egress and DNS.")
+	case errors.Is(err, sandbox.ErrToolchainChecksum):
+		return writeProblem(c, fiber.StatusBadGateway, "toolchain_checksum_mismatch", "Downloaded toolchain archive failed SHA-256 verification. Retry installation.")
+	case errors.Is(err, sandbox.ErrToolchainDownload):
+		return writeProblem(c, fiber.StatusBadGateway, "toolchain_download_failed", "Failed to download or extract the toolchain package from the registry. Retry installation.")
 	case errors.Is(err, context.DeadlineExceeded):
 		fields := append([]any{"path", c.Path(), "err", err}, traceLogFields(c)...)
 		slog.Warn("sandbox request timed out", fields...)
