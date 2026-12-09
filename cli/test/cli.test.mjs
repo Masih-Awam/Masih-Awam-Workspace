@@ -14,8 +14,8 @@ import {
 } from "../bin/mawam.mjs";
 
 test("parseArgs parses commands and options accurately", () => {
-  const parsed = parseArgs(["start", "--with-nexus", "--dir", "/tmp/ws", "--bind-host", "0.0.0.0", "--build"]);
-  assert.equal(parsed.command, "start");
+  const parsed = parseArgs(["recover", "--with-nexus", "--dir", "/tmp/ws", "--bind-host", "0.0.0.0", "--build"]);
+  assert.equal(parsed.command, "recover");
   assert.equal(parsed.flags.withNexus, true);
   assert.equal(parsed.flags.explicitDir, true);
   assert.equal(parsed.flags.build, true);
@@ -62,15 +62,19 @@ test("composeFilesFor and buildComposeArgs preserve overlays, stable project nam
   }
 });
 
-test("doctor returns non-zero exit code when Studio is unreachable", async () => {
+test("doctor returns non-zero exit code when Studio or Nexus /healthz/ready is unreachable", async () => {
   const prevStudioUrl = process.env.MAWAM_STUDIO_URL;
+  const prevNexusUrl = process.env.MAWAM_NEXUS_URL;
   process.env.MAWAM_STUDIO_URL = "http://127.0.0.1:19999";
+  process.env.MAWAM_NEXUS_URL = "http://127.0.0.1:19998";
   try {
-    const exitCode = await main(["doctor"]);
-    assert.equal(exitCode, 1);
+    assert.equal(await main(["doctor"]), 1);
+    assert.equal(await main(["doctor", "--with-nexus"]), 1);
   } finally {
     if (prevStudioUrl === undefined) delete process.env.MAWAM_STUDIO_URL;
     else process.env.MAWAM_STUDIO_URL = prevStudioUrl;
+    if (prevNexusUrl === undefined) delete process.env.MAWAM_NEXUS_URL;
+    else process.env.MAWAM_NEXUS_URL = prevNexusUrl;
   }
 });
 
