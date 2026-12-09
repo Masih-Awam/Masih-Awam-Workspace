@@ -1,4 +1,5 @@
 import {
+  mergeModels,
   streamingScreenName,
   uiuxScreenIssues,
   type ApprovalStatus,
@@ -15,7 +16,7 @@ import { uploadProjectAsset } from "@/adapters/assets-api";
 import { runCodegenApi } from "@/adapters/codegen-api";
 import { renderPrototypeBody } from "@/adapters/prototype-render";
 import { computeProjectCoverage } from "@/domain/coverage";
-import { compileFrontendModel } from "@/domain/frontend-model";
+import { compileFrontendModel, type ModelSpec } from "@/domain/frontend-model";
 import { fontStylesheetsOf, prototypeStylesOf } from "@/domain/frontend-screens";
 import { composeUiuxHtml } from "@/domain/uiux-shell";
 import { widgetsFromHtml } from "@/domain/html-to-widgets";
@@ -87,15 +88,48 @@ export async function collectCodegenIssues(projectId: string): Promise<string[]>
   return [...new Set(raw)].slice(0, 10);
 }
 
+/** Extracts required normalized routes from an approved spec contract. */
+export function approvedRoutesOf(spec: Spec | null): string[] {
+  return (spec?.harness?.contract?.routes ?? [])
+    .filter((r) => r.required !== false && typeof r.route === "string" && r.route.trim().length > 0)
+    .map((r) => {
+      const n = r.route.trim().toLowerCase();
+      return n === "/" ? "/" : (n.startsWith("/") ? n : `/${n}`).replace(/\/+$/, "");
+    });
+}
+
+const rejectedCandidateByProject = new Map<string, { baseRevision: string; model: ModelSpec }>();
+
+export const saveRejectedCandidate = (projectId: string, baseRevision: string, model: ModelSpec) => {
+  rejectedCandidateByProject.set(projectId, { baseRevision, model });
+};
+
+export function getRejectedCandidate(projectId: string, baseRevision: string): ModelSpec | null {
+  const rec = rejectedCandidateByProject.get(projectId);
+  if (!rec) return null;
+  if (rec.baseRevision === baseRevision) return rec.model;
+  rejectedCandidateByProject.delete(projectId);
+  return null;
+}
+
+export const clearRejectedCandidate = (projectId: string) => rejectedCandidateByProject.delete(projectId);
+
 /** Runs all project Test Suites and enforces 100% pass rate + 100% target/node/branch coverage before completion. */
-export async function collectTestAndCoverageIssues(projectId: string): Promise<string[]> {
+export async function collectTestAndCoverageIssues(projectId: string, approvedRoutes: string[] = []): Promise<string[]> {
   const allProjects = useProjectsStore.getState().projects;
   const targetProject = allProjects.find((p) => p.id === projectId);
   if (!targetProject || (targetProject.kind !== "frontend" && targetProject.kind !== "backend")) return [];
 
+  const issues: string[] = [];
+  if (targetProject.kind === "frontend" && approvedRoutes.length > 0) {
+    const norm = (raw: string) => { const n = raw.trim().toLowerCase(); return n === "/" ? "/" : (n.startsWith("/") ? n : `/${n}`).replace(/\/+$/, ""); };
+    const saved = new Set(targetProject.elements.filter((e): e is ScreenElement => e.kind === "screen").map((e) => norm(e.route ?? "")));
+    const missing = approvedRoutes.filter((r) => !saved.has(r));
+    if (missing.length > 0) issues.push(`[Coverage error] Approved plan requires ${approvedRoutes.length} route(s), but saved project is missing ${missing.length} route(s): ${missing.join(", ")}.`);
+  }
+
   const suites = targetProject.elements.filter((e): e is TestSuiteElement => e.kind === "testSuite");
   const results: Record<string, TestSuiteResult> = {};
-  const issues: string[] = [];
 
   for (const suite of suites) {
     const res = await runTestSuite(targetProject, allProjects, suite);
@@ -489,7 +523,9 @@ export async function applyGeneratedScreens(
   } else {
     const entry = screens.find((s) => s.model);
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
-    const guard = validateAiModelBeforeApply("frontend", { id: bound.id, kind: bound.kind, existingProject: bound }, entry.model);
+    const retained = getRejectedCandidate(bound.id, baseRevision);
+    const candidateModel = retained ? mergeModels(retained, entry.model) : entry.model;
+    const guard = validateAiModelBeforeApply("frontend", { id: bound.id, kind: bound.kind, existingProject: bound }, candidateModel);
     if (!guard.ok) return { projectId: null, error: guard.error ?? "AI frontend model failed validation." };
     // Stage and validate the compiled frontend candidate BEFORE any asset uploads or store mutations.
     const prototypes = (bound.uiuxImports ?? [])
@@ -503,14 +539,14 @@ export async function applyGeneratedScreens(
       );
     const routes = new Set([
       ...prototypes.map((p) => p.screen.route.toLowerCase()),
-      ...(entry.model.screens ?? [])
+      ...(candidateModel.screens ?? [])
         .filter((sc): sc is typeof sc & { route: string } => Boolean(sc.route))
         .map((sc) => (sc.route.startsWith("/") ? sc.route : `/${sc.route}`).toLowerCase()),
     ]);
     const prototypeWidgets = new Map<string, Widget[]>();
     const existingAssets = bound.elements.filter((e): e is AssetElement => e.kind === "asset");
     const collector = createPendingAssetCollector(existingAssets);
-    for (const sc of entry.model.screens ?? []) {
+    for (const sc of candidateModel.screens ?? []) {
       const from = sc.from?.toLowerCase();
       if (!from || prototypeWidgets.has(from)) continue;
       const original = prototypes.find((p) => p.screen.route.toLowerCase() === from);
@@ -523,12 +559,13 @@ export async function applyGeneratedScreens(
       }
     }
     const pendingPreviewAssets = [...collector.pendingAssets.values()].map((p) => p.asset);
-    const preStaged = compileFrontendModel(entry.model, structuredClone(bound), {
+    const preStaged = compileFrontendModel(candidateModel, structuredClone(bound), {
       prototypeWidgets,
       projects: allProjects,
       ...(pendingPreviewAssets.length > 0 ? { prototypeAssets: pendingPreviewAssets } : {}),
     });
     if (preStaged.problems.length > 0) {
+      saveRejectedCandidate(bound.id, baseRevision, candidateModel);
       return {
         projectId: null,
         problems: preStaged.problems,
@@ -539,6 +576,7 @@ export async function applyGeneratedScreens(
     const candidateProject: Project = { ...bound, elements: preStaged.elements, folders: preStaged.folders };
     const validationErrors = validateProject(candidateProject, allProjects).filter((i) => i.severity === "error");
     if (validationErrors.length > 0) {
+      saveRejectedCandidate(bound.id, baseRevision, candidateModel);
       return {
         projectId: null,
         problems: validationErrors.map((i) => i.message),
@@ -546,6 +584,7 @@ export async function applyGeneratedScreens(
         error: `Staged frontend candidate failed project validation: ${validationErrors[0]!.message}`,
       };
     }
+    clearRejectedCandidate(bound.id);
     const fonts = new Set<string>();
     const cssSet = new Set<string>();
     const systemFonts = new Set([
@@ -566,7 +605,7 @@ export async function applyGeneratedScreens(
       "segoe ui",
       "inherit",
     ]);
-    for (const rawSheet of entry.model.fontStylesheets ?? []) {
+    for (const rawSheet of candidateModel.fontStylesheets ?? []) {
       if (typeof rawSheet === "string" && /^https:\/\/fonts\.googleapis\.com\//i.test(rawSheet.trim())) {
         fonts.add(rawSheet.trim());
       }
@@ -595,7 +634,7 @@ export async function applyGeneratedScreens(
       folders: preStaged.folders,
       ...(fonts.size > 0 ? { fontStylesheets: [...fonts] } : {}),
       ...(combinedCss ? { prototypeCss: combinedCss } : {}),
-      ...(typeof entry.model.script === "string" && entry.model.script.trim() ? { motionScript: entry.model.script.trim() } : {}),
+      ...(typeof candidateModel.script === "string" && candidateModel.script.trim() ? { motionScript: candidateModel.script.trim() } : {}),
     };
     const candidateHash = computeCandidateHash({
       kind: "frontend",
@@ -607,7 +646,7 @@ export async function applyGeneratedScreens(
       return { projectId: null, error: "Staged candidate or base project revision changed; explicit approval was invalidated." };
     }
     const frontendAssetPlan: PendingFrontendAssetPlan = {
-      model: entry.model,
+      model: candidateModel,
       prototypeWidgets,
       collector,
     };

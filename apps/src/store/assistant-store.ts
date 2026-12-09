@@ -16,6 +16,7 @@ import {
 import { useProjectsStore } from "@/store/projects-store";
 import {
   applyGeneratedScreens,
+  approvedRoutesOf,
   collectCodegenIssues,
   collectProjectIssues,
   collectTestAndCoverageIssues,
@@ -281,7 +282,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   activity: "Running unit tests & 100% coverage check...",
                   activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check..."),
                 }));
-                resumedValidationIssues = await collectTestAndCoverageIssues(applied.projectId);
+                resumedValidationIssues = await collectTestAndCoverageIssues(applied.projectId, approvedRoutesOf(get().spec));
               }
               if (resumedValidationIssues.length === 0 && !userStopped) {
                 set((s) => ({
@@ -603,20 +604,15 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             const projectIssues = applied.projectId && verifyProjectId
               ? collectProjectIssues(verifyProjectId, applied.problems ?? [])
               : (applied.problems ?? []);
-            const issues = [...modelErrors, ...projectIssues];
+            const noOpFix = payload.action === "fix_validation" && !appliedAny && !applied.repairable && modelErrors.length === 0;
+            const issues = [...modelErrors, ...projectIssues, ...(noOpFix ? ["[error] Repair turn produced no model changes to apply."] : [])];
             if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
-              set((s) => ({
-                activity: "Running unit tests & 100% coverage check...",
-                activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check..."),
-              }));
-              const testIssues = await collectTestAndCoverageIssues(verifyProjectId);
+              set((s) => ({ activity: "Running unit tests & 100% coverage check...", activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check...") }));
+              const testIssues = await collectTestAndCoverageIssues(verifyProjectId, approvedRoutesOf(get().spec));
               if (testIssues.length > 0) issues.push(...testIssues);
             }
             if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
-              set((s) => ({
-                activity: "Running linter & build verification...",
-                activitySteps: pushActivityStep(s.activitySteps, "Running linter & build verification..."),
-              }));
+              set((s) => ({ activity: "Running linter & build verification...", activitySteps: pushActivityStep(s.activitySteps, "Running linter & build verification...") }));
               const codegenIssues = await collectCodegenIssues(verifyProjectId);
               if (codegenIssues.length > 0) issues.push(...codegenIssues);
             }

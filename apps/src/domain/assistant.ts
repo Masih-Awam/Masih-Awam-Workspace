@@ -147,7 +147,10 @@ export interface Spec {
     terminalState?: string;
     contractStale?: boolean;
     blockers?: string[];
-    contract?: { approvalRevision?: number } | null;
+    contract?: {
+      approvalRevision?: number;
+      routes?: { route: string; required?: boolean }[];
+    } | null;
   } | null;
 }
 
@@ -441,7 +444,7 @@ export function parseModelErrors(content: string): string[] {
 }
 
 /** Later batches add to earlier ones: what they name again replaces it. */
-function mergeModels(a: ModelSpec | null, b: ModelSpec): ModelSpec {
+export function mergeModels(a: ModelSpec | null, b: ModelSpec): ModelSpec {
   if (!a) return b;
   const merged: Record<string, unknown> = { ...a, ...b };
   if (a.tokens || b.tokens) {
@@ -463,6 +466,7 @@ function mergeModels(a: ModelSpec | null, b: ModelSpec): ModelSpec {
     "blocks",
     "actions",
     "screens",
+    "testSuites",
     "environments",
     "roles",
     "entities",
