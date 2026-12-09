@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  approvalButtonLabel,
   canApprove,
   compactErrorSummary,
   connectUrl,
@@ -218,7 +219,24 @@ export function Bubble({
                 blk.phase === "requirements"
                   ? "Implementation Plan"
                   : `${SPEC_PHASES.find((p) => p.id === blk.phase)?.label ?? blk.phase} Spec`;
-              const approvable = !pending && !sending && canApprove(spec) && spec?.phase === blk.phase;
+              const approvalStatus = useAssistantStore.getState().approvalStatus;
+              const resumeBuild = useAssistantStore.getState().resumeBuild;
+              const busy =
+                sending ||
+                approvalStatus === "approving" ||
+                approvalStatus === "starting_build" ||
+                approvalStatus === "building";
+              const canResumeInline =
+                spec?.phase === "done" &&
+                (approvalStatus === "handoff_failed" ||
+                  approvalStatus === "starting_build" ||
+                  approvalStatus === "building");
+              const showApprove =
+                !pending &&
+                Boolean(onApproveSpec) &&
+                ((canApprove(spec) && spec?.phase === blk.phase) ||
+                  canResumeInline ||
+                  (busy && spec?.phase === blk.phase));
               const liveBody = (isLatestApplied || spec?.phase === blk.phase) ? spec?.[blk.phase]?.trim() : undefined;
               const liveLines = liveBody ? liveBody.split(/\r?\n/) : null;
               const liveHeading =
@@ -240,9 +258,21 @@ export function Bubble({
                         <Pencil className="size-3" /> Review & Edit
                       </Button>
                     )}
-                    {approvable && onApproveSpec && (
-                      <Button type="button" size="sm" className="h-7 px-2.5 text-xs" onClick={onApproveSpec}>
-                        <Check className="size-3" /> Approve & Build
+                    {showApprove && onApproveSpec && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-7 px-2.5 text-xs"
+                        disabled={busy}
+                        onClick={() => {
+                          if (approvalStatus === "handoff_failed" || spec?.phase === "done") {
+                            void resumeBuild();
+                          } else {
+                            onApproveSpec();
+                          }
+                        }}
+                      >
+                        <Check className="size-3" /> {approvalButtonLabel(approvalStatus, spec?.phase === "done")}
                       </Button>
                     )}
                   </div>

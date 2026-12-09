@@ -3,8 +3,16 @@ import type { AssistantEvent } from "../../src/domain/assistant";
 
 type SendBody = { content?: string; action?: string; conversation_id?: string; validation_issues?: string[] };
 const sendMessage = vi.fn<(body: SendBody, onEvent: (e: AssistantEvent) => void, signal: AbortSignal) => Promise<void>>();
+const approveSpec = vi.fn<(id: string) => Promise<Record<string, unknown>>>();
+const fetchSpec = vi.fn<(id: string) => Promise<Record<string, unknown>>>();
 vi.mock("@/adapters/assistant-api", () => ({
+  AssistantError: class AssistantError extends Error {
+    code?: string;
+    status?: number;
+  },
   sendMessage: (body: SendBody, onEvent: (e: AssistantEvent) => void, signal: AbortSignal) => sendMessage(body, onEvent, signal),
+  approveSpec: (id: string) => approveSpec(id),
+  fetchSpec: (id: string) => fetchSpec(id),
   listConversations: () => Promise.resolve([]),
   conversationMessages: () => Promise.resolve([]),
   attachConversationStream: () => Promise.resolve(false),
@@ -17,6 +25,7 @@ vi.stubGlobal("sessionStorage", storage);
 const { useAssistantStore } = await import("../../src/store/assistant-store");
 const { collectProjectIssues } = await import("../../src/store/assistant-store-helpers");
 const { useProjectsStore } = await import("../../src/store/projects-store");
+const { canApprove, specApprovalBlocker } = await import("../../src/domain/assistant");
 
 const stopped: AssistantEvent = {
   type: "error",
@@ -26,12 +35,15 @@ const stopped: AssistantEvent = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  fetchSpec.mockResolvedValue({ phase: "requirements", requirements: "", design: "", tasks: "" });
   useAssistantStore.setState({
     activeId: "11111111-1111-4111-8111-111111111111",
     mode: "chat",
     project: { id: "p1", name: "Cafe", kind: "uiux" },
     messages: [],
     sending: false,
+    approvalStatus: "idle",
+    spec: null,
     error: null,
     imageIssue: null,
   });
@@ -181,5 +193,92 @@ describe("assistant store when the image generator is down", () => {
     await useAssistantStore.getState().send("Build Home");
     expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(useAssistantStore.getState().error).toContain("Verification blocked:");
+  });
+});
+
+describe("assistant spec approval and build handoff", () => {
+  it("uses authoritative approvability and surfaces blockers for invalid contracts", () => {
+    const blockedSpec = {
+      phase: "requirements" as const,
+      requirements: "# Plan",
+      design: "",
+      tasks: "",
+      approvable: false,
+      approval_blocker: "routes.0.layoutFamily: Invalid option",
+    };
+    expect(canApprove(blockedSpec)).toBe(false);
+    expect(specApprovalBlocker(blockedSpec)).toBe("routes.0.layoutFamily: Invalid option");
+    expect(
+      canApprove({
+        ...blockedSpec,
+        approvable: true,
+        approval_blocker: null,
+      }),
+    ).toBe(true);
+  });
+
+  it("prevents duplicate approve calls and recovers via resumeBuild on handoff failure", async () => {
+    let resolveApprove!: (value: Record<string, unknown>) => void;
+    approveSpec.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveApprove = resolve;
+        }),
+    );
+    sendMessage.mockRejectedValueOnce(new Error("Build handoff network failure"));
+
+    useAssistantStore.setState({
+      spec: {
+        phase: "requirements",
+        requirements: "# Valid Plan",
+        design: "",
+        tasks: "",
+        approvable: true,
+        approval_blocker: null,
+      },
+    });
+
+    const first = useAssistantStore.getState().approve();
+    expect(useAssistantStore.getState().approvalStatus).toBe("approving");
+
+    // Duplicate click while approving must be ignored.
+    await useAssistantStore.getState().approve();
+    expect(approveSpec).toHaveBeenCalledTimes(1);
+
+    resolveApprove({ phase: "done", requirements: "# Valid Plan", design: "", tasks: "", approvable: false });
+    await first;
+
+    expect(useAssistantStore.getState().spec?.phase).toBe("done");
+    expect(useAssistantStore.getState().approvalStatus).toBe("handoff_failed");
+    expect(useAssistantStore.getState().error).toContain("Build handoff network failure");
+
+    // Resume Build must call approve_handoff without re-calling approveSpec.
+    sendMessage.mockImplementationOnce((_b, onEvent) => {
+      onEvent({ type: "done", message: { id: "m-build", role: "assistant", content: "Built." } });
+      return Promise.resolve();
+    });
+    await useAssistantStore.getState().resumeBuild();
+    expect(approveSpec).toHaveBeenCalledTimes(1);
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(sendMessage.mock.calls[1]![0]).toMatchObject({ action: "approve_handoff" });
+    expect(useAssistantStore.getState().approvalStatus).toBe("idle");
+  });
+
+  it("refreshes spec and resets approvalStatus when approveSpec fails", async () => {
+    approveSpec.mockRejectedValueOnce(new Error("409 invalid_phase"));
+    fetchSpec.mockResolvedValueOnce({
+      phase: "requirements",
+      requirements: "# Blocked Plan",
+      design: "",
+      tasks: "",
+      approvable: false,
+      approval_blocker: "Missing contract",
+    });
+
+    await useAssistantStore.getState().approve();
+    expect(fetchSpec).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111");
+    expect(useAssistantStore.getState().approvalStatus).toBe("idle");
+    expect(useAssistantStore.getState().spec?.approvable).toBe(false);
+    expect(useAssistantStore.getState().error).toContain("409 invalid_phase");
   });
 });

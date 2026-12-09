@@ -126,6 +126,14 @@ export const SPEC_PHASES = [
 
 export type SpecPhase = (typeof SPEC_PHASES)[number]["id"];
 
+/** Lifecycle state of a spec approval and build handoff. */
+export type ApprovalStatus =
+  | "idle"
+  | "approving"
+  | "starting_build"
+  | "building"
+  | "handoff_failed";
+
 /** A planner conversation's spec, as Nexus keeps it. */
 export interface Spec {
   phase: SpecPhase | "done";
@@ -133,11 +141,60 @@ export interface Spec {
   design: string;
   tasks: string;
   updated_at?: string | null;
+  approvable?: boolean;
+  approval_blocker?: string | null;
+  harness?: {
+    terminalState?: string;
+    contractStale?: boolean;
+    blockers?: string[];
+    contract?: { approvalRevision?: number } | null;
+  } | null;
 }
 
-/** Whether the phase being worked on has been written, so it can be approved. */
+/** Whether the phase being worked on has been written and passes approval checks. */
 export function canApprove(spec: Spec | null): boolean {
-  return !!spec && spec.phase !== "done" && spec[spec.phase].trim() !== "";
+  if (!spec || spec.phase === "done" || spec[spec.phase].trim() === "") return false;
+  if (typeof spec.approvable === "boolean") return spec.approvable;
+  if (!spec.harness) return true;
+  return (
+    !spec.harness.contractStale &&
+    Boolean(spec.harness.contract) &&
+    spec.harness.terminalState !== "blocked"
+  );
+}
+
+/** Returns a user-facing reason when a written plan cannot yet be approved. */
+export function specApprovalBlocker(spec: Spec | null): string | null {
+  if (!spec || spec.phase === "done" || spec[spec.phase].trim() === "") return null;
+  if (canApprove(spec)) return null;
+  if (spec.approval_blocker && spec.approval_blocker.trim()) {
+    return spec.approval_blocker.trim();
+  }
+  const blocker = spec.harness?.blockers?.find((item) => item.trim().length > 0);
+  if (blocker) return blocker.trim();
+  if (spec.harness?.contractStale) {
+    return "The plan changed after its build contract was generated and needs repair before approval.";
+  }
+  if (!spec.harness?.contract) {
+    return "The plan is missing a valid application build contract and needs repair before approval.";
+  }
+  return "The plan did not pass contract validation and needs repair before approval.";
+}
+
+/** Label for the shared Approve & Build button across approval states. */
+export function approvalButtonLabel(status: ApprovalStatus, canResume = false): string {
+  switch (status) {
+    case "approving":
+      return "Approving...";
+    case "starting_build":
+      return "Starting build...";
+    case "building":
+      return "Building...";
+    case "handoff_failed":
+      return "Resume Build";
+    default:
+      return canResume ? "Resume Build" : "Approve & Build";
+  }
 }
 
 /** What is sent after approving, so the planner writes the next phase. */

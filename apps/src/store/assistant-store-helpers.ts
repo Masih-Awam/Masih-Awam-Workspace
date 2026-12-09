@@ -1,6 +1,7 @@
 import {
   streamingScreenName,
   uiuxScreenIssues,
+  type ApprovalStatus,
   type AssistantAction,
   type AssistantMessage,
   type AssistantStatus,
@@ -243,6 +244,7 @@ export interface AssistantState {
   /** Live model reasoning summary while streaming. */
   thinking: string;
   sending: boolean;
+  approvalStatus: ApprovalStatus;
   error: string | null;
   /** Why the last turn stopped because the image generator is unreachable; the person decides what to do next. */
   imageIssue: string | null;
@@ -283,6 +285,8 @@ export interface AssistantState {
   remove: (id: string) => Promise<void>;
   /** Approves the spec's current phase and asks the planner for the next one. */
   approve: () => Promise<void>;
+  /** Resumes an already-approved build handoff without re-approving the spec. */
+  resumeBuild: () => Promise<void>;
   /** Saves inline user edits to one phase of the active spec. */
   saveSpec: (phase: SpecPhase, content: string) => Promise<boolean>;
   disconnect: () => Promise<void>;
