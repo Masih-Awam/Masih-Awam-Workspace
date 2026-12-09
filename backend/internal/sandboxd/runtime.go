@@ -28,6 +28,24 @@ import (
 
 const maxRuntimeLogs = 200
 
+// linkReadOnlyNodeModules creates a writable node_modules directory whose package entries symlink
+// to the read-only toolchain store, allowing Vite to write node_modules/.vite-temp in workDir.
+func linkReadOnlyNodeModules(srcDir, dstDir string) error {
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(srcDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := os.Symlink(filepath.Join(srcDir, entry.Name()), filepath.Join(dstDir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type managedProcess struct {
 	projectID  string
 	generation uint64
@@ -295,7 +313,7 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		}
 	}
 
-	if err := os.Symlink(filepath.Join(toolchainDir, "node_modules"), filepath.Join(workDir, "node_modules")); err != nil {
+	if err := linkReadOnlyNodeModules(filepath.Join(toolchainDir, "node_modules"), filepath.Join(workDir, "node_modules")); err != nil {
 		return toolchain.RuntimeStatus{}, err
 	}
 
