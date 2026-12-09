@@ -20,11 +20,15 @@ flowchart TD
     G -- Yes --> I["Push contribution branch only"]
     I --> J["Open PR to main and link issue"]
     J --> Q["CONTRIBUTOR handoff comment: diagram, details, evidence, standards"]
-    Q --> R["Independent review and REVIEWER issue comment"]
-    R --> K{"Maintainer review and required CI pass?"}
+    Q --> R["Independent technical review and REVIEWER issue comment"]
+    R --> K{"Required CI, gates, and review pass?"}
     K -- Changes requested or blocked --> E
-    K -- Approved --> L["Authorized maintainer merges PR and deletes merged branch"]
-    L --> M["Close linked issue with verification evidence"]
+    K -- Approved --> O{"Owner-authored PR?"}
+    O -- Yes --> L["Owner-authorized PR merge without formal self-approval"]
+    O -- No --> P["Independent formal GitHub approval + maintainer merge"]
+    L --> D2["Delete merged branch"]
+    P --> D2
+    D2 --> M["Close linked issue with verification evidence"]
 ```
 
 ---
@@ -97,7 +101,10 @@ Before modifying or pushing Workspace code:
 5. **Open a Pull Request**:
    - Target upstream `main` using `.github/PULL_REQUEST_TEMPLATE.md`.
    - Include `Closes #<number>` (for completed work), concise summary, change scope, verification results, risks, and residual limitations.
-   - Address review feedback on the same issue/PR. Only an authorized maintainer merges after CI and independent review pass.
+   - **Owner-authorized merge policy**:
+     - **Owner-authored PRs**: Do not require a second GitHub account or formal self-approval. Once `REVIEWER — APPROVED` is posted on the linked issue for the exact head SHA and all required CI/local gates pass, the owner may merge via the narrow approval-only PR-only bypass (`actor_id: 5`, `bypass_mode: "pull_request"`).
+     - **External-contributor PRs**: Still require formal GitHub PR approval AND an independent `REVIEWER — APPROVED` issue comment for the exact head SHA, even when merged by the owner.
+     - Never bypass non-bypassable PR, CI, direct-push, force-push, or deletion protections, and never waive mandatory quality gates.
    - **Post-merge branch cleanup**: Once `REVIEWER — APPROVED` is posted and the PR is merged into `main`, delete the merged remote head branch immediately (`delete_branch_on_merge` enabled on GitHub), delete the merged local branch (`git branch -d <branch>`), and prune stale remote-tracking refs (`git fetch --prune`). Never delete `main` or unmerged active branches.
 
 ---
@@ -211,8 +218,12 @@ flowchart TD
     F --> H["Contributor fixes and posts updated handoff"]
     G --> H
     H --> B
-    E --> I["Formal PR approval, authorized merge, and delete merged branch"]
-    I --> J["Close issue with final evidence"]
+    E --> O{"Owner-authored PR?"}
+    O -- Yes --> I1["Owner-authorized PR merge without formal self-approval"]
+    O -- No --> I2["Formal GitHub approval + authorized merge"]
+    I1 --> D2["Delete merged branch"]
+    I2 --> D2
+    D2 --> J["Close issue with final evidence"]
 ```
 
 | Order | Required Content |
@@ -225,7 +236,8 @@ flowchart TD
 
 **Reviewer rules:**
 - Never invent test results, approve incomplete work, self-review a contribution as independent, or add unrelated scope to prevent acceptance.
-- Approval does not authorize bypassing branch protection or closing an unmerged issue; close the issue only after the approved PR is merged and required verification is complete.
+- **Owner-authorized merge policy**: Owner-authored PRs do not require a second GitHub account for formal self-approval (using the narrow approval-only PR-only bypass after `REVIEWER — APPROVED` on the linked issue for the exact head SHA and passing CI/gates). External-contributor PRs still require formal GitHub PR approval in addition to `REVIEWER — APPROVED`.
+- Approval does not authorize bypassing non-bypassable branch protection or closing an unmerged issue; close the issue only after the approved PR is merged and required verification is complete.
 - Once `REVIEWER — APPROVED` is posted and the PR is merged, delete the merged head branch (`delete_branch_on_merge` + local `git branch -d <branch>` and `git fetch --prune`); never delete `main` or unmerged active branches.
 - Keep public comments safe for disclosure (no secrets, private Nexus details, or exploitable security details).
 
@@ -265,8 +277,9 @@ Reviewed PR `#<number>`, commit `<sha>`.
 - **PR CI Workflows**:
   - [.github/workflows/ci-ghcr.yml](.github/workflows/ci-ghcr.yml): Runs `Frontend Fast Check` (`apps/` test, lint, build) and `Backend Fast Check` (`backend/` `go vet`, `go test -race`) on every PR to `main`.
   - [.github/workflows/db-integration.yml](.github/workflows/db-integration.yml): Path-filtered DB connector & E2E smoke checks when backend DB/connector files change.
-- **`main` Branch Ruleset**:
-  - Require pull requests targeting `main` with at least 1 independent approval, required PR CI checks (`Frontend Fast Check`, `Backend Fast Check`), and blocked direct/force pushes and deletions (no agent/bot bypass).
+- **`main` Branch Rulesets (Split Enforcement)**:
+  - **Non-bypassable baseline** (`Protect main (non-bypassable)`, `id: 29077342`, `bypass_actors: []`): Requires pull requests targeting `main`, required PR CI checks (`Frontend Fast Check`, `Backend Fast Check`), and blocks direct/force pushes and deletions for everyone (including admins/bots).
+  - **Approval-only with narrow owner PR-only bypass** (`Require PR approval (owner PR-only bypass)`, `id: 29078727`): Requires 1 approving review (`required_approving_review_count: 1`), with `bypass_actors` scoped strictly to Repository Admin (`actor_id: 5`, `actor_type: "RepositoryRole"`, `bypass_mode: "pull_request"`) so owner-authored PRs can merge after independent `REVIEWER — APPROVED` + passing CI without requiring a second GitHub account. External-contributor PRs still require formal approval.
   - Verify active rulesets anytime with:
     ```bash
     gh api repos/Masih-Awam/Masih-Awam-Workspace/rulesets
