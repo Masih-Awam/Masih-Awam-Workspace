@@ -59,6 +59,8 @@ type Options struct {
 	NexusLinks NexusLinkStore
 	// NexusSecret is the Workspace's client secret at Nexus; it also keys the sealing of stored tokens.
 	NexusSecret string
+	// VerificationReceiptSecret signs server-verified build/test receipts with HMAC-SHA256.
+	VerificationReceiptSecret string
 	// AdminBootstrapFile is deleted on the first successful sign-in so generated bootstrap
 	// credentials remain single-use.
 	AdminBootstrapFile string

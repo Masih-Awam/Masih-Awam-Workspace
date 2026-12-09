@@ -20,6 +20,7 @@ export interface RunContext {
   onAfterFetch?: () => void;
   fetch?: typeof fetch;
   signal?: AbortSignal;
+  instanceId?: string;
 }
 
 const serviceCallSeq = new Map<string, number>();
@@ -201,7 +202,7 @@ export async function runAction(
           if (!rawPath || !method) {
             throw new Error(`${node.name}: missing service operation method or route path.`);
           }
-          const seqKey = `${action.id}:${node.id}`;
+          const seqKey = `${ctx.instanceId ?? "default"}:${action.id}:${node.id}`;
           const seq = (serviceCallSeq.get(seqKey) ?? 0) + 1;
           serviceCallSeq.set(seqKey, seq);
 
@@ -211,7 +212,7 @@ export async function runAction(
               payload[k.slice(3)] = evaluate(expr.trim(), scope());
             }
           }
-          const basePath = (svc?.basePath || "/api").replace(/\/+$/, "");
+          const basePath = (node.props.basePath || svc?.basePath || "/api").replace(/\/+$/, "");
           let opPath = rawPath.replace(/^\/?/, "/");
           const remaining: Record<string, unknown> = {};
           for (const [k, v] of Object.entries(payload)) {
@@ -240,10 +241,15 @@ export async function runAction(
             ...(ctx.signal ? { signal: ctx.signal } : {}),
             ...(!isQueryMethod ? { body: JSON.stringify(remaining) } : {}),
           };
-          const res = await doFetch(url, init);
+          let res: Response;
+          try {
+            res = await doFetch(url, init);
+          } catch (err) {
+            if (ctx.signal?.aborted) return "end";
+            throw err;
+          }
           if (ctx.signal?.aborted || serviceCallSeq.get(seqKey) !== seq) {
-            next = target(node, "out");
-            break;
+            return "end";
           }
           if (!res.ok) {
             throw new Error(`${node.name}: service request failed with status ${res.status}.`);
@@ -252,11 +258,11 @@ export async function runAction(
           try {
             body = await res.json();
           } catch {
+            if (ctx.signal?.aborted) return "end";
             body = null;
           }
           if (ctx.signal?.aborted || serviceCallSeq.get(seqKey) !== seq) {
-            next = target(node, "out");
-            break;
+            return "end";
           }
           const bodyObj = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
           for (const [k, varId] of Object.entries(node.props)) {

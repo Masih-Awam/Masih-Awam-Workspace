@@ -1,7 +1,7 @@
 import * as LucideIcons from "lucide-react";
 import { ChevronsUpDown, LogOut, Settings, User } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentType, ReactElement, ReactNode } from "react";
 import { asText, evaluate, resolveWidgetExpressionProps, truthy } from "./expression";
 import { type Frame, runAction } from "./flow";
@@ -69,10 +69,12 @@ function useHost(
   handlers: Record<string, string>,
   parentRun?: (actionId: string | undefined, inputs?: Record<string, unknown>) => Promise<void>,
   onAfterFetch?: () => void,
-  signal?: AbortSignal,
+  acRef?: { current: AbortController | null },
+  instanceId?: string,
 ): Host {
   const run = useCallback(
     async (actionId: string | undefined, inputs: Record<string, unknown> = {}): Promise<void> => {
+      const signal = acRef?.current?.signal;
       if (!actionId || signal?.aborted) return;
       const action: ActionDef | undefined = runtime.model.actions.find((entry) => entry.id === actionId);
       if (!action) return;
@@ -87,12 +89,13 @@ function useHost(
           trigger: (eventId, args) => void parentRun?.(handlers[eventId], args),
           onAfterFetch,
           signal,
+          instanceId,
         });
       } catch (error: unknown) {
         if (!signal?.aborted) runtime.feedback("error", error instanceof Error ? error.message : String(error));
       }
     },
-    [runtime, frame, ownerParams, handlers, parentRun, onAfterFetch, signal],
+    [runtime, frame, ownerParams, handlers, parentRun, onAfterFetch, acRef, instanceId],
   );
   return { runtime, ownerParams, frame, run, handlers };
 }
@@ -713,9 +716,9 @@ function BlockView({
     return out;
   }, [block, widget.props]);
   const acRef = useRef<AbortController | null>(null);
-  if (!acRef.current) acRef.current = new AbortController();
+  const instanceId = useId();
   const innerRef = useRef<Host | null>(null);
-  const inner = useHost(runtime, params, frame, handlers, host.run, () => void innerRef.current?.run(block?.handlers.onAfterFetch), acRef.current.signal);
+  const inner = useHost(runtime, params, frame, handlers, host.run, () => void innerRef.current?.run(block?.handlers.onAfterFetch), acRef, instanceId);
   innerRef.current = inner;
   useEffect(() => {
     for (const input of block?.inputs ?? []) {
@@ -757,9 +760,9 @@ export function ScreenView({ screen, inputs }: { screen: ScreenDef; inputs: Reco
   const params = useMemo(() => [...screen.inputs, ...screen.locals], [screen]);
   const { frame, values } = useFrame(runtime, params, inputs);
   const acRef = useRef<AbortController | null>(null);
-  if (!acRef.current) acRef.current = new AbortController();
+  const instanceId = useId();
   const hostRef = useRef<Host | null>(null);
-  const host = useHost(runtime, params, frame, {}, undefined, () => void hostRef.current?.run(screen.handlers.onAfterFetch), acRef.current.signal);
+  const host = useHost(runtime, params, frame, {}, undefined, () => void hostRef.current?.run(screen.handlers.onAfterFetch), acRef, instanceId);
   hostRef.current = host;
   useEffect(() => {
     const ac = new AbortController();

@@ -2,6 +2,8 @@ import { buildElement } from "./factories";
 import { addNode, connect, patchNode, setCases, casePort, type NodePatch, type SwitchCase } from "./flow";
 import { autoLayoutFlow } from "./flow-layout";
 import { createId } from "./ids";
+import type { Project } from "./project";
+import { operationTarget, servicesFor } from "./service-imports";
 import type {
   BlockElement,
   ClientActionElement,
@@ -24,6 +26,8 @@ import {
 import type { Names } from "./frontend-model-types";
 
 export interface CompileActionsContext {
+  project: Project;
+  projects?: readonly Project[];
   specActions: readonly ActionSpec[] | undefined;
   specScreens: readonly { name: string; actions?: ActionSpec[] }[] | undefined;
   specBlocks: readonly { name: string; actions?: ActionSpec[] }[] | undefined;
@@ -71,6 +75,8 @@ function isComparisonExpression(expr: string): boolean {
  */
 export function compileAllActions(ctx: CompileActionsContext): CompiledActionsResult {
   const {
+    project,
+    projects,
     specActions,
     specScreens,
     specBlocks,
@@ -141,6 +147,7 @@ export function compileAllActions(ctx: CompileActionsContext): CompiledActionsRe
     );
   };
 
+  const linkedServices = servicesFor(project, projects ?? []);
   const services = pool.filter((e): e is ExternalServiceElement => e.kind === "externalService");
   const findService = (name: string) => services.find((s) => nameKey(s.name) === nameKey(name));
 
@@ -273,29 +280,38 @@ export function compileAllActions(ctx: CompileActionsContext): CompiledActionsRe
       }
 
       if ("callService" in step) {
-        const svc = findService(step.callService.service);
-        if (!svc) {
+        const linked = linkedServices.find((s) => nameKey(s.service.name) === nameKey(step.callService.service));
+        const localSvc = linked ? undefined : findService(step.callService.service);
+        if (!linked && !localSvc) {
           problems.push(`${at}: callService "${step.callService.service}" is not a connected service in this project.`);
           return [];
         }
-        const op = svc.operations.find((o) => nameKey(o.name) === nameKey(step.callService.operation));
+        const svcName = linked ? linked.service.name : localSvc!.name;
+        const svcId = linked ? linked.service.id : localSvc!.id;
+        const op = linked
+          ? linked.service.operations.find((o) => nameKey(o.name) === nameKey(step.callService.operation))
+          : localSvc!.operations.find((o) => nameKey(o.name) === nameKey(step.callService.operation));
         if (!op) {
-          problems.push(`${at}: service "${svc.name}" has no operation "${step.callService.operation}".`);
+          problems.push(`${at}: service "${svcName}" has no operation "${step.callService.operation}".`);
           return [];
         }
+        const opTarget = linked ? operationTarget(project, projects ?? [], linked.service.id, op.id) : null;
+        const reqInputs = opTarget?.action?.inputs ?? localSvc?.inputs ?? [];
+        const resOutputs = opTarget?.action?.outputs ?? localSvc?.outputs ?? [];
         const props: Record<string, string> = {
-          serviceId: svc.id,
+          serviceId: svcId,
           operationId: op.id,
-          serviceName: svc.name,
+          serviceName: svcName,
           operationName: op.name,
           method: op.httpMethod || "POST",
           path: op.route || "",
+          ...(linked?.service.address ? { basePath: linked.service.address } : {}),
         };
         for (const [inName, expr] of Object.entries(step.callService.inputs ?? {})) {
-          if (svc.inputs.length > 0) {
-            const param = svc.inputs.find((p) => nameKey(p.name) === nameKey(inName));
+          if (reqInputs.length > 0) {
+            const param = reqInputs.find((p) => nameKey(p.name) === nameKey(inName));
             if (!param) {
-              problems.push(`${at}: service "${svc.name}.${op.name}" has no input "${inName}".`);
+              problems.push(`${at}: service "${svcName}.${op.name}" has no input "${inName}".`);
               continue;
             }
             props[`in:${param.name}`] = expr;
@@ -306,10 +322,10 @@ export function compileAllActions(ctx: CompileActionsContext): CompiledActionsRe
         for (const [outName, targetVarName] of Object.entries(step.callService.outputs ?? {})) {
           const dest = resolveOutputTarget(targetVarName, at);
           if (!dest) continue;
-          if (svc.outputs.length > 0) {
-            const outParam = svc.outputs.find((p) => nameKey(p.name) === nameKey(outName));
+          if (resOutputs.length > 0) {
+            const outParam = resOutputs.find((p) => nameKey(p.name) === nameKey(outName));
             if (!outParam) {
-              problems.push(`${at}: service "${svc.name}.${op.name}" has no output "${outName}".`);
+              problems.push(`${at}: service "${svcName}.${op.name}" has no output "${outName}".`);
               continue;
             }
             props[`out:${outParam.name}`] = dest.id;

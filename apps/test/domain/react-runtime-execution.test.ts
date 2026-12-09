@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compileFrontendModel } from "../../src/domain/frontend-model";
-import { createProject } from "../../src/domain/factories";
-import type { ClientActionElement } from "../../src/domain/model";
+import { buildElement, createProject } from "../../src/domain/factories";
+import type { ClientActionElement, ExposedServiceElement, ServerLogicElement } from "../../src/domain/model";
 import { runAction } from "../../../backend/internal/codegen/react/runtime/flow";
 import { Globals } from "../../../backend/internal/codegen/react/runtime/store";
 import type { ActionDef, Model } from "../../../backend/internal/codegen/react/runtime/types";
@@ -66,7 +66,134 @@ describe("generated React runtime execution (loops, services, events, exceptions
     expect(await runAction(model.actions[0]!, { List: ["a", "b", "c"] }, ctx)).toEqual({ Count: 3 });
   });
 
-  it("executes callServiceOperation GET query params, POST mutation, 401 failure, and stale response guard", async () => {
+  it("compiles linked-backend serviceImports via operationTarget and executes GET and POST through runAction", async () => {
+    const getServerAct: ServerLogicElement = {
+      ...(buildElement("serverAction", "GetInventory") as ServerLogicElement),
+      id: "srv-act-get",
+      inputs: [{ id: "sp-wh", name: "warehouseId", dataType: "text" }],
+      outputs: [{ id: "sp-items", name: "items", dataType: "text" }],
+    };
+    const postServerAct: ServerLogicElement = {
+      ...(buildElement("serverAction", "SubmitCount") as ServerLogicElement),
+      id: "srv-act-post",
+      inputs: [
+        { id: "sp-item-id", name: "itemId", dataType: "text" },
+        { id: "sp-qty", name: "counted", dataType: "integer" },
+      ],
+      outputs: [{ id: "sp-var", name: "variance", dataType: "integer" }],
+    };
+    const exposedSvc: ExposedServiceElement = {
+      ...(buildElement("exposedService", "InventoryApi") as ExposedServiceElement),
+      id: "exp-svc-1",
+      protocol: "rest",
+      address: "/api/v1",
+      operations: [
+        { id: "op-get", name: "ListInventory", httpMethod: "GET", route: "/inventory", actionId: getServerAct.id },
+        { id: "op-post", name: "RecordCount", httpMethod: "POST", route: "/counts", actionId: postServerAct.id },
+      ],
+    };
+    const backendProj = createProject({ name: "BackendSvc", description: "", kind: "backend", stackId: "go", colorId: "slate" });
+    backendProj.elements = [getServerAct, postServerAct, exposedSvc];
+
+    const frontendProj = createProject({ name: "FrontendApp", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    frontendProj.serviceImports = [{ projectId: backendProj.id, serviceId: exposedSvc.id }];
+
+    const compiled = compileFrontendModel(
+      {
+        schemaVersion: 2,
+        variables: [
+          { name: "StockData", type: "text", value: '"initial"' },
+          { name: "LastVariance", type: "integer", value: "0" },
+        ],
+        actions: [
+          {
+            name: "LoadStock",
+            inputs: [{ name: "WarehouseId", type: "text" }],
+            steps: [
+              {
+                callService: {
+                  service: "InventoryApi",
+                  operation: "ListInventory",
+                  inputs: { warehouseId: "WarehouseId" },
+                  outputs: { items: "StockData" },
+                },
+              },
+            ],
+          },
+          {
+            name: "SaveCount",
+            inputs: [
+              { name: "ItemId", type: "text" },
+              { name: "Qty", type: "integer" },
+            ],
+            steps: [
+              {
+                callService: {
+                  service: "InventoryApi",
+                  operation: "RecordCount",
+                  inputs: { itemId: "ItemId", counted: "Qty" },
+                  outputs: { variance: "LastVariance" },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      frontendProj,
+      { projects: [backendProj, frontendProj] },
+    );
+    expect(compiled.problems).toEqual([]);
+
+    const loadAct = compiled.elements.find((e): e is ClientActionElement => e.kind === "clientAction" && e.name === "LoadStock")!;
+    const saveAct = compiled.elements.find((e): e is ClientActionElement => e.kind === "clientAction" && e.name === "SaveCount")!;
+    const model: Model = {
+      projectId: frontendProj.id,
+      structures: [],
+      variables: compiled.elements.filter((e) => e.kind === "clientVariable") as unknown as Model["variables"],
+      services: [{ id: exposedSvc.id, projectId: backendProj.id, name: exposedSvc.name, basePath: exposedSvc.address }],
+      actions: [loadAct as unknown as ActionDef, saveAct as unknown as ActionDef],
+      blocks: [],
+      screens: [],
+    };
+    const globals = makeMemGlobals(model);
+    const seen: { url: string; method: string; body?: string }[] = [];
+    let afterFetchCalls = 0;
+
+    const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      seen.push({ url, method, body: typeof init?.body === "string" ? init.body : undefined });
+      if (url.includes("/inventory")) {
+        return new Response(JSON.stringify({ items: "WH-7:100" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ variance: -5 }), { status: 200 });
+    }) as typeof fetch;
+
+    const ctx = {
+      model,
+      globals,
+      ownerParams: [],
+      navigate: () => undefined,
+      feedback: () => undefined,
+      trigger: () => undefined,
+      onAfterFetch: () => {
+        afterFetchCalls += 1;
+      },
+      fetch: mockFetch,
+    };
+
+    await runAction(model.actions[0]!, { WarehouseId: "WH-7" }, ctx);
+    expect(globals.get("StockData")).toBe("WH-7:100");
+    await runAction(model.actions[1]!, { ItemId: "SKU-1", Qty: 95 }, ctx);
+    expect(globals.get("LastVariance")).toBe(-5);
+    expect(afterFetchCalls).toBe(2);
+    expect(seen).toEqual([
+      { url: "/api/v1/inventory?warehouseId=WH-7", method: "GET", body: undefined },
+      { url: "/api/v1/counts", method: "POST", body: JSON.stringify({ itemId: "SKU-1", counted: 95 }) },
+    ]);
+  });
+
+  it("handles 401 failures, stops superseded stale responses before downstream nodes, and isolates concurrent block instances", async () => {
     const model: Model = {
       projectId: "p-svc",
       structures: [],
@@ -95,11 +222,19 @@ describe("generated React runtime execution (loops, services, events, exceptions
               },
               assignments: [],
             },
+            {
+              id: "n-fb",
+              type: "feedbackMessage",
+              name: "NotifyDone",
+              props: { message: '"loaded"', messageType: "success" },
+              assignments: [],
+            },
             { id: "n-e", type: "end", name: "End", props: {}, assignments: [] },
           ],
           edges: [
             { from: "n-s", port: "out", to: "n-svc" },
-            { from: "n-svc", port: "out", to: "n-e" },
+            { from: "n-svc", port: "out", to: "n-fb" },
+            { from: "n-fb", port: "out", to: "n-e" },
           ],
         },
       ],
@@ -107,55 +242,126 @@ describe("generated React runtime execution (loops, services, events, exceptions
       screens: [],
     };
     const globals = makeMemGlobals(model);
-    let afterFetchCalls = 0;
-    const seenUrls: string[] = [];
+    const feedbackCalls: string[] = [];
 
-    const okFetch = (async (input: RequestInfo | URL) => {
-      seenUrls.push(String(input));
-      return new Response(JSON.stringify({ items: "updated-from-api" }), { status: 200 });
-    }) as typeof fetch;
-
-    await runAction(
-      model.actions[0]!,
-      { WarehouseId: "WH-7" },
-      {
-        model,
-        globals,
-        ownerParams: [],
-        navigate: () => undefined,
-        feedback: () => undefined,
-        trigger: () => undefined,
-        onAfterFetch: () => {
-          afterFetchCalls += 1;
-        },
-        fetch: okFetch,
-      },
-    );
-    expect(seenUrls).toEqual(["/api/inventory?warehouseId=WH-7"]);
-    expect(globals.get("StockData")).toBe("updated-from-api");
-    expect(afterFetchCalls).toBe(1);
-
-    // 401 unauthorized must throw and NOT overwrite StockData
+    // 401 unauthorized must throw and NOT overwrite StockData or emit success feedback
     const unauthFetch = (async () => new Response(JSON.stringify({ detail: "Unauthorized" }), { status: 401 })) as typeof fetch;
     await expect(
       runAction(
         model.actions[0]!,
-        { WarehouseId: "WH-7" },
+        { WarehouseId: "WH-1" },
         {
           model,
           globals,
           ownerParams: [],
           navigate: () => undefined,
-          feedback: () => undefined,
+          feedback: (_k, text) => feedbackCalls.push(text),
           trigger: () => undefined,
-          onAfterFetch: () => {
-            afterFetchCalls += 1;
-          },
           fetch: unauthFetch,
         },
       ),
     ).rejects.toThrow(/status 401/);
-    expect(globals.get("StockData")).toBe("updated-from-api");
-    expect(afterFetchCalls).toBe(1);
+    expect(globals.get("StockData")).toBe("initial");
+    expect(feedbackCalls).toEqual([]);
+
+    // Out-of-order responses on the same instanceId: slow call #1 must NOT overwrite fast call #2 or fire NotifyDone twice
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((r) => {
+      releaseFirst = r;
+    });
+    let callNum = 0;
+    const racingFetch = (async () => {
+      callNum += 1;
+      const myCall = callNum;
+      if (myCall === 1) {
+        await firstGate;
+        return new Response(JSON.stringify({ items: "stale-first" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: "fresh-second" }), { status: 200 });
+    }) as typeof fetch;
+
+    const p1 = runAction(
+      model.actions[0]!,
+      { WarehouseId: "WH-1" },
+      {
+        model,
+        globals,
+        ownerParams: [],
+        instanceId: "inst-same",
+        navigate: () => undefined,
+        feedback: (_k, text) => feedbackCalls.push(text),
+        trigger: () => undefined,
+        fetch: racingFetch,
+      },
+    );
+    const p2 = runAction(
+      model.actions[0]!,
+      { WarehouseId: "WH-2" },
+      {
+        model,
+        globals,
+        ownerParams: [],
+        instanceId: "inst-same",
+        navigate: () => undefined,
+        feedback: (_k, text) => feedbackCalls.push(text),
+        trigger: () => undefined,
+        fetch: racingFetch,
+      },
+    );
+    await p2;
+    releaseFirst();
+    await p1;
+    expect(globals.get("StockData")).toBe("fresh-second");
+    expect(feedbackCalls).toEqual(["loaded"]);
+
+    // Concurrent calls on two distinct block instances must NOT cancel each other
+    feedbackCalls.length = 0;
+    let releaseInstA!: () => void;
+    const instAGate = new Promise<void>((r) => {
+      releaseInstA = r;
+    });
+    let instSeq = 0;
+    const multiInstFetch = (async () => {
+      instSeq += 1;
+      const n = instSeq;
+      if (n === 1) {
+        await instAGate;
+        return new Response(JSON.stringify({ items: "from-block-a" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: "from-block-b" }), { status: 200 });
+    }) as typeof fetch;
+
+    const blockA = runAction(
+      model.actions[0]!,
+      { WarehouseId: "A" },
+      {
+        model,
+        globals,
+        ownerParams: [],
+        instanceId: "block-a",
+        navigate: () => undefined,
+        feedback: (_k, text) => feedbackCalls.push(text),
+        trigger: () => undefined,
+        fetch: multiInstFetch,
+      },
+    );
+    const blockB = runAction(
+      model.actions[0]!,
+      { WarehouseId: "B" },
+      {
+        model,
+        globals,
+        ownerParams: [],
+        instanceId: "block-b",
+        navigate: () => undefined,
+        feedback: (_k, text) => feedbackCalls.push(text),
+        trigger: () => undefined,
+        fetch: multiInstFetch,
+      },
+    );
+    await blockB;
+    releaseInstA();
+    await blockA;
+    expect(feedbackCalls).toEqual(["loaded", "loaded"]);
   });
 });

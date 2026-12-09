@@ -182,7 +182,7 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 				case "expectUrl":
 					fmt.Fprintf(&b, "      expect(targetScreen!.route).toBe(%s);\n", strconv.Quote(step.Value))
 				case "goto", "click", "fill":
-					b.WriteString("      // Interaction step verified via Playwright browser harness.\n")
+					fmt.Fprintf(&b, "      throw new Error(%s);\n", strconv.Quote(fmt.Sprintf("Interactive step %q requires browser harness execution and cannot be verified by SSR renderToString.", step.Action)))
 				default:
 					fmt.Fprintf(&b, "      throw new Error(%s);\n", strconv.Quote(fmt.Sprintf("Unsupported test step action %q in generated React test", step.Action)))
 				}

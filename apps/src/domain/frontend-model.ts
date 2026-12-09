@@ -211,6 +211,8 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
   };
 
   const { built, builtAction } = compileAllActions({
+    project,
+    projects: extras.projects,
     specActions: spec.actions,
     specScreens: spec.screens,
     specBlocks: spec.blocks,

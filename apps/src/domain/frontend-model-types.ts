@@ -1,4 +1,5 @@
 import type { ProjectFolder } from "./folders";
+import type { Project } from "./project";
 import type {
   AssetElement,
   LifecycleEvent,
@@ -188,6 +189,7 @@ export interface ScreenSpec {
 export interface CompileExtras {
   prototypeWidgets?: ReadonlyMap<string, readonly Widget[]>;
   prototypeAssets?: readonly AssetElement[];
+  projects?: readonly Project[];
 }
 
 export const BASIC = new Set(["text", "integer", "longInteger", "decimal", "currency", "boolean", "date", "time", "dateTime", "email", "phoneNumber"]);
