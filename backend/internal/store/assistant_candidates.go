@@ -27,7 +27,7 @@ func (r *Repo) SaveAssistantCandidate(ctx context.Context, c *domain.AssistantCa
 	if err := r.q(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "account_id"}, {Name: "project_id"}, {Name: "digest"}},
 		DoUpdates: clause.AssignmentColumns([]string{
-			"operation_id", "base_revision", "status", "diagnostics", "trace_id", "updated_at", "expires_at",
+			"operation_id", "conversation_id", "approval_revision", "contract_digest", "catalog_version", "task_id", "base_revision", "status", "diagnostics", "trace_id", "updated_at", "expires_at",
 		}),
 	}).Create(c).Error; err != nil {
 		return err
@@ -53,6 +53,19 @@ func (r *Repo) LatestAssistantCandidate(ctx context.Context, accountID, projectI
 		Where("account_id = ? AND project_id = ? AND expires_at > ?", accountID, projectID, time.Now().UTC()).
 		Order("updated_at DESC, id DESC").
 		First(&c).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrCandidateNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// AssistantCandidateByID returns exactly one retained candidate of the account for the project.
+func (r *Repo) AssistantCandidateByID(ctx context.Context, accountID, projectID, id string) (*domain.AssistantCandidate, error) {
+	var c domain.AssistantCandidate
+	err := r.q(ctx).Where("id = ? AND account_id = ? AND project_id = ? AND expires_at > ?", id, accountID, projectID, time.Now().UTC()).First(&c).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrCandidateNotFound
 	}

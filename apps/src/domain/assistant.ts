@@ -145,6 +145,8 @@ export interface Spec {
   approval_blocker?: string | null;
   harness?: {
     terminalState?: string;
+    contractDigest?: string | null;
+    catalogVersion?: string | null;
     contractStale?: boolean;
     blockers?: string[];
     contract?: {

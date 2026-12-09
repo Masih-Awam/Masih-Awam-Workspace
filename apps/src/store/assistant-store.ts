@@ -17,7 +17,7 @@ import {
 } from "@/domain/assistant";
 import { useProjectsStore } from "@/store/projects-store";
 import { restoreLedgerState } from "./assistant-candidate";
-import { approvedActionsOf, approvedRoutesOf } from "./assistant-scope";
+import { approvedActionsOf, approvedRoutesOf, candidateScopeOf } from "./assistant-scope";
 import { collectReferenceProjectIds, createOperationTrace, formatCausalError } from "./assistant-trace";
 import {
   applyGeneratedScreens,
@@ -246,7 +246,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                     resumedShouldHold = true;
                     resumedDoneMessage = event.message;
                     resumedDoneSpec = event.spec;
-                    pendingResumeApply = applyGeneratedScreens(generated, get().project, shell);
+                    pendingResumeApply = applyGeneratedScreens(generated, get().project, shell, { scope: candidateScopeOf(get().spec, get().activeId) });
                   }
                   set((s) => ({
                     messages:
@@ -341,7 +341,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 generated.some((g) => !existingRoutes.has(g.route.toLowerCase())) ||
                 Boolean(shell && !bound.uiuxShell?.trim());
               if (missing) {
-                const applied = await applyGeneratedScreens(generated, project, shell);
+                const applied = await applyGeneratedScreens(generated, project, shell, { scope: candidateScopeOf(get().spec, get().activeId) });
                 if (applied.requiresApproval && applied.candidateHash) {
                   set({ pendingApproval: toPendingApproval(generated, project, shell, applied), error: null });
                 } else if (applied.error) {
@@ -530,7 +530,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                     set({ error: "Select or create a project first so the assistant can save changes." });
                   } else {
                     appliedAny = true;
-                    pendingApply = applyGeneratedScreens(generated, get().project, shell);
+                    pendingApply = applyGeneratedScreens(generated, get().project, shell, { scope: candidateScopeOf(get().spec, get().activeId) });
                   }
                 }
                 const shouldHoldForVerify =
@@ -688,7 +688,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         set({ error: "Select a UI/UX project before applying screens." });
         return;
       }
-      const res = await applyGeneratedScreens(screens, target, uiuxShell);
+      const res = await applyGeneratedScreens(screens, target, uiuxShell, { scope: candidateScopeOf(get().spec, get().activeId) });
       if (res.requiresApproval && res.candidateHash) {
         set({ pendingApproval: toPendingApproval(screens, target, uiuxShell, res), error: null });
         return;

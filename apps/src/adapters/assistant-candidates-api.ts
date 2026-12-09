@@ -6,6 +6,11 @@ const JSON_HEADERS = { "Content-Type": "application/json" };
 export interface RetainedCandidate {
   id: string;
   operation_id?: string;
+  conversation_id?: string;
+  approval_revision?: number;
+  contract_digest?: string;
+  catalog_version?: string;
+  task_id?: string;
   /** Server-computed revision of the saved project the candidate was staged against. */
   base_revision: string;
   digest: string;
@@ -19,7 +24,14 @@ export interface RetainedCandidate {
 }
 
 export interface CandidateRequest {
+  /** The server revision the candidate was staged against; the server refuses it when the saved project moved on. */
+  expected_base_revision?: string;
   operation_id?: string;
+  conversation_id?: string;
+  approval_revision?: number;
+  contract_digest?: string;
+  catalog_version?: string;
+  task_id?: string;
   status: "rejected" | "staged";
   payload: string;
   diagnostics: string[];
@@ -46,10 +58,17 @@ async function failure(response: Response): Promise<CandidateApiError> {
 
 const base = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/assistant-candidate`;
 
-export async function putCandidate(projectId: string, body: CandidateRequest): Promise<{ digest: string; base_revision: string }> {
+export async function putCandidate(projectId: string, body: CandidateRequest): Promise<{ id: string; digest: string; base_revision: string }> {
   const response = await fetch(base(projectId), { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify(body) });
   if (!response.ok) throw await failure(response);
-  return (await response.json()) as { digest: string; base_revision: string };
+  return (await response.json()) as { id: string; digest: string; base_revision: string };
+}
+
+/** The server's current revision of the saved project: what a candidate must quote when it is retained. */
+export async function getProjectRevision(projectId: string): Promise<string> {
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/revision`, { cache: "no-store" });
+  if (!response.ok) throw await failure(response);
+  return ((await response.json()) as { revision: string }).revision;
 }
 
 /** The newest retained candidate, or null when none is retained. Any other failure is thrown. */
@@ -61,7 +80,8 @@ export async function getCandidate(projectId: string): Promise<RetainedCandidate
   throw err;
 }
 
-export async function deleteCandidate(projectId: string, id: string): Promise<void> {
-  const response = await fetch(`${base(projectId)}/${encodeURIComponent(id)}`, { method: "DELETE", headers: JSON_HEADERS });
+/** Deletes exactly one candidate. With a digest, the server refuses (409) when the stored candidate is a different one. */
+export async function deleteCandidate(projectId: string, id: string, digest?: string): Promise<void> {
+  const response = await fetch(`${base(projectId)}/${encodeURIComponent(id)}`, { method: "DELETE", headers: { ...JSON_HEADERS, ...(digest ? { "If-Match": digest } : {}) } });
   if (!response.ok && response.status !== 404) throw await failure(response);
 }

@@ -113,3 +113,58 @@ func TestCandidateRejectsInvalidInput(t *testing.T) {
 		t.Errorf("unknown project: %d, want 404", st)
 	}
 }
+
+func TestCandidateConcurrencyIdentityAndExactDelete(t *testing.T) {
+	e := newEnv(t, httpapi.Options{})
+	e.signedIn()
+	if st, body := candidateReq(e, "POST", "/api/projects", strings.Replace(candidateProject, "%s", "", 1)); st != 201 {
+		t.Fatalf("create project: %d %v", st, body)
+	}
+	path := "/api/projects/fe-cand/assistant-candidate"
+
+	st, rev := candidateReq(e, "GET", "/api/projects/fe-cand/revision", "")
+	if st != 200 || rev["revision"] == "" {
+		t.Fatalf("revision: %d %v", st, rev)
+	}
+	// A stale expectation is refused (server-side CAS), never silently bound to the current revision.
+	st, stale := candidateReq(e, "PUT", path, `{"status":"rejected","expected_base_revision":"rev-0000000000000000","payload":"{\"a\":1}","diagnostics":[]}`)
+	if st != 409 || stale["code"] != "stale_revision" {
+		t.Fatalf("stale expectation: %d %v", st, stale)
+	}
+
+	first := `{"status":"rejected","expected_base_revision":"` + rev["revision"].(string) + `","operation_id":"op-1","conversation_id":"c-1","approval_revision":2,"contract_digest":"cd-1","catalog_version":"2.0","task_id":"R1","payload":"{\"first\":1}","diagnostics":["d1"]}`
+	st, a := candidateReq(e, "PUT", path, first)
+	if st != 200 || a["id"] == "" {
+		t.Fatalf("first put: %d %v", st, a)
+	}
+	st, b := candidateReq(e, "PUT", path, strings.Replace(strings.Replace(first, `{\"first\":1}`, `{\"second\":2}`, 1), "op-1", "op-2", 1))
+	if st != 200 || b["id"] == a["id"] {
+		t.Fatalf("second put: %d %v", st, b)
+	}
+
+	// The identity is stored and returned, and an exact candidate can be read by id.
+	st, got := candidateReq(e, "GET", path+"?id="+a["id"].(string), "")
+	if st != 200 || got["id"] != a["id"] || got["operation_id"] != "op-1" || got["contract_digest"] != "cd-1" || got["approval_revision"].(float64) != 2 || got["task_id"] != "R1" {
+		t.Fatalf("get by id: %d %v", st, got)
+	}
+
+	// Deleting with the wrong digest never deletes: an older operation cannot remove a newer candidate.
+	r := e.apiCall("DELETE", path+"/"+b["id"].(string), "", map[string]string{"Origin": issuer, "Content-Type": "application/json", "If-Match": a["digest"].(string)})
+	if r.StatusCode != 409 {
+		t.Fatalf("delete with another candidate's digest: %d, want 409", r.StatusCode)
+	}
+	if st, still := candidateReq(e, "GET", path+"?id="+b["id"].(string), ""); st != 200 || still["id"] != b["id"] {
+		t.Fatalf("newer candidate must survive: %d %v", st, still)
+	}
+	// Deleting the exact candidate leaves the other one.
+	r = e.apiCall("DELETE", path+"/"+a["id"].(string), "", map[string]string{"Origin": issuer, "Content-Type": "application/json", "If-Match": a["digest"].(string)})
+	if r.StatusCode != 204 {
+		t.Fatalf("exact delete: %d, want 204", r.StatusCode)
+	}
+	if st, _ := candidateReq(e, "GET", path+"?id="+a["id"].(string), ""); st != 404 {
+		t.Fatalf("deleted candidate: %d, want 404", st)
+	}
+	if st, other := candidateReq(e, "GET", path+"?id="+b["id"].(string), ""); st != 200 || other["operation_id"] != "op-2" {
+		t.Fatalf("the other candidate must remain: %d %v", st, other)
+	}
+}

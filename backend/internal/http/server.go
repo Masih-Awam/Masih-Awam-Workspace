@@ -217,6 +217,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Delete("/api/projects/:project/query/history", s.sameOriginJSON, s.clearQueryHistory)
 	app.Put("/api/projects/:project/assistant-candidate", s.sameOriginJSON, s.putCandidate)
 	app.Get("/api/projects/:project/assistant-candidate", s.getCandidate)
+	app.Get("/api/projects/:project/revision", s.projectRevisionHandler)
 	app.Delete("/api/projects/:project/assistant-candidate/:id", s.sameOriginJSON, s.deleteCandidate)
 	// The Masih Awam assistant: each user links their own Masih Awam account; chat goes through this server.
 	app.Get("/api/ai/status", s.aiStatus)

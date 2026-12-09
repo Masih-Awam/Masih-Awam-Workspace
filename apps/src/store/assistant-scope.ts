@@ -1,6 +1,7 @@
 import type { ScreenElement, TestSuiteElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import type { Spec } from "@/domain/assistant";
+import type { CandidateScope } from "./assistant-candidate";
 
 /**
  * Reconciles the saved project against the approved contract's required scope. A project that merely passes its own
@@ -63,4 +64,15 @@ export function approvedActionScopeIssues(project: Project, approvedActions: str
   });
   if (untested.length > 0) issues.push(`[Coverage error] Required action(s) have no logic test suite: ${untested.join(", ")}.`);
   return issues;
+}
+
+/** The identity of the approved work a candidate belongs to: a candidate is only merged into the same conversation, approval and contract. */
+export function candidateScopeOf(spec: Spec | null, conversationId: string | null): CandidateScope {
+  const h = spec?.harness;
+  return {
+    conversationId,
+    ...(h?.contract?.approvalRevision ? { approvalRevision: h.contract.approvalRevision } : {}),
+    ...(h?.contractDigest ? { contractDigest: h.contractDigest } : {}),
+    ...(h?.catalogVersion ? { catalogVersion: h.catalogVersion } : {}),
+  };
 }

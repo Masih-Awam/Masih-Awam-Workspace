@@ -23,7 +23,7 @@ import { widgetsFromHtml } from "@/domain/html-to-widgets";
 import type { AssetElement, ModelElement, ScreenElement, TestSuiteElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { approvedActionScopeIssues, approvedRouteScopeIssues } from "./assistant-scope";
-import { discardRetainedCandidate, loadRetainedModel, retainRejectedCandidate } from "./assistant-candidate";
+import { discardExactCandidate, loadRetainedModel, retainRejectedCandidate, serverRevisionOf, type CandidateRef, type CandidateScope } from "./assistant-candidate";
 import { compileBackendModel, type BackendModelSpec } from "@/domain/backend-model";
 import {
   computeCandidateHash,
@@ -187,6 +187,8 @@ export interface PendingFrontendAssetPlan {
   model: Parameters<typeof compileFrontendModel>[0];
   prototypeWidgets: Map<string, Widget[]>;
   collector: ReturnType<typeof createPendingAssetCollector>;
+  /** The exact retained candidate merged into this model; only it is resolved after the commit. */
+  retained?: CandidateRef;
 }
 
 export interface StagedCompiledPayload {
@@ -414,7 +416,7 @@ export async function applyGeneratedScreens(
   screens: readonly ParsedScreen[],
   currentProject: SelectedProject | null,
   uiuxShell?: string | null,
-  options?: { approveSecurityDiff?: boolean; expectedCandidateHash?: string },
+  options?: { approveSecurityDiff?: boolean; expectedCandidateHash?: string; scope?: CandidateScope },
 ): Promise<{
   projectId: string | null;
   error?: string;
@@ -507,8 +509,11 @@ export async function applyGeneratedScreens(
   } else {
     const entry = screens.find((s) => s.model);
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
-    const retained = await loadRetainedModel(bound.id);
+    const revision = await serverRevisionOf(bound.id);
+    if ("error" in revision) return { projectId: null, error: revision.error };
+    const retained = await loadRetainedModel(bound.id, options?.scope);
     if (retained.kind === "stale") return { projectId: null, error: retained.reason, staleCandidate: true };
+    if (retained.kind === "unrelated") return { projectId: null, error: retained.reason, staleCandidate: true };
     if (retained.kind === "unavailable") return { projectId: null, error: retained.reason };
     const candidateModel = retained.kind === "model" ? mergeModels(retained.model, entry.model) : entry.model;
     const guard = validateAiModelBeforeApply("frontend", { id: bound.id, kind: bound.kind, existingProject: bound }, candidateModel);
@@ -551,7 +556,7 @@ export async function applyGeneratedScreens(
       ...(pendingPreviewAssets.length > 0 ? { prototypeAssets: pendingPreviewAssets } : {}),
     });
     if (preStaged.problems.length > 0) {
-      const retainError = await retainRejectedCandidate(bound.id, candidateModel, preStaged.problems);
+      const retainError = await retainRejectedCandidate(bound.id, candidateModel, preStaged.problems, undefined, options?.scope, revision.revision);
       return {
         projectId: null,
         problems: preStaged.problems,
@@ -566,6 +571,9 @@ export async function applyGeneratedScreens(
         bound.id,
         candidateModel,
         validationErrors.map((i) => i.message),
+        undefined,
+        options?.scope,
+        revision.revision,
       );
       return {
         projectId: null,
@@ -640,6 +648,7 @@ export async function applyGeneratedScreens(
       model: candidateModel,
       prototypeWidgets,
       collector,
+      ...(retained.kind === "model" ? { retained: retained.ref } : {}),
     };
 
     if (guard.requiresApproval && !options?.approveSecurityDiff) {
@@ -732,8 +741,10 @@ async function finalizeAndCommitFrontend(
   }
   // Durable commit confirmed: only now is the retained candidate resolved. A failed discard leaves a candidate that the
   // server reports as stale (the saved revision moved), which then requires an explicit discard rather than a replay.
-  const discardError = await discardRetainedCandidate(bound.id);
-  if (discardError) console.error(`[assistant] ${discardError}`);
+  if (assetPlan.retained) {
+    const discardError = await discardExactCandidate(bound.id, assetPlan.retained);
+    if (discardError) console.error(`[assistant] ${discardError}`);
+  }
   return { projectId: bound.id, problems: finalCompiled.problems };
 }
 

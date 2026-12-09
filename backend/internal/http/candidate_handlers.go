@@ -22,6 +22,7 @@ import (
 type CandidateStore interface {
 	SaveAssistantCandidate(ctx context.Context, c *domain.AssistantCandidate) error
 	LatestAssistantCandidate(ctx context.Context, accountID, projectID string) (*domain.AssistantCandidate, error)
+	AssistantCandidateByID(ctx context.Context, accountID, projectID, id string) (*domain.AssistantCandidate, error)
 	DeleteAssistantCandidate(ctx context.Context, accountID, projectID, id string) error
 }
 
@@ -32,22 +33,35 @@ func projectRevision(data string) string {
 }
 
 type candidateBody struct {
-	OperationID string   `json:"operation_id"`
-	Status      string   `json:"status"`
-	Payload     string   `json:"payload"`
-	Diagnostics []string `json:"diagnostics"`
-	TraceID     string   `json:"trace_id"`
+	// ExpectedBaseRevision is the server revision the client staged against (from GET .../revision). When the saved project
+	// moved since, the candidate is refused instead of being silently bound to a different revision.
+	ExpectedBaseRevision string   `json:"expected_base_revision"`
+	ConversationID       string   `json:"conversation_id"`
+	ApprovalRevision     int      `json:"approval_revision"`
+	ContractDigest       string   `json:"contract_digest"`
+	CatalogVersion       string   `json:"catalog_version"`
+	TaskID               string   `json:"task_id"`
+	OperationID          string   `json:"operation_id"`
+	Status               string   `json:"status"`
+	Payload              string   `json:"payload"`
+	Diagnostics          []string `json:"diagnostics"`
+	TraceID              string   `json:"trace_id"`
 }
 
 type candidateDTO struct {
-	ID           string   `json:"id"`
-	OperationID  string   `json:"operation_id,omitempty"`
-	BaseRevision string   `json:"base_revision"`
-	Digest       string   `json:"digest"`
-	Status       string   `json:"status"`
-	Payload      string   `json:"payload"`
-	Diagnostics  []string `json:"diagnostics"`
-	TraceID      string   `json:"trace_id,omitempty"`
+	ID               string   `json:"id"`
+	ConversationID   string   `json:"conversation_id,omitempty"`
+	ApprovalRevision int      `json:"approval_revision,omitempty"`
+	ContractDigest   string   `json:"contract_digest,omitempty"`
+	CatalogVersion   string   `json:"catalog_version,omitempty"`
+	TaskID           string   `json:"task_id,omitempty"`
+	OperationID      string   `json:"operation_id,omitempty"`
+	BaseRevision     string   `json:"base_revision"`
+	Digest           string   `json:"digest"`
+	Status           string   `json:"status"`
+	Payload          string   `json:"payload"`
+	Diagnostics      []string `json:"diagnostics"`
+	TraceID          string   `json:"trace_id,omitempty"`
 	// Stale is true when the saved project changed after the candidate was staged; the client must stop instead of
 	// silently replaying it.
 	Stale           bool   `json:"stale"`
@@ -97,25 +111,35 @@ func (s *server) putCandidate(c *fiber.Ctx) error {
 	if err != nil || len(diag) > domain.MaxCandidateDiagnosticsBytes {
 		return writeProblem(c, fiber.StatusUnprocessableEntity, "invalid_diagnostics", "diagnostics exceed the size limit.")
 	}
+	current := projectRevision(p.Data)
+	if body.ExpectedBaseRevision != "" && body.ExpectedBaseRevision != current {
+		slog.Warn("candidate.stale_revision", append(traceLogFields(c), "event", "candidate.stale_revision", "project_id", projectID, "expected", body.ExpectedBaseRevision, "current", current)...)
+		return writeProblem(c, fiber.StatusConflict, "stale_revision", "The saved project changed after this candidate was staged; it was not retained against a different revision.")
+	}
 	sum := sha256.Sum256([]byte(body.Payload))
 	cand := &domain.AssistantCandidate{
-		ID:           uuid.NewString(),
-		AccountID:    user.ID,
-		ProjectID:    projectID,
-		OperationID:  truncateUTF8(body.OperationID, 64),
-		BaseRevision: projectRevision(p.Data),
-		Digest:       hex.EncodeToString(sum[:]),
-		Status:       body.Status,
-		Payload:      body.Payload,
-		Diagnostics:  string(diag),
-		TraceID:      truncateUTF8(body.TraceID, 32),
+		ID:               uuid.NewString(),
+		AccountID:        user.ID,
+		ProjectID:        projectID,
+		OperationID:      truncateUTF8(body.OperationID, 64),
+		ConversationID:   truncateUTF8(body.ConversationID, 64),
+		ApprovalRevision: body.ApprovalRevision,
+		ContractDigest:   truncateUTF8(body.ContractDigest, 64),
+		CatalogVersion:   truncateUTF8(body.CatalogVersion, 32),
+		TaskID:           truncateUTF8(body.TaskID, 64),
+		BaseRevision:     current,
+		Digest:           hex.EncodeToString(sum[:]),
+		Status:           body.Status,
+		Payload:          body.Payload,
+		Diagnostics:      string(diag),
+		TraceID:          truncateUTF8(body.TraceID, 32),
 	}
 	if err := s.opt.Candidates.SaveAssistantCandidate(c.UserContext(), cand); err != nil {
-		slog.Error("candidate.save_failed", "event", "candidate.save_failed", "project_id", projectID, "err", err)
+		slog.Error("candidate.save_failed", append(traceLogFields(c), "event", "candidate.save_failed", "project_id", projectID, "err", err)...)
 		return writeProblem(c, fiber.StatusInternalServerError, "candidate_save_failed", "The candidate could not be retained.")
 	}
-	slog.Info("candidate.saved", "event", "candidate.saved", "project_id", projectID, "digest", cand.Digest, "base_revision", cand.BaseRevision, "status", cand.Status, "bytes", len(cand.Payload))
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{"digest": cand.Digest, "base_revision": cand.BaseRevision, "status": cand.Status})
+	slog.Info("candidate.saved", append(traceLogFields(c), "event", "candidate.saved", "project_id", projectID, "candidate_id", cand.ID, "operation_id", cand.OperationID, "digest", cand.Digest, "base_revision", cand.BaseRevision, "status", cand.Status, "bytes", len(cand.Payload))...)
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{"id": cand.ID, "digest": cand.Digest, "base_revision": cand.BaseRevision, "status": cand.Status})
 }
 
 // getCandidate returns the newest retained candidate and whether the saved project moved on since it was staged.
@@ -124,7 +148,12 @@ func (s *server) getCandidate(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	cand, err := s.opt.Candidates.LatestAssistantCandidate(c.UserContext(), user.ID, projectID)
+	var cand *domain.AssistantCandidate
+	if id := c.Query("id"); id != "" {
+		cand, err = s.opt.Candidates.AssistantCandidateByID(c.UserContext(), user.ID, projectID, id)
+	} else {
+		cand, err = s.opt.Candidates.LatestAssistantCandidate(c.UserContext(), user.ID, projectID)
+	}
 	if errors.Is(err, store.ErrCandidateNotFound) {
 		return writeProblem(c, fiber.StatusNotFound, "candidate_not_found", "No retained candidate exists for this project.")
 	}
@@ -138,7 +167,8 @@ func (s *server) getCandidate(c *fiber.Ctx) error {
 	}
 	cur := projectRevision(p.Data)
 	return c.JSON(candidateDTO{
-		ID: cand.ID, OperationID: cand.OperationID, BaseRevision: cand.BaseRevision, Digest: cand.Digest,
+		ID: cand.ID, ConversationID: cand.ConversationID, ApprovalRevision: cand.ApprovalRevision, ContractDigest: cand.ContractDigest,
+		CatalogVersion: cand.CatalogVersion, TaskID: cand.TaskID, OperationID: cand.OperationID, BaseRevision: cand.BaseRevision, Digest: cand.Digest,
 		Status: cand.Status, Payload: cand.Payload, Diagnostics: diag, TraceID: cand.TraceID,
 		Stale: cand.BaseRevision != cur, CurrentRevision: cur,
 	})
@@ -150,13 +180,36 @@ func (s *server) deleteCandidate(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
+	// Exact identity: when the caller names the digest it committed, a candidate with another digest is never deleted.
+	if want := strings.Trim(c.Get("If-Match"), `" `); want != "" {
+		found, err := s.opt.Candidates.AssistantCandidateByID(c.UserContext(), user.ID, projectID, c.Params("id"))
+		if errors.Is(err, store.ErrCandidateNotFound) {
+			return writeProblem(c, fiber.StatusNotFound, "candidate_not_found", "No such retained candidate.")
+		}
+		if err != nil {
+			return err
+		}
+		if found.Digest != want {
+			return writeProblem(c, fiber.StatusConflict, "candidate_changed", "The retained candidate is not the one that was committed; it was not deleted.")
+		}
+	}
 	if err := s.opt.Candidates.DeleteAssistantCandidate(c.UserContext(), user.ID, projectID, c.Params("id")); err != nil {
 		if errors.Is(err, store.ErrCandidateNotFound) {
 			return writeProblem(c, fiber.StatusNotFound, "candidate_not_found", "No such retained candidate.")
 		}
 		return err
 	}
+	slog.Info("candidate.deleted", append(traceLogFields(c), "event", "candidate.deleted", "project_id", projectID, "candidate_id", c.Params("id"))...)
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// projectRevisionHandler returns the server revision a client must quote when it retains a candidate.
+func (s *server) projectRevisionHandler(c *fiber.Ctx) error {
+	_, _, p, ok, err := s.requireCandidates(c)
+	if !ok {
+		return err
+	}
+	return c.JSON(fiber.Map{"revision": projectRevision(p.Data)})
 }
 
 // retainedSymbols returns the variable, action and block names a retained candidate payload declares.
