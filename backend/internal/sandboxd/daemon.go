@@ -304,8 +304,12 @@ func (d *Daemon) listToolchains(w http.ResponseWriter, _ *http.Request) {
 
 func (d *Daemon) readiness(w http.ResponseWriter, r *http.Request) {
 	items := []toolchain.Item{}
+	var toolchainsErr string
 	if d.toolchains != nil {
-		if listed, err := d.toolchains.List(); err == nil {
+		listed, err := d.toolchains.List()
+		if err != nil {
+			toolchainsErr = err.Error()
+		} else {
 			items = listed
 		}
 	}
@@ -316,12 +320,24 @@ func (d *Daemon) readiness(w http.ResponseWriter, r *http.Request) {
 		runnerReady = d.runner.Health(ctx)
 		cancel()
 	}
+	ready := runnerReady && toolchainsErr == ""
+	execReady := false
+	if ready {
+		for _, item := range items {
+			if item.Installed != "" {
+				execReady = true
+				break
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, toolchain.ReadinessStatus{
 		Live:             true,
 		Authenticated:    true,
 		RunnerConfigured: runnerCfg,
 		RunnerReady:      runnerReady,
-		Ready:            runnerReady,
+		Ready:            ready,
+		ExecutionReady:   execReady,
+		ToolchainsError:  toolchainsErr,
 		Toolchains:       items,
 	})
 }

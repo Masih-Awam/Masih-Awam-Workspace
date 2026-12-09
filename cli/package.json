@@ -8,11 +8,13 @@
     "mawam": "./bin/mawam.mjs"
   },
   "files": [
-    "bin/"
+    "bin/",
+    "assets/"
   ],
   "os": [
     "linux",
-    "darwin"
+    "darwin",
+    "win32"
   ],
   "cpu": [
     "x64",

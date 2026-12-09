@@ -1,29 +1,88 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { buildComposeArgs, composeFilesFor, main, parseArgs } from "../bin/mawam.mjs";
+import {
+  BUNDLED_ASSETS_DIR,
+  buildComposeArgs,
+  composeFilesFor,
+  main,
+  parseArgs,
+  resolveDeployment,
+} from "../bin/mawam.mjs";
 
 test("parseArgs parses commands and options accurately", () => {
-  const parsed = parseArgs(["start", "--with-nexus", "--dir", "/tmp/ws", "--bind-host", "0.0.0.0"]);
+  const parsed = parseArgs(["start", "--with-nexus", "--dir", "/tmp/ws", "--bind-host", "0.0.0.0", "--build"]);
   assert.equal(parsed.command, "start");
   assert.equal(parsed.flags.withNexus, true);
+  assert.equal(parsed.flags.explicitDir, true);
+  assert.equal(parsed.flags.build, true);
   assert.equal(parsed.flags.dir, path.resolve("/tmp/ws"));
   assert.equal(parsed.flags.bindHost, "0.0.0.0");
 });
 
-test("composeFilesFor and buildComposeArgs preserve overlays without -v", () => {
+test("resolveDeployment falls back to bundled assets when cwd has no compose.yaml", () => {
+  const emptyDir = mkdtempSync(path.join(os.tmpdir(), "mawam-cli-empty-"));
+  try {
+    const dep = resolveDeployment(emptyDir, true, false);
+    assert.equal(dep.source, "bundled");
+    assert.equal(dep.files.length, 2);
+    assert.equal(dep.files[0], path.join(BUNDLED_ASSETS_DIR, "compose.yaml"));
+    assert.equal(dep.files[1], path.join(BUNDLED_ASSETS_DIR, "compose.nexus.yaml"));
+  } finally {
+    rmSync(emptyDir, { recursive: true, force: true });
+  }
+});
+
+test("composeFilesFor and buildComposeArgs preserve overlays, stable project name, and zero -v", () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-cli-unit-"));
   try {
     writeFileSync(path.join(tmp, "compose.yaml"), "services: {}\n");
     writeFileSync(path.join(tmp, "compose.nexus.yaml"), "services: {}\n");
-    const files = composeFilesFor(tmp, true);
+    const files = composeFilesFor(tmp, true, true);
     assert.equal(files.length, 2);
-    const args = buildComposeArgs(files, ["stop"]);
-    assert.deepEqual(args, ["compose", "-f", files[0], "-f", files[1], "stop"]);
+    const args = buildComposeArgs(files, ["pull"], tmp);
+    assert.deepEqual(args, [
+      "compose",
+      "-p",
+      "masih-awam-workspace",
+      "--project-directory",
+      tmp,
+      "-f",
+      files[0],
+      "-f",
+      files[1],
+      "pull",
+    ]);
+    assert.equal(args.includes("-v"), false);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("doctor returns non-zero exit code when Studio is unreachable", async () => {
+  const prevStudioUrl = process.env.MAWAM_STUDIO_URL;
+  process.env.MAWAM_STUDIO_URL = "http://127.0.0.1:19999";
+  try {
+    const exitCode = await main(["doctor"]);
+    assert.equal(exitCode, 1);
+  } finally {
+    if (prevStudioUrl === undefined) delete process.env.MAWAM_STUDIO_URL;
+    else process.env.MAWAM_STUDIO_URL = prevStudioUrl;
+  }
+});
+
+test("symlinked executable runs from an unrelated empty directory", () => {
+  const emptyDir = mkdtempSync(path.join(os.tmpdir(), "mawam-cli-symlink-"));
+  const linkPath = path.join(emptyDir, "mawam");
+  try {
+    symlinkSync(path.resolve(BUNDLED_ASSETS_DIR, "..", "bin", "mawam.mjs"), linkPath);
+    const versionOut = execFileSync(linkPath, ["--version"], { cwd: emptyDir, encoding: "utf8" }).trim();
+    assert.equal(versionOut, "0.1.0");
+  } finally {
+    rmSync(emptyDir, { recursive: true, force: true });
   }
 });
 

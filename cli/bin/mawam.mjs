@@ -1,23 +1,43 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const VERSION = "0.1.0";
+const PROJECT_NAME = "masih-awam-workspace";
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+export const BUNDLED_ASSETS_DIR = path.resolve(__dirname, "..", "assets");
+
+export function managedStateDir() {
+  return process.env.MAWAM_HOME ? path.resolve(process.env.MAWAM_HOME) : path.join(os.homedir(), ".masih-awam");
+}
 
 export function parseArgs(argv) {
   const args = [...argv];
-  const flags = { help: false, version: false, withNexus: false, dir: process.cwd(), bindHost: "", tail: "100" };
+  const flags = {
+    help: false,
+    version: false,
+    withNexus: false,
+    build: false,
+    explicitDir: false,
+    dir: process.cwd(),
+    bindHost: "",
+    tail: "100",
+  };
   const positional = [];
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
     if (a === "-h" || a === "--help") flags.help = true;
     else if (a === "-v" || a === "--version") flags.version = true;
     else if (a === "--with-nexus") flags.withNexus = true;
+    else if (a === "--build") flags.build = true;
     else if (a === "--dir" && i + 1 < args.length) {
       flags.dir = path.resolve(args[i + 1]);
+      flags.explicitDir = true;
       i += 1;
     } else if (a === "--bind-host" && i + 1 < args.length) {
       flags.bindHost = args[i + 1];
@@ -32,9 +52,10 @@ export function parseArgs(argv) {
   return { command: positional[0] ?? "help", target: positional[1], flags };
 }
 
-export function composeFilesFor(dir, withNexus) {
+function resolveAssetsInDir(dir, withNexus) {
   const base = path.join(dir, "compose.yaml");
-  const files = existsSync(base) ? [base] : [];
+  if (!existsSync(base)) return [];
+  const files = [base];
   if (withNexus) {
     const nexusOverlay = path.join(dir, "compose.nexus.yaml");
     if (existsSync(nexusOverlay)) files.push(nexusOverlay);
@@ -42,8 +63,22 @@ export function composeFilesFor(dir, withNexus) {
   return files;
 }
 
-export function buildComposeArgs(files, subArgs) {
-  const out = ["compose"];
+export function resolveDeployment(dir, withNexus, explicitDir = false, assetsDir = BUNDLED_ASSETS_DIR) {
+  const localFiles = resolveAssetsInDir(dir, withNexus);
+  if (explicitDir || localFiles.length > 0) {
+    return { files: localFiles, source: "local", projectDir: dir };
+  }
+  const bundledFiles = resolveAssetsInDir(assetsDir, withNexus);
+  return { files: bundledFiles, source: "bundled", projectDir: managedStateDir() };
+}
+
+export function composeFilesFor(dir, withNexus, explicitDir = false, assetsDir = BUNDLED_ASSETS_DIR) {
+  return resolveDeployment(dir, withNexus, explicitDir, assetsDir).files;
+}
+
+export function buildComposeArgs(files, subArgs, projectDir = "") {
+  const out = ["compose", "-p", PROJECT_NAME];
+  if (projectDir) out.push("--project-directory", projectDir);
   for (const f of files) out.push("-f", f);
   return [...out, ...subArgs];
 }
@@ -68,7 +103,15 @@ function probeDocker() {
   };
 }
 
-async function checkHealthz(url = "http://127.0.0.1:8787/healthz") {
+function studioBaseUrl() {
+  return (process.env.MAWAM_STUDIO_URL ?? "http://127.0.0.1:8787").replace(/\/+$/, "");
+}
+
+function nexusBaseUrl() {
+  return (process.env.MAWAM_NEXUS_URL ?? "http://127.0.0.1:8790").replace(/\/+$/, "");
+}
+
+async function checkHealthz(url = `${studioBaseUrl()}/healthz`) {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
     return res.ok;
@@ -77,7 +120,7 @@ async function checkHealthz(url = "http://127.0.0.1:8787/healthz") {
   }
 }
 
-async function waitForReady(url = "http://127.0.0.1:8787/healthz", timeoutMs = 45000) {
+async function waitForReady(url = `${studioBaseUrl()}/healthz`, timeoutMs = 45000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await checkHealthz(url)) return true;
@@ -96,14 +139,15 @@ Commands:
   stop        Stop Workspace services without removing volumes
   restart     Restart Workspace services
   status      Show container status and Studio health
-  doctor      Verify Docker, Compose v2, Node.js, and Studio readiness
+  doctor      Verify Docker, Compose v2, Node.js, and live Studio readiness
   logs [svc]  Tail container logs (optional service: app, sandbox, runner)
-  update      Rebuild/pull images and restart preserving volumes
+  update      Pull release images and restart preserving volumes (use --build for local source)
 
 Options:
-  --dir <path>       Workspace directory containing compose.yaml (default: cwd)
-  --with-nexus       Include compose.nexus.yaml overlay when present
+  --dir <path>       Workspace directory containing compose.yaml (default: cwd or bundled deployment)
+  --with-nexus       Include compose.nexus.yaml overlay and check Nexus readiness in doctor
   --bind-host <ip>   Override APP_BIND_HOST (e.g. 0.0.0.0)
+  --build            Rebuild from local sources during update (only when using local compose)
   -v, --version      Print version
   -h, --help         Show this help
 `;
@@ -121,61 +165,108 @@ export async function main(argv = process.argv.slice(2)) {
   }
 
   const probe = probeDocker();
+  const deployment = resolveDeployment(flags.dir, flags.withNexus, flags.explicitDir);
+
   if (command === "doctor") {
     const nodeMajor = Number(process.versions.node.split(".")[0]);
-    const studioUp = await checkHealthz();
-    console.log(JSON.stringify({
+    const nodeSupported = nodeMajor >= 20;
+    const studioUrl = studioBaseUrl();
+    const nexusUrl = nexusBaseUrl();
+    const studioLive = await checkHealthz(`${studioUrl}/healthz`);
+    const nexusReachable = flags.withNexus ? await checkHealthz(`${nexusUrl}/healthz`) : null;
+    const composeFound = deployment.files.length > 0;
+    const report = {
       cliVersion: VERSION,
       platform: `${process.platform}/${process.arch}`,
-      node: process.versions.node,
-      nodeSupported: nodeMajor >= 20,
-      ...probe,
-      composeFound: composeFilesFor(flags.dir, flags.withNexus).length > 0,
-      studioHealthy: studioUp,
-    }, null, 2));
-    return probe.dockerOk && probe.composeOk && nodeMajor >= 20 ? 0 : 1;
+      prerequisites: {
+        node: process.versions.node,
+        nodeSupported,
+        ...probe,
+      },
+      deployment: {
+        composeSource: deployment.source,
+        composeFound,
+        stateDir: deployment.projectDir,
+        studioUrl,
+        studioLive,
+      },
+      nexus: {
+        checked: flags.withNexus,
+        nexusUrl: flags.withNexus ? nexusUrl : null,
+        reachable: nexusReachable,
+      },
+    };
+    console.log(JSON.stringify(report, null, 2));
+    const ok =
+      probe.dockerOk &&
+      probe.composeOk &&
+      nodeSupported &&
+      composeFound &&
+      studioLive &&
+      (!flags.withNexus || nexusReachable === true);
+    return ok ? 0 : 1;
   }
 
   if (!probe.dockerOk || !probe.composeOk) {
     console.error("Error: Docker Engine and Docker Compose v2 are required. Run `mawam doctor` for diagnostics.");
     return 1;
   }
-  const files = composeFilesFor(flags.dir, flags.withNexus);
-  if (files.length === 0) {
-    console.error(`Error: compose.yaml not found in ${flags.dir}. Pass --dir <workspace-path>.`);
+  if (deployment.files.length === 0) {
+    console.error(`Error: compose.yaml not found in ${flags.dir}. Pass --dir <workspace-path> or omit --dir to use bundled assets.`);
     return 1;
   }
+  if (deployment.source === "bundled") {
+    mkdirSync(deployment.projectDir, { recursive: true });
+  }
+
   const env = flags.bindHost ? { APP_BIND_HOST: flags.bindHost } : {};
+  const studioUrl = studioBaseUrl();
 
   switch (command) {
     case "start": {
-      const code = runDocker(buildComposeArgs(files, ["up", "-d"]), flags.dir, env);
+      const args = deployment.source === "bundled" ? ["up", "-d", "--no-build"] : ["up", "-d"];
+      const code = runDocker(buildComposeArgs(deployment.files, args, deployment.projectDir), deployment.projectDir, env);
       if (code !== 0) return code;
-      const ok = await waitForReady();
-      console.log(ok ? "Workspace Studio is ready at http://localhost:8787" : "Services started; Studio health check still warming up.");
+      const ok = await waitForReady(`${studioUrl}/healthz`);
+      console.log(ok ? `Workspace Studio is ready at ${studioUrl}` : "Services started; Studio health check still warming up.");
       return ok ? 0 : 1;
     }
     case "stop":
       // Never pass -v so persistent SQLite/project/toolchain volumes are preserved.
-      return runDocker(buildComposeArgs(files, ["stop"]), flags.dir, env);
+      return runDocker(buildComposeArgs(deployment.files, ["stop"], deployment.projectDir), deployment.projectDir, env);
     case "restart":
-      return runDocker(buildComposeArgs(files, ["restart"]), flags.dir, env);
+      return runDocker(buildComposeArgs(deployment.files, ["restart"], deployment.projectDir), deployment.projectDir, env);
     case "status": {
-      const code = runDocker(buildComposeArgs(files, ["ps"]), flags.dir, env);
-      const ok = await checkHealthz();
+      const code = runDocker(buildComposeArgs(deployment.files, ["ps"], deployment.projectDir), deployment.projectDir, env);
+      const ok = await checkHealthz(`${studioUrl}/healthz`);
       console.log(`Studio /healthz: ${ok ? "ready (200)" : "unreachable"}`);
-      return code;
+      return code === 0 && ok ? 0 : 1;
     }
     case "logs": {
       const args = ["logs", "--tail", flags.tail];
       if (target) args.push(target);
-      return runDocker(buildComposeArgs(files, args), flags.dir, env);
+      return runDocker(buildComposeArgs(deployment.files, args, deployment.projectDir), deployment.projectDir, env);
     }
     case "update": {
-      const code = runDocker(buildComposeArgs(files, ["up", "-d", "--build"]), flags.dir, env);
-      if (code !== 0) return code;
-      const ok = await waitForReady();
-      console.log(ok ? "Workspace updated and ready at http://localhost:8787" : "Workspace updated; health check warming up.");
+      if (flags.build) {
+        const buildCode = runDocker(
+          buildComposeArgs(deployment.files, ["up", "-d", "--build"], deployment.projectDir),
+          deployment.projectDir,
+          env,
+        );
+        if (buildCode !== 0) return buildCode;
+      } else {
+        const pullCode = runDocker(buildComposeArgs(deployment.files, ["pull"], deployment.projectDir), deployment.projectDir, env);
+        if (pullCode !== 0) return pullCode;
+        const upCode = runDocker(
+          buildComposeArgs(deployment.files, ["up", "-d", "--no-build"], deployment.projectDir),
+          deployment.projectDir,
+          env,
+        );
+        if (upCode !== 0) return upCode;
+      }
+      const ok = await waitForReady(`${studioUrl}/healthz`);
+      console.log(ok ? `Workspace updated and ready at ${studioUrl}` : "Workspace updated; health check warming up.");
       return ok ? 0 : 1;
     }
     default:
@@ -185,7 +276,16 @@ export async function main(argv = process.argv.slice(2)) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+function isMainEntrypoint() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(path.resolve(process.argv[1]));
+  } catch {
+    return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+  }
+}
+
+if (isMainEntrypoint()) {
   const exitCode = await main();
   process.exitCode = exitCode;
 }

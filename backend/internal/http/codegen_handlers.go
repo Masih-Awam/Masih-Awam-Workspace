@@ -58,6 +58,9 @@ func (s *server) toolchainReadiness(c *fiber.Ctx) error {
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
+	if !status.Ready {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(status)
+	}
 	return c.JSON(status)
 }
 

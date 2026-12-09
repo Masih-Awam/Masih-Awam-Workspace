@@ -1,0 +1,127 @@
+# Managed standalone deployment for Masih Awam Workspace (@masih-awam/workspace).
+# Preserves all isolation boundaries (app -> sandbox -> runner) and persistent volumes without local source build.
+name: masih-awam-workspace
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 128
+  stop_grace_period: 15s
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  app:
+    <<: *hardening
+    image: ${APP_IMAGE:-ghcr.io/masih-awam/masih-awam-workspace:latest}
+    ports:
+      - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-8787}:8787"
+    environment:
+      BIND_HOST: 0.0.0.0
+      ISSUER: ${ISSUER:-http://localhost:8787}
+      DB_DRIVER: ${DB_DRIVER:-sqlite}
+      DB_DSN: ${DB_DSN:-/data/masihawam.db}
+      PROJECTS_DIR: ${PROJECTS_DIR:-/data/workspace-projects}
+      SANDBOX_URL: http://sandbox:9000
+      SANDBOX_TOKEN_FILE: /run/sandbox/token
+    volumes:
+      - data:/data
+      - sandbox-token:/run/sandbox:ro
+    depends_on:
+      sandbox:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    networks:
+      - app_egress
+      - app_sandbox
+    mem_limit: 192m
+    cpus: 1.0
+
+  sandbox:
+    <<: *hardening
+    image: ${SANDBOX_IMAGE:-ghcr.io/masih-awam/masih-awam-sandbox:latest}
+    environment:
+      SANDBOX_ROLE: sandbox
+      SANDBOX_TOOLCHAINS_DIR: /toolchains
+      RUNNER_URL: http://runner:9001
+      RUNNER_TOKEN_FILE: /run/runner/token
+      PROJECT_DB_HOSTS: ${PROJECT_DB_HOSTS:-}
+    volumes:
+      - sandbox-state:/state
+      - sandbox-toolchains:/toolchains
+      - sandbox-data:/data
+      - sandbox-token:/run/sandbox
+      - runner-token:/run/runner
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    networks:
+      - app_sandbox
+      - sandbox_runner
+      - sandbox_egress
+    mem_limit: 512m
+    cpus: 1.0
+
+  runner:
+    <<: *hardening
+    cgroup: private
+    user: "0:65532"
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+      - FOWNER
+      - SYS_ADMIN
+      - NET_ADMIN
+    image: ${SANDBOX_IMAGE:-ghcr.io/masih-awam/masih-awam-sandbox:latest}
+    depends_on:
+      sandbox:
+        condition: service_healthy
+    environment:
+      SANDBOX_ROLE: runner
+      SANDBOX_ADDR: :9001
+      SANDBOX_TOKEN_FILE: /run/runner/token
+      SANDBOX_TOOLCHAINS_DIR: /toolchains
+      WORKLOAD_REQUIRE_UID_ISOLATION: "true"
+      WORKLOAD_REQUIRE_CGROUP_LIMITS: "true"
+      WORKLOAD_REQUIRE_NET_ISOLATION: "true"
+      WORKLOAD_ISOLATE_BUILD_NETWORK: "true"
+      APP_PORT_MIN: ${APP_PORT_MIN:-9100}
+      APP_PORT_MAX: ${APP_PORT_MAX:-9199}
+    ports:
+      - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}"
+    volumes:
+      - sandbox-toolchains:/toolchains:ro
+      - runner-token:/run/runner:ro
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    networks:
+      - sandbox_runner
+      - runner_publish
+    mem_limit: 2g
+    shm_size: 512m
+    cpus: 2.0
+
+networks:
+  app_sandbox:
+    internal: true
+  sandbox_runner:
+    internal: true
+  app_egress: {}
+  sandbox_egress: {}
+  runner_publish: {}
+
+volumes:
+  data:
+  sandbox-state:
+  sandbox-toolchains:
+  sandbox-data:
+  sandbox-token:
+  runner-token:

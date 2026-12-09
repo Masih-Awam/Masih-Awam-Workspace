@@ -226,6 +226,33 @@ func applyWorkloadIdentity(workloadKey, workDir string, cmd *exec.Cmd) (func(), 
 	return release, nil
 }
 
+// reclaimDirToRunner transfers ownership of a workload directory tree back to the runner
+// top-down using CAP_CHOWN so root without CAP_DAC_OVERRIDE can traverse 0700 directories.
+func reclaimDirToRunner(p string, uid, gid int) {
+	info, err := os.Lstat(p)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	_ = os.Chown(p, uid, gid)
+	if !info.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(p)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		reclaimDirToRunner(filepath.Join(p, entry.Name()), uid, gid)
+	}
+}
+
+func reclaimWorkloadDir(workDir string) {
+	if os.Geteuid() != 0 || workDir == "" {
+		return
+	}
+	reclaimDirToRunner(workDir, os.Getuid(), os.Getgid())
+}
+
 var (
 	runtimeFirewallMu        sync.Mutex
 	runtimeFirewallInstalled bool
@@ -355,6 +382,7 @@ func prepareIsolatedWorkloadWithCgroup(workloadKey, workDir string, cmd *exec.Cm
 				pid = cmd.Process.Pid
 			}
 			if terminateAndVerifyWorkload(pid, nil, cg) {
+				reclaimWorkloadDir(workDir)
 				releaseUID()
 			} else {
 				fmt.Fprintf(os.Stderr, "sandboxd: quarantine UID for %s; workload teardown unconfirmed\n", workloadKey)

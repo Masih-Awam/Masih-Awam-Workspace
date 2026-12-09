@@ -131,5 +131,7 @@ type ReadinessStatus struct {
 	RunnerConfigured bool   `json:"runnerConfigured"`
 	RunnerReady      bool   `json:"runnerReady"`
 	Ready            bool   `json:"ready"`
+	ExecutionReady   bool   `json:"executionReady"`
+	ToolchainsError  string `json:"toolchainsError,omitempty"`
 	Toolchains       []Item `json:"toolchains"`
 }

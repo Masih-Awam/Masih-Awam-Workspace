@@ -110,7 +110,8 @@ func (s *ToolchainStore) save(m map[string]toolchainState) error {
 		return err
 	}
 	tmp := s.statePath() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	// 0640 so the isolated runner (GID 65532, :ro mount, no DAC_OVERRIDE) can read non-secret toolchain versions.
+	if err := os.WriteFile(tmp, b, 0o640); err != nil {
 		return err
 	}
 	return os.Rename(tmp, s.statePath())
