@@ -42,6 +42,8 @@ type fakeNexus struct {
 	// lastChatHeader is the header set of the most recent chat request, to assert trace propagation.
 	lastChatHeader http.Header
 	refusing       bool
+	// truncate makes the chat stream end after a partial reply, without a terminal event.
+	truncate bool
 }
 
 func newFakeNexus(t *testing.T) *fakeNexus {
@@ -89,7 +91,14 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		f.lastChatHeader = r.Header.Clone()
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-		for _, e := range []string{`{"type":"start"}`, `{"type":"delta","text":"Hel"}`, `{"type":"delta","text":"lo"}`, `{"type":"done"}`} {
+		events := []string{`{"type":"start"}`, `{"type":"delta","text":"Hel"}`, `{"type":"delta","text":"lo"}`, `{"type":"done"}`}
+		f.mu.Lock()
+		truncate := f.truncate
+		f.mu.Unlock()
+		if truncate {
+			events = events[:2]
+		}
+		for _, e := range events {
 			_, _ = io.WriteString(w, "data: "+e+"\n\n")
 			w.(http.Flusher).Flush()
 		}

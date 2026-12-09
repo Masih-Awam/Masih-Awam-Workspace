@@ -48,7 +48,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     if (err instanceof api.AssistantError && err.code === "assistant_not_connected") {
       set((s) => ({ status: s.status ? { ...s.status, connected: false } : s.status, error: null }));
     } else {
-      set({ error: message(err) });
+      const traceId = err instanceof api.AssistantError ? err.traceId : undefined;
+      set({ error: traceId ? `${message(err)} [Trace: ${traceId}]` : message(err) });
     }
   };
 

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -339,7 +340,41 @@ func relay(c *fiber.Ctx, resp *http.Response) error {
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		c.Set("Content-Type", ct)
 	}
+	if resp.StatusCode >= 400 {
+		body = withLocalTrace(c, body)
+	}
 	return c.Status(resp.StatusCode).Send(body)
+}
+
+// withLocalTrace keeps an upstream problem body verbatim (its code and detail are the causal error) and only adds
+// the trace and request ids this Workspace knows when the upstream did not provide them. A body that is not a JSON
+// object is returned untouched.
+func withLocalTrace(c *fiber.Ctx, body []byte) []byte {
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
+		return body
+	}
+	changed := false
+	if traceID, _ := c.Locals(localTraceID).(string); traceID != "" {
+		if v, _ := obj["traceId"].(string); v == "" {
+			obj["traceId"] = traceID
+			changed = true
+		}
+	}
+	if reqID, _ := c.Locals(localRequestID).(string); reqID != "" {
+		if v, _ := obj["requestId"].(string); v == "" {
+			obj["requestId"] = reqID
+			changed = true
+		}
+	}
+	if !changed {
+		return body
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
 }
 
 func (s *server) aiConversations(c *fiber.Ctx) error {
@@ -653,13 +688,21 @@ func relaySSE(c *fiber.Ctx, resp *http.Response, cancel context.CancelFunc) erro
 	c.Set("Content-Type", "text/event-stream; charset=utf-8")
 	c.Set("Cache-Control", "no-store")
 	c.Set("X-Accel-Buffering", "no")
+	traceID, _ := c.Locals(localTraceID).(string)
 	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
 		defer cancel()
 		defer func() { _ = resp.Body.Close() }()
 		buf := make([]byte, 4096)
+		terminal := false
+		var tail []byte // the end of the previous chunk, so a marker split across reads is still seen
 		for {
 			n, readErr := resp.Body.Read(buf)
 			if n > 0 {
+				window := append(tail, buf[:n]...)
+				if hasTerminalEvent(window) {
+					terminal = true
+				}
+				tail = append(tail[:0], window[max(0, len(window)-32):]...)
 				if _, err := w.Write(buf[:n]); err != nil {
 					return
 				}
@@ -668,9 +711,32 @@ func relaySSE(c *fiber.Ctx, resp *http.Response, cancel context.CancelFunc) erro
 				}
 			}
 			if readErr != nil {
+				// EOF without a terminal event is NOT a success: tell the client explicitly, with the trace id.
+				if !terminal {
+					slog.Warn("assistant stream ended without a terminal event", "event", "sse.interrupted", "trace_id", traceID)
+					_, _ = w.WriteString(interruptedEvent(traceID))
+					_ = w.Flush()
+				}
 				return
 			}
 		}
 	})
 	return nil
+}
+
+// hasTerminalEvent reports whether the bytes contain a terminal SSE event (`done` or `error`).
+func hasTerminalEvent(b []byte) bool {
+	return bytes.Contains(b, []byte(`"type":"done"`)) || bytes.Contains(b, []byte(`"type":"error"`))
+}
+
+// interruptedEvent is the typed terminal error sent when the upstream stream ends without one. HTTP headers were
+// already sent, so the status cannot change; the event carries the same safe diagnostic semantics instead.
+func interruptedEvent(traceID string) string {
+	payload, _ := json.Marshal(map[string]any{
+		"type":    "error",
+		"code":    "upstream_stream_interrupted",
+		"detail":  "The connection to Masih Awam ended before the build reported a result. Nothing was lost: reload to see the saved state, then resume explicitly.",
+		"traceId": traceID,
+	})
+	return "data: " + string(payload) + "\n\n"
 }

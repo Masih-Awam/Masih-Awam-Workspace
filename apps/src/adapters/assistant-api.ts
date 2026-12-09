@@ -19,6 +19,8 @@ export class AssistantError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** W3C trace id of the failed request (RFC 9457 `traceId` extension), for correlation and support. */
+    readonly traceId?: string,
   ) {
     super(message);
     this.name = "AssistantError";
@@ -27,8 +29,10 @@ export class AssistantError extends Error {
 
 async function failure(response: Response): Promise<AssistantError> {
   const body: unknown = await response.json().catch(() => null);
-  const code = body && typeof body === "object" ? String((body as Record<string, unknown>).code ?? "") : "";
-  return new AssistantError(response.status, code, problemDetail(body));
+  const obj = body && typeof body === "object" ? (body as Record<string, unknown>) : null;
+  const code = obj ? String(obj.code ?? "") : "";
+  const traceId = obj && typeof obj.traceId === "string" && /^[0-9a-f]{32}$/.test(obj.traceId) ? obj.traceId : undefined;
+  return new AssistantError(response.status, code, problemDetail(body), traceId);
 }
 
 async function json<T>(path: string, init?: RequestInit): Promise<T> {

@@ -132,3 +132,13 @@ describe("Workspace trace correlation and causal error preservation", () => {
     expect(state.error).toContain("deadbeefdeadbeefdeadbeefdeadbeef");
   });
 });
+
+describe("HTTP problem trace correlation", () => {
+  it("keeps the trace id of a failed HTTP request and shows it with the original detail", async () => {
+    const { AssistantError } = await vi.importActual<typeof import("@/adapters/assistant-api")>("@/adapters/assistant-api");
+    vi.mocked(api.sendMessage).mockRejectedValueOnce(new AssistantError(502, "assistant_unavailable", "Masih Awam is not reachable right now.", "0123456789abcdef0123456789abcdef"));
+    useAssistantStore.setState({ project: { id: "proj-1", name: "Stock Opname", kind: "frontend" }, sending: false, error: null });
+    await useAssistantStore.getState().send("Resume build");
+    expect(useAssistantStore.getState().error).toBe("Masih Awam is not reachable right now. [Trace: 0123456789abcdef0123456789abcdef]");
+  });
+});
