@@ -156,7 +156,7 @@ func emitDockerCompose(proj ir.IRProject) string {
       PORT: 3000
 `)
 	if proj.RedisEnabled || len(proj.Workflows) > 0 {
-		b.WriteString(fmt.Sprintf("      REDIS_URL: redis://%s:%d\n    depends_on:\n      - redis\n\n  redis:\n    image: redis:7-alpine\n    ports:\n      - \"6379:6379\"\n", proj.RedisHost, proj.RedisPort))
+		fmt.Fprintf(&b, "      REDIS_URL: redis://%s:%d\n    depends_on:\n      - redis\n\n  redis:\n    image: redis:7-alpine\n    ports:\n      - \"6379:6379\"\n", proj.RedisHost, proj.RedisPort)
 	}
 	return b.String()
 }
@@ -204,9 +204,8 @@ func formatDatabaseURL(proj ir.IRProject, includeCredentials bool) string {
 }
 
 type infraEnvEntry struct {
-	key      string
-	value    string
-	isSecret bool
+	key   string
+	value string
 }
 
 type infraEnvGroup struct {
@@ -416,9 +415,9 @@ func emitEnvFile(proj ir.IRProject, includeValues bool) string {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		b.WriteString(fmt.Sprintf("# %s\n", g.header))
+		fmt.Fprintf(&b, "# %s\n", g.header)
 		for _, e := range g.entries {
-			b.WriteString(fmt.Sprintf("%s=%s\n", e.key, e.value))
+			fmt.Fprintf(&b, "%s=%s\n", e.key, e.value)
 		}
 	}
 
@@ -437,7 +436,7 @@ func emitEnvFile(proj ir.IRProject, includeValues bool) string {
 			if vis == ir.EnvVisibilityPublic {
 				val = ev.Value
 			}
-			b.WriteString(fmt.Sprintf("%s=%s\n", key, val))
+			fmt.Fprintf(&b, "%s=%s\n", key, val)
 		}
 	}
 	return b.String()

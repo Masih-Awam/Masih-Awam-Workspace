@@ -345,7 +345,7 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	defer os.RemoveAll(jobDir)
+	defer func() { _ = os.RemoveAll(jobDir) }()
 	if err := os.Chmod(jobDir, 0o700); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -469,7 +469,7 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "missing_rendered_video"})
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	st, err := f.Stat()
 	if err != nil {

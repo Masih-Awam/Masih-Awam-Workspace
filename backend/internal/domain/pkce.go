@@ -29,7 +29,7 @@ func ValidChallenge(c string) bool {
 	}
 	for i := 0; i < len(c); i++ {
 		b := c[i]
-		if !(isUnreserved(b) && b != '.' && b != '~') {
+		if !isUnreserved(b) || b == '.' || b == '~' {
 			return false
 		}
 	}

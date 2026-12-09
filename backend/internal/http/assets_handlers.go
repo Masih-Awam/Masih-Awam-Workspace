@@ -160,7 +160,7 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 	if filePart == nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "missing_file", "message": "Form field 'file' is required."})
 	}
-	defer filePart.Close()
+	defer func() { _ = filePart.Close() }()
 
 	partMime := strings.TrimSpace(strings.Split(filePart.Header.Get("Content-Type"), ";")[0])
 	sniffBuf := make([]byte, 512)

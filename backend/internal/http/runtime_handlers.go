@@ -171,7 +171,7 @@ func (s *server) proxyRuntime(c *fiber.Ctx) error {
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	for k, vals := range filterRuntimeResponseHeaders(resp.Header, projectID, s.opt.SecureCookies) {
 		for _, v := range vals {

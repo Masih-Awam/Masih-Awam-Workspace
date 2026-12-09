@@ -63,8 +63,8 @@ func toMigrationDTO(m domain.MigrationJournal) migrationDTO {
 		Statements:      stmts,
 		ErrorMessage:    m.ErrorMessage,
 		RolledBackBy:    m.RolledBackBy,
-		RolledBackAt: m.RolledBackAt,
-		CreatedAt:    m.CreatedAt,
+		RolledBackAt:    m.RolledBackAt,
+		CreatedAt:       m.CreatedAt,
 	}
 }
 

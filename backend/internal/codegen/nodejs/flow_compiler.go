@@ -21,7 +21,6 @@ type flowCompileCtx struct {
 	outputByID   map[string]ir.IRParam
 	localByID    map[string]ir.IRParam
 	inputByID    map[string]ir.IRParam
-	defaultRet   string
 	seq          int
 	needEval     bool
 	needTruthy   bool
@@ -54,7 +53,7 @@ func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRep
 	for _, in := range flow.Inputs {
 		tsType, _, imps := resolveParamTS(proj, filePath, "", in, usedSymbols)
 		typeImports = append(typeImports, imps...)
-		inputFields.WriteString(fmt.Sprintf("  %s?: %s;\n", ir.ToCamel(in.Name), tsType))
+		fmt.Fprintf(&inputFields, "  %s?: %s;\n", ir.ToCamel(in.Name), tsType)
 	}
 
 	var outputFields strings.Builder
@@ -63,8 +62,8 @@ func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRep
 		tsType, defExpr, imps := resolveParamTS(proj, filePath, "", out, usedSymbols)
 		typeImports = append(typeImports, imps...)
 		name := ir.ToCamel(out.Name)
-		outputFields.WriteString(fmt.Sprintf("  %s: %s;\n", name, tsType))
-		outputDefaults.WriteString(fmt.Sprintf("    %s: %s,\n", name, defExpr))
+		fmt.Fprintf(&outputFields, "  %s: %s;\n", name, tsType)
+		fmt.Fprintf(&outputDefaults, "    %s: %s,\n", name, defExpr)
 	}
 
 	fc := &flowCompileCtx{
@@ -108,7 +107,7 @@ func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRep
 		for _, in := range flow.Inputs {
 			camel := ir.ToCamel(in.Name)
 			if camel != "" {
-				scopeInits.WriteString(fmt.Sprintf("  %s = input.%s ?? %s;\n", propAccess("scope", in.Name), camel, propAccess("_rawIn", in.Name)))
+				fmt.Fprintf(&scopeInits, "  %s = input.%s ?? %s;\n", propAccess("scope", in.Name), camel, propAccess("_rawIn", in.Name))
 			}
 		}
 	}
@@ -120,8 +119,8 @@ func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRep
 		seenLocals[varName] = true
 		tsType, defExpr, imps := resolveParamTS(proj, filePath, "", loc, usedSymbols)
 		typeImports = append(typeImports, imps...)
-		localDecls.WriteString(fmt.Sprintf("  let %s: %s = %s;\n", varName, tsType, defExpr))
-		scopeInits.WriteString(fmt.Sprintf("  %s = %s;\n", propAccess("scope", loc.Name), varName))
+		fmt.Fprintf(&localDecls, "  let %s: %s = %s;\n", varName, tsType, defExpr)
+		fmt.Fprintf(&scopeInits, "  %s = %s;\n", propAccess("scope", loc.Name), varName)
 	}
 
 	var tryBody strings.Builder
@@ -154,7 +153,7 @@ func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRep
 			dbSpecs = append(dbSpecs, "InMemoryDatabase")
 		}
 		dbSpecs = append(dbSpecs, "type DatabasePort")
-		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(dbSpecs, ", "), dbImport))
+		fmt.Fprintf(&b, "import { %s } from %q;\n", strings.Join(dbSpecs, ", "), dbImport)
 
 		errImport := ir.RelativeImport(filePath, l.jsPath(l.repoErrorsPath()))
 		var errSpecs []string
@@ -165,7 +164,7 @@ func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRep
 			errSpecs = append(errSpecs, "toRepositoryError")
 		}
 		if len(errSpecs) > 0 {
-			b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(errSpecs, ", "), errImport))
+			fmt.Fprintf(&b, "import { %s } from %q;\n", strings.Join(errSpecs, ", "), errImport)
 		}
 	} else {
 		errImport := ir.RelativeImport(filePath, l.jsPath(l.logicErrorsPath()))
@@ -177,11 +176,11 @@ func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRep
 			errSpecs = append(errSpecs, "toDomainError")
 		}
 		if len(errSpecs) > 0 {
-			b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(errSpecs, ", "), errImport))
+			fmt.Fprintf(&b, "import { %s } from %q;\n", strings.Join(errSpecs, ", "), errImport)
 		}
 		if fc.needInMemDB {
 			dbImport := ir.RelativeImport(filePath, l.jsPath(l.dbPath()))
-			b.WriteString(fmt.Sprintf("import { InMemoryDatabase } from %q;\n", dbImport))
+			fmt.Fprintf(&b, "import { InMemoryDatabase } from %q;\n", dbImport)
 		}
 	}
 
@@ -209,11 +208,11 @@ func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRep
 		infraSpecs = append(infraSpecs, "toIterable")
 	}
 	sort.Strings(infraSpecs)
-	b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(infraSpecs, ", "), infraImport))
+	fmt.Fprintf(&b, "import { %s } from %q;\n", strings.Join(infraSpecs, ", "), infraImport)
 
 	if fc.needENV {
 		envImport := ir.RelativeImport(filePath, l.jsPath(l.envPath()))
-		b.WriteString(fmt.Sprintf("import { ENV } from %q;\n", envImport))
+		fmt.Fprintf(&b, "import { ENV } from %q;\n", envImport)
 	}
 
 	if len(fc.calleeRefs) > 0 {
@@ -225,7 +224,7 @@ func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRep
 		for _, k := range keys {
 			ref := fc.calleeRefs[k]
 			rel := ir.RelativeImport(filePath, ref.importJS)
-			b.WriteString(fmt.Sprintf("import { %s } from %q;\n", ref.fnName, rel))
+			fmt.Fprintf(&b, "import { %s } from %q;\n", ref.fnName, rel)
 		}
 	}
 
@@ -250,10 +249,10 @@ func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRep
 	b.WriteString("}\n\n")
 
 	if isRepo {
-		b.WriteString(fmt.Sprintf("export async function %s(db: DatabasePort, input: %sInput = {}, ctx?: ActionExecutionContext): Promise<%sOutput> {\n", ir.ToCamel(flow.Name), pascal, pascal))
+		fmt.Fprintf(&b, "export async function %s(db: DatabasePort, input: %sInput = {}, ctx?: ActionExecutionContext): Promise<%sOutput> {\n", ir.ToCamel(flow.Name), pascal, pascal)
 		b.WriteString("  void db;\n")
 	} else {
-		b.WriteString(fmt.Sprintf("export async function %s(input: %sInput = {}, ctx?: ActionExecutionContext): Promise<%sOutput> {\n", ir.ToCamel(flow.Name), pascal, pascal))
+		fmt.Fprintf(&b, "export async function %s(input: %sInput = {}, ctx?: ActionExecutionContext): Promise<%sOutput> {\n", ir.ToCamel(flow.Name), pascal, pascal)
 	}
 	b.WriteString("  void ctx;\n")
 	if len(flow.Outputs) == 0 {
@@ -372,7 +371,7 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 		if inCatch {
 			causeExpr = "err"
 		}
-		b.WriteString(fmt.Sprintf("%sthrow new %s(%q, %s, %d, %s);\n", indent, errClass, code, msgExpr, status, causeExpr))
+		fmt.Fprintf(b, "%sthrow new %s(%q, %s, %d, %s);\n", indent, errClass, code, msgExpr, status, causeExpr)
 		return true
 
 	case "httpResponse":
@@ -382,13 +381,13 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 			fc.needEval = true
 			bodyExpr = fmt.Sprintf("evalStudioExpr(%q, scope)", rawBody)
 		}
-		b.WriteString(fmt.Sprintf("%sscope._httpResponse = { status: %d, body: %s };\n", indent, status, bodyExpr))
+		fmt.Fprintf(b, "%sscope._httpResponse = { status: %d, body: %s };\n", indent, status, bodyExpr)
 		for _, out := range fc.flow.Outputs {
 			cName := ir.ToCamel(out.Name)
 			if cName == "status" || cName == "statusCode" {
-				b.WriteString(fmt.Sprintf("%soutput.%s = %d;\n", indent, cName, status))
+				fmt.Fprintf(b, "%soutput.%s = %d;\n", indent, cName, status)
 			} else if cName == "body" && bodyExpr != "undefined" {
-				b.WriteString(fmt.Sprintf("%soutput.%s = %s as typeof output.%s;\n", indent, cName, bodyExpr, cName))
+				fmt.Fprintf(b, "%soutput.%s = %s as typeof output.%s;\n", indent, cName, bodyExpr, cName)
 			}
 		}
 		if len(edges) == 0 {
@@ -418,9 +417,9 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 		}
 		if strings.HasPrefix(rawMsg, `"`) || strings.HasPrefix(rawMsg, `'`) || strings.ContainsAny(rawMsg, "()+.") {
 			fc.needEval = true
-			b.WriteString(fmt.Sprintf("%slogger.%s(String(evalStudioExpr(%q, scope) ?? %q), { action: %q%s });\n", indent, method, rawMsg, rawMsg, fc.flow.Name, extraMeta))
+			fmt.Fprintf(b, "%slogger.%s(String(evalStudioExpr(%q, scope) ?? %q), { action: %q%s });\n", indent, method, rawMsg, rawMsg, fc.flow.Name, extraMeta)
 		} else {
-			b.WriteString(fmt.Sprintf("%slogger.%s(%q, { action: %q%s });\n", indent, method, rawMsg, fc.flow.Name, extraMeta))
+			fmt.Fprintf(b, "%slogger.%s(%q, { action: %q%s });\n", indent, method, rawMsg, fc.flow.Name, extraMeta)
 		}
 
 	case "assign":
@@ -437,7 +436,7 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 		}
 		trueEdge, hasTrue := fc.findEdgeByPorts(edges, "true", "yes", "out")
 		falseEdge, hasFalse := fc.findEdgeByPorts(edges, "false", "no")
-		b.WriteString(fmt.Sprintf("%sif (asTruthy(evalStudioExpr(%q, scope))) {\n", indent, cond))
+		fmt.Fprintf(b, "%sif (asTruthy(evalStudioExpr(%q, scope))) {\n", indent, cond)
 		trueTerm := false
 		if hasTrue {
 			trueTerm = fc.compileFrom(trueEdge.To, indent+"  ", nextVisited, depth+1, inCatch, b)
@@ -459,7 +458,7 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 		roleName := fc.proj.RoleNameByID(n.Props["roleId"])
 		grantedEdge, hasGranted := fc.findEdgeByPorts(edges, "granted", "allow", "true", "out")
 		deniedEdge, hasDenied := fc.findEdgeByPorts(edges, "denied", "deny", "false")
-		b.WriteString(fmt.Sprintf("%sif ((ctx?.roles ?? []).includes(%q)) {\n", indent, roleName))
+		fmt.Fprintf(b, "%sif ((ctx?.roles ?? []).includes(%q)) {\n", indent, roleName)
 		grantTerm := false
 		if hasGranted {
 			grantTerm = fc.compileFrom(grantedEdge.To, indent+"  ", nextVisited, depth+1, inCatch, b)
@@ -496,7 +495,7 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 				if cond == "" {
 					cond = "false"
 				}
-				b.WriteString(fmt.Sprintf("%s%s (asTruthy(evalStudioExpr(%q, scope))) {\n", indent, kw, cond))
+				fmt.Fprintf(b, "%s%s (asTruthy(evalStudioExpr(%q, scope))) {\n", indent, kw, cond)
 				if ce, ok := fc.findEdgeByPorts(edges, "case:"+c.ID, c.ID, strconv.Itoa(i)); ok {
 					if !fc.compileFrom(ce.To, indent+"  ", nextVisited, depth+1, inCatch, b) {
 						allTerm = false
@@ -527,8 +526,8 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 		seq := fc.nextSeq()
 		eachEdge, hasEach := fc.findEdgeByPorts(edges, "each", "out")
 		doneEdge, hasDone := fc.findEdgeByPorts(edges, "done")
-		b.WriteString(fmt.Sprintf("%sfor (const _item_%d of toIterable(evalStudioExpr(%q, scope))) {\n", indent, seq, src))
-		b.WriteString(fmt.Sprintf("%s  %s = { Current: _item_%d, current: _item_%d };\n", indent, propAccess("scope", n.Name), seq, seq))
+		fmt.Fprintf(b, "%sfor (const _item_%d of toIterable(evalStudioExpr(%q, scope))) {\n", indent, seq, src)
+		fmt.Fprintf(b, "%s  %s = { Current: _item_%d, current: _item_%d };\n", indent, propAccess("scope", n.Name), seq, seq)
 		if hasEach {
 			fc.compileFrom(eachEdge.To, indent+"  ", nextVisited, depth+1, inCatch, b)
 		}

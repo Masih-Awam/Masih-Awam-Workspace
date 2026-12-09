@@ -23,7 +23,7 @@ func openTemp(t *testing.T) (*Repo, string) {
 	}
 	t.Cleanup(func() {
 		if sqlDB, err := db.DB(); err == nil {
-			sqlDB.Close()
+			_ = sqlDB.Close()
 		}
 	})
 	return NewRepo(db), path

@@ -141,7 +141,7 @@ func allocateFreePort() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	addr, ok := ln.Addr().(*net.TCPAddr)
 	if !ok {
 		return 0, errors.New("unexpected listener address type")
@@ -480,7 +480,7 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 			_ = terminateProcessGroup(cmd.Process.Pid, syscall.SIGKILL)
 		}
 		if proc.cgroup != nil {
-			proc.cgroup.killAndWait(1500 * time.Millisecond)
+			_ = proc.cgroup.killAndWait(1500 * time.Millisecond)
 		}
 		if proc.releaseUID != nil {
 			proc.releaseUID()

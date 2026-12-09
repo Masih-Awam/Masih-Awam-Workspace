@@ -391,11 +391,11 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 			Events []struct {
 				Name string `json:"name"`
 			} `json:"events"`
-			Nodes   []rawFlowNode `json:"nodes"`
-			Widgets []rawWidget   `json:"widgets"`
-			Layer   string        `json:"layer"`
-			TargetID string       `json:"targetId"`
-			Cases   []struct {
+			Nodes    []rawFlowNode `json:"nodes"`
+			Widgets  []rawWidget   `json:"widgets"`
+			Layer    string        `json:"layer"`
+			TargetID string        `json:"targetId"`
+			Cases    []struct {
 				Name string `json:"name"`
 			} `json:"cases"`
 		} `json:"elements"`

@@ -116,7 +116,7 @@ func emitSuiteTestFile(
 	b.WriteString("import { describe, expect, it } from \"vitest\";\n")
 	if needCtx {
 		infraRel := ir.RelativeImport(testPath, "src/infra/index.js")
-		b.WriteString(fmt.Sprintf("import type { ActionExecutionContext } from %q;\n", infraRel))
+		fmt.Fprintf(&b, "import type { ActionExecutionContext } from %q;\n", infraRel)
 	}
 	jsPaths := make([]string, 0, len(importsByJS))
 	for p := range importsByJS {
@@ -125,11 +125,11 @@ func emitSuiteTestFile(
 	sort.Strings(jsPaths)
 	for _, p := range jsPaths {
 		rel := ir.RelativeImport(testPath, p)
-		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(sortedKeys(importsByJS[p]), ", "), rel))
+		fmt.Fprintf(&b, "import { %s } from %q;\n", strings.Join(sortedKeys(importsByJS[p]), ", "), rel)
 	}
 
 	suiteTitle := fmt.Sprintf("[suite:%s] %s", suite.ID, suite.Name)
-	b.WriteString(fmt.Sprintf("\ndescribe(%q, () => {\n", suiteTitle))
+	fmt.Fprintf(&b, "\ndescribe(%q, () => {\n", suiteTitle)
 	for _, tc := range suite.Cases {
 		caseTitle := fmt.Sprintf("[case:%s] %s", tc.ID, tc.Name)
 		inputJSON := "{}"
@@ -140,10 +140,10 @@ func emitSuiteTestFile(
 		}
 		kind, fl, h, op, ok := resolveCaseTarget(tc)
 		if !ok {
-			b.WriteString(fmt.Sprintf(`  it(%q, () => {
+			fmt.Fprintf(&b, `  it(%q, () => {
     expect.fail(%q);
   });
-`, caseTitle, "Unresolved test target for "+tc.Name))
+`, caseTitle, "Unresolved test target for "+tc.Name)
 			continue
 		}
 		switch kind {
@@ -152,7 +152,7 @@ func emitSuiteTestFile(
 			ctxBlock := buildCaseContextTS(proj, tc)
 			dbDecl := buildCaseDBTS(tc)
 			if tcExpectsError(tc) {
-				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+				fmt.Fprintf(&b, `  it(%q, async () => {
 %s%s    const input = %s as unknown as Parameters<typeof %s>[1];
     let caught: unknown;
     try {
@@ -162,14 +162,14 @@ func emitSuiteTestFile(
     }
     expect(caught).toBeInstanceOf(Error);
 %s  });
-`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, buildErrorAssertionsTS(tc)))
+`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, buildErrorAssertionsTS(tc))
 			} else {
-				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+				fmt.Fprintf(&b, `  it(%q, async () => {
 %s%s    const input = %s as unknown as Parameters<typeof %s>[1];
     const result = await %s(db, input, ctx);
     expect(result).toBeDefined();
 %s  });
-`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, buildSuccessAssertionsTS(tc)))
+`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, buildSuccessAssertionsTS(tc))
 			}
 		case "serverAction":
 			fn := ir.ToCamel(fl.Name)
@@ -190,7 +190,7 @@ func emitSuiteTestFile(
 				authCall = fmt.Sprintf("      await %s(%s as unknown as Parameters<typeof %s>[0], ctx);\n", authFn, authJSON, authFn)
 			}
 			if tcExpectsError(tc) {
-				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+				fmt.Fprintf(&b, `  it(%q, async () => {
 %s    const input = %s as unknown as Parameters<typeof %s>[0];
     let caught: unknown;
     try {
@@ -200,21 +200,21 @@ func emitSuiteTestFile(
     }
     expect(caught).toBeInstanceOf(Error);
 %s  });
-`, caseTitle, ctxBlock, effectiveInputJSON, fn, authCall, fn, buildErrorAssertionsTS(tc)))
+`, caseTitle, ctxBlock, effectiveInputJSON, fn, authCall, fn, buildErrorAssertionsTS(tc))
 			} else {
 				authDirect := strings.ReplaceAll(authCall, "      await ", "    await ")
-				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+				fmt.Fprintf(&b, `  it(%q, async () => {
 %s    const input = %s as unknown as Parameters<typeof %s>[0];
 %s%s    const result = await %s(input, ctx);
     expect(result).toBeDefined();
 %s  });
-`, caseTitle, ctxBlock, effectiveInputJSON, fn, tokenFallback, authDirect, fn, buildSuccessAssertionsTS(tc)))
+`, caseTitle, ctxBlock, effectiveInputJSON, fn, tokenFallback, authDirect, fn, buildSuccessAssertionsTS(tc))
 			}
 		case "workflow":
 			startFn := "start" + ir.ToPascal(fl.Name)
 			roles, events := extractWorkflowTestMeta(proj, fl)
 			lowerName := strings.ToLower(tc.Name)
-			b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+			fmt.Fprintf(&b, `  it(%q, async () => {
     const queue = new InMemoryWorkflowQueue();
     const engine = new WorkflowEngine(queue);
     const run = await %s(engine, %s);
@@ -224,7 +224,7 @@ func emitSuiteTestFile(
       pending = await engine.listTasks();
     }
     expect(pending.length).toBeGreaterThan(0);
-`, caseTitle, startFn, inputJSON))
+`, caseTitle, startFn, inputJSON)
 			switch {
 			case strings.Contains(lowerName, "reject") || strings.Contains(lowerName, "cancel") || strings.Contains(lowerName, "fail"):
 				b.WriteString(`    const firstTask = pending[0];
@@ -248,7 +248,7 @@ func emitSuiteTestFile(
 				if len(events) > 0 {
 					evName = events[0]
 				}
-				b.WriteString(fmt.Sprintf(`    const ev = await engine.triggerEvent(%q, { runId: run.id });
+				fmt.Fprintf(&b, `    const ev = await engine.triggerEvent(%q, { runId: run.id });
     expect(ev.received).toBe(true);
     for (const task of pending) {
       const decided = await engine.decideTask(task.id, "approved", "tester");
@@ -257,10 +257,10 @@ func emitSuiteTestFile(
     }
     expect(engine.getRun(run.id)?.status).toBe("completed");
   });
-`, evName))
+`, evName)
 			default:
 				for _, r := range roles {
-					b.WriteString(fmt.Sprintf("    expect((await engine.listTasks(%q)).length).toBeGreaterThan(0);\n", r))
+					fmt.Fprintf(&b, "    expect((await engine.listTasks(%q)).length).toBeGreaterThan(0);\n", r)
 				}
 				b.WriteString(`    for (const task of pending) {
       expect(queue.scheduled.get(task.id)).toBeGreaterThan(0);
@@ -275,10 +275,10 @@ func emitSuiteTestFile(
 			}
 		case "handler":
 			if len(h.Ops) == 0 {
-				b.WriteString(fmt.Sprintf(`  it(%q, () => {
+				fmt.Fprintf(&b, `  it(%q, () => {
     expect.fail(%q);
   });
-`, caseTitle, "Handler "+h.Name+" has no operations"))
+`, caseTitle, "Handler "+h.Name+" has no operations")
 				continue
 			}
 			targetOp := h.Ops[0]
@@ -286,24 +286,24 @@ func emitSuiteTestFile(
 				targetOp = op
 			}
 			if _, okSA := serverActionsByID[targetOp.ActionID]; !okSA {
-				b.WriteString(fmt.Sprintf(`  it(%q, () => {
+				fmt.Fprintf(&b, `  it(%q, () => {
     expect.fail(%q);
   });
-`, caseTitle, "Handler "+h.Name+" operation "+targetOp.Name+" has no bound action"))
+`, caseTitle, "Handler "+h.Name+" operation "+targetOp.Name+" has no bound action")
 				continue
 			}
 			dispatchTS := buildHandlerDispatchTS(proj, h, targetOp, tc, inputJSON)
 			if tcExpectsError(tc) {
-				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+				fmt.Fprintf(&b, `  it(%q, async () => {
 %s    expect(response.status).toBeGreaterThanOrEqual(400);
 %s  });
-`, caseTitle, dispatchTS, buildHandlerErrorAssertionsTS(tc)))
+`, caseTitle, dispatchTS, buildHandlerErrorAssertionsTS(tc))
 			} else {
-				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+				fmt.Fprintf(&b, `  it(%q, async () => {
 %s    const result = (response.body ?? {}) as Record<string, unknown>;
     expect(response.status).toBeLessThan(400);
 %s  });
-`, caseTitle, dispatchTS, buildHandlerSuccessAssertionsTS(tc)))
+`, caseTitle, dispatchTS, buildHandlerSuccessAssertionsTS(tc))
 			}
 		}
 	}
@@ -317,11 +317,11 @@ func buildErrorAssertionsTS(tc ir.IRTestCase) string {
 		switch a.Kind {
 		case "errorContains":
 			if strings.TrimSpace(a.Expected) != "" {
-				b.WriteString(fmt.Sprintf("    expect(String((caught as Error)?.message ?? caught)).toContain(%q);\n", a.Expected))
+				fmt.Fprintf(&b, "    expect(String((caught as Error)?.message ?? caught)).toContain(%q);\n", a.Expected)
 			}
 		case "httpStatus":
 			if code, err := strconv.Atoi(strings.TrimSpace(a.Expected)); err == nil && code >= 400 {
-				b.WriteString(fmt.Sprintf("    expect((caught as { status?: number })?.status).toBe(%d);\n", code))
+				fmt.Fprintf(&b, "    expect((caught as { status?: number })?.status).toBe(%d);\n", code)
 			}
 		}
 	}
@@ -334,7 +334,7 @@ func buildSuccessAssertionsTS(tc ir.IRTestCase) string {
 		switch a.Kind {
 		case "httpStatus":
 			if code, err := strconv.Atoi(strings.TrimSpace(a.Expected)); err == nil && code < 400 {
-				b.WriteString(fmt.Sprintf("    expect((result as unknown as Record<string, unknown>)?.status).toBe(%d);\n", code))
+				fmt.Fprintf(&b, "    expect((result as unknown as Record<string, unknown>)?.status).toBe(%d);\n", code)
 			}
 		case "equals", "outputEquals", "outputField":
 			targetExpr := "result"
@@ -343,18 +343,18 @@ func buildSuccessAssertionsTS(tc ir.IRTestCase) string {
 			}
 			switch strings.ToLower(strings.TrimSpace(a.Operator)) {
 			case "contains":
-				b.WriteString(fmt.Sprintf("    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected))
+				fmt.Fprintf(&b, "    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected)
 			case "notempty", "not_empty":
-				b.WriteString(fmt.Sprintf("    expect(%s).toBeDefined();\n    expect(String(%s)).not.toBe(\"\");\n", targetExpr, targetExpr))
+				fmt.Fprintf(&b, "    expect(%s).toBeDefined();\n    expect(String(%s)).not.toBe(\"\");\n", targetExpr, targetExpr)
 			default:
-				b.WriteString(fmt.Sprintf("    expect(String(%s)).toBe(%q);\n", targetExpr, a.Expected))
+				fmt.Fprintf(&b, "    expect(String(%s)).toBe(%q);\n", targetExpr, a.Expected)
 			}
 		case "contains":
 			targetExpr := "result"
 			if strings.TrimSpace(a.Target) != "" {
 				targetExpr = fmt.Sprintf("(result as unknown as Record<string, unknown>)[%q]", a.Target)
 			}
-			b.WriteString(fmt.Sprintf("    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected))
+			fmt.Fprintf(&b, "    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected)
 		}
 	}
 	return b.String()
@@ -511,14 +511,14 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
 	}
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf(`    const reqPayload = %s as Record<string, unknown>;
+	fmt.Fprintf(&b, `    const reqPayload = %s as Record<string, unknown>;
     const reqHeaders: Record<string, string> = { "x-roles": %q, authorization: %q };
     const response: { status: number; body: unknown } = { status: 200, body: undefined };
-`, inputJSON, rolesVal, authHeader))
+`, inputJSON, rolesVal, authHeader)
 
 	switch strings.ToLower(proj.FrameworkID) {
 	case "fastify":
-		b.WriteString(fmt.Sprintf(`    const routes: Array<{ method: string; path: string; handler: (req: unknown, reply: unknown) => Promise<unknown> }> = [];
+		fmt.Fprintf(&b, `    const routes: Array<{ method: string; path: string; handler: (req: unknown, reply: unknown) => Promise<unknown> }> = [];
     const register = (m: string) => (path: string, handler: (req: unknown, reply: unknown) => Promise<unknown>) => routes.push({ method: m, path, handler });
     await registerRoutes({ get: register("GET"), post: register("POST"), put: register("PUT"), patch: register("PATCH"), delete: register("DELETE") } as never);
     const matched = routes.find((r) => r.method === %q && r.path === %q);
@@ -537,10 +537,10 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
       response.status = e?.statusCode ?? e?.status ?? 500;
       response.body = { error: e?.message ?? String(err) };
     }
-`, method, fullPath, "Generated Fastify route "+method+" "+fullPath))
+`, method, fullPath, "Generated Fastify route "+method+" "+fullPath)
 	case "hapi":
 		hapiPath := normalizeHandlerPath(h.BasePath, op.Path)
-		b.WriteString(fmt.Sprintf(`    const routes: Array<{ method: string; path: string; handler: (req: unknown, h: unknown) => Promise<unknown> }> = [];
+		fmt.Fprintf(&b, `    const routes: Array<{ method: string; path: string; handler: (req: unknown, h: unknown) => Promise<unknown> }> = [];
     registerHapiRoutes({ route: (r: { method: string; path: string; handler: (req: unknown, h: unknown) => Promise<unknown> }) => routes.push(r) } as never);
     const matched = routes.find((r) => r.method.toUpperCase() === %q && r.path === %q);
     expect(matched, %q).toBeDefined();
@@ -553,7 +553,7 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
       response.status = e?.statusCode ?? e?.status ?? 500;
       response.body = { error: e?.message ?? String(err) };
     }
-`, method, hapiPath, "Generated Hapi route "+method+" "+hapiPath))
+`, method, hapiPath, "Generated Hapi route "+method+" "+hapiPath)
 	case "nestjs":
 		methodName := nestOpMethodName(proj, h, op)
 		defaultStatus := 200
@@ -564,7 +564,7 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
 		if !op.AllowAnonymous && h.AuthActionID != "" {
 			authArg = `, reqHeaders.authorization`
 		}
-		b.WriteString(fmt.Sprintf(`    const ctrl = new AppController();
+		fmt.Fprintf(&b, `    const ctrl = new AppController();
     const handlerFn = (AppController.prototype as unknown as Record<string, unknown>)[%q];
     const metaStatus =
       typeof handlerFn === "function"
@@ -578,9 +578,9 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
       response.status = (typeof e?.getStatus === "function" ? e.getStatus() : undefined) ?? e?.statusCode ?? e?.status ?? 500;
       response.body = { error: e?.message ?? String(err) };
     }
-`, methodName, defaultStatus, methodName, authArg))
+`, methodName, defaultStatus, methodName, authArg)
 	default:
-		b.WriteString(fmt.Sprintf(`    const router = createApiRouter() as unknown as {
+		fmt.Fprintf(&b, `    const router = createApiRouter() as unknown as {
       (req: unknown, res: unknown, next: (err?: unknown) => void): void;
       _routes?: Array<{ method: string; path: string; h: (req: unknown, res: unknown, next: (err?: unknown) => void) => Promise<void> | void }>;
     };
@@ -647,7 +647,7 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
         });
       }
     });
-`, method, fullPath, fullPath, method, fullPath, "Generated Express route missing: "+method+" "+fullPath, "Generated Express route unmatched: "+method+" "+fullPath))
+`, method, fullPath, fullPath, method, fullPath, "Generated Express route missing: "+method+" "+fullPath, "Generated Express route unmatched: "+method+" "+fullPath)
 	}
 	return b.String()
 }
@@ -658,11 +658,11 @@ func buildHandlerErrorAssertionsTS(tc ir.IRTestCase) string {
 		switch a.Kind {
 		case "errorContains":
 			if strings.TrimSpace(a.Expected) != "" {
-				b.WriteString(fmt.Sprintf("    expect(String((response.body as { error?: string })?.error ?? JSON.stringify(response.body))).toContain(%q);\n", a.Expected))
+				fmt.Fprintf(&b, "    expect(String((response.body as { error?: string })?.error ?? JSON.stringify(response.body))).toContain(%q);\n", a.Expected)
 			}
 		case "httpStatus":
 			if code, err := strconv.Atoi(strings.TrimSpace(a.Expected)); err == nil {
-				b.WriteString(fmt.Sprintf("    expect(response.status).toBe(%d);\n", code))
+				fmt.Fprintf(&b, "    expect(response.status).toBe(%d);\n", code)
 			}
 		}
 	}
@@ -675,7 +675,7 @@ func buildHandlerSuccessAssertionsTS(tc ir.IRTestCase) string {
 		switch a.Kind {
 		case "httpStatus":
 			if code, err := strconv.Atoi(strings.TrimSpace(a.Expected)); err == nil {
-				b.WriteString(fmt.Sprintf("    expect(response.status).toBe(%d);\n", code))
+				fmt.Fprintf(&b, "    expect(response.status).toBe(%d);\n", code)
 			}
 		case "equals", "outputEquals", "outputField":
 			targetExpr := "result"
@@ -684,18 +684,18 @@ func buildHandlerSuccessAssertionsTS(tc ir.IRTestCase) string {
 			}
 			switch strings.ToLower(strings.TrimSpace(a.Operator)) {
 			case "contains":
-				b.WriteString(fmt.Sprintf("    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected))
+				fmt.Fprintf(&b, "    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected)
 			case "notempty", "not_empty":
-				b.WriteString(fmt.Sprintf("    expect(%s).toBeDefined();\n    expect(String(%s)).not.toBe(\"\");\n", targetExpr, targetExpr))
+				fmt.Fprintf(&b, "    expect(%s).toBeDefined();\n    expect(String(%s)).not.toBe(\"\");\n", targetExpr, targetExpr)
 			default:
-				b.WriteString(fmt.Sprintf("    expect(String(%s)).toBe(%q);\n", targetExpr, a.Expected))
+				fmt.Fprintf(&b, "    expect(String(%s)).toBe(%q);\n", targetExpr, a.Expected)
 			}
 		case "contains":
 			targetExpr := "result"
 			if strings.TrimSpace(a.Target) != "" {
 				targetExpr = fmt.Sprintf("result[%q]", a.Target)
 			}
-			b.WriteString(fmt.Sprintf("    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected))
+			fmt.Fprintf(&b, "    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected)
 		}
 	}
 	return b.String()

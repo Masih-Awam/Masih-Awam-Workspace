@@ -87,7 +87,7 @@ func openReadOnly(ctx context.Context, path string) projectdb.Result {
 	if err != nil {
 		return fail("The file cannot be opened.")
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var tables int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master").Scan(&tables); err != nil {
 		return fail("That file is not a SQLite database.")
