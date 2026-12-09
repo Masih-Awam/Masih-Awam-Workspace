@@ -3,9 +3,9 @@ import { uploadProjectAsset } from "@/adapters/assets-api";
 import { runCodegenApi } from "@/adapters/codegen-api";
 import { compileFrontendModel } from "@/domain/frontend-model";
 import { createProject } from "@/domain/factories";
-import { applyGeneratedScreens, collectCodegenIssues, collectTestAndCoverageIssues, commitApprovedCandidate, toPendingApproval } from "./assistant-store-helpers";
-import { useProjectsStore } from "./projects-store";
-import { installCandidateServerFake } from "../../test/support/candidate-server-fake";
+import { applyGeneratedScreens, collectCodegenIssues, collectTestAndCoverageIssues, commitApprovedCandidate, toPendingApproval } from "@/store/assistant-store-helpers";
+import { useProjectsStore } from "@/store/projects-store";
+import { installCandidateServerFake } from "../support/candidate-server-fake";
 
 vi.mock("@/adapters/codegen-api", () => ({
   runCodegenApi: vi.fn(),
