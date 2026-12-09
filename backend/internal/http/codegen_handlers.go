@@ -352,20 +352,7 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 				viewports = []string{"1440x900", "390x844"}
 			}
 		}
-		assertionsCount := 0
-		for _, suite := range ir.TestSuites {
-			for _, tc := range suite.Cases {
-				assertionsCount += len(tc.Assertions)
-			}
-		}
-		var exactCov *ExactCoverageEvidence
-		if verificationStatus == "verified" && len(ir.TestSuites) > 0 {
-			exactCov = &ExactCoverageEvidence{
-				TargetsCovered: len(ir.TestSuites),
-				TargetsTotal:   len(ir.TestSuites),
-				Status:         "pass",
-			}
-		}
+		// Do not substitute declared suite/assertion counts for measured coverage or assertions.
 		if receipt, rErr := BuildServerVerifiedReceipt(ServerReceiptInput{
 			AccountID:            accountID,
 			ProjectID:            proj.ID,
@@ -381,8 +368,8 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 			ToolchainAvailable:   verificationStatus != "unverified",
 			CompilerDiagnostics:  compilerDiagnostics,
 			TestsPassed:          testsPassed,
-			ExactCoverage:        exactCov,
-			MeaningfulAssertions: assertionsCount,
+			ExactCoverage:        nil,
+			MeaningfulAssertions: 0,
 			BrowserVerified:      browserVerified,
 			BrowserErrors:        browserErrors,
 			Viewports:            viewports,

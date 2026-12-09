@@ -93,8 +93,8 @@ func TestEmitReactPlaywrightE2EForInteractiveSteps(t *testing.T) {
 	if len(files) != 2 {
 		t.Fatalf("expected SSR test + Playwright E2E spec, got %d files", len(files))
 	}
-	if !strings.Contains(files[0].Content, "requires browser harness execution") {
-		t.Fatalf("expected SSR test to fail closed on interactive steps")
+	if strings.Contains(files[0].Content, "SubmitsCount") || strings.Contains(files[0].Content, "requires browser harness execution") {
+		t.Fatalf("expected interactive browser cases to be excluded from Vitest unit file tests/frontend.test.ts")
 	}
 	if files[1].Path != "tests/frontend.e2e.spec.ts" {
 		t.Fatalf("expected tests/frontend.e2e.spec.ts, got %q", files[1].Path)

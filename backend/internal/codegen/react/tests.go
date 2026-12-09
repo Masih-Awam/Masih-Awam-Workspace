@@ -10,11 +10,25 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
+func isInteractiveCase(tc ir.IRTestCase) bool {
+	for _, st := range tc.Steps {
+		if st.Action == "goto" || st.Action == "click" || st.Action == "fill" {
+			return true
+		}
+	}
+	return false
+}
+
 func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []toolchain.File {
 	hasCases := false
 	for _, suite := range proj.TestSuites {
-		if len(suite.Cases) > 0 {
-			hasCases = true
+		for _, tc := range suite.Cases {
+			if !isInteractiveCase(tc) {
+				hasCases = true
+				break
+			}
+		}
+		if hasCases {
 			break
 		}
 	}
@@ -117,9 +131,18 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 	b.WriteString("});\n")
 
 	for _, suite := range proj.TestSuites {
+		var unitCases []ir.IRTestCase
+		for _, tc := range suite.Cases {
+			if !isInteractiveCase(tc) {
+				unitCases = append(unitCases, tc)
+			}
+		}
+		if len(unitCases) == 0 {
+			continue
+		}
 		suiteTitle := fmt.Sprintf("[suite:%s] %s", suite.ID, suite.Name)
 		fmt.Fprintf(&b, "\ndescribe(%s, () => {\n", strconv.Quote(suiteTitle))
-		for _, tc := range suite.Cases {
+		for _, tc := range unitCases {
 			caseTitle := fmt.Sprintf("[case:%s] %s", tc.ID, tc.Name)
 			targetID := tc.TargetID
 			if targetID == "" {
@@ -205,10 +228,8 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 func hasInteractiveBrowserSteps(proj ir.IRProject) bool {
 	for _, suite := range proj.TestSuites {
 		for _, tc := range suite.Cases {
-			for _, st := range tc.Steps {
-				if st.Action == "goto" || st.Action == "click" || st.Action == "fill" {
-					return true
-				}
+			if isInteractiveCase(tc) {
+				return true
 			}
 		}
 	}
@@ -216,22 +237,20 @@ func hasInteractiveBrowserSteps(proj ir.IRProject) bool {
 }
 
 func emitReactPlaywrightE2E(proj ir.IRProject) *toolchain.File {
-	var interactiveSuites []ir.IRTestSuite
+	type e2eSuite struct {
+		name  string
+		cases []ir.IRTestCase
+	}
+	var interactiveSuites []e2eSuite
 	for _, suite := range proj.TestSuites {
-		hasInteractive := false
+		var e2eCases []ir.IRTestCase
 		for _, tc := range suite.Cases {
-			for _, st := range tc.Steps {
-				if st.Action == "goto" || st.Action == "click" || st.Action == "fill" {
-					hasInteractive = true
-					break
-				}
-			}
-			if hasInteractive {
-				break
+			if isInteractiveCase(tc) {
+				e2eCases = append(e2eCases, tc)
 			}
 		}
-		if hasInteractive {
-			interactiveSuites = append(interactiveSuites, suite)
+		if len(e2eCases) > 0 {
+			interactiveSuites = append(interactiveSuites, e2eSuite{name: suite.Name, cases: e2eCases})
 		}
 	}
 	if len(interactiveSuites) == 0 {
@@ -242,8 +261,8 @@ func emitReactPlaywrightE2E(proj ir.IRProject) *toolchain.File {
 	b.WriteString(ir.GeneratedHeader)
 	b.WriteString("import { test, expect } from \"@playwright/test\";\n\n")
 	for _, suite := range interactiveSuites {
-		fmt.Fprintf(&b, "test.describe(%s, () => {\n", strconv.Quote(suite.Name))
-		for _, tc := range suite.Cases {
+		fmt.Fprintf(&b, "test.describe(%s, () => {\n", strconv.Quote(suite.name))
+		for _, tc := range suite.cases {
 			fmt.Fprintf(&b, "  test(%s, async ({ page }) => {\n", strconv.Quote(tc.Name))
 			for _, step := range tc.Steps {
 				switch step.Action {
