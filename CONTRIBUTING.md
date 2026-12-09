@@ -157,7 +157,7 @@ flowchart LR
 <details>
 <summary>Copy-paste CONTRIBUTOR handoff template</summary>
 
-```markdown
+````markdown
 CONTRIBUTOR — READY FOR REVIEW
 
 Brief objective statement (1-2 sentences).
@@ -184,7 +184,7 @@ flowchart LR
 
 ### 4. Standards & References
 - `<Standard / Doc (Section/Version)>` — why it applies to this change.
-```
+````
 
 </details>
 
@@ -228,6 +228,35 @@ flowchart TD
 - Approval does not authorize bypassing branch protection or closing an unmerged issue; close the issue only after the approved PR is merged and required verification is complete.
 - Once `REVIEWER — APPROVED` is posted and the PR is merged, delete the merged head branch (`delete_branch_on_merge` + local `git branch -d <branch>` and `git fetch --prune`); never delete `main` or unmerged active branches.
 - Keep public comments safe for disclosure (no secrets, private Nexus details, or exploitable security details).
+
+<details>
+<summary>Copy-paste REVIEWER comment template</summary>
+
+````markdown
+REVIEWER — APPROVED
+
+Concise verdict statement (or use `REVIEWER — CHANGES REQUESTED` / `REVIEWER — BLOCKED`).
+
+```mermaid
+flowchart LR
+    A["Reviewed scope"] --> B["Verified evidence & standards"] --> C["Verdict"]
+```
+
+### Findings and verification
+- **Passed:**
+- **Findings / blockers (if any):**
+- **Independent verification:** Distinguish contributor-reported results from independently verified checks.
+
+### Required action
+- For approved work: concise approval rationale.
+- For changes requested / blocked: ordered checklist of exact blockers and required fixes.
+
+### References
+- `<Standard / Doc (Section/Version)>` — why it supports the conclusion.
+Reviewed PR `#<number>`, commit `<sha>`.
+````
+
+</details>
 
 ---
 
