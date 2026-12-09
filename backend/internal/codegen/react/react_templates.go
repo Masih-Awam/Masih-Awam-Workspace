@@ -15,6 +15,13 @@ func emitReactPackageJSON(proj ir.IRProject) string {
 	if slug == "" {
 		slug = "masih-awam-frontend"
 	}
+	hasE2E := hasInteractiveBrowserSteps(proj)
+	e2eScript := ""
+	devPkgs := []string{"@biomejs/biome", "@tailwindcss/vite", "@types/react", "@types/react-dom", "@vitejs/plugin-react", "tailwindcss", "typescript", "vite", "vitest"}
+	if hasE2E {
+		e2eScript = ",\n    \"test:e2e\": \"playwright test\""
+		devPkgs = append(devPkgs, "@playwright/test")
+	}
 	return fmt.Sprintf(`{
   "name": %s,
   "version": "1.0.0",
@@ -27,7 +34,7 @@ func emitReactPackageJSON(proj ir.IRProject) string {
     "start": "node server.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
-    "test": "vitest run"
+    "test": "vitest run"%s
   },
   "dependencies": {
 %s
@@ -36,9 +43,9 @@ func emitReactPackageJSON(proj ir.IRProject) string {
 %s
   }
 }
-`, strconv.Quote(slug),
+`, strconv.Quote(slug), e2eScript,
 		toolchain.PackageJSONDeps(false, []string{"react", "react-dom", "lucide-react", "radix-ui", "class-variance-authority", "clsx", "tailwind-merge"}),
-		toolchain.PackageJSONDeps(true, []string{"@biomejs/biome", "@tailwindcss/vite", "@types/react", "@types/react-dom", "@vitejs/plugin-react", "tailwindcss", "typescript", "vite", "vitest"}))
+		toolchain.PackageJSONDeps(true, devPkgs))
 }
 
 func emitReactTSConfig() string {
@@ -78,7 +85,32 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.{ts,tsx}"],
+    exclude: ["tests/**/*.e2e.spec.{ts,tsx}"],
   },
+});
+`
+}
+
+func emitReactPlaywrightConfig() string {
+	return ir.GeneratedHeader + `import { defineConfig, devices } from "@playwright/test";
+
+export default defineConfig({
+  testDir: "./tests",
+  testMatch: "**/*.e2e.spec.ts",
+  use: {
+    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:4173",
+    trace: "on-first-retry",
+  },
+  projects: [
+    {
+      name: "desktop",
+      use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } },
+    },
+    {
+      name: "mobile",
+      use: { ...devices["Pixel 7"], viewport: { width: 390, height: 844 } },
+    },
+  ],
 });
 `
 }

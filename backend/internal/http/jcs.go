@@ -339,33 +339,84 @@ func VerifyVerificationReceipt(r VerificationReceipt, secret []byte) (bool, erro
 	return hmac.Equal(expectedBytes, actualBytes), nil
 }
 
+// ServerReceiptInput holds authoritative server-side verification results (never untrusted client claims).
+type ServerReceiptInput struct {
+	AccountID            string
+	ProjectID            string
+	ContractRevision     int
+	ContractDigest       string
+	BaseRevision         string
+	AppliedRevision      string
+	CandidateDigest      string
+	GenerationRunID      string
+	RunID                string
+	IssuedAt             string
+	Verified             bool
+	ToolchainAvailable   bool
+	CompilerDiagnostics  []string
+	TestsPassed          bool
+	ExactCoverage        *ExactCoverageEvidence
+	MeaningfulAssertions int
+	BrowserVerified      bool
+	BrowserErrors        []string
+	Viewports            []string
+	RequirementIDs       []string
+}
+
 // BuildServerVerifiedReceipt constructs and signs a v2 VerificationReceipt exclusively from
 // server-owned execution results (never from untrusted client-supplied verification claims).
-func BuildServerVerifiedReceipt(
-	accountID, projectID, appliedRevision, runID, issuedAt string,
-	ok bool,
-	diagnostics []string,
-	toolchainAvailable bool,
-	secret []byte,
-) (VerificationReceipt, error) {
+func BuildServerVerifiedReceipt(in ServerReceiptInput, secret []byte) (VerificationReceipt, error) {
 	status := "failed"
-	if !toolchainAvailable {
+	if !in.ToolchainAvailable {
 		status = "blocked"
-	} else if ok && len(diagnostics) == 0 {
+	} else if in.Verified && in.TestsPassed && len(in.CompilerDiagnostics) == 0 {
 		status = "passed"
 	}
+	reqResults := make(map[string]string, len(in.RequirementIDs))
+	for _, id := range in.RequirementIDs {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" {
+			continue
+		}
+		switch {
+		case !in.ToolchainAvailable:
+			reqResults[trimmed] = "blocked"
+		case status == "passed" && in.BrowserVerified:
+			reqResults[trimmed] = "passed"
+		case status == "failed":
+			reqResults[trimmed] = "failed"
+		default:
+			reqResults[trimmed] = "unverified"
+		}
+	}
+	covPct := 0.0
+	if in.ExactCoverage != nil && in.ExactCoverage.TargetsTotal > 0 {
+		covPct = float64(in.ExactCoverage.TargetsCovered) * 100 / float64(in.ExactCoverage.TargetsTotal)
+	}
 	return SignVerificationReceipt(VerificationReceipt{
-		SchemaVersion:       2,
-		AccountID:           accountID,
-		ProjectID:           projectID,
-		AppliedRevision:     appliedRevision,
-		RunID:               runID,
-		IssuedAt:            issuedAt,
-		Status:              status,
-		Applied:             ok,
-		CompilerDiagnostics: diagnostics,
-		CompilerWarnings:    0,
-		TestsPassed:         ok && toolchainAvailable,
-		ToolchainAvailable:  toolchainAvailable,
+		SchemaVersion:        2,
+		AccountID:            in.AccountID,
+		ProjectID:            in.ProjectID,
+		ContractRevision:     in.ContractRevision,
+		ContractDigest:       in.ContractDigest,
+		BaseRevision:         in.BaseRevision,
+		AppliedRevision:      in.AppliedRevision,
+		CandidateDigest:      in.CandidateDigest,
+		GenerationRunID:      in.GenerationRunID,
+		RunID:                in.RunID,
+		IssuedAt:             in.IssuedAt,
+		Status:               status,
+		Applied:              true,
+		RequirementResults:   reqResults,
+		CompilerDiagnostics:  in.CompilerDiagnostics,
+		CompilerWarnings:     0,
+		TestsPassed:          in.TestsPassed && in.ToolchainAvailable,
+		CoveragePercent:      covPct,
+		ExactCoverage:        in.ExactCoverage,
+		MeaningfulAssertions: in.MeaningfulAssertions,
+		BrowserVerified:      in.BrowserVerified,
+		BrowserErrors:        in.BrowserErrors,
+		Viewports:            in.Viewports,
+		ToolchainAvailable:   in.ToolchainAvailable,
 	}, secret)
 }

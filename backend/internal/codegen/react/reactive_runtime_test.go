@@ -104,4 +104,23 @@ func TestEmitReactPlaywrightE2EForInteractiveSteps(t *testing.T) {
 			t.Fatalf("expected %q in generated Playwright E2E spec", want)
 		}
 	}
+
+	fullFiles, err := Generate(proj)
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	byPath := make(map[string]string, len(fullFiles))
+	for _, f := range fullFiles {
+		byPath[f.Path] = f.Content
+	}
+	if !strings.Contains(byPath["package.json"], `"@playwright/test"`) || !strings.Contains(byPath["package.json"], `"test:e2e": "playwright test"`) {
+		t.Fatalf("expected @playwright/test and test:e2e script in generated package.json")
+	}
+	if !strings.Contains(byPath["vitest.config.ts"], `tests/**/*.e2e.spec.{ts,tsx}`) {
+		t.Fatalf("expected vitest.config.ts to exclude Playwright e2e specs")
+	}
+	pwCfg := byPath["playwright.config.ts"]
+	if !strings.Contains(pwCfg, `baseURL`) || !strings.Contains(pwCfg, `1440`) || !strings.Contains(pwCfg, `390`) {
+		t.Fatalf("expected playwright.config.ts with baseURL and desktop/mobile viewports, got:\n%s", pwCfg)
+	}
 }

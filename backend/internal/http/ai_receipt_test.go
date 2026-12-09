@@ -72,21 +72,25 @@ func TestAIChatRefusesToSignClientVerificationClaims(t *testing.T) {
 
 func TestBuildServerVerifiedReceiptOnlyFromServerExecution(t *testing.T) {
 	const receiptSecret = "shared-receipt-signing-secret-0123456789"
-	receipt, err := httpapi.BuildServerVerifiedReceipt(
-		"nexus-sub",
-		"proj-receipt",
-		"rev-1234567890abcdef",
-		"ver-run-1",
-		time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC).Format(time.RFC3339),
-		true,
-		nil,
-		true,
-		[]byte(receiptSecret),
-	)
+	receipt, err := httpapi.BuildServerVerifiedReceipt(httpapi.ServerReceiptInput{
+		AccountID:            "nexus-sub",
+		ProjectID:            "proj-receipt",
+		AppliedRevision:      "rev-1234567890abcdef",
+		RunID:                "ver-run-1",
+		IssuedAt:             time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		Verified:             true,
+		ToolchainAvailable:   true,
+		TestsPassed:          true,
+		BrowserVerified:      true,
+		Viewports:            []string{"1440x900", "390x844"},
+		MeaningfulAssertions: 2,
+		ExactCoverage:        &httpapi.ExactCoverageEvidence{TargetsCovered: 1, TargetsTotal: 1, Status: "pass"},
+		RequirementIDs:       []string{"req-1"},
+	}, []byte(receiptSecret))
 	if err != nil {
 		t.Fatalf("build server receipt: %v", err)
 	}
-	if receipt.Status != "passed" || !receipt.Applied || !receipt.TestsPassed {
+	if receipt.Status != "passed" || !receipt.Applied || !receipt.TestsPassed || receipt.RequirementResults["req-1"] != "passed" {
 		t.Fatalf("unexpected receipt status: %+v", receipt)
 	}
 	okSig, err := httpapi.VerifyVerificationReceipt(receipt, []byte(receiptSecret))

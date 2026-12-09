@@ -1,8 +1,10 @@
 package httpapi_test
 
 import (
+	"encoding/json"
 	"testing"
 
+	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 )
 
@@ -79,5 +81,53 @@ func TestCodegenUIUXReportsStaticOnlyNotVerified(t *testing.T) {
 	}
 	if status, _ := res["verificationStatus"].(string); status != "static_only" {
 		t.Fatalf("expected verificationStatus='static_only', got %q", status)
+	}
+}
+
+func TestCodegenEmitsServerSignedReceiptFromActualSandboxVerification(t *testing.T) {
+	const secret = "codegen-receipt-secret-0123456789"
+	fake := &fakeSandbox{}
+	e := newEnv(t, httpapi.Options{Sandbox: fake, VerificationReceiptSecret: secret})
+	e.signedIn()
+
+	projBody := sampleProjectJSON("p-cg-rcpt", "StockApp", "backend", "nodejs", "express", "")
+	if code, _ := e.post("/api/projects", projBody, nil); code != 201 && code != 200 {
+		t.Fatalf("create project status = %d", code)
+	}
+
+	// 1. Sandbox unconfigured -> server signs blocked receipt with toolchain_available=false
+	fake.err = sandbox.ErrNotConfigured
+	code, res := e.post("/api/projects/p-cg-rcpt/codegen", `{"requirement_ids":["req-1"]}`, nil)
+	if code != 200 {
+		t.Fatalf("codegen status = %d, res = %v", code, res)
+	}
+	rawBlocked, _ := json.Marshal(res["verification_receipt"])
+	var blockedReceipt httpapi.VerificationReceipt
+	if err := json.Unmarshal(rawBlocked, &blockedReceipt); err != nil {
+		t.Fatalf("unmarshal blocked receipt: %v", err)
+	}
+	if blockedReceipt.Status != "blocked" || blockedReceipt.ToolchainAvailable || blockedReceipt.RequirementResults["req-1"] != "blocked" {
+		t.Fatalf("unexpected blocked receipt: %+v", blockedReceipt)
+	}
+	if okSig, err := httpapi.VerifyVerificationReceipt(blockedReceipt, []byte(secret)); err != nil || !okSig {
+		t.Fatalf("expected valid HMAC on blocked receipt: ok=%v err=%v", okSig, err)
+	}
+
+	// 2. Sandbox passes without Playwright step -> server signs passed receipt with browser_verified=false and req-1="unverified"
+	fake.err = nil
+	code, res = e.post("/api/projects/p-cg-rcpt/codegen", `{"requirement_ids":["req-1"]}`, nil)
+	if code != 200 {
+		t.Fatalf("codegen pass status = %d, res = %v", code, res)
+	}
+	rawPass, _ := json.Marshal(res["verification_receipt"])
+	var passReceipt httpapi.VerificationReceipt
+	if err := json.Unmarshal(rawPass, &passReceipt); err != nil {
+		t.Fatalf("unmarshal pass receipt: %v", err)
+	}
+	if passReceipt.Status != "passed" || passReceipt.BrowserVerified || !passReceipt.TestsPassed || passReceipt.RequirementResults["req-1"] != "unverified" {
+		t.Fatalf("unexpected passed receipt: %+v", passReceipt)
+	}
+	if okSig, err := httpapi.VerifyVerificationReceipt(passReceipt, []byte(secret)); err != nil || !okSig {
+		t.Fatalf("expected valid HMAC on passed receipt: ok=%v err=%v", okSig, err)
 	}
 }

@@ -202,6 +202,19 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 	return files
 }
 
+func hasInteractiveBrowserSteps(proj ir.IRProject) bool {
+	for _, suite := range proj.TestSuites {
+		for _, tc := range suite.Cases {
+			for _, st := range tc.Steps {
+				if st.Action == "goto" || st.Action == "click" || st.Action == "fill" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func emitReactPlaywrightE2E(proj ir.IRProject) *toolchain.File {
 	var interactiveSuites []ir.IRTestSuite
 	for _, suite := range proj.TestSuites {

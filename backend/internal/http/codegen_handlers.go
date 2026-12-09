@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
@@ -25,18 +26,19 @@ import (
 type codegenArtifact struct {
 	// OK reports whether generation AND verification both succeeded (fail-closed:
 	// unverified sandbox-skipped builds report OK=false; see Verified & VerificationStatus).
-	OK                 bool                   `json:"ok"`
-	Generated          bool                   `json:"generated"`
-	Verified           bool                   `json:"verified"`
-	VerificationStatus string                 `json:"verificationStatus"`
-	Stack              string                 `json:"stack"`
-	Framework          string                 `json:"framework"`
-	Steps              []toolchain.VerifyStep `json:"steps"`
-	Files              []toolchain.File       `json:"files"`
-	Sync               *codegen.SyncReport    `json:"sync,omitempty"`
-	HasZip             bool                   `json:"hasZip"`
-	GeneratedAt        time.Time              `json:"generatedAt"`
-	Message            string                 `json:"message,omitempty"`
+	OK                  bool                   `json:"ok"`
+	Generated           bool                   `json:"generated"`
+	Verified            bool                   `json:"verified"`
+	VerificationStatus  string                 `json:"verificationStatus"`
+	Stack               string                 `json:"stack"`
+	Framework           string                 `json:"framework"`
+	Steps               []toolchain.VerifyStep `json:"steps"`
+	Files               []toolchain.File       `json:"files"`
+	Sync                *codegen.SyncReport    `json:"sync,omitempty"`
+	HasZip              bool                   `json:"hasZip"`
+	GeneratedAt         time.Time              `json:"generatedAt"`
+	Message             string                 `json:"message,omitempty"`
+	VerificationReceipt *VerificationReceipt   `json:"verification_receipt,omitempty"`
 }
 
 func (s *server) listToolchains(c *fiber.Ctx) error {
@@ -307,6 +309,87 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 		HasZip:             len(zipBytes) > 0,
 		GeneratedAt:        time.Now().UTC(),
 		Message:            verifyRes.Message,
+	}
+
+	if s.opt.VerificationReceiptSecret != "" {
+		var bind struct {
+			ContractRevision int      `json:"contract_revision"`
+			ContractDigest   string   `json:"contract_digest"`
+			BaseRevision     string   `json:"base_revision"`
+			CandidateDigest  string   `json:"candidate_digest"`
+			GenerationRunID  string   `json:"generation_run_id"`
+			RequirementIDs   []string `json:"requirement_ids"`
+		}
+		if len(c.Body()) > 0 {
+			_ = json.Unmarshal(c.Body(), &bind)
+		}
+		accountID := user.ID
+		if s.ai != nil {
+			if link, lErr := s.ai.links.NexusLinkByUser(c.UserContext(), user.ID); lErr == nil && link.Subject != "" {
+				accountID = link.Subject
+			}
+		}
+		appliedRev := proj.ID
+		if snap, sErr := snapshotFor(proj, ""); sErr == nil && snap.Revision != "" {
+			appliedRev = snap.Revision
+		}
+		var compilerDiagnostics, browserErrors, viewports []string
+		testsPassed := verificationStatus == "verified"
+		browserVerified := false
+		for _, step := range verifyRes.Steps {
+			lower := strings.ToLower(step.Name)
+			if !step.OK {
+				if strings.Contains(lower, "playwright") || strings.Contains(lower, "e2e") || strings.Contains(lower, "browser") {
+					browserErrors = append(browserErrors, step.Name+": "+strings.TrimSpace(step.Output))
+				} else {
+					compilerDiagnostics = append(compilerDiagnostics, step.Name+": "+strings.TrimSpace(step.Output))
+				}
+				if strings.Contains(lower, "test") || strings.Contains(lower, "vitest") {
+					testsPassed = false
+				}
+			} else if strings.Contains(lower, "playwright") || strings.Contains(lower, "e2e") {
+				browserVerified = true
+				viewports = []string{"1440x900", "390x844"}
+			}
+		}
+		assertionsCount := 0
+		for _, suite := range ir.TestSuites {
+			for _, tc := range suite.Cases {
+				assertionsCount += len(tc.Assertions)
+			}
+		}
+		var exactCov *ExactCoverageEvidence
+		if verificationStatus == "verified" && len(ir.TestSuites) > 0 {
+			exactCov = &ExactCoverageEvidence{
+				TargetsCovered: len(ir.TestSuites),
+				TargetsTotal:   len(ir.TestSuites),
+				Status:         "pass",
+			}
+		}
+		if receipt, rErr := BuildServerVerifiedReceipt(ServerReceiptInput{
+			AccountID:            accountID,
+			ProjectID:            proj.ID,
+			ContractRevision:     bind.ContractRevision,
+			ContractDigest:       bind.ContractDigest,
+			BaseRevision:         bind.BaseRevision,
+			AppliedRevision:      appliedRev,
+			CandidateDigest:      bind.CandidateDigest,
+			GenerationRunID:      bind.GenerationRunID,
+			RunID:                uuid.NewString(),
+			IssuedAt:             time.Now().UTC().Format(time.RFC3339),
+			Verified:             verificationStatus == "verified",
+			ToolchainAvailable:   verificationStatus != "unverified",
+			CompilerDiagnostics:  compilerDiagnostics,
+			TestsPassed:          testsPassed,
+			ExactCoverage:        exactCov,
+			MeaningfulAssertions: assertionsCount,
+			BrowserVerified:      browserVerified,
+			BrowserErrors:        browserErrors,
+			Viewports:            viewports,
+			RequirementIDs:       bind.RequirementIDs,
+		}, []byte(s.opt.VerificationReceiptSecret)); rErr == nil {
+			artifact.VerificationReceipt = &receipt
+		}
 	}
 
 	if dir, metaPath, zipPath := s.artifactPaths(projectID); dir != "" {

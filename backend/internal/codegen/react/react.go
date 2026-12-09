@@ -191,6 +191,9 @@ func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 		{Path: "src/shared/types/variables.ts", Content: emitReactVariablesTypesTS(proj)},
 		{Path: "src/shared/services/api.ts", Content: emitReactServicesAPI(proj)},
 	}
+	if hasInteractiveBrowserSteps(proj) {
+		files = append(files, toolchain.File{Path: "playwright.config.ts", Content: emitReactPlaywrightConfig()})
+	}
 
 	var barrelItems []reactBarrelItem
 
