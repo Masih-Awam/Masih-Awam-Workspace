@@ -123,6 +123,8 @@ export function Bubble({
   const spec = useAssistantStore((s) => s.spec);
   const sending = useAssistantStore((s) => s.sending);
   const applyScreens = useAssistantStore((s) => s.applyScreens);
+  const approvalStatus = useAssistantStore((s) => s.approvalStatus);
+  const resumeBuild = useAssistantStore((s) => s.resumeBuild);
   const projects = useProjectsStore((s) => s.projects);
   const boundProject = useMemo(
     () => (activeProject ? projects.find((p) => p.id === activeProject.id) : undefined),
@@ -219,8 +221,6 @@ export function Bubble({
                 blk.phase === "requirements"
                   ? "Implementation Plan"
                   : `${SPEC_PHASES.find((p) => p.id === blk.phase)?.label ?? blk.phase} Spec`;
-              const approvalStatus = useAssistantStore.getState().approvalStatus;
-              const resumeBuild = useAssistantStore.getState().resumeBuild;
               const busy =
                 sending ||
                 approvalStatus === "approving" ||
