@@ -25,6 +25,7 @@ import {
   IMAGE_GENERATOR_UNAVAILABLE,
   inferAttachmentMime,
   parseQuestions,
+  specApprovalBlocker,
   type ChatAttachment,
   SpecPhase } from "@/domain/assistant";
 import { useAssistantStore } from "@/store/assistant-store";
@@ -42,7 +43,10 @@ export function Chat({
   focusSignal: number;
 }) {
   const mode = useAssistantStore((s) => s.mode);
+  const activeId = useAssistantStore((s) => s.activeId);
   const project = useAssistantStore((s) => s.project);
+  const spec = useAssistantStore((s) => s.spec);
+  const approvalStatus = useAssistantStore((s) => s.approvalStatus);
   const messages = useAssistantStore((s) => s.messages);
   const draft = useAssistantStore((s) => s.draft);
   const activity = useAssistantStore((s) => s.activity);
@@ -55,6 +59,7 @@ export function Chat({
   const dismissImageIssue = useAssistantStore((s) => s.dismissImageIssue);
   const send = useAssistantStore((s) => s.send);
   const approve = useAssistantStore((s) => s.approve);
+  const resumeBuild = useAssistantStore((s) => s.resumeBuild);
   const stop = useAssistantStore((s) => s.stop);
   const composerDraft = useAssistantStore((s) => s.composerDraft);
   const setComposerDraft = useAssistantStore((s) => s.setComposerDraft);
@@ -70,9 +75,22 @@ export function Chat({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showJump, setShowJump] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
-  // The chat follows new text only while the person is at the bottom: scrolling up to read stays where it is.
+  // The chat follows new text only while the person is near the bottom: scrolling up to read stays where it is.
   const following = useRef(true);
+  const programmaticScrollRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const scrollToBottom = useCallback(() => {
+    const box = scroller.current;
+    if (!box) return;
+    programmaticScrollRef.current = true;
+    box.scrollTop = box.scrollHeight;
+    lastScrollTopRef.current = box.scrollTop;
+    requestAnimationFrame(() => {
+      programmaticScrollRef.current = false;
+    });
+  }, []);
 
   useEffect(() => {
     if (focusSignal > 0) textareaRef.current?.focus();
@@ -90,13 +108,15 @@ export function Chat({
   }, [composerDraft, setComposerDraft, setInput]);
 
   useEffect(() => {
-    const box = scroller.current;
-    if (!box) return;
-    if (messages[messages.length - 1]?.role === "user") {
-      following.current = true;
-    }
-    if (following.current) box.scrollTop = box.scrollHeight;
-  }, [messages, draft, activity]);
+    following.current = true;
+    lastScrollTopRef.current = 0;
+    const raf = requestAnimationFrame(() => setShowJump(false));
+    return () => cancelAnimationFrame(raf);
+  }, [activeId]);
+
+  useEffect(() => {
+    if (following.current) scrollToBottom();
+  }, [messages, draft, activity, activitySteps, scrollToBottom]);
 
   const addFiles = useCallback((files: FileList | File[]) => {
     setAttachError(null);
@@ -167,11 +187,9 @@ export function Chat({
   };
 
   const jumpToLatest = () => {
-    const box = scroller.current;
-    if (!box) return;
     following.current = true;
     setShowJump(false);
-    box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+    scrollToBottom();
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -189,7 +207,16 @@ export function Chat({
         className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
         onScroll={(event) => {
           const box = event.currentTarget;
-          const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+          const distFromBottom = box.scrollHeight - box.scrollTop - box.clientHeight;
+          const scrolledUp = box.scrollTop < lastScrollTopRef.current - 2;
+          lastScrollTopRef.current = box.scrollTop;
+          if (programmaticScrollRef.current && distFromBottom < 80) return;
+          const atBottom = distFromBottom <= 48;
+          if (scrolledUp && !atBottom) {
+            following.current = false;
+            setShowJump(true);
+            return;
+          }
           following.current = atBottom;
           setShowJump(!atBottom && (sending || messages.length > 0));
         }}
@@ -269,6 +296,46 @@ export function Chat({
               />
             );
           })()}
+          {!sending && specApprovalBlocker(spec) && (
+            <InlineNotice
+              tone="warning"
+              title="Plan needs contract repair before approval"
+              reason={specApprovalBlocker(spec) ?? ""}
+              actions={
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() =>
+                    void send(
+                      "Repair the plan's application contract so it satisfies schema validation while preserving all approved business scope and design references.",
+                    )
+                  }
+                >
+                  Repair Plan
+                </Button>
+              }
+            />
+          )}
+          {!sending && approvalStatus === "handoff_failed" && (
+            <InlineNotice
+              tone="warning"
+              title="Plan approved, but build handoff failed"
+              reason={error ?? "Could not start the build turn. Resume without re-approving the specification."}
+              actions={
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => void resumeBuild()}
+                >
+                  Resume Build
+                </Button>
+              }
+            />
+          )}
           {pendingApproval && (
             <InlineNotice
               tone="warning"
@@ -314,7 +381,16 @@ export function Chat({
       )}
       </div>
       {pendingQuestions.length > 0 && lastMessage && (
-        <QuestionCard key={lastMessage.id} questions={pendingQuestions} disabled={sending} onSubmit={(reply) => void send(reply)} />
+        <QuestionCard
+          key={lastMessage.id}
+          questions={pendingQuestions}
+          disabled={sending}
+          onSubmit={(reply) => {
+            following.current = true;
+            setShowJump(false);
+            void send(reply);
+          }}
+        />
       )}
       <ComposerBar onUserSelectProject={onUserSelectProject} />
       {(attachments.length > 0 || attachError) && (

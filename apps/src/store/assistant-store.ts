@@ -64,6 +64,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     activitySteps: [],
     thinking: "",
     sending: false,
+    approvalStatus: "idle",
     error: null,
     imageIssue: null,
     spec: null,
@@ -150,6 +151,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         activitySteps: [],
         thinking: "",
         sending: false,
+        approvalStatus: "idle",
         error: null,
         imageIssue: null,
         spec: null,
@@ -352,6 +354,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         activitySteps: [],
         thinking: "",
         sending: false,
+        approvalStatus: "idle",
         error: null,
         imageIssue: null,
         spec: null,
@@ -503,6 +506,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 set((s) => ({
                   activeId: event.conversation.id,
                   lastFailedInput: null,
+                  ...(payload.action === "approve_handoff" ? { approvalStatus: "building" as const } : {}),
                   messages: [...s.messages, event.message],
                   conversations: [event.conversation, ...s.conversations.filter((c) => c.id !== event.conversation.id)],
                 }));
@@ -552,7 +556,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 set(
                   event.code === IMAGE_GENERATOR_UNAVAILABLE
                     ? { imageIssue: event.detail, error: null, activity: null }
-                    : { error: event.detail, activity: null },
+                    : {
+                        error: event.detail,
+                        activity: null,
+                        ...(payload.action === "approve_handoff" ? { approvalStatus: "handoff_failed" as const } : {}),
+                      },
                 );
               }
             },
@@ -634,6 +642,9 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           deltaBatcher.flushNow();
           if (!(err instanceof DOMException && err.name === "AbortError")) {
             handle(err);
+            if (payload.action === "approve_handoff") {
+              set({ approvalStatus: "handoff_failed" });
+            }
             if (!receivedStart && payload.content) {
               set((s) => ({
                 lastFailedInput: payload.content ?? null,
@@ -662,7 +673,12 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           0,
         );
       } finally {
-        set({ sending: false, draft: null, activity: null });
+        set((s) => ({
+          sending: false,
+          draft: null,
+          activity: null,
+          approvalStatus: s.approvalStatus === "handoff_failed" ? "handoff_failed" : "idle",
+        }));
       }
     },
 
@@ -723,20 +739,29 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     dismissImageIssue: () => set({ imageIssue: null }),
 
     approve: async () => {
-      const { activeId, sending } = get();
-      if (!activeId || sending) return;
+      const { activeId, sending, approvalStatus, spec } = get();
+      if (!activeId || sending || (approvalStatus !== "idle" && approvalStatus !== "handoff_failed")) return;
+      if (spec?.phase === "done") return get().resumeBuild();
+      set({ approvalStatus: "approving", error: null });
       try {
-        const spec = await api.approveSpec(activeId);
+        const nextSpec = await api.approveSpec(activeId);
         const proj = get().project;
-        set({ spec, mode: "chat", error: null });
-        if (!proj) {
-          set({ error: "Plan approved. Select or create a project below, then send a message to start building." });
-          return;
-        }
+        set({ spec: nextSpec, mode: "chat", error: null, approvalStatus: proj ? "starting_build" : "idle" });
+        if (!proj) return set({ error: "Plan approved. Select or create a project below, then send a message to start building." });
         await get().send("", "approve_handoff");
       } catch (err) {
+        const refreshed = await api.fetchSpec(activeId).catch(() => null);
+        set({ ...(refreshed ? { spec: refreshed } : {}), approvalStatus: refreshed?.phase === "done" ? "handoff_failed" : "idle" });
         handle(err);
       }
+    },
+
+    resumeBuild: async () => {
+      const { activeId, sending, approvalStatus, project } = get();
+      if (!activeId || sending || (approvalStatus !== "idle" && approvalStatus !== "handoff_failed")) return;
+      if (!project) return set({ error: "Select or create a project below, then click Resume Build to start building." });
+      set({ approvalStatus: "starting_build", mode: "chat", error: null });
+      await get().send("", "approve_handoff");
     },
 
     saveSpec: async (phase, content) => {
