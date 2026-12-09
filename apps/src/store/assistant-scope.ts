@@ -29,6 +29,16 @@ export function approvedActionsOf(spec: Spec | null): string[] {
   return [...new Set(names)];
 }
 
+/**
+ * True when the plan is approved, its contract is current, and the build has not been verified complete: the owner may
+ * explicitly resume it (no re-approval, no new plan). A stale contract or an unapproved plan never qualifies.
+ */
+export function canResumeBuild(spec: Spec | null): boolean {
+  const h = spec?.harness;
+  if (!spec || spec.phase !== "done" || !h || !h.contract || h.contractStale) return false;
+  return (h.contract.approvalRevision ?? 0) >= 1 && h.terminalState !== "verified_complete";
+}
+
 export function approvedRouteScopeIssues(project: Project, approvedRoutes: string[]): string[] {
   if (project.kind !== "frontend" || approvedRoutes.length === 0) return [];
   const saved = new Set(project.elements.filter((e): e is ScreenElement => e.kind === "screen").map((e) => normRoute(e.route ?? "")));

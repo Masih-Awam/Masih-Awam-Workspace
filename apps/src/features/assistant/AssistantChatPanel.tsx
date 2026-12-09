@@ -28,6 +28,7 @@ import {
   specApprovalBlocker,
   type ChatAttachment,
   SpecPhase } from "@/domain/assistant";
+import { canResumeBuild } from "@/store/assistant-scope";
 import { useAssistantStore } from "@/store/assistant-store";
 
 import { Bubble,  InlineNotice, QuestionCard } from "./AssistantMessageParts";
@@ -332,6 +333,18 @@ export function Chat({
                   }
                 >
                   Repair Plan
+                </Button>
+              }
+            />
+          )}
+          {!sending && approvalStatus === "idle" && canResumeBuild(spec) && (
+            <InlineNotice
+              tone="warning"
+              title="Approved build is not finished"
+              reason={`State: ${spec?.harness?.terminalState ?? "unknown"}. ${(spec?.harness?.blockers ?? [])[0] ?? "Resume continues from the last valid checkpoint without re-approving or re-planning."}`}
+              actions={
+                <Button type="button" size="sm" variant="default" className="h-6 px-2 text-[11px]" onClick={() => void resumeBuild()}>
+                  Resume Build
                 </Button>
               }
             />

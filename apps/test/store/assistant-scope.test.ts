@@ -3,7 +3,7 @@ import { createProject } from "@/domain/factories";
 import { compileFrontendModel } from "@/domain/frontend-model";
 import type { Spec } from "@/domain/assistant";
 import type { TestSuiteElement } from "@/domain/model";
-import { approvedActionScopeIssues, approvedActionsOf, approvedRouteScopeIssues } from "@/store/assistant-scope";
+import { approvedActionScopeIssues, approvedActionsOf, approvedRouteScopeIssues, canResumeBuild } from "@/store/assistant-scope";
 
 const specWith = (routes: { route: string; required?: boolean; requiredActions?: string[] }[]): Spec =>
   ({ phase: "done", requirements: "", design: "", tasks: "", harness: { contract: { approvalRevision: 1, routes } } }) as unknown as Spec;
@@ -51,5 +51,21 @@ describe("approved scope reconciliation (routes and actions, not just the saved 
     expect(approvedActionScopeIssues(backend, ["X"], [])).toEqual([]);
     const home = projectWith({ screens: [{ name: "Home", route: "/", widgets: [{ type: "text", name: "T", props: { text: '"Hi"' } }] }] });
     expect(approvedActionScopeIssues(home, [], [])).toEqual([]);
+  });
+});
+
+describe("explicit resume eligibility", () => {
+  const spec = (over: Record<string, unknown>) =>
+    ({ phase: "done", requirements: "", design: "", tasks: "", harness: { terminalState: "blocked", contractStale: false, contract: { approvalRevision: 1, routes: [] }, ...over } }) as unknown as Spec;
+
+  it("offers resume only for an approved, current, unfinished build", () => {
+    expect(canResumeBuild(spec({}))).toBe(true);
+    expect(canResumeBuild(spec({ terminalState: "incomplete_resumable" }))).toBe(true);
+    expect(canResumeBuild(spec({ terminalState: "verified_complete" }))).toBe(false);
+    expect(canResumeBuild(spec({ contractStale: true }))).toBe(false);
+    expect(canResumeBuild(spec({ contract: { approvalRevision: 0 } }))).toBe(false);
+    expect(canResumeBuild(spec({ contract: null }))).toBe(false);
+    expect(canResumeBuild({ ...spec({}), phase: "tasks" } as Spec)).toBe(false);
+    expect(canResumeBuild(null)).toBe(false);
   });
 });
