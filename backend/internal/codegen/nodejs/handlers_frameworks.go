@@ -127,8 +127,12 @@ func emitNestJSHandlers(proj ir.IRProject) string {
     await %s({ request: { token } } as Parameters<typeof %s>[0], { db: this.db, roles%s });
 `, authFn, authFn, wfCtx)
 			}
+			defaultNestStatus := 200
+			if strings.EqualFold(op.Method, "POST") {
+				defaultNestStatus = 201
+			}
 			httpCodeAttr := ""
-			if successStatus := operationSuccessStatus(proj, h, op); successStatus != 200 {
+			if successStatus := operationSuccessStatus(proj, h, op); successStatus != defaultNestStatus {
 				httpCodeAttr = fmt.Sprintf("\n  @HttpCode(%d)", successStatus)
 			}
 			b.WriteString(fmt.Sprintf(`

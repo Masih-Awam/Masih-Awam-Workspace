@@ -347,8 +347,8 @@ func TestGeneratedNestJSHandlerSuiteObservesHttpCodeDecoratorAndDetectsRemoval(t
 		FrameworkID: "nestjs",
 		ServerActions: []ir.IRFlow{
 			{
-				ID:   "sa-del",
-				Name: "DeleteItem",
+				ID:   "sa-get-204",
+				Name: "GetEmpty",
 				Nodes: []ir.IRNode{
 					{ID: "n1", Type: "start"},
 					{ID: "n2", Type: "httpResponse", Props: map[string]string{"status": "204"}},
@@ -359,27 +359,57 @@ func TestGeneratedNestJSHandlerSuiteObservesHttpCodeDecoratorAndDetectsRemoval(t
 					{ID: "e2", From: "n2", Port: "out", To: "n3"},
 				},
 			},
+			{
+				ID:   "sa-post-200",
+				Name: "PostOk",
+				Nodes: []ir.IRNode{
+					{ID: "p1", Type: "start"},
+					{ID: "p2", Type: "httpResponse", Props: map[string]string{"status": "200"}},
+					{ID: "p3", Type: "end"},
+				},
+				Edges: []ir.IREdge{
+					{ID: "pe1", From: "p1", Port: "out", To: "p2"},
+					{ID: "pe2", From: "p2", Port: "out", To: "p3"},
+				},
+			},
 		},
 		Handlers: []ir.IRHandler{
 			{
 				ID:       "h-items",
 				Name:     "ItemsApi",
 				BasePath: "/api/items",
-				Ops:      []ir.IRHandlerOp{{ID: "op-del", Name: "Delete", Method: "DELETE", Path: "/", ActionID: "sa-del", AllowAnonymous: true}},
+				Ops: []ir.IRHandlerOp{
+					{ID: "op-get", Name: "GetEmpty", Method: "GET", Path: "/", ActionID: "sa-get-204", AllowAnonymous: true},
+					{ID: "op-post", Name: "PostOk", Method: "POST", Path: "/", ActionID: "sa-post-200", AllowAnonymous: true},
+				},
 			},
 		},
 		TestSuites: []ir.IRTestSuite{
 			{
-				ID:          "ts-nest-del",
-				Name:        "NestDeleteSuite",
+				ID:          "ts-nest-get-204",
+				Name:        "NestGet204Suite",
 				Layer:       "handlers",
 				TargetID:    "h-items",
-				OperationID: "op-del",
+				OperationID: "op-get",
 				Cases: []ir.IRTestCase{
 					{
-						ID:         "tc-del",
+						ID:         "tc-get-204",
 						Name:       "Returns204FromHttpCodeDecorator",
 						Assertions: []ir.IRTestAssertion{{Kind: "httpStatus", Expected: "204"}},
+					},
+				},
+			},
+			{
+				ID:          "ts-nest-post-200",
+				Name:        "NestPost200Suite",
+				Layer:       "handlers",
+				TargetID:    "h-items",
+				OperationID: "op-post",
+				Cases: []ir.IRTestCase{
+					{
+						ID:         "tc-post-200",
+						Name:       "ReturnsExplicit200OverridingNestDefault201",
+						Assertions: []ir.IRTestAssertion{{Kind: "httpStatus", Expected: "200"}},
 					},
 				},
 			},
@@ -391,22 +421,25 @@ func TestGeneratedNestJSHandlerSuiteObservesHttpCodeDecoratorAndDetectsRemoval(t
 		t.Fatalf("Generate: %v", err)
 	}
 	dir := t.TempDir()
-	var suiteRel string
+	var suiteRels []string
 	for _, f := range files {
 		full := filepath.Join(dir, f.Path)
 		_ = os.MkdirAll(filepath.Dir(full), 0o755)
 		_ = os.WriteFile(full, []byte(f.Content), 0o644)
-		if strings.HasSuffix(f.Path, ".test.ts") && strings.Contains(f.Content, "NestDeleteSuite") {
-			suiteRel = f.Path
+		if strings.HasSuffix(f.Path, ".test.ts") && (strings.Contains(f.Content, "NestGet204Suite") || strings.Contains(f.Content, "NestPost200Suite")) {
+			suiteRels = append(suiteRels, f.Path)
 		}
+	}
+	if len(suiteRels) != 2 {
+		t.Fatalf("expected 2 NestJS suite files, got %v", suiteRels)
 	}
 	handlersPath := filepath.Join(dir, "src/handlers/index.ts")
 	rawHandlers, err := os.ReadFile(handlersPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(rawHandlers), "@HttpCode(204)") {
-		t.Fatalf("expected generated NestJS controller to emit @HttpCode(204):\n%s", string(rawHandlers))
+	if !strings.Contains(string(rawHandlers), "@HttpCode(204)") || !strings.Contains(string(rawHandlers), "@HttpCode(200)") {
+		t.Fatalf("expected generated NestJS controller to emit @HttpCode(204) and @HttpCode(200):\n%s", string(rawHandlers))
 	}
 
 	writeShim := func(pkg, body string) {
@@ -416,13 +449,26 @@ func TestGeneratedNestJSHandlerSuiteObservesHttpCodeDecoratorAndDetectsRemoval(t
 		_ = os.WriteFile(filepath.Join(dir, "node_modules", pkg, "package.json"), []byte(`{"name":"`+pkg+`","type":"module","exports":"./index.mjs"}`), 0o644)
 	}
 	writeShim("@nestjs/common", `
-export function Controller() { return (t) => t; }
+const meta = new WeakMap();
+if (typeof Reflect.defineMetadata !== "function") {
+  Reflect.defineMetadata = (key, val, target) => {
+    let map = meta.get(target);
+    if (!map) { map = new Map(); meta.set(target, map); }
+    map.set(key, val);
+  };
+}
+if (typeof Reflect.getMetadata !== "function") {
+  Reflect.getMetadata = (key, target) => meta.get(target)?.get(key);
+}
+export function Controller() {
+  return (t) => t;
+}
 export function Get() { return () => {}; }
 export function Post() { return () => {}; }
 export function Put() { return () => {}; }
 export function Patch() { return () => {}; }
 export function Delete() { return () => {}; }
-export function HttpCode(code) { return (target, key) => { target.constructor.__httpCodes = target.constructor.__httpCodes || {}; target.constructor.__httpCodes[key] = code; }; }
+export function HttpCode(code) { return (_target, _key, descriptor) => { Reflect.defineMetadata("__httpCode__", code, descriptor.value); return descriptor; }; }
 export function Header() { return () => {}; }
 export function Body() { return () => {}; }
 export function Headers() { return () => {}; }
@@ -475,7 +521,7 @@ registerHooks({
         if (/^\s*@(Controller|Get|Post|Put|Patch|Delete|Header|Module)\(/.test(line)) continue;
         const m = line.match(/async\s+(handle\w+)\(/);
         if (m && pendingCode !== null) {
-          httpCodeAttach.push("HttpCode(" + pendingCode + ")(AppController.prototype, " + JSON.stringify(m[1]) + ");");
+          httpCodeAttach.push("HttpCode(" + pendingCode + ")(AppController.prototype, " + JSON.stringify(m[1]) + ", Object.getOwnPropertyDescriptor(AppController.prototype, " + JSON.stringify(m[1]) + "));");
           pendingCode = null;
         }
         out.push(line.replace(/@(Param|Query|Body|Headers)\([^)]*\)\s*/g, ""));
@@ -486,21 +532,28 @@ registerHooks({
   },
 });
 const vitest = await import("vitest");
-await import("./` + suiteRel + `");
-await vitest.__runAll();
+` + fmt.Sprintf("await import(\"./%s\");\nawait import(\"./%s\");\n", suiteRels[0], suiteRels[1]) + `await vitest.__runAll();
 `
 	_ = os.WriteFile(filepath.Join(dir, "run.mjs"), []byte(runner), 0o644)
 	cmd := exec.Command(nodeBin, "--experimental-strip-types", "run.mjs")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("NestJS 204 test failed: %v\n%s", err, string(out))
+		t.Fatalf("NestJS 204/200 test failed: %v\n%s", err, string(out))
 	}
 
-	// Remove @HttpCode(204) -> observed status drops to default 200 and MUST fail the 204 test.
+	// Remove @HttpCode(204) -> observed GET status drops to default 200 and MUST fail.
 	_ = os.WriteFile(handlersPath, []byte(strings.ReplaceAll(string(rawHandlers), "@HttpCode(204)", "")), 0o644)
-	cmdMut := exec.Command(nodeBin, "--experimental-strip-types", "run.mjs")
-	cmdMut.Dir = dir
-	if out, err := cmdMut.CombinedOutput(); err == nil {
-		t.Fatalf("expected NestJS 204 test to fail when @HttpCode(204) is removed, but it passed:\n%s", string(out))
+	cmdMut204 := exec.Command(nodeBin, "--experimental-strip-types", "run.mjs")
+	cmdMut204.Dir = dir
+	if out, err := cmdMut204.CombinedOutput(); err == nil {
+		t.Fatalf("expected NestJS GET 204 test to fail when @HttpCode(204) is removed, but it passed:\n%s", string(out))
+	}
+
+	// Remove @HttpCode(200) -> observed POST status jumps to Nest default 201 and MUST fail.
+	_ = os.WriteFile(handlersPath, []byte(strings.ReplaceAll(string(rawHandlers), "@HttpCode(200)", "")), 0o644)
+	cmdMut200 := exec.Command(nodeBin, "--experimental-strip-types", "run.mjs")
+	cmdMut200.Dir = dir
+	if out, err := cmdMut200.CombinedOutput(); err == nil {
+		t.Fatalf("expected NestJS POST 200 test to fail when @HttpCode(200) is removed, but it passed:\n%s", string(out))
 	}
 }

@@ -565,9 +565,11 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
 			authArg = `, reqHeaders.authorization`
 		}
 		b.WriteString(fmt.Sprintf(`    const ctrl = new AppController();
+    const handlerFn = (AppController.prototype as unknown as Record<string, unknown>)[%q];
     const metaStatus =
-      (Reflect as { getMetadata?: (k: string, t: object, p: string) => unknown }).getMetadata?.("__httpCode__", AppController.prototype, %q) ??
-      (AppController as unknown as { __httpCodes?: Record<string, number> }).__httpCodes?.[%q];
+      typeof handlerFn === "function"
+        ? (Reflect as { getMetadata?: (k: string, t: object) => unknown }).getMetadata?.("__httpCode__", handlerFn)
+        : undefined;
     response.status = typeof metaStatus === "number" ? metaStatus : %d;
     try {
       response.body = await (ctrl as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[%q](reqPayload, reqPayload, reqPayload, reqHeaders["x-roles"]%s);
@@ -576,7 +578,7 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
       response.status = (typeof e?.getStatus === "function" ? e.getStatus() : undefined) ?? e?.statusCode ?? e?.status ?? 500;
       response.body = { error: e?.message ?? String(err) };
     }
-`, methodName, methodName, defaultStatus, methodName, authArg))
+`, methodName, defaultStatus, methodName, authArg))
 	default:
 		b.WriteString(fmt.Sprintf(`    const router = createApiRouter() as unknown as {
       (req: unknown, res: unknown, next: (err?: unknown) => void): void;
