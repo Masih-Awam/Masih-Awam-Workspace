@@ -7,6 +7,7 @@ import { casePort, isServiceNode, portLabel, readCases } from "./flow";
 import { errorType, isLogSeverity, readLogAttributes, type FlowSpan, type SpanOutcome, type TelemetryAttributes } from "./flow-telemetry";
 import type { ExternalServiceElement, FlowElement, FlowNode, Parameter, ServerLogicElement, ServiceOperation, VariableElement } from "./model";
 import type { Project } from "./project";
+import { routeParams, routeValueProblem } from "./route-path";
 import { protocolOf } from "./services";
 import { RunError, UpstreamError } from "./transports";
 import { structuresFor } from "./service-imports";
@@ -390,6 +391,15 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
               for (const input of screen.inputs) {
                 const expr = String(node.props[`in:${input.id}`] ?? "").trim();
                 if (expr) navInputs[input.name] = withContext(node, () => evaluate(expr, scope));
+              }
+            }
+            if (screen.kind === "screen") {
+              for (const param of routeParams(screen.route)) {
+                const value = navInputs[param.name];
+                if (value === undefined || value === null || String(value) === "") throw new RunError(`${node.name} goes to ${screen.name} (${screen.route}) without a value for ":${param.name}".`);
+                const input = screen.inputs.find((entry) => entry.name === param.name);
+                const bad = input ? routeValueProblem(input.dataType, String(value)) : null;
+                if (bad) throw new RunError(`${node.name}: the value of ":${param.name}" for ${screen.name} ${bad}.`);
               }
             }
             emit("info", `Navigate to ${screen.name}`, depth);

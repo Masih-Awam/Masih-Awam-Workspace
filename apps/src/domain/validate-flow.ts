@@ -9,6 +9,7 @@ import { layerOf,  typeProblem } from "./types";
 import { operationTarget } from "./service-imports";
 import { cookieProblems, readCookies } from "./cookies";
 import { laterProblems } from "./later";
+import { routeParams } from "./route-path";
 import { approvalProblems, waitProblems } from "./workflows";
 import {
     type FlowElement, type FlowKind, type NodeType,
@@ -165,6 +166,17 @@ export const flowRule: Rule = (element, context) => {
     }
     if (node.type === "navigate" && !context.screenIds.has(node.props.screenId ?? "")) {
       issues.push(nodeError(action, node.id, "screen", `${where} needs a screen to go to.`));
+    }
+    if (node.type === "navigate" && context.screenIds.has(node.props.screenId ?? "")) {
+      const target = context.elements.find((element) => element.kind === "screen" && element.id === node.props.screenId);
+      if (target?.kind === "screen") {
+        for (const param of routeParams(target.route)) {
+          const input = target.inputs.find((entry) => entry.name === param.name);
+          if (input && !(node.props[`in:${input.id}`] ?? "").trim()) {
+            issues.push(nodeError(action, node.id, `route-param:${param.name}`, `${where} goes to ${target.name} (${target.route}) and needs a value for ":${param.name}".`));
+          }
+        }
+      }
     }
     if (node.type === "feedbackMessage" && !node.props.message?.trim()) {
       issues.push(nodeError(action, node.id, "message", `${where} needs a message.`));

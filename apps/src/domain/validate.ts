@@ -3,6 +3,7 @@ import { validateDefaultValue } from "./default-value";
 import {  actionCalls,  isServiceNode } from "./flow";
 import { containsItself,  mixesSources, typeProblem } from "./types";
 import { addressProblem, authProblems, pathNames, protocolOf, protocolProblem, routeProblem, sendsBody, serviceValueProblems, tlsProblems } from "./services";
+import { routeParamProblems, routeParams, routesCollide } from "./route-path";
 import { lifecycleFor, screenRouteProblem } from "./ui";
 import { withDesignSystem } from "./design-system";
 import { widgetProblems } from "./widgets";
@@ -16,6 +17,7 @@ import {
   type ExternalServiceElement,
   type ServiceOperation,
   isVariableKind,
+  type ScreenElement,
   type VariableElement } from "./model";
 import type { Project } from "./project";
 import { DEFAULT_CANVAS_GRID_SIZE } from "./canvas-grid";
@@ -354,15 +356,20 @@ const uiRule: Rule = (element, context) => {
   for (const group of ["inputs", "locals"] as const) {
     for (const parameter of element[group]) {
       issues.push(...nameIssues(element, `Parameter of ${element.name}`, parameter.id, parameter.name, seen));
-      const problem = typeProblem(parameter, "logic", context, group === "locals" ? "local" : "parameter");
+      // An input named by a path parameter of the address carries a basic value, so it is not held to the Structure rule.
+      const inAddress = element.kind === "screen" && group === "inputs" && routeParams(element.route).some((entry) => entry.name === parameter.name);
+      const problem = typeProblem(parameter, "logic", context, inAddress ? "field" : group === "locals" ? "local" : "parameter");
       if (problem) issues.push(error(element.id, `${parameter.id}:type`, `Parameter "${parameter.name}" of ${element.name} ${problem}`));
     }
   }
   if (element.kind === "screen") {
     const problem = screenRouteProblem(element.route);
     if (problem) issues.push(error(element.id, "route", `${label} ${problem}`));
-    const other = context.elements.find((entry) => entry.kind === "screen" && entry.id !== element.id && entry.route.toLowerCase() === element.route.toLowerCase());
-    if (!problem && other) issues.push(error(element.id, "route-used", `${label} has the address ${element.route}, which ${other.name} has too.`));
+    if (!problem) {
+      for (const text of routeParamProblems(element.route, element.inputs)) issues.push(error(element.id, "route-param", `${label} ${text}`));
+      const other = context.elements.find((entry): entry is ScreenElement => entry.kind === "screen" && entry.id !== element.id && !screenRouteProblem(entry.route) && routesCollide(entry.route, element.route));
+      if (other) issues.push(error(element.id, "route-used", other.route.toLowerCase() === element.route.toLowerCase() ? `${label} has the address ${element.route}, which ${other.name} has too.` : `${label} has the address ${element.route}, which ${other.name} (${other.route}) matches too.`));
+    }
   }
   const runnable = new Set([...context.clientActions].filter(([, owner]) => !owner || owner === element.id).map(([id]) => id));
   for (const [event, actionId] of Object.entries(element.handlers)) {

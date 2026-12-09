@@ -1,3 +1,4 @@
+import { isDynamicRoute } from "./route-path";
 import { unquoteLiteral } from "./expression";
 import { buildElement } from "./factories";
 import { MAX_FOLDER_DEPTH, type ProjectFolder } from "./folders";
@@ -207,7 +208,9 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
   const owners = (name: string | undefined): ScreenElement | BlockElement | undefined => (name ? (screens.get(name) ?? blocks.get(name)) : undefined);
   const screenByRoute = (route: string): ScreenElement | undefined => {
     const wanted = (route.startsWith("/") ? route : `/${route}`).toLowerCase();
-    return (spec.screens ?? []).map((s) => screens.get(s.name)!).find((s) => s.route.toLowerCase() === wanted) ?? pool.find((e): e is ScreenElement => e.kind === "screen" && e.route.toLowerCase() === wanted);
+    const found = (spec.screens ?? []).map((s) => screens.get(s.name)!).find((s) => s.route.toLowerCase() === wanted) ?? pool.find((e): e is ScreenElement => e.kind === "screen" && e.route.toLowerCase() === wanted);
+    // The inputs a screen is given in this model, not the ones it had before, so a navigate can fill them.
+    return found ? { ...found, inputs: heldInputs.get(found.id) ?? found.inputs } : undefined;
   };
 
   const { built, builtAction } = compileAllActions({
@@ -286,7 +289,8 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
     const goesTo = w.to ?? props.to ?? props.route ?? props.href;
     if (type === "link" && goesTo && !String(goesTo).startsWith("#")) {
       const target = screenByRoute(goesTo);
-      if (target) props.screenId = target.id;
+      if (target && isDynamicRoute(target.route)) problems.push(`${ownerName}: link "${w.name ?? ""}" goes to "${goesTo}", which needs path parameters; use a navigate step with its inputs.`);
+      else if (target) props.screenId = target.id;
       else problems.push(`${ownerName}: link "${w.name ?? ""}" goes to "${goesTo}", which is not the route of a screen.`);
     }
     delete props.to;

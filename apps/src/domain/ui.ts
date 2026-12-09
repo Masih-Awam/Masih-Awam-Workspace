@@ -1,4 +1,5 @@
 import { createId, uniqueName } from "./ids";
+import { routeGrammarProblem } from "./route-path";
 import type {
   BlockElement,
   BlockEventDef,
@@ -36,12 +37,9 @@ export function routeFor(name: string): string {
   return slug === "" || slug === "home" ? "/" : `/${slug}`;
 }
 
-/** What is wrong with a screen's address. Null when nothing is. */
+/** What is wrong with a screen's address. Null when nothing is. See route-path.ts for the grammar. */
 export function screenRouteProblem(route: string): string | null {
-  if (!/^\/[A-Za-z0-9\-_/]*$/.test(route)) return 'needs an address that starts with "/" and uses letters, digits, "-", "_" and "/".';
-  if (route.length > 1 && route.endsWith("/")) return 'cannot end with "/".';
-  if (route.includes("//")) return 'cannot have "//" in it.';
-  return null;
+  return routeGrammarProblem(route);
 }
 
 /** A screen or block's own client actions: the ones that can see its inputs and local variables. */

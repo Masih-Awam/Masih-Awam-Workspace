@@ -84,7 +84,21 @@ type FrontendCapabilityCatalog struct {
 	Services           []CatalogService `json:"services,omitempty"`
 	SupportedStacks    []string         `json:"supportedStacks"`
 	Limitations        []string         `json:"limitations"`
+	// RouteGrammar is the address syntax every layer (editor, compiler, simulator, preview, generated app) implements, so a
+	// contract that needs more can be refused before it is approved or generated.
+	RouteGrammar CatalogRouteGrammar `json:"routeGrammar"`
 }
+
+// CatalogRouteGrammar describes the screen address grammar. Keep in step with apps/src/domain/route-path.ts.
+type CatalogRouteGrammar struct {
+	Version         int      `json:"version"`
+	Syntax          string   `json:"syntax"`
+	DynamicSegments bool     `json:"dynamicSegments"`
+	ParamTypes      []string `json:"paramTypes"`
+}
+
+// RouteParamTypes are the data types a path parameter can carry.
+var RouteParamTypes = []string{"text", "integer", "longInteger", "decimal", "currency", "boolean", "date", "time", "dateTime", "email", "phoneNumber", "identifier"}
 
 var defaultActionSteps = []string{
 	"assign",
@@ -131,6 +145,12 @@ func BuildFrontendCapabilityCatalog(rawData string, projectID ...string) *Fronte
 		VariableKinds:      []string{"client", "session"},
 		MotionCapabilities: []string{"css", "gsap", "scrollTrigger", "threejs", "prefersReducedMotion"},
 		SupportedStacks:    []string{"react"},
+		RouteGrammar: CatalogRouteGrammar{
+			Version:         1,
+			Syntax:          "/static/:param — segments of letters, digits, - and _; a :name segment is a required path parameter and must be an input of the screen of that name",
+			DynamicSegments: true,
+			ParamTypes:      append([]string(nil), RouteParamTypes...),
+		},
 		Limitations: []string{
 			"Only the React stack is currently active for frontend projects.",
 			"Backend services must be explicitly linked; mock-only projects do not perform production auth.",

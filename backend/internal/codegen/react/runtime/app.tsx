@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import { type Runtime, RuntimeProvider, ScreenView } from "./render";
 import { Globals } from "./store";
+import { locate } from "./locate";
+import { buildPath } from "./route";
 import type { Model } from "./types";
 
 interface Notice {
@@ -10,9 +12,8 @@ interface Notice {
   text: string;
 }
 
-function routeOf(model: Model): string {
-  const path = typeof window === "undefined" ? "/" : window.location.hash.replace(/^#/, "") || "/";
-  return model.screens.some((screen) => screen.route === path) ? path : (model.screens[0]?.route ?? "/");
+function pathOf(): string {
+  return typeof window === "undefined" ? "/" : window.location.hash.replace(/^#/, "") || "/";
 }
 
 /** The app: the screen of the current address, its notice, and the client variables kept in the browser. */
@@ -23,12 +24,12 @@ export interface Page {
 
 export function ModelApp({ model, pages }: { model: Model; pages?: Page[] }) {
   const globals = useMemo(() => new Globals(model, typeof window === "undefined" ? null : window.localStorage), [model]);
-  const [route, setRoute] = useState(() => routeOf(model));
-  const [inputs, setInputs] = useState<Record<string, unknown>>({});
+  const [path, setPath] = useState(() => pathOf());
+  const [nav, setNav] = useState<{ path: string; inputs: Record<string, unknown> }>({ path: "", inputs: {} });
   const [notice, setNotice] = useState<Notice | null>(null);
 
   useEffect(() => {
-    const onHash = () => setRoute(routeOf(model));
+    const onHash = () => setPath(pathOf());
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, [model]);
@@ -39,19 +40,29 @@ export function ModelApp({ model, pages }: { model: Model; pages?: Page[] }) {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  const feedback = useCallback((kind: string, text: string) => setNotice({ kind, text }), []);
   const navigate = useCallback(
     (screenId: string, given: Record<string, unknown>) => {
       const screen = model.screens.find((entry) => entry.id === screenId);
       if (!screen) return;
-      setInputs(given);
-      window.location.hash = screen.route;
-      setRoute(screen.route);
+      let next: string;
+      try {
+        next = buildPath(screen.route, given);
+      } catch (error) {
+        feedback("error", error instanceof Error ? error.message : String(error));
+        return;
+      }
+      setNav({ path: next, inputs: given });
+      window.location.hash = next;
+      setPath(next);
     },
-    [model],
+    [model, feedback],
   );
-  const feedback = useCallback((kind: string, text: string) => setNotice({ kind, text }), []);
   const runtime = useMemo<Runtime>(() => ({ model, globals, navigate, feedback }), [model, globals, navigate, feedback]);
-  const screen = model.screens.find((entry) => entry.route === route) ?? model.screens[0];
+  const located = useMemo(() => locate(model, path), [model, path]);
+  const screen = located.screen;
+  const route = path;
+  const inputs = useMemo(() => ({ ...(nav.path === path ? nav.inputs : {}), ...located.params }), [nav, path, located]);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -109,7 +120,11 @@ export function ModelApp({ model, pages }: { model: Model; pages?: Page[] }) {
     <RuntimeProvider value={runtime}>
       <ScrollArea.Root ref={rootRef} data-slot="scroll-area" className="relative h-screen w-full overflow-hidden">
         <ScrollArea.Viewport data-slot="scroll-area-viewport" className="size-full rounded-[inherit] [&>div]:!block">
-          {screen ? (
+          {located.problem ? (
+            <p role="alert" data-route-problem>
+              {located.problem}
+            </p>
+          ) : screen ? (
             (() => {
               const Page = pages?.find((entry) => entry.id === screen.id)?.component;
               return Page ? <Page key={`${screen.id}:${route}`} inputs={inputs} /> : <ScreenView key={`${screen.id}:${route}`} screen={screen} inputs={inputs} />;
