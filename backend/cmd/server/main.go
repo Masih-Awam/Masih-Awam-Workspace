@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
@@ -26,6 +27,15 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
 		os.Exit(healthcheck())
 	}
+	// Every log line carries the service identity and the exact source revision, so a trace can be tied to the deployed build.
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if len(groups) == 0 && a.Key == slog.TimeKey {
+				return slog.String("timestamp", a.Value.Time().UTC().Format("2006-01-02T15:04:05.000Z"))
+			}
+			return a
+		},
+	})).With("service.name", buildinfo.Service, "service.version", buildinfo.Revision))
 	resetAdmin := flag.Bool("reset-admin-password", false, "reset the administrator password from ADMIN_PASSWORD_FILE or ADMIN_PASSWORD and exit")
 	flag.Parse()
 	if err := run(*resetAdmin); err != nil {
@@ -124,7 +134,7 @@ func run(resetAdmin bool) error {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- app.Listener(ln) }()
-	slog.Info("identity provider listening", "addr", ln.Addr().String(), "issuer", cfg.Issuer, "db", cfg.DBDriver, "projectsDir", cfg.ProjectsDir)
+	slog.Info("service.start", "event", "service.start", "revision_known", buildinfo.Known(), "addr", ln.Addr().String(), "issuer", cfg.Issuer, "db", cfg.DBDriver, "projectsDir", cfg.ProjectsDir)
 
 	select {
 	case err := <-errc:

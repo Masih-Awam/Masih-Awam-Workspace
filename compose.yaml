@@ -33,6 +33,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        SOURCE_REVISION: ${SOURCE_REVISION:-unknown}
     image: ${APP_IMAGE:-ghcr.io/masih-awam/masih-awam-workspace:latest}
     ports:
       # Local only by default. Put a reverse proxy with HTTPS in front to expose it, and set ISSUER to its public URL.

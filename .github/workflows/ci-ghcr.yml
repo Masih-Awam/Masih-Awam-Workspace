@@ -80,6 +80,10 @@ jobs:
           push: true
           platforms: linux/amd64
           tags: ${{ matrix.image }}:latest
-          labels: org.opencontainers.image.source=https://github.com/Masih-Awam/Masih-Awam-Workspace
+          build-args: |
+            SOURCE_REVISION=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/Masih-Awam/Masih-Awam-Workspace
+            org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}

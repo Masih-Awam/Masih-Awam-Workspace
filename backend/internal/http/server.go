@@ -17,6 +17,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
@@ -156,7 +157,10 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		})
 	}
 
-	app.Get("/healthz", func(c *fiber.Ctx) error { return c.SendString("ok") })
+	app.Get("/healthz", func(c *fiber.Ctx) error {
+		c.Set("X-Source-Revision", buildinfo.Revision)
+		return c.SendString("ok")
+	})
 	app.Get("/.well-known/openid-configuration", s.discovery)
 	app.Get("/oidc/jwks", s.jwks)
 	app.Get("/oidc/authorize", s.authorize)
