@@ -120,6 +120,16 @@ async function checkHealthz(url = `${studioBaseUrl()}/healthz`) {
   }
 }
 
+async function checkNexusReady(url = `${nexusBaseUrl()}/healthz/ready`) {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
+    const body = await res.json().catch(() => null);
+    return res.ok && body?.status === "ready";
+  } catch {
+    return false;
+  }
+}
+
 async function waitForReady(url = `${studioBaseUrl()}/healthz`, timeoutMs = 45000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -142,6 +152,7 @@ Commands:
   doctor      Verify Docker, Compose v2, Node.js, and live Studio readiness
   logs [svc]  Tail container logs (optional service: app, sandbox, runner)
   update      Pull release images and restart preserving volumes (use --build for local source)
+  recover     Reconcile containers non-destructively (never -v) and wait for readiness
 
 Options:
   --dir <path>       Workspace directory containing compose.yaml (default: cwd or bundled deployment)
@@ -173,7 +184,7 @@ export async function main(argv = process.argv.slice(2)) {
     const studioUrl = studioBaseUrl();
     const nexusUrl = nexusBaseUrl();
     const studioLive = await checkHealthz(`${studioUrl}/healthz`);
-    const nexusReachable = flags.withNexus ? await checkHealthz(`${nexusUrl}/healthz`) : null;
+    const nexusReachable = flags.withNexus ? await checkNexusReady(`${nexusUrl}/healthz/ready`) : null;
     const composeFound = deployment.files.length > 0;
     const report = {
       cliVersion: VERSION,
@@ -223,13 +234,22 @@ export async function main(argv = process.argv.slice(2)) {
   const studioUrl = studioBaseUrl();
 
   switch (command) {
-    case "start": {
-      const args = deployment.source === "bundled" ? ["up", "-d", "--no-build"] : ["up", "-d"];
+    case "start":
+    case "recover": {
+      const args =
+        command === "recover" || deployment.source === "bundled"
+          ? ["up", "-d", "--no-build", "--wait"]
+          : ["up", "-d", "--wait"];
       const code = runDocker(buildComposeArgs(deployment.files, args, deployment.projectDir), deployment.projectDir, env);
       if (code !== 0) return code;
       const ok = await waitForReady(`${studioUrl}/healthz`);
-      console.log(ok ? `Workspace Studio is ready at ${studioUrl}` : "Services started; Studio health check still warming up.");
-      return ok ? 0 : 1;
+      const nexusOk = !flags.withNexus || (await checkNexusReady(`${nexusBaseUrl()}/healthz/ready`));
+      console.log(
+        ok && nexusOk
+          ? `Workspace Studio is ready at ${studioUrl}`
+          : "Services started; health check still warming up or Nexus readiness degraded.",
+      );
+      return ok && nexusOk ? 0 : 1;
     }
     case "stop":
       // Never pass -v so persistent SQLite/project/toolchain volumes are preserved.
