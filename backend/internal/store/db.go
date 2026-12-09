@@ -92,6 +92,7 @@ func Migrate(db *gorm.DB) error {
 		&domain.Project{},
 		&domain.MigrationJournal{},
 		&domain.QueryHistory{},
+		&domain.AssistantCandidate{},
 		&domain.NexusLink{},
 		&domain.NexusLinkGeneration{},
 	)

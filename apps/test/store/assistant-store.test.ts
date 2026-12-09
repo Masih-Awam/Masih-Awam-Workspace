@@ -1,7 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantEvent } from "../../src/domain/assistant";
+import { installCandidateServerFake } from "../support/candidate-server-fake";
 
 type SendBody = { content?: string; action?: string; conversation_id?: string; validation_issues?: string[] };
+// Deterministic verifier: build verification is a mandatory gate, so it is mocked as an explicit passing result
+// (never left to fail open on a missing network).
+vi.mock("@/adapters/codegen-api", () => ({
+  runCodegenApi: vi.fn().mockResolvedValue({
+    ok: true,
+    artifact: {
+      ok: true,
+      stack: "react",
+      framework: "react",
+      steps: [{ name: "Lint", ok: true, durationMs: 1 }],
+      files: [],
+      hasZip: false,
+      generatedAt: "2026-01-01T00:00:00Z",
+    },
+  }),
+}));
 const sendMessage = vi.fn<(body: SendBody, onEvent: (e: AssistantEvent) => void, signal: AbortSignal) => Promise<void>>();
 const approveSpec = vi.fn<(id: string) => Promise<Record<string, unknown>>>();
 const fetchSpec = vi.fn<(id: string) => Promise<Record<string, unknown>>>();
@@ -34,6 +51,7 @@ const stopped: AssistantEvent = {
 };
 
 beforeEach(() => {
+  installCandidateServerFake();
   vi.clearAllMocks();
   fetchSpec.mockResolvedValue({ phase: "requirements", requirements: "", design: "", tasks: "" });
   useAssistantStore.setState({

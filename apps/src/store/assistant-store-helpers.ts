@@ -16,12 +16,13 @@ import { uploadProjectAsset } from "@/adapters/assets-api";
 import { runCodegenApi } from "@/adapters/codegen-api";
 import { renderPrototypeBody } from "@/adapters/prototype-render";
 import { computeProjectCoverage } from "@/domain/coverage";
-import { compileFrontendModel, type ModelSpec } from "@/domain/frontend-model";
+import { compileFrontendModel } from "@/domain/frontend-model";
 import { fontStylesheetsOf, prototypeStylesOf } from "@/domain/frontend-screens";
 import { composeUiuxHtml } from "@/domain/uiux-shell";
 import { widgetsFromHtml } from "@/domain/html-to-widgets";
 import type { AssetElement, ModelElement, ScreenElement, TestSuiteElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { discardRetainedCandidate, loadRetainedModel, retainRejectedCandidate } from "./assistant-candidate";
 import { compileBackendModel, type BackendModelSpec } from "@/domain/backend-model";
 import {
   computeCandidateHash,
@@ -73,8 +74,11 @@ export async function collectCodegenIssues(projectId: string): Promise<string[]>
   if (!targetProject || (targetProject.kind !== "frontend" && targetProject.kind !== "backend")) return [];
   const res = await runCodegenApi(projectId);
   if (!res.ok) {
-    if (res.code === "toolchain_not_installed" || res.code === "network_error" || res.code === "unsupported_stack") {
-      return [];
+    // An unsupported stack has nothing to verify (not applicable). A missing toolchain or an unreachable verifier means a
+    // mandatory check could not run: that is "unverified", reported as a blocker, never as a pass.
+    if (res.code === "unsupported_stack") return [];
+    if (res.code === "toolchain_not_installed" || res.code === "network_error") {
+      return [`[Codegen unavailable] Build verification could not run (${res.code}): ${res.message.slice(0, 300)}`];
     }
     return [`[Codegen error] ${res.message.slice(0, 380)}`];
   }
@@ -97,22 +101,6 @@ export function approvedRoutesOf(spec: Spec | null): string[] {
       return n === "/" ? "/" : (n.startsWith("/") ? n : `/${n}`).replace(/\/+$/, "");
     });
 }
-
-const rejectedCandidateByProject = new Map<string, { baseRevision: string; model: ModelSpec }>();
-
-export const saveRejectedCandidate = (projectId: string, baseRevision: string, model: ModelSpec) => {
-  rejectedCandidateByProject.set(projectId, { baseRevision, model });
-};
-
-export function getRejectedCandidate(projectId: string, baseRevision: string): ModelSpec | null {
-  const rec = rejectedCandidateByProject.get(projectId);
-  if (!rec) return null;
-  if (rec.baseRevision === baseRevision) return rec.model;
-  rejectedCandidateByProject.delete(projectId);
-  return null;
-}
-
-export const clearRejectedCandidate = (projectId: string) => rejectedCandidateByProject.delete(projectId);
 
 /** Runs all project Test Suites and enforces 100% pass rate + 100% target/node/branch coverage before completion. */
 export async function collectTestAndCoverageIssues(projectId: string, approvedRoutes: string[] = []): Promise<string[]> {
@@ -294,6 +282,8 @@ export interface AssistantState {
   lastFailedInput: string | null;
   /** Diagnostics that stopped a build; an explicit user action may send them for one scoped fix. */
   blockedIssues: string[];
+  /** A retained candidate no longer matches the saved project; only an explicit discard lets work continue. */
+  candidateStale: boolean;
   /** Pending security-sensitive model candidate awaiting explicit user confirmation. */
   pendingApproval: PendingModelApproval | null;
   approvePendingModel: () => Promise<void>;
@@ -325,6 +315,8 @@ export interface AssistantState {
   resumeBuild: () => Promise<void>;
   /** Explicit, user-authorized single fix of the diagnostics that blocked the build (never automatic). */
   fixBlockedIssues: () => Promise<void>;
+  /** Explicitly discards the stale retained candidate (never automatic). */
+  discardStaleCandidate: () => Promise<void>;
   /** Saves inline user edits to one phase of the active spec. */
   saveSpec: (phase: SpecPhase, content: string) => Promise<boolean>;
   disconnect: () => Promise<void>;
@@ -446,6 +438,8 @@ export async function applyGeneratedScreens(
   securityDiff?: string[];
   candidateHash?: string;
   baseRevision?: string;
+  /** The retained candidate is stale against the saved project; execution stops until it is explicitly discarded. */
+  staleCandidate?: boolean;
   stagedCompiled?: StagedCompiledPayload;
   frontendAssetPlan?: PendingFrontendAssetPlan;
 }> {
@@ -527,8 +521,10 @@ export async function applyGeneratedScreens(
   } else {
     const entry = screens.find((s) => s.model);
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
-    const retained = getRejectedCandidate(bound.id, baseRevision);
-    const candidateModel = retained ? mergeModels(retained, entry.model) : entry.model;
+    const retained = await loadRetainedModel(bound.id);
+    if (retained.kind === "stale") return { projectId: null, error: retained.reason, staleCandidate: true };
+    if (retained.kind === "unavailable") return { projectId: null, error: retained.reason };
+    const candidateModel = retained.kind === "model" ? mergeModels(retained.model, entry.model) : entry.model;
     const guard = validateAiModelBeforeApply("frontend", { id: bound.id, kind: bound.kind, existingProject: bound }, candidateModel);
     if (!guard.ok) return { projectId: null, error: guard.error ?? "AI frontend model failed validation." };
     // Stage and validate the compiled frontend candidate BEFORE any asset uploads or store mutations.
@@ -569,26 +565,31 @@ export async function applyGeneratedScreens(
       ...(pendingPreviewAssets.length > 0 ? { prototypeAssets: pendingPreviewAssets } : {}),
     });
     if (preStaged.problems.length > 0) {
-      saveRejectedCandidate(bound.id, baseRevision, candidateModel);
+      const retainError = await retainRejectedCandidate(bound.id, candidateModel, preStaged.problems);
       return {
         projectId: null,
         problems: preStaged.problems,
         repairable: true,
-        error: `Staged frontend model failed validation: ${preStaged.problems[0]}`,
+        error: `Staged frontend model failed validation: ${preStaged.problems[0]}${retainError ? `; ${retainError}` : ""}`,
       };
     }
     const candidateProject: Project = { ...bound, elements: preStaged.elements, folders: preStaged.folders };
     const validationErrors = validateProject(candidateProject, allProjects).filter((i) => i.severity === "error");
     if (validationErrors.length > 0) {
-      saveRejectedCandidate(bound.id, baseRevision, candidateModel);
+      const retainError = await retainRejectedCandidate(
+        bound.id,
+        candidateModel,
+        validationErrors.map((i) => i.message),
+      );
       return {
         projectId: null,
         problems: validationErrors.map((i) => i.message),
         repairable: true,
-        error: `Staged frontend candidate failed project validation: ${validationErrors[0]!.message}`,
+        error: `Staged frontend candidate failed project validation: ${validationErrors[0]!.message}${retainError ? `; ${retainError}` : ""}`,
       };
     }
-    clearRejectedCandidate(bound.id);
+    // The retained candidate is NOT cleared here: staging is not a durable commit. It is discarded only after the
+    // saved revision is confirmed (see finalizeAndCommitFrontend) or by an explicit authorized discard.
     const fonts = new Set<string>();
     const cssSet = new Set<string>();
     const systemFonts = new Set([
@@ -743,6 +744,10 @@ async function finalizeAndCommitFrontend(
   if (!result.ok) {
     return { projectId: null, error: result.message };
   }
+  // Durable commit confirmed: only now is the retained candidate resolved. A failed discard leaves a candidate that the
+  // server reports as stale (the saved revision moved), which then requires an explicit discard rather than a replay.
+  const discardError = await discardRetainedCandidate(bound.id);
+  if (discardError) console.error(`[assistant] ${discardError}`);
   return { projectId: bound.id, problems: finalCompiled.problems };
 }
 

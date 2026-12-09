@@ -4,17 +4,16 @@ import { createProject } from "../../src/domain/factories";
 import {
   applyGeneratedScreens,
   approvedRoutesOf,
-  clearRejectedCandidate,
   collectTestAndCoverageIssues,
-  getRejectedCandidate,
 } from "../../src/store/assistant-store-helpers";
 import { useProjectsStore } from "../../src/store/projects-store";
+import { installCandidateServerFake, type CandidateServerFake } from "../support/candidate-server-fake";
 
 describe("Repair context retention, multi-batch testSuites merge, and approved-scope coverage", () => {
+  let ledger: CandidateServerFake;
   beforeEach(() => {
     vi.clearAllMocks();
-    clearRejectedCandidate("p-rec-1");
-    clearRejectedCandidate("p-cov-1");
+    ledger = installCandidateServerFake();
   });
 
   it("preserves testSuites across multi-batch <model> blocks in parseModel", () => {
@@ -31,7 +30,7 @@ describe("Repair context retention, multi-batch testSuites merge, and approved-s
     expect(merged?.testSuites).toHaveLength(2);
   });
 
-  it("retains rejected multi-route candidate across targeted repair and discards stale revisions", async () => {
+  it("durably retains a rejected multi-route candidate, merges the targeted repair, and discards it only after the confirmed save", async () => {
     const project = createProject({
       name: "Stock Opname ERP",
       description: "",
@@ -68,6 +67,10 @@ describe("Repair context retention, multi-batch testSuites merge, and approved-s
     expect(res1.projectId).toBeNull();
     expect(res1.repairable).toBe(true);
     expect(res1.problems?.[0]).toContain('assign target "Skus"');
+    // The exact rejected candidate and its first-cause diagnostic are retained durably, bound to the server revision.
+    expect(ledger.candidate()?.status).toBe("rejected");
+    expect(ledger.candidate()?.diagnostics[0]).toContain('assign target "Skus"');
+    expect(JSON.parse(ledger.candidate()!.payload).screens).toHaveLength(3);
 
     // Targeted variable + test-only patch omits screens, yet merged candidate must preserve all 3 routes!
     const patchOnly = {
@@ -102,7 +105,72 @@ describe("Repair context retention, multi-batch testSuites merge, and approved-s
     const updated = useProjectsStore.getState().projects.find((p) => p.id === "p-rec-1")!;
     const routes = updated.elements.filter((e) => e.kind === "screen").map((e) => e.route);
     expect(routes).toEqual(expect.arrayContaining(["/", "/master-data", "/variances"]));
-    expect(getRejectedCandidate("p-rec-1", "stale-rev")).toBeNull();
+    // Only the confirmed durable save resolves the retained candidate.
+    expect(saveProject).toHaveBeenCalled();
+    expect(ledger.candidate()).toBeNull();
+  });
+
+  it("keeps the retained candidate when the durable save fails, and never discards it at staging", async () => {
+    const project = createProject({ name: "Stock Opname ERP", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    project.id = "p-rec-2";
+    const saveProject = vi.fn().mockResolvedValue({ ok: false, message: "disk full" });
+    useProjectsStore.setState({ projects: [project], saveProject });
+
+    const invalid = {
+      actions: [{ name: "SaveSku", steps: [{ assign: [{ to: "Skus", value: "[]" }] }] }],
+      screens: [{ name: "Home", route: "/", widgets: [{ type: "text" as const, name: "T", props: { text: "Home" } }] }],
+    };
+    const rejected = await applyGeneratedScreens([{ name: "Home", route: "/", html: "", model: invalid }], { id: "p-rec-2", name: "X", kind: "frontend" });
+    expect(rejected.repairable).toBe(true);
+    const retainedDigest = ledger.candidate()?.digest;
+    expect(retainedDigest).toBeTruthy();
+
+    const fix = { variables: [{ name: "Skus", type: "list:Sku", value: [] }], structures: [{ name: "Sku", fields: [{ name: "kode", type: "text" }] }] };
+    const failedSave = await applyGeneratedScreens([{ name: "Home", route: "/", html: "", model: fix }], { id: "p-rec-2", name: "X", kind: "frontend" });
+    expect(failedSave.projectId).toBeNull();
+    expect(failedSave.error).toContain("disk full");
+    expect(ledger.candidate()).not.toBeNull();
+  });
+
+  it("stops on a stale retained candidate instead of replaying it against a different revision", async () => {
+    const project = createProject({ name: "Stock Opname ERP", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    project.id = "p-rec-3";
+    const saveProject = vi.fn().mockResolvedValue({ ok: true });
+    useProjectsStore.setState({ projects: [project], saveProject });
+
+    const invalid = {
+      actions: [{ name: "SaveSku", steps: [{ assign: [{ to: "Skus", value: "[]" }] }] }],
+      screens: [{ name: "Home", route: "/", widgets: [{ type: "text" as const, name: "T", props: { text: "Home" } }] }],
+    };
+    await applyGeneratedScreens([{ name: "Home", route: "/", html: "", model: invalid }], { id: "p-rec-3", name: "X", kind: "frontend" });
+    expect(ledger.candidate()).not.toBeNull();
+
+    ledger.moveRevision("rev-2"); // the saved project changed after the candidate was staged
+    const res = await applyGeneratedScreens(
+      [{ name: "Home", route: "/", html: "", model: { variables: [{ name: "Skus", type: "list:Sku", value: [] }] } }],
+      { id: "p-rec-3", name: "X", kind: "frontend" },
+    );
+    expect(res.projectId).toBeNull();
+    expect(res.staleCandidate).toBe(true);
+    expect(res.error).toContain("stale");
+    expect(saveProject).not.toHaveBeenCalled();
+    expect(ledger.candidate()).not.toBeNull();
+  });
+
+  it("fails closed when the candidate ledger cannot be read", async () => {
+    const project = createProject({ name: "Stock Opname ERP", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    project.id = "p-rec-4";
+    const saveProject = vi.fn().mockResolvedValue({ ok: true });
+    useProjectsStore.setState({ projects: [project], saveProject });
+    ledger.breakNetwork();
+
+    const res = await applyGeneratedScreens(
+      [{ name: "Home", route: "/", html: "", model: { screens: [{ name: "Home", route: "/", widgets: [{ type: "text" as const, name: "T", props: { text: "Home" } }] }] } }],
+      { id: "p-rec-4", name: "X", kind: "frontend" },
+    );
+    expect(res.projectId).toBeNull();
+    expect(res.error).toContain("could not be read");
+    expect(saveProject).not.toHaveBeenCalled();
   });
 
   it("blocks Home-only baseline when approved contract requires 7 routes", async () => {

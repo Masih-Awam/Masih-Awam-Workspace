@@ -52,6 +52,8 @@ type Options struct {
 	Migrations MigrationStore
 	// QueryHistory holds the persisted per-project SQL console history. Nil is treated as "not configured".
 	QueryHistory QueryHistoryStore
+	// Candidates durably retains generated models that are not part of a saved project. Nil means not configured.
+	Candidates CandidateStore
 	// ProjectsDir is the directory on disk where per-project files and published artifacts live.
 	ProjectsDir string
 	// Nexus is the Masih Awam assistant (Nexus chat over OIDC). Nil leaves the assistant off.
@@ -213,6 +215,9 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Post("/api/projects/:project/query", s.sameOriginJSON, byIP(opt.DataLimit), s.executeQuery)
 	app.Get("/api/projects/:project/query/history", s.listQueryHistory)
 	app.Delete("/api/projects/:project/query/history", s.sameOriginJSON, s.clearQueryHistory)
+	app.Put("/api/projects/:project/assistant-candidate", s.sameOriginJSON, s.putCandidate)
+	app.Get("/api/projects/:project/assistant-candidate", s.getCandidate)
+	app.Delete("/api/projects/:project/assistant-candidate/:id", s.sameOriginJSON, s.deleteCandidate)
 	// The Masih Awam assistant: each user links their own Masih Awam account; chat goes through this server.
 	app.Get("/api/ai/status", s.aiStatus)
 	app.Get("/api/ai/connect", s.aiConnect)

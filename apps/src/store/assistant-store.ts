@@ -14,6 +14,7 @@ import {
   type Spec,
 } from "@/domain/assistant";
 import { useProjectsStore } from "@/store/projects-store";
+import { discardRetainedCandidate } from "./assistant-candidate";
 import { collectReferenceProjectIds, createOperationTrace, formatCausalError } from "./assistant-trace";
 import {
   applyGeneratedScreens,
@@ -73,6 +74,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     composerInput: "",
     lastFailedInput: null,
     blockedIssues: [],
+    candidateStale: false,
     pendingApproval: null,
 
     approvePendingModel: async () => {
@@ -369,6 +371,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         composerInput: "",
         lastFailedInput: null,
         blockedIssues: [],
+        candidateStale: false,
       });
     },
 
@@ -566,7 +569,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           }
           if (applied.error && !applied.repairable) {
             commitDoneMessage();
-            set({ error: `Failed to save screens to project: ${applied.error}` });
+            set({ error: `Failed to save screens to project: ${applied.error}`, candidateStale: applied.staleCandidate === true });
             return;
           }
 
@@ -661,6 +664,17 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       if (issues.length === 0 || get().sending) return;
       set({ blockedIssues: [] });
       await get().send("", "fix_validation", issues);
+    },
+
+    discardStaleCandidate: async () => {
+      const projectId = get().project?.id;
+      if (!projectId || !get().candidateStale || get().sending) return;
+      const failure = await discardRetainedCandidate(projectId);
+      if (failure) {
+        set({ error: `Failed to discard the stale candidate: ${failure}` });
+        return;
+      }
+      set({ candidateStale: false, error: null });
     },
 
     retryLastFailed: async () => {

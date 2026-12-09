@@ -5,6 +5,7 @@ import { compileFrontendModel } from "@/domain/frontend-model";
 import { createProject } from "@/domain/factories";
 import { applyGeneratedScreens, collectCodegenIssues, collectTestAndCoverageIssues, commitApprovedCandidate, toPendingApproval } from "./assistant-store-helpers";
 import { useProjectsStore } from "./projects-store";
+import { installCandidateServerFake } from "../../test/support/candidate-server-fake";
 
 vi.mock("@/adapters/codegen-api", () => ({
   runCodegenApi: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock("@/adapters/assets-api", () => ({
 
 describe("collectCodegenIssues", () => {
   beforeEach(() => {
+    installCandidateServerFake();
     vi.clearAllMocks();
     useProjectsStore.setState({
       projects: [
@@ -68,12 +70,18 @@ describe("collectCodegenIssues", () => {
     ]);
   });
 
-  it("does not block when sandbox toolchain is not installed", async () => {
-    vi.mocked(runCodegenApi).mockResolvedValue({
-      ok: false,
-      code: "toolchain_not_installed",
-      message: "Toolchain missing",
-    });
+  it("reports an unavailable toolchain or verifier as a blocker, never as a pass", async () => {
+    for (const code of ["toolchain_not_installed", "network_error"] as const) {
+      vi.mocked(runCodegenApi).mockResolvedValue({ ok: false, code, message: "Toolchain missing" });
+      const issues = await collectCodegenIssues("fe-1");
+      expect(issues).toHaveLength(1);
+      expect(issues[0]).toContain("[Codegen unavailable]");
+      expect(issues[0]).toContain(code);
+    }
+  });
+
+  it("treats an unsupported stack as not applicable", async () => {
+    vi.mocked(runCodegenApi).mockResolvedValue({ ok: false, code: "unsupported_stack", message: "No codegen for this stack" });
     expect(await collectCodegenIssues("fe-1")).toEqual([]);
   });
 });

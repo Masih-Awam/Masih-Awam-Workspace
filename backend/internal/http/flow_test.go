@@ -87,6 +87,9 @@ func newEnv(t *testing.T, opt httpapi.Options) *env {
 	if opt.QueryHistory == nil {
 		opt.QueryHistory = repo
 	}
+	if opt.Candidates == nil {
+		opt.Candidates = repo
+	}
 	if opt.Nexus != nil && opt.NexusLinks == nil {
 		opt.NexusLinks = repo
 	}
