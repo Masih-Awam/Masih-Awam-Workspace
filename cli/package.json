@@ -1,0 +1,29 @@
+{
+  "name": "@masih-awam/workspace",
+  "version": "0.1.0",
+  "description": "CLI lifecycle manager for Masih Awam Workspace",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "bin": {
+    "mawam": "./bin/mawam.mjs"
+  },
+  "files": [
+    "bin/",
+    "assets/"
+  ],
+  "os": [
+    "linux",
+    "darwin",
+    "win32"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/cli.test.mjs"
+  }
+}

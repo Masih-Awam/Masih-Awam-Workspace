@@ -174,6 +174,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Post("/api/connectors/:engine/install", s.sameOriginJSON, s.connectorInstall)
 	app.Post("/api/connectors/:engine/skip", s.sameOriginJSON, s.connectorSkip)
 	app.Get("/api/toolchains", s.listToolchains)
+	app.Get("/api/toolchains/readiness", s.toolchainReadiness)
 	app.Post("/api/toolchains/:stack/install", s.sameOriginJSON, s.installToolchain)
 	// A test makes the sandbox open a connection for the user, so it needs a session, the same-origin guard and a limit.
 	app.Post("/api/db/test", s.sameOriginJSON, byIP(opt.DBTestLimit), s.dbTest)

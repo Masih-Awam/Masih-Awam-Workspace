@@ -124,3 +124,15 @@ type TestRunResult struct {
 	Cases      []TestCaseOutcome `json:"cases"`
 	Output     string            `json:"output,omitempty"`
 }
+
+// ReadinessStatus distinguishes sandbox liveness, token authentication, runner reachability, and installed toolchains.
+type ReadinessStatus struct {
+	Live             bool   `json:"live"`
+	Authenticated    bool   `json:"authenticated"`
+	RunnerConfigured bool   `json:"runnerConfigured"`
+	RunnerReady      bool   `json:"runnerReady"`
+	Ready            bool   `json:"ready"`
+	ExecutionReady   bool   `json:"executionReady"`
+	ToolchainsError  string `json:"toolchainsError,omitempty"`
+	Toolchains       []Item `json:"toolchains"`
+}
