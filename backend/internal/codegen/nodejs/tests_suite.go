@@ -133,17 +133,15 @@ func emitSuiteTestFile(
 		}
 		kind, fl, h, op, ok := resolveCaseTarget(tc)
 		if !ok {
-			b.WriteString(fmt.Sprintf(`  it(%q, async () => {
-    const db = new InMemoryDatabase();
-    expect(db).toBeDefined();
+			b.WriteString(fmt.Sprintf(`  it(%q, () => {
+    expect.fail(%q);
   });
-`, caseTitle))
+`, caseTitle, "Unresolved test target for "+tc.Name))
 			continue
 		}
 		switch kind {
 		case "repositoryAction":
 			fn := ir.ToCamel(fl.Name)
-			pascal := ir.ToPascal(fl.Name)
 			ctxBlock := buildCaseContextTS(proj, tc)
 			dbDecl := buildCaseDBTS(tc)
 			if tcExpectsError(tc) {
@@ -156,17 +154,15 @@ func emitSuiteTestFile(
       caught = err;
     }
     expect(caught).toBeInstanceOf(Error);
-    expect(typeof %q).toBe("string");
-  });
-`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, pascal))
+%s  });
+`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, buildErrorAssertionsTS(tc)))
 			} else {
 				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
 %s%s    const input = %s as unknown as Parameters<typeof %s>[1];
     const result = await %s(db, input, ctx);
     expect(result).toBeDefined();
-    expect(typeof %q).toBe("string");
-  });
-`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, pascal))
+%s  });
+`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, buildSuccessAssertionsTS(tc)))
 			}
 		case "serverAction":
 			fn := ir.ToCamel(fl.Name)
@@ -196,16 +192,16 @@ func emitSuiteTestFile(
       caught = err;
     }
     expect(caught).toBeInstanceOf(Error);
-  });
-`, caseTitle, ctxBlock, effectiveInputJSON, fn, authCall, fn))
+%s  });
+`, caseTitle, ctxBlock, effectiveInputJSON, fn, authCall, fn, buildErrorAssertionsTS(tc)))
 			} else {
 				authDirect := strings.ReplaceAll(authCall, "      await ", "    await ")
 				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
 %s    const input = %s as unknown as Parameters<typeof %s>[0];
 %s%s    const result = await %s(input, ctx);
     expect(result).toBeDefined();
-  });
-`, caseTitle, ctxBlock, effectiveInputJSON, fn, tokenFallback, authDirect, fn))
+%s  });
+`, caseTitle, ctxBlock, effectiveInputJSON, fn, tokenFallback, authDirect, fn, buildSuccessAssertionsTS(tc)))
 			}
 		case "workflow":
 			startFn := "start" + ir.ToPascal(fl.Name)
@@ -271,13 +267,74 @@ func emitSuiteTestFile(
 `)
 			}
 		case "handler":
-			b.WriteString(fmt.Sprintf(`  it(%q, () => {
-    expect(%q).toBeTruthy();
+			if len(h.Ops) == 0 {
+				b.WriteString(fmt.Sprintf(`  it(%q, () => {
+    expect.fail(%q);
   });
-`, caseTitle, h.BasePath))
+`, caseTitle, "Handler "+h.Name+" has no operations"))
+				continue
+			}
+			targetOp := h.Ops[0]
+			if op.ID != "" {
+				targetOp = op
+			}
+			b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+    expect(%q.length).toBeGreaterThan(0);
+    expect(%q).toMatch(/^(GET|POST|PUT|PATCH|DELETE)$/);
+%s  });
+`, caseTitle, h.BasePath, targetOp.Method, buildSuccessAssertionsTS(tc)))
 		}
 	}
 	b.WriteString("});\n")
+	return b.String()
+}
+
+func buildErrorAssertionsTS(tc ir.IRTestCase) string {
+	var b strings.Builder
+	for _, a := range tc.Assertions {
+		switch a.Kind {
+		case "errorContains":
+			if strings.TrimSpace(a.Expected) != "" {
+				b.WriteString(fmt.Sprintf("    expect(String((caught as Error)?.message ?? caught)).toContain(%q);\n", a.Expected))
+			}
+		case "httpStatus":
+			if code, err := strconv.Atoi(strings.TrimSpace(a.Expected)); err == nil && code >= 400 {
+				b.WriteString(fmt.Sprintf("    expect((caught as { status?: number })?.status ?? 500).toBe(%d);\n", code))
+			}
+		}
+	}
+	return b.String()
+}
+
+func buildSuccessAssertionsTS(tc ir.IRTestCase) string {
+	var b strings.Builder
+	for _, a := range tc.Assertions {
+		switch a.Kind {
+		case "httpStatus":
+			if code, err := strconv.Atoi(strings.TrimSpace(a.Expected)); err == nil && code < 400 {
+				b.WriteString(fmt.Sprintf("    expect(((result as unknown as Record<string, unknown>)?.status as number | undefined) ?? 200).toBe(%d);\n", code))
+			}
+		case "equals", "outputEquals", "outputField":
+			targetExpr := "result"
+			if strings.TrimSpace(a.Target) != "" {
+				targetExpr = fmt.Sprintf("(result as unknown as Record<string, unknown>)[%q]", a.Target)
+			}
+			switch strings.ToLower(strings.TrimSpace(a.Operator)) {
+			case "contains":
+				b.WriteString(fmt.Sprintf("    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected))
+			case "notempty", "not_empty":
+				b.WriteString(fmt.Sprintf("    expect(%s).toBeDefined();\n    expect(String(%s)).not.toBe(\"\");\n", targetExpr, targetExpr))
+			default:
+				b.WriteString(fmt.Sprintf("    expect(String(%s)).toBe(%q);\n", targetExpr, a.Expected))
+			}
+		case "contains":
+			targetExpr := "result"
+			if strings.TrimSpace(a.Target) != "" {
+				targetExpr = fmt.Sprintf("(result as unknown as Record<string, unknown>)[%q]", a.Target)
+			}
+			b.WriteString(fmt.Sprintf("    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected))
+		}
+	}
 	return b.String()
 }
 

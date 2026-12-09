@@ -60,12 +60,12 @@ func newFake(t *testing.T) *fakeNexus {
 		idToken, _ := jwt.Signed(signer).Claims(f.claims).Serialize()
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "a1", "refresh_token": "r1", "id_token": idToken, "expires_in": 600})
 	})
-	mux.HandleFunc("/oidc/me", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/me", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer a1" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"sub": "sub-1", "email": "dev@masihawam.com"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"sub": "sub-1", "id": "sub-1", "email": "dev@masihawam.com"})
 	})
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)

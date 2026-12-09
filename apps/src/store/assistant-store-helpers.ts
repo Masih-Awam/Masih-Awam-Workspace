@@ -19,7 +19,7 @@ import { composeUiuxHtml } from "@/domain/uiux-shell";
 import { widgetsFromHtml } from "@/domain/html-to-widgets";
 import type { AssetElement, ScreenElement, TestSuiteElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import type { BackendModelSpec } from "@/domain/backend-model";
+import { compileBackendModel, type BackendModelSpec } from "@/domain/backend-model";
 import { validateAiModelBeforeApply } from "@/domain/ai-model-guard";
 import { runTestSuite, type TestSuiteResult } from "@/domain/test-runner";
 import { validateProject } from "@/domain/validate";
@@ -330,7 +330,14 @@ export async function applyGeneratedScreens(
   screens: readonly ParsedScreen[],
   currentProject: SelectedProject | null,
   uiuxShell?: string | null,
-): Promise<{ projectId: string | null; error?: string; problems?: string[] }> {
+  options?: { approveSecurityDiff?: boolean },
+): Promise<{
+  projectId: string | null;
+  error?: string;
+  problems?: string[];
+  requiresApproval?: boolean;
+  securityDiff?: string[];
+}> {
   if ((screens.length === 0 && !uiuxShell?.trim()) || !currentProject) return { projectId: null };
   let problems: string[] = [];
   const store = useProjectsStore.getState();
@@ -343,14 +350,38 @@ export async function applyGeneratedScreens(
   } else if (bound.kind === "backend") {
     const entry = screens.find((s) => s.model);
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
-    const guard = validateAiModelBeforeApply("backend", { id: bound.id, kind: bound.kind }, entry.model);
+    const guard = validateAiModelBeforeApply("backend", { id: bound.id, kind: bound.kind, existingProject: bound }, entry.model);
     if (!guard.ok) return { projectId: null, error: guard.error ?? "AI backend model failed validation." };
+    if (guard.requiresApproval && !options?.approveSecurityDiff) {
+      return {
+        projectId: null,
+        requiresApproval: true,
+        securityDiff: guard.securityDiff,
+        error: `Security-sensitive model changes require explicit approval: ${(guard.securityDiff ?? []).join("; ")}`,
+      };
+    }
+    const staged = compileBackendModel(entry.model as unknown as BackendModelSpec, bound);
+    if (staged.problems.length > 0) {
+      return {
+        projectId: null,
+        problems: staged.problems,
+        error: `Staged backend model failed reference validation: ${staged.problems[0]}`,
+      };
+    }
     problems = useProjectsStore.getState().applyBackendModel(bound.id, entry.model as unknown as BackendModelSpec);
   } else {
     const entry = screens.find((s) => s.model);
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
-    const guard = validateAiModelBeforeApply("frontend", { id: bound.id, kind: bound.kind }, entry.model);
+    const guard = validateAiModelBeforeApply("frontend", { id: bound.id, kind: bound.kind, existingProject: bound }, entry.model);
     if (!guard.ok) return { projectId: null, error: guard.error ?? "AI frontend model failed validation." };
+    if (guard.requiresApproval && !options?.approveSecurityDiff) {
+      return {
+        projectId: null,
+        requiresApproval: true,
+        securityDiff: guard.securityDiff,
+        error: `Security-sensitive model changes require explicit approval: ${(guard.securityDiff ?? []).join("; ")}`,
+      };
+    }
     // A screen that says which prototype screen it is gets that screen translated as it is, by code, not rewritten by the model.
     const allProjects = useProjectsStore.getState().projects;
     const prototypes = (bound.uiuxImports ?? [])

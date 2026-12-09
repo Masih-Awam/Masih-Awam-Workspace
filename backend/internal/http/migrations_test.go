@@ -57,14 +57,24 @@ func TestPublishJournalAndRollbackLifecycle(t *testing.T) {
 	if status != 200 || res["hasChanges"] != true || res["hasDestructive"] != true {
 		t.Fatalf("dryRun publish: %d %v", status, res)
 	}
+	fp, _ := res["planFingerprint"].(string)
+	if fp == "" {
+		t.Fatalf("expected planFingerprint in dryRun response: %v", res)
+	}
 
-	status, res = e.post("/api/projects/shared-pg/publish", `{"dryRun":false,"confirmDestructive":false}`, nil)
+	// Missing fingerprint on real publish with changes must fail 400 plan_fingerprint_required.
+	status, res = e.post("/api/projects/shared-pg/publish", `{"dryRun":false,"confirmDestructive":true}`, nil)
+	if status != 400 || res["error"] != "plan_fingerprint_required" {
+		t.Fatalf("expected plan_fingerprint_required, got %d %v", status, res)
+	}
+
+	status, res = e.post("/api/projects/shared-pg/publish", `{"dryRun":false,"confirmDestructive":false,"planFingerprint":"`+fp+`"}`, nil)
 	if status != 400 || res["error"] != "confirmation_required" {
 		t.Fatalf("expected confirmation_required, got %d %v", status, res)
 	}
 
-	// Real publish with confirmation -> creates v1 migration journal.
-	status, res = e.post("/api/projects/shared-pg/publish", `{"dryRun":false,"confirmDestructive":true}`, nil)
+	// Real publish with confirmation + approved fingerprint -> creates v1 migration journal.
+	status, res = e.post("/api/projects/shared-pg/publish", `{"dryRun":false,"confirmDestructive":true,"planFingerprint":"`+fp+`"}`, nil)
 	if status != 200 || res["applied"] != true {
 		t.Fatalf("real publish: %d %v", status, res)
 	}

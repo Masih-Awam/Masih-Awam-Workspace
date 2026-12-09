@@ -1,23 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { validateAiModelBeforeApply } from "@/domain/ai-model-guard";
+import type { Project } from "@/domain/project";
 
 describe("validateAiModelBeforeApply (OWASP LLM05)", () => {
-  it("accepts a valid backend model", () => {
+  it("accepts a valid backend model using the actual operations + auth object schema", () => {
     const res = validateAiModelBeforeApply(
       "backend",
       { id: "proj-1", kind: "backend" },
       {
         environments: [{ name: "DATABASE_URL", secret: true, value: "postgres://user:pass@db:5432/app" }],
+        serverActions: [{ name: "RequireJwt", steps: [] }, { name: "CreateOrder", steps: [] }],
         exposedServices: [
           {
             name: "Orders",
-            auth: "jwt",
-            endpoints: [{ method: "POST", path: "/orders", roles: ["USER"] }],
+            address: "/api/orders",
+            auth: { type: "jwt", authAction: "RequireJwt" },
+            operations: [{ name: "Create", method: "POST", route: "/orders", action: "CreateOrder" }],
           },
         ],
       },
     );
-    expect(res).toEqual({ ok: true });
+    expect(res).toEqual({ ok: true, requiresApproval: false, securityDiff: [] });
   });
 
   it("rejects non-object and prototype-polluted payloads", () => {
@@ -54,33 +57,96 @@ describe("validateAiModelBeforeApply (OWASP LLM05)", () => {
     expect(bePublicSecret.ok).toBe(false);
   });
 
-  it("rejects mutating or role-protected backend endpoints that disable auth (#20)", () => {
-    const unauthPost = validateAiModelBeforeApply(
+  it("rejects mismatched legacy endpoints/string-auth schemas and fail-closed non-anonymous operations (#20/#24)", () => {
+    const legacyEndpoints = validateAiModelBeforeApply(
       "backend",
       { id: "be-1", kind: "backend" },
       {
         exposedServices: [
           {
             name: "Admin",
-            endpoints: [{ method: "DELETE", path: "/users/:id", auth: "none" }],
+            auth: "jwt",
+            endpoints: [{ method: "DELETE", path: "/users/:id" }],
           },
         ],
       },
     );
-    expect(unauthPost.ok).toBe(false);
+    expect(legacyEndpoints.ok).toBe(false);
 
-    const roleWithNone = validateAiModelBeforeApply(
+    const unauthOpWithoutOptIn = validateAiModelBeforeApply(
       "backend",
       { id: "be-1", kind: "backend" },
       {
+        serverActions: [{ name: "DeleteUser", steps: [] }],
         exposedServices: [
           {
             name: "Admin",
-            endpoints: [{ method: "GET", path: "/audit", roles: ["ADMIN"], auth: "none" }],
+            address: "/api/admin",
+            auth: { type: "none" },
+            operations: [{ name: "DeleteUser", method: "DELETE", route: "/users/:id", action: "DeleteUser" }],
           },
         ],
       },
     );
-    expect(roleWithNone.ok).toBe(false);
+    expect(unauthOpWithoutOptIn.ok).toBe(false);
+    expect(unauthOpWithoutOptIn.error).toContain("allowAnonymous");
+
+    const danglingAuthAction = validateAiModelBeforeApply(
+      "backend",
+      { id: "be-1", kind: "backend" },
+      {
+        serverActions: [{ name: "ListAudit", steps: [] }],
+        exposedServices: [
+          {
+            name: "Admin",
+            address: "/api/admin",
+            auth: { type: "action", authAction: "MissingAuthAction" },
+            operations: [{ name: "ListAudit", method: "GET", route: "/audit", action: "ListAudit" }],
+          },
+        ],
+      },
+    );
+    expect(danglingAuthAction.ok).toBe(false);
+    expect(danglingAuthAction.error).toContain("MissingAuthAction");
+  });
+
+  it("flags security-sensitive diffs (new allowAnonymous or weakened auth) for explicit approval", () => {
+    const existingProject = {
+      id: "be-1",
+      name: "Backend",
+      kind: "backend",
+      elements: [
+        {
+          id: "svc-1",
+          kind: "exposedService",
+          name: "Orders",
+          protocol: "rest",
+          address: "/api/orders",
+          auth: { type: "jwt", authActionId: "sa-auth" },
+          operations: [],
+        },
+      ],
+    } as unknown as Project;
+
+    const res = validateAiModelBeforeApply(
+      "backend",
+      { id: "be-1", kind: "backend", existingProject },
+      {
+        serverActions: [{ name: "HealthCheck", steps: [] }],
+        exposedServices: [
+          {
+            name: "Orders",
+            address: "/api/orders",
+            auth: { type: "none" },
+            operations: [
+              { name: "Health", method: "GET", route: "/health", action: "HealthCheck", allowAnonymous: true },
+            ],
+          },
+        ],
+      },
+    );
+    expect(res.ok).toBe(true);
+    expect(res.requiresApproval).toBe(true);
+    expect(res.securityDiff?.length).toBeGreaterThanOrEqual(2);
   });
 });

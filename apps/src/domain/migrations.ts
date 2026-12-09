@@ -24,6 +24,7 @@ export interface PublishOutcome {
   applied: boolean;
   hasChanges: boolean;
   hasDestructive: boolean;
+  planFingerprint?: string;
   message: string;
   statements: ApplyStatement[];
   migration?: MigrationEntry;
@@ -123,6 +124,7 @@ export function parsePublishOutcome(raw: unknown): PublishOutcome {
     statements,
     hasChanges: raw.hasChanges === true || statements.some((s) => s.sql !== "" && s.action !== "skip"),
     hasDestructive: raw.hasDestructive === true || statements.some((s) => s.destructive === true),
+    planFingerprint: typeof raw.planFingerprint === "string" ? raw.planFingerprint : undefined,
     migration,
   };
 }

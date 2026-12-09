@@ -74,6 +74,29 @@ func TestValidateProtectedRoutesAcrossAllFrameworks(t *testing.T) {
 				t.Fatalf("%s: expected Generate to fail for AuthRole without AuthActionID, got %v", fw, err)
 			}
 
+			// 3b. Unclassified non-anonymous operation (empty AuthActionID, empty AuthRole, empty or "none" AuthType) must fail closed.
+			for _, emptyAuthType := range []string{"", "none"} {
+				unclassified := ir.IRProject{
+					ID:          "p-unclassified-" + emptyAuthType,
+					Name:        "UnclassifiedAuth",
+					Kind:        "backend",
+					StackID:     "nodejs",
+					FrameworkID: fw,
+					Handlers: []ir.IRHandler{
+						{
+							ID:       "h1",
+							Name:     "OrdersApi",
+							BasePath: "/api/orders",
+							AuthType: emptyAuthType,
+							Ops:      []ir.IRHandlerOp{{ID: "op1", Name: "List", Method: "GET", Path: "/"}},
+						},
+					},
+				}
+				if _, err := Generate(unclassified); err == nil || !strings.Contains(err.Error(), "allowAnonymous") {
+					t.Fatalf("%s (AuthType=%q): expected Generate to fail closed for unclassified non-anonymous route, got %v", fw, emptyAuthType, err)
+				}
+			}
+
 			// 4. Explicit AllowAnonymous: true without AuthActionID succeeds, and valid AuthActionID emits auth guard.
 			valid := ir.IRProject{
 				ID:          "p-valid",
@@ -111,6 +134,16 @@ func TestValidateProtectedRoutesAcrossAllFrameworks(t *testing.T) {
 			}
 			if !strings.Contains(handlerContent, "requireBearer(") {
 				t.Fatalf("%s: expected compiled handler to invoke requireBearer auth action", fw)
+			}
+			// 5. Generated HTTP authorization test: verify generated route/controller enforces auth before business logic
+			// on protected routes and skips auth only on explicitly opted-in AllowAnonymous routes.
+			if !strings.Contains(handlerContent, "listOrders(") {
+				t.Fatalf("%s: expected compiled handler to invoke listOrders action", fw)
+			}
+			authIdx := strings.Index(handlerContent, "requireBearer(")
+			bizIdx := strings.Index(handlerContent, "listOrders(")
+			if authIdx < 0 || bizIdx < 0 || authIdx > bizIdx {
+				t.Fatalf("%s: expected requireBearer() auth check to execute before listOrders() business action (auth=%d biz=%d)", fw, authIdx, bizIdx)
 			}
 		})
 	}

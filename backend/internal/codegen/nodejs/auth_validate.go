@@ -8,8 +8,9 @@ import (
 )
 
 // ValidateProtectedRoutes enforces the fail-closed protected-route invariant (#20):
-// a route marked protected (not AllowAnonymous) must never silently become anonymous
-// because an authorization reference is missing or invalid.
+// every operation must either have a valid AuthActionID on its handler or explicitly opt into
+// anonymous access via AllowAnonymous: true. A non-anonymous operation with empty/none auth
+// must never silently become public.
 // Ref: OWASP Authorization Cheat Sheet (Deny by Default / Fail Closed).
 func ValidateProtectedRoutes(proj ir.IRProject) error {
 	for _, h := range proj.Handlers {
@@ -21,18 +22,17 @@ func ValidateProtectedRoutes(proj ir.IRProject) error {
 			}
 			continue
 		}
-		hasProtectedOp := false
 		for _, op := range h.Ops {
 			if op.AllowAnonymous {
 				continue
 			}
-			hasProtectedOp = true
 			if strings.TrimSpace(op.AuthRole) != "" {
 				return fmt.Errorf("protected route %s %s (%s) requires role %q without a valid auth action", op.Method, op.Path, h.Name, op.AuthRole)
 			}
-		}
-		if hasProtectedOp && authType != "" && !strings.EqualFold(authType, "none") {
-			return fmt.Errorf("handler %q declares auth type %q without a valid auth action", h.Name, authType)
+			if authType != "" && !strings.EqualFold(authType, "none") {
+				return fmt.Errorf("handler %q declares auth type %q without a valid auth action", h.Name, authType)
+			}
+			return fmt.Errorf("protected route %s %s (%s) lacks a valid auth action and does not explicitly opt in with allowAnonymous", op.Method, op.Path, h.Name)
 		}
 	}
 	return nil

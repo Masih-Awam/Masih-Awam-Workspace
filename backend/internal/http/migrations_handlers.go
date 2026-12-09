@@ -334,9 +334,42 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 	changes, destructive := statementStats(preview.Statements)
 	fp := computePlanFingerprint(engine, preview.Statements)
 
-	// Reconcile an interrupted pending migration if the target schema already matches.
-	if pending != nil {
-		if preview.OK && changes == 0 && !body.DryRun {
+	// Reconcile an interrupted pending migration against its stored pending target snapshot.
+	if pending != nil && !body.DryRun {
+		var pendingSnap migrationSnapshot
+		if json.Unmarshal([]byte(pending.SnapshotJSON), &pendingSnap) == nil && len(pendingSnap.Tables)+len(pendingSnap.Schemas) > 0 {
+			pendingCheck, checkErr := s.opt.Sandbox.Data(c.UserContext(), id, projectdb.DataRequest{
+				Action:          projectdb.ActionSync,
+				Schemas:         pendingSnap.Schemas,
+				Tables:          pendingSnap.Tables,
+				PreviousSchemas: prevSchemas,
+				PreviousTables:  prevTables,
+				DryRun:          true,
+			})
+			if checkErr == nil && pendingCheck.OK {
+				pendingChanges, _ := statementStats(pendingCheck.Statements)
+				if pendingChanges == 0 {
+					const reconciledSummary = "Reconciled after interrupted publish."
+					if err := s.opt.Migrations.FinalizeMigration(c.UserContext(), id, pending.ID, domain.MigrationApplied, reconciledSummary, "", ""); err != nil {
+						return err
+					}
+					pending.Status = domain.MigrationApplied
+					pending.Summary = reconciledSummary
+					dto := toMigrationDTO(*pending)
+					return c.JSON(fiber.Map{
+						"ok":              true,
+						"applied":         true,
+						"reconciled":      true,
+						"hasChanges":      false,
+						"hasDestructive":  false,
+						"planFingerprint": fp,
+						"message":         reconciledSummary,
+						"statements":      pendingCheck.Statements,
+						"migration":       dto,
+					})
+				}
+			}
+		} else if preview.OK && changes == 0 {
 			const reconciledSummary = "Reconciled after interrupted publish."
 			if err := s.opt.Migrations.FinalizeMigration(c.UserContext(), id, pending.ID, domain.MigrationApplied, reconciledSummary, "", ""); err != nil {
 				return err
@@ -356,7 +389,7 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 				"migration":       dto,
 			})
 		}
-		if changes > 0 && pending.PlanFingerprint != fp && !body.DryRun {
+		if changes > 0 && pending.PlanFingerprint != fp {
 			_ = s.opt.Migrations.FinalizeMigration(c.UserContext(), id, pending.ID, domain.MigrationFailed, "Superseded by updated migration plan.", "", "superseded")
 			pending = nil
 		}
@@ -373,7 +406,13 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 			"statements":      preview.Statements,
 		})
 	}
-	if strings.TrimSpace(body.PlanFingerprint) != "" && body.PlanFingerprint != fp {
+	if strings.TrimSpace(body.PlanFingerprint) == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":           "plan_fingerprint_required",
+			"planFingerprint": fp,
+		})
+	}
+	if body.PlanFingerprint != fp {
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
 			"error":           "plan_changed",
 			"planFingerprint": fp,
@@ -430,6 +469,12 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 	stmts := res.Statements
 	if stmts == nil {
 		stmts = preview.Statements
+	} else if execFP := computePlanFingerprint(engine, stmts); execFP != fp {
+		_ = s.opt.Migrations.FinalizeMigration(c.UserContext(), id, journal.ID, domain.MigrationFailed, "Executed plan diverged from approved fingerprint.", "", "plan_changed")
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error":           "plan_changed",
+			"planFingerprint": execFP,
+		})
 	}
 	finalStmtsJSON, _ := json.Marshal(stmts)
 	status := domain.MigrationApplied
@@ -479,6 +524,10 @@ func (s *server) rollbackMigration(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid body")
 		}
 	}
+
+	// Share the per-project publish lock so rollback and publish cannot interleave DDL or journal writes.
+	unlock := s.lockProjectPublish(id)
+	defer unlock()
 
 	journal, err := s.opt.Migrations.MigrationByID(c.UserContext(), id, mid)
 	if err != nil {

@@ -96,7 +96,7 @@ const sampleProjectJSON = `{
       "name": "LeaveAPI",
       "protocol": "rest",
       "address": "/api/leaves",
-      "operations": [{ "id": "op1", "name": "ListLeaves", "method": "GET", "path": "/" }]
+      "operations": [{ "id": "op1", "name": "ListLeaves", "method": "GET", "path": "/", "allowAnonymous": true }]
     },
     { "id": "ev1", "kind": "siteProperty", "name": "JWT_SECRET", "dataType": "text", "value": "super-secret-dev" },
     { "id": "ev2", "kind": "siteProperty", "name": "APP_ENV", "dataType": "text", "value": "development" },

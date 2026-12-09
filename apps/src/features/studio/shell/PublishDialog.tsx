@@ -92,6 +92,7 @@ export function PublishDialog({ project, onClose, onPublished }: Props) {
     const res = await publishProjectApi(project.id, {
       dryRun: false,
       confirmDestructive: preview.hasDestructive ? confirmDestructive : true,
+      planFingerprint: preview.planFingerprint,
     });
     setPublishing(false);
     if (!res.ok) {

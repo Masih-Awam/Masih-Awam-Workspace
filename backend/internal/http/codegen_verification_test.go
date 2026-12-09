@@ -57,3 +57,27 @@ func TestCodegenVerifiedWhenSandboxPasses(t *testing.T) {
 		t.Fatalf("expected verificationStatus='verified', got %q", status)
 	}
 }
+
+func TestCodegenUIUXReportsStaticOnlyNotVerified(t *testing.T) {
+	e, _ := newSandboxEnv(t)
+	e.signedIn()
+
+	projBody := `{"id":"p-uiux-1","name":"Landing","kind":"uiux","stackId":"html","frameworkId":"html","data":"{\"elements\":[{\"id\":\"s1\",\"kind\":\"screen\",\"name\":\"Home\",\"route\":\"/\",\"html\":\"<h1>Hello</h1>\"}]}"}`
+	if code, _ := e.post("/api/projects", projBody, nil); code != 201 && code != 200 {
+		t.Fatalf("create uiux project status = %d", code)
+	}
+
+	code, res := e.post("/api/projects/p-uiux-1/codegen", "{}", nil)
+	if code != 200 {
+		t.Fatalf("uiux codegen status = %d, res = %v", code, res)
+	}
+	if ok, _ := res["ok"].(bool); !ok {
+		t.Fatalf("expected ok=true for valid static HTML, got %v", res)
+	}
+	if ver, _ := res["verified"].(bool); ver {
+		t.Fatalf("expected verified=false for static-only UI/UX HTML, got true")
+	}
+	if status, _ := res["verificationStatus"].(string); status != "static_only" {
+		t.Fatalf("expected verificationStatus='static_only', got %q", status)
+	}
+}

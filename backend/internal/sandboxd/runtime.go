@@ -41,6 +41,7 @@ type managedProcess struct {
 	logs       []string
 	done       chan struct{}
 	releaseUID func()
+	cgroup     *workloadCgroup
 }
 
 func (m *managedProcess) appendLog(line string) {
@@ -209,16 +210,12 @@ func (rm *RuntimeManager) stopLocked(projectID string) toolchain.RuntimeStatus {
 	gen := p.generation
 	done := p.done
 	workDir := p.dir
+	cg := p.cgroup
 	rm.mu.Unlock()
 
 	pid := cmd.Process.Pid
-	_ = terminateProcessGroup(pid, syscall.SIGTERM)
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		_ = terminateProcessGroup(pid, syscall.SIGKILL)
-		<-done
-	}
+	terminateAndVerifyWorkload(pid, done, cg)
+	<-done
 
 	if workDir != "" {
 		_ = os.RemoveAll(workDir)
@@ -428,7 +425,7 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 		_ = os.RemoveAll(workDir)
 		return toolchain.RuntimeStatus{}, err
 	}
-	releaseUID, err := prepareIsolatedWorkload("runtime:"+projectID, workDir, cmd, lim, false)
+	cg, releaseUID, err := prepareIsolatedWorkloadWithCgroup("runtime:"+projectID, workDir, cmd, lim, false)
 	if err != nil {
 		return toolchain.RuntimeStatus{}, err
 	}
@@ -438,10 +435,22 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 	cmd.Stderr = pw
 
 	if err := cmd.Start(); err != nil {
+		if cg != nil {
+			cg.killAndWait(500 * time.Millisecond)
+		}
 		releaseUID()
 		_ = pw.Close()
 		_ = pr.Close()
 		return toolchain.RuntimeStatus{}, err
+	}
+	if err := cg.attach(cmd.Process.Pid); err != nil {
+		_ = terminateProcessGroup(cmd.Process.Pid, syscall.SIGKILL)
+		cg.killAndWait(500 * time.Millisecond)
+		_ = cmd.Wait()
+		releaseUID()
+		_ = pw.Close()
+		_ = pr.Close()
+		return toolchain.RuntimeStatus{}, fmt.Errorf("attach workload cgroup: %w", err)
 	}
 
 	proc := &managedProcess{
@@ -455,6 +464,7 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 		running:    true,
 		done:       make(chan struct{}),
 		releaseUID: releaseUID,
+		cgroup:     cg,
 	}
 
 	rm.mu.Lock()
@@ -474,9 +484,15 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 		_ = pr.Close()
 	}()
 
-	// Monitor exit
+	// Monitor exit: ensure all descendants in the process group / cgroup are terminated before releasing UID.
 	go func() {
 		waitErr := cmd.Wait()
+		if cmd.Process != nil {
+			_ = terminateProcessGroup(cmd.Process.Pid, syscall.SIGKILL)
+		}
+		if proc.cgroup != nil {
+			proc.cgroup.killAndWait(1500 * time.Millisecond)
+		}
 		if proc.releaseUID != nil {
 			proc.releaseUID()
 		}
@@ -490,27 +506,62 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 		close(proc.done)
 	}()
 
-	// Wait until listening on 127.0.0.1:<port> (up to 8s)
-	deadline := time.Now().Add(8 * time.Second)
-	targetAddr := fmt.Sprintf("127.0.0.1:%d", port)
-	for time.Now().Before(deadline) {
-		select {
-		case <-proc.done:
+	// Wait until listening on 127.0.0.1:<port> (up to 8s), respecting context cancellation.
+	if port > 0 {
+		deadline := time.Now().Add(8 * time.Second)
+		targetAddr := fmt.Sprintf("127.0.0.1:%d", port)
+		ready := false
+		for time.Now().Before(deadline) {
+			select {
+			case <-ctx.Done():
+				terminateAndVerifyWorkload(cmd.Process.Pid, proc.done, proc.cgroup)
+				<-proc.done
+				_ = os.RemoveAll(workDir)
+				return toolchain.RuntimeStatus{}, ctx.Err()
+			case <-proc.done:
+				rm.mu.Lock()
+				if proc.lastErr == "" {
+					proc.lastErr = "process exited before listening"
+				}
+				st := rm.statusOfLocked(projectID, proc)
+				rm.mu.Unlock()
+				return st, nil
+			default:
+			}
+			conn, dialErr := net.DialTimeout("tcp", targetAddr, 150*time.Millisecond)
+			if dialErr == nil {
+				_ = conn.Close()
+				ready = true
+				break
+			}
+			select {
+			case <-ctx.Done():
+				terminateAndVerifyWorkload(cmd.Process.Pid, proc.done, proc.cgroup)
+				<-proc.done
+				_ = os.RemoveAll(workDir)
+				return toolchain.RuntimeStatus{}, ctx.Err()
+			case <-proc.done:
+				rm.mu.Lock()
+				if proc.lastErr == "" {
+					proc.lastErr = "process exited before listening"
+				}
+				st := rm.statusOfLocked(projectID, proc)
+				rm.mu.Unlock()
+				return st, nil
+			case <-time.After(150 * time.Millisecond):
+			}
+		}
+		if !ready {
+			terminateAndVerifyWorkload(cmd.Process.Pid, proc.done, proc.cgroup)
+			<-proc.done
+			_ = os.RemoveAll(workDir)
 			rm.mu.Lock()
 			if proc.lastErr == "" {
-				proc.lastErr = "process exited before listening"
+				proc.lastErr = fmt.Sprintf("process did not listen on port %d within readiness timeout", port)
 			}
-			st := rm.statusOfLocked(projectID, proc)
 			rm.mu.Unlock()
-			return st, nil
-		default:
+			return toolchain.RuntimeStatus{}, fmt.Errorf("runtime %s failed readiness check on port %d", projectID, port)
 		}
-		conn, dialErr := net.DialTimeout("tcp", targetAddr, 150*time.Millisecond)
-		if dialErr == nil {
-			_ = conn.Close()
-			break
-		}
-		time.Sleep(150 * time.Millisecond)
 	}
 
 	return rm.Status(projectID), nil

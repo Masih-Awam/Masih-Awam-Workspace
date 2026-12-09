@@ -123,12 +123,19 @@ func TestPublishMigrationPendingReconciliationConcurrencyAndFingerprint(t *testi
 	e2.signedIn()
 	seedProject(t, e2, "mig-conc", "backend", projData)
 
+	rDry2 := e2.apiCall("POST", "/api/projects/mig-conc/publish", `{"dryRun":true}`, map[string]string{"Origin": issuer})
+	var dryBody2 struct {
+		PlanFingerprint string `json:"planFingerprint"`
+	}
+	_ = json.Unmarshal([]byte(readBody(rDry2)), &dryBody2)
+	concBody := `{"planFingerprint":"` + dryBody2.PlanFingerprint + `"}`
+
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = e2.apiCall("POST", "/api/projects/mig-conc/publish", `{}`, map[string]string{"Origin": issuer})
+			_ = e2.apiCall("POST", "/api/projects/mig-conc/publish", concBody, map[string]string{"Origin": issuer})
 		}()
 	}
 	wg.Wait()
@@ -136,6 +143,19 @@ func TestPublishMigrationPendingReconciliationConcurrencyAndFingerprint(t *testi
 	if err != nil || len(concList) != 1 || concList[0].Version != 1 {
 		t.Fatalf("expected serialized concurrent publishes to produce exactly 1 v1 migration, got %+v (err=%v)", concList, err)
 	}
+
+	// 5. Publish and rollback serialize on the same per-project lock without racing.
+	var prWg sync.WaitGroup
+	prWg.Add(2)
+	go func() {
+		defer prWg.Done()
+		_ = e2.apiCall("POST", "/api/projects/mig-conc/migrations/"+concList[0].ID+"/rollback", `{}`, map[string]string{"Origin": issuer})
+	}()
+	go func() {
+		defer prWg.Done()
+		_ = e2.apiCall("POST", "/api/projects/mig-conc/publish", concBody, map[string]string{"Origin": issuer})
+	}()
+	prWg.Wait()
 }
 
 func openMigrationTestRepo(t *testing.T) (*store.Repo, func()) {

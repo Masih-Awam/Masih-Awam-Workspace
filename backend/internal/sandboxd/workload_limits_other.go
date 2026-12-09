@@ -31,6 +31,21 @@ func terminateProcessGroup(pid int, sig syscall.Signal) error {
 	return syscall.Kill(-pid, sig)
 }
 
+func terminateAndVerifyWorkload(pid int, done <-chan struct{}, _ *workloadCgroup) {
+	if pid > 0 {
+		_ = terminateProcessGroup(pid, syscall.SIGTERM)
+	}
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	if pid > 0 {
+		_ = terminateProcessGroup(pid, syscall.SIGKILL)
+	}
+}
+
 func wrapCmdWithPreExecLimits(_ *exec.Cmd, _ WorkloadLimits) error {
 	return nil
 }
@@ -38,6 +53,11 @@ func wrapCmdWithPreExecLimits(_ *exec.Cmd, _ WorkloadLimits) error {
 func prepareIsolatedWorkload(_ string, _ string, cmd *exec.Cmd, _ WorkloadLimits, withCancel bool) (func(), error) {
 	configureWorkloadCmd(cmd, withCancel)
 	return func() {}, nil
+}
+
+func prepareIsolatedWorkloadWithCgroup(_ string, _ string, cmd *exec.Cmd, _ WorkloadLimits, withCancel bool) (*workloadCgroup, func(), error) {
+	configureWorkloadCmd(cmd, withCancel)
+	return nil, func() {}, nil
 }
 
 func applyWorkloadRlimits(_ int, _ WorkloadLimits) error {

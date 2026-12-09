@@ -60,12 +60,12 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		f.revoked = append(f.revoked, r.Form.Get("token"))
 		f.mu.Unlock()
 	})
-	mux.HandleFunc("/oidc/me", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/me", func(w http.ResponseWriter, r *http.Request) {
 		if !f.authorized(r) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"sub": "nexus-sub", "email": "dev@masihawam.com"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"sub": "nexus-sub", "id": "nexus-sub", "email": "dev@masihawam.com"})
 	})
 	mux.HandleFunc("/api/chat/conversations", func(w http.ResponseWriter, r *http.Request) {
 		if !f.authorized(r) || r.URL.Query().Get("app") != "workspace" {

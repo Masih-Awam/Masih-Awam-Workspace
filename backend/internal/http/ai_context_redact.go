@@ -32,7 +32,6 @@ var (
 	safeRadiusValueRe    = regexp.MustCompile(`^(?:\d+(?:\.\d+)?(?:px|rem|em|%)|0|none|sm|md|lg|xl|2xl|3xl|full)$`)
 	safePrimitiveDefault = regexp.MustCompile(`^(?:true|false|-?\d+(?:\.\d+)?)$`)
 	safeBindingRefRe     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+|\[[0-9]+\])*$`)
-	sqlStringLiteralRe   = regexp.MustCompile(`'(?:[^']|'')*'`)
 )
 
 // Intentional sharing vs. structured redaction policy (OWASP LLM02 / Secrets Management):
@@ -51,8 +50,8 @@ var allowedFlowPropKeys = map[string]bool{
 	"size": true, "icon": true, "name": true, "title": true,
 }
 
-// sanitizeStructuredURL strips userinfo, query parameters, and fragments from URLs/addresses
-// so opaque credentials in ?api_key=... or user:pass@host are removed before AI calls.
+// sanitizeStructuredURL allows only http/https URLs (stripping userinfo, query, and fragment)
+// or safe relative paths/identifiers. Arbitrary schemes and opaque URLs are redacted fail-closed.
 // Ref: OWASP Secrets Management Cheat Sheet; OWASP LLM02.
 func sanitizeStructuredURL(raw string) string {
 	trimmed := strings.TrimSpace(raw)
@@ -60,20 +59,38 @@ func sanitizeStructuredURL(raw string) string {
 		return ""
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil {
+	if err != nil || u.Opaque != "" {
+		return redactedSecretPlaceholder
+	}
+	if u.Scheme != "" {
+		scheme := strings.ToLower(u.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return redactedSecretPlaceholder
+		}
+		if u.Host == "" {
+			return redactedSecretPlaceholder
+		}
+		u.User = nil
+		u.RawQuery = ""
+		u.Fragment = ""
+		u.RawFragment = ""
+		return redactSensitiveText(u.String())
+	}
+	// Scheme-less values: reject protocol-relative URLs (//host/...) and query/fragment payloads.
+	if u.Host != "" || strings.HasPrefix(trimmed, "//") {
 		return redactedSecretPlaceholder
 	}
 	u.User = nil
 	u.RawQuery = ""
 	u.Fragment = ""
 	u.RawFragment = ""
-	if u.Scheme == "" && u.Host == "" && !strings.HasPrefix(u.Path, "/") {
-		if safeIdentifierRe.MatchString(u.Path) {
-			return u.Path
-		}
-		return redactedSecretPlaceholder
+	if strings.HasPrefix(u.Path, "/") {
+		return redactSensitiveText(u.Path)
 	}
-	return redactSensitiveText(u.String())
+	if safeIdentifierRe.MatchString(u.Path) {
+		return u.Path
+	}
+	return redactedSecretPlaceholder
 }
 
 func sanitizeIdentifierValue(raw string) string {
@@ -167,13 +184,185 @@ func sanitizeExpressionOrLiteral(raw string) string {
 	return redactedSecretPlaceholder
 }
 
+func isSQLDollarTagStart(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '_' || b == '$'
+}
+
+func isSQLDollarTagChar(b byte) bool {
+	return isSQLDollarTagStart(b) || (b >= '0' && b <= '9')
+}
+
+func parseDollarTag(s string, pos int) (string, bool) {
+	if pos >= len(s) || s[pos] != '$' {
+		return "", false
+	}
+	if pos+1 < len(s) && s[pos+1] == '$' {
+		return "$$", true
+	}
+	if pos+1 >= len(s) || !isSQLDollarTagStart(s[pos+1]) || s[pos+1] == '$' {
+		return "", false
+	}
+	end := pos + 2
+	for end < len(s) && isSQLDollarTagChar(s[end]) && s[end] != '$' {
+		end++
+	}
+	if end < len(s) && s[end] == '$' {
+		return s[pos : end+1], true
+	}
+	return "", false
+}
+
+func isSQLIdentChar(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
+}
+
 func sanitizeSQLLiterals(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
 	}
-	scrubbed := sqlStringLiteralRe.ReplaceAllString(trimmed, "'"+redactedSecretPlaceholder+"'")
-	return redactSensitiveText(scrubbed)
+	var out strings.Builder
+	out.Grow(len(trimmed))
+	n := len(trimmed)
+	for i := 0; i < n; {
+		// Single-line SQL comment: -- ...
+		if trimmed[i] == '-' && i+1 < n && trimmed[i+1] == '-' {
+			out.WriteString("-- ")
+			out.WriteString(redactedSecretPlaceholder)
+			nl := strings.IndexByte(trimmed[i+2:], '\n')
+			if nl < 0 {
+				break
+			}
+			i += 2 + nl
+			continue
+		}
+		// Block SQL comment: /* ... */ (fail-closed if unclosed)
+		if trimmed[i] == '/' && i+1 < n && trimmed[i+1] == '*' {
+			end := strings.Index(trimmed[i+2:], "*/")
+			if end < 0 {
+				return redactedSecretPlaceholder
+			}
+			out.WriteString("/* ")
+			out.WriteString(redactedSecretPlaceholder)
+			out.WriteString(" */")
+			i += 2 + end + 2
+			continue
+		}
+		// PostgreSQL dollar-quoted string constants: $$...$$ or $tag$...$tag$
+		if trimmed[i] == '$' {
+			if tag, ok := parseDollarTag(trimmed, i); ok {
+				closeIdx := strings.Index(trimmed[i+len(tag):], tag)
+				if closeIdx < 0 {
+					return redactedSecretPlaceholder
+				}
+				out.WriteString(tag)
+				out.WriteString(redactedSecretPlaceholder)
+				out.WriteString(tag)
+				i += len(tag) + closeIdx + len(tag)
+				continue
+			}
+		}
+		// Prefixed string literals: E'...', B'...', X'...', N'...', U&'...'
+		prevIdent := i > 0 && isSQLIdentChar(trimmed[i-1])
+		if !prevIdent && i+1 < n && trimmed[i+1] == '\'' {
+			prefix := trimmed[i]
+			if prefix == 'E' || prefix == 'e' || prefix == 'B' || prefix == 'b' || prefix == 'X' || prefix == 'x' || prefix == 'N' || prefix == 'n' {
+				isEscape := prefix == 'E' || prefix == 'e'
+				j := i + 2
+				closed := false
+				for j < n {
+					if isEscape && trimmed[j] == '\\' {
+						j += 2
+						continue
+					}
+					if trimmed[j] == '\'' {
+						if j+1 < n && trimmed[j+1] == '\'' {
+							j += 2
+							continue
+						}
+						closed = true
+						j++
+						break
+					}
+					j++
+				}
+				if !closed {
+					return redactedSecretPlaceholder
+				}
+				out.WriteByte(prefix)
+				out.WriteByte('\'')
+				out.WriteString(redactedSecretPlaceholder)
+				out.WriteByte('\'')
+				i = j
+				continue
+			}
+		}
+		if !prevIdent && i+2 < n && (trimmed[i] == 'U' || trimmed[i] == 'u') && trimmed[i+1] == '&' && trimmed[i+2] == '\'' {
+			j := i + 3
+			closed := false
+			for j < n {
+				if trimmed[j] == '\'' {
+					if j+1 < n && trimmed[j+1] == '\'' {
+						j += 2
+						continue
+					}
+					closed = true
+					j++
+					break
+				}
+				j++
+			}
+			if !closed {
+				return redactedSecretPlaceholder
+			}
+			out.WriteString(trimmed[i : i+3])
+			out.WriteString(redactedSecretPlaceholder)
+			out.WriteByte('\'')
+			i = j
+			continue
+		}
+		// Standard SQL single-quoted string literal: '...'
+		if trimmed[i] == '\'' {
+			j := i + 1
+			closed := false
+			for j < n {
+				if trimmed[j] == '\'' {
+					if j+1 < n && trimmed[j+1] == '\'' {
+						j += 2
+						continue
+					}
+					closed = true
+					j++
+					break
+				}
+				j++
+			}
+			if !closed {
+				return redactedSecretPlaceholder
+			}
+			out.WriteByte('\'')
+			out.WriteString(redactedSecretPlaceholder)
+			out.WriteByte('\'')
+			i = j
+			continue
+		}
+		// MySQL hex literal: 0x... (8+ hex chars)
+		if !prevIdent && trimmed[i] == '0' && i+2 < n && (trimmed[i+1] == 'x' || trimmed[i+1] == 'X') {
+			j := i + 2
+			for j < n && ((trimmed[j] >= '0' && trimmed[j] <= '9') || (trimmed[j] >= 'a' && trimmed[j] <= 'f') || (trimmed[j] >= 'A' && trimmed[j] <= 'F')) {
+				j++
+			}
+			if j-(i+2) >= 8 {
+				out.WriteString("0x")
+				out.WriteString(redactedSecretPlaceholder)
+				i = j
+				continue
+			}
+		}
+		out.WriteByte(trimmed[i])
+		i++
+	}
+	return redactSensitiveText(out.String())
 }
 
 func sanitizeAssignmentValue(targetName, raw string, isSecretVar bool) string {

@@ -266,3 +266,75 @@ func TestOpaqueSyntheticCanariesAcrossAllRetainedFields(t *testing.T) {
 		}
 	}
 }
+
+func TestDialectSQLAndURLSchemeCanaries(t *testing.T) {
+	e, f := newAIEnvWithLinks(t)
+	e.signedIn()
+	if r := connect(t, e, f, "/projects/p1"); r.StatusCode != 303 {
+		t.Fatalf("connect: %d", r.StatusCode)
+	}
+
+	canaries := []string{
+		"CANARY-DOLLAR-UNTAGGED-991",
+		"CANARY-DOLLAR-TAGGED-992",
+		"CANARY-ESTRING-993",
+		"CANARY-BIT-101010",
+		"deadbeef9944",
+		"CANARY-UNCLOSED-DOLLAR-995",
+		"CANARY-JS-SCHEME-996",
+		"CANARY-DATA-SCHEME-997",
+		"CANARY-CUSTOM-OPAQUE-998",
+		"CANARY-SQL-COMMENT-999",
+	}
+
+	projData, _ := json.Marshal(map[string]any{
+		"elements": []any{
+			map[string]any{
+				"id": "q-dollar", "kind": "sqlQuery", "name": "DollarQuery",
+				"sql": "SELECT $$" + canaries[0] + "$$, $sec$" + canaries[1] + "$sec$, E'it\\'s " + canaries[2] + "', B'" + canaries[3] + "', X'" + canaries[4] + "' -- " + canaries[9] + "\nWHERE id = $1",
+			},
+			map[string]any{
+				"id": "q-unclosed", "kind": "sqlQuery", "name": "UnclosedDollarQuery",
+				"sql": "SELECT $unclosed$" + canaries[5],
+			},
+			map[string]any{
+				"id": "svc-opaque-url", "kind": "exposedService", "name": "OpaqueSvc",
+				"address": "custom:" + canaries[8],
+			},
+			map[string]any{
+				"id": "svc-safe-url", "kind": "exposedService", "name": "SafeSvc",
+				"address": "https://api.safe.test/v1/items?secret=drop",
+			},
+			map[string]any{
+				"id": "scr-schemes", "kind": "screen", "name": "SchemeScreen", "route": "/schemes",
+				"root": map[string]any{
+					"id": "r1", "type": "Container",
+					"children": []any{
+						map[string]any{"id": "w1", "type": "Link", "props": map[string]any{"href": "javascript:fetch('https://x.test/" + canaries[6] + "')"}},
+						map[string]any{"id": "w2", "type": "Image", "props": map[string]any{"src": "data:text/plain," + canaries[7]}},
+						map[string]any{"id": "w3", "type": "Link", "props": map[string]any{"href": "https://api.safe.test/v1/items?secret=drop"}},
+					},
+				},
+			},
+		},
+	})
+	seedProject(t, e, "be-dialect", "backend", string(projData))
+
+	origin := map[string]string{"Origin": issuer}
+	resp := e.apiCall("POST", "/api/ai/messages", `{"content":"Check SQL","mode":"chat","project_id":"be-dialect"}`, origin)
+	if resp.StatusCode != 200 {
+		t.Fatalf("dialect ai message: %d %s", resp.StatusCode, readBody(resp))
+	}
+	f.mu.Lock()
+	b, _ := json.Marshal(f.lastChat)
+	f.mu.Unlock()
+	payload := string(b)
+	for _, c := range canaries {
+		if strings.Contains(payload, c) {
+			t.Fatalf("dialect/URL canary %q leaked in outbound AI payload:\n%s", c, payload)
+		}
+	}
+	if !strings.Contains(payload, "https://api.safe.test/v1/items") {
+		t.Fatalf("expected sanitized https URL without query to be preserved:\n%s", payload)
+	}
+}

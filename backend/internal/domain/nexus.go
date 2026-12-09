@@ -16,3 +16,10 @@ type NexusLink struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
+
+// NexusLinkGeneration tracks a durable per-user monotonic generation counter that is never
+// deleted on disconnect, preventing ABA version resets and invalidating stale OAuth callbacks.
+type NexusLinkGeneration struct {
+	UserID     string `gorm:"primaryKey;size:36"`
+	Generation int64  `gorm:"not null;default:0"`
+}

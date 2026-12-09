@@ -234,22 +234,30 @@ func (c *Client) Call(ctx context.Context, method, path, access string, body []b
 }
 
 func (c *Client) userinfo(ctx context.Context, access string) (Identity, error) {
-	resp, err := c.Call(ctx, http.MethodGet, "/oidc/me", access, nil)
+	resp, err := c.Call(ctx, http.MethodGet, "/api/me", access, nil)
 	if err != nil {
 		return Identity{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return Identity{}, fmt.Errorf("%w: userinfo answered %d", ErrUnavailable, resp.StatusCode)
+		return Identity{}, fmt.Errorf("%w: account lookup answered %d", ErrUnavailable, resp.StatusCode)
 	}
 	var who struct {
 		Sub   string `json:"sub"`
+		ID    string `json:"id"`
 		Email string `json:"email"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&who); err != nil || who.Sub == "" {
-		return Identity{}, fmt.Errorf("%w: unreadable userinfo", ErrUnavailable)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&who); err != nil {
+		return Identity{}, fmt.Errorf("%w: unreadable account response", ErrUnavailable)
 	}
-	return Identity{Subject: who.Sub, Email: who.Email}, nil
+	subject := who.Sub
+	if subject == "" {
+		subject = who.ID
+	}
+	if subject == "" {
+		return Identity{}, fmt.Errorf("%w: missing subject in account response", ErrUnavailable)
+	}
+	return Identity{Subject: subject, Email: who.Email}, nil
 }
 
 func (c *Client) keys(ctx context.Context, refresh bool) (*jose.JSONWebKeySet, error) {

@@ -28,6 +28,8 @@ import (
 type NexusLinkStore interface {
 	NexusLinkByUser(ctx context.Context, userID string) (*domain.NexusLink, error)
 	SaveNexusLink(ctx context.Context, l *domain.NexusLink) error
+	SaveNexusLinkIfGeneration(ctx context.Context, expectedGen int64, l *domain.NexusLink) error
+	AdvanceNexusLinkGeneration(ctx context.Context, userID string) (int64, error)
 	CompareAndSwapNexusLink(ctx context.Context, expectedVersion int64, l *domain.NexusLink) error
 	DeleteNexusLink(ctx context.Context, userID string) error
 }
@@ -89,12 +91,12 @@ func (a *assistant) sealLink(userID string, who nexus.Identity, t nexus.Tokens) 
 	}, nil
 }
 
-func (a *assistant) save(ctx context.Context, userID string, who nexus.Identity, t nexus.Tokens) error {
+func (a *assistant) saveIfGeneration(ctx context.Context, expectedGen int64, userID string, who nexus.Identity, t nexus.Tokens) error {
 	link, err := a.sealLink(userID, who, t)
 	if err != nil {
 		return err
 	}
-	return a.links.SaveNexusLink(ctx, link)
+	return a.links.SaveNexusLinkIfGeneration(ctx, expectedGen, link)
 }
 
 // access returns a usable access token for the user, refreshing it when it is (about to be) expired or when force
@@ -161,11 +163,12 @@ func (a *assistant) call(ctx context.Context, userID, method, path string, body 
 
 // aiTx is the pending link, sealed into a short-lived cookie so the server keeps no state for it.
 type aiTx struct {
-	State    string    `json:"state"`
-	Nonce    string    `json:"nonce"`
-	Verifier string    `json:"verifier"`
-	ReturnTo string    `json:"returnTo"`
-	Expires  time.Time `json:"exp"`
+	State      string    `json:"state"`
+	Nonce      string    `json:"nonce"`
+	Verifier   string    `json:"verifier"`
+	ReturnTo   string    `json:"returnTo"`
+	Generation int64     `json:"gen"`
+	Expires    time.Time `json:"exp"`
 }
 
 // safeReturnPath only allows a path on this server, so the callback can never redirect elsewhere.
@@ -225,7 +228,14 @@ func (s *server) aiStatus(c *fiber.Ctx) error {
 
 // aiConnect starts linking: it sends the browser to the Masih Awam sign-in (code + PKCE, state, nonce).
 func (s *server) aiConnect(c *fiber.Ctx) error {
-	if _, ok, err := s.requireAssistant(c); !ok {
+	user, ok, err := s.requireAssistant(c)
+	if !ok {
+		return err
+	}
+	unlock := s.ai.lock(user.ID)
+	gen, err := s.ai.links.AdvanceNexusLinkGeneration(c.UserContext(), user.ID)
+	unlock()
+	if err != nil {
 		return err
 	}
 	state, err := security.RandomToken(24)
@@ -240,7 +250,7 @@ func (s *server) aiConnect(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	tx := aiTx{State: state, Nonce: nonce, Verifier: verifier, ReturnTo: safeReturnPath(c.Query("return_to")), Expires: s.ai.now().Add(aiTxTTL)}
+	tx := aiTx{State: state, Nonce: nonce, Verifier: verifier, ReturnTo: safeReturnPath(c.Query("return_to")), Generation: gen, Expires: s.ai.now().Add(aiTxTTL)}
 	raw, _ := json.Marshal(tx)
 	sealed, err := s.ai.sealer.Seal(string(raw))
 	if err != nil {
@@ -282,8 +292,14 @@ func (s *server) aiCallback(c *fiber.Ctx) error {
 		return assistantProblem(c, err)
 	}
 	unlock := s.ai.lock(user.ID)
-	err = s.ai.save(ctx, user.ID, who, tokens)
+	err = s.ai.saveIfGeneration(ctx, tx.Generation, user.ID, who, tokens)
 	unlock()
+	if errors.Is(err, store.ErrNexusLinkConflict) {
+		if revokeErr := s.ai.client.Revoke(ctx, tokens.Refresh); revokeErr != nil {
+			slog.Warn("revoking stale nexus callback token failed", "err", revokeErr)
+		}
+		return writeProblem(c, fiber.StatusConflict, "link_stale", "This connection attempt was superseded by a newer sign-in or disconnect. Start again from the Workspace.")
+	}
 	if err != nil {
 		return err
 	}

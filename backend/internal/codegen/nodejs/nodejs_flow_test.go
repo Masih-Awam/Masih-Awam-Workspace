@@ -58,7 +58,7 @@ func TestAlgorithmic1to1CompilerAndHandlerWiring(t *testing.T) {
 				"name": "OrdersAPI",
 				"protocol": "rest",
 				"address": "/api/orders",
-				"operations": [{ "id": "op1", "name": "PostOrder", "method": "POST", "path": "/", "actionId": "sa1" }]
+				"operations": [{ "id": "op1", "name": "PostOrder", "method": "POST", "path": "/", "actionId": "sa1", "allowAnonymous": true }]
 			}
 		]
 	}`
@@ -401,8 +401,8 @@ func TestEnvAndHandlerStatus1To1(t *testing.T) {
 				Name:     "Widgets",
 				BasePath: "/api/v1/widgets",
 				Ops: []ir.IRHandlerOp{
-					{ID: "op1", Name: "CreateWidget", Method: "POST", Path: "/", ActionID: "sa-create"},
-					{ID: "op2", Name: "DeleteWidget", Method: "DELETE", Path: "/{id}", ActionID: "sa-delete"},
+					{ID: "op1", Name: "CreateWidget", Method: "POST", Path: "/", ActionID: "sa-create", AllowAnonymous: true},
+					{ID: "op2", Name: "DeleteWidget", Method: "DELETE", Path: "/{id}", ActionID: "sa-delete", AllowAnonymous: true},
 				},
 			},
 		},

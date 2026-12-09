@@ -99,6 +99,36 @@ func terminateProcessGroup(pid int, sig syscall.Signal) error {
 	return syscall.Kill(-pid, sig)
 }
 
+// terminateAndVerifyWorkload sends SIGTERM to the process group, waits briefly for graceful exit,
+// then unconditionally sends SIGKILL to the entire process group AND kills the cgroup tree so no
+// detached descendants survive leader exit. Polls until the process group is confirmed gone (ESRCH).
+func terminateAndVerifyWorkload(pid int, done <-chan struct{}, cg *workloadCgroup) {
+	if pid > 0 {
+		_ = terminateProcessGroup(pid, syscall.SIGTERM)
+	}
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	if pid > 0 {
+		// Always SIGKILL the entire process group even if the leader already exited on SIGTERM.
+		_ = terminateProcessGroup(pid, syscall.SIGKILL)
+		deadline := time.Now().Add(1500 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			if err := syscall.Kill(-pid, 0); errors.Is(err, syscall.ESRCH) {
+				break
+			}
+			_ = terminateProcessGroup(pid, syscall.SIGKILL)
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+	if cg != nil {
+		cg.killAndWait(2 * time.Second)
+	}
+}
+
 // wrapCmdWithPreExecLimits wraps cmd with `prlimit(1)` so CPU, file size, open-file,
 // and process-count limits (including RLIMIT_NPROC) are enforced BEFORE execve().
 // Fails closed if prlimit is unavailable or limits cannot be configured.
@@ -155,6 +185,7 @@ func applyWorkloadIdentity(workloadKey, workDir string, cmd *exec.Cmd) (func(), 
 		return nil, err
 	}
 	if workDir != "" {
+		var paths []string
 		if err := filepath.WalkDir(workDir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -163,10 +194,19 @@ func applyWorkloadIdentity(workloadKey, workDir string, cmd *exec.Cmd) (func(), 
 			if d.Type()&os.ModeSymlink != 0 {
 				return nil
 			}
-			return os.Chown(p, int(uid), int(uid))
+			paths = append(paths, p)
+			return nil
 		}); err != nil {
 			release()
-			return nil, fmt.Errorf("chown workload dir: %w", err)
+			return nil, fmt.Errorf("walk workload dir: %w", err)
+		}
+		// Chown children before parent directories so root without CAP_DAC_OVERRIDE
+		// can still traverse 0700 directories before transferring ownership.
+		for i := len(paths) - 1; i >= 0; i-- {
+			if err := os.Chown(paths[i], int(uid), int(uid)); err != nil {
+				release()
+				return nil, fmt.Errorf("chown workload dir: %w", err)
+			}
 		}
 	}
 	if cmd.SysProcAttr == nil {
@@ -180,21 +220,55 @@ func applyWorkloadIdentity(workloadKey, workDir string, cmd *exec.Cmd) (func(), 
 	return release, nil
 }
 
+// applyNetworkNamespaceIsolation places non-networked untrusted workloads into an isolated
+// loopback-only network namespace (CLONE_NEWNET) when running with namespace privileges or when
+// WORKLOAD_ISOLATE_NETWORK=true. Fails closed if WORKLOAD_REQUIRE_NET_ISOLATION=true without privilege.
+func applyNetworkNamespaceIsolation(cmd *exec.Cmd, isolateNet bool) error {
+	if !isolateNet && !strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_ISOLATE_NETWORK")), "true") {
+		return nil
+	}
+	requireNet := strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_NET_ISOLATION")), "true")
+	if os.Geteuid() != 0 {
+		if requireNet {
+			return errors.New("WORKLOAD_REQUIRE_NET_ISOLATION=true requires runner network namespace capability")
+		}
+		return nil
+	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Cloneflags |= syscall.CLONE_NEWNET
+	return nil
+}
+
 // prepareIsolatedWorkload is the single mandatory isolation boundary for all untrusted
 // execution classes (build/lint, generated tests, video rendering, and app runtime).
 // It configures process-group/cancellation isolation, drops privileges to a collision-free
 // unprivileged UID/GID, and wraps execve with pre-exec prlimit resource bounds.
 func prepareIsolatedWorkload(workloadKey, workDir string, cmd *exec.Cmd, lim WorkloadLimits, withCancel bool) (func(), error) {
+	_, release, err := prepareIsolatedWorkloadWithCgroup(workloadKey, workDir, cmd, lim, withCancel)
+	return release, err
+}
+
+func prepareIsolatedWorkloadWithCgroup(workloadKey, workDir string, cmd *exec.Cmd, lim WorkloadLimits, withCancel bool) (*workloadCgroup, func(), error) {
 	configureWorkloadCmd(cmd, withCancel)
-	release, err := applyWorkloadIdentity(workloadKey, workDir, cmd)
+	if err := applyNetworkNamespaceIsolation(cmd, withCancel); err != nil {
+		return nil, nil, fmt.Errorf("workload network isolation failed: %w", err)
+	}
+	releaseUID, err := applyWorkloadIdentity(workloadKey, workDir, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("workload UID isolation failed: %w", err)
+		return nil, nil, fmt.Errorf("workload UID isolation failed: %w", err)
 	}
 	if err := wrapCmdWithPreExecLimits(cmd, lim); err != nil {
-		release()
-		return nil, fmt.Errorf("workload pre-exec limits failed: %w", err)
+		releaseUID()
+		return nil, nil, fmt.Errorf("workload pre-exec limits failed: %w", err)
 	}
-	return release, nil
+	cg, err := createWorkloadCgroup(workloadKey, lim)
+	if err != nil {
+		releaseUID()
+		return nil, nil, fmt.Errorf("workload cgroup isolation failed: %w", err)
+	}
+	return cg, releaseUID, nil
 }
 
 // applyWorkloadRlimits enforces CPU, file size, open-file, and process limits on pid using prlimit64.

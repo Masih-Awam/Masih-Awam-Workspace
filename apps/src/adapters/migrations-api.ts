@@ -34,7 +34,7 @@ export async function fetchMigrations(projectId: string): Promise<MigrationsResu
 
 export async function publishProjectApi(
   projectId: string,
-  options: { dryRun: boolean; confirmDestructive: boolean },
+  options: { dryRun: boolean; confirmDestructive: boolean; planFingerprint?: string },
 ): Promise<PublishCallResult> {
   try {
     const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/publish`, {
@@ -52,6 +52,12 @@ export async function publishProjectApi(
       }
       if (code === "confirmation_required") {
         return { ok: false, message: "Confirm destructive schema changes before publishing." };
+      }
+      if (code === "plan_fingerprint_required") {
+        return { ok: false, message: "Preview the migration plan before publishing." };
+      }
+      if (code === "plan_changed") {
+        return { ok: false, message: "The migration plan changed since preview. Re-open Publish to review the updated plan." };
       }
       return { ok: false, message: projectFailureMessage(response.status, code) };
     }
