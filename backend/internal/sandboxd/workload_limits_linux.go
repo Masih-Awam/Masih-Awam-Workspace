@@ -231,39 +231,55 @@ var (
 	runtimeFirewallInstalled bool
 )
 
-// ensureRuntimeEgressFirewall installs kernel iptables OUTPUT rules for runtime workload UIDs
-// (60000-64999) so preview servers can answer inbound/established reverse-proxy traffic and
-// loopback healthchecks, while blocking all NEW outbound connections to sandbox/internal/external IPs.
+// ensureRuntimeEgressFirewall installs kernel iptables + ip6tables OUTPUT rules for runtime workload
+// UIDs (60000-64999) so preview servers can reply to inbound/established reverse-proxy traffic
+// (including over loopback), while blocking ALL NEW outbound connections to sibling runtimes,
+// sandbox services, host, or external IPs across both IPv4 and IPv6.
 func ensureRuntimeEgressFirewall() error {
 	runtimeFirewallMu.Lock()
 	defer runtimeFirewallMu.Unlock()
 	if runtimeFirewallInstalled {
 		return nil
 	}
+	uidRange := fmt.Sprintf("%d-%d", workloadUIDBase, workloadUIDBase+workloadUIDSpan-1)
+	applyTable := func(bin string) error {
+		rules := [][]string{
+			{"OUTPUT", "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"},
+			{"OUTPUT", "-m", "owner", "--uid-owner", uidRange, "-j", "REJECT"},
+		}
+		for i, spec := range rules {
+			checkArgs := append([]string{"-C"}, spec...)
+			if exec.Command(bin, checkArgs...).Run() == nil {
+				continue
+			}
+			var applyArgs []string
+			if i == 0 {
+				applyArgs = append([]string{"-I", spec[0], "1"}, spec[1:]...)
+			} else {
+				applyArgs = append([]string{"-A"}, spec...)
+			}
+			if out, runErr := exec.Command(bin, applyArgs...).CombinedOutput(); runErr != nil {
+				return fmt.Errorf("install runtime egress rule (%s %v): %w: %s", bin, applyArgs, runErr, strings.TrimSpace(string(out)))
+			}
+		}
+		return nil
+	}
+
 	iptablesBin, err := exec.LookPath("iptables")
 	if err != nil {
 		return fmt.Errorf("iptables unavailable for runtime egress firewall: %w", err)
 	}
-	uidRange := fmt.Sprintf("%d-%d", workloadUIDBase, workloadUIDBase+workloadUIDSpan-1)
-	rules := [][]string{
-		{"OUTPUT", "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"},
-		{"OUTPUT", "-o", "lo", "-j", "ACCEPT"},
-		{"OUTPUT", "-m", "owner", "--uid-owner", uidRange, "-j", "REJECT"},
+	if err := applyTable(iptablesBin); err != nil {
+		return err
 	}
-	for i, spec := range rules {
-		checkArgs := append([]string{"-C"}, spec...)
-		if exec.Command(iptablesBin, checkArgs...).Run() == nil {
-			continue
+	if ip6Bin, err6 := exec.LookPath("ip6tables"); err6 == nil {
+		if err := applyTable(ip6Bin); err != nil {
+			if raw, rErr := os.ReadFile("/proc/net/if_inet6"); rErr == nil && strings.TrimSpace(string(raw)) != "" {
+				return err
+			}
 		}
-		var applyArgs []string
-		if i < 2 {
-			applyArgs = append([]string{"-I", spec[0], strconv.Itoa(i + 1)}, spec[1:]...)
-		} else {
-			applyArgs = append([]string{"-A"}, spec...)
-		}
-		if out, runErr := exec.Command(iptablesBin, applyArgs...).CombinedOutput(); runErr != nil {
-			return fmt.Errorf("install runtime egress rule (%v): %w: %s", applyArgs, runErr, strings.TrimSpace(string(out)))
-		}
+	} else if raw, rErr := os.ReadFile("/proc/net/if_inet6"); rErr == nil && strings.TrimSpace(string(raw)) != "" {
+		return errors.New("ip6tables unavailable while IPv6 is enabled on runtime container")
 	}
 	runtimeFirewallInstalled = true
 	return nil

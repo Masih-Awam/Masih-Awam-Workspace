@@ -321,4 +321,186 @@ const vitest = await import("vitest");
 	if out, err := cmdMut.CombinedOutput(); err == nil {
 		t.Fatalf("expected generated handler test to fail when generated route is mutated, but it passed:\n%s", string(out))
 	}
+
+	// Missing-route mutation: rename /api/items -> /api/missing; unmatched route MUST fail (not resolve 200).
+	missingRoute := strings.ReplaceAll(string(rawHandlers), "/api/items", "/api/missing")
+	if err := os.WriteFile(handlersPath, []byte(missingRoute), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmdMiss := exec.Command(nodeBin, "--experimental-strip-types", "run.mjs")
+	cmdMiss.Dir = dir
+	if out, err := cmdMiss.CombinedOutput(); err == nil {
+		t.Fatalf("expected generated handler test to reject unmatched route, but it passed:\n%s", string(out))
+	}
+}
+
+func TestGeneratedNestJSHandlerSuiteObservesHttpCodeDecoratorAndDetectsRemoval(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available in PATH")
+	}
+	proj := ir.IRProject{
+		ID:          "p-nest-204",
+		Name:        "Nest204",
+		Kind:        "backend",
+		StackID:     "nodejs",
+		FrameworkID: "nestjs",
+		ServerActions: []ir.IRFlow{
+			{
+				ID:   "sa-del",
+				Name: "DeleteItem",
+				Nodes: []ir.IRNode{
+					{ID: "n1", Type: "start"},
+					{ID: "n2", Type: "httpResponse", Props: map[string]string{"status": "204"}},
+					{ID: "n3", Type: "end"},
+				},
+				Edges: []ir.IREdge{
+					{ID: "e1", From: "n1", Port: "out", To: "n2"},
+					{ID: "e2", From: "n2", Port: "out", To: "n3"},
+				},
+			},
+		},
+		Handlers: []ir.IRHandler{
+			{
+				ID:       "h-items",
+				Name:     "ItemsApi",
+				BasePath: "/api/items",
+				Ops:      []ir.IRHandlerOp{{ID: "op-del", Name: "Delete", Method: "DELETE", Path: "/", ActionID: "sa-del", AllowAnonymous: true}},
+			},
+		},
+		TestSuites: []ir.IRTestSuite{
+			{
+				ID:          "ts-nest-del",
+				Name:        "NestDeleteSuite",
+				Layer:       "handlers",
+				TargetID:    "h-items",
+				OperationID: "op-del",
+				Cases: []ir.IRTestCase{
+					{
+						ID:         "tc-del",
+						Name:       "Returns204FromHttpCodeDecorator",
+						Assertions: []ir.IRTestAssertion{{Kind: "httpStatus", Expected: "204"}},
+					},
+				},
+			},
+		},
+	}
+
+	files, err := Generate(proj)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	dir := t.TempDir()
+	var suiteRel string
+	for _, f := range files {
+		full := filepath.Join(dir, f.Path)
+		_ = os.MkdirAll(filepath.Dir(full), 0o755)
+		_ = os.WriteFile(full, []byte(f.Content), 0o644)
+		if strings.HasSuffix(f.Path, ".test.ts") && strings.Contains(f.Content, "NestDeleteSuite") {
+			suiteRel = f.Path
+		}
+	}
+	handlersPath := filepath.Join(dir, "src/handlers/index.ts")
+	rawHandlers, err := os.ReadFile(handlersPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawHandlers), "@HttpCode(204)") {
+		t.Fatalf("expected generated NestJS controller to emit @HttpCode(204):\n%s", string(rawHandlers))
+	}
+
+	writeShim := func(pkg, body string) {
+		p := filepath.Join(dir, "node_modules", pkg, "index.mjs")
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		_ = os.WriteFile(p, []byte(body), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "node_modules", pkg, "package.json"), []byte(`{"name":"`+pkg+`","type":"module","exports":"./index.mjs"}`), 0o644)
+	}
+	writeShim("@nestjs/common", `
+export function Controller() { return (t) => t; }
+export function Get() { return () => {}; }
+export function Post() { return () => {}; }
+export function Put() { return () => {}; }
+export function Patch() { return () => {}; }
+export function Delete() { return () => {}; }
+export function HttpCode(code) { return (target, key) => { target.constructor.__httpCodes = target.constructor.__httpCodes || {}; target.constructor.__httpCodes[key] = code; }; }
+export function Header() { return () => {}; }
+export function Body() { return () => {}; }
+export function Headers() { return () => {}; }
+export function Param() { return () => {}; }
+export function Query() { return () => {}; }
+export function Module() { return (t) => t; }
+`)
+	writeShim("vitest", `import assert from "node:assert/strict";
+const tests = [];
+export function describe(_name, fn) { fn(); }
+export function it(name, fn) { tests.push({ name, fn }); }
+export function expect(val, msg) {
+  return {
+    toBeDefined() { assert.notEqual(val, undefined, msg); },
+    toBe(exp) { assert.equal(val, exp, msg); },
+    toBeLessThan(n) { assert.ok(val < n, msg); },
+    toBeGreaterThanOrEqual(n) { assert.ok(val >= n, msg); },
+    toContain(sub) { assert.ok(String(val).includes(sub), msg); },
+    toBeInstanceOf(cls) { assert.ok(val instanceof cls, msg); },
+  };
+}
+export async function __runAll() { for (const t of tests) await t.fn(); }
+`)
+	runner := `
+import { existsSync, readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { fileURLToPath } from "node:url";
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try { return nextResolve(specifier, context); } catch (err) {
+      if (specifier.endsWith(".js") && context.parentURL) {
+        const tsSpec = specifier.slice(0, -3) + ".ts";
+        if (existsSync(fileURLToPath(new URL(tsSpec, context.parentURL)))) return nextResolve(tsSpec, context);
+      }
+      throw err;
+    }
+  },
+  load(url, context, nextLoad) {
+    if (url.endsWith("src/handlers/index.ts")) {
+      const raw = readFileSync(fileURLToPath(url), "utf8");
+      const lines = raw.split("\n");
+      const out = [];
+      const httpCodeAttach = [];
+      let pendingCode = null;
+      for (const line of lines) {
+        if (line.startsWith("@Module(")) break;
+        const hc = line.match(/@HttpCode\((\d+)\)/);
+        if (hc) { pendingCode = Number(hc[1]); continue; }
+        if (/^\s*@(Controller|Get|Post|Put|Patch|Delete|Header|Module)\(/.test(line)) continue;
+        const m = line.match(/async\s+(handle\w+)\(/);
+        if (m && pendingCode !== null) {
+          httpCodeAttach.push("HttpCode(" + pendingCode + ")(AppController.prototype, " + JSON.stringify(m[1]) + ");");
+          pendingCode = null;
+        }
+        out.push(line.replace(/@(Param|Query|Body|Headers)\([^)]*\)\s*/g, ""));
+      }
+      return { format: "module-typescript", shortCircuit: true, source: out.join("\n") + "\n" + httpCodeAttach.join("\n") };
+    }
+    return nextLoad(url, context);
+  },
+});
+const vitest = await import("vitest");
+await import("./` + suiteRel + `");
+await vitest.__runAll();
+`
+	_ = os.WriteFile(filepath.Join(dir, "run.mjs"), []byte(runner), 0o644)
+	cmd := exec.Command(nodeBin, "--experimental-strip-types", "run.mjs")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("NestJS 204 test failed: %v\n%s", err, string(out))
+	}
+
+	// Remove @HttpCode(204) -> observed status drops to default 200 and MUST fail the 204 test.
+	_ = os.WriteFile(handlersPath, []byte(strings.ReplaceAll(string(rawHandlers), "@HttpCode(204)", "")), 0o644)
+	cmdMut := exec.Command(nodeBin, "--experimental-strip-types", "run.mjs")
+	cmdMut.Dir = dir
+	if out, err := cmdMut.CombinedOutput(); err == nil {
+		t.Fatalf("expected NestJS 204 test to fail when @HttpCode(204) is removed, but it passed:\n%s", string(out))
+	}
 }

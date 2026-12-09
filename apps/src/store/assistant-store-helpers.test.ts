@@ -231,4 +231,71 @@ describe("applyGeneratedScreens staging & base-revision hash binding", () => {
     expect(stale.projectId).toBeNull();
     expect(stale.error).toContain("Base project changed");
   });
+
+  it("stages frontend approval without uploading assets, then uploads, validates, and commits on approval", async () => {
+    vi.clearAllMocks();
+    const ui = createProject({ name: "UI", description: "", kind: "uiux", stackId: "html", colorId: "blue" });
+    const uiWithImg = {
+      ...ui,
+      elements: [
+        {
+          id: "ui-scr-1",
+          kind: "screen" as const,
+          name: "Home",
+          route: "/home",
+          access: "anyone" as const,
+          html: '<main><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" alt="Hero" /></main>',
+          inputs: [],
+          locals: [],
+          outputs: [],
+          widgets: [],
+          handlers: {},
+        },
+      ],
+    };
+    const feBase = createProject({ name: "FE", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const feWithPrototype = {
+      ...feBase,
+      uiuxImports: [{ projectId: uiWithImg.id, projectName: uiWithImg.name }],
+    };
+    const saveMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.mocked(uploadProjectAsset).mockResolvedValue({
+      ok: true,
+      asset: { id: "asset-uploaded-1", kind: "asset", assetKind: "image", name: "Hero", fileName: "hero.png", mimeType: "image/png", storageKey: "hero.png" },
+    } as never);
+    useProjectsStore.setState({
+      projects: [feWithPrototype, uiWithImg],
+      saveProject: saveMock as never,
+    });
+    const screens = [
+      {
+        name: "Home",
+        route: "/home",
+        html: "",
+        model: {
+          screens: [{ name: "Home", route: "/home", from: "/home" }],
+          css: "body { color: #111; }",
+          envVars: [{ name: "VITE_PUBLIC_FLAG", visibility: "public" }],
+        } as never,
+      },
+    ];
+
+    // Before approval: 0 asset uploads and 0 saves, even though prototype widget registered a pending asset ID.
+    const staged = await applyGeneratedScreens(screens, { id: feWithPrototype.id, name: feWithPrototype.name }, null);
+    expect(staged.error).toContain("explicit approval");
+    expect(staged.requiresApproval).toBe(true);
+    expect(staged.frontendAssetPlan).toBeDefined();
+    expect(uploadProjectAsset).not.toHaveBeenCalled();
+    expect(saveMock).not.toHaveBeenCalled();
+
+    // After approval: uploads data-URI asset, validates, commits once, and saves.
+    const pending = toPendingApproval(screens, { id: feWithPrototype.id, name: feWithPrototype.name }, null, staged);
+    const approved = await commitApprovedCandidate(pending);
+    expect(approved.error).toBeUndefined();
+    expect(approved.projectId).toBe(feWithPrototype.id);
+    expect(uploadProjectAsset).toHaveBeenCalledTimes(1);
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    const updated = useProjectsStore.getState().projects[0]!;
+    expect(updated.elements.some((e) => e.kind === "asset" && e.storageKey === "hero.png")).toBe(true);
+  });
 });

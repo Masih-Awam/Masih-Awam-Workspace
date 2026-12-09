@@ -42,6 +42,9 @@ func emitNestJSHandlers(proj ir.IRProject) string {
 					default:
 						nestImports["Get"] = true
 					}
+					if operationSuccessStatus(proj, h, op) != 200 {
+						nestImports["HttpCode"] = true
+					}
 				}
 			}
 		}
@@ -124,8 +127,12 @@ func emitNestJSHandlers(proj ir.IRProject) string {
     await %s({ request: { token } } as Parameters<typeof %s>[0], { db: this.db, roles%s });
 `, authFn, authFn, wfCtx)
 			}
+			httpCodeAttr := ""
+			if successStatus := operationSuccessStatus(proj, h, op); successStatus != 200 {
+				httpCodeAttr = fmt.Sprintf("\n  @HttpCode(%d)", successStatus)
+			}
 			b.WriteString(fmt.Sprintf(`
-  @%s(%q)
+  @%s(%q)%s
   async %s(
     @Param() params: Record<string, unknown>,
     @Query() query: Record<string, unknown>,
@@ -136,7 +143,7 @@ func emitNestJSHandlers(proj ir.IRProject) string {
 %s    const payload = { ...params, ...query, ...(body ?? {}) };
     return %s(payload as Parameters<typeof %s>[0], { db: this.db, roles%s });
   }
-`, dec, routePath, methodName, authParam, authStep, fn, fn, wfCtx))
+`, dec, routePath, httpCodeAttr, methodName, authParam, authStep, fn, fn, wfCtx))
 		}
 	}
 	if len(proj.Workflows) > 0 {

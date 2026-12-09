@@ -173,7 +173,15 @@ func TestLiveContainerRuntimePreviewAndEgressBlock(t *testing.T) {
 	}
 	cleanup()
 
-	// 2. Runtime preview workload (withCancel=false) serves HTTP on loopback while outbound non-loopback is blocked by iptables.
+	// 2. Runtime preview workload (withCancel=false) serves inbound HTTP on loopback while BOTH
+	// sibling loopback services and external egress are blocked by iptables.
+	siblingLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = siblingLn.Close() }()
+	siblingPort := siblingLn.Addr().(*net.TCPAddr).Port
+
 	workDir2 := filepath.Join(tmpRoot, "rt2")
 	if err := os.MkdirAll(workDir2, 0o700); err != nil {
 		t.Fatal(err)
@@ -188,9 +196,10 @@ func TestLiveContainerRuntimePreviewAndEgressBlock(t *testing.T) {
 
 	rtScript := fmt.Sprintf(`
 printf 'HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nPREVIEW_OK' | nc -l -p %d -s 127.0.0.1 >/dev/null 2>&1 &
+if nc -z -w 1 127.0.0.1 %d 2>/dev/null; then echo "SIBLING_LOOPBACK_LEAK"; exit 19; fi
 if nc -z -w 1 1.1.1.1 80 2>/dev/null; then echo "EGRESS_LEAK"; exit 20; fi
 wait
-`, previewPort)
+`, previewPort, siblingPort)
 	rtCmd := exec.CommandContext(context.Background(), "sh", "-c", rtScript)
 	rtCmd.Dir = workDir2
 	_, rtCleanup, err := prepareIsolatedWorkloadWithCgroup("rt-preview:1", workDir2, rtCmd, lim, false)

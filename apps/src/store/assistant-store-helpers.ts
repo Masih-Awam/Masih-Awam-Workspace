@@ -169,6 +169,12 @@ export interface SelectedProject {
   kind?: string;
 }
 
+export interface PendingFrontendAssetPlan {
+  model: Parameters<typeof compileFrontendModel>[0];
+  prototypeWidgets: Map<string, Widget[]>;
+  collector: ReturnType<typeof createPendingAssetCollector>;
+}
+
 export interface StagedCompiledPayload {
   elements: ModelElement[];
   folders: NonNullable<Project["folders"]>;
@@ -185,13 +191,20 @@ export interface PendingModelApproval {
   candidateHash: string;
   baseRevision: string;
   stagedCompiled?: StagedCompiledPayload;
+  frontendAssetPlan?: PendingFrontendAssetPlan;
 }
 
 export function toPendingApproval(
   screens: readonly ParsedScreen[],
   project: SelectedProject,
   uiuxShell: string | null | undefined,
-  res: { securityDiff?: string[]; candidateHash?: string; baseRevision?: string; stagedCompiled?: StagedCompiledPayload },
+  res: {
+    securityDiff?: string[];
+    candidateHash?: string;
+    baseRevision?: string;
+    stagedCompiled?: StagedCompiledPayload;
+    frontendAssetPlan?: PendingFrontendAssetPlan;
+  },
 ): PendingModelApproval {
   return {
     screens,
@@ -201,6 +214,7 @@ export function toPendingApproval(
     candidateHash: res.candidateHash ?? "",
     baseRevision: res.baseRevision ?? "",
     ...(res.stagedCompiled ? { stagedCompiled: res.stagedCompiled } : {}),
+    ...(res.frontendAssetPlan ? { frontendAssetPlan: res.frontendAssetPlan } : {}),
   };
 }
 
@@ -385,9 +399,10 @@ export async function applyGeneratedScreens(
   candidateHash?: string;
   baseRevision?: string;
   stagedCompiled?: StagedCompiledPayload;
+  frontendAssetPlan?: PendingFrontendAssetPlan;
 }> {
   if ((screens.length === 0 && !uiuxShell?.trim()) || !currentProject) return { projectId: null };
-  let problems: string[] = [];
+  const problems: string[] = [];
   const store = useProjectsStore.getState();
   if (store.projects.length === 0) await store.load();
   const allProjects = useProjectsStore.getState().projects;
@@ -414,7 +429,7 @@ export async function applyGeneratedScreens(
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
     const guard = validateAiModelBeforeApply("backend", { id: bound.id, kind: bound.kind, existingProject: bound }, entry.model);
     if (!guard.ok) return { projectId: null, error: guard.error ?? "AI backend model failed validation." };
-    const staged = compileBackendModel(entry.model as unknown as BackendModelSpec, bound);
+    const staged = compileBackendModel(entry.model as unknown as BackendModelSpec, structuredClone(bound));
     if (staged.problems.length > 0) {
       return {
         projectId: null,
@@ -495,7 +510,11 @@ export async function applyGeneratedScreens(
         );
       }
     }
-    const preStaged = compileFrontendModel(entry.model, bound, { prototypeWidgets });
+    const pendingPreviewAssets = [...collector.pendingAssets.values()].map((p) => p.asset);
+    const preStaged = compileFrontendModel(entry.model, structuredClone(bound), {
+      prototypeWidgets,
+      ...(pendingPreviewAssets.length > 0 ? { prototypeAssets: pendingPreviewAssets } : {}),
+    });
     if (preStaged.problems.length > 0) {
       return {
         projectId: null,
@@ -512,17 +531,6 @@ export async function applyGeneratedScreens(
         error: `Staged frontend candidate failed project validation: ${validationErrors[0]!.message}`,
       };
     }
-    const candidateHash = computeCandidateHash({
-      kind: "frontend",
-      targetId: bound.id,
-      baseRevision,
-      elements: preStaged.elements,
-      folders: preStaged.folders,
-    });
-    if (options?.expectedCandidateHash && options.expectedCandidateHash !== candidateHash) {
-      return { projectId: null, error: "Staged candidate or base project revision changed; explicit approval was invalidated." };
-    }
-    // Bring prototype fonts/CSS plus any `<model>` fontStylesheets, token webfonts, and custom `@keyframes` CSS.
     const fonts = new Set<string>();
     const cssSet = new Set<string>();
     const systemFonts = new Set([
@@ -574,6 +582,20 @@ export async function applyGeneratedScreens(
       ...(combinedCss ? { prototypeCss: combinedCss } : {}),
       ...(typeof entry.model.script === "string" && entry.model.script.trim() ? { motionScript: entry.model.script.trim() } : {}),
     };
+    const candidateHash = computeCandidateHash({
+      kind: "frontend",
+      targetId: bound.id,
+      baseRevision,
+      ...stagedCompiled,
+    });
+    if (options?.expectedCandidateHash && options.expectedCandidateHash !== candidateHash) {
+      return { projectId: null, error: "Staged candidate or base project revision changed; explicit approval was invalidated." };
+    }
+    const frontendAssetPlan: PendingFrontendAssetPlan = {
+      model: entry.model,
+      prototypeWidgets,
+      collector,
+    };
 
     if (guard.requiresApproval && !options?.approveSecurityDiff) {
       return {
@@ -583,34 +605,11 @@ export async function applyGeneratedScreens(
         candidateHash,
         baseRevision,
         stagedCompiled,
+        frontendAssetPlan,
         error: `Security-sensitive model changes require explicit approval: ${(guard.securityDiff ?? []).join("; ")}`,
       };
     }
-    const prototypeAssets = await extractAndUploadModelAssets(bound.id, entry.model, collector, uploadProjectAsset);
-    const finalCompiled =
-      prototypeAssets.length > 0 ? compileFrontendModel(entry.model, bound, { prototypeWidgets, prototypeAssets }) : preStaged;
-    if (finalCompiled.problems.length > 0) {
-      return {
-        projectId: null,
-        problems: finalCompiled.problems,
-        error: `Compiled frontend model failed validation: ${finalCompiled.problems[0]}`,
-      };
-    }
-    const finalProject: Project = { ...bound, elements: finalCompiled.elements, folders: finalCompiled.folders };
-    const finalErrors = validateProject(finalProject, allProjects).filter((i) => i.severity === "error");
-    if (finalErrors.length > 0) {
-      return {
-        projectId: null,
-        problems: finalErrors.map((i) => i.message),
-        error: `Compiled frontend candidate failed project validation: ${finalErrors[0]!.message}`,
-      };
-    }
-    problems = finalCompiled.problems;
-    useProjectsStore.getState().commitCompiledProject(bound.id, {
-      ...stagedCompiled,
-      elements: finalCompiled.elements,
-      folders: finalCompiled.folders,
-    });
+    return finalizeAndCommitFrontend(bound, baseRevision, stagedCompiled, frontendAssetPlan);
   }
 
   // Wait briefly if another save is already in-flight so screens aren't dropped by the guard.
@@ -624,9 +623,74 @@ export async function applyGeneratedScreens(
   return { projectId: bound.id, problems };
 }
 
+function projectBaseRevision(p: Project): string {
+  return computeCandidateHash({
+    id: p.id,
+    updatedAt: p.updatedAt,
+    elements: p.elements,
+    folders: p.folders,
+  });
+}
+
+async function finalizeAndCommitFrontend(
+  bound: Project,
+  baseRevision: string,
+  stagedCompiled: StagedCompiledPayload,
+  assetPlan: PendingFrontendAssetPlan,
+): Promise<{ projectId: string | null; error?: string; problems?: string[] }> {
+  const prototypeAssets = await extractAndUploadModelAssets(
+    bound.id,
+    assetPlan.model,
+    assetPlan.collector,
+    uploadProjectAsset,
+  );
+  const finalCompiled =
+    prototypeAssets.length > 0
+      ? compileFrontendModel(assetPlan.model, structuredClone(bound), {
+          prototypeWidgets: assetPlan.prototypeWidgets,
+          prototypeAssets,
+        })
+      : { elements: stagedCompiled.elements, folders: stagedCompiled.folders, problems: [] as string[] };
+  if (finalCompiled.problems.length > 0) {
+    return {
+      projectId: null,
+      problems: finalCompiled.problems,
+      error: `Compiled frontend model failed validation: ${finalCompiled.problems[0]}`,
+    };
+  }
+  const allProjects = useProjectsStore.getState().projects;
+  const latestBound = allProjects.find((p) => p.id === bound.id);
+  if (!latestBound || projectBaseRevision(latestBound) !== baseRevision) {
+    return { projectId: null, error: "Base project changed before commit; approval invalidated." };
+  }
+  const finalProject: Project = { ...latestBound, elements: finalCompiled.elements, folders: finalCompiled.folders };
+  const finalErrors = validateProject(finalProject, allProjects).filter((i) => i.severity === "error");
+  if (finalErrors.length > 0) {
+    return {
+      projectId: null,
+      problems: finalErrors.map((i) => i.message),
+      error: `Compiled frontend candidate failed project validation: ${finalErrors[0]!.message}`,
+    };
+  }
+  useProjectsStore.getState().commitCompiledProject(bound.id, {
+    ...stagedCompiled,
+    elements: finalCompiled.elements,
+    folders: finalCompiled.folders,
+  });
+  for (let i = 0; i < 15 && useProjectsStore.getState().saving.includes(bound.id); i += 1) {
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  const result = await useProjectsStore.getState().saveProject(bound.id);
+  if (!result.ok) {
+    return { projectId: null, error: result.message };
+  }
+  return { projectId: bound.id, problems: finalCompiled.problems };
+}
+
 /**
  * Commits an explicitly approved staged candidate without recompiling random IDs,
- * verifying that both the base project revision and candidate hash match at commit time.
+ * resolving any pending frontend asset plan through the unified finalization path and
+ * rechecking both the base project revision and full candidate hash immediately before commit.
  */
 export async function commitApprovedCandidate(
   pending: PendingModelApproval,
@@ -636,13 +700,7 @@ export async function commitApprovedCandidate(
   const bound = useProjectsStore.getState().projects.find((p) => p.id === pending.project.id);
   if (!bound) return { projectId: null, error: "Target project not found." };
 
-  const currentBaseRevision = computeCandidateHash({
-    id: bound.id,
-    updatedAt: bound.updatedAt,
-    elements: bound.elements,
-    folders: bound.folders,
-  });
-  if (pending.baseRevision && currentBaseRevision !== pending.baseRevision) {
+  if (pending.baseRevision && projectBaseRevision(bound) !== pending.baseRevision) {
     return { projectId: null, error: "Base project changed since approval was requested; approval invalidated." };
   }
 
@@ -651,11 +709,13 @@ export async function commitApprovedCandidate(
       kind: bound.kind,
       targetId: bound.id,
       baseRevision: pending.baseRevision,
-      elements: pending.stagedCompiled.elements,
-      folders: pending.stagedCompiled.folders,
+      ...pending.stagedCompiled,
     });
     if (actualHash !== pending.candidateHash) {
       return { projectId: null, error: "Staged candidate changed; explicit approval was invalidated." };
+    }
+    if (bound.kind === "frontend" && pending.frontendAssetPlan) {
+      return finalizeAndCommitFrontend(bound, pending.baseRevision, pending.stagedCompiled, pending.frontendAssetPlan);
     }
     useProjectsStore.getState().commitCompiledProject(bound.id, pending.stagedCompiled);
     for (let i = 0; i < 15 && useProjectsStore.getState().saving.includes(bound.id); i += 1) {

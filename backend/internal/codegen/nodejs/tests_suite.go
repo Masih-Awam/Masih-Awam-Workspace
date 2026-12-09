@@ -556,13 +556,19 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
 `, method, hapiPath, "Generated Hapi route "+method+" "+hapiPath))
 	case "nestjs":
 		methodName := nestOpMethodName(proj, h, op)
-		successStatus := operationSuccessStatus(proj, h, op)
+		defaultStatus := 200
+		if method == "POST" {
+			defaultStatus = 201
+		}
 		authArg := ""
 		if !op.AllowAnonymous && h.AuthActionID != "" {
 			authArg = `, reqHeaders.authorization`
 		}
-		b.WriteString(fmt.Sprintf(`    response.status = %d;
-    const ctrl = new AppController();
+		b.WriteString(fmt.Sprintf(`    const ctrl = new AppController();
+    const metaStatus =
+      (Reflect as { getMetadata?: (k: string, t: object, p: string) => unknown }).getMetadata?.("__httpCode__", AppController.prototype, %q) ??
+      (AppController as unknown as { __httpCodes?: Record<string, number> }).__httpCodes?.[%q];
+    response.status = typeof metaStatus === "number" ? metaStatus : %d;
     try {
       response.body = await (ctrl as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[%q](reqPayload, reqPayload, reqPayload, reqHeaders["x-roles"]%s);
     } catch (err) {
@@ -570,7 +576,7 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
       response.status = (typeof e?.getStatus === "function" ? e.getStatus() : undefined) ?? e?.statusCode ?? e?.status ?? 500;
       response.body = { error: e?.message ?? String(err) };
     }
-`, successStatus, methodName, authArg))
+`, methodName, methodName, defaultStatus, methodName, authArg))
 	default:
 		b.WriteString(fmt.Sprintf(`    const router = createApiRouter() as unknown as {
       (req: unknown, res: unknown, next: (err?: unknown) => void): void;
@@ -585,6 +591,7 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
     };
     await new Promise<void>((resolve, reject) => {
       let settled = false;
+      let responded = false;
       const timer = setTimeout(() => {
         if (!settled) {
           settled = true;
@@ -598,21 +605,27 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
           resolve();
         }
       };
+      const failUnsettled = (err: Error) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(err);
+        }
+      };
       const res = {
         status(code: number) { response.status = code; return this; },
         setHeader() { return this; },
         set() { return this; },
         header() { return this; },
-        json(payload: unknown) { response.body = payload; finish(); return this; },
-        send(payload?: unknown) { response.body = payload; finish(); return this; },
-        end(payload?: unknown) { if (payload !== undefined) response.body = payload; finish(); return this; },
-        sendStatus(code: number) { response.status = code; finish(); return this; },
+        json(payload: unknown) { responded = true; response.body = payload; finish(); return this; },
+        send(payload?: unknown) { responded = true; response.body = payload; finish(); return this; },
+        end(payload?: unknown) { responded = true; if (payload !== undefined) response.body = payload; finish(); return this; },
+        sendStatus(code: number) { responded = true; response.status = code; finish(); return this; },
       };
       if (Array.isArray(router._routes)) {
         const matched = router._routes.find((r) => r.method === %q && r.path === %q);
         if (!matched) {
-          finish();
-          reject(new Error(%q));
+          failUnsettled(new Error(%q));
           return;
         }
         Promise.resolve(matched.h(req, res, (err) => { onErr(err); finish(); })).then(
@@ -620,10 +633,19 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
           (err) => { onErr(err); finish(); },
         );
       } else {
-        router(req, res, (err) => { onErr(err); finish(); });
+        router(req, res, (err) => {
+          if (err) {
+            onErr(err);
+            finish();
+          } else if (!responded) {
+            failUnsettled(new Error(%q));
+          } else {
+            finish();
+          }
+        });
       }
     });
-`, method, fullPath, fullPath, method, fullPath, "Generated Express route missing: "+method+" "+fullPath))
+`, method, fullPath, fullPath, method, fullPath, "Generated Express route missing: "+method+" "+fullPath, "Generated Express route unmatched: "+method+" "+fullPath))
 	}
 	return b.String()
 }
