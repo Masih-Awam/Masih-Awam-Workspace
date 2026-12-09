@@ -580,7 +580,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
           <textarea
             id={props.domId || undefined}
             className={className}
-            aria-label={resolved.ariaLabel || undefined}
+            aria-label={resolved.ariaLabel || props.label || undefined}
             rows={props.rows ? Number(props.rows) || undefined : undefined}
             placeholder={resolved.placeholder}
             value={hasVar ? val : undefined}
@@ -600,7 +600,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
           }
         }
         return (
-          <select id={props.domId || undefined} className={className} aria-label={resolved.ariaLabel || undefined} value={val} onChange={(event) => updateVar(event.target.value)}>
+          <select id={props.domId || undefined} className={className} aria-label={resolved.ariaLabel || props.label || undefined} value={val} onChange={(event) => updateVar(event.target.value)}>
             {opts.map((opt, idx) => (
               <option key={`${opt.value}-${idx}`} value={opt.value}>
                 {opt.label}
@@ -613,7 +613,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         <input
           id={props.domId || undefined}
           className={className}
-          aria-label={resolved.ariaLabel || undefined}
+          aria-label={resolved.ariaLabel || props.label || undefined}
           type={props.inputType || "text"}
           placeholder={resolved.placeholder}
           value={hasVar ? val : undefined}
