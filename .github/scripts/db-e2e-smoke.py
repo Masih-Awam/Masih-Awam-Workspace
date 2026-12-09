@@ -176,8 +176,12 @@ def main():
         status, res = req("PUT", f"/api/projects/{pid}/connection", c["conn"])
         must(status == 200, f"{eng} save connection failed: {status} {res}")
 
-        # d) 1-Click Publish (apply)
-        status, res = req("POST", f"/api/projects/{pid}/publish", {"dryRun": False})
+        # d) 1-Click Publish: dry-run to obtain planFingerprint, then apply with fingerprint
+        status, preview = req("POST", f"/api/projects/{pid}/publish", {"dryRun": True})
+        fp = preview.get("planFingerprint")
+        must(status == 200 and preview.get("ok") is True and bool(fp), f"{eng} dryRun preview missing planFingerprint: {status} {preview}")
+
+        status, res = req("POST", f"/api/projects/{pid}/publish", {"dryRun": False, "planFingerprint": fp})
         must(status == 200 and res.get("ok") is True and res.get("applied") is True, f"{eng} publish failed: {status} {res}")
 
         # e) 2nd Publish dry-run -> idempotent (hasChanges: false)

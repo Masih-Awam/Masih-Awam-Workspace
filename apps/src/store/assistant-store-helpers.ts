@@ -18,7 +18,7 @@ import { compileFrontendModel } from "@/domain/frontend-model";
 import { fontStylesheetsOf, prototypeStylesOf } from "@/domain/frontend-screens";
 import { composeUiuxHtml } from "@/domain/uiux-shell";
 import { widgetsFromHtml } from "@/domain/html-to-widgets";
-import type { AssetElement, ScreenElement, TestSuiteElement, Widget } from "@/domain/model";
+import type { AssetElement, ModelElement, ScreenElement, TestSuiteElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { compileBackendModel, type BackendModelSpec } from "@/domain/backend-model";
 import {
@@ -169,19 +169,29 @@ export interface SelectedProject {
   kind?: string;
 }
 
+export interface StagedCompiledPayload {
+  elements: ModelElement[];
+  folders: NonNullable<Project["folders"]>;
+  fontStylesheets?: string[];
+  prototypeCss?: string;
+  motionScript?: string;
+}
+
 export interface PendingModelApproval {
   screens: readonly ParsedScreen[];
   project: SelectedProject;
   uiuxShell: string | null;
   securityDiff: string[];
   candidateHash: string;
+  baseRevision: string;
+  stagedCompiled?: StagedCompiledPayload;
 }
 
 export function toPendingApproval(
   screens: readonly ParsedScreen[],
   project: SelectedProject,
   uiuxShell: string | null | undefined,
-  res: { securityDiff?: string[]; candidateHash?: string },
+  res: { securityDiff?: string[]; candidateHash?: string; baseRevision?: string; stagedCompiled?: StagedCompiledPayload },
 ): PendingModelApproval {
   return {
     screens,
@@ -189,6 +199,8 @@ export function toPendingApproval(
     uiuxShell: uiuxShell ?? null,
     securityDiff: res.securityDiff ?? [],
     candidateHash: res.candidateHash ?? "",
+    baseRevision: res.baseRevision ?? "",
+    ...(res.stagedCompiled ? { stagedCompiled: res.stagedCompiled } : {}),
   };
 }
 
@@ -371,6 +383,8 @@ export async function applyGeneratedScreens(
   requiresApproval?: boolean;
   securityDiff?: string[];
   candidateHash?: string;
+  baseRevision?: string;
+  stagedCompiled?: StagedCompiledPayload;
 }> {
   if ((screens.length === 0 && !uiuxShell?.trim()) || !currentProject) return { projectId: null };
   let problems: string[] = [];
@@ -436,6 +450,8 @@ export async function applyGeneratedScreens(
         requiresApproval: true,
         securityDiff: mergedDiff,
         candidateHash,
+        baseRevision,
+        stagedCompiled: { elements: staged.elements, folders: staged.folders },
         error: `Security-sensitive model changes require explicit approval: ${mergedDiff.join("; ")}`,
       };
     }
@@ -506,19 +522,6 @@ export async function applyGeneratedScreens(
     if (options?.expectedCandidateHash && options.expectedCandidateHash !== candidateHash) {
       return { projectId: null, error: "Staged candidate or base project revision changed; explicit approval was invalidated." };
     }
-    if (guard.requiresApproval && !options?.approveSecurityDiff) {
-      return {
-        projectId: null,
-        requiresApproval: true,
-        securityDiff: guard.securityDiff,
-        candidateHash,
-        error: `Security-sensitive model changes require explicit approval: ${(guard.securityDiff ?? []).join("; ")}`,
-      };
-    }
-    const prototypeAssets = await extractAndUploadModelAssets(bound.id, entry.model, collector, uploadProjectAsset);
-    const finalCompiled =
-      prototypeAssets.length > 0 ? compileFrontendModel(entry.model, bound, { prototypeWidgets, prototypeAssets }) : preStaged;
-    problems = finalCompiled.problems;
     // Bring prototype fonts/CSS plus any `<model>` fontStylesheets, token webfonts, and custom `@keyframes` CSS.
     const fonts = new Set<string>();
     const cssSet = new Set<string>();
@@ -564,12 +567,49 @@ export async function applyGeneratedScreens(
       if (css) cssSet.add(css);
     }
     const combinedCss = [...cssSet].join("\n").trim();
-    useProjectsStore.getState().commitCompiledProject(bound.id, {
-      elements: finalCompiled.elements,
-      folders: finalCompiled.folders,
+    const stagedCompiled: StagedCompiledPayload = {
+      elements: preStaged.elements,
+      folders: preStaged.folders,
       ...(fonts.size > 0 ? { fontStylesheets: [...fonts] } : {}),
       ...(combinedCss ? { prototypeCss: combinedCss } : {}),
       ...(typeof entry.model.script === "string" && entry.model.script.trim() ? { motionScript: entry.model.script.trim() } : {}),
+    };
+
+    if (guard.requiresApproval && !options?.approveSecurityDiff) {
+      return {
+        projectId: null,
+        requiresApproval: true,
+        securityDiff: guard.securityDiff,
+        candidateHash,
+        baseRevision,
+        stagedCompiled,
+        error: `Security-sensitive model changes require explicit approval: ${(guard.securityDiff ?? []).join("; ")}`,
+      };
+    }
+    const prototypeAssets = await extractAndUploadModelAssets(bound.id, entry.model, collector, uploadProjectAsset);
+    const finalCompiled =
+      prototypeAssets.length > 0 ? compileFrontendModel(entry.model, bound, { prototypeWidgets, prototypeAssets }) : preStaged;
+    if (finalCompiled.problems.length > 0) {
+      return {
+        projectId: null,
+        problems: finalCompiled.problems,
+        error: `Compiled frontend model failed validation: ${finalCompiled.problems[0]}`,
+      };
+    }
+    const finalProject: Project = { ...bound, elements: finalCompiled.elements, folders: finalCompiled.folders };
+    const finalErrors = validateProject(finalProject, allProjects).filter((i) => i.severity === "error");
+    if (finalErrors.length > 0) {
+      return {
+        projectId: null,
+        problems: finalErrors.map((i) => i.message),
+        error: `Compiled frontend candidate failed project validation: ${finalErrors[0]!.message}`,
+      };
+    }
+    problems = finalCompiled.problems;
+    useProjectsStore.getState().commitCompiledProject(bound.id, {
+      ...stagedCompiled,
+      elements: finalCompiled.elements,
+      folders: finalCompiled.folders,
     });
   }
 
@@ -582,6 +622,54 @@ export async function applyGeneratedScreens(
     return { projectId: null, error: result.message };
   }
   return { projectId: bound.id, problems };
+}
+
+/**
+ * Commits an explicitly approved staged candidate without recompiling random IDs,
+ * verifying that both the base project revision and candidate hash match at commit time.
+ */
+export async function commitApprovedCandidate(
+  pending: PendingModelApproval,
+): Promise<{ projectId: string | null; error?: string; problems?: string[] }> {
+  const store = useProjectsStore.getState();
+  if (store.projects.length === 0) await store.load();
+  const bound = useProjectsStore.getState().projects.find((p) => p.id === pending.project.id);
+  if (!bound) return { projectId: null, error: "Target project not found." };
+
+  const currentBaseRevision = computeCandidateHash({
+    id: bound.id,
+    updatedAt: bound.updatedAt,
+    elements: bound.elements,
+    folders: bound.folders,
+  });
+  if (pending.baseRevision && currentBaseRevision !== pending.baseRevision) {
+    return { projectId: null, error: "Base project changed since approval was requested; approval invalidated." };
+  }
+
+  if (pending.stagedCompiled && (bound.kind === "backend" || bound.kind === "frontend")) {
+    const actualHash = computeCandidateHash({
+      kind: bound.kind,
+      targetId: bound.id,
+      baseRevision: pending.baseRevision,
+      elements: pending.stagedCompiled.elements,
+      folders: pending.stagedCompiled.folders,
+    });
+    if (actualHash !== pending.candidateHash) {
+      return { projectId: null, error: "Staged candidate changed; explicit approval was invalidated." };
+    }
+    useProjectsStore.getState().commitCompiledProject(bound.id, pending.stagedCompiled);
+    for (let i = 0; i < 15 && useProjectsStore.getState().saving.includes(bound.id); i += 1) {
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    const saved = await useProjectsStore.getState().saveProject(bound.id);
+    if (!saved.ok) return { projectId: null, error: saved.message };
+    return { projectId: bound.id, problems: [] };
+  }
+
+  return applyGeneratedScreens(pending.screens, pending.project, pending.uiuxShell, {
+    approveSecurityDiff: true,
+    expectedCandidateHash: pending.candidateHash,
+  });
 }
 
 // Nothing is persisted in the browser: history lives at Masih Awam, tokens on the Workspace server.

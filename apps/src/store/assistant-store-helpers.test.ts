@@ -3,7 +3,7 @@ import { uploadProjectAsset } from "@/adapters/assets-api";
 import { runCodegenApi } from "@/adapters/codegen-api";
 import { compileFrontendModel } from "@/domain/frontend-model";
 import { createProject } from "@/domain/factories";
-import { applyGeneratedScreens, collectCodegenIssues, collectTestAndCoverageIssues } from "./assistant-store-helpers";
+import { applyGeneratedScreens, collectCodegenIssues, collectTestAndCoverageIssues, commitApprovedCandidate, toPendingApproval } from "./assistant-store-helpers";
 import { useProjectsStore } from "./projects-store";
 
 vi.mock("@/adapters/codegen-api", () => ({
@@ -184,5 +184,51 @@ describe("applyGeneratedScreens staging & base-revision hash binding", () => {
     });
     expect(wrongHashRes.projectId).toBeNull();
     expect(wrongHashRes.error).toContain("invalidated");
+  });
+
+  it("commits exact staged backend candidate with random IDs upon approval, and rejects if base revision changed", async () => {
+    const be = createProject({ name: "BE", description: "", kind: "backend", stackId: "nodejs", colorId: "blue" });
+    const saveMock = vi.fn().mockResolvedValue({ ok: true });
+    useProjectsStore.setState({
+      projects: [be],
+      saveProject: saveMock as never,
+    });
+    const screens = [
+      {
+        name: "PublicApi",
+        route: "/",
+        html: "",
+        model: {
+          exposedServices: [
+            {
+              name: "PublicSvc",
+              address: "/api/public",
+              auth: { type: "none" },
+              operations: [{ name: "Ping", method: "GET", route: "/ping", allowAnonymous: true, action: "Ping" }],
+            },
+          ],
+          serverActions: [{ name: "Ping", nodes: [{ id: "n1", type: "start" }, { id: "n2", type: "end" }], edges: [{ from: "n1", port: "out", to: "n2" }] }],
+        } as never,
+      },
+    ];
+
+    const staged = await applyGeneratedScreens(screens, { id: be.id, name: be.name }, null);
+    expect(staged.requiresApproval).toBe(true);
+    expect(staged.stagedCompiled).toBeDefined();
+    expect(saveMock).not.toHaveBeenCalled();
+
+    const pending = toPendingApproval(screens, { id: be.id, name: be.name }, null, staged);
+    const approved = await commitApprovedCandidate(pending);
+    expect(approved.projectId).toBe(be.id);
+    expect(approved.error).toBeUndefined();
+    expect(saveMock).toHaveBeenCalledTimes(1);
+
+    // Mutating base project invalidates subsequent approval of an earlier base revision.
+    useProjectsStore.setState({
+      projects: [{ ...be, updatedAt: be.updatedAt + 1 }],
+    });
+    const stale = await commitApprovedCandidate(pending);
+    expect(stale.projectId).toBeNull();
+    expect(stale.error).toContain("Base project changed");
   });
 });

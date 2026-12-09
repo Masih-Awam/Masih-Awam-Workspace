@@ -5,7 +5,9 @@ package sandboxd
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -124,5 +126,97 @@ func TestTerminateUnconfirmedQuarantinesUID(t *testing.T) {
 	cg := &workloadCgroup{path: badDir, fd: -1}
 	if terminateAndVerifyWorkload(0, nil, cg) {
 		t.Fatal("expected terminateAndVerifyWorkload to return false when cgroup removal fails")
+	}
+}
+
+func TestLiveContainerRuntimePreviewAndEgressBlock(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root + NET_ADMIN inside container")
+	}
+	if _, err := exec.LookPath("iptables"); err != nil {
+		t.Skip("iptables not installed")
+	}
+	t.Setenv("WORKLOAD_REQUIRE_UID_ISOLATION", "true")
+	t.Setenv("WORKLOAD_REQUIRE_CGROUP_LIMITS", "true")
+	t.Setenv("WORKLOAD_REQUIRE_NET_ISOLATION", "true")
+
+	// 1. Assert cgroup pids.max and memory.max enforcement on a workload.
+	tmpRoot := t.TempDir()
+	_ = os.Chmod(filepath.Dir(tmpRoot), 0o755)
+	_ = os.Chmod(tmpRoot, 0o755)
+	workDir := filepath.Join(tmpRoot, "rt")
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chown(workDir, 0, 0) }()
+	lim := DefaultBuildLimits()
+	lim.MaxProcs = 5
+	lim.MemoryMB = 128
+	pidCmd := exec.CommandContext(context.Background(), "sh", "-c", "cat /proc/self/cgroup")
+	pidCmd.Dir = workDir
+	cg, cleanup, err := prepareIsolatedWorkloadWithCgroup("cg-verify:1", workDir, pidCmd, lim, true)
+	if err != nil {
+		t.Fatalf("prepareIsolatedWorkloadWithCgroup: %v", err)
+	}
+	if out, runErr := pidCmd.CombinedOutput(); runErr != nil {
+		cleanup()
+		t.Fatalf("cgroup probe cmd failed: %v %s", runErr, string(out))
+	}
+	// Verify cgroup files exist and have exact configured limits before teardown.
+	if rawMem, rErr := os.ReadFile(filepath.Join(cg.path, "memory.max")); rErr != nil || strings.TrimSpace(string(rawMem)) != "134217728" {
+		cleanup()
+		t.Fatalf("expected memory.max=134217728, got %q err=%v", strings.TrimSpace(string(rawMem)), rErr)
+	}
+	if rawPids, rErr := os.ReadFile(filepath.Join(cg.path, "pids.max")); rErr != nil || strings.TrimSpace(string(rawPids)) != "5" {
+		cleanup()
+		t.Fatalf("expected pids.max=5, got %q err=%v", strings.TrimSpace(string(rawPids)), rErr)
+	}
+	cleanup()
+
+	// 2. Runtime preview workload (withCancel=false) serves HTTP on loopback while outbound non-loopback is blocked by iptables.
+	workDir2 := filepath.Join(tmpRoot, "rt2")
+	if err := os.MkdirAll(workDir2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chown(workDir2, 0, 0) }()
+	probeLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previewPort := probeLn.Addr().(*net.TCPAddr).Port
+	_ = probeLn.Close()
+
+	rtScript := fmt.Sprintf(`
+printf 'HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nPREVIEW_OK' | nc -l -p %d -s 127.0.0.1 >/dev/null 2>&1 &
+if nc -z -w 1 1.1.1.1 80 2>/dev/null; then echo "EGRESS_LEAK"; exit 20; fi
+wait
+`, previewPort)
+	rtCmd := exec.CommandContext(context.Background(), "sh", "-c", rtScript)
+	rtCmd.Dir = workDir2
+	_, rtCleanup, err := prepareIsolatedWorkloadWithCgroup("rt-preview:1", workDir2, rtCmd, lim, false)
+	if err != nil {
+		t.Fatalf("runtime prepareIsolatedWorkloadWithCgroup: %v", err)
+	}
+	defer rtCleanup()
+	if err := rtCmd.Start(); err != nil {
+		t.Fatalf("start runtime: %v", err)
+	}
+
+	var body string
+	for i := 0; i < 20; i++ {
+		resp, getErr := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", previewPort))
+		if getErr == nil {
+			raw, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			body = string(raw)
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if body != "PREVIEW_OK" {
+		t.Fatalf("expected PREVIEW_OK from runtime preview server, got %q", body)
+	}
+	if err := rtCmd.Wait(); err != nil {
+		t.Fatalf("runtime exited with error (egress check may have leaked): %v", err)
 	}
 }

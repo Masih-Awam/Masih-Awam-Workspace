@@ -525,7 +525,9 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
     expect(matched, %q).toBeDefined();
     const reply = {
       status(code: number) { response.status = code; return this; },
-      send(payload: unknown) { response.body = payload; return this; },
+      code(c: number) { response.status = c; return this; },
+      header() { return this; },
+      send(payload?: unknown) { response.body = payload; return this; },
     };
     try {
       const out = await matched!.handler({ headers: reqHeaders, body: reqPayload, query: reqPayload, params: reqPayload }, reply);
@@ -542,7 +544,7 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
     registerHapiRoutes({ route: (r: { method: string; path: string; handler: (req: unknown, h: unknown) => Promise<unknown> }) => routes.push(r) } as never);
     const matched = routes.find((r) => r.method.toUpperCase() === %q && r.path === %q);
     expect(matched, %q).toBeDefined();
-    const hKit = { response: (val: unknown) => ({ code: (c: number) => { response.status = c; response.body = val; return val; } }) };
+    const hKit = { response: (val?: unknown) => ({ code: (c: number) => { response.status = c; response.body = val; return val; } }) };
     try {
       const out = await matched!.handler({ headers: reqHeaders, payload: reqPayload, query: reqPayload, params: reqPayload }, hKit);
       if (response.body === undefined) response.body = out;
@@ -554,48 +556,74 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
 `, method, hapiPath, "Generated Hapi route "+method+" "+hapiPath))
 	case "nestjs":
 		methodName := nestOpMethodName(proj, h, op)
+		successStatus := operationSuccessStatus(proj, h, op)
 		authArg := ""
 		if !op.AllowAnonymous && h.AuthActionID != "" {
 			authArg = `, reqHeaders.authorization`
 		}
-		b.WriteString(fmt.Sprintf(`    const ctrl = new AppController();
+		b.WriteString(fmt.Sprintf(`    response.status = %d;
+    const ctrl = new AppController();
     try {
       response.body = await (ctrl as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[%q](reqPayload, reqPayload, reqPayload, reqHeaders["x-roles"]%s);
     } catch (err) {
-      const e = err as { statusCode?: number; status?: number; message?: string };
-      response.status = e?.statusCode ?? e?.status ?? 500;
+      const e = err as { getStatus?: () => number; statusCode?: number; status?: number; message?: string };
+      response.status = (typeof e?.getStatus === "function" ? e.getStatus() : undefined) ?? e?.statusCode ?? e?.status ?? 500;
       response.body = { error: e?.message ?? String(err) };
     }
-`, methodName, authArg))
+`, successStatus, methodName, authArg))
 	default:
 		b.WriteString(fmt.Sprintf(`    const router = createApiRouter() as unknown as {
       (req: unknown, res: unknown, next: (err?: unknown) => void): void;
       _routes?: Array<{ method: string; path: string; h: (req: unknown, res: unknown, next: (err?: unknown) => void) => Promise<void> | void }>;
     };
     const req = { method: %q, url: %q, path: %q, headers: reqHeaders, body: reqPayload, query: reqPayload, params: reqPayload };
-    const res = {
-      status(code: number) { response.status = code; return this; },
-      json(payload: unknown) { response.body = payload; return this; },
-      send(payload: unknown) { response.body = payload; return this; },
-    };
     const onErr = (err?: unknown) => {
       if (!err) return;
       const e = err as { statusCode?: number; status?: number; message?: string };
       response.status = e?.statusCode ?? e?.status ?? 500;
       response.body = { error: e?.message ?? String(err) };
     };
-    if (Array.isArray(router._routes)) {
-      const matched = router._routes.find((r) => r.method === %q && r.path === %q);
-      expect(matched, %q).toBeDefined();
-      await new Promise<void>((resolve) => {
-        Promise.resolve(matched!.h(req, res, (err) => { onErr(err); resolve(); })).then(() => resolve(), (err) => { onErr(err); resolve(); });
-      });
-    } else {
-      await new Promise<void>((resolve) => {
-        router(req, res, (err) => { onErr(err); resolve(); });
-      });
-    }
-`, method, fullPath, fullPath, method, fullPath, "Generated Express route "+method+" "+fullPath))
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error("Express route timed out without ending response"));
+        }
+      }, 5_000);
+      const finish = () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        }
+      };
+      const res = {
+        status(code: number) { response.status = code; return this; },
+        setHeader() { return this; },
+        set() { return this; },
+        header() { return this; },
+        json(payload: unknown) { response.body = payload; finish(); return this; },
+        send(payload?: unknown) { response.body = payload; finish(); return this; },
+        end(payload?: unknown) { if (payload !== undefined) response.body = payload; finish(); return this; },
+        sendStatus(code: number) { response.status = code; finish(); return this; },
+      };
+      if (Array.isArray(router._routes)) {
+        const matched = router._routes.find((r) => r.method === %q && r.path === %q);
+        if (!matched) {
+          finish();
+          reject(new Error(%q));
+          return;
+        }
+        Promise.resolve(matched.h(req, res, (err) => { onErr(err); finish(); })).then(
+          () => finish(),
+          (err) => { onErr(err); finish(); },
+        );
+      } else {
+        router(req, res, (err) => { onErr(err); finish(); });
+      }
+    });
+`, method, fullPath, fullPath, method, fullPath, "Generated Express route missing: "+method+" "+fullPath))
 	}
 	return b.String()
 }

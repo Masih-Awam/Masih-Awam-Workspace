@@ -19,6 +19,7 @@ import {
   collectCodegenIssues,
   collectProjectIssues,
   collectTestAndCoverageIssues,
+  commitApprovedCandidate,
   controller,
   createDeltaBatcher,
   message,
@@ -75,10 +76,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     approvePendingModel: async () => {
       const pending = get().pendingApproval;
       if (!pending) return;
-      const res = await applyGeneratedScreens(pending.screens, pending.project, pending.uiuxShell, {
-        approveSecurityDiff: true,
-        expectedCandidateHash: pending.candidateHash,
-      });
+      const res = await commitApprovedCandidate(pending);
       if (res.error) {
         set({ error: `Failed to save approved model: ${res.error}`, pendingApproval: null });
         return;

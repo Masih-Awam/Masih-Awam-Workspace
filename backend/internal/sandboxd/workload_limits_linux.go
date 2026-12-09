@@ -226,15 +226,67 @@ func applyWorkloadIdentity(workloadKey, workDir string, cmd *exec.Cmd) (func(), 
 	return release, nil
 }
 
-// applyNetworkNamespaceIsolation places non-networked untrusted workloads (build, lint, test, video)
-// into an isolated loopback-only network namespace (CLONE_NEWNET) when running with namespace privileges.
-// Runtime app servers (isolateNet=false) remain on the restricted runner container network so the
-// Workspace proxy and published preview ports stay reachable.
-func applyNetworkNamespaceIsolation(cmd *exec.Cmd, isolateNet bool) error {
-	if !isolateNet {
+var (
+	runtimeFirewallMu        sync.Mutex
+	runtimeFirewallInstalled bool
+)
+
+// ensureRuntimeEgressFirewall installs kernel iptables OUTPUT rules for runtime workload UIDs
+// (60000-64999) so preview servers can answer inbound/established reverse-proxy traffic and
+// loopback healthchecks, while blocking all NEW outbound connections to sandbox/internal/external IPs.
+func ensureRuntimeEgressFirewall() error {
+	runtimeFirewallMu.Lock()
+	defer runtimeFirewallMu.Unlock()
+	if runtimeFirewallInstalled {
 		return nil
 	}
+	iptablesBin, err := exec.LookPath("iptables")
+	if err != nil {
+		return fmt.Errorf("iptables unavailable for runtime egress firewall: %w", err)
+	}
+	uidRange := fmt.Sprintf("%d-%d", workloadUIDBase, workloadUIDBase+workloadUIDSpan-1)
+	rules := [][]string{
+		{"OUTPUT", "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"},
+		{"OUTPUT", "-o", "lo", "-j", "ACCEPT"},
+		{"OUTPUT", "-m", "owner", "--uid-owner", uidRange, "-j", "REJECT"},
+	}
+	for i, spec := range rules {
+		checkArgs := append([]string{"-C"}, spec...)
+		if exec.Command(iptablesBin, checkArgs...).Run() == nil {
+			continue
+		}
+		var applyArgs []string
+		if i < 2 {
+			applyArgs = append([]string{"-I", spec[0], strconv.Itoa(i + 1)}, spec[1:]...)
+		} else {
+			applyArgs = append([]string{"-A"}, spec...)
+		}
+		if out, runErr := exec.Command(iptablesBin, applyArgs...).CombinedOutput(); runErr != nil {
+			return fmt.Errorf("install runtime egress rule (%v): %w: %s", applyArgs, runErr, strings.TrimSpace(string(out)))
+		}
+	}
+	runtimeFirewallInstalled = true
+	return nil
+}
+
+// applyNetworkNamespaceIsolation places non-networked untrusted workloads (build, lint, test, video)
+// into an isolated loopback-only network namespace (CLONE_NEWNET) when running with namespace privileges.
+// Runtime app servers (isolateNet=false) remain on the restricted runner container network so published
+// preview ports stay reachable, while ensureRuntimeEgressFirewall blocks new outbound connections.
+func applyNetworkNamespaceIsolation(cmd *exec.Cmd, isolateNet bool) error {
 	requireNet := strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_NET_ISOLATION")), "true")
+	if !isolateNet {
+		if os.Geteuid() != 0 {
+			if requireNet {
+				return errors.New("WORKLOAD_REQUIRE_NET_ISOLATION=true requires root/NET_ADMIN for runtime egress firewall")
+			}
+			return nil
+		}
+		if err := ensureRuntimeEgressFirewall(); err != nil && requireNet {
+			return err
+		}
+		return nil
+	}
 	if os.Geteuid() != 0 {
 		if requireNet {
 			return errors.New("WORKLOAD_REQUIRE_NET_ISOLATION=true requires runner network namespace capability")

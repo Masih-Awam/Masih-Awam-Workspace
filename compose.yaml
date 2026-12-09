@@ -110,6 +110,7 @@ services:
       - CHOWN
       - FOWNER
       - SYS_ADMIN
+      - NET_ADMIN
     build:
       context: .
       dockerfile: Dockerfile.sandbox

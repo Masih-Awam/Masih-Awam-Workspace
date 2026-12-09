@@ -1,6 +1,7 @@
 package nodejs
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,13 +124,40 @@ func TestGeneratedHandlerSuiteExecutesActualRouteAndDetectsRouteRegression(t *te
 		Kind:        "backend",
 		StackID:     "nodejs",
 		FrameworkID: "express",
+		Roles:       []string{"Admin"},
 		ServerActions: []ir.IRFlow{
+			{
+				ID:   "sa-auth",
+				Name: "RequireBearer",
+				Nodes: []ir.IRNode{
+					{ID: "n1", Type: "start"},
+					{ID: "n2", Type: "checkRole", Props: map[string]string{"roleId": "Admin"}},
+					{ID: "n3", Type: "raiseException", Props: map[string]string{"status": "403", "message": "Forbidden"}},
+					{ID: "n4", Type: "end"},
+				},
+				Edges: []ir.IREdge{
+					{ID: "e1", From: "n1", Port: "out", To: "n2"},
+					{ID: "e2", From: "n2", Port: "granted", To: "n4"},
+					{ID: "e3", From: "n2", Port: "denied", To: "n3"},
+				},
+			},
 			{
 				ID:   "sa-ok",
 				Name: "GetItem",
 				Nodes: []ir.IRNode{
 					{ID: "n1", Type: "start"},
-					{ID: "n2", Type: "httpResponse", Props: map[string]string{"status": "200", "body": `{"item":"ok"}`}},
+					{ID: "n2", Type: "end"},
+				},
+				Edges: []ir.IREdge{
+					{ID: "e1", From: "n1", Port: "out", To: "n2"},
+				},
+			},
+			{
+				ID:   "sa-del",
+				Name: "DeleteItem",
+				Nodes: []ir.IRNode{
+					{ID: "n1", Type: "start"},
+					{ID: "n2", Type: "httpResponse", Props: map[string]string{"status": "204"}},
 					{ID: "n3", Type: "end"},
 				},
 				Edges: []ir.IREdge{
@@ -140,25 +168,49 @@ func TestGeneratedHandlerSuiteExecutesActualRouteAndDetectsRouteRegression(t *te
 		},
 		Handlers: []ir.IRHandler{
 			{
-				ID:       "h-items",
-				Name:     "ItemsApi",
-				BasePath: "/api/items",
-				Ops:      []ir.IRHandlerOp{{ID: "op-get", Name: "Get", Method: "GET", Path: "/", ActionID: "sa-ok", AllowAnonymous: true}},
+				ID:           "h-items",
+				Name:         "ItemsApi",
+				BasePath:     "/api/items",
+				AuthType:     "action",
+				AuthActionID: "sa-auth",
+				Ops: []ir.IRHandlerOp{
+					{ID: "op-get", Name: "Get", Method: "GET", Path: "/", ActionID: "sa-ok"},
+					{ID: "op-del", Name: "Delete", Method: "DELETE", Path: "/", ActionID: "sa-del", AllowAnonymous: true},
+				},
 			},
 		},
 		TestSuites: []ir.IRTestSuite{
 			{
-				ID:    "ts-http",
-				Name:  "ItemsRouteSuite",
-				Layer: "handlers",
+				ID:          "ts-http",
+				Name:        "ItemsRouteSuite",
+				Layer:       "handlers",
+				TargetID:    "h-items",
+				OperationID: "op-get",
 				Cases: []ir.IRTestCase{
 					{
-						ID:       "tc-get",
-						Name:     "Returns200AndItem",
-						TargetID: "h-items",
-						Assertions: []ir.IRTestAssertion{
-							{Kind: "httpStatus", Expected: "200"},
-						},
+						ID:         "tc-get",
+						Name:       "Returns200WhenAuthorized",
+						RoleID:     "Admin",
+						Assertions: []ir.IRTestAssertion{{Kind: "httpStatus", Expected: "200"}},
+					},
+					{
+						ID:         "tc-denied",
+						Name:       "Returns403WhenUnauthorized",
+						Assertions: []ir.IRTestAssertion{{Kind: "httpStatus", Expected: "403"}},
+					},
+				},
+			},
+			{
+				ID:          "ts-http-del",
+				Name:        "ItemsDeleteSuite",
+				Layer:       "handlers",
+				TargetID:    "h-items",
+				OperationID: "op-del",
+				Cases: []ir.IRTestCase{
+					{
+						ID:         "tc-del",
+						Name:       "Returns204OnDelete",
+						Assertions: []ir.IRTestAssertion{{Kind: "httpStatus", Expected: "204"}},
 					},
 				},
 			},
@@ -170,7 +222,7 @@ func TestGeneratedHandlerSuiteExecutesActualRouteAndDetectsRouteRegression(t *te
 		t.Fatalf("Generate: %v", err)
 	}
 	dir := t.TempDir()
-	var suiteTestRel string
+	var suiteTestRels []string
 	for _, f := range files {
 		full := filepath.Join(dir, f.Path)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -179,12 +231,12 @@ func TestGeneratedHandlerSuiteExecutesActualRouteAndDetectsRouteRegression(t *te
 		if err := os.WriteFile(full, []byte(f.Content), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if strings.HasSuffix(f.Path, ".test.ts") && strings.Contains(f.Content, "ItemsRouteSuite") {
-			suiteTestRel = f.Path
+		if strings.HasSuffix(f.Path, ".test.ts") && (strings.Contains(f.Content, "ItemsRouteSuite") || strings.Contains(f.Content, "ItemsDeleteSuite")) {
+			suiteTestRels = append(suiteTestRels, f.Path)
 		}
 	}
-	if suiteTestRel == "" {
-		t.Fatal("generated handler test suite file not found")
+	if len(suiteTestRels) != 2 {
+		t.Fatalf("expected 2 generated handler test suite files, got %d", len(suiteTestRels))
 	}
 
 	writeShim := func(pkg, body string) {
@@ -193,8 +245,17 @@ func TestGeneratedHandlerSuiteExecutesActualRouteAndDetectsRouteRegression(t *te
 		_ = os.WriteFile(p, []byte(body), 0o644)
 		_ = os.WriteFile(filepath.Join(dir, "node_modules", pkg, "package.json"), []byte(`{"name":"`+pkg+`","type":"module","exports":"./index.mjs"}`), 0o644)
 	}
+	// Callable Express-style Router (NO _routes shim!): res.json() / res.end() must resolve without calling next().
 	writeShim("express", `export function Router() {
-  const r = { _routes: [], get: (p, h) => r._routes.push({ method: "GET", path: p, h }), post: (p, h) => r._routes.push({ method: "POST", path: p, h }), put: () => {}, patch: () => {}, delete: () => {} };
+  const routes = [];
+  const r = function(req, res, next) {
+    const m = routes.find((x) => x.method === req.method && x.path === req.path);
+    if (!m) return next();
+    Promise.resolve(m.h(req, res, next)).catch(next);
+  };
+  for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+    r[method.toLowerCase()] = (p, h) => routes.push({ method, path: p, h });
+  }
   return r;
 }
 export default function(){};`)
@@ -234,8 +295,7 @@ registerHooks({
   },
 });
 const vitest = await import("vitest");
-await import("./` + suiteTestRel + `");
-await vitest.__runAll();
+` + fmt.Sprintf("await import(\"./%s\");\nawait import(\"./%s\");\n", suiteTestRels[0], suiteTestRels[1]) + `await vitest.__runAll();
 `
 	if err := os.WriteFile(filepath.Join(dir, "run.mjs"), []byte(runner), 0o644); err != nil {
 		t.Fatal(err)
