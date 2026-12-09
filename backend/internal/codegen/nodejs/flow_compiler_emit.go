@@ -16,18 +16,18 @@ func (fc *flowCompileCtx) emitAssignment(a ir.IRAssignment, indent string, b *st
 		valExpr = `""`
 	}
 	seq := fc.nextSeq()
-	b.WriteString(fmt.Sprintf("%sconst _val_%d = evalStudioExpr(%q, scope);\n", indent, seq, valExpr))
+	fmt.Fprintf(b, "%sconst _val_%d = evalStudioExpr(%q, scope);\n", indent, seq, valExpr)
 
 	if out, ok := fc.outputByID[a.VariableID]; ok {
 		cName := ir.ToCamel(out.Name)
 		scopeRef := propAccess("scope", out.Name)
 		if a.Field != "" {
 			fc.needSetScope = true
-			b.WriteString(fmt.Sprintf("%ssetScopePath(scope, %q, %q, _val_%d);\n", indent, out.Name, a.Field, seq))
-			b.WriteString(fmt.Sprintf("%soutput.%s = %s as typeof output.%s;\n", indent, cName, scopeRef, cName))
+			fmt.Fprintf(b, "%ssetScopePath(scope, %q, %q, _val_%d);\n", indent, out.Name, a.Field, seq)
+			fmt.Fprintf(b, "%soutput.%s = %s as typeof output.%s;\n", indent, cName, scopeRef, cName)
 		} else {
-			b.WriteString(fmt.Sprintf("%soutput.%s = _val_%d as typeof output.%s;\n", indent, cName, seq, cName))
-			b.WriteString(fmt.Sprintf("%s%s = _val_%d;\n", indent, scopeRef, seq))
+			fmt.Fprintf(b, "%soutput.%s = _val_%d as typeof output.%s;\n", indent, cName, seq, cName)
+			fmt.Fprintf(b, "%s%s = _val_%d;\n", indent, scopeRef, seq)
 		}
 		return
 	}
@@ -37,11 +37,11 @@ func (fc *flowCompileCtx) emitAssignment(a ir.IRAssignment, indent string, b *st
 		scopeRef := propAccess("scope", loc.Name)
 		if a.Field != "" {
 			fc.needSetScope = true
-			b.WriteString(fmt.Sprintf("%ssetScopePath(scope, %q, %q, _val_%d);\n", indent, loc.Name, a.Field, seq))
-			b.WriteString(fmt.Sprintf("%s%s = %s as typeof %s;\n", indent, cName, scopeRef, cName))
+			fmt.Fprintf(b, "%ssetScopePath(scope, %q, %q, _val_%d);\n", indent, loc.Name, a.Field, seq)
+			fmt.Fprintf(b, "%s%s = %s as typeof %s;\n", indent, cName, scopeRef, cName)
 		} else {
-			b.WriteString(fmt.Sprintf("%s%s = _val_%d as typeof %s;\n", indent, cName, seq, cName))
-			b.WriteString(fmt.Sprintf("%s%s = _val_%d;\n", indent, scopeRef, seq))
+			fmt.Fprintf(b, "%s%s = _val_%d as typeof %s;\n", indent, cName, seq, cName)
+			fmt.Fprintf(b, "%s%s = _val_%d;\n", indent, scopeRef, seq)
 		}
 		return
 	}
@@ -53,7 +53,7 @@ func (fc *flowCompileCtx) emitAssignment(a ir.IRAssignment, indent string, b *st
 		root = "Output"
 	}
 	fc.needSetScope = true
-	b.WriteString(fmt.Sprintf("%ssetScopePath(scope, %q, %s, _val_%d);\n", indent, root, optionalQuoted(a.Field), seq))
+	fmt.Fprintf(b, "%ssetScopePath(scope, %q, %s, _val_%d);\n", indent, root, optionalQuoted(a.Field), seq)
 }
 
 func optionalQuoted(s string) string {
@@ -74,7 +74,7 @@ func (fc *flowCompileCtx) emitCalleeCall(n ir.IRNode, targetIsRepo bool, indent 
 	}
 
 	seq := fc.nextSeq()
-	b.WriteString(fmt.Sprintf("%sconst _in_%d: Record<string, unknown> = {};\n", indent, seq))
+	fmt.Fprintf(b, "%sconst _in_%d: Record<string, unknown> = {};\n", indent, seq)
 	for k, expr := range n.Props {
 		if !strings.HasPrefix(k, "in:") || strings.TrimSpace(expr) == "" {
 			continue
@@ -90,7 +90,7 @@ func (fc *flowCompileCtx) emitCalleeCall(n ir.IRNode, targetIsRepo bool, indent 
 				}
 			}
 		}
-		b.WriteString(fmt.Sprintf("%s%s = evalStudioExpr(%q, scope);\n", indent, propAccess(fmt.Sprintf("_in_%d", seq), keyName), expr))
+		fmt.Fprintf(b, "%s%s = evalStudioExpr(%q, scope);\n", indent, propAccess(fmt.Sprintf("_in_%d", seq), keyName), expr)
 	}
 
 	if ok && callee.ID != fc.flow.ID {
@@ -106,23 +106,23 @@ func (fc *flowCompileCtx) emitCalleeCall(n ir.IRNode, targetIsRepo bool, indent 
 			importJS = l.jsPath(l.logicActionPath(fc.proj, callee))
 		}
 		fc.calleeRefs[fnName] = calleeRef{fnName: fnName, importJS: importJS}
-		b.WriteString(fmt.Sprintf("%sconst _stub_%d = ctx?.stubs?.[%q];\n", indent, seq, actionID))
+		fmt.Fprintf(b, "%sconst _stub_%d = ctx?.stubs?.[%q];\n", indent, seq, actionID)
 		if targetIsRepo {
 			dbExpr := "db"
 			if !fc.isRepo {
-				dbExpr = fmt.Sprintf("(ctx?.db ?? new InMemoryDatabase())")
+				dbExpr = "(ctx?.db ?? new InMemoryDatabase())"
 			}
-			b.WriteString(fmt.Sprintf("%sconst _res_%d = _stub_%d ? await _stub_%d(_in_%d) : await %s(%s, _in_%d as Parameters<typeof %s>[1], ctx);\n",
-				indent, seq, seq, seq, seq, fnName, dbExpr, seq, fnName))
+			fmt.Fprintf(b, "%sconst _res_%d = _stub_%d ? await _stub_%d(_in_%d) : await %s(%s, _in_%d as Parameters<typeof %s>[1], ctx);\n",
+				indent, seq, seq, seq, seq, fnName, dbExpr, seq, fnName)
 		} else {
-			b.WriteString(fmt.Sprintf("%sconst _res_%d = _stub_%d ? await _stub_%d(_in_%d) : await %s(_in_%d as Parameters<typeof %s>[0], ctx);\n",
-				indent, seq, seq, seq, seq, fnName, seq, fnName))
+			fmt.Fprintf(b, "%sconst _res_%d = _stub_%d ? await _stub_%d(_in_%d) : await %s(_in_%d as Parameters<typeof %s>[0], ctx);\n",
+				indent, seq, seq, seq, seq, fnName, seq, fnName)
 		}
 	} else {
-		b.WriteString(fmt.Sprintf("%sconst _stub_%d = ctx?.stubs?.[%q];\n", indent, seq, actionID))
-		b.WriteString(fmt.Sprintf("%sconst _res_%d = _stub_%d ? await _stub_%d(_in_%d) : {};\n", indent, seq, seq, seq, seq))
+		fmt.Fprintf(b, "%sconst _stub_%d = ctx?.stubs?.[%q];\n", indent, seq, actionID)
+		fmt.Fprintf(b, "%sconst _res_%d = _stub_%d ? await _stub_%d(_in_%d) : {};\n", indent, seq, seq, seq, seq)
 	}
-	b.WriteString(fmt.Sprintf("%s%s = _res_%d;\n", indent, propAccess("scope", n.Name), seq))
+	fmt.Fprintf(b, "%s%s = _res_%d;\n", indent, propAccess("scope", n.Name), seq)
 	if ok {
 		for k, target := range n.Props {
 			if !strings.HasPrefix(k, "out:") || strings.TrimSpace(target) == "" {
@@ -151,11 +151,11 @@ func (fc *flowCompileCtx) emitCalleeCall(n ir.IRNode, targetIsRepo bool, indent 
 				field = parts[1]
 			}
 			fc.needSetScope = true
-			b.WriteString(fmt.Sprintf("%ssetScopePath(scope, %q, %s, %s);\n", indent, root, optionalQuoted(field), valExpr))
+			fmt.Fprintf(b, "%ssetScopePath(scope, %q, %s, %s);\n", indent, root, optionalQuoted(field), valExpr)
 			for _, out := range fc.flow.Outputs {
 				if out.ID == rawTarget || strings.EqualFold(out.Name, root) {
 					cName := ir.ToCamel(out.Name)
-					b.WriteString(fmt.Sprintf("%soutput.%s = %s as typeof output.%s;\n", indent, cName, propAccess("scope", out.Name), cName))
+					fmt.Fprintf(b, "%soutput.%s = %s as typeof output.%s;\n", indent, cName, propAccess("scope", out.Name), cName)
 				}
 			}
 		}
@@ -191,9 +191,9 @@ func (fc *flowCompileCtx) emitSQLNode(n ir.IRNode, indent string, b *strings.Bui
 	seq := fc.nextSeq()
 	sqlLit := formatSQLLiteral(n.Props["sql"])
 	dbExpr := fc.dbVarExpr(indent, seq, b)
-	b.WriteString(fmt.Sprintf("%sconst _q_%d = await %s.query(%s, []);\n", indent, seq, dbExpr, sqlLit))
-	b.WriteString(fmt.Sprintf("%s%s = { rows: _q_%d.rows, list: _q_%d.rows, count: _q_%d.rowCount, current: _q_%d.rows[0] ?? null, empty: _q_%d.rowCount === 0 };\n",
-		indent, propAccess("scope", n.Name), seq, seq, seq, seq, seq))
+	fmt.Fprintf(b, "%sconst _q_%d = await %s.query(%s, []);\n", indent, seq, dbExpr, sqlLit)
+	fmt.Fprintf(b, "%s%s = { rows: _q_%d.rows, list: _q_%d.rows, count: _q_%d.rowCount, current: _q_%d.rows[0] ?? null, empty: _q_%d.rowCount === 0 };\n",
+		indent, propAccess("scope", n.Name), seq, seq, seq, seq, seq)
 }
 
 func (fc *flowCompileCtx) emitAggregateNode(n ir.IRNode, indent string, b *strings.Builder) {
@@ -203,9 +203,9 @@ func (fc *flowCompileCtx) emitAggregateNode(n ir.IRNode, indent string, b *strin
 		table = ent.TableName
 	}
 	dbExpr := fc.dbVarExpr(indent, seq, b)
-	b.WriteString(fmt.Sprintf("%sconst _q_%d = await %s.query(%q, []);\n", indent, seq, dbExpr, "SELECT * FROM "+table))
-	b.WriteString(fmt.Sprintf("%s%s = { list: _q_%d.rows, rows: _q_%d.rows, count: _q_%d.rowCount, current: _q_%d.rows[0] ?? null, empty: _q_%d.rowCount === 0 };\n",
-		indent, propAccess("scope", n.Name), seq, seq, seq, seq, seq))
+	fmt.Fprintf(b, "%sconst _q_%d = await %s.query(%q, []);\n", indent, seq, dbExpr, "SELECT * FROM "+table)
+	fmt.Fprintf(b, "%s%s = { list: _q_%d.rows, rows: _q_%d.rows, count: _q_%d.rowCount, current: _q_%d.rows[0] ?? null, empty: _q_%d.rowCount === 0 };\n",
+		indent, propAccess("scope", n.Name), seq, seq, seq, seq, seq)
 }
 
 func (fc *flowCompileCtx) emitEntityActionNode(n ir.IRNode, indent string, b *strings.Builder) {
@@ -242,9 +242,9 @@ func (fc *flowCompileCtx) emitEntityActionNode(n ir.IRNode, indent string, b *st
 		sql = "DELETE FROM " + table + " WHERE " + whereClause + " RETURNING *"
 	}
 	dbExpr := fc.dbVarExpr(indent, seq, b)
-	b.WriteString(fmt.Sprintf("%sconst _q_%d = await %s.query(%q, %s);\n", indent, seq, dbExpr, sql, paramsExpr))
-	b.WriteString(fmt.Sprintf("%s%s = { rows: _q_%d.rows, count: _q_%d.rowCount, record: _q_%d.rows[0] ?? null, id: (_q_%d.rows[0] as Record<string, unknown> | undefined)?.id ?? \"\", found: _q_%d.rowCount > 0 };\n",
-		indent, propAccess("scope", n.Name), seq, seq, seq, seq, seq))
+	fmt.Fprintf(b, "%sconst _q_%d = await %s.query(%q, %s);\n", indent, seq, dbExpr, sql, paramsExpr)
+	fmt.Fprintf(b, "%s%s = { rows: _q_%d.rows, count: _q_%d.rowCount, record: _q_%d.rows[0] ?? null, id: (_q_%d.rows[0] as Record<string, unknown> | undefined)?.id ?? \"\", found: _q_%d.rowCount > 0 };\n",
+		indent, propAccess("scope", n.Name), seq, seq, seq, seq, seq)
 }
 
 func (fc *flowCompileCtx) dbVarExpr(indent string, seq int, b *strings.Builder) string {
@@ -252,7 +252,7 @@ func (fc *flowCompileCtx) dbVarExpr(indent string, seq int, b *strings.Builder) 
 		return "db"
 	}
 	fc.needInMemDB = true
-	b.WriteString(fmt.Sprintf("%sconst _db_%d = ctx?.db ?? new InMemoryDatabase();\n", indent, seq))
+	fmt.Fprintf(b, "%sconst _db_%d = ctx?.db ?? new InMemoryDatabase();\n", indent, seq)
 	return fmt.Sprintf("_db_%d", seq)
 }
 
@@ -292,21 +292,21 @@ func (fc *flowCompileCtx) emitCryptoNode(n ir.IRNode, indent string, b *strings.
 	var extraFields strings.Builder
 	opLower := strings.ToLower(op)
 	if (opLower == "signjwt" || opLower == "verifyjwt") && jwtKeyID != "" {
-		extraFields.WriteString(fmt.Sprintf(", keyId: %q", jwtKeyID))
+		fmt.Fprintf(&extraFields, ", keyId: %q", jwtKeyID)
 	}
 	for _, field := range []string{"typ", "issuer", "audience", "subject"} {
 		if val := strings.TrimSpace(n.Props[field]); val != "" {
-			extraFields.WriteString(fmt.Sprintf(", %s: %q", field, val))
+			fmt.Fprintf(&extraFields, ", %s: %q", field, val)
 		}
 	}
 	if claims := parseRequiredClaimsProp(n.Props["requiredClaims"]); len(claims) > 0 {
 		if rawClaims, err := json.Marshal(claims); err == nil {
-			extraFields.WriteString(fmt.Sprintf(", requiredClaims: %s", string(rawClaims)))
+			fmt.Fprintf(&extraFields, ", requiredClaims: %s", string(rawClaims))
 		}
 	}
-	b.WriteString(fmt.Sprintf("%sconst _crypto_%d = await executeCrypto({ operation: %q, algorithm: %q, input: %s, hash: %s, secret: %s, expiresIn: %d%s });\n",
-		indent, seq, op, alg, inputExpr, hashExpr, secretExpr, expSec, extraFields.String()))
-	b.WriteString(fmt.Sprintf("%s%s = _crypto_%d;\n", indent, propAccess("scope", n.Name), seq))
+	fmt.Fprintf(b, "%sconst _crypto_%d = await executeCrypto({ operation: %q, algorithm: %q, input: %s, hash: %s, secret: %s, expiresIn: %d%s });\n",
+		indent, seq, op, alg, inputExpr, hashExpr, secretExpr, expSec, extraFields.String())
+	fmt.Fprintf(b, "%s%s = _crypto_%d;\n", indent, propAccess("scope", n.Name), seq)
 }
 
 // parseRequiredClaimsProp parses either a JSON string array or a comma-separated list of required JWT claims.
@@ -341,8 +341,8 @@ func (fc *flowCompileCtx) emitExternalCallNode(n ir.IRNode, indent string, b *st
 		fc.needEval = true
 		urlExpr = fmt.Sprintf("String(evalStudioExpr(%q, scope) ?? \"\")", rawURL)
 	}
-	b.WriteString(fmt.Sprintf("%sconst _ext_%d = await fetch(%s, { headers: { ...outboundTraceHeaders(), \"Content-Type\": \"application/json\" } });\n", indent, seq, urlExpr))
-	b.WriteString(fmt.Sprintf("%s%s = { ok: _ext_%d.ok, status: _ext_%d.status, body: await _ext_%d.json().catch(() => undefined) };\n", indent, propAccess("scope", n.Name), seq, seq, seq))
+	fmt.Fprintf(b, "%sconst _ext_%d = await fetch(%s, { headers: { ...outboundTraceHeaders(), \"Content-Type\": \"application/json\" } });\n", indent, seq, urlExpr)
+	fmt.Fprintf(b, "%s%s = { ok: _ext_%d.ok, status: _ext_%d.status, body: await _ext_%d.json().catch(() => undefined) };\n", indent, propAccess("scope", n.Name), seq, seq, seq)
 }
 
 func (fc *flowCompileCtx) emitStartWorkflowNode(n ir.IRNode, indent string, b *strings.Builder) {
@@ -350,8 +350,8 @@ func (fc *flowCompileCtx) emitStartWorkflowNode(n ir.IRNode, indent string, b *s
 	if wf, ok := fc.proj.FindWorkflow(wfName); ok {
 		wfName = wf.Name
 	}
-	b.WriteString(fmt.Sprintf("%s%s = ctx?.workflowEngine ? await ctx.workflowEngine.startRun(%q, { ...input }) : { workflowName: %q, started: true };\n",
-		indent, propAccess("scope", n.Name), wfName, wfName))
+	fmt.Fprintf(b, "%s%s = ctx?.workflowEngine ? await ctx.workflowEngine.startRun(%q, { ...input }) : { workflowName: %q, started: true };\n",
+		indent, propAccess("scope", n.Name), wfName, wfName)
 }
 
 func emitServerAction(proj ir.IRProject, filePath string, act ir.IRFlow) string {

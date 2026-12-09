@@ -77,7 +77,7 @@ func (c *Connector) query(ctx context.Context, path string, fileExists bool, req
 	if err != nil {
 		return dataFail("The SQLite file cannot be opened.")
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
 
 	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -117,7 +117,7 @@ func (c *Connector) query(ctx context.Context, path string, fileExists bool, req
 	if err != nil {
 		return dataFail("%s", err.Error())
 	}
-	defer rowsCursor.Close()
+	defer func() { _ = rowsCursor.Close() }()
 
 	colTypes, err := rowsCursor.ColumnTypes()
 	if err != nil {

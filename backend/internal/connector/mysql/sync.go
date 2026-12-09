@@ -420,7 +420,7 @@ func inspectLiveColumns(ctx context.Context, db *sql.DB, dbName, table string) (
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	cols := map[string]LiveColumn{}
 	for rows.Next() {
 		var name, colType, nullable string
@@ -450,7 +450,7 @@ func inspectLiveFKs(ctx context.Context, db *sql.DB, dbName, table string) (map[
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	fks := map[string]LiveFK{}
 	for rows.Next() {
 		var name, col, refTable, delRule string
@@ -486,7 +486,7 @@ func (c *Connector) Sync(ctx context.Context, req projectdb.DataRequest) project
 	if failed != nil {
 		return dataFail("%s", failed.Message)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	live, err := inspectLiveState(ctx, db, req.Connection.Database)
 	if err != nil {
@@ -538,7 +538,7 @@ func (c *Connector) Rollback(ctx context.Context, req projectdb.DataRequest) pro
 	if failed != nil {
 		return dataFail("%s", failed.Message)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	plan := make([]projectdb.Statement, 0, len(req.RollbackStatements))
 	for _, s := range req.RollbackStatements {

@@ -42,7 +42,7 @@ func (c *Connector) Data(ctx context.Context, req projectdb.DataRequest) project
 	if failed != nil {
 		return dataFail("%s", failed.Message)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -85,7 +85,7 @@ func (c *Connector) apply(ctx context.Context, req projectdb.DataRequest) projec
 	if failed != nil {
 		return dataFail("%s", failed.Message)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	existing, err := existingTables(ctx, db, req.Connection.Database)
 	if err != nil {
@@ -119,7 +119,7 @@ func existingTables(ctx context.Context, db *sql.DB, dbName string) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]bool{}
 	for rows.Next() {
 		var name string
@@ -138,7 +138,7 @@ func describe(ctx context.Context, db *sql.DB, dbName, table string) ([]column, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var cols []column
 	for rows.Next() {
 		var name, dataType, colType, nullable, extra string
@@ -218,7 +218,7 @@ func list(ctx context.Context, db *sql.DB, target string, cols []column, req pro
 	if err != nil {
 		return dataFail("The rows could not be read.")
 	}
-	defer rowsCursor.Close()
+	defer func() { _ = rowsCursor.Close() }()
 
 	infos := make([]projectdb.ColumnInfo, len(cols))
 	for i, col := range cols {

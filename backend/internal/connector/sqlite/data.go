@@ -57,7 +57,7 @@ func (c *Connector) Data(ctx context.Context, req projectdb.DataRequest) project
 	if err != nil {
 		return dataFail("The file cannot be opened.")
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -138,7 +138,7 @@ func describe(ctx context.Context, db *sql.DB, table string) ([]column, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var cols []column
 	for rows.Next() {
 		var cid, notnull, pk int
@@ -212,7 +212,7 @@ func list(ctx context.Context, db *sql.DB, target string, cols []column, req pro
 	if err != nil {
 		return dataFail("The rows could not be read.")
 	}
-	defer rs.Close()
+	defer func() { _ = rs.Close() }()
 
 	var rows [][]*string
 	for rs.Next() {
@@ -395,7 +395,7 @@ func (c *Connector) apply(ctx context.Context, path string, fileExists bool, req
 		if db, err = sql.Open("sqlite", fileURI(path, "rw")); err != nil {
 			return dataFail("The file cannot be opened.")
 		}
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 		db.SetMaxOpenConns(1)
 		rows, err := db.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type IN ('table','view')")
 		if err != nil {
@@ -407,7 +407,7 @@ func (c *Connector) apply(ctx context.Context, path string, fileExists bool, req
 				existing[name] = true
 			}
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 	plan, err := BuildPlan(req.Tables, existing)
 	if err != nil {
@@ -430,7 +430,7 @@ func (c *Connector) apply(ctx context.Context, path string, fileExists bool, req
 		if db, err = sql.Open("sqlite", fileURI(path, "rwc")); err != nil {
 			return dataFail("The file cannot be created.")
 		}
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 		db.SetMaxOpenConns(1)
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -460,7 +460,7 @@ func (c *Connector) sync(ctx context.Context, path string, fileExists bool, req 
 		if db, err = sql.Open("sqlite", fileURI(path, "rw")); err != nil {
 			return dataFail("The file cannot be opened.")
 		}
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 		db.SetMaxOpenConns(1)
 		rows, err := db.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type IN ('table','view')")
 		if err != nil {
@@ -472,7 +472,7 @@ func (c *Connector) sync(ctx context.Context, path string, fileExists bool, req 
 				existing[name] = true
 			}
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 
 	var plan []projectdb.Statement
@@ -590,7 +590,7 @@ func (c *Connector) sync(ctx context.Context, path string, fileExists bool, req 
 		if db, err = sql.Open("sqlite", fileURI(path, "rwc")); err != nil {
 			return dataFail("The file cannot be created.")
 		}
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 		db.SetMaxOpenConns(1)
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -620,7 +620,7 @@ func (c *Connector) rollback(ctx context.Context, path string, fileExists bool, 
 	if err != nil {
 		return dataFail("The file cannot be opened.")
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

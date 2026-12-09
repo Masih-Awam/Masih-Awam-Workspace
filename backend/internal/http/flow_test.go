@@ -51,7 +51,7 @@ func newEnv(t *testing.T, opt httpapi.Options) *env {
 	}
 	t.Cleanup(func() {
 		if sqlDB, err := db.DB(); err == nil {
-			sqlDB.Close()
+			_ = sqlDB.Close()
 		}
 	})
 	if err := store.Migrate(db); err != nil {
@@ -126,7 +126,7 @@ func (e *env) do(method, path string, form url.Values, hdr map[string]string) *h
 
 func readBody(r *http.Response) string {
 	b, _ := io.ReadAll(r.Body)
-	r.Body.Close()
+	_ = r.Body.Close()
 	return string(b)
 }
 

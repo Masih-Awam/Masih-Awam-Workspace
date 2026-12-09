@@ -56,9 +56,9 @@ func emitHandlerTimers(proj ir.IRProject) []toolchain.File {
 				vName, t.Name, t.Schedule, t.Cron),
 		})
 		rel := ir.RelativeImport("src/handlers/timers/index.ts", strings.TrimSuffix(tPath, ".ts")+".js")
-		idx.WriteString(fmt.Sprintf("import { %s } from %q;\n", vName, rel))
+		fmt.Fprintf(&idx, "import { %s } from %q;\n", vName, rel)
 	}
-	idx.WriteString(fmt.Sprintf("\nexport const TIMERS: readonly TimerDefinition[] = [%s];\n", strings.Join(names, ", ")))
+	fmt.Fprintf(&idx, "\nexport const TIMERS: readonly TimerDefinition[] = [%s];\n", strings.Join(names, ", "))
 	files = append(files, toolchain.File{Path: "src/handlers/timers/index.ts", Content: idx.String()})
 	return files
 }
@@ -147,10 +147,10 @@ func emitHandlerDomainImports(proj ir.IRProject) string {
 		}
 		sort.Strings(syms)
 		rel := ir.RelativeImport("src/handlers/index.ts", p)
-		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(syms, ", "), rel))
+		fmt.Fprintf(&b, "import { %s } from %q;\n", strings.Join(syms, ", "), rel)
 	}
 	dbRel := ir.RelativeImport("src/handlers/index.ts", l.jsPath(l.dbPath()))
-	b.WriteString(fmt.Sprintf("import { InMemoryDatabase } from %q;\n", dbRel))
+	fmt.Fprintf(&b, "import { InMemoryDatabase } from %q;\n", dbRel)
 	return b.String()
 }
 
@@ -258,7 +258,7 @@ func emitExpressHandlers(proj ir.IRProject) string {
 `, authFn, authFn, wfCtx)
 				}
 				successStatus := operationSuccessStatus(proj, h, op)
-				sendResult := "res.json(result);"
+				var sendResult string
 				if successStatus == 204 {
 					sendResult = fmt.Sprintf(`await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
       res.status(204).end();`, fn, fn, wfCtx)
@@ -269,7 +269,7 @@ func emitExpressHandlers(proj ir.IRProject) string {
 					sendResult = fmt.Sprintf(`const result = await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
       res.json(result);`, fn, fn, wfCtx)
 				}
-				b.WriteString(fmt.Sprintf(`
+				fmt.Fprintf(&b, `
   router.%s(%q, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const rolesHeader = req.headers["x-roles"];
@@ -280,7 +280,7 @@ func emitExpressHandlers(proj ir.IRProject) string {
       next(err);
     }
   });
-`, method, fullPath, authStep, sendResult))
+`, method, fullPath, authStep, sendResult)
 			} else {
 				authStep := ""
 				if authFn != "" && !op.AllowAnonymous {
@@ -291,7 +291,7 @@ func emitExpressHandlers(proj ir.IRProject) string {
       await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
 `, authFn, authFn, wfCtx)
 				}
-				b.WriteString(fmt.Sprintf(`
+				fmt.Fprintf(&b, `
   router.%s(%q, async (req: Request, res: Response, next: NextFunction) => {
     try {
 %s      res.json({ ok: true, operation: %q, params: req.params });
@@ -299,7 +299,7 @@ func emitExpressHandlers(proj ir.IRProject) string {
       next(err);
     }
   });
-`, method, fullPath, authStep, op.Name))
+`, method, fullPath, authStep, op.Name)
 			}
 		}
 	}
@@ -457,7 +457,7 @@ func emitFastifyHandlers(proj ir.IRProject) string {
 				}
 				successStatus := operationSuccessStatus(proj, h, op)
 				if successStatus == 204 {
-					b.WriteString(fmt.Sprintf(`
+					fmt.Fprintf(&b, `
   app.%s(%q, async (req, reply) => {
     const rolesHeader = req.headers["x-roles"];
     const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
@@ -465,9 +465,9 @@ func emitFastifyHandlers(proj ir.IRProject) string {
     await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
     return reply.code(204).send();
   });
-`, method, fullPath, authStep, fn, fn, wfCtx))
+`, method, fullPath, authStep, fn, fn, wfCtx)
 				} else if successStatus != 200 {
-					b.WriteString(fmt.Sprintf(`
+					fmt.Fprintf(&b, `
   app.%s(%q, async (req, reply) => {
     const rolesHeader = req.headers["x-roles"];
     const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
@@ -475,16 +475,16 @@ func emitFastifyHandlers(proj ir.IRProject) string {
     const result = await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
     return reply.code(%d).send(result);
   });
-`, method, fullPath, authStep, fn, fn, wfCtx, successStatus))
+`, method, fullPath, authStep, fn, fn, wfCtx, successStatus)
 				} else {
-					b.WriteString(fmt.Sprintf(`
+					fmt.Fprintf(&b, `
   app.%s(%q, async (req) => {
     const rolesHeader = req.headers["x-roles"];
     const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
 %s    const payload = { ...(req.params as Record<string, unknown>), ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) ?? {}) };
     return %s(payload as Parameters<typeof %s>[0], { db, roles%s });
   });
-`, method, fullPath, authStep, fn, fn, wfCtx))
+`, method, fullPath, authStep, fn, fn, wfCtx)
 				}
 			} else {
 				authStep := ""
@@ -496,7 +496,7 @@ func emitFastifyHandlers(proj ir.IRProject) string {
     await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
 `, authFn, authFn, wfCtx)
 				}
-				b.WriteString(fmt.Sprintf(`
+				fmt.Fprintf(&b, `
   app.%s(%q, async (req) => {
 %s    return {
       ok: true,
@@ -504,7 +504,7 @@ func emitFastifyHandlers(proj ir.IRProject) string {
       params: req.params,
     };
   });
-`, method, fullPath, authStep, op.Name))
+`, method, fullPath, authStep, op.Name)
 			}
 		}
 	}

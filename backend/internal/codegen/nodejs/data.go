@@ -89,12 +89,12 @@ func emitStudioEnvTS(proj ir.IRProject) string {
 	b.WriteString(ir.GeneratedHeader)
 	b.WriteString("export const studioEnv = {\n")
 	for _, e := range entries {
-		b.WriteString(fmt.Sprintf("  %s: process.env.%s ?? %q,\n", e.camel, e.key, e.fallback))
+		fmt.Fprintf(&b, "  %s: process.env.%s ?? %q,\n", e.camel, e.key, e.fallback)
 	}
 	b.WriteString("} as const;\n\n")
 	b.WriteString("export const ENV = {\n")
 	for _, e := range entries {
-		b.WriteString(fmt.Sprintf("  %s: studioEnv.%s,\n", e.key, e.camel))
+		fmt.Fprintf(&b, "  %s: studioEnv.%s,\n", e.key, e.camel)
 	}
 	b.WriteString("} as const;\n")
 	return b.String()
@@ -119,8 +119,8 @@ func emitServerVariablesTS(proj ir.IRProject) string {
 		seen[prop] = true
 		tsType, defExpr, imps := resolveParamTS(proj, filePath, "", sv, usedSymbols)
 		allImports = append(allImports, imps...)
-		fields.WriteString(fmt.Sprintf("  %s: %s;\n", prop, tsType))
-		defaults.WriteString(fmt.Sprintf("  %s: %s,\n", prop, defExpr))
+		fmt.Fprintf(&fields, "  %s: %s;\n", prop, tsType)
+		fmt.Fprintf(&defaults, "  %s: %s,\n", prop, defExpr)
 	}
 
 	var b strings.Builder
@@ -174,7 +174,7 @@ func emitNodeStructures(proj ir.IRProject) []toolchain.File {
 func emitSingleTable(proj ir.IRProject, ent ir.IREntity) string {
 	var b strings.Builder
 	b.WriteString(ir.GeneratedHeader)
-	b.WriteString(fmt.Sprintf("export interface %s {\n", ir.ToPascal(ent.Name)))
+	fmt.Fprintf(&b, "export interface %s {\n", ir.ToPascal(ent.Name))
 	seen := make(map[string]bool, len(ent.Attributes))
 	for _, attr := range ent.Attributes {
 		field := ir.ToCamel(attr.Name)
@@ -195,7 +195,7 @@ func emitSingleTable(proj ir.IRProject, ent ir.IREntity) string {
 				}
 			}
 		}
-		b.WriteString(fmt.Sprintf("  %s%s: %s;\n", field, opt, tsType))
+		fmt.Fprintf(&b, "  %s%s: %s;\n", field, opt, tsType)
 	}
 	if !seen["id"] {
 		b.WriteString("  id: number;\n")
@@ -227,13 +227,13 @@ func emitSingleStructure(proj ir.IRProject, filePath string, st ir.IRStructure) 
 		seenFields[field] = true
 		tsType, _, imps := resolveParamTS(proj, filePath, selfSym, attr, usedSymbols)
 		allImports = append(allImports, imps...)
-		fields.WriteString(fmt.Sprintf("  %s: %s;\n", field, tsType))
+		fmt.Fprintf(&fields, "  %s: %s;\n", field, tsType)
 	}
 
 	var b strings.Builder
 	b.WriteString(ir.GeneratedHeader)
 	b.WriteString(formatTypeImports(allImports))
-	b.WriteString(fmt.Sprintf("export interface %s {\n", selfSym))
+	fmt.Fprintf(&b, "export interface %s {\n", selfSym)
 	if fields.Len() == 0 {
 		b.WriteString("  [key: string]: unknown;\n")
 	} else {

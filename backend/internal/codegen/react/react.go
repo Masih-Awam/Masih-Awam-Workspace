@@ -324,7 +324,7 @@ func emitReactFeatureBarrels(items []reactBarrelItem) []toolchain.File {
 		if strings.HasSuffix(it.tsPath, ".tsx") {
 			rel = strings.TrimSuffix(ir.RelativeImport(sharedIdx, it.tsPath), ".tsx") + ".js"
 		}
-		sb.WriteString(fmt.Sprintf("%s from %q;\n", formatBarrelExport(it, sharedUsed), rel))
+		fmt.Fprintf(&sb, "%s from %q;\n", formatBarrelExport(it, sharedUsed), rel)
 	}
 	files = append(files, toolchain.File{Path: sharedIdx, Content: sb.String()})
 
@@ -342,7 +342,7 @@ func emitReactFeatureBarrels(items []reactBarrelItem) []toolchain.File {
 		for _, it := range byBase[base] {
 			targetJS := strings.TrimSuffix(strings.TrimSuffix(it.tsPath, ".tsx"), ".ts") + ".js"
 			rel := ir.RelativeImport(idxPath, targetJS)
-			fb.WriteString(fmt.Sprintf("%s from %q;\n", formatBarrelExport(it, used), rel))
+			fmt.Fprintf(&fb, "%s from %q;\n", formatBarrelExport(it, used), rel)
 		}
 		files = append(files, toolchain.File{Path: idxPath, Content: fb.String()})
 	}
@@ -407,9 +407,9 @@ func emitReactIndexCSS(proj ir.IRProject) string {
 	b.WriteString("@import \"tailwindcss\";\n")
 	b.WriteString("@custom-variant dark (&:where([data-theme=\"dark\"], [data-theme=\"dark\"] *));\n\n")
 	b.WriteString(":root {\n")
-	b.WriteString(fmt.Sprintf("  --radius: %s;\n", radius))
+	fmt.Fprintf(&b, "  --radius: %s;\n", radius)
 	for _, k := range colorOrder {
-		b.WriteString(fmt.Sprintf("  --%s: %s;\n", k, light[k]))
+		fmt.Fprintf(&b, "  --%s: %s;\n", k, light[k])
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("[data-theme=\"dark\"], .dark {\n")
@@ -429,11 +429,11 @@ func emitReactIndexCSS(proj ir.IRProject) string {
 	b.WriteString("  --radius-lg: var(--radius);\n")
 	b.WriteString("  --radius-xl: calc(var(--radius) + 4px);\n")
 	b.WriteString("  --radius-2xl: calc(var(--radius) + 8px);\n")
-	b.WriteString(fmt.Sprintf("  --font-sans: %s;\n", fontSans))
-	b.WriteString(fmt.Sprintf("  --font-serif: %s;\n", fontSerif))
-	b.WriteString(fmt.Sprintf("  --font-mono: %s;\n", fontMono))
+	fmt.Fprintf(&b, "  --font-sans: %s;\n", fontSans)
+	fmt.Fprintf(&b, "  --font-serif: %s;\n", fontSerif)
+	fmt.Fprintf(&b, "  --font-mono: %s;\n", fontMono)
 	for _, k := range colorOrder {
-		b.WriteString(fmt.Sprintf("  --color-%s: var(--%s);\n", k, k))
+		fmt.Fprintf(&b, "  --color-%s: var(--%s);\n", k, k)
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("@layer base {\n")

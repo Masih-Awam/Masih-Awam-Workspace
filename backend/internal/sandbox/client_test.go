@@ -169,7 +169,7 @@ func TestProxyRuntimeSeparatesInternalTokenAndFiltersHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 
 	if gotPath != "/v1/runtime/proj-1/proxy/api/orders" || gotQuery != "page=2" {
 		t.Fatalf("unexpected target %q?%q", gotPath, gotQuery)
@@ -198,7 +198,7 @@ func TestProxyRuntimeSeparatesInternalTokenAndFiltersHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	respRedir.Body.Close()
+	_ = respRedir.Body.Close()
 	if respRedir.StatusCode != http.StatusFound {
 		t.Fatalf("expected 302 returned verbatim, got %d", respRedir.StatusCode)
 	}

@@ -62,7 +62,7 @@ func (c *Connector) Query(ctx context.Context, req projectdb.DataRequest) projec
 	if failed != nil {
 		return dataFail("%s", failed.Message)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -116,7 +116,7 @@ func (c *Connector) Query(ctx context.Context, req projectdb.DataRequest) projec
 	if err != nil {
 		return dataFail("%s", err.Error())
 	}
-	defer rowsCursor.Close()
+	defer func() { _ = rowsCursor.Close() }()
 
 	colTypes, err := rowsCursor.ColumnTypes()
 	if err != nil {

@@ -206,29 +206,29 @@ func emitWorkflowFile(proj ir.IRProject, filePath string, wf ir.IRFlow) string {
 		case "humanApproval":
 			roleName := proj.RoleNameByID(n.Props["roleId"])
 			approvalNodes = append(approvalNodes, fmt.Sprintf("{ nodeId: %q, roleName: %q }", n.Name, roleName))
-			stepLines.WriteString(fmt.Sprintf("  await engine.createApprovalTask(run.id, %q, %q, 24 * 60 * 60 * 1000);\n", n.Name, roleName))
+			fmt.Fprintf(&stepLines, "  await engine.createApprovalTask(run.id, %q, %q, 24 * 60 * 60 * 1000);\n", n.Name, roleName)
 		case "waitForEvent":
 			evName := strings.TrimSpace(n.Props["eventName"])
 			if evName == "" {
 				evName = n.Name
 			}
 			events = append(events, fmt.Sprintf("%q", evName))
-			stepLines.WriteString(fmt.Sprintf("  await engine.triggerEvent(%q, { runId: run.id });\n", evName))
+			fmt.Fprintf(&stepLines, "  await engine.triggerEvent(%q, { runId: run.id });\n", evName)
 		case "log":
 			usesLogger = true
 			msg := strings.TrimSpace(n.Props["message"])
 			if msg == "" {
 				msg = n.Name
 			}
-			stepLines.WriteString(fmt.Sprintf("  logger.info(%q, { workflow: %q, runId: run.id });\n", msg, wf.Name))
+			fmt.Fprintf(&stepLines, "  logger.info(%q, { workflow: %q, runId: run.id });\n", msg, wf.Name)
 		}
 	}
 
 	var b strings.Builder
 	b.WriteString(ir.GeneratedHeader)
-	b.WriteString(fmt.Sprintf("import type { WorkflowEngine, WorkflowRun } from %q;\n", engineImport))
+	fmt.Fprintf(&b, "import type { WorkflowEngine, WorkflowRun } from %q;\n", engineImport)
 	if usesLogger {
-		b.WriteString(fmt.Sprintf("import { logger } from %q;\n", infraImport))
+		fmt.Fprintf(&b, "import { logger } from %q;\n", infraImport)
 	}
 	b.WriteString("\n")
 	b.WriteString(`export const ` + camel + `Meta = {

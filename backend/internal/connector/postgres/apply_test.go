@@ -34,7 +34,7 @@ func newFixture(t *testing.T) *fixture {
 	f.exec("CREATE SCHEMA " + f.schema)
 	t.Cleanup(func() {
 		f.exec("DROP SCHEMA IF EXISTS " + f.schema + " CASCADE")
-		admin.Close(ctx)
+		_ = admin.Close(ctx)
 	})
 	return f
 }

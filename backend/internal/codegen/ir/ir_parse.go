@@ -354,11 +354,12 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 					}
 					f.Nodes = append(f.Nodes, node)
 				}
-				if fl.Kind == "workflow" {
+				switch fl.Kind {
+				case "workflow":
 					ir.Workflows = append(ir.Workflows, f)
-				} else if fl.Kind == "repositoryAction" {
+				case "repositoryAction":
 					ir.RepositoryActions = append(ir.RepositoryActions, f)
-				} else if fl.Kind == "serverAction" {
+				case "serverAction":
 					ir.ServerActions = append(ir.ServerActions, f)
 				}
 			}

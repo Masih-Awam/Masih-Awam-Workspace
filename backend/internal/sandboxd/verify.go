@@ -81,7 +81,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 	if err != nil {
 		return toolchain.VerifyResult{}, err
 	}
-	defer os.RemoveAll(tmpDir)
+	defer func() { _ = os.RemoveAll(tmpDir) }()
 	if err := os.Chmod(tmpDir, 0o700); err != nil {
 		return toolchain.VerifyResult{}, err
 	}
@@ -186,7 +186,7 @@ func RunNodeJSTests(ctx context.Context, toolchainDir string, files []toolchain.
 	if err != nil {
 		return toolchain.TestRunResult{}, err
 	}
-	defer os.RemoveAll(tmpDir)
+	defer func() { _ = os.RemoveAll(tmpDir) }()
 	if err := os.Chmod(tmpDir, 0o700); err != nil {
 		return toolchain.TestRunResult{}, err
 	}

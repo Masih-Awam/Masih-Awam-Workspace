@@ -138,7 +138,7 @@ func TestBuildSyncPlanDropsFKsBeforeDroppingTablesInSchema(t *testing.T) {
 	if dropFKIdx == -1 || dropTableIdx == -1 || dropSchemaIdx == -1 {
 		t.Fatalf("expected drop foreign key, drop table, drop schema; got %+v", plan)
 	}
-	if !(dropFKIdx < dropTableIdx && dropTableIdx < dropSchemaIdx) {
+	if dropFKIdx >= dropTableIdx || dropTableIdx >= dropSchemaIdx {
 		t.Fatalf("expected drop foreign key (%d) < drop table (%d) < drop schema (%d)", dropFKIdx, dropTableIdx, dropSchemaIdx)
 	}
 }

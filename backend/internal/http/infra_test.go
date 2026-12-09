@@ -55,7 +55,7 @@ func TestTraceContextGenerationAndPropagation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("app.Test failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	tp := resp.Header.Get("traceparent")
 	if !traceparentPattern.MatchString(tp) {
@@ -75,7 +75,7 @@ func TestTraceContextGenerationAndPropagation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("app.Test failed: %v", err)
 	}
-	defer resp2.Body.Close()
+	defer func() { _ = resp2.Body.Close() }()
 
 	tp2 := resp2.Header.Get("traceparent")
 	m := traceparentPattern.FindStringSubmatch(tp2)
@@ -100,7 +100,7 @@ func TestOWASPSecurityHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("app.Test failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	want := map[string]string{
 		"X-Content-Type-Options":    "nosniff",
@@ -142,7 +142,7 @@ func TestRFC9457ProblemDetails5xxAnd4xx(t *testing.T) {
 			if err != nil {
 				t.Fatalf("app.Test failed: %v", err)
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 
 			if resp.StatusCode != tc.wantStatus {
 				t.Fatalf("status = %d, want %d", resp.StatusCode, tc.wantStatus)
@@ -197,7 +197,7 @@ func TestRFC9457ValidationProblem422(t *testing.T) {
 	if err != nil {
 		t.Fatalf("app.Test failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422", resp.StatusCode)

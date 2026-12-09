@@ -183,7 +183,7 @@ func formatTypeImports(imports []tsTypeImport) string {
 				parts = append(parts, fmt.Sprintf("type %s", s.Symbol))
 			}
 		}
-		b.WriteString(fmt.Sprintf("import { %s } from %q;\n", strings.Join(parts, ", "), p))
+		fmt.Fprintf(&b, "import { %s } from %q;\n", strings.Join(parts, ", "), p)
 	}
 	b.WriteString("\n")
 	return b.String()

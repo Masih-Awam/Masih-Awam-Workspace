@@ -194,7 +194,7 @@ func defaultLookupLatestVersion(ctx context.Context, stack string) (string, erro
 		if err != nil {
 			return "", err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			return "", fmt.Errorf("nodejs index status %d", resp.StatusCode)
 		}
@@ -219,7 +219,7 @@ func defaultLookupLatestVersion(ctx context.Context, stack string) (string, erro
 		if err != nil {
 			return "", err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			return "", fmt.Errorf("npm registry status %d", resp.StatusCode)
 		}
@@ -411,7 +411,7 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string) er
 		return err
 	}
 	tmpTarPath := tmpFile.Name()
-	defer os.Remove(tmpTarPath)
+	defer func() { _ = os.Remove(tmpTarPath) }()
 
 	var dlErr error
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -494,7 +494,7 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string) er
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(npmCacheDir)
+	defer func() { _ = os.RemoveAll(npmCacheDir) }()
 
 	npmBin := filepath.Join(runtimeDir, "bin", "npm")
 	var npmOut bytes.Buffer
@@ -616,7 +616,7 @@ func (s *ToolchainStore) installVideoSysroot(ctx context.Context, videoRoot stri
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(workDir)
+	defer func() { _ = os.RemoveAll(workDir) }()
 
 	script := `set -eu
 mkdir -p "$WORK/state/lists/partial" "$WORK/cache/archives/partial" "$WORK/debs" "$WORK/empty"
@@ -701,7 +701,7 @@ func (s *ToolchainStore) EnsureFrontendPackages(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmpInstallDir)
+	defer func() { _ = os.RemoveAll(tmpInstallDir) }()
 
 	pkgJSON := "{\n  \"name\": \"masih-awam-toolchain-react\",\n  \"private\": true,\n  \"dependencies\": {\n" +
 		toolchain.PackageJSONDeps(false, toolchain.NodeFrontendPackages) + "\n  }\n}\n"
@@ -713,7 +713,7 @@ func (s *ToolchainStore) EnsureFrontendPackages(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(npmCacheDir)
+	defer func() { _ = os.RemoveAll(npmCacheDir) }()
 
 	var npmOut bytes.Buffer
 	npmCmd := exec.CommandContext(installCtx, npmBin, "install", "--no-audit", "--no-fund", "--no-package-lock")

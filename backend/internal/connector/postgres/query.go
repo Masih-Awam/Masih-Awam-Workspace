@@ -96,7 +96,7 @@ func (c *Connector) Query(ctx context.Context, req projectdb.DataRequest) projec
 	if failed != nil {
 		return dataFail("%s", failed.Message)
 	}
-	defer conn.Close(context.Background())
+	defer func() { _ = conn.Close(context.Background()) }()
 
 	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
