@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -178,6 +179,10 @@ func TestSnapshotCatalogReportsSavedAndRetainedSymbols(t *testing.T) {
 	if got := strs(cat["existingVariables"]); len(got) != 2 {
 		t.Fatalf("retained names must never leak into the saved list: %v", got)
 	}
+	// The diagnostics here are just "x": no element is named, so no definition is attached.
+	if _, has := cat["retainedElements"]; has {
+		t.Fatalf("no diagnostic names a retained element, so none may be attached: %v", cat["retainedElements"])
+	}
 
 	// The saved project changes: the candidate is stale, so nothing is attached.
 	if err := e.repo.SaveProject(context.Background(), &domain.Project{
@@ -188,5 +193,42 @@ func TestSnapshotCatalogReportsSavedAndRetainedSymbols(t *testing.T) {
 	}
 	if _, has := catalog()["retainedVariables"]; has {
 		t.Fatal("a stale candidate must not be attached")
+	}
+}
+
+func TestRetainedElementDefinitionsAreScopedToTheDiagnostics(t *testing.T) {
+	f := newFakeNexus(t)
+	client := nexus.New(nexus.Config{PublicURL: f.srv.URL, ClientID: "workspace", ClientSecret: nexusSecret, RedirectURI: issuer + "/api/ai/callback"})
+	e := newEnv(t, httpapi.Options{Nexus: client, NexusSecret: nexusSecret})
+	e.signedIn()
+	if r := connect(t, e, f, "/projects/proj-el"); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("connect failed: %d", r.StatusCode)
+	}
+	if err := e.repo.CreateProject(context.Background(), &domain.Project{
+		ID: "proj-el", Name: "Stock", Kind: "frontend", StackID: "react", Data: `{"elements":[]}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	payload := `{"actions":[{"name":"OpenSession","steps":[{"navigate":{"screen":"CountDetail"}}]},{"name":"Unrelated","steps":[]}],"screens":[{"name":"CountDetail","route":"/counts/:id"},{"name":"Other","route":"/o"}]}`
+	body, _ := json.Marshal(map[string]any{"status": "rejected", "payload": payload, "diagnostics": []string{"d"}})
+	if r := e.apiCall("PUT", "/api/projects/proj-el/assistant-candidate", string(body), map[string]string{"Origin": issuer}); r.StatusCode != 200 {
+		t.Fatalf("retain: %d", r.StatusCode)
+	}
+	msg := `{"action":"fix_validation","validation_issues":["action OpenSession step 2: navigate \"CountDetail\" has no input \"Id\"."],"project_id":"proj-el","conversation_id":"11111111-1111-4111-8111-111111111111"}`
+	readBody(e.apiCall("POST", "/api/ai/messages", msg, map[string]string{"Origin": issuer}))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	snap, _ := f.lastChat["snapshot"].(map[string]any)
+	cat, _ := snap["catalog"].(map[string]any)
+	els, _ := cat["retainedElements"].([]any)
+	joined := ""
+	for _, x := range els {
+		joined += x.(string) + "\n"
+	}
+	if len(els) != 2 || !strings.Contains(joined, "actions: {\"name\":\"OpenSession\"") || !strings.Contains(joined, "screens: {\"name\":\"CountDetail\"") {
+		t.Fatalf("expected exactly the two named elements, got %v", els)
+	}
+	if strings.Contains(joined, "Unrelated") || strings.Contains(joined, "Other") {
+		t.Fatalf("unnamed elements must not be attached: %v", els)
 	}
 }

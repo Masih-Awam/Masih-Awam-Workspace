@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"regexp"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -189,7 +191,7 @@ func retainedSymbols(payload string) (variables, actions, blocks []string) {
 
 // attachRetainedSymbols tells the execution service which names the retained, current (non-stale) candidate declares,
 // so a scoped fix that relies on them is not rejected for "undeclared" symbols. Only names are sent, never the payload.
-func (s *server) attachRetainedSymbols(ctx context.Context, accountID string, p *domain.Project, snap *projectSnapshot) {
+func (s *server) attachRetainedSymbols(ctx context.Context, accountID string, p *domain.Project, snap *projectSnapshot, issues []string) {
 	if s.opt.Candidates == nil || snap == nil || snap.Catalog == nil || p == nil {
 		return
 	}
@@ -198,4 +200,58 @@ func (s *server) attachRetainedSymbols(ctx context.Context, accountID string, p 
 		return
 	}
 	snap.Catalog.RetainedVariables, snap.Catalog.RetainedActions, snap.Catalog.RetainedBlocks = retainedSymbols(cand.Payload)
+	snap.Catalog.RetainedElements = relevantRetainedElements(cand.Payload, issues)
+}
+
+const (
+	maxRetainedElements     = 12
+	maxRetainedElementBytes = 6000
+	maxRetainedTotalBytes   = 30000
+)
+
+var identRE = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+
+// relevantRetainedElements returns, as compact JSON, the definitions of the retained candidate's elements whose names
+// appear in the diagnostics, so a scoped fix can be made consistent with what the diagnostics point at. It is bounded
+// by count and size; an oversized element is skipped rather than truncated into invalid JSON.
+func relevantRetainedElements(payload string, issues []string) []string {
+	if len(issues) == 0 {
+		return nil
+	}
+	named := map[string]bool{}
+	for _, issue := range issues {
+		for _, id := range identRE.FindAllString(issue, -1) {
+			named[id] = true
+		}
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(payload), &doc); err != nil {
+		return nil
+	}
+	var out []string
+	total := 0
+	for _, key := range []string{"actions", "screens", "blocks", "variables", "structures"} {
+		var items []json.RawMessage
+		if err := json.Unmarshal(doc[key], &items); err != nil {
+			continue
+		}
+		for _, raw := range items {
+			var head struct {
+				Name string `json:"name"`
+			}
+			if json.Unmarshal(raw, &head) != nil || !named[head.Name] || len(raw) > maxRetainedElementBytes {
+				continue
+			}
+			var compact bytes.Buffer
+			if json.Compact(&compact, raw) != nil || total+compact.Len() > maxRetainedTotalBytes {
+				continue
+			}
+			total += compact.Len()
+			out = append(out, key+": "+compact.String())
+			if len(out) >= maxRetainedElements {
+				return out
+			}
+		}
+	}
+	return out
 }

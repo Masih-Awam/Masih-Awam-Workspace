@@ -72,9 +72,11 @@ type FrontendCapabilityCatalog struct {
 	ExistingVariables []string `json:"existingVariables"`
 	// Retained* are the names declared by the candidate Workspace retains but has NOT saved: a scoped fix may rely on
 	// them, they are never part of the saved project.
-	RetainedVariables  []string         `json:"retainedVariables,omitempty"`
-	RetainedActions    []string         `json:"retainedActions,omitempty"`
-	RetainedBlocks     []string         `json:"retainedBlocks,omitempty"`
+	RetainedVariables []string `json:"retainedVariables,omitempty"`
+	RetainedActions   []string `json:"retainedActions,omitempty"`
+	RetainedBlocks    []string `json:"retainedBlocks,omitempty"`
+	// RetainedElements are the current definitions (compact JSON, bounded) of the retained elements the diagnostics name.
+	RetainedElements   []string         `json:"retainedElements,omitempty"`
 	ActionSteps        []string         `json:"actionSteps"`
 	LifecycleEvents    []string         `json:"lifecycleEvents"`
 	VariableKinds      []string         `json:"variableKinds"`
