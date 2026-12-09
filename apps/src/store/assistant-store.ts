@@ -269,6 +269,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             if (applied.requiresApproval && applied.candidateHash && get().project) {
               commitResumedDone();
               set({ pendingApproval: toPendingApproval(resumedScreens, get().project!, resumedShell, applied), error: null });
+            } else if (applied.repairable && applied.problems?.length) {
+              resumedValidationIssues = applied.problems;
             } else if (applied.error) {
               commitResumedDone();
               set({ error: `Failed to save screens to project: ${applied.error}` });
@@ -582,7 +584,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             set({ pendingApproval: toPendingApproval(lastGeneratedScreens, get().project!, lastGeneratedShell, applied), error: null });
             return;
           }
-          if (applied.error) {
+          if (applied.error && !applied.repairable) {
             commitDoneMessage();
             set({ error: `Failed to save screens to project: ${applied.error}` });
             return;
@@ -590,15 +592,17 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
 
           const modelErrors = doneMessage ? parseModelErrors(finalContent) : [];
           const hasQuestionsOnly =
-            !appliedAny && modelErrors.length === 0 && Boolean(doneMessage && parseQuestions(finalContent).length > 0);
+            !appliedAny && !applied.repairable && modelErrors.length === 0 && Boolean(doneMessage && parseQuestions(finalContent).length > 0);
           const shouldVerify =
             !hasQuestionsOnly &&
             !streamErrored &&
             !userStopped &&
-            (Boolean(applied.projectId) || modelErrors.length > 0 || payload.action === "fix_validation");
+            (Boolean(applied.projectId) || Boolean(applied.repairable && applied.problems?.length) || modelErrors.length > 0 || payload.action === "fix_validation");
           if (shouldVerify) {
             const verifyProjectId = applied.projectId ?? get().project?.id ?? null;
-            const projectIssues = verifyProjectId ? collectProjectIssues(verifyProjectId, applied.problems ?? []) : [];
+            const projectIssues = applied.projectId && verifyProjectId
+              ? collectProjectIssues(verifyProjectId, applied.problems ?? [])
+              : (applied.problems ?? []);
             const issues = [...modelErrors, ...projectIssues];
             if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
               set((s) => ({
@@ -698,6 +702,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       const res = await applyGeneratedScreens(screens, target, uiuxShell);
       if (res.requiresApproval && res.candidateHash) {
         set({ pendingApproval: toPendingApproval(screens, target, uiuxShell, res), error: null });
+        return;
+      }
+      if (res.repairable && res.problems?.length && !get().sending) {
+        void get().send("", "fix_validation", res.problems);
         return;
       }
       if (res.error) set({ error: `Failed to save screens to project: ${res.error}` });
