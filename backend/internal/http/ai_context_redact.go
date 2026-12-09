@@ -216,24 +216,69 @@ func isSQLIdentChar(b byte) bool {
 	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
 }
 
-func sanitizeSQLLiterals(raw string) string {
+func isSupportedSQLDialect(dialect string) bool {
+	switch strings.ToLower(strings.TrimSpace(dialect)) {
+	case "", "postgres", "postgresql", "mysql", "mariadb", "sqlite":
+		return true
+	default:
+		return false
+	}
+}
+
+func scanQuotedLiteral(s string, start int, quote byte, allowBackslash bool) (int, bool) {
+	n := len(s)
+	j := start
+	for j < n {
+		if allowBackslash && s[j] == '\\' {
+			if j+1 >= n {
+				return 0, false
+			}
+			j += 2
+			continue
+		}
+		if s[j] == quote {
+			if j+1 < n && s[j+1] == quote {
+				j += 2
+				continue
+			}
+			return j + 1, true
+		}
+		j++
+	}
+	return 0, false
+}
+
+func sanitizeSQLLiterals(raw, dialect string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
 	}
+	if !isSupportedSQLDialect(dialect) {
+		// Fail-closed: omit raw SQL when dialect parsing is unsupported.
+		return redactedSecretPlaceholder
+	}
+	d := strings.ToLower(strings.TrimSpace(dialect))
+	isMySQL := d == "mysql" || d == "mariadb"
+	// Treat unspecified dialect conservatively for both MySQL double-quoted strings and backslash escapes.
+	redactDoubleQuotes := isMySQL || d == ""
+
 	var out strings.Builder
 	out.Grow(len(trimmed))
 	n := len(trimmed)
 	for i := 0; i < n; {
-		// Single-line SQL comment: -- ...
-		if trimmed[i] == '-' && i+1 < n && trimmed[i+1] == '-' {
-			out.WriteString("-- ")
+		// Single-line SQL comment: -- ... or MySQL # ...
+		if (trimmed[i] == '-' && i+1 < n && trimmed[i+1] == '-') || ((isMySQL || d == "") && trimmed[i] == '#') {
+			if trimmed[i] == '#' {
+				out.WriteString("# ")
+			} else {
+				out.WriteString("-- ")
+			}
 			out.WriteString(redactedSecretPlaceholder)
-			nl := strings.IndexByte(trimmed[i+2:], '\n')
+			nl := strings.IndexByte(trimmed[i:], '\n')
 			if nl < 0 {
 				break
 			}
-			i += 2 + nl
+			i += nl
 			continue
 		}
 		// Block SQL comment: /* ... */ (fail-closed if unclosed)
@@ -264,86 +309,55 @@ func sanitizeSQLLiterals(raw string) string {
 		}
 		// Prefixed string literals: E'...', B'...', X'...', N'...', U&'...'
 		prevIdent := i > 0 && isSQLIdentChar(trimmed[i-1])
-		if !prevIdent && i+1 < n && trimmed[i+1] == '\'' {
+		if !prevIdent && i+1 < n && (trimmed[i+1] == '\'' || (redactDoubleQuotes && trimmed[i+1] == '"')) {
 			prefix := trimmed[i]
+			q := trimmed[i+1]
 			if prefix == 'E' || prefix == 'e' || prefix == 'B' || prefix == 'b' || prefix == 'X' || prefix == 'x' || prefix == 'N' || prefix == 'n' {
-				isEscape := prefix == 'E' || prefix == 'e'
-				j := i + 2
-				closed := false
-				for j < n {
-					if isEscape && trimmed[j] == '\\' {
-						j += 2
-						continue
-					}
-					if trimmed[j] == '\'' {
-						if j+1 < n && trimmed[j+1] == '\'' {
-							j += 2
-							continue
-						}
-						closed = true
-						j++
-						break
-					}
-					j++
-				}
+				next, closed := scanQuotedLiteral(trimmed, i+2, q, true)
 				if !closed {
 					return redactedSecretPlaceholder
 				}
 				out.WriteByte(prefix)
-				out.WriteByte('\'')
+				out.WriteByte(q)
 				out.WriteString(redactedSecretPlaceholder)
-				out.WriteByte('\'')
-				i = j
+				out.WriteByte(q)
+				i = next
 				continue
 			}
 		}
 		if !prevIdent && i+2 < n && (trimmed[i] == 'U' || trimmed[i] == 'u') && trimmed[i+1] == '&' && trimmed[i+2] == '\'' {
-			j := i + 3
-			closed := false
-			for j < n {
-				if trimmed[j] == '\'' {
-					if j+1 < n && trimmed[j+1] == '\'' {
-						j += 2
-						continue
-					}
-					closed = true
-					j++
-					break
-				}
-				j++
-			}
+			next, closed := scanQuotedLiteral(trimmed, i+3, '\'', true)
 			if !closed {
 				return redactedSecretPlaceholder
 			}
 			out.WriteString(trimmed[i : i+3])
 			out.WriteString(redactedSecretPlaceholder)
 			out.WriteByte('\'')
-			i = j
+			i = next
 			continue
 		}
-		// Standard SQL single-quoted string literal: '...'
+		// Standard single-quoted string literal: '...' (supporting both '' and \' escapes)
 		if trimmed[i] == '\'' {
-			j := i + 1
-			closed := false
-			for j < n {
-				if trimmed[j] == '\'' {
-					if j+1 < n && trimmed[j+1] == '\'' {
-						j += 2
-						continue
-					}
-					closed = true
-					j++
-					break
-				}
-				j++
-			}
+			next, closed := scanQuotedLiteral(trimmed, i+1, '\'', true)
 			if !closed {
 				return redactedSecretPlaceholder
 			}
 			out.WriteByte('\'')
 			out.WriteString(redactedSecretPlaceholder)
 			out.WriteByte('\'')
-			i = j
+			i = next
+			continue
+		}
+		// MySQL/MariaDB double-quoted string literals: "..." (supporting both "" and \" escapes)
+		if redactDoubleQuotes && trimmed[i] == '"' {
+			next, closed := scanQuotedLiteral(trimmed, i+1, '"', true)
+			if !closed {
+				return redactedSecretPlaceholder
+			}
+			out.WriteByte('"')
+			out.WriteString(redactedSecretPlaceholder)
+			out.WriteByte('"')
+			i = next
 			continue
 		}
 		// MySQL hex literal: 0x... (8+ hex chars)
@@ -589,9 +603,14 @@ type sanitizedElement struct {
 	Radius         string               `json:"radius,omitempty"`
 }
 
+type sanitizedDatabaseMeta struct {
+	Engine string `json:"engine,omitempty"`
+}
+
 type sanitizedProjectDoc struct {
-	Folders  []sanitizedFolder  `json:"folders,omitempty"`
-	Elements []sanitizedElement `json:"elements,omitempty"`
+	Database *sanitizedDatabaseMeta `json:"database,omitempty"`
+	Folders  []sanitizedFolder      `json:"folders,omitempty"`
+	Elements []sanitizedElement     `json:"elements,omitempty"`
 }
 
 func sanitizeParams(in []sanitizedParam) []sanitizedParam {
@@ -658,7 +677,11 @@ func sanitizedProjectSummary(rawData, projectKind string) string {
 		}
 
 		el.Description = redactSensitiveText(el.Description)
-		el.SQL = sanitizeSQLLiterals(el.SQL)
+		dialect := ""
+		if raw.Database != nil {
+			dialect = raw.Database.Engine
+		}
+		el.SQL = sanitizeSQLLiterals(el.SQL, dialect)
 		el.URL = sanitizeStructuredURL(el.URL)
 		el.Address = sanitizeStructuredURL(el.Address)
 		el.Handlers = sanitizeHandlersMap(el.Handlers)

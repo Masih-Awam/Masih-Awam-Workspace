@@ -320,3 +320,45 @@ func TestAFileThatIsNotADatabaseIsReportedNotTrusted(t *testing.T) {
 		t.Errorf("%+v", res)
 	}
 }
+
+func TestSyncPreDDLPlanFingerprintMismatchExecutesZeroDDL(t *testing.T) {
+	r := newRig(t)
+	r.create()
+
+	// Preview adding a new table.
+	tables := append(sampleTables(), projectdb.Table{
+		Name:    "AuditLog",
+		Columns: []projectdb.Column{col("Action", "text")},
+	})
+	preview := r.data(projectdb.DataRequest{
+		Action: projectdb.ActionSync,
+		Tables: tables,
+		DryRun: true,
+	})
+	if !preview.OK || preview.PlanFingerprint == "" {
+		t.Fatalf("expected valid preview with PlanFingerprint, got %+v", preview)
+	}
+
+	// Mutate the desired schema between preview and apply while passing the old fingerprint.
+	changedTables := append(tables, projectdb.Table{
+		Name:    "UnapprovedTable",
+		Columns: []projectdb.Column{col("Secret", "text")},
+	})
+	res := r.data(projectdb.DataRequest{
+		Action:                  projectdb.ActionSync,
+		Tables:                  changedTables,
+		ExpectedPlanFingerprint: preview.PlanFingerprint,
+		DryRun:                  false,
+	})
+	if res.OK || res.Applied || !res.PlanMismatch {
+		t.Fatalf("expected pre-DDL PlanMismatch rejection, got %+v", res)
+	}
+
+	// Assert ZERO unapproved DDL executed on the SQLite database.
+	if tbl := r.data(projectdb.DataRequest{Action: projectdb.ActionTable, Table: "AuditLog"}); tbl.Exists {
+		t.Fatalf("AuditLog should NOT have been created on fingerprint mismatch")
+	}
+	if tbl := r.data(projectdb.DataRequest{Action: projectdb.ActionTable, Table: "UnapprovedTable"}); tbl.Exists {
+		t.Fatalf("UnapprovedTable should NOT have been created on fingerprint mismatch")
+	}
+}

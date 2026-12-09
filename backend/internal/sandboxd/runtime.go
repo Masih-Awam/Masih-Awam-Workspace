@@ -435,23 +435,12 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 	cmd.Stderr = pw
 
 	if err := cmd.Start(); err != nil {
-		if cg != nil {
-			cg.killAndWait(500 * time.Millisecond)
-		}
 		releaseUID()
 		_ = pw.Close()
 		_ = pr.Close()
 		return toolchain.RuntimeStatus{}, err
 	}
-	if err := cg.attach(cmd.Process.Pid); err != nil {
-		_ = terminateProcessGroup(cmd.Process.Pid, syscall.SIGKILL)
-		cg.killAndWait(500 * time.Millisecond)
-		_ = cmd.Wait()
-		releaseUID()
-		_ = pw.Close()
-		_ = pr.Close()
-		return toolchain.RuntimeStatus{}, fmt.Errorf("attach workload cgroup: %w", err)
-	}
+	cg.closeFD()
 
 	proc := &managedProcess{
 		projectID:  projectID,

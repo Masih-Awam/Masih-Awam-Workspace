@@ -220,11 +220,12 @@ func applyWorkloadIdentity(workloadKey, workDir string, cmd *exec.Cmd) (func(), 
 	return release, nil
 }
 
-// applyNetworkNamespaceIsolation places non-networked untrusted workloads into an isolated
-// loopback-only network namespace (CLONE_NEWNET) when running with namespace privileges or when
-// WORKLOAD_ISOLATE_NETWORK=true. Fails closed if WORKLOAD_REQUIRE_NET_ISOLATION=true without privilege.
+// applyNetworkNamespaceIsolation places non-networked untrusted workloads (build, lint, test, video)
+// into an isolated loopback-only network namespace (CLONE_NEWNET) when running with namespace privileges.
+// Runtime app servers (isolateNet=false) remain on the restricted runner container network so the
+// Workspace proxy and published preview ports stay reachable.
 func applyNetworkNamespaceIsolation(cmd *exec.Cmd, isolateNet bool) error {
-	if !isolateNet && !strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_ISOLATE_NETWORK")), "true") {
+	if !isolateNet {
 		return nil
 	}
 	requireNet := strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_NET_ISOLATION")), "true")
@@ -244,10 +245,12 @@ func applyNetworkNamespaceIsolation(cmd *exec.Cmd, isolateNet bool) error {
 // prepareIsolatedWorkload is the single mandatory isolation boundary for all untrusted
 // execution classes (build/lint, generated tests, video rendering, and app runtime).
 // It configures process-group/cancellation isolation, drops privileges to a collision-free
-// unprivileged UID/GID, and wraps execve with pre-exec prlimit resource bounds.
+// unprivileged UID/GID, attaches pre-exec cgroup v2 bounds (UseCgroupFD), wraps execve
+// with pre-exec prlimit bounds, and returns an idempotent cleanup function that verifies
+// complete workload/cgroup teardown before releasing the UID.
 func prepareIsolatedWorkload(workloadKey, workDir string, cmd *exec.Cmd, lim WorkloadLimits, withCancel bool) (func(), error) {
-	_, release, err := prepareIsolatedWorkloadWithCgroup(workloadKey, workDir, cmd, lim, withCancel)
-	return release, err
+	_, cleanup, err := prepareIsolatedWorkloadWithCgroup(workloadKey, workDir, cmd, lim, withCancel)
+	return cleanup, err
 }
 
 func prepareIsolatedWorkloadWithCgroup(workloadKey, workDir string, cmd *exec.Cmd, lim WorkloadLimits, withCancel bool) (*workloadCgroup, func(), error) {
@@ -268,7 +271,20 @@ func prepareIsolatedWorkloadWithCgroup(workloadKey, workDir string, cmd *exec.Cm
 		releaseUID()
 		return nil, nil, fmt.Errorf("workload cgroup isolation failed: %w", err)
 	}
-	return cg, releaseUID, nil
+	cg.attachPreExec(cmd)
+	var cleanupOnce sync.Once
+	cleanup := func() {
+		cleanupOnce.Do(func() {
+			cg.closeFD()
+			pid := 0
+			if cmd.Process != nil {
+				pid = cmd.Process.Pid
+			}
+			terminateAndVerifyWorkload(pid, nil, cg)
+			releaseUID()
+		})
+	}
+	return cg, cleanup, nil
 }
 
 // applyWorkloadRlimits enforces CPU, file size, open-file, and process limits on pid using prlimit64.

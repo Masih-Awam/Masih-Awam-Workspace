@@ -2,8 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"slices"
@@ -264,12 +262,7 @@ func (s *server) listMigrations(c *fiber.Ctx) error {
 }
 
 func computePlanFingerprint(engine string, stmts []projectdb.Statement) string {
-	payload, _ := json.Marshal(struct {
-		Engine     string                `json:"engine"`
-		Statements []projectdb.Statement `json:"statements"`
-	}{Engine: engine, Statements: stmts})
-	sum := sha256.Sum256(payload)
-	return hex.EncodeToString(sum[:])
+	return projectdb.ComputePlanFingerprint(engine, stmts)
 }
 
 func (s *server) publishProject(c *fiber.Ctx) error {
@@ -460,10 +453,18 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 	}
 
 	syncReq.DryRun = false
+	syncReq.ExpectedPlanFingerprint = fp
 	res, err := s.opt.Sandbox.Data(c.UserContext(), id, syncReq)
 	if err != nil {
 		// Leave journal in pending state so a subsequent publish can reconcile or retry idempotently.
 		return sandboxProblem(c, err)
+	}
+	if res.PlanMismatch {
+		_ = s.opt.Migrations.FinalizeMigration(c.UserContext(), id, journal.ID, domain.MigrationFailed, "Plan changed before execution; no DDL applied.", "", "plan_changed")
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error":           "plan_changed",
+			"planFingerprint": res.PlanFingerprint,
+		})
 	}
 
 	stmts := res.Statements

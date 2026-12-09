@@ -2,7 +2,7 @@ module github.com/Masih-Awam/Masih-Awam-Workspace/backend
 
 go 1.27.0
 
-toolchain go1.26.11
+toolchain go1.27.3
 
 require (
 	github.com/glebarez/go-sqlite v1.21.2

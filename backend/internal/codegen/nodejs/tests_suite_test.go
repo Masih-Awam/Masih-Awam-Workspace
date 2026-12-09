@@ -97,7 +97,7 @@ func TestGenerateSuiteEmitsConcreteOutcomeAssertions(t *testing.T) {
 	for _, want := range []string{
 		`expect(String((result as unknown as Record<string, unknown>)["status"])).toBe("created")`,
 		`expect(String((caught as Error)?.message ?? caught)).toContain("invalid order")`,
-		`expect((caught as { status?: number })?.status ?? 500).toBe(400)`,
+		`expect((caught as { status?: number })?.status).toBe(400)`,
 		`expect.fail("Unresolved test target for MissingTargetFailsClosed")`,
 	} {
 		if !strings.Contains(out, want) {

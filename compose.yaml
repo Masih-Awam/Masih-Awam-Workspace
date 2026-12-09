@@ -122,7 +122,7 @@ services:
       SANDBOX_TOKEN_FILE: /run/runner/token
       SANDBOX_TOOLCHAINS_DIR: /toolchains
       WORKLOAD_REQUIRE_UID_ISOLATION: "true"
-      WORKLOAD_ISOLATE_NETWORK: "true"
+      WORKLOAD_ISOLATE_BUILD_NETWORK: "true"
       # A published React app runs on a port of its own in this range, so it has its own origin.
       APP_PORT_MIN: ${APP_PORT_MIN:-9100}
       APP_PORT_MAX: ${APP_PORT_MAX:-9199}

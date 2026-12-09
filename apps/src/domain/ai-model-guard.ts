@@ -1,3 +1,4 @@
+import type { ModelElement } from "@/domain/model";
 import type { Project, ProjectKind } from "@/domain/project";
 
 export interface AiModelGuardTarget {
@@ -11,6 +12,110 @@ export interface AiModelGuardResult {
   error?: string;
   requiresApproval?: boolean;
   securityDiff?: string[];
+  candidateHash?: string;
+}
+
+/** Computes a deterministic synchronous hash of a staged candidate payload for approval binding. */
+export function computeCandidateHash(payload: unknown): string {
+  const raw = JSON.stringify(payload) ?? "";
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + ((i + 1) & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+/** Validates a staged UI/UX candidate before mutating store state. */
+export function validateUiuxCandidate(
+  screens: readonly { name?: string; route?: string; html?: string }[],
+  uiuxShell?: string | null,
+): AiModelGuardResult {
+  if (screens.length === 0 && !uiuxShell?.trim()) {
+    return { ok: false, error: "UI/UX candidate contains no screens or shell markup." };
+  }
+  for (const s of screens) {
+    if (!s.route?.trim() && !s.name?.trim()) {
+      return { ok: false, error: "UI/UX screen candidate is missing a name or route." };
+    }
+  }
+  return {
+    ok: true,
+    requiresApproval: false,
+    securityDiff: [],
+    candidateHash: computeCandidateHash({ screens, uiuxShell: uiuxShell ?? null }),
+  };
+}
+
+/**
+ * Compares compiled candidate elements against the existing project to detect
+ * security-sensitive changes (weakened auth, newly anonymous operations, modified auth
+ * serverAction bodies, or newly public siteProperties).
+ */
+export function detectCompiledSecurityDiff(
+  existing: Project | undefined,
+  compiledElements: readonly ModelElement[],
+): string[] {
+  const diffs: string[] = [];
+  const prevAuthActionIds = new Set<string>();
+  const prevServices = new Map<string, { authType: string; authActionId: string; anonOps: Set<string> }>();
+  const prevServerActions = new Map<string, string>();
+  const prevSiteProps = new Map<string, string>();
+
+  if (existing) {
+    for (const el of existing.elements) {
+      if (el.kind === "exposedService") {
+        if (el.auth?.authActionId) prevAuthActionIds.add(el.auth.authActionId);
+        const anon = new Set<string>();
+        for (const op of el.operations ?? []) {
+          if (op.allowAnonymous) anon.add(`${op.httpMethod}:${op.route}`);
+        }
+        prevServices.set(el.name.toLowerCase(), {
+          authType: el.auth?.type ?? "none",
+          authActionId: el.auth?.authActionId ?? "",
+          anonOps: anon,
+        });
+      } else if (el.kind === "serverAction") {
+        prevServerActions.set(el.name.toLowerCase(), JSON.stringify({ nodes: el.nodes, edges: el.edges }));
+      } else if (el.kind === "siteProperty") {
+        prevSiteProps.set(el.name.toLowerCase(), el.visibility ?? "");
+      }
+    }
+  }
+
+  for (const el of compiledElements) {
+    if (el.kind === "exposedService") {
+      if (el.auth?.authActionId) prevAuthActionIds.add(el.auth.authActionId);
+      const prev = prevServices.get(el.name.toLowerCase());
+      const nextAuth = el.auth?.type ?? "none";
+      if (prev && prev.authType !== "none" && nextAuth === "none") {
+        diffs.push(`Compiled service "${el.name}" weakens auth from "${prev.authType}" to "none".`);
+      }
+      for (const op of el.operations ?? []) {
+        if (!op.allowAnonymous) continue;
+        const key = `${op.httpMethod}:${op.route}`;
+        if (!prev || !prev.anonOps.has(key)) {
+          diffs.push(`Compiled service "${el.name}" exposes anonymous operation ${key}.`);
+        }
+      }
+    } else if (el.kind === "serverAction") {
+      const prevBody = prevServerActions.get(el.name.toLowerCase());
+      const nextBody = JSON.stringify({ nodes: el.nodes, edges: el.edges });
+      if (prevBody !== undefined && prevBody !== nextBody && (prevAuthActionIds.has(el.id) || /auth|bearer|jwt|role/i.test(el.name))) {
+        diffs.push(`Authorization serverAction "${el.name}" body was modified.`);
+      }
+    } else if (el.kind === "siteProperty" && el.visibility === "public") {
+      const prevVis = prevSiteProps.get(el.name.toLowerCase());
+      if (prevVis !== "public") {
+        diffs.push(`Site property "${el.name}" visibility set to "public".`);
+      }
+    }
+  }
+  return [...new Set(diffs)];
 }
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -276,5 +381,6 @@ export function validateAiModelBeforeApply(
     ok: true,
     requiresApproval: securityDiff.length > 0,
     securityDiff,
+    candidateHash: computeCandidateHash({ kind, targetId: target.id, model }),
   };
 }

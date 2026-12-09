@@ -571,8 +571,19 @@ func (c *Connector) sync(ctx context.Context, path string, fileExists bool, req 
 	if len(plan) == 0 {
 		return projectdb.DataResult{OK: true, Message: "Database is already up to date.", Statements: plan}
 	}
+	actualFP := projectdb.ComputePlanFingerprint("sqlite", plan)
 	if req.DryRun {
-		return projectdb.DataResult{OK: true, Message: fmt.Sprintf("%d schema change%s planned.", len(plan), plural(len(plan))), Statements: plan}
+		return projectdb.DataResult{OK: true, PlanFingerprint: actualFP, Message: fmt.Sprintf("%d schema change%s planned.", len(plan), plural(len(plan))), Statements: plan}
+	}
+	if req.ExpectedPlanFingerprint != "" && actualFP != req.ExpectedPlanFingerprint {
+		return projectdb.DataResult{
+			OK:              false,
+			Applied:         false,
+			PlanMismatch:    true,
+			PlanFingerprint: actualFP,
+			Statements:      plan,
+			Message:         "Migration plan changed since preview; no DDL executed.",
+		}
 	}
 	if !fileExists {
 		var err error

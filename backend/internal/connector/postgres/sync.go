@@ -489,8 +489,19 @@ func (c *Connector) Sync(ctx context.Context, req projectdb.DataRequest) project
 	if changes == 0 {
 		return projectdb.DataResult{OK: true, Message: "Database is already up to date.", Statements: plan}
 	}
+	actualFP := projectdb.ComputePlanFingerprint("postgres", plan)
 	if req.DryRun {
-		return projectdb.DataResult{OK: true, Message: fmt.Sprintf("%d schema change%s planned.", changes, plural(changes)), Statements: plan}
+		return projectdb.DataResult{OK: true, PlanFingerprint: actualFP, Message: fmt.Sprintf("%d schema change%s planned.", changes, plural(changes)), Statements: plan}
+	}
+	if req.ExpectedPlanFingerprint != "" && actualFP != req.ExpectedPlanFingerprint {
+		return projectdb.DataResult{
+			OK:              false,
+			Applied:         false,
+			PlanMismatch:    true,
+			PlanFingerprint: actualFP,
+			Statements:      plan,
+			Message:         "Migration plan changed since preview; no DDL executed.",
+		}
 	}
 
 	if msg := runInTransaction(ctx, conn, plan); msg != "" {

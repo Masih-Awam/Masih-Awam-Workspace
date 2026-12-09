@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { validateAiModelBeforeApply } from "@/domain/ai-model-guard";
+import {
+  computeCandidateHash,
+  detectCompiledSecurityDiff,
+  validateAiModelBeforeApply,
+  validateUiuxCandidate,
+} from "@/domain/ai-model-guard";
+import type { ModelElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 
 describe("validateAiModelBeforeApply (OWASP LLM05)", () => {
@@ -20,7 +26,27 @@ describe("validateAiModelBeforeApply (OWASP LLM05)", () => {
         ],
       },
     );
-    expect(res).toEqual({ ok: true, requiresApproval: false, securityDiff: [] });
+    expect(res).toEqual({
+      ok: true,
+      requiresApproval: false,
+      securityDiff: [],
+      candidateHash: computeCandidateHash({
+        kind: "backend",
+        targetId: "proj-1",
+        model: {
+          environments: [{ name: "DATABASE_URL", secret: true, value: "postgres://user:pass@db:5432/app" }],
+          serverActions: [{ name: "RequireJwt", steps: [] }, { name: "CreateOrder", steps: [] }],
+          exposedServices: [
+            {
+              name: "Orders",
+              address: "/api/orders",
+              auth: { type: "jwt", authAction: "RequireJwt" },
+              operations: [{ name: "Create", method: "POST", route: "/orders", action: "CreateOrder" }],
+            },
+          ],
+        },
+      }),
+    });
   });
 
   it("rejects non-object and prototype-polluted payloads", () => {
@@ -148,5 +174,28 @@ describe("validateAiModelBeforeApply (OWASP LLM05)", () => {
     expect(res.ok).toBe(true);
     expect(res.requiresApproval).toBe(true);
     expect(res.securityDiff?.length).toBeGreaterThanOrEqual(2);
+    expect(res.candidateHash).toBeTruthy();
+  });
+
+  it("detects modified compiled auth serverAction bodies and validates UIUX candidates", () => {
+    const existing = {
+      id: "be-1",
+      name: "Backend",
+      kind: "backend",
+      elements: [
+        { id: "sa-auth", kind: "serverAction", name: "RequireJwt", nodes: [{ id: "n1", type: "checkRole" }], edges: [] },
+        { id: "svc-1", kind: "exposedService", name: "Orders", auth: { type: "jwt", authActionId: "sa-auth" }, operations: [] },
+      ],
+    } as unknown as Project;
+
+    const compiledModified = [
+      { id: "sa-auth-new", kind: "serverAction", name: "RequireJwt", nodes: [{ id: "n1", type: "end" }], edges: [] },
+    ] as unknown as ModelElement[];
+
+    const diff = detectCompiledSecurityDiff(existing, compiledModified);
+    expect(diff.some((d) => d.includes("RequireJwt"))).toBe(true);
+
+    expect(validateUiuxCandidate([], null).ok).toBe(false);
+    expect(validateUiuxCandidate([{ name: "Home", route: "/" }], "<div>{{content}}</div>").ok).toBe(true);
   });
 });

@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -17,6 +19,7 @@ var cgroupSeq atomic.Uint64
 
 type workloadCgroup struct {
 	path string
+	fd   int
 }
 
 func resolveWritableCgroupParent() (string, error) {
@@ -98,14 +101,36 @@ func createWorkloadCgroup(workloadKey string, lim WorkloadLimits) (*workloadCgro
 			return nil, fmt.Errorf("set cgroup pids.max: %w", err)
 		}
 	}
-	return &workloadCgroup{path: cgDir}, nil
+	fd, err := syscall.Open(cgDir, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		_ = os.Remove(cgDir)
+		if requireCgroup {
+			return nil, fmt.Errorf("open workload cgroup fd: %w", err)
+		}
+		return nil, nil
+	}
+	return &workloadCgroup{path: cgDir, fd: fd}, nil
 }
 
-func (c *workloadCgroup) attach(pid int) error {
-	if c == nil || pid <= 0 {
-		return nil
+// attachPreExec configures cmd.SysProcAttr.UseCgroupFD/CgroupFD so Linux clone3(CLONE_INTO_CGROUP)
+// places the child into this cgroup atomically at process creation before any untrusted code runs.
+func (c *workloadCgroup) attachPreExec(cmd *exec.Cmd) {
+	if c == nil || c.fd < 0 || cmd == nil {
+		return
 	}
-	return os.WriteFile(filepath.Join(c.path, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0o644)
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.UseCgroupFD = true
+	cmd.SysProcAttr.CgroupFD = c.fd
+}
+
+func (c *workloadCgroup) closeFD() {
+	if c == nil || c.fd < 0 {
+		return
+	}
+	_ = syscall.Close(c.fd)
+	c.fd = -1
 }
 
 func (c *workloadCgroup) killAndWait(timeout time.Duration) {

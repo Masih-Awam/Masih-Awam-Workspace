@@ -3,11 +3,25 @@
 package projectdb
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 )
+
+// ComputePlanFingerprint computes a deterministic SHA-256 fingerprint of a migration plan
+// so connectors can enforce fingerprint preconditions before executing any DDL.
+func ComputePlanFingerprint(engine string, stmts []Statement) string {
+	payload, _ := json.Marshal(struct {
+		Engine     string      `json:"engine"`
+		Statements []Statement `json:"statements"`
+	}{Engine: strings.ToLower(strings.TrimSpace(engine)), Statements: stmts})
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
+}
 
 // Request is what the new-project form sends. The password is used for the test and never stored or logged.
 type Request struct {
@@ -210,12 +224,13 @@ type DataRequest struct {
 	// update and delete: the row's Id.
 	ID string `json:"id,omitempty"`
 	// apply and sync
-	Schemas            []string    `json:"schemas,omitempty"`
-	Tables             []Table     `json:"tables,omitempty"`
-	PreviousSchemas    []string    `json:"previousSchemas,omitempty"`
-	PreviousTables     []Table     `json:"previousTables,omitempty"`
-	RollbackStatements []Statement `json:"rollbackStatements,omitempty"`
-	DryRun             bool        `json:"dryRun,omitempty"`
+	Schemas                 []string    `json:"schemas,omitempty"`
+	Tables                  []Table     `json:"tables,omitempty"`
+	PreviousSchemas         []string    `json:"previousSchemas,omitempty"`
+	PreviousTables          []Table     `json:"previousTables,omitempty"`
+	RollbackStatements      []Statement `json:"rollbackStatements,omitempty"`
+	ExpectedPlanFingerprint string      `json:"expectedPlanFingerprint,omitempty"`
+	DryRun                  bool        `json:"dryRun,omitempty"`
 	// query
 	SQL      string    `json:"sql,omitempty"`
 	Params   []*string `json:"params,omitempty"`
@@ -239,8 +254,10 @@ type DataResult struct {
 	// insert
 	ID string `json:"id,omitempty"`
 	// apply
-	Applied    bool        `json:"applied,omitempty"`
-	Statements []Statement `json:"statements,omitempty"`
+	Applied         bool        `json:"applied,omitempty"`
+	PlanFingerprint string      `json:"planFingerprint,omitempty"`
+	PlanMismatch    bool        `json:"planMismatch,omitempty"`
+	Statements      []Statement `json:"statements,omitempty"`
 	// query
 	DurationMs   int64  `json:"durationMs,omitempty"`
 	RowsAffected int64  `json:"rowsAffected,omitempty"`

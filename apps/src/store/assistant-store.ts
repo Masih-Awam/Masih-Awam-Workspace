@@ -30,6 +30,7 @@ import {
   setController,
   setUserStopped,
   streamingActivityLabel,
+  toPendingApproval,
   userStopped,
   type AssistantState,
   type SelectedProject,
@@ -69,6 +70,25 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     composerDraft: null,
     composerInput: "",
     lastFailedInput: null,
+    pendingApproval: null,
+
+    approvePendingModel: async () => {
+      const pending = get().pendingApproval;
+      if (!pending) return;
+      const res = await applyGeneratedScreens(pending.screens, pending.project, pending.uiuxShell, {
+        approveSecurityDiff: true,
+        expectedCandidateHash: pending.candidateHash,
+      });
+      if (res.error) {
+        set({ error: `Failed to save approved model: ${res.error}`, pendingApproval: null });
+        return;
+      }
+      set({ pendingApproval: null, error: null });
+    },
+
+    rejectPendingModel: () => {
+      set({ pendingApproval: null, error: null });
+    },
 
     setPanelOpen: (panelOpen) => set({ panelOpen }),
 
@@ -165,7 +185,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           const resumeCtrl = new AbortController();
           setController(resumeCtrl);
           set({ sending: true, draft: "", activity: "Resuming response...", activitySteps: ["Resuming response..."], error: null });
-          let pendingResumeApply: Promise<{ projectId: string | null; error?: string; problems?: string[] }> = Promise.resolve({ projectId: null });
+          let pendingResumeApply: ReturnType<typeof applyGeneratedScreens> = Promise.resolve({ projectId: null });
           let resumedValidationIssues: string[] = [];
           let resumedDoneMessage: AssistantMessage | null = null;
           let resumedDoneSpec: Spec | undefined;
@@ -182,6 +202,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             });
           });
           try {
+            let resumedScreens: ReturnType<typeof parseScreens> = [];
+            let resumedShell: string | null = null;
             await api.attachConversationStream(
               id,
               (event: AssistantEvent) => {
@@ -203,6 +225,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   resumeBatcher.flushNow();
                   const generated = event.message ? parseScreens(event.message.content) : [];
                   const shell = event.message ? parseShell(event.message.content) : null;
+                  resumedScreens = generated;
+                  resumedShell = shell;
                   const holdForVerify = Boolean((generated.length > 0 || shell) && get().project);
                   if (holdForVerify) {
                     resumedShouldHold = true;
@@ -242,7 +266,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 ...(resumedDoneSpec ? { spec: resumedDoneSpec } : {}),
               }));
             };
-            if (applied.error) {
+            if (applied.requiresApproval && applied.candidateHash && get().project) {
+              commitResumedDone();
+              set({ pendingApproval: toPendingApproval(resumedScreens, get().project!, resumedShell, applied), error: null });
+            } else if (applied.error) {
               commitResumedDone();
               set({ error: `Failed to save screens to project: ${applied.error}` });
             } else if (applied.projectId) {
@@ -298,7 +325,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 Boolean(shell && !bound.uiuxShell?.trim());
               if (missing) {
                 const applied = await applyGeneratedScreens(generated, project, shell);
-                if (applied.error) set({ error: `Failed to save screens to project: ${applied.error}` });
+                if (applied.requiresApproval && applied.candidateHash) {
+                  set({ pendingApproval: toPendingApproval(generated, project, shell, applied), error: null });
+                } else if (applied.error) {
+                  set({ error: `Failed to save screens to project: ${applied.error}` });
+                }
               }
             }
           }
@@ -385,7 +416,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               ? "Researching & thinking..."
               : "Thinking...";
         set({ draft: "", activity: initialActivity, activitySteps: [initialActivity], thinking: "" });
-        let pendingApply: Promise<{ projectId: string | null; error?: string; problems?: string[] }> = Promise.resolve({ projectId: null });
+        let pendingApply: ReturnType<typeof applyGeneratedScreens> = Promise.resolve({ projectId: null });
         let finalContent = "";
         let doneMessage: AssistantMessage | null = null;
         let doneSpec: Spec | undefined;
@@ -454,6 +485,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             .map((s) => s.trim().slice(0, 1800))
             .filter(Boolean)
             .slice(0, 30);
+          let lastGeneratedScreens: ReturnType<typeof parseScreens> = [];
+          let lastGeneratedShell: string | null = null;
           await api.sendMessage(
             {
               ...(payload.content ? { content: payload.content } : {}),
@@ -491,6 +524,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 doneSpec = event.spec;
                 const generated = event.message ? parseScreens(finalContent) : [];
                 const shell = event.message ? parseShell(finalContent) : null;
+                lastGeneratedScreens = generated;
+                lastGeneratedShell = shell;
                 const modelErrors = event.message ? parseModelErrors(finalContent) : [];
                 const hasGenerated = generated.length > 0 || shell !== null;
                 const hasQuestionsOnly =
@@ -536,6 +571,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               ...(doneSpec ? { spec: doneSpec } : {}),
             }));
           };
+          if (applied.requiresApproval && applied.candidateHash && get().project) {
+            commitDoneMessage();
+            set({ pendingApproval: toPendingApproval(lastGeneratedScreens, get().project!, lastGeneratedShell, applied), error: null });
+            return;
+          }
           if (applied.error) {
             commitDoneMessage();
             set({ error: `Failed to save screens to project: ${applied.error}` });
@@ -642,6 +682,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         return;
       }
       const res = await applyGeneratedScreens(screens, target, uiuxShell);
+      if (res.requiresApproval && res.candidateHash) {
+        set({ pendingApproval: toPendingApproval(screens, target, uiuxShell, res), error: null });
+        return;
+      }
       if (res.error) set({ error: `Failed to save screens to project: ${res.error}` });
     },
 

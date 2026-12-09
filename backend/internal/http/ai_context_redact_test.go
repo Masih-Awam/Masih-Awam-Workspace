@@ -337,4 +337,48 @@ func TestDialectSQLAndURLSchemeCanaries(t *testing.T) {
 	if !strings.Contains(payload, "https://api.safe.test/v1/items") {
 		t.Fatalf("expected sanitized https URL without query to be preserved:\n%s", payload)
 	}
+
+	// MySQL/MariaDB double-quoted literals, backslash escapes, and # comments must be redacted;
+	// unknown dialects must omit raw SQL fail-closed.
+	mysqlCanary1 := "CANARY-MYSQL-DQ-101"
+	mysqlCanary2 := "CANARY-MYSQL-BSLASH-102"
+	mysqlCanary3 := "CANARY-MYSQL-HASH-103"
+	unknownCanary := "CANARY-UNKNOWN-DIALECT-104"
+
+	mysqlDoc, _ := json.Marshal(map[string]any{
+		"database": map[string]any{"engine": "mysql"},
+		"elements": []any{
+			map[string]any{
+				"id": "q-mysql", "kind": "sqlQuery", "name": "MySQLQuery",
+				"sql": `SELECT * FROM users WHERE secret = "prefix \"` + mysqlCanary1 + `\"" AND note = 'it\'s ` + mysqlCanary2 + `' # ` + mysqlCanary3,
+			},
+		},
+	})
+	unknownDoc, _ := json.Marshal(map[string]any{
+		"database": map[string]any{"engine": "oracle"},
+		"elements": []any{
+			map[string]any{
+				"id": "q-oracle", "kind": "sqlQuery", "name": "OracleQuery",
+				"sql": "SELECT q'[" + unknownCanary + "]' FROM dual",
+			},
+		},
+	})
+	seedProject(t, e, "be-mysql", "backend", string(mysqlDoc))
+	seedProject(t, e, "be-oracle", "backend", string(unknownDoc))
+
+	for _, pid := range []string{"be-mysql", "be-oracle"} {
+		r := e.apiCall("POST", "/api/ai/messages", `{"content":"Check","mode":"chat","project_id":"`+pid+`"}`, origin)
+		if r.StatusCode != 200 {
+			t.Fatalf("%s ai message: %d %s", pid, r.StatusCode, readBody(r))
+		}
+		f.mu.Lock()
+		rawOut, _ := json.Marshal(f.lastChat)
+		f.mu.Unlock()
+		outStr := string(rawOut)
+		for _, c := range []string{mysqlCanary1, mysqlCanary2, mysqlCanary3, unknownCanary} {
+			if strings.Contains(outStr, c) {
+				t.Fatalf("%s leaked canary %q:\n%s", pid, c, outStr)
+			}
+		}
+	}
 }

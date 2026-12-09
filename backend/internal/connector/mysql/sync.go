@@ -506,8 +506,23 @@ func (c *Connector) Sync(ctx context.Context, req projectdb.DataRequest) project
 	if changes == 0 {
 		return projectdb.DataResult{OK: true, Message: "Database is already up to date.", Statements: plan}
 	}
+	engine := strings.ToLower(strings.TrimSpace(req.Connection.Engine))
+	if engine == "" {
+		engine = "mysql"
+	}
+	actualFP := projectdb.ComputePlanFingerprint(engine, plan)
 	if req.DryRun {
-		return projectdb.DataResult{OK: true, Message: fmt.Sprintf("%d schema change%s planned.", changes, plural(changes)), Statements: plan}
+		return projectdb.DataResult{OK: true, PlanFingerprint: actualFP, Message: fmt.Sprintf("%d schema change%s planned.", changes, plural(changes)), Statements: plan}
+	}
+	if req.ExpectedPlanFingerprint != "" && actualFP != req.ExpectedPlanFingerprint {
+		return projectdb.DataResult{
+			OK:              false,
+			Applied:         false,
+			PlanMismatch:    true,
+			PlanFingerprint: actualFP,
+			Statements:      plan,
+			Message:         "Migration plan changed since preview; no DDL executed.",
+		}
 	}
 	if msg := runStatements(ctx, db, plan); msg != "" {
 		return projectdb.DataResult{Message: msg, Statements: plan}

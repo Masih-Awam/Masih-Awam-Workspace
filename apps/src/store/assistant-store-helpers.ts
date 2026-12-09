@@ -20,7 +20,12 @@ import { widgetsFromHtml } from "@/domain/html-to-widgets";
 import type { AssetElement, ScreenElement, TestSuiteElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { compileBackendModel, type BackendModelSpec } from "@/domain/backend-model";
-import { validateAiModelBeforeApply } from "@/domain/ai-model-guard";
+import {
+  computeCandidateHash,
+  detectCompiledSecurityDiff,
+  validateAiModelBeforeApply,
+  validateUiuxCandidate,
+} from "@/domain/ai-model-guard";
 import { runTestSuite, type TestSuiteResult } from "@/domain/test-runner";
 import { validateProject } from "@/domain/validate";
 import { useProjectsStore } from "@/store/projects-store";
@@ -163,6 +168,29 @@ export interface SelectedProject {
   kind?: string;
 }
 
+export interface PendingModelApproval {
+  screens: readonly ParsedScreen[];
+  project: SelectedProject;
+  uiuxShell: string | null;
+  securityDiff: string[];
+  candidateHash: string;
+}
+
+export function toPendingApproval(
+  screens: readonly ParsedScreen[],
+  project: SelectedProject,
+  uiuxShell: string | null | undefined,
+  res: { securityDiff?: string[]; candidateHash?: string },
+): PendingModelApproval {
+  return {
+    screens,
+    project,
+    uiuxShell: uiuxShell ?? null,
+    securityDiff: res.securityDiff ?? [],
+    candidateHash: res.candidateHash ?? "",
+  };
+}
+
 export interface AssistantState {
   status: AssistantStatus | null;
   conversations: Conversation[];
@@ -196,6 +224,10 @@ export interface AssistantState {
   composerInput: string;
   /** Last user message that failed before the server accepted the turn, for one-click retry. */
   lastFailedInput: string | null;
+  /** Pending security-sensitive model candidate awaiting explicit user confirmation. */
+  pendingApproval: PendingModelApproval | null;
+  approvePendingModel: () => Promise<void>;
+  rejectPendingModel: () => void;
   loadStatus: () => Promise<void>;
   loadConversations: () => Promise<void>;
   open: (conversation: Conversation) => Promise<void>;
@@ -330,42 +362,63 @@ export async function applyGeneratedScreens(
   screens: readonly ParsedScreen[],
   currentProject: SelectedProject | null,
   uiuxShell?: string | null,
-  options?: { approveSecurityDiff?: boolean },
+  options?: { approveSecurityDiff?: boolean; expectedCandidateHash?: string },
 ): Promise<{
   projectId: string | null;
   error?: string;
   problems?: string[];
   requiresApproval?: boolean;
   securityDiff?: string[];
+  candidateHash?: string;
 }> {
   if ((screens.length === 0 && !uiuxShell?.trim()) || !currentProject) return { projectId: null };
   let problems: string[] = [];
   const store = useProjectsStore.getState();
   if (store.projects.length === 0) await store.load();
-  const bound = useProjectsStore.getState().projects.find((p) => p.id === currentProject.id);
+  const allProjects = useProjectsStore.getState().projects;
+  const bound = allProjects.find((p) => p.id === currentProject.id);
   // Fail-closed: AI can never create projects, and writes models/screens only into UI/UX, Frontend, and Backend projects.
   if (!bound || (bound.kind !== "uiux" && bound.kind !== "frontend" && bound.kind !== "backend")) return { projectId: null };
+  const candidateHash = computeCandidateHash({ kind: bound.kind, targetId: bound.id, screens, uiuxShell: uiuxShell ?? null });
+  if (options?.expectedCandidateHash && options.expectedCandidateHash !== candidateHash) {
+    return { projectId: null, error: "Staged candidate changed; explicit approval was invalidated." };
+  }
+
   if (bound.kind === "uiux") {
+    const uiuxCheck = validateUiuxCandidate(screens, uiuxShell);
+    if (!uiuxCheck.ok) return { projectId: null, error: uiuxCheck.error ?? "UI/UX candidate failed validation." };
     useProjectsStore.getState().upsertUiuxScreens(bound.id, screens, uiuxShell);
   } else if (bound.kind === "backend") {
     const entry = screens.find((s) => s.model);
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
     const guard = validateAiModelBeforeApply("backend", { id: bound.id, kind: bound.kind, existingProject: bound }, entry.model);
     if (!guard.ok) return { projectId: null, error: guard.error ?? "AI backend model failed validation." };
-    if (guard.requiresApproval && !options?.approveSecurityDiff) {
-      return {
-        projectId: null,
-        requiresApproval: true,
-        securityDiff: guard.securityDiff,
-        error: `Security-sensitive model changes require explicit approval: ${(guard.securityDiff ?? []).join("; ")}`,
-      };
-    }
     const staged = compileBackendModel(entry.model as unknown as BackendModelSpec, bound);
     if (staged.problems.length > 0) {
       return {
         projectId: null,
         problems: staged.problems,
         error: `Staged backend model failed reference validation: ${staged.problems[0]}`,
+      };
+    }
+    const compiledDiff = detectCompiledSecurityDiff(bound, staged.elements);
+    const mergedDiff = [...new Set([...(guard.securityDiff ?? []), ...compiledDiff])];
+    if (mergedDiff.length > 0 && !options?.approveSecurityDiff) {
+      return {
+        projectId: null,
+        requiresApproval: true,
+        securityDiff: mergedDiff,
+        candidateHash,
+        error: `Security-sensitive model changes require explicit approval: ${mergedDiff.join("; ")}`,
+      };
+    }
+    const candidateProject: Project = { ...bound, elements: [...bound.elements, ...staged.elements], folders: staged.folders };
+    const validationErrors = validateProject(candidateProject, allProjects).filter((i) => i.severity === "error");
+    if (validationErrors.length > 0) {
+      return {
+        projectId: null,
+        problems: validationErrors.map((i) => i.message),
+        error: `Staged backend candidate failed project validation: ${validationErrors[0]!.message}`,
       };
     }
     problems = useProjectsStore.getState().applyBackendModel(bound.id, entry.model as unknown as BackendModelSpec);
@@ -379,11 +432,11 @@ export async function applyGeneratedScreens(
         projectId: null,
         requiresApproval: true,
         securityDiff: guard.securityDiff,
+        candidateHash,
         error: `Security-sensitive model changes require explicit approval: ${(guard.securityDiff ?? []).join("; ")}`,
       };
     }
     // A screen that says which prototype screen it is gets that screen translated as it is, by code, not rewritten by the model.
-    const allProjects = useProjectsStore.getState().projects;
     const prototypes = (bound.uiuxImports ?? [])
       .map((link) => allProjects.find((p) => p.id === link.projectId))
       .flatMap((p) =>

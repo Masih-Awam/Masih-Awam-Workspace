@@ -92,6 +92,23 @@ func emitSuiteTestFile(
 			addImport(l.jsPath(l.workflowEnginePath()), "InMemoryWorkflowQueue")
 			addImport(l.jsPath(l.workflowEnginePath()), "WorkflowEngine")
 			addImport(l.jsPath(l.workflowPath(proj, fl)), "start"+ir.ToPascal(fl.Name))
+		case "handler":
+			if len(h.Ops) > 0 {
+				targetOp := h.Ops[0]
+				if op.ID != "" {
+					targetOp = op
+				}
+				if sa, okSA := serverActionsByID[targetOp.ActionID]; okSA {
+					needCtx = true
+					addImport(l.jsPath(l.logicActionPath(proj, sa)), ir.ToCamel(sa.Name))
+				}
+				if !targetOp.AllowAnonymous && h.AuthActionID != "" {
+					if authSA, okAuth := serverActionsByID[h.AuthActionID]; okAuth {
+						needCtx = true
+						addImport(l.jsPath(l.logicActionPath(proj, authSA)), ir.ToCamel(authSA.Name))
+					}
+				}
+			}
 		}
 	}
 
@@ -278,11 +295,51 @@ func emitSuiteTestFile(
 			if op.ID != "" {
 				targetOp = op
 			}
-			b.WriteString(fmt.Sprintf(`  it(%q, async () => {
-    expect(%q.length).toBeGreaterThan(0);
-    expect(%q).toMatch(/^(GET|POST|PUT|PATCH|DELETE)$/);
+			sa, okSA := serverActionsByID[targetOp.ActionID]
+			if !okSA {
+				b.WriteString(fmt.Sprintf(`  it(%q, () => {
+    expect.fail(%q);
+  });
+`, caseTitle, "Handler "+h.Name+" operation "+targetOp.Name+" has no bound action"))
+				continue
+			}
+			fn := ir.ToCamel(sa.Name)
+			ctxBlock := buildCaseContextTSForSuite(proj, suite, tc)
+			authCall := ""
+			if !targetOp.AllowAnonymous && h.AuthActionID != "" {
+				if authSA, okAuth := serverActionsByID[h.AuthActionID]; okAuth {
+					authFn := ir.ToCamel(authSA.Name)
+					authJSON := "{}"
+					if len(tc.AuthInputs) > 0 {
+						if raw, err := json.Marshal(tc.AuthInputs); err == nil {
+							authJSON = string(raw)
+						}
+					}
+					authCall = fmt.Sprintf("      await %s(%s as unknown as Parameters<typeof %s>[0], ctx);\n", authFn, authJSON, authFn)
+				}
+			}
+			if tcExpectsError(tc) {
+				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+%s    const input = %s as unknown as Parameters<typeof %s>[0];
+    let caught: unknown;
+    try {
+%s      await %s(input, ctx);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(Error);
 %s  });
-`, caseTitle, h.BasePath, targetOp.Method, buildSuccessAssertionsTS(tc)))
+`, caseTitle, ctxBlock, inputJSON, fn, authCall, fn, buildErrorAssertionsTS(tc)))
+			} else {
+				authDirect := strings.ReplaceAll(authCall, "      await ", "    await ")
+				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
+%s    const input = %s as unknown as Parameters<typeof %s>[0];
+%s    const actionRes = await %s(input, ctx);
+    const result = actionRes as unknown as Record<string, unknown>;
+    expect(result).toBeDefined();
+%s  });
+`, caseTitle, ctxBlock, inputJSON, fn, authDirect, fn, buildSuccessAssertionsTS(tc)))
+			}
 		}
 	}
 	b.WriteString("});\n")
@@ -299,7 +356,7 @@ func buildErrorAssertionsTS(tc ir.IRTestCase) string {
 			}
 		case "httpStatus":
 			if code, err := strconv.Atoi(strings.TrimSpace(a.Expected)); err == nil && code >= 400 {
-				b.WriteString(fmt.Sprintf("    expect((caught as { status?: number })?.status ?? 500).toBe(%d);\n", code))
+				b.WriteString(fmt.Sprintf("    expect((caught as { status?: number })?.status).toBe(%d);\n", code))
 			}
 		}
 	}
@@ -312,7 +369,7 @@ func buildSuccessAssertionsTS(tc ir.IRTestCase) string {
 		switch a.Kind {
 		case "httpStatus":
 			if code, err := strconv.Atoi(strings.TrimSpace(a.Expected)); err == nil && code < 400 {
-				b.WriteString(fmt.Sprintf("    expect(((result as unknown as Record<string, unknown>)?.status as number | undefined) ?? 200).toBe(%d);\n", code))
+				b.WriteString(fmt.Sprintf("    expect((result as unknown as Record<string, unknown>)?.status).toBe(%d);\n", code))
 			}
 		case "equals", "outputEquals", "outputField":
 			targetExpr := "result"
