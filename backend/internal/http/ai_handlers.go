@@ -570,6 +570,7 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
+		s.attachRetainedSymbols(c.UserContext(), user.ID, project, snapshot)
 		// The screens go with every message (always current); project binds new conversations,
 		// and planner/chat mode can be toggled per-turn (except internal build/fix actions).
 		out["snapshot"] = snapshot

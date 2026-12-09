@@ -63,18 +63,25 @@ type CatalogService struct {
 
 // FrontendCapabilityCatalog is the versioned v2 authoritative capability metadata for a Workspace project.
 type FrontendCapabilityCatalog struct {
-	SchemaVersion      string             `json:"schemaVersion"`
-	ProjectID          string             `json:"projectId,omitempty"`
-	Components         []CatalogComponent `json:"components"`
-	Actions            []CatalogAction    `json:"actions,omitempty"`
-	Blocks             []CatalogBlock     `json:"blocks,omitempty"`
-	ActionSteps        []string           `json:"actionSteps"`
-	LifecycleEvents    []string           `json:"lifecycleEvents"`
-	VariableKinds      []string           `json:"variableKinds"`
-	MotionCapabilities []string           `json:"motionCapabilities"`
-	Services           []CatalogService   `json:"services,omitempty"`
-	SupportedStacks    []string           `json:"supportedStacks"`
-	Limitations        []string           `json:"limitations"`
+	SchemaVersion string             `json:"schemaVersion"`
+	ProjectID     string             `json:"projectId,omitempty"`
+	Components    []CatalogComponent `json:"components"`
+	Actions       []CatalogAction    `json:"actions,omitempty"`
+	Blocks        []CatalogBlock     `json:"blocks,omitempty"`
+	// ExistingVariables are the client/session variables of the SAVED project (an empty list means none, not unknown).
+	ExistingVariables []string `json:"existingVariables"`
+	// Retained* are the names declared by the candidate Workspace retains but has NOT saved: a scoped fix may rely on
+	// them, they are never part of the saved project.
+	RetainedVariables  []string         `json:"retainedVariables,omitempty"`
+	RetainedActions    []string         `json:"retainedActions,omitempty"`
+	RetainedBlocks     []string         `json:"retainedBlocks,omitempty"`
+	ActionSteps        []string         `json:"actionSteps"`
+	LifecycleEvents    []string         `json:"lifecycleEvents"`
+	VariableKinds      []string         `json:"variableKinds"`
+	MotionCapabilities []string         `json:"motionCapabilities"`
+	Services           []CatalogService `json:"services,omitempty"`
+	SupportedStacks    []string         `json:"supportedStacks"`
+	Limitations        []string         `json:"limitations"`
 }
 
 var defaultActionSteps = []string{
@@ -116,6 +123,7 @@ func BuildFrontendCapabilityCatalog(rawData string, projectID ...string) *Fronte
 		SchemaVersion:      "2.0",
 		ProjectID:          pid,
 		Components:         []CatalogComponent{},
+		ExistingVariables:  []string{},
 		ActionSteps:        append([]string(nil), defaultActionSteps...),
 		LifecycleEvents:    append([]string(nil), defaultLifecycleEvents...),
 		VariableKinds:      []string{"client", "session"},
@@ -212,6 +220,10 @@ func BuildFrontendCapabilityCatalog(rawData string, projectID ...string) *Fronte
 				Props:            propNames,
 				SupportsChildren: holderWidgets[el.Widget],
 			})
+		case "clientVariable", "sessionVariable":
+			if n := strings.TrimSpace(el.Name); n != "" {
+				cat.ExistingVariables = append(cat.ExistingVariables, n)
+			}
 		case "clientAction":
 			scope := "shared"
 			if el.OwnerID != "" {

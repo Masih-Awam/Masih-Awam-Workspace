@@ -113,3 +113,80 @@ func TestRelayedStreamWithoutTerminalEventEndsWithTypedErrorAndTraceID(t *testin
 		t.Fatalf("an interrupted stream must never look completed: %q", body)
 	}
 }
+
+func TestSnapshotCatalogReportsSavedAndRetainedSymbols(t *testing.T) {
+	f := newFakeNexus(t)
+	client := nexus.New(nexus.Config{
+		PublicURL:    f.srv.URL,
+		ClientID:     "workspace",
+		ClientSecret: nexusSecret,
+		RedirectURI:  issuer + "/api/ai/callback",
+	})
+	e := newEnv(t, httpapi.Options{Nexus: client, NexusSecret: nexusSecret})
+	e.signedIn()
+	if r := connect(t, e, f, "/projects/proj-sym"); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("connect failed: %d", r.StatusCode)
+	}
+	if err := e.repo.CreateProject(context.Background(), &domain.Project{
+		ID: "proj-sym", Name: "Stock", Kind: "frontend", StackID: "react",
+		Data: `{"elements":[{"id":"v1","kind":"clientVariable","name":"Items"},{"id":"s1","kind":"sessionVariable","name":"Role"},{"id":"sc1","kind":"screen","name":"Home","route":"/","widgets":[]}]}`,
+	}); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	catalog := func() map[string]any {
+		r := e.apiCall("POST", "/api/ai/messages",
+			`{"action":"fix_validation","validation_issues":["x"],"project_id":"proj-sym","conversation_id":"11111111-1111-4111-8111-111111111111"}`,
+			map[string]string{"Origin": issuer})
+		readBody(r)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		snap, _ := f.lastChat["snapshot"].(map[string]any)
+		cat, _ := snap["catalog"].(map[string]any)
+		return cat
+	}
+	strs := func(v any) []string {
+		var out []string
+		for _, x := range v.([]any) {
+			out = append(out, x.(string))
+		}
+		return out
+	}
+
+	cat := catalog()
+	if got := strs(cat["existingVariables"]); len(got) != 2 || got[0] != "Items" || got[1] != "Role" {
+		t.Fatalf("saved variables must be reported, got %v", got)
+	}
+	if _, has := cat["retainedVariables"]; has {
+		t.Fatalf("no candidate is retained, so nothing may be reported as retained: %v", cat["retainedVariables"])
+	}
+
+	// A retained, current candidate: only its declared NAMES are attached, never its payload.
+	put := `{"status":"rejected","payload":"{\"variables\":[{\"name\":\"SelectedSession\"}],\"actions\":[{\"name\":\"OpenSession\"}],\"blocks\":[{\"name\":\"TopBar\"}]}","diagnostics":["d"]}`
+	if r := e.apiCall("PUT", "/api/projects/proj-sym/assistant-candidate", put, map[string]string{"Origin": issuer}); r.StatusCode != 200 {
+		t.Fatalf("retain candidate: %d", r.StatusCode)
+	}
+	cat = catalog()
+	if got := strs(cat["retainedVariables"]); len(got) != 1 || got[0] != "SelectedSession" {
+		t.Fatalf("retained variables: %v", got)
+	}
+	if got := strs(cat["retainedActions"]); len(got) != 1 || got[0] != "OpenSession" {
+		t.Fatalf("retained actions: %v", got)
+	}
+	if got := strs(cat["retainedBlocks"]); len(got) != 1 || got[0] != "TopBar" {
+		t.Fatalf("retained blocks: %v", got)
+	}
+	if got := strs(cat["existingVariables"]); len(got) != 2 {
+		t.Fatalf("retained names must never leak into the saved list: %v", got)
+	}
+
+	// The saved project changes: the candidate is stale, so nothing is attached.
+	if err := e.repo.SaveProject(context.Background(), &domain.Project{
+		ID: "proj-sym", Name: "Stock", Kind: "frontend", StackID: "react",
+		Data: `{"elements":[{"id":"v1","kind":"clientVariable","name":"Items"}]}`,
+	}); err != nil {
+		t.Fatalf("save project: %v", err)
+	}
+	if _, has := catalog()["retainedVariables"]; has {
+		t.Fatal("a stale candidate must not be attached")
+	}
+}

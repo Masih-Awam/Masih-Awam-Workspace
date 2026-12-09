@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
@@ -154,4 +155,47 @@ func (s *server) deleteCandidate(c *fiber.Ctx) error {
 		return err
 	}
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// retainedSymbols returns the variable, action and block names a retained candidate payload declares.
+func retainedSymbols(payload string) (variables, actions, blocks []string) {
+	var doc struct {
+		Variables []struct {
+			Name string `json:"name"`
+		} `json:"variables"`
+		Actions []struct {
+			Name string `json:"name"`
+		} `json:"actions"`
+		Blocks []struct {
+			Name string `json:"name"`
+		} `json:"blocks"`
+	}
+	if err := json.Unmarshal([]byte(payload), &doc); err != nil {
+		return nil, nil, nil
+	}
+	names := func(in []struct {
+		Name string `json:"name"`
+	}) []string {
+		var out []string
+		for _, e := range in {
+			if n := strings.TrimSpace(e.Name); n != "" {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	return names(doc.Variables), names(doc.Actions), names(doc.Blocks)
+}
+
+// attachRetainedSymbols tells the execution service which names the retained, current (non-stale) candidate declares,
+// so a scoped fix that relies on them is not rejected for "undeclared" symbols. Only names are sent, never the payload.
+func (s *server) attachRetainedSymbols(ctx context.Context, accountID string, p *domain.Project, snap *projectSnapshot) {
+	if s.opt.Candidates == nil || snap == nil || snap.Catalog == nil || p == nil {
+		return
+	}
+	cand, err := s.opt.Candidates.LatestAssistantCandidate(ctx, accountID, p.ID)
+	if err != nil || cand == nil || cand.BaseRevision != projectRevision(p.Data) {
+		return
+	}
+	snap.Catalog.RetainedVariables, snap.Catalog.RetainedActions, snap.Catalog.RetainedBlocks = retainedSymbols(cand.Payload)
 }
