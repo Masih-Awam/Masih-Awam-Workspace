@@ -62,6 +62,9 @@ export function Chat({
   const setInput = useAssistantStore((s) => s.setComposerInput);
   const lastFailedInput = useAssistantStore((s) => s.lastFailedInput);
   const retryLastFailed = useAssistantStore((s) => s.retryLastFailed);
+  const pendingApproval = useAssistantStore((s) => s.pendingApproval);
+  const approvePendingModel = useAssistantStore((s) => s.approvePendingModel);
+  const rejectPendingModel = useAssistantStore((s) => s.rejectPendingModel);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -266,6 +269,37 @@ export function Chat({
               />
             );
           })()}
+          {pendingApproval && (
+            <InlineNotice
+              tone="warning"
+              title="Security-sensitive model changes require approval"
+              reason={pendingApproval.securityDiff.join("; ")}
+              actions={
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="default"
+                    className="h-6 px-2 text-[11px]"
+                    disabled={sending}
+                    onClick={() => void approvePendingModel()}
+                  >
+                    Approve &amp; Apply
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-[11px] text-muted-foreground"
+                    disabled={sending}
+                    onClick={rejectPendingModel}
+                  >
+                    Reject
+                  </Button>
+                </>
+              }
+            />
+          )}
         </div>
       </div>
       {showJump && (

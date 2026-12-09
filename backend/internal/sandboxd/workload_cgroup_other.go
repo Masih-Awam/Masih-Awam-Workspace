@@ -17,4 +17,4 @@ func (c *workloadCgroup) attachPreExec(_ *exec.Cmd) {}
 
 func (c *workloadCgroup) closeFD() {}
 
-func (c *workloadCgroup) killAndWait(_ time.Duration) {}
+func (c *workloadCgroup) killAndWait(_ time.Duration) error { return nil }

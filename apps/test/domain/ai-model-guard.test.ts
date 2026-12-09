@@ -190,10 +190,12 @@ describe("validateAiModelBeforeApply (OWASP LLM05)", () => {
 
     const compiledModified = [
       { id: "sa-auth-new", kind: "serverAction", name: "RequireJwt", nodes: [{ id: "n1", type: "end" }], edges: [] },
+      { id: "svc-1", kind: "exposedService", name: "Orders", auth: { type: "jwt", authActionId: "sa-other" }, operations: [] },
     ] as unknown as ModelElement[];
 
     const diff = detectCompiledSecurityDiff(existing, compiledModified);
     expect(diff.some((d) => d.includes("RequireJwt"))).toBe(true);
+    expect(diff.some((d) => d.includes("authActionId"))).toBe(true);
 
     expect(validateUiuxCandidate([], null).ok).toBe(false);
     expect(validateUiuxCandidate([{ name: "Home", route: "/" }], "<div>{{content}}</div>").ok).toBe(true);

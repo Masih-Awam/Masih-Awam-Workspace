@@ -92,8 +92,12 @@ export function detectCompiledSecurityDiff(
       if (el.auth?.authActionId) prevAuthActionIds.add(el.auth.authActionId);
       const prev = prevServices.get(el.name.toLowerCase());
       const nextAuth = el.auth?.type ?? "none";
+      const nextAuthActionId = el.auth?.authActionId ?? "";
       if (prev && prev.authType !== "none" && nextAuth === "none") {
         diffs.push(`Compiled service "${el.name}" weakens auth from "${prev.authType}" to "none".`);
+      }
+      if (prev && prev.authActionId && prev.authActionId !== nextAuthActionId) {
+        diffs.push(`Compiled service "${el.name}" changed authActionId from "${prev.authActionId}" to "${nextAuthActionId || "none"}".`);
       }
       for (const op of el.operations ?? []) {
         if (!op.allowAnonymous) continue;

@@ -34,14 +34,17 @@ func emitSuiteTestFile(
 			return "workflow", wf, ir.IRHandler{}, ir.IRHandlerOp{}, true
 		}
 		if h, ok := handlersByID[targetID]; ok {
+			var matchedOp ir.IRHandlerOp
 			for _, candidate := range h.Ops {
 				if suite.OperationID == "" || candidate.ID == suite.OperationID {
-					if sa, ok := serverActionsByID[candidate.ActionID]; ok {
-						return "serverAction", sa, h, candidate, true
-					}
+					matchedOp = candidate
+					break
 				}
 			}
-			return "handler", ir.IRFlow{}, h, ir.IRHandlerOp{}, true
+			if matchedOp.ID == "" && len(h.Ops) > 0 {
+				matchedOp = h.Ops[0]
+			}
+			return "handler", ir.IRFlow{}, h, matchedOp, true
 		}
 		return "", ir.IRFlow{}, ir.IRHandler{}, ir.IRHandlerOp{}, false
 	}
@@ -94,20 +97,7 @@ func emitSuiteTestFile(
 			addImport(l.jsPath(l.workflowPath(proj, fl)), "start"+ir.ToPascal(fl.Name))
 		case "handler":
 			if len(h.Ops) > 0 {
-				targetOp := h.Ops[0]
-				if op.ID != "" {
-					targetOp = op
-				}
-				if sa, okSA := serverActionsByID[targetOp.ActionID]; okSA {
-					needCtx = true
-					addImport(l.jsPath(l.logicActionPath(proj, sa)), ir.ToCamel(sa.Name))
-				}
-				if !targetOp.AllowAnonymous && h.AuthActionID != "" {
-					if authSA, okAuth := serverActionsByID[h.AuthActionID]; okAuth {
-						needCtx = true
-						addImport(l.jsPath(l.logicActionPath(proj, authSA)), ir.ToCamel(authSA.Name))
-					}
-				}
+				addImport("src/handlers/index.js", handlerImportSymbol(proj))
 			}
 		}
 	}
@@ -295,50 +285,25 @@ func emitSuiteTestFile(
 			if op.ID != "" {
 				targetOp = op
 			}
-			sa, okSA := serverActionsByID[targetOp.ActionID]
-			if !okSA {
+			if _, okSA := serverActionsByID[targetOp.ActionID]; !okSA {
 				b.WriteString(fmt.Sprintf(`  it(%q, () => {
     expect.fail(%q);
   });
 `, caseTitle, "Handler "+h.Name+" operation "+targetOp.Name+" has no bound action"))
 				continue
 			}
-			fn := ir.ToCamel(sa.Name)
-			ctxBlock := buildCaseContextTSForSuite(proj, suite, tc)
-			authCall := ""
-			if !targetOp.AllowAnonymous && h.AuthActionID != "" {
-				if authSA, okAuth := serverActionsByID[h.AuthActionID]; okAuth {
-					authFn := ir.ToCamel(authSA.Name)
-					authJSON := "{}"
-					if len(tc.AuthInputs) > 0 {
-						if raw, err := json.Marshal(tc.AuthInputs); err == nil {
-							authJSON = string(raw)
-						}
-					}
-					authCall = fmt.Sprintf("      await %s(%s as unknown as Parameters<typeof %s>[0], ctx);\n", authFn, authJSON, authFn)
-				}
-			}
+			dispatchTS := buildHandlerDispatchTS(proj, h, targetOp, tc, inputJSON)
 			if tcExpectsError(tc) {
 				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
-%s    const input = %s as unknown as Parameters<typeof %s>[0];
-    let caught: unknown;
-    try {
-%s      await %s(input, ctx);
-    } catch (err) {
-      caught = err;
-    }
-    expect(caught).toBeInstanceOf(Error);
+%s    expect(response.status).toBeGreaterThanOrEqual(400);
 %s  });
-`, caseTitle, ctxBlock, inputJSON, fn, authCall, fn, buildErrorAssertionsTS(tc)))
+`, caseTitle, dispatchTS, buildHandlerErrorAssertionsTS(tc)))
 			} else {
-				authDirect := strings.ReplaceAll(authCall, "      await ", "    await ")
 				b.WriteString(fmt.Sprintf(`  it(%q, async () => {
-%s    const input = %s as unknown as Parameters<typeof %s>[0];
-%s    const actionRes = await %s(input, ctx);
-    const result = actionRes as unknown as Record<string, unknown>;
-    expect(result).toBeDefined();
+%s    const result = (response.body ?? {}) as Record<string, unknown>;
+    expect(response.status).toBeLessThan(400);
 %s  });
-`, caseTitle, ctxBlock, inputJSON, fn, authDirect, fn, buildSuccessAssertionsTS(tc)))
+`, caseTitle, dispatchTS, buildHandlerSuccessAssertionsTS(tc)))
 			}
 		}
 	}
@@ -495,4 +460,191 @@ func buildCaseContextTSForSuite(proj ir.IRProject, suite ir.IRTestSuite, tc ir.I
 		return "    const ctx: ActionExecutionContext = {};\n"
 	}
 	return fmt.Sprintf("    const ctx: ActionExecutionContext = { %s };\n", strings.Join(parts, ", "))
+}
+
+func handlerImportSymbol(proj ir.IRProject) string {
+	switch strings.ToLower(proj.FrameworkID) {
+	case "fastify":
+		return "registerRoutes"
+	case "nestjs":
+		return "AppController"
+	case "hapi":
+		return "registerHapiRoutes"
+	default:
+		return "createApiRouter"
+	}
+}
+
+func nestOpMethodName(proj ir.IRProject, targetHandler ir.IRHandler, targetOp ir.IRHandlerOp) string {
+	opIdx := 0
+	for _, h := range proj.Handlers {
+		for _, op := range h.Ops {
+			if _, ok := proj.FindServerAction(op.ActionID); !ok {
+				continue
+			}
+			opIdx++
+			if h.ID == targetHandler.ID && op.ID == targetOp.ID {
+				return fmt.Sprintf("handle%s%d", ir.ToPascal(op.Name), opIdx)
+			}
+		}
+	}
+	return fmt.Sprintf("handle%s1", ir.ToPascal(targetOp.Name))
+}
+
+func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp, tc ir.IRTestCase, inputJSON string) string {
+	method := strings.ToUpper(op.Method)
+	if method == "" {
+		method = "GET"
+	}
+	fullPath := expressStylePath(normalizeHandlerPath(h.BasePath, op.Path))
+	rolesVal := ""
+	if tc.RoleID != "" {
+		rolesVal = proj.RoleNameByID(tc.RoleID)
+	} else if !tcExpectsError(tc) && len(proj.Roles) > 0 {
+		rolesVal = proj.Roles[0]
+	}
+	authHeader := ""
+	if tok, ok := tc.AuthInputs["token"].(string); ok && tok != "" {
+		authHeader = "Bearer " + tok
+	} else if !op.AllowAnonymous && h.AuthActionID != "" && !tcExpectsError(tc) {
+		authHeader = "Bearer test-token"
+	}
+
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf(`    const reqPayload = %s as Record<string, unknown>;
+    const reqHeaders: Record<string, string> = { "x-roles": %q, authorization: %q };
+    const response: { status: number; body: unknown } = { status: 200, body: undefined };
+`, inputJSON, rolesVal, authHeader))
+
+	switch strings.ToLower(proj.FrameworkID) {
+	case "fastify":
+		b.WriteString(fmt.Sprintf(`    const routes: Array<{ method: string; path: string; handler: (req: unknown, reply: unknown) => Promise<unknown> }> = [];
+    const register = (m: string) => (path: string, handler: (req: unknown, reply: unknown) => Promise<unknown>) => routes.push({ method: m, path, handler });
+    await registerRoutes({ get: register("GET"), post: register("POST"), put: register("PUT"), patch: register("PATCH"), delete: register("DELETE") } as never);
+    const matched = routes.find((r) => r.method === %q && r.path === %q);
+    expect(matched, %q).toBeDefined();
+    const reply = {
+      status(code: number) { response.status = code; return this; },
+      send(payload: unknown) { response.body = payload; return this; },
+    };
+    try {
+      const out = await matched!.handler({ headers: reqHeaders, body: reqPayload, query: reqPayload, params: reqPayload }, reply);
+      if (response.body === undefined && out !== undefined && out !== reply) response.body = out;
+    } catch (err) {
+      const e = err as { statusCode?: number; status?: number; message?: string };
+      response.status = e?.statusCode ?? e?.status ?? 500;
+      response.body = { error: e?.message ?? String(err) };
+    }
+`, method, fullPath, "Generated Fastify route "+method+" "+fullPath))
+	case "hapi":
+		hapiPath := normalizeHandlerPath(h.BasePath, op.Path)
+		b.WriteString(fmt.Sprintf(`    const routes: Array<{ method: string; path: string; handler: (req: unknown, h: unknown) => Promise<unknown> }> = [];
+    registerHapiRoutes({ route: (r: { method: string; path: string; handler: (req: unknown, h: unknown) => Promise<unknown> }) => routes.push(r) } as never);
+    const matched = routes.find((r) => r.method.toUpperCase() === %q && r.path === %q);
+    expect(matched, %q).toBeDefined();
+    const hKit = { response: (val: unknown) => ({ code: (c: number) => { response.status = c; response.body = val; return val; } }) };
+    try {
+      const out = await matched!.handler({ headers: reqHeaders, payload: reqPayload, query: reqPayload, params: reqPayload }, hKit);
+      if (response.body === undefined) response.body = out;
+    } catch (err) {
+      const e = err as { statusCode?: number; status?: number; message?: string };
+      response.status = e?.statusCode ?? e?.status ?? 500;
+      response.body = { error: e?.message ?? String(err) };
+    }
+`, method, hapiPath, "Generated Hapi route "+method+" "+hapiPath))
+	case "nestjs":
+		methodName := nestOpMethodName(proj, h, op)
+		authArg := ""
+		if !op.AllowAnonymous && h.AuthActionID != "" {
+			authArg = `, reqHeaders.authorization`
+		}
+		b.WriteString(fmt.Sprintf(`    const ctrl = new AppController();
+    try {
+      response.body = await (ctrl as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[%q](reqPayload, reqPayload, reqPayload, reqHeaders["x-roles"]%s);
+    } catch (err) {
+      const e = err as { statusCode?: number; status?: number; message?: string };
+      response.status = e?.statusCode ?? e?.status ?? 500;
+      response.body = { error: e?.message ?? String(err) };
+    }
+`, methodName, authArg))
+	default:
+		b.WriteString(fmt.Sprintf(`    const router = createApiRouter() as unknown as {
+      (req: unknown, res: unknown, next: (err?: unknown) => void): void;
+      _routes?: Array<{ method: string; path: string; h: (req: unknown, res: unknown, next: (err?: unknown) => void) => Promise<void> | void }>;
+    };
+    const req = { method: %q, url: %q, path: %q, headers: reqHeaders, body: reqPayload, query: reqPayload, params: reqPayload };
+    const res = {
+      status(code: number) { response.status = code; return this; },
+      json(payload: unknown) { response.body = payload; return this; },
+      send(payload: unknown) { response.body = payload; return this; },
+    };
+    const onErr = (err?: unknown) => {
+      if (!err) return;
+      const e = err as { statusCode?: number; status?: number; message?: string };
+      response.status = e?.statusCode ?? e?.status ?? 500;
+      response.body = { error: e?.message ?? String(err) };
+    };
+    if (Array.isArray(router._routes)) {
+      const matched = router._routes.find((r) => r.method === %q && r.path === %q);
+      expect(matched, %q).toBeDefined();
+      await new Promise<void>((resolve) => {
+        Promise.resolve(matched!.h(req, res, (err) => { onErr(err); resolve(); })).then(() => resolve(), (err) => { onErr(err); resolve(); });
+      });
+    } else {
+      await new Promise<void>((resolve) => {
+        router(req, res, (err) => { onErr(err); resolve(); });
+      });
+    }
+`, method, fullPath, fullPath, method, fullPath, "Generated Express route "+method+" "+fullPath))
+	}
+	return b.String()
+}
+
+func buildHandlerErrorAssertionsTS(tc ir.IRTestCase) string {
+	var b strings.Builder
+	for _, a := range tc.Assertions {
+		switch a.Kind {
+		case "errorContains":
+			if strings.TrimSpace(a.Expected) != "" {
+				b.WriteString(fmt.Sprintf("    expect(String((response.body as { error?: string })?.error ?? JSON.stringify(response.body))).toContain(%q);\n", a.Expected))
+			}
+		case "httpStatus":
+			if code, err := strconv.Atoi(strings.TrimSpace(a.Expected)); err == nil {
+				b.WriteString(fmt.Sprintf("    expect(response.status).toBe(%d);\n", code))
+			}
+		}
+	}
+	return b.String()
+}
+
+func buildHandlerSuccessAssertionsTS(tc ir.IRTestCase) string {
+	var b strings.Builder
+	for _, a := range tc.Assertions {
+		switch a.Kind {
+		case "httpStatus":
+			if code, err := strconv.Atoi(strings.TrimSpace(a.Expected)); err == nil {
+				b.WriteString(fmt.Sprintf("    expect(response.status).toBe(%d);\n", code))
+			}
+		case "equals", "outputEquals", "outputField":
+			targetExpr := "result"
+			if strings.TrimSpace(a.Target) != "" {
+				targetExpr = fmt.Sprintf("result[%q]", a.Target)
+			}
+			switch strings.ToLower(strings.TrimSpace(a.Operator)) {
+			case "contains":
+				b.WriteString(fmt.Sprintf("    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected))
+			case "notempty", "not_empty":
+				b.WriteString(fmt.Sprintf("    expect(%s).toBeDefined();\n    expect(String(%s)).not.toBe(\"\");\n", targetExpr, targetExpr))
+			default:
+				b.WriteString(fmt.Sprintf("    expect(String(%s)).toBe(%q);\n", targetExpr, a.Expected))
+			}
+		case "contains":
+			targetExpr := "result"
+			if strings.TrimSpace(a.Target) != "" {
+				targetExpr = fmt.Sprintf("result[%q]", a.Target)
+			}
+			b.WriteString(fmt.Sprintf("    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected))
+		}
+	}
+	return b.String()
 }

@@ -100,6 +100,17 @@ interface ProjectsState {
   applyFrontendModel: (projectId: string, spec: ModelSpec, extras?: CompileExtras) => string[];
   /** Builds a Backend project's entities, structures, roles, actions, services and timers from an assistant's model; returns what it could not build. */
   applyBackendModel: (projectId: string, spec: BackendModelSpec) => string[];
+  /** Commits a pre-compiled and validated project candidate in one atomic store update without recompiling. */
+  commitCompiledProject: (
+    projectId: string,
+    compiled: {
+      elements: ModelElement[];
+      folders: ProjectFolder[];
+      fontStylesheets?: readonly string[];
+      prototypeCss?: string;
+      motionScript?: string;
+    },
+  ) => void;
   /** Remembers the Google Fonts stylesheets the project's classes name fonts from. */
   addFontStylesheets: (projectId: string, urls: readonly string[]) => void;
   /** Stores the linked UI/UX prototype's stylesheet CSS so generated React apps render 1:1. */
@@ -495,6 +506,20 @@ export const useProjectsStore = create<ProjectsState>()(
         const { elements, folders, problems } = compileBackendModel(spec, project);
         set((state) => edit(state, projectId, (p) => ({ ...p, elements, folders })));
         return problems;
+      },
+      commitCompiledProject: (projectId, compiled) => {
+        set((state) =>
+          edit(state, projectId, (p) => ({
+            ...p,
+            elements: compiled.elements,
+            folders: compiled.folders,
+            ...(compiled.fontStylesheets && compiled.fontStylesheets.length > 0
+              ? { fontStylesheets: [...new Set([...(p.fontStylesheets ?? []), ...compiled.fontStylesheets])].slice(0, 4) }
+              : {}),
+            ...(compiled.prototypeCss !== undefined ? { prototypeCss: compiled.prototypeCss || undefined } : {}),
+            ...(compiled.motionScript !== undefined ? { motionScript: compiled.motionScript || undefined } : {}),
+          })),
+        );
       },
       addFontStylesheets: (projectId, urls) => {
         if (urls.length === 0) return;

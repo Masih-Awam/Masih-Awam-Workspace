@@ -99,6 +99,7 @@ services:
 
   runner:
     <<: *hardening
+    cgroup: private
     # Runner daemon drops each project workload to an isolated unprivileged UID/GID (60000-60999)
     # with only SETUID/SETGID/CHOWN/FOWNER, while /run/runner/token is 0640 (65532:65532) so
     # workloads cannot read runner credentials or other projects' 0700 directories.
@@ -122,6 +123,8 @@ services:
       SANDBOX_TOKEN_FILE: /run/runner/token
       SANDBOX_TOOLCHAINS_DIR: /toolchains
       WORKLOAD_REQUIRE_UID_ISOLATION: "true"
+      WORKLOAD_REQUIRE_CGROUP_LIMITS: "true"
+      WORKLOAD_REQUIRE_NET_ISOLATION: "true"
       WORKLOAD_ISOLATE_BUILD_NETWORK: "true"
       # A published React app runs on a port of its own in this range, so it has its own origin.
       APP_PORT_MIN: ${APP_PORT_MIN:-9100}

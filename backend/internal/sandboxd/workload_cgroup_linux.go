@@ -22,18 +22,36 @@ type workloadCgroup struct {
 	fd   int
 }
 
+func ensurePrivateCgroupDelegation() {
+	if os.Geteuid() != 0 {
+		return
+	}
+	// Docker mounts /sys/fs/cgroup read-only even with cgroupns=private; remount rw inside our private namespace.
+	_ = syscall.Mount("", "/sys/fs/cgroup", "", syscall.MS_REMOUNT|syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "")
+	_ = os.MkdirAll("/sys/fs/cgroup/runner-self", 0o755)
+	_ = os.MkdirAll("/sys/fs/cgroup/mawam-workloads", 0o755)
+	if raw, err := os.ReadFile("/sys/fs/cgroup/cgroup.procs"); err == nil {
+		for _, pid := range strings.Fields(string(raw)) {
+			_ = os.WriteFile("/sys/fs/cgroup/runner-self/cgroup.procs", []byte(pid), 0o644)
+		}
+	}
+	_ = os.WriteFile("/sys/fs/cgroup/cgroup.subtree_control", []byte("+memory +pids"), 0o644)
+	_ = os.WriteFile("/sys/fs/cgroup/mawam-workloads/cgroup.subtree_control", []byte("+memory +pids"), 0o644)
+}
+
 func resolveWritableCgroupParent() (string, error) {
 	if _, err := os.Stat("/sys/fs/cgroup/cgroup.controllers"); err != nil {
 		return "", fmt.Errorf("cgroup v2 unavailable: %w", err)
 	}
+	ensurePrivateCgroupDelegation()
 	candidates := []string{"/sys/fs/cgroup/mawam-workloads"}
 	if raw, err := os.ReadFile("/proc/self/cgroup"); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 			parts := strings.SplitN(line, ":", 3)
 			if len(parts) == 3 && parts[0] == "0" {
 				rel := strings.TrimPrefix(strings.TrimSpace(parts[2]), "/")
-				if rel != "" {
-					candidates = append([]string{filepath.Join("/sys/fs/cgroup", rel, "mawam-workloads")}, candidates...)
+				if rel != "" && rel != "runner-self" {
+					candidates = append(candidates, filepath.Join("/sys/fs/cgroup", rel, "mawam-workloads"))
 				}
 			}
 		}
@@ -46,8 +64,12 @@ func resolveWritableCgroupParent() (string, error) {
 		_ = os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte("+memory +pids"), 0o644)
 		probe := filepath.Join(parent, fmt.Sprintf(".probe-%d", cgroupSeq.Add(1)))
 		if err := os.Mkdir(probe, 0o755); err == nil {
+			_, memErr := os.Stat(filepath.Join(probe, "memory.max"))
+			_, pidsErr := os.Stat(filepath.Join(probe, "pids.max"))
 			_ = os.Remove(probe)
-			return parent, nil
+			if memErr == nil && pidsErr == nil {
+				return parent, nil
+			}
 		}
 	}
 	return "", errors.New("no writable cgroup v2 parent directory")
@@ -68,10 +90,21 @@ func sanitizeCgroupName(key string) string {
 	return b.String()
 }
 
+func isCgroupRequired() bool {
+	val := strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_CGROUP_LIMITS"))
+	if strings.EqualFold(val, "true") {
+		return true
+	}
+	if strings.EqualFold(val, "false") {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("SANDBOX_ROLE")), "runner")
+}
+
 // createWorkloadCgroup creates a per-workload cgroup v2 directory with hard memory.max and pids.max limits.
-// Fails closed when WORKLOAD_REQUIRE_CGROUP_LIMITS=true; otherwise returns (nil, nil) if cgroupfs is not writable.
+// Fails closed when WORKLOAD_REQUIRE_CGROUP_LIMITS=true or SANDBOX_ROLE=runner (unless explicitly false).
 func createWorkloadCgroup(workloadKey string, lim WorkloadLimits) (*workloadCgroup, error) {
-	requireCgroup := strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_CGROUP_LIMITS")), "true")
+	requireCgroup := isCgroupRequired()
 	parent, err := resolveWritableCgroupParent()
 	if err != nil {
 		if requireCgroup {
@@ -133,22 +166,36 @@ func (c *workloadCgroup) closeFD() {
 	c.fd = -1
 }
 
-func (c *workloadCgroup) killAndWait(timeout time.Duration) {
+func (c *workloadCgroup) killAndWait(timeout time.Duration) error {
 	if c == nil || c.path == "" {
-		return
+		return nil
 	}
 	killPath := filepath.Join(c.path, "cgroup.kill")
-	_ = os.WriteFile(killPath, []byte("1"), 0o644)
+	if err := os.WriteFile(killPath, []byte("1"), 0o644); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("write cgroup.kill: %w", err)
+	}
 
 	deadline := time.Now().Add(timeout)
 	procsPath := filepath.Join(c.path, "cgroup.procs")
-	for time.Now().Before(deadline) {
+	for {
 		raw, err := os.ReadFile(procsPath)
-		if err != nil || strings.TrimSpace(string(raw)) == "" {
+		if errors.Is(err, os.ErrNotExist) {
 			break
+		}
+		if err == nil && strings.TrimSpace(string(raw)) == "" {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			if err != nil {
+				return fmt.Errorf("read cgroup.procs: %w", err)
+			}
+			return fmt.Errorf("cgroup %s still has active processes: %s", c.path, strings.TrimSpace(string(raw)))
 		}
 		_ = os.WriteFile(killPath, []byte("1"), 0o644)
 		time.Sleep(25 * time.Millisecond)
 	}
-	_ = os.Remove(c.path)
+	if err := os.Remove(c.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove workload cgroup: %w", err)
+	}
+	return nil
 }

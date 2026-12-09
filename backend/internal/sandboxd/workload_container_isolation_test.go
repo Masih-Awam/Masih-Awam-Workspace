@@ -93,12 +93,36 @@ echo "ISOLATION_OK"
 	rawPid, err := os.ReadFile(pidFile)
 	if err == nil {
 		if childPid, pErr := strconv.Atoi(strings.TrimSpace(string(rawPid))); pErr == nil && childPid > 0 {
-			terminateAndVerifyWorkload(cmd.Process.Pid, nil, cg)
+			if !terminateAndVerifyWorkload(cmd.Process.Pid, nil, cg) {
+				t.Fatalf("expected terminateAndVerifyWorkload to confirm teardown")
+			}
 			time.Sleep(50 * time.Millisecond)
 			if kErr := syscall.Kill(childPid, 0); kErr == nil {
 				_ = syscall.Kill(childPid, syscall.SIGKILL)
 				t.Fatalf("expected descendant pid %d to be terminated", childPid)
 			}
 		}
+	}
+}
+
+func TestCgroupFailClosedWhenRequiredAndUnavailable(t *testing.T) {
+	if _, err := resolveWritableCgroupParent(); err == nil {
+		t.Skip("writable cgroup v2 parent is available in this environment")
+	}
+	t.Setenv("WORKLOAD_REQUIRE_CGROUP_LIMITS", "true")
+	if _, err := createWorkloadCgroup("fail-closed-test", DefaultBuildLimits()); err == nil {
+		t.Fatal("expected createWorkloadCgroup to fail closed when WORKLOAD_REQUIRE_CGROUP_LIMITS=true")
+	}
+}
+
+func TestTerminateUnconfirmedQuarantinesUID(t *testing.T) {
+	badDir := filepath.Join(t.TempDir(), "non-empty-dir")
+	if err := os.MkdirAll(filepath.Join(badDir, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Fake cgroup pointing to a non-removable directory so killAndWait returns an error.
+	cg := &workloadCgroup{path: badDir, fd: -1}
+	if terminateAndVerifyWorkload(0, nil, cg) {
+		t.Fatal("expected terminateAndVerifyWorkload to return false when cgroup removal fails")
 	}
 }

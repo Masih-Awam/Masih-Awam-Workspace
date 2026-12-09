@@ -101,8 +101,8 @@ func terminateProcessGroup(pid int, sig syscall.Signal) error {
 
 // terminateAndVerifyWorkload sends SIGTERM to the process group, waits briefly for graceful exit,
 // then unconditionally sends SIGKILL to the entire process group AND kills the cgroup tree so no
-// detached descendants survive leader exit. Polls until the process group is confirmed gone (ESRCH).
-func terminateAndVerifyWorkload(pid int, done <-chan struct{}, cg *workloadCgroup) {
+// detached descendants survive leader exit. Returns true only when PGID and cgroup teardown are confirmed.
+func terminateAndVerifyWorkload(pid int, done <-chan struct{}, cg *workloadCgroup) bool {
 	if pid > 0 {
 		_ = terminateProcessGroup(pid, syscall.SIGTERM)
 	}
@@ -112,21 +112,27 @@ func terminateAndVerifyWorkload(pid int, done <-chan struct{}, cg *workloadCgrou
 		case <-time.After(2 * time.Second):
 		}
 	}
+	pgidConfirmed := pid <= 0
 	if pid > 0 {
 		// Always SIGKILL the entire process group even if the leader already exited on SIGTERM.
 		_ = terminateProcessGroup(pid, syscall.SIGKILL)
 		deadline := time.Now().Add(1500 * time.Millisecond)
 		for time.Now().Before(deadline) {
 			if err := syscall.Kill(-pid, 0); errors.Is(err, syscall.ESRCH) {
+				pgidConfirmed = true
 				break
 			}
 			_ = terminateProcessGroup(pid, syscall.SIGKILL)
 			time.Sleep(25 * time.Millisecond)
 		}
 	}
+	cgConfirmed := true
 	if cg != nil {
-		cg.killAndWait(2 * time.Second)
+		if err := cg.killAndWait(2 * time.Second); err != nil {
+			cgConfirmed = false
+		}
 	}
+	return pgidConfirmed && cgConfirmed
 }
 
 // wrapCmdWithPreExecLimits wraps cmd with `prlimit(1)` so CPU, file size, open-file,
@@ -280,8 +286,11 @@ func prepareIsolatedWorkloadWithCgroup(workloadKey, workDir string, cmd *exec.Cm
 			if cmd.Process != nil {
 				pid = cmd.Process.Pid
 			}
-			terminateAndVerifyWorkload(pid, nil, cg)
-			releaseUID()
+			if terminateAndVerifyWorkload(pid, nil, cg) {
+				releaseUID()
+			} else {
+				fmt.Fprintf(os.Stderr, "sandboxd: quarantine UID for %s; workload teardown unconfirmed\n", workloadKey)
+			}
 		})
 	}
 	return cg, cleanup, nil

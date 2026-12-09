@@ -31,7 +31,7 @@ func terminateProcessGroup(pid int, sig syscall.Signal) error {
 	return syscall.Kill(-pid, sig)
 }
 
-func terminateAndVerifyWorkload(pid int, done <-chan struct{}, _ *workloadCgroup) {
+func terminateAndVerifyWorkload(pid int, done <-chan struct{}, _ *workloadCgroup) bool {
 	if pid > 0 {
 		_ = terminateProcessGroup(pid, syscall.SIGTERM)
 	}
@@ -44,6 +44,7 @@ func terminateAndVerifyWorkload(pid int, done <-chan struct{}, _ *workloadCgroup
 	if pid > 0 {
 		_ = terminateProcessGroup(pid, syscall.SIGKILL)
 	}
+	return true
 }
 
 func wrapCmdWithPreExecLimits(_ *exec.Cmd, _ WorkloadLimits) error {

@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { uploadProjectAsset } from "@/adapters/assets-api";
 import { runCodegenApi } from "@/adapters/codegen-api";
 import { compileFrontendModel } from "@/domain/frontend-model";
 import { createProject } from "@/domain/factories";
-import { collectCodegenIssues, collectTestAndCoverageIssues } from "./assistant-store-helpers";
+import { applyGeneratedScreens, collectCodegenIssues, collectTestAndCoverageIssues } from "./assistant-store-helpers";
 import { useProjectsStore } from "./projects-store";
 
 vi.mock("@/adapters/codegen-api", () => ({
   runCodegenApi: vi.fn(),
+}));
+vi.mock("@/adapters/assets-api", () => ({
+  uploadProjectAsset: vi.fn(),
 }));
 
 describe("collectCodegenIssues", () => {
@@ -135,5 +139,50 @@ describe("collectTestAndCoverageIssues", () => {
     expect(full.problems).toEqual([]);
     useProjectsStore.setState({ projects: [{ ...base, elements: full.elements }] });
     expect(await collectTestAndCoverageIssues(base.id)).toEqual([]);
+  });
+});
+
+describe("applyGeneratedScreens staging & base-revision hash binding", () => {
+  it("rejects invalid frontend model before any asset uploads or store mutations", async () => {
+    vi.clearAllMocks();
+    const fe = createProject({ name: "FE", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    useProjectsStore.setState({
+      projects: [fe],
+      saveProject: vi.fn().mockResolvedValue({ ok: true }) as never,
+    });
+    const invalidFrontendModel = {
+      screens: [
+        {
+          name: "Home",
+          route: "/home",
+          widgets: [{ kind: "button", name: "Go", onClick: "MissingAction" }],
+        },
+      ],
+      css: "body { background-image: url('data:image/png;base64,iVBORw0KGgo='); }",
+    };
+    const res = await applyGeneratedScreens(
+      [{ name: "Home", route: "/home", html: "", model: invalidFrontendModel as never }],
+      { id: fe.id, name: fe.name },
+      null,
+    );
+    expect(res.projectId).toBeNull();
+    expect(res.error).toBeTruthy();
+    expect(uploadProjectAsset).not.toHaveBeenCalled();
+    expect(useProjectsStore.getState().projects[0]?.elements).toEqual(fe.elements);
+  });
+
+  it("invalidates approval candidateHash when base project revision changes", async () => {
+    const ui = createProject({ name: "UI", description: "", kind: "uiux", stackId: "html", colorId: "blue" });
+    useProjectsStore.setState({
+      projects: [ui],
+      saveProject: vi.fn().mockResolvedValue({ ok: true }) as never,
+    });
+    const screens = [{ name: "Home", route: "/", html: "<main>Hello</main>" }];
+    const wrongHashRes = await applyGeneratedScreens(screens, { id: ui.id, name: ui.name }, null, {
+      approveSecurityDiff: true,
+      expectedCandidateHash: "stale-hash-from-earlier-revision",
+    });
+    expect(wrongHashRes.projectId).toBeNull();
+    expect(wrongHashRes.error).toContain("invalidated");
   });
 });

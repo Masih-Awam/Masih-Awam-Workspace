@@ -14,6 +14,7 @@ import { uploadProjectAsset } from "@/adapters/assets-api";
 import { runCodegenApi } from "@/adapters/codegen-api";
 import { renderPrototypeBody } from "@/adapters/prototype-render";
 import { computeProjectCoverage } from "@/domain/coverage";
+import { compileFrontendModel } from "@/domain/frontend-model";
 import { fontStylesheetsOf, prototypeStylesOf } from "@/domain/frontend-screens";
 import { composeUiuxHtml } from "@/domain/uiux-shell";
 import { widgetsFromHtml } from "@/domain/html-to-widgets";
@@ -379,12 +380,18 @@ export async function applyGeneratedScreens(
   const bound = allProjects.find((p) => p.id === currentProject.id);
   // Fail-closed: AI can never create projects, and writes models/screens only into UI/UX, Frontend, and Backend projects.
   if (!bound || (bound.kind !== "uiux" && bound.kind !== "frontend" && bound.kind !== "backend")) return { projectId: null };
-  const candidateHash = computeCandidateHash({ kind: bound.kind, targetId: bound.id, screens, uiuxShell: uiuxShell ?? null });
-  if (options?.expectedCandidateHash && options.expectedCandidateHash !== candidateHash) {
-    return { projectId: null, error: "Staged candidate changed; explicit approval was invalidated." };
-  }
+  const baseRevision = computeCandidateHash({
+    id: bound.id,
+    updatedAt: bound.updatedAt,
+    elements: bound.elements,
+    folders: bound.folders,
+  });
 
   if (bound.kind === "uiux") {
+    const candidateHash = computeCandidateHash({ kind: bound.kind, targetId: bound.id, baseRevision, screens, uiuxShell: uiuxShell ?? null });
+    if (options?.expectedCandidateHash && options.expectedCandidateHash !== candidateHash) {
+      return { projectId: null, error: "Staged candidate changed; explicit approval was invalidated." };
+    }
     const uiuxCheck = validateUiuxCandidate(screens, uiuxShell);
     if (!uiuxCheck.ok) return { projectId: null, error: uiuxCheck.error ?? "UI/UX candidate failed validation." };
     useProjectsStore.getState().upsertUiuxScreens(bound.id, screens, uiuxShell);
@@ -401,6 +408,26 @@ export async function applyGeneratedScreens(
         error: `Staged backend model failed reference validation: ${staged.problems[0]}`,
       };
     }
+    // Validate the exact replacement candidate that commitCompiledProject will persist.
+    const candidateProject: Project = { ...bound, elements: staged.elements, folders: staged.folders };
+    const validationErrors = validateProject(candidateProject, allProjects).filter((i) => i.severity === "error");
+    if (validationErrors.length > 0) {
+      return {
+        projectId: null,
+        problems: validationErrors.map((i) => i.message),
+        error: `Staged backend candidate failed project validation: ${validationErrors[0]!.message}`,
+      };
+    }
+    const candidateHash = computeCandidateHash({
+      kind: "backend",
+      targetId: bound.id,
+      baseRevision,
+      elements: staged.elements,
+      folders: staged.folders,
+    });
+    if (options?.expectedCandidateHash && options.expectedCandidateHash !== candidateHash) {
+      return { projectId: null, error: "Staged candidate or base project revision changed; explicit approval was invalidated." };
+    }
     const compiledDiff = detectCompiledSecurityDiff(bound, staged.elements);
     const mergedDiff = [...new Set([...(guard.securityDiff ?? []), ...compiledDiff])];
     if (mergedDiff.length > 0 && !options?.approveSecurityDiff) {
@@ -412,31 +439,16 @@ export async function applyGeneratedScreens(
         error: `Security-sensitive model changes require explicit approval: ${mergedDiff.join("; ")}`,
       };
     }
-    const candidateProject: Project = { ...bound, elements: [...bound.elements, ...staged.elements], folders: staged.folders };
-    const validationErrors = validateProject(candidateProject, allProjects).filter((i) => i.severity === "error");
-    if (validationErrors.length > 0) {
-      return {
-        projectId: null,
-        problems: validationErrors.map((i) => i.message),
-        error: `Staged backend candidate failed project validation: ${validationErrors[0]!.message}`,
-      };
-    }
-    problems = useProjectsStore.getState().applyBackendModel(bound.id, entry.model as unknown as BackendModelSpec);
+    useProjectsStore.getState().commitCompiledProject(bound.id, {
+      elements: staged.elements,
+      folders: staged.folders,
+    });
   } else {
     const entry = screens.find((s) => s.model);
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
     const guard = validateAiModelBeforeApply("frontend", { id: bound.id, kind: bound.kind, existingProject: bound }, entry.model);
     if (!guard.ok) return { projectId: null, error: guard.error ?? "AI frontend model failed validation." };
-    if (guard.requiresApproval && !options?.approveSecurityDiff) {
-      return {
-        projectId: null,
-        requiresApproval: true,
-        securityDiff: guard.securityDiff,
-        candidateHash,
-        error: `Security-sensitive model changes require explicit approval: ${(guard.securityDiff ?? []).join("; ")}`,
-      };
-    }
-    // A screen that says which prototype screen it is gets that screen translated as it is, by code, not rewritten by the model.
+    // Stage and validate the compiled frontend candidate BEFORE any asset uploads or store mutations.
     const prototypes = (bound.uiuxImports ?? [])
       .map((link) => allProjects.find((p) => p.id === link.projectId))
       .flatMap((p) =>
@@ -467,8 +479,46 @@ export async function applyGeneratedScreens(
         );
       }
     }
+    const preStaged = compileFrontendModel(entry.model, bound, { prototypeWidgets });
+    if (preStaged.problems.length > 0) {
+      return {
+        projectId: null,
+        problems: preStaged.problems,
+        error: `Staged frontend model failed validation: ${preStaged.problems[0]}`,
+      };
+    }
+    const candidateProject: Project = { ...bound, elements: preStaged.elements, folders: preStaged.folders };
+    const validationErrors = validateProject(candidateProject, allProjects).filter((i) => i.severity === "error");
+    if (validationErrors.length > 0) {
+      return {
+        projectId: null,
+        problems: validationErrors.map((i) => i.message),
+        error: `Staged frontend candidate failed project validation: ${validationErrors[0]!.message}`,
+      };
+    }
+    const candidateHash = computeCandidateHash({
+      kind: "frontend",
+      targetId: bound.id,
+      baseRevision,
+      elements: preStaged.elements,
+      folders: preStaged.folders,
+    });
+    if (options?.expectedCandidateHash && options.expectedCandidateHash !== candidateHash) {
+      return { projectId: null, error: "Staged candidate or base project revision changed; explicit approval was invalidated." };
+    }
+    if (guard.requiresApproval && !options?.approveSecurityDiff) {
+      return {
+        projectId: null,
+        requiresApproval: true,
+        securityDiff: guard.securityDiff,
+        candidateHash,
+        error: `Security-sensitive model changes require explicit approval: ${(guard.securityDiff ?? []).join("; ")}`,
+      };
+    }
     const prototypeAssets = await extractAndUploadModelAssets(bound.id, entry.model, collector, uploadProjectAsset);
-    problems = useProjectsStore.getState().applyFrontendModel(bound.id, entry.model, { prototypeWidgets, prototypeAssets });
+    const finalCompiled =
+      prototypeAssets.length > 0 ? compileFrontendModel(entry.model, bound, { prototypeWidgets, prototypeAssets }) : preStaged;
+    problems = finalCompiled.problems;
     // Bring prototype fonts/CSS plus any `<model>` fontStylesheets, token webfonts, and custom `@keyframes` CSS.
     const fonts = new Set<string>();
     const cssSet = new Set<string>();
@@ -513,12 +563,14 @@ export async function applyGeneratedScreens(
       const css = prototypeStylesOf(composed);
       if (css) cssSet.add(css);
     }
-    if (fonts.size > 0) useProjectsStore.getState().addFontStylesheets(bound.id, [...fonts]);
     const combinedCss = [...cssSet].join("\n").trim();
-    if (combinedCss) useProjectsStore.getState().setPrototypeCss(bound.id, combinedCss);
-    if (typeof entry.model.script === "string" && entry.model.script.trim()) {
-      useProjectsStore.getState().setMotionScript(bound.id, entry.model.script.trim());
-    }
+    useProjectsStore.getState().commitCompiledProject(bound.id, {
+      elements: finalCompiled.elements,
+      folders: finalCompiled.folders,
+      ...(fonts.size > 0 ? { fontStylesheets: [...fonts] } : {}),
+      ...(combinedCss ? { prototypeCss: combinedCss } : {}),
+      ...(typeof entry.model.script === "string" && entry.model.script.trim() ? { motionScript: entry.model.script.trim() } : {}),
+    });
   }
 
   // Wait briefly if another save is already in-flight so screens aren't dropped by the guard.
