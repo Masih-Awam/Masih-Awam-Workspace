@@ -61,6 +61,7 @@ cd ../backend && go run ./cmd/server
 ├── docs/          Human guides (architecture, workflows, generated code layout, Docker)
 ├── web/           Marketing landing page
 ├── compose.yaml   Standalone `app` (:8787) + `sandbox` (:9000)
+├── CONTRIBUTING.md Human & agent contribution workflow
 └── AGENTS.md      Repository rules for AI agents
 ```
 
@@ -73,7 +74,16 @@ cd ../backend && go run ./cmd/server
 | [docs/generated-code-layout.md](docs/generated-code-layout.md) | Feature-based output trees & infra standards |
 | [docs/docker-and-env.md](docs/docker-and-env.md) | Containers, shared DB overlay & environment variables |
 | [backend/README.md](backend/README.md) | Go server, OIDC PKCE & DB connector internals |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Mandatory public issue -> branch -> PR workflow for humans & agents |
 | [AGENTS.md](AGENTS.md) | Strict engineering rules for AI coding agents |
+
+## Contributing
+
+Every human contributor and AI coding agent MUST follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md):
+
+1. Verify the canonical upstream and your contribution fork/remote are `PUBLIC` via GitHub metadata.
+2. Link or open a GitHub issue (general to details, diagram first) before changing code.
+3. Work on a dedicated branch from `main` (never commit or push directly to `main`), pass all pre-push quality gates, and open a PR to `main`.
 
 ## License
 

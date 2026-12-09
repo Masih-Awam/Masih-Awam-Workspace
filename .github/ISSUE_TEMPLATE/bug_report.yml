@@ -1,0 +1,86 @@
+name: "Bug Report"
+description: "Report a defect in Masih Awam Workspace using the general-to-details, diagram-first format."
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [CONTRIBUTING.md](https://github.com/Masih-Awam/Masih-Awam-Workspace/blob/main/CONTRIBUTING.md) and [AGENTS.md](https://github.com/Masih-Awam/Masih-Awam-Workspace/blob/main/AGENTS.md) before opening or implementing an issue.
+        **Public repo hygiene:** Write in concise English. Never post secrets, credentials, raw agent reasoning, long logs, private Nexus code, or exploitable security vulnerability details in a public issue.
+
+  - type: textarea
+    id: overview
+    attributes:
+      label: "1. Overview"
+      description: "Summarize the problem and its user/system impact."
+      placeholder: "What is broken and what impact does it have?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: execution-order
+    attributes:
+      label: "2. Execution order — read first"
+      description: "List dependencies, prerequisites, blockers, and which step comes first. Write 'None (independent)' if there are no dependencies."
+      placeholder: "None (independent), or list blocking issues / prerequisites."
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagram
+    attributes:
+      label: "3. Diagram"
+      description: "Show current vs expected behavior, flow, sequence, or directory tree (Mermaid preferred)."
+      value: |
+        ```mermaid
+        flowchart LR
+            A["Current behavior"] --> B["Expected behavior"]
+        ```
+    validations:
+      required: true
+
+  - type: textarea
+    id: technical-details
+    attributes:
+      label: "4. Scope and technical details"
+      description: "Include affected modules, source permalinks, reproduction steps / root cause, proposed change, and non-goals."
+      placeholder: |
+        - Affected modules:
+        - Source links:
+        - Root cause / reproduction:
+        - Proposed fix:
+        - Non-goals:
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: "5. Acceptance criteria"
+      description: "Observable behavior and regression checks required to close this issue."
+      value: |
+        - [ ] Observable fix verified
+        - [ ] Regression tests added/updated in application-root `test/`
+        - [ ] All pre-push quality gates pass (`apps/`, `backend/`, 800-line limit)
+    validations:
+      required: true
+
+  - type: textarea
+    id: progress-verification
+    attributes:
+      label: "6. Progress and verification"
+      description: "Update as work proceeds: branch name, meaningful steps, commits, test evidence, blockers, decisions, and PR link."
+      placeholder: "To be updated during implementation (branch, commands run, test summary, PR link)."
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: compliance
+    attributes:
+      label: "Mandatory Compliance"
+      options:
+        - label: "I verified this is the public Masih-Awam-Workspace repository and confirmed no secrets, credentials, private Nexus code, or exploitable security details are included."
+          required: true
+        - label: "I will follow CONTRIBUTING.md and AGENTS.md (dedicated branch from main, all quality gates, PR review — no direct push to main)."
+          required: true

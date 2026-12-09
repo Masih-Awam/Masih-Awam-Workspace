@@ -8,6 +8,29 @@
 
 Rules for all agents working in **Masih Awam Workspace** (the agentic AI coding workspace sub-app of **Masih Awam**, part of the ecosystem unified by `Masih Awam Hub`).
 
+## 0. Mandatory Public Contribution Protocol
+
+Applies to **every AI coding agent, automated agent, bot, and delegated subagent** working on `Masih-Awam-Workspace` (and mirrors the human workflow in `CONTRIBUTING.md`). Scope is `Masih-Awam-Workspace` only — never alter `Masih-Awam-Nexus` visibility, files, or contribution rules.
+
+1. **Public Repository Preflight (Fail-Closed)**:
+   - Identify the canonical upstream (`https://github.com/Masih-Awam/Masih-Awam-Workspace`) and actual push destination (including any fork).
+   - Verify public visibility via GitHub metadata (`gh repo view OWNER/REPO --json nameWithOwner,visibility` or the authenticated GitHub API). Local directory names or remote URLs alone are NOT proof.
+   - Proceed ONLY when visibility is confirmed `PUBLIC`. If `PRIVATE`, `INTERNAL`, unexpected, or unverifiable, **STOP immediately** and report the exact repository and blocker to the owner.
+   - Never create, use, or push Workspace contributions to private remote repositories; never automatically change repository visibility; never publish private Nexus code, harness logic, credentials, or secrets.
+   - Preserve `LICENSE` and `NOTICE` unchanged. This public-remote gate is a Workspace contribution policy; AGPL-3.0-only obligations remain governed by `LICENSE` (including Sections 5, 6, and 13).
+2. **Issue-First, Branch-Only, PR-Only Workflow**:
+   - Every contribution requires a linked GitHub issue before implementation (reuse an existing matching issue; one primary issue per coherent change).
+   - Branch from current `main` using `feat/<issue>-slug`, `fix/<issue>-slug`, or `docs/<issue>-slug` (external contributors use a public fork + dedicated branch).
+   - NEVER commit contribution changes on `main`, push directly to `main`, force-push `main`, bypass branch protection/rulesets, or self-approve/self-merge.
+   - Run all mandatory pre-push quality gates (Section 3 and Section 6) on the contribution branch and record commands and results; if a check fails or cannot run, report the blocker instead of bypassing.
+   - Open a PR targeting `main` with `Closes #<number>` (for completed work), change scope, verification evidence, risks, and residual limitations. Only an authorized maintainer merges after required CI and independent review.
+3. **GitHub Issue Documentation Standard**:
+   - Write in concise English, **general to details, diagram first**: `Overview` → `Execution order — read first` → `Diagram` → `Scope and technical details` → `Acceptance criteria` → `Progress and verification`.
+   - Never dump raw agent reasoning, long logs, secrets, or exploitable security details into public issues. Use private security reporting for sensitive vulnerabilities.
+4. **Rule Compliance & Conflict Escalation**:
+   - Read and follow every applicable section of `AGENTS.md` (architecture, foldering, `test/` placement, coding conventions, security/infra standards, Molab asset rules, AI ownership boundary, pre-push gates, and the 800-line file limit).
+   - Never silently relax rules or perform unrelated refactors. If a rule conflicts with framework tooling or actual repository structure, stop and ask the maintainer.
+
 ## 1. Mandatory Asset Generation Engine (Molab Only)
 
 - **ALL image and video asset generation MUST run on Molab** (`marimo-pair`).
@@ -34,7 +57,7 @@ Rules for all agents working in **Masih Awam Workspace** (the agentic AI coding 
 
 ## 3. Mandatory Pre-Push Quality Gates
 
-Before running any `git push`, ALL four gates below MUST pass cleanly with zero exceptions:
+Before running any `git push`, ALL five gates below MUST pass cleanly with zero exceptions:
 
 1. **Zero Vulnerabilities (`npm audit`)**: Run `npm audit` and resolve every vulnerability or security warning before pushing.
 2. **Zero Linter & TypeScript Warnings/Errors (`npm run lint` & `npm run build`)**: Run `npm run lint` (`--max-warnings 0`) and `npm run build` (`tsc -b && vite build`, or the project's equivalent typecheck and build command). Fix every warning and error before pushing.

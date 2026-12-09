@@ -1,0 +1,141 @@
+# Contributing to Masih Awam Workspace
+
+Mandatory contribution policy for **every human contributor, AI coding agent, automated agent, and delegated subagent**.
+
+**Scope:** `Masih-Awam-Workspace` only. `Masih-Awam-Nexus` is a separate private repository; its visibility and contribution rules must not be altered here.
+
+## Required Contribution Flow
+
+```mermaid
+flowchart TD
+    A["Read AGENTS.md and applicable repository rules"] --> B{"Workspace upstream and contribution remote verified public?"}
+    B -- No or unverifiable --> X["STOP: report exact blocker to owner"]
+    B -- Yes --> C["Create or select GitHub issue"]
+    C --> D["Create dedicated branch from current main"]
+    D --> E["Implement within issue scope and repository conventions"]
+    E --> F["Document progress, decisions, diagrams and blockers in issue"]
+    F --> G{"All mandatory quality gates pass?"}
+    G -- No --> H["Fix findings or report blocker"]
+    H --> G
+    G -- Yes --> I["Push contribution branch only"]
+    I --> J["Open PR to main and link issue"]
+    J --> K{"Maintainer review and required CI pass?"}
+    K -- Changes requested --> E
+    K -- Approved --> L["Authorized maintainer merges PR"]
+    L --> M["Close linked issue with verification evidence"]
+```
+
+---
+
+## 1. Public Repository Preflight (Mandatory)
+
+Canonical upstream: `https://github.com/Masih-Awam/Masih-Awam-Workspace` (`AGPL-3.0-only`).
+
+Before modifying or pushing Workspace code:
+
+- **Identify remotes**: Check the upstream repository and actual push destination (including any fork).
+- **Verify public visibility via GitHub metadata** (local directory names or remote URLs alone are NOT proof):
+  ```bash
+  gh repo view Masih-Awam/Masih-Awam-Workspace --json nameWithOwner,visibility
+  # If pushing to a fork, verify the fork as well:
+  gh repo view <YOUR_USER>/Masih-Awam-Workspace --json nameWithOwner,visibility
+  ```
+- **Fail-closed gate**: Proceed **only** when visibility is confirmed `PUBLIC`. If `PRIVATE`, `INTERNAL`, unexpected, or unverifiable, **STOP** and report the exact repository and blocker to the owner.
+- **Hard prohibitions**:
+  - Never create, use, or push Workspace contributions to private remote repositories.
+  - Never automatically change repository visibility or publish private material.
+  - Never commit or expose secrets, credentials, or private Nexus harness/orchestration/routing logic.
+- **License & Attribution**:
+  - Preserve [LICENSE](LICENSE) and [NOTICE](NOTICE) unchanged.
+  - Local working copies are permitted. This public-remote gate is a Workspace contribution policy; AGPL-3.0-only obligations remain governed by [LICENSE](LICENSE) (including Sections 5, 6, and 13) without extra licensing restrictions.
+
+---
+
+## 2. Mandatory Repository Rule Compliance
+
+[AGENTS.md](AGENTS.md) is the engineering source of truth. This guide references — and never replaces or weakens — its rules. All AI coding agents and delegated subagents MUST read [AGENTS.md](AGENTS.md) before planning or editing.
+
+| Rule Area | Required Compliance |
+| --- | --- |
+| **Architecture** | Clean Architecture (`components -> store/hooks -> domain`), SOLID, DRY, YAGNI, inward dependencies, registries, scoped changes |
+| **Foldering & Generated Code** | Feature-based / framework-standard layout ([docs/generated-code-layout.md](docs/generated-code-layout.md)), barrel exports (`index.ts`), strict separation of `apps/`, `backend/`, `web/`, and `docs/` |
+| **Tests & File Size** | Application-root `test/` directories (`apps/test/`), discoverable & typechecked; max **800 physical lines** per source/test file |
+| **Frontend / Backend** | `apps/`: shadcn/ui (`new-york`) + Tailwind v4 + lucide + Zustand, English UI, single origin (`:8787`); `backend/`: Go + Fiber + GORM, SQLite WAL, `HttpOnly` session cookie + `sameOriginJSON`, sandbox connectors |
+| **Infrastructure / Security** | RFC 9457 (`application/problem+json`), W3C Trace Context (`traceparent`), ISO 8601 UTC logs, OWASP security headers, OpenAPI 3.1.0 + Scalar `/docs` |
+| **Assets & UI** | Molab-only asset generation, image-first approval before video, visual bans & strict UI scope discipline |
+| **AI Ownership Boundary** | Workspace remains a thin client; proprietary Nexus harness, prompts, routing, orchestration, credentials, and private code stay out of this public repo |
+| **Pre-Push Quality Gates** | All `apps/`, `web/` (when modified), and `backend/` quality gates in [AGENTS.md](AGENTS.md) §3 and §6 |
+
+- **No unrelated refactors**: Keep changes strictly within the linked issue's scope.
+- **Conflict escalation**: If an existing rule conflicts with framework tooling or actual repository structure, document the conflict and ask the maintainer — never silently invent an exception.
+
+---
+
+## 3. Issue-First, Branch-Only, PR-Only Workflow
+
+1. **Issue first**: Every contribution must link to a GitHub issue before implementation. Reuse an existing matching issue instead of duplicating it; keep one primary issue per coherent change.
+2. **Dedicated branch**: Branch from current upstream `main`:
+   - `feat/<issue>-short-description`
+   - `fix/<issue>-short-description`
+   - `docs/<issue>-short-description`
+   - Contributors without upstream write access must use a **public fork** and a dedicated branch.
+3. **Protected `main` rules**:
+   - NEVER commit contribution changes directly on `main`.
+   - NEVER push directly to `main`, force-push `main`, bypass branch protection/rulesets, or self-approve/self-merge without authorized maintainer review.
+4. **Pre-push quality gates** (run on your branch and record commands + results):
+
+| Scope | Required Commands |
+| --- | --- |
+| **`apps/`** | `npm audit`, `npm run lint` (`--max-warnings 0`), `npm run build` (`tsc -b && vite build`), `npm test` |
+| **`web/`** *(if modified)* | `npm audit`, `npm run lint`, `npm run build` |
+| **`backend/`** | `gofmt -l .` (empty), `go vet ./...`, `golangci-lint run`, `govulncheck ./...`, `go test -race ./...` |
+| **All files** | Max 800 physical lines per source/test file; OWASP Top 10 security check on changed code |
+
+   If any required check fails or cannot run locally, report the exact blocker rather than bypassing it.
+5. **Open a Pull Request**:
+   - Target upstream `main` using `.github/PULL_REQUEST_TEMPLATE.md`.
+   - Include `Closes #<number>` (for completed work), concise summary, change scope, verification results, risks, and residual limitations.
+   - Address review feedback on the same issue/PR. Only an authorized maintainer merges after CI and independent review pass.
+
+---
+
+## 4. GitHub Issue Documentation Standard (General to Details, Diagram First)
+
+Write issues in concise English. Prefer **Mermaid diagrams and directory trees**, then short tables/checklists; use prose only for necessary context.
+
+```mermaid
+flowchart LR
+    A["Overview / impact"] --> B["Dependencies / order"]
+    B --> C["Diagram"]
+    C --> D["Technical details"]
+    D --> E["Acceptance criteria"]
+    E --> F["Progress / evidence"]
+```
+
+| Order | Section | Required Information |
+| --- | --- | --- |
+| **1** | **Overview** | Problem/objective and user/system impact |
+| **2** | **Execution order — read first** | Dependencies, prerequisites, blockers, and execution order (`None` if independent) |
+| **3** | **Diagram** | Current vs expected behavior, flow, sequence, architecture, or directory tree |
+| **4** | **Scope and technical details** | Affected modules, source permalinks, root cause, proposed change, and non-goals |
+| **5** | **Acceptance criteria** | Observable behavior and regression checks |
+| **6** | **Progress and verification** | Branch, meaningful steps, commits, test evidence, exact blockers, decisions, and PR link |
+
+**Public issue hygiene & security:**
+- Do NOT dump raw agent reasoning, long logs, credentials, or sensitive information into public issues. Summarize actionable steps and results with safe links.
+- Do NOT publish exploitable security vulnerability details in public issues; use the repository's private security reporting route (or contact the maintainer privately) first.
+
+---
+
+## 5. CI & `main` Branch Enforcement
+
+- **PR CI Workflows**:
+  - [.github/workflows/ci-ghcr.yml](.github/workflows/ci-ghcr.yml): Runs `Frontend Fast Check` (`apps/` test, lint, build) and `Backend Fast Check` (`backend/` `go vet`, `go test -race`) on every PR to `main`.
+  - [.github/workflows/db-integration.yml](.github/workflows/db-integration.yml): Path-filtered DB connector & E2E smoke checks when backend DB/connector files change.
+- **`main` Branch Ruleset**:
+  - Require pull requests targeting `main` with at least 1 independent approval, required PR CI checks (`Frontend Fast Check`, `Backend Fast Check`), and blocked direct/force pushes and deletions (no agent/bot bypass).
+  - Verify active rulesets anytime with:
+    ```bash
+    gh api repos/Masih-Awam/Masih-Awam-Workspace/rulesets
+    gh api repos/Masih-Awam/Masih-Awam-Workspace/rules/branches/main
+    ```
