@@ -79,6 +79,9 @@ func (f *fakeSandbox) Data(_ context.Context, project string, req projectdb.Data
 func (f *fakeSandbox) ListToolchains(context.Context) ([]toolchain.Item, error) {
 	return []toolchain.Item{{Stack: "nodejs", Name: "Node.js 26", Bundled: "26.14.0", Tools: []string{"node", "biome", "tsc", "vitest"}}}, f.err
 }
+func (f *fakeSandbox) Readiness(context.Context) (toolchain.ReadinessStatus, error) {
+	return toolchain.ReadinessStatus{Live: true, Authenticated: true, RunnerConfigured: true, RunnerReady: f.err == nil, Ready: f.err == nil}, f.err
+}
 func (f *fakeSandbox) InstallToolchain(_ context.Context, stack string) (toolchain.Item, error) {
 	return toolchain.Item{Stack: stack, Name: "Node.js 26", Bundled: "26.14.0", Installed: "26.14.0", Tools: []string{"node", "biome", "tsc", "vitest"}}, f.err
 }
@@ -208,14 +211,17 @@ func TestSandboxFailuresBecomeClearAnswers(t *testing.T) {
 		status int
 		code   string
 	}{
-		sandbox.ErrNotInstalled:  {409, "not_installed"},
-		sandbox.ErrNoConnection:  {409, "no_connection"},
-		sandbox.ErrBadRequest:    {400, "invalid_request"},
-		sandbox.ErrUnknownEngine: {404, "unknown_engine"},
-		sandbox.ErrNothingToSkip: {409, "nothing_to_skip"},
-		sandbox.ErrNotConfigured: {503, "sandbox_not_configured"},
-		sandbox.ErrUnavailable:   {503, "sandbox_unavailable"},
-		sandbox.ErrFailed:        {503, "sandbox_unavailable"},
+		sandbox.ErrNotInstalled:      {409, "not_installed"},
+		sandbox.ErrNoConnection:      {409, "no_connection"},
+		sandbox.ErrBadRequest:        {400, "invalid_request"},
+		sandbox.ErrUnknownEngine:     {404, "unknown_engine"},
+		sandbox.ErrNothingToSkip:     {409, "nothing_to_skip"},
+		sandbox.ErrNotConfigured:     {503, "sandbox_not_configured"},
+		sandbox.ErrUnavailable:       {503, "sandbox_unavailable"},
+		sandbox.ErrFailed:            {503, "sandbox_unavailable"},
+		sandbox.ErrEgressUnavailable: {502, "sandbox_egress_unavailable"},
+		sandbox.ErrToolchainChecksum: {502, "toolchain_checksum_mismatch"},
+		sandbox.ErrToolchainDownload: {502, "toolchain_download_failed"},
 	}
 	for err, want := range cases {
 		fake.err = err

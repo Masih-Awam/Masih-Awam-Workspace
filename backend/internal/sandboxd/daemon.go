@@ -78,6 +78,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{project}/connection", d.connection)
 	mux.HandleFunc("DELETE /v1/projects/{project}/connection", d.deleteConnection)
 	mux.HandleFunc("POST /v1/projects/{project}/data", d.data)
+	mux.HandleFunc("GET /v1/readiness", d.readiness)
 	mux.HandleFunc("GET /v1/toolchains", d.listToolchains)
 	mux.HandleFunc("POST /v1/toolchains/{stack}/install", d.installToolchain)
 	mux.HandleFunc("POST /v1/toolchains/{stack}/verify", d.verifyToolchain)
@@ -301,6 +302,46 @@ func (d *Daemon) listToolchains(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, items)
 }
 
+func (d *Daemon) readiness(w http.ResponseWriter, r *http.Request) {
+	items := []toolchain.Item{}
+	var toolchainsErr string
+	if d.toolchains != nil {
+		listed, err := d.toolchains.List()
+		if err != nil {
+			toolchainsErr = err.Error()
+		} else {
+			items = listed
+		}
+	}
+	runnerCfg := d.runner != nil
+	runnerReady := d.cfg.AllowLocalWorkloads
+	if runnerCfg {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		runnerReady = d.runner.Health(ctx)
+		cancel()
+	}
+	ready := runnerReady && toolchainsErr == ""
+	execReady := false
+	if ready {
+		for _, item := range items {
+			if item.Installed != "" {
+				execReady = true
+				break
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, toolchain.ReadinessStatus{
+		Live:             true,
+		Authenticated:    true,
+		RunnerConfigured: runnerCfg,
+		RunnerReady:      runnerReady,
+		Ready:            ready,
+		ExecutionReady:   execReady,
+		ToolchainsError:  toolchainsErr,
+		Toolchains:       items,
+	})
+}
+
 func (d *Daemon) installToolchain(w http.ResponseWriter, r *http.Request) {
 	if d.toolchains == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
@@ -313,6 +354,15 @@ func (d *Daemon) installToolchain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, item)
 	case errors.Is(err, ErrUnknownToolchain):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
+	case errors.Is(err, ErrToolchainEgress):
+		slog.Warn("toolchain egress failed", "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "sandbox_egress_unavailable"})
+	case errors.Is(err, ErrToolchainChecksum):
+		slog.Warn("toolchain checksum failed", "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "toolchain_checksum_mismatch"})
+	case errors.Is(err, ErrToolchainDownload):
+		slog.Warn("toolchain download failed", "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "toolchain_download_failed"})
 	default:
 		d.serverError(w, err)
 	}
