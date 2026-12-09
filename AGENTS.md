@@ -24,6 +24,7 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
    - NEVER commit contribution changes on `main`, push directly to `main`, force-push `main`, bypass branch protection/rulesets, or self-approve/self-merge.
    - Run all mandatory pre-push quality gates (Section 3 and Section 6) on the contribution branch and record commands and results; if a check fails or cannot run, report the blocker instead of bypassing.
    - Open a PR targeting `main` with `Closes #<number>` (for completed work), change scope, verification evidence, risks, and residual limitations. Only an authorized maintainer merges after required CI and independent review.
+   - **Post-merge branch cleanup**: Once `REVIEWER — APPROVED` is posted and the PR is merged into `main`, delete the merged remote head branch immediately (`delete_branch_on_merge` enabled on GitHub), delete the merged local branch (`git branch -d <branch>`), and prune stale remote-tracking refs (`git fetch --prune`). Never delete `main` or unmerged active branches.
 3. **GitHub Issue Documentation Standard**:
    - Write in concise English, **general to details, diagram first**: `Overview` → `Execution order — read first` → `Diagram` → `Scope and technical details` → `Acceptance criteria` → `Progress and verification`.
    - Never dump raw agent reasoning, long logs, secrets, or exploitable security details into public issues. Use private security reporting for sensitive vulnerabilities.
@@ -39,7 +40,7 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
    - Every reviewer (human or agent) MUST independently verify the linked issue's scope and acceptance criteria, read changed code and affected paths/tests, check repository rules, recheck repository visibility/authorization, and compare against authoritative standards — never rely solely on the contributor's summary.
    - Post a review comment on the **same original GitHub issue** (in addition to formal PR review) using exact first-line headings without round numbers: `REVIEWER — APPROVED`, `REVIEWER — CHANGES REQUESTED`, or `REVIEWER — BLOCKED`.
    - Follow the same diagram-first, general-to-details 5-part structure: (1) Verdict & diagram, (2) Findings, (3) Verification (distinguishing contributor-reported vs independently verified), (4) Required action (exact blockers/order/fix for rejected/blocked; rationale for approved), (5) Standards & references + reviewed PR and exact commit SHA.
-   - Never invent test results, approve incomplete work, self-review a contribution as independent, add unrelated scope to block acceptance, bypass branch protection, or close an unmerged issue. Keep public comments free of secrets, private Nexus details, or exploitable security details.
+   - Never invent test results, approve incomplete work, self-review a contribution as independent, add unrelated scope to block acceptance, bypass branch protection, or close an unmerged issue. Once `REVIEWER — APPROVED` is posted and the PR is merged, ensure the merged head branch is deleted (`delete_branch_on_merge` + local `git branch -d <branch>`). Keep public comments free of secrets, private Nexus details, or exploitable security details.
 
 ## 1. Mandatory Asset Generation Engine (Molab Only)
 

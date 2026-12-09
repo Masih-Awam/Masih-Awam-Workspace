@@ -23,7 +23,7 @@ flowchart TD
     Q --> R["Independent review and REVIEWER issue comment"]
     R --> K{"Maintainer review and required CI pass?"}
     K -- Changes requested or blocked --> E
-    K -- Approved --> L["Authorized maintainer merges PR"]
+    K -- Approved --> L["Authorized maintainer merges PR and deletes merged branch"]
     L --> M["Close linked issue with verification evidence"]
 ```
 
@@ -98,6 +98,7 @@ Before modifying or pushing Workspace code:
    - Target upstream `main` using `.github/PULL_REQUEST_TEMPLATE.md`.
    - Include `Closes #<number>` (for completed work), concise summary, change scope, verification results, risks, and residual limitations.
    - Address review feedback on the same issue/PR. Only an authorized maintainer merges after CI and independent review pass.
+   - **Post-merge branch cleanup**: Once `REVIEWER — APPROVED` is posted and the PR is merged into `main`, delete the merged remote head branch immediately (`delete_branch_on_merge` enabled on GitHub), delete the merged local branch (`git branch -d <branch>`), and prune stale remote-tracking refs (`git fetch --prune`). Never delete `main` or unmerged active branches.
 
 ---
 
@@ -210,7 +211,7 @@ flowchart TD
     F --> H["Contributor fixes and posts updated handoff"]
     G --> H
     H --> B
-    E --> I["Formal PR approval and authorized merge"]
+    E --> I["Formal PR approval, authorized merge, and delete merged branch"]
     I --> J["Close issue with final evidence"]
 ```
 
@@ -225,6 +226,7 @@ flowchart TD
 **Reviewer rules:**
 - Never invent test results, approve incomplete work, self-review a contribution as independent, or add unrelated scope to prevent acceptance.
 - Approval does not authorize bypassing branch protection or closing an unmerged issue; close the issue only after the approved PR is merged and required verification is complete.
+- Once `REVIEWER — APPROVED` is posted and the PR is merged, delete the merged head branch (`delete_branch_on_merge` + local `git branch -d <branch>` and `git fetch --prune`); never delete `main` or unmerged active branches.
 - Keep public comments safe for disclosure (no secrets, private Nexus details, or exploitable security details).
 
 ---
