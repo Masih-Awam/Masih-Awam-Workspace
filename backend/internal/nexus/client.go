@@ -213,6 +213,25 @@ func (c *Client) Revoke(ctx context.Context, refresh string) error {
 }
 
 // Call makes an API request to Nexus as the linked person. The caller closes the response body.
+type traceContextKey struct{}
+
+// TraceHeaders carries W3C traceparent and request ID across Nexus API calls.
+type TraceHeaders struct {
+	Traceparent string
+	RequestID   string
+}
+
+// WithTraceContext attaches W3C traceparent and X-Request-Id to ctx for outbound Nexus requests.
+func WithTraceContext(ctx context.Context, traceparent, requestID string) context.Context {
+	return context.WithValue(ctx, traceContextKey{}, TraceHeaders{Traceparent: traceparent, RequestID: requestID})
+}
+
+// TraceFromContext extracts outbound trace headers from ctx if present.
+func TraceFromContext(ctx context.Context) (TraceHeaders, bool) {
+	v, ok := ctx.Value(traceContextKey{}).(TraceHeaders)
+	return v, ok
+}
+
 func (c *Client) Call(ctx context.Context, method, path, access string, body []byte) (*http.Response, error) {
 	var r io.Reader
 	if body != nil {
@@ -223,6 +242,14 @@ func (c *Client) Call(ctx context.Context, method, path, access string, body []b
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+access)
+	if th, ok := TraceFromContext(ctx); ok {
+		if th.Traceparent != "" {
+			req.Header.Set("traceparent", th.Traceparent)
+		}
+		if th.RequestID != "" {
+			req.Header.Set("X-Request-Id", th.RequestID)
+		}
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

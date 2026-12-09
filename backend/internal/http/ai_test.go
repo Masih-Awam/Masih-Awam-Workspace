@@ -39,7 +39,9 @@ type fakeNexus struct {
 	n        int
 	revoked  []string
 	lastChat map[string]any
-	refusing bool
+	// lastChatHeader is the header set of the most recent chat request, to assert trace propagation.
+	lastChatHeader http.Header
+	refusing       bool
 }
 
 func newFakeNexus(t *testing.T) *fakeNexus {
@@ -84,6 +86,7 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.mu.Lock()
 		f.lastChat = body
+		f.lastChatHeader = r.Header.Clone()
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		for _, e := range []string{`{"type":"start"}`, `{"type":"delta","text":"Hel"}`, `{"type":"delta","text":"lo"}`, `{"type":"done"}`} {

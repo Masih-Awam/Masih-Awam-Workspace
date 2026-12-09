@@ -222,6 +222,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Get("/api/ai/conversations/:id/spec", s.aiSpec)
 	app.Put("/api/ai/conversations/:id/spec", s.sameOriginJSON, s.aiSpec)
 	app.Post("/api/ai/conversations/:id/spec/approve", s.sameOriginJSON, s.aiSpec)
+	app.Get("/api/ai/traces/:traceId", s.aiTrace)
 	app.Post("/api/ai/messages", s.sameOriginJSON, byIP(opt.DataLimit), s.aiMessage)
 	app.Post("/oidc/token", byIP(opt.TokenLimit), s.token)
 	app.Get("/oidc/userinfo", s.userinfo)

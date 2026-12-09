@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -358,6 +359,31 @@ func validConversationID(id string) bool {
 	return err == nil && len(id) == 36
 }
 
+var (
+	traceparentRE = regexp.MustCompile(`^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$`)
+	traceIDRE     = regexp.MustCompile(`^[a-zA-Z0-9_-]{8,64}$`)
+)
+
+func ensureTraceContext(c *fiber.Ctx, base context.Context) (context.Context, string, string) {
+	rawTP := strings.ToLower(strings.TrimSpace(c.Get("traceparent")))
+	traceID := ""
+	flags := "01"
+	if m := traceparentRE.FindStringSubmatch(rawTP); len(m) == 4 && strings.Trim(m[1], "0") != "" && strings.Trim(m[2], "0") != "" {
+		traceID = m[1]
+		flags = m[3]
+	} else {
+		traceID = randomHex(16)
+	}
+	tp := "00-" + traceID + "-" + randomHex(8) + "-" + flags
+	reqID := strings.TrimSpace(c.Get("X-Request-Id"))
+	if reqID == "" || len(reqID) > 128 || strings.ContainsAny(reqID, "\r\n\t") {
+		reqID = uuid.NewString()
+	}
+	c.Set("traceparent", tp)
+	c.Set("X-Request-Id", reqID)
+	return nexus.WithTraceContext(base, tp, reqID), traceID, reqID
+}
+
 func (s *server) aiConversation(c *fiber.Ctx) error {
 	user, ok, err := s.requireAssistant(c)
 	if !ok {
@@ -403,8 +429,29 @@ func (s *server) aiSpec(c *fiber.Ctx) error {
 	case fiber.MethodPost:
 		method, path, body = http.MethodPost, path+"/approve", []byte("{}")
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, method, path, body)
+	ctx, traceID, reqID := ensureTraceContext(c, c.UserContext())
+	resp, err := s.ai.call(ctx, user.ID, method, path, body)
 	if err != nil {
+		slog.Warn("ai_spec_relay_failed", "trace_id", traceID, "request_id", reqID, "conversation_id", id, "method", method, "err", err)
+		return assistantProblem(c, err)
+	}
+	slog.Info("ai_spec_relay", "trace_id", traceID, "request_id", reqID, "conversation_id", id, "method", method, "status_code", resp.StatusCode)
+	return relay(c, resp)
+}
+
+func (s *server) aiTrace(c *fiber.Ctx) error {
+	user, ok, err := s.requireAssistant(c)
+	if !ok {
+		return err
+	}
+	traceParam := strings.TrimSpace(c.Params("traceId"))
+	if !traceIDRE.MatchString(traceParam) {
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Trace not found.")
+	}
+	ctx, traceID, reqID := ensureTraceContext(c, c.UserContext())
+	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/chat/traces/"+traceParam, nil)
+	if err != nil {
+		slog.Warn("ai_trace_lookup_failed", "trace_id", traceID, "request_id", reqID, "lookup_trace_id", traceParam, "err", err)
 		return assistantProblem(c, err)
 	}
 	return relay(c, resp)
@@ -489,17 +536,19 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 			return err
 		}
 		// The screens go with every message (always current); project binds new conversations,
-		// and planner/chat mode can be toggled per-turn.
+		// and planner/chat mode can be toggled per-turn (except internal build/fix actions).
 		out["snapshot"] = snapshot
 		if in.ConversationID == "" {
 			out["project"] = map[string]string{"id": project.ID, "name": project.Name}
 		}
-		if in.ConversationID == "" && in.Mode != "" {
-			out["mode"] = in.Mode
-		} else if in.Mode == modePlanner || in.Mode == modeChat {
-			out["mode"] = in.Mode
+		if in.Action != "fix_validation" && in.Action != "approve_handoff" {
+			if in.ConversationID == "" && in.Mode != "" {
+				out["mode"] = in.Mode
+			} else if in.Mode == modePlanner || in.Mode == modeChat {
+				out["mode"] = in.Mode
+			}
 		}
-	} else if in.Mode == modePlanner || in.Mode == modeChat || (in.Mode != "" && in.ConversationID == "") {
+	} else if in.Action != "fix_validation" && in.Action != "approve_handoff" && (in.Mode == modePlanner || in.Mode == modeChat || (in.Mode != "" && in.ConversationID == "")) {
 		out["mode"] = in.Mode
 	}
 	if len(in.ReferenceProjectIDs) > 0 {
@@ -542,12 +591,16 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 	payload, _ := json.Marshal(out)
 
 	// The stream outlives this handler (fasthttp writes it afterwards), so it gets its own deadline.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	startedAt := time.Now()
+	tracedBase, traceID, reqID := ensureTraceContext(c, context.Background())
+	ctx, cancel := context.WithTimeout(tracedBase, 10*time.Minute)
 	resp, err := s.ai.call(ctx, user.ID, http.MethodPost, "/api/chat/messages", payload)
 	if err != nil {
 		cancel()
+		slog.Warn("ai_message_relay_failed", "trace_id", traceID, "request_id", reqID, "conversation_id", in.ConversationID, "project_id", in.ProjectID, "action", in.Action, "err", err)
 		return assistantProblem(c, err)
 	}
+	slog.Info("ai_message_relay", "trace_id", traceID, "request_id", reqID, "conversation_id", in.ConversationID, "project_id", in.ProjectID, "action", in.Action, "status_code", resp.StatusCode, "duration_ms", time.Since(startedAt).Milliseconds())
 	if resp.StatusCode != http.StatusOK {
 		cancel()
 		return relay(c, resp)
@@ -564,12 +617,15 @@ func (s *server) aiConversationStream(c *fiber.Ctx) error {
 	if !validConversationID(id) {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Conversation not found.")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	tracedBase, traceID, reqID := ensureTraceContext(c, context.Background())
+	ctx, cancel := context.WithTimeout(tracedBase, 10*time.Minute)
 	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/chat/conversations/"+id+"/stream", nil)
 	if err != nil {
 		cancel()
+		slog.Warn("ai_stream_attach_failed", "trace_id", traceID, "request_id", reqID, "conversation_id", id, "err", err)
 		return assistantProblem(c, err)
 	}
+	slog.Info("ai_stream_attach", "trace_id", traceID, "request_id", reqID, "conversation_id", id, "status_code", resp.StatusCode)
 	if resp.StatusCode != http.StatusOK {
 		cancel()
 		return relay(c, resp)

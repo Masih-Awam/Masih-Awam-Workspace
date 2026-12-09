@@ -292,6 +292,8 @@ export interface AssistantState {
   composerInput: string;
   /** Last user message that failed before the server accepted the turn, for one-click retry. */
   lastFailedInput: string | null;
+  /** Diagnostics that stopped a build; an explicit user action may send them for one scoped fix. */
+  blockedIssues: string[];
   /** Pending security-sensitive model candidate awaiting explicit user confirmation. */
   pendingApproval: PendingModelApproval | null;
   approvePendingModel: () => Promise<void>;
@@ -321,6 +323,8 @@ export interface AssistantState {
   approve: () => Promise<void>;
   /** Resumes an already-approved build handoff without re-approving the spec. */
   resumeBuild: () => Promise<void>;
+  /** Explicit, user-authorized single fix of the diagnostics that blocked the build (never automatic). */
+  fixBlockedIssues: () => Promise<void>;
   /** Saves inline user edits to one phase of the active spec. */
   saveSpec: (phase: SpecPhase, content: string) => Promise<boolean>;
   disconnect: () => Promise<void>;

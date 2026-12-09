@@ -703,13 +703,28 @@ export type AssistantAction = "approve_handoff" | "fix_validation" | "continue_w
 /** Error code of a turn that stopped because Nexus could not reach its image generator. */
 export const IMAGE_GENERATOR_UNAVAILABLE = "molab_unavailable";
 
+export interface AssistantCausalFailure {
+  origin: "nexus" | "workspace" | "provider";
+  stage: string;
+  code: string;
+  message: string;
+  diagnostics: string[];
+  retryable: boolean;
+  traceId: string;
+  requestId: string;
+  turnId: string;
+  batchIndex?: number;
+  candidateHash?: string | null;
+  priorRevision?: string | null;
+}
+
 export type AssistantEvent =
-  | { type: "start"; conversation: Conversation; message: AssistantMessage }
+  | { type: "start"; conversation: Conversation; message: AssistantMessage; traceId?: string }
   | { type: "status"; label: string }
   | { type: "thinking"; text: string }
   | { type: "delta"; text: string }
-  | { type: "done"; message: AssistantMessage | null; spec?: Spec }
-  | { type: "error"; code: string; detail: string };
+  | { type: "done"; message: AssistantMessage | null; spec?: Spec; traceId?: string; outcome?: string; failure?: AssistantCausalFailure | null }
+  | { type: "error"; code: string; detail: string; traceId?: string; failure?: AssistantCausalFailure | null };
 
 export function parseStatus(raw: unknown): AssistantStatus {
   const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -768,20 +783,16 @@ export interface ChatAttachment {
 export const ACCEPTED_ATTACHMENT_EXTENSIONS = "image/png,image/jpeg,image/webp,image/gif,.txt,.md,.markdown,.pdf";
 
 const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const EXT_MIME: [string, string][] = [
+  [".md", "text/markdown"], [".markdown", "text/markdown"], [".txt", "text/plain"], [".pdf", "application/pdf"],
+  [".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".webp", "image/webp"], [".gif", "image/gif"],
+];
 
 /** Resolves a supported MIME type for image, `.txt`, `.md`, or `.pdf` files, or `null` if unsupported. */
 export function inferAttachmentMime(file: Pick<File, "name" | "type">): string | null {
-  if (IMAGE_MIMES.has(file.type)) return file.type;
-  if (file.type === "application/pdf") return "application/pdf";
-  if (file.type === "text/markdown") return "text/markdown";
-  if (file.type === "text/plain") return "text/plain";
+  if (IMAGE_MIMES.has(file.type) || file.type === "application/pdf" || file.type === "text/markdown" || file.type === "text/plain") {
+    return file.type;
+  }
   const lower = file.name.toLowerCase();
-  if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "text/markdown";
-  if (lower.endsWith(".txt")) return "text/plain";
-  if (lower.endsWith(".pdf")) return "application/pdf";
-  if (lower.endsWith(".png")) return "image/png";
-  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-  if (lower.endsWith(".webp")) return "image/webp";
-  if (lower.endsWith(".gif")) return "image/gif";
-  return null;
+  return EXT_MIME.find(([ext]) => lower.endsWith(ext))?.[1] ?? null;
 }

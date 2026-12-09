@@ -14,6 +14,7 @@ import {
   type Spec,
 } from "@/domain/assistant";
 import { useProjectsStore } from "@/store/projects-store";
+import { collectReferenceProjectIds, createOperationTrace, formatCausalError } from "./assistant-trace";
 import {
   applyGeneratedScreens,
   approvedRoutesOf,
@@ -39,8 +40,6 @@ import {
 } from "./assistant-store-helpers";
 
 export type { SelectedProject };
-
-const MAX_VALIDATION_FIX_ROUNDS = 5;
 
 export const useAssistantStore = create<AssistantState>()((set, get) => {
   /** A link Masih Awam no longer accepts sends the person back to "Connect". */
@@ -73,6 +72,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     composerDraft: null,
     composerInput: "",
     lastFailedInput: null,
+    blockedIssues: [],
     pendingApproval: null,
 
     approvePendingModel: async () => {
@@ -271,6 +271,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               commitResumedDone();
               set({ pendingApproval: toPendingApproval(resumedScreens, get().project!, resumedShell, applied), error: null });
             } else if (applied.repairable && applied.problems?.length) {
+              commitResumedDone();
               resumedValidationIssues = applied.problems;
             } else if (applied.error) {
               commitResumedDone();
@@ -306,7 +307,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             set({ sending: false, draft: null, activity: null });
           }
           if (!userStopped && resumedValidationIssues.length > 0) {
-            void get().send("", "fix_validation", resumedValidationIssues);
+            // Fail closed: surface the first causal diagnostic and wait for an explicit, user-authorized fix.
+            set({
+              blockedIssues: resumedValidationIssues,
+              error: `Verification blocked: ${resumedValidationIssues.length} issue(s). First issue: ${resumedValidationIssues[0]}`,
+            });
           }
         } else if (project) {
           // If the background run completed while away, ensure any unapplied screens and shell are synced to the project.
@@ -363,6 +368,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         spec: null,
         composerInput: "",
         lastFailedInput: null,
+        blockedIssues: [],
       });
     },
 
@@ -399,7 +405,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         return;
       }
       setUserStopped(false);
-      set({ sending: true, error: null, imageIssue: null, lastFailedInput: null });
+      set({ sending: true, error: null, imageIssue: null, lastFailedInput: null, blockedIssues: [] });
+      const opTrace = createOperationTrace();
 
       const runTurn = async (
         payload: {
@@ -408,14 +415,12 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           validationIssues?: string[];
           attachments?: { name: string; mimeType: string; data: string }[];
         },
-        fixCount: number,
-        previousIssueSignature?: string,
       ): Promise<void> => {
         const activeCtrl = new AbortController();
         setController(activeCtrl);
         const initialActivity =
           payload.action === "fix_validation"
-            ? `Fixing diagnostics (attempt ${fixCount}/${MAX_VALIDATION_FIX_ROUNDS})...`
+            ? "Applying explicit fix to the failed group..."
             : get().mode === "planner"
               ? "Researching & thinking..."
               : "Thinking...";
@@ -424,6 +429,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         let finalContent = "";
         let doneMessage: AssistantMessage | null = null;
         let doneSpec: Spec | undefined;
+        let doneTraceId = opTrace.traceId;
+        let doneOutcome: string | undefined;
+        let doneFailure: ReturnType<typeof formatCausalError> | null = null;
+        let doneFailureRaw = null as NonNullable<Extract<AssistantEvent, { type: "done" }>["failure"]> | null;
         let appliedAny = false;
         let streamErrored = false;
         let receivedStart = false;
@@ -443,48 +452,12 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           const { activeId, mode, project, referenceProjects } = get();
           const allProjects = useProjectsStore.getState().projects;
           const boundProject = project ? allProjects.find((p) => p.id === project.id) : undefined;
-          const linkedIds = boundProject
-            ? [
-                ...(boundProject.uiuxImports ?? []).map((i) => i.projectId),
-                ...(boundProject.serviceImports ?? []).map((i) => i.projectId),
-                ...(boundProject.imports ?? []).map((i) => i.projectId),
-              ]
-            : [];
-          const reverseLinkedIds = boundProject
-            ? allProjects
-                .filter(
-                  (p) =>
-                    p.id !== boundProject.id &&
-                    [...(p.uiuxImports ?? []), ...(p.serviceImports ?? []), ...(p.imports ?? [])].some(
-                      (i) => i.projectId === boundProject.id,
-                    ),
-                )
-                .map((p) => p.id)
-            : [];
-          const boundTokens = new Set(
-            (boundProject?.name ?? "")
-              .toLowerCase()
-              .split(/[^a-z0-9]+/)
-              .filter((t) => t.length >= 3),
+          const refIds = collectReferenceProjectIds(
+            boundProject,
+            allProjects,
+            referenceProjects.map((r) => r.id),
+            project?.id,
           );
-          const siblingIds = boundProject
-            ? [...allProjects]
-                .filter((p) => p.id !== boundProject.id)
-                .sort((a, b) => {
-                  const score = (name: string) =>
-                    name
-                      .toLowerCase()
-                      .split(/[^a-z0-9]+/)
-                      .filter((t) => boundTokens.has(t)).length;
-                  return score(b.name) - score(a.name);
-                })
-                .map((p) => p.id)
-            : [];
-          const refIds = [
-            ...new Set([...referenceProjects.map((r) => r.id), ...linkedIds, ...reverseLinkedIds, ...siblingIds]),
-          ]
-            .filter((id) => id && id !== project?.id)
-            .slice(0, 5);
           const liveIssues = (payload.validationIssues ?? (boundProject ? collectProjectIssues(boundProject.id) : []))
             .map((s) => s.trim().slice(0, 1800))
             .filter(Boolean)
@@ -498,7 +471,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               ...(liveIssues.length > 0 ? { validation_issues: liveIssues } : {}),
               ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
               ...(activeId ? { conversation_id: activeId } : {}),
-              mode,
+              ...(payload.action !== "fix_validation" && payload.action !== "approve_handoff" ? { mode } : {}),
               ...(project ? { project_id: project.id } : {}),
               ...(refIds.length > 0 ? { reference_project_ids: refIds } : {}),
             },
@@ -527,6 +500,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 finalContent = event.message?.content ?? "";
                 doneMessage = event.message;
                 doneSpec = event.spec;
+                doneTraceId = event.traceId ?? opTrace.traceId;
+                doneOutcome = event.outcome;
+                doneFailureRaw = event.failure ?? null;
+                doneFailure = doneFailureRaw ? formatCausalError(doneFailureRaw, doneFailureRaw.message, doneTraceId) : null;
                 const generated = event.message ? parseScreens(finalContent) : [];
                 const shell = event.message ? parseShell(finalContent) : null;
                 lastGeneratedScreens = generated;
@@ -556,11 +533,12 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               } else {
                 streamErrored = true;
                 deltaBatcher.flushNow();
+                const errMsg = formatCausalError(event.failure, event.detail, event.traceId ?? opTrace.traceId);
                 set(
                   event.code === IMAGE_GENERATOR_UNAVAILABLE
                     ? { imageIssue: event.detail, error: null, activity: null }
                     : {
-                        error: event.detail,
+                        error: errMsg,
                         activity: null,
                         ...(payload.action === "approve_handoff" ? { approvalStatus: "handoff_failed" as const } : {}),
                       },
@@ -568,6 +546,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               }
             },
             activeCtrl.signal,
+            opTrace.nextHeaders(),
           );
           const applied = await pendingApply;
           const commitDoneMessage = () => {
@@ -591,6 +570,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             return;
           }
 
+          if (doneFailure && (doneOutcome === "blocked" || doneFailureRaw?.retryable === false || !appliedAny)) {
+            commitDoneMessage();
+            set({ error: doneFailure });
+            return;
+          }
           const modelErrors = doneMessage ? parseModelErrors(finalContent) : [];
           const hasQuestionsOnly =
             !appliedAny && !applied.repairable && modelErrors.length === 0 && Boolean(doneMessage && parseQuestions(finalContent).length > 0);
@@ -603,9 +587,9 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             const verifyProjectId = applied.projectId ?? get().project?.id ?? null;
             const projectIssues = applied.projectId && verifyProjectId
               ? collectProjectIssues(verifyProjectId, applied.problems ?? [])
-              : (applied.problems ?? []);
-            const noOpFix = payload.action === "fix_validation" && !appliedAny && !applied.repairable && modelErrors.length === 0;
-            const issues = [...modelErrors, ...projectIssues, ...(noOpFix ? ["[error] Repair turn produced no model changes to apply."] : [])];
+              : (applied.problems?.length ? applied.problems : (payload.validationIssues ?? []));
+            const noOpFix = payload.action === "fix_validation" && !appliedAny && !applied.repairable && !applied.error && modelErrors.length === 0 && !doneFailure;
+            const issues = [...modelErrors, ...projectIssues, ...(noOpFix ? [`[error] Explicit fix produced no model changes to apply. [Trace: ${doneTraceId}]`] : [])];
             if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
               set((s) => ({ activity: "Running unit tests & 100% coverage check...", activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check...") }));
               const testIssues = await collectTestAndCoverageIssues(verifyProjectId, approvedRoutesOf(get().spec));
@@ -620,20 +604,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               commitDoneMessage();
               return;
             }
-            const sig = issues.join("\n");
-            const stagnated = previousIssueSignature !== undefined && sig === previousIssueSignature;
-            if (fixCount < MAX_VALIDATION_FIX_ROUNDS && !stagnated) {
-              const nextLabel = `Fixing ${issues.length} diagnostic(s) (attempt ${fixCount + 1}/${MAX_VALIDATION_FIX_ROUNDS})...`;
-              set((s) => ({
-                activity: nextLabel,
-                activitySteps: pushActivityStep(s.activitySteps, nextLabel),
-              }));
-              await runTurn({ action: "fix_validation", validationIssues: issues }, fixCount + 1, sig);
-              return;
-            }
+            // Fail closed: stop at the first failed gate, keep the original causal diagnostics, and wait for an explicit fix.
             commitDoneMessage();
             set({
-              error: `Verification blocked: ${issues.length} error(s)/warning(s) remain after ${fixCount} auto-fix attempt(s). First issue: ${issues[0]}`,
+              blockedIssues: issues,
+              error: `Verification blocked: ${issues.length} issue(s). First issue: ${issues[0]} [Trace: ${doneTraceId}]`,
             });
           } else if (appliedAny || payload.action === "fix_validation") {
             commitDoneMessage();
@@ -670,7 +645,6 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 ...(initialText ? { content: initialText } : {}),
                 ...(wireAttachments.length > 0 ? { attachments: wireAttachments } : {}),
               },
-          0,
         );
       } finally {
         set((s) => ({
@@ -680,6 +654,13 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           approvalStatus: s.approvalStatus === "handoff_failed" ? "handoff_failed" : "idle",
         }));
       }
+    },
+
+    fixBlockedIssues: async () => {
+      const issues = get().blockedIssues;
+      if (issues.length === 0 || get().sending) return;
+      set({ blockedIssues: [] });
+      await get().send("", "fix_validation", issues);
     },
 
     retryLastFailed: async () => {
@@ -700,8 +681,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         set({ pendingApproval: toPendingApproval(screens, target, uiuxShell, res), error: null });
         return;
       }
-      if (res.repairable && res.problems?.length && !get().sending) {
-        void get().send("", "fix_validation", res.problems);
+      if (res.repairable && res.problems?.length) {
+        set({
+          blockedIssues: res.problems,
+          error: `Failed to save screens to project: ${res.error ?? res.problems[0]}`,
+        });
         return;
       }
       if (res.error) set({ error: `Failed to save screens to project: ${res.error}` });

@@ -67,6 +67,8 @@ export function Chat({
   const setInput = useAssistantStore((s) => s.setComposerInput);
   const lastFailedInput = useAssistantStore((s) => s.lastFailedInput);
   const retryLastFailed = useAssistantStore((s) => s.retryLastFailed);
+  const blockedIssues = useAssistantStore((s) => s.blockedIssues);
+  const fixBlockedIssues = useAssistantStore((s) => s.fixBlockedIssues);
   const pendingApproval = useAssistantStore((s) => s.pendingApproval);
   const approvePendingModel = useAssistantStore((s) => s.approvePendingModel);
   const rejectPendingModel = useAssistantStore((s) => s.rejectPendingModel);
@@ -265,10 +267,19 @@ export function Chat({
               title="Request failed"
               reason={error.replace(/\.+$/, "")}
               actions={
-                lastFailedInput && !sending ? (
-                  <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void retryLastFailed()}>
-                    Retry
-                  </Button>
+                !sending && (lastFailedInput || blockedIssues.length > 0) ? (
+                  <>
+                    {lastFailedInput ? (
+                      <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void retryLastFailed()}>
+                        Retry
+                      </Button>
+                    ) : null}
+                    {blockedIssues.length > 0 ? (
+                      <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void fixBlockedIssues()}>
+                        Fix diagnostics once
+                      </Button>
+                    ) : null}
+                  </>
                 ) : undefined
               }
             />

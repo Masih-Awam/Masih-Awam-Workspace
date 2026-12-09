@@ -65,7 +65,10 @@ describe("assistant store when the image generator is down", () => {
       return Promise.resolve();
     });
     await useAssistantStore.getState().send("Build the home screen");
-    expect(useAssistantStore.getState()).toMatchObject({ error: "The model answered HTTP 500.", imageIssue: null });
+    const state = useAssistantStore.getState();
+    // The original causal error is preserved verbatim and correlated with the operation trace ID.
+    expect(state.error).toMatch(/^The model answered HTTP 500\. \[Trace: [0-9a-f]{32}\]$/);
+    expect(state.imageIssue).toBeNull();
   });
 
   it("continues the same conversation with an opaque action and no text, then clears the notice", async () => {
@@ -121,7 +124,7 @@ describe("assistant store when the image generator is down", () => {
     expect(issues.some((i) => i.includes("raw Unicode emoji"))).toBe(true);
   });
 
-  it("holds unverified completion replies and auto-fixes until 0 errors and 0 warnings remain", async () => {
+  it("holds unverified completion replies, stops at the first failed gate, and fixes only on explicit user action", async () => {
     useProjectsStore.setState({
       projects: [
         {
@@ -160,14 +163,21 @@ describe("assistant store when the image generator is down", () => {
       });
 
     await useAssistantStore.getState().send("Build Home");
+    // Zero automatic model retries: the first failed gate is terminal until the user authorizes a fix.
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(useAssistantStore.getState().error).toContain("Verification blocked:");
+    expect(useAssistantStore.getState().blockedIssues.length).toBeGreaterThanOrEqual(2);
+
+    await useAssistantStore.getState().fixBlockedIssues();
     expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(sendMessage.mock.calls[1]![0].action).toBe("fix_validation");
     expect(sendMessage.mock.calls[1]![0].validation_issues?.length).toBeGreaterThanOrEqual(2);
     expect(useAssistantStore.getState().error).toBeNull();
-    expect(useAssistantStore.getState().messages.map((m) => m.id)).toEqual(["m2"]);
+    expect(useAssistantStore.getState().blockedIssues).toEqual([]);
+    expect(useAssistantStore.getState().messages.map((m) => m.id)).toEqual(["m1", "m2"]);
   });
 
-  it("stops and reports a blocker if diagnostics stagnate across auto-fix rounds", async () => {
+  it("never loops: a failing build and a failing explicit fix each stop after exactly one model call", async () => {
     useProjectsStore.setState({
       projects: [
         {
@@ -191,6 +201,10 @@ describe("assistant store when the image generator is down", () => {
     });
 
     await useAssistantStore.getState().send("Build Home");
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(useAssistantStore.getState().error).toContain("Verification blocked:");
+
+    await useAssistantStore.getState().fixBlockedIssues();
     expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(useAssistantStore.getState().error).toContain("Verification blocked:");
   });
@@ -282,7 +296,7 @@ describe("assistant spec approval and build handoff", () => {
     expect(useAssistantStore.getState().error).toContain("409 invalid_phase");
   });
 
-  it("routes repairable staged frontend compiler diagnostics into fix_validation and applies once repaired", async () => {
+  it("stops on repairable staged compiler diagnostics with the original cause, and applies the explicit fix once", async () => {
     const saveProject = vi.fn().mockResolvedValue({ ok: true });
     useProjectsStore.setState({
       projects: [
@@ -360,17 +374,19 @@ describe("assistant spec approval and build handoff", () => {
       });
 
     await useAssistantStore.getState().send("", "approve_handoff");
-    expect(sendMessage.mock.calls.map((c) => c[0]?.validation_issues ?? c[0]?.action)).toEqual([
-      "approve_handoff",
-      expect.arrayContaining([expect.stringContaining('assign target "Skus"')]),
-    ]);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(useAssistantStore.getState().error).toContain('assign target "Skus"');
+    expect(useAssistantStore.getState().blockedIssues[0]).toContain('assign target "Skus"');
+
+    await useAssistantStore.getState().fixBlockedIssues();
+    expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(sendMessage.mock.calls[1]![0]).toMatchObject({ action: "fix_validation" });
     expect(sendMessage.mock.calls[1]![0].validation_issues?.[0]).toContain('assign target "Skus"');
     expect(useAssistantStore.getState().error).toBeNull();
-    expect(useAssistantStore.getState().messages.map((m) => m.id)).toEqual(["m-good"]);
+    expect(useAssistantStore.getState().messages.map((m) => m.id).at(-1)).toBe("m-good");
   });
 
-  it("stops staged frontend compiler repair on stagnating diagnostics without looping", async () => {
+  it("stops staged compiler failures after one call each, never looping, and keeps the original diagnostic", async () => {
     useProjectsStore.setState({
       projects: [
         {
@@ -402,11 +418,11 @@ describe("assistant spec approval and build handoff", () => {
     });
 
     await useAssistantStore.getState().send("", "approve_handoff");
-    expect(sendMessage.mock.calls.map((c) => c[0]?.validation_issues ?? c[0]?.action)).toEqual([
-      "approve_handoff",
-      expect.arrayContaining([expect.stringContaining('assign target "Skus"')]),
-    ]);
-    expect(useAssistantStore.getState().error).toContain("Verification blocked:");
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(useAssistantStore.getState().error).toContain('assign target "Skus"');
+
+    await useAssistantStore.getState().fixBlockedIssues();
+    expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(useAssistantStore.getState().error).toContain('assign target "Skus"');
   });
 });

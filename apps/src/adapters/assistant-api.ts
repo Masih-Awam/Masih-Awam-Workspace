@@ -101,10 +101,11 @@ export async function sendMessage(
   },
   onEvent: (event: AssistantEvent) => void,
   signal: AbortSignal,
+  extraHeaders?: Record<string, string>,
 ): Promise<void> {
   const response = await fetch("/api/ai/messages", {
     method: "POST",
-    headers: { ...JSON_HEADERS, Accept: "text/event-stream" },
+    headers: { ...JSON_HEADERS, Accept: "text/event-stream", ...(extraHeaders ?? {}) },
     body: JSON.stringify(body),
     signal,
   });
@@ -117,9 +118,10 @@ export async function attachConversationStream(
   id: string,
   onEvent: (event: AssistantEvent) => void,
   signal: AbortSignal,
+  extraHeaders?: Record<string, string>,
 ): Promise<boolean> {
   const response = await fetch(`/api/ai/conversations/${encodeURIComponent(id)}/stream`, {
-    headers: { Accept: "text/event-stream" },
+    headers: { Accept: "text/event-stream", ...(extraHeaders ?? {}) },
     cache: "no-store",
     signal,
   });
