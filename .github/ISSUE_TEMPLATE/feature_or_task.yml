@@ -1,0 +1,85 @@
+name: "Feature / Enhancement / Task"
+description: "Propose a feature, documentation update, or engineering task using the general-to-details, diagram-first format."
+title: "[Task]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [CONTRIBUTING.md](https://github.com/Masih-Awam/Masih-Awam-Workspace/blob/main/CONTRIBUTING.md) and [AGENTS.md](https://github.com/Masih-Awam/Masih-Awam-Workspace/blob/main/AGENTS.md) before opening or implementing an issue.
+        **Public repo hygiene:** Write in concise English. Never post secrets, credentials, raw agent reasoning, long logs, or private Nexus logic in a public issue.
+
+  - type: textarea
+    id: overview
+    attributes:
+      label: "1. Overview"
+      description: "Describe the objective and user/system impact."
+      placeholder: "What problem or capability does this address, and why does it matter?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: execution-order
+    attributes:
+      label: "2. Execution order — read first"
+      description: "List dependencies, prerequisites, blockers, and required step order. Write 'None (independent)' if there are no dependencies."
+      placeholder: "None (independent), or list prerequisite issues and ordered steps."
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagram
+    attributes:
+      label: "3. Diagram"
+      description: "Show architecture, workflow, sequence, or directory tree (Mermaid preferred)."
+      value: |
+        ```mermaid
+        flowchart LR
+            A["Input / Trigger"] --> B["Process"] --> C["Outcome"]
+        ```
+    validations:
+      required: true
+
+  - type: textarea
+    id: technical-details
+    attributes:
+      label: "4. Scope and technical details"
+      description: "Include affected modules, source permalinks, proposed design, and explicit non-goals."
+      placeholder: |
+        - Affected modules:
+        - Source links:
+        - Proposed change:
+        - Non-goals:
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: "5. Acceptance criteria"
+      description: "Observable behavior and regression checks required to close this issue."
+      value: |
+        - [ ] Behavior implemented within issue scope
+        - [ ] Tests added/updated in application-root `test/`
+        - [ ] All pre-push quality gates pass (`apps/`, `backend/`, 800-line limit)
+    validations:
+      required: true
+
+  - type: textarea
+    id: progress-verification
+    attributes:
+      label: "6. Progress and verification"
+      description: "Update as work proceeds: branch name, commits, test evidence, PR link, mandatory CONTRIBUTOR handoff comment, and independent REVIEWER comment."
+      placeholder: "To be updated during implementation (branch, commands run, test summary, PR link, CONTRIBUTOR/REVIEWER handoff)."
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: compliance
+    attributes:
+      label: "Mandatory Compliance"
+      options:
+        - label: "I verified this is the public Masih-Awam-Workspace repository and confirmed no secrets, credentials, or private Nexus material are included."
+          required: true
+        - label: "I will follow CONTRIBUTING.md and AGENTS.md (dedicated branch from main, all quality gates, mandatory CONTRIBUTOR handoff & independent REVIEWER issue comments, PR review — no direct push to main)."
+          required: true

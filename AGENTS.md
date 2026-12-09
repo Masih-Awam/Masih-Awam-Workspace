@@ -8,6 +8,44 @@
 
 Rules for all agents working in **Masih Awam Workspace** (the agentic AI coding workspace sub-app of **Masih Awam**, part of the ecosystem unified by `Masih Awam Hub`).
 
+## 0. Mandatory Public Contribution Protocol
+
+Applies to **every AI coding agent, automated agent, bot, and delegated subagent** working on `Masih-Awam-Workspace` (and mirrors the human workflow in `CONTRIBUTING.md`). Scope is `Masih-Awam-Workspace` only — never alter `Masih-Awam-Nexus` visibility, files, or contribution rules.
+
+1. **Public Repository Preflight (Fail-Closed)**:
+   - Identify the canonical upstream (`https://github.com/Masih-Awam/Masih-Awam-Workspace`) and actual push destination (including any fork).
+   - Verify public visibility via GitHub metadata (`gh repo view OWNER/REPO --json nameWithOwner,visibility` or the authenticated GitHub API). Local directory names or remote URLs alone are NOT proof.
+   - Proceed ONLY when visibility is confirmed `PUBLIC`. If `PRIVATE`, `INTERNAL`, unexpected, or unverifiable, **STOP immediately** and report the exact repository and blocker to the owner.
+   - Never create, use, or push Workspace contributions to private remote repositories; never automatically change repository visibility; never publish private Nexus code, harness logic, credentials, or secrets.
+   - Preserve `LICENSE` and `NOTICE` unchanged. This public-remote gate is a Workspace contribution policy; AGPL-3.0-only obligations remain governed by `LICENSE` (including Sections 5, 6, and 13).
+2. **Issue-First, Branch-Only, PR-Only Workflow**:
+   - Every contribution requires a linked GitHub issue before implementation (reuse an existing matching issue; one primary issue per coherent change).
+   - Branch from current `main` using `feat/<issue>-slug`, `fix/<issue>-slug`, or `docs/<issue>-slug` (external contributors use a public fork + dedicated branch).
+   - NEVER commit contribution changes on `main`, push directly to `main`, force-push `main`, bypass branch protection/rulesets, or self-approve/self-merge.
+   - Run all mandatory pre-push quality gates (Section 3 and Section 6) on the contribution branch and record commands and results; if a check fails or cannot run, report the blocker instead of bypassing.
+   - Open a PR targeting `main` with `Closes #<number>` (for completed work), change scope, verification evidence, risks, and residual limitations.
+   - **Owner-authorized merge policy**:
+     - **Owner-authored PRs**: Do NOT require a second GitHub account or formal self-approval. Once an independent technical review posts `REVIEWER — APPROVED` on the linked issue for the exact head SHA and all required CI and local quality gates pass, the repository owner may merge via the narrow approval-only PR-only bypass (`RepositoryRole` Admin `actor_id: 5`, `bypass_mode: "pull_request"`).
+     - **External-contributor PRs**: Still require formal GitHub PR approval AND an independent `REVIEWER — APPROVED` issue comment for the exact head SHA, even if the owner merges.
+     - Neither path may bypass non-bypassable PR, CI, direct-push, force-push, or branch-deletion protections, nor waive mandatory quality gates.
+   - **Post-merge branch cleanup**: Once `REVIEWER — APPROVED` is posted and the PR is merged into `main`, delete the merged remote head branch immediately (`delete_branch_on_merge` enabled on GitHub), delete the merged local branch (`git branch -d <branch>`), and prune stale remote-tracking refs (`git fetch --prune`). Never delete `main` or unmerged active branches.
+3. **GitHub Issue Documentation Standard**:
+   - Write in concise English, **general to details, diagram first**: `Overview` → `Execution order — read first` → `Diagram` → `Scope and technical details` → `Acceptance criteria` → `Progress and verification`.
+   - Never dump raw agent reasoning, long logs, secrets, or exploitable security details into public issues. Use private security reporting for sensitive vulnerabilities.
+4. **Rule Compliance & Conflict Escalation**:
+   - Read and follow every applicable section of `AGENTS.md` (architecture, foldering, `test/` placement, coding conventions, security/infra standards, Molab asset rules, AI ownership boundary, pre-push gates, and the 800-line file limit).
+   - Never silently relax rules or perform unrelated refactors. If a rule conflicts with framework tooling or actual repository structure, stop and ask the maintainer.
+   - See `CONTRIBUTING.md` for the human-facing workflow guide and copy-paste comment templates.
+5. **Mandatory Contributor Handoff Comment**:
+   - After implementation and verification (and after each material revision submitted for re-review), post a handoff comment on the **original linked GitHub issue** before requesting review. A PR description, commit message, checklist tick, or chat report alone is NOT sufficient.
+   - First line MUST be `CONTRIBUTOR — READY FOR REVIEW` or `CONTRIBUTOR — BLOCKED`.
+   - Follow a diagram-first, general-to-details structure in concise English (meaningful Mermaid diagram or directory tree before detailed explanation): (1) Overview & diagram, (2) Implementation details, (3) Verification (actual commands, results, CI links, acceptance criteria, limitations/blockers), (4) Traceability (branch, exact commit SHA, source permalinks, linked PR), (5) Standards & references (authoritative official docs/RFCs/OWASP/repo rules with exact section/version and why each applies; never invent sources; if no external standard applies, explain why and cite the relevant repository rule or tool docs).
+6. **Mandatory Independent Reviewer Comment**:
+   - Every reviewer (human or agent) MUST independently verify the linked issue's scope and acceptance criteria, read changed code and affected paths/tests, check repository rules, recheck repository visibility/authorization, and compare against authoritative standards — never rely solely on the contributor's summary.
+   - Post a review comment on the **same original GitHub issue** (in addition to formal PR review) using exact first-line headings without round numbers: `REVIEWER — APPROVED`, `REVIEWER — CHANGES REQUESTED`, or `REVIEWER — BLOCKED`.
+   - Follow the same diagram-first, general-to-details 5-part structure: (1) Verdict & diagram, (2) Findings, (3) Verification (distinguishing contributor-reported vs independently verified), (4) Required action (exact blockers/order/fix for rejected/blocked; rationale for approved), (5) Standards & references + reviewed PR and exact commit SHA.
+   - Never invent test results, approve incomplete work, self-review a contribution as independent, add unrelated scope to block acceptance, bypass non-bypassable branch protection, or close an unmerged issue. Both owner-authored and external-contributor PRs require an independent `REVIEWER — APPROVED` issue comment for the exact head SHA (and external-contributor PRs also require formal GitHub approval) before merge. Once `REVIEWER — APPROVED` is posted and the PR is merged, ensure the merged head branch is deleted (`delete_branch_on_merge` + local `git branch -d <branch>`). Keep public comments free of secrets, private Nexus details, or exploitable security details.
+
 ## 1. Mandatory Asset Generation Engine (Molab Only)
 
 - **ALL image and video asset generation MUST run on Molab** (`marimo-pair`).
@@ -34,7 +72,7 @@ Rules for all agents working in **Masih Awam Workspace** (the agentic AI coding 
 
 ## 3. Mandatory Pre-Push Quality Gates
 
-Before running any `git push`, ALL four gates below MUST pass cleanly with zero exceptions:
+Before running any `git push`, ALL five gates below MUST pass cleanly with zero exceptions:
 
 1. **Zero Vulnerabilities (`npm audit`)**: Run `npm audit` and resolve every vulnerability or security warning before pushing.
 2. **Zero Linter & TypeScript Warnings/Errors (`npm run lint` & `npm run build`)**: Run `npm run lint` (`--max-warnings 0`) and `npm run build` (`tsc -b && vite build`, or the project's equivalent typecheck and build command). Fix every warning and error before pushing.
