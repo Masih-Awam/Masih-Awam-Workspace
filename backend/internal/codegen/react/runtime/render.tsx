@@ -67,7 +67,8 @@ function useHost(
   ownerParams: readonly Param[],
   frame: Frame,
   handlers: Record<string, string>,
-  parentRun?: (actionId: string | undefined) => void,
+  parentRun?: (actionId: string | undefined, inputs?: Record<string, unknown>) => void,
+  onAfterFetch?: () => void,
 ): Host {
   const run = useCallback(
     (actionId: string | undefined, inputs: Record<string, unknown> = {}) => {
@@ -81,10 +82,11 @@ function useHost(
         ownerParams,
         navigate: runtime.navigate,
         feedback: runtime.feedback,
-        trigger: (eventId) => parentRun?.(handlers[eventId]),
+        trigger: (eventId, args) => parentRun?.(handlers[eventId], args),
+        onAfterFetch,
       }).catch((error: unknown) => runtime.feedback("error", error instanceof Error ? error.message : String(error)));
     },
-    [runtime, frame, ownerParams, handlers, parentRun],
+    [runtime, frame, ownerParams, handlers, parentRun, onAfterFetch],
   );
   return { runtime, ownerParams, frame, run, handlers };
 }
@@ -562,6 +564,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         const next = setPath(current, rest, nextValue);
         if (isOwn) host.frame.set(name, next);
         else host.runtime.globals.set(name, next);
+        if (props.onChange) host.run(props.onChange);
       };
       if (props.inputType === "textarea") {
         return (
@@ -694,12 +697,7 @@ function BlockView({
   const params = useMemo(() => [...(block?.inputs ?? []), ...(block?.locals ?? [])], [block]);
   const { frame, values } = useFrame(runtime, params, given);
   const givenKey = JSON.stringify(given);
-  useEffect(() => {
-    for (const input of block?.inputs ?? []) {
-      if (input.name in given) frame.set(input.name, given[input.name]);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [givenKey, block?.id]);
+  const paramsMounted = useRef(false);
   const handlers = useMemo(() => {
     const out: Record<string, string> = {};
     for (const event of block?.events ?? []) {
@@ -708,13 +706,29 @@ function BlockView({
     }
     return out;
   }, [block, widget.props]);
-  const inner = useHost(runtime, params, frame, handlers, host.run);
+  const innerRef = useRef<Host | null>(null);
+  const inner = useHost(runtime, params, frame, handlers, host.run, () => innerRef.current?.run(block?.handlers.onAfterFetch));
+  innerRef.current = inner;
+  useEffect(() => {
+    for (const input of block?.inputs ?? []) {
+      if (input.name in given) frame.set(input.name, given[input.name]);
+    }
+    if (paramsMounted.current) inner.run(block?.handlers.onParametersChanged);
+    else paramsMounted.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [givenKey, block?.id]);
   const started = useRef(false);
   useEffect(() => {
-    if (started.current || !block) return;
-    started.current = true;
-    inner.run(block.handlers.onInitialize);
-    inner.run(block.handlers.onReady);
+    if (!started.current && block) {
+      started.current = true;
+      inner.run(block.handlers.onInitialize);
+      inner.run(block.handlers.onReady);
+    }
+    return () => { if (block?.handlers.onDestroy) inner.run(block.handlers.onDestroy); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [block?.id]);
+  useEffect(() => {
+    if (block?.handlers.onRender) inner.run(block.handlers.onRender);
   });
   if (!block) return null;
   const blockScope = new Map(runtime.globals.snapshot());
@@ -735,13 +749,21 @@ export function ScreenView({ screen, inputs }: { screen: ScreenDef; inputs: Reco
   useGlobalsVersion(runtime.globals);
   const params = useMemo(() => [...screen.inputs, ...screen.locals], [screen]);
   const { frame, values } = useFrame(runtime, params, inputs);
-  const host = useHost(runtime, params, frame, {});
+  const hostRef = useRef<Host | null>(null);
+  const host = useHost(runtime, params, frame, {}, undefined, () => hostRef.current?.run(screen.handlers.onAfterFetch));
+  hostRef.current = host;
   const started = useRef(false);
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    host.run(screen.handlers.onInitialize);
-    host.run(screen.handlers.onReady);
+    if (!started.current) {
+      started.current = true;
+      host.run(screen.handlers.onInitialize);
+      host.run(screen.handlers.onReady);
+    }
+    return () => { if (screen.handlers.onDestroy) host.run(screen.handlers.onDestroy); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen.id]);
+  useEffect(() => {
+    if (screen.handlers.onRender) host.run(screen.handlers.onRender);
   });
   const scope = new Map(runtime.globals.snapshot());
   for (const [name, value] of values) scope.set(name, value);

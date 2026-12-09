@@ -376,8 +376,9 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
               const expression = node.props[`arg:${param.id}`] ?? "";
               return expression.trim() ? [[param.name, withContext(node, () => evaluate(expression, scope))] as const] : [];
             });
-            emit("info", `${block.name} triggered ${event.name}`, depth, carried.length > 0 ? JSON.stringify(Object.fromEntries(carried), null, 2) : undefined);
-            options.onTriggerEvent?.(event.id);
+            const carriedObj = Object.fromEntries(carried);
+            emit("info", `${block.name} triggered ${event.name}`, depth, carried.length > 0 ? JSON.stringify(carriedObj, null, 2) : undefined);
+            options.onTriggerEvent?.(event.id, carriedObj);
             next = target(node, "out");
             break;
           }

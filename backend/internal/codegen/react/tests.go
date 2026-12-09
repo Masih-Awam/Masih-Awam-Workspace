@@ -132,8 +132,39 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 			fmt.Fprintf(&b, "  it(%s, async () => {\n", strconv.Quote(caseTitle))
 			fmt.Fprintf(&b, "    const action = CLIENT_ACTIONS[%s];\n", strconv.Quote(targetID))
 			b.WriteString("    if (action) {\n")
-			fmt.Fprintf(&b, "      const result = await action(%s);\n", string(rawInputs))
-			b.WriteString("      expect(result).toBeDefined();\n")
+			if len(tc.Assertions) > 0 {
+				b.WriteString("      let caught: unknown = null;\n")
+				b.WriteString("      let result: Record<string, unknown> | undefined;\n")
+				b.WriteString("      try {\n")
+				fmt.Fprintf(&b, "        result = await action(%s);\n", string(rawInputs))
+				b.WriteString("      } catch (err) {\n")
+				b.WriteString("        caught = err;\n")
+				b.WriteString("      }\n")
+				for _, a := range tc.Assertions {
+					switch a.Kind {
+					case "succeeded":
+						if a.Expected == "false" {
+							b.WriteString("      expect(caught).not.toBeNull();\n")
+						} else {
+							b.WriteString("      expect(caught).toBeNull();\n")
+							b.WriteString("      expect(result).toBeDefined();\n")
+						}
+					case "outputField":
+						b.WriteString("      expect(caught).toBeNull();\n")
+						if a.Target != "" {
+							fmt.Fprintf(&b, "      expect(String(result?.[%s] ?? \"\")).toBe(%s);\n", strconv.Quote(a.Target), strconv.Quote(a.Expected))
+						}
+					case "errorContains":
+						b.WriteString("      expect(caught).not.toBeNull();\n")
+						fmt.Fprintf(&b, "      expect(caught instanceof Error ? caught.message : String(caught)).toContain(%s);\n", strconv.Quote(a.Expected))
+					default:
+						b.WriteString("      expect(result ?? caught).toBeDefined();\n")
+					}
+				}
+			} else {
+				fmt.Fprintf(&b, "      const result = await action(%s);\n", string(rawInputs))
+				b.WriteString("      expect(result).toBeDefined();\n")
+			}
 			b.WriteString("    } else {\n")
 			b.WriteString("      expect(Array.isArray(SCREENS)).toBe(true);\n")
 			b.WriteString("    }\n")

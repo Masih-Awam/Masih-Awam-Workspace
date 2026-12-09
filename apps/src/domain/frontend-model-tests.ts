@@ -1,8 +1,11 @@
 import { createId } from "./ids";
 import type {
+  BlockElement,
   ClientActionElement,
   ModelElement,
+  PlaywrightStep,
   ScreenElement,
+  TestActionStub,
   TestAssertion,
   TestCase,
   TestLayer,
@@ -20,6 +23,7 @@ export function compileTestSuitesSpec(
   if (!specs || specs.length === 0) return [...elements];
 
   const screens = elements.filter((e): e is ScreenElement => e.kind === "screen");
+  const blocks = elements.filter((e): e is BlockElement => e.kind === "block");
   const actions = elements.filter((e): e is ClientActionElement => e.kind === "clientAction");
   const existingSuites = elements.filter((e): e is TestSuiteElement => e.kind === "testSuite");
 
@@ -28,8 +32,15 @@ export function compileTestSuitesSpec(
 
   for (const spec of specs) {
     const targetKey = nameKey(spec.target);
+    const ownerKey = spec.owner ? nameKey(spec.owner) : "";
+    const ownerEl = ownerKey
+      ? (screens.find((s) => nameKey(s.name) === ownerKey) ?? blocks.find((b) => nameKey(b.name) === ownerKey))
+      : undefined;
     const screenMatch = screens.find((s) => nameKey(s.name) === targetKey);
-    const actionMatch = actions.find((a) => !a.ownerId && nameKey(a.name) === targetKey) ?? actions.find((a) => nameKey(a.name) === targetKey);
+    const actionMatch = ownerEl
+      ? actions.find((a) => a.ownerId === ownerEl.id && nameKey(a.name) === targetKey)
+      : (actions.find((a) => !a.ownerId && nameKey(a.name) === targetKey) ??
+          actions.find((a) => nameKey(a.name) === targetKey));
 
     let layer: TestLayer;
     let targetEl: ScreenElement | ClientActionElement | undefined;
@@ -48,8 +59,12 @@ export function compileTestSuitesSpec(
     }
 
     if (!targetEl) {
-      problems.push(`testSuite ${spec.name}: target "${spec.target}" was not found.`);
+      problems.push(`testSuite ${spec.name}: target "${spec.target}"${spec.owner ? ` (owner "${spec.owner}")` : ""} was not found.`);
       continue;
+    }
+
+    if (!spec.cases || spec.cases.length === 0) {
+      problems.push(`testSuite ${spec.name}: must define at least one test case with meaningful assertions.`);
     }
 
     const prev =
@@ -69,22 +84,45 @@ export function compileTestSuitesSpec(
             }))
           : [{ id: createId(), kind: "succeeded", operator: "eq", expected: "true" }];
 
+      const steps: PlaywrightStep[] | undefined =
+        tc.steps && tc.steps.length > 0
+          ? tc.steps.map((s) => ({
+              id: createId(),
+              action: s.action ?? s.kind ?? "goto",
+              target: s.target ?? "",
+              ...(s.value !== undefined ? { value: s.value } : {}),
+            }))
+          : undefined;
+
+      const stubs: TestActionStub[] | undefined =
+        tc.stubs && Object.keys(tc.stubs).length > 0
+          ? Object.entries(tc.stubs).flatMap(([actionName, stub]) => {
+              const targetAction = actions.find((a) => nameKey(a.name) === nameKey(actionName));
+              if (!targetAction) {
+                problems.push(`testSuite ${spec.name} case ${tc.name}: stubbed action "${actionName}" was not found.`);
+                return [];
+              }
+              return [
+                {
+                  id: createId(),
+                  calleeId: targetAction.id,
+                  behavior: stub.error ? "throw" : "return",
+                  ...(stub.outputs ? { outputs: stub.outputs } : {}),
+                  ...(stub.error ? { errorMessage: stub.error } : {}),
+                },
+              ];
+            })
+          : undefined;
+
       return {
         id: createId(),
         name: tc.name.trim() || "Case",
         inputs: tc.inputs ?? {},
+        ...(steps ? { steps } : {}),
+        ...(stubs ? { stubs } : {}),
         assertions,
       };
     });
-
-    if (cases.length === 0) {
-      cases.push({
-        id: createId(),
-        name: "Default",
-        inputs: {},
-        assertions: [{ id: createId(), kind: "succeeded", operator: "eq", expected: "true" }],
-      });
-    }
 
     compiledSuites.push({
       id: prev?.id ?? createId(),

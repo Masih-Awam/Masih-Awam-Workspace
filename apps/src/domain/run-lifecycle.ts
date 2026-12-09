@@ -34,3 +34,24 @@ export async function runLifecycle(project: Project, owner: UiElement, options: 
   options.onLine({ level: "info", text: `${owner.name} is done.`, depth: 0 });
   return true;
 }
+
+/** Runs a block's `onParametersChanged` lifecycle handler when its input parameters change after mount. */
+export async function runParametersChanged(project: Project, owner: UiElement, options: RunOptions): Promise<boolean> {
+  const action = project.elements.find(
+    (element): element is ClientActionElement =>
+      element.kind === "clientAction" && element.id === owner.handlers.onParametersChanged,
+  );
+  if (!action) return true;
+  const state = options.state ?? new Map<string, unknown>();
+  const rawInputs = toInputMap(options.inputs);
+  if (rawInputs && owner.inputs.length > 0) {
+    const structures = structuresFor(project, options.projects ?? [project]);
+    for (const param of owner.inputs) {
+      if (rawInputs.has(param.name)) {
+        state.set(param.id, fromJson(rawInputs.get(param.name), param, structures));
+      }
+    }
+  }
+  options.onLine({ level: "info", text: `${owner.name}: On Parameters Changed`, depth: 0 });
+  return runFlow(project, action, { ...options, state });
+}

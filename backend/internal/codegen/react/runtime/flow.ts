@@ -16,8 +16,12 @@ export interface RunContext {
   ownerParams: readonly Param[];
   navigate(screenId: string, inputs: Record<string, unknown>): void;
   feedback(kind: string, text: string): void;
-  trigger(eventId: string): void;
+  trigger(eventId: string, args?: Record<string, unknown>): void;
+  onAfterFetch?: () => void;
+  fetch?: typeof fetch;
 }
+
+const serviceCallSeq = new Map<string, number>();
 
 const MAX_STEPS = 10_000;
 
@@ -148,10 +152,93 @@ export async function runAction(
           next = target(node, "out");
           break;
         }
-        case "triggerEvent":
-          if (node.props.eventId) ctx.trigger(node.props.eventId);
+        case "triggerEvent": {
+          if (node.props.eventId) {
+            const eventArgs: Record<string, unknown> = {};
+            const eventDef = ctx.model.blocks
+              .flatMap((b) => b.events)
+              .find((ev) => ev.id === node.props.eventId);
+            if (eventDef?.params && eventDef.params.length > 0) {
+              for (const param of eventDef.params) {
+                const expr = (node.props[`arg:${param.id}`] ?? "").trim();
+                if (expr) eventArgs[param.name] = evaluate(expr, scope());
+              }
+            } else {
+              for (const [k, expr] of Object.entries(node.props)) {
+                if (k.startsWith("arg:") && expr.trim()) {
+                  eventArgs[k.slice(4)] = evaluate(expr.trim(), scope());
+                }
+              }
+            }
+            ctx.trigger(node.props.eventId, eventArgs);
+          }
           next = target(node, "out");
           break;
+        }
+        case "raiseException": {
+          const rawMsg = (node.props.message ?? "").trim();
+          let msg = rawMsg || `${node.name} failed.`;
+          if (rawMsg) {
+            try {
+              const evaluated = evaluate(rawMsg, scope());
+              if (evaluated !== undefined && evaluated !== null) msg = String(evaluated);
+            } catch {
+              msg = rawMsg;
+            }
+          }
+          throw new Error(msg);
+        }
+        case "callServiceOperation": {
+          const svcId = node.props.serviceId;
+          const opId = node.props.operationId;
+          const svc = ctx.model.services?.find((s) => s.id === svcId || s.projectId === svcId);
+          const doFetch = ctx.fetch ?? (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : undefined);
+          if (!doFetch) throw new Error(`${node.name}: fetch is not available in this runtime.`);
+          const seqKey = `${action.id}:${node.id}`;
+          const seq = (serviceCallSeq.get(seqKey) ?? 0) + 1;
+          serviceCallSeq.set(seqKey, seq);
+
+          const payload: Record<string, unknown> = {};
+          for (const [k, expr] of Object.entries(node.props)) {
+            if (k.startsWith("in:") && expr.trim()) {
+              payload[k.slice(3)] = evaluate(expr.trim(), scope());
+            }
+          }
+          const basePath = (svc?.basePath || "/api").replace(/\/+$/, "");
+          const opPath = (node.props.path || `/${encodeURIComponent(opId || "call")}`).replace(/^\/?/, "/");
+          const method = (node.props.method || "POST").toUpperCase();
+          const url = `${basePath}${opPath}`;
+          const init: RequestInit = {
+            method,
+            headers: { "Content-Type": "application/json" },
+            ...(method !== "GET" && method !== "HEAD" ? { body: JSON.stringify(payload) } : {}),
+          };
+          const res = await doFetch(url, init);
+          if (serviceCallSeq.get(seqKey) !== seq) {
+            // Stale response superseded by a newer call; ignore without overwriting state.
+            next = target(node, "out");
+            break;
+          }
+          if (!res.ok) {
+            throw new Error(`${node.name}: service request failed with status ${res.status}.`);
+          }
+          let body: unknown = null;
+          try {
+            body = await res.json();
+          } catch {
+            body = null;
+          }
+          const bodyObj = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
+          for (const [k, varId] of Object.entries(node.props)) {
+            if (!k.startsWith("out:") || !varId) continue;
+            const outKey = k.slice(4);
+            const val = bodyObj && outKey in bodyObj ? bodyObj[outKey] : body;
+            write(varId, undefined, val);
+          }
+          ctx.onAfterFetch?.();
+          next = target(node, "out");
+          break;
+        }
         case "runClientAction": {
           const callee = ctx.model.actions.find((entry) => entry.id === node.props.actionId);
           if (!callee) throw new Error(`${node.name} has no action to run.`);

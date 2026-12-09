@@ -111,14 +111,14 @@ export async function collectTestAndCoverageIssues(projectId: string): Promise<s
   }
 
   const report = computeProjectCoverage(targetProject, results);
-  if (report.targets.total > 0 && report.targets.pct < 100) {
+  if (report.targets.total > 0 && !report.targets.exactPass) {
     const suiteKeys = new Set(suites.map((s) => `${s.layer}:${s.targetId}:${s.operationId ?? ""}`));
     const missingTargets: string[] = [];
     for (const el of targetProject.elements) {
       if (el.kind === "screen" && !suiteKeys.has(`interface:${el.id}:`)) {
         missingTargets.push(`screen "${el.name}" (layer: interface)`);
       } else if (
-        (el.kind === "serverAction" || el.kind === "workflow" || (el.kind === "clientAction" && !el.ownerId)) &&
+        (el.kind === "serverAction" || el.kind === "workflow" || el.kind === "clientAction") &&
         !suiteKeys.has(`logic:${el.id}:`)
       ) {
         missingTargets.push(`${el.kind} "${el.name}" (layer: logic)`);
@@ -142,7 +142,7 @@ export async function collectTestAndCoverageIssues(projectId: string): Promise<s
     );
   }
 
-  if ((report.nodes.total > 0 && report.nodes.pct < 100) || (report.branches.total > 0 && report.branches.pct < 100)) {
+  if ((report.nodes.total > 0 && !report.nodes.exactPass) || (report.branches.total > 0 && !report.branches.exactPass)) {
     const uncoveredDetails: string[] = [];
     for (const suite of suites) {
       const cov = report.bySuiteId[suite.id];

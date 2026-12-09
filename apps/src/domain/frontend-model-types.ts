@@ -30,6 +30,13 @@ export interface TestAssertionSpec {
 export interface TestCaseSpec {
   name: string;
   inputs?: Record<string, unknown>;
+  stubs?: Record<string, { outputs?: Record<string, unknown>; error?: string }>;
+  steps?: {
+    action?: "goto" | "click" | "fill" | "expectVisible" | "expectText" | "expectUrl";
+    kind?: "goto" | "click" | "fill" | "expectVisible" | "expectText" | "expectUrl";
+    target?: string;
+    value?: string;
+  }[];
   assertions?: TestAssertionSpec[];
 }
 
@@ -37,6 +44,8 @@ export interface TestSuiteSpec {
   name: string;
   layer?: "interface" | "logic";
   target: string;
+  /** Optional screen or block owner name when targeting a scoped clientAction. */
+  owner?: string;
   cases: TestCaseSpec[];
 }
 
@@ -50,13 +59,14 @@ export interface ModelRemoveSpec {
 }
 
 export interface ModelSpec {
+  schemaVersion?: number;
   tokens?: DesignTokensSpec;
   fontStylesheets?: string[];
   css?: string;
   script?: string;
   remove?: ModelRemoveSpec;
   structures?: { name: string; folder?: string; fields: { name: string; type: string }[] }[];
-  variables?: { name: string; type: string; value?: unknown }[];
+  variables?: { name: string; type: string; kind?: "client" | "session"; value?: unknown }[];
   blocks?: BlockSpec[];
   actions?: ActionSpec[];
   screens?: ScreenSpec[];
@@ -72,8 +82,10 @@ export interface ActionSpec {
   name: string;
   /** The screen or block this action belongs to, by name. Empty for a shared one. */
   owner?: string;
+  scope?: "shared" | "screen" | "block";
   folder?: string;
   inputs?: FieldSpec[];
+  outputs?: FieldSpec[];
   locals?: FieldSpec[];
   steps: StepSpec[];
 }
@@ -81,10 +93,15 @@ export interface ActionSpec {
 export type StepSpec =
   | { assign: { to: string; value: string }[] }
   | { if: string; then: StepSpec[]; else?: StepSpec[] }
-  | { navigate: string }
+  | { switch: string; cases: { value: string; steps: StepSpec[] }[]; default?: StepSpec[] }
+  | { forEach: string; steps: StepSpec[] }
+  | { navigate: string | { screen: string; inputs?: Record<string, string> } }
   | { feedback: string; kind?: "success" | "error" | "info" | "warning" }
-  | { run: string }
-  | { trigger: string };
+  | { run: string | { action: string; inputs?: Record<string, string>; outputs?: Record<string, string> } }
+  | { trigger: string | { event: string; args?: Record<string, string> } }
+  | { callService: { service: string; operation: string; inputs?: Record<string, string>; outputs?: Record<string, string> } }
+  | { raiseException: string | { message: string } }
+  | { log: string | { message: string; severity?: "info" | "warn" | "error" } };
 
 export interface WidgetSpec {
   type?: WidgetType | "block";
@@ -102,6 +119,8 @@ export interface WidgetSpec {
   children?: WidgetSpec[];
   /** The client action a button runs, by name. */
   onClick?: string;
+  /** For an input/select/checkbox: the action that runs on value change, by name. */
+  onChange?: string;
   /** For a form: the action that runs on submit, by name. */
   onSubmit?: string;
   /** For a dialog: the action that runs on close, by name. */
@@ -119,7 +138,7 @@ export interface BlockSpec {
   folder?: string;
   inputs?: FieldSpec[];
   locals?: FieldSpec[];
-  events?: { name: string }[];
+  events?: { name: string; mandatory?: boolean; params?: FieldSpec[] }[];
   widgets?: WidgetSpec[];
   /** Targeted edits or replacements on existing block widgets by `widgetId`. */
   patches?: WidgetPatchSpec[];
@@ -205,13 +224,14 @@ export const identifier = (name: string | undefined): string => String(name ?? "
 export const uniq = <T,>(items: readonly T[], key: (item: T) => string): T[] => [...new Map(items.map((i) => [key(i).toLowerCase(), i])).values()];
 
 /** Builds the elements a model describes and puts them into a project's elements, replacing the ones of the same name. */
-const LISTS = new Set(["structures", "variables", "blocks", "actions", "screens", "widgets", "patches", "children", "steps", "then", "else", "assign", "fields", "inputs", "locals", "events"]);
-const TYPED = new Set(["fields", "inputs", "locals"]);
+const LISTS = new Set(["structures", "variables", "blocks", "actions", "screens", "widgets", "patches", "children", "steps", "then", "else", "default", "assign", "fields", "inputs", "outputs", "locals", "params", "events"]);
+const TYPED = new Set(["fields", "inputs", "outputs", "locals", "params"]);
+const STEP_MAP_PARENTS = new Set(["run", "callService", "navigate", "trigger", "cases", "stubs"]);
 
 /** A model written with a map where a list belongs (`"fields": {"name": "text"}`) or a list left out reads as the list it means. */
 export function normalizeModel(value: unknown, key = "", parentKey = ""): unknown {
-  // Mock rows, expressions, and test case inputs are key-value data, not model lists.
-  if (key === "value" || key === "props" || key === "in" || key === "on" || (key === "inputs" && parentKey === "cases")) return value;
+  // Mock rows, expressions, step argument maps, and test case inputs are key-value data, not model lists.
+  if (key === "value" || key === "props" || key === "in" || key === "on" || key === "args" || ((key === "inputs" || key === "outputs") && STEP_MAP_PARENTS.has(parentKey))) return value;
   if (Array.isArray(value)) {
     return value.map((v) => {
       if (typeof v === "string") {
@@ -289,6 +309,7 @@ export function filterRemovedElements(elements: readonly ModelElement[], remove?
   const byKind: Record<string, Set<string>> = {
     structure: new Set((remove.structures ?? []).map(nameKey).filter(Boolean)),
     clientVariable: new Set((remove.variables ?? []).map(nameKey).filter(Boolean)),
+    sessionVariable: new Set((remove.variables ?? []).map(nameKey).filter(Boolean)),
     block: new Set((remove.blocks ?? []).map(nameKey).filter(Boolean)),
     clientAction: new Set((remove.actions ?? []).map(nameKey).filter(Boolean)),
     screen: new Set((remove.screens ?? []).map(nameKey).filter(Boolean)),

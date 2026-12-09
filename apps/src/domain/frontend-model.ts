@@ -1,11 +1,9 @@
 import { unquoteLiteral } from "./expression";
 import { buildElement } from "./factories";
-import { addNode, connect, patchNode, type NodePatch } from "./flow";
-import { autoLayoutFlow } from "./flow-layout";
 import { MAX_FOLDER_DEPTH, type ProjectFolder } from "./folders";
 import { createId } from "./ids";
 import type {
-  AssetElement, BlockElement, ClientActionElement, LifecycleEvent, ModelElement, NodeType,
+  AssetElement, BlockElement, ClientActionElement, LifecycleEvent, ModelElement,
   Parameter, ScreenElement, StructureElement, UiComponentElement, VariableElement, Widget, WidgetType,
 } from "./model";
 import type { Project } from "./project";
@@ -19,9 +17,10 @@ import {
 import { buildShadcnChildren } from "./shadcn-templates";
 import {
   BASIC, WIDGETS, Names, filterRemovedElements, hoistTopLevelPatches, identifier, nameKey, normalizeModel, preserveEventIds, preserveParamIds, serializeVariableValue, uniq,
-  type ActionSpec, type CompileExtras, type CompileResult,
-  type FieldSpec, type ModelSpec, type StepSpec, type WidgetPatchSpec, type WidgetSpec,
+  type CompileExtras, type CompileResult,
+  type FieldSpec, type ModelSpec, type WidgetPatchSpec, type WidgetSpec,
 } from "./frontend-model-types";
+import { compileAllActions } from "./frontend-model-actions";
 import { compileTestSuitesSpec } from "./frontend-model-tests";
 
 export * from "./frontend-model-types";
@@ -29,6 +28,9 @@ export * from "./frontend-model-types";
 export function compileFrontendModel(rawInput: ModelSpec, project: Project, extras: CompileExtras = {}): CompileResult {
   const input = normalizeModel(hoistTopLevelPatches(rawInput)) as ModelSpec;
   const problems: string[] = [];
+  if (input.schemaVersion !== undefined && (!Number.isInteger(input.schemaVersion) || input.schemaVersion < 1 || input.schemaVersion > 2)) {
+    problems.push(`model schemaVersion ${String(input.schemaVersion)} is not supported (supported versions: 1, 2).`);
+  }
   // Batches add to each other: what a later one names again replaces the earlier, so nothing is defined twice.
   const lastByName = <T extends { name: string }>(items: readonly T[] | undefined, scope = (item: T) => item.name): T[] => [
     ...new Map((items ?? []).map((item) => [nameKey(scope(item)), item])).values(),
@@ -44,12 +46,13 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
   // Repeated batches may have left a name defined twice in the project: the later one is the one kept.
   const keyOf = (e: ModelElement) => `${e.kind}:${nameKey(e.name)}:${(e as { ownerId?: string }).ownerId ?? ""}`;
   const unique = new Map<string, ModelElement>();
+  const DEDUP_KINDS = new Set(["structure", "clientVariable", "sessionVariable", "block", "screen", "clientAction"]);
   for (const e of project.elements) {
-    if (["structure", "clientVariable", "block", "screen", "clientAction"].includes(e.kind)) unique.set(keyOf(e), e);
+    if (DEDUP_KINDS.has(e.kind)) unique.set(keyOf(e), e);
   }
-  const pool = filterRemovedElements(project.elements, input.remove).filter((e) => !["structure", "clientVariable", "block", "screen", "clientAction"].includes(e.kind) || unique.get(keyOf(e)) === e);
+  const pool = filterRemovedElements(project.elements, input.remove).filter((e) => !DEDUP_KINDS.has(e.kind) || unique.get(keyOf(e)) === e);
   const structures = new Names<StructureElement>(pool.filter((e): e is StructureElement => e.kind === "structure"));
-  const variables = new Names<VariableElement>(pool.filter((e): e is VariableElement => e.kind === "clientVariable"));
+  const variables = new Names<VariableElement>(pool.filter((e): e is VariableElement => e.kind === "clientVariable" || e.kind === "sessionVariable"));
   const screens = new Names<ScreenElement>(pool.filter((e): e is ScreenElement => e.kind === "screen"));
   const blocks = new Names<BlockElement>(pool.filter((e): e is BlockElement => e.kind === "block"));
   const actions = new Names<ClientActionElement>(pool.filter((e): e is ClientActionElement => e.kind === "clientAction" && !e.ownerId));
@@ -126,9 +129,10 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
   for (const v of spec.variables ?? []) {
     const type = typeOf(v.type, `variable ${v.name}`);
     if (!type) continue;
+    const varKind = v.kind === "session" ? "sessionVariable" : "clientVariable";
     const before = variables.get(v.name);
     const element = variables.put({
-      ...(buildElement("clientVariable", identifier(v.name)) as VariableElement),
+      ...(buildElement(varKind, identifier(v.name)) as VariableElement),
       ...(before ? { id: before.id, folderId: before.folderId } : {}),
       ...type,
       value: serializeVariableValue(v.value),
@@ -171,7 +175,15 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
       patchOnly && b.events === undefined
         ? block.events
         : preserveEventIds(
-            uniq(b.events ?? [], (e) => identifier(e.name)).map((e) => ({ id: createId(), name: identifier(e.name), mandatory: false, params: [] })),
+            uniq(b.events ?? [], (e) => identifier(e.name)).map((e) => {
+              const prevEv = block.events.find((pe) => nameKey(pe.name) === nameKey(e.name));
+              return {
+                id: createId(),
+                name: identifier(e.name),
+                mandatory: Boolean(e.mandatory),
+                params: preserveParamIds(params(e.params, `block ${b.name}.${e.name}`), prevEv?.params),
+              };
+            }),
             block.events,
           ),
     );
@@ -198,135 +210,23 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
     return (spec.screens ?? []).map((s) => screens.get(s.name)!).find((s) => s.route.toLowerCase() === wanted) ?? pool.find((e): e is ScreenElement => e.kind === "screen" && e.route.toLowerCase() === wanted);
   };
 
-  // Every action's id is known before any step refers to another action or any widget runs one.
-  const allActions = [
-    ...(spec.actions ?? []),
-    ...(spec.screens ?? []).flatMap((s) => (s.actions ?? []).map((a) => ({ ...a, owner: s.name }))),
-    ...(spec.blocks ?? []).flatMap((b) => (b.actions ?? []).map((a) => ({ ...a, owner: b.name }))),
-  ];
-  const built = new Map<string, { spec: ActionSpec; element: ClientActionElement }>();
-  const actionKey = (name: string, owner?: string) => `${nameKey(owner ?? "")}::${nameKey(name)}`;
-  for (const a of uniq(allActions, (x) => actionKey(x.name, x.owner))) {
-    const owner = owners(a.owner);
-    if (a.owner && !owner) problems.push(`action ${a.name}: owner "${a.owner}" is not a screen or block you defined.`);
-    // An action that already exists keeps its id, so the widgets and screens that run it still find it.
-    const before = pool.find((e): e is ClientActionElement => e.kind === "clientAction" && nameKey(e.name) === nameKey(a.name) && (e.ownerId ?? "") === (owner?.id ?? ""));
-    const folderId = !owner ? (resolveFolder("client-actions", a.folder) ?? before?.folderId) : before?.folderId;
-    const base = {
-      ...(buildElement("clientAction", identifier(a.name)) as ClientActionElement),
-      ...(before ? { id: before.id } : {}),
-      ...(folderId ? { folderId } : {}),
-    };
-    built.set(actionKey(a.name, owner ? a.owner : undefined), { spec: a, element: owner ? { ...base, ownerId: owner.id } : base });
-  }
-  const findAction = (name: string, ownerName?: string): ClientActionElement | undefined =>
-    built.get(actionKey(name, ownerName))?.element ?? built.get(actionKey(name))?.element ?? actions.get(name);
-
-  const variableByName = (name: string, locals: Parameter[], inputs: Parameter[]): Parameter | VariableElement | undefined =>
-    [...locals, ...inputs].find((p) => p.name.toLowerCase() === name.toLowerCase()) ?? variables.get(name);
-
-  for (const { spec: a, element: base } of built.values()) {
-    const where = `action ${a.name}`;
-    const own = owners(a.owner);
-    const inputs = params(a.inputs, where);
-    const locals = params(a.locals, where);
-    const ownerParams = own ? [...(heldInputs.get(own.id) ?? []), ...(heldLocals.get(own.id) ?? [])] : [];
-    const compileLeaf = (step: StepSpec, index: number): { type: NodeType; patch: NodePatch }[] => {
-      const at = `${where} step ${index + 1}`;
-      if ("assign" in step) {
-        const assignments = step.assign.flatMap((as) => {
-          const value = as.value === undefined || as.value === null ? "" : typeof as.value === "string" ? as.value : JSON.stringify(as.value);
-          if (value.trim() === "") {
-            problems.push(`${at}: assign "${as.to}" has no value; write the expression it is set to (for a text, in double quotes).`);
-            return [];
-          }
-          const [head, ...rest] = String(as.to ?? "").split(".");
-          const target = variableByName(head ?? "", [...locals, ...ownerParams], inputs);
-          if (!target) {
-            problems.push(`${at}: assign target "${as.to}" is not a variable, local or input.`);
-            return [];
-          }
-          return [{ id: createId(), variableId: target.id, ...(rest.length ? { field: rest.join(".") } : {}), value }];
-        });
-        return assignments.length ? [{ type: "assign" as const, patch: { assignments } }] : [];
-      }
-      if ("navigate" in step) {
-        const target = screenByRoute(step.navigate);
-        if (!target) {
-          problems.push(`${at}: navigate "${step.navigate}" is not the route of a screen.`);
-          return [];
-        }
-        return [{ type: "navigate" as const, patch: { props: { screenId: target.id } } }];
-      }
-      if ("feedback" in step) return [{ type: "feedbackMessage" as const, patch: { props: { message: step.feedback, messageType: step.kind ?? "success" } } }];
-      if ("run" in step) {
-        const target = findAction(step.run, a.owner);
-        if (!target) {
-          problems.push(`${at}: run "${step.run}" is not an action you defined.`);
-          return [];
-        }
-        return [{ type: "runClientAction" as const, patch: { props: { actionId: target.id } } }];
-      }
-      if ("trigger" in step) {
-        const event = own && "events" in own ? blockEvents.get(own.id)?.find((e) => e.name.toLowerCase() === step.trigger.toLowerCase()) : undefined;
-        if (!event) {
-          problems.push(`${at}: trigger "${step.trigger}" is not an event of the block ${a.owner ?? "(none)"}.`);
-          return [];
-        }
-        return [{ type: "triggerEvent" as const, patch: { props: { eventId: event.id } } }];
-      }
-      return [];
-    };
-
-    let actionFlow: ClientActionElement = { ...base, inputs, locals, edges: [] };
-    const startNode = actionFlow.nodes.find((n) => n.type === "start")!;
-    const endNode = actionFlow.nodes.find((n) => n.type === "end");
-    let stepDepth = 0;
-
-    type Tail = { id: string; port: string };
-    const connectTails = (tails: Tail[], targetId: string) => {
-      for (const tail of tails) actionFlow = connect(actionFlow, tail.id, tail.port, targetId);
-    };
-
-    const appendSteps = (stepList: readonly StepSpec[], incoming: Tail[], xOffset: number): Tail[] => {
-      let tails = incoming;
-      stepList.forEach((step, index) => {
-        if ("if" in step) {
-          if (!String(step.if ?? "").trim()) {
-            problems.push(`${where} step ${index + 1}: if step has no condition.`);
-            return;
-          }
-          const y = 130 + stepDepth++ * 110;
-          actionFlow = addNode(actionFlow, "if", xOffset, y);
-          const ifId = actionFlow.nodes[actionFlow.nodes.length - 1]!.id;
-          actionFlow = patchNode(actionFlow, ifId, { props: { condition: step.if } });
-          connectTails(tails, ifId);
-          const thenTails = appendSteps(step.then ?? [], [{ id: ifId, port: "true" }], xOffset - 160);
-          const elseTails = step.else?.length ? appendSteps(step.else, [{ id: ifId, port: "false" }], xOffset + 160) : [{ id: ifId, port: "false" }];
-          tails = [...thenTails, ...elseTails];
-          return;
-        }
-        for (const leaf of compileLeaf(step, index)) {
-          const y = 130 + stepDepth++ * 110;
-          actionFlow = addNode(actionFlow, leaf.type, xOffset, y);
-          const id = actionFlow.nodes[actionFlow.nodes.length - 1]!.id;
-          actionFlow = patchNode(actionFlow, id, leaf.patch);
-          connectTails(tails, id);
-          tails = [{ id, port: "out" }];
-        }
-      });
-      return tails;
-    };
-
-    const finalTails = appendSteps(a.steps, [{ id: startNode.id, port: "out" }], 200);
-    if (endNode) {
-      connectTails(finalTails, endNode.id);
-      actionFlow = { ...actionFlow, nodes: actionFlow.nodes.map((n) => (n.id === endNode.id ? { ...n, y: 130 + stepDepth * 110 } : n)) };
-    }
-    actionFlow = autoLayoutFlow(actionFlow);
-    built.set(actionKey(a.name, own ? a.owner : undefined), { spec: a, element: actionFlow });
-  }
-  const builtAction = (name: string, owner?: string) => built.get(actionKey(name, owner))?.element;
+  const { built, builtAction } = compileAllActions({
+    specActions: spec.actions,
+    specScreens: spec.screens,
+    specBlocks: spec.blocks,
+    pool,
+    screens,
+    blocks,
+    actions,
+    variables,
+    blockEvents,
+    heldInputs,
+    heldLocals,
+    params,
+    resolveFolder,
+    screenByRoute,
+    problems,
+  });
 
   const widgetOf = (w: WidgetSpec, ownerName: string, scope: { actions: (n: string) => ClientActionElement | undefined }): Widget[] => {
     if (w.pattern) {
@@ -370,6 +270,7 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
     // The action a widget runs is written by name, at the top or inside props; either way it becomes the action's id.
     for (const [key, given, verb] of [
       ["onClick", w.onClick ?? props.onClick, "runs"],
+      ["onChange", w.onChange ?? props.onChange, "changes via"],
       ["onSubmit", w.onSubmit ?? props.onSubmit, "submits to"],
       ["onClose", w.onClose ?? props.onClose, "closes with"],
     ] as const) {

@@ -26,6 +26,7 @@ type modelParam struct {
 
 type modelVariable struct {
 	modelParam
+	Kind  string `json:"kind,omitempty"`
 	Value string `json:"value"`
 }
 
@@ -103,11 +104,19 @@ type modelAsset struct {
 	URL  string `json:"url"`
 }
 
+type modelService struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"projectId"`
+	Name      string `json:"name"`
+	BasePath  string `json:"basePath,omitempty"`
+}
+
 type modelDoc struct {
 	ProjectID    string           `json:"projectId"`
 	MotionScript string           `json:"motionScript,omitempty"`
 	Structures   []modelStructure `json:"structures"`
 	Variables    []modelVariable  `json:"variables"`
+	Services     []modelService   `json:"services,omitempty"`
 	Actions      []modelAction    `json:"actions"`
 	Blocks       []modelBlock     `json:"blocks"`
 	Screens      []modelScreen    `json:"screens"`
@@ -223,7 +232,22 @@ func emitReactModelTS(proj ir.IRProject) string {
 		doc.Structures = append(doc.Structures, modelStructure{ID: st.ID, Name: st.Name, Attributes: toModelParams(st.Attributes)})
 	}
 	for _, v := range proj.ClientVariables {
-		doc.Variables = append(doc.Variables, modelVariable{modelParam: toModelParam(v), Value: rewriteAssetRefs(v.Value, replacer)})
+		doc.Variables = append(doc.Variables, modelVariable{modelParam: toModelParam(v), Kind: "client", Value: rewriteAssetRefs(v.Value, replacer)})
+	}
+	for _, v := range proj.SessionVariables {
+		doc.Variables = append(doc.Variables, modelVariable{modelParam: toModelParam(v), Kind: "session", Value: rewriteAssetRefs(v.Value, replacer)})
+	}
+	for _, svc := range proj.ServiceImports {
+		id := svc.ServiceID
+		if id == "" {
+			id = svc.ProjectID
+		}
+		doc.Services = append(doc.Services, modelService{
+			ID:        id,
+			ProjectID: svc.ProjectID,
+			Name:      svc.Name,
+			BasePath:  "/api",
+		})
 	}
 	for _, a := range proj.ClientActions {
 		act := modelAction{

@@ -58,6 +58,9 @@ export function ModelApp({ model, pages }: { model: Model; pages?: Page[] }) {
     const script = model.motionScript?.trim();
     const root = rootRef.current;
     if (!script || !root) return;
+    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
     const win = window as unknown as {
       THREE?: unknown;
       gsap?: { registerPlugin?: (...plugins: unknown[]) => void; context?: (fn: () => void, scope?: Element) => { revert: () => void } };

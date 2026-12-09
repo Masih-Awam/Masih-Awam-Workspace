@@ -9,10 +9,14 @@ import type { TestSuiteResult } from "./test-runner";
 
 export const BRANCH_NODE_TYPES = new Set(["if", "switch", "checkRole", "forEach"]);
 
+export type CoverageStatus = "pass" | "fail" | "not_applicable" | "not_run";
+
 export interface CoverageMetric {
   covered: number;
   total: number;
   pct: number;
+  exactPass: boolean;
+  status: CoverageStatus;
 }
 
 export interface FlowCoverageReport {
@@ -31,13 +35,22 @@ export interface ProjectCoverageReport {
   targets: CoverageMetric;
   nodes: CoverageMetric;
   branches: CoverageMetric;
+  exactPass: boolean;
   byLayer: Record<TestLayer, LayerCoverageReport>;
   bySuiteId: Record<string, FlowCoverageReport>;
 }
 
-function metric(covered: number, total: number): CoverageMetric {
-  if (total <= 0) return { covered: 0, total: 0, pct: 100 };
-  return { covered, total, pct: Math.round((covered / total) * 100) };
+function metric(covered: number, total: number, hasExecuted = true): CoverageMetric {
+  if (total <= 0) return { covered: 0, total: 0, pct: 100, exactPass: true, status: "not_applicable" };
+  if (!hasExecuted) return { covered: 0, total, pct: 0, exactPass: false, status: "not_run" };
+  const exactPass = covered === total;
+  return {
+    covered,
+    total,
+    pct: Math.round((covered / total) * 100),
+    exactPass,
+    status: exactPass ? "pass" : "fail",
+  };
 }
 
 /** Computes node & branch coverage for a single flow given the set of executed node & edge IDs. */
@@ -95,7 +108,7 @@ export function computeProjectCoverage(
 
   const interfaceScreens = project.elements.filter((e) => e.kind === "screen");
   const logicFlows = project.elements.filter(
-    (e): e is FlowElement => e.kind === "serverAction" || e.kind === "workflow" || (e.kind === "clientAction" && !e.ownerId),
+    (e): e is FlowElement => e.kind === "serverAction" || e.kind === "workflow" || e.kind === "clientAction",
   );
   const repoFlows = project.elements.filter(
     (e): e is FlowElement => e.kind === "repositoryAction" || e.kind === "externalService",
@@ -162,8 +175,8 @@ export function computeProjectCoverage(
   const interfaceReport: LayerCoverageReport = {
     layer: "interface",
     targets: metric(interfaceCovered, interfaceScreens.length),
-    nodes: { covered: 0, total: 0, pct: 100 },
-    branches: { covered: 0, total: 0, pct: 100 },
+    nodes: metric(0, 0),
+    branches: metric(0, 0),
   };
   const handlersCovered = handlerTargets.filter((t) =>
     suiteKeys.has(`handlers:${t.targetId}:${t.operationId ?? ""}`),
@@ -171,25 +184,34 @@ export function computeProjectCoverage(
   const handlersReport: LayerCoverageReport = {
     layer: "handlers",
     targets: metric(handlersCovered, handlerTargets.length),
-    nodes: { covered: 0, total: 0, pct: 100 },
-    branches: { covered: 0, total: 0, pct: 100 },
+    nodes: metric(0, 0),
+    branches: metric(0, 0),
   };
   const logicReport = computeFlowLayer("logic", logicFlows);
   const repoReport = computeFlowLayer("repository", repoFlows);
 
+  const targetsMetric = metric(
+    interfaceReport.targets.covered + handlersReport.targets.covered + logicReport.targets.covered + repoReport.targets.covered,
+    interfaceReport.targets.total + handlersReport.targets.total + logicReport.targets.total + repoReport.targets.total,
+  );
+  const nodesMetric = metric(
+    logicReport.nodes.covered + repoReport.nodes.covered,
+    logicReport.nodes.total + repoReport.nodes.total,
+  );
+  const branchesMetric = metric(
+    logicReport.branches.covered + repoReport.branches.covered,
+    logicReport.branches.total + repoReport.branches.total,
+  );
+
   return {
-    targets: metric(
-      interfaceReport.targets.covered + handlersReport.targets.covered + logicReport.targets.covered + repoReport.targets.covered,
-      interfaceReport.targets.total + handlersReport.targets.total + logicReport.targets.total + repoReport.targets.total,
-    ),
-    nodes: metric(
-      logicReport.nodes.covered + repoReport.nodes.covered,
-      logicReport.nodes.total + repoReport.nodes.total,
-    ),
-    branches: metric(
-      logicReport.branches.covered + repoReport.branches.covered,
-      logicReport.branches.total + repoReport.branches.total,
-    ),
+    targets: targetsMetric,
+    nodes: nodesMetric,
+    branches: branchesMetric,
+    exactPass:
+      targetsMetric.total > 0 &&
+      targetsMetric.exactPass &&
+      nodesMetric.exactPass &&
+      branchesMetric.exactPass,
     byLayer: {
       interface: interfaceReport,
       handlers: handlersReport,

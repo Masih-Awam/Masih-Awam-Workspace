@@ -42,6 +42,7 @@ export interface TestCaseResult {
   passed: boolean;
   durationMs: number;
   dbCount: number;
+  meaningfulAssertions?: number;
   outcome: TestRunOutcome;
   assertions: AssertionResult[];
   logs: RunLine[];
@@ -51,6 +52,7 @@ export interface TestSuiteResult {
   suiteId: string;
   passedCount: number;
   failedCount: number;
+  meaningfulAssertions?: number;
   totalMs: number;
   ranAt: number;
   cases: TestCaseResult[];
@@ -176,6 +178,7 @@ export async function runTestCase(
     const executedNodes: string[] = [];
     const executedNodeIds: string[] = [];
     const executedEdgeIds: string[] = [];
+    const screenState = new Map<string, unknown>();
     let currentScreen: ScreenElement = initialScreen;
     let ok = true;
     let errorMessage: string | undefined;
@@ -191,6 +194,7 @@ export async function runTestCase(
         await runFlow(project, handler, {
           onLine: (line) => logs.push(line),
           projects,
+          state: screenState,
           inputs: testCase.inputs,
           profiler,
           onCallAction: async () => ({ handled: true, outputs: {} }),
@@ -235,6 +239,15 @@ export async function runTestCase(
               errorMessage = `Playwright fill failed: input "${step.target}" not found on ${currentScreen.name}.`;
               logs.push({ level: "error", text: errorMessage, depth: 0 });
               break;
+            }
+            const varName = match.props.variable?.split(".")[0];
+            if (varName) {
+              const targetParam =
+                [...currentScreen.locals, ...currentScreen.inputs].find((p) => p.name === varName) ??
+                project.elements.find((e) => (e.kind === "clientVariable" || e.kind === "sessionVariable") && e.name === varName);
+              if (targetParam) {
+                screenState.set(targetParam.id, step.value ?? "");
+              }
             }
             logs.push({ level: "info", text: `Playwright: fill("${step.target}", "${step.value ?? ""}")`, depth: 0 });
             break;
@@ -503,6 +516,9 @@ export async function runTestCase(
   };
   const assertions = testCase.assertions.map((assertion) => evaluateAssertion(assertion, outcome));
   const passed = assertions.length > 0 ? assertions.every((result) => result.passed) : outcome.ok;
+  const meaningfulAssertions = testCase.assertions.filter(
+    (a) => a.kind !== "succeeded" || a.expected === "false",
+  ).length + (testCase.steps?.filter((s) => s.action.startsWith("expect")).length ?? 0);
 
   return {
     caseId: testCase.id,
@@ -510,6 +526,7 @@ export async function runTestCase(
     passed,
     durationMs: trace.totalMs,
     dbCount: trace.summary.dbCount,
+    meaningfulAssertions,
     outcome,
     assertions,
     logs,
@@ -530,10 +547,12 @@ export async function runTestSuite(
     totalMs += res.durationMs;
   }
   const passedCount = cases.filter((c) => c.passed).length;
+  const meaningfulAssertions = cases.reduce((sum, c) => sum + (c.meaningfulAssertions ?? 0), 0);
   return {
     suiteId: suite.id,
     passedCount,
     failedCount: cases.length - passedCount,
+    meaningfulAssertions,
     totalMs,
     ranAt: Date.now(),
     cases,
