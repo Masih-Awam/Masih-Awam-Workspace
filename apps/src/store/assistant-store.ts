@@ -14,7 +14,7 @@ import {
   type Spec,
 } from "@/domain/assistant";
 import { useProjectsStore } from "@/store/projects-store";
-import { discardRetainedCandidate } from "./assistant-candidate";
+import { discardRetainedCandidate, restoreLedgerState } from "./assistant-candidate";
 import { approvedActionsOf, approvedRoutesOf } from "./assistant-scope";
 import { collectReferenceProjectIds, createOperationTrace, formatCausalError } from "./assistant-trace";
 import {
@@ -185,6 +185,12 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           mode: nextMode,
           ...(persistedErr?.code === IMAGE_GENERATOR_UNAVAILABLE ? { imageIssue: persistedErr.detail } : {}),
         });
+        if (!running && project) {
+          const ledger = await restoreLedgerState(project.id);
+          if (get().activeId === id && (ledger.blockedIssues.length > 0 || ledger.candidateStale)) {
+            set({ ...ledger, error: ledger.candidateStale ? "A retained candidate is stale; discard it explicitly to continue." : `A retained candidate is not saved: ${ledger.blockedIssues[0]}` });
+          }
+        }
         if (running) {
           const resumeCtrl = new AbortController();
           setController(resumeCtrl);

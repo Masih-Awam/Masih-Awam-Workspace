@@ -71,3 +71,20 @@ export async function discardRetainedCandidate(projectId: string): Promise<strin
     return `the retained candidate could not be discarded (${messageOf(err)})`;
   }
 }
+
+/**
+ * What the Studio should offer after a reload, restored from the durable ledger: the diagnostics that block a retained
+ * candidate (for an explicit single fix), or the fact that it is stale (for an explicit discard). A read failure only
+ * means those buttons are not offered; every path that applies a candidate still reads the ledger and fails closed.
+ */
+export async function restoreLedgerState(projectId: string): Promise<{ blockedIssues: string[]; candidateStale: boolean }> {
+  try {
+    const record = await api.getCandidate(projectId);
+    if (!record) return { blockedIssues: [], candidateStale: false };
+    if (record.stale) return { blockedIssues: [], candidateStale: true };
+    return { blockedIssues: record.status === "rejected" ? record.diagnostics.slice(0, 30) : [], candidateStale: false };
+  } catch (err) {
+    console.error(`[assistant] could not restore the candidate ledger state: ${messageOf(err)}`);
+    return { blockedIssues: [], candidateStale: false };
+  }
+}
