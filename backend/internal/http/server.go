@@ -251,6 +251,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/ai/trace-events/:trace", s.getTraceEvents)
 	v1.Get("/ai/status", s.aiStatus)
 	v1.Get("/ai/connect", s.aiConnect)
+	v1.Post("/ai/connect/device", s.sameOriginJSON, byIP(opt.DataLimit), s.aiDeviceStart)
+	v1.Post("/ai/connect/device/poll", s.sameOriginJSON, byIP(opt.DataLimit), s.aiDevicePoll)
 	v1.Get("/ai/callback", s.aiCallback)
 	v1.Post("/ai/disconnect", s.sameOriginJSON, s.aiDisconnect)
 	v1.Get("/ai/conversations", s.aiConversations)

@@ -156,6 +156,9 @@ func (c *Client) tokens(t *tokenResponse) Tokens {
 // Exchange redeems the authorization code, verifies the ID token (signature, issuer, audience, expiry, nonce) and
 // asks Nexus who the person is.
 func (c *Client) Exchange(ctx context.Context, code, verifier, nonce string) (Tokens, Identity, error) {
+	if nonce == "" {
+		return Tokens{}, Identity{}, ErrIDToken
+	}
 	t, err := c.token(ctx, url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},

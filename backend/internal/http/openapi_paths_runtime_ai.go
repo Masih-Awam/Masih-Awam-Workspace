@@ -167,6 +167,24 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses": oaMap{"303": oaRedirect("Redirect to Nexus OIDC authorize endpoint."), "503": oaProblemRetry("Assistant not configured.")},
 		},
 	}
+	p["/api/v1/ai/connect/device"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Assistant"},
+			"summary":     "Start RFC 8628 device authorization link to Nexus",
+			"security":    sec,
+			"requestBody": oaMap{"required": false, "content": oaJSON(oaMap{"type": "object"})},
+			"responses":   oaMap{"200": oaMap{"description": "Device authorization prompt details.", "content": oaJSON(oaRef("DeviceConnectStartResponse"))}, "502": oaProblem("Assistant unavailable."), "503": oaProblemRetry("Assistant not configured.")},
+		},
+	}
+	p["/api/v1/ai/connect/device/poll"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Assistant"},
+			"summary":     "Poll RFC 8628 device authorization completion",
+			"security":    sec,
+			"requestBody": oaMap{"required": false, "content": oaJSON(oaMap{"type": "object"})},
+			"responses":   oaMap{"200": oaMap{"description": "Current device authorization status.", "content": oaJSON(oaRef("DeviceConnectPollResponse"))}, "409": oaProblem("Stale connection attempt."), "502": oaProblem("Link exchange failed."), "503": oaProblemRetry("Assistant not configured.")},
+		},
+	}
 	p["/api/v1/ai/callback"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Assistant"},

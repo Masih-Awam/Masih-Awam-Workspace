@@ -2,7 +2,6 @@ import {
   useMemo,
   useState,
   type ReactNode } from "react";
-import { useLocation } from "react-router-dom";
 import {
   AlertTriangle,
   Check,
@@ -15,7 +14,6 @@ import {
   approvalButtonLabel,
   canApprove,
   compactErrorSummary,
-  connectUrl,
   displayTextForChat,
   extractHexColors,
   formatQuestionAnswers,
@@ -311,20 +309,7 @@ export function Bubble({
   );
 }
 
-export function ConnectPrompt() {
-  const location = useLocation();
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-      <p className="text-sm font-medium">Connect your Masih Awam account</p>
-      <p className="text-xs text-muted-foreground">
-        The assistant runs on Masih Awam. Sign in there once; your Workspace keeps the connection on its server.
-      </p>
-      <Button asChild size="sm">
-        <a href={connectUrl(location.pathname + location.search)}>Connect</a>
-      </Button>
-    </div>
-  );
-}
+export { ConnectPrompt } from "./AssistantConnectPrompt";
 
 /** Optional searchable project context chip (recent 5 by default, search across thousands, or create inline). */
 

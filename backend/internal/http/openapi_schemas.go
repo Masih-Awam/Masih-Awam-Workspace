@@ -79,8 +79,8 @@ func openapiSchemas() map[string]any {
 			"additionalProperties": true,
 		},
 		"OIDCUserInfo": oaMap{
-			"type":       "object",
-			"properties": oaMap{"sub": str, "email": str, "name": str},
+			"type":                 "object",
+			"properties":           oaMap{"sub": str, "email": str, "name": str},
 			"additionalProperties": true,
 		},
 		"CryptoRequest": oaMap{
@@ -196,11 +196,11 @@ func openapiSchemas() map[string]any {
 			"required": []string{"id", "kind", "name", "title", "mime_type", "size", "created_at", "updated_at"},
 			"properties": oaMap{
 				"id": str, "project_id": str, "conversation_id": str, "message_id": str,
-				"kind":      oaMap{"type": "string", "enum": []string{"research", "plan"}},
-				"name":      oaMap{"type": "string", "description": "The file name, for example `research.md`."},
-				"title":     str,
-				"mime_type": oaMap{"type": "string", "enum": []string{"text/markdown"}},
-				"size":      oaMap{"type": "integer", "description": "Length of the content in characters."},
+				"kind":       oaMap{"type": "string", "enum": []string{"research", "plan"}},
+				"name":       oaMap{"type": "string", "description": "The file name, for example `research.md`."},
+				"title":      str,
+				"mime_type":  oaMap{"type": "string", "enum": []string{"text/markdown"}},
+				"size":       oaMap{"type": "integer", "description": "Length of the content in characters."},
 				"created_at": str, "updated_at": str,
 			},
 		},
@@ -209,11 +209,11 @@ func openapiSchemas() map[string]any {
 			"required": []string{"id", "kind", "name", "title", "mime_type", "size", "created_at", "updated_at", "content"},
 			"properties": oaMap{
 				"id": str, "project_id": str, "conversation_id": str, "message_id": str,
-				"kind":      oaMap{"type": "string", "enum": []string{"research", "plan"}},
-				"name":      str,
-				"title":     str,
-				"mime_type": oaMap{"type": "string", "enum": []string{"text/markdown"}},
-				"size":      intT,
+				"kind":       oaMap{"type": "string", "enum": []string{"research", "plan"}},
+				"name":       str,
+				"title":      str,
+				"mime_type":  oaMap{"type": "string", "enum": []string{"text/markdown"}},
+				"size":       intT,
 				"created_at": str, "updated_at": str,
 				"content": oaMap{"type": "string", "description": "The text the person reads (Markdown). It comes from an AI that read web pages: untrusted text, never to be rendered as HTML."},
 				"data":    oaMap{"type": "string", "description": "The structured form, as JSON text. Empty when there is none."},
@@ -258,12 +258,12 @@ func openapiSchemas() map[string]any {
 		"CodegenRequest": oaMap{
 			"type": "object",
 			"properties": oaMap{
-				"contract_revision":  intT,
-				"contract_digest":    str,
-				"base_revision":      str,
-				"candidate_digest":   str,
-				"generation_run_id":  str,
-				"requirement_ids":    oaMap{"type": "array", "items": str},
+				"contract_revision": intT,
+				"contract_digest":   str,
+				"base_revision":     str,
+				"candidate_digest":  str,
+				"generation_run_id": str,
+				"requirement_ids":   oaMap{"type": "array", "items": str},
 			},
 		},
 		"CodegenArtifact": oaMap{
@@ -323,7 +323,23 @@ func openapiSchemas() map[string]any {
 		"AssistantStatus": oaMap{
 			"type":       "object",
 			"required":   []string{"configured", "connected"},
-			"properties": oaMap{"configured": boolT, "connected": boolT, "email": str},
+			"properties": oaMap{"configured": boolT, "connected": boolT, "connect_mode": oaMap{"type": "string", "enum": []string{"redirect", "device"}}, "email": str},
+		},
+		"DeviceConnectStartResponse": oaMap{
+			"type":     "object",
+			"required": []string{"user_code", "verification_uri", "expires_in", "interval"},
+			"properties": oaMap{
+				"user_code":                 str,
+				"verification_uri":          str,
+				"verification_uri_complete": str,
+				"expires_in":                intT,
+				"interval":                  intT,
+			},
+		},
+		"DeviceConnectPollResponse": oaMap{
+			"type":       "object",
+			"required":   []string{"status"},
+			"properties": oaMap{"status": oaMap{"type": "string", "enum": []string{"pending", "connected", "denied", "expired"}}, "interval": intT, "email": str},
 		},
 		"ConversationView": oaMap{
 			"type":       "object",

@@ -21,6 +21,21 @@ describe("parseStatus", () => {
       connected: true,
       email: "a@b.c",
     });
+    expect(parseStatus({ configured: true, connected: true, connect_mode: "device", email: "a@b.c" })).toEqual({
+      configured: true,
+      connected: true,
+      connectMode: "device",
+      email: "a@b.c",
+    });
+    expect(parseStatus({ configured: true, connected: false, connect_mode: "redirect" })).toEqual({
+      configured: true,
+      connected: false,
+      connectMode: "redirect",
+    });
+    expect(parseStatus({ configured: true, connected: false, connect_mode: "unknown" })).toEqual({
+      configured: true,
+      connected: false,
+    });
     expect(parseStatus(null)).toEqual({ configured: false, connected: false });
     expect(parseStatus({ configured: "yes" })).toEqual({ configured: false, connected: false });
   });

@@ -49,9 +49,10 @@ services:
       PROJECTS_DIR: ${PROJECTS_DIR:-/data/workspace-projects}
       SANDBOX_URL: http://sandbox:9000
       SANDBOX_TOKEN_FILE: /run/sandbox/token
-      # Optional 1-way outbound connection to Masih Awam Nexus (public native PKCE client, no secret needed).
+      # Optional 1-way outbound connection to Masih Awam Nexus (public native PKCE client if secret is empty; confidential client when set).
       NEXUS_URL: ${NEXUS_URL:-}
       NEXUS_CLIENT_ID: ${NEXUS_CLIENT_ID:-workspace}
+      NEXUS_CLIENT_SECRET: ${NEXUS_CLIENT_SECRET:-}
     # On first boot, a unique random administrator password is written to /data/.admin-bootstrap-password (mode 0600,
     # never logged) and deleted automatically after first sign-in:
     #   docker compose exec app cat /data/.admin-bootstrap-password

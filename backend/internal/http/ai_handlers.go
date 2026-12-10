@@ -218,14 +218,15 @@ func (s *server) aiStatus(c *fiber.Ctx) error {
 	if s.ai == nil {
 		return c.JSON(fiber.Map{"configured": false, "connected": false})
 	}
+	mode := s.ai.client.ConnectMode()
 	link, err := s.ai.links.NexusLinkByUser(c.UserContext(), user.ID)
 	if errors.Is(err, domain.ErrNotFound) {
-		return c.JSON(fiber.Map{"configured": true, "connected": false})
+		return c.JSON(fiber.Map{"configured": true, "connected": false, "connect_mode": mode})
 	}
 	if err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"configured": true, "connected": true, "email": link.Email})
+	return c.JSON(fiber.Map{"configured": true, "connected": true, "connect_mode": mode, "email": link.Email})
 }
 
 // aiConnect starts linking: it sends the browser to the Masih Awam sign-in (code + PKCE, state, nonce).

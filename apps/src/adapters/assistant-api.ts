@@ -41,6 +41,34 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+export interface DeviceConnectStart {
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete?: string;
+  expires_in: number;
+  interval: number;
+}
+
+export interface DeviceConnectPoll {
+  status: "pending" | "connected" | "denied" | "expired";
+  interval?: number;
+  email?: string;
+}
+
+export const startDeviceConnect = () =>
+  json<DeviceConnectStart>("/api/v1/ai/connect/device", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: "{}",
+  });
+
+export const pollDeviceConnect = () =>
+  json<DeviceConnectPoll>("/api/v1/ai/connect/device/poll", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: "{}",
+  });
+
 export const fetchStatus = async (): Promise<AssistantStatus> => parseStatus(await json("/api/v1/ai/status"));
 
 export const fetchConversations = () => json<Conversation[]>("/api/v1/ai/conversations");

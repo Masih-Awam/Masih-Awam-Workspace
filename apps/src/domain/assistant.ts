@@ -12,6 +12,8 @@ export interface AssistantStatus {
   configured: boolean;
   /** This person linked their Masih Awam account. */
   connected: boolean;
+  /** OIDC connection flow for this origin: loopback PKCE redirect or RFC 8628 device code. */
+  connectMode?: "redirect" | "device";
   email?: string;
 }
 
@@ -598,9 +600,11 @@ export type AssistantEvent =
 
 export function parseStatus(raw: unknown): AssistantStatus {
   const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const connectMode = o.connect_mode === "redirect" || o.connect_mode === "device" ? o.connect_mode : undefined;
   return {
     configured: o.configured === true,
     connected: o.connected === true,
+    ...(connectMode ? { connectMode } : {}),
     ...(typeof o.email === "string" ? { email: o.email } : {}),
   };
 }
