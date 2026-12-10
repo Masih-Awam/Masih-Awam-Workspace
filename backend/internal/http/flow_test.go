@@ -90,6 +90,9 @@ func newEnv(t *testing.T, opt httpapi.Options) *env {
 	if opt.Candidates == nil {
 		opt.Candidates = repo
 	}
+	if opt.TraceEvents == nil {
+		opt.TraceEvents = repo
+	}
 	if opt.Nexus != nil && opt.NexusLinks == nil {
 		opt.NexusLinks = repo
 	}

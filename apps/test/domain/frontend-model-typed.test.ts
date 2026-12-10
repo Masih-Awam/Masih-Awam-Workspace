@@ -287,3 +287,22 @@ describe("declarative frontend typed actions, events, services, and exact covera
     expect(callee2.outputs[0]!.id).toBe(prevOutputId);
   });
 });
+
+describe("assigning to an input is rejected where the model is compiled, with a specific cause", () => {
+  it("names the input and says to use an output, a local or a variable (the validator has the same rule)", () => {
+    const project = createProject({ name: "P", description: "", kind: "frontend", stackId: "react", colorId: "amber" });
+    const compiled = compileFrontendModel(
+      {
+        schemaVersion: 2,
+        structures: [{ name: "Probe", fields: [{ name: "Stage", type: "text" }] }],
+        actions: [
+          { name: "Classify", inputs: [{ name: "Probe", type: "Probe" }], steps: [{ assign: [{ to: "Probe.Stage", value: '"x"' }] }] },
+          { name: "ClassifyOut", inputs: [{ name: "Probe", type: "Probe" }], outputs: [{ name: "Result", type: "Probe" }], steps: [{ assign: [{ to: "Result.Stage", value: '"x"' }] }] },
+        ],
+      },
+      project,
+    );
+    expect(compiled.problems.join("\n")).toMatch(/assign target "Probe.Stage" is an input, and an input is read-only/);
+    expect(compiled.problems.filter((p) => p.includes("ClassifyOut"))).toEqual([]);
+  });
+});

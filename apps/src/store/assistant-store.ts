@@ -1,4 +1,5 @@
 import { ledgerActions } from "./assistant-ledger-actions";
+import { flushStages, noteStage } from "./assistant-trace-events";
 import { authorizeNextGroup, beginOperation, terminalAllowsApply } from "./assistant-terminal";
 import { create } from "zustand";
 import * as api from "@/adapters/assistant-api";
@@ -562,6 +563,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             opTrace.nextHeaders(),
           );
           const applied = await pendingApply;
+          noteStage(doneTraceId, { stage: "terminal", status: doneFailureRaw ? "error" : "ok", ...(doneFailureRaw ? { code: doneFailureRaw.code } : {}), detail: doneOutcome ?? "unknown" });
+          if (appliedAny) noteStage(doneTraceId, { stage: "apply", status: applied.error ? "error" : "ok", ...(applied.error ? { detail: applied.error } : {}) });
           const commitDoneMessage = () => {
             if (!doneMessage && !doneSpec) return;
             set((s) => ({
@@ -615,6 +618,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               const codegenIssues = await collectCodegenIssues(verifyProjectId);
               if (codegenIssues.length > 0) issues.push(...codegenIssues);
             }
+            noteStage(doneTraceId, { stage: "verify", status: issues.length === 0 ? "ok" : "error", ...(issues.length > 0 ? { code: "verification_blocked", detail: issues[0] } : {}) });
             if (issues.length === 0) {
               commitDoneMessage();
               nextGroup = authorizeNextGroup({ outcome: doneOutcome, failure: doneFailureRaw });
@@ -645,6 +649,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           }
         } finally {
           deltaBatcher.flushNow();
+          noteStage(doneTraceId, { stage: "ui_outcome", status: get().error ? "error" : "ok", ...(get().error ? { detail: get().error ?? "" } : {}) });
+          void flushStages(doneTraceId);
           setController(null);
           const { draft, activeId, conversations } = get();
           set({ draft: null, activity: null });

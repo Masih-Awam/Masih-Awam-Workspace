@@ -197,6 +197,12 @@ export function compileAllActions(ctx: CompileActionsContext): CompiledActionsRe
           }
           const [head, ...rest] = String(as.to ?? "").split(".");
           const target = variableByName(head ?? "", [...locals, ...ownerParams], inputs, outputs);
+          // The validator lets an Assign write outputs, locals, the owner's locals and variables, never an input.
+          const readOnly = (own ? [...inputs, ...(heldInputs.get(own.id) ?? [])] : inputs).find((p) => p.name.toLowerCase() === (head ?? "").toLowerCase());
+          if (target && readOnly && target.id === readOnly.id && !variables.get(head ?? "")) {
+            problems.push(`${at}: assign target "${as.to}" is an input, and an input is read-only; assign to an output, a local, or a variable (return the changed value through an output).`);
+            return [];
+          }
           if (!target) {
             problems.push(`${at}: assign target "${as.to}" is not a variable, local, output, or input.`);
             return [];

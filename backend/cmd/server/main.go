@@ -120,6 +120,7 @@ func run(resetAdmin bool) error {
 		Migrations:         repo,
 		QueryHistory:       repo,
 		Candidates:         repo,
+		TraceEvents:        repo,
 		ProjectsDir:        cfg.ProjectsDir,
 		Nexus:              assistant,
 		NexusLinks:         repo,

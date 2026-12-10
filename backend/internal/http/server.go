@@ -54,6 +54,8 @@ type Options struct {
 	QueryHistory QueryHistoryStore
 	// Candidates durably retains generated models that are not part of a saved project. Nil means not configured.
 	Candidates CandidateStore
+	// TraceEvents durably retains the Workspace-side stages of an assistant operation. Nil means not configured.
+	TraceEvents TraceEventStore
 	// ProjectsDir is the directory on disk where per-project files and published artifacts live.
 	ProjectsDir string
 	// Nexus is the Masih Awam assistant (Nexus chat over OIDC). Nil leaves the assistant off.
@@ -218,6 +220,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Put("/api/projects/:project/assistant-candidate", s.sameOriginJSON, s.putCandidate)
 	app.Get("/api/projects/:project/assistant-candidate", s.getCandidate)
 	app.Get("/api/projects/:project/revision", s.projectRevisionHandler)
+	app.Post("/api/assistant/trace-events", s.sameOriginJSON, s.postTraceEvents)
+	app.Get("/api/assistant/trace-events/:trace", s.getTraceEvents)
 	app.Delete("/api/projects/:project/assistant-candidate/:id", s.sameOriginJSON, s.deleteCandidate)
 	// The Masih Awam assistant: each user links their own Masih Awam account; chat goes through this server.
 	app.Get("/api/ai/status", s.aiStatus)
