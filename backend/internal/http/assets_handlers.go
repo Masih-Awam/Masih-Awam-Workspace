@@ -21,7 +21,7 @@ import (
 const maxAssetUploadBytes = 15 << 20 // 15 MiB per uploaded asset file
 
 func (s *server) sameOriginCheck(c *fiber.Ctx) error {
-	if origin := c.Get("Origin"); origin != "" && origin != s.origin {
+	if origin := c.Get("Origin"); origin != "" && !s.originAllowed(origin) {
 		return fiber.NewError(fiber.StatusForbidden, "cross-origin request refused")
 	}
 	if site := c.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {

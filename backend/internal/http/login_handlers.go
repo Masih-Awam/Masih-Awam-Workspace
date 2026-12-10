@@ -82,7 +82,7 @@ func (s *server) startSession(c *fiber.Ctx, userID string) error {
 // A cross-site <form> can only send form encodings, and CORS is not enabled so a cross-site script cannot send
 // JSON either; browsers also tag cross-site requests with Origin and Sec-Fetch-Site, which are refused here.
 func (s *server) sameOriginJSON(c *fiber.Ctx) error {
-	if origin := c.Get("Origin"); origin != "" && origin != s.origin {
+	if origin := c.Get("Origin"); origin != "" && !s.originAllowed(origin) {
 		return fiber.NewError(fiber.StatusForbidden, "cross-origin request refused")
 	}
 	if site := c.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {

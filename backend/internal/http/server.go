@@ -401,3 +401,25 @@ func errorHandler(c *fiber.Ctx, err error) error {
 	}
 	return writeProblem(c, status, code, detail)
 }
+
+// originAllowed reports whether a browser Origin may call the API: the issuer's own origin, or, when the issuer is
+// plain http (a development or private-network deployment), the same port on a loopback name. Loopback is reachable
+// only from the machine itself, so it widens nothing for other hosts. An https issuer never allows it.
+func (s *server) originAllowed(origin string) bool {
+	if origin == s.origin {
+		return true
+	}
+	issuer, err := url.Parse(s.origin)
+	if err != nil || issuer.Scheme != "http" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "http" || u.Port() != issuer.Port() {
+		return false
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
+}
