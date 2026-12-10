@@ -1,0 +1,367 @@
+package httpapi
+
+func openapiPathsCore() map[string]any {
+	p := oaMap{}
+	sec := oaSession()
+
+	p["/healthz"] = oaMap{
+		"get": oaMap{
+			"tags":    []string{"System"},
+			"summary": "Liveness probe",
+			"responses": oaMap{
+				"200": oaMap{
+					"description": "Service is up. Also sets `X-Source-Revision`.",
+					"headers":     oaMap{"X-Source-Revision": oaMap{"description": "Build commit revision.", "schema": oaMap{"type": "string"}}},
+					"content":     oaMap{"text/plain": oaMap{"schema": oaMap{"type": "string", "example": "ok"}}},
+				},
+			},
+		},
+	}
+
+	p["/.well-known/openid-configuration"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"OIDC"},
+			"summary":   "OIDC Discovery",
+			"responses": oaMap{"200": oaMap{"description": "OpenID Provider metadata.", "content": oaJSON(oaRef("OIDCDiscovery"))}},
+		},
+	}
+	p["/oidc/jwks"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"OIDC"},
+			"summary":   "JSON Web Key Set",
+			"responses": oaMap{"200": oaMap{"description": "Public signing keys.", "content": oaJSON(oaRef("JWKS"))}},
+		},
+	}
+	p["/oidc/authorize"] = oaMap{
+		"get": oaMap{
+			"tags":        []string{"OIDC"},
+			"summary":     "OIDC authorization endpoint",
+			"description": "Starts an OIDC authorization code + PKCE flow; redirects to `/oidc/login` or back to the client.",
+			"parameters": []oaMap{
+				oaQueryParam("client_id", "Registered OIDC client id.", true, oaMap{"type": "string"}),
+				oaQueryParam("redirect_uri", "Registered callback URI.", true, oaMap{"type": "string"}),
+				oaQueryParam("response_type", "Must be `code`.", true, oaMap{"type": "string"}),
+				oaQueryParam("scope", "Space-separated scopes.", false, oaMap{"type": "string"}),
+				oaQueryParam("state", "Opaque CSRF state.", false, oaMap{"type": "string"}),
+				oaQueryParam("code_challenge", "PKCE S256 challenge.", false, oaMap{"type": "string"}),
+			},
+			"responses": oaMap{"303": oaRedirect("Redirect to login or client callback."), "400": oaHTML("Invalid authorization request.")},
+		},
+	}
+	p["/oidc/logout"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"OIDC"},
+			"summary":    "OIDC end-session endpoint",
+			"parameters": []oaMap{oaQueryParam("post_logout_redirect_uri", "Where to redirect after sign-out.", false, oaMap{"type": "string"})},
+			"responses":  oaMap{"303": oaRedirect("Redirect after ending session."), "200": oaHTML("Signed out page.")},
+		},
+	}
+	p["/oidc/login"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"OIDC"},
+			"summary":    "Hosted login page",
+			"parameters": []oaMap{oaQueryParam("next", "Safe relative return path.", false, oaMap{"type": "string"})},
+			"responses":  oaMap{"200": oaHTML("Sign-in HTML form.")},
+		},
+		"post": oaMap{
+			"tags":    []string{"OIDC"},
+			"summary": "Submit hosted login form",
+			"requestBody": oaMap{
+				"required": true,
+				"content": oaMap{
+					"application/x-www-form-urlencoded": oaMap{
+						"schema": oaMap{
+							"type":       "object",
+							"required":   []string{"email", "password", "csrf"},
+							"properties": oaMap{"email": oaMap{"type": "string"}, "password": oaMap{"type": "string"}, "csrf": oaMap{"type": "string"}, "next": oaMap{"type": "string"}},
+						},
+					},
+				},
+			},
+			"responses": oaMap{"303": oaRedirect("Redirect on successful sign-in."), "401": oaHTML("Invalid credentials."), "403": oaHTML("Expired CSRF form."), "429": oaProblemRetry("Too many login attempts.")},
+		},
+	}
+	p["/oidc/token"] = oaMap{
+		"post": oaMap{
+			"tags":    []string{"OIDC"},
+			"summary": "OIDC token endpoint",
+			"requestBody": oaMap{
+				"required": true,
+				"content": oaMap{
+					"application/x-www-form-urlencoded": oaMap{
+						"schema": oaMap{
+							"type":       "object",
+							"required":   []string{"grant_type"},
+							"properties": oaMap{"grant_type": oaMap{"type": "string"}, "code": oaMap{"type": "string"}, "redirect_uri": oaMap{"type": "string"}, "client_id": oaMap{"type": "string"}, "code_verifier": oaMap{"type": "string"}, "refresh_token": oaMap{"type": "string"}},
+						},
+					},
+				},
+			},
+			"responses": oaMap{"200": oaMap{"description": "Token response.", "content": oaJSON(oaRef("OIDCTokenResponse"))}, "400": oaProblem("Invalid token request."), "429": oaProblemRetry("Too many requests.")},
+		},
+	}
+	userinfoOp := oaMap{
+		"tags":      []string{"OIDC"},
+		"summary":   "OIDC UserInfo endpoint",
+		"security":  []oaMap{{"bearerAuth": []string{"openid"}}},
+		"responses": oaMap{"200": oaMap{"description": "User claims.", "content": oaJSON(oaRef("OIDCUserInfo"))}, "401": oaProblem("Invalid or missing bearer token.")},
+	}
+	p["/oidc/userinfo"] = oaMap{"get": userinfoOp, "post": userinfoOp}
+
+	p["/api/login"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Session"},
+			"summary":     "Sign in to Workspace",
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("LoginRequest"))},
+			"responses":   oaMap{"200": oaMap{"description": "Signed in; session cookie set.", "content": oaJSON(oaRef("Me"))}, "401": oaProblem("Invalid credentials."), "429": oaProblemRetry("Too many login attempts.")},
+		},
+	}
+	p["/api/logout"] = oaMap{
+		"post": oaMap{
+			"tags":      []string{"Session"},
+			"summary":   "Sign out",
+			"security":  sec,
+			"responses": oaMap{"204": oaMap{"description": "Signed out."}},
+		},
+	}
+	p["/api/me"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"Session"},
+			"summary":   "Current signed-in user",
+			"security":  sec,
+			"responses": oaMap{"200": oaMap{"description": "Account profile.", "content": oaJSON(oaRef("Me"))}, "401": oaProblem("Not signed in.")},
+		},
+	}
+
+	p["/api/crypto"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Crypto"},
+			"summary":     "Run server-side crypto helper",
+			"security":    sec,
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("CryptoRequest"))},
+			"responses":   oaMap{"200": oaMap{"description": "Crypto result.", "content": oaJSON(oaRef("CryptoResponse"))}, "400": oaProblem("Invalid input."), "401": oaProblem("Not signed in."), "500": oaProblem("Internal error.")},
+		},
+	}
+
+	p["/api/connectors"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"Sandbox"},
+			"summary":   "List database connectors",
+			"security":  sec,
+			"responses": oaMap{"200": oaMap{"description": "Connectors list.", "content": oaJSON(oaArrayRef("ConnectorItem"))}, "401": oaProblem("Not signed in.")},
+		},
+	}
+	p["/api/connectors/{engine}/install"] = oaMap{
+		"post": oaMap{
+			"tags":       []string{"Sandbox"},
+			"summary":    "Install a database connector",
+			"security":   sec,
+			"parameters": []oaMap{oaPathParam("engine", "Database engine (`postgres`, `mysql`, `mariadb`, `sqlite`).")},
+			"responses":  oaMap{"200": oaMap{"description": "Updated connector state.", "content": oaJSON(oaRef("ConnectorItem"))}, "401": oaProblem("Not signed in."), "502": oaProblem("Download failed.")},
+		},
+	}
+	p["/api/connectors/{engine}/skip"] = oaMap{
+		"post": oaMap{
+			"tags":       []string{"Sandbox"},
+			"summary":    "Skip optional connector install",
+			"security":   sec,
+			"parameters": []oaMap{oaPathParam("engine", "Database engine.")},
+			"responses":  oaMap{"204": oaMap{"description": "Skipped."}, "401": oaProblem("Not signed in.")},
+		},
+	}
+	p["/api/toolchains"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"Sandbox"},
+			"summary":   "List build toolchains",
+			"security":  sec,
+			"responses": oaMap{"200": oaMap{"description": "Toolchains list.", "content": oaJSON(oaArrayRef("ToolchainItem"))}, "401": oaProblem("Not signed in.")},
+		},
+	}
+	p["/api/toolchains/readiness"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"Sandbox"},
+			"summary":   "Toolchain readiness summary",
+			"security":  sec,
+			"responses": oaMap{"200": oaMap{"description": "Readiness status.", "content": oaJSON(oaRef("ToolchainReadiness"))}, "401": oaProblem("Not signed in.")},
+		},
+	}
+	p["/api/toolchains/{stack}/install"] = oaMap{
+		"post": oaMap{
+			"tags":       []string{"Sandbox"},
+			"summary":    "Install a build toolchain",
+			"security":   sec,
+			"parameters": []oaMap{oaPathParam("stack", "Toolchain stack (`nodejs`, `video`).")},
+			"responses":  oaMap{"200": oaMap{"description": "Toolchain status.", "content": oaJSON(oaRef("ToolchainItem"))}, "401": oaProblem("Not signed in."), "502": oaProblem("Install failed.")},
+		},
+	}
+	p["/api/db/test"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Sandbox"},
+			"summary":     "Test a database connection",
+			"security":    sec,
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("DBTestRequest"))},
+			"responses":   oaMap{"200": oaMap{"description": "Connection test result.", "content": oaJSON(oaRef("DBTestResult"))}, "401": oaProblem("Not signed in."), "503": oaProblemRetry("Sandbox unavailable.")},
+		},
+	}
+
+	projParam := oaPathParam("project", "Project ID.")
+	p["/api/projects"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"Projects"},
+			"summary":   "List projects",
+			"security":  sec,
+			"responses": oaMap{"200": oaMap{"description": "User's projects.", "content": oaJSON(oaArrayRef("ProjectSummary"))}, "401": oaProblem("Not signed in.")},
+		},
+		"post": oaMap{
+			"tags":        []string{"Projects"},
+			"summary":     "Create a project",
+			"security":    sec,
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("ProjectDocument"))},
+			"responses":   oaMap{"201": oaMap{"description": "Created project.", "content": oaJSON(oaRef("ProjectDocument"))}, "401": oaProblem("Not signed in."), "409": oaProblem("Project already exists.")},
+		},
+	}
+	p["/api/projects/{project}"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Projects"},
+			"summary":    "Get a project",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"responses":  oaMap{"200": oaMap{"description": "Full project document.", "content": oaJSON(oaRef("ProjectDocument"))}, "404": oaProblem("Project not found.")},
+		},
+		"put": oaMap{
+			"tags":        []string{"Projects"},
+			"summary":     "Save a project",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("ProjectDocument"))},
+			"responses":   oaMap{"200": oaMap{"description": "Saved project.", "content": oaJSON(oaRef("ProjectDocument"))}, "404": oaProblem("Project not found."), "409": oaProblem("Revision conflict.")},
+		},
+		"delete": oaMap{
+			"tags":       []string{"Projects"},
+			"summary":    "Delete a project",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"responses":  oaMap{"204": oaMap{"description": "Deleted."}, "404": oaProblem("Project not found.")},
+		},
+	}
+	p["/api/projects/{project}/revision"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Projects"},
+			"summary":    "Read project revision",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"responses":  oaMap{"200": oaMap{"description": "Current revision.", "content": oaJSON(oaRef("ProjectRevision"))}, "404": oaProblem("Project not found.")},
+		},
+	}
+	p["/api/projects/{project}/assets"] = oaMap{
+		"post": oaMap{
+			"tags":       []string{"Projects"},
+			"summary":    "Upload a project asset",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"requestBody": oaMap{
+				"required": true,
+				"content":  oaMap{"multipart/form-data": oaMap{"schema": oaMap{"type": "object", "required": []string{"file"}, "properties": oaMap{"file": oaMap{"type": "string", "format": "binary"}}}}},
+			},
+			"responses": oaMap{"201": oaMap{"description": "Uploaded asset.", "content": oaJSON(oaRef("AssetUploadResult"))}, "400": oaProblem("Invalid file.")},
+		},
+	}
+	fileParam := oaPathParam("file", "Asset filename.")
+	p["/api/projects/{project}/assets/{file}"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Projects"},
+			"summary":    "Download a project asset",
+			"security":   sec,
+			"parameters": []oaMap{projParam, fileParam},
+			"responses":  oaMap{"200": oaMap{"description": "Asset bytes.", "content": oaMap{"application/octet-stream": oaMap{"schema": oaMap{"type": "string", "format": "binary"}}}}, "404": oaProblem("Asset not found.")},
+		},
+		"delete": oaMap{
+			"tags":       []string{"Projects"},
+			"summary":    "Delete a project asset",
+			"security":   sec,
+			"parameters": []oaMap{projParam, fileParam},
+			"responses":  oaMap{"204": oaMap{"description": "Deleted."}, "404": oaProblem("Asset not found.")},
+		},
+	}
+
+	p["/api/projects/{project}/migrations"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Database"},
+			"summary":    "List project migrations",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"responses":  oaMap{"200": oaMap{"description": "Migration journal.", "content": oaJSON(oaArrayRef("MigrationRecord"))}},
+		},
+	}
+	p["/api/projects/{project}/migrations/{migration}/rollback"] = oaMap{
+		"post": oaMap{
+			"tags":       []string{"Database"},
+			"summary":    "Rollback a migration",
+			"security":   sec,
+			"parameters": []oaMap{projParam, oaPathParam("migration", "Migration ID.")},
+			"responses":  oaMap{"200": oaMap{"description": "Rollback result.", "content": oaJSON(oaRef("MigrationRecord"))}, "404": oaProblem("Migration not found.")},
+		},
+	}
+	p["/api/projects/{project}/connection"] = oaMap{
+		"put": oaMap{
+			"tags":        []string{"Database"},
+			"summary":     "Save project database connection",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("DBTestRequest"))},
+			"responses":   oaMap{"200": oaMap{"description": "Saved connection.", "content": oaJSON(oaRef("ConnectionConfig"))}},
+		},
+		"get": oaMap{
+			"tags":       []string{"Database"},
+			"summary":    "Get project database connection",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"responses":  oaMap{"200": oaMap{"description": "Connection summary.", "content": oaJSON(oaRef("ConnectionConfig"))}},
+		},
+		"delete": oaMap{
+			"tags":       []string{"Database"},
+			"summary":    "Delete project database connection",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"responses":  oaMap{"204": oaMap{"description": "Deleted."}},
+		},
+	}
+	p["/api/projects/{project}/data"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Database"},
+			"summary":     "Run data explorer operation",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("DataOperationRequest"))},
+			"responses":   oaMap{"200": oaMap{"description": "Operation result.", "content": oaJSON(oaMap{"type": "object", "additionalProperties": true})}},
+		},
+	}
+	p["/api/projects/{project}/query"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Database"},
+			"summary":     "Execute SQL query",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("QueryRequest"))},
+			"responses":   oaMap{"200": oaMap{"description": "Query result.", "content": oaJSON(oaRef("QueryResult"))}},
+		},
+	}
+	p["/api/projects/{project}/query/history"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Database"},
+			"summary":    "List SQL query history",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"responses":  oaMap{"200": oaMap{"description": "Recent queries.", "content": oaJSON(oaArrayRef("QueryHistoryItem"))}},
+		},
+		"delete": oaMap{
+			"tags":       []string{"Database"},
+			"summary":    "Clear SQL query history",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"responses":  oaMap{"204": oaMap{"description": "Cleared."}},
+		},
+	}
+
+	return p
+}

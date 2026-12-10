@@ -183,6 +183,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		c.Set("X-Source-Revision", buildinfo.Revision)
 		return c.SendString("ok")
 	})
+	app.Get("/openapi.json", s.openapiSpec)
+	app.Get("/docs", s.scalarDocs)
 	app.Get("/.well-known/openid-configuration", s.discovery)
 	app.Get("/oidc/jwks", s.jwks)
 	app.Get("/oidc/authorize", s.authorize)
@@ -267,7 +269,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 }
 
 // apiPrefixes never fall back to the SPA: a wrong API path must be a JSON 404, not an HTML page.
-var apiPrefixes = []string{"/oidc", "/api", "/.well-known", "/healthz"}
+var apiPrefixes = []string{"/oidc", "/api", "/.well-known", "/healthz", "/openapi.json", "/docs"}
 
 func isAPIPath(p string) bool {
 	p = strings.ToLower(p)
@@ -331,6 +333,11 @@ const (
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; " +
 		"img-src 'self' data: blob: https:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; " +
 		"frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+	// Scalar API Reference loads its script and styles from jsDelivr.
+	docsCSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; " +
+		"style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; " +
+		"font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: https:; " +
+		"connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 	// /api/runtime/:project/* is scoped to backend API proxy traffic. Applying `sandbox allow-scripts`
 	// (without `allow-same-origin` or `allow-forms`) and `form-action 'none'` forces any HTML or
 	// active document returned by a generated backend into an opaque `null` origin so it cannot
@@ -395,7 +402,12 @@ func securityHeaders(secure bool) fiber.Handler {
 		}
 		// Canonicalize path to lowercase to match Fiber's default case-insensitive router.
 		path := strings.ToLower(c.Path())
-		if path == "/api/runtime/_preview-shell" {
+		if path == "/docs" {
+			c.Set("X-Frame-Options", "DENY")
+			c.Set("Content-Security-Policy", docsCSP)
+			c.Set("Cache-Control", "no-store")
+			c.Set("Pragma", "no-cache")
+		} else if path == "/api/runtime/_preview-shell" {
 			applyPreviewShellIsolation(c)
 		} else if strings.HasPrefix(path, "/api/runtime/") && path != "/api/runtime/statuses" {
 			applyRuntimeIsolation(c)
