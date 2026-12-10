@@ -115,6 +115,60 @@ func TestRelayedStreamWithoutTerminalEventEndsWithTypedErrorAndTraceID(t *testin
 	}
 }
 
+func TestDeliveredDocumentIsRelayedWholeToTheClient(t *testing.T) {
+	f := newFakeNexus(t)
+	client := nexus.New(nexus.Config{
+		PublicURL:    f.srv.URL,
+		ClientID:     "workspace",
+		ClientSecret: nexusSecret,
+		RedirectURI:  issuer + "/api/v1/ai/callback",
+	})
+	e := newEnv(t, httpapi.Options{Nexus: client, NexusSecret: nexusSecret})
+	e.signedIn()
+	if r := connect(t, e, f, "/"); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("connect failed: %d", r.StatusCode)
+	}
+	// A research file is far bigger than one read of the relay's buffer, with line breaks and quotes in it.
+	text := "# Research: Shop\n\n" + strings.Repeat("1. A \"finding\" with some words. [1]\n", 6000)
+	f.mu.Lock()
+	f.documentText = text
+	f.mu.Unlock()
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"build","conversation_id":"11111111-1111-4111-8111-111111111111"}`, map[string]string{"Origin": issuer})
+	body := readBody(r)
+	if len(text) < 100_000 {
+		t.Fatalf("the test document must be large: %d", len(text))
+	}
+
+	// Every event in the relayed stream parses, and the document arrives whole and in order.
+	var types []string
+	var delivered string
+	for _, block := range strings.Split(body, "\n\n") {
+		line := strings.TrimPrefix(strings.TrimSpace(block), "data: ")
+		if line == "" {
+			continue
+		}
+		var ev struct {
+			Type, Name, MimeType, Content string
+		}
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatalf("a relayed event does not parse (%v): %.80q", err, line)
+		}
+		types = append(types, ev.Type)
+		if ev.Type == "document" {
+			delivered = ev.Content
+			if ev.Name != "research.md" || ev.MimeType != "text/markdown" {
+				t.Fatalf("document metadata: %+v", ev)
+			}
+		}
+	}
+	if strings.Join(types, ",") != "start,document,delta,delta,done" {
+		t.Fatalf("event order: %v", types)
+	}
+	if delivered != strings.NewReplacer(`\n`, "\n", `\"`, `"`).Replace(text) {
+		t.Fatalf("the document was altered on the way: %d bytes vs %d", len(delivered), len(text))
+	}
+}
+
 func TestSnapshotCatalogReportsSavedAndRetainedSymbols(t *testing.T) {
 	f := newFakeNexus(t)
 	client := nexus.New(nexus.Config{

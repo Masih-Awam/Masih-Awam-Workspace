@@ -591,6 +591,8 @@ export type AssistantEvent =
   | { type: "status"; label: string }
   | { type: "thinking"; text: string }
   | { type: "delta"; text: string }
+  /** A file the assistant produced (the research before a plan): it is kept in the person's own library, not by the assistant. */
+  | { type: "document"; name: string; mimeType: string; content: string }
   | { type: "done"; message: AssistantMessage | null; spec?: Spec; traceId?: string; outcome?: string; continuation?: AssistantContinuation; failure?: AssistantCausalFailure | null }
   | { type: "error"; code: string; detail: string; traceId?: string; failure?: AssistantCausalFailure | null };
 

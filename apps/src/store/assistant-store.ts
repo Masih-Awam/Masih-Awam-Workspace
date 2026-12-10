@@ -20,6 +20,7 @@ import {
 } from "@/domain/assistant";
 import { useProjectsStore } from "@/store/projects-store";
 import { restoreLedgerState } from "./assistant-candidate";
+import { documentSink } from "./assistant-documents";
 import { approvedActionsOf, approvedRoutesOf, candidateScopeOf, captureGenerationBase } from "./assistant-scope";
 import { collectReferenceProjectIds, createOperationTrace, formatCausalError } from "./assistant-trace";
 import {
@@ -48,6 +49,15 @@ import {
 export type { SelectedProject };
 
 export const useAssistantStore = create<AssistantState>()((set, get) => {
+  /** Keeps what the assistant delivers in a turn (the research before a plan) in the person's own library. */
+  const newDocumentSink = () =>
+    documentSink({
+      getConversationId: () => get().activeId,
+      getProjectId: () => get().project?.id,
+      remember: (messageId, documents) => set((s) => ({ documentsByMessage: { ...s.documentsByMessage, [messageId]: documents } })),
+      fail: (error) => set({ error }),
+    });
+
   /** A link Masih Awam no longer accepts sends the person back to "Connect". */
   const handle = (err: unknown) => {
     if (err instanceof api.AssistantError && err.code === "assistant_not_connected") {
@@ -82,6 +92,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     blockedIssues: [],
     candidateStale: false,
     pendingApproval: null,
+    documentsByMessage: {},
 
     approvePendingModel: async () => {
       const pending = get().pendingApproval;
@@ -207,6 +218,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           let resumedDoneMessage: AssistantMessage | null = null;
           let resumedDoneSpec: Spec | undefined;
           let resumedShouldHold = false;
+          const resumedDocuments = newDocumentSink();
           const resumeBatcher = createDeltaBatcher((chunk) => {
             set((s) => {
               const nextDraft = (s.draft ?? "") + chunk;
@@ -237,8 +249,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   }));
                 } else if (event.type === "delta") {
                   resumeBatcher.push(event.text);
+                } else if (event.type === "document") {
+                  resumedDocuments.add(event);
                 } else if (event.type === "done") {
                   resumeBatcher.flushNow();
+                  void resumedDocuments.save(event.message?.id);
                   const mayApply = terminalAllowsApply(event);
                   const generated = event.message && mayApply ? parseScreens(event.message.content) : [];
                   if (!mayApply) set({ error: event.failure ? formatCausalError(event.failure, event.failure.message, event.traceId) : `The operation ended as "${event.outcome ?? "unknown"}", so nothing was applied.` });
@@ -427,6 +442,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             .filter(Boolean)
             .slice(0, 30);
           let lastGeneratedScreens: ReturnType<typeof parseScreens> = [];
+          const sentDocuments = newDocumentSink();
           await api.sendMessage(
             {
               ...(payload.content ? { content: payload.content } : {}),
@@ -460,8 +476,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 set((s) => ({ thinking: s.thinking + event.text, activity: s.activity ?? "Thinking..." }));
               } else if (event.type === "delta") {
                 deltaBatcher.push(event.text);
+              } else if (event.type === "document") {
+                sentDocuments.add(event);
               } else if (event.type === "done") {
                 deltaBatcher.flushNow();
+                void sentDocuments.save(event.message?.id);
                 finalContent = event.message?.content ?? "";
                 doneMessage = event.message;
                 doneSpec = event.spec;

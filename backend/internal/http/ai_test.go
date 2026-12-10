@@ -45,6 +45,8 @@ type fakeNexus struct {
 	refusing       bool
 	// truncate makes the chat stream end after a partial reply, without a terminal event.
 	truncate bool
+	// documentText, when set, is delivered as a research.md `document` event before the reply, as Nexus does.
+	documentText string
 }
 
 func newFakeNexus(t *testing.T) *fakeNexus {
@@ -95,9 +97,14 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		events := []string{`{"type":"start"}`, `{"type":"delta","text":"Hel"}`, `{"type":"delta","text":"lo"}`, `{"type":"done"}`}
 		f.mu.Lock()
 		truncate := f.truncate
+		documentText := f.documentText
 		f.mu.Unlock()
 		if truncate {
 			events = events[:2]
+		}
+		if documentText != "" {
+			encoded, _ := json.Marshal(map[string]string{"type": "document", "name": "research.md", "mimeType": "text/markdown", "content": documentText})
+			events = append(events[:1], append([]string{string(encoded)}, events[1:]...)...)
 		}
 		for _, e := range events {
 			_, _ = io.WriteString(w, "data: "+e+"\n\n")

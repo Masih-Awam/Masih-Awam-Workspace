@@ -16,6 +16,7 @@ import {
 import { uploadProjectAsset } from "@/adapters/assets-api";
 import { compileFrontendModel } from "@/domain/frontend-model";
 import type { AssetElement, ModelElement, TestSuiteElement, Widget } from "@/domain/model";
+import type { DocumentSummary } from "@/domain/documents";
 import type { Project } from "@/domain/project";
 import { GENERATED_ASSERTION_KINDS } from "@/domain/testing";
 import { approvedActionScopeIssues, approvedRouteScopeIssues } from "./assistant-scope";
@@ -215,6 +216,8 @@ export interface AssistantState {
   candidateStale: boolean;
   /** Pending security-sensitive model candidate awaiting explicit user confirmation. */
   pendingApproval: PendingModelApproval | null;
+  /** The documents saved in the library for an assistant message (the research it announced), so the chat can open them. */
+  documentsByMessage: Record<string, DocumentSummary[]>;
   approvePendingModel: () => Promise<void>;
   rejectPendingModel: () => void;
   loadStatus: () => Promise<void>;
