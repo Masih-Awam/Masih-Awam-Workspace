@@ -31,6 +31,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useAssistantStore } from "@/store/assistant-store";
 import { useProjectsStore } from "@/store/projects-store";
+import { MessageDocuments } from "@/features/documents/MessageDocuments";
 import { MarkdownText } from "./MarkdownText";
 
 
@@ -88,6 +89,7 @@ export function InlineNotice({
 
 /** Assistant replies render XSS-safe Markdown; user messages stay plain text. */
 export function Bubble({
+  messageId,
   role,
   content,
   pending,
@@ -96,6 +98,8 @@ export function Bubble({
   onReviewSpec,
   onApproveSpec,
 }: {
+  /** The saved message's id; with it the bubble offers the documents the message announced. */
+  messageId?: string;
   role: AssistantMessage["role"];
   content: string;
   pending?: boolean;
@@ -197,6 +201,7 @@ export function Bubble({
         )}
       >
         {mine ? text : text ? <MarkdownText text={text} /> : null}
+        {!mine && messageId && <MessageDocuments messageId={messageId} />}
         {errorSummary && activeError && (
           <InlineNotice
             tone={activeError.code === IMAGE_GENERATOR_UNAVAILABLE ? "warning" : "error"}

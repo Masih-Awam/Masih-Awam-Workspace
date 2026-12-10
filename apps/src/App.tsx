@@ -17,6 +17,10 @@ const StudioPage = lazy(() =>
   import("@/features/studio/StudioPage").then((module) => ({ default: module.StudioPage })),
 );
 
+const LibraryPage = lazy(() =>
+  import("@/features/documents/LibraryPage").then((module) => ({ default: module.LibraryPage })),
+);
+
 const StandalonePreviewPage = lazy(() =>
   import("@/features/studio/editors/ui/StandalonePreviewPage").then((module) => ({ default: module.StandalonePreviewPage })),
 );
@@ -34,6 +38,14 @@ export function App() {
                 element={
                   <Suspense fallback={null}>
                     <ProjectsPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/library"
+                element={
+                  <Suspense fallback={null}>
+                    <LibraryPage />
                   </Suspense>
                 }
               />

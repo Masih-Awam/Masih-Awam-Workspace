@@ -218,6 +218,8 @@ export interface AssistantState {
   pendingApproval: PendingModelApproval | null;
   /** The documents saved in the library for an assistant message (the research it announced), so the chat can open them. */
   documentsByMessage: Record<string, DocumentSummary[]>;
+  /** Reads the documents kept for a conversation, so its messages can offer to open them again (after a reload, too). */
+  loadDocuments: (conversationId: string) => Promise<void>;
   approvePendingModel: () => Promise<void>;
   rejectPendingModel: () => void;
   loadStatus: () => Promise<void>;

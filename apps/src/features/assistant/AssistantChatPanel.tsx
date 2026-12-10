@@ -244,6 +244,7 @@ export function Chat({
           {messages.map((m, idx) => (
             <Bubble
               key={m.id}
+              messageId={m.id}
               role={m.role}
               content={m.content}
               isLatestApplied={!sending && lastMessage?.id === m.id}

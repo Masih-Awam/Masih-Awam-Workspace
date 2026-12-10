@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { documentKindOf, pairDeliveredFiles, type DeliveredFile } from "../../src/domain/documents";
+import { documentKindOf, downloadName, groupByMessage, pairDeliveredFiles, type DeliveredFile } from "../../src/domain/documents";
 
 const md = (name: string, content = "# Title\n\ntext"): DeliveredFile => ({ name, mimeType: "text/markdown", content });
 const json = (name: string, content = '{"version":2}'): DeliveredFile => ({ name, mimeType: "application/json", content });
@@ -47,5 +47,29 @@ describe("pairing what a turn delivered", () => {
       ["research", "# New"],
       ["plan", "# Plan"],
     ]);
+  });
+});
+
+describe("download names and grouping", () => {
+  const doc = (title: string, kind: "research" | "plan" = "research") => ({ kind, title });
+
+  it("makes a safe file name from the title", () => {
+    expect(downloadName(doc("Research: Buat Toko Online!"))).toBe("research-buat-toko-online.md");
+    expect(downloadName(doc("Rencana Kéuangan / ../../etc"))).toBe("rencana-keuangan-etc.md");
+    expect(downloadName(doc("   "))).toBe("research.md");
+    expect(downloadName(doc("日本語", "plan"))).toBe("plan.md");
+    expect(downloadName(doc("a".repeat(200)))).toBe(`${"a".repeat(60)}.md`);
+  });
+
+  it("groups by announcing message and leaves out documents of no message", () => {
+    const base = { kind: "research" as const, name: "research.md", title: "T", mime_type: "text/markdown", size: 1, created_at: "x", updated_at: "x" };
+    const grouped = groupByMessage([
+      { ...base, id: "1", message_id: "m1" },
+      { ...base, id: "2", message_id: "m2" },
+      { ...base, id: "3", message_id: "m1", kind: "plan" },
+      { ...base, id: "4" },
+    ]);
+    expect(Object.keys(grouped).sort()).toEqual(["m1", "m2"]);
+    expect(grouped.m1!.map((d) => d.id)).toEqual(["1", "3"]);
   });
 });

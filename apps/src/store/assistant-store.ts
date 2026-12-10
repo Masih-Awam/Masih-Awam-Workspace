@@ -6,6 +6,8 @@ import { flushPendingStages, flushStages, noteStage } from "./assistant-trace-ev
 import { authorizeNextGroup, beginOperation, takeCheckpoint, terminalAllowsApply } from "./assistant-terminal";
 import { create } from "zustand";
 import * as api from "@/adapters/assistant-api";
+import * as documentsApi from "@/adapters/documents-api";
+import { groupByMessage } from "@/domain/documents";
 import {
   IMAGE_GENERATOR_UNAVAILABLE,
   parseModelErrors,
@@ -93,6 +95,17 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     candidateStale: false,
     pendingApproval: null,
     documentsByMessage: {},
+
+    loadDocuments: async (conversationId) => {
+      try {
+        const grouped = groupByMessage(await documentsApi.listDocuments({ conversation: conversationId }));
+        // A conversation that was opened on while this was loading is not the one these belong to; messages are keyed by
+        // id, so merging is harmless either way.
+        set((s) => ({ documentsByMessage: { ...s.documentsByMessage, ...grouped } }));
+      } catch {
+        // The chat works without them; the library page still lists everything.
+      }
+    },
 
     approvePendingModel: async () => {
       const pending = get().pendingApproval;
@@ -187,6 +200,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           }),
         ]);
         if (get().activeId !== id) return;
+        void get().loadDocuments(id);
         const hasPendingDraft = !!spec && spec.phase !== "done" && spec[spec.phase].trim() !== "";
         const nextMode: ComposerMode = !spec
           ? mode

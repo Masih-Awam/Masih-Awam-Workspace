@@ -75,3 +75,31 @@ export function pairDeliveredFiles(files: readonly DeliveredFile[]): DeliveredDo
   }
   return out;
 }
+
+export const KIND_LABEL: Record<DocumentKind, string> = { research: "Research", plan: "Plan" };
+
+/**
+ * A file name safe to download a document as: the title in lowercase letters, digits and hyphens, then `.md`. A title
+ * with nothing usable in it falls back to the kind.
+ */
+export function downloadName(doc: Pick<DocumentSummary, "kind" | "title">): string {
+  const slug = doc.title
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/g, "");
+  return `${slug || doc.kind}.md`;
+}
+
+/** Groups a conversation's documents by the assistant message that announced them; documents of no message are left out. */
+export function groupByMessage(documents: readonly DocumentSummary[]): Record<string, DocumentSummary[]> {
+  const out: Record<string, DocumentSummary[]> = {};
+  for (const doc of documents) {
+    if (!doc.message_id) continue;
+    (out[doc.message_id] ??= []).push(doc);
+  }
+  return out;
+}
