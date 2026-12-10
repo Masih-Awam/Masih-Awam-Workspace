@@ -28,18 +28,18 @@ type ProjectStore interface {
 	DeleteProject(ctx context.Context, id string) error
 }
 
-// isProjectDocumentPath matches /api/projects and /api/projects/<id> (excluding nested routes like /connection or /data).
+// isProjectDocumentPath matches /api/v1/projects and /api/v1/projects/<id> (excluding nested routes like /connection or /data).
 func isProjectDocumentPath(p string) bool {
-	if p == "/api/projects" {
+	if p == "/api/v1/projects" {
 		return true
 	}
-	rest, ok := strings.CutPrefix(p, "/api/projects/")
+	rest, ok := strings.CutPrefix(p, "/api/v1/projects/")
 	return ok && rest != "" && !strings.Contains(rest, "/")
 }
 
 func limitBody(limit int) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		if !isProjectDocumentPath(c.Path()) && !isProjectAssetPath(c.Path()) && c.Path() != "/api/ai/messages" && len(c.Body()) > limit {
+		if !isProjectDocumentPath(c.Path()) && !isProjectAssetPath(c.Path()) && c.Path() != "/api/v1/ai/messages" && len(c.Body()) > limit {
 			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "request too large")
 		}
 		return c.Next()

@@ -18,7 +18,7 @@ func TestAITracePropagationAndFixModeStripping(t *testing.T) {
 		PublicURL:    f.srv.URL,
 		ClientID:     "workspace",
 		ClientSecret: nexusSecret,
-		RedirectURI:  issuer + "/api/ai/callback",
+		RedirectURI:  issuer + "/api/v1/ai/callback",
 	})
 	e := newEnv(t, httpapi.Options{Nexus: client, NexusSecret: nexusSecret})
 	e.signedIn()
@@ -37,7 +37,7 @@ func TestAITracePropagationAndFixModeStripping(t *testing.T) {
 
 	const incomingTP = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 	const incomingReqID = "req-trace-123"
-	r := e.apiCall("POST", "/api/ai/messages",
+	r := e.apiCall("POST", "/api/v1/ai/messages",
 		`{"action":"fix_validation","validation_issues":["Missing CreateSession"],"mode":"planner","project_id":"proj-trace","conversation_id":"11111111-1111-4111-8111-111111111111"}`,
 		map[string]string{
 			"Origin":       issuer,
@@ -83,7 +83,7 @@ func TestRelayedStreamWithoutTerminalEventEndsWithTypedErrorAndTraceID(t *testin
 		PublicURL:    f.srv.URL,
 		ClientID:     "workspace",
 		ClientSecret: nexusSecret,
-		RedirectURI:  issuer + "/api/ai/callback",
+		RedirectURI:  issuer + "/api/v1/ai/callback",
 	})
 	e := newEnv(t, httpapi.Options{Nexus: client, NexusSecret: nexusSecret})
 	e.signedIn()
@@ -92,7 +92,7 @@ func TestRelayedStreamWithoutTerminalEventEndsWithTypedErrorAndTraceID(t *testin
 	}
 	const tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 	send := func() string {
-		r := e.apiCall("POST", "/api/ai/messages", `{"content":"build","conversation_id":"11111111-1111-4111-8111-111111111111"}`,
+		r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"build","conversation_id":"11111111-1111-4111-8111-111111111111"}`,
 			map[string]string{"Origin": issuer, "traceparent": tp})
 		return readBody(r)
 	}
@@ -121,7 +121,7 @@ func TestSnapshotCatalogReportsSavedAndRetainedSymbols(t *testing.T) {
 		PublicURL:    f.srv.URL,
 		ClientID:     "workspace",
 		ClientSecret: nexusSecret,
-		RedirectURI:  issuer + "/api/ai/callback",
+		RedirectURI:  issuer + "/api/v1/ai/callback",
 	})
 	e := newEnv(t, httpapi.Options{Nexus: client, NexusSecret: nexusSecret})
 	e.signedIn()
@@ -135,7 +135,7 @@ func TestSnapshotCatalogReportsSavedAndRetainedSymbols(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	catalog := func() map[string]any {
-		r := e.apiCall("POST", "/api/ai/messages",
+		r := e.apiCall("POST", "/api/v1/ai/messages",
 			`{"action":"fix_validation","validation_issues":["x"],"project_id":"proj-sym","conversation_id":"11111111-1111-4111-8111-111111111111"}`,
 			map[string]string{"Origin": issuer})
 		readBody(r)
@@ -162,9 +162,9 @@ func TestSnapshotCatalogReportsSavedAndRetainedSymbols(t *testing.T) {
 	}
 
 	// A retained, current candidate: only its declared NAMES are attached, never its payload.
-	_, revSym := candidateReq(e, "GET", "/api/projects/proj-sym/revision", "")
+	_, revSym := candidateReq(e, "GET", "/api/v1/projects/proj-sym/revision", "")
 	put := `{"expected_base_revision":"` + revSym["revision"].(string) + `","status":"rejected","payload":"{\"variables\":[{\"name\":\"SelectedSession\"}],\"actions\":[{\"name\":\"OpenSession\"}],\"blocks\":[{\"name\":\"TopBar\"}]}","diagnostics":["d"]}`
-	if r := e.apiCall("PUT", "/api/projects/proj-sym/assistant-candidate", put, map[string]string{"Origin": issuer}); r.StatusCode != 200 {
+	if r := e.apiCall("PUT", "/api/v1/projects/proj-sym/assistant-candidate", put, map[string]string{"Origin": issuer}); r.StatusCode != 200 {
 		t.Fatalf("retain candidate: %d", r.StatusCode)
 	}
 	cat = catalog()
@@ -199,7 +199,7 @@ func TestSnapshotCatalogReportsSavedAndRetainedSymbols(t *testing.T) {
 
 func TestRetainedElementDefinitionsAreScopedToTheDiagnostics(t *testing.T) {
 	f := newFakeNexus(t)
-	client := nexus.New(nexus.Config{PublicURL: f.srv.URL, ClientID: "workspace", ClientSecret: nexusSecret, RedirectURI: issuer + "/api/ai/callback"})
+	client := nexus.New(nexus.Config{PublicURL: f.srv.URL, ClientID: "workspace", ClientSecret: nexusSecret, RedirectURI: issuer + "/api/v1/ai/callback"})
 	e := newEnv(t, httpapi.Options{Nexus: client, NexusSecret: nexusSecret})
 	e.signedIn()
 	if r := connect(t, e, f, "/projects/proj-el"); r.StatusCode != http.StatusSeeOther {
@@ -211,13 +211,13 @@ func TestRetainedElementDefinitionsAreScopedToTheDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := `{"actions":[{"name":"OpenSession","steps":[{"navigate":{"screen":"CountDetail"}}]},{"name":"Unrelated","steps":[]}],"screens":[{"name":"CountDetail","route":"/counts/:id"},{"name":"Other","route":"/o"}]}`
-	_, revEl := candidateReq(e, "GET", "/api/projects/proj-el/revision", "")
+	_, revEl := candidateReq(e, "GET", "/api/v1/projects/proj-el/revision", "")
 	body, _ := json.Marshal(map[string]any{"status": "rejected", "expected_base_revision": revEl["revision"], "payload": payload, "diagnostics": []string{"d"}})
-	if r := e.apiCall("PUT", "/api/projects/proj-el/assistant-candidate", string(body), map[string]string{"Origin": issuer}); r.StatusCode != 200 {
+	if r := e.apiCall("PUT", "/api/v1/projects/proj-el/assistant-candidate", string(body), map[string]string{"Origin": issuer}); r.StatusCode != 200 {
 		t.Fatalf("retain: %d", r.StatusCode)
 	}
 	msg := `{"action":"fix_validation","validation_issues":["action OpenSession step 2: navigate \"CountDetail\" has no input \"Id\"."],"project_id":"proj-el","conversation_id":"11111111-1111-4111-8111-111111111111"}`
-	readBody(e.apiCall("POST", "/api/ai/messages", msg, map[string]string{"Origin": issuer}))
+	readBody(e.apiCall("POST", "/api/v1/ai/messages", msg, map[string]string{"Origin": issuer}))
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	snap, _ := f.lastChat["snapshot"].(map[string]any)
@@ -237,7 +237,7 @@ func TestRetainedElementDefinitionsAreScopedToTheDiagnostics(t *testing.T) {
 
 func TestContinuationCheckpointIsForwardedUntouched(t *testing.T) {
 	f := newFakeNexus(t)
-	client := nexus.New(nexus.Config{PublicURL: f.srv.URL, ClientID: "workspace", ClientSecret: nexusSecret, RedirectURI: issuer + "/api/ai/callback"})
+	client := nexus.New(nexus.Config{PublicURL: f.srv.URL, ClientID: "workspace", ClientSecret: nexusSecret, RedirectURI: issuer + "/api/v1/ai/callback"})
 	e := newEnv(t, httpapi.Options{Nexus: client, NexusSecret: nexusSecret})
 	e.signedIn()
 	if r := connect(t, e, f, "/projects/proj-cp"); r.StatusCode != http.StatusSeeOther {
@@ -246,7 +246,7 @@ func TestContinuationCheckpointIsForwardedUntouched(t *testing.T) {
 	if err := e.repo.CreateProject(context.Background(), &domain.Project{ID: "proj-cp", Name: "P", Kind: "frontend", StackID: "react", Data: `{"elements":[]}`}); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	r := e.apiCall("POST", "/api/ai/messages",
+	r := e.apiCall("POST", "/api/v1/ai/messages",
 		`{"action":"approve_handoff","continuation_checkpoint":{"plan_id":"plan-1","completed_route_ids":["r1","r2"]},"project_id":"proj-cp","conversation_id":"11111111-1111-4111-8111-111111111111"}`,
 		map[string]string{"Origin": issuer})
 	if r.StatusCode != http.StatusOK {

@@ -39,7 +39,7 @@ describe("runAppApi", () => {
       stack: "react",
       running: true,
       port: 9105,
-      proxyUrl: "/api/runtime/fe-1",
+      proxyUrl: "/api/v1/runtime/fe-1",
     };
     const fetchMock = vi
       .fn()

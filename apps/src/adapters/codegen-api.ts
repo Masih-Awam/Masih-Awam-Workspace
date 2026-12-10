@@ -49,7 +49,7 @@ export type CodegenRunResult =
 
 export async function listToolchainsApi(): Promise<ToolchainItem[]> {
   try {
-    const res = await fetch("/api/toolchains", { cache: "no-store" });
+    const res = await fetch("/api/v1/toolchains", { cache: "no-store" });
     if (!res.ok) return [];
     return (await res.json()) as ToolchainItem[];
   } catch {
@@ -61,7 +61,7 @@ export async function installToolchainApi(
   stack: string,
 ): Promise<{ ok: true; item: ToolchainItem } | { ok: false; message: string }> {
   try {
-    const res = await fetch(`/api/toolchains/${encodeURIComponent(stack)}/install`, {
+    const res = await fetch(`/api/v1/toolchains/${encodeURIComponent(stack)}/install`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });
@@ -97,7 +97,7 @@ export async function renderScreenVideo(
 ): Promise<RenderVideoResult> {
   try {
     const res = await fetch(
-      `/api/projects/${encodeURIComponent(projectId)}/screens/${encodeURIComponent(screenId)}/render-video`,
+      `/api/v1/projects/${encodeURIComponent(projectId)}/screens/${encodeURIComponent(screenId)}/render-video`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -142,7 +142,7 @@ export interface VerificationBind {
 
 export async function runCodegenApi(projectId: string, bind?: VerificationBind): Promise<CodegenRunResult> {
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/codegen`, {
+    const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/codegen`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(bind ?? {}),
@@ -167,7 +167,7 @@ export async function runCodegenApi(projectId: string, bind?: VerificationBind):
 
 export async function getLatestCodegenApi(projectId: string): Promise<CodegenArtifact | null> {
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/codegen/latest`, {
+    const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/codegen/latest`, {
       cache: "no-store",
     });
     if (!res.ok) return null;
@@ -178,7 +178,7 @@ export async function getLatestCodegenApi(projectId: string): Promise<CodegenArt
 }
 
 export function codegenDownloadUrl(projectId: string): string {
-  return `/api/projects/${encodeURIComponent(projectId)}/codegen/download`;
+  return `/api/v1/projects/${encodeURIComponent(projectId)}/codegen/download`;
 }
 
 export interface TestCaseOutcome {
@@ -210,7 +210,7 @@ export async function runGeneratedTestsApi(
   opts?: { suiteIds?: string[]; caseId?: string },
 ): Promise<RunGeneratedTestsResponse> {
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/tests/run`, {
+    const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/tests/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(opts ?? {}),

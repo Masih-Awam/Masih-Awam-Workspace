@@ -29,7 +29,7 @@ describe("projects API adapter", () => {
 
     const res = await fetchProjects();
     expect(res).toEqual({ ok: true, projects: [sample] });
-    expect(fetchMock).toHaveBeenCalledWith("/api/projects", { cache: "no-store" });
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/projects", { cache: "no-store" });
   });
 
   it("creates, saves, and deletes projects with JSON headers", async () => {
@@ -47,17 +47,17 @@ describe("projects API adapter", () => {
     });
     expect(await deleteProjectRequest("proj-1")).toEqual({ ok: true });
 
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/projects", {
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/v1/projects", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(sample),
     });
-    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/projects/proj-1", {
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/v1/projects/proj-1", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...sample, name: "Renamed" }),
     });
-    expect(fetchMock).toHaveBeenNthCalledWith(3, "/api/projects/proj-1", {
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "/api/v1/projects/proj-1", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: "{}",

@@ -272,7 +272,7 @@ func (c *Client) Call(ctx context.Context, method, path, access string, body []b
 }
 
 func (c *Client) userinfo(ctx context.Context, access string) (Identity, error) {
-	resp, err := c.Call(ctx, http.MethodGet, "/api/me", access, nil)
+	resp, err := c.Call(ctx, http.MethodGet, "/api/v1/me", access, nil)
 	if err != nil {
 		return Identity{}, err
 	}

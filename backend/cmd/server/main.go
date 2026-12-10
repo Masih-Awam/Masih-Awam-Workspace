@@ -119,7 +119,7 @@ func run(resetAdmin bool) error {
 		assistant = nexus.New(nexus.Config{
 			PublicURL: cfg.NexusURL, InternalURL: cfg.NexusInternalURL,
 			ClientID: cfg.NexusClientID, ClientSecret: cfg.NexusClientSecret,
-			RedirectURI: cfg.Issuer + "/api/ai/callback",
+			RedirectURI: cfg.Issuer + "/api/v1/ai/callback",
 		})
 		slog.Info("the Masih Awam assistant is on", "nexus", cfg.NexusURL)
 	}

@@ -25,17 +25,17 @@ func candidateReq(e *env, method, path, body string) (int, map[string]any) {
 
 func TestCandidateRoutesRequireSessionAndSameOrigin(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
-	if r := e.apiCall("GET", "/api/projects/p1/assistant-candidate", "", map[string]string{"Origin": issuer}); r.StatusCode != 401 {
+	if r := e.apiCall("GET", "/api/v1/projects/p1/assistant-candidate", "", map[string]string{"Origin": issuer}); r.StatusCode != 401 {
 		t.Errorf("GET without session: %d, want 401", r.StatusCode)
 	}
-	if r := e.apiCall("PUT", "/api/projects/p1/assistant-candidate", `{}`, map[string]string{"Origin": issuer}); r.StatusCode != 401 {
+	if r := e.apiCall("PUT", "/api/v1/projects/p1/assistant-candidate", `{}`, map[string]string{"Origin": issuer}); r.StatusCode != 401 {
 		t.Errorf("PUT without session: %d, want 401", r.StatusCode)
 	}
 	e.signedIn()
-	if r := e.apiCall("PUT", "/api/projects/p1/assistant-candidate", `{}`, map[string]string{"Origin": "https://evil.example"}); r.StatusCode != 403 {
+	if r := e.apiCall("PUT", "/api/v1/projects/p1/assistant-candidate", `{}`, map[string]string{"Origin": "https://evil.example"}); r.StatusCode != 403 {
 		t.Errorf("PUT foreign Origin: %d, want 403", r.StatusCode)
 	}
-	if r := e.apiCall("DELETE", "/api/projects/p1/assistant-candidate/x", "", map[string]string{"Origin": "https://evil.example", "Content-Type": "application/json"}); r.StatusCode != 403 {
+	if r := e.apiCall("DELETE", "/api/v1/projects/p1/assistant-candidate/x", "", map[string]string{"Origin": "https://evil.example", "Content-Type": "application/json"}); r.StatusCode != 403 {
 		t.Errorf("DELETE foreign Origin: %d, want 403", r.StatusCode)
 	}
 }
@@ -43,16 +43,16 @@ func TestCandidateRoutesRequireSessionAndSameOrigin(t *testing.T) {
 func TestCandidateIsRevisionBoundDurableAndExplicitlyDiscarded(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
 	e.signedIn()
-	if st, body := candidateReq(e, "POST", "/api/projects", strings.Replace(candidateProject, "%s", "", 1)); st != 201 {
+	if st, body := candidateReq(e, "POST", "/api/v1/projects", strings.Replace(candidateProject, "%s", "", 1)); st != 201 {
 		t.Fatalf("create project: %d %v", st, body)
 	}
-	path := "/api/projects/fe-cand/assistant-candidate"
+	path := "/api/v1/projects/fe-cand/assistant-candidate"
 
 	if st, _ := candidateReq(e, "GET", path, ""); st != 404 {
 		t.Fatalf("no candidate yet: %d, want 404", st)
 	}
 
-	_, revBody := candidateReq(e, "GET", "/api/projects/fe-cand/revision", "")
+	_, revBody := candidateReq(e, "GET", "/api/v1/projects/fe-cand/revision", "")
 	put := `{"expected_base_revision":"` + revBody["revision"].(string) + `","operation_id":"op-1","status":"rejected","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","payload":"{\"actions\":[{\"name\":\"SaveSku\"}]}","diagnostics":["action SaveSku step 1: assign target \"Skus\" is not a variable"]}`
 	st, saved := candidateReq(e, "PUT", path, put)
 	if st != 200 || saved["base_revision"] == "" || saved["digest"] == "" {
@@ -77,7 +77,7 @@ func TestCandidateIsRevisionBoundDurableAndExplicitlyDiscarded(t *testing.T) {
 
 	// The saved project moves on: the candidate is reported stale so the client stops instead of replaying it.
 	changed := strings.Replace(candidateProject, "%s", `{"id":"sc-1","kind":"screen","name":"Home","route":"/","widgets":[]}`, 1)
-	if st, body := candidateReq(e, "PUT", "/api/projects/fe-cand", strings.Replace(changed, `"updatedAt":1000`, `"updatedAt":2000`, 1)); st != 200 && st != 204 {
+	if st, body := candidateReq(e, "PUT", "/api/v1/projects/fe-cand", strings.Replace(changed, `"updatedAt":1000`, `"updatedAt":2000`, 1)); st != 200 && st != 204 {
 		t.Fatalf("save project: %d %v", st, body)
 	}
 	st, got = candidateReq(e, "GET", path, "")
@@ -97,10 +97,10 @@ func TestCandidateIsRevisionBoundDurableAndExplicitlyDiscarded(t *testing.T) {
 func TestCandidateRejectsInvalidInput(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
 	e.signedIn()
-	if st, body := candidateReq(e, "POST", "/api/projects", strings.Replace(candidateProject, "%s", "", 1)); st != 201 {
+	if st, body := candidateReq(e, "POST", "/api/v1/projects", strings.Replace(candidateProject, "%s", "", 1)); st != 201 {
 		t.Fatalf("create project: %d %v", st, body)
 	}
-	path := "/api/projects/fe-cand/assistant-candidate"
+	path := "/api/v1/projects/fe-cand/assistant-candidate"
 	for name, body := range map[string]string{
 		"bad status":       `{"status":"applied","payload":"{}"}`,
 		"empty payload":    `{"status":"rejected","payload":""}`,
@@ -110,7 +110,7 @@ func TestCandidateRejectsInvalidInput(t *testing.T) {
 			t.Errorf("%s: %d %v, want 422", name, st, out)
 		}
 	}
-	if st, _ := candidateReq(e, "PUT", "/api/projects/missing-proj/assistant-candidate", `{"status":"rejected","payload":"{}"}`); st != 404 {
+	if st, _ := candidateReq(e, "PUT", "/api/v1/projects/missing-proj/assistant-candidate", `{"status":"rejected","payload":"{}"}`); st != 404 {
 		t.Errorf("unknown project: %d, want 404", st)
 	}
 }
@@ -118,12 +118,12 @@ func TestCandidateRejectsInvalidInput(t *testing.T) {
 func TestCandidateConcurrencyIdentityAndExactDelete(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
 	e.signedIn()
-	if st, body := candidateReq(e, "POST", "/api/projects", strings.Replace(candidateProject, "%s", "", 1)); st != 201 {
+	if st, body := candidateReq(e, "POST", "/api/v1/projects", strings.Replace(candidateProject, "%s", "", 1)); st != 201 {
 		t.Fatalf("create project: %d %v", st, body)
 	}
-	path := "/api/projects/fe-cand/assistant-candidate"
+	path := "/api/v1/projects/fe-cand/assistant-candidate"
 
-	st, rev := candidateReq(e, "GET", "/api/projects/fe-cand/revision", "")
+	st, rev := candidateReq(e, "GET", "/api/v1/projects/fe-cand/revision", "")
 	if st != 200 || rev["revision"] == "" {
 		t.Fatalf("revision: %d %v", st, rev)
 	}
@@ -186,14 +186,14 @@ func TestCandidateConcurrencyIdentityAndExactDelete(t *testing.T) {
 func TestCandidateStagedBeforeASaveIsRefusedAfterIt(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
 	e.signedIn()
-	if st, body := candidateReq(e, "POST", "/api/projects", strings.Replace(candidateProject, "%s", "", 1)); st != 201 {
+	if st, body := candidateReq(e, "POST", "/api/v1/projects", strings.Replace(candidateProject, "%s", "", 1)); st != 201 {
 		t.Fatalf("create project: %d %v", st, body)
 	}
-	path := "/api/projects/fe-cand/assistant-candidate"
-	_, rev := candidateReq(e, "GET", "/api/projects/fe-cand/revision", "")
+	path := "/api/v1/projects/fe-cand/assistant-candidate"
+	_, rev := candidateReq(e, "GET", "/api/v1/projects/fe-cand/revision", "")
 	// The project is saved after the candidate was generated against `rev`.
 	changed := strings.Replace(candidateProject, "%s", `{"id":"sc-1","kind":"screen","name":"Home","route":"/","widgets":[]}`, 1)
-	if st, body := candidateReq(e, "PUT", "/api/projects/fe-cand", strings.Replace(changed, `"updatedAt":1000`, `"updatedAt":2000`, 1)); st != 200 && st != 204 {
+	if st, body := candidateReq(e, "PUT", "/api/v1/projects/fe-cand", strings.Replace(changed, `"updatedAt":1000`, `"updatedAt":2000`, 1)); st != 200 && st != 204 {
 		t.Fatalf("save project: %d %v", st, body)
 	}
 	st, out := candidateReq(e, "PUT", path, `{"status":"rejected","expected_base_revision":"`+rev["revision"].(string)+`","payload":"{\"a\":1}","diagnostics":["d"]}`)

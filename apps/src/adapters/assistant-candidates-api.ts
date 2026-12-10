@@ -56,7 +56,7 @@ async function failure(response: Response): Promise<CandidateApiError> {
   return new CandidateApiError(response.status, code, problemDetail(body));
 }
 
-const base = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/assistant-candidate`;
+const base = (projectId: string) => `/api/v1/projects/${encodeURIComponent(projectId)}/assistant-candidate`;
 
 export async function putCandidate(projectId: string, body: CandidateRequest): Promise<{ id: string; digest: string; base_revision: string }> {
   const response = await fetch(base(projectId), { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify(body) });
@@ -66,7 +66,7 @@ export async function putCandidate(projectId: string, body: CandidateRequest): P
 
 /** The server's current revision of the saved project: what a candidate must quote when it is retained. */
 export async function getProjectRevision(projectId: string): Promise<string> {
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/revision`, { cache: "no-store" });
+  const response = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/revision`, { cache: "no-store" });
   if (!response.ok) throw await failure(response);
   return ((await response.json()) as { revision: string }).revision;
 }

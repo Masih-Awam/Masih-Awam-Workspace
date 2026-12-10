@@ -56,7 +56,7 @@ export function formatCausalError(
 /** Fetches a redacted correlated trace summary from Workspace for an authorized user. */
 export async function fetchAssistantTrace(traceId: string): Promise<Record<string, unknown> | null> {
   if (!traceId) return null;
-  const response = await fetch(`/api/ai/traces/${encodeURIComponent(traceId)}`, {
+  const response = await fetch(`/api/v1/ai/traces/${encodeURIComponent(traceId)}`, {
     headers: { Accept: "application/json" },
     cache: "no-store",
   });

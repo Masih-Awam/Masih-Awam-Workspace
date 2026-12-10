@@ -38,7 +38,7 @@ func (s *server) sameOriginMultipart(c *fiber.Ctx) error {
 }
 
 func isProjectAssetPath(p string) bool {
-	rest, ok := strings.CutPrefix(p, "/api/projects/")
+	rest, ok := strings.CutPrefix(p, "/api/v1/projects/")
 	if !ok {
 		return false
 	}
@@ -248,7 +248,7 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 		"fileName":   safeFileName,
 		"mimeType":   partMime,
 		"size":       written,
-		"url":        "/api/projects/" + projectID + "/assets/" + storedName,
+		"url":        "/api/v1/projects/" + projectID + "/assets/" + storedName,
 	})
 }
 

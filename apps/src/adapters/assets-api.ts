@@ -18,7 +18,7 @@ export async function uploadProjectAsset(
   try {
     const form = new FormData();
     form.append("file", file, fileName ?? (file instanceof File ? file.name : "asset"));
-    const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets`, {
+    const response = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets`, {
       method: "POST",
       body: form,
     });
@@ -38,7 +38,7 @@ export async function uploadProjectAsset(
 export async function deleteProjectAsset(projectId: string, storageKey: string): Promise<void> {
   if (!storageKey) return;
   try {
-    await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(storageKey)}`, {
+    await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(storageKey)}`, {
       method: "DELETE",
     });
   } catch {
@@ -51,7 +51,7 @@ export function assetPreviewUrl(
   asset: Pick<AssetElement, "storageKey" | "dataUrl" | "url"> | undefined,
 ): string {
   if (!asset) return "";
-  if (asset.storageKey) return `/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(asset.storageKey)}`;
+  if (asset.storageKey) return `/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(asset.storageKey)}`;
   if (asset.dataUrl) return asset.dataUrl;
   return asset.url ?? "";
 }

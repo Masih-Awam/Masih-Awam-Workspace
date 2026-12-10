@@ -33,13 +33,13 @@ func TestExtractRuntimeEnvsLegacyFrontendFailsClosed(t *testing.T) {
 	raw := `{
 		"kind": "frontend",
 		"elements": [
-			{"kind": "siteProperty", "name": "HR_BACKEND_URL", "visibility": "public", "value": "/api/runtime/hr-be"},
+			{"kind": "siteProperty", "name": "HR_BACKEND_URL", "visibility": "public", "value": "/api/v1/runtime/hr-be"},
 			{"kind": "siteProperty", "name": "UNCLASSIFIED_OPAQUE_ENDPOINT", "value": "CANARY_UNCLASSIFIED_9911"},
 			{"kind": "siteProperty", "name": "API_KEY", "value": "synthetic-key"}
 		]
 	}`
 	_, publicEnv := extractRuntimeEnvs(raw)
-	if publicEnv["HR_BACKEND_URL"] != "/api/runtime/hr-be" {
+	if publicEnv["HR_BACKEND_URL"] != "/api/v1/runtime/hr-be" {
 		t.Fatalf("expected explicit public HR_BACKEND_URL in publicEnv, got %+v", publicEnv)
 	}
 	for _, hidden := range []string{"UNCLASSIFIED_OPAQUE_ENDPOINT", "API_KEY"} {

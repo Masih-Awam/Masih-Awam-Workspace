@@ -539,7 +539,7 @@ func TestLoginIsRateLimited(t *testing.T) {
 
 func (e *env) apiLogin(body string, hdr map[string]string) *http.Response {
 	e.t.Helper()
-	req := httptest.NewRequest("POST", "/api/login", strings.NewReader(body))
+	req := httptest.NewRequest("POST", "/api/v1/login", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range hdr {
 		req.Header.Set(k, v)
@@ -614,7 +614,7 @@ func TestInAppLoginRefusesForgeries(t *testing.T) {
 	good := loginBody(config.DefaultAdminEmail, configPassword)
 
 	// A cross-site <form> can only send form encodings.
-	r := e.do("POST", "/api/login", url.Values{"email": {config.DefaultAdminEmail}, "password": {configPassword}}, nil)
+	r := e.do("POST", "/api/v1/login", url.Values{"email": {config.DefaultAdminEmail}, "password": {configPassword}}, nil)
 	if r.StatusCode != 415 {
 		t.Errorf("form-encoded login: %d, want 415", r.StatusCode)
 	}
@@ -675,11 +675,11 @@ func (e *env) apiCall(method, path, body string, hdr map[string]string) *http.Re
 func TestSessionCookieIsTheOnlyCredentialTheAppGets(t *testing.T) {
 	e := newEnv(t, httpapi.Options{SecureCookies: true})
 
-	if r := e.apiCall("GET", "/api/me", "", nil); r.StatusCode != 401 {
-		t.Fatalf("/api/me without a session: %d, want 401", r.StatusCode)
+	if r := e.apiCall("GET", "/api/v1/me", "", nil); r.StatusCode != 401 {
+		t.Fatalf("/api/v1/me without a session: %d, want 401", r.StatusCode)
 	}
 
-	login := e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, configPassword), map[string]string{"Origin": issuer})
+	login := e.apiCall("POST", "/api/v1/login", loginBody(config.DefaultAdminEmail, configPassword), map[string]string{"Origin": issuer})
 	if login.StatusCode != 204 {
 		t.Fatalf("login: %d", login.StatusCode)
 	}
@@ -696,29 +696,29 @@ func TestSessionCookieIsTheOnlyCredentialTheAppGets(t *testing.T) {
 		t.Fatalf("session cookie must be HttpOnly, Secure, SameSite=Lax, Path=/ with an expiry: %+v", session)
 	}
 
-	me := e.apiCall("GET", "/api/me", "", nil)
+	me := e.apiCall("GET", "/api/v1/me", "", nil)
 	raw := readBody(me)
 	var who map[string]string
 	if err := json.Unmarshal([]byte(raw), &who); err != nil || me.StatusCode != 200 || who["email"] != config.DefaultAdminEmail || who["name"] == "" {
-		t.Fatalf("/api/me: %d %s", me.StatusCode, raw)
+		t.Fatalf("/api/v1/me: %d %s", me.StatusCode, raw)
 	}
 	if len(who) != 2 || strings.Contains(raw, "hash") || strings.Contains(raw, "token") {
-		t.Fatalf("/api/me must expose only email and name: %s", raw)
+		t.Fatalf("/api/v1/me must expose only email and name: %s", raw)
 	}
 	if me.Header.Get("Cache-Control") != "no-store" {
-		t.Fatalf("/api/me must never be cached, got %q", me.Header.Get("Cache-Control"))
+		t.Fatalf("/api/v1/me must never be cached, got %q", me.Header.Get("Cache-Control"))
 	}
 }
 
 func TestLogoutKillsTheSessionOnTheServer(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
-	e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, configPassword), nil)
+	e.apiCall("POST", "/api/v1/login", loginBody(config.DefaultAdminEmail, configPassword), nil)
 	stolen := e.jar["mawam_session"]
 	if stolen == "" {
 		t.Fatal("no session")
 	}
 
-	r := e.apiCall("POST", "/api/logout", "{}", map[string]string{"Origin": issuer})
+	r := e.apiCall("POST", "/api/v1/logout", "{}", map[string]string{"Origin": issuer})
 	if r.StatusCode != 204 {
 		t.Fatalf("logout: %d", r.StatusCode)
 	}
@@ -733,18 +733,18 @@ func TestLogoutKillsTheSessionOnTheServer(t *testing.T) {
 	}
 	// Replaying the old cookie value must fail: the session is gone server-side, not just in the browser.
 	e.jar["mawam_session"] = stolen
-	if r := e.apiCall("GET", "/api/me", "", nil); r.StatusCode != 401 {
+	if r := e.apiCall("GET", "/api/v1/me", "", nil); r.StatusCode != 401 {
 		t.Fatalf("a replayed cookie after logout: %d, want 401", r.StatusCode)
 	}
 	// Logging out twice is harmless.
-	if r := e.apiCall("POST", "/api/logout", "{}", nil); r.StatusCode != 204 {
+	if r := e.apiCall("POST", "/api/v1/logout", "{}", nil); r.StatusCode != 204 {
 		t.Fatalf("second logout: %d", r.StatusCode)
 	}
 }
 
 func TestStateChangingAPIRequestsRefuseForgeries(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
-	e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, configPassword), nil)
+	e.apiCall("POST", "/api/v1/login", loginBody(config.DefaultAdminEmail, configPassword), nil)
 
 	cases := map[string]struct {
 		hdr  map[string]string
@@ -760,9 +760,9 @@ func TestStateChangingAPIRequestsRefuseForgeries(t *testing.T) {
 	for name, tc := range cases {
 		var r *http.Response
 		if tc.form {
-			r = e.do("POST", "/api/logout", url.Values{"x": {"y"}}, tc.hdr)
+			r = e.do("POST", "/api/v1/logout", url.Values{"x": {"y"}}, tc.hdr)
 		} else {
-			r = e.apiCall("POST", "/api/logout", "{}", tc.hdr)
+			r = e.apiCall("POST", "/api/v1/logout", "{}", tc.hdr)
 		}
 		if r.StatusCode != tc.want {
 			t.Errorf("%s: got %d, want %d", name, r.StatusCode, tc.want)
@@ -771,7 +771,7 @@ func TestStateChangingAPIRequestsRefuseForgeries(t *testing.T) {
 			t.Errorf("%s: a refused request must not end the session", name)
 		}
 		if tc.want == 204 {
-			e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, configPassword), nil)
+			e.apiCall("POST", "/api/v1/login", loginBody(config.DefaultAdminEmail, configPassword), nil)
 		}
 	}
 }
@@ -779,9 +779,9 @@ func TestStateChangingAPIRequestsRefuseForgeries(t *testing.T) {
 func TestForgedLoginsDoNotBurnTheAttemptCounter(t *testing.T) {
 	e := newEnv(t, httpapi.Options{LoginLimit: 2})
 	for i := 0; i < 5; i++ {
-		e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, "x"), map[string]string{"Origin": "https://evil.example"})
+		e.apiCall("POST", "/api/v1/login", loginBody(config.DefaultAdminEmail, "x"), map[string]string{"Origin": "https://evil.example"})
 	}
-	if r := e.apiCall("POST", "/api/login", loginBody(config.DefaultAdminEmail, configPassword), nil); r.StatusCode != 204 {
+	if r := e.apiCall("POST", "/api/v1/login", loginBody(config.DefaultAdminEmail, configPassword), nil); r.StatusCode != 204 {
 		t.Fatalf("a real login after forged attempts: %d, want 204", r.StatusCode)
 	}
 }

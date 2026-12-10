@@ -20,7 +20,7 @@ func TestGenerateReactProject(t *testing.T) {
 		],
 		"serviceImports": [{"projectId": "hr-be", "serviceId": "svc-1", "name": "HR Backend"}],
 		"elements": [
-			{"id": "env-1", "kind": "siteProperty", "name": "HR_BACKEND_URL", "dataType": "text", "visibility": "public", "value": "/api/runtime/hr-be"},
+			{"id": "env-1", "kind": "siteProperty", "name": "HR_BACKEND_URL", "dataType": "text", "visibility": "public", "value": "/api/v1/runtime/hr-be"},
 			{"id": "cv-1", "kind": "clientVariable", "name": "SelectedTab", "dataType": "text"},
 			{"id": "sv-1", "kind": "sessionVariable", "name": "CurrentUser", "dataType": "text"},
 			{"id": "st-1", "kind": "structure", "name": "EmployeeFilter", "attributes": [{"id": "a1", "name": "search", "dataType": "text"}]},

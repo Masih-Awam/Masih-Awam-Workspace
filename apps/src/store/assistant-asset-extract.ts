@@ -77,7 +77,7 @@ function hintFromObject(obj: Record<string, unknown>, fallback: string): string 
 
 /**
  * Extracts all base64 `data:image/...` URIs from a Frontend `ModelSpec` (widgets, patterns, variables),
- * uploads them as Studio project assets, and rewrites the model references to `/api/projects/:id/assets/:storageKey`
+ * uploads them as Studio project assets, and rewrites the model references to `/api/v1/projects/:id/assets/:storageKey`
  * (or `props.asset = assetId` for plain image widgets).
  */
 export async function extractAndUploadModelAssets(
@@ -217,7 +217,7 @@ export async function extractAndUploadModelAssets(
     const a = byId.get(assetId);
     if (!a) return null;
     const key = a.storageKey ?? a.fileName;
-    if (key) return `/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(key)}`;
+    if (key) return `/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(key)}`;
     return a.url ?? null;
   };
 

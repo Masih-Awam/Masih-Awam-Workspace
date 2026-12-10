@@ -30,9 +30,9 @@ describe("parseStatus", () => {
 
 describe("connectUrl", () => {
   it("returns to a path on this Workspace only", () => {
-    expect(connectUrl("/projects/p1?tab=data")).toBe("/api/ai/connect?return_to=%2Fprojects%2Fp1%3Ftab%3Ddata");
-    expect(connectUrl("//evil.example")).toBe("/api/ai/connect?return_to=%2Fprojects");
-    expect(connectUrl("https://evil.example")).toBe("/api/ai/connect?return_to=%2Fprojects");
+    expect(connectUrl("/projects/p1?tab=data")).toBe("/api/v1/ai/connect?return_to=%2Fprojects%2Fp1%3Ftab%3Ddata");
+    expect(connectUrl("//evil.example")).toBe("/api/v1/ai/connect?return_to=%2Fprojects");
+    expect(connectUrl("https://evil.example")).toBe("/api/v1/ai/connect?return_to=%2Fprojects");
   });
 });
 

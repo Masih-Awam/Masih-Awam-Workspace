@@ -16,7 +16,7 @@ export interface RuntimeStatus {
  */
 export function appAddress(status: Pick<RuntimeStatus, "stack" | "port" | "proxyUrl" | "projectId">): string {
   if (status.stack === "react" && status.port > 0) return `${window.location.protocol}//${window.location.hostname}:${status.port}/`;
-  return `${status.proxyUrl ?? `/api/runtime/${status.projectId}`}/`;
+  return `${status.proxyUrl ?? `/api/v1/runtime/${status.projectId}`}/`;
 }
 
 /** Opens a published app in a new tab, starting it first if it is not running (after the sandbox restarted, say). */
@@ -60,7 +60,7 @@ export async function viewAppApi(projectId: string): Promise<{ ok: true } | { ok
 
 export async function getRuntimeStatusApi(projectId: string): Promise<RuntimeStatus | null> {
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/runtime/status`, {
+    const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/runtime/status`, {
       cache: "no-store",
     });
     if (!res.ok) return null;
@@ -72,7 +72,7 @@ export async function getRuntimeStatusApi(projectId: string): Promise<RuntimeSta
 
 export async function listRuntimeStatusesApi(): Promise<RuntimeStatus[]> {
   try {
-    const res = await fetch("/api/runtime/statuses", { cache: "no-store" });
+    const res = await fetch("/api/v1/runtimes", { cache: "no-store" });
     if (!res.ok) return [];
     return (await res.json()) as RuntimeStatus[];
   } catch {
@@ -82,7 +82,7 @@ export async function listRuntimeStatusesApi(): Promise<RuntimeStatus[]> {
 
 export async function startRuntimeApi(projectId: string): Promise<{ ok: true; status: RuntimeStatus } | { ok: false; message: string }> {
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/runtime/start`, {
+    const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/runtime/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });
@@ -148,7 +148,7 @@ export async function runAppApi(
 
 export async function stopRuntimeApi(projectId: string): Promise<{ ok: true; status: RuntimeStatus } | { ok: false; message: string }> {
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/runtime/stop`, {
+    const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/runtime/stop`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });

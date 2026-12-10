@@ -58,7 +58,7 @@ func TestOutboundAIContextRedactsSecretsInActiveAndReferenceFallbacks(t *testing
 	origin := map[string]string{"Origin": issuer}
 
 	// 1. Active backend project fallback + frontend reference project.
-	r := e.apiCall("POST", "/api/ai/messages", `{"content":"Review backend","mode":"chat","project_id":"be-sec","reference_project_ids":["fe-ref"]}`, origin)
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Review backend","mode":"chat","project_id":"be-sec","reference_project_ids":["fe-ref"]}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("active backend + fe ref: %d %s", r.StatusCode, body)
 	}
@@ -79,7 +79,7 @@ func TestOutboundAIContextRedactsSecretsInActiveAndReferenceFallbacks(t *testing
 	}
 
 	// 2. Active frontend project referencing backend project (exercises referenceSnapshotFor fallback).
-	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Connect FE to BE","mode":"chat","project_id":"fe-active","reference_project_ids":["be-sec"]}`, origin)
+	r = e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Connect FE to BE","mode":"chat","project_id":"fe-active","reference_project_ids":["be-sec"]}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("active fe + be ref: %d %s", r.StatusCode, body)
 	}
@@ -145,7 +145,7 @@ func TestUIUXSnapshotRedactsEmbeddedCredentialsInHTMLAndShell(t *testing.T) {
 	}`
 	seedProject(t, e, "uiux-sec", "uiux", doc)
 
-	r := e.apiCall("POST", "/api/ai/messages", `{"content":"Polish UI","mode":"uiux","project_id":"uiux-sec"}`, map[string]string{"Origin": issuer})
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Polish UI","mode":"uiux","project_id":"uiux-sec"}`, map[string]string{"Origin": issuer})
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("uiux message: %d %s", r.StatusCode, body)
 	}
@@ -220,7 +220,7 @@ func TestOpaqueSyntheticCanariesAcrossAllRetainedFields(t *testing.T) {
 	origin := map[string]string{"Origin": issuer}
 
 	// Active backend + reference frontend
-	r1 := e.apiCall("POST", "/api/ai/messages", `{"content":"Review","mode":"chat","project_id":"be-opaque","reference_project_ids":["fe-opaque"]}`, origin)
+	r1 := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Review","mode":"chat","project_id":"be-opaque","reference_project_ids":["fe-opaque"]}`, origin)
 	if r1.StatusCode != 200 {
 		t.Fatalf("be-opaque active + fe-opaque ref: %d %s", r1.StatusCode, readBody(r1))
 	}
@@ -235,7 +235,7 @@ func TestOpaqueSyntheticCanariesAcrossAllRetainedFields(t *testing.T) {
 	}
 
 	// Active frontend + reference backend
-	r2 := e.apiCall("POST", "/api/ai/messages", `{"content":"Review","mode":"chat","project_id":"fe-opaque","reference_project_ids":["be-opaque"]}`, origin)
+	r2 := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Review","mode":"chat","project_id":"fe-opaque","reference_project_ids":["be-opaque"]}`, origin)
 	if r2.StatusCode != 200 {
 		t.Fatalf("fe-opaque active + be-opaque ref: %d %s", r2.StatusCode, readBody(r2))
 	}
@@ -321,7 +321,7 @@ func TestDialectSQLAndURLSchemeCanaries(t *testing.T) {
 	seedProject(t, e, "be-dialect", "backend", string(projData))
 
 	origin := map[string]string{"Origin": issuer}
-	resp := e.apiCall("POST", "/api/ai/messages", `{"content":"Check SQL","mode":"chat","project_id":"be-dialect"}`, origin)
+	resp := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Check SQL","mode":"chat","project_id":"be-dialect"}`, origin)
 	if resp.StatusCode != 200 {
 		t.Fatalf("dialect ai message: %d %s", resp.StatusCode, readBody(resp))
 	}
@@ -367,7 +367,7 @@ func TestDialectSQLAndURLSchemeCanaries(t *testing.T) {
 	seedProject(t, e, "be-oracle", "backend", string(unknownDoc))
 
 	for _, pid := range []string{"be-mysql", "be-oracle"} {
-		r := e.apiCall("POST", "/api/ai/messages", `{"content":"Check","mode":"chat","project_id":"`+pid+`"}`, origin)
+		r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Check","mode":"chat","project_id":"`+pid+`"}`, origin)
 		if r.StatusCode != 200 {
 			t.Fatalf("%s ai message: %d %s", pid, r.StatusCode, readBody(r))
 		}

@@ -4,7 +4,7 @@ export interface User {
   name: string;
 }
 
-/** Reads the backend's GET /api/me payload. */
+/** Reads the backend's GET /api/v1/me payload. */
 export function parseUser(value: unknown): User | null {
   if (typeof value !== "object" || value === null) return null;
   const { email, name } = value as Record<string, unknown>;
@@ -14,12 +14,12 @@ export function parseUser(value: unknown): User | null {
 
 export type LoginOutcome = "ok" | "invalid" | "limited" | "wrongServer" | "error";
 
-/** Maps the backend's POST /api/login status to what the form should say. */
+/** Maps the backend's POST /api/v1/login status to what the form should say. */
 export function loginOutcome(status: number): LoginOutcome {
   if (status === 204 || status === 200) return "ok";
   if (status === 401) return "invalid";
   if (status === 429) return "limited";
-  // Anything that is not the Masih Awam backend (a Vite dev server, a static host) has no /api/login.
+  // Anything that is not the Masih Awam backend (a Vite dev server, a static host) has no /api/v1/login.
   if (status === 404 || status === 405) return "wrongServer";
   return "error";
 }

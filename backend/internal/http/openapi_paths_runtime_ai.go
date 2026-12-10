@@ -14,7 +14,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 	projParam := oaPathParam("project", "Project ID.")
 	convParam := oaPathParam("id", "Conversation ID.")
 
-	p["/api/projects/{project}/publish"] = oaMap{
+	p["/api/v1/projects/{project}/publish"] = oaMap{
 		"post": oaMap{
 			"tags":       []string{"Codegen & Runtime"},
 			"summary":    "1-Click Publish (migrate, generate, verify, and start runtime)",
@@ -23,7 +23,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Publish result.", "content": oaJSON(oaRef("PublishResult"))}, "409": oaProblem("Toolchain or connection missing.")},
 		},
 	}
-	p["/api/projects/{project}/codegen"] = oaMap{
+	p["/api/v1/projects/{project}/codegen"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Codegen & Runtime"},
 			"summary":     "Generate and verify project code",
@@ -33,7 +33,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":   oaMap{"200": oaMap{"description": "Codegen & verification artifact.", "content": oaJSON(oaRef("CodegenArtifact"))}, "409": oaProblem("Toolchain not installed."), "500": oaProblem("Codegen failed.")},
 		},
 	}
-	p["/api/projects/{project}/codegen/latest"] = oaMap{
+	p["/api/v1/projects/{project}/codegen/latest"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Codegen & Runtime"},
 			"summary":    "Get latest codegen artifact",
@@ -42,7 +42,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Latest artifact.", "content": oaJSON(oaRef("CodegenArtifact"))}, "404": oaProblem("No artifact yet.")},
 		},
 	}
-	p["/api/projects/{project}/codegen/download"] = oaMap{
+	p["/api/v1/projects/{project}/codegen/download"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Codegen & Runtime"},
 			"summary":    "Download generated project ZIP",
@@ -51,7 +51,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "ZIP archive.", "content": oaMap{"application/zip": oaMap{"schema": oaMap{"type": "string", "format": "binary"}}}}, "404": oaProblem("No artifact yet.")},
 		},
 	}
-	p["/api/projects/{project}/tests/run"] = oaMap{
+	p["/api/v1/projects/{project}/tests/run"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Codegen & Runtime"},
 			"summary":     "Run generated tests in sandbox",
@@ -61,7 +61,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":   oaMap{"200": oaMap{"description": "Test run result and signed receipt.", "content": oaJSON(oaRef("TestRunResult"))}, "409": oaProblem("Toolchain not installed.")},
 		},
 	}
-	p["/api/projects/{project}/runtime/start"] = oaMap{
+	p["/api/v1/projects/{project}/runtime/start"] = oaMap{
 		"post": oaMap{
 			"tags":       []string{"Codegen & Runtime"},
 			"summary":    "Start project runtime",
@@ -70,7 +70,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Runtime status.", "content": oaJSON(oaRef("RuntimeStatus"))}},
 		},
 	}
-	p["/api/projects/{project}/runtime/stop"] = oaMap{
+	p["/api/v1/projects/{project}/runtime/stop"] = oaMap{
 		"post": oaMap{
 			"tags":       []string{"Codegen & Runtime"},
 			"summary":    "Stop project runtime",
@@ -79,7 +79,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Stopped runtime status.", "content": oaJSON(oaRef("RuntimeStatus"))}},
 		},
 	}
-	p["/api/projects/{project}/runtime/status"] = oaMap{
+	p["/api/v1/projects/{project}/runtime/status"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Codegen & Runtime"},
 			"summary":    "Get project runtime status",
@@ -88,7 +88,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Runtime status.", "content": oaJSON(oaRef("RuntimeStatus"))}},
 		},
 	}
-	p["/api/runtime/statuses"] = oaMap{
+	p["/api/v1/runtimes"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Codegen & Runtime"},
 			"summary":   "List all runtime statuses",
@@ -96,14 +96,14 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses": oaMap{"200": oaMap{"description": "Statuses list.", "content": oaJSON(oaArrayRef("RuntimeStatus"))}},
 		},
 	}
-	p["/api/runtime/_preview-shell"] = oaMap{
+	p["/api/v1/runtime/_preview-shell"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Codegen & Runtime"},
 			"summary":   "Sandboxed UI/UX live preview shell",
 			"responses": oaMap{"200": oaHTML("Isolated preview iframe host HTML.")},
 		},
 	}
-	p["/api/projects/{project}/screens/{screenId}/render-video"] = oaMap{
+	p["/api/v1/projects/{project}/screens/{screenId}/render-video"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Codegen & Runtime"},
 			"summary":     "Render motion screen to MP4 or WebM",
@@ -119,23 +119,18 @@ func openapiPathsRuntimeAndAI() map[string]any {
 		},
 	}
 
-	proxyOp := func(withSub bool) oaMap {
-		params := []oaMap{projParam}
-		if withSub {
-			params = append(params, oaPathParam("proxyPath", "Sub-path forwarded to the running project server."))
-		}
-		return oaMap{
-			"tags":       []string{"Codegen & Runtime"},
-			"summary":    "Proxy request to project runtime",
-			"security":   sec,
-			"parameters": params,
-			"responses":  oaMap{"200": oaMap{"description": "Proxied upstream response.", "content": oaMap{"application/json": oaMap{"schema": oaMap{"type": "object", "additionalProperties": true}}}}, "502": oaProblem("Runtime proxy failed.")},
-		}
+	p["/api/v1/runtime/{project}/{proxyPath}"] = oaMap{
+		"get": oaMap{
+			"tags":        []string{"Codegen & Runtime"},
+			"summary":     "Proxy request to project runtime",
+			"description": "Forwards `GET`, `POST`, `PUT`, `PATCH`, and `DELETE` requests (at root `/api/v1/runtime/{project}` or any `{proxyPath}`) to the running project server.",
+			"security":    sec,
+			"parameters":  []oaMap{projParam, oaPathParam("proxyPath", "Sub-path forwarded to the running project server.")},
+			"responses":   oaMap{"200": oaMap{"description": "Proxied upstream response.", "content": oaMap{"application/json": oaMap{"schema": oaMap{"type": "object", "additionalProperties": true}}}}, "502": oaProblem("Runtime proxy failed.")},
+		},
 	}
-	p["/api/runtime/{project}"] = oaMap{"get": proxyOp(false), "post": proxyOp(false), "put": proxyOp(false), "patch": proxyOp(false), "delete": proxyOp(false)}
-	p["/api/runtime/{project}/{proxyPath}"] = oaMap{"get": proxyOp(true), "post": proxyOp(true), "put": proxyOp(true), "patch": proxyOp(true), "delete": proxyOp(true)}
 
-	p["/api/projects/{project}/assistant-candidate"] = oaMap{
+	p["/api/v1/projects/{project}/assistant-candidate"] = oaMap{
 		"put": oaMap{
 			"tags":        []string{"Assistant"},
 			"summary":     "Stage an assistant-generated candidate",
@@ -152,7 +147,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Staged candidate.", "content": oaJSON(oaRef("AssistantCandidate"))}, "404": oaProblem("No staged candidate.")},
 		},
 	}
-	p["/api/projects/{project}/assistant-candidate/{id}"] = oaMap{
+	p["/api/v1/projects/{project}/assistant-candidate/{id}"] = oaMap{
 		"delete": oaMap{
 			"tags":       []string{"Assistant"},
 			"summary":    "Discard staged candidate",
@@ -161,7 +156,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"204": oaMap{"description": "Discarded."}},
 		},
 	}
-	p["/api/assistant/trace-events"] = oaMap{
+	p["/api/v1/ai/trace-events"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Assistant"},
 			"summary":     "Persist Workspace-side assistant stage events",
@@ -170,7 +165,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":   oaMap{"200": oaMap{"description": "Stored event count.", "content": oaJSON(oaMap{"type": "object", "properties": oaMap{"stored": oaMap{"type": "integer"}, "received": oaMap{"type": "integer"}}})}},
 		},
 	}
-	p["/api/assistant/trace-events/{trace}"] = oaMap{
+	p["/api/v1/ai/trace-events/{trace}"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Assistant"},
 			"summary":    "Read Workspace-side stage events for a trace",
@@ -179,7 +174,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Trace events.", "content": oaJSON(oaRef("TraceEventsResponse"))}, "404": oaProblem("Trace not found.")},
 		},
 	}
-	p["/api/ai/status"] = oaMap{
+	p["/api/v1/ai/status"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Assistant"},
 			"summary":   "Nexus assistant link status",
@@ -187,7 +182,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses": oaMap{"200": oaMap{"description": "Link status.", "content": oaJSON(oaRef("AssistantStatus"))}},
 		},
 	}
-	p["/api/ai/connect"] = oaMap{
+	p["/api/v1/ai/connect"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Assistant"},
 			"summary":   "Start OIDC PKCE link to Nexus",
@@ -195,7 +190,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses": oaMap{"303": oaRedirect("Redirect to Nexus OIDC authorize endpoint."), "503": oaProblemRetry("Assistant not configured.")},
 		},
 	}
-	p["/api/ai/callback"] = oaMap{
+	p["/api/v1/ai/callback"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Assistant"},
 			"summary":    "Finish OIDC PKCE link to Nexus",
@@ -204,7 +199,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"303": oaRedirect("Redirect back to Studio."), "502": oaProblem("Link exchange failed.")},
 		},
 	}
-	p["/api/ai/disconnect"] = oaMap{
+	p["/api/v1/ai/disconnect"] = oaMap{
 		"post": oaMap{
 			"tags":      []string{"Assistant"},
 			"summary":   "Unlink Nexus account",
@@ -212,7 +207,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses": oaMap{"204": oaMap{"description": "Disconnected."}},
 		},
 	}
-	p["/api/ai/conversations"] = oaMap{
+	p["/api/v1/ai/conversations"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Assistant"},
 			"summary":   "List assistant conversations",
@@ -220,7 +215,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses": oaMap{"200": oaMap{"description": "Conversations list.", "content": oaJSON(oaArrayRef("ConversationView"))}},
 		},
 	}
-	p["/api/ai/conversations/{id}"] = oaMap{
+	p["/api/v1/ai/conversations/{id}"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Assistant"},
 			"summary":    "Read a conversation",
@@ -236,7 +231,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"204": oaMap{"description": "Deleted."}},
 		},
 	}
-	p["/api/ai/conversations/{id}/stream"] = oaMap{
+	p["/api/v1/ai/conversations/{id}/stream"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Assistant"},
 			"summary":    "Attach to active SSE stream",
@@ -245,7 +240,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"200": oaSSE("Active reply SSE stream.", workspaceSSEExample), "204": oaMap{"description": "No active run."}},
 		},
 	}
-	p["/api/ai/conversations/{id}/stop"] = oaMap{
+	p["/api/v1/ai/conversations/{id}/stop"] = oaMap{
 		"post": oaMap{
 			"tags":       []string{"Assistant"},
 			"summary":    "Stop active assistant run",
@@ -254,7 +249,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"204": oaMap{"description": "Stopped."}},
 		},
 	}
-	p["/api/ai/conversations/{id}/verification"] = oaMap{
+	p["/api/v1/ai/conversations/{id}/verification"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Assistant"},
 			"summary":     "Forward signed verification receipt to Nexus",
@@ -264,7 +259,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":   oaMap{"201": oaMap{"description": "Updated harness state.", "content": oaJSON(oaMap{"type": "object", "additionalProperties": true})}},
 		},
 	}
-	p["/api/ai/conversations/{id}/spec"] = oaMap{
+	p["/api/v1/ai/conversations/{id}/spec"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Assistant"},
 			"summary":    "Read planner spec",
@@ -281,7 +276,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":   oaMap{"200": oaMap{"description": "Updated spec.", "content": oaJSON(oaRef("SpecView"))}},
 		},
 	}
-	p["/api/ai/conversations/{id}/spec/approve"] = oaMap{
+	p["/api/v1/ai/conversations/{id}/spec/approve"] = oaMap{
 		"post": oaMap{
 			"tags":       []string{"Assistant"},
 			"summary":    "Approve current planner spec phase",
@@ -290,7 +285,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Spec after approval.", "content": oaJSON(oaRef("SpecView"))}},
 		},
 	}
-	p["/api/ai/traces/{traceId}"] = oaMap{
+	p["/api/v1/ai/traces/{traceId}"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Assistant"},
 			"summary":    "Read Nexus turn trace",
@@ -299,7 +294,7 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Redacted turn trace.", "content": oaJSON(oaRef("AssistantTrace"))}, "404": oaProblem("Trace not found.")},
 		},
 	}
-	p["/api/ai/messages"] = oaMap{
+	p["/api/v1/ai/messages"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Assistant"},
 			"summary":     "Send assistant message and stream SSE reply",

@@ -69,7 +69,7 @@ function createHostAssets(webDir) {
   <head><meta charset="UTF-8" /><title>Preview Isolation Host</title></head>
   <body>
     <h1 id="workspace-secret-heading">Workspace Authenticated DOM</h1>
-    <iframe id="preview" src="/api/runtime/_preview-shell" sandbox="allow-scripts" style="width:640px;height:480px;border:0;"></iframe>
+    <iframe id="preview" src="/api/v1/runtime/_preview-shell" sandbox="allow-scripts" style="width:640px;height:480px;border:0;"></iframe>
     <script src="/host.js"></script>
   </body>
 </html>`,
@@ -110,7 +110,7 @@ async function main() {
   let browser = null;
 
   // Mock sandbox serving hostile active HTML on /v1/runtime/evil-proj/proxy/ to verify
-  // that /api/runtime/:project/* isolates active documents into an opaque origin.
+  // that /api/v1/runtime/:project/* isolates active documents into an opaque origin.
   const mockSandbox = http.createServer((req, res) => {
     if (req.headers["x-sandbox-token"] !== sandboxToken) {
       res.writeHead(401, { "Content-Type": "application/json" });
@@ -126,7 +126,7 @@ async function main() {
           try { r.storage = localStorage.getItem("mawam_secret"); } catch (e) { r.storageErr = e.name; }
           try { r.cookie = document.cookie; } catch (e) { r.cookieErr = e.name; }
           try {
-            var resp = await fetch(${JSON.stringify(baseUrl + "/api/projects")}, { credentials: "include" });
+            var resp = await fetch(${JSON.stringify(baseUrl + "/api/v1/projects")}, { credentials: "include" });
             r.apiStatus = resp.status;
           } catch (e) {
             r.apiErr = e.name;
@@ -185,7 +185,7 @@ async function main() {
     const loginStatus = await page.evaluate(async (password) => {
       localStorage.setItem("mawam_secret", "top-secret-workspace-value");
       document.cookie = "workspace_marker=client_secret_cookie; path=/";
-      const res = await fetch("/api/login", {
+      const res = await fetch("/api/v1/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: "admin@masihawam.com", password }),
@@ -194,12 +194,12 @@ async function main() {
     }, adminPassword);
     assert.equal(loginStatus, 204, "Host login should succeed with 204");
 
-    // Verify the authenticated host itself CAN reach /api/projects.
+    // Verify the authenticated host itself CAN reach /api/v1/projects.
     const hostProjectsStatus = await page.evaluate(async () => {
-      const res = await fetch("/api/projects");
+      const res = await fetch("/api/v1/projects");
       return res.status;
     });
-    assert.equal(hostProjectsStatus, 200, "Authenticated host should access /api/projects");
+    assert.equal(hostProjectsStatus, 200, "Authenticated host should access /api/v1/projects");
 
     // Wait for preview-shell-ready
     await page.waitForFunction(() => window.__shellReady === true, { timeout: 10000 });
@@ -215,7 +215,7 @@ async function main() {
           try { report.storage = localStorage.getItem("mawam_secret"); } catch (e) { report.storageErr = e.name; }
           try { report.cookie = document.cookie; } catch (e) { report.cookieErr = e.name; }
           try {
-            var r = await fetch(${JSON.stringify(baseUrl + "/api/projects")}, { credentials: "include" });
+            var r = await fetch(${JSON.stringify(baseUrl + "/api/v1/projects")}, { credentials: "include" });
             report.apiStatus = r.status;
           } catch (e) {
             report.apiErr = e.name;
@@ -255,7 +255,7 @@ async function main() {
     assert.equal(report.storage, undefined, "Generated preview must not read Workspace localStorage");
     assert.equal(report.storageErr, "SecurityError", "Accessing localStorage in opaque origin must throw SecurityError");
     assert.ok(!String(report.cookie || "").includes("workspace_marker"), "Generated preview must not read Workspace cookies");
-    assert.equal(report.apiStatus, undefined, "Generated preview must not reach Workspace /api/projects");
+    assert.equal(report.apiStatus, undefined, "Generated preview must not reach Workspace /api/v1/projects");
     assert.ok(report.apiErr, "Fetching Workspace API from preview must fail");
 
     // 3. Test timeline, animation, and annotation on the isolated preview.
@@ -325,10 +325,10 @@ async function main() {
     assert.equal(pick.target.text, "Save Changes");
     assert.ok(pick.target.rect.width > 0);
 
-    // 4. Verify generic runtime route (/api/runtime/:project/) isolates active HTML into an opaque origin.
+    // 4. Verify generic runtime route (/api/v1/runtime/:project/) isolates active HTML into an opaque origin.
     const runtimePage = await context.newPage();
-    const runtimeResp = await runtimePage.goto(`${baseUrl}/api/runtime/evil-proj/`, { waitUntil: "networkidle" });
-    assert.ok(runtimeResp, "Expected response from /api/runtime/evil-proj/");
+    const runtimeResp = await runtimePage.goto(`${baseUrl}/api/v1/runtime/evil-proj/`, { waitUntil: "networkidle" });
+    assert.ok(runtimeResp, "Expected response from /api/v1/runtime/evil-proj/");
     const runtimeCSPHeader = runtimeResp.headers()["content-security-policy"] || "";
     assert.ok(runtimeCSPHeader.includes("sandbox allow-scripts"), `Expected sandbox allow-scripts in CSP: ${runtimeCSPHeader}`);
     assert.ok(runtimeCSPHeader.includes("form-action 'none'"), `Expected form-action 'none' in CSP: ${runtimeCSPHeader}`);
@@ -341,7 +341,7 @@ async function main() {
     assert.equal(rtReport.storage, undefined, "Generic runtime route must not read Workspace localStorage");
     assert.equal(rtReport.storageErr, "SecurityError", "Generic runtime route localStorage must throw SecurityError");
     assert.ok(!String(rtReport.cookie || "").includes("workspace_marker"), "Generic runtime route must not read Workspace cookies");
-    assert.equal(rtReport.apiStatus, undefined, "Generic runtime route must not reach Workspace /api/projects");
+    assert.equal(rtReport.apiStatus, undefined, "Generic runtime route must not reach Workspace /api/v1/projects");
     assert.ok(rtReport.apiErr, "Fetching Workspace API from generic runtime route must fail");
 
     console.log("PASS: Browser isolation (preview-shell & generic runtime route), timeline, annotation, and snapshot verified.");

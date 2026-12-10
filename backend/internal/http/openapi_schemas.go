@@ -118,11 +118,6 @@ func openapiSchemas() map[string]any {
 			"properties":           oaMap{"stack": str, "name": str, "installed": boolT, "version": str},
 			"additionalProperties": true,
 		},
-		"ToolchainReadiness": oaMap{
-			"type":                 "object",
-			"properties":           oaMap{"ready": boolT, "toolchains": oaMap{"type": "array", "items": oaRef("ToolchainItem")}},
-			"additionalProperties": true,
-		},
 		"DBTestRequest": oaMap{
 			"type":       "object",
 			"required":   []string{"engine"},

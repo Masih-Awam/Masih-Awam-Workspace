@@ -70,7 +70,7 @@ interface UiuxPreviewFrameProps {
 }
 
 /**
- * Renders standalone UI/UX HTML inside /api/runtime/_preview-shell so the preview inherits
+ * Renders standalone UI/UX HTML inside /api/v1/runtime/_preview-shell so the preview inherits
  * unrestricted runtime CSP (any HTTPS fonts, animations, CDNs, inline scripts/styles)
  * without weakening the Studio SPA's own strict CSP.
  */
@@ -179,7 +179,7 @@ export const UiuxPreviewFrame = forwardRef<UiuxPreviewFrameHandle, UiuxPreviewFr
     return (
       <iframe
         ref={iframeRef}
-        src="/api/runtime/_preview-shell"
+        src="/api/v1/runtime/_preview-shell"
         sandbox={PREVIEW_IFRAME_SANDBOX}
         title={title}
         className={className}

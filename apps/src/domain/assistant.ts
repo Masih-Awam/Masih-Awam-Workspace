@@ -740,7 +740,7 @@ export function parseStatus(raw: unknown): AssistantStatus {
 /** Where the browser goes to link the account; it comes back to `returnTo` (a path on this Workspace). */
 export function connectUrl(returnTo: string): string {
   const path = returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/projects";
-  return `/api/ai/connect?return_to=${encodeURIComponent(path)}`;
+  return `/api/v1/ai/connect?return_to=${encodeURIComponent(path)}`;
 }
 
 /**

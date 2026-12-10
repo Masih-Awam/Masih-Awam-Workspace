@@ -48,7 +48,7 @@ describe("proto-storage seed-versioned cache", () => {
 
   it("returns cached value when seed matches and invalidates when seed changes", () => {
     const oldSeed = JSON.stringify([{ Title: "Meridian", Photo: "" }]);
-    const newSeed = JSON.stringify([{ Title: "Meridian", Photo: "/api/projects/p1/assets/p1.webp" }]);
+    const newSeed = JSON.stringify([{ Title: "Meridian", Photo: "/api/v1/projects/p1/assets/p1.webp" }]);
 
     writeProtoVar("p1", "clientVariable", "v1", [{ Title: "Meridian", Photo: "" }], oldSeed);
     expect(readProtoVar("p1", "clientVariable", "v1", oldSeed)).toEqual([{ Title: "Meridian", Photo: "" }]);

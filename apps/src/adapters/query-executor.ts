@@ -29,11 +29,11 @@ function rowsToObjects(columns: readonly DataColumn[], rows: readonly (readonly 
 
 /**
  * Executes a parameterized Aggregate or raw SQL query against the target project's database
- * via `/api/projects/:id/query`. Credentials never leave the Sandbox.
+ * via `/api/v1/projects/:id/query`. Credentials never leave the Sandbox.
  */
 export const executeQuery: QueryExecutor = async (req: QueryExecutionRequest): Promise<QueryExecutionResult> => {
   try {
-    const response = await fetch(`/api/projects/${encodeURIComponent(req.targetProjectId)}/query`, {
+    const response = await fetch(`/api/v1/projects/${encodeURIComponent(req.targetProjectId)}/query`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: req.signal,

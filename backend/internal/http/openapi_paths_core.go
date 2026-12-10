@@ -108,7 +108,7 @@ func openapiPathsCore() map[string]any {
 	}
 	p["/oidc/userinfo"] = oaMap{"get": userinfoOp, "post": userinfoOp}
 
-	p["/api/login"] = oaMap{
+	p["/api/v1/login"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Session"},
 			"summary":     "Sign in to Workspace",
@@ -116,7 +116,7 @@ func openapiPathsCore() map[string]any {
 			"responses":   oaMap{"200": oaMap{"description": "Signed in; session cookie set.", "content": oaJSON(oaRef("Me"))}, "401": oaProblem("Invalid credentials."), "429": oaProblemRetry("Too many login attempts.")},
 		},
 	}
-	p["/api/logout"] = oaMap{
+	p["/api/v1/logout"] = oaMap{
 		"post": oaMap{
 			"tags":      []string{"Session"},
 			"summary":   "Sign out",
@@ -124,7 +124,7 @@ func openapiPathsCore() map[string]any {
 			"responses": oaMap{"204": oaMap{"description": "Signed out."}},
 		},
 	}
-	p["/api/me"] = oaMap{
+	p["/api/v1/me"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Session"},
 			"summary":   "Current signed-in user",
@@ -133,7 +133,7 @@ func openapiPathsCore() map[string]any {
 		},
 	}
 
-	p["/api/crypto"] = oaMap{
+	p["/api/v1/crypto"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Crypto"},
 			"summary":     "Run server-side crypto helper",
@@ -143,7 +143,7 @@ func openapiPathsCore() map[string]any {
 		},
 	}
 
-	p["/api/connectors"] = oaMap{
+	p["/api/v1/connectors"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Sandbox"},
 			"summary":   "List database connectors",
@@ -151,7 +151,7 @@ func openapiPathsCore() map[string]any {
 			"responses": oaMap{"200": oaMap{"description": "Connectors list.", "content": oaJSON(oaArrayRef("ConnectorItem"))}, "401": oaProblem("Not signed in.")},
 		},
 	}
-	p["/api/connectors/{engine}/install"] = oaMap{
+	p["/api/v1/connectors/{engine}/install"] = oaMap{
 		"post": oaMap{
 			"tags":       []string{"Sandbox"},
 			"summary":    "Install a database connector",
@@ -160,7 +160,7 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Updated connector state.", "content": oaJSON(oaRef("ConnectorItem"))}, "401": oaProblem("Not signed in."), "502": oaProblem("Download failed.")},
 		},
 	}
-	p["/api/connectors/{engine}/skip"] = oaMap{
+	p["/api/v1/connectors/{engine}/skip"] = oaMap{
 		"post": oaMap{
 			"tags":       []string{"Sandbox"},
 			"summary":    "Skip optional connector install",
@@ -169,7 +169,7 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"204": oaMap{"description": "Skipped."}, "401": oaProblem("Not signed in.")},
 		},
 	}
-	p["/api/toolchains"] = oaMap{
+	p["/api/v1/toolchains"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Sandbox"},
 			"summary":   "List build toolchains",
@@ -177,15 +177,7 @@ func openapiPathsCore() map[string]any {
 			"responses": oaMap{"200": oaMap{"description": "Toolchains list.", "content": oaJSON(oaArrayRef("ToolchainItem"))}, "401": oaProblem("Not signed in.")},
 		},
 	}
-	p["/api/toolchains/readiness"] = oaMap{
-		"get": oaMap{
-			"tags":      []string{"Sandbox"},
-			"summary":   "Toolchain readiness summary",
-			"security":  sec,
-			"responses": oaMap{"200": oaMap{"description": "Readiness status.", "content": oaJSON(oaRef("ToolchainReadiness"))}, "503": oaMap{"description": "Required toolchain not ready.", "content": oaJSON(oaRef("ToolchainReadiness"))}, "401": oaProblem("Not signed in.")},
-		},
-	}
-	p["/api/toolchains/{stack}/install"] = oaMap{
+	p["/api/v1/toolchains/{stack}/install"] = oaMap{
 		"post": oaMap{
 			"tags":       []string{"Sandbox"},
 			"summary":    "Install a build toolchain",
@@ -194,7 +186,7 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Toolchain status.", "content": oaJSON(oaRef("ToolchainItem"))}, "401": oaProblem("Not signed in."), "502": oaProblem("Install failed.")},
 		},
 	}
-	p["/api/db/test"] = oaMap{
+	p["/api/v1/db/test"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Sandbox"},
 			"summary":     "Test a database connection",
@@ -205,7 +197,7 @@ func openapiPathsCore() map[string]any {
 	}
 
 	projParam := oaPathParam("project", "Project ID.")
-	p["/api/projects"] = oaMap{
+	p["/api/v1/projects"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Projects"},
 			"summary":   "List projects",
@@ -220,7 +212,7 @@ func openapiPathsCore() map[string]any {
 			"responses":   oaMap{"201": oaMap{"description": "Created project.", "content": oaJSON(oaRef("ProjectDocument"))}, "401": oaProblem("Not signed in."), "409": oaProblem("Project already exists.")},
 		},
 	}
-	p["/api/projects/{project}"] = oaMap{
+	p["/api/v1/projects/{project}"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Projects"},
 			"summary":    "Get a project",
@@ -244,7 +236,7 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"204": oaMap{"description": "Deleted."}, "404": oaProblem("Project not found.")},
 		},
 	}
-	p["/api/projects/{project}/revision"] = oaMap{
+	p["/api/v1/projects/{project}/revision"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Projects"},
 			"summary":    "Read project revision",
@@ -253,7 +245,7 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Current revision.", "content": oaJSON(oaRef("ProjectRevision"))}, "404": oaProblem("Project not found.")},
 		},
 	}
-	p["/api/projects/{project}/assets"] = oaMap{
+	p["/api/v1/projects/{project}/assets"] = oaMap{
 		"post": oaMap{
 			"tags":       []string{"Projects"},
 			"summary":    "Upload a project asset",
@@ -267,7 +259,7 @@ func openapiPathsCore() map[string]any {
 		},
 	}
 	fileParam := oaPathParam("file", "Asset filename.")
-	p["/api/projects/{project}/assets/{file}"] = oaMap{
+	p["/api/v1/projects/{project}/assets/{file}"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Projects"},
 			"summary":    "Download a project asset",
@@ -284,7 +276,7 @@ func openapiPathsCore() map[string]any {
 		},
 	}
 
-	p["/api/projects/{project}/migrations"] = oaMap{
+	p["/api/v1/projects/{project}/migrations"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Database"},
 			"summary":    "List project migrations",
@@ -293,7 +285,7 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Migration journal.", "content": oaJSON(oaArrayRef("MigrationRecord"))}},
 		},
 	}
-	p["/api/projects/{project}/migrations/{migration}/rollback"] = oaMap{
+	p["/api/v1/projects/{project}/migrations/{migration}/rollback"] = oaMap{
 		"post": oaMap{
 			"tags":       []string{"Database"},
 			"summary":    "Rollback a migration",
@@ -302,7 +294,7 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Rollback result.", "content": oaJSON(oaRef("MigrationRecord"))}, "404": oaProblem("Migration not found.")},
 		},
 	}
-	p["/api/projects/{project}/connection"] = oaMap{
+	p["/api/v1/projects/{project}/connection"] = oaMap{
 		"put": oaMap{
 			"tags":        []string{"Database"},
 			"summary":     "Save project database connection",
@@ -326,7 +318,7 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"204": oaMap{"description": "Deleted."}},
 		},
 	}
-	p["/api/projects/{project}/data"] = oaMap{
+	p["/api/v1/projects/{project}/data"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Database"},
 			"summary":     "Run data explorer operation",
@@ -336,7 +328,7 @@ func openapiPathsCore() map[string]any {
 			"responses":   oaMap{"200": oaMap{"description": "Operation result.", "content": oaJSON(oaMap{"type": "object", "additionalProperties": true})}},
 		},
 	}
-	p["/api/projects/{project}/query"] = oaMap{
+	p["/api/v1/projects/{project}/query"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Database"},
 			"summary":     "Execute SQL query",
@@ -346,7 +338,7 @@ func openapiPathsCore() map[string]any {
 			"responses":   oaMap{"200": oaMap{"description": "Query result.", "content": oaJSON(oaRef("QueryResult"))}},
 		},
 	}
-	p["/api/projects/{project}/query/history"] = oaMap{
+	p["/api/v1/projects/{project}/query/history"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Database"},
 			"summary":    "List SQL query history",

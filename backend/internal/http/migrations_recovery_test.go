@@ -69,7 +69,7 @@ func TestPublishMigrationPendingReconciliationConcurrencyAndFingerprint(t *testi
 	seedProject(t, e, "mig-rec", "backend", projData)
 
 	// 1. Dry-run returns planFingerprint; mismatched planFingerprint must fail with 409.
-	rDry := e.apiCall("POST", "/api/projects/mig-rec/publish", `{"dryRun":true}`, origin)
+	rDry := e.apiCall("POST", "/api/v1/projects/mig-rec/publish", `{"dryRun":true}`, origin)
 	if rDry.StatusCode != http.StatusOK {
 		t.Fatalf("dryRun: %d %s", rDry.StatusCode, readBody(rDry))
 	}
@@ -80,13 +80,13 @@ func TestPublishMigrationPendingReconciliationConcurrencyAndFingerprint(t *testi
 	if dryBody.PlanFingerprint == "" {
 		t.Fatalf("expected non-empty planFingerprint in dryRun response")
 	}
-	rStale := e.apiCall("POST", "/api/projects/mig-rec/publish", `{"planFingerprint":"stale-fingerprint"}`, origin)
+	rStale := e.apiCall("POST", "/api/v1/projects/mig-rec/publish", `{"planFingerprint":"stale-fingerprint"}`, origin)
 	if rStale.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 plan_changed for stale fingerprint, got %d (%s)", rStale.StatusCode, readBody(rStale))
 	}
 
 	// 2. Simulated failure AFTER external DDL: leaves pending journal row, returns 502/503.
-	rCrash := e.apiCall("POST", "/api/projects/mig-rec/publish", `{"planFingerprint":"`+dryBody.PlanFingerprint+`"}`, origin)
+	rCrash := e.apiCall("POST", "/api/v1/projects/mig-rec/publish", `{"planFingerprint":"`+dryBody.PlanFingerprint+`"}`, origin)
 	if rCrash.StatusCode == http.StatusOK {
 		t.Fatalf("expected failure when sandbox drops after DDL, got 200")
 	}
@@ -96,7 +96,7 @@ func TestPublishMigrationPendingReconciliationConcurrencyAndFingerprint(t *testi
 	}
 
 	// 3. Retry publish: reconciles pending -> applied WITHOUT re-applying DDL or incrementing version.
-	rRetry := e.apiCall("POST", "/api/projects/mig-rec/publish", `{}`, origin)
+	rRetry := e.apiCall("POST", "/api/v1/projects/mig-rec/publish", `{}`, origin)
 	if rRetry.StatusCode != http.StatusOK {
 		t.Fatalf("reconcile publish failed: %d %s", rRetry.StatusCode, readBody(rRetry))
 	}
@@ -123,7 +123,7 @@ func TestPublishMigrationPendingReconciliationConcurrencyAndFingerprint(t *testi
 	e2.signedIn()
 	seedProject(t, e2, "mig-conc", "backend", projData)
 
-	rDry2 := e2.apiCall("POST", "/api/projects/mig-conc/publish", `{"dryRun":true}`, map[string]string{"Origin": issuer})
+	rDry2 := e2.apiCall("POST", "/api/v1/projects/mig-conc/publish", `{"dryRun":true}`, map[string]string{"Origin": issuer})
 	var dryBody2 struct {
 		PlanFingerprint string `json:"planFingerprint"`
 	}
@@ -135,7 +135,7 @@ func TestPublishMigrationPendingReconciliationConcurrencyAndFingerprint(t *testi
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = e2.apiCall("POST", "/api/projects/mig-conc/publish", concBody, map[string]string{"Origin": issuer})
+			_ = e2.apiCall("POST", "/api/v1/projects/mig-conc/publish", concBody, map[string]string{"Origin": issuer})
 		}()
 	}
 	wg.Wait()
@@ -149,11 +149,11 @@ func TestPublishMigrationPendingReconciliationConcurrencyAndFingerprint(t *testi
 	prWg.Add(2)
 	go func() {
 		defer prWg.Done()
-		_ = e2.apiCall("POST", "/api/projects/mig-conc/migrations/"+concList[0].ID+"/rollback", `{}`, map[string]string{"Origin": issuer})
+		_ = e2.apiCall("POST", "/api/v1/projects/mig-conc/migrations/"+concList[0].ID+"/rollback", `{}`, map[string]string{"Origin": issuer})
 	}()
 	go func() {
 		defer prWg.Done()
-		_ = e2.apiCall("POST", "/api/projects/mig-conc/publish", concBody, map[string]string{"Origin": issuer})
+		_ = e2.apiCall("POST", "/api/v1/projects/mig-conc/publish", concBody, map[string]string{"Origin": issuer})
 	}()
 	prWg.Wait()
 }

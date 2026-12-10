@@ -43,7 +43,7 @@ describe("testConnection", () => {
     const result = await testConnection(postgres, "s3cret");
     expect(result).toEqual({ ok: true, message: "Connected to PostgreSQL 17.0 (encrypted)." });
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("/api/db/test");
+    expect(url).toBe("/api/v1/db/test");
     expect(init.headers).toEqual({ "Content-Type": "application/json" });
     expect(JSON.parse(init.body as string)).toMatchObject({ engine: "postgres", host: "postgres", port: 5432, database: "app", username: "app", password: "s3cret" });
   });

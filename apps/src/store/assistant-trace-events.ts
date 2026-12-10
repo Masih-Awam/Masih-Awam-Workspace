@@ -48,7 +48,7 @@ async function deliver(traceId: string): Promise<string | null> {
     return null;
   }
   try {
-    const response = await fetch("/api/assistant/trace-events", {
+    const response = await fetch("/api/v1/ai/trace-events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ trace_id: traceId, events }),

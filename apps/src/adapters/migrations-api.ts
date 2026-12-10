@@ -24,7 +24,7 @@ async function readErrorCode(response: Response): Promise<string> {
 
 export async function fetchMigrations(projectId: string): Promise<MigrationsResult> {
   try {
-    const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/migrations`, { cache: "no-store" });
+    const response = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/migrations`, { cache: "no-store" });
     if (!response.ok) return { ok: false, message: projectFailureMessage(response.status, await readErrorCode(response)) };
     return { ok: true, items: parseMigrations(await response.json()) };
   } catch {
@@ -37,7 +37,7 @@ export async function publishProjectApi(
   options: { dryRun: boolean; confirmDestructive: boolean; planFingerprint?: string },
 ): Promise<PublishCallResult> {
   try {
-    const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/publish`, {
+    const response = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/publish`, {
       method: "POST",
       headers: JSON_HEADERS,
       body: JSON.stringify(options),
@@ -74,7 +74,7 @@ export async function rollbackMigrationApi(
 ): Promise<RollbackCallResult> {
   try {
     const response = await fetch(
-      `/api/projects/${encodeURIComponent(projectId)}/migrations/${encodeURIComponent(migrationId)}/rollback`,
+      `/api/v1/projects/${encodeURIComponent(projectId)}/migrations/${encodeURIComponent(migrationId)}/rollback`,
       {
         method: "POST",
         headers: JSON_HEADERS,

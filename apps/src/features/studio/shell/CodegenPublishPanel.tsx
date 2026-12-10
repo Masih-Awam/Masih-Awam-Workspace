@@ -472,7 +472,7 @@ export function CodegenPublishPanel({
       {showLogs && runtime && (
         <div className="rounded-md border bg-muted/40 p-2">
           <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
-            <span className="font-mono">{runtime.stack === "react" ? appAddress(runtime) : `Proxy: ${runtime.proxyUrl || `/api/runtime/${project.id}`}`}</span>
+            <span className="font-mono">{runtime.stack === "react" ? appAddress(runtime) : `Proxy: ${runtime.proxyUrl || `/api/v1/runtime/${project.id}`}`}</span>
             {runtime.running && <span className="font-mono">127.0.0.1:{runtime.port}</span>}
           </div>
           <pre className="max-h-28 overflow-auto font-mono text-[11px] leading-relaxed text-foreground/85">

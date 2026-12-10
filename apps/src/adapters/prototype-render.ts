@@ -50,7 +50,7 @@ export function renderPrototypeBody(html: string, timeoutMs = 10000): Promise<st
     };
     window.addEventListener("message", onMessage);
     timer = window.setTimeout(() => finish(null), timeoutMs);
-    iframe.src = "/api/runtime/_preview-shell";
+    iframe.src = "/api/v1/runtime/_preview-shell";
     document.body.appendChild(iframe);
   });
 }

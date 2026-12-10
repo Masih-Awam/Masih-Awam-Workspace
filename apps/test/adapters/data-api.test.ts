@@ -17,7 +17,7 @@ describe("saveConnection", () => {
     const result = await saveConnection("shared-data", connection, "s3cret");
     expect(result).toMatchObject({ ok: true, value: { hasPassword: true } });
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("/api/projects/shared-data/connection");
+    expect(url).toBe("/api/v1/projects/shared-data/connection");
     expect(init.method).toBe("PUT");
     expect(init.headers).toEqual({ "Content-Type": "application/json" });
     expect(JSON.parse(init.body as string)).toMatchObject({ engine: "postgres", host: "shared-postgres", password: "s3cret", schema: "billing" });
@@ -27,7 +27,7 @@ describe("saveConnection", () => {
     const fetchMock = answer(200, { engine: "postgres", database: "d", hasPassword: false });
     vi.stubGlobal("fetch", fetchMock);
     await saveConnection("../x", connection, "");
-    expect((fetchMock.mock.calls[0] as [string])[0]).toBe("/api/projects/..%2Fx/connection");
+    expect((fetchMock.mock.calls[0] as [string])[0]).toBe("/api/v1/projects/..%2Fx/connection");
   });
 
   it("explains why it failed", async () => {
@@ -62,7 +62,7 @@ describe("callData", () => {
     const call = await callData("shared-data", { action: "list", table: "Country", limit: 50, offset: 0, search: "pe" });
     expect(call).toMatchObject({ ok: true, value: { ok: true, data: { total: 1, rows: [["Peru"]] } } });
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("/api/projects/shared-data/data");
+    expect(url).toBe("/api/v1/projects/shared-data/data");
     expect(JSON.parse(init.body as string)).toEqual({ action: "list", table: "Country", limit: 50, offset: 0, search: "pe" });
   });
   it("never sends credentials or SQL", async () => {
@@ -95,7 +95,7 @@ describe("forgetConnection", () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204 });
     vi.stubGlobal("fetch", fetchMock);
     await forgetConnection("p1");
-    expect(fetchMock.mock.calls[0]).toMatchObject(["/api/projects/p1/connection", { method: "DELETE" }]);
+    expect(fetchMock.mock.calls[0]).toMatchObject(["/api/v1/projects/p1/connection", { method: "DELETE" }]);
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network")));
     await expect(forgetConnection("p1")).resolves.toBeUndefined();
   });

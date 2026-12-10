@@ -145,6 +145,12 @@ func TestOpenAPIAndScalarContract(t *testing.T) {
 			continue
 		}
 		norm := normalizeFiberPath(r.Path)
+		if norm == "/api/v1/runtime/{project}" || norm == "/api/v1/runtime/{project}/{proxyPath}" {
+			if _, ok := doc.Paths["/api/v1/runtime/{project}/{proxyPath}"]["get"]; !ok {
+				t.Fatal("runtime proxy route missing from OpenAPI paths")
+			}
+			continue
+		}
 		methods, ok := doc.Paths[norm]
 		if !ok {
 			t.Fatalf("Fiber route %s %s (%s) missing from OpenAPI paths", r.Method, r.Path, norm)
@@ -154,27 +160,30 @@ func TestOpenAPIAndScalarContract(t *testing.T) {
 		}
 	}
 
-	// 4. Operation completeness
+	// 4. Operation completeness & /api/v1 enforcement
 	definedTags := make(map[string]string, len(doc.Tags))
 	for _, tg := range doc.Tags {
 		definedTags[tg.Name] = tg.Description
 	}
 	noBody := map[string]bool{
-		"POST /api/logout":                                     true,
-		"POST /api/connectors/{engine}/install":                true,
-		"POST /api/connectors/{engine}/skip":                   true,
-		"POST /api/toolchains/{stack}/install":                 true,
-		"POST /api/projects/{project}/publish":                 true,
-		"POST /api/projects/{project}/migrations/{migration}/rollback": true,
-		"POST /api/projects/{project}/runtime/start":           true,
-		"POST /api/projects/{project}/runtime/stop":            true,
-		"POST /api/ai/disconnect":                              true,
-		"POST /api/ai/conversations/{id}/stop":                 true,
-		"POST /api/ai/conversations/{id}/spec/approve":         true,
-		"POST /oidc/userinfo":                                  true,
+		"POST /api/v1/logout":                                                true,
+		"POST /api/v1/connectors/{engine}/install":                           true,
+		"POST /api/v1/connectors/{engine}/skip":                              true,
+		"POST /api/v1/toolchains/{stack}/install":                            true,
+		"POST /api/v1/projects/{project}/publish":                            true,
+		"POST /api/v1/projects/{project}/migrations/{migration}/rollback":    true,
+		"POST /api/v1/projects/{project}/runtime/start":                      true,
+		"POST /api/v1/projects/{project}/runtime/stop":                       true,
+		"POST /api/v1/ai/disconnect":                                         true,
+		"POST /api/v1/ai/conversations/{id}/stop":                            true,
+		"POST /api/v1/ai/conversations/{id}/spec/approve":                    true,
+		"POST /oidc/userinfo":                                                true,
 	}
 
 	for pathStr, methods := range doc.Paths {
+		if strings.HasPrefix(pathStr, "/api/") && !strings.HasPrefix(pathStr, "/api/v1/") {
+			t.Fatalf("unversioned /api path in OpenAPI: %s", pathStr)
+		}
 		for method, op := range methods {
 			key := strings.ToUpper(method) + " " + pathStr
 			if op.Summary == "" {
@@ -200,7 +209,7 @@ func TestOpenAPIAndScalarContract(t *testing.T) {
 			if !hasSuccess {
 				t.Fatalf("%s: missing 2xx/3xx response", key)
 			}
-			if (method == "post" || method == "put" || method == "patch") && !strings.HasPrefix(pathStr, "/api/runtime/") && !noBody[key] {
+			if (method == "post" || method == "put" || method == "patch") && !strings.HasPrefix(pathStr, "/api/v1/runtime/") && !noBody[key] {
 				if op.RequestBody == nil || len(op.RequestBody.Content) == 0 {
 					t.Fatalf("%s: missing requestBody", key)
 				}
@@ -224,7 +233,7 @@ func TestOpenAPIAndScalarContract(t *testing.T) {
 				}
 			}
 			isMutating := method == "post" || method == "put" || method == "patch" || method == "delete"
-			if strings.HasPrefix(pathStr, "/api/") && isMutating && !strings.HasPrefix(pathStr, "/api/runtime/") {
+			if strings.HasPrefix(pathStr, "/api/") && isMutating && !strings.HasPrefix(pathStr, "/api/v1/runtime/") {
 				for _, code := range []string{"403", "413", "415", "500"} {
 					if _, ok := op.Responses[code].Content["application/problem+json"]; !ok {
 						t.Fatalf("%s: mutating /api route missing RFC 9457 %s response", key, code)
@@ -319,8 +328,8 @@ func TestWorkspaceAPI4xx5xxUseRFC9457(t *testing.T) {
 		}
 	}
 
-	checkProblem(http.MethodGet, "/api/me", "", http.StatusUnauthorized)
-	checkProblem(http.MethodPost, "/api/login", `{"email":"nobody@example.com","password":"wrong"}`, http.StatusUnauthorized)
-	checkProblem(http.MethodGet, "/api/projects/bad!id", "", http.StatusUnauthorized)
-	checkProblem(http.MethodPost, "/api/crypto", `{bad`, http.StatusUnauthorized)
+	checkProblem(http.MethodGet, "/api/v1/me", "", http.StatusUnauthorized)
+	checkProblem(http.MethodPost, "/api/v1/login", `{"email":"nobody@example.com","password":"wrong"}`, http.StatusUnauthorized)
+	checkProblem(http.MethodGet, "/api/v1/projects/bad!id", "", http.StatusUnauthorized)
+	checkProblem(http.MethodPost, "/api/v1/crypto", `{bad`, http.StatusUnauthorized)
 }

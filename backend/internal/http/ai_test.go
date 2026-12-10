@@ -65,14 +65,14 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		f.revoked = append(f.revoked, r.Form.Get("token"))
 		f.mu.Unlock()
 	})
-	mux.HandleFunc("/api/me", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/me", func(w http.ResponseWriter, r *http.Request) {
 		if !f.authorized(r) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"sub": "nexus-sub", "id": "nexus-sub", "email": "dev@masihawam.com"})
 	})
-	mux.HandleFunc("/api/chat/conversations", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/chat/conversations", func(w http.ResponseWriter, r *http.Request) {
 		if !f.authorized(r) || r.URL.Query().Get("app") != "workspace" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -80,7 +80,7 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `[{"id":"11111111-1111-4111-8111-111111111111","app":"workspace","title":"Hi"}]`)
 	})
-	mux.HandleFunc("/api/chat/messages", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/chat/messages", func(w http.ResponseWriter, r *http.Request) {
 		if !f.authorized(r) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -104,7 +104,7 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 			w.(http.Flusher).Flush()
 		}
 	})
-	mux.HandleFunc("/api/chat/conversations/11111111-1111-4111-8111-111111111111/spec", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/chat/conversations/11111111-1111-4111-8111-111111111111/spec", func(w http.ResponseWriter, r *http.Request) {
 		if !f.authorized(r) || (r.Method != http.MethodGet && r.Method != http.MethodPut) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -121,7 +121,7 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		}
 		_, _ = io.WriteString(w, `{"phase":"requirements","requirements":"R","design":"","tasks":""}`)
 	})
-	mux.HandleFunc("/api/chat/conversations/11111111-1111-4111-8111-111111111111/spec/approve", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/chat/conversations/11111111-1111-4111-8111-111111111111/spec/approve", func(w http.ResponseWriter, r *http.Request) {
 		if !f.authorized(r) || r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -129,7 +129,7 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"phase":"design","requirements":"R","design":"","tasks":""}`)
 	})
-	mux.HandleFunc("/api/chat/conversations/11111111-1111-4111-8111-111111111111/verification", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/chat/conversations/11111111-1111-4111-8111-111111111111/verification", func(w http.ResponseWriter, r *http.Request) {
 		if !f.authorized(r) || r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -205,7 +205,7 @@ func newAIEnvWithLinks(t *testing.T) (*env, *fakeNexus) {
 	t.Helper()
 	f := newFakeNexus(t)
 	client := nexus.New(nexus.Config{
-		PublicURL: f.srv.URL, ClientID: "workspace", ClientSecret: nexusSecret, RedirectURI: issuer + "/api/ai/callback",
+		PublicURL: f.srv.URL, ClientID: "workspace", ClientSecret: nexusSecret, RedirectURI: issuer + "/api/v1/ai/callback",
 	})
 	return newEnv(t, httpapi.Options{Nexus: client, NexusSecret: nexusSecret}), f
 }
@@ -213,7 +213,7 @@ func newAIEnvWithLinks(t *testing.T) (*env, *fakeNexus) {
 // connect runs the link flow up to the callback, returning the callback response.
 func connect(t *testing.T, e *env, f *fakeNexus, returnTo string) *http.Response {
 	t.Helper()
-	r := e.do("GET", "/api/ai/connect?return_to="+url.QueryEscape(returnTo), nil, nil)
+	r := e.do("GET", "/api/v1/ai/connect?return_to="+url.QueryEscape(returnTo), nil, nil)
 	if r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("connect: %d %s", r.StatusCode, readBody(r))
 	}
@@ -225,12 +225,12 @@ func connect(t *testing.T, e *env, f *fakeNexus, returnTo string) *http.Response
 	f.mu.Lock()
 	f.nonce = auth.Query().Get("nonce")
 	f.mu.Unlock()
-	return e.do("GET", "/api/ai/callback?code=good-code&state="+url.QueryEscape(auth.Query().Get("state")), nil, nil)
+	return e.do("GET", "/api/v1/ai/callback?code=good-code&state="+url.QueryEscape(auth.Query().Get("state")), nil, nil)
 }
 
 func status(t *testing.T, e *env) map[string]any {
 	t.Helper()
-	r := e.apiCall("GET", "/api/ai/status", "", nil)
+	r := e.apiCall("GET", "/api/v1/ai/status", "", nil)
 	var out map[string]any
 	_ = json.Unmarshal([]byte(readBody(r)), &out)
 	return out
@@ -238,14 +238,14 @@ func status(t *testing.T, e *env) map[string]any {
 
 func TestAssistantIsOffWithoutNexus(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
-	if r := e.apiCall("GET", "/api/ai/status", "", nil); r.StatusCode != 401 {
+	if r := e.apiCall("GET", "/api/v1/ai/status", "", nil); r.StatusCode != 401 {
 		t.Fatalf("status without session: %d", r.StatusCode)
 	}
 	e.signedIn()
 	if got := status(t, e); got["configured"] != false {
 		t.Fatalf("status: %v", got)
 	}
-	if r := e.do("GET", "/api/ai/connect", nil, nil); r.StatusCode != 503 {
+	if r := e.do("GET", "/api/v1/ai/connect", nil, nil); r.StatusCode != 503 {
 		t.Fatalf("connect without nexus: %d", r.StatusCode)
 	}
 }
@@ -270,12 +270,12 @@ func TestLinkChatRefreshAndDisconnect(t *testing.T) {
 		t.Fatalf("tokens must be sealed at rest: %+v %v", link, err)
 	}
 
-	list := e.apiCall("GET", "/api/ai/conversations", "", nil)
+	list := e.apiCall("GET", "/api/v1/ai/conversations", "", nil)
 	if body := readBody(list); list.StatusCode != 200 || !strings.Contains(body, `"title":"Hi"`) {
 		t.Fatalf("conversations: %d %s", list.StatusCode, body)
 	}
 
-	msg := e.apiCall("POST", "/api/ai/messages", `{"content":"Explain an index"}`, map[string]string{"Origin": issuer})
+	msg := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Explain an index"}`, map[string]string{"Origin": issuer})
 	body := readBody(msg)
 	if msg.StatusCode != 200 || !strings.HasPrefix(msg.Header.Get("Content-Type"), "text/event-stream") ||
 		!strings.Contains(body, `"text":"Hel"`) || !strings.Contains(body, `"type":"done"`) {
@@ -290,14 +290,14 @@ func TestLinkChatRefreshAndDisconnect(t *testing.T) {
 	if err := links.SaveNexusLink(context.Background(), link); err != nil {
 		t.Fatal(err)
 	}
-	if r := e.apiCall("GET", "/api/ai/conversations", "", nil); r.StatusCode != 200 {
+	if r := e.apiCall("GET", "/api/v1/ai/conversations", "", nil); r.StatusCode != 200 {
 		t.Fatalf("after expiry: %d %s", r.StatusCode, readBody(r))
 	}
 	if f.n != 2 {
 		t.Fatalf("expected one refresh, token issues = %d", f.n)
 	}
 
-	if r := e.apiCall("POST", "/api/ai/disconnect", "{}", map[string]string{"Origin": issuer}); r.StatusCode != 204 {
+	if r := e.apiCall("POST", "/api/v1/ai/disconnect", "{}", map[string]string{"Origin": issuer}); r.StatusCode != 204 {
 		t.Fatalf("disconnect: %d", r.StatusCode)
 	}
 	if len(f.revoked) != 1 || f.revoked[0] != "refresh-2" {
@@ -306,7 +306,7 @@ func TestLinkChatRefreshAndDisconnect(t *testing.T) {
 	if got := status(t, e); got["connected"] != false {
 		t.Fatalf("status after disconnect: %v", got)
 	}
-	if r := e.apiCall("GET", "/api/ai/conversations", "", nil); r.StatusCode != 409 {
+	if r := e.apiCall("GET", "/api/v1/ai/conversations", "", nil); r.StatusCode != 409 {
 		t.Fatalf("chat after disconnect: %d", r.StatusCode)
 	}
 }
@@ -322,7 +322,7 @@ func TestARevokedLinkAsksToConnectAgain(t *testing.T) {
 	f.refusing = true
 	f.mu.Unlock()
 
-	r := e.apiCall("GET", "/api/ai/conversations", "", nil)
+	r := e.apiCall("GET", "/api/v1/ai/conversations", "", nil)
 	if body := readBody(r); r.StatusCode != 409 || !strings.Contains(body, "assistant_not_connected") {
 		t.Fatalf("revoked link: %d %s", r.StatusCode, body)
 	}
@@ -335,31 +335,31 @@ func TestLinkFlowRefusesForgeriesAndOffSiteReturns(t *testing.T) {
 	e, f := newAIEnvWithLinks(t)
 	e.signedIn()
 
-	e.do("GET", "/api/ai/connect?return_to="+url.QueryEscape("//evil.example/x"), nil, nil)
-	if bad := e.do("GET", "/api/ai/callback?code=good-code&state=forged", nil, nil); bad.StatusCode != 400 {
+	e.do("GET", "/api/v1/ai/connect?return_to="+url.QueryEscape("//evil.example/x"), nil, nil)
+	if bad := e.do("GET", "/api/v1/ai/callback?code=good-code&state=forged", nil, nil); bad.StatusCode != 400 {
 		t.Fatalf("forged state: %d", bad.StatusCode)
 	}
 	// The failed attempt consumed the pending link; start again and finish it.
-	r := e.do("GET", "/api/ai/connect?return_to="+url.QueryEscape("//evil.example/x"), nil, nil)
+	r := e.do("GET", "/api/v1/ai/connect?return_to="+url.QueryEscape("//evil.example/x"), nil, nil)
 	auth := location(t, r)
 	state := auth.Query().Get("state")
 	f.mu.Lock()
 	f.nonce = auth.Query().Get("nonce")
 	f.mu.Unlock()
-	done := e.do("GET", "/api/ai/callback?code=good-code&state="+url.QueryEscape(state), nil, nil)
+	done := e.do("GET", "/api/v1/ai/callback?code=good-code&state="+url.QueryEscape(state), nil, nil)
 	if done.StatusCode != http.StatusSeeOther || location(t, done).String() != "/projects" {
 		t.Fatalf("off-site return_to must land on /projects: %d %s", done.StatusCode, done.Header.Get("Location"))
 	}
 
 	for _, hdr := range []map[string]string{{"Origin": "https://evil.example"}, {"Sec-Fetch-Site": "cross-site"}} {
-		if r := e.apiCall("POST", "/api/ai/messages", `{"content":"hi"}`, hdr); r.StatusCode != 403 {
+		if r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"hi"}`, hdr); r.StatusCode != 403 {
 			t.Fatalf("cross-site message %v: %d", hdr, r.StatusCode)
 		}
 	}
-	if r := e.apiCall("POST", "/api/ai/messages", `{"content":"   "}`, map[string]string{"Origin": issuer}); r.StatusCode != 422 {
+	if r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"   "}`, map[string]string{"Origin": issuer}); r.StatusCode != 422 {
 		t.Fatalf("empty message: %d", r.StatusCode)
 	}
-	if r := e.apiCall("GET", "/api/ai/conversations/not-an-id", "", nil); r.StatusCode != 404 {
+	if r := e.apiCall("GET", "/api/v1/ai/conversations/not-an-id", "", nil); r.StatusCode != 404 {
 		t.Fatalf("bad id: %d", r.StatusCode)
 	}
 }
@@ -406,7 +406,7 @@ func TestUIUXMessageCarriesTheProjectScreens(t *testing.T) {
 	seedProject(t, e, "db1", "database", `{"elements":[]}`)
 	origin := map[string]string{"Origin": issuer}
 
-	r := e.apiCall("POST", "/api/ai/messages", `{"content":"Review my hero","mode":"uiux","project_id":"cafe1"}`, origin)
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Review my hero","mode":"uiux","project_id":"cafe1"}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("uiux message: %d %s", r.StatusCode, body)
 	}
@@ -427,7 +427,7 @@ func TestUIUXMessageCarriesTheProjectScreens(t *testing.T) {
 	}
 
 	// A follow-up in the same conversation sends fresh screens but not the mode again.
-	r = e.apiCall("POST", "/api/ai/messages", `{"content":"And spacing?","conversation_id":"11111111-1111-4111-8111-111111111111","mode":"uiux","project_id":"cafe1"}`, origin)
+	r = e.apiCall("POST", "/api/v1/ai/messages", `{"content":"And spacing?","conversation_id":"11111111-1111-4111-8111-111111111111","mode":"uiux","project_id":"cafe1"}`, origin)
 	readBody(r)
 	f.mu.Lock()
 	sent = f.lastChat
@@ -442,7 +442,7 @@ func TestUIUXMessageCarriesTheProjectScreens(t *testing.T) {
 		`{"content":"hi","mode":"other","project_id":"cafe1"}`:   422,
 		`{"content":"hi","mode":"uiux"}`:                         422,
 	} {
-		if r := e.apiCall("POST", "/api/ai/messages", body, origin); r.StatusCode != want {
+		if r := e.apiCall("POST", "/api/v1/ai/messages", body, origin); r.StatusCode != want {
 			t.Errorf("%s: %d, want %d", body, r.StatusCode, want)
 		}
 	}
@@ -455,7 +455,7 @@ func TestOnlyKnownOpaqueActionsReachNexus(t *testing.T) {
 	seedProject(t, e, "cafe1", "uiux", `{"elements":[]}`)
 	origin := map[string]string{"Origin": issuer}
 
-	r := e.apiCall("POST", "/api/ai/messages", `{"action":"continue_without_molab","mode":"uiux","project_id":"cafe1","conversation_id":"11111111-1111-4111-8111-111111111111"}`, origin)
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"action":"continue_without_molab","mode":"uiux","project_id":"cafe1","conversation_id":"11111111-1111-4111-8111-111111111111"}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("continue without images: %d %s", r.StatusCode, body)
 	}
@@ -465,7 +465,7 @@ func TestOnlyKnownOpaqueActionsReachNexus(t *testing.T) {
 	if sent["action"] != "continue_without_molab" {
 		t.Fatalf("nexus should get the action: %v", sent)
 	}
-	if r := e.apiCall("POST", "/api/ai/messages", `{"action":"drop_tables","mode":"uiux","project_id":"cafe1"}`, origin); r.StatusCode != 422 {
+	if r := e.apiCall("POST", "/api/v1/ai/messages", `{"action":"drop_tables","mode":"uiux","project_id":"cafe1"}`, origin); r.StatusCode != 422 {
 		t.Fatalf("unknown action: %d", r.StatusCode)
 	}
 }
@@ -480,7 +480,7 @@ func TestSnapshotHTMLIsCapped(t *testing.T) {
 		{"kind": "screen", "name": "B", "route": "/b", "html": "<p>b</p>"},
 	}})
 	seedProject(t, e, "big1", "uiux", string(data))
-	r := e.apiCall("POST", "/api/ai/messages", `{"content":"hi","mode":"uiux","project_id":"big1"}`, map[string]string{"Origin": issuer})
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"hi","mode":"uiux","project_id":"big1"}`, map[string]string{"Origin": issuer})
 	readBody(r)
 	f.mu.Lock()
 	screens := f.lastChat["snapshot"].(map[string]any)["screens"].([]any)
@@ -501,7 +501,7 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 	seedProject(t, e, "cafe1", "uiux", `{"elements":[{"kind":"screen","name":"Home","route":"/","html":"<h1>Cafe</h1>"}]}`)
 	origin := map[string]string{"Origin": issuer}
 
-	r := e.apiCall("POST", "/api/ai/messages", `{"content":"Plan it","mode":"planner","project_id":"db1"}`, origin)
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Plan it","mode":"planner","project_id":"db1"}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("planner message: %d %s", r.StatusCode, body)
 	}
@@ -514,7 +514,7 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 		t.Fatalf("planner snapshot: %v", sent)
 	}
 
-	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Plan it","mode":"planner","project_id":"cafe1"}`, origin)
+	r = e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Plan it","mode":"planner","project_id":"cafe1"}`, origin)
 	readBody(r)
 	f.mu.Lock()
 	snapshot, _ = f.lastChat["snapshot"].(map[string]any)
@@ -531,7 +531,7 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 		{"id":"a1","kind":"clientAction","name":"CloseDlg"},
 		{"id":"s1","kind":"screen","name":"Opname","route":"/opname","widgets":[{"id":"w1","type":"container","children":[{"id":"btn1","type":"button","props":{"label":"Simpan"}}]}]}
 	]}`)
-	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Fix","mode":"chat","project_id":"fe1"}`, origin)
+	r = e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Fix","mode":"chat","project_id":"fe1"}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("frontend snapshot message: %d %s", r.StatusCode, body)
 	}
@@ -544,7 +544,7 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 	}
 
 	// Greenfield planner: starts without an existing project.
-	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Plan a new HR app","mode":"planner"}`, origin)
+	r = e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Plan a new HR app","mode":"planner"}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("greenfield planner: %d %s", r.StatusCode, body)
 	}
@@ -556,7 +556,7 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 	}
 
 	// Plain chat with a project attached sends snapshot without mode.
-	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Review UI","project_id":"cafe1"}`, origin)
+	r = e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Review UI","project_id":"cafe1"}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("plain chat with project: %d %s", r.StatusCode, body)
 	}
@@ -568,7 +568,7 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 	}
 
 	// Switching an existing conversation into planner mode forwards mode="planner".
-	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Now plan it","conversation_id":"11111111-1111-4111-8111-111111111111","mode":"planner","project_id":"cafe1"}`, origin)
+	r = e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Now plan it","conversation_id":"11111111-1111-4111-8111-111111111111","mode":"planner","project_id":"cafe1"}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("follow-up planner toggle: %d %s", r.StatusCode, body)
 	}
@@ -580,7 +580,7 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 	}
 
 	// Switching an existing conversation into chat orchestrator mode forwards mode="chat".
-	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Execute UI/UX","conversation_id":"11111111-1111-4111-8111-111111111111","mode":"chat","project_id":"cafe1"}`, origin)
+	r = e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Execute UI/UX","conversation_id":"11111111-1111-4111-8111-111111111111","mode":"chat","project_id":"cafe1"}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("follow-up chat toggle: %d %s", r.StatusCode, body)
 	}
@@ -592,7 +592,7 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 	}
 
 	// Read-only reference projects forward compact reference_project_ids and reference_snapshots (excluding active project_id).
-	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Connect UI to DB","mode":"chat","project_id":"cafe1","reference_project_ids":["db1","cafe1"]}`, origin)
+	r = e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Connect UI to DB","mode":"chat","project_id":"cafe1","reference_project_ids":["db1","cafe1"]}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("reference projects: %d %s", r.StatusCode, body)
 	}
@@ -606,7 +606,7 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 	}
 
 	// Backend project referencing a Frontend project receives the Frontend's structured summary (entities, actions, screens).
-	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Build API for FE","mode":"planner","project_id":"db1","reference_project_ids":["fe1"]}`, origin)
+	r = e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Build API for FE","mode":"planner","project_id":"db1","reference_project_ids":["fe1"]}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("frontend reference snapshot: %d %s", r.StatusCode, body)
 	}
@@ -620,7 +620,7 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 	if !strings.Contains(feRefSum, "DlgState") || !strings.Contains(feRefSum, "CloseDlg") || !strings.Contains(feRefSum, "Opname") {
 		t.Fatalf("frontend reference summary should include structures/actions/screens: %s", feRefSum)
 	}
-	if r := e.apiCall("POST", "/api/ai/messages", `{"content":"Connect UI to DB","mode":"chat","project_id":"cafe1","reference_project_ids":["missing-proj"]}`, origin); r.StatusCode != 404 {
+	if r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Connect UI to DB","mode":"chat","project_id":"cafe1","reference_project_ids":["missing-proj"]}`, origin); r.StatusCode != 404 {
 		t.Fatalf("missing reference project: want 404, got %d %s", r.StatusCode, readBody(r))
 	}
 }
@@ -629,7 +629,7 @@ func TestSpecIsRelayedAndApproved(t *testing.T) {
 	e, f := newAIEnvWithLinks(t)
 	e.signedIn()
 	connect(t, e, f, "/projects")
-	const url = "/api/ai/conversations/11111111-1111-4111-8111-111111111111/spec"
+	const url = "/api/v1/ai/conversations/11111111-1111-4111-8111-111111111111/spec"
 	r := e.apiCall("GET", url, "", nil)
 	if body := readBody(r); r.StatusCode != 200 || !strings.Contains(body, `"phase":"requirements"`) {
 		t.Fatalf("spec: %d %s", r.StatusCode, body)
@@ -642,7 +642,7 @@ func TestSpecIsRelayedAndApproved(t *testing.T) {
 	if body := readBody(r); r.StatusCode != 200 || !strings.Contains(body, `"phase":"design"`) {
 		t.Fatalf("approve: %d %s", r.StatusCode, body)
 	}
-	if r := e.apiCall("GET", "/api/ai/conversations/not-a-uuid/spec", "", nil); r.StatusCode != 404 {
+	if r := e.apiCall("GET", "/api/v1/ai/conversations/not-a-uuid/spec", "", nil); r.StatusCode != 404 {
 		t.Fatalf("bad id: %d", r.StatusCode)
 	}
 }
@@ -655,7 +655,7 @@ func TestFrontendSummaryExposesImagesContainersCSSAndScript(t *testing.T) {
 		"elements": [
 			{"id": "as-1", "kind": "asset", "name": "StudioPhoto", "assetKind": "image", "fileName": "studio-1.webp", "storageKey": "studio-1.webp"},
 			{"id": "st-1", "kind": "structure", "name": "Project", "attributes": [{"name": "Title", "dataType": "text"}]},
-			{"id": "var-1", "kind": "clientVariable", "name": "AllProjects", "dataType": "list", "refStructureId": "st-1", "visibility": "public", "value": "[{\"Title\":\"Meridian\",\"Photo\":\"/api/projects/p-1/assets/studio-1.webp\",\"Raw\":\"data:image/png;base64,` + b64 + `\"}]"},
+			{"id": "var-1", "kind": "clientVariable", "name": "AllProjects", "dataType": "list", "refStructureId": "st-1", "visibility": "public", "value": "[{\"Title\":\"Meridian\",\"Photo\":\"/api/v1/projects/p-1/assets/studio-1.webp\",\"Raw\":\"data:image/png;base64,` + b64 + `\"}]"},
 			{"id": "var-2", "kind": "sessionVariable", "name": "FilterType", "dataType": "text", "visibility": "public", "value": "All"},
 			{"id": "act-1", "kind": "clientAction", "name": "SetFilter", "inputs": [{"id": "in-1", "name": "Kind", "dataType": "text"}], "nodes": [{"id": "n-1", "type": "start", "name": "Start"}, {"id": "n-2", "type": "assign", "name": "Apply", "assignments": [{"variableId": "var-2", "value": "Kind"}]}]},
 			{"id": "ts-1", "kind": "testSuite", "name": "SetFilter Test", "layer": "logic", "targetId": "act-1", "cases": [{"name": "Default"}]},
@@ -675,7 +675,7 @@ func TestFrontendSummaryExposesImagesContainersCSSAndScript(t *testing.T) {
 	}
 	for _, want := range []string{
 		"w-marq", "partner-marquee", "w-img", "w-txt", "marquee-loop", "hero-3d-stage",
-		"StudioPhoto", "studio-1.webp", "/api/projects/proj-1/assets/studio-1.webp",
+		"StudioPhoto", "studio-1.webp", "/api/v1/projects/proj-1/assets/studio-1.webp",
 		"Meridian", "data:…", "FilterType", "sessionVariable",
 		"FilterType = Kind", "onReady", "in:Project", "SetFilter Test",
 	} {

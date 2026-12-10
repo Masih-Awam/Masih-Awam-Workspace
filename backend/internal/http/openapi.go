@@ -65,7 +65,7 @@ func buildOpenAPIDocument() map[string]any {
 		"openapi": "3.1.0",
 		"info": map[string]any{
 			"title":       "Masih Awam Workspace API",
-			"version":     "0.1.0",
+			"version":     "1.0.0",
 			"description": "Visual full-stack builder, built-in OIDC provider, sandboxed codegen/runtime engine, and Masih Awam Assistant proxy.",
 		},
 		"servers": []map[string]any{
@@ -233,7 +233,7 @@ func applyStandardOpenAPIErrors(paths map[string]any) {
 				}
 			}
 			isMutating := method == "post" || method == "put" || method == "patch" || method == "delete"
-			isRuntimeProxy := strings.HasPrefix(pathStr, "/api/runtime/")
+			isRuntimeProxy := strings.HasPrefix(pathStr, "/api/v1/runtime/") && pathStr != "/api/v1/runtime/_preview-shell"
 			if isAPI && isMutating && !isRuntimeProxy {
 				addErr(403)
 				addErr(413)
@@ -242,19 +242,19 @@ func applyStandardOpenAPIErrors(paths map[string]any) {
 					addErr(400)
 				}
 			}
-			if pathStr == "/api/login" || pathStr == "/oidc/token" || pathStr == "/api/crypto" || pathStr == "/api/db/test" ||
-				strings.HasPrefix(pathStr, "/api/projects") || pathStr == "/api/ai/messages" {
+			if pathStr == "/api/v1/login" || pathStr == "/oidc/token" || pathStr == "/api/v1/crypto" || pathStr == "/api/v1/db/test" ||
+				strings.HasPrefix(pathStr, "/api/v1/projects") || pathStr == "/api/v1/ai/messages" {
 				addErr(429)
 			}
-			if strings.HasPrefix(pathStr, "/api/projects") || strings.HasPrefix(pathStr, "/api/connectors") ||
-				strings.HasPrefix(pathStr, "/api/toolchains") || pathStr == "/api/db/test" ||
-				strings.HasPrefix(pathStr, "/api/runtime") || strings.HasPrefix(pathStr, "/api/assistant/") ||
-				strings.HasPrefix(pathStr, "/api/ai/") {
+			if strings.HasPrefix(pathStr, "/api/v1/projects") || strings.HasPrefix(pathStr, "/api/v1/connectors") ||
+				strings.HasPrefix(pathStr, "/api/v1/toolchains") || pathStr == "/api/v1/db/test" ||
+				strings.HasPrefix(pathStr, "/api/v1/runtime") || pathStr == "/api/v1/runtimes" ||
+				strings.HasPrefix(pathStr, "/api/v1/ai/") {
 				addErr(503)
 			}
-			if strings.HasPrefix(pathStr, "/api/connectors") || strings.HasPrefix(pathStr, "/api/toolchains") ||
-				pathStr == "/api/db/test" || strings.HasPrefix(pathStr, "/api/runtime") ||
-				strings.HasPrefix(pathStr, "/api/ai/") ||
+			if strings.HasPrefix(pathStr, "/api/v1/connectors") || strings.HasPrefix(pathStr, "/api/v1/toolchains") ||
+				pathStr == "/api/v1/db/test" || strings.HasPrefix(pathStr, "/api/v1/runtime") || pathStr == "/api/v1/runtimes" ||
+				strings.HasPrefix(pathStr, "/api/v1/ai/") ||
 				strings.HasSuffix(pathStr, "/publish") || strings.HasSuffix(pathStr, "/codegen") ||
 				strings.HasSuffix(pathStr, "/tests/run") || strings.HasSuffix(pathStr, "/data") ||
 				strings.HasSuffix(pathStr, "/query") || strings.Contains(pathStr, "/migrations") ||

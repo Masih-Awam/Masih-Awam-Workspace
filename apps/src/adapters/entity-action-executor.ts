@@ -23,7 +23,7 @@ function isSoftDeleted(row: Record<string, unknown>): boolean {
   return row.DeletedAt !== null && row.DeletedAt !== undefined && row.DeletedAt !== "";
 }
 
-/** Converts JS record values into the string-keyed map expected by `/api/projects/:id/data`. */
+/** Converts JS record values into the string-keyed map expected by `/api/v1/projects/:id/data`. */
 function toStringValues(values: Record<string, unknown> | undefined, entity: EntityElement, omitId: boolean): Record<string, string> {
   const out: Record<string, string> = {};
   if (!values) return out;
@@ -47,7 +47,7 @@ function failMessage(call: Awaited<ReturnType<typeof callData>>): string {
 
 /**
  * Executes a Repository Table Action against the target project's saved database connection via the Sandbox
- * (`/api/projects/:id/data`). Credentials never leave the Sandbox.
+ * (`/api/v1/projects/:id/data`). Credentials never leave the Sandbox.
  */
 export const executeEntityAction: EntityActionExecutor = async (req: EntityActionRequest): Promise<EntityActionResult> => {
   const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();

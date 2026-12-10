@@ -153,10 +153,10 @@ func assetReplacer(proj ir.IRProject) *strings.Replacer {
 			continue
 		}
 		target := "assets/" + as.FileName
-		rawPath := "/api/projects/" + proj.ID + "/assets/" + as.StorageKey
+		rawPath := "/api/v1/projects/" + proj.ID + "/assets/" + as.StorageKey
 		pairs = append(pairs, rawPath, target)
 		if escaped := url.PathEscape(as.StorageKey); escaped != as.StorageKey {
-			pairs = append(pairs, "/api/projects/"+proj.ID+"/assets/"+escaped, target)
+			pairs = append(pairs, "/api/v1/projects/"+proj.ID+"/assets/"+escaped, target)
 		}
 	}
 	if len(pairs) == 0 {

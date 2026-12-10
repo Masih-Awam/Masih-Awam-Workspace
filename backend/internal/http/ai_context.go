@@ -484,7 +484,7 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 				m["fileName"] = fn
 			}
 			if el.StorageKey != "" && pid != "" {
-				m["url"] = "/api/projects/" + url.PathEscape(pid) + "/assets/" + url.PathEscape(el.StorageKey)
+				m["url"] = "/api/v1/projects/" + url.PathEscape(pid) + "/assets/" + url.PathEscape(el.StorageKey)
 			} else if u := strings.TrimSpace(el.URL); u != "" {
 				m["url"] = sanitizeStructuredURL(u)
 			}

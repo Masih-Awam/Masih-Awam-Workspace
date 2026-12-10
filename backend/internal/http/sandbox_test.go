@@ -124,7 +124,7 @@ func newSandboxEnv(t *testing.T) (*env, *fakeSandbox) {
 
 func (e *env) signedIn() {
 	e.t.Helper()
-	if r := e.apiCall("POST", "/api/login", loginBody(configEmail, configPassword), nil); r.StatusCode != 204 {
+	if r := e.apiCall("POST", "/api/v1/login", loginBody(configEmail, configPassword), nil); r.StatusCode != 204 {
 		e.t.Fatalf("login: %d", r.StatusCode)
 	}
 }
@@ -147,9 +147,9 @@ const saveBody = `{"engine":"postgres","host":"shared-postgres","port":5432,"dat
 func TestEverySandboxRouteNeedsASession(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	for _, call := range [][2]string{
-		{"GET", "/api/connectors"}, {"POST", "/api/connectors/postgres/install"}, {"POST", "/api/connectors/postgres/skip"},
-		{"POST", "/api/db/test"}, {"POST", "/api/projects/p1/data"},
-		{"PUT", "/api/projects/p1/connection"}, {"GET", "/api/projects/p1/connection"}, {"DELETE", "/api/projects/p1/connection"},
+		{"GET", "/api/v1/connectors"}, {"POST", "/api/v1/connectors/postgres/install"}, {"POST", "/api/v1/connectors/postgres/skip"},
+		{"POST", "/api/v1/db/test"}, {"POST", "/api/v1/projects/p1/data"},
+		{"PUT", "/api/v1/projects/p1/connection"}, {"GET", "/api/v1/projects/p1/connection"}, {"DELETE", "/api/v1/projects/p1/connection"},
 	} {
 		body := ""
 		if call[0] != "GET" {
@@ -167,7 +167,7 @@ func TestEverySandboxRouteNeedsASession(t *testing.T) {
 func TestSandboxPostsRefuseForgeries(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
-	for _, path := range []string{"/api/connectors/postgres/install", "/api/connectors/postgres/skip", "/api/db/test", "/api/projects/p1/data"} {
+	for _, path := range []string{"/api/v1/connectors/postgres/install", "/api/v1/connectors/postgres/skip", "/api/v1/db/test", "/api/v1/projects/p1/data"} {
 		if r := e.apiCall("POST", path, "{}", map[string]string{"Origin": "https://evil.example"}); r.StatusCode != 403 {
 			t.Errorf("%s foreign Origin: %d, want 403", path, r.StatusCode)
 		}
@@ -186,7 +186,7 @@ func TestSandboxPostsRefuseForgeries(t *testing.T) {
 func TestConnectorsListInstallAndSkip(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
-	r := e.apiCall("GET", "/api/connectors", "", nil)
+	r := e.apiCall("GET", "/api/v1/connectors", "", nil)
 	var items []projectdb.Item
 	if err := json.Unmarshal([]byte(readBody(r)), &items); err != nil || r.StatusCode != 200 || len(items) != 1 || items[0].Engine != "postgres" {
 		t.Fatalf("%d %v", r.StatusCode, err)
@@ -194,10 +194,10 @@ func TestConnectorsListInstallAndSkip(t *testing.T) {
 	if r.Header.Get("Cache-Control") != "no-store" {
 		t.Errorf("the state of a connector must not be cached: %q", r.Header.Get("Cache-Control"))
 	}
-	if status, body := e.post("/api/connectors/postgres/install", "{}", nil); status != 200 || body["installed"] != "1.0.0" {
+	if status, body := e.post("/api/v1/connectors/postgres/install", "{}", nil); status != 200 || body["installed"] != "1.0.0" {
 		t.Fatalf("install: %d %v", status, body)
 	}
-	if status, body := e.post("/api/connectors/postgres/skip", "{}", nil); status != 200 || body["skipped"] != true {
+	if status, body := e.post("/api/v1/connectors/postgres/skip", "{}", nil); status != 200 || body["skipped"] != true {
 		t.Fatalf("skip: %d %v", status, body)
 	}
 	if strings.Join(fake.installs, ",") != "postgres" || strings.Join(fake.skips, ",") != "postgres" {
@@ -226,9 +226,9 @@ func TestSandboxFailuresBecomeClearAnswers(t *testing.T) {
 	}
 	for err, want := range cases {
 		fake.err = err
-		for _, path := range []string{"/api/connectors/postgres/install", "/api/db/test", "/api/projects/p1/data"} {
+		for _, path := range []string{"/api/v1/connectors/postgres/install", "/api/v1/db/test", "/api/v1/projects/p1/data"} {
 			body := "{}"
-			if path == "/api/db/test" {
+			if path == "/api/v1/db/test" {
 				body = testBody
 			}
 			status, res := e.post(path, body, nil)
@@ -236,7 +236,7 @@ func TestSandboxFailuresBecomeClearAnswers(t *testing.T) {
 				t.Errorf("%v on %s: %d %v, want %d %s", err, path, status, res, want.status, want.code)
 			}
 		}
-		if r := e.apiCall("GET", "/api/connectors", "", nil); r.StatusCode != want.status {
+		if r := e.apiCall("GET", "/api/v1/connectors", "", nil); r.StatusCode != want.status {
 			t.Errorf("%v on list: %d, want %d", err, r.StatusCode, want.status)
 		}
 	}
@@ -245,14 +245,14 @@ func TestSandboxFailuresBecomeClearAnswers(t *testing.T) {
 func TestDBTestGoesThroughTheSandbox(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
-	status, res := e.post("/api/db/test", testBody, nil)
+	status, res := e.post("/api/v1/db/test", testBody, nil)
 	if status != 200 || res["ok"] != true || res["message"] != "Connected to PostgreSQL 17." {
 		t.Fatalf("%d %v", status, res)
 	}
 	if len(fake.tests) != 1 || fake.tests[0].Host != "shared-postgres" || fake.tests[0].Password != "secret-pw" {
 		t.Fatalf("the sandbox must receive the whole request, password included: %+v", fake.tests)
 	}
-	if status, _ := e.post("/api/db/test", "{bad", nil); status != 400 {
+	if status, _ := e.post("/api/v1/db/test", "{bad", nil); status != 400 {
 		t.Errorf("bad body: %d, want 400", status)
 	}
 }
@@ -260,7 +260,7 @@ func TestDBTestGoesThroughTheSandbox(t *testing.T) {
 func TestSavingAConnectionNeverEchoesTheSecret(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
-	r := e.apiCall("PUT", "/api/projects/shared-data/connection", saveBody, map[string]string{"Origin": issuer})
+	r := e.apiCall("PUT", "/api/v1/projects/shared-data/connection", saveBody, map[string]string{"Origin": issuer})
 	raw := readBody(r)
 	if r.StatusCode != 200 || strings.Contains(raw, "secret-pw") || !strings.Contains(raw, `"hasPassword":true`) {
 		t.Fatalf("%d %s", r.StatusCode, raw)
@@ -268,14 +268,14 @@ func TestSavingAConnectionNeverEchoesTheSecret(t *testing.T) {
 	if len(fake.saved) != 1 || fake.saved[0].Password != "secret-pw" || fake.saved[0].Schema != "public" || fake.projects[0] != "shared-data" {
 		t.Fatalf("the sandbox gets the secret, for that project: %+v %v", fake.saved, fake.projects)
 	}
-	g := e.apiCall("GET", "/api/projects/shared-data/connection", "", nil)
+	g := e.apiCall("GET", "/api/v1/projects/shared-data/connection", "", nil)
 	if graw := readBody(g); g.StatusCode != 200 || strings.Contains(graw, "secret") || g.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("reading back: %d %s %q", g.StatusCode, graw, g.Header.Get("Cache-Control"))
 	}
-	if r := e.apiCall("DELETE", "/api/projects/shared-data/connection", "{}", map[string]string{"Origin": issuer}); r.StatusCode != 204 || len(fake.forgot) != 1 {
+	if r := e.apiCall("DELETE", "/api/v1/projects/shared-data/connection", "{}", map[string]string{"Origin": issuer}); r.StatusCode != 204 || len(fake.forgot) != 1 {
 		t.Fatalf("delete: %d %v", r.StatusCode, fake.forgot)
 	}
-	if status, _ := e.post("/api/projects/shared-data/connection", "{}", nil); status != 404 && status != 405 {
+	if status, _ := e.post("/api/v1/projects/shared-data/connection", "{}", nil); status != 404 && status != 405 {
 		t.Errorf("only PUT, GET and DELETE exist: %d", status)
 	}
 }
@@ -283,7 +283,7 @@ func TestSavingAConnectionNeverEchoesTheSecret(t *testing.T) {
 func TestDataGoesThroughTheSandboxWithoutBrowserCredentials(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
-	status, res := e.post("/api/projects/shared-data/data", dataBody, nil)
+	status, res := e.post("/api/v1/projects/shared-data/data", dataBody, nil)
 	if status != 200 || res["ok"] != true || res["total"] != float64(1) {
 		t.Fatalf("%d %v", status, res)
 	}
@@ -293,7 +293,7 @@ func TestDataGoesThroughTheSandboxWithoutBrowserCredentials(t *testing.T) {
 	if got := fake.datas[0]; got.Connection != (projectdb.Request{}) || len(got.RollbackStatements) != 0 {
 		t.Fatalf("whatever credentials or rollback statements the browser sent must not be passed on: %+v", got)
 	}
-	if status, _ := e.post("/api/projects/shared-data/data", "{bad", nil); status != 400 {
+	if status, _ := e.post("/api/v1/projects/shared-data/data", "{bad", nil); status != 400 {
 		t.Errorf("bad body: %d, want 400", status)
 	}
 }
@@ -301,7 +301,7 @@ func TestDataGoesThroughTheSandboxWithoutBrowserCredentials(t *testing.T) {
 func TestWithoutASandboxTheAppSaysSo(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
 	e.signedIn()
-	if r := e.apiCall("GET", "/api/connectors", "", nil); r.StatusCode != 503 || !strings.Contains(readBody(r), "sandbox_not_configured") {
+	if r := e.apiCall("GET", "/api/v1/connectors", "", nil); r.StatusCode != 503 || !strings.Contains(readBody(r), "sandbox_not_configured") {
 		t.Fatalf("list without a sandbox: %d", r.StatusCode)
 	}
 }
@@ -310,7 +310,7 @@ func TestSandboxBadRequestReturnsRFC9457Problem(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
 	fake.err = fmt.Errorf("%w: runtime failed readiness check", sandbox.ErrBadRequest)
-	r := e.apiCall("POST", "/api/projects/shared-data/runtime/stop", "{}", map[string]string{"Origin": issuer})
+	r := e.apiCall("POST", "/api/v1/projects/shared-data/runtime/stop", "{}", map[string]string{"Origin": issuer})
 	raw := readBody(r)
 	if r.StatusCode != 400 {
 		t.Fatalf("expected 400, got %d: %s", r.StatusCode, raw)

@@ -38,7 +38,7 @@ type NexusLinkStore interface {
 
 const (
 	aiTxCookie = "mawam_ai_tx"
-	aiTxPath   = "/api/ai"
+	aiTxPath   = "/api/v1/ai"
 	aiTxTTL    = 10 * time.Minute
 	// chatApp is the Workspace's context in the Nexus chatbot.
 	chatApp = "workspace"
@@ -382,7 +382,7 @@ func (s *server) aiConversations(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodGet, "/api/chat/conversations?app="+chatApp, nil)
+	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodGet, "/api/v1/chat/conversations?app="+chatApp, nil)
 	if err != nil {
 		return assistantProblem(c, err)
 	}
@@ -432,7 +432,7 @@ func (s *server) aiConversation(c *fiber.Ctx) error {
 	if c.Method() == fiber.MethodDelete {
 		method = http.MethodDelete
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, method, "/api/chat/conversations/"+id, nil)
+	resp, err := s.ai.call(c.UserContext(), user.ID, method, "/api/v1/chat/conversations/"+id, nil)
 	if err != nil {
 		return assistantProblem(c, err)
 	}
@@ -453,7 +453,7 @@ func (s *server) aiSpec(c *fiber.Ctx) error {
 	if !validConversationID(id) {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Conversation not found.")
 	}
-	method, path, body := http.MethodGet, "/api/chat/conversations/"+id+"/spec", []byte(nil)
+	method, path, body := http.MethodGet, "/api/v1/chat/conversations/"+id+"/spec", []byte(nil)
 	switch c.Method() {
 	case fiber.MethodPut:
 		if len(c.Body()) > 200*1024 {
@@ -484,7 +484,7 @@ func (s *server) aiTrace(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Trace not found.")
 	}
 	ctx, traceID, reqID := ensureTraceContext(c, c.UserContext())
-	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/chat/traces/"+traceParam, nil)
+	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/v1/chat/traces/"+traceParam, nil)
 	if err != nil {
 		slog.Warn("ai_trace_lookup_failed", "trace_id", traceID, "request_id", reqID, "lookup_trace_id", traceParam, "err", err)
 		return assistantProblem(c, err)
@@ -638,7 +638,7 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 	startedAt := time.Now()
 	tracedBase, traceID, reqID := ensureTraceContext(c, context.Background())
 	ctx, cancel := context.WithTimeout(tracedBase, 10*time.Minute)
-	resp, err := s.ai.call(ctx, user.ID, http.MethodPost, "/api/chat/messages", payload)
+	resp, err := s.ai.call(ctx, user.ID, http.MethodPost, "/api/v1/chat/messages", payload)
 	if err != nil {
 		cancel()
 		slog.Warn("ai_message_relay_failed", "trace_id", traceID, "request_id", reqID, "conversation_id", in.ConversationID, "project_id", in.ProjectID, "action", in.Action, "err", err)
@@ -663,7 +663,7 @@ func (s *server) aiConversationStream(c *fiber.Ctx) error {
 	}
 	tracedBase, traceID, reqID := ensureTraceContext(c, context.Background())
 	ctx, cancel := context.WithTimeout(tracedBase, 10*time.Minute)
-	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/chat/conversations/"+id+"/stream", nil)
+	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/v1/chat/conversations/"+id+"/stream", nil)
 	if err != nil {
 		cancel()
 		slog.Warn("ai_stream_attach_failed", "trace_id", traceID, "request_id", reqID, "conversation_id", id, "err", err)
@@ -686,7 +686,7 @@ func (s *server) aiConversationStop(c *fiber.Ctx) error {
 	if !validConversationID(id) {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Conversation not found.")
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodPost, "/api/chat/conversations/"+id+"/stop", []byte("{}"))
+	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodPost, "/api/v1/chat/conversations/"+id+"/stop", []byte("{}"))
 	if err != nil {
 		return assistantProblem(c, err)
 	}

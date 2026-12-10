@@ -52,20 +52,6 @@ func (s *server) listToolchains(c *fiber.Ctx) error {
 	return c.JSON(items)
 }
 
-func (s *server) toolchainReadiness(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
-		return err
-	}
-	status, err := s.opt.Sandbox.Readiness(c.UserContext())
-	if err != nil {
-		return sandboxProblem(c, err)
-	}
-	if !status.Ready {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(status)
-	}
-	return c.JSON(status)
-}
-
 func (s *server) installToolchain(c *fiber.Ctx) error {
 	user, ok, err := s.requireUser(c)
 	if !ok {

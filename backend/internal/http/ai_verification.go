@@ -67,7 +67,7 @@ func (s *server) aiSubmitVerification(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodPost, "/api/chat/conversations/"+id+"/verification", payload)
+	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodPost, "/api/v1/chat/conversations/"+id+"/verification", payload)
 	if err != nil {
 		return assistantProblem(c, err)
 	}

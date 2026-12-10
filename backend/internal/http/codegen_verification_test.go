@@ -17,12 +17,12 @@ func TestCodegenUnverifiedWhenSandboxNotConfigured(t *testing.T) {
 	e.signedIn()
 
 	projBody := sampleProjectJSON("p-cg-1", "Backend API", "backend", "nodejs", "express", "")
-	if code, _ := e.post("/api/projects", projBody, nil); code != 201 && code != 200 {
+	if code, _ := e.post("/api/v1/projects", projBody, nil); code != 201 && code != 200 {
 		t.Fatalf("create project status = %d", code)
 	}
 
 	fake.err = sandbox.ErrNotConfigured
-	code, res := e.post("/api/projects/p-cg-1/codegen", "{}", nil)
+	code, res := e.post("/api/v1/projects/p-cg-1/codegen", "{}", nil)
 	if code != 200 {
 		t.Fatalf("codegen status = %d, res = %v", code, res)
 	}
@@ -45,11 +45,11 @@ func TestCodegenVerifiedWhenSandboxPasses(t *testing.T) {
 	e.signedIn()
 
 	projBody := sampleProjectJSON("p-cg-2", "Backend API", "backend", "nodejs", "express", "")
-	if code, _ := e.post("/api/projects", projBody, nil); code != 201 && code != 200 {
+	if code, _ := e.post("/api/v1/projects", projBody, nil); code != 201 && code != 200 {
 		t.Fatalf("create project status = %d", code)
 	}
 
-	code, res := e.post("/api/projects/p-cg-2/codegen", "{}", nil)
+	code, res := e.post("/api/v1/projects/p-cg-2/codegen", "{}", nil)
 	if code != 200 {
 		t.Fatalf("codegen status = %d, res = %v", code, res)
 	}
@@ -69,11 +69,11 @@ func TestCodegenUIUXReportsStaticOnlyNotVerified(t *testing.T) {
 	e.signedIn()
 
 	projBody := `{"id":"p-uiux-1","name":"Landing","kind":"uiux","stackId":"html","frameworkId":"html","data":"{\"elements\":[{\"id\":\"s1\",\"kind\":\"screen\",\"name\":\"Home\",\"route\":\"/\",\"html\":\"<h1>Hello</h1>\"}]}"}`
-	if code, _ := e.post("/api/projects", projBody, nil); code != 201 && code != 200 {
+	if code, _ := e.post("/api/v1/projects", projBody, nil); code != 201 && code != 200 {
 		t.Fatalf("create uiux project status = %d", code)
 	}
 
-	code, res := e.post("/api/projects/p-uiux-1/codegen", "{}", nil)
+	code, res := e.post("/api/v1/projects/p-uiux-1/codegen", "{}", nil)
 	if code != 200 {
 		t.Fatalf("uiux codegen status = %d, res = %v", code, res)
 	}
@@ -94,13 +94,13 @@ func TestCodegenEmitsServerVerifiedReceiptFromActualSandboxVerification(t *testi
 	e.signedIn()
 
 	projBody := sampleProjectJSON("p-cg-rcpt", "StockApp", "backend", "nodejs", "express", "")
-	if code, _ := e.post("/api/projects", projBody, nil); code != 201 && code != 200 {
+	if code, _ := e.post("/api/v1/projects", projBody, nil); code != 201 && code != 200 {
 		t.Fatalf("create project status = %d", code)
 	}
 
 	// 1. Sandbox unconfigured -> server emits blocked receipt with toolchain_available=false
 	fake.err = sandbox.ErrNotConfigured
-	code, res := e.post("/api/projects/p-cg-rcpt/codegen", `{"requirement_ids":["req-1"]}`, nil)
+	code, res := e.post("/api/v1/projects/p-cg-rcpt/codegen", `{"requirement_ids":["req-1"]}`, nil)
 	if code != 200 {
 		t.Fatalf("codegen status = %d, res = %v", code, res)
 	}
@@ -115,7 +115,7 @@ func TestCodegenEmitsServerVerifiedReceiptFromActualSandboxVerification(t *testi
 
 	// 2. Sandbox passes without Playwright step -> server emits passed receipt with browser_verified=false and req-1="skipped"
 	fake.err = nil
-	code, res = e.post("/api/projects/p-cg-rcpt/codegen", `{"requirement_ids":["req-1"]}`, nil)
+	code, res = e.post("/api/v1/projects/p-cg-rcpt/codegen", `{"requirement_ids":["req-1"]}`, nil)
 	if code != 200 {
 		t.Fatalf("codegen pass status = %d, res = %v", code, res)
 	}
@@ -139,12 +139,12 @@ func TestRenderVideo5xxDoesNotLeakInternalError(t *testing.T) {
 	e.signedIn()
 
 	projBody := `{"id":"p-vid-1","name":"UIUX App","description":"Desc","kind":"uiux","stackId":"html","frameworkId":"tailwind","colorId":"amber","updatedAt":1000,"elements":[{"id":"home","kind":"screen","name":"Home","route":"/","html":"<html><body>Hello</body></html>"}]}`
-	if code, _ := e.post("/api/projects", projBody, nil); code != 201 && code != 200 {
+	if code, _ := e.post("/api/v1/projects", projBody, nil); code != 201 && code != 200 {
 		t.Fatalf("create project status = %d", code)
 	}
 
 	fake.err = errors.New("dial tcp 10.0.0.5:9000: secret internal host")
-	code, res := e.post("/api/projects/p-vid-1/screens/home/render-video", `{"format":"mp4","width":1280,"height":720,"fps":30,"durationS":3,"html":"<html></html>"}`, nil)
+	code, res := e.post("/api/v1/projects/p-vid-1/screens/home/render-video", `{"format":"mp4","width":1280,"height":720,"fps":30,"durationS":3,"html":"<html></html>"}`, nil)
 	if code != 502 {
 		t.Fatalf("render-video status = %d, want 502 (res=%v)", code, res)
 	}

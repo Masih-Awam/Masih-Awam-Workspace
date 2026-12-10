@@ -22,7 +22,7 @@ func TestRuntimeProxyCredentialAndCookieBoundaryEndToEnd(t *testing.T) {
 		// Generated app tries to set both a legitimate app cookie, a path-escaping app cookie,
 		// and a forged Workspace cookie, plus security/CORS headers it must not control.
 		w.Header().Add("Set-Cookie", "app_session=user-42; Path=/; Domain=evil.example; HttpOnly")
-		w.Header().Add("Set-Cookie", "app_sub=ok; Path=/api/runtime/proj-1/sub")
+		w.Header().Add("Set-Cookie", "app_sub=ok; Path=/api/v1/runtime/proj-1/sub")
 		w.Header().Add("Set-Cookie", "mawam_session=forged-workspace-cookie; Path=/; HttpOnly")
 		w.Header().Set("X-Frame-Options", "ALLOWALL")
 		w.Header().Set("Content-Security-Policy", "default-src * 'unsafe-inline'")
@@ -73,7 +73,7 @@ func TestRuntimeProxyCredentialAndCookieBoundaryEndToEnd(t *testing.T) {
 	})
 
 	// 1. Unauthenticated caller must be rejected at Workspace boundary.
-	unauth := e.do("GET", "/api/runtime/proj-1/items", nil, nil)
+	unauth := e.do("GET", "/api/v1/runtime/proj-1/items", nil, nil)
 	if unauth.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 when unauthenticated, got %d", unauth.StatusCode)
 	}
@@ -88,7 +88,7 @@ func TestRuntimeProxyCredentialAndCookieBoundaryEndToEnd(t *testing.T) {
 	e.jar["app_session"] = "user-42"
 
 	// 3. Call runtime proxy with app Authorization and mixed Workspace + app cookies.
-	resp := e.do("GET", "/api/runtime/proj-1/items?q=1", nil, map[string]string{
+	resp := e.do("GET", "/api/v1/runtime/proj-1/items?q=1", nil, map[string]string{
 		"Authorization":   "Bearer app-jwt-token",
 		"Connection":      "X-Secret-Hop",
 		"X-Secret-Hop":    "drop-me",
@@ -141,8 +141,8 @@ func TestRuntimeProxyCredentialAndCookieBoundaryEndToEnd(t *testing.T) {
 	if appSession == nil {
 		t.Fatalf("expected app_session Set-Cookie to be forwarded")
 	}
-	if appSession.Path != "/api/runtime/proj-1" {
-		t.Fatalf("expected app_session Path clamped to /api/runtime/proj-1, got %q", appSession.Path)
+	if appSession.Path != "/api/v1/runtime/proj-1" {
+		t.Fatalf("expected app_session Path clamped to /api/v1/runtime/proj-1, got %q", appSession.Path)
 	}
 	if appSession.Domain != "" {
 		t.Fatalf("expected app_session Domain stripped, got %q", appSession.Domain)
@@ -151,8 +151,8 @@ func TestRuntimeProxyCredentialAndCookieBoundaryEndToEnd(t *testing.T) {
 		t.Fatalf("expected app_session Secure=true when SecureCookies is enabled")
 	}
 	appSub := cookies["app_sub"]
-	if appSub == nil || appSub.Path != "/api/runtime/proj-1/sub" {
-		t.Fatalf("expected sub-path /api/runtime/proj-1/sub preserved, got %+v", appSub)
+	if appSub == nil || appSub.Path != "/api/v1/runtime/proj-1/sub" {
+		t.Fatalf("expected sub-path /api/v1/runtime/proj-1/sub preserved, got %+v", appSub)
 	}
 }
 
@@ -220,7 +220,7 @@ func TestRuntimeProxyConnectionCookieAndFourHopChain(t *testing.T) {
 	e.jar["app_session"] = "user-99"
 
 	// Connection: Cookie must strip Cookie rather than reconstructing app_session.
-	resp := e.do("GET", "/api/runtime/proj-chain/ping", nil, map[string]string{
+	resp := e.do("GET", "/api/v1/runtime/proj-chain/ping", nil, map[string]string{
 		"Authorization": "Bearer app-user-token",
 		"Connection":    "Cookie",
 	})

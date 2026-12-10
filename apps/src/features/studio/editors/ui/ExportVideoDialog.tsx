@@ -219,7 +219,7 @@ export function ExportVideoDialog({
     };
 
     window.addEventListener("message", onMessage);
-    iframe.src = `/api/runtime/_preview-shell?capture=${Date.now()}`;
+    iframe.src = `/api/v1/runtime/_preview-shell?capture=${Date.now()}`;
   }
 
   return (

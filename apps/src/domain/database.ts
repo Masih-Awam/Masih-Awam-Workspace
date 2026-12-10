@@ -154,7 +154,7 @@ export interface ConnectionResult {
   schemas?: string[];
 }
 
-/** What the backend's POST /api/db/test receives. The password is for this one test and is not stored. */
+/** What the backend's POST /api/v1/db/test receives. The password is for this one test and is not stored. */
 export interface ConnectionTestPayload {
   engine: DbEngineId;
   host: string;

@@ -57,7 +57,7 @@ func TestStorageKeyAssetURLsAreRewrittenInModelTS(t *testing.T) {
 				ID:       "v1",
 				Name:     "projects",
 				DataType: "text",
-				Value:    `[{"title":"Oak","image":"/api/projects/p1/assets/uuid-123-hero.png"}]`,
+				Value:    `[{"title":"Oak","image":"/api/v1/projects/p1/assets/uuid-123-hero.png"}]`,
 			},
 		},
 		MotionScript: "const { THREE } = libs;",
@@ -80,7 +80,7 @@ func TestStorageKeyAssetURLsAreRewrittenInModelTS(t *testing.T) {
 		},
 	}
 	model := emitReactModelTS(proj)
-	if strings.Contains(model, "/api/projects/p1/assets/uuid-123-hero.png") {
+	if strings.Contains(model, "/api/v1/projects/p1/assets/uuid-123-hero.png") {
 		t.Fatalf("expected storageKey URL to be rewritten in model.ts:\n%s", model)
 	}
 	if !strings.Contains(model, "assets/hero.png") {

@@ -17,7 +17,7 @@ func TestAIChatRefusesToSignClientVerificationClaims(t *testing.T) {
 	client := nexus.New(nexus.Config{
 		PublicURL:   f.srv.URL,
 		ClientID:    "workspace",
-		RedirectURI: issuer + "/api/ai/callback",
+		RedirectURI: issuer + "/api/v1/ai/callback",
 	})
 	e := newEnv(t, httpapi.Options{
 		Nexus:       client,
@@ -51,7 +51,7 @@ func TestAIChatRefusesToSignClientVerificationClaims(t *testing.T) {
 		},
 	}
 	raw, _ := json.Marshal(reqBody)
-	resp := e.apiCall(http.MethodPost, "/api/ai/messages", string(raw), nil)
+	resp := e.apiCall(http.MethodPost, "/api/v1/ai/messages", string(raw), nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("chat status: %d %s", resp.StatusCode, readBody(resp))
 	}
@@ -94,7 +94,7 @@ func TestAISubmitVerificationForwardsServerReceiptOnce(t *testing.T) {
 	client := nexus.New(nexus.Config{
 		PublicURL:   f.srv.URL,
 		ClientID:    "workspace",
-		RedirectURI: issuer + "/api/ai/callback",
+		RedirectURI: issuer + "/api/v1/ai/callback",
 	})
 	e := newEnv(t, httpapi.Options{
 		Nexus:       client,
@@ -107,14 +107,14 @@ func TestAISubmitVerificationForwardsServerReceiptOnce(t *testing.T) {
 		t.Fatalf("connect failed: %d", r.StatusCode)
 	}
 	projBody := sampleProjectJSON("proj-ver-1", "StockOpname", "frontend", "react", "react", "")
-	if code, _ := e.post("/api/projects", projBody, nil); code != 201 && code != 200 {
+	if code, _ := e.post("/api/v1/projects", projBody, nil); code != 201 && code != 200 {
 		t.Fatalf("create project status = %d", code)
 	}
-	if code, _ := e.post("/api/projects/proj-ver-1/codegen", `{"requirement_ids":["req-1"]}`, nil); code != 200 {
+	if code, _ := e.post("/api/v1/projects/proj-ver-1/codegen", `{"requirement_ids":["req-1"]}`, nil); code != 200 {
 		t.Fatalf("codegen status = %d", code)
 	}
 
-	resp := e.apiCall(http.MethodPost, "/api/ai/conversations/"+convID+"/verification", `{"project_id":"proj-ver-1"}`, nil)
+	resp := e.apiCall(http.MethodPost, "/api/v1/ai/conversations/"+convID+"/verification", `{"project_id":"proj-ver-1"}`, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("submit verification status = %d: %s", resp.StatusCode, readBody(resp))
 	}
@@ -126,7 +126,7 @@ func TestAISubmitVerificationForwardsServerReceiptOnce(t *testing.T) {
 	}
 
 	// Single-use: second submit fails with 409 no_receipt.
-	resp2 := e.apiCall(http.MethodPost, "/api/ai/conversations/"+convID+"/verification", `{"project_id":"proj-ver-1"}`, nil)
+	resp2 := e.apiCall(http.MethodPost, "/api/v1/ai/conversations/"+convID+"/verification", `{"project_id":"proj-ver-1"}`, nil)
 	if resp2.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 on replay, got %d: %s", resp2.StatusCode, readBody(resp2))
 	}
@@ -138,7 +138,7 @@ func TestAISubmitVerificationRejectsStale(t *testing.T) {
 	client := nexus.New(nexus.Config{
 		PublicURL:   f.srv.URL,
 		ClientID:    "workspace",
-		RedirectURI: issuer + "/api/ai/callback",
+		RedirectURI: issuer + "/api/v1/ai/callback",
 	})
 
 	// Stale when project changes after codegen
@@ -153,17 +153,17 @@ func TestAISubmitVerificationRejectsStale(t *testing.T) {
 		t.Fatalf("connect failed: %d", r.StatusCode)
 	}
 	projBody := sampleProjectJSON("proj-stale", "StockOpname", "frontend", "react", "react", "")
-	if code, _ := e.post("/api/projects", projBody, nil); code != 201 && code != 200 {
+	if code, _ := e.post("/api/v1/projects", projBody, nil); code != 201 && code != 200 {
 		t.Fatalf("create project status = %d", code)
 	}
-	if code, _ := e.post("/api/projects/proj-stale/codegen", `{"requirement_ids":["req-1"]}`, nil); code != 200 {
+	if code, _ := e.post("/api/v1/projects/proj-stale/codegen", `{"requirement_ids":["req-1"]}`, nil); code != 200 {
 		t.Fatalf("codegen status = %d", code)
 	}
 	updatedBody := sampleProjectJSON("proj-stale", "StockOpnameEdited", "frontend", "react", "react", `,"uiuxShell":"app"`)
-	if putResp := e.apiCall(http.MethodPut, "/api/projects/proj-stale", updatedBody, nil); putResp.StatusCode != http.StatusOK {
+	if putResp := e.apiCall(http.MethodPut, "/api/v1/projects/proj-stale", updatedBody, nil); putResp.StatusCode != http.StatusOK {
 		t.Fatalf("update project status = %d: %s", putResp.StatusCode, readBody(putResp))
 	}
-	respStale := e.apiCall(http.MethodPost, "/api/ai/conversations/"+convID+"/verification", `{"project_id":"proj-stale"}`, nil)
+	respStale := e.apiCall(http.MethodPost, "/api/v1/ai/conversations/"+convID+"/verification", `{"project_id":"proj-stale"}`, nil)
 	if respStale.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 on stale receipt, got %d: %s", respStale.StatusCode, readBody(respStale))
 	}

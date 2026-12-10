@@ -47,7 +47,7 @@ func extractRuntimeEnvs(raw string) (allEnv map[string]string, publicEnv map[str
 }
 
 func (s *server) withProxyURL(st toolchain.RuntimeStatus) toolchain.RuntimeStatus {
-	st.ProxyURL = "/api/runtime/" + st.ProjectID
+	st.ProxyURL = "/api/v1/runtime/" + st.ProjectID
 	return st
 }
 

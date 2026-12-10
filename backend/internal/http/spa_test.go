@@ -107,9 +107,9 @@ func TestSPAAndIdPGetTheirOwnPolicies(t *testing.T) {
 
 func TestRuntimePreviewShellAndIsolatedCSP(t *testing.T) {
 	e := newSPAEnv(t)
-	r := e.do("GET", "/api/runtime/_preview-shell", nil, nil)
+	r := e.do("GET", "/api/v1/runtime/_preview-shell", nil, nil)
 	if r.StatusCode != http.StatusOK {
-		t.Fatalf("GET /api/runtime/_preview-shell = %d, want 200", r.StatusCode)
+		t.Fatalf("GET /api/v1/runtime/_preview-shell = %d, want 200", r.StatusCode)
 	}
 	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
 		t.Errorf("Content-Type = %q, want text/html", ct)
@@ -135,7 +135,7 @@ func TestRuntimePreviewShellAndIsolatedCSP(t *testing.T) {
 		}
 	}
 
-	rt := e.do("GET", "/api/runtime/test-proj", nil, nil)
+	rt := e.do("GET", "/api/v1/runtime/test-proj", nil, nil)
 	rtCSP := rt.Header.Get("Content-Security-Policy")
 	for _, want := range []string{
 		"sandbox allow-scripts",
@@ -164,8 +164,8 @@ func TestRuntimeRouteCaseVariantsAndJSONAPIPolicy(t *testing.T) {
 	e := newSPAEnv(t)
 
 	for _, previewPath := range []string{
-		"/API/RUNTIME/_PREVIEW-SHELL",
-		"/Api/Runtime/_Preview-Shell",
+		"/API/V1/RUNTIME/_PREVIEW-SHELL",
+		"/Api/V1/Runtime/_Preview-Shell",
 	} {
 		r := e.do("GET", previewPath, nil, nil)
 		if r.StatusCode != http.StatusOK {
@@ -181,8 +181,8 @@ func TestRuntimeRouteCaseVariantsAndJSONAPIPolicy(t *testing.T) {
 	}
 
 	for _, rtPath := range []string{
-		"/API/RUNTIME/test-proj",
-		"/Api/Runtime/test-proj/index.html",
+		"/API/V1/RUNTIME/test-proj",
+		"/Api/V1/Runtime/test-proj/index.html",
 	} {
 		r := e.do("GET", rtPath, nil, nil)
 		csp := r.Header.Get("Content-Security-Policy")
@@ -194,8 +194,8 @@ func TestRuntimeRouteCaseVariantsAndJSONAPIPolicy(t *testing.T) {
 		}
 	}
 
-	// JSON API endpoints (including /api/runtime/statuses) must keep DENY + API CSP.
-	for _, apiPath := range []string{"/api/runtime/statuses", "/API/RUNTIME/STATUSES", "/api/me"} {
+	// JSON API endpoints (including /api/v1/runtimes) must keep DENY + API CSP.
+	for _, apiPath := range []string{"/api/v1/runtimes", "/API/RUNTIME/STATUSES", "/api/v1/me"} {
 		r := e.do("GET", apiPath, nil, nil)
 		if xfo := r.Header.Get("X-Frame-Options"); xfo != "DENY" {
 			t.Errorf("%s X-Frame-Options = %q, want DENY", apiPath, xfo)

@@ -81,7 +81,7 @@ func newFake(t *testing.T) *fakeNexus {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.HandleFunc("/api/me", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/me", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer a1" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -98,7 +98,7 @@ func newFake(t *testing.T) *fakeNexus {
 }
 
 func (f *fakeNexus) client() *nexus.Client {
-	return nexus.New(nexus.Config{PublicURL: f.srv.URL, ClientID: clientID, ClientSecret: secret, RedirectURI: "http://ws.test/api/ai/callback"})
+	return nexus.New(nexus.Config{PublicURL: f.srv.URL, ClientID: clientID, ClientSecret: secret, RedirectURI: "http://ws.test/api/v1/ai/callback"})
 }
 
 func TestAuthorizeURLAsksForAConsentedRefreshToken(t *testing.T) {
@@ -193,7 +193,7 @@ func TestPublicNativeClientWithoutSecret(t *testing.T) {
 	c := nexus.New(nexus.Config{
 		PublicURL:   f.srv.URL,
 		ClientID:    clientID,
-		RedirectURI: "http://127.0.0.1:8787/api/ai/callback",
+		RedirectURI: "http://127.0.0.1:8787/api/v1/ai/callback",
 	})
 	tokens, who, err := c.Exchange(context.Background(), "code", "verifier", "n1")
 	if err != nil || tokens.Access != "a1" || tokens.Refresh != "r1" || who.Subject != "sub-1" {
