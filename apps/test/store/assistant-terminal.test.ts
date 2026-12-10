@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantEvent } from "../../src/domain/assistant";
-import { installCandidateServerFake } from "../support/candidate-server-fake";
+import { installCandidateServerFake, type CandidateServerFake } from "../support/candidate-server-fake";
 import { terminalAllowsApply } from "../../src/store/assistant-terminal";
 
 type SendBody = { content?: string; action?: string; conversation_id?: string };
@@ -72,8 +72,9 @@ const invalidContent = `<model>${JSON.stringify({ variables: [], actions: [{ nam
 const content = `<model>${JSON.stringify(valid)}</model>`;
 const saveProject = vi.fn().mockResolvedValue({ ok: true });
 
+let ledger: CandidateServerFake;
 beforeEach(() => {
-  installCandidateServerFake();
+  ledger = installCandidateServerFake();
   vi.clearAllMocks();
   saveProject.mockResolvedValue({ ok: true });
   useProjectsStore.setState({
@@ -165,5 +166,32 @@ describe("terminal outcome gate", () => {
     await useAssistantStore.getState().send("Build");
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(useAssistantStore.getState().error).toBeTruthy();
+  });
+
+  it("revalidates a retained candidate deterministically: no model call, refreshed diagnostics when it still fails", async () => {
+    const { retainRejectedCandidate } = await import("../../src/store/assistant-candidate");
+    await retainRejectedCandidate("p-t", JSON.parse(invalidContent.slice(7, -8)), ["old diagnostic"]);
+    await useAssistantStore.getState().revalidateRetained();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(saveProject).not.toHaveBeenCalled();
+    expect(useAssistantStore.getState().error).toContain("Revalidation blocked");
+    expect(useAssistantStore.getState().blockedIssues.join(" ")).toContain('assign target "Skus"');
+    expect(ledger.candidate()?.status).toBe("rejected");
+  });
+
+  it("commits and resolves a retained candidate that now passes every gate, still with no model call", async () => {
+    const { retainRejectedCandidate } = await import("../../src/store/assistant-candidate");
+    await retainRejectedCandidate("p-t", validModel as never, ["old diagnostic"]);
+    await useAssistantStore.getState().revalidateRetained();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(saveProject).toHaveBeenCalledTimes(1);
+    expect(ledger.candidate()).toBeNull();
+    expect(useAssistantStore.getState().error).toBeNull();
+  });
+
+  it("refuses when nothing is retained", async () => {
+    await useAssistantStore.getState().revalidateRetained();
+    expect(useAssistantStore.getState().error).toBe("No candidate is retained for this project.");
+    expect(saveProject).not.toHaveBeenCalled();
   });
 });

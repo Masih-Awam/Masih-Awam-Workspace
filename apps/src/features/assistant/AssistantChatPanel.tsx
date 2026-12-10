@@ -72,6 +72,7 @@ export function Chat({
   const fixBlockedIssues = useAssistantStore((s) => s.fixBlockedIssues);
   const candidateStale = useAssistantStore((s) => s.candidateStale);
   const discardStaleCandidate = useAssistantStore((s) => s.discardStaleCandidate);
+  const revalidateRetained = useAssistantStore((s) => s.revalidateRetained);
   const pendingApproval = useAssistantStore((s) => s.pendingApproval);
   const approvePendingModel = useAssistantStore((s) => s.approvePendingModel);
   const rejectPendingModel = useAssistantStore((s) => s.rejectPendingModel);
@@ -280,6 +281,11 @@ export function Chat({
                     {candidateStale ? (
                       <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void discardStaleCandidate()}>
                         Discard stale candidate
+                      </Button>
+                    ) : null}
+                    {blockedIssues.length > 0 ? (
+                      <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void revalidateRetained()}>
+                        Revalidate (no AI)
                       </Button>
                     ) : null}
                     {blockedIssues.length > 0 ? (

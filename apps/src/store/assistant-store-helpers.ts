@@ -303,6 +303,8 @@ export interface AssistantState {
   resumeBuild: () => Promise<void>;
   /** Explicit, user-authorized single fix of the diagnostics that blocked the build (never automatic). */
   fixBlockedIssues: () => Promise<void>;
+  /** Explicit, deterministic revalidation of the retained candidate through every gate, with no model call. */
+  revalidateRetained: () => Promise<void>;
   /** Explicitly discards the stale retained candidate (never automatic). */
   discardStaleCandidate: () => Promise<void>;
   /** Saves inline user edits to one phase of the active spec. */
