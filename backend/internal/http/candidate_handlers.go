@@ -23,6 +23,8 @@ type CandidateStore interface {
 	SaveAssistantCandidate(ctx context.Context, c *domain.AssistantCandidate) error
 	LatestAssistantCandidate(ctx context.Context, accountID, projectID string) (*domain.AssistantCandidate, error)
 	AssistantCandidateByID(ctx context.Context, accountID, projectID, id string) (*domain.AssistantCandidate, error)
+	AssistantCandidateByDigest(ctx context.Context, accountID, projectID, digest string) (*domain.AssistantCandidate, error)
+	DeleteAssistantCandidateExact(ctx context.Context, accountID, projectID, id, digest string) error
 	DeleteAssistantCandidate(ctx context.Context, accountID, projectID, id string) error
 }
 
@@ -93,7 +95,7 @@ func validCandidateStatus(st string) bool {
 
 // putCandidate retains the exact candidate against the project's current server-side revision.
 func (s *server) putCandidate(c *fiber.Ctx) error {
-	user, projectID, p, ok, err := s.requireCandidates(c)
+	user, projectID, _, ok, err := s.requireCandidates(c)
 	if !ok {
 		return err
 	}
@@ -111,8 +113,18 @@ func (s *server) putCandidate(c *fiber.Ctx) error {
 	if err != nil || len(diag) > domain.MaxCandidateDiagnosticsBytes {
 		return writeProblem(c, fiber.StatusUnprocessableEntity, "invalid_diagnostics", "diagnostics exceed the size limit.")
 	}
-	current := projectRevision(p.Data)
-	if body.ExpectedBaseRevision != "" && body.ExpectedBaseRevision != current {
+	if body.ExpectedBaseRevision == "" {
+		return writeProblem(c, fiber.StatusUnprocessableEntity, "invalid_revision", "expected_base_revision is required: a candidate is only retained against the revision it was checked against.")
+	}
+	// The revision is read and the candidate is written while no save of this project can interleave.
+	unlock := s.lockProjectRevision(projectID)
+	defer unlock()
+	fresh, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID)
+	if err != nil {
+		return projectError(c, err)
+	}
+	current := projectRevision(fresh.Data)
+	if body.ExpectedBaseRevision != current {
 		slog.Warn("candidate.stale_revision", append(traceLogFields(c), "event", "candidate.stale_revision", "project_id", projectID, "expected", body.ExpectedBaseRevision, "current", current)...)
 		return writeProblem(c, fiber.StatusConflict, "stale_revision", "The saved project changed after this candidate was staged; it was not retained against a different revision.")
 	}
@@ -134,9 +146,21 @@ func (s *server) putCandidate(c *fiber.Ctx) error {
 		Diagnostics:      string(diag),
 		TraceID:          truncateUTF8(body.TraceID, 32),
 	}
+	// The same payload may be retained again only by the same work, against the same revision: identity is never rebound.
+	if prior, err := s.opt.Candidates.AssistantCandidateByDigest(c.UserContext(), user.ID, projectID, cand.Digest); err == nil {
+		if prior.BaseRevision != cand.BaseRevision || prior.ConversationID != cand.ConversationID || prior.ApprovalRevision != cand.ApprovalRevision || prior.ContractDigest != cand.ContractDigest || prior.OperationID != cand.OperationID || prior.TaskID != cand.TaskID || prior.CatalogVersion != cand.CatalogVersion {
+			return writeProblem(c, fiber.StatusConflict, "candidate_identity_conflict", "This exact payload is already retained for other work or another revision; its identity is immutable.")
+		}
+	} else if !errors.Is(err, store.ErrCandidateNotFound) {
+		return err
+	}
 	if err := s.opt.Candidates.SaveAssistantCandidate(c.UserContext(), cand); err != nil {
 		slog.Error("candidate.save_failed", append(traceLogFields(c), "event", "candidate.save_failed", "project_id", projectID, "err", err)...)
 		return writeProblem(c, fiber.StatusInternalServerError, "candidate_save_failed", "The candidate could not be retained.")
+	}
+	// The row that is kept (an identical repeat keeps the original id and lineage) is what the caller is told about.
+	if kept, err := s.opt.Candidates.AssistantCandidateByDigest(c.UserContext(), user.ID, projectID, cand.Digest); err == nil {
+		cand = kept
 	}
 	slog.Info("candidate.saved", append(traceLogFields(c), "event", "candidate.saved", "project_id", projectID, "candidate_id", cand.ID, "operation_id", cand.OperationID, "digest", cand.Digest, "base_revision", cand.BaseRevision, "status", cand.Status, "bytes", len(cand.Payload))...)
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{"id": cand.ID, "digest": cand.Digest, "base_revision": cand.BaseRevision, "status": cand.Status})
@@ -180,20 +204,20 @@ func (s *server) deleteCandidate(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	// Exact identity: when the caller names the digest it committed, a candidate with another digest is never deleted.
+	// Exact identity: with the digest the caller committed, one statement deletes only that id AND digest.
+	var err2 error
 	if want := strings.Trim(c.Get("If-Match"), `" `); want != "" {
-		found, err := s.opt.Candidates.AssistantCandidateByID(c.UserContext(), user.ID, projectID, c.Params("id"))
-		if errors.Is(err, store.ErrCandidateNotFound) {
+		err2 = s.opt.Candidates.DeleteAssistantCandidateExact(c.UserContext(), user.ID, projectID, c.Params("id"), want)
+		if errors.Is(err2, store.ErrCandidateNotFound) {
+			if _, lookup := s.opt.Candidates.AssistantCandidateByID(c.UserContext(), user.ID, projectID, c.Params("id")); lookup == nil {
+				return writeProblem(c, fiber.StatusConflict, "candidate_changed", "The retained candidate is not the one that was committed; it was not deleted.")
+			}
 			return writeProblem(c, fiber.StatusNotFound, "candidate_not_found", "No such retained candidate.")
 		}
-		if err != nil {
-			return err
+		if err2 != nil {
+			return err2
 		}
-		if found.Digest != want {
-			return writeProblem(c, fiber.StatusConflict, "candidate_changed", "The retained candidate is not the one that was committed; it was not deleted.")
-		}
-	}
-	if err := s.opt.Candidates.DeleteAssistantCandidate(c.UserContext(), user.ID, projectID, c.Params("id")); err != nil {
+	} else if err := s.opt.Candidates.DeleteAssistantCandidate(c.UserContext(), user.ID, projectID, c.Params("id")); err != nil {
 		if errors.Is(err, store.ErrCandidateNotFound) {
 			return writeProblem(c, fiber.StatusNotFound, "candidate_not_found", "No such retained candidate.")
 		}

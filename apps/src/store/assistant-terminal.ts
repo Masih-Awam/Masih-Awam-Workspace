@@ -1,4 +1,5 @@
 import type { AssistantCausalFailure } from "@/domain/assistant";
+import type { AssistantContinuation } from "@/domain/assistant-continuation";
 
 /**
  * Whether a terminal "done" event allows what it carries to be applied to the project.
@@ -15,23 +16,58 @@ export function terminalAllowsApply(done: { outcome?: string; failure?: Assistan
 }
 
 /**
- * Group barrier driver. Nexus generates one dependency group per operation and stops; the Workspace is the authority that
- * validates and durably checkpoints it. Only a group that passed every gate here authorizes the next one, which is
- * continuation of the approved plan (not a retry). A failed gate never reaches this: it stops and waits for an explicit action.
+ * Group barrier driver. The execution service generates one dependency group per operation and stops, issuing continuation
+ * evidence bound to the group it acknowledged. The Workspace is the authority that validates and durably saves that group;
+ * only evidence it has checked against what it actually saved authorizes the next group, once. This is continuation of the
+ * approved plan, not a retry; a failed gate never reaches it.
  */
 const MAX_GROUPS = 40;
-const groupContinuation = { steps: 0, active: false };
+const CLAIM_TTL_MS = 10 * 60 * 1000;
+const state: { steps: number; active: boolean; checkpoint: { plan_id: string; completed_route_ids: string[] } | null } = { steps: 0, active: false, checkpoint: null };
 
-/** A user-started operation restarts the count; a continuation keeps it. */
+const norm = (route: string): string => {
+  const n = route.trim().toLowerCase();
+  return n === "/" ? "/" : (n.startsWith("/") ? n : `/${n}`).replace(/\/+$/, "");
+};
+
+/** A user-started operation restarts the count and forgets any unused grant; a continuation keeps the count. */
 export function beginOperation(): void {
-  if (!groupContinuation.active) groupContinuation.steps = 0;
-  groupContinuation.active = false;
+  if (!state.active) state.steps = 0;
+  state.active = false;
 }
 
-/** Whether a verified group may authorize the next one. The count is bounded by the contract's route limit. */
-export function authorizeNextGroup(done: { outcome?: string; failure?: AssistantCausalFailure | null }): boolean {
-  if (done.failure || done.outcome !== "incomplete_resumable" || groupContinuation.steps >= MAX_GROUPS) return false;
-  groupContinuation.steps += 1;
-  groupContinuation.active = true;
+/** The checkpoint the next request must present, consumed once (a later request never reuses it). */
+export function takeCheckpoint(): { plan_id: string; completed_route_ids: string[] } | undefined {
+  const c = state.checkpoint;
+  state.checkpoint = null;
+  return c ?? undefined;
+}
+
+/** Marks a group as continued across reloads and tabs. Returns false when it was already claimed recently. */
+function claimGroup(key: string): boolean {
+  try {
+    const storageKey = `assistant:group-claim:${key}`;
+    const at = Number(localStorage.getItem(storageKey));
+    if (Number.isFinite(at) && at > 0 && Date.now() - at < CLAIM_TTL_MS) return false;
+    localStorage.setItem(storageKey, String(Date.now()));
+  } catch {
+    // No shared storage (private window): in-tab state still prevents a duplicate within this tab.
+  }
+  return true;
+}
+
+/**
+ * Whether the group just verified authorizes the next one. Requires typed, failure-free continuation evidence, every
+ * address of the acknowledged group present in what was saved, and a group that has not already been continued.
+ */
+export function authorizeNextGroup(done: { continuation?: AssistantContinuation; failure?: AssistantCausalFailure | null }, savedRoutes: readonly string[]): boolean {
+  const c = done.continuation;
+  if (done.failure || !c?.authorized || state.steps >= MAX_GROUPS || c.completedRoutes.length === 0) return false;
+  const saved = new Set(savedRoutes.map(norm));
+  if (!c.completedRoutes.every((route) => saved.has(norm(route)))) return false;
+  if (!claimGroup(`${c.checkpoint.planId}:${[...c.checkpoint.completedRouteIds].sort().join(",")}`)) return false;
+  state.steps += 1;
+  state.active = true;
+  state.checkpoint = { plan_id: c.checkpoint.planId, completed_route_ids: c.checkpoint.completedRouteIds };
   return true;
 }

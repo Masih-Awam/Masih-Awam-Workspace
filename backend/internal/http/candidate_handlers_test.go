@@ -52,7 +52,8 @@ func TestCandidateIsRevisionBoundDurableAndExplicitlyDiscarded(t *testing.T) {
 		t.Fatalf("no candidate yet: %d, want 404", st)
 	}
 
-	put := `{"operation_id":"op-1","status":"rejected","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","payload":"{\"actions\":[{\"name\":\"SaveSku\"}]}","diagnostics":["action SaveSku step 1: assign target \"Skus\" is not a variable"]}`
+	_, revBody := candidateReq(e, "GET", "/api/projects/fe-cand/revision", "")
+	put := `{"expected_base_revision":"` + revBody["revision"].(string) + `","operation_id":"op-1","status":"rejected","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","payload":"{\"actions\":[{\"name\":\"SaveSku\"}]}","diagnostics":["action SaveSku step 1: assign target \"Skus\" is not a variable"]}`
 	st, saved := candidateReq(e, "PUT", path, put)
 	if st != 200 || saved["base_revision"] == "" || saved["digest"] == "" {
 		t.Fatalf("put: %d %v", st, saved)
@@ -132,6 +133,10 @@ func TestCandidateConcurrencyIdentityAndExactDelete(t *testing.T) {
 		t.Fatalf("stale expectation: %d %v", st, stale)
 	}
 
+	if st, out := candidateReq(e, "PUT", path, `{"status":"rejected","payload":"{\"a\":1}","diagnostics":[]}`); st != 422 || out["code"] != "invalid_revision" {
+		t.Fatalf("a candidate without an expected revision: %d %v, want 422 invalid_revision", st, out)
+	}
+
 	first := `{"status":"rejected","expected_base_revision":"` + rev["revision"].(string) + `","operation_id":"op-1","conversation_id":"c-1","approval_revision":2,"contract_digest":"cd-1","catalog_version":"2.0","task_id":"R1","payload":"{\"first\":1}","diagnostics":["d1"]}`
 	st, a := candidateReq(e, "PUT", path, first)
 	if st != 200 || a["id"] == "" {
@@ -140,6 +145,15 @@ func TestCandidateConcurrencyIdentityAndExactDelete(t *testing.T) {
 	st, b := candidateReq(e, "PUT", path, strings.Replace(strings.Replace(first, `{\"first\":1}`, `{\"second\":2}`, 1), "op-1", "op-2", 1))
 	if st != 200 || b["id"] == a["id"] {
 		t.Fatalf("second put: %d %v", st, b)
+	}
+
+	// The same payload may not be rebound to other work: its lineage is immutable, the original stays intact.
+	rebound := strings.Replace(first, "op-1", "op-9", 1)
+	if st, out := candidateReq(e, "PUT", path, rebound); st != 409 || out["code"] != "candidate_identity_conflict" {
+		t.Fatalf("rebinding the same payload: %d %v, want 409 candidate_identity_conflict", st, out)
+	}
+	if st, again := candidateReq(e, "PUT", path, first); st != 200 || again["id"] != a["id"] {
+		t.Fatalf("an identical repeat is idempotent: %d %v", st, again)
 	}
 
 	// The identity is stored and returned, and an exact candidate can be read by id.
@@ -166,5 +180,27 @@ func TestCandidateConcurrencyIdentityAndExactDelete(t *testing.T) {
 	}
 	if st, other := candidateReq(e, "GET", path+"?id="+b["id"].(string), ""); st != 200 || other["operation_id"] != "op-2" {
 		t.Fatalf("the other candidate must remain: %d %v", st, other)
+	}
+}
+
+func TestCandidateStagedBeforeASaveIsRefusedAfterIt(t *testing.T) {
+	e := newEnv(t, httpapi.Options{})
+	e.signedIn()
+	if st, body := candidateReq(e, "POST", "/api/projects", strings.Replace(candidateProject, "%s", "", 1)); st != 201 {
+		t.Fatalf("create project: %d %v", st, body)
+	}
+	path := "/api/projects/fe-cand/assistant-candidate"
+	_, rev := candidateReq(e, "GET", "/api/projects/fe-cand/revision", "")
+	// The project is saved after the candidate was generated against `rev`.
+	changed := strings.Replace(candidateProject, "%s", `{"id":"sc-1","kind":"screen","name":"Home","route":"/","widgets":[]}`, 1)
+	if st, body := candidateReq(e, "PUT", "/api/projects/fe-cand", strings.Replace(changed, `"updatedAt":1000`, `"updatedAt":2000`, 1)); st != 200 && st != 204 {
+		t.Fatalf("save project: %d %v", st, body)
+	}
+	st, out := candidateReq(e, "PUT", path, `{"status":"rejected","expected_base_revision":"`+rev["revision"].(string)+`","payload":"{\"a\":1}","diagnostics":["d"]}`)
+	if st != 409 || out["code"] != "stale_revision" {
+		t.Fatalf("a candidate generated before a save must be refused after it: %d %v", st, out)
+	}
+	if st, _ := candidateReq(e, "GET", path, ""); st != 404 {
+		t.Fatalf("nothing may have been retained: %d", st)
 	}
 }

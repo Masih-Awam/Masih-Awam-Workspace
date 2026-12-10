@@ -511,7 +511,12 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		ReferenceProjectIDs []string `json:"reference_project_ids"`
 		Action              string   `json:"action"`
 		ValidationIssues    []string `json:"validation_issues"`
-		Attachments         []struct {
+		// ContinuationCheckpoint is the dependency group the Workspace acknowledged; forwarded untouched.
+		ContinuationCheckpoint *struct {
+			PlanID            string   `json:"plan_id"`
+			CompletedRouteIDs []string `json:"completed_route_ids"`
+		} `json:"continuation_checkpoint"`
+		Attachments []struct {
 			Name     string `json:"name"`
 			MimeType string `json:"mimeType"`
 			Data     string `json:"data"`
@@ -537,6 +542,9 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 	}
 	if len(in.ValidationIssues) > 0 {
 		out["validation_issues"] = in.ValidationIssues
+	}
+	if in.ContinuationCheckpoint != nil {
+		out["continuation_checkpoint"] = in.ContinuationCheckpoint
 	}
 	if in.ConversationID != "" {
 		out["conversation_id"] = in.ConversationID

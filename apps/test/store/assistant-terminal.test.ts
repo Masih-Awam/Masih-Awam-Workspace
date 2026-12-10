@@ -19,7 +19,8 @@ vi.mock("@/adapters/assistant-api", () => ({
   fetchConversation: () => Promise.resolve({ messages: [], running: true }),
   attachConversationStream: (id: string, onEvent: (e: AssistantEvent) => void, s: AbortSignal) => attach(id, onEvent, s),
 }));
-const storage = { setItem: vi.fn(), getItem: () => null, removeItem: vi.fn() };
+const mem = new Map<string, string>();
+const storage = { setItem: (k: string, v: string) => void mem.set(k, v), getItem: (k: string) => mem.get(k) ?? null, removeItem: (k: string) => void mem.delete(k) };
 vi.stubGlobal("localStorage", storage);
 vi.stubGlobal("sessionStorage", storage);
 
@@ -74,6 +75,7 @@ const saveProject = vi.fn().mockResolvedValue({ ok: true });
 
 let ledger: CandidateServerFake;
 beforeEach(() => {
+  mem.clear();
   ledger = installCandidateServerFake();
   vi.clearAllMocks();
   saveProject.mockResolvedValue({ ok: true });
@@ -142,25 +144,57 @@ describe("terminal outcome gate", () => {
     expect(useAssistantStore.getState().error).toContain("upstream broke");
   });
 
-  it("authorizes the next dependency group only after the current one passed every gate", async () => {
-    const group = (id: string) => ({ type: "done" as const, outcome: "incomplete_resumable", message: { id, role: "assistant" as const, content: validContent } });
+  const evidence = (completedRoutes: string[] = ["/master-data"]) => ({
+    authorized: true as const,
+    completedRouteIds: ["r1"],
+    completedRoutes,
+    nextRoutes: ["r2"],
+    checkpoint: { planId: "plan-1", completedRouteIds: ["r1"], revision: null },
+  });
+  const group = (id: string, continuation: ReturnType<typeof evidence> | undefined, body = validContent) => ({
+    type: "done" as const,
+    outcome: "incomplete_resumable",
+    ...(continuation ? { continuation } : {}),
+    message: { id, role: "assistant" as const, content: body },
+  });
+  const finalDone = (onEvent: (e: AssistantEvent) => void) => onEvent({ type: "done", outcome: "completed", message: { id: "g2", role: "assistant", content: "Done." } });
+
+  it("authorizes the next group only from continuation evidence whose group was saved, and presents its checkpoint", async () => {
     sendMessage
       .mockImplementationOnce((_b, onEvent) => {
-        onEvent(group("g1"));
+        onEvent(group("g1", evidence()));
         return Promise.resolve();
       })
       .mockImplementationOnce((_b, onEvent) => {
-        onEvent({ type: "done", outcome: "completed", message: { id: "g2", role: "assistant", content: "Done." } });
+        finalDone(onEvent);
         return Promise.resolve();
       });
     await useAssistantStore.getState().send("Build");
     expect(sendMessage).toHaveBeenCalledTimes(2);
-    expect(sendMessage.mock.calls[1]![0]).toMatchObject({ action: "approve_handoff" });
+    expect(sendMessage.mock.calls[1]![0]).toMatchObject({ action: "approve_handoff", continuation_checkpoint: { plan_id: "plan-1", completed_route_ids: ["r1"] } });
   });
 
-  it("never continues after a group whose gate failed, even when Nexus reported incomplete_resumable", async () => {
+  it("never continues from a bare incomplete_resumable outcome without evidence", async () => {
     sendMessage.mockImplementation((_b, onEvent) => {
-      onEvent({ type: "done", outcome: "incomplete_resumable", message: { id: "g1", role: "assistant", content: invalidContent } });
+      onEvent(group("g1", undefined));
+      return Promise.resolve();
+    });
+    await useAssistantStore.getState().send("Build");
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("never continues when the acknowledged group is not what was saved", async () => {
+    sendMessage.mockImplementation((_b, onEvent) => {
+      onEvent(group("g1", evidence(["/master-data", "/never-saved"])));
+      return Promise.resolve();
+    });
+    await useAssistantStore.getState().send("Build");
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("never continues after a group whose gate failed, even with evidence", async () => {
+    sendMessage.mockImplementation((_b, onEvent) => {
+      onEvent(group("g1", evidence(), invalidContent));
       return Promise.resolve();
     });
     await useAssistantStore.getState().send("Build");
@@ -168,9 +202,33 @@ describe("terminal outcome gate", () => {
     expect(useAssistantStore.getState().error).toBeTruthy();
   });
 
+  it("does not continue the same group twice (reload or another tab already claimed it)", async () => {
+    const answer = () =>
+      sendMessage
+        .mockImplementationOnce((_b, onEvent) => {
+          onEvent(group("g1", evidence()));
+          return Promise.resolve();
+        })
+        .mockImplementationOnce((_b, onEvent) => {
+          finalDone(onEvent);
+          return Promise.resolve();
+        });
+    answer();
+    await useAssistantStore.getState().send("Build");
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    sendMessage.mockClear();
+    useProjectsStore.setState({ projects: [{ id: "p-t", name: "T", kind: "frontend", stackId: "react", updatedAt: "2026-12-09T00:00:00Z", elements: [], folders: [] } as never] });
+    sendMessage.mockImplementationOnce((_b, onEvent) => {
+      onEvent(group("g1-again", evidence()));
+      return Promise.resolve();
+    });
+    await useAssistantStore.getState().send("Build");
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it("revalidates a retained candidate deterministically: no model call, refreshed diagnostics when it still fails", async () => {
     const { retainRejectedCandidate } = await import("../../src/store/assistant-candidate");
-    await retainRejectedCandidate("p-t", JSON.parse(invalidContent.slice(7, -8)), ["old diagnostic"]);
+    await retainRejectedCandidate("p-t", JSON.parse(invalidContent.slice(7, -8)), ["old diagnostic"], undefined, undefined, "rev-1");
     await useAssistantStore.getState().revalidateRetained();
     expect(sendMessage).not.toHaveBeenCalled();
     expect(saveProject).not.toHaveBeenCalled();
@@ -181,7 +239,7 @@ describe("terminal outcome gate", () => {
 
   it("commits and resolves a retained candidate that now passes every gate, still with no model call", async () => {
     const { retainRejectedCandidate } = await import("../../src/store/assistant-candidate");
-    await retainRejectedCandidate("p-t", validModel as never, ["old diagnostic"]);
+    await retainRejectedCandidate("p-t", validModel as never, ["old diagnostic"], undefined, undefined, "rev-1");
     await useAssistantStore.getState().revalidateRetained();
     expect(sendMessage).not.toHaveBeenCalled();
     expect(saveProject).toHaveBeenCalledTimes(1);

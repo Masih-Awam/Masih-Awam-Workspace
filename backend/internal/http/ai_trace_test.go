@@ -162,7 +162,8 @@ func TestSnapshotCatalogReportsSavedAndRetainedSymbols(t *testing.T) {
 	}
 
 	// A retained, current candidate: only its declared NAMES are attached, never its payload.
-	put := `{"status":"rejected","payload":"{\"variables\":[{\"name\":\"SelectedSession\"}],\"actions\":[{\"name\":\"OpenSession\"}],\"blocks\":[{\"name\":\"TopBar\"}]}","diagnostics":["d"]}`
+	_, revSym := candidateReq(e, "GET", "/api/projects/proj-sym/revision", "")
+	put := `{"expected_base_revision":"` + revSym["revision"].(string) + `","status":"rejected","payload":"{\"variables\":[{\"name\":\"SelectedSession\"}],\"actions\":[{\"name\":\"OpenSession\"}],\"blocks\":[{\"name\":\"TopBar\"}]}","diagnostics":["d"]}`
 	if r := e.apiCall("PUT", "/api/projects/proj-sym/assistant-candidate", put, map[string]string{"Origin": issuer}); r.StatusCode != 200 {
 		t.Fatalf("retain candidate: %d", r.StatusCode)
 	}
@@ -210,7 +211,8 @@ func TestRetainedElementDefinitionsAreScopedToTheDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := `{"actions":[{"name":"OpenSession","steps":[{"navigate":{"screen":"CountDetail"}}]},{"name":"Unrelated","steps":[]}],"screens":[{"name":"CountDetail","route":"/counts/:id"},{"name":"Other","route":"/o"}]}`
-	body, _ := json.Marshal(map[string]any{"status": "rejected", "payload": payload, "diagnostics": []string{"d"}})
+	_, revEl := candidateReq(e, "GET", "/api/projects/proj-el/revision", "")
+	body, _ := json.Marshal(map[string]any{"status": "rejected", "expected_base_revision": revEl["revision"], "payload": payload, "diagnostics": []string{"d"}})
 	if r := e.apiCall("PUT", "/api/projects/proj-el/assistant-candidate", string(body), map[string]string{"Origin": issuer}); r.StatusCode != 200 {
 		t.Fatalf("retain: %d", r.StatusCode)
 	}
@@ -230,5 +232,34 @@ func TestRetainedElementDefinitionsAreScopedToTheDiagnostics(t *testing.T) {
 	}
 	if strings.Contains(joined, "Unrelated") || strings.Contains(joined, "Other") {
 		t.Fatalf("unnamed elements must not be attached: %v", els)
+	}
+}
+
+func TestContinuationCheckpointIsForwardedUntouched(t *testing.T) {
+	f := newFakeNexus(t)
+	client := nexus.New(nexus.Config{PublicURL: f.srv.URL, ClientID: "workspace", ClientSecret: nexusSecret, RedirectURI: issuer + "/api/ai/callback"})
+	e := newEnv(t, httpapi.Options{Nexus: client, NexusSecret: nexusSecret})
+	e.signedIn()
+	if r := connect(t, e, f, "/projects/proj-cp"); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("connect failed: %d", r.StatusCode)
+	}
+	if err := e.repo.CreateProject(context.Background(), &domain.Project{ID: "proj-cp", Name: "P", Kind: "frontend", StackID: "react", Data: `{"elements":[]}`}); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	r := e.apiCall("POST", "/api/ai/messages",
+		`{"action":"approve_handoff","continuation_checkpoint":{"plan_id":"plan-1","completed_route_ids":["r1","r2"]},"project_id":"proj-cp","conversation_id":"11111111-1111-4111-8111-111111111111"}`,
+		map[string]string{"Origin": issuer})
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", r.StatusCode)
+	}
+	f.mu.Lock()
+	call := f.lastChat
+	f.mu.Unlock()
+	cp, ok := call["continuation_checkpoint"].(map[string]any)
+	if !ok || cp["plan_id"] != "plan-1" {
+		t.Fatalf("checkpoint not forwarded: %v", call["continuation_checkpoint"])
+	}
+	if ids, _ := cp["completed_route_ids"].([]any); len(ids) != 2 {
+		t.Fatalf("route ids not forwarded: %v", cp["completed_route_ids"])
 	}
 }

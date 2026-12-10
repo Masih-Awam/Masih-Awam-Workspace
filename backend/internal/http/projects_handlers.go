@@ -192,7 +192,10 @@ func (s *server) saveProject(c *fiber.Ctx) error {
 	if err != nil {
 		return projectError(c, err)
 	}
-	if err := s.opt.Projects.SaveProject(c.UserContext(), p); err != nil {
+	unlock := s.lockProjectRevision(id)
+	err = s.opt.Projects.SaveProject(c.UserContext(), p)
+	unlock()
+	if err != nil {
 		return projectError(c, err)
 	}
 	return sendRawJSON(c, fiber.StatusOK, p.Data)

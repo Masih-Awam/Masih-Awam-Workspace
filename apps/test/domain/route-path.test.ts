@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import * as editor from "../../src/domain/route-path";
 import * as runtime from "../../../backend/internal/codegen/react/runtime/route";
@@ -54,6 +55,12 @@ describe.each([
     expect(impl.routesCollide("/items/:id", "/Items/:itemId")).toBe(true);
     expect(impl.routesCollide("/items/:id", "/items/new")).toBe(false);
   });
+  it("checks values strictly for every advertised type", () => {
+    const bad: [string, string][] = [["date", "2026-02-30"], ["date", "2026-13-01"], ["integer", "2147483648"], ["longInteger", "9007199254740993"], ["time", "25:00"], ["dateTime", "2026-01-01"], ["email", "a@b"], ["phoneNumber", "abc"], ["decimal", "1e5"], ["boolean", "TRUE"], ["binary", "x"], ["text", ""]];
+    for (const [type, text] of bad) expect(impl.routeValueProblem(type, text), `${type} ${text}`).not.toBeNull();
+    const good: [string, string][] = [["date", "2024-02-29"], ["integer", "-2147483647"], ["longInteger", "9007199254740991"], ["time", "23:59:59"], ["dateTime", "2026-01-01T10:00:00Z"], ["email", "a@b.co"], ["phoneNumber", "+62 812-3456"], ["decimal", "-12.50"], ["currency", "10"], ["identifier", "abc-123"]];
+    for (const [type, text] of good) expect(impl.routeValueProblem(type, text), `${type} ${text}`).toBeNull();
+  });
   it("checks values against the type of the input", () => {
     expect(impl.routeValueProblem("integer", "12")).toBeNull();
     expect(impl.routeValueProblem("integer", "x")).toBe("is not a whole number");
@@ -85,6 +92,17 @@ describe("the generated runtime locates a screen by address", () => {
     expect(bad.screen?.id).toBe("s-item");
     expect(bad.problem).toMatch(/is not a whole number/);
     expect(locate(model, "/bad/1").problem).toMatch(/no such input/);
+  });
+  it("is not found, never another screen, for an address that matches nothing or cannot be decoded", () => {
+    for (const path of ["/nowhere", "/items/%E0%A4%A", "/items/1/extra"]) {
+      const out = locate(model, path);
+      expect(out.screen).toBeUndefined();
+      expect(out.problem).toMatch(/No screen has the address/);
+    }
+  });
+  it("opens the entry screen only when there is no address at all", () => {
+    expect(locate(model, "").screen?.id).toBe("s-home");
+    expect(locate({ ...model, screens: model.screens.slice(1) } as Model, "").screen?.id).toBe("s-new");
   });
 });
 
@@ -150,5 +168,26 @@ describe("a link cannot target an address that needs parameters", () => {
       createProject({ name: "P", description: "", kind: "frontend", stackId: "react", colorId: "amber" }),
     );
     expect(compiled.problems.join("\n")).toMatch(/needs path parameters; use a navigate step/);
+  });
+});
+
+describe("the generated runtime carries the editor's address functions byte for byte", () => {
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
+  const editorSrc = read("../../src/domain/route-path.ts");
+  const runtimeSrc = read("../../../backend/internal/codegen/react/runtime/route.ts");
+  const body = (src: string, name: string): string => {
+    const start = src.indexOf(`export function ${name}`);
+    expect(start, `${name} exists`).toBeGreaterThanOrEqual(0);
+    const next = src.indexOf("\n}\n", start);
+    return src.slice(start, next + 3);
+  };
+  it.each(["routeGrammarProblem", "routeParams", "isDynamicRoute", "routeShape", "routesCollide", "routeValueProblem", "decodeRouteValue", "matchRoute", "buildPath"])("%s", (name) => {
+    expect(body(runtimeSrc, name)).toBe(body(editorSrc, name));
+  });
+  it("the segment grammar constants are identical", () => {
+    for (const name of ["STATIC_SEGMENT", "PARAM_SEGMENT"]) {
+      const line = (src: string) => src.split("\n").find((l) => l.startsWith(`const ${name}`));
+      expect(line(runtimeSrc)).toBe(line(editorSrc));
+    }
   });
 });

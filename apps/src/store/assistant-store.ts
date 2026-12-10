@@ -1,6 +1,7 @@
+import type { AssistantContinuation } from "@/domain/assistant-continuation";
 import { ledgerActions } from "./assistant-ledger-actions";
-import { flushStages, noteStage } from "./assistant-trace-events";
-import { authorizeNextGroup, beginOperation, terminalAllowsApply } from "./assistant-terminal";
+import { flushPendingStages, flushStages, noteStage } from "./assistant-trace-events";
+import { authorizeNextGroup, beginOperation, takeCheckpoint, terminalAllowsApply } from "./assistant-terminal";
 import { create } from "zustand";
 import * as api from "@/adapters/assistant-api";
 import {
@@ -18,7 +19,7 @@ import {
 } from "@/domain/assistant";
 import { useProjectsStore } from "@/store/projects-store";
 import { restoreLedgerState } from "./assistant-candidate";
-import { approvedActionsOf, approvedRoutesOf, candidateScopeOf } from "./assistant-scope";
+import { approvedActionsOf, approvedRoutesOf, candidateScopeOf, captureGenerationBase } from "./assistant-scope";
 import { collectReferenceProjectIds, createOperationTrace, formatCausalError } from "./assistant-trace";
 import {
   applyGeneratedScreens,
@@ -247,7 +248,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                     resumedShouldHold = true;
                     resumedDoneMessage = event.message;
                     resumedDoneSpec = event.spec;
-                    pendingResumeApply = applyGeneratedScreens(generated, get().project, shell, { scope: candidateScopeOf(get().spec, get().activeId) });
+                    pendingResumeApply = applyGeneratedScreens(generated, get().project, shell, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
                   }
                   set((s) => ({
                     messages:
@@ -342,7 +343,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 generated.some((g) => !existingRoutes.has(g.route.toLowerCase())) ||
                 Boolean(shell && !bound.uiuxShell?.trim());
               if (missing) {
-                const applied = await applyGeneratedScreens(generated, project, shell, { scope: candidateScopeOf(get().spec, get().activeId) });
+                const applied = await applyGeneratedScreens(generated, project, shell, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
                 if (applied.requiresApproval && applied.candidateHash) {
                   set({ pendingApproval: toPendingApproval(generated, project, shell, applied), error: null });
                 } else if (applied.error) {
@@ -416,10 +417,9 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         return;
       }
       setUserStopped(false);
-      beginOperation();
-      let nextGroup = false;
+      beginOperation(); let nextGroup = false;
       set({ sending: true, error: null, imageIssue: null, lastFailedInput: null, blockedIssues: [] });
-      const opTrace = createOperationTrace();
+      const opTrace = createOperationTrace(); await captureGenerationBase(get().project?.id ?? ""); void flushPendingStages();
 
       const runTurn = async (
         payload: {
@@ -442,7 +442,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         let finalContent = "";
         let doneMessage: AssistantMessage | null = null;
         let doneSpec: Spec | undefined;
-        let doneTraceId = opTrace.traceId;
+        let doneTraceId = opTrace.traceId; let doneContinuation: AssistantContinuation | undefined;
         let doneOutcome: string | undefined;
         let doneFailure: ReturnType<typeof formatCausalError> | null = null;
         let doneFailureRaw = null as NonNullable<Extract<AssistantEvent, { type: "done" }>["failure"]> | null;
@@ -482,6 +482,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               ...(payload.content ? { content: payload.content } : {}),
               ...(payload.action ? { action: payload.action } : {}),
               ...(liveIssues.length > 0 ? { validation_issues: liveIssues } : {}),
+              ...(payload.action === "approve_handoff" ? (() => { const c = takeCheckpoint(); return c ? { continuation_checkpoint: c } : {}; })() : {}),
               ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
               ...(activeId ? { conversation_id: activeId } : {}),
               ...(payload.action !== "fix_validation" && payload.action !== "approve_handoff" ? { mode } : {}),
@@ -516,6 +517,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 doneTraceId = event.traceId ?? opTrace.traceId;
                 doneOutcome = event.outcome;
                 doneFailureRaw = event.failure ?? null;
+                doneContinuation = event.continuation;
                 doneFailure = doneFailureRaw ? formatCausalError(doneFailureRaw, doneFailureRaw.message, doneTraceId) : null;
                 const mayApply = terminalAllowsApply(event);
                 const generated = event.message && mayApply ? parseScreens(finalContent) : [];
@@ -531,7 +533,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                     set({ error: "Select or create a project first so the assistant can save changes." });
                   } else {
                     appliedAny = true;
-                    pendingApply = applyGeneratedScreens(generated, get().project, shell, { scope: candidateScopeOf(get().spec, get().activeId) });
+                    pendingApply = applyGeneratedScreens(generated, get().project, shell, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
                   }
                 }
                 const shouldHoldForVerify =
@@ -609,8 +611,9 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
               set((s) => ({ activity: "Running unit tests & 100% coverage check...", activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check...") }));
               // Between dependency groups the saved scope is checked against what exists; the full approved scope is checked once no group remains.
-              const midBuild = doneOutcome === "incomplete_resumable" && !doneFailureRaw;
-              const testIssues = await collectTestAndCoverageIssues(verifyProjectId, midBuild ? [] : approvedRoutesOf(get().spec), midBuild ? [] : approvedActionsOf(get().spec));
+              const group = doneContinuation && !doneFailureRaw ? doneContinuation.completedRoutes : null;
+              const scopeRoutes = group ? approvedRoutesOf(get().spec).filter((r) => group.some((g) => g.toLowerCase() === r)) : approvedRoutesOf(get().spec);
+              const testIssues = await collectTestAndCoverageIssues(verifyProjectId, scopeRoutes, approvedActionsOf(get().spec, group ?? undefined));
               if (testIssues.length > 0) issues.push(...testIssues);
             }
             if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
@@ -621,7 +624,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             noteStage(doneTraceId, { stage: "verify", status: issues.length === 0 ? "ok" : "error", ...(issues.length > 0 ? { code: "verification_blocked", detail: issues[0] } : {}) });
             if (issues.length === 0) {
               commitDoneMessage();
-              nextGroup = authorizeNextGroup({ outcome: doneOutcome, failure: doneFailureRaw });
+              nextGroup = authorizeNextGroup({ ...(doneContinuation ? { continuation: doneContinuation } : {}), failure: doneFailureRaw }, (useProjectsStore.getState().projects.find((p) => p.id === verifyProjectId)?.elements ?? []).flatMap((e) => (e.kind === "screen" ? [e.route] : [])));
               return;
             }
             // Fail closed: stop at the first failed gate, keep the original causal diagnostics, and wait for an explicit fix.
@@ -694,7 +697,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         set({ error: "Select a UI/UX project before applying screens." });
         return;
       }
-      const res = await applyGeneratedScreens(screens, target, uiuxShell, { scope: candidateScopeOf(get().spec, get().activeId) });
+      const res = await applyGeneratedScreens(screens, target, uiuxShell, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
       if (res.requiresApproval && res.candidateHash) {
         set({ pendingApproval: toPendingApproval(screens, target, uiuxShell, res), error: null });
         return;

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { flushStages, noteStage } from "../../src/store/assistant-trace-events";
+import { flushPendingStages, flushStages, noteStage } from "../../src/store/assistant-trace-events";
 
 const TRACE = "4bf92f3577b34da6a3ce929d0e0e4736";
 
@@ -29,12 +29,30 @@ describe("Workspace stage events for an operation trace", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("reports a failed retention instead of swallowing it", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 503 })));
+  it("reports a failed retention, keeps the events queued, and delivers them on the next attempt", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response("{}", { status: 503 })).mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     noteStage(TRACE, { stage: "ui_outcome", status: "ok" });
     expect(await flushStages(TRACE)).toMatch(/could not be retained.*HTTP 503/);
     expect(log).toHaveBeenCalled();
+    expect(await flushPendingStages()).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const body = JSON.parse(String((fetchMock.mock.calls[1]![1] as RequestInit).body)) as { events: { stage: string }[] };
+    expect(body.events.map((e) => e.stage)).toEqual(["ui_outcome"]);
+    expect(await flushPendingStages()).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // delivered once, nothing left
+    log.mockRestore();
+  });
+
+  it("a response lost after the server stored the events is retried, never dropped", async () => {
+    const fetchMock = vi.fn().mockRejectedValueOnce(new TypeError("network lost")).mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    noteStage(TRACE, { stage: "apply", status: "ok" });
+    expect(await flushStages(TRACE)).toMatch(/network lost/);
+    expect(await flushStages(TRACE)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     log.mockRestore();
   });
 });

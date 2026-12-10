@@ -2,6 +2,7 @@
  * The Masih Awam assistant: chat with Masih Awam Nexus through this Workspace. Each person links their own
  * Masih Awam account once; the Workspace keeps the tokens on the server, so the browser never sees them.
  */
+import type { AssistantContinuation } from "./assistant-continuation";
 import type { ScreenElement } from "./model";
 import type { ModelSpec } from "./frontend-model";
 import type { Project } from "./project";
@@ -145,8 +146,7 @@ export interface Spec {
   approval_blocker?: string | null;
   harness?: {
     terminalState?: string;
-    contractDigest?: string | null;
-    catalogVersion?: string | null;
+    contractDigest?: string | null; catalogVersion?: string | null;
     contractStale?: boolean;
     blockers?: string[];
     contract?: {
@@ -725,7 +725,7 @@ export type AssistantEvent =
   | { type: "status"; label: string }
   | { type: "thinking"; text: string }
   | { type: "delta"; text: string }
-  | { type: "done"; message: AssistantMessage | null; spec?: Spec; traceId?: string; outcome?: string; failure?: AssistantCausalFailure | null }
+  | { type: "done"; message: AssistantMessage | null; spec?: Spec; traceId?: string; outcome?: string; continuation?: AssistantContinuation; failure?: AssistantCausalFailure | null }
   | { type: "error"; code: string; detail: string; traceId?: string; failure?: AssistantCausalFailure | null };
 
 export function parseStatus(raw: unknown): AssistantStatus {

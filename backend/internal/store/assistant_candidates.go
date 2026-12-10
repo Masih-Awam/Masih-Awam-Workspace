@@ -26,9 +26,9 @@ func (r *Repo) SaveAssistantCandidate(ctx context.Context, c *domain.AssistantCa
 	}
 	if err := r.q(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "account_id"}, {Name: "project_id"}, {Name: "digest"}},
-		DoUpdates: clause.AssignmentColumns([]string{
-			"operation_id", "conversation_id", "approval_revision", "contract_digest", "catalog_version", "task_id", "base_revision", "status", "diagnostics", "trace_id", "updated_at", "expires_at",
-		}),
+		// Identity (operation, conversation, approval, contract, catalog, task, base revision) is immutable: a repeat of the
+		// same payload only refreshes what is said about it and how long it is kept.
+		DoUpdates: clause.AssignmentColumns([]string{"status", "diagnostics", "trace_id", "updated_at", "expires_at"}),
 	}).Create(c).Error; err != nil {
 		return err
 	}
@@ -60,6 +60,32 @@ func (r *Repo) LatestAssistantCandidate(ctx context.Context, accountID, projectI
 		return nil, err
 	}
 	return &c, nil
+}
+
+// AssistantCandidateByDigest returns the candidate of the account for the project with exactly this payload digest.
+func (r *Repo) AssistantCandidateByDigest(ctx context.Context, accountID, projectID, digest string) (*domain.AssistantCandidate, error) {
+	var c domain.AssistantCandidate
+	err := r.q(ctx).Where("account_id = ? AND project_id = ? AND digest = ?", accountID, projectID, digest).First(&c).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrCandidateNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// DeleteAssistantCandidateExact removes the candidate only when it still has this id AND digest, in one statement.
+// It reports ErrCandidateNotFound when nothing matched, so the caller can tell a missing row from a changed one.
+func (r *Repo) DeleteAssistantCandidateExact(ctx context.Context, accountID, projectID, id, digest string) error {
+	res := r.q(ctx).Where("id = ? AND account_id = ? AND project_id = ? AND digest = ?", id, accountID, projectID, digest).Delete(&domain.AssistantCandidate{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrCandidateNotFound
+	}
+	return nil
 }
 
 // AssistantCandidateByID returns exactly one retained candidate of the account for the project.

@@ -13,7 +13,7 @@ interface Notice {
 }
 
 function pathOf(): string {
-  return typeof window === "undefined" ? "/" : window.location.hash.replace(/^#/, "") || "/";
+  return typeof window === "undefined" ? "" : window.location.hash.replace(/^#/, "");
 }
 
 /** The app: the screen of the current address, its notice, and the client variables kept in the browser. */

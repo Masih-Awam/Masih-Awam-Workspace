@@ -511,12 +511,14 @@ export async function applyGeneratedScreens(
   } else {
     const entry = screens.find((s) => s.model);
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
-    const revision = await serverRevisionOf(bound.id);
+    // The base is the revision captured before generation; reading it now would bless whatever the project became meanwhile.
+    const revision = options?.scope?.baseRevision ? { revision: options.scope.baseRevision } : await serverRevisionOf(bound.id);
     if ("error" in revision) return { projectId: null, error: revision.error };
     const retained = await loadRetainedModel(bound.id, options?.scope);
     if (retained.kind === "stale") return { projectId: null, error: retained.reason, staleCandidate: true };
     if (retained.kind === "unrelated") return { projectId: null, error: retained.reason, staleCandidate: true };
     if (retained.kind === "unavailable") return { projectId: null, error: retained.reason };
+    if (retained.kind === "model" && options?.scope?.expectedCandidateId && retained.ref.id !== options.scope.expectedCandidateId) return { projectId: null, error: "The retained candidate changed while it was being revalidated; nothing was applied." };
     const candidateModel = retained.kind === "model" ? mergeModels(retained.model, entry.model) : entry.model;
     const guard = validateAiModelBeforeApply("frontend", { id: bound.id, kind: bound.kind, existingProject: bound }, candidateModel);
     if (!guard.ok) return { projectId: null, error: guard.error ?? "AI frontend model failed validation." };

@@ -14,6 +14,12 @@ const messageOf = (err: unknown): string => (err instanceof Error ? err.message 
 /** The work a candidate belongs to. A candidate is only ever merged into the same conversation, approval and contract. */
 export interface CandidateScope {
   conversationId?: string | null;
+  /** Set only by the explicit, user-authorized revalidation: a candidate that predates lineage may be adopted by that action alone. */
+  adoptLegacy?: boolean;
+  /** The exact retained candidate the caller loaded; staging refuses when the ledger now holds another one. */
+  expectedCandidateId?: string;
+  /** The server revision the candidate was generated against (captured before generation). */
+  baseRevision?: string;
   operationId?: string;
   approvalRevision?: number;
   contractDigest?: string;
@@ -34,6 +40,9 @@ export function scopeMismatch(record: api.RetainedCandidate, scope: CandidateSco
   if (differs(record.conversation_id, scope.conversationId)) return "another conversation";
   if (differs(record.approval_revision, scope.approvalRevision)) return "another approval revision";
   if (differs(record.contract_digest, scope.contractDigest)) return "another approved contract";
+  // A legacy candidate without lineage is not silently adopted by work that has lineage.
+  if (!record.conversation_id && !record.contract_digest && (scope.conversationId || scope.contractDigest) && !scope.adoptLegacy) return "no recorded lineage (it predates identity binding)";
+  if (differs(record.catalog_version, scope.catalogVersion)) return "another catalog version";
   return null;
 }
 

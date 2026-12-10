@@ -44,7 +44,8 @@ export function installCandidateServerFake(): CandidateServerFake {
       if (!input.includes("/assistant-candidate")) return Promise.resolve(problem(404, "not_found", "not found"));
       if (method === "PUT") {
         const body = JSON.parse(String(init?.body)) as { status: "rejected" | "staged"; payload: string; diagnostics: string[]; expected_base_revision?: string; conversation_id?: string; approval_revision?: number; contract_digest?: string; operation_id?: string };
-        if (body.expected_base_revision && body.expected_base_revision !== revision) return Promise.resolve(problem(409, "stale_revision", "The saved project changed after this candidate was staged."));
+        if (!body.expected_base_revision) return Promise.resolve(problem(422, "invalid_revision", "expected_base_revision is required"));
+        if (body.expected_base_revision !== revision) return Promise.resolve(problem(409, "stale_revision", "The saved project changed after this candidate was staged."));
         const identity = { conversation_id: body.conversation_id, approval_revision: body.approval_revision, contract_digest: body.contract_digest, operation_id: body.operation_id };
         const digest = `digest-${body.payload.length}-${body.payload.slice(0, 24)}`;
         if (stored && stored.digest === digest) {

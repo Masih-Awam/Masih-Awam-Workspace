@@ -1,7 +1,7 @@
 import type { ScreenElement, TestSuiteElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import type { Spec } from "@/domain/assistant";
-import type { CandidateScope } from "./assistant-candidate";
+import { serverRevisionOf, type CandidateScope } from "./assistant-candidate";
 
 /**
  * Reconciles the saved project against the approved contract's required scope. A project that merely passes its own
@@ -20,10 +20,11 @@ export function approvedRoutesOf(spec: Spec | null): string[] {
     .map((r) => normRoute(r.route));
 }
 
-/** Names of the actions the approved contract requires on its required routes (deduplicated, in contract order). */
-export function approvedActionsOf(spec: Spec | null): string[] {
+/** Names of the actions the approved contract requires on its required routes (deduplicated, in contract order), optionally only for some routes. */
+export function approvedActionsOf(spec: Spec | null, onlyRoutes?: readonly string[]): string[] {
+  const only = onlyRoutes ? new Set(onlyRoutes.map(normRoute)) : null;
   const names = (spec?.harness?.contract?.routes ?? [])
-    .filter((r) => r.required !== false)
+    .filter((r) => r.required !== false && (!only || only.has(normRoute(r.route))))
     .flatMap((r) => r.requiredActions ?? [])
     .map((n) => n.trim())
     .filter(Boolean);
@@ -66,11 +67,23 @@ export function approvedActionScopeIssues(project: Project, approvedActions: str
   return issues;
 }
 
+/** The server revision of the project when the operation began: what every candidate of that operation was generated against. */
+const generationBase = new Map<string, string>();
+
+/** Captures the base revision BEFORE generation starts. When it cannot be read nothing is assumed: staging will refuse. */
+export async function captureGenerationBase(projectId: string): Promise<void> {
+  const r = await serverRevisionOf(projectId);
+  if ("revision" in r) generationBase.set(projectId, r.revision);
+  else generationBase.delete(projectId);
+}
+
 /** The identity of the approved work a candidate belongs to: a candidate is only merged into the same conversation, approval and contract. */
-export function candidateScopeOf(spec: Spec | null, conversationId: string | null): CandidateScope {
+export function candidateScopeOf(spec: Spec | null, conversationId: string | null, projectId?: string): CandidateScope {
   const h = spec?.harness;
+  const base = projectId ? generationBase.get(projectId) : undefined;
   return {
     conversationId,
+    ...(base ? { baseRevision: base } : {}),
     ...(h?.contract?.approvalRevision ? { approvalRevision: h.contract.approvalRevision } : {}),
     ...(h?.contractDigest ? { contractDigest: h.contractDigest } : {}),
     ...(h?.catalogVersion ? { catalogVersion: h.catalogVersion } : {}),

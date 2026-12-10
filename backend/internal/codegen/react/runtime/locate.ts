@@ -11,8 +11,11 @@ export interface Located {
 
 /** The screen an address stands for. Static parts beat parameters; a parameter is checked against its input's type. */
 export function locate(model: Model, path: string): Located {
+  // No address at all is the app's entry: the "/" screen, or the first screen. Any other address that matches nothing is not found,
+  // never a different screen.
+  if (path === "") return { screen: model.screens.find((screen) => screen.route === "/") ?? model.screens[0], params: {}, problem: null };
   const hit = matchRoute(model.screens.map((screen) => screen.route), path);
-  if (!hit) return { screen: model.screens[0], params: {}, problem: null };
+  if (!hit) return { screen: undefined, params: {}, problem: `No screen has the address ${path}.` };
   const screen = model.screens.find((entry) => entry.route === hit.route);
   const params: Record<string, unknown> = {};
   for (const [name, text] of Object.entries(hit.params)) {

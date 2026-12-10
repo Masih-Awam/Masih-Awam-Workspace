@@ -13,7 +13,7 @@ describe("restoring the Studio's explicit-action state from the durable candidat
   });
 
   it("restores the blocking diagnostics of a rejected candidate after a reload (state lives on the server)", async () => {
-    expect(await retainRejectedCandidate("p1", { screens: [] } as never, ['action OpenSession step 2: navigate to "CountDetail" has no input "Id".'])).toBeNull();
+    expect(await retainRejectedCandidate("p1", { screens: [] } as never, ['action OpenSession step 2: navigate to "CountDetail" has no input "Id".'], undefined, undefined, "rev-1")).toBeNull();
     expect(await restoreLedgerState("p1")).toEqual({
       blockedIssues: ['action OpenSession step 2: navigate to "CountDetail" has no input "Id".'],
       candidateStale: false,
@@ -21,7 +21,7 @@ describe("restoring the Studio's explicit-action state from the durable candidat
   });
 
   it("reports a stale candidate for explicit discard instead of offering a fix against another revision", async () => {
-    await retainRejectedCandidate("p1", { screens: [] } as never, ["x"]);
+    await retainRejectedCandidate("p1", { screens: [] } as never, ["x"], undefined, undefined, "rev-1");
     ledger.moveRevision("rev-2");
     expect(await restoreLedgerState("p1")).toEqual({ blockedIssues: [], candidateStale: true });
     expect(await discardRetainedCandidate("p1")).toBeNull();
@@ -67,5 +67,11 @@ describe("candidate identity, concurrency and exact resolution", () => {
     expect(newer?.id).not.toBe(merged.ref.id);
     expect(await discardExactCandidate("p1", merged.ref)).toBeNull(); // the older id is gone; resolving it is a no-op
     expect(ledger.candidate()?.id).toBe(newer?.id);
+  });
+
+  it("does not silently adopt a candidate that predates lineage, except through the explicit revalidation", async () => {
+    await retainRejectedCandidate("p1", { screens: [] } as never, ["x"], undefined, undefined, "rev-1");
+    expect((await loadRetainedModel("p1", scopeA)).kind).toBe("unrelated");
+    expect((await loadRetainedModel("p1", { ...scopeA, adoptLegacy: true })).kind).toBe("model");
   });
 });

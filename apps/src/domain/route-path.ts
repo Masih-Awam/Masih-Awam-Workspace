@@ -89,21 +89,41 @@ export function routesCollide(a: string, b: string): boolean {
 
 /** How a param's input type is written and read in an address. Null when the type cannot be carried. */
 export function routeValueProblem(dataType: string, text: string): string | null {
+  if (text === "") return "is empty";
   switch (dataType) {
-    case "integer":
-    case "longInteger":
-      return /^-?\d+$/.test(text) ? null : "is not a whole number";
+    case "integer": {
+      if (!/^-?\d+$/.test(text)) return "is not a whole number";
+      const n = Number(text);
+      return Number.isInteger(n) && Math.abs(n) <= 2147483647 ? null : "is outside the supported integer range";
+    }
+    case "longInteger": {
+      if (!/^-?\d+$/.test(text)) return "is not a whole number";
+      return Number.isSafeInteger(Number(text)) ? null : "is outside the range a long integer can carry exactly";
+    }
     case "decimal":
     case "currency":
-      return /^-?\d+(\.\d+)?$/.test(text) ? null : "is not a number";
+      return /^-?\d+(\.\d+)?$/.test(text) && Number.isFinite(Number(text)) ? null : "is not a number";
     case "boolean":
       return text === "true" || text === "false" ? null : 'is not "true" or "false"';
-    case "date":
-      return /^\d{4}-\d{2}-\d{2}$/.test(text) ? null : "is not a date (YYYY-MM-DD)";
+    case "date": {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+      if (!m) return "is not a date (YYYY-MM-DD)";
+      const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+      return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]) ? null : "is not a real calendar date";
+    }
+    case "time":
+      return /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(text) ? null : "is not a time (HH:MM or HH:MM:SS)";
+    case "dateTime":
+      return /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/.test(text) && !Number.isNaN(Date.parse(text)) ? null : "is not a date and time (ISO 8601)";
     case "email":
-      return /^[^@\s]+@[^@\s]+$/.test(text) ? null : "is not an email address";
+      return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(text) && text.length <= 254 ? null : "is not an email address";
+    case "phoneNumber":
+      return /^\+?[0-9][0-9 ()-]{2,30}$/.test(text) ? null : "is not a phone number";
+    case "identifier":
+    case "text":
+      return text.length <= 512 ? null : "is too long";
     default:
-      return text === "" ? "is empty" : null;
+      return `has a type (${dataType}) an address cannot carry`;
   }
 }
 
@@ -114,7 +134,7 @@ export function decodeRouteValue(dataType: string, text: string): unknown {
     case "longInteger":
     case "decimal":
     case "currency":
-      return Number(text);
+      return Number(text); // routeValueProblem has already refused anything a Number cannot carry exactly
     case "boolean":
       return text === "true";
     default:

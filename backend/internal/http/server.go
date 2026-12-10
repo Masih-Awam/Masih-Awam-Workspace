@@ -82,6 +82,25 @@ type server struct {
 	// publishLocks serializes concurrent 1-Click Publish / migration runs per project.
 	publishMu    sync.Mutex
 	publishLocks map[string]*sync.Mutex
+	// revisionMu serializes a project save with the staging of a candidate against that project, so a candidate is
+	// bound to the revision it was checked against and a save cannot slip between the check and the write.
+	revisionMu    sync.Mutex
+	revisionLocks map[string]*sync.Mutex
+}
+
+func (s *server) lockProjectRevision(projectID string) func() {
+	s.revisionMu.Lock()
+	if s.revisionLocks == nil {
+		s.revisionLocks = make(map[string]*sync.Mutex)
+	}
+	l, ok := s.revisionLocks[projectID]
+	if !ok {
+		l = &sync.Mutex{}
+		s.revisionLocks[projectID] = l
+	}
+	s.revisionMu.Unlock()
+	l.Lock()
+	return l.Unlock
 }
 
 func (s *server) lockProjectPublish(projectID string) func() {
