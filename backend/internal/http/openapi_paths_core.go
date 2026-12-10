@@ -365,13 +365,14 @@ func openapiPathsCore() map[string]any {
 			"parameters": []oaMap{
 				{"name": "project", "in": "query", "required": false, "description": "Only documents from this project.", "schema": oaMap{"type": "string"}},
 				{"name": "kind", "in": "query", "required": false, "description": "Only this kind.", "schema": oaMap{"type": "string", "enum": []string{"research", "plan"}}},
+				{"name": "conversation", "in": "query", "required": false, "description": "Only documents from this assistant conversation.", "schema": oaMap{"type": "string"}},
 			},
 			"responses": oaMap{"200": oaMap{"description": "The documents.", "content": oaJSON(oaArrayRef("DocumentSummary"))}},
 		},
 		"put": oaMap{
 			"tags":        []string{"Documents"},
 			"summary":     "Save a document",
-			"description": "Keeps a document the assistant delivered. The same conversation, kind and name replaces the earlier one. Refused with 409 once the library holds 200 documents.",
+			"description": "Keeps a document the assistant delivered. The same conversation, message, kind and name replaces the earlier one; another message keeps its own. Refused with 409 once the library holds 200 documents.",
 			"security":    sec,
 			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("DocumentInput"))},
 			"responses": oaMap{

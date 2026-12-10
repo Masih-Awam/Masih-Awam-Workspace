@@ -51,17 +51,17 @@ func TestDocumentsAreSavedListedReadAndDeletedPerAccount(t *testing.T) {
 		}
 	}
 
-	all, err := repo.ListDocuments(ctx, "a1", "", "", 0)
+	all, err := repo.ListDocuments(ctx, "a1", domain.DocumentFilter{}, 0)
 	if err != nil || len(all) != 3 {
 		t.Fatalf("list: %d %v, want the 3 documents of a1 only", len(all), err)
 	}
 	if all[0].Size == 0 || all[0].Title == "" {
 		t.Fatalf("a summary carries size and title: %+v", all[0])
 	}
-	if byProject, _ := repo.ListDocuments(ctx, "a1", "p1", "", 0); len(byProject) != 2 {
+	if byProject, _ := repo.ListDocuments(ctx, "a1", domain.DocumentFilter{ProjectID: "p1"}, 0); len(byProject) != 2 {
 		t.Fatalf("by project: %d, want 2", len(byProject))
 	}
-	if byKind, _ := repo.ListDocuments(ctx, "a1", "", domain.DocumentPlan, 0); len(byKind) != 1 || byKind[0].Name != "plan.md" {
+	if byKind, _ := repo.ListDocuments(ctx, "a1", domain.DocumentFilter{Kind: domain.DocumentPlan}, 0); len(byKind) != 1 || byKind[0].Name != "plan.md" {
 		t.Fatalf("by kind: %+v", byKind)
 	}
 
@@ -86,7 +86,7 @@ func TestDocumentsAreSavedListedReadAndDeletedPerAccount(t *testing.T) {
 	if err := repo.DeleteDocument(ctx, "a1", got.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("delete twice: %v, want not found", err)
 	}
-	if left, _ := repo.ListDocuments(ctx, "a1", "", "", 0); len(left) != 2 {
+	if left, _ := repo.ListDocuments(ctx, "a1", domain.DocumentFilter{}, 0); len(left) != 2 {
 		t.Fatalf("a1 keeps %d, want 2", len(left))
 	}
 }
@@ -109,7 +109,7 @@ func TestSavingTheSameDocumentAgainReplacesItInPlace(t *testing.T) {
 	if second.ID != first.ID {
 		t.Fatalf("a replaced document keeps its id: %s vs %s", second.ID, first.ID)
 	}
-	list, _ := repo.ListDocuments(ctx, "a1", "", "", 0)
+	list, _ := repo.ListDocuments(ctx, "a1", domain.DocumentFilter{}, 0)
 	if len(list) != 1 {
 		t.Fatalf("one document, got %d", len(list))
 	}
@@ -124,8 +124,17 @@ func TestSavingTheSameDocumentAgainReplacesItInPlace(t *testing.T) {
 	if _, err := repo.SaveDocument(ctx, doc("a1", "c2", domain.DocumentResearch, "research.md", "p1")); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ := repo.ListDocuments(ctx, "a1", "", "", 0); len(list) != 2 {
-		t.Fatalf("two conversations, two documents: %d", len(list))
+	// The same conversation but another message (a new research after the first): the earlier one stays, as history.
+	later := doc("a1", "c1", domain.DocumentResearch, "research.md", "p1")
+	later.ID, later.MessageID = "later", "m2"
+	if _, err := repo.SaveDocument(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := repo.ListDocuments(ctx, "a1", domain.DocumentFilter{}, 0); len(list) != 3 {
+		t.Fatalf("two conversations and a second message, three documents: %d", len(list))
+	}
+	if inC1, _ := repo.ListDocuments(ctx, "a1", domain.DocumentFilter{ConversationID: "c1"}, 0); len(inC1) != 2 {
+		t.Fatalf("by conversation: %d, want 2", len(inC1))
 	}
 }
 
@@ -146,7 +155,7 @@ func TestTheLibraryRefusesToDropSomethingSilentlyWhenFull(t *testing.T) {
 	if _, err := repo.SaveDocument(ctx, doc("a2", "c0", domain.DocumentResearch, "research.md", "p1")); err != nil {
 		t.Fatalf("other account: %v", err)
 	}
-	if list, _ := repo.ListDocuments(ctx, "a1", "", "", 0); len(list) != domain.MaxDocumentsPerAccount {
+	if list, _ := repo.ListDocuments(ctx, "a1", domain.DocumentFilter{}, 0); len(list) != domain.MaxDocumentsPerAccount {
 		t.Fatalf("a1 keeps %d, want %d", len(list), domain.MaxDocumentsPerAccount)
 	}
 }

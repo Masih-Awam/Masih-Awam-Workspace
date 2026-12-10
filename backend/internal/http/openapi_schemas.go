@@ -195,7 +195,7 @@ func openapiSchemas() map[string]any {
 			"type":     "object",
 			"required": []string{"id", "kind", "name", "title", "mime_type", "size", "created_at", "updated_at"},
 			"properties": oaMap{
-				"id": str, "project_id": str, "conversation_id": str,
+				"id": str, "project_id": str, "conversation_id": str, "message_id": str,
 				"kind":      oaMap{"type": "string", "enum": []string{"research", "plan"}},
 				"name":      oaMap{"type": "string", "description": "The file name, for example `research.md`."},
 				"title":     str,
@@ -208,7 +208,7 @@ func openapiSchemas() map[string]any {
 			"type":     "object",
 			"required": []string{"id", "kind", "name", "title", "mime_type", "size", "created_at", "updated_at", "content"},
 			"properties": oaMap{
-				"id": str, "project_id": str, "conversation_id": str,
+				"id": str, "project_id": str, "conversation_id": str, "message_id": str,
 				"kind":      oaMap{"type": "string", "enum": []string{"research", "plan"}},
 				"name":      str,
 				"title":     str,
@@ -231,6 +231,7 @@ func openapiSchemas() map[string]any {
 				"data":            oaMap{"type": "string", "description": "Optional JSON text, at most 256 KiB."},
 				"project_id":      str,
 				"conversation_id": str,
+				"message_id":      oaMap{"type": "string", "description": "The assistant message that announced the document; each message keeps its own copy."},
 			},
 		},
 		"QueryHistoryItem": oaMap{

@@ -19,7 +19,7 @@ import (
 // machine. Every method is scoped to one account.
 type DocumentStore interface {
 	SaveDocument(ctx context.Context, d *domain.Document) (*domain.Document, error)
-	ListDocuments(ctx context.Context, accountID, projectID, kind string, limit int) ([]domain.DocumentSummary, error)
+	ListDocuments(ctx context.Context, accountID string, filter domain.DocumentFilter, limit int) ([]domain.DocumentSummary, error)
 	DocumentByID(ctx context.Context, accountID, id string) (*domain.Document, error)
 	DeleteDocument(ctx context.Context, accountID, id string) error
 }
@@ -40,11 +40,13 @@ const (
 type documentBody struct {
 	ProjectID      string `json:"project_id"`
 	ConversationID string `json:"conversation_id"`
-	Kind           string `json:"kind"`
-	Name           string `json:"name"`
-	Title          string `json:"title"`
-	MimeType       string `json:"mime_type"`
-	Content        string `json:"content"`
+	// MessageID is the assistant message that announced the document.
+	MessageID string `json:"message_id"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Title     string `json:"title"`
+	MimeType  string `json:"mime_type"`
+	Content   string `json:"content"`
 	// Data is the structured form of the document, as JSON text. Optional.
 	Data string `json:"data"`
 }
@@ -53,6 +55,7 @@ type documentSummaryDTO struct {
 	ID             string `json:"id"`
 	ProjectID      string `json:"project_id,omitempty"`
 	ConversationID string `json:"conversation_id,omitempty"`
+	MessageID      string `json:"message_id,omitempty"`
 	Kind           string `json:"kind"`
 	Name           string `json:"name"`
 	Title          string `json:"title"`
@@ -73,7 +76,7 @@ func timeText(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 func toDocumentDTO(d *domain.Document) documentDTO {
 	return documentDTO{
 		documentSummaryDTO: documentSummaryDTO{
-			ID: d.ID, ProjectID: d.ProjectID, ConversationID: d.ConversationID, Kind: d.Kind, Name: d.Name, Title: d.Title,
+			ID: d.ID, ProjectID: d.ProjectID, ConversationID: d.ConversationID, MessageID: d.MessageID, Kind: d.Kind, Name: d.Name, Title: d.Title,
 			MimeType: d.MimeType, Size: utf8.RuneCountInString(d.Content), CreatedAt: timeText(d.CreatedAt), UpdatedAt: timeText(d.UpdatedAt),
 		},
 		Content: d.Content,
@@ -139,6 +142,9 @@ func (s *server) putDocument(c *fiber.Ctx) error {
 	if !documentConvPattern.MatchString(body.ConversationID) {
 		return writeProblem(c, fiber.StatusUnprocessableEntity, "invalid_conversation", "conversation_id is not valid.")
 	}
+	if !documentConvPattern.MatchString(body.MessageID) {
+		return writeProblem(c, fiber.StatusUnprocessableEntity, "invalid_message", "message_id is not valid.")
+	}
 	if body.MimeType != "text/markdown" {
 		return writeProblem(c, fiber.StatusUnprocessableEntity, "invalid_mime_type", "mime_type must be 'text/markdown'.")
 	}
@@ -165,6 +171,7 @@ func (s *server) putDocument(c *fiber.Ctx) error {
 		ID:             uuid.NewString(),
 		AccountID:      user.ID,
 		ConversationID: body.ConversationID,
+		MessageID:      body.MessageID,
 		Kind:           body.Kind,
 		Name:           body.Name,
 		ProjectID:      body.ProjectID,
@@ -196,14 +203,18 @@ func (s *server) listDocuments(c *fiber.Ctx) error {
 	if kind != "" && !validDocumentKind(kind) {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "kind must be 'research' or 'plan'.")
 	}
-	items, err := s.opt.Documents.ListDocuments(c.UserContext(), user.ID, project, kind, 0)
+	conversation := c.Query("conversation")
+	if !documentConvPattern.MatchString(conversation) {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "The conversation id is not valid.")
+	}
+	items, err := s.opt.Documents.ListDocuments(c.UserContext(), user.ID, domain.DocumentFilter{ProjectID: project, ConversationID: conversation, Kind: kind}, 0)
 	if err != nil {
 		return err
 	}
 	out := make([]documentSummaryDTO, 0, len(items))
 	for _, d := range items {
 		out = append(out, documentSummaryDTO{
-			ID: d.ID, ProjectID: d.ProjectID, ConversationID: d.ConversationID, Kind: d.Kind, Name: d.Name, Title: d.Title,
+			ID: d.ID, ProjectID: d.ProjectID, ConversationID: d.ConversationID, MessageID: d.MessageID, Kind: d.Kind, Name: d.Name, Title: d.Title,
 			MimeType: d.MimeType, Size: d.Size, CreatedAt: timeText(d.CreatedAt), UpdatedAt: timeText(d.UpdatedAt),
 		})
 	}

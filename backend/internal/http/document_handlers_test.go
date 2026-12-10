@@ -27,7 +27,7 @@ func docCall(e *env, method, path, body string) (int, map[string]any, string) {
 }
 
 func docBody(extra string) string {
-	return `{"kind":"research","name":"research.md","mime_type":"text/markdown","content":"# Research: Shop\n\n1. A finding. [1]","conversation_id":"conv-1","project_id":"fe-docs"` + extra + `}`
+	return `{"kind":"research","name":"research.md","mime_type":"text/markdown","content":"# Research: Shop\n\n1. A finding. [1]","conversation_id":"conv-1","message_id":"msg-1","project_id":"fe-docs"` + extra + `}`
 }
 
 func TestDocumentRoutesRequireSessionAndSameOrigin(t *testing.T) {
@@ -75,7 +75,7 @@ func TestDocumentIsSavedListedReadReplacedAndDeleted(t *testing.T) {
 		t.Fatalf("read: %d %v", st, got)
 	}
 
-	// The same conversation, kind and name again is the same document, replaced.
+	// The same message, kind and name again is the same document, replaced.
 	st, again, _ := docCall(e, "PUT", "/api/v1/documents", strings.Replace(docBody(""), "A finding.", "A newer finding.", 1))
 	if st != 200 || again["id"] != id || !strings.Contains(again["content"].(string), "newer") {
 		t.Fatalf("replace: %d %v", st, again)
@@ -84,11 +84,17 @@ func TestDocumentIsSavedListedReadReplacedAndDeleted(t *testing.T) {
 		t.Fatalf("still one document: %s", raw)
 	}
 
+	// A research in a later message of the same conversation is kept beside it: that is the history.
+	later := strings.Replace(docBody(""), "msg-1", "msg-2", 1)
+	if st, resp, _ := docCall(e, "PUT", "/api/v1/documents", later); st != 200 || resp["id"] == id || resp["message_id"] != "msg-2" {
+		t.Fatalf("a later message keeps its own: %d %v", st, resp)
+	}
+
 	// Filters.
 	for _, c := range []struct {
 		query string
 		want  int
-	}{{"?project=fe-docs", 1}, {"?project=other", 0}, {"?kind=research", 1}, {"?kind=plan", 0}} {
+	}{{"?project=fe-docs", 2}, {"?project=other", 0}, {"?kind=research", 2}, {"?kind=plan", 0}, {"?conversation=conv-1", 2}, {"?conversation=conv-9", 0}} {
 		_, _, raw := docCall(e, "GET", "/api/v1/documents"+c.query, "")
 		if n := strings.Count(raw, `"id"`); n != c.want {
 			t.Errorf("list %s: %d documents, want %d (%s)", c.query, n, c.want, raw)
@@ -96,6 +102,9 @@ func TestDocumentIsSavedListedReadReplacedAndDeleted(t *testing.T) {
 	}
 	if st, _, _ := docCall(e, "GET", "/api/v1/documents?kind=nonsense", ""); st != 400 {
 		t.Errorf("bad kind filter: %d, want 400", st)
+	}
+	if st, _, _ := docCall(e, "GET", "/api/v1/documents?conversation=a%20b", ""); st != 400 {
+		t.Errorf("bad conversation filter: %d, want 400", st)
 	}
 
 	if st, _, _ := docCall(e, "DELETE", "/api/v1/documents/"+id, ""); st != 204 {
@@ -144,6 +153,7 @@ func TestDocumentIsValidatedAndStoredAsInertText(t *testing.T) {
 		{"oversize content", strings.Replace(docBody(""), `1. A finding. [1]`, strings.Repeat("x", domain.MaxDocumentContentBytes+1), 1), "invalid_content"},
 		{"data that is not JSON", docBody(`,"data":"not json"`), "invalid_data"},
 		{"bad conversation", strings.Replace(docBody(""), `conv-1`, `conv 1; drop`, 1), "invalid_conversation"},
+		{"bad message id", strings.Replace(docBody(""), `msg-1`, `msg 1; drop`, 1), "invalid_message"},
 		{"bad project id", strings.Replace(docBody(""), `fe-docs`, `../etc`, 1), "invalid_project"},
 		{"no such project", strings.Replace(docBody(""), `fe-docs`, `nothere`, 1), "unknown_project"},
 	}

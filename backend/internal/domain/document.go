@@ -21,6 +21,13 @@ const (
 	MaxDocumentsPerAccount = 200
 )
 
+// DocumentFilter narrows a list. An empty field matches anything.
+type DocumentFilter struct {
+	ProjectID      string
+	ConversationID string
+	Kind           string
+}
+
 // ErrLibraryFull means the account already keeps MaxDocumentsPerAccount documents.
 var ErrLibraryFull = errors.New("the document library is full")
 
@@ -29,11 +36,14 @@ var ErrLibraryFull = errors.New("the document library is full")
 // of a project's generated code, and only they can read or delete it.
 type Document struct {
 	ID string `gorm:"primaryKey;size:64"`
-	// Identity: the same account, conversation, kind and name is the same document, so saving it again replaces it.
+	// Identity: the same account, conversation, message, kind and name is the same document, so saving it again
+	// replaces it. Each message the assistant announces a document in keeps its own, so earlier research stays.
 	AccountID      string `gorm:"index:idx_document_account,priority:1;index:idx_document_identity,unique,priority:1;size:64;not null"`
-	ConversationID string `gorm:"index:idx_document_identity,unique,priority:2;size:64"`
-	Kind           string `gorm:"index:idx_document_identity,unique,priority:3;size:16;not null"`
-	Name           string `gorm:"index:idx_document_identity,unique,priority:4;size:120;not null"`
+	ConversationID string `gorm:"index:idx_document_identity,unique,priority:2;index;size:64"`
+	// MessageID is the assistant message that announced the document, so the chat can offer to open it again.
+	MessageID string `gorm:"index:idx_document_identity,unique,priority:3;size:64"`
+	Kind      string `gorm:"index:idx_document_identity,unique,priority:4;size:16;not null"`
+	Name      string `gorm:"index:idx_document_identity,unique,priority:5;size:120;not null"`
 	// ProjectID is the project the assistant was working in. The document stays when the project is deleted.
 	ProjectID string `gorm:"index;size:64"`
 	Title     string `gorm:"size:200;not null"`
@@ -50,6 +60,7 @@ type Document struct {
 type DocumentSummary struct {
 	ID             string
 	ConversationID string
+	MessageID      string
 	Kind           string
 	Name           string
 	ProjectID      string

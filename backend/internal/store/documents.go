@@ -16,7 +16,7 @@ func (r *Repo) SaveDocument(ctx context.Context, d *domain.Document) (*domain.Do
 	err := r.q(ctx).Transaction(func(tx *gorm.DB) error {
 		var existing domain.Document
 		found := tx.
-			Where("account_id = ? AND conversation_id = ? AND kind = ? AND name = ?", d.AccountID, d.ConversationID, d.Kind, d.Name).
+			Where("account_id = ? AND conversation_id = ? AND message_id = ? AND kind = ? AND name = ?", d.AccountID, d.ConversationID, d.MessageID, d.Kind, d.Name).
 			Limit(1).Find(&existing)
 		if found.Error != nil {
 			return found.Error
@@ -53,20 +53,22 @@ func (r *Repo) SaveDocument(ctx context.Context, d *domain.Document) (*domain.Do
 	return &saved, nil
 }
 
-// ListDocuments returns the account's documents, most recently written first, without their text. An empty projectID
-// or kind matches any.
-func (r *Repo) ListDocuments(ctx context.Context, accountID, projectID, kind string, limit int) ([]domain.DocumentSummary, error) {
+// ListDocuments returns the account's documents, most recently written first, without their text.
+func (r *Repo) ListDocuments(ctx context.Context, accountID string, filter domain.DocumentFilter, limit int) ([]domain.DocumentSummary, error) {
 	if limit <= 0 || limit > domain.MaxDocumentsPerAccount {
 		limit = domain.MaxDocumentsPerAccount
 	}
 	q := r.q(ctx).Model(&domain.Document{}).
-		Select("id, conversation_id, kind, name, project_id, title, mime_type, LENGTH(content) AS size, created_at, updated_at").
+		Select("id, conversation_id, message_id, kind, name, project_id, title, mime_type, LENGTH(content) AS size, created_at, updated_at").
 		Where("account_id = ?", accountID)
-	if projectID != "" {
-		q = q.Where("project_id = ?", projectID)
+	if filter.ProjectID != "" {
+		q = q.Where("project_id = ?", filter.ProjectID)
 	}
-	if kind != "" {
-		q = q.Where("kind = ?", kind)
+	if filter.ConversationID != "" {
+		q = q.Where("conversation_id = ?", filter.ConversationID)
+	}
+	if filter.Kind != "" {
+		q = q.Where("kind = ?", filter.Kind)
 	}
 	var out []domain.DocumentSummary
 	err := q.Order("updated_at DESC, id").Limit(limit).Scan(&out).Error
