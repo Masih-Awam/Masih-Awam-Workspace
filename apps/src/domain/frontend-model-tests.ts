@@ -11,7 +11,7 @@ import type {
   TestLayer,
   TestSuiteElement,
 } from "./model";
-import { methodologyForLayer } from "./testing";
+import { expectedText, GENERATED_ASSERTION_KINDS, methodologyForLayer } from "./testing";
 import { identifier, nameKey, type TestSuiteSpec } from "./frontend-model-types";
 
 /** Compiles declarative `testSuites` from an AI `<model>` into `TestSuiteElement`s, replacing matching suites by `(layer, targetId)` or name. */
@@ -67,10 +67,20 @@ export function compileTestSuitesSpec(
       problems.push(`testSuite ${spec.name}: must define at least one test case with meaningful assertions.`);
     }
 
-    const prev =
-      existingSuites.find((s) => s.layer === layer && s.targetId === targetEl!.id) ??
-      existingSuites.find((s) => nameKey(s.name) === nameKey(spec.name));
-    if (prev) replacedIds.add(prev.id);
+    // A target has one suite: every older suite for it is replaced, so a stale duplicate can never outlive the fix that supersedes it.
+    // Only when none targets it does the name decide what is replaced.
+    const sameTarget = existingSuites.filter((s) => s.layer === layer && s.targetId === targetEl!.id);
+    const superseded = sameTarget.length > 0 ? sameTarget : existingSuites.filter((s) => nameKey(s.name) === nameKey(spec.name));
+    const prev = superseded[0];
+    for (const old of superseded) replacedIds.add(old.id);
+
+    for (const tc of spec.cases ?? []) {
+      for (const a of tc.assertions ?? []) {
+        if (!GENERATED_ASSERTION_KINDS.has(a.kind)) {
+          problems.push(`testSuite ${spec.name} case ${tc.name}: assertion kind "${a.kind}" does not run in the generated Node tests (only succeeded, outputField and errorContains do).`);
+        }
+      }
+    }
 
     const cases: TestCase[] = (spec.cases ?? []).map((tc) => {
       const assertions: TestAssertion[] =
@@ -80,7 +90,7 @@ export function compileTestSuitesSpec(
               kind: a.kind,
               ...(a.target ? { target: a.target } : {}),
               operator: a.operator ?? "eq",
-              expected: a.expected ?? (a.kind === "succeeded" ? "true" : ""),
+              expected: a.expected === undefined ? (a.kind === "succeeded" ? "true" : "") : expectedText(a.expected),
             }))
           : [{ id: createId(), kind: "succeeded", operator: "eq", expected: "true" }];
 
@@ -124,9 +134,13 @@ export function compileTestSuitesSpec(
       };
     });
 
+    const name = identifier(spec.name);
+    // The same suite named twice for one target in a single model is one suite: the last one wins.
+    const repeated = compiledSuites.findIndex((s) => s.layer === layer && s.targetId === targetEl!.id && s.name === name);
+    if (repeated !== -1) compiledSuites.splice(repeated, 1);
     compiledSuites.push({
       id: prev?.id ?? createId(),
-      name: identifier(spec.name),
+      name,
       kind: "testSuite",
       layer,
       methodology: methodologyForLayer(layer),

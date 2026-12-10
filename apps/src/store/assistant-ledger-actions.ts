@@ -1,8 +1,11 @@
 import { MODEL_ROUTE } from "@/domain/assistant";
+import { nextFixBatch } from "@/domain/diagnostic-batches";
+import { runFixLoop } from "./assistant-fix-loop";
+import { useProjectsStore } from "./projects-store";
 import { discardRetainedCandidate, loadRetainedModel } from "./assistant-candidate";
 import { isFinalBuild } from "./assistant-codegen-gate";
 import { approvedActionsOf, approvedRoutesOf, candidateScopeOf, captureGenerationBase } from "./assistant-scope";
-import { applyGeneratedScreens, buildVerificationOf, collectCodegenIssues, collectProjectIssues, collectTestAndCoverageIssues, toPendingApproval, type AssistantState } from "./assistant-store-helpers";
+import { applyGeneratedScreens, buildVerificationOf, collectCodegenIssues, collectProjectIssues, collectTestStructureIssues, toPendingApproval, type AssistantState } from "./assistant-store-helpers";
 import { createOperationTrace } from "./assistant-trace";
 import { flushStages, noteStage } from "./assistant-trace-events";
 
@@ -10,14 +13,16 @@ type Set = (partial: Partial<AssistantState>) => void;
 type Get = () => AssistantState;
 
 /** Explicit user-authorized operations on a retained candidate or resuming an unfinished build. */
-export function ledgerActions(set: Set, get: Get): Pick<AssistantState, "fixBlockedIssues" | "discardStaleCandidate" | "revalidateRetained" | "resumeBuild"> {
+export function ledgerActions(set: Set, get: Get): Pick<AssistantState, "fixBlockedIssues" | "fixAllDiagnostics" | "discardStaleCandidate" | "revalidateRetained" | "resumeBuild"> {
   return {
     fixBlockedIssues: async () => {
       const issues = get().blockedIssues;
       if (issues.length === 0 || get().sending) return;
       set({ blockedIssues: [] });
-      await get().send("", "fix_validation", issues);
+      const project = useProjectsStore.getState().projects.find((p) => p.id === get().project?.id);
+      await get().send("", "fix_validation", nextFixBatch(issues, project));
     },
+    fixAllDiagnostics: () => runFixLoop(get, set),
     discardStaleCandidate: async () => {
       const projectId = get().project?.id;
       if (!projectId || !get().candidateStale || get().sending) return;
@@ -56,7 +61,7 @@ export function ledgerActions(set: Set, get: Get): Pick<AssistantState, "fixBloc
         }
         // Gates run in order and stop at the first that fails: later gates never run against a candidate already refused.
         let issues = collectProjectIssues(res.projectId, res.problems ?? []);
-        if (issues.length === 0) issues = await collectTestAndCoverageIssues(res.projectId, approvedRoutesOf(spec), approvedActionsOf(spec));
+        if (issues.length === 0) issues = collectTestStructureIssues(res.projectId, approvedRoutesOf(spec), approvedActionsOf(spec));
         if (issues.length === 0) issues = await collectCodegenIssues(res.projectId, buildVerificationOf(get, set));
         noteStage(traceId, { stage: "revalidate", status: issues.length === 0 ? "ok" : "error", ...(issues.length > 0 ? { code: "verification_blocked", detail: issues[0] } : {}) });
         set(issues.length > 0 ? { blockedIssues: issues, error: `Verification blocked: ${issues.length} issue(s). First issue: ${issues[0]} [Trace: ${traceId}]` } : { error: null });
@@ -78,7 +83,7 @@ export function ledgerActions(set: Set, get: Get): Pick<AssistantState, "fixBloc
       set({ sending: true, error: null, blockedIssues: [], activity: "Running final build verification..." });
       try {
         let issues = collectProjectIssues(project.id, []);
-        if (issues.length === 0) issues = await collectTestAndCoverageIssues(project.id, approvedRoutesOf(spec), approvedActionsOf(spec));
+        if (issues.length === 0) issues = collectTestStructureIssues(project.id, approvedRoutesOf(spec), approvedActionsOf(spec));
         if (issues.length === 0) issues = await collectCodegenIssues(project.id, buildVerificationOf(get, set));
         noteStage(traceId, { stage: "verify", status: issues.length === 0 ? "ok" : "error", ...(issues.length > 0 ? { code: "verification_blocked", detail: issues[0] } : {}) });
         set(issues.length > 0 ? { blockedIssues: issues, error: `Verification blocked: ${issues.length} issue(s). First issue: ${issues[0]} [Trace: ${traceId}]` } : { error: null });

@@ -7,7 +7,7 @@ import { tabOfKind } from "@/domain/tree";
 import type { Issue } from "@/domain/validate";
 import { cn } from "@/lib/utils";
 import { useStudioStore, type BottomTab } from "@/store/studio-store";
-import { CodegenPublishPanel } from "./CodegenPublishPanel";
+import { CodegenPublishPanel, type ExternalPublishState } from "./CodegenPublishPanel";
 import { DebuggerPanel } from "./DebuggerPanel";
 import { MigrationsPanel } from "./MigrationsPanel";
 import { TestResultsPanel } from "./TestResultsPanel";
@@ -17,13 +17,25 @@ interface Props {
   issues: readonly Issue[];
   publishLog: readonly string[];
   codegenTrigger?: number;
+  externalPublish?: ExternalPublishState | null;
+  onRetryAppPublish?: () => void;
   onMigrateDb?: () => void;
   onGenerateCode?: () => void;
   /** A full pane of its own (phones): always open, with no collapse button. */
   embedded?: boolean;
 }
 
-export function BottomPanel({ project, issues, publishLog, codegenTrigger = 0, onMigrateDb, onGenerateCode, embedded = false }: Props) {
+export function BottomPanel({
+  project,
+  issues,
+  publishLog,
+  codegenTrigger = 0,
+  externalPublish,
+  onRetryAppPublish,
+  onMigrateDb,
+  onGenerateCode,
+  embedded = false,
+}: Props) {
   const bottomTab = useStudioStore((state) => state.bottomTab);
   const storeOpen = useStudioStore((state) => state.bottomOpen);
   const open = embedded || storeOpen;
@@ -176,6 +188,8 @@ export function BottomPanel({ project, issues, publishLog, codegenTrigger = 0, o
               project={project}
               publishLog={publishLog}
               codegenTrigger={codegenTrigger}
+              externalPublish={externalPublish}
+              onRetryAppPublish={onRetryAppPublish}
               onMigrateDb={onMigrateDb}
             />
           )}

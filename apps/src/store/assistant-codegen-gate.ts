@@ -1,6 +1,7 @@
 import { submitBuildVerification } from "@/adapters/assistant-api";
 import { runCodegenApi, type VerificationBind } from "@/adapters/codegen-api";
 import type { Spec } from "@/domain/assistant";
+import { codegenStepIssues } from "./assistant-codegen-output";
 import { useProjectsStore } from "./projects-store";
 
 /** The parts of Nexus's frontend harness a build verification is bound to. */
@@ -62,9 +63,7 @@ export async function collectCodegenIssues(projectId: string, verification?: Bui
     return [`[Codegen error] ${res.message.slice(0, 380)}`];
   }
   if (!res.artifact.ok) {
-    const raw = res.artifact.steps
-      .filter((step) => !step.ok)
-      .map((step) => `[Codegen error] ${step.name}: ${(step.output ?? "Failed").trim().slice(0, 320)}`);
+    const raw = res.artifact.steps.filter((step) => !step.ok).flatMap((step) => codegenStepIssues(step.name, step.output));
     if (raw.length === 0 && res.artifact.message?.trim()) {
       raw.push(`[Codegen error] ${res.artifact.message.trim().slice(0, 350)}`);
     }

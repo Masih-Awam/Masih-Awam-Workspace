@@ -15,13 +15,13 @@ import {
   type SpecPhase } from "@/domain/assistant";
 import { uploadProjectAsset } from "@/adapters/assets-api";
 import { renderPrototypeBody } from "@/adapters/prototype-render";
-import { computeProjectCoverage } from "@/domain/coverage";
 import { compileFrontendModel } from "@/domain/frontend-model";
 import { fontStylesheetsOf, prototypeStylesOf } from "@/domain/frontend-screens";
 import { composeUiuxHtml } from "@/domain/uiux-shell";
 import { widgetsFromHtml } from "@/domain/html-to-widgets";
 import type { AssetElement, ModelElement, ScreenElement, TestSuiteElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { GENERATED_ASSERTION_KINDS } from "@/domain/testing";
 import { approvedActionScopeIssues, approvedRouteScopeIssues } from "./assistant-scope";
 import { discardExactCandidate, loadRetainedModel, retainRejectedCandidate, serverRevisionOf, type CandidateRef, type CandidateScope } from "./assistant-candidate";
 import { compileBackendModel, type BackendModelSpec } from "@/domain/backend-model";
@@ -31,7 +31,6 @@ import {
   validateAiModelBeforeApply,
   validateUiuxCandidate,
 } from "@/domain/ai-model-guard";
-import { runTestSuite, type TestSuiteResult } from "@/domain/test-runner";
 import { validateProject } from "@/domain/validate";
 import { useProjectsStore } from "@/store/projects-store";
 import { createPendingAssetCollector, extractAndUploadModelAssets } from "@/store/assistant-asset-extract";
@@ -83,86 +82,50 @@ export function buildVerificationOf(get: () => AssistantState, set: (partial: Pa
   };
 }
 
-/** Runs all project Test Suites and enforces 100% pass rate + 100% target/node/branch coverage before completion. */
-export async function collectTestAndCoverageIssues(projectId: string, approvedRoutes: string[] = [], approvedActions: string[] = []): Promise<string[]> {
-  const allProjects = useProjectsStore.getState().projects;
-  const targetProject = allProjects.find((p) => p.id === projectId);
+/**
+ * What a project's tests need before they are worth running: the scope the plan approved, a suite for every target, and in each
+ * suite assertions that check something and can run. Whether the tests pass, and how much of each flow they cover, is decided by
+ * the project's own Node run (`collectCodegenIssues`, with the receipt Nexus checks), never by a second runner here.
+ */
+export function collectTestStructureIssues(projectId: string, approvedRoutes: string[] = [], approvedActions: string[] = []): string[] {
+  const targetProject = useProjectsStore.getState().projects.find((p) => p.id === projectId);
   if (!targetProject || (targetProject.kind !== "frontend" && targetProject.kind !== "backend")) return [];
 
-  const issues: string[] = [];
-  issues.push(...approvedRouteScopeIssues(targetProject, approvedRoutes));
   const suites = targetProject.elements.filter((e): e is TestSuiteElement => e.kind === "testSuite");
-  issues.push(...approvedActionScopeIssues(targetProject, approvedActions, suites));
-  const results: Record<string, TestSuiteResult> = {};
+  const issues = [...approvedRouteScopeIssues(targetProject, approvedRoutes), ...approvedActionScopeIssues(targetProject, approvedActions, suites)];
 
   for (const suite of suites) {
-    const res = await runTestSuite(targetProject, allProjects, suite);
-    results[suite.id] = res;
-    if (res.cases.length === 0) {
+    if (suite.cases.length === 0) {
       issues.push(`[Coverage error] Suite "${suite.name}" has 0 test cases.`);
-    } else if ((res.meaningfulAssertions ?? 0) === 0) {
-      issues.push(`[Coverage error] Suite "${suite.name}" has 0 meaningful assertions (output, state, error, or DOM checks required).`);
+      continue;
     }
-    for (const c of res.cases) {
-      if (c.passed) continue;
-      const failedMsgs = c.assertions
-        .filter((a) => !a.passed)
-        .map((a) => a.message)
-        .join("; ");
-      const detail = failedMsgs || c.outcome.errorMessage || "Failed";
-      issues.push(`[Test error] Suite "${suite.name}" / Case "${c.caseName}": ${detail.slice(0, 260)}`);
+    let meaningful = 0;
+    for (const testCase of suite.cases) {
+      meaningful += testCase.assertions.filter((a) => a.kind !== "succeeded" || a.expected === "false").length + (testCase.steps?.filter((st) => st.action.startsWith("expect")).length ?? 0);
+      for (const assertion of testCase.assertions) {
+        if (GENERATED_ASSERTION_KINDS.has(assertion.kind)) continue;
+        issues.push(`[Coverage error] Suite "${suite.name}" / Case "${testCase.name}": assertion kind "${assertion.kind}" does not run in the generated Node tests (only succeeded, outputField and errorContains do).`);
+      }
     }
+    if (meaningful === 0) issues.push(`[Coverage error] Suite "${suite.name}" has 0 meaningful assertions (output, error, or DOM checks required).`);
   }
 
-  const report = computeProjectCoverage(targetProject, results);
-  if (report.targets.total > 0 && !report.targets.exactPass) {
-    const suiteKeys = new Set(suites.map((s) => `${s.layer}:${s.targetId}:${s.operationId ?? ""}`));
-    const missingTargets: string[] = [];
-    for (const el of targetProject.elements) {
-      if (el.kind === "screen" && !suiteKeys.has(`interface:${el.id}:`)) {
-        missingTargets.push(`screen "${el.name}" (layer: interface)`);
-      } else if (
-        (el.kind === "serverAction" || el.kind === "workflow" || el.kind === "clientAction") &&
-        !suiteKeys.has(`logic:${el.id}:`)
-      ) {
-        missingTargets.push(`${el.kind} "${el.name}" (layer: logic)`);
-      } else if (
-        (el.kind === "repositoryAction" || el.kind === "externalService") &&
-        !suiteKeys.has(`repository:${el.id}:`)
-      ) {
-        missingTargets.push(`${el.kind} "${el.name}" (layer: repository)`);
-      } else if (el.kind === "exposedService") {
-        for (const op of el.operations) {
-          if (!suiteKeys.has(`handlers:${el.id}:${op.id}`)) {
-            missingTargets.push(`${el.name}.${op.httpMethod} ${op.route} (layer: handlers)`);
-          }
-        }
-      } else if (el.kind === "timer" && !suiteKeys.has(`handlers:${el.id}:`)) {
-        missingTargets.push(`timer "${el.name}" (layer: handlers)`);
-      }
+  const suiteKeys = new Set(suites.map((s) => `${s.layer}:${s.targetId}:${s.operationId ?? ""}`));
+  const missingTargets: string[] = [];
+  for (const el of targetProject.elements) {
+    if (el.kind === "screen" && !suiteKeys.has(`interface:${el.id}:`)) {
+      missingTargets.push(`screen "${el.name}" (layer: interface)`);
+    } else if ((el.kind === "serverAction" || el.kind === "workflow" || el.kind === "clientAction") && !suiteKeys.has(`logic:${el.id}:`)) {
+      missingTargets.push(`${el.kind} "${el.name}" (layer: logic)`);
+    } else if ((el.kind === "repositoryAction" || el.kind === "externalService") && !suiteKeys.has(`repository:${el.id}:`)) {
+      missingTargets.push(`${el.kind} "${el.name}" (layer: repository)`);
+    } else if (el.kind === "exposedService") {
+      for (const op of el.operations) if (!suiteKeys.has(`handlers:${el.id}:${op.id}`)) missingTargets.push(`${el.name}.${op.httpMethod} ${op.route} (layer: handlers)`);
+    } else if (el.kind === "timer" && !suiteKeys.has(`handlers:${el.id}:`)) {
+      missingTargets.push(`timer "${el.name}" (layer: handlers)`);
     }
-    issues.push(
-      `[Coverage error] Target test coverage is ${report.targets.pct}% (${report.targets.covered}/${report.targets.total}) — 100% required. Add testSuites for: ${missingTargets.slice(0, 8).join(", ")}.`,
-    );
   }
-
-  if ((report.nodes.total > 0 && !report.nodes.exactPass) || (report.branches.total > 0 && !report.branches.exactPass)) {
-    const uncoveredDetails: string[] = [];
-    for (const suite of suites) {
-      const cov = report.bySuiteId[suite.id];
-      if (!cov) continue;
-      if (cov.nodes.uncoveredNames.length > 0) {
-        uncoveredDetails.push(`${suite.name} uncovered nodes: ${cov.nodes.uncoveredNames.slice(0, 4).join(", ")}`);
-      }
-      if (cov.branches.uncoveredLabels.length > 0) {
-        uncoveredDetails.push(`${suite.name} uncovered branches: ${cov.branches.uncoveredLabels.slice(0, 4).join(", ")}`);
-      }
-    }
-    const suffix = uncoveredDetails.length > 0 ? ` (${uncoveredDetails.slice(0, 4).join("; ")})` : "";
-    issues.push(
-      `[Coverage error] Flow coverage is nodes ${report.nodes.pct}% (${report.nodes.covered}/${report.nodes.total}) / branches ${report.branches.pct}% (${report.branches.covered}/${report.branches.total}) — 100% required${suffix}.`,
-    );
-  }
+  if (missingTargets.length > 0) issues.push(`[Coverage error] ${missingTargets.length} target(s) have no test suite — 100% required. Add testSuites for: ${missingTargets.slice(0, 8).join(", ")}.`);
 
   return [...new Set(issues)].slice(0, 20);
 }
@@ -293,6 +256,8 @@ export interface AssistantState {
   resumeBuild: () => Promise<void>;
   /** Explicit, user-authorized single fix of the diagnostics that blocked the build (never automatic). */
   fixBlockedIssues: () => Promise<void>;
+  /** Explicit, user-authorized run through everything that blocked the build, one small piece per round, with a limit. */
+  fixAllDiagnostics: () => Promise<void>;
   /** Explicit, deterministic revalidation of the retained candidate through every gate, with no model call. */
   revalidateRetained: () => Promise<void>;
   /** Explicitly discards the stale retained candidate (never automatic). */

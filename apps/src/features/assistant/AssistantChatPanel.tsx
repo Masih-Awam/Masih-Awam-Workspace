@@ -28,6 +28,7 @@ import {
   specApprovalBlocker,
   type ChatAttachment,
   SpecPhase } from "@/domain/assistant";
+import { friendlyFailureCopy } from "@/domain/assistant-failure-copy";
 import { canResumeBuild } from "@/store/assistant-scope";
 import { useAssistantStore } from "@/store/assistant-store";
 
@@ -70,6 +71,7 @@ export function Chat({
   const retryLastFailed = useAssistantStore((s) => s.retryLastFailed);
   const blockedIssues = useAssistantStore((s) => s.blockedIssues);
   const fixBlockedIssues = useAssistantStore((s) => s.fixBlockedIssues);
+  const fixAllDiagnostics = useAssistantStore((s) => s.fixAllDiagnostics);
   const candidateStale = useAssistantStore((s) => s.candidateStale);
   const discardStaleCandidate = useAssistantStore((s) => s.discardStaleCandidate);
   const revalidateRetained = useAssistantStore((s) => s.revalidateRetained);
@@ -293,6 +295,11 @@ export function Chat({
                         Fix diagnostics once
                       </Button>
                     ) : null}
+                    {blockedIssues.length > 0 ? (
+                      <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void fixAllDiagnostics()}>
+                        Fix all
+                      </Button>
+                    ) : null}
                   </>
                 ) : undefined
               }
@@ -347,7 +354,7 @@ export function Chat({
             <InlineNotice
               tone="warning"
               title="Approved build is not finished"
-              reason={`State: ${spec?.harness?.terminalState ?? "unknown"}. ${(spec?.harness?.blockers ?? [])[0] ?? "Resume continues from the last valid checkpoint without re-approving or re-planning."}`}
+              reason={`State: ${spec?.harness?.terminalState ?? "unknown"}. ${friendlyFailureCopy(null, (spec?.harness?.blockers ?? [])[0]) ?? (spec?.harness?.blockers ?? [])[0] ?? "Resume continues from the last valid checkpoint without re-approving or re-planning."}`}
               actions={
                 <Button type="button" size="sm" variant="default" className="h-6 px-2 text-[11px]" onClick={() => void resumeBuild()}>
                   Resume Build

@@ -458,3 +458,69 @@ func TestReactCodegenExcludesUnclassifiedAndPrivateCanaries(t *testing.T) {
 		}
 	}
 }
+
+func TestReactVitestOmitsUnusedCountAssertion(t *testing.T) {
+	rawSucceededOnly := `{
+		"id": "fe-ca-none",
+		"name": "FE CountAssertion None",
+		"kind": "frontend",
+		"stackId": "react",
+		"elements": [
+			{"id": "scr-1", "kind": "screen", "name": "Home", "route": "/", "widgets": []},
+			{"id": "ca-1", "kind": "clientAction", "name": "Ping", "nodes": [{"id": "n1", "type": "start"}, {"id": "n2", "type": "end"}], "edges": [{"from": "n1", "to": "n2"}]},
+			{"id": "ts-1", "kind": "testSuite", "name": "Ping Suite", "targetId": "ca-1", "cases": [
+				{"id": "tc-1", "name": "succeeds", "assertions": [{"kind": "succeeded", "expected": "true"}]}
+			]}
+		]
+	}`
+	proj, err := ir.ParseProjectJSON("fe-ca-none", rawSucceededOnly)
+	if err != nil {
+		t.Fatalf("ParseProjectJSON failed: %v", err)
+	}
+	files, err := Generate(proj)
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	var testTS string
+	for _, f := range files {
+		if f.Path == "tests/frontend.test.ts" {
+			testTS = f.Content
+			break
+		}
+	}
+	if strings.Contains(testTS, "const countAssertion") {
+		t.Fatalf("expected no unused countAssertion helper when only succeeded=true assertions exist, got:\n%s", testTS)
+	}
+
+	rawWithOutput := `{
+		"id": "fe-ca-used",
+		"name": "FE CountAssertion Used",
+		"kind": "frontend",
+		"stackId": "react",
+		"elements": [
+			{"id": "scr-1", "kind": "screen", "name": "Home", "route": "/", "widgets": []},
+			{"id": "ca-1", "kind": "clientAction", "name": "Ping", "nodes": [{"id": "n1", "type": "start"}, {"id": "n2", "type": "end"}], "edges": [{"from": "n1", "to": "n2"}]},
+			{"id": "ts-1", "kind": "testSuite", "name": "Ping Suite", "targetId": "ca-1", "cases": [
+				{"id": "tc-1", "name": "outputs", "assertions": [{"kind": "outputField", "target": "ok", "expected": "true"}]}
+			]}
+		]
+	}`
+	proj2, err := ir.ParseProjectJSON("fe-ca-used", rawWithOutput)
+	if err != nil {
+		t.Fatalf("ParseProjectJSON failed: %v", err)
+	}
+	files2, err := Generate(proj2)
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	var testTS2 string
+	for _, f := range files2 {
+		if f.Path == "tests/frontend.test.ts" {
+			testTS2 = f.Content
+			break
+		}
+	}
+	if !strings.Contains(testTS2, "const countAssertion") || !strings.Contains(testTS2, "countAssertion();") {
+		t.Fatalf("expected countAssertion helper and call for outputField assertion, got:\n%s", testTS2)
+	}
+}

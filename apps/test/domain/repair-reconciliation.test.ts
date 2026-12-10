@@ -3,7 +3,7 @@ import { parseModel } from "../../src/domain/assistant";
 import { createProject } from "../../src/domain/factories";
 import {
   applyGeneratedScreens,
-  collectTestAndCoverageIssues,
+  collectTestStructureIssues,
 } from "../../src/store/assistant-store-helpers";
 import { approvedRoutesOf } from "../../src/store/assistant-scope";
 import { useProjectsStore } from "../../src/store/projects-store";
@@ -206,7 +206,7 @@ describe("Repair context retention, multi-batch testSuites merge, and approved-s
     });
     expect(approvedRoutes).toHaveLength(7);
 
-    const issues = await collectTestAndCoverageIssues("p-cov-1", approvedRoutes);
+    const issues = collectTestStructureIssues("p-cov-1", approvedRoutes);
     expect(issues.some((i) => i.includes("Approved plan requires 7 route(s), but saved project is missing 6 route(s)"))).toBe(true);
   });
 });

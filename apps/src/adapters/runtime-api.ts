@@ -1,4 +1,4 @@
-import { runCodegenApi } from "@/adapters/codegen-api";
+import { runCodegenApi, type CodegenArtifact } from "@/adapters/codegen-api";
 export interface RuntimeStatus {
   projectId: string;
   stack: string;
@@ -86,15 +86,30 @@ export async function startRuntimeApi(projectId: string): Promise<{ ok: true; st
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });
-    const body = (await res.json().catch(() => ({}))) as Partial<RuntimeStatus> & { error?: string; message?: string };
+    const body = (await res.json().catch(() => ({}))) as Partial<RuntimeStatus> & {
+      error?: string;
+      message?: string;
+      detail?: string;
+    };
     if (!res.ok) {
-      return { ok: false, message: body.message || body.error || "Failed to start server." };
+      return { ok: false, message: body.message || body.detail || body.error || "Failed to start server." };
     }
     return { ok: true, status: body as RuntimeStatus };
   } catch {
     return { ok: false, message: "Could not reach workspace server." };
   }
 }
+
+export type RunAppResult =
+  | { ok: true; url: string; artifact: CodegenArtifact; runtime: RuntimeStatus }
+  | {
+      ok: false;
+      message: string;
+      code?: string;
+      artifact?: CodegenArtifact;
+      runtime?: RuntimeStatus;
+      logs?: string[];
+    };
 
 /**
  * Runs a project as the real app: saves it, generates and builds its code, starts its server, and gives the address.
@@ -103,21 +118,32 @@ export async function startRuntimeApi(projectId: string): Promise<{ ok: true; st
 export async function runAppApi(
   projectId: string,
   saveFirst: () => Promise<{ ok: boolean; message?: string }>,
-): Promise<{ ok: true; url: string } | { ok: false; message: string; logs?: string[] }> {
+): Promise<RunAppResult> {
   const saved = await saveFirst();
   if (!saved.ok) return { ok: false, message: saved.message || "Could not save the project." };
   const built = await runCodegenApi(projectId);
-  if (!built.ok) return { ok: false, message: built.message };
+  if (!built.ok) return { ok: false, code: built.code, message: built.message };
   if (!built.artifact.ok) {
     const failed = built.artifact.steps?.find((step) => !step.ok);
-    return { ok: false, message: built.artifact.message || `The app did not build${failed ? `: ${failed.name} failed` : ""}.`, logs: failed?.output ? [failed.output] : undefined };
+    return {
+      ok: false,
+      artifact: built.artifact,
+      message: built.artifact.message || `The app did not build${failed ? `: ${failed.name} failed` : ""}.`,
+      logs: failed?.output ? [failed.output] : undefined,
+    };
   }
   const started = await startRuntimeApi(projectId);
-  if (!started.ok) return { ok: false, message: started.message };
+  if (!started.ok) return { ok: false, artifact: built.artifact, message: started.message };
   if (started.status.error || !started.status.running) {
-    return { ok: false, message: started.status.error || "The server did not start.", logs: started.status.logs };
+    return {
+      ok: false,
+      artifact: built.artifact,
+      runtime: started.status,
+      message: started.status.error || "The server did not start.",
+      logs: started.status.logs,
+    };
   }
-  return { ok: true, url: appAddress(started.status) };
+  return { ok: true, url: appAddress(started.status), artifact: built.artifact, runtime: started.status };
 }
 
 export async function stopRuntimeApi(projectId: string): Promise<{ ok: true; status: RuntimeStatus } | { ok: false; message: string }> {
@@ -126,9 +152,13 @@ export async function stopRuntimeApi(projectId: string): Promise<{ ok: true; sta
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });
-    const body = (await res.json().catch(() => ({}))) as Partial<RuntimeStatus> & { error?: string; message?: string };
+    const body = (await res.json().catch(() => ({}))) as Partial<RuntimeStatus> & {
+      error?: string;
+      message?: string;
+      detail?: string;
+    };
     if (!res.ok) {
-      return { ok: false, message: body.message || body.error || "Failed to stop server." };
+      return { ok: false, message: body.message || body.detail || body.error || "Failed to stop server." };
     }
     return { ok: true, status: body as RuntimeStatus };
   } catch {

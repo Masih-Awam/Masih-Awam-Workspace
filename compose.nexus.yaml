@@ -6,6 +6,7 @@ services:
       NEXUS_URL: ${NEXUS_URL:-http://localhost:8790}
       NEXUS_INTERNAL_URL: ${NEXUS_INTERNAL_URL:-http://nexus:8790}
       NEXUS_CLIENT_ID: ${NEXUS_CLIENT_ID:-workspace}
+      NEXUS_CLIENT_SECRET: ${NEXUS_CLIENT_SECRET:-}
     networks:
       - default
       - masih-awam

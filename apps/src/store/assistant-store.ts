@@ -1,5 +1,6 @@
 import type { AssistantContinuation } from "@/domain/assistant-continuation";
 import { ledgerActions } from "./assistant-ledger-actions";
+import { diagnosticsFollowUp } from "./assistant-diagnostic-gate";
 import { flushPendingStages, flushStages, noteStage } from "./assistant-trace-events";
 import { authorizeNextGroup, beginOperation, takeCheckpoint, terminalAllowsApply } from "./assistant-terminal";
 import { create } from "zustand";
@@ -25,7 +26,7 @@ import {
   applyGeneratedScreens,
   collectCodegenIssues,
   collectProjectIssues,
-  collectTestAndCoverageIssues,
+  collectTestStructureIssues,
   buildVerificationOf, commitApprovedCandidate,
   controller,
   createDeltaBatcher,
@@ -294,7 +295,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   activity: "Running unit tests & 100% coverage check...",
                   activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check..."),
                 }));
-                resumedValidationIssues = await collectTestAndCoverageIssues(applied.projectId, approvedRoutesOf(get().spec), approvedActionsOf(get().spec));
+                resumedValidationIssues = collectTestStructureIssues(applied.projectId, approvedRoutesOf(get().spec), approvedActionsOf(get().spec));
               }
               if (resumedValidationIssues.length === 0 && !userStopped) {
                 set((s) => ({
@@ -417,7 +418,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         return;
       }
       setUserStopped(false);
-      beginOperation(); let nextGroup = false;
+      beginOperation(); let nextGroup = false; let needsDiagnostics = false;
       set({ sending: true, error: null, imageIssue: null, lastFailedInput: null, blockedIssues: [] });
       const opTrace = createOperationTrace(); await captureGenerationBase(get().project?.id ?? ""); void flushPendingStages();
 
@@ -426,6 +427,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           content?: string;
           action?: AssistantAction;
           validationIssues?: string[];
+          diagnosticsChecked?: boolean;
           attachments?: { name: string; mimeType: string; data: string }[];
         },
       ): Promise<void> => {
@@ -482,6 +484,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               ...(payload.content ? { content: payload.content } : {}),
               ...(payload.action ? { action: payload.action } : {}),
               ...(liveIssues.length > 0 ? { validation_issues: liveIssues } : {}),
+              ...(payload.diagnosticsChecked ? { diagnostics_checked: true } : {}),
               ...(payload.action === "approve_handoff" ? (() => { const c = takeCheckpoint(); return c ? { continuation_checkpoint: c } : {}; })() : {}),
               ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
               ...(activeId ? { conversation_id: activeId } : {}),
@@ -516,6 +519,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 doneSpec = event.spec;
                 doneTraceId = event.traceId ?? opTrace.traceId;
                 doneOutcome = event.outcome;
+                if (event.outcome === "diagnostics_needed") needsDiagnostics = true;
                 doneFailureRaw = event.failure ?? null;
                 doneContinuation = event.continuation;
                 doneFailure = doneFailureRaw ? formatCausalError(doneFailureRaw, doneFailureRaw.message, doneTraceId) : null;
@@ -608,17 +612,19 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               : (applied.problems?.length ? applied.problems : (payload.validationIssues ?? []));
             const noOpFix = payload.action === "fix_validation" && !appliedAny && !applied.repairable && !applied.error && modelErrors.length === 0 && !doneFailure;
             const issues = [...modelErrors, ...projectIssues, ...(noOpFix ? [`[error] Explicit fix produced no model changes to apply. [Trace: ${doneTraceId}]`] : [])];
-            if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
+            const verifiable = modelErrors.length === 0 && Boolean(applied.projectId ?? (payload.action === "fix_validation" && !applied.problems?.length));
+            if (verifiable && verifyProjectId) {
               set((s) => ({ activity: "Running unit tests & 100% coverage check...", activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check...") }));
               // Between dependency groups the saved scope is checked against what exists; the full approved scope is checked once no group remains.
               const group = doneContinuation && !doneFailureRaw ? doneContinuation.completedRoutes : null;
               const scopeRoutes = group ? approvedRoutesOf(get().spec).filter((r) => group.some((g) => g.toLowerCase() === r)) : approvedRoutesOf(get().spec);
-              const testIssues = await collectTestAndCoverageIssues(verifyProjectId, scopeRoutes, approvedActionsOf(get().spec, group ?? undefined));
+              const testIssues = collectTestStructureIssues(verifyProjectId, scopeRoutes, approvedActionsOf(get().spec, group ?? undefined));
               if (testIssues.length > 0) issues.push(...testIssues);
             }
-            if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
+            if (verifiable && verifyProjectId) {
               set((s) => ({ activity: "Running linter & build verification...", activitySteps: pushActivityStep(s.activitySteps, "Running linter & build verification...") }));
-              const codegenIssues = await collectCodegenIssues(verifyProjectId, buildVerificationOf(get, set));
+              // The build receipt only goes to Nexus when nothing else failed: a build that passes next to failing tests is not a verified one.
+              const codegenIssues = await collectCodegenIssues(verifyProjectId, issues.length === 0 ? buildVerificationOf(get, set) : undefined);
               if (codegenIssues.length > 0) issues.push(...codegenIssues);
             }
             noteStage(doneTraceId, { stage: "verify", status: issues.length === 0 ? "ok" : "error", ...(issues.length > 0 ? { code: "verification_blocked", detail: issues[0] } : {}) });
@@ -671,6 +677,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 ...(wireAttachments.length > 0 ? { attachments: wireAttachments } : {}),
               },
         );
+        if (needsDiagnostics && !userStopped) await runTurn(await diagnosticsFollowUp(initialText, get, set));
       } finally {
         set((s) => ({
           sending: false,
@@ -680,6 +687,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         }));
       }
       if (nextGroup && !userStopped && !get().error) await get().send("", "approve_handoff");
+      if (needsDiagnostics && !userStopped) await get().fixAllDiagnostics();
     },
 
     ...ledgerActions(set, get),

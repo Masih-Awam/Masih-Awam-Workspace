@@ -66,8 +66,8 @@ export async function installToolchainApi(
       headers: { "Content-Type": "application/json" },
     });
     if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
-      return { ok: false, message: err.message || err.error || "Failed to install toolchain." };
+      const err = (await res.json().catch(() => ({}))) as { message?: string; detail?: string; error?: string };
+      return { ok: false, message: err.message || err.detail || err.error || "Failed to install toolchain." };
     }
     return { ok: true, item: (await res.json()) as ToolchainItem };
   } catch {
@@ -112,11 +112,11 @@ export async function renderScreenVideo(
       };
     }
     if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+      const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string; detail?: string };
       return {
         ok: false,
         code: "error",
-        message: err.message || err.error || "Failed to render video.",
+        message: err.message || err.detail || err.error || "Failed to render video.",
       };
     }
     const disp = res.headers.get("Content-Disposition") || "";
@@ -150,12 +150,13 @@ export async function runCodegenApi(projectId: string, bind?: VerificationBind):
     const body = (await res.json().catch(() => ({}))) as Partial<CodegenArtifact> & {
       error?: string;
       message?: string;
+      detail?: string;
     };
     if (!res.ok) {
       return {
         ok: false,
         code: body.error || "codegen_failed",
-        message: body.message || body.error || "Code generation failed.",
+        message: body.message || body.detail || body.error || "Code generation failed.",
       };
     }
     return { ok: true, artifact: body as CodegenArtifact };
@@ -217,12 +218,13 @@ export async function runGeneratedTestsApi(
     const body = (await res.json().catch(() => ({}))) as Partial<GeneratedTestsResult> & {
       error?: string;
       message?: string;
+      detail?: string;
     };
     if (!res.ok) {
       return {
         ok: false,
         code: body.error || "test_run_failed",
-        message: body.message || body.error || "Failed to run generated tests.",
+        message: body.message || body.detail || body.error || "Failed to run generated tests.",
       };
     }
     return { ok: true, result: body as GeneratedTestsResult };

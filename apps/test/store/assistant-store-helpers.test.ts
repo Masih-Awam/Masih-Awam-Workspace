@@ -3,7 +3,7 @@ import { uploadProjectAsset } from "@/adapters/assets-api";
 import { runCodegenApi } from "@/adapters/codegen-api";
 import { compileFrontendModel } from "@/domain/frontend-model";
 import { createProject } from "@/domain/factories";
-import { applyGeneratedScreens, collectCodegenIssues, collectTestAndCoverageIssues, commitApprovedCandidate, toPendingApproval } from "@/store/assistant-store-helpers";
+import { applyGeneratedScreens, collectCodegenIssues, collectTestStructureIssues, commitApprovedCandidate, toPendingApproval } from "@/store/assistant-store-helpers";
 import { useProjectsStore } from "@/store/projects-store";
 import { installCandidateServerFake } from "../support/candidate-server-fake";
 
@@ -86,77 +86,67 @@ describe("collectCodegenIssues", () => {
   });
 });
 
-describe("collectTestAndCoverageIssues", () => {
-  it("blocks when a screen or shared clientAction lacks a testSuite (<100% target coverage)", async () => {
+describe("collectTestStructureIssues", () => {
+  const frontend = (model: Parameters<typeof compileFrontendModel>[0]) => {
     const base = createProject({ name: "App", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
-    const compiled = compileFrontendModel(
-      {
-        actions: [{ name: "Ping", steps: [{ feedback: '"ok"' }] }],
-        screens: [{ name: "Home", route: "/", widgets: [{ type: "text", name: "T", props: { text: '"Hi"' } }] }],
-      },
-      base,
-    );
+    const compiled = compileFrontendModel(model, base);
     useProjectsStore.setState({ projects: [{ ...base, elements: compiled.elements }] });
-    const issues = await collectTestAndCoverageIssues(base.id);
-    expect(issues.some((m) => m.includes("[Coverage error] Target test coverage is 0%"))).toBe(true);
+    return { id: base.id, problems: compiled.problems };
+  };
+
+  it("blocks when a screen or an action has no test suite", () => {
+    const { id } = frontend({
+      actions: [{ name: "Ping", steps: [{ feedback: '"ok"' }] }],
+      screens: [{ name: "Home", route: "/", widgets: [{ type: "text", name: "T", props: { text: '"Hi"' } }] }],
+    });
+    const issues = collectTestStructureIssues(id);
+    expect(issues.some((m) => m.includes("[Coverage error] 2 target(s) have no test suite") && m.includes('screen "Home"') && m.includes('clientAction "Ping"'))).toBe(true);
   });
 
-  it("blocks when a branch is uncovered or a test case fails, and passes at 100% coverage", async () => {
-    const base = createProject({ name: "App2", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
-    const partial = compileFrontendModel(
-      {
-        variables: [{ name: "Status", type: "text", value: "" }],
-        actions: [
-          {
-            name: "CheckMode",
-            inputs: [{ name: "Flag", type: "boolean" }],
-            steps: [
-              { if: "Flag", then: [{ assign: [{ to: "Status", value: '"yes"' }] }], else: [{ assign: [{ to: "Status", value: '"no"' }] }] },
-            ],
-          },
-        ],
-        screens: [{ name: "Home", route: "/", widgets: [{ type: "text", name: "T", props: { text: '"Hi"' } }] }],
-        testSuites: [
-          {
-            name: "HomeE2E",
-            layer: "interface",
-            target: "Home",
-            cases: [{ name: "Loads", steps: [{ action: "expectText", target: "T", value: "Hi" }] }],
-          },
-          {
-            name: "CheckModeTest",
-            layer: "logic",
-            target: "CheckMode",
-            cases: [{ name: "TrueBranch", inputs: { Flag: true }, assertions: [{ kind: "nodeExecuted", target: "Start" }] }],
-          },
-        ],
-      },
-      base,
-    );
-    expect(partial.problems).toEqual([]);
-    useProjectsStore.setState({ projects: [{ ...base, elements: partial.elements }] });
-    const partialIssues = await collectTestAndCoverageIssues(base.id);
-    expect(partialIssues.some((m) => m.includes("Flow coverage") && m.includes("100% required"))).toBe(true);
+  it("passes when every target has a suite that checks something the generated tests can run", () => {
+    const { id, problems } = frontend({
+      variables: [{ name: "Status", type: "text", value: "" }],
+      actions: [
+        {
+          name: "CheckMode",
+          inputs: [{ name: "Flag", type: "boolean" }],
+          outputs: [{ name: "Mode", type: "text" }],
+          steps: [{ if: "Flag", then: [{ assign: [{ to: "Mode", value: '"yes"' }] }], else: [{ assign: [{ to: "Mode", value: '"no"' }] }] }],
+        },
+      ],
+      screens: [{ name: "Home", route: "/", widgets: [{ type: "text", name: "T", props: { text: '"Hi"' } }] }],
+      testSuites: [
+        { name: "HomeE2E", layer: "interface", target: "Home", cases: [{ name: "Loads", steps: [{ action: "expectText", target: "T", value: "Hi" }] }] },
+        {
+          name: "CheckModeTest",
+          layer: "logic",
+          target: "CheckMode",
+          cases: [
+            { name: "True", inputs: { Flag: true }, assertions: [{ kind: "outputField", target: "Mode", operator: "eq", expected: "yes" }] },
+            { name: "False", inputs: { Flag: false }, assertions: [{ kind: "outputField", target: "Mode", operator: "eq", expected: "no" }] },
+          ],
+        },
+      ],
+    });
+    expect(problems).toEqual([]);
+    expect(collectTestStructureIssues(id)).toEqual([]);
+  });
 
-    const full = compileFrontendModel(
-      {
-        testSuites: [
-          {
-            name: "CheckModeTest",
-            layer: "logic",
-            target: "CheckMode",
-            cases: [
-              { name: "TrueBranch", inputs: { Flag: true }, assertions: [{ kind: "nodeExecuted", target: "Start" }] },
-              { name: "FalseBranch", inputs: { Flag: false }, assertions: [{ kind: "nodeExecuted", target: "Start" }] },
-            ],
-          },
-        ],
-      },
-      { ...base, elements: partial.elements },
-    );
-    expect(full.problems).toEqual([]);
-    useProjectsStore.setState({ projects: [{ ...base, elements: full.elements }] });
-    expect(await collectTestAndCoverageIssues(base.id)).toEqual([]);
+  it("refuses an assertion kind the generated tests cannot run, when the model is compiled and in a project that already has one", () => {
+    const model = {
+      actions: [{ name: "Ping", steps: [{ feedback: '"ok"' }] }],
+      testSuites: [{ name: "PingTest", layer: "logic" as const, target: "Ping", cases: [{ name: "Runs", assertions: [{ kind: "nodeExecuted" as const, target: "Assign1" }] }] }],
+    };
+    const { problems } = frontend(model);
+    expect(problems).toContain('testSuite PingTest case Runs: assertion kind "nodeExecuted" does not run in the generated Node tests (only succeeded, outputField and errorContains do).');
+
+    // A project saved before that rule: the same kind inside a suite is reported, so it is rewritten.
+    const { id } = frontend({ actions: model.actions });
+    const project = useProjectsStore.getState().projects.find((p) => p.id === id)!;
+    const action = project.elements.find((e) => e.kind === "clientAction")!;
+    const suite = { id: "s1", name: "PingTest", kind: "testSuite", layer: "logic", methodology: "whitebox", targetId: action.id, cases: [{ id: "c1", name: "Runs", inputs: {}, assertions: [{ id: "a1", kind: "nodeExecuted", operator: "eq", expected: "Assign1" }] }] };
+    useProjectsStore.setState({ projects: [{ ...project, elements: [...project.elements, suite as never] }] });
+    expect(collectTestStructureIssues(id).some((m) => m.includes('Suite "PingTest" / Case "Runs": assertion kind "nodeExecuted" does not run'))).toBe(true);
   });
 });
 

@@ -537,6 +537,13 @@ export async function runTestCase(
   };
 }
 
+/** A case whose run threw is a failed case that says why, so one broken test cannot take the verification of the whole project down. */
+function crashedCase(testCase: TestCase, error: unknown): TestCaseResult {
+  const errorMessage = `The test could not run: ${error instanceof Error ? error.message : String(error)}`;
+  const outcome: TestRunOutcome = { ok: false, outputs: {}, errorMessage, executedNodes: [], executedNodeIds: [], executedEdgeIds: [], dbCount: 0, totalMs: 0 };
+  return { caseId: testCase.id, caseName: testCase.name, passed: false, durationMs: 0, dbCount: 0, outcome, assertions: [], logs: [{ level: "error", text: errorMessage, depth: 0 }] };
+}
+
 export async function runTestSuite(
   project: Project,
   projects: readonly Project[],
@@ -546,7 +553,7 @@ export async function runTestSuite(
   const cases: TestCaseResult[] = [];
   let totalMs = 0;
   for (const testCase of suite.cases) {
-    const res = await runTestCase(project, projects, suite, testCase, executors);
+    const res = await runTestCase(project, projects, suite, testCase, executors).catch((error: unknown) => crashedCase(testCase, error));
     cases.push(res);
     totalMs += res.durationMs;
   }

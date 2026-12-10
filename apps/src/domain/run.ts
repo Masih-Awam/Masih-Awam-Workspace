@@ -13,7 +13,7 @@ import { RunError, UpstreamError } from "./transports";
 import { structuresFor } from "./service-imports";
 import { HTTP_STATUSES, forbidsBody, needsLocation, readValidationErrors, supportsValidationErrors, validValidationErrors } from "./http-status";
 import {
-  actionAttributes, defaultOf, failedResponse, failureType, fromJson, MAX_DEPTH, MAX_SCHEDULED_RUNS, MAX_STEPS,
+  actionAttributes, defaultOf, failedResponse, failureType, fromJson, MAX_DEPTH, MAX_SCHEDULED_RUNS, MAX_STEPS, startingValue,
   redactOutputValue, redactSensitive, repositoryFailure, RepositoryFailure, setField, SimulatedResponse, toInputMap,
   type RunLevel, type RunOptions,
 } from "./run-types";
@@ -122,7 +122,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       }
       if (element.kind === "serverVariable" && current.kind !== "clientAction") scope.set(element.name, defaultOf(element as VariableElement, structures));
       if ((element.kind === "clientVariable" || element.kind === "sessionVariable") && current.kind === "clientAction") {
-        scope.set(element.name, clientState.has(element.id) ? clientState.get(element.id) : defaultOf(element as VariableElement, structures));
+        scope.set(element.name, clientState.has(element.id) ? clientState.get(element.id) : startingValue(element as VariableElement, structures));
       }
     }
     const params: Parameter[] = [...current.inputs, ...current.outputs, ...current.locals];

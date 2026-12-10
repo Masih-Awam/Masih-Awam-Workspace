@@ -541,3 +541,66 @@ func TestMultiDatabaseConnectorsEnv1To1(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAPIInfraTestMatchesBearerAuthPresence(t *testing.T) {
+	noAuthProj := ir.IRProject{
+		ID:          "be-no-auth",
+		Name:        "No Auth Backend",
+		Kind:        "backend",
+		StackID:     "nodejs",
+		FrameworkID: "express",
+	}
+	noAuthFiles, err := Generate(noAuthProj)
+	if err != nil {
+		t.Fatalf("Generate(noAuthProj): %v", err)
+	}
+	var noAuthTest string
+	for _, f := range noAuthFiles {
+		if f.Path == "tests/infra/infra.test.ts" {
+			noAuthTest = f.Content
+			break
+		}
+	}
+	if !strings.Contains(noAuthTest, "expect(components.securitySchemes).toBeUndefined();") {
+		t.Fatalf("expected securitySchemes.toBeUndefined() when no auth handlers exist, got:\n%s", noAuthTest)
+	}
+	if strings.Contains(noAuthTest, "components.securitySchemes.bearerAuth") {
+		t.Fatalf("unexpected bearerAuth dereference when no auth handlers exist")
+	}
+
+	authProj := ir.IRProject{
+		ID:          "be-with-auth",
+		Name:        "Auth Backend",
+		Kind:        "backend",
+		StackID:     "nodejs",
+		FrameworkID: "express",
+		ServerActions: []ir.IRFlow{
+			{ID: "sa-auth", Name: "RequireAuth", Kind: "serverAction"},
+		},
+		Handlers: []ir.IRHandler{
+			{
+				ID:           "h1",
+				Name:         "Users",
+				BasePath:     "/users",
+				AuthActionID: "sa-auth",
+				Ops: []ir.IRHandlerOp{
+					{ID: "op1", Name: "ListUsers", Method: "GET", Path: "/"},
+				},
+			},
+		},
+	}
+	authFiles, err := Generate(authProj)
+	if err != nil {
+		t.Fatalf("Generate(authProj): %v", err)
+	}
+	var authTest string
+	for _, f := range authFiles {
+		if f.Path == "tests/infra/infra.test.ts" {
+			authTest = f.Content
+			break
+		}
+	}
+	if !strings.Contains(authTest, "expect(components.securitySchemes.bearerAuth).toBeDefined();") {
+		t.Fatalf("expected bearerAuth assertion when authenticated handler exists, got:\n%s", authTest)
+	}
+}

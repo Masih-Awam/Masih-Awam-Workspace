@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -302,5 +303,22 @@ func TestWithoutASandboxTheAppSaysSo(t *testing.T) {
 	e.signedIn()
 	if r := e.apiCall("GET", "/api/connectors", "", nil); r.StatusCode != 503 || !strings.Contains(readBody(r), "sandbox_not_configured") {
 		t.Fatalf("list without a sandbox: %d", r.StatusCode)
+	}
+}
+
+func TestSandboxBadRequestReturnsRFC9457Problem(t *testing.T) {
+	e, fake := newSandboxEnv(t)
+	e.signedIn()
+	fake.err = fmt.Errorf("%w: runtime failed readiness check", sandbox.ErrBadRequest)
+	r := e.apiCall("POST", "/api/projects/shared-data/runtime/stop", "{}", map[string]string{"Origin": issuer})
+	raw := readBody(r)
+	if r.StatusCode != 400 {
+		t.Fatalf("expected 400, got %d: %s", r.StatusCode, raw)
+	}
+	if ct := r.Header.Get("Content-Type"); !strings.Contains(ct, "application/problem+json") {
+		t.Fatalf("expected application/problem+json, got %q", ct)
+	}
+	if !strings.Contains(raw, `"code":"invalid_request"`) {
+		t.Fatalf("expected invalid_request code in RFC 9457 problem, got %s", raw)
 	}
 }

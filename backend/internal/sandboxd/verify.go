@@ -120,7 +120,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 
 	nmSrc := filepath.Join(toolchainDir, "node_modules")
 	if _, err := os.Stat(nmSrc); err == nil {
-		if err := os.Symlink(nmSrc, filepath.Join(tmpDir, "node_modules")); err != nil {
+		if err := linkReadOnlyNodeModules(nmSrc, filepath.Join(tmpDir, "node_modules")); err != nil {
 			return toolchain.VerifyResult{}, err
 		}
 	}
@@ -157,7 +157,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 	// 3. Vitest Unit Tests (the JSON report gives per-case outcomes; the generated tests write flow coverage)
 	reportPath := filepath.Join(tmpDir, ".vitest-report.json")
 	vitestStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "Vitest Unit Tests", vitestBin, "run", "--pool=threads", "--no-isolate",
-		"--reporter=default", "--reporter=json", "--outputFile.json="+reportPath)
+		"--fsModuleCache=false", "--reporter=default", "--reporter=json", "--outputFile.json="+reportPath)
 	steps = append(steps, vitestStep)
 	cases, _ := readVitestCases(reportPath)
 	coverage := readCoverageRun(filepath.Join(tmpDir, coverageReportFile))
@@ -291,7 +291,7 @@ func RunNodeJSTests(ctx context.Context, toolchainDir string, files []toolchain.
 
 	nmSrc := filepath.Join(toolchainDir, "node_modules")
 	if _, err := os.Stat(nmSrc); err == nil {
-		if err := os.Symlink(nmSrc, filepath.Join(tmpDir, "node_modules")); err != nil {
+		if err := linkReadOnlyNodeModules(nmSrc, filepath.Join(tmpDir, "node_modules")); err != nil {
 			return toolchain.TestRunResult{}, err
 		}
 	}
@@ -303,7 +303,7 @@ func RunNodeJSTests(ctx context.Context, toolchainDir string, files []toolchain.
 	vitestBin := filepath.Join(toolchainDir, "node_modules", ".bin", "vitest")
 	reportPath := filepath.Join(tmpDir, ".vitest-report.json")
 
-	args := []string{"run", "--pool=threads", "--no-isolate", "--reporter=json", "--outputFile=" + reportPath}
+	args := []string{"run", "--pool=threads", "--no-isolate", "--fsModuleCache=false", "--reporter=json", "--outputFile=" + reportPath}
 	if strings.TrimSpace(nameRegex) != "" {
 		args = append(args, "-t", nameRegex)
 	}

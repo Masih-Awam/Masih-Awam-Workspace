@@ -63,6 +63,8 @@ func sandboxProblem(c *fiber.Ctx, err error) error {
 	case errors.Is(err, sandbox.ErrNothingToSkip):
 		return writeProblem(c, fiber.StatusConflict, "nothing_to_skip", "There is no pending connector update to skip.")
 	case errors.Is(err, sandbox.ErrBadRequest):
+		fields := append([]any{"path", c.Path(), "err", err}, traceLogFields(c)...)
+		slog.Warn("sandbox rejected request", fields...)
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "The sandbox rejected the request parameters.")
 	case errors.Is(err, sandbox.ErrNoConnection):
 		return writeProblem(c, fiber.StatusConflict, "no_connection", "No database connection is configured for this project.")

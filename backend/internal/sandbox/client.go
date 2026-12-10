@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -143,7 +144,28 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		}
 		return ErrNotInstalled
 	case http.StatusBadRequest:
+		var e struct {
+			Error   string `json:"error"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		detail := strings.TrimSpace(e.Message)
+		if detail == "" {
+			detail = strings.TrimSpace(e.Error)
+		}
+		if detail != "" {
+			return fmt.Errorf("%w: %s", ErrBadRequest, detail)
+		}
 		return ErrBadRequest
+	case http.StatusPreconditionFailed:
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		if e.Error == "toolchain_not_installed" {
+			return ErrToolchainNotInstalled
+		}
+		return ErrFailed
 	case http.StatusBadGateway:
 		var e struct {
 			Error string `json:"error"`

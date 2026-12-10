@@ -21,15 +21,23 @@ func isInteractiveCase(tc ir.IRTestCase) bool {
 
 func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []toolchain.File {
 	hasCases := false
+	hasCountedAssertions := false
 	for _, suite := range proj.TestSuites {
 		for _, tc := range suite.Cases {
-			if !isInteractiveCase(tc) {
-				hasCases = true
-				break
+			if isInteractiveCase(tc) {
+				continue
 			}
-		}
-		if hasCases {
-			break
+			hasCases = true
+			for _, a := range tc.Assertions {
+				if a.Kind == "outputField" || a.Kind == "errorContains" || (a.Kind == "succeeded" && a.Expected == "false") {
+					hasCountedAssertions = true
+				}
+			}
+			for _, st := range tc.Steps {
+				if st.Action == "expectText" || st.Action == "expectVisible" || st.Action == "expectUrl" {
+					hasCountedAssertions = true
+				}
+			}
 		}
 	}
 	var b strings.Builder
@@ -49,7 +57,7 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 	b.WriteString("import { defaultOf, Globals } from \"../src/shared/runtime/store\";\n")
 	b.WriteString("import type { WidgetNode } from \"../src/shared/runtime/types\";\n\n")
 
-	emitCoverageProbe(&b, proj, hasCases)
+	emitCoverageProbe(&b, proj, hasCountedAssertions)
 
 	b.WriteString("function walkWidgets(widgets: readonly WidgetNode[], visit: (widget: WidgetNode) => void): void {\n")
 	b.WriteString("  for (const widget of widgets) {\n")

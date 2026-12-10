@@ -98,6 +98,8 @@ export async function sendMessage(
     content?: string;
     action?: AssistantAction;
     validation_issues?: string[];
+    /** The project's checks already ran for this message, so Nexus does not ask for them again. */
+    diagnostics_checked?: boolean;
     /** The group acknowledged so far, from the previous turn's continuation evidence. */
     continuation_checkpoint?: { plan_id: string; completed_route_ids: string[] };
     mode?: string;

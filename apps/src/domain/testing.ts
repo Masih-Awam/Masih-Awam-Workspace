@@ -297,7 +297,29 @@ function formatActual(val: unknown): string {
   return String(val);
 }
 
-export function evaluateAssertion(assertion: TestAssertion, outcome: TestRunOutcome): AssertionResult {
+/**
+ * Which node a node assertion names, and whether it must have run. The editor keeps the node's name in `expected`; a model
+ * that names it in `target` and gives `expected` as true/false means the same, so both read alike.
+ */
+function nodeAssertion(assertion: TestAssertion, target: string): { nodeName: string; wantsExecuted: boolean } {
+  const expected = assertion.expected.trim();
+  const isFlag = /^(true|false)$/i.test(expected);
+  const nodeName = isFlag && target ? target : expected || target;
+  const flippedByFlag = isFlag && Boolean(target) && expected.toLowerCase() === "false";
+  return { nodeName, wantsExecuted: (assertion.kind === "nodeExecuted") !== flippedByFlag };
+}
+
+/** The assertion kinds the generated Node tests run: any other makes the generated test throw "Unsupported test assertion kind". */
+export const GENERATED_ASSERTION_KINDS: ReadonlySet<string> = new Set(["succeeded", "outputField", "errorContains"]);
+
+/** An expected value as the text every comparison works on: a model may give a boolean, a number or an object. */
+export function expectedText(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+export function evaluateAssertion(given: TestAssertion, outcome: TestRunOutcome): AssertionResult {
+  const assertion: TestAssertion = { ...given, expected: expectedText(given.expected) };
   const target = assertion.target?.trim() ?? "";
   let actualVal: unknown;
   let passed = false;
@@ -340,18 +362,12 @@ export function evaluateAssertion(assertion: TestAssertion, outcome: TestRunOutc
       actualVal = outcome.errorMessage ?? "";
       passed = String(actualVal).toLowerCase().includes(assertion.expected.toLowerCase());
       break;
-    case "nodeExecuted": {
-      const nodeName = assertion.expected.trim() || target;
-      const hit = outcome.executedNodes.some((n) => n === nodeName);
-      actualVal = hit ? `executed (${nodeName})` : `not executed (${nodeName})`;
-      passed = hit;
-      break;
-    }
+    case "nodeExecuted":
     case "nodeNotExecuted": {
-      const nodeName = assertion.expected.trim() || target;
+      const { nodeName, wantsExecuted } = nodeAssertion(assertion, target);
       const hit = outcome.executedNodes.some((n) => n === nodeName);
       actualVal = hit ? `executed (${nodeName})` : `not executed (${nodeName})`;
-      passed = !hit;
+      passed = hit === wantsExecuted;
       break;
     }
     case "dbQueryCountMax": {

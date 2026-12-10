@@ -1,4 +1,5 @@
 import type { AssistantCausalFailure } from "@/domain/assistant";
+import { friendlyFailureCopy } from "@/domain/assistant-failure-copy";
 
 export type CausalFailure = AssistantCausalFailure;
 
@@ -45,8 +46,9 @@ export function formatCausalError(
   traceId?: string | null,
 ): string {
   const effectiveTrace = failure?.traceId || traceId || "";
-  const base = (failure?.message || fallbackMessage || "Assistant operation failed.").trim();
-  const extraDiag = failure?.diagnostics?.find((d) => d && d !== base);
+  const technical = (failure?.message || fallbackMessage || "Assistant operation failed.").trim();
+  const base = friendlyFailureCopy(failure?.code, technical) ?? technical;
+  const extraDiag = base === technical ? failure?.diagnostics?.find((d) => d && d !== base) : undefined;
   const withDiag = extraDiag ? `${base} (${extraDiag})` : base;
   return effectiveTrace && !withDiag.includes(effectiveTrace) ? `${withDiag} [Trace: ${effectiveTrace}]` : withDiag;
 }

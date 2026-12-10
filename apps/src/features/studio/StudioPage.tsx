@@ -27,6 +27,7 @@ import { SideTreePanel } from "./shell/SideTreePanel";
 import { PropertiesPanel } from "./shell/PropertiesPanel";
 import { runAppApi } from "@/adapters/runtime-api";
 import { PublishDialog } from "./shell/PublishDialog";
+import type { ExternalPublishState } from "./shell/CodegenPublishPanel";
 import { RunInputsDialog } from "./shell/RunInputsDialog";
 import { Toolbox } from "./shell/Toolbox";
 import { TopBar } from "./shell/TopBar";
@@ -88,7 +89,15 @@ export function StudioPage() {
   const [publishLog, setPublishLog] = useState<string[]>([]);
   const [publishOpen, setPublishOpen] = useState(false);
   const [codegenTrigger, setCodegenTrigger] = useState(0);
+  const [externalPublish, setExternalPublish] = useState<ExternalPublishState | null>(null);
   const [editingDb, setEditingDb] = useState(false);
+
+  // A publish run reported for one project is not shown for the next: it is cleared when the project changes, while rendering.
+  const [publishProjectId, setPublishProjectId] = useState(projectId);
+  if (publishProjectId !== projectId) {
+    setPublishProjectId(projectId);
+    setExternalPublish(null);
+  }
   // On a tablet the side panels get what they need to show their tabs; the toolbox is collapsed on arrival.
   const sizes = layout === "tablet" ? { toolbox: "5%", editor: "53%", side: "42%" } : { toolbox: "18%", editor: "50%", side: "32%" };
   const toolbox = useCollapsiblePanel(sizes.toolbox === "5%" ? "18%" : sizes.toolbox);
@@ -354,6 +363,13 @@ export function StudioPage() {
       void (async () => {
         setPublishingApp(true);
         setPublishLog(["Saving the project…"]);
+        setExternalPublish((prev) => ({
+          running: true,
+          error: null,
+          needsToolchain: false,
+          logs: undefined,
+          revision: (prev?.revision ?? 0) + 1,
+        }));
         showBottom("publish");
         const saved = useProjectsStore.getState();
         const result = await runAppApi(project.id, () => saved.saveProject(project.id));
@@ -363,8 +379,29 @@ export function StudioPage() {
           markSimulatedPublished(project.id, signature);
           rememberPublishedSignature(project.id, signature);
           setAppRuntime({ projectId: project.id, running: true });
+          setExternalPublish((prev) => ({
+            running: false,
+            artifact: result.artifact,
+            runtime: result.runtime,
+            error: null,
+            needsToolchain: false,
+            logs: undefined,
+            revision: (prev?.revision ?? 0) + 1,
+          }));
           setPublishLog(["Generated the app, built it and started it.", "Use Open app to open it."]);
         } else {
+          if (result.runtime) {
+            setAppRuntime({ projectId: project.id, running: Boolean(result.runtime.running) });
+          }
+          setExternalPublish((prev) => ({
+            running: false,
+            artifact: result.artifact ?? null,
+            runtime: result.runtime ?? null,
+            error: result.message,
+            needsToolchain: result.code === "toolchain_not_installed",
+            logs: result.logs,
+            revision: (prev?.revision ?? 0) + 1,
+          }));
           setPublishLog([result.message, ...(result.logs ?? [])]);
         }
       })();
@@ -410,6 +447,8 @@ export function StudioPage() {
           project={project}
           issues={issues}
           publishLog={publishLog}
+          codegenTrigger={codegenTrigger}
+          externalPublish={externalPublish}
           publishState={publishState}
           onPublish={publish}
         />
@@ -508,6 +547,8 @@ export function StudioPage() {
               issues={issues}
               publishLog={publishLog}
               codegenTrigger={codegenTrigger}
+              externalPublish={externalPublish}
+              onRetryAppPublish={publish}
               onMigrateDb={project.database ? () => setPublishOpen(true) : undefined}
               onGenerateCode={() => {
                 showBottom("publish");
