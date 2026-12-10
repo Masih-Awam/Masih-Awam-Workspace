@@ -150,7 +150,7 @@ Commands:
   restart     Restart Workspace services
   status      Show container status and Studio health
   doctor      Verify Docker, Compose v2, Node.js, and live Studio readiness
-  logs [svc]  Tail container logs (optional service: app, sandbox, runner)
+  logs [svc]  Tail container logs (optional service: app, sandbox)
   update      Pull release images and restart preserving volumes (use --build for local source)
   recover     Reconcile containers non-destructively (never -v) and wait for readiness
 

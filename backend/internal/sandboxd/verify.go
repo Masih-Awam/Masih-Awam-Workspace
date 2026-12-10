@@ -30,21 +30,25 @@ func cleanRelativePath(p string) (string, error) {
 }
 
 func runToolStep(ctx context.Context, dir, runtimeBinDir, name, bin string, args ...string) toolchain.VerifyStep {
+	return runToolStepEnv(ctx, dir, runtimeBinDir, name, nil, DefaultBuildLimits(), bin, args...)
+}
+
+// runToolStepEnv is runToolStep with extra environment variables for the workload.
+func runToolStepEnv(ctx context.Context, dir, runtimeBinDir, name string, extraEnv []string, lim WorkloadLimits, bin string, args ...string) toolchain.VerifyStep {
 	start := time.Now()
 	homeDir, tmpDir, dirErr := prepareWorkloadDirs(dir)
 	if dirErr != nil {
 		return toolchain.VerifyStep{Name: name, OK: false, Output: dirErr.Error()}
 	}
-	lim := DefaultBuildLimits()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
-	cmd.Env = buildWorkloadEnv([]string{
+	cmd.Env = buildWorkloadEnv(append([]string{
 		"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
 		"HOME=" + homeDir,
 		"TMPDIR=" + tmpDir,
 		"TEMP=" + tmpDir,
 		"TMP=" + tmpDir,
-	}, nil, lim.MemoryMB)
+	}, extraEnv...), nil, lim.MemoryMB)
 	releaseUID, isoErr := prepareIsolatedWorkload("build:"+filepath.Base(dir), dir, cmd, lim, true)
 	if isoErr != nil {
 		return toolchain.VerifyStep{Name: name, OK: false, Output: isoErr.Error()}
@@ -71,9 +75,21 @@ func runToolStep(ctx context.Context, dir, runtimeBinDir, name, bin string, args
 	}
 }
 
+// VerifyOptions are the optional parts of a verification run.
+type VerifyOptions struct {
+	// Routes are the app's screen routes for the headless-browser check.
+	Routes []string
+	// BrowserToolchainDir is the installed Chromium (video) toolchain; empty skips the browser check.
+	BrowserToolchainDir string
+}
+
+// coverageReportFile is where generated tests write the flow coverage they measured (see codegen/react).
+const coverageReportFile = ".mawam-coverage.json"
+
 // VerifyNodeJS writes files to a temporary build workspace, links node_modules from toolchainDir,
-// and executes Biome (format + lint), TypeScript (tsc --noEmit), and Vitest (vitest run).
-func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.File) (toolchain.VerifyResult, error) {
+// and executes Biome (format + lint), TypeScript (tsc --noEmit), Vitest (vitest run) and, when a
+// browser toolchain and routes are given, a production build rendered route by route in headless Chromium.
+func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.File, opts VerifyOptions) (toolchain.VerifyResult, error) {
 	if len(files) == 0 {
 		return toolchain.VerifyResult{}, errors.New("no files to verify")
 	}
@@ -109,7 +125,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 		}
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, 150*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, 240*time.Second)
 	defer cancel()
 
 	runtimeBinDir := filepath.Join(toolchainDir, "runtime", "bin")
@@ -138,21 +154,89 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 	tscStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "TypeScript Typecheck", tscBin, "--noEmit")
 	steps = append(steps, tscStep)
 
-	// 3. Vitest Unit Tests
-	vitestStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "Vitest Unit Tests", vitestBin, "run", "--pool=threads", "--no-isolate")
+	// 3. Vitest Unit Tests (the JSON report gives per-case outcomes; the generated tests write flow coverage)
+	reportPath := filepath.Join(tmpDir, ".vitest-report.json")
+	vitestStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "Vitest Unit Tests", vitestBin, "run", "--pool=threads", "--no-isolate",
+		"--reporter=default", "--reporter=json", "--outputFile.json="+reportPath)
 	steps = append(steps, vitestStep)
+	cases, _ := readVitestCases(reportPath)
+	coverage := readCoverageRun(filepath.Join(tmpDir, coverageReportFile))
 
 	allOK := biomeStep.OK && tscStep.OK && vitestStep.OK
+
+	// 4. Production build + headless-browser render of every route (only when unit checks passed).
+	var browser *toolchain.BrowserCheck
+	if allOK && opts.BrowserToolchainDir != "" && len(opts.Routes) > 0 {
+		browserSteps, check := runBrowserCheck(runCtx, tmpDir, toolchainDir, opts.BrowserToolchainDir, opts.Routes)
+		steps = append(steps, browserSteps...)
+		browser = check
+		for _, st := range browserSteps {
+			allOK = allOK && st.OK
+		}
+	}
+
 	msg := "All checks passed."
 	if !allOK {
 		msg = "Verification failed. Inspect step logs."
 	}
 	return toolchain.VerifyResult{
-		OK:      allOK,
-		Steps:   steps,
-		Files:   formatted,
-		Message: msg,
+		OK:       allOK,
+		Steps:    steps,
+		Files:    formatted,
+		Message:  msg,
+		Cases:    cases,
+		Coverage: coverage,
+		Browser:  browser,
 	}, nil
+}
+
+// readCoverageRun reads the flow coverage the generated tests wrote; nil when the run wrote none.
+func readCoverageRun(path string) *toolchain.FlowCoverageRun {
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) > 4<<20 {
+		return nil
+	}
+	var run toolchain.FlowCoverageRun
+	if json.Unmarshal(raw, &run) != nil {
+		return nil
+	}
+	return &run
+}
+
+// readVitestCases turns Vitest's JSON report into per-case outcomes tagged with Studio suite and case ids.
+func readVitestCases(reportPath string) ([]toolchain.TestCaseOutcome, *vitestJSONReport) {
+	raw, err := os.ReadFile(reportPath)
+	if err != nil {
+		return nil, nil
+	}
+	var parsed vitestJSONReport
+	if json.Unmarshal(raw, &parsed) != nil {
+		return nil, nil
+	}
+	cases := []toolchain.TestCaseOutcome{}
+	for _, tr := range parsed.TestResults {
+		for _, ar := range tr.AssertionResults {
+			var suiteID, caseID string
+			for _, anc := range ar.AncestorTitles {
+				if m := suiteTagRe.FindStringSubmatch(anc); len(m) == 2 {
+					suiteID = m[1]
+				}
+			}
+			if m := caseTagRe.FindStringSubmatch(ar.Title); len(m) == 2 {
+				caseID = m[1]
+			}
+			cases = append(cases, toolchain.TestCaseOutcome{
+				SuiteID:         suiteID,
+				CaseID:          caseID,
+				Title:           ar.Title,
+				FullName:        ar.FullName,
+				Status:          ar.Status,
+				DurationMs:      ar.Duration,
+				FailureMessages: ar.FailureMessages,
+			})
+		}
+	}
+	return cases, &parsed
 }
 
 var (
@@ -232,40 +316,14 @@ func RunNodeJSTests(ctx context.Context, toolchainDir string, files []toolchain.
 		Output:     step.Output,
 	}
 
-	raw, readErr := os.ReadFile(reportPath)
-	if readErr != nil {
-		return res, nil
-	}
-	var parsed vitestJSONReport
-	if json.Unmarshal(raw, &parsed) != nil {
+	cases, parsed := readVitestCases(reportPath)
+	if parsed == nil {
 		return res, nil
 	}
 	res.Total = parsed.NumTotalTests
 	res.Passed = parsed.NumPassedTests
 	res.Failed = parsed.NumFailedTests
 	res.OK = parsed.Success && step.OK
-
-	for _, tr := range parsed.TestResults {
-		for _, ar := range tr.AssertionResults {
-			var suiteID, caseID string
-			for _, anc := range ar.AncestorTitles {
-				if m := suiteTagRe.FindStringSubmatch(anc); len(m) == 2 {
-					suiteID = m[1]
-				}
-			}
-			if m := caseTagRe.FindStringSubmatch(ar.Title); len(m) == 2 {
-				caseID = m[1]
-			}
-			res.Cases = append(res.Cases, toolchain.TestCaseOutcome{
-				SuiteID:         suiteID,
-				CaseID:          caseID,
-				Title:           ar.Title,
-				FullName:        ar.FullName,
-				Status:          ar.Status,
-				DurationMs:      ar.Duration,
-				FailureMessages: ar.FailureMessages,
-			})
-		}
-	}
+	res.Cases = cases
 	return res, nil
 }

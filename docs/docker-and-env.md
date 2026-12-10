@@ -10,8 +10,8 @@ flowchart LR
     App <-->|"app_sandbox (internal)"| Sandbox["sandbox (:9000)"]
     Sandbox -->|"sandbox_egress (HTTPS allowlist + SHA-256)"| Reg["nodejs.org / registry.npmjs.org"]
     Sandbox --> SbVol[("sandbox-state / toolchains")]
-    Sandbox <-->|"sandbox_runner (internal)"| Runner["runner (:9001, UID/PID/netns isolated)"]
-    Runner -->|"runner_publish (9100-9199)"| Preview["Isolated App Previews"]
+    Sandbox -->|"loopback 127.0.0.1:9001"| Runner["runner process (root, same container)"]
+    Runner -->|"UID 60000+ / cgroup / netns / iptables"| Preview["Isolated App Previews (9100-9199)"]
   end
   subgraph Optional["compose.shared-dbs.yaml (Optional)"]
     Sandbox --> PG[("shared-postgres")]
@@ -20,7 +20,7 @@ flowchart LR
   end
 ```
 
-> **Topology & Security Note (#14 / #13 / #12 / #21):** `sandbox` receives controlled HTTPS egress (`sandbox_egress`) with connection-time IP filtering and SHA-256 verification solely for toolchain provisioning. Untrusted build/test/preview workloads remain isolated in `runner` on `sandbox_runner` (`internal: true`) + `runner_publish` without access to `app_sandbox`, `sandbox_egress`, or Docker daemon sockets. Removing `runner` as a third service requires an owner-approved scoped container control plane rather than weakening workload isolation.
+> **Topology & Security Note (#14 / #13 / #12 / #21, revised by owner decision 2026-12-10, see #29):** Two containers. `sandbox` runs two processes under `SANDBOX_ROLE=all`: the connector sandbox (drops to UID 65532, `:9000`) and the workload runner (root, `127.0.0.1:9001` only). `sandbox` keeps controlled HTTPS egress (`sandbox_egress`) with connection-time IP filtering and SHA-256 verification for toolchain provisioning. Untrusted build/test/preview workloads stay isolated **inside** the container: each runs as its own UID (60000+) with its own cgroup limits; build/test workloads get a loopback-only network namespace; preview servers are covered by an iptables owner rule that rejects every new outbound connection (internet, `app`, the sandbox's own `:9000`/`:9001`). The separate `runner` container was removed to cut maintenance; the residual trade-off is that a kernel or UID-isolation escape now lands next to the sandbox state instead of in an empty container.
 
 ## CLI Lifecycle (`@masih-awam/workspace` / `mawam`)
 
@@ -30,7 +30,7 @@ Supported platforms: Linux / macOS (`x64`, `arm64`), Node.js `>= 20`, Docker Eng
 mawam doctor                # Check Docker, Compose v2, Node.js, and Studio /healthz
 mawam start [--with-nexus]  # Start stack preserving existing data volumes
 mawam status                # Show container status and Studio readiness
-mawam logs [service]        # Tail logs (app, sandbox, runner)
+mawam logs [service]        # Tail logs (app, sandbox)
 mawam stop                  # Stop containers without removing volumes
 mawam update [--with-nexus]# Rebuild/pull and restart idempotently
 ```
@@ -54,7 +54,7 @@ docker compose down
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `APP_BIND_HOST` | `127.0.0.1` | Host interface Compose binds for `app` (`8787`) and `runner` (`9100-9199`). Keep `127.0.0.1` behind a host reverse proxy; set explicitly to opt into external binding |
+| `APP_BIND_HOST` | `127.0.0.1` | Host interface Compose binds for `app` (`8787`) and `sandbox` previews (`9100-9199`). Keep `127.0.0.1` behind a host reverse proxy; set explicitly to opt into external binding |
 | `BIND_HOST` | `127.0.0.1` | Server listen address (`0.0.0.0` inside the Docker `app` container so host loopback port publishing works) |
 | `PORT` | `8787` | Single HTTP port for SPA + API + OIDC + Runtime proxy |
 | `ISSUER` | `http://localhost:8787` | Public origin & OIDC issuer URL (`https://` enables `Secure` cookies) |
@@ -66,6 +66,7 @@ docker compose down
 | `SANDBOX_URL` | `http://sandbox:9000` | Private URL of `sandboxd` |
 | `PROJECT_DB_HOSTS` | none | Comma-separated DB hosts connectors may dial |
 | `PROJECT_DB_DIR` | `/data/projects` | Allowed directory for SQLite project databases |
+| `VERIFICATION_RECEIPT_SECRET` | none | Shared HMAC-SHA256 secret (min 32 chars) for signing build verification receipts sent to Nexus (must match `NEXUS_VERIFICATION_RECEIPT_SECRET`) |
 
 ## Exposing Safely (Reverse Proxy + HTTPS)
 

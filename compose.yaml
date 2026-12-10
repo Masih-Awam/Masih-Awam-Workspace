@@ -1,6 +1,6 @@
 # Two containers. `app` answers the API and serves the built React app on one port. `sandbox` holds the database
 # connectors (SQLite, PostgreSQL, MySQL, MariaDB): it installs and updates them on request and is the only one that
-# opens a project's database. Only `app` reaches its API, over the private network, with a token the sandbox creates for
+# opens a project's database, and runs the workload runner (builds, React previews) as a second process. Only `app` reaches its API, over the private network, with a token the sandbox creates for
 # itself. The only ports it publishes are the ones React apps run on (APP_PORT_MIN to APP_PORT_MAX).
 #
 # Runs completely standalone with zero DB container dependencies:
@@ -49,6 +49,7 @@ services:
       PROJECTS_DIR: ${PROJECTS_DIR:-/data/workspace-projects}
       SANDBOX_URL: http://sandbox:9000
       SANDBOX_TOKEN_FILE: /run/sandbox/token
+      VERIFICATION_RECEIPT_SECRET: ${VERIFICATION_RECEIPT_SECRET:-}
     # On first boot, a unique random administrator password is written to /data/.admin-bootstrap-password (mode 0600,
     # never logged) and deleted automatically after first sign-in:
     #   docker compose exec app cat /data/.admin-bootstrap-password
@@ -73,39 +74,10 @@ services:
 
   sandbox:
     <<: *hardening
-    build:
-      context: .
-      dockerfile: Dockerfile.sandbox
-    image: ${SANDBOX_IMAGE:-ghcr.io/masih-awam/masih-awam-sandbox:latest}
-    environment:
-      SANDBOX_ROLE: sandbox
-      SANDBOX_TOOLCHAINS_DIR: /toolchains
-      RUNNER_URL: http://runner:9001
-      RUNNER_TOKEN_FILE: /run/runner/token
-      # Allow-list of external project database hosts a connector may dial (comma-separated).
-      # Leave empty for SQLite-only, or set your external DB hosts in .env.
-      PROJECT_DB_HOSTS: ${PROJECT_DB_HOSTS:-}
-    volumes:
-      - sandbox-state:/state
-      - sandbox-toolchains:/toolchains
-      - sandbox-data:/data
-      - sandbox-token:/run/sandbox
-      - runner-token:/run/runner
-    tmpfs:
-      - /tmp:size=32m,mode=1777
-    networks:
-      - app_sandbox
-      - sandbox_runner
-      - sandbox_egress
-    mem_limit: 512m
-    cpus: 1.0
-
-  runner:
-    <<: *hardening
+    # One container, two processes (SANDBOX_ROLE=all): the connector sandbox (drops to 65532, :9000) and the workload
+    # runner (stays root on 127.0.0.1:9001 so it can give every build/preview its own UID 60000+, cgroup, network
+    # namespace and an iptables rule that blocks all new outbound connections, including to the sandbox itself).
     cgroup: private
-    # Runner daemon drops each project workload to an isolated unprivileged UID/GID (60000-60999)
-    # with only SETUID/SETGID/CHOWN/FOWNER, while /run/runner/token is 0640 (65532:65532) so
-    # workloads cannot read runner credentials or other projects' 0700 directories.
     user: "0:65532"
     cap_add:
       - SETUID
@@ -114,18 +86,15 @@ services:
       - FOWNER
       - SYS_ADMIN
       - NET_ADMIN
+    pids_limit: 512
     build:
       context: .
       dockerfile: Dockerfile.sandbox
     image: ${SANDBOX_IMAGE:-ghcr.io/masih-awam/masih-awam-sandbox:latest}
-    depends_on:
-      sandbox:
-        condition: service_healthy
     environment:
-      SANDBOX_ROLE: runner
-      SANDBOX_ADDR: :9001
-      SANDBOX_TOKEN_FILE: /run/runner/token
+      SANDBOX_ROLE: all
       SANDBOX_TOOLCHAINS_DIR: /toolchains
+      RUNNER_TOKEN_FILE: /run/runner/token
       WORKLOAD_REQUIRE_UID_ISOLATION: "true"
       WORKLOAD_REQUIRE_CGROUP_LIMITS: "true"
       WORKLOAD_REQUIRE_NET_ISOLATION: "true"
@@ -133,34 +102,36 @@ services:
       # A published React app runs on a port of its own in this range, so it has its own origin.
       APP_PORT_MIN: ${APP_PORT_MIN:-9100}
       APP_PORT_MAX: ${APP_PORT_MAX:-9199}
+      # Allow-list of external project database hosts a connector may dial (comma-separated).
+      # Leave empty for SQLite-only, or set your external DB hosts in .env.
+      PROJECT_DB_HOSTS: ${PROJECT_DB_HOSTS:-}
     ports:
       # Local only by default. Anyone who can reach a port can open the app on it, and the app has no sign-in of the workspace.
       - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}:${APP_PORT_MIN:-9100}-${APP_PORT_MAX:-9199}"
     volumes:
-      - sandbox-toolchains:/toolchains:ro
-      - runner-token:/run/runner:ro
+      - sandbox-state:/state
+      - sandbox-toolchains:/toolchains
+      - sandbox-data:/data
+      - sandbox-token:/run/sandbox
     tmpfs:
       - /tmp:size=512m,mode=1777
+      - /run/runner:size=1m,mode=0750
     networks:
-      - sandbox_runner
-      - runner_publish
-    mem_limit: 2g
+      - app_sandbox
+      - sandbox_egress
+    mem_limit: 2560m
     shm_size: 512m
-    cpus: 2.0
+    cpus: 3.0
 
 networks:
   # Internal-only network between Workspace app and trusted connector sandbox.
   app_sandbox:
     internal: true
-  # Internal-only network between trusted sandbox and untrusted workload runner.
-  sandbox_runner:
-    internal: true
   # Egress/ingress network for Workspace app (published port 8787 and Nexus HTTPS).
   app_egress: {}
-  # Controlled HTTPS egress for trusted sandbox toolchain provisioning only (never attached to runner/workloads).
+  # HTTPS egress for toolchain provisioning and the published preview ports. Workload UIDs cannot open new
+  # connections on it: the runner's iptables owner rule rejects them.
   sandbox_egress: {}
-  # Isolated publish network for generated React previews (9100-9199), unreachable from app/sandbox.
-  runner_publish: {}
 
 volumes:
   data:
@@ -168,7 +139,6 @@ volumes:
   sandbox-toolchains:
   sandbox-data:
   sandbox-token:
-  runner-token:
 
 # secrets:
 #   admin_password:

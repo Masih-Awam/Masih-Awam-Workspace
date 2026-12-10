@@ -1,15 +1,16 @@
 import { MODEL_ROUTE } from "@/domain/assistant";
 import { discardRetainedCandidate, loadRetainedModel } from "./assistant-candidate";
+import { isFinalBuild } from "./assistant-codegen-gate";
 import { approvedActionsOf, approvedRoutesOf, candidateScopeOf, captureGenerationBase } from "./assistant-scope";
-import { applyGeneratedScreens, collectCodegenIssues, collectProjectIssues, collectTestAndCoverageIssues, toPendingApproval, type AssistantState } from "./assistant-store-helpers";
+import { applyGeneratedScreens, buildVerificationOf, collectCodegenIssues, collectProjectIssues, collectTestAndCoverageIssues, toPendingApproval, type AssistantState } from "./assistant-store-helpers";
 import { createOperationTrace } from "./assistant-trace";
 import { flushStages, noteStage } from "./assistant-trace-events";
 
 type Set = (partial: Partial<AssistantState>) => void;
 type Get = () => AssistantState;
 
-/** The two explicit, user-authorized operations on a retained candidate: fix its diagnostics once, or discard it when stale. */
-export function ledgerActions(set: Set, get: Get): Pick<AssistantState, "fixBlockedIssues" | "discardStaleCandidate" | "revalidateRetained"> {
+/** Explicit user-authorized operations on a retained candidate or resuming an unfinished build. */
+export function ledgerActions(set: Set, get: Get): Pick<AssistantState, "fixBlockedIssues" | "discardStaleCandidate" | "revalidateRetained" | "resumeBuild"> {
   return {
     fixBlockedIssues: async () => {
       const issues = get().blockedIssues;
@@ -56,8 +57,30 @@ export function ledgerActions(set: Set, get: Get): Pick<AssistantState, "fixBloc
         // Gates run in order and stop at the first that fails: later gates never run against a candidate already refused.
         let issues = collectProjectIssues(res.projectId, res.problems ?? []);
         if (issues.length === 0) issues = await collectTestAndCoverageIssues(res.projectId, approvedRoutesOf(spec), approvedActionsOf(spec));
-        if (issues.length === 0) issues = await collectCodegenIssues(res.projectId);
+        if (issues.length === 0) issues = await collectCodegenIssues(res.projectId, buildVerificationOf(get, set));
         noteStage(traceId, { stage: "revalidate", status: issues.length === 0 ? "ok" : "error", ...(issues.length > 0 ? { code: "verification_blocked", detail: issues[0] } : {}) });
+        set(issues.length > 0 ? { blockedIssues: issues, error: `Verification blocked: ${issues.length} issue(s). First issue: ${issues[0]} [Trace: ${traceId}]` } : { error: null });
+      } finally {
+        set({ sending: false, activity: null });
+        void flushStages(traceId);
+      }
+    },
+    resumeBuild: async () => {
+      const { activeId, sending, approvalStatus, project, spec } = get();
+      if (!activeId || sending || (approvalStatus !== "idle" && approvalStatus !== "handoff_failed")) return;
+      if (!project) return set({ error: "Select or create a project below, then click Resume Build to start building." });
+      if (!isFinalBuild(spec)) {
+        set({ approvalStatus: "starting_build", mode: "chat", error: null });
+        await get().send("", "approve_handoff");
+        return;
+      }
+      const traceId = createOperationTrace().traceId;
+      set({ sending: true, error: null, blockedIssues: [], activity: "Running final build verification..." });
+      try {
+        let issues = collectProjectIssues(project.id, []);
+        if (issues.length === 0) issues = await collectTestAndCoverageIssues(project.id, approvedRoutesOf(spec), approvedActionsOf(spec));
+        if (issues.length === 0) issues = await collectCodegenIssues(project.id, buildVerificationOf(get, set));
+        noteStage(traceId, { stage: "verify", status: issues.length === 0 ? "ok" : "error", ...(issues.length > 0 ? { code: "verification_blocked", detail: issues[0] } : {}) });
         set(issues.length > 0 ? { blockedIssues: issues, error: `Verification blocked: ${issues.length} issue(s). First issue: ${issues[0]} [Trace: ${traceId}]` } : { error: null });
       } finally {
         set({ sending: false, activity: null });

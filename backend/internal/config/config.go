@@ -56,6 +56,9 @@ type Config struct {
 	NexusClientID    string
 	// NexusClientSecret is the Workspace's client secret at Nexus (also keys the sealing of stored tokens).
 	NexusClientSecret string
+	// VerificationReceiptSecret signs server-verified build/test receipts; Nexus holds the same value as
+	// NEXUS_VERIFICATION_RECEIPT_SECRET. Empty: no receipts are issued.
+	VerificationReceiptSecret string
 }
 
 // Load reads and validates the environment.
@@ -85,6 +88,12 @@ func Load() (*Config, error) {
 	c.NexusClientID = get("NEXUS_CLIENT_ID", "workspace")
 	if c.NexusClientSecret, err = secret("NEXUS_CLIENT_SECRET", ""); err != nil {
 		return nil, err
+	}
+	if c.VerificationReceiptSecret, err = secret("VERIFICATION_RECEIPT_SECRET", ""); err != nil {
+		return nil, err
+	}
+	if c.VerificationReceiptSecret != "" && len(c.VerificationReceiptSecret) < 32 {
+		return nil, fmt.Errorf("VERIFICATION_RECEIPT_SECRET must be at least 32 characters")
 	}
 	raw, err := secret("OIDC_CLIENTS", "")
 	if err != nil {

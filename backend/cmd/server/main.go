@@ -113,19 +113,20 @@ func run(resetAdmin bool) error {
 		slog.Info("the Masih Awam assistant is on", "nexus", cfg.NexusURL)
 	}
 	app := httpapi.New(svc, httpapi.Options{
-		SecureCookies:      cfg.SecureCookies(),
-		WebDir:             cfg.WebDir,
-		Sandbox:            sandbox.New(cfg.SandboxURL, cfg.SandboxTokenFile, cfg.SandboxToken),
-		Projects:           fileProjects,
-		Migrations:         repo,
-		QueryHistory:       repo,
-		Candidates:         repo,
-		TraceEvents:        repo,
-		ProjectsDir:        cfg.ProjectsDir,
-		Nexus:              assistant,
-		NexusLinks:         repo,
-		NexusSecret:        cfg.NexusClientSecret,
-		AdminBootstrapFile: cfg.AdminBootstrapFile,
+		SecureCookies:             cfg.SecureCookies(),
+		WebDir:                    cfg.WebDir,
+		Sandbox:                   sandbox.New(cfg.SandboxURL, cfg.SandboxTokenFile, cfg.SandboxToken),
+		Projects:                  fileProjects,
+		Migrations:                repo,
+		QueryHistory:              repo,
+		Candidates:                repo,
+		TraceEvents:               repo,
+		ProjectsDir:               cfg.ProjectsDir,
+		Nexus:                     assistant,
+		NexusLinks:                repo,
+		NexusSecret:               cfg.NexusClientSecret,
+		VerificationReceiptSecret: cfg.VerificationReceiptSecret,
+		AdminBootstrapFile:        cfg.AdminBootstrapFile,
 	})
 
 	go purgeLoop(ctx, repo)

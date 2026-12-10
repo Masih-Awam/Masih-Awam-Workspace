@@ -22,7 +22,7 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
    - Every contribution requires a linked GitHub issue before implementation (reuse an existing matching issue; one primary issue per coherent change).
    - Branch from current `main` using `feat/<issue>-slug`, `fix/<issue>-slug`, or `docs/<issue>-slug` (external contributors use a public fork + dedicated branch).
    - NEVER commit contribution changes on `main`, push directly to `main`, force-push `main`, bypass branch protection/rulesets, or self-approve/self-merge.
-   - Run all mandatory pre-push quality gates (Section 3 and Section 6) on the contribution branch and record commands and results; if a check fails or cannot run, report the blocker instead of bypassing.
+   - Run the full quality gates (Section 3 and Section 6) once, on the contribution branch, right before the PR is merged (see "When to run" in Section 3), and record commands and results; if a check fails or cannot run, report the blocker instead of bypassing.
    - Open a PR targeting `main` with `Closes #<number>` (for completed work), change scope, verification evidence, risks, and residual limitations.
    - **Owner-authorized merge policy**:
      - **Owner-authored PRs**: Do NOT require a second GitHub account or formal self-approval. Once an independent technical review posts `REVIEWER — APPROVED` on the linked issue for the exact head SHA and all required CI and local quality gates pass, the repository owner may merge via the narrow approval-only PR-only bypass (`RepositoryRole` Admin `actor_id: 5`, `bypass_mode: "pull_request"`).
@@ -70,9 +70,13 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
   - NEVER use raw Unicode emoji icons in UI.
   - NEVER allow gibberish text, fake runes, or illegible scribbles inside generated illustrations.
 
-## 3. Mandatory Pre-Push Quality Gates
+## 3. Mandatory Pre-Merge Quality Gates
 
-Before running any `git push`, ALL five gates below MUST pass cleanly with zero exceptions:
+**When to run (keep the dev loop light):**
+- **During development / trial-and-error** (local fixes, commits, intermediate pushes to a feature branch): do NOT run the full gate suite. Run only what directly checks the change — the relevant test file(s) and, if types were touched, a typecheck of the affected app. Skip `npm audit`, full lint, `go vet`, `golangci-lint`, `govulncheck`, `go test -race ./...`, full builds and infra/container rebuilds unless the change needs them to be verified.
+- **Before a PR is merged into `main`**: ALL gates below (and the Go gates in Section 6) MUST pass cleanly with zero exceptions, on the final head SHA.
+
+The full gates:
 
 1. **Zero Vulnerabilities (`npm audit`)**: Run `npm audit` and resolve every vulnerability or security warning before pushing.
 2. **Zero Linter & TypeScript Warnings/Errors (`npm run lint` & `npm run build`)**: Run `npm run lint` (`--max-warnings 0`) and `npm run build` (`tsc -b && vite build`, or the project's equivalent typecheck and build command). Fix every warning and error before pushing.
@@ -97,7 +101,7 @@ Before running any `git push`, ALL five gates below MUST pass cleanly with zero 
 - **State is Zustand.** One store per domain; components read the store through selectors.
 - **UI language is English only.** No i18n library. The app supports **dark and light** mode.
 - `web/` is the landing page and docs. Product code lives in `apps/`, never in `web/`.
-- **Containers.** `compose.yaml` runs two small distroless images (no shell, non-root, read-only): `app` (the root `Dockerfile`: the backend with the built `apps/` inside) and `sandbox` (`Dockerfile.sandbox`: the connector runtime). The app never opens a project's database: it asks the sandbox. New engines, languages or toolchains belong in the sandbox as connectors that are bundled but not installed by default, never in the app image.
+- **Containers.** `compose.yaml` runs two small distroless images (no shell, non-root, read-only): `app` (the root `Dockerfile`: the backend with the built `apps/` inside) and `sandbox` (`Dockerfile.sandbox`: the connector runtime, plus the workload runner as a second process under `SANDBOX_ROLE=all`; owner decision 2026-12-10). Keep it at two containers: isolate untrusted workloads inside `sandbox` (per-workload UID, cgroup, network namespace, iptables owner rule), never with a third service. The app never opens a project's database: it asks the sandbox. New engines, languages or toolchains belong in the sandbox as connectors that are bundled but not installed by default, never in the app image.
 - **One port.** `apps/` is built as a static SPA (`npm run build`) and the Go backend in `backend/` serves it together with the API. Never give `apps/` its own server, container or port outside local `vite` development, and never point the app at a second origin: it uses its own origin as the identity provider.
 
 ## 6. Backend Rules (`backend/`)
@@ -109,7 +113,7 @@ Before running any `git push`, ALL five gates below MUST pass cleanly with zero 
 - Other apps use this server as SSO through OIDC authorization code + PKCE (S256 only). There is **no registration**: accounts are provisioned, and the default administrator is documented in `backend/README.md`.
 - A connector is a separate program (`cmd/connector-<engine>`) that speaks `internal/connector/protocol` and sees only its two limits; the sandbox installs, updates and runs it. Never let the browser or the app run a connector or open a project database directly.
 - Anything that changes a database must build its SQL on the server from the table model (never accept SQL from the browser), quote every identifier, check every default value against its column type, run in one transaction, show a preview the user confirms first (with explicit confirmation for destructive drops), and record every 1-Click Publish in the Migration Journal with rollback SQL.
-- Extra pre-push gates for Go, all clean: `gofmt -l .` (no output), `go vet ./...`, `golangci-lint run`, `govulncheck ./...`, `go test -race ./...`.
+- Extra pre-merge gates for Go (run only before PR merge, see Section 3), all clean: `gofmt -l .` (no output), `go vet ./...`, `golangci-lint run`, `govulncheck ./...`, `go test -race ./...`.
 
 ## 7. Mandatory Infrastructure Standards (Go Backend & Generated Code)
 

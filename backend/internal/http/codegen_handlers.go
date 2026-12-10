@@ -268,7 +268,11 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 		}
 	} else {
 		var verifyErr error
-		verifyRes, verifyErr = s.opt.Sandbox.VerifyToolchain(c.UserContext(), verifyStack, files)
+		var routes []string
+		if isReactFrontend {
+			routes = screenRoutes(ir)
+		}
+		verifyRes, verifyErr = s.opt.Sandbox.VerifyToolchain(c.UserContext(), verifyStack, files, routes)
 		if errors.Is(verifyErr, sandbox.ErrToolchainNotInstalled) {
 			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
 				"error":   "toolchain_not_installed",
@@ -361,12 +365,20 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 				if strings.Contains(lower, "test") || strings.Contains(lower, "vitest") {
 					testsPassed = false
 				}
-			} else if strings.Contains(lower, "playwright") || strings.Contains(lower, "e2e") {
-				browserVerified = true
-				viewports = []string{"1440x900", "390x844"}
 			}
 		}
-		// Do not substitute declared suite/assertion counts for measured coverage or assertions.
+		// Browser evidence comes only from the headless render the sandbox actually ran, never from a step name.
+		if b := verifyRes.Browser; b != nil {
+			browserVerified = b.OK && len(b.Viewports) > 0
+			viewports = b.Viewports
+			browserErrors = append(browserErrors, b.Errors...)
+		}
+		var exactCoverage *ExactCoverageEvidence
+		meaningfulAssertions := 0
+		if isReactFrontend {
+			exactCoverage, meaningfulAssertions = measuredExactCoverage(ir, verifyRes)
+		}
+		// Coverage and assertions are what the generated tests measured in the sandbox, never declared counts.
 		if receipt, rErr := BuildServerVerifiedReceipt(ServerReceiptInput{
 			AccountID:            accountID,
 			ProjectID:            proj.ID,
@@ -382,8 +394,8 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 			ToolchainAvailable:   verificationStatus != "unverified",
 			CompilerDiagnostics:  compilerDiagnostics,
 			TestsPassed:          testsPassed,
-			ExactCoverage:        nil,
-			MeaningfulAssertions: 0,
+			ExactCoverage:        exactCoverage,
+			MeaningfulAssertions: meaningfulAssertions,
 			BrowserVerified:      browserVerified,
 			BrowserErrors:        browserErrors,
 			Viewports:            viewports,

@@ -32,13 +32,14 @@ type fakeNexus struct {
 	srv *httptest.Server
 	key *rsa.PrivateKey
 
-	mu       sync.Mutex
-	nonce    string
-	access   string
-	refresh  string
-	n        int
-	revoked  []string
-	lastChat map[string]any
+	mu               sync.Mutex
+	nonce            string
+	access           string
+	refresh          string
+	n                int
+	revoked          []string
+	lastChat         map[string]any
+	lastVerification map[string]any
 	// lastChatHeader is the header set of the most recent chat request, to assert trace propagation.
 	lastChatHeader http.Header
 	refusing       bool
@@ -127,6 +128,19 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"phase":"design","requirements":"R","design":"","tasks":""}`)
+	})
+	mux.HandleFunc("/api/chat/conversations/11111111-1111-4111-8111-111111111111/verification", func(w http.ResponseWriter, r *http.Request) {
+		if !f.authorized(r) || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		f.lastVerification = body
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"terminalState":"verified_complete","blockers":[],"harness":{"terminalState":"verified_complete","blockers":[]}}`)
 	})
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)

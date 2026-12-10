@@ -134,7 +134,7 @@ func (rd *RunnerDaemon) handleVerify(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "busy"})
 		return
 	}
-	res, err := VerifyNodeJS(r.Context(), toolchainDir, req.Files)
+	res, err := VerifyNodeJS(r.Context(), toolchainDir, req.Files, rd.toolchains.verifyOptions(req.Routes))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "verify_failed", "message": err.Error()})
 		return

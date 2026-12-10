@@ -29,7 +29,7 @@ type Sandbox interface {
 	ListToolchains(ctx context.Context) ([]toolchain.Item, error)
 	Readiness(ctx context.Context) (toolchain.ReadinessStatus, error)
 	InstallToolchain(ctx context.Context, stack string) (toolchain.Item, error)
-	VerifyToolchain(ctx context.Context, stack string, files []toolchain.File) (toolchain.VerifyResult, error)
+	VerifyToolchain(ctx context.Context, stack string, files []toolchain.File, routes []string) (toolchain.VerifyResult, error)
 	RunToolchainTests(ctx context.Context, stack string, files []toolchain.File, nameRegex string) (toolchain.TestRunResult, error)
 	StartRuntime(ctx context.Context, project string, req toolchain.RuntimeStartRequest) (toolchain.RuntimeStatus, error)
 	StopRuntime(ctx context.Context, project string) (toolchain.RuntimeStatus, error)

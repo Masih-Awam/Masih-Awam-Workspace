@@ -363,13 +363,33 @@ type ServerReceiptInput struct {
 	RequirementIDs       []string
 }
 
+func sanitizeReceiptMessages(items []string, maxItems, maxLen int) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		if len(trimmed) > maxLen {
+			trimmed = trimmed[:maxLen-3] + "..."
+		}
+		out = append(out, trimmed)
+		if len(out) >= maxItems {
+			break
+		}
+	}
+	return out
+}
+
 // BuildServerVerifiedReceipt constructs and signs a v2 VerificationReceipt exclusively from
 // server-owned execution results (never from untrusted client-supplied verification claims).
 func BuildServerVerifiedReceipt(in ServerReceiptInput, secret []byte) (VerificationReceipt, error) {
+	compilerDiagnostics := sanitizeReceiptMessages(in.CompilerDiagnostics, 100, 1900)
+	browserErrors := sanitizeReceiptMessages(in.BrowserErrors, 50, 1900)
 	status := "failed"
 	if !in.ToolchainAvailable {
 		status = "blocked"
-	} else if in.Verified && in.TestsPassed && len(in.CompilerDiagnostics) == 0 {
+	} else if in.Verified && in.TestsPassed && len(compilerDiagnostics) == 0 {
 		status = "passed"
 	}
 	reqResults := make(map[string]string, len(in.RequirementIDs))
@@ -386,7 +406,7 @@ func BuildServerVerifiedReceipt(in ServerReceiptInput, secret []byte) (Verificat
 		case status == "failed":
 			reqResults[trimmed] = "failed"
 		default:
-			reqResults[trimmed] = "unverified"
+			reqResults[trimmed] = "skipped"
 		}
 	}
 	covPct := 0.0
@@ -408,14 +428,14 @@ func BuildServerVerifiedReceipt(in ServerReceiptInput, secret []byte) (Verificat
 		Status:               status,
 		Applied:              true,
 		RequirementResults:   reqResults,
-		CompilerDiagnostics:  in.CompilerDiagnostics,
+		CompilerDiagnostics:  compilerDiagnostics,
 		CompilerWarnings:     0,
 		TestsPassed:          in.TestsPassed && in.ToolchainAvailable,
 		CoveragePercent:      covPct,
 		ExactCoverage:        in.ExactCoverage,
 		MeaningfulAssertions: in.MeaningfulAssertions,
 		BrowserVerified:      in.BrowserVerified,
-		BrowserErrors:        in.BrowserErrors,
+		BrowserErrors:        browserErrors,
 		Viewports:            in.Viewports,
 		ToolchainAvailable:   in.ToolchainAvailable,
 	}, secret)

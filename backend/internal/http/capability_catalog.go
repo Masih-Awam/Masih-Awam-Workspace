@@ -129,6 +129,62 @@ type rawCatalogParam struct {
 	RefStructureID string `json:"refStructureId"`
 }
 
+type catalogElement struct {
+	ID       string            `json:"id"`
+	Kind     string            `json:"kind"`
+	Name     string            `json:"name"`
+	Slug     string            `json:"slug"`
+	Widget   string            `json:"widget"`
+	OwnerID  string            `json:"ownerId"`
+	Protocol string            `json:"protocol"`
+	Inputs   []rawCatalogParam `json:"inputs"`
+	Outputs  []rawCatalogParam `json:"outputs"`
+	Events   []struct {
+		Name      string            `json:"name"`
+		Mandatory bool              `json:"mandatory"`
+		Params    []rawCatalogParam `json:"params"`
+	} `json:"events"`
+	Operations []struct {
+		ID         string `json:"id"`
+		Name       string `json:"name"`
+		HTTPMethod string `json:"httpMethod"`
+		Route      string `json:"route"`
+	} `json:"operations"`
+	Props catalogProps `json:"props"`
+}
+
+// catalogProps accepts a component's props as a list of {name} or as a name-keyed object.
+type catalogProps json.RawMessage
+
+func (p *catalogProps) UnmarshalJSON(b []byte) error {
+	*p = append((*p)[:0], b...)
+	return nil
+}
+
+func (p catalogProps) names() []string {
+	out := []string{}
+	var list []struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(p, &list) == nil {
+		for _, it := range list {
+			if it.Name != "" {
+				out = append(out, it.Name)
+			}
+		}
+		return out
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(p, &obj) == nil {
+		for k := range obj {
+			if k != "" {
+				out = append(out, k)
+			}
+		}
+	}
+	return out
+}
+
 // BuildFrontendCapabilityCatalog derives a versioned, redacted v2 capability catalog from project JSON data.
 func BuildFrontendCapabilityCatalog(rawData string, projectID ...string) *FrontendCapabilityCatalog {
 	pid := ""
@@ -161,39 +217,25 @@ func BuildFrontendCapabilityCatalog(rawData string, projectID ...string) *Fronte
 	if strings.TrimSpace(rawData) == "" {
 		return cat
 	}
+	// Decode element by element: one element with an unexpected shape must not empty the whole catalog
+	// (an empty catalog makes the assistant believe the project has no variables or actions).
 	var doc struct {
-		Elements []struct {
-			ID       string            `json:"id"`
-			Kind     string            `json:"kind"`
-			Name     string            `json:"name"`
-			Slug     string            `json:"slug"`
-			Widget   string            `json:"widget"`
-			OwnerID  string            `json:"ownerId"`
-			Protocol string            `json:"protocol"`
-			Inputs   []rawCatalogParam `json:"inputs"`
-			Outputs  []rawCatalogParam `json:"outputs"`
-			Events   []struct {
-				Name      string            `json:"name"`
-				Mandatory bool              `json:"mandatory"`
-				Params    []rawCatalogParam `json:"params"`
-			} `json:"events"`
-			Operations []struct {
-				ID         string `json:"id"`
-				Name       string `json:"name"`
-				HTTPMethod string `json:"httpMethod"`
-				Route      string `json:"route"`
-			} `json:"operations"`
-			Props []struct {
-				Name string `json:"name"`
-			} `json:"props"`
-		} `json:"elements"`
+		Elements []json.RawMessage `json:"elements"`
 	}
 	if err := json.Unmarshal([]byte(rawData), &doc); err != nil {
 		return cat
 	}
+	elements := make([]catalogElement, 0, len(doc.Elements))
+	for _, rawEl := range doc.Elements {
+		var el catalogElement
+		if err := json.Unmarshal(rawEl, &el); err != nil {
+			continue
+		}
+		elements = append(elements, el)
+	}
 
 	structNames := map[string]string{}
-	for _, el := range doc.Elements {
+	for _, el := range elements {
 		if el.Kind == "structure" && el.ID != "" {
 			structNames[el.ID] = el.Name
 		}
@@ -220,19 +262,14 @@ func BuildFrontendCapabilityCatalog(rawData string, projectID ...string) *Fronte
 		"dialog":    true,
 	}
 
-	for _, el := range doc.Elements {
+	for _, el := range elements {
 		switch el.Kind {
 		case "uiComponent":
 			slug := strings.TrimSpace(el.Slug)
 			if slug == "" {
 				slug = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(el.Name), " ", "-"))
 			}
-			propNames := make([]string, 0, len(el.Props))
-			for _, p := range el.Props {
-				if p.Name != "" {
-					propNames = append(propNames, p.Name)
-				}
-			}
+			propNames := el.Props.names()
 			sort.Strings(propNames)
 			cat.Components = append(cat.Components, CatalogComponent{
 				ID:               el.ID,

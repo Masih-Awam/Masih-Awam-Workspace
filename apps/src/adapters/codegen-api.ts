@@ -130,11 +130,22 @@ export async function renderScreenVideo(
   }
 }
 
-export async function runCodegenApi(projectId: string): Promise<CodegenRunResult> {
+/** Binds a build verification to the approved build it verifies, so the server signs it into the receipt. */
+export interface VerificationBind {
+  contract_revision?: number;
+  contract_digest?: string;
+  base_revision?: string;
+  candidate_digest?: string;
+  generation_run_id?: string;
+  requirement_ids?: string[];
+}
+
+export async function runCodegenApi(projectId: string, bind?: VerificationBind): Promise<CodegenRunResult> {
   try {
     const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/codegen`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(bind ?? {}),
     });
     const body = (await res.json().catch(() => ({}))) as Partial<CodegenArtifact> & {
       error?: string;

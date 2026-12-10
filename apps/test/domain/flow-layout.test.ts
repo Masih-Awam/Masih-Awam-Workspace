@@ -284,3 +284,16 @@ describe("autoLayoutFlow", () => {
     expect(findFlowLayoutIssues(autoLayoutFlow(simpanStok, 24))).toEqual([]);
   });
 });
+
+describe("loop returns sharing one bus", () => {
+  it("does not flag two back edges into the same ForEach as crossing", () => {
+    const action = {
+      name: "CheckSkuUnique",
+      kind: "clientAction" as const,
+      nodes: [{"id": "n1", "type": "start", "name": "Start", "x": 312, "y": 48, "props": {}, "assignments": []}, {"id": "n2", "type": "end", "name": "End", "x": 312, "y": 384, "props": {}, "assignments": []}, {"id": "n3", "type": "assign", "name": "Assign1", "x": 312, "y": 144, "props": {}, "assignments": []}, {"id": "n4", "type": "forEach", "name": "ForEach1", "x": 312, "y": 264, "props": {}, "assignments": []}, {"id": "n5", "type": "if", "name": "If1", "x": 72, "y": 384, "props": {}, "assignments": [], "flipped": true}, {"id": "n6", "type": "assign", "name": "Assign2", "x": 72, "y": 528, "props": {}, "assignments": []}],
+      edges: [{"id": "e1", "from": "n1", "to": "n3", "port": "out"}, {"id": "e2", "from": "n3", "to": "n4", "port": "out"}, {"id": "e3", "from": "n4", "to": "n5", "port": "each"}, {"id": "e4", "from": "n5", "to": "n6", "port": "true"}, {"id": "e5", "from": "n6", "to": "n4", "port": "out"}, {"id": "e6", "from": "n5", "to": "n4", "port": "false"}, {"id": "e7", "from": "n4", "to": "n2", "port": "done"}],
+    };
+    const issues = findFlowLayoutIssues(action as unknown as Parameters<typeof findFlowLayoutIssues>[0]);
+    expect(issues.filter((i) => i.message.includes("cross or overlap"))).toEqual([]);
+  });
+});

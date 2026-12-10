@@ -154,6 +154,16 @@ func (s *ToolchainStore) isInstalledOnDisk(stack string, st toolchainState) bool
 	return false
 }
 
+// verifyOptions are the verification options the installed toolchains allow: the browser check runs only when the
+// Chromium (video) toolchain is installed.
+func (s *ToolchainStore) verifyOptions(routes []string) VerifyOptions {
+	opts := VerifyOptions{Routes: routes}
+	if s != nil && s.IsInstalled("video") {
+		opts.BrowserToolchainDir = s.stackDir("video")
+	}
+	return opts
+}
+
 // IsInstalled reports whether the given toolchain stack is currently installed on disk.
 func (s *ToolchainStore) IsInstalled(stack string) bool {
 	s.mu.Lock()

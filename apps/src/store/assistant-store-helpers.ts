@@ -1,3 +1,4 @@
+import type { BuildVerification } from "./assistant-codegen-gate";
 import {
   mergeModels,
   streamingScreenName,
@@ -13,7 +14,6 @@ import {
   type Spec,
   type SpecPhase } from "@/domain/assistant";
 import { uploadProjectAsset } from "@/adapters/assets-api";
-import { runCodegenApi } from "@/adapters/codegen-api";
 import { renderPrototypeBody } from "@/adapters/prototype-render";
 import { computeProjectCoverage } from "@/domain/coverage";
 import { compileFrontendModel } from "@/domain/frontend-model";
@@ -69,28 +69,18 @@ export function collectProjectIssues(projectId: string, appliedProblems: readonl
   return [...errors, ...warnings].slice(0, 30);
 }
 
-/** Runs server-side codegen/linter/build verification for Frontend and Backend projects before reporting completion. */
-export async function collectCodegenIssues(projectId: string): Promise<string[]> {
-  const targetProject = useProjectsStore.getState().projects.find((p) => p.id === projectId);
-  if (!targetProject || (targetProject.kind !== "frontend" && targetProject.kind !== "backend")) return [];
-  const res = await runCodegenApi(projectId);
-  if (!res.ok) {
-    // An unsupported stack has nothing to verify (not applicable). A missing toolchain or an unreachable verifier means a
-    // mandatory check could not run: that is "unverified", reported as a blocker, never as a pass.
-    if (res.code === "unsupported_stack") return [];
-    if (res.code === "toolchain_not_installed" || res.code === "network_error") {
-      return [`[Codegen unavailable] Build verification could not run (${res.code}): ${res.message.slice(0, 300)}`];
-    }
-    return [`[Codegen error] ${res.message.slice(0, 380)}`];
-  }
-  if (res.artifact.ok) return [];
-  const raw = res.artifact.steps
-    .filter((step) => !step.ok)
-    .map((step) => `[Codegen error] ${step.name}: ${(step.output ?? "Failed").trim().slice(0, 320)}`);
-  if (raw.length === 0 && res.artifact.message?.trim()) {
-    raw.push(`[Codegen error] ${res.artifact.message.trim().slice(0, 350)}`);
-  }
-  return [...new Set(raw)].slice(0, 10);
+export { collectCodegenIssues } from "./assistant-codegen-gate";
+
+/** The approved build a verification run belongs to; Nexus's verdict on its receipt replaces the spec's harness. */
+export function buildVerificationOf(get: () => AssistantState, set: (partial: Partial<AssistantState>) => void): BuildVerification {
+  return {
+    spec: get().spec,
+    conversationId: get().activeId,
+    onHarness: (harness) => {
+      const current = get().spec;
+      if (current) set({ spec: { ...current, harness } });
+    },
+  };
 }
 
 /** Runs all project Test Suites and enforces 100% pass rate + 100% target/node/branch coverage before completion. */

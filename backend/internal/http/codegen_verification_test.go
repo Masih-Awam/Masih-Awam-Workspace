@@ -113,7 +113,7 @@ func TestCodegenEmitsServerSignedReceiptFromActualSandboxVerification(t *testing
 		t.Fatalf("expected valid HMAC on blocked receipt: ok=%v err=%v", okSig, err)
 	}
 
-	// 2. Sandbox passes without Playwright step -> server signs passed receipt with browser_verified=false and req-1="unverified"
+	// 2. Sandbox passes without Playwright step -> server signs passed receipt with browser_verified=false and req-1="skipped"
 	fake.err = nil
 	code, res = e.post("/api/projects/p-cg-rcpt/codegen", `{"requirement_ids":["req-1"]}`, nil)
 	if code != 200 {
@@ -124,7 +124,7 @@ func TestCodegenEmitsServerSignedReceiptFromActualSandboxVerification(t *testing
 	if err := json.Unmarshal(rawPass, &passReceipt); err != nil {
 		t.Fatalf("unmarshal pass receipt: %v", err)
 	}
-	if passReceipt.Status != "passed" || passReceipt.BrowserVerified || !passReceipt.TestsPassed || passReceipt.RequirementResults["req-1"] != "unverified" {
+	if passReceipt.Status != "passed" || passReceipt.BrowserVerified || !passReceipt.TestsPassed || passReceipt.RequirementResults["req-1"] != "skipped" {
 		t.Fatalf("unexpected passed receipt: %+v", passReceipt)
 	}
 	if okSig, err := httpapi.VerifyVerificationReceipt(passReceipt, []byte(secret)); err != nil || !okSig {

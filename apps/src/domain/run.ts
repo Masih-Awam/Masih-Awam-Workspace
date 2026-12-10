@@ -265,10 +265,19 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             if (!Array.isArray(list)) throw new RunError(`${node.name}: the record list is not a list.`);
             nodeIterations = list.length;
             nodeDetail = `${list.length} item(s)`;
+            // Inside the loop, bare Current / Index name the innermost loop's item (ForEach1.Current still works);
+            // an outer loop's or the action's own Current / Index comes back after it.
+            const shadowed = (["Current", "Index"] as const).map((key) => [key, scope.has(key), scope.get(key)] as const);
             for (let index = 0; index < list.length; index += 1) {
               scope.set(node.name, { Current: list[index], Index: index });
+              scope.set("Current", list[index]);
+              scope.set("Index", index);
               const result = await runFrom(target(node, "each"), node.id, nodeProfileId ?? loopParentId);
               if (result === "end") return "end";
+            }
+            for (const [key, had, value] of shadowed) {
+              if (had) scope.set(key, value);
+              else scope.delete(key);
             }
             next = target(node, "done");
             break;

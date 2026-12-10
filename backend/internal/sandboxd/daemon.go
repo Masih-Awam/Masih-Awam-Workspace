@@ -420,7 +420,7 @@ func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := VerifyNodeJS(r.Context(), toolchainDir, req.Files)
+	res, err := VerifyNodeJS(r.Context(), toolchainDir, req.Files, d.toolchains.verifyOptions(req.Routes))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "verify_failed", "message": err.Error()})
 		return

@@ -186,6 +186,17 @@ function toSegments(points: readonly Point[]): Segment[] {
   return segs;
 }
 
+/**
+ * How many trailing segments of an edge form the shared approach into its target. A forward edge shares its last
+ * horizontal and the drop into the target; a back edge (loop return) also shares the vertical bus it climbs, so two
+ * loop returns into the same node may run on one bus without that being a crossing.
+ */
+function sharedTailLength(segments: readonly Segment[]): number {
+  const bus = segments[segments.length - 3];
+  const isUpwardBus = bus !== undefined && Math.abs(bus.p1.x - bus.p2.x) < 1 && bus.p2.y < bus.p1.y;
+  return isUpwardBus ? 3 : 2;
+}
+
 function segmentHitsRect(seg: Segment, rect: FlowRect): boolean {
   const inset = 2;
   const left = rect.x + inset;
@@ -424,8 +435,8 @@ export function findFlowLayoutIssues(
           const s2 = e2.segments[s2Idx];
           const isSharedTargetBus =
             e1.edge.to === e2.edge.to &&
-            s1Idx >= e1.segments.length - 2 &&
-            s2Idx >= e2.segments.length - 2;
+            s1Idx >= e1.segments.length - sharedTailLength(e1.segments) &&
+            s2Idx >= e2.segments.length - sharedTailLength(e2.segments);
           if (segmentsCrossOrOverlap(s1, s2, isSharedTargetBus)) {
             crossed = true;
             break;

@@ -146,3 +146,21 @@ export async function stopConversationRun(id: string): Promise<void> {
   });
   if (!response.ok && response.status !== 204) throw await failure(response);
 }
+
+/** What Nexus made of a build verification receipt: the build's terminal state and, when not verified, why. */
+export interface VerificationOutcome {
+  terminalState: string | null;
+  blockers: string[];
+  harness: Record<string, unknown> | null;
+}
+
+/** Asks the server to send its own receipt of the project's latest build verification to Nexus for this conversation. */
+export async function submitBuildVerification(conversationId: string, projectId: string): Promise<VerificationOutcome> {
+  const response = await fetch(`/api/ai/conversations/${encodeURIComponent(conversationId)}/verification`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ project_id: projectId }),
+  });
+  if (!response.ok) throw await failure(response);
+  return (await response.json()) as VerificationOutcome;
+}

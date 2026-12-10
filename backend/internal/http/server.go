@@ -251,6 +251,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Get("/api/ai/conversations/:id", s.aiConversation)
 	app.Get("/api/ai/conversations/:id/stream", s.aiConversationStream)
 	app.Post("/api/ai/conversations/:id/stop", s.sameOriginJSON, s.aiConversationStop)
+	app.Post("/api/ai/conversations/:id/verification", s.sameOriginJSON, s.aiSubmitVerification)
 	app.Delete("/api/ai/conversations/:id", s.sameOriginJSON, s.aiConversation)
 	app.Get("/api/ai/conversations/:id/spec", s.aiSpec)
 	app.Put("/api/ai/conversations/:id/spec", s.sameOriginJSON, s.aiSpec)

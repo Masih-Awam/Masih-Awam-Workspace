@@ -14,6 +14,7 @@ services:
       NEXUS_INTERNAL_URL: ${NEXUS_INTERNAL_URL:-http://nexus:8790}
       NEXUS_CLIENT_ID: ${NEXUS_CLIENT_ID:-workspace}
       NEXUS_CLIENT_SECRET: ${NEXUS_CLIENT_SECRET:?set NEXUS_CLIENT_SECRET in .env}
+      VERIFICATION_RECEIPT_SECRET: ${VERIFICATION_RECEIPT_SECRET:-}
     networks:
       - default
       - masih-awam

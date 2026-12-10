@@ -29,6 +29,18 @@ class ActionCancelledError extends Error {
   }
 }
 
+/** Test-only probe: the generated tests install one to measure which flow nodes and branch edges ran. */
+export interface FlowProbe {
+  node(actionId: string, nodeId: string): void;
+  edge(actionId: string, fromNodeId: string, port: string): void;
+}
+
+let probe: FlowProbe | null = null;
+
+export function setFlowProbe(next: FlowProbe | null): void {
+  probe = next;
+}
+
 const serviceCallSeq = new Map<string, number>();
 
 const MAX_STEPS = 10_000;
@@ -88,8 +100,11 @@ export async function runAction(
     else ctx.globals.set(target.name, next);
   };
 
-  const target = (node: FlowNode, port: string): string | undefined =>
-    action.edges.find((edge) => edge.from === node.id && edge.port === port)?.to;
+  const target = (node: FlowNode, port: string): string | undefined => {
+    const edge = action.edges.find((entry) => entry.from === node.id && entry.port === port);
+    if (edge) probe?.edge(action.id, node.id, port);
+    return edge?.to;
+  };
   const byId = new Map(action.nodes.map((node) => [node.id, node]));
   const start = action.nodes.find((node) => node.type === "start");
   let steps = 0;
@@ -103,6 +118,7 @@ export async function runAction(
       if (steps > MAX_STEPS) throw new Error(`${action.name} runs for too long.`);
       const node = byId.get(currentId);
       if (!node) return "done";
+      probe?.node(action.id, node.id);
       let next: string | undefined;
       switch (node.type) {
         case "start":
@@ -136,9 +152,18 @@ export async function runAction(
         case "forEach": {
           const list = evaluate(node.props.source ?? "", scope());
           if (!Array.isArray(list)) throw new Error(`${node.name}: the list is not a list.`);
+          // Inside the loop, bare Current / Index name the innermost loop's item (ForEach1.Current still works);
+          // an outer loop's or the action's own Current / Index comes back after it.
+          const shadowed = (["Current", "Index"] as const).map((key) => [key, own.has(key), own.get(key)] as const);
           for (let index = 0; index < list.length; index += 1) {
             own.set(node.name, { Current: list[index], Index: index });
+            own.set("Current", list[index]);
+            own.set("Index", index);
             if ((await runFrom(target(node, "each"), node.id)) === "end") return "end";
+          }
+          for (const [key, had, value] of shadowed) {
+            if (had) own.set(key, value);
+            else own.delete(key);
           }
           next = target(node, "done");
           break;

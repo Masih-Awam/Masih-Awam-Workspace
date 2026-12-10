@@ -78,6 +78,9 @@ func (f File) IsBinary() bool { return f.Encoding == "base64" }
 type VerifyRequest struct {
 	Stack string `json:"stack"`
 	Files []File `json:"files"`
+	// Routes are the app's screen routes; when set and the Chromium (video) toolchain is installed,
+	// verification also builds the app and renders every route in a headless browser.
+	Routes []string `json:"routes,omitempty"`
 }
 
 // VerifyStep records the outcome of one pipeline stage (format/lint, typecheck, unit tests).
@@ -94,6 +97,28 @@ type VerifyResult struct {
 	Steps   []VerifyStep `json:"steps"`
 	Files   []File       `json:"files"`
 	Message string       `json:"message,omitempty"`
+	// Cases are the per-test outcomes of the unit test run (from Vitest's JSON report).
+	Cases []TestCaseOutcome `json:"cases,omitempty"`
+	// Coverage is the flow coverage the generated tests measured while running (nodes and branch edges
+	// executed per client action, and meaningful assertions that passed).
+	Coverage *FlowCoverageRun `json:"coverage,omitempty"`
+	// Browser is the headless-browser render check of every route, when it ran.
+	Browser *BrowserCheck `json:"browser,omitempty"`
+}
+
+// FlowCoverageRun is what one generated test run executed, keyed by client action id.
+type FlowCoverageRun struct {
+	Nodes      map[string][]string `json:"nodes"`
+	Edges      map[string][]string `json:"edges"`
+	Assertions int                 `json:"assertions"`
+}
+
+// BrowserCheck is the outcome of rendering each route at each viewport in headless Chromium.
+type BrowserCheck struct {
+	OK        bool     `json:"ok"`
+	Viewports []string `json:"viewports"`
+	Routes    []string `json:"routes"`
+	Errors    []string `json:"errors,omitempty"`
 }
 
 // TestRunRequest asks the sandbox to execute Vitest on generated source files with an optional -t filter.

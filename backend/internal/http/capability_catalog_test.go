@@ -143,3 +143,22 @@ func TestCanonicalJSONAppendixBAndSignedReceipt(t *testing.T) {
 		t.Fatalf("expected invalid UTF-8 to fail")
 	}
 }
+
+func TestCatalogSurvivesElementWithObjectProps(t *testing.T) {
+	data := `{"elements":[
+		{"kind":"screen","name":"Home","props":{"title":"x"}},
+		{"kind":"uiComponent","name":"Card","widget":"container","props":{"tone":{}}},
+		{"kind":"clientVariable","name":"Kpis"},
+		{"kind":"clientAction","name":"RecalcKpis"}
+	]}`
+	cat := BuildFrontendCapabilityCatalog(data, "p")
+	if len(cat.ExistingVariables) != 1 || cat.ExistingVariables[0] != "Kpis" {
+		t.Fatalf("existing variables lost: %v", cat.ExistingVariables)
+	}
+	if len(cat.Actions) != 1 {
+		t.Fatalf("actions lost: %v", cat.Actions)
+	}
+	if len(cat.Components) != 1 || len(cat.Components[0].Props) != 1 || cat.Components[0].Props[0] != "tone" {
+		t.Fatalf("object props not read: %+v", cat.Components)
+	}
+}

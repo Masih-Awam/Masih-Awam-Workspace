@@ -26,7 +26,7 @@ import {
   collectCodegenIssues,
   collectProjectIssues,
   collectTestAndCoverageIssues,
-  commitApprovedCandidate,
+  buildVerificationOf, commitApprovedCandidate,
   controller,
   createDeltaBatcher,
   message,
@@ -301,7 +301,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   activity: "Running linter & build verification...",
                   activitySteps: pushActivityStep(s.activitySteps, "Running linter & build verification..."),
                 }));
-                resumedValidationIssues = await collectCodegenIssues(applied.projectId);
+                resumedValidationIssues = await collectCodegenIssues(applied.projectId, buildVerificationOf(get, set));
               }
               if (resumedValidationIssues.length === 0) {
                 commitResumedDone();
@@ -618,7 +618,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             }
             if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
               set((s) => ({ activity: "Running linter & build verification...", activitySteps: pushActivityStep(s.activitySteps, "Running linter & build verification...") }));
-              const codegenIssues = await collectCodegenIssues(verifyProjectId);
+              const codegenIssues = await collectCodegenIssues(verifyProjectId, buildVerificationOf(get, set));
               if (codegenIssues.length > 0) issues.push(...codegenIssues);
             }
             noteStage(doneTraceId, { stage: "verify", status: issues.length === 0 ? "ok" : "error", ...(issues.length > 0 ? { code: "verification_blocked", detail: issues[0] } : {}) });
@@ -763,14 +763,6 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         set({ ...(refreshed ? { spec: refreshed } : {}), approvalStatus: refreshed?.phase === "done" ? "handoff_failed" : "idle" });
         handle(err);
       }
-    },
-
-    resumeBuild: async () => {
-      const { activeId, sending, approvalStatus, project } = get();
-      if (!activeId || sending || (approvalStatus !== "idle" && approvalStatus !== "handoff_failed")) return;
-      if (!project) return set({ error: "Select or create a project below, then click Resume Build to start building." });
-      set({ approvalStatus: "starting_build", mode: "chat", error: null });
-      await get().send("", "approve_handoff");
     },
 
     saveSpec: async (phase, content) => {

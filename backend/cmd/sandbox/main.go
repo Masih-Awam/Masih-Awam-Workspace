@@ -26,13 +26,19 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
 		os.Exit(healthcheck())
 	}
-	roleFlag := flag.String("role", "", "sandbox role: sandbox or runner")
+	roleFlag := flag.String("role", "", "sandbox role: sandbox, runner, or all (both in one container)")
 	flag.Parse()
 	role := strings.TrimSpace(*roleFlag)
 	if role == "" {
 		role = env("SANDBOX_ROLE", "sandbox")
 	}
-	if err := run(role); err != nil {
+	var err error
+	if role == "all" {
+		err = superviseAll()
+	} else {
+		err = run(role)
+	}
+	if err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)
 	}
@@ -115,7 +121,7 @@ func run(role string) error {
 		}
 		slog.Info("sandbox configured", "bundled", strings.Join(names, ", "))
 	default:
-		return fmt.Errorf("unknown SANDBOX_ROLE %q (expected sandbox or runner)", role)
+		return fmt.Errorf("unknown SANDBOX_ROLE %q (expected sandbox, runner or all)", role)
 	}
 
 	srv := &http.Server{

@@ -236,11 +236,12 @@ func (c *Client) InstallToolchain(ctx context.Context, stack string) (toolchain.
 	return item, err
 }
 
-func (c *Client) VerifyToolchain(ctx context.Context, stack string, files []toolchain.File) (toolchain.VerifyResult, error) {
+func (c *Client) VerifyToolchain(ctx context.Context, stack string, files []toolchain.File, routes []string) (toolchain.VerifyResult, error) {
 	var res toolchain.VerifyResult
 	err := c.do(ctx, http.MethodPost, "/v1/toolchains/"+url.PathEscape(stack)+"/verify", toolchain.VerifyRequest{
-		Stack: stack,
-		Files: files,
+		Stack:  stack,
+		Files:  files,
+		Routes: routes,
 	}, &res)
 	return res, err
 }

@@ -85,7 +85,7 @@ func (f *fakeSandbox) Readiness(context.Context) (toolchain.ReadinessStatus, err
 func (f *fakeSandbox) InstallToolchain(_ context.Context, stack string) (toolchain.Item, error) {
 	return toolchain.Item{Stack: stack, Name: "Node.js 26", Bundled: "26.14.0", Installed: "26.14.0", Tools: []string{"node", "biome", "tsc", "vitest"}}, f.err
 }
-func (f *fakeSandbox) VerifyToolchain(_ context.Context, _ string, files []toolchain.File) (toolchain.VerifyResult, error) {
+func (f *fakeSandbox) VerifyToolchain(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
 	return toolchain.VerifyResult{OK: true, Files: files}, f.err
 }
 func (f *fakeSandbox) RunToolchainTests(_ context.Context, _ string, _ []toolchain.File, _ string) (toolchain.TestRunResult, error) {
