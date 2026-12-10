@@ -94,7 +94,6 @@ describe("assistant project sync", () => {
 
     vi.spyOn(assistantApi, "fetchConversations").mockResolvedValue([convB, convA]);
     const fetchConvSpy = vi.spyOn(assistantApi, "fetchConversation").mockResolvedValue({
-      conversation: convA,
       messages: [],
       running: false,
     });
@@ -109,8 +108,8 @@ describe("assistant project sync", () => {
   });
 
   it("resets back to no project when the active project is deleted from projects store", () => {
-    const projA = createProject({ name: "Alpha", description: "", kind: "frontend", stackId: "react" });
-    const projB = createProject({ name: "Beta", description: "", kind: "backend", stackId: "nestjs" });
+    const projA = createProject({ name: "Alpha", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
+    const projB = createProject({ name: "Beta", description: "", kind: "backend", stackId: "nestjs", colorId: "amber" });
     useProjectsStore.setState({ projects: [projA, projB], status: "ready" });
 
     useAssistantStore.getState().syncRouteProject({ id: projA.id, name: projA.name, kind: projA.kind });

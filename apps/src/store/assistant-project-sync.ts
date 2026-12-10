@@ -44,22 +44,20 @@ export function projectSyncActions(
     setProject: (project) => {
       if (get().activeId !== null && get().project !== null) return;
       saveActiveProject(project);
-      set((s) => ({
+      const refs = get().referenceProjects;
+      set({
         project,
-        referenceProjects: project ? s.referenceProjects.filter((r) => r.id !== project.id) : s.referenceProjects,
-      }));
+        referenceProjects: project ? refs.filter((r) => r.id !== project.id) : refs,
+      });
     },
 
     toggleReferenceProject: (ref) => {
       const boundId = get().project?.id;
       if (boundId && ref.id === boundId) return;
-      set((s) => {
-        const exists = s.referenceProjects.some((r) => r.id === ref.id);
-        return {
-          referenceProjects: exists
-            ? s.referenceProjects.filter((r) => r.id !== ref.id)
-            : [...s.referenceProjects, ref].slice(0, 5),
-        };
+      const refs = get().referenceProjects;
+      const exists = refs.some((r) => r.id === ref.id);
+      set({
+        referenceProjects: exists ? refs.filter((r) => r.id !== ref.id) : [...refs, ref].slice(0, 5),
       });
     },
 
