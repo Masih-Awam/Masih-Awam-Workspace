@@ -26,17 +26,17 @@ func (s *server) renderScreenVideo(c *fiber.Ctx) error {
 	projectID := c.Params("project")
 	screenID := strings.TrimSpace(c.Params("screenId"))
 	if !domain.ValidProjectID(projectID) || screenID == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "Invalid project or screen identifier.")
 	}
 	if s.opt.Projects == nil {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "projects_not_configured"})
+		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	if s.opt.Sandbox == nil {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "sandbox_not_configured"})
+		return writeProblem(c, fiber.StatusServiceUnavailable, "sandbox_not_configured", "The sandbox service is not configured.")
 	}
 	proj, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID)
 	if errors.Is(err, domain.ErrNotFound) {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Project not found.")
 	}
 	if err != nil {
 		return err
@@ -54,7 +54,7 @@ func (s *server) renderScreenVideo(c *fiber.Ctx) error {
 		} `json:"elements"`
 	}
 	if err := json.Unmarshal([]byte(proj.Data), &doc); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_project_design"})
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_project_design", "The project design JSON could not be parsed.")
 	}
 
 	var screenHTML, screenName string
@@ -66,7 +66,7 @@ func (s *server) renderScreenVideo(c *fiber.Ctx) error {
 		}
 	}
 	if strings.TrimSpace(screenHTML) == "" {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "screen_not_found"})
+		return writeProblem(c, fiber.StatusNotFound, "screen_not_found", "Screen not found or has no HTML.")
 	}
 
 	var body struct {
@@ -81,7 +81,7 @@ func (s *server) renderScreenVideo(c *fiber.Ctx) error {
 	}
 	if len(c.Body()) > 0 {
 		if err := c.BodyParser(&body); err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_body"})
+			return writeProblem(c, fiber.StatusBadRequest, "invalid_body", "Invalid video render request body.")
 		}
 	}
 
@@ -114,10 +114,7 @@ func (s *server) renderScreenVideo(c *fiber.Ctx) error {
 
 	resp, err := s.opt.Sandbox.RenderVideo(c.UserContext(), req)
 	if errors.Is(err, sandbox.ErrToolchainNotInstalled) {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-			"error": "toolchain_not_installed",
-			"stack": "video",
-		})
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "toolchain_not_installed", "Video renderer toolchain is not installed.", map[string]any{"stack": "video"})
 	}
 	if errors.Is(err, sandbox.ErrNotConfigured) || errors.Is(err, sandbox.ErrUnavailable) {
 		slog.Warn("video render sandbox unavailable", append([]any{"path", c.Path(), "method", c.Method(), "project_id", projectID, "err", err}, traceLogFields(c)...)...)

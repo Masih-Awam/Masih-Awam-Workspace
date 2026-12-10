@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"encoding/json"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/gofiber/fiber/v2"
@@ -58,6 +60,7 @@ func buildOpenAPIDocument() map[string]any {
 	for k, v := range openapiPathsRuntimeAndAI() {
 		paths[k] = v
 	}
+	applyStandardOpenAPIErrors(paths)
 	return map[string]any{
 		"openapi": "3.1.0",
 		"info": map[string]any{
@@ -167,5 +170,98 @@ func oaSSE(desc, example string) oaMap {
 				"example": example,
 			},
 		},
+	}
+}
+
+var oaErrorDescs = map[int]string{
+	400: "The request could not be understood or failed input checks.",
+	401: "Not signed in or invalid credentials.",
+	403: "Forbidden: cross-origin/cross-site request blocked or missing permission.",
+	404: "Resource not found.",
+	409: "Conflict with the current state (revision, plan fingerprint, or missing toolchain).",
+	413: "Request body exceeds the allowed size limit.",
+	415: "Unsupported media type (send `application/json` or an allowed upload type).",
+	422: "Validation failed; `errors` or `detail` explains what was wrong.",
+	429: "Too many requests; honour `Retry-After`.",
+	500: "Internal error; details are logged with `trace_id` and never leaked.",
+	502: "Upstream dependency (Sandbox or Nexus) returned an error.",
+	503: "Service or dependency unavailable; honour `Retry-After`.",
+	504: "Upstream dependency timed out.",
+}
+
+func oaErrorResp(status int) oaMap {
+	desc := oaErrorDescs[status]
+	if desc == "" {
+		desc = "Error."
+	}
+	if status == 429 || status == 503 {
+		return oaProblemRetry(desc)
+	}
+	return oaProblem(desc)
+}
+
+func applyStandardOpenAPIErrors(paths map[string]any) {
+	for pathStr, rawMethods := range paths {
+		methods, ok := rawMethods.(oaMap)
+		if !ok {
+			continue
+		}
+		isAPI := strings.HasPrefix(pathStr, "/api/")
+		isOIDCAPI := pathStr == "/oidc/token" || pathStr == "/oidc/userinfo" || pathStr == "/.well-known/openid-configuration" || pathStr == "/oidc/jwks"
+		if !isAPI && !isOIDCAPI {
+			continue
+		}
+		for method, rawOp := range methods {
+			op, ok := rawOp.(oaMap)
+			if !ok {
+				continue
+			}
+			resps, ok := op["responses"].(oaMap)
+			if !ok {
+				continue
+			}
+			addErr := func(code int) {
+				key := strconv.Itoa(code)
+				if _, exists := resps[key]; !exists {
+					resps[key] = oaErrorResp(code)
+				}
+			}
+			addErr(500)
+			if sec, hasSec := op["security"]; hasSec {
+				if secSlice, ok := sec.([]oaMap); ok && len(secSlice) > 0 {
+					addErr(401)
+				}
+			}
+			isMutating := method == "post" || method == "put" || method == "patch" || method == "delete"
+			isRuntimeProxy := strings.HasPrefix(pathStr, "/api/runtime/")
+			if isAPI && isMutating && !isRuntimeProxy {
+				addErr(403)
+				addErr(413)
+				addErr(415)
+				if _, hasBody := op["requestBody"]; hasBody {
+					addErr(400)
+				}
+			}
+			if pathStr == "/api/login" || pathStr == "/oidc/token" || pathStr == "/api/crypto" || pathStr == "/api/db/test" ||
+				strings.HasPrefix(pathStr, "/api/projects") || pathStr == "/api/ai/messages" {
+				addErr(429)
+			}
+			if strings.HasPrefix(pathStr, "/api/projects") || strings.HasPrefix(pathStr, "/api/connectors") ||
+				strings.HasPrefix(pathStr, "/api/toolchains") || pathStr == "/api/db/test" ||
+				strings.HasPrefix(pathStr, "/api/runtime") || strings.HasPrefix(pathStr, "/api/assistant/") ||
+				strings.HasPrefix(pathStr, "/api/ai/") {
+				addErr(503)
+			}
+			if strings.HasPrefix(pathStr, "/api/connectors") || strings.HasPrefix(pathStr, "/api/toolchains") ||
+				pathStr == "/api/db/test" || strings.HasPrefix(pathStr, "/api/runtime") ||
+				strings.HasPrefix(pathStr, "/api/ai/") ||
+				strings.HasSuffix(pathStr, "/publish") || strings.HasSuffix(pathStr, "/codegen") ||
+				strings.HasSuffix(pathStr, "/tests/run") || strings.HasSuffix(pathStr, "/data") ||
+				strings.HasSuffix(pathStr, "/query") || strings.Contains(pathStr, "/migrations") ||
+				strings.HasSuffix(pathStr, "/connection") || strings.HasSuffix(pathStr, "/render-video") {
+				addErr(502)
+				addErr(504)
+			}
+		}
 	}
 }

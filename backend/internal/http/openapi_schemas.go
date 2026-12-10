@@ -18,8 +18,9 @@ func openapiSchemas() map[string]any {
 			},
 		},
 		"ProblemDetails": oaMap{
-			"type":     "object",
-			"required": []string{"type", "title", "status", "detail", "instance", "code", "error", "timestamp"},
+			"type":        "object",
+			"description": "RFC 9457 Problem Details, with W3C Trace Context and optional §3.2 extension members (`stack`, `planFingerprint`, `reasons`, `message`, etc.).",
+			"required":    []string{"type", "title", "status", "detail", "instance", "code", "error", "timestamp"},
 			"properties": oaMap{
 				"type":      str,
 				"title":     str,
@@ -33,6 +34,7 @@ func openapiSchemas() map[string]any {
 				"timestamp": str,
 				"errors":    oaMap{"type": "array", "items": oaRef("ValidationError")},
 			},
+			"additionalProperties": true,
 		},
 		"LoginRequest": oaMap{
 			"type":       "object",

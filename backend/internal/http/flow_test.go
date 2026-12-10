@@ -586,8 +586,23 @@ func TestInAppLoginRejectsBadCredentialsIdentically(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
 	wrong := e.apiLogin(loginBody(config.DefaultAdminEmail, "nope-nope-nope"), nil)
 	ghost := e.apiLogin(loginBody("ghost@masihawam.com", "nope-nope-nope"), nil)
-	if wrong.StatusCode != 401 || ghost.StatusCode != 401 || readBody(wrong) != readBody(ghost) {
+	if wrong.StatusCode != 401 || ghost.StatusCode != 401 {
 		t.Fatalf("want identical 401s, got %d/%d", wrong.StatusCode, ghost.StatusCode)
+	}
+	var wp, gp httpapi.ProblemDetails
+	if err := json.Unmarshal([]byte(readBody(wrong)), &wp); err != nil {
+		t.Fatalf("unmarshal wrong login problem: %v", err)
+	}
+	if err := json.Unmarshal([]byte(readBody(ghost)), &gp); err != nil {
+		t.Fatalf("unmarshal ghost login problem: %v", err)
+	}
+	if wp.TraceID == "" || wp.RequestID == "" || wp.Timestamp == "" || gp.TraceID == "" || gp.RequestID == "" || gp.Timestamp == "" {
+		t.Fatalf("expected traceId, requestId, timestamp on both 401 responses: wp=%+v gp=%+v", wp, gp)
+	}
+	wp.TraceID, wp.RequestID, wp.Timestamp = "", "", ""
+	gp.TraceID, gp.RequestID, gp.Timestamp = "", "", ""
+	if wp.Type != gp.Type || wp.Title != gp.Title || wp.Status != gp.Status || wp.Detail != gp.Detail || wp.Instance != gp.Instance || wp.Code != gp.Code || wp.Error != gp.Error {
+		t.Fatalf("want identical RFC 9457 401s, got wp=%+v gp=%+v", wp, gp)
 	}
 	if e.jar["mawam_session"] != "" {
 		t.Fatal("a failed login must not set a session")

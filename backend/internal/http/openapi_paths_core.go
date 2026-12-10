@@ -182,7 +182,7 @@ func openapiPathsCore() map[string]any {
 			"tags":      []string{"Sandbox"},
 			"summary":   "Toolchain readiness summary",
 			"security":  sec,
-			"responses": oaMap{"200": oaMap{"description": "Readiness status.", "content": oaJSON(oaRef("ToolchainReadiness"))}, "401": oaProblem("Not signed in.")},
+			"responses": oaMap{"200": oaMap{"description": "Readiness status.", "content": oaJSON(oaRef("ToolchainReadiness"))}, "503": oaMap{"description": "Required toolchain not ready.", "content": oaJSON(oaRef("ToolchainReadiness"))}, "401": oaProblem("Not signed in.")},
 		},
 	}
 	p["/api/toolchains/{stack}/install"] = oaMap{

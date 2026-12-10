@@ -161,6 +161,50 @@ func writeProblem(c *fiber.Ctx, status int, code, detail string) error {
 	return writeProblemWithErrors(c, status, code, detail, nil)
 }
 
+// writeProblemWithExtensions writes an RFC 9457 `application/problem+json` response with optional §3.2 extension members.
+func writeProblemWithExtensions(c *fiber.Ctx, status int, code, detail string, extra map[string]any) error {
+	if status < 400 || status > 599 {
+		status = fiber.StatusInternalServerError
+	}
+	if status == fiber.StatusServiceUnavailable && c.GetRespHeader("Retry-After") == "" {
+		c.Set("Retry-After", "30")
+	}
+	if status == fiber.StatusTooManyRequests && c.GetRespHeader("Retry-After") == "" {
+		c.Set("Retry-After", "60")
+	}
+	traceID, _ := c.Locals(localTraceID).(string)
+	reqID, _ := c.Locals(localRequestID).(string)
+	pType, title := problemTypeAndTitle(status, code)
+	if strings.TrimSpace(detail) == "" {
+		detail = title
+	}
+	payload := make(map[string]any, len(extra)+10)
+	for k, v := range extra {
+		payload[k] = v
+	}
+	payload["type"] = pType
+	payload["title"] = title
+	payload["status"] = status
+	payload["detail"] = detail
+	payload["instance"] = c.OriginalURL()
+	payload["code"] = code
+	payload["error"] = code
+	payload["timestamp"] = time.Now().UTC().Format(time.RFC3339Nano)
+	if traceID != "" {
+		payload["traceId"] = traceID
+	}
+	if reqID != "" {
+		payload["requestId"] = reqID
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		c.Set(fiber.HeaderContentType, problemContentType)
+		return c.Status(fiber.StatusInternalServerError).SendString(`{"type":"https://masihawam.dev/problems/internal-error","title":"Internal Server Error","status":500,"detail":"Failed to serialize error response.","code":"internal_error","error":"internal_error"}`)
+	}
+	c.Set(fiber.HeaderContentType, problemContentType)
+	return c.Status(status).Send(body)
+}
+
 // writeValidationProblem writes an HTTP 422 Unprocessable Entity RFC 9457 response with field-level `errors` (§3.2).
 func writeValidationProblem(c *fiber.Ctx, code, detail string, errs []ValidationError) error {
 	if strings.TrimSpace(code) == "" {

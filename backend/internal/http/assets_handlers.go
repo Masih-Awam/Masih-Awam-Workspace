@@ -121,11 +121,11 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 		return err
 	}
 	if s.opt.ProjectsDir == "" {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "storage_not_configured"})
+		return writeProblem(c, fiber.StatusServiceUnavailable, "storage_not_configured", "Asset storage is not configured on this server.")
 	}
 	projectID := c.Params("project")
 	if !domain.ValidProjectID(projectID) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
 	}
 	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID); err != nil {
 		return projectError(c, err)
@@ -158,7 +158,8 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 		_ = part.Close()
 	}
 	if filePart == nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "missing_file", "message": "Form field 'file' is required."})
+		msg := "Form field 'file' is required."
+		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "missing_file", msg, map[string]any{"message": msg})
 	}
 	defer func() { _ = filePart.Close() }()
 
@@ -174,7 +175,8 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 		sniffed = strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(sniffBuf), ";")[0]))
 	}
 	if isDangerousSniffedPayload(sniffBuf, sniffed) {
-		return c.Status(fiber.StatusUnsupportedMediaType).JSON(fiber.Map{"error": "unsupported_asset_type", "message": "Unsupported asset file type."})
+		msg := "Unsupported asset file type."
+		return writeProblemWithExtensions(c, fiber.StatusUnsupportedMediaType, "unsupported_asset_type", msg, map[string]any{"message": msg})
 	}
 	if partMime == "" || partMime == "application/octet-stream" {
 		if sniffed != "" {
@@ -184,7 +186,8 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 		}
 	}
 	if !allowedAssetMime(partMime) || (n > 0 && strings.HasPrefix(strings.ToLower(partMime), "image/") && !matchesClaimedImage(partMime, sniffBuf, sniffed)) {
-		return c.Status(fiber.StatusUnsupportedMediaType).JSON(fiber.Map{"error": "unsupported_asset_type", "message": "Unsupported asset file type."})
+		msg := "Unsupported asset file type."
+		return writeProblemWithExtensions(c, fiber.StatusUnsupportedMediaType, "unsupported_asset_type", msg, map[string]any{"message": msg})
 	}
 
 	safeFileName := ir.SafeAssetFileName(filePart.FileName(), "asset", partMime)
@@ -254,23 +257,23 @@ func (s *server) getProjectAsset(c *fiber.Ctx) error {
 		return err
 	}
 	if s.opt.ProjectsDir == "" {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Asset not found.")
 	}
 	projectID := c.Params("project")
 	if !domain.ValidProjectID(projectID) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
 	}
 	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID); err != nil {
 		return projectError(c, err)
 	}
 	key, ok := safeAssetStorageKey(c.Params("file"))
 	if !ok {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid asset filename.")
 	}
 	fullPath := filepath.Join(s.projectAssetsDir(projectID), key)
 	info, err := os.Stat(fullPath)
 	if err != nil || info.IsDir() {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Asset not found.")
 	}
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Set("Cache-Control", "private, max-age=3600")
@@ -284,14 +287,14 @@ func (s *server) deleteProjectAsset(c *fiber.Ctx) error {
 	}
 	projectID := c.Params("project")
 	if !domain.ValidProjectID(projectID) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
 	}
 	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID); err != nil {
 		return projectError(c, err)
 	}
 	key, ok := safeAssetStorageKey(c.Params("file"))
 	if !ok {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid asset filename.")
 	}
 	if assetsDir := s.projectAssetsDir(projectID); assetsDir != "" {
 		if err := os.Remove(filepath.Join(assetsDir, key)); err != nil && !errors.Is(err, os.ErrNotExist) {

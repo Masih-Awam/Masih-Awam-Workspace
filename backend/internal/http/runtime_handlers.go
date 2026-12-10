@@ -57,14 +57,14 @@ func (s *server) startRuntime(c *fiber.Ctx) error {
 	}
 	projectID := c.Params("project")
 	if !domain.ValidProjectID(projectID) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_project"})
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
 	}
 	if s.opt.Projects == nil {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "projects_not_configured"})
+		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	proj, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID)
 	if errors.Is(err, domain.ErrNotFound) {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Project not found.")
 	}
 	if err != nil {
 		return err
@@ -72,18 +72,21 @@ func (s *server) startRuntime(c *fiber.Ctx) error {
 
 	_, metaPath, _ := s.artifactPaths(projectID)
 	if metaPath == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "no_published_artifact", "message": "Publish the backend first with 1-Click Publish."})
+		msg := "Publish the backend first with 1-Click Publish."
+		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "no_published_artifact", msg, map[string]any{"message": msg})
 	}
 	rawMeta, err := os.ReadFile(metaPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "no_published_artifact", "message": "Publish the backend first with 1-Click Publish."})
+			msg := "Publish the backend first with 1-Click Publish."
+			return writeProblemWithExtensions(c, fiber.StatusBadRequest, "no_published_artifact", msg, map[string]any{"message": msg})
 		}
 		return err
 	}
 	var art codegenArtifact
 	if err := json.Unmarshal(rawMeta, &art); err != nil || len(art.Files) == 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "no_published_artifact", "message": "Published artifact has no files."})
+		msg := "Published artifact has no files."
+		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "no_published_artifact", msg, map[string]any{"message": msg})
 	}
 
 	allEnv, publicEnv := extractRuntimeEnvs(proj.Data)
@@ -108,7 +111,7 @@ func (s *server) stopRuntime(c *fiber.Ctx) error {
 	}
 	projectID := c.Params("project")
 	if !domain.ValidProjectID(projectID) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_project"})
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
 	}
 	st, err := s.opt.Sandbox.StopRuntime(c.UserContext(), projectID)
 	if err != nil {
@@ -123,7 +126,7 @@ func (s *server) getRuntimeStatus(c *fiber.Ctx) error {
 	}
 	projectID := c.Params("project")
 	if !domain.ValidProjectID(projectID) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_project"})
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
 	}
 	st, err := s.opt.Sandbox.RuntimeStatus(c.UserContext(), projectID)
 	if err != nil {
@@ -152,7 +155,7 @@ func (s *server) proxyRuntime(c *fiber.Ctx) error {
 	}
 	projectID := c.Params("project")
 	if !domain.ValidProjectID(projectID) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_project"})
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
 	}
 	tail := "/" + strings.TrimPrefix(c.Params("*"), "/")
 	hdrs := make(http.Header)

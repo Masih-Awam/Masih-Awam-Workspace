@@ -72,14 +72,16 @@ func TestOpenAPIAndScalarContract(t *testing.T) {
 			SecuritySchemes map[string]any `json:"securitySchemes"`
 		} `json:"components"`
 		Paths map[string]map[string]struct {
-			Summary     string         `json:"summary"`
-			Tags        []string       `json:"tags"`
+			Summary     string                                   `json:"summary"`
+			Tags        []string                                 `json:"tags"`
+			Security    []map[string]any                         `json:"security"`
 			Parameters  []struct{ Name, In, Description string } `json:"parameters"`
 			RequestBody *struct {
 				Content map[string]map[string]any `json:"content"`
 			} `json:"requestBody"`
 			Responses map[string]struct {
 				Description string                    `json:"description"`
+				Headers     map[string]any            `json:"headers"`
 				Content     map[string]map[string]any `json:"content"`
 			} `json:"responses"`
 		} `json:"paths"`
@@ -214,6 +216,30 @@ func TestOpenAPIAndScalarContract(t *testing.T) {
 					t.Fatalf("%s: missing path parameter description for %q", key, m[1])
 				}
 			}
+			if len(op.Security) > 0 {
+				for _, code := range []string{"401", "500"} {
+					if _, ok := op.Responses[code].Content["application/problem+json"]; !ok {
+						t.Fatalf("%s: protected route missing RFC 9457 %s response", key, code)
+					}
+				}
+			}
+			isMutating := method == "post" || method == "put" || method == "patch" || method == "delete"
+			if strings.HasPrefix(pathStr, "/api/") && isMutating && !strings.HasPrefix(pathStr, "/api/runtime/") {
+				for _, code := range []string{"403", "413", "415", "500"} {
+					if _, ok := op.Responses[code].Content["application/problem+json"]; !ok {
+						t.Fatalf("%s: mutating /api route missing RFC 9457 %s response", key, code)
+					}
+				}
+			}
+			for _, code := range []string{"429", "503"} {
+				if r, ok := op.Responses[code]; ok {
+					if _, isProb := r.Content["application/problem+json"]; isProb {
+						if _, hasRetry := r.Headers["Retry-After"]; !hasRetry {
+							t.Fatalf("%s -> %s: missing Retry-After header", key, code)
+						}
+					}
+				}
+			}
 		}
 	}
 
@@ -239,4 +265,62 @@ func TestOpenAPIAndScalarContract(t *testing.T) {
 			t.Fatalf("/docs HTML missing %q", want)
 		}
 	}
+}
+
+func TestWorkspaceAPI4xx5xxUseRFC9457(t *testing.T) {
+	db, err := store.Open("sqlite", t.TempDir()+"/rfc9457.db")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	if err := store.Migrate(db); err != nil {
+		t.Fatalf("migrate store: %v", err)
+	}
+	repo := store.NewRepo(db)
+	keys, err := oidc.LoadKeys(t.Context(), repo)
+	if err != nil {
+		t.Fatalf("load keys: %v", err)
+	}
+	svc := oidc.NewService(repo, keys, oidc.DefaultOptions("http://127.0.0.1:8787"))
+	app := New(svc, Options{Projects: repo})
+
+	checkProblem := func(method, target, body string, wantStatus int) {
+		t.Helper()
+		var r io.Reader
+		if body != "" {
+			r = strings.NewReader(body)
+		}
+		req := httptest.NewRequest(method, target, r)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatalf("%s %s failed: %v", method, target, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != wantStatus {
+			t.Fatalf("%s %s status = %d, want %d", method, target, resp.StatusCode, wantStatus)
+		}
+		if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "application/problem+json") {
+			t.Fatalf("%s %s Content-Type = %q, want application/problem+json", method, target, ct)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		var p ProblemDetails
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatalf("%s %s invalid problem json: %v (%s)", method, target, err, string(raw))
+		}
+		if p.Type == "" || p.Title == "" || p.Status != wantStatus || p.Detail == "" || p.Code == "" || p.Error == "" || p.TraceID == "" || p.RequestID == "" || p.Timestamp == "" {
+			t.Fatalf("%s %s incomplete RFC 9457 fields: %+v", method, target, p)
+		}
+	}
+
+	checkProblem(http.MethodGet, "/api/me", "", http.StatusUnauthorized)
+	checkProblem(http.MethodPost, "/api/login", `{"email":"nobody@example.com","password":"wrong"}`, http.StatusUnauthorized)
+	checkProblem(http.MethodGet, "/api/projects/bad!id", "", http.StatusUnauthorized)
+	checkProblem(http.MethodPost, "/api/crypto", `{bad`, http.StatusUnauthorized)
 }

@@ -105,7 +105,7 @@ func (s *server) apiLogin(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
 	}
 	invalid := func() error {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid_credentials"})
+		return writeProblem(c, fiber.StatusUnauthorized, "invalid_credentials", "Incorrect email or password.")
 	}
 	if len(body.Password) > maxPasswordLen {
 		return invalid()
@@ -138,7 +138,7 @@ func (s *server) currentUser(c *fiber.Ctx) (*domain.User, error) {
 func (s *server) apiMe(c *fiber.Ctx) error {
 	user, err := s.currentUser(c)
 	if errors.Is(err, domain.ErrNotFound) {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthenticated"})
+		return writeProblem(c, fiber.StatusUnauthorized, "unauthenticated", "Sign in to continue.")
 	}
 	if err != nil {
 		return err
