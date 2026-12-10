@@ -355,5 +355,55 @@ func openapiPathsCore() map[string]any {
 		},
 	}
 
+	docIDParam := oaPathParam("id", "Document ID.")
+	p["/api/v1/documents"] = oaMap{
+		"get": oaMap{
+			"tags":        []string{"Documents"},
+			"summary":     "List the documents in the library",
+			"description": "The research and plan documents the assistant wrote for the signed-in person, newest first, without their text. They are kept on this machine only.",
+			"security":    sec,
+			"parameters": []oaMap{
+				{"name": "project", "in": "query", "required": false, "description": "Only documents from this project.", "schema": oaMap{"type": "string"}},
+				{"name": "kind", "in": "query", "required": false, "description": "Only this kind.", "schema": oaMap{"type": "string", "enum": []string{"research", "plan"}}},
+			},
+			"responses": oaMap{"200": oaMap{"description": "The documents.", "content": oaJSON(oaArrayRef("DocumentSummary"))}},
+		},
+		"put": oaMap{
+			"tags":        []string{"Documents"},
+			"summary":     "Save a document",
+			"description": "Keeps a document the assistant delivered. The same conversation, kind and name replaces the earlier one. Refused with 409 once the library holds 200 documents.",
+			"security":    sec,
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("DocumentInput"))},
+			"responses": oaMap{
+				"200": oaMap{"description": "The saved document.", "content": oaJSON(oaRef("Document"))},
+				"409": oaProblem("The library is full."),
+				"422": oaProblem("The document is not valid."),
+			},
+		},
+	}
+	p["/api/v1/documents/{id}"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Documents"},
+			"summary":    "Read a document",
+			"security":   sec,
+			"parameters": []oaMap{docIDParam},
+			"responses": oaMap{
+				"200": oaMap{"description": "The document, with its text.", "content": oaJSON(oaRef("Document"))},
+				"404": oaProblem("There is no such document, or it is not yours."),
+			},
+		},
+		"delete": oaMap{
+			"tags":        []string{"Documents"},
+			"summary":     "Delete a document",
+			"description": "Removes it from this machine for good.",
+			"security":    sec,
+			"parameters":  []oaMap{docIDParam},
+			"responses": oaMap{
+				"204": oaMap{"description": "Deleted."},
+				"404": oaProblem("There is no such document, or it is not yours."),
+			},
+		},
+	}
+
 	return p
 }

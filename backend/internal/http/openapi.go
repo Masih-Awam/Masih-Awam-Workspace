@@ -80,6 +80,7 @@ func buildOpenAPIDocument() map[string]any {
 			{"name": "Projects", "description": "Visual project CRUD, revisions, and uploaded media assets."},
 			{"name": "Database", "description": "Per-project database connections, migrations, data explorer, and SQL console."},
 			{"name": "Codegen & Runtime", "description": "1-Click Publish, code generation, test runner, live runtime proxy, and video rendering."},
+			{"name": "Documents", "description": "The research and plan documents the assistant wrote for a person, kept on this machine: list, read, save and delete."},
 			{"name": "Assistant", "description": "Nexus OIDC linking, chat SSE proxy, plan approval, candidate staging, verification receipts, and trace events."},
 		},
 		"components": map[string]any{

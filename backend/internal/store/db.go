@@ -96,5 +96,6 @@ func Migrate(db *gorm.DB) error {
 		&domain.AssistantTraceEvent{},
 		&domain.NexusLink{},
 		&domain.NexusLinkGeneration{},
+		&domain.Document{},
 	)
 }

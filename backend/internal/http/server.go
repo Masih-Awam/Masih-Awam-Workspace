@@ -54,6 +54,9 @@ type Options struct {
 	QueryHistory QueryHistoryStore
 	// Candidates durably retains generated models that are not part of a saved project. Nil means not configured.
 	Candidates CandidateStore
+	// Documents keeps the research and plan documents the assistant wrote for each person, on this machine. Nil means not
+	// configured.
+	Documents DocumentStore
 	// TraceEvents durably retains the Workspace-side stages of an assistant operation. Nil means not configured.
 	TraceEvents TraceEventStore
 	// ProjectsDir is the directory on disk where per-project files and published artifacts live.
@@ -238,6 +241,10 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Put("/projects/:project/assistant-candidate", s.sameOriginJSON, s.putCandidate)
 	v1.Get("/projects/:project/assistant-candidate", s.getCandidate)
 	v1.Get("/projects/:project/revision", s.projectRevisionHandler)
+	v1.Get("/documents", s.listDocuments)
+	v1.Put("/documents", s.sameOriginJSON, s.putDocument)
+	v1.Get("/documents/:id", s.getDocument)
+	v1.Delete("/documents/:id", s.sameOriginJSON, s.deleteDocument)
 	v1.Delete("/projects/:project/assistant-candidate/:id", s.sameOriginJSON, s.deleteCandidate)
 	// The Masih Awam assistant: each user links their own Masih Awam account; chat goes through this server.
 	v1.Post("/ai/trace-events", s.sameOriginJSON, s.postTraceEvents)
