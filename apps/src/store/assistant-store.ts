@@ -1,5 +1,6 @@
 import type { AssistantContinuation } from "@/domain/assistant-continuation";
 import { ledgerActions } from "./assistant-ledger-actions";
+import { projectSyncActions, subscribeProjectDeletions } from "./assistant-project-sync";
 import { diagnosticsFollowUp } from "./assistant-diagnostic-gate";
 import { flushPendingStages, flushStages, noteStage } from "./assistant-trace-events";
 import { authorizeNextGroup, beginOperation, takeCheckpoint, terminalAllowsApply } from "./assistant-terminal";
@@ -129,9 +130,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       try {
         const list = await api.fetchConversations();
         set({ conversations: list, error: null });
-        if (get().activeId === null && list.length > 0) {
+        const boundProjectId = get().project?.id;
+        if (get().activeId === null && boundProjectId && list.length > 0) {
           const savedId = readActiveConversationId();
-          const target = list.find((c) => c.running) ?? (savedId ? list.find((c) => c.id === savedId) : undefined);
+          const matching = list.filter((c) => c.context?.project?.id === boundProjectId);
+          const target = matching.find((c) => c.running) ?? (savedId ? matching.find((c) => c.id === savedId) : undefined);
           if (target) await get().open(target);
         }
       } catch (err) {
@@ -386,28 +389,6 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     },
 
     setMode: (mode) => set({ mode }),
-
-    setProject: (project) => {
-      if (get().activeId !== null && get().project !== null) return;
-      saveActiveProject(project);
-      set((s) => ({
-        project,
-        referenceProjects: project ? s.referenceProjects.filter((r) => r.id !== project.id) : s.referenceProjects,
-      }));
-    },
-
-    toggleReferenceProject: (ref) => {
-      const boundId = get().project?.id;
-      if (boundId && ref.id === boundId) return;
-      set((s) => {
-        const exists = s.referenceProjects.some((r) => r.id === ref.id);
-        return {
-          referenceProjects: exists
-            ? s.referenceProjects.filter((r) => r.id !== ref.id)
-            : [...s.referenceProjects, ref].slice(0, 5),
-        };
-      });
-    },
 
     send: async (content, action, validationIssues, attachments) => {
       const initialText = content.trim();
@@ -691,6 +672,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     },
 
     ...ledgerActions(set, get),
+    ...projectSyncActions(set, get),
 
     retryLastFailed: async () => {
       const text = get().lastFailedInput?.trim();
@@ -798,3 +780,5 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     },
   };
 });
+
+subscribeProjectDeletions(useAssistantStore.getState);

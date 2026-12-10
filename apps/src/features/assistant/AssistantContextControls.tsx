@@ -1,6 +1,4 @@
 import {
-  lazy,
-  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -12,39 +10,25 @@ import {
   Eye,
   FolderKanban,
   Lock,
-  Plus,
-  Search,
-  X } from "lucide-react";
-import { saveConnection } from "@/adapters/data-api";
+  Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import {
   filterProjectsForPicker } from "@/domain/assistant";
-import { cn } from "@/lib/utils";
 import { kindLabel, techLabel, type ProjectKind } from "@/domain/project";
 import { useAssistantStore } from "@/store/assistant-store";
 import { useProjectsStore } from "@/store/projects-store";
 
-const NewProjectWizard = lazy(() =>
-  import("@/features/projects/NewProjectWizard").then((module) => ({ default: module.NewProjectWizard })),
-);
-
-export function ProjectContextChip({ onUserSelect }: { onUserSelect: () => void }) {
-  const mode = useAssistantStore((s) => s.mode);
-  const activeId = useAssistantStore((s) => s.activeId);
+export function ProjectContextChip() {
   const project = useAssistantStore((s) => s.project);
-  const setProject = useAssistantStore((s) => s.setProject);
   const referenceProjects = useAssistantStore((s) => s.referenceProjects);
   const toggleReferenceProject = useAssistantStore((s) => s.toggleReferenceProject);
   const projects = useProjectsStore((s) => s.projects);
   const loadProjects = useProjectsStore((s) => s.load);
-  const createProject = useProjectsStore((s) => s.createProject);
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [wizardOpen, setWizardOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const isLocked = Boolean(activeId && project);
   const resolvedProject = project
     ? { ...project, kind: project.kind ?? projects.find((p) => p.id === project.id)?.kind }
     : null;
@@ -64,15 +48,27 @@ export function ProjectContextChip({ onUserSelect }: { onUserSelect: () => void 
 
   const { items, total, truncated } = useMemo(
     () =>
-      isLocked
-        ? filterProjectsForPicker(
-            "chat",
-            projects.filter((p) => p.id !== project?.id),
-            query,
-          )
-        : filterProjectsForPicker(mode, projects, query),
-    [isLocked, mode, project?.id, projects, query],
+      filterProjectsForPicker(
+        "chat",
+        projects.filter((p) => p.id !== project?.id),
+        query,
+      ),
+    [project?.id, projects, query],
   );
+
+  if (!resolvedProject) {
+    return (
+      <button
+        type="button"
+        disabled
+        className="inline-flex max-w-[235px] cursor-not-allowed items-center gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs text-muted-foreground opacity-75"
+        title="Open a project in Workspace to enable the assistant"
+      >
+        <FolderKanban className="size-3 shrink-0" />
+        <span className="truncate">No project</span>
+      </button>
+    );
+  }
 
   return (
     <div ref={rootRef} className="relative">
@@ -82,23 +78,12 @@ export function ProjectContextChip({ onUserSelect }: { onUserSelect: () => void 
           setQuery("");
           setOpen((v) => !v);
         }}
-        className={cn(
-          "inline-flex max-w-[235px] items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors hover:bg-accent",
-          resolvedProject
-            ? "border-border bg-accent/50 text-foreground"
-            : "border-amber-500/60 bg-amber-500/5 text-amber-700 dark:text-amber-400",
-        )}
-        title={
-          isLocked && resolvedProject
-            ? `Write-locked to ${resolvedProject.name}. Click to attach read-only reference projects.`
-            : resolvedProject
-              ? `Project context: ${resolvedProject.name}`
-              : "Select a project before starting a chat"
-        }
+        className="inline-flex max-w-[235px] items-center gap-1.5 rounded-md border border-border bg-accent/50 px-2 py-1 text-xs text-foreground transition-colors hover:bg-accent"
+        title={`Bound to ${resolvedProject.name}. Click to attach read-only reference projects.`}
       >
-        {isLocked ? <Lock className="size-3 shrink-0 text-amber-600" /> : <FolderKanban className="size-3 shrink-0" />}
-        <span className="truncate">{resolvedProject ? resolvedProject.name : "Select project"}</span>
-        {resolvedProject?.kind && (
+        <Lock className="size-3 shrink-0 text-amber-600" />
+        <span className="truncate">{resolvedProject.name}</span>
+        {resolvedProject.kind && (
           <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
             {kindLabel(resolvedProject.kind as ProjectKind)}
           </span>
@@ -113,22 +98,20 @@ export function ProjectContextChip({ onUserSelect }: { onUserSelect: () => void 
 
       {open && (
         <div className="absolute right-0 bottom-full z-50 mb-1.5 w-72 max-w-[calc(100vw-3rem)] rounded-lg border bg-popover p-2 text-popover-foreground shadow-md">
-          {isLocked && resolvedProject && (
-            <div className="mb-2 rounded-md border bg-muted/40 px-2 py-1.5 text-[11px]">
-              <div className="flex items-center gap-1 font-medium text-foreground">
-                <Lock className="size-3 text-amber-600" />
-                <span>Writable (locked): {resolvedProject.name}</span>
-              </div>
-              <p className="mt-0.5 text-[10px] text-muted-foreground">Start a new chat to edit another project.</p>
+          <div className="mb-2 rounded-md border bg-muted/40 px-2 py-1.5 text-[11px]">
+            <div className="flex items-center gap-1 font-medium text-foreground">
+              <Lock className="size-3 text-amber-600" />
+              <span>Active project: {resolvedProject.name}</span>
             </div>
-          )}
+            <p className="mt-0.5 text-[10px] text-muted-foreground">Open another project in Workspace to switch.</p>
+          </div>
 
           <div className="relative mb-2">
             <Search className="pointer-events-none absolute top-2 left-2 size-3.5 text-muted-foreground" />
             <Input
               autoFocus
-              aria-label={isLocked ? "Search read-only references" : "Search projects"}
-              placeholder={isLocked ? "Search read-only references..." : "Search projects..."}
+              aria-label="Search read-only references"
+              placeholder="Search read-only references..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="h-7 pl-7 text-xs"
@@ -136,21 +119,6 @@ export function ProjectContextChip({ onUserSelect }: { onUserSelect: () => void 
           </div>
 
           <div className="grid max-h-48 gap-0.5 overflow-y-auto">
-            {!isLocked && project && !query.trim() && (
-              <button
-                type="button"
-                onClick={() => {
-                  onUserSelect();
-                  setProject(null);
-                  setOpen(false);
-                }}
-                className="flex items-center justify-between rounded px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <span>No project (general)</span>
-                <X className="size-3" />
-              </button>
-            )}
-
             {items.length === 0 ? (
               <p className="px-2 py-2 text-xs text-muted-foreground">
                 {query.trim() ? "No matching projects." : "No other projects."}
@@ -158,25 +126,15 @@ export function ProjectContextChip({ onUserSelect }: { onUserSelect: () => void 
             ) : (
               <>
                 <p className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                  {isLocked ? "Read-only references" : query.trim() ? "Matches" : "Recent"}
+                  Read-only references
                 </p>
                 {items.map((p) => {
-                  const selected = isLocked
-                    ? referenceProjects.some((r) => r.id === p.id)
-                    : project?.id === p.id;
+                  const selected = referenceProjects.some((r) => r.id === p.id);
                   return (
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => {
-                        if (isLocked) {
-                          toggleReferenceProject({ id: p.id, name: p.name, kind: p.kind });
-                        } else {
-                          onUserSelect();
-                          setProject({ id: p.id, name: p.name, kind: p.kind });
-                          setOpen(false);
-                        }
-                      }}
+                      onClick={() => toggleReferenceProject({ id: p.id, name: p.name, kind: p.kind })}
                       className="flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent"
                     >
                       <span className="grid min-w-0 gap-0.5">
@@ -188,9 +146,9 @@ export function ProjectContextChip({ onUserSelect }: { onUserSelect: () => void 
                       </span>
                       {selected ? (
                         <Check className="size-3 shrink-0 text-emerald-600" />
-                      ) : isLocked ? (
+                      ) : (
                         <Eye className="size-3 shrink-0 opacity-40" />
-                      ) : null}
+                      )}
                     </button>
                   );
                 })}
@@ -202,50 +160,17 @@ export function ProjectContextChip({ onUserSelect }: { onUserSelect: () => void 
               </>
             )}
           </div>
-
-          {!isLocked && (
-            <div className="mt-1.5 border-t pt-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  setWizardOpen(true);
-                }}
-                className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs font-medium hover:bg-accent"
-              >
-                <Plus className="size-3.5" /> Create new project
-              </button>
-            </div>
-          )}
         </div>
-      )}
-
-      {wizardOpen && (
-        <Suspense fallback={null}>
-          <NewProjectWizard
-            databaseProjects={projects.filter((p) => p.kind === "database")}
-            onClose={() => setWizardOpen(false)}
-            onCreate={async (input, password) => {
-              const result = await createProject(input);
-              if (!result.ok) return result.message;
-              if (input.database) await saveConnection(result.project.id, input.database, password);
-              onUserSelect();
-              setProject({ id: result.project.id, name: result.project.name, kind: result.project.kind });
-              setWizardOpen(false);
-              return null;
-            }}
-          />
-        </Suspense>
       )}
     </div>
   );
 }
 
-/** Project context chip above the composer input (mode routing is automatic). */
-export function ComposerBar({ onUserSelectProject }: { onUserSelectProject: () => void }) {
+/** Project context chip above the composer input (bound to the open Studio project). */
+export function ComposerBar() {
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-muted/20 px-2.5 py-1.5">
-      <ProjectContextChip onUserSelect={onUserSelectProject} />
+      <ProjectContextChip />
     </div>
   );
 }

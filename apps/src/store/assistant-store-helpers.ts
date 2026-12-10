@@ -1,5 +1,6 @@
 import type { BuildVerification } from "./assistant-codegen-gate";
 import {
+  activeProjectIdFromPath,
   mergeModels,
   streamingScreenName,
   uiuxScreenIssues,
@@ -235,6 +236,8 @@ export interface AssistantState {
   startNew: () => void;
   setMode: (mode: ComposerMode) => void;
   setProject: (project: SelectedProject | null) => void;
+  syncRouteProject: (project: SelectedProject | null) => void;
+  clearDeletedProject: (projectId: string) => void;
   toggleReferenceProject: (project: SelectedProject) => void;
   setPanelOpen: (open: boolean) => void;
   setComposerDraft: (draft: string | null) => void;
@@ -305,10 +308,12 @@ export function saveActiveProject(project: SelectedProject | null) {
 export function readActiveProject(): SelectedProject | null {
   try {
     if (typeof window === "undefined" || !window.localStorage) return null;
+    const routeId = activeProjectIdFromPath(window.location.pathname);
+    if (!routeId) return null;
     const raw = window.localStorage.getItem(ACTIVE_PROJ_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SelectedProject>;
-    return parsed?.id && parsed?.name ? { id: parsed.id, name: parsed.name, kind: parsed.kind } : null;
+    return parsed?.id === routeId && parsed?.name ? { id: parsed.id, name: parsed.name, kind: parsed.kind } : null;
   } catch {
     return null;
   }

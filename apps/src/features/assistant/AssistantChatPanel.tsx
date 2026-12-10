@@ -36,11 +36,9 @@ import { Bubble,  InlineNotice, QuestionCard } from "./AssistantMessageParts";
 import { ComposerBar } from "./AssistantContextControls";
 
 export function Chat({
-  onUserSelectProject,
   onOpenSpec,
   focusSignal,
 }: {
-  onUserSelectProject: () => void;
   onOpenSpec: (phase: SpecPhase) => void;
   focusSignal: number;
 }) {
@@ -159,6 +157,7 @@ export function Chat({
   }, []);
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!project) return;
     const items = event.clipboardData?.items;
     if (!items) return;
     const files: File[] = [];
@@ -176,6 +175,7 @@ export function Chat({
 
   const onDrop = (event: DragEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!project) return;
     if (event.dataTransfer?.files?.length) {
       addFiles(event.dataTransfer.files);
     }
@@ -234,7 +234,7 @@ export function Chat({
             <div className="py-10 text-center">
               <p className="text-sm text-muted-foreground">
                 {!project
-                  ? "Select or create a project below to start a Chat or Plan."
+                  ? "Open a project to start chatting with the assistant."
                   : mode === "planner"
                     ? "Describe what to build. Plan starts with UI/UX first, then full FE & BE after your confirmation."
                     : `Ask about ${project.name}, or switch to Plan (Shift+Tab) for a spec.`}
@@ -436,7 +436,7 @@ export function Chat({
           }}
         />
       )}
-      <ComposerBar onUserSelectProject={onUserSelectProject} />
+      <ComposerBar />
       {(attachments.length > 0 || attachError) && (
         <div className="border-t bg-muted/20 px-2.5 py-1.5">
           {attachError && <p className="mb-1 text-[11px] text-destructive">{attachError}</p>}
@@ -510,7 +510,7 @@ export function Chat({
           onPaste={onPaste}
           placeholder={
             !project
-              ? "Select a project above before chatting..."
+              ? "Open a project to chat..."
               : mode === "planner"
                 ? "Describe what to plan or paste/attach ref (Shift+Tab for Chat)"
                 : "Message or paste/attach ref (Shift+Tab for Plan)"

@@ -281,11 +281,15 @@ export function SpecView({
 
 export function PanelMenu({ onOpenConversation }: { onOpenConversation: () => void }) {
   const status = useAssistantStore((s) => s.status);
+  const project = useAssistantStore((s) => s.project);
   const conversations = useAssistantStore((s) => s.conversations);
   const loadConversations = useAssistantStore((s) => s.loadConversations);
   const open = useAssistantStore((s) => s.open);
   const remove = useAssistantStore((s) => s.remove);
   const disconnect = useAssistantStore((s) => s.disconnect);
+  const visibleConversations = project
+    ? conversations.filter((c) => c.context?.project?.id === project.id)
+    : [];
 
   return (
     <DropdownMenu onOpenChange={(isOpen) => isOpen && void loadConversations()}>
@@ -296,12 +300,12 @@ export function PanelMenu({ onOpenConversation }: { onOpenConversation: () => vo
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuLabel className="font-normal text-muted-foreground">Recent conversations</DropdownMenuLabel>
-        {conversations.length === 0 && (
+        {visibleConversations.length === 0 && (
           <DropdownMenuItem disabled className="text-xs">
-            No conversations yet
+            {project ? "No conversations yet" : "Open a project to view conversations"}
           </DropdownMenuItem>
         )}
-        {conversations.slice(0, 15).map((c) => {
+        {visibleConversations.slice(0, 15).map((c) => {
           const itemFocus = focusOf(c);
           const sublabel = itemFocus?.project?.name ?? (itemFocus?.mode === "planner" ? "Plan" : null);
           return (
