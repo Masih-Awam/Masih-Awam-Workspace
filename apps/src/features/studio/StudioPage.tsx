@@ -170,7 +170,7 @@ export function StudioPage() {
     if (!ready || layout === "mobile") return;
     const panel = toolbox.ref.current;
     if (!panel) return;
-    if (!hasToolbox(activeElement) || project?.kind === "uiux") {
+    if (!hasToolbox(activeElement)) {
       if (!panel.isCollapsed()) {
         autoCollapsedToolbox.current = true;
         panel.collapse();
@@ -407,10 +407,7 @@ export function StudioPage() {
       })();
       return;
     }
-    if (
-      (project.kind === "backend" && project.stackId === "nodejs") ||
-      (project.kind === "uiux" && project.stackId === "html")
-    ) {
+    if (project.kind === "backend" && project.stackId === "nodejs") {
       showBottom("publish");
       setCodegenTrigger((v) => v + 1);
       return;

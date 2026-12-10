@@ -398,22 +398,22 @@ func seedProject(t *testing.T, e *env, id, kind, data string) {
 	}
 }
 
-func TestUIUXMessageCarriesTheProjectScreens(t *testing.T) {
+func TestFrontendMessageCarriesTheProjectScreens(t *testing.T) {
 	e, f := newAIEnvWithLinks(t)
 	e.signedIn()
 	connect(t, e, f, "/projects")
-	seedProject(t, e, "cafe1", "uiux", `{"elements":[{"kind":"screen","name":"Home","route":"/","html":"<h1>Cafe</h1>"},{"kind":"entity","name":"Ignored"},{"kind":"screen","name":"Menu","route":"/menu","html":"<ul></ul>"}]}`)
+	seedProject(t, e, "cafe1", "frontend", `{"elements":[{"kind":"screen","name":"Home","route":"/","html":"<h1>Cafe</h1>"},{"kind":"entity","name":"Ignored"},{"kind":"screen","name":"Menu","route":"/menu","html":"<ul></ul>"}]}`)
 	seedProject(t, e, "db1", "database", `{"elements":[]}`)
 	origin := map[string]string{"Origin": issuer}
 
-	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Review my hero","mode":"uiux","project_id":"cafe1"}`, origin)
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Review my hero","mode":"chat","project_id":"cafe1"}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
-		t.Fatalf("uiux message: %d %s", r.StatusCode, body)
+		t.Fatalf("frontend message: %d %s", r.StatusCode, body)
 	}
 	f.mu.Lock()
 	sent := f.lastChat
 	f.mu.Unlock()
-	if sent["mode"] != "uiux" {
+	if sent["mode"] != "chat" {
 		t.Fatalf("mode not forwarded: %v", sent)
 	}
 	project, _ := sent["project"].(map[string]any)
@@ -426,8 +426,8 @@ func TestUIUXMessageCarriesTheProjectScreens(t *testing.T) {
 		t.Fatalf("first screen: %v", screens[0])
 	}
 
-	// A follow-up in the same conversation sends fresh screens but not the mode again.
-	r = e.apiCall("POST", "/api/v1/ai/messages", `{"content":"And spacing?","conversation_id":"11111111-1111-4111-8111-111111111111","mode":"uiux","project_id":"cafe1"}`, origin)
+	// A follow-up in the same conversation sends fresh screens without repeating mode.
+	r = e.apiCall("POST", "/api/v1/ai/messages", `{"content":"And spacing?","conversation_id":"11111111-1111-4111-8111-111111111111","project_id":"cafe1"}`, origin)
 	readBody(r)
 	f.mu.Lock()
 	sent = f.lastChat
@@ -438,9 +438,8 @@ func TestUIUXMessageCarriesTheProjectScreens(t *testing.T) {
 
 	for body, want := range map[string]int{
 		`{"content":"hi","mode":"uiux","project_id":"db1"}`:      422,
-		`{"content":"hi","mode":"uiux","project_id":"missing1"}`: 404,
+		`{"content":"hi","mode":"chat","project_id":"missing1"}`: 404,
 		`{"content":"hi","mode":"other","project_id":"cafe1"}`:   422,
-		`{"content":"hi","mode":"uiux"}`:                         422,
 	} {
 		if r := e.apiCall("POST", "/api/v1/ai/messages", body, origin); r.StatusCode != want {
 			t.Errorf("%s: %d, want %d", body, r.StatusCode, want)
@@ -452,10 +451,10 @@ func TestOnlyKnownOpaqueActionsReachNexus(t *testing.T) {
 	e, f := newAIEnvWithLinks(t)
 	e.signedIn()
 	connect(t, e, f, "/projects")
-	seedProject(t, e, "cafe1", "uiux", `{"elements":[]}`)
+	seedProject(t, e, "cafe1", "frontend", `{"elements":[]}`)
 	origin := map[string]string{"Origin": issuer}
 
-	r := e.apiCall("POST", "/api/v1/ai/messages", `{"action":"continue_without_molab","mode":"uiux","project_id":"cafe1","conversation_id":"11111111-1111-4111-8111-111111111111"}`, origin)
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"action":"continue_without_molab","mode":"chat","project_id":"cafe1","conversation_id":"11111111-1111-4111-8111-111111111111"}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("continue without images: %d %s", r.StatusCode, body)
 	}
@@ -465,7 +464,7 @@ func TestOnlyKnownOpaqueActionsReachNexus(t *testing.T) {
 	if sent["action"] != "continue_without_molab" {
 		t.Fatalf("nexus should get the action: %v", sent)
 	}
-	if r := e.apiCall("POST", "/api/v1/ai/messages", `{"action":"drop_tables","mode":"uiux","project_id":"cafe1"}`, origin); r.StatusCode != 422 {
+	if r := e.apiCall("POST", "/api/v1/ai/messages", `{"action":"drop_tables","mode":"chat","project_id":"cafe1"}`, origin); r.StatusCode != 422 {
 		t.Fatalf("unknown action: %d", r.StatusCode)
 	}
 }
@@ -479,8 +478,8 @@ func TestSnapshotHTMLIsCapped(t *testing.T) {
 		{"kind": "screen", "name": "A", "route": "/", "html": big},
 		{"kind": "screen", "name": "B", "route": "/b", "html": "<p>b</p>"},
 	}})
-	seedProject(t, e, "big1", "uiux", string(data))
-	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"hi","mode":"uiux","project_id":"big1"}`, map[string]string{"Origin": issuer})
+	seedProject(t, e, "big1", "frontend", string(data))
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"hi","mode":"chat","project_id":"big1"}`, map[string]string{"Origin": issuer})
 	readBody(r)
 	f.mu.Lock()
 	screens := f.lastChat["snapshot"].(map[string]any)["screens"].([]any)
@@ -498,7 +497,7 @@ func TestPlannerWorksOnAnyProjectAndOutlinesProjectsWithoutScreens(t *testing.T)
 	e.signedIn()
 	connect(t, e, f, "/projects")
 	seedProject(t, e, "db1", "database", `{ "elements": [ {"kind":"table","name":"orders"} ] }`)
-	seedProject(t, e, "cafe1", "uiux", `{"elements":[{"kind":"screen","name":"Home","route":"/","html":"<h1>Cafe</h1>"}]}`)
+	seedProject(t, e, "cafe1", "frontend", `{"elements":[{"kind":"screen","name":"Home","route":"/","html":"<h1>Cafe</h1>"}]}`)
 	origin := map[string]string{"Origin": issuer}
 
 	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Plan it","mode":"planner","project_id":"db1"}`, origin)

@@ -36,7 +36,6 @@ type Sandbox interface {
 	RuntimeStatus(ctx context.Context, project string) (toolchain.RuntimeStatus, error)
 	ListRuntimeStatuses(ctx context.Context) ([]toolchain.RuntimeStatus, error)
 	ProxyRuntime(ctx context.Context, project, method, tailPath, rawQuery string, headers http.Header, body []byte) (*http.Response, error)
-	RenderVideo(ctx context.Context, in sandbox.VideoRenderRequest) (*http.Response, error)
 }
 
 // requireUser finds the signed-in user. When there is none it has already answered 401 and ok is false, so the

@@ -334,7 +334,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
     setPreviewContext({
       projectId: project.id,
       projectName: project.name,
-      projectKind: project.kind === "uiux" ? "uiux" : "frontend",
+      projectKind: "frontend",
       screenId: activePreviewOwner.id,
       screenName: activePreviewOwner.name,
       screenRoute: activePreviewOwner.kind === "screen" ? activePreviewOwner.route : `block:${activePreviewOwner.name}`,
@@ -545,7 +545,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
               </Button>
             </>
           )}
-          {project.kind !== "uiux" && !runsAsApp && (
+          {!runsAsApp && (
             <Button type="button" variant="outline" size="xs" onClick={() => (running ? stopRun() : void startRun(project, element))}>
               {running ? <Square className="size-3.5" /> : <Play className="size-3.5" />} {running ? "Stop" : "Run"}
             </Button>

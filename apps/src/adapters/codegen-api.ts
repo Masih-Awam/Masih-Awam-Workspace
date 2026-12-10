@@ -75,61 +75,6 @@ export async function installToolchainApi(
   }
 }
 
-export interface RenderVideoOptions {
-  width: number;
-  height: number;
-  fps: number;
-  durationS: number;
-  format?: "mp4" | "webm-alpha";
-  allScenes?: boolean;
-  audioBase64?: string;
-  audioExt?: string;
-}
-
-export type RenderVideoResult =
-  | { ok: true; blob: Blob; filename: string }
-  | { ok: false; code: "toolchain_not_installed" | "error"; message: string };
-
-export async function renderScreenVideo(
-  projectId: string,
-  screenId: string,
-  options: RenderVideoOptions,
-): Promise<RenderVideoResult> {
-  try {
-    const res = await fetch(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/screens/${encodeURIComponent(screenId)}/render-video`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(options),
-      },
-    );
-    if (res.status === 409) {
-      return {
-        ok: false,
-        code: "toolchain_not_installed",
-        message: "The Video Renderer toolchain is not installed yet.",
-      };
-    }
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string; detail?: string };
-      return {
-        ok: false,
-        code: "error",
-        message: err.message || err.detail || err.error || "Failed to render video.",
-      };
-    }
-    const disp = res.headers.get("Content-Disposition") || "";
-    const match = disp.match(/filename="([^"]+)"/);
-    const fallbackName = options.format === "webm-alpha" ? "screen.webm" : "screen.mp4";
-    const filename = match?.[1] || fallbackName;
-    const blob = await res.blob();
-    return { ok: true, blob, filename };
-  } catch {
-    return { ok: false, code: "error", message: "Video render request failed." };
-  }
-}
-
 /** Binds a build verification to the approved build it verifies, so the server signs it into the receipt. */
 export interface VerificationBind {
   contract_revision?: number;

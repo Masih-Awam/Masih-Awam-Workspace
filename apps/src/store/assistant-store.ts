@@ -12,7 +12,6 @@ import {
   parsePersistedError,
   parseQuestions,
   parseScreens,
-  parseShell,
   type AssistantAction,
   type AssistantEvent,
   type AssistantMessage,
@@ -221,7 +220,6 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           });
           try {
             let resumedScreens: ReturnType<typeof parseScreens> = [];
-            let resumedShell: string | null = null;
             await api.attachConversationStream(
               id,
               (event: AssistantEvent) => {
@@ -243,16 +241,14 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   resumeBatcher.flushNow();
                   const mayApply = terminalAllowsApply(event);
                   const generated = event.message && mayApply ? parseScreens(event.message.content) : [];
-                  const shell = event.message && mayApply ? parseShell(event.message.content) : null;
                   if (!mayApply) set({ error: event.failure ? formatCausalError(event.failure, event.failure.message, event.traceId) : `The operation ended as "${event.outcome ?? "unknown"}", so nothing was applied.` });
                   resumedScreens = generated;
-                  resumedShell = shell;
-                  const holdForVerify = Boolean((generated.length > 0 || shell) && get().project);
+                  const holdForVerify = Boolean(generated.length > 0 && get().project);
                   if (holdForVerify) {
                     resumedShouldHold = true;
                     resumedDoneMessage = event.message;
                     resumedDoneSpec = event.spec;
-                    pendingResumeApply = applyGeneratedScreens(generated, get().project, shell, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
+                    pendingResumeApply = applyGeneratedScreens(generated, get().project, null, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
                   }
                   set((s) => ({
                     messages:
@@ -284,7 +280,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             };
             if (applied.requiresApproval && applied.candidateHash && get().project) {
               commitResumedDone();
-              set({ pendingApproval: toPendingApproval(resumedScreens, get().project!, resumedShell, applied), error: null });
+              set({ pendingApproval: toPendingApproval(resumedScreens, get().project!, null, applied), error: null });
             } else if (applied.repairable && applied.problems?.length) {
               commitResumedDone();
               resumedValidationIssues = applied.problems;
@@ -327,34 +323,6 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               blockedIssues: resumedValidationIssues,
               error: `Verification blocked: ${resumedValidationIssues.length} issue(s). First issue: ${resumedValidationIssues[0]}`,
             });
-          }
-        } else if (project) {
-          // If the background run completed while away, ensure any unapplied screens and shell are synced to the project.
-          const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
-          const generated = latestAssistant ? parseScreens(latestAssistant.content) : [];
-          const shell = latestAssistant ? parseShell(latestAssistant.content) : null;
-          if (generated.length > 0 || shell) {
-            const pStore = useProjectsStore.getState();
-            if (pStore.projects.length === 0) await pStore.load();
-            const bound = useProjectsStore.getState().projects.find((p) => p.id === project.id);
-            if (bound?.kind === "uiux") {
-              const existingRoutes = new Set(
-                bound.elements
-                  .filter((e) => e.kind === "screen")
-                  .map((e) => (e.route ?? "").toLowerCase()),
-              );
-              const missing =
-                generated.some((g) => !existingRoutes.has(g.route.toLowerCase())) ||
-                Boolean(shell && !bound.uiuxShell?.trim());
-              if (missing) {
-                const applied = await applyGeneratedScreens(generated, project, shell, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
-                if (applied.requiresApproval && applied.candidateHash) {
-                  set({ pendingApproval: toPendingApproval(generated, project, shell, applied), error: null });
-                } else if (applied.error) {
-                  set({ error: `Failed to save screens to project: ${applied.error}` });
-                }
-              }
-            }
           }
         }
       } catch (err) {
@@ -459,7 +427,6 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             .filter(Boolean)
             .slice(0, 30);
           let lastGeneratedScreens: ReturnType<typeof parseScreens> = [];
-          let lastGeneratedShell: string | null = null;
           await api.sendMessage(
             {
               ...(payload.content ? { content: payload.content } : {}),
@@ -506,11 +473,9 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 doneFailure = doneFailureRaw ? formatCausalError(doneFailureRaw, doneFailureRaw.message, doneTraceId) : null;
                 const mayApply = terminalAllowsApply(event);
                 const generated = event.message && mayApply ? parseScreens(finalContent) : [];
-                const shell = event.message && mayApply ? parseShell(finalContent) : null;
                 lastGeneratedScreens = generated;
-                lastGeneratedShell = shell;
                 const modelErrors = event.message ? parseModelErrors(finalContent) : [];
-                const hasGenerated = generated.length > 0 || shell !== null;
+                const hasGenerated = generated.length > 0;
                 const hasQuestionsOnly =
                   !hasGenerated && modelErrors.length === 0 && Boolean(event.message && parseQuestions(finalContent).length > 0);
                 if (hasGenerated) {
@@ -518,7 +483,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                     set({ error: "Select or create a project first so the assistant can save changes." });
                   } else {
                     appliedAny = true;
-                    pendingApply = applyGeneratedScreens(generated, get().project, shell, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
+                    pendingApply = applyGeneratedScreens(generated, get().project, null, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
                   }
                 }
                 const shouldHoldForVerify =
@@ -564,7 +529,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           };
           if (applied.requiresApproval && applied.candidateHash && get().project) {
             commitDoneMessage();
-            set({ pendingApproval: toPendingApproval(lastGeneratedScreens, get().project!, lastGeneratedShell, applied), error: null });
+            set({ pendingApproval: toPendingApproval(lastGeneratedScreens, get().project!, null, applied), error: null });
             return;
           }
           if (applied.error && !applied.repairable) {
@@ -681,15 +646,15 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       await get().send(text);
     },
 
-    applyScreens: async (screens, uiuxShell) => {
+    applyScreens: async (screens) => {
       const target = get().project;
-      if (!target || (screens.length === 0 && !uiuxShell?.trim())) {
-        set({ error: "Select a UI/UX project before applying screens." });
+      if (!target || screens.length === 0) {
+        set({ error: "Select a Frontend or Backend project before applying a model." });
         return;
       }
-      const res = await applyGeneratedScreens(screens, target, uiuxShell, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
+      const res = await applyGeneratedScreens(screens, target, null, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
       if (res.requiresApproval && res.candidateHash) {
-        set({ pendingApproval: toPendingApproval(screens, target, uiuxShell, res), error: null });
+        set({ pendingApproval: toPendingApproval(screens, target, null, res), error: null });
         return;
       }
       if (res.repairable && res.problems?.length) {

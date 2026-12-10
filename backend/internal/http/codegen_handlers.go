@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -94,9 +93,8 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 	}
 	isNodeBackend := proj.Kind == "backend" && proj.StackID == "nodejs"
 	isReactFrontend := proj.Kind == "frontend" && proj.StackID == "react"
-	isUIUX := proj.Kind == "uiux" && proj.StackID == "html"
-	if !isNodeBackend && !isReactFrontend && !isUIUX {
-		msg := "Code generation currently supports Backend Node.js, Frontend React, and UI/UX HTML projects."
+	if !isNodeBackend && !isReactFrontend {
+		msg := "Code generation currently supports Backend Node.js and Frontend React projects."
 		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "unsupported_stack", msg, map[string]any{"message": msg})
 	}
 
@@ -181,9 +179,6 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 	var files []toolchain.File
 	verifyStack := "nodejs"
 	switch {
-	case isUIUX:
-		verifyStack = "html"
-		files, err = codegen.GenerateUIUX(ir)
 	case isReactFrontend:
 		verifyStack = "react"
 		if ir.DesignSystemID != "" {
@@ -230,26 +225,7 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 
 	var verifyRes toolchain.VerifyResult
 	verificationStatus := "failed"
-	if isUIUX {
-		htmlCount, htmlErr := validateUIUXHTMLFiles(files)
-		if htmlErr != nil {
-			verifyRes = toolchain.VerifyResult{
-				OK:      false,
-				Files:   files,
-				Steps:   []toolchain.VerifyStep{{Name: "Validate Standalone HTML (Static)", OK: false, DurationMs: 1, Output: htmlErr.Error()}},
-				Message: "UI/UX static HTML validation failed: " + htmlErr.Error(),
-			}
-			verificationStatus = "failed"
-		} else {
-			verifyRes = toolchain.VerifyResult{
-				OK:      true,
-				Files:   files,
-				Steps:   []toolchain.VerifyStep{{Name: "Validate Standalone HTML (Static)", OK: true, DurationMs: 1, Output: fmt.Sprintf("Static HTML5 structural check passed (%d HTML file(s)); browser runtime not executed.", htmlCount)}},
-				Message: "Standalone UI/UX HTML prototype generated (static validation only; browser runtime not verified).",
-			}
-			verificationStatus = "static_only"
-		}
-	} else {
+	{
 		var verifyErr error
 		var routes []string
 		if isReactFrontend {
@@ -528,34 +504,6 @@ func (s *server) runGeneratedTests(c *fiber.Ctx) error {
 		return sandboxProblem(c, runErr)
 	}
 	return c.JSON(res)
-}
-
-func validateUIUXHTMLFiles(files []toolchain.File) (int, error) {
-	htmlCount := 0
-	for _, f := range files {
-		if !strings.HasSuffix(strings.ToLower(f.Path), ".html") {
-			continue
-		}
-		htmlCount++
-		lower := strings.ToLower(f.Content)
-		if strings.TrimSpace(f.Content) == "" {
-			return 0, fmt.Errorf("empty HTML file %q", f.Path)
-		}
-		for _, required := range []string{"<html", "<head", "<body", "</body>", "</html>"} {
-			if !strings.Contains(lower, required) {
-				return 0, fmt.Errorf("HTML file %q missing required tag %q", f.Path, required)
-			}
-		}
-		bodyStart := strings.Index(lower, "<body")
-		bodyEnd := strings.Index(lower, "</body>")
-		if bodyStart < 0 || bodyEnd <= bodyStart || strings.TrimSpace(f.Content[bodyStart:bodyEnd]) == "" {
-			return 0, fmt.Errorf("HTML file %q has empty or malformed <body>", f.Path)
-		}
-	}
-	if htmlCount == 0 {
-		return 0, errors.New("no HTML files generated for UI/UX project")
-	}
-	return htmlCount, nil
 }
 
 func regexpQuoteMeta(s string) string {

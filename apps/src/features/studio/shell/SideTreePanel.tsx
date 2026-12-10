@@ -25,10 +25,6 @@ export function SideTreePanel({ project, issues, onCollapse }: { project: Projec
   const setSideSubTab = useStudioStore((state) => state.setSideSubTab);
   const active = project.elements.find((element) => element.id === activeId);
 
-  if (project.kind === "uiux") {
-    return <ElementTree project={project} issues={issues} onCollapse={onCollapse} />;
-  }
-
   if (projectTab === "interface" && isUiElement(active)) {
     const suiteCount = project.elements.filter((e) => e.kind === "testSuite" && e.layer === "interface").length;
     const activeSubTab = sideSubTab.interface === "tests" ? "tests" : treePanel;

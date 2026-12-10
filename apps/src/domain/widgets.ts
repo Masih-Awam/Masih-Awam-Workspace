@@ -1,7 +1,7 @@
 import { expressionProblem, isExpressionTextKey } from "./expression";
 import { createId, uniqueName } from "./ids";
 import type { BlockElement, BlockStyle, ClientActionElement, ModelElement, Parameter, UiComponentElement, UiElement, Widget, WidgetType } from "./model";
-import type { Project, ProjectKind } from "./project";
+import type { Project } from "./project";
 import { buildShadcnChildren } from "./shadcn-templates";
 import { applyStyleToClasses, styleFromClasses, type TailwindTheme } from "./tailwind-style";
 import { effectiveStyle, mergeStyles } from "./ui-styles";
@@ -528,7 +528,7 @@ const ACTION_FIELDS: readonly { type: WidgetType; key: string; label: string }[]
  * The problems in the widgets of one screen or block: what a widget needs and does not have, an expression that does
  * not read right, an action or screen that is gone, and a block that holds itself or leaves a mandatory event unhandled.
  */
-export function widgetProblems(owner: UiElement, elements: readonly ModelElement[], projectKind?: ProjectKind): { widgetId: string; key: string; message: string }[] {
+export function widgetProblems(owner: UiElement, elements: readonly ModelElement[]): { widgetId: string; key: string; message: string }[] {
   const problems: { widgetId: string; key: string; message: string }[] = [];
   const clientActions = elements.filter((element): element is ClientActionElement => element.kind === "clientAction");
   // What a widget may run: this element's own actions and the shared ones, never another screen's.
@@ -580,7 +580,7 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
         if (!widget.props.href?.trim().startsWith("#") && !screens.has(widget.props.screenId ?? "")) report(widget, "screenId", "needs a screen to go to.");
         break;
       case "input":
-        if (projectKind !== "uiux" && !shadcnSlug) need("variable", "a variable to put what is typed in");
+        if (!shadcnSlug) need("variable", "a variable to put what is typed in");
         break;
       case "list":
         if (!shadcnSlug) need("source", "a list to show");

@@ -233,7 +233,7 @@ func applyStandardOpenAPIErrors(paths map[string]any) {
 				}
 			}
 			isMutating := method == "post" || method == "put" || method == "patch" || method == "delete"
-			isRuntimeProxy := strings.HasPrefix(pathStr, "/api/v1/runtime/") && pathStr != "/api/v1/runtime/_preview-shell"
+			isRuntimeProxy := strings.HasPrefix(pathStr, "/api/v1/runtime/")
 			if isAPI && isMutating && !isRuntimeProxy {
 				addErr(403)
 				addErr(413)
@@ -258,7 +258,7 @@ func applyStandardOpenAPIErrors(paths map[string]any) {
 				strings.HasSuffix(pathStr, "/publish") || strings.HasSuffix(pathStr, "/codegen") ||
 				strings.HasSuffix(pathStr, "/tests/run") || strings.HasSuffix(pathStr, "/data") ||
 				strings.HasSuffix(pathStr, "/query") || strings.Contains(pathStr, "/migrations") ||
-				strings.HasSuffix(pathStr, "/connection") || strings.HasSuffix(pathStr, "/render-video") {
+				strings.HasSuffix(pathStr, "/connection") {
 				addErr(502)
 				addErr(504)
 			}

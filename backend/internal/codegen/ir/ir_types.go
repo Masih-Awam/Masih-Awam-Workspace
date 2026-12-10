@@ -86,17 +86,14 @@ type IRProject struct {
 	DesignTokens           *IRDesignTokens
 	ClientActions          []IRFlow
 	ClientVariables        []IRParam
-	SessionVariables       []IRParam
-	ServiceImports         []IRServiceImport
-	UIUXImports            []IRUIUXImport
+	SessionVariables []IRParam
+	ServiceImports   []IRServiceImport
 	// FontStylesheets are the Google Fonts stylesheets the screens' classes name fonts from.
 	FontStylesheets []string
-	// PrototypeCSS holds the linked UI/UX prototype's stylesheet CSS (`:root`, `[data-theme="dark"]`, `@media`, custom classes).
+	// PrototypeCSS holds a linked prototype stylesheet CSS (`:root`, `[data-theme="dark"]`, `@media`, custom classes).
 	PrototypeCSS string
 	// MotionScript holds optional GSAP/Three.js page choreography executed in 1-Click Publish React builds.
 	MotionScript string
-	// UIUXShell is the shared HTML5 App Shell for UI/UX prototype screens with shell == "app".
-	UIUXShell string
 	// BundledFontCSS is true when local bundled fonts CSS is emitted at public/assets/fonts.css.
 	BundledFontCSS bool
 	// Assets are the project's images, fonts and files, which screens point at by name.
@@ -113,11 +110,6 @@ type IRAsset struct {
 	StorageKey string
 	Data       []byte
 	URL        string
-}
-
-// IRUIUXImport represents a linked UI/UX Prototype project used as a design/AI reference.
-type IRUIUXImport struct {
-	ProjectID string `json:"projectId"`
 }
 
 // IRWidget represents a UI widget node on a Screen or Block.

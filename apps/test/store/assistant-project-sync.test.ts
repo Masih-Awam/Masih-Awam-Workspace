@@ -83,13 +83,13 @@ describe("assistant project sync", () => {
       createdAt: "2026-12-10T00:00:00Z",
       updatedAt: "2026-12-10T00:00:00Z",
       running: true,
-      context: { mode: "uiux" as const, project: { source: "workspace" as const, id: "proj-a", name: "Alpha" } },
+      context: { mode: "chat" as const, project: { source: "workspace" as const, id: "proj-a", name: "Alpha" } },
     };
     const convB = {
       ...convA,
       id: "conv-b",
       title: "Beta chat",
-      context: { mode: "uiux" as const, project: { source: "workspace" as const, id: "proj-b", name: "Beta" } },
+      context: { mode: "chat" as const, project: { source: "workspace" as const, id: "proj-b", name: "Beta" } },
     };
 
     vi.spyOn(assistantApi, "fetchConversations").mockResolvedValue([convB, convA]);

@@ -69,14 +69,12 @@ export function collectReferenceProjectIds(
   boundProject: {
     id: string;
     name?: string;
-    uiuxImports?: { projectId: string }[];
     serviceImports?: { projectId: string }[];
     imports?: { projectId: string }[];
   } | undefined,
   allProjects: readonly {
     id: string;
     name: string;
-    uiuxImports?: { projectId: string }[];
     serviceImports?: { projectId: string }[];
     imports?: { projectId: string }[];
   }[],
@@ -85,7 +83,6 @@ export function collectReferenceProjectIds(
 ): string[] {
   const linkedIds = boundProject
     ? [
-        ...(boundProject.uiuxImports ?? []).map((i) => i.projectId),
         ...(boundProject.serviceImports ?? []).map((i) => i.projectId),
         ...(boundProject.imports ?? []).map((i) => i.projectId),
       ]
@@ -95,7 +92,7 @@ export function collectReferenceProjectIds(
         .filter(
           (p) =>
             p.id !== boundProject.id &&
-            [...(p.uiuxImports ?? []), ...(p.serviceImports ?? []), ...(p.imports ?? [])].some(
+            [...(p.serviceImports ?? []), ...(p.imports ?? [])].some(
               (i) => i.projectId === boundProject.id,
             ),
         )

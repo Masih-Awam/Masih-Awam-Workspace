@@ -131,36 +131,35 @@ func TestFrontendSummaryRedactsSecretsWhileKeepingNamesAndTypes(t *testing.T) {
 	}
 }
 
-func TestUIUXSnapshotRedactsEmbeddedCredentialsInHTMLAndShell(t *testing.T) {
+func TestFrontendSnapshotRedactsEmbeddedCredentialsInHTML(t *testing.T) {
 	e, f := newAIEnvWithLinks(t)
 	e.signedIn()
 	connect(t, e, f, "/projects")
 
 	screenStripeCanary := "sk_live_" + "CanaryScreenKey999888777"
 	doc := `{
-		"uiuxShell": "<header data-dsn=\"postgres://user:CANARY_SHELL_DSN@db.local:5432/prod\">App</header>",
 		"elements": [
 			{"kind":"screen","name":"Home","route":"/","html":"<script>const k='` + screenStripeCanary + `'; fetch('/api',{headers:{Authorization:'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig1234567890'}})</script><p>Hello</p>"}
 		]
 	}`
-	seedProject(t, e, "uiux-sec", "uiux", doc)
+	seedProject(t, e, "fe-sec", "frontend", doc)
 
-	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Polish UI","mode":"uiux","project_id":"uiux-sec"}`, map[string]string{"Origin": issuer})
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Polish UI","mode":"chat","project_id":"fe-sec"}`, map[string]string{"Origin": issuer})
 	if body := readBody(r); r.StatusCode != 200 {
-		t.Fatalf("uiux message: %d %s", r.StatusCode, body)
+		t.Fatalf("frontend message: %d %s", r.StatusCode, body)
 	}
 	f.mu.Lock()
 	sentBytes, _ := json.Marshal(f.lastChat["snapshot"])
 	f.mu.Unlock()
 	sentStr := string(sentBytes)
 
-	for _, canary := range []string{"CANARY_SHELL_DSN", screenStripeCanary, "eyJhbGciOiJIUzI1NiJ9"} {
+	for _, canary := range []string{screenStripeCanary, "eyJhbGciOiJIUzI1NiJ9"} {
 		if strings.Contains(sentStr, canary) {
-			t.Fatalf("canary %q leaked in UI/UX snapshot:\n%s", canary, sentStr)
+			t.Fatalf("canary %q leaked in Frontend snapshot:\n%s", canary, sentStr)
 		}
 	}
 	if !strings.Contains(sentStr, "Hello") || !strings.Contains(sentStr, "[REDACTED]") {
-		t.Fatalf("expected normal HTML content and [REDACTED] placeholder in UI/UX snapshot:\n%s", sentStr)
+		t.Fatalf("expected normal HTML content and [REDACTED] placeholder in Frontend snapshot:\n%s", sentStr)
 	}
 }
 

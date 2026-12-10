@@ -159,7 +159,7 @@ func TestAISubmitVerificationRejectsStale(t *testing.T) {
 	if code, _ := e.post("/api/v1/projects/proj-stale/codegen", `{"requirement_ids":["req-1"]}`, nil); code != 200 {
 		t.Fatalf("codegen status = %d", code)
 	}
-	updatedBody := sampleProjectJSON("proj-stale", "StockOpnameEdited", "frontend", "react", "react", `,"uiuxShell":"app"`)
+	updatedBody := sampleProjectJSON("proj-stale", "StockOpnameEdited", "frontend", "react", "react", "")
 	if putResp := e.apiCall(http.MethodPut, "/api/v1/projects/proj-stale", updatedBody, nil); putResp.StatusCode != http.StatusOK {
 		t.Fatalf("update project status = %d: %s", putResp.StatusCode, readBody(putResp))
 	}

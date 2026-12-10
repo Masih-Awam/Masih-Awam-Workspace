@@ -57,7 +57,7 @@ beforeEach(() => {
   useAssistantStore.setState({
     activeId: "11111111-1111-4111-8111-111111111111",
     mode: "chat",
-    project: { id: "p1", name: "Cafe", kind: "uiux" },
+    project: { id: "p1", name: "Cafe", kind: "frontend" },
     messages: [],
     sending: false,
     approvalStatus: "idle",
@@ -113,22 +113,9 @@ describe("assistant store when the image generator is down", () => {
         {
           id: "p1",
           name: "Cafe",
-          kind: "uiux",
-          stackId: "html",
-          elements: [
-            {
-              id: "s1",
-              name: "Home",
-              kind: "screen",
-              route: "/",
-              inputs: [],
-              locals: [],
-              handlers: {},
-              widgets: [],
-              actions: [],
-              html: "<html><body><a href='/missing'>Go</a><p>⏳ Pending</p></body></html>",
-            },
-          ],
+          kind: "frontend",
+          stackId: "react",
+          elements: [],
         } as never,
       ],
     });
@@ -139,7 +126,6 @@ describe("assistant store when the image generator is down", () => {
     ]);
     expect(issues[0]).toBe("[error] Critical broken tag");
     expect(issues.filter((i) => i === "[warning] Duplicate warning")).toHaveLength(1);
-    expect(issues.some((i) => i.includes("raw Unicode emoji"))).toBe(true);
   });
 
   it("holds unverified completion replies, stops at the first failed gate, and fixes only on explicit user action", async () => {
@@ -148,8 +134,8 @@ describe("assistant store when the image generator is down", () => {
         {
           id: "p1",
           name: "Cafe",
-          kind: "uiux",
-          stackId: "html",
+          kind: "frontend",
+          stackId: "react",
           elements: [],
         } as never,
       ],
@@ -164,7 +150,7 @@ describe("assistant store when the image generator is down", () => {
           message: {
             id: "m1",
             role: "assistant",
-            content: '<screen name="Home" route="/"><html><body><a href="/missing">Go</a><p>⏳ Pending</p></body></html></screen>\n\nBuilt Home.',
+            content: '<model>{"screens":[{"name":"Home","route":"/","widgets":[{"type":"button","name":"Go","props":{"onClick":"MissingAction"}}]}]}</model>\n\nBuilt Home.',
           },
         });
         return Promise.resolve();
@@ -176,7 +162,7 @@ describe("assistant store when the image generator is down", () => {
           message: {
             id: "m2",
             role: "assistant",
-            content: '<screen name="Home" route="/"><html><body><main><h1>Home</h1></main></body></html></screen>\n\nVerified clean.',
+            content: '<model>{"screens":[{"name":"Home","route":"/","widgets":[]}],"testSuites":[{"name":"HomeTests","layer":"interface","target":"Home","cases":[{"name":"renders","steps":[{"action":"expectVisible","target":"Home"}],"assertions":[{"kind":"succeeded","operator":"eq","expected":"true"}]}]}]}</model>\n\nVerified clean.',
           },
         });
         return Promise.resolve();
@@ -186,12 +172,12 @@ describe("assistant store when the image generator is down", () => {
     // Zero automatic model retries: the first failed gate is terminal until the user authorizes a fix.
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(useAssistantStore.getState().error).toContain("Verification blocked:");
-    expect(useAssistantStore.getState().blockedIssues.length).toBeGreaterThanOrEqual(2);
+    expect(useAssistantStore.getState().blockedIssues.length).toBeGreaterThanOrEqual(1);
 
     await useAssistantStore.getState().fixBlockedIssues();
     expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(sendMessage.mock.calls[1]![0].action).toBe("fix_validation");
-    expect(sendMessage.mock.calls[1]![0].validation_issues?.length).toBeGreaterThanOrEqual(2);
+    expect(sendMessage.mock.calls[1]![0].validation_issues?.length).toBeGreaterThanOrEqual(1);
     expect(useAssistantStore.getState().error).toBeNull();
     expect(useAssistantStore.getState().blockedIssues).toEqual([]);
     expect(useAssistantStore.getState().messages.map((m) => m.id)).toEqual(["m1", "m2"]);
@@ -203,15 +189,15 @@ describe("assistant store when the image generator is down", () => {
         {
           id: "p1",
           name: "Cafe",
-          kind: "uiux",
-          stackId: "html",
+          kind: "frontend",
+          stackId: "react",
           elements: [],
         } as never,
       ],
       saveProject: vi.fn().mockResolvedValue({ ok: true }),
     });
 
-    const brokenReply = '<screen name="Home" route="/"><html><body><p>⏳ Still broken</p></body></html></screen>';
+    const brokenReply = '<model>{"screens":[{"name":"Home","route":"/","widgets":[{"type":"button","name":"Go","props":{"onClick":"MissingAction"}}]}]}</model>';
     sendMessage.mockImplementation((_b, onEvent) => {
       onEvent({
         type: "done",

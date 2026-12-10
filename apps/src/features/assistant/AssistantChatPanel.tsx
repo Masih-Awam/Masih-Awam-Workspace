@@ -236,7 +236,7 @@ export function Chat({
                 {!project
                   ? "Open a project to start chatting with the assistant."
                   : mode === "planner"
-                    ? "Describe what to build. Plan starts with UI/UX first, then full FE & BE after your confirmation."
+                    ? "Describe what to build. The planner writes a spec for your confirmation before implementation."
                     : `Ask about ${project.name}, or switch to Plan (Shift+Tab) for a spec.`}
               </p>
             </div>

@@ -1,7 +1,6 @@
 package react
 
 import (
-	"encoding/json"
 	"fmt"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"sort"
@@ -244,17 +243,6 @@ func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 	files = append(files, runtimeFiles()...)
 	files = append(files, runtimeTestFile())
 	files = append(files, emitReactVitestTests(proj, screenMeta)...)
-	if len(proj.UIUXImports) > 0 {
-		refBytes, refErr := json.MarshalIndent(map[string]any{
-			"uiuxReferences": proj.UIUXImports,
-		}, "", "  ")
-		if refErr == nil {
-			files = append(files, toolchain.File{
-				Path:    "uiux-reference.json",
-				Content: string(refBytes) + "\n",
-			})
-		}
-	}
 
 	// Deduplicate deterministically
 	seen := make(map[string]int, len(files))

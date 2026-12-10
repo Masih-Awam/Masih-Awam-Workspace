@@ -553,9 +553,6 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		if _, ok := projectKindForMode[in.Mode]; !ok {
 			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Choose what to do first.")
 		}
-		if in.Mode == modeUIUX && in.ProjectID == "" {
-			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Choose what to do and a project first.")
-		}
 	}
 	if in.ProjectID != "" {
 		if !domain.ValidProjectID(in.ProjectID) {

@@ -3,7 +3,6 @@ import {
   activeProjectIdFromPath,
   mergeModels,
   streamingScreenName,
-  uiuxScreenIssues,
   type ApprovalStatus,
   type AssistantAction,
   type AssistantMessage,
@@ -15,12 +14,8 @@ import {
   type Spec,
   type SpecPhase } from "@/domain/assistant";
 import { uploadProjectAsset } from "@/adapters/assets-api";
-import { renderPrototypeBody } from "@/adapters/prototype-render";
 import { compileFrontendModel } from "@/domain/frontend-model";
-import { fontStylesheetsOf, prototypeStylesOf } from "@/domain/frontend-screens";
-import { composeUiuxHtml } from "@/domain/uiux-shell";
-import { widgetsFromHtml } from "@/domain/html-to-widgets";
-import type { AssetElement, ModelElement, ScreenElement, TestSuiteElement, Widget } from "@/domain/model";
+import type { AssetElement, ModelElement, TestSuiteElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { GENERATED_ASSERTION_KINDS } from "@/domain/testing";
 import { approvedActionScopeIssues, approvedRouteScopeIssues } from "./assistant-scope";
@@ -30,14 +25,12 @@ import {
   computeCandidateHash,
   detectCompiledSecurityDiff,
   validateAiModelBeforeApply,
-  validateUiuxCandidate,
 } from "@/domain/ai-model-guard";
 import { validateProject } from "@/domain/validate";
 import { useProjectsStore } from "@/store/projects-store";
 import { createPendingAssetCollector, extractAndUploadModelAssets } from "@/store/assistant-asset-extract";
 
 export function trueChangeIssues(project: Project, allProjects: readonly Project[]): string[] {
-  if (project.kind === "uiux") return [];
   const issues = validateProject(project, allProjects);
   const errors = issues.filter((i) => i.severity === "error");
   const warnings = issues.filter((i) => i.severity !== "error");
@@ -50,11 +43,7 @@ export function collectProjectIssues(projectId: string, appliedProblems: readonl
   const targetProject = latestProjects.find((p) => p.id === projectId);
   const raw = [
     ...appliedProblems,
-    ...(targetProject
-      ? targetProject.kind === "uiux"
-        ? uiuxScreenIssues(targetProject, latestProjects)
-        : trueChangeIssues(targetProject, latestProjects)
-      : []),
+    ...(targetProject ? trueChangeIssues(targetProject, latestProjects) : []),
   ];
   const seen = new Set<string>();
   const errors: string[] = [];
@@ -156,7 +145,6 @@ export interface StagedCompiledPayload {
 export interface PendingModelApproval {
   screens: readonly ParsedScreen[];
   project: SelectedProject;
-  uiuxShell: string | null;
   securityDiff: string[];
   candidateHash: string;
   baseRevision: string;
@@ -167,7 +155,7 @@ export interface PendingModelApproval {
 export function toPendingApproval(
   screens: readonly ParsedScreen[],
   project: SelectedProject,
-  uiuxShell: string | null | undefined,
+  _legacyShell: string | null | undefined,
   res: {
     securityDiff?: string[];
     candidateHash?: string;
@@ -179,7 +167,6 @@ export function toPendingApproval(
   return {
     screens,
     project,
-    uiuxShell: uiuxShell ?? null,
     securityDiff: res.securityDiff ?? [],
     candidateHash: res.candidateHash ?? "",
     baseRevision: res.baseRevision ?? "",
@@ -250,7 +237,7 @@ export interface AssistantState {
   /** Retries the stopped turn WITH the image generator after the user fixed Molab. */
   retryWithImages: () => Promise<void>;
   dismissImageIssue: () => void;
-  applyScreens: (screens: readonly ParsedScreen[], uiuxShell?: string | null) => Promise<void>;
+  applyScreens: (screens: readonly ParsedScreen[], legacyShell?: string | null) => Promise<void>;
   stop: () => void;
   remove: (id: string) => Promise<void>;
   /** Approves the spec's current phase and asks the planner for the next one. */
@@ -377,7 +364,7 @@ export function createDeltaBatcher(onFlush: (chunk: string) => void) {
 export async function applyGeneratedScreens(
   screens: readonly ParsedScreen[],
   currentProject: SelectedProject | null,
-  uiuxShell?: string | null,
+  _legacyShell?: string | null,
   options?: { approveSecurityDiff?: boolean; expectedCandidateHash?: string; scope?: CandidateScope },
 ): Promise<{
   projectId: string | null;
@@ -393,14 +380,14 @@ export async function applyGeneratedScreens(
   stagedCompiled?: StagedCompiledPayload;
   frontendAssetPlan?: PendingFrontendAssetPlan;
 }> {
-  if ((screens.length === 0 && !uiuxShell?.trim()) || !currentProject) return { projectId: null };
+  if (screens.length === 0 || !currentProject) return { projectId: null };
   const problems: string[] = [];
   const store = useProjectsStore.getState();
   if (store.projects.length === 0) await store.load();
   const allProjects = useProjectsStore.getState().projects;
   const bound = allProjects.find((p) => p.id === currentProject.id);
-  // Fail-closed: AI can never create projects, and writes models/screens only into UI/UX, Frontend, and Backend projects.
-  if (!bound || (bound.kind !== "uiux" && bound.kind !== "frontend" && bound.kind !== "backend")) return { projectId: null };
+  // Fail-closed: AI can never create projects, and writes models only into Frontend and Backend projects.
+  if (!bound || (bound.kind !== "frontend" && bound.kind !== "backend")) return { projectId: null };
   const baseRevision = computeCandidateHash({
     id: bound.id,
     updatedAt: bound.updatedAt,
@@ -408,15 +395,7 @@ export async function applyGeneratedScreens(
     folders: bound.folders,
   });
 
-  if (bound.kind === "uiux") {
-    const candidateHash = computeCandidateHash({ kind: bound.kind, targetId: bound.id, baseRevision, screens, uiuxShell: uiuxShell ?? null });
-    if (options?.expectedCandidateHash && options.expectedCandidateHash !== candidateHash) {
-      return { projectId: null, error: "Staged candidate changed; explicit approval was invalidated." };
-    }
-    const uiuxCheck = validateUiuxCandidate(screens, uiuxShell);
-    if (!uiuxCheck.ok) return { projectId: null, error: uiuxCheck.error ?? "UI/UX candidate failed validation." };
-    useProjectsStore.getState().upsertUiuxScreens(bound.id, screens, uiuxShell);
-  } else if (bound.kind === "backend") {
+  if (bound.kind === "backend") {
     const entry = screens.find((s) => s.model);
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
     const guard = validateAiModelBeforeApply("backend", { id: bound.id, kind: bound.kind, existingProject: bound }, entry.model);
@@ -483,36 +462,9 @@ export async function applyGeneratedScreens(
     const guard = validateAiModelBeforeApply("frontend", { id: bound.id, kind: bound.kind, existingProject: bound }, candidateModel);
     if (!guard.ok) return { projectId: null, error: guard.error ?? "AI frontend model failed validation." };
     // Stage and validate the compiled frontend candidate BEFORE any asset uploads or store mutations.
-    const prototypes = (bound.uiuxImports ?? [])
-      .map((link) => allProjects.find((p) => p.id === link.projectId))
-      .flatMap((p) =>
-        p
-          ? p.elements
-              .filter((e): e is ScreenElement => e.kind === "screen")
-              .map((screen) => ({ screen, uiuxShell: p.uiuxShell }))
-          : [],
-      );
-    const routes = new Set([
-      ...prototypes.map((p) => p.screen.route.toLowerCase()),
-      ...(candidateModel.screens ?? [])
-        .filter((sc): sc is typeof sc & { route: string } => Boolean(sc.route))
-        .map((sc) => (sc.route.startsWith("/") ? sc.route : `/${sc.route}`).toLowerCase()),
-    ]);
     const prototypeWidgets = new Map<string, Widget[]>();
     const existingAssets = bound.elements.filter((e): e is AssetElement => e.kind === "asset");
     const collector = createPendingAssetCollector(existingAssets);
-    for (const sc of candidateModel.screens ?? []) {
-      const from = sc.from?.toLowerCase();
-      if (!from || prototypeWidgets.has(from)) continue;
-      const original = prototypes.find((p) => p.screen.route.toLowerCase() === from);
-      if (original?.screen.html?.trim()) {
-        const composed = composeUiuxHtml(original.screen, original.uiuxShell);
-        prototypeWidgets.set(
-          from,
-          widgetsFromHtml(composed, { routes, registerAsset: collector.registerAsset }, await renderPrototypeBody(composed)),
-        );
-      }
-    }
     const pendingPreviewAssets = [...collector.pendingAssets.values()].map((p) => p.asset);
     const preStaged = compileFrontendModel(candidateModel, structuredClone(bound), {
       prototypeWidgets,
@@ -584,12 +536,6 @@ export async function applyGeneratedScreens(
     }
     if (typeof entry.model.css === "string" && entry.model.css.trim()) {
       cssSet.add(entry.model.css.trim());
-    }
-    for (const el of prototypes) {
-      const composed = composeUiuxHtml(el.screen, el.uiuxShell);
-      fontStylesheetsOf(composed).forEach((f) => fonts.add(f));
-      const css = prototypeStylesOf(composed);
-      if (css) cssSet.add(css);
     }
     const combinedCss = [...cssSet].join("\n").trim();
     const stagedCompiled: StagedCompiledPayload = {
@@ -751,7 +697,7 @@ export async function commitApprovedCandidate(
     return { projectId: bound.id, problems: [] };
   }
 
-  return applyGeneratedScreens(pending.screens, pending.project, pending.uiuxShell, {
+  return applyGeneratedScreens(pending.screens, pending.project, null, {
     approveSecurityDiff: true,
     expectedCandidateHash: pending.candidateHash,
   });

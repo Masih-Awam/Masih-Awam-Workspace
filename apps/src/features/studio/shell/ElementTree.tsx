@@ -236,7 +236,7 @@ function Folder({
               )}
       </>
     );
-    if (project.kind === "uiux" || !hasParameters(element)) return <li key={element.id}>{row}</li>;
+    if (!hasParameters(element)) return <li key={element.id}>{row}</li>;
     const shown = shownParameters.has(element.id);
     const toggle = () =>
       setShownParameters((current) => {

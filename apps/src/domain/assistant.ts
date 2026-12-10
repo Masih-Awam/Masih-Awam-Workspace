@@ -3,10 +3,8 @@
  * Masih Awam account once; the Workspace keeps the tokens on the server, so the browser never sees them.
  */
 import type { AssistantContinuation } from "./assistant-continuation";
-import type { ScreenElement } from "./model";
 import type { ModelSpec } from "./frontend-model";
 import type { Project } from "./project";
-import { composeUiuxHtml, uiuxShellIssues } from "./uiux-shell";
 import { validateProject } from "./validate";
 
 export interface AssistantStatus {
@@ -19,14 +17,6 @@ export interface AssistantStatus {
 
 /** What a chat can be about; a new mode is one entry here (and one at Nexus). `projectKind` null: any project. */
 export const ASSISTANT_MODES = [
-  {
-    id: "uiux",
-    label: "UI/UX design",
-    description: "Design and review the screens of a UI/UX project.",
-    projectKind: "uiux",
-    requiresProject: true,
-    hint: "Ask about this project's screens: layout, type, color, copy, or a new section.",
-  },
   {
     id: "planner",
     label: "Plan a project",
@@ -323,19 +313,9 @@ export interface ParsedScreen {
 /** The route the entry of a `<model>` block carries, so it is told apart from a real screen. */
 export const MODEL_ROUTE = "model:";
 
-const SCREEN_BLOCK = /<screen\s+([^>]*)>([\s\S]*?)<\/screen>/gi;
-
 function readAttr(attrs: string, key: string): string | null {
   const m = attrs.match(new RegExp(`\\b${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i"));
   return (m?.[1] ?? m?.[2] ?? "").trim() || null;
-}
-
-function slugRoute(name: string): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return `/${slug || "screen"}`;
 }
 
 export function sanitizeScreenName(raw: string, fallback = "Screen"): string {
@@ -347,41 +327,11 @@ export function sanitizeScreenName(raw: string, fallback = "Screen"): string {
   return /^[A-Za-z]/.test(cleaned) ? cleaned : `${fallback}_${cleaned}`;
 }
 
-/** Extracts the shared `<shell>...</shell>` block emitted by the UI/UX agent, or null. */
-export function parseShell(content: string): string | null {
-  let found: string | null = null;
-  for (const m of content.matchAll(/<shell\b[^>]*>([\s\S]*?)<\/shell>/gi)) {
-    const raw = (m[1] ?? "")
-      .trim()
-      .replace(/^```(?:html)?\s*/i, "")
-      .replace(/\s*```$/i, "")
-      .trim();
-    if (raw) found = raw;
-  }
-  return found;
-}
-
-/** Extracts `<screen name="..." route="...">...</screen>` blocks emitted by the UI/UX agent. */
+/** Extracts `<model>...</model>` blocks emitted by the assistant. */
 export function parseScreens(content: string): ParsedScreen[] {
   const out: ParsedScreen[] = [];
   const spec = parseModel(content);
   if (spec) out.push({ name: "Reusable model", route: MODEL_ROUTE, html: "", model: spec });
-  let idx = 0;
-  for (const m of content.matchAll(SCREEN_BLOCK)) {
-    idx += 1;
-    const attrs = m[1] ?? "";
-    const rawBody = (m[2] ?? "")
-      .trim()
-      .replace(/^```(?:html)?\s*/i, "")
-      .replace(/\s*```$/i, "")
-      .trim();
-    if (!rawBody) continue;
-    const name = readAttr(attrs, "name") ?? `Screen ${idx}`;
-    const rawRoute = readAttr(attrs, "route");
-    const route = rawRoute ? (rawRoute.startsWith("/") ? rawRoute : `/${rawRoute}`) : slugRoute(name);
-    const shell = readAttr(attrs, "shell")?.toLowerCase() === "app" ? ("app" as const) : undefined;
-    out.push({ name, route, html: rawBody, ...(shell ? { shell } : {}) });
-  }
   return out;
 }
 
@@ -526,93 +476,9 @@ export function streamingScreenName(content: string): string | null {
   return readAttr(header, "name") ?? "screen";
 }
 
-const LOCAL_ASSET_RE = /<(?:link[^>]+href|script[^>]+src)\s*=\s*["'](?!https?:|data:|#|\/\/)[^"']+["']/i;
-const PLACEHOLDER_IMG_RE = /https?:\/\/(?:via\.placeholder\.com|picsum\.photos|placehold\.co|source\.unsplash\.com|loremflickr\.com)\b/i;
-const UNRESOLVED_MOLAB_RE = /src\s*=\s*["']molab:\/\//i;
-const WIREFRAME_LEAK_RE = /\b(?:lorem ipsum|image to be supplied|address to be supplied|to be supplied by studio|diisi\s+(?:atelier|studio|klien|admin|nanti|sendiri)|belum\s+diisi)\b/i;
-const UI_EMOJI_RE = /[⏳⚠📍📶🤳✔✅❌🚀✨🔥💡👋🎉]/u;
-const INTERNAL_HREF_RE = /<a\b[^>]*\bhref\s*=\s*["'](\/[^"'#?]*)["']/gi;
-const MOTION_CHROME_RE = /<(?:nav|aside|footer)\b/i;
-const MOTION_LONG_SVG_TEXT_RE = /<text\b[^>]*>([^<]{90,})<\/text>/i;
-
-function normalizeUiuxRoute(route: string): string {
-  const trimmed = (route || "/").trim().toLowerCase();
-  const withSlash = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-  return withSlash.length > 1 ? withSlash.replace(/\/+$/, "") : withSlash;
-}
-
-/** Validates all UI/UX screens in a project for errors/warnings (routes, empty HTML, links, emojis, placeholders). */
-export function uiuxScreenIssues(project: Project, allProjects: readonly Project[]): string[] {
-  const issues = [
-    ...validateProject(project, allProjects).map((i) => `[${i.severity}] ${i.message}`),
-    ...uiuxShellIssues(project),
-  ];
-  const definedRoutes = new Set(
-    project.elements
-      .filter((e): e is ScreenElement => e.kind === "screen")
-      .map((s) => normalizeUiuxRoute(s.route ?? "/")),
-  );
-  for (const el of project.elements) {
-    // Only a UI/UX screen is HTML; a Frontend screen is a widget tree, which the model checks above already cover.
-    if (el.kind !== "screen" || project.kind !== "uiux") continue;
-    const s: ScreenElement = el;
-    const rawHtml = (s.html ?? "").trim();
-    if (!rawHtml) {
-      issues.push(`[error] Screen "${s.name}" (${s.route}) has empty HTML.`);
-      continue;
-    }
-    const html = composeUiuxHtml(s, project.uiuxShell);
-    if (LOCAL_ASSET_RE.test(html)) {
-      issues.push(`[warning] Screen "${s.name}" (${s.route}) references an external local file; inline all CSS/JS inside <screen>.`);
-    }
-    if (/<(?:!doctype|html)\b/i.test(html) && !/<\/(?:html|body)>/i.test(html)) {
-      issues.push(`[error] Screen "${s.name}" (${s.route}) has truncated/unclosed HTML.`);
-    }
-    if (PLACEHOLDER_IMG_RE.test(html)) {
-      issues.push(
-        `[error] Screen "${s.name}" (${s.route}) uses an external placeholder image URL; use a Molab generated image or inline SVG/styled slot.`,
-      );
-    }
-    if (UNRESOLVED_MOLAB_RE.test(html)) {
-      issues.push(
-        `[error] Screen "${s.name}" (${s.route}) contains an unresolved molab:// image reference.`,
-      );
-    }
-    const visibleHtml = html
-      .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style\b[\s\S]*?<\/style>/gi, " ");
-    if (WIREFRAME_LEAK_RE.test(visibleHtml)) {
-      issues.push(
-        `[warning] Screen "${s.name}" (${s.route}) contains placeholder/wireframe copy ("Image/Address to be supplied" or "Lorem ipsum"); replace with realistic domain content or a text-only archive layout.`,
-      );
-    }
-    if (UI_EMOJI_RE.test(visibleHtml)) {
-      issues.push(
-        `[warning] Screen "${s.name}" (${s.route}) uses raw Unicode emoji; replace with Lucide or inline SVG icons.`,
-      );
-    }
-    if (html.includes("__mawamTimeline")) {
-      if (MOTION_CHROME_RE.test(visibleHtml)) {
-        issues.push(
-          `[warning] Motion screen "${s.name}" (${s.route}) contains web chrome (<nav>/<aside>/<footer>); motion canvases must be pure video stage.`,
-        );
-      }
-      if (MOTION_LONG_SVG_TEXT_RE.test(html)) {
-        issues.push(
-          `[warning] Motion screen "${s.name}" (${s.route}) puts a long sentence (>90 chars) inside SVG <text>; keep on-screen labels short (1–4 words) to avoid overlap.`,
-        );
-      }
-    }
-    for (const m of html.matchAll(INTERNAL_HREF_RE)) {
-      const href = m[1]!;
-      const norm = normalizeUiuxRoute(href);
-      if (norm === "/assets" || norm.startsWith("/assets/") || norm === "/api" || norm.startsWith("/api/")) continue;
-      if (!definedRoutes.has(norm)) {
-        issues.push(`[error] Screen "${s.name}" (${s.route}) links to missing route "${href}".`);
-      }
-    }
-  }
-  return issues;
+/** Validates a project's model for errors/warnings. */
+export function projectModelIssues(project: Project, allProjects: readonly Project[]): string[] {
+  return validateProject(project, allProjects).map((i) => `[${i.severity}] ${i.message}`);
 }
 
 export interface AssistantQuestion {

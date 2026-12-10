@@ -21,7 +21,7 @@ describe("collectCodegenIssues", () => {
     useProjectsStore.setState({
       projects: [
         { id: "fe-1", name: "Frontend App", kind: "frontend", elements: [] } as never,
-        { id: "ui-1", name: "UIUX App", kind: "uiux", elements: [] } as never,
+        { id: "fe-1", name: "FE App", kind: "frontend", elements: [] } as never,
       ],
     });
   });
@@ -180,13 +180,22 @@ describe("applyGeneratedScreens staging & base-revision hash binding", () => {
   });
 
   it("invalidates approval candidateHash when base project revision changes", async () => {
-    const ui = createProject({ name: "UI", description: "", kind: "uiux", stackId: "html", colorId: "blue" });
+    const fe = createProject({ name: "FE", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
     useProjectsStore.setState({
-      projects: [ui],
+      projects: [fe],
       saveProject: vi.fn().mockResolvedValue({ ok: true }) as never,
     });
-    const screens = [{ name: "Home", route: "/", html: "<main>Hello</main>" }];
-    const wrongHashRes = await applyGeneratedScreens(screens, { id: ui.id, name: ui.name }, null, {
+    const screens = [
+      {
+        name: "Home",
+        route: "/home",
+        html: "",
+        model: {
+          screens: [{ name: "Home", route: "/home" }],
+        } as never,
+      },
+    ];
+    const wrongHashRes = await applyGeneratedScreens(screens, { id: fe.id, name: fe.name }, null, {
       approveSecurityDiff: true,
       expectedCandidateHash: "stale-hash-from-earlier-revision",
     });
@@ -242,37 +251,14 @@ describe("applyGeneratedScreens staging & base-revision hash binding", () => {
 
   it("stages frontend approval without uploading assets, then uploads, validates, and commits on approval", async () => {
     vi.clearAllMocks();
-    const ui = createProject({ name: "UI", description: "", kind: "uiux", stackId: "html", colorId: "blue" });
-    const uiWithImg = {
-      ...ui,
-      elements: [
-        {
-          id: "ui-scr-1",
-          kind: "screen" as const,
-          name: "Home",
-          route: "/home",
-          access: "anyone" as const,
-          html: '<main><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" alt="Hero" /></main>',
-          inputs: [],
-          locals: [],
-          outputs: [],
-          widgets: [],
-          handlers: {},
-        },
-      ],
-    };
     const feBase = createProject({ name: "FE", description: "", kind: "frontend", stackId: "react", colorId: "blue" });
-    const feWithPrototype = {
-      ...feBase,
-      uiuxImports: [{ projectId: uiWithImg.id, projectName: uiWithImg.name }],
-    };
     const saveMock = vi.fn().mockResolvedValue({ ok: true });
     vi.mocked(uploadProjectAsset).mockResolvedValue({
       ok: true,
       asset: { id: "asset-uploaded-1", kind: "asset", assetKind: "image", name: "Hero", fileName: "hero.png", mimeType: "image/png", storageKey: "hero.png" },
     } as never);
     useProjectsStore.setState({
-      projects: [feWithPrototype, uiWithImg],
+      projects: [feBase],
       saveProject: saveMock as never,
     });
     const screens = [
@@ -281,7 +267,7 @@ describe("applyGeneratedScreens staging & base-revision hash binding", () => {
         route: "/home",
         html: "",
         model: {
-          screens: [{ name: "Home", route: "/home", from: "/home" }],
+          screens: [{ name: "Home", route: "/home", widgets: [{ type: "image", name: "HeroImg", props: { src: "'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='" } }] }],
           css: "body { color: #111; }",
           envVars: [{ name: "VITE_PUBLIC_FLAG", visibility: "public" }],
         } as never,
@@ -289,7 +275,7 @@ describe("applyGeneratedScreens staging & base-revision hash binding", () => {
     ];
 
     // Before approval: 0 asset uploads and 0 saves, even though prototype widget registered a pending asset ID.
-    const staged = await applyGeneratedScreens(screens, { id: feWithPrototype.id, name: feWithPrototype.name }, null);
+    const staged = await applyGeneratedScreens(screens, { id: feBase.id, name: feBase.name }, null);
     expect(staged.error).toContain("explicit approval");
     expect(staged.requiresApproval).toBe(true);
     expect(staged.frontendAssetPlan).toBeDefined();
@@ -297,10 +283,10 @@ describe("applyGeneratedScreens staging & base-revision hash binding", () => {
     expect(saveMock).not.toHaveBeenCalled();
 
     // After approval: uploads data-URI asset, validates, commits once, and saves.
-    const pending = toPendingApproval(screens, { id: feWithPrototype.id, name: feWithPrototype.name }, null, staged);
+    const pending = toPendingApproval(screens, { id: feBase.id, name: feBase.name }, null, staged);
     const approved = await commitApprovedCandidate(pending);
     expect(approved.error).toBeUndefined();
-    expect(approved.projectId).toBe(feWithPrototype.id);
+    expect(approved.projectId).toBe(feBase.id);
     expect(uploadProjectAsset).toHaveBeenCalledTimes(1);
     expect(saveMock).toHaveBeenCalledTimes(1);
     const updated = useProjectsStore.getState().projects[0]!;

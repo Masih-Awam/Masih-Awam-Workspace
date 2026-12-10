@@ -386,10 +386,7 @@ export interface ScreenElement extends UiBody {
   kind: "screen";
   route: string;
   access: "anyone" | "signedIn";
-  /** Raw standalone HTML5 source (or content fragment when `shell === "app"`) for UI/UX prototype screens. */
   html?: string;
-  /** When `"app"`, `html` is composed inside `project.uiuxShell` at `<!-- @slot:content -->`. */
-  shell?: "app";
 }
 
 /** A reusable part of a screen: no address of its own. Data goes in as inputs and out as events. */

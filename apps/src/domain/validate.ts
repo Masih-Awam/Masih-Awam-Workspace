@@ -389,7 +389,7 @@ const uiRule: Rule = (element, context) => {
       }
     }
   }
-  for (const problem of widgetProblems(element, context.elements, context.project.kind)) {
+  for (const problem of widgetProblems(element, context.elements)) {
     issues.push({ ...error(element.id, `widget:${problem.widgetId}:${problem.key}`, problem.message), nodeId: problem.widgetId });
   }
   return issues;

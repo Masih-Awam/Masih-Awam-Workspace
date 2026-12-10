@@ -34,11 +34,9 @@ type rawProjectDoc struct {
 		FolderID  string `json:"folderId"`
 	} `json:"imports"`
 	ServiceImports  []IRServiceImport `json:"serviceImports"`
-	UIUXImports     []IRUIUXImport    `json:"uiuxImports"`
 	FontStylesheets []string          `json:"fontStylesheets"`
 	PrototypeCSS    string            `json:"prototypeCss"`
 	MotionScript    string            `json:"motionScript"`
-	UIUXShell       string            `json:"uiuxShell"`
 	Folders         []struct {
 		ID       string `json:"id"`
 		Name     string `json:"name"`
@@ -160,10 +158,6 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 	if len(doc.ServiceImports) > 0 {
 		ir.ServiceImports = append(ir.ServiceImports, doc.ServiceImports...)
 	}
-	if len(doc.UIUXImports) > 0 {
-		ir.UIUXImports = append(ir.UIUXImports, doc.UIUXImports...)
-	}
-	ir.UIUXShell = doc.UIUXShell
 	ir.PrototypeCSS = doc.PrototypeCSS
 	ir.MotionScript = doc.MotionScript
 	for _, u := range doc.FontStylesheets {

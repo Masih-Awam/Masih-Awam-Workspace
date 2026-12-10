@@ -224,8 +224,6 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/projects/:project/runtime/stop", s.sameOriginJSON, projectLimit, s.stopRuntime)
 	v1.Get("/projects/:project/runtime/status", s.getRuntimeStatus)
 	v1.Get("/runtimes", s.listRuntimeStatuses)
-	v1.Get("/runtime/_preview-shell", previewShellIsolationMiddleware, s.servePreviewShell)
-	v1.Post("/projects/:project/screens/:screenId/render-video", s.sameOriginJSON, projectLimit, s.renderScreenVideo)
 	v1.All("/runtime/:project", runtimeIsolationMiddleware, s.proxyRuntime)
 	v1.All("/runtime/:project/*", runtimeIsolationMiddleware, s.proxyRuntime)
 	v1.Post("/projects/:project/tests/run", s.sameOriginJSON, projectLimit, s.runGeneratedTests)
@@ -328,7 +326,6 @@ const (
 	idpCSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
 	// The SPA: its own scripts only (no eval, no inline script), Google Fonts, and https/wss for the services a
 	// user wires into a flow. Radix and Tailwind set inline styles, hence style-src 'unsafe-inline'.
-	// frame-src 'self' allows Studio's UI/UX live preview iframe to embed /api/runtime/_preview-shell.
 	spaCSP = "default-src 'self'; script-src 'self'; " +
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; " +
 		"img-src 'self' data: blob: https:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; " +
@@ -353,38 +350,13 @@ const (
 		"worker-src blob: data:; " +
 		"connect-src 'none'; " +
 		"frame-src data: blob: https:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
-	// previewShellCSP isolates /api/runtime/_preview-shell into an opaque origin via `sandbox allow-scripts`
-	// (omitting allow-same-origin and allow-forms) and blocks outbound/same-origin network requests via `connect-src 'none'`.
-	// Ref: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/form-action
-	previewShellCSP = "sandbox allow-scripts; form-action 'none'; " +
-		"default-src https: data: blob:; " +
-		"script-src 'unsafe-inline' 'unsafe-eval' https: data: blob:; " +
-		"style-src 'unsafe-inline' https: data: blob:; " +
-		"font-src data: blob: https:; " +
-		"img-src data: blob: https:; " +
-		"media-src data: blob: https:; " +
-		"worker-src blob: data:; " +
-		"connect-src 'none'; " +
-		"frame-src data: blob: https:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
 )
-
-func applyPreviewShellIsolation(c *fiber.Ctx) {
-	c.Set("X-Frame-Options", "SAMEORIGIN")
-	c.Set("Content-Security-Policy", previewShellCSP)
-	c.Set("Cache-Control", "no-store")
-	c.Set("Pragma", "no-cache")
-}
 
 func applyRuntimeIsolation(c *fiber.Ctx) {
 	c.Set("X-Frame-Options", "SAMEORIGIN")
 	c.Set("Content-Security-Policy", runtimeCSP)
 	c.Set("Cache-Control", "no-store")
 	c.Set("Pragma", "no-cache")
-}
-
-func previewShellIsolationMiddleware(c *fiber.Ctx) error {
-	applyPreviewShellIsolation(c)
-	return c.Next()
 }
 
 func runtimeIsolationMiddleware(c *fiber.Ctx) error {
@@ -407,8 +379,6 @@ func securityHeaders(secure bool) fiber.Handler {
 			c.Set("Content-Security-Policy", docsCSP)
 			c.Set("Cache-Control", "no-store")
 			c.Set("Pragma", "no-cache")
-		} else if path == "/api/v1/runtime/_preview-shell" {
-			applyPreviewShellIsolation(c)
 		} else if strings.HasPrefix(path, "/api/v1/runtime/") {
 			applyRuntimeIsolation(c)
 		} else if isAPIPath(path) {

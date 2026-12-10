@@ -168,8 +168,7 @@ export function CodegenPublishPanel({
 
   const supportsCodegen =
     (project.kind === "backend" && project.stackId === "nodejs") ||
-    (project.kind === "frontend" && project.stackId === "react") ||
-    (project.kind === "uiux" && project.stackId === "html");
+    (project.kind === "frontend" && project.stackId === "react");
 
   useEffect(() => {
     if (!supportsCodegen) return;
@@ -414,7 +413,7 @@ export function CodegenPublishPanel({
                 <Terminal className="size-3.5" /> {showLogs ? "Hide Logs" : "Logs"}
               </Button>
             )}
-            {(project.kind === "frontend" || project.kind === "uiux") && runtime?.running && runtime.proxyUrl && (
+            {project.kind === "frontend" && runtime?.running && runtime.proxyUrl && (
               <Button type="button" variant="outline" size="xs" asChild>
                 <a href={appAddress(runtime)} target="_blank" rel="noreferrer">
                   <ExternalLink className="size-3.5" /> Open App

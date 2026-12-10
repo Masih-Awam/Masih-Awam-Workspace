@@ -23,11 +23,9 @@ import {
   isApprovalMarker,
   parsePersistedError,
   parseScreens,
-  parseShell,
   parseSpecBlocks,
   recommendedAnswers,
   SPEC_PHASES,
-  uiuxScreenIssues,
   type AssistantMessage,
   type AssistantQuestion,
   type QuestionAnswer,
@@ -117,7 +115,6 @@ export function Bubble({
     [activeError],
   );
   const screens = useMemo(() => (mine ? [] : parseScreens(content)), [mine, content]);
-  const shell = useMemo(() => (mine ? null : parseShell(content)), [mine, content]);
   const specBlocks = useMemo(() => (mine ? [] : parseSpecBlocks(content)), [mine, content]);
   const activeProject = useAssistantStore((s) => s.project);
   const spec = useAssistantStore((s) => s.spec);
@@ -131,7 +128,7 @@ export function Bubble({
     [activeProject, projects],
   );
   const allSavedInProject = useMemo(() => {
-    if (!boundProject || (boundProject.kind !== "uiux" && boundProject.kind !== "frontend" && boundProject.kind !== "backend") || screens.length === 0) return false;
+    if (!boundProject || (boundProject.kind !== "frontend" && boundProject.kind !== "backend") || screens.length === 0) return false;
     const savedRoutes = new Set(
       boundProject.elements.filter((e) => e.kind === "screen").map((e) => (e.route ?? "").toLowerCase()),
     );
@@ -172,10 +169,6 @@ export function Bubble({
         : savedRoutes.has(s.route.toLowerCase()),
     );
   }, [boundProject, screens]);
-  const validationIssues = useMemo(() => {
-    if (!isLatestApplied || !boundProject || boundProject.kind !== "uiux" || screens.length === 0) return null;
-    return uiuxScreenIssues(boundProject, projects);
-  }, [isLatestApplied, boundProject, projects, screens.length]);
   if (mine && isApprovalMarker(content)) {
     return (
       <div className="flex justify-center py-0.5">
@@ -297,7 +290,7 @@ export function Bubble({
                 <button
                   type="button"
                   disabled={sending}
-                  onClick={() => void applyScreens(screens, shell)}
+                  onClick={() => void applyScreens(screens)}
                   className="rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
                 >
                   Apply to Project
@@ -311,18 +304,6 @@ export function Bubble({
                 <span className="truncate text-muted-foreground">{s.route}</span>
               </div>
             ))}
-            {validationIssues !== null && (
-              <p
-                className={cn(
-                  "mt-1 border-t pt-1.5 text-xs font-medium",
-                  validationIssues.length === 0 ? "text-emerald-600" : "text-amber-600",
-                )}
-              >
-                {validationIssues.length === 0
-                  ? "Done · 0 errors, 0 warnings — ready to review in Studio."
-                  : `Done with ${validationIssues.length} validation issue(s).`}
-              </p>
-            )}
           </div>
         )}
       </div>

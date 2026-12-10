@@ -96,29 +96,6 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses": oaMap{"200": oaMap{"description": "Statuses list.", "content": oaJSON(oaArrayRef("RuntimeStatus"))}},
 		},
 	}
-	p["/api/v1/runtime/_preview-shell"] = oaMap{
-		"get": oaMap{
-			"tags":      []string{"Codegen & Runtime"},
-			"summary":   "Sandboxed UI/UX live preview shell",
-			"responses": oaMap{"200": oaHTML("Isolated preview iframe host HTML.")},
-		},
-	}
-	p["/api/v1/projects/{project}/screens/{screenId}/render-video"] = oaMap{
-		"post": oaMap{
-			"tags":        []string{"Codegen & Runtime"},
-			"summary":     "Render motion screen to MP4 or WebM",
-			"security":    sec,
-			"parameters":  []oaMap{projParam, oaPathParam("screenId", "Screen element ID.")},
-			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("RenderVideoRequest"))},
-			"responses": oaMap{
-				"200": oaMap{"description": "Rendered video stream.", "content": oaMap{"video/mp4": oaMap{"schema": oaMap{"type": "string", "format": "binary"}}, "video/webm": oaMap{"schema": oaMap{"type": "string", "format": "binary"}}}},
-				"409": oaProblem("Video renderer toolchain not installed."),
-				"502": oaProblem("Video rendering failed."),
-				"503": oaProblemRetry("Sandbox unavailable."),
-			},
-		},
-	}
-
 	p["/api/v1/runtime/{project}/{proxyPath}"] = oaMap{
 		"get": oaMap{
 			"tags":        []string{"Codegen & Runtime"},

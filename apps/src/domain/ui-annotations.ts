@@ -36,7 +36,7 @@ export interface UiAnnotation {
   screenId: string;
   screenName: string;
   screenRoute: string;
-  projectKind: "uiux" | "frontend";
+  projectKind: "frontend";
   viewport: { width: number; height: number };
   scroll?: { x: number; y: number };
   dpr?: number;
@@ -337,8 +337,8 @@ export function formatAnnotationsMarkdown(params: {
   projectKind: string;
   annotations: readonly UiAnnotation[];
 }): string {
-  const { projectName, projectKind, annotations } = params;
-  const kindLabel = projectKind === "uiux" ? "UI/UX" : "Frontend";
+  const { projectName, annotations } = params;
+  const kindLabel = "Frontend";
   const lines: string[] = [`## UI Forensic Annotations — ${projectName} (${kindLabel})`];
 
   annotations.forEach((ann, idx) => {

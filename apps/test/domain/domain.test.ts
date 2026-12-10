@@ -39,7 +39,6 @@ describe("stacks and tree", () => {
   });
   it("marks only React, Node.js (Express & NestJS), and active kinds as available", () => {
     expect(PROJECT_KINDS.filter((k) => k.available).map((k) => k.id)).toEqual(["frontend", "backend", "database"]);
-    expect(isProjectKindAvailable("uiux")).toBe(false);
     expect(isProjectKindAvailable("fullstack")).toBe(false);
     expect(isProjectKindAvailable("design")).toBe(false);
     expect(stacksFor("frontend").filter((s) => s.available).map((s) => s.id)).toEqual(["react"]);

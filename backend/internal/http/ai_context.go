@@ -19,12 +19,11 @@ import (
 // Assistant modes a chat can start in; a new mode is one entry here and one at Nexus.
 const (
 	modeChat    = "chat"
-	modeUIUX    = "uiux"
 	modePlanner = "planner"
 )
 
 // projectKindForMode is the kind of project each mode works on; "" means any kind.
-var projectKindForMode = map[string]string{modeChat: "", modeUIUX: "uiux", modePlanner: ""}
+var projectKindForMode = map[string]string{modeChat: "", modePlanner: ""}
 
 const (
 	maxSnapshotScreens = 50
@@ -33,9 +32,6 @@ const (
 	// maxSnapshotSummary caps the outline of a project without HTML screens.
 	maxSnapshotSummary = 96_000
 	maxRefSummary      = 12_000
-	// A UI/UX prototype's first screens go along as a reference so the design tokens can be read.
-	maxRefDesignScreens = 8
-	maxRefScreenHTML    = 60_000
 )
 
 // inlineImages are pictures written into a page as text; they say nothing about its design and can be hundreds of KB.
@@ -85,8 +81,7 @@ type referenceSnapshot struct {
 
 func referenceSnapshotFor(p *domain.Project) (*referenceSnapshot, error) {
 	var doc struct {
-		UIUXShell string `json:"uiuxShell"`
-		Elements  []struct {
+		Elements []struct {
 			Kind  string `json:"kind"`
 			Name  string `json:"name"`
 			Route string `json:"route"`
@@ -102,7 +97,6 @@ func referenceSnapshotFor(p *domain.Project) (*referenceSnapshot, error) {
 		Name:    p.Name,
 		Kind:    p.Kind,
 		Stack:   p.StackID,
-		Shell:   truncateUTF8(redactSensitiveText(doc.UIUXShell), maxRefScreenHTML),
 		Screens: []referenceScreen{},
 	}
 	for _, el := range doc.Elements {
@@ -113,9 +107,6 @@ func referenceSnapshotFor(p *domain.Project) (*referenceSnapshot, error) {
 			Name:  truncateUTF8(el.Name, 200),
 			Route: truncateUTF8(el.Route, 300),
 			Shell: truncateUTF8(el.Shell, 20),
-		}
-		if p.Kind == "uiux" && len(out.Screens) < maxRefDesignScreens {
-			screen.HTML = truncateUTF8(redactSensitiveText(el.HTML), maxRefScreenHTML)
 		}
 		out.Screens = append(out.Screens, screen)
 	}
@@ -150,8 +141,7 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 		}
 	}
 	var doc struct {
-		UIUXShell string `json:"uiuxShell"`
-		Elements  []struct {
+		Elements []struct {
 			Kind  string `json:"kind"`
 			Name  string `json:"name"`
 			Route string `json:"route"`
@@ -166,7 +156,6 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 		Name:    p.Name,
 		Kind:    p.Kind,
 		Stack:   p.StackID,
-		Shell:   truncateUTF8(redactSensitiveText(doc.UIUXShell), maxSnapshotHTML),
 		Screens: []screenSnapshot{},
 	}
 	var htmls []string
