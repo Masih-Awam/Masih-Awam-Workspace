@@ -80,7 +80,7 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `[{"id":"11111111-1111-4111-8111-111111111111","app":"workspace","title":"Hi"}]`)
 	})
-	mux.HandleFunc("/api/v1/chat/messages", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v2/chat/messages", func(w http.ResponseWriter, r *http.Request) {
 		if !f.authorized(r) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return

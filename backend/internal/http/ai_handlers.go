@@ -638,7 +638,7 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 	startedAt := time.Now()
 	tracedBase, traceID, reqID := ensureTraceContext(c, context.Background())
 	ctx, cancel := context.WithTimeout(tracedBase, 10*time.Minute)
-	resp, err := s.ai.call(ctx, user.ID, http.MethodPost, "/api/v1/chat/messages", payload)
+	resp, err := s.ai.call(ctx, user.ID, http.MethodPost, "/api/v2/chat/messages", payload)
 	if err != nil {
 		cancel()
 		slog.Warn("ai_message_relay_failed", "trace_id", traceID, "request_id", reqID, "conversation_id", in.ConversationID, "project_id", in.ProjectID, "action", in.Action, "err", err)
@@ -663,7 +663,7 @@ func (s *server) aiConversationStream(c *fiber.Ctx) error {
 	}
 	tracedBase, traceID, reqID := ensureTraceContext(c, context.Background())
 	ctx, cancel := context.WithTimeout(tracedBase, 10*time.Minute)
-	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/v1/chat/conversations/"+id+"/stream", nil)
+	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/v2/chat/conversations/"+id+"/stream", nil)
 	if err != nil {
 		cancel()
 		slog.Warn("ai_stream_attach_failed", "trace_id", traceID, "request_id", reqID, "conversation_id", id, "err", err)
@@ -686,7 +686,7 @@ func (s *server) aiConversationStop(c *fiber.Ctx) error {
 	if !validConversationID(id) {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Conversation not found.")
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodPost, "/api/v1/chat/conversations/"+id+"/stop", []byte("{}"))
+	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodPost, "/api/v2/chat/conversations/"+id+"/stop", []byte("{}"))
 	if err != nil {
 		return assistantProblem(c, err)
 	}
