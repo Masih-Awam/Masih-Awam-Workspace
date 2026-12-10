@@ -10,16 +10,19 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	fiberrecover "github.com/gofiber/fiber/v2/middleware/recover"
 )
 
 const (
-	localTraceID   = "trace_id"
-	localSpanID    = "span_id"
-	localRequestID = "request_id"
+	localTraceID    = "trace_id"
+	localSpanID     = "span_id"
+	localRequestID  = "request_id"
+	localPanicStack = "panic_stack"
 
 	problemContentType = "application/problem+json; charset=utf-8"
 )
@@ -114,6 +117,19 @@ func traceContext() fiber.Handler {
 		c.Set("X-Request-Id", reqID)
 		return c.Next()
 	}
+}
+
+// panicRecover catches unexpected handler panics, records the stack trace for structured logging,
+// and delegates to Fiber's centralized ErrorHandler so clients receive a sanitized RFC 9457 500.
+func panicRecover() fiber.Handler {
+	return fiberrecover.New(fiberrecover.Config{
+		EnableStackTrace: true,
+		StackTraceHandler: func(c *fiber.Ctx, _ any) {
+			buf := make([]byte, 4096)
+			n := runtime.Stack(buf, false)
+			c.Locals(localPanicStack, string(buf[:n]))
+		},
+	})
 }
 
 func traceLogFields(c *fiber.Ctx) []any {

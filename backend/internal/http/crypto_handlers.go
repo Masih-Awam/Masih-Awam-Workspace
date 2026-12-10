@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"log/slog"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -50,6 +51,7 @@ func (s *server) cryptoOp(c *fiber.Ctx) error {
 			hash, err = security.HashPassword(req.Input)
 		}
 		if err != nil {
+			slog.Error("crypto operation failed", append([]any{"path", c.Path(), "method", c.Method(), "op", req.Operation, "err", err}, traceLogFields(c)...)...)
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"ok": false, "message": "Could not hash password."})
 		}
 		return c.JSON(fiber.Map{"ok": true, "hash": hash})
@@ -73,6 +75,7 @@ func (s *server) cryptoOp(c *fiber.Ctx) error {
 		}
 		tok, err := security.RandomToken(n)
 		if err != nil {
+			slog.Error("crypto operation failed", append([]any{"path", c.Path(), "method", c.Method(), "op", req.Operation, "err", err}, traceLogFields(c)...)...)
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"ok": false, "message": "Could not generate token."})
 		}
 		return c.JSON(fiber.Map{"ok": true, "token": tok})

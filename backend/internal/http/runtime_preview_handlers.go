@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -119,10 +120,12 @@ func (s *server) renderScreenVideo(c *fiber.Ctx) error {
 		})
 	}
 	if errors.Is(err, sandbox.ErrNotConfigured) || errors.Is(err, sandbox.ErrUnavailable) {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": err.Error()})
+		slog.Warn("video render sandbox unavailable", append([]any{"path", c.Path(), "method", c.Method(), "project_id", projectID, "err", err}, traceLogFields(c)...)...)
+		return writeProblem(c, fiber.StatusServiceUnavailable, "sandbox_unavailable", "The sandbox service is temporarily unavailable.")
 	}
 	if err != nil {
-		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+		slog.Error("video render failed", append([]any{"path", c.Path(), "method", c.Method(), "project_id", projectID, "err", err}, traceLogFields(c)...)...)
+		return writeProblem(c, fiber.StatusBadGateway, "video_render_failed", "Video rendering failed.")
 	}
 	defer func() { _ = resp.Body.Close() }()
 

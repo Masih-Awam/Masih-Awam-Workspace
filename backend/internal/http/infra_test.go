@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,6 +25,7 @@ func newInfraTestApp() *fiber.App {
 		ErrorHandler:          errorHandler,
 	})
 	app.Use(traceContext())
+	app.Use(panicRecover())
 	app.Use(securityHeaders(true))
 
 	app.Get("/healthz", func(c *fiber.Ctx) error {
@@ -42,6 +45,9 @@ func newInfraTestApp() *fiber.App {
 	})
 	app.Get("/api/test-400", func(_ *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "missing field")
+	})
+	app.Get("/api/test-panic", func(_ *fiber.Ctx) error {
+		panic("secret panic token 0xdeadbeef")
 	})
 	return app
 }
@@ -215,5 +221,50 @@ func TestRFC9457ValidationProblem422(t *testing.T) {
 	}
 	if p.Errors[0].Pointer != "/request/email" || p.Errors[0].Code != "invalid_format" {
 		t.Fatalf("unexpected validation error item: %+v", p.Errors[0])
+	}
+}
+
+func TestPanicRecoverySanitizedAndLoggedWithTraceID(t *testing.T) {
+	var logBuf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logBuf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	app := newInfraTestApp()
+	traceID := "4bf92f3577b34da6a3ce929d0e0e4736"
+	req := httptest.NewRequest(http.MethodGet, "/api/test-panic", nil)
+	req.Header.Set("traceparent", "00-"+traceID+"-00f067aa0ba902b7-01")
+	req.Header.Set("X-Request-Id", "req-panic-1")
+
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("app.Test failed: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "application/problem+json") {
+		t.Fatalf("Content-Type = %q, want application/problem+json", ct)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	body := string(raw)
+	if strings.Contains(body, "secret panic token") || strings.Contains(body, "goroutine") {
+		t.Fatalf("panic response leaked internals: %s", body)
+	}
+	var p ProblemDetails
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatalf("invalid problem json: %v (%s)", err, body)
+	}
+	if p.Code != "internal_error" || p.TraceID != traceID || p.RequestID != "req-panic-1" {
+		t.Fatalf("unexpected problem fields: %+v", p)
+	}
+
+	logged := logBuf.String()
+	for _, want := range []string{traceID, "req-panic-1", "secret panic token 0xdeadbeef", `"stack":`} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("expected slog output to contain %q, got: %s", want, logged)
+		}
 	}
 }

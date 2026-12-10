@@ -236,7 +236,8 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 		files, err = codegen.GenerateNodeJS(ir)
 	}
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "codegen_failed", "message": err.Error()})
+		slog.Error("codegen failed", append([]any{"path", c.Path(), "method", c.Method(), "project_id", projectID, "err", err}, traceLogFields(c)...)...)
+		return writeProblem(c, fiber.StatusInternalServerError, "codegen_failed", "Code generation failed.")
 	}
 	genStep := toolchain.VerifyStep{
 		Name:       "Generate IR & Code",
@@ -304,7 +305,8 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 
 	zipBytes, err := codegen.BuildZIP(finalFiles)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "zip_failed", "message": err.Error()})
+		slog.Error("codegen zip failed", append([]any{"path", c.Path(), "method", c.Method(), "project_id", projectID, "err", err}, traceLogFields(c)...)...)
+		return writeProblem(c, fiber.StatusInternalServerError, "zip_failed", "Failed to package generated code archive.")
 	}
 
 	var syncReport *codegen.SyncReport

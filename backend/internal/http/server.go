@@ -163,6 +163,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	})
 
 	app.Use(traceContext())
+	app.Use(panicRecover())
 	app.Use(securityHeaders(opt.SecureCookies))
 	app.Use(limitBody(defaultBodyLimit))
 
@@ -415,6 +416,9 @@ func errorHandler(c *fiber.Ctx, err error) error {
 	status, code, detail := classifyError(err)
 	if status >= 500 {
 		fields := append([]any{"path", c.Path(), "method", c.Method(), "status", status, "err", err}, traceLogFields(c)...)
+		if stack, ok := c.Locals(localPanicStack).(string); ok && stack != "" {
+			fields = append(fields, "stack", stack)
+		}
 		slog.Error("request failed", fields...)
 	}
 	return writeProblem(c, status, code, detail)

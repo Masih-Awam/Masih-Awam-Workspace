@@ -1,7 +1,11 @@
 package httpapi_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
@@ -122,5 +126,40 @@ func TestCodegenEmitsServerVerifiedReceiptFromActualSandboxVerification(t *testi
 	}
 	if passReceipt.Status != "passed" || passReceipt.BrowserVerified || !passReceipt.TestsPassed || passReceipt.RequirementResults["req-1"] != "skipped" {
 		t.Fatalf("unexpected passed receipt: %+v", passReceipt)
+	}
+}
+
+func TestRenderVideo5xxDoesNotLeakInternalError(t *testing.T) {
+	var logBuf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logBuf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	e, fake := newSandboxEnv(t)
+	e.signedIn()
+
+	projBody := `{"id":"p-vid-1","name":"UIUX App","description":"Desc","kind":"uiux","stackId":"html","frameworkId":"tailwind","colorId":"amber","updatedAt":1000,"elements":[{"id":"home","kind":"screen","name":"Home","route":"/","html":"<html><body>Hello</body></html>"}]}`
+	if code, _ := e.post("/api/projects", projBody, nil); code != 201 && code != 200 {
+		t.Fatalf("create project status = %d", code)
+	}
+
+	fake.err = errors.New("dial tcp 10.0.0.5:9000: secret internal host")
+	code, res := e.post("/api/projects/p-vid-1/screens/home/render-video", `{"format":"mp4","width":1280,"height":720,"fps":30,"durationS":3,"html":"<html></html>"}`, nil)
+	if code != 502 {
+		t.Fatalf("render-video status = %d, want 502 (res=%v)", code, res)
+	}
+	raw, _ := json.Marshal(res)
+	body := string(raw)
+	if strings.Contains(body, "10.0.0.5") || strings.Contains(body, "secret internal host") {
+		t.Fatalf("502 response leaked internal error: %s", body)
+	}
+	if res["code"] != "video_render_failed" || res["traceId"] == "" || res["requestId"] == "" {
+		t.Fatalf("expected RFC 9457 ProblemDetails with traceId/requestId, got %v", res)
+	}
+	logged := logBuf.String()
+	for _, want := range []string{"10.0.0.5", "secret internal host", `"trace_id":`} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("expected slog output to contain %q, got: %s", want, logged)
+		}
 	}
 }
