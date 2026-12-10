@@ -329,7 +329,7 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 		Message:            verifyRes.Message,
 	}
 
-	if s.opt.VerificationReceiptSecret != "" {
+	{
 		var bind struct {
 			ContractRevision int      `json:"contract_revision"`
 			ContractDigest   string   `json:"contract_digest"`
@@ -379,7 +379,7 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 			exactCoverage, meaningfulAssertions = measuredExactCoverage(ir, verifyRes)
 		}
 		// Coverage and assertions are what the generated tests measured in the sandbox, never declared counts.
-		if receipt, rErr := BuildServerVerifiedReceipt(ServerReceiptInput{
+		receipt := BuildServerVerifiedReceipt(ServerReceiptInput{
 			AccountID:            accountID,
 			ProjectID:            proj.ID,
 			ContractRevision:     bind.ContractRevision,
@@ -400,9 +400,8 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 			BrowserErrors:        browserErrors,
 			Viewports:            viewports,
 			RequirementIDs:       bind.RequirementIDs,
-		}, []byte(s.opt.VerificationReceiptSecret)); rErr == nil {
-			artifact.VerificationReceipt = &receipt
-		}
+		})
+		artifact.VerificationReceipt = &receipt
 	}
 
 	if dir, metaPath, zipPath := s.artifactPaths(projectID); dir != "" {

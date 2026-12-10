@@ -167,11 +167,16 @@ func (f *fakeNexus) issue(w http.ResponseWriter, idToken string) {
 func (f *fakeNexus) token(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if id, pw, ok := r.BasicAuth(); !ok || id != "workspace" || pw != url.QueryEscape(nexusSecret) {
+	_ = r.ParseForm()
+	if id, pw, ok := r.BasicAuth(); ok {
+		if id != "workspace" || pw != url.QueryEscape(nexusSecret) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+	} else if r.Form.Get("client_id") != "workspace" {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	_ = r.ParseForm()
 	switch r.Form.Get("grant_type") {
 	case "authorization_code":
 		if r.Form.Get("code") != "good-code" || r.Form.Get("code_verifier") == "" {

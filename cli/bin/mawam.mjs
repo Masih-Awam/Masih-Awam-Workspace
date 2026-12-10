@@ -22,6 +22,7 @@ export function parseArgs(argv) {
     help: false,
     version: false,
     withNexus: false,
+    nexusUrl: "",
     build: false,
     explicitDir: false,
     dir: process.cwd(),
@@ -34,7 +35,10 @@ export function parseArgs(argv) {
     if (a === "-h" || a === "--help") flags.help = true;
     else if (a === "-v" || a === "--version") flags.version = true;
     else if (a === "--with-nexus") flags.withNexus = true;
-    else if (a === "--build") flags.build = true;
+    else if (a === "--nexus-url" && i + 1 < args.length) {
+      flags.nexusUrl = args[i + 1].replace(/\/+$/, "");
+      i += 1;
+    } else if (a === "--build") flags.build = true;
     else if (a === "--dir" && i + 1 < args.length) {
       flags.dir = path.resolve(args[i + 1]);
       flags.explicitDir = true;
@@ -107,8 +111,13 @@ function studioBaseUrl() {
   return (process.env.MAWAM_STUDIO_URL ?? "http://127.0.0.1:8787").replace(/\/+$/, "");
 }
 
-function nexusBaseUrl() {
-  return (process.env.MAWAM_NEXUS_URL ?? "http://127.0.0.1:8790").replace(/\/+$/, "");
+function nexusBaseUrl(overrideUrl = "") {
+  const raw = overrideUrl || process.env.NEXUS_URL || process.env.MAWAM_NEXUS_URL || "http://127.0.0.1:8790";
+  return raw.replace(/\/+$/, "");
+}
+
+function hasExplicitNexus(flags) {
+  return Boolean(flags.withNexus || flags.nexusUrl || process.env.NEXUS_URL || process.env.MAWAM_NEXUS_URL);
 }
 
 async function checkHealthz(url = `${studioBaseUrl()}/healthz`) {
@@ -156,7 +165,8 @@ Commands:
 
 Options:
   --dir <path>       Workspace directory containing compose.yaml (default: cwd or bundled deployment)
-  --with-nexus       Include compose.nexus.yaml overlay and check Nexus readiness in doctor
+  --nexus-url <url>  Connect to a Cloud Nexus URL (1-way PKCE, no client secret or overlay needed)
+  --with-nexus       Include compose.nexus.yaml overlay for local Docker Nexus on the same host
   --bind-host <ip>   Override APP_BIND_HOST (e.g. 0.0.0.0)
   --build            Rebuild from local sources during update (only when using local compose)
   -v, --version      Print version
@@ -182,9 +192,10 @@ export async function main(argv = process.argv.slice(2)) {
     const nodeMajor = Number(process.versions.node.split(".")[0]);
     const nodeSupported = nodeMajor >= 20;
     const studioUrl = studioBaseUrl();
-    const nexusUrl = nexusBaseUrl();
+    const checkNexus = hasExplicitNexus(flags);
+    const nexusUrl = nexusBaseUrl(flags.nexusUrl);
     const studioLive = await checkHealthz(`${studioUrl}/healthz`);
-    const nexusReachable = flags.withNexus ? await checkNexusReady(`${nexusUrl}/healthz/ready`) : null;
+    const nexusReachable = checkNexus ? await checkNexusReady(`${nexusUrl}/healthz/ready`) : null;
     const composeFound = deployment.files.length > 0;
     const report = {
       cliVersion: VERSION,
@@ -202,8 +213,8 @@ export async function main(argv = process.argv.slice(2)) {
         studioLive,
       },
       nexus: {
-        checked: flags.withNexus,
-        nexusUrl: flags.withNexus ? nexusUrl : null,
+        checked: checkNexus,
+        nexusUrl: checkNexus ? nexusUrl : null,
         reachable: nexusReachable,
       },
     };
@@ -214,7 +225,7 @@ export async function main(argv = process.argv.slice(2)) {
       nodeSupported &&
       composeFound &&
       studioLive &&
-      (!flags.withNexus || nexusReachable === true);
+      (!checkNexus || nexusReachable === true);
     return ok ? 0 : 1;
   }
 
@@ -230,8 +241,12 @@ export async function main(argv = process.argv.slice(2)) {
     mkdirSync(deployment.projectDir, { recursive: true });
   }
 
-  const env = flags.bindHost ? { APP_BIND_HOST: flags.bindHost } : {};
+  const env = {
+    ...(flags.bindHost ? { APP_BIND_HOST: flags.bindHost } : {}),
+    ...(flags.nexusUrl ? { NEXUS_URL: flags.nexusUrl } : {}),
+  };
   const studioUrl = studioBaseUrl();
+  const checkNexus = hasExplicitNexus(flags);
 
   switch (command) {
     case "start":
@@ -243,7 +258,7 @@ export async function main(argv = process.argv.slice(2)) {
       const code = runDocker(buildComposeArgs(deployment.files, args, deployment.projectDir), deployment.projectDir, env);
       if (code !== 0) return code;
       const ok = await waitForReady(`${studioUrl}/healthz`);
-      const nexusOk = !flags.withNexus || (await checkNexusReady(`${nexusBaseUrl()}/healthz/ready`));
+      const nexusOk = !checkNexus || (await checkNexusReady(`${nexusBaseUrl(flags.nexusUrl)}/healthz/ready`));
       console.log(
         ok && nexusOk
           ? `Workspace Studio is ready at ${studioUrl}`

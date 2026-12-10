@@ -53,7 +53,7 @@ sequenceDiagram
   B->>A: GET /api/ai/connect
   A-->>B: 303 Nexus /oidc/auth (PKCE + state cookie)
   N-->>A: /api/ai/callback?code=...
-  A->>A: Seal tokens (AES-256-GCM + HKDF) in nexus_links
+  A->>A: Seal tokens (AES-256-GCM + HKDF, local 0600 key) in nexus_links
   B->>A: POST /api/ai/messages
   A->>N: POST /api/chat/messages (Bearer) -> SSE stream
 ```
@@ -90,8 +90,8 @@ docker compose -f compose.yaml -f compose.shared.yaml up -d --no-build
 | `OIDC_CLIENTS*` | none | JSON array of external OIDC clients (`S256` PKCE required) |
 | `SANDBOX_URL` / `SANDBOX_TOKEN*` | none | Sandbox endpoint & shared bearer token |
 | `PROJECT_DB_HOSTS` / `PROJECT_DB_DIR` | none / `/data/projects` | Sandbox DB host allowlist & SQLite root |
-| `NEXUS_URL` / `NEXUS_INTERNAL_URL` | none | Browser & server URLs for Nexus AI |
-| `NEXUS_CLIENT_ID` / `NEXUS_CLIENT_SECRET*` | `workspace` / none | Nexus OIDC credentials & token-sealing key |
+| `NEXUS_URL` / `NEXUS_INTERNAL_URL` | none | Browser & server URLs for Nexus AI (1-way public native PKCE client) |
+| `NEXUS_CLIENT_ID` / `NEXUS_TOKEN_KEY*` | `workspace` / auto | Nexus client ID & local AES-256-GCM sealing key (auto-generated `0600` file if unset) |
 
 ## API Surface
 

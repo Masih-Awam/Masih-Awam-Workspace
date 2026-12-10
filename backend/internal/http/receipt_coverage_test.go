@@ -93,9 +93,8 @@ func TestMeasuredExactCoveragePassAndFail(t *testing.T) {
 }
 
 func TestBuildServerVerifiedReceiptSanitizesDiagnostics(t *testing.T) {
-	const secret = "shared-receipt-signing-secret-0123456789"
 	huge := strings.Repeat("x", 2500)
-	receipt, err := BuildServerVerifiedReceipt(ServerReceiptInput{
+	receipt := BuildServerVerifiedReceipt(ServerReceiptInput{
 		AccountID:           "acc-1",
 		ProjectID:           "proj-1",
 		AppliedRevision:     "rev-1",
@@ -106,17 +105,11 @@ func TestBuildServerVerifiedReceiptSanitizesDiagnostics(t *testing.T) {
 		CompilerDiagnostics: []string{"   ", huge},
 		BrowserErrors:       []string{"", huge},
 		RequirementIDs:      []string{"req-1"},
-	}, []byte(secret))
-	if err != nil {
-		t.Fatalf("BuildServerVerifiedReceipt failed: %v", err)
-	}
+	})
 	if len(receipt.CompilerDiagnostics) != 1 || len(receipt.CompilerDiagnostics[0]) > 1900 {
 		t.Fatalf("expected 1 truncated compiler diagnostic, got len=%d", len(receipt.CompilerDiagnostics))
 	}
 	if len(receipt.BrowserErrors) != 1 || len(receipt.BrowserErrors[0]) > 1900 {
 		t.Fatalf("expected 1 truncated browser error, got len=%d", len(receipt.BrowserErrors))
-	}
-	if ok, vErr := VerifyVerificationReceipt(receipt, []byte(secret)); vErr != nil || !ok {
-		t.Fatalf("expected valid HMAC after sanitization: ok=%v err=%v", ok, vErr)
 	}
 }

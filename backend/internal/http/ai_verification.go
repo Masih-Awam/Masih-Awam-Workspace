@@ -13,7 +13,7 @@ import (
 
 // aiSubmitVerification sends the server-issued verification receipt of a project's latest build to Nexus, so the
 // assistant's build can be marked verified. The browser only names the conversation and project: the receipt is the
-// one this server signed after running the checks itself, it must be for the project's current revision, and it is
+// one this server built after running the checks itself, it must be for the project's current revision, and it is
 // sent once (Nexus also refuses a replayed run).
 func (s *server) aiSubmitVerification(c *fiber.Ctx) error {
 	user, ok, err := s.requireAssistant(c)
@@ -30,8 +30,8 @@ func (s *server) aiSubmitVerification(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &body); err != nil || !domain.ValidProjectID(body.ProjectID) {
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_body", "A valid project_id is required.")
 	}
-	if s.opt.Projects == nil || s.opt.VerificationReceiptSecret == "" {
-		return writeProblem(c, fiber.StatusConflict, "receipts_disabled", "Verification receipts are not configured on this server.")
+	if s.opt.Projects == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	proj, err := s.opt.Projects.ProjectByID(c.UserContext(), body.ProjectID)
 	if errors.Is(err, domain.ErrNotFound) {
@@ -55,9 +55,6 @@ func (s *server) aiSubmitVerification(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusConflict, "no_receipt", "The latest build has no verification receipt.")
 	}
 	receipt := *art.VerificationReceipt
-	if valid, vErr := VerifyVerificationReceipt(receipt, []byte(s.opt.VerificationReceiptSecret)); vErr != nil || !valid {
-		return writeProblem(c, fiber.StatusConflict, "invalid_receipt", "The stored verification receipt is not valid.")
-	}
 	if receipt.ProjectID != proj.ID || receipt.AppliedRevision != snap.Revision {
 		return writeProblem(c, fiber.StatusConflict, "stale_receipt", "The project changed after the last build verification; verify it again.")
 	}

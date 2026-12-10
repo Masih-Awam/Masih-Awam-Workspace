@@ -62,10 +62,8 @@ type Options struct {
 	Nexus *nexus.Client
 	// NexusLinks stores each user's link to Nexus. Needed with Nexus.
 	NexusLinks NexusLinkStore
-	// NexusSecret is the Workspace's client secret at Nexus; it also keys the sealing of stored tokens.
+	// NexusSecret is used to seal stored OAuth tokens at rest (auto-generated locally if no secret is configured).
 	NexusSecret string
-	// VerificationReceiptSecret signs server-verified build/test receipts with HMAC-SHA256.
-	VerificationReceiptSecret string
 	// AdminBootstrapFile is deleted on the first successful sign-in so generated bootstrap
 	// credentials remain single-use.
 	AdminBootstrapFile string

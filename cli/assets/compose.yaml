@@ -31,7 +31,9 @@ services:
       PROJECTS_DIR: ${PROJECTS_DIR:-/data/workspace-projects}
       SANDBOX_URL: http://sandbox:9000
       SANDBOX_TOKEN_FILE: /run/sandbox/token
-      VERIFICATION_RECEIPT_SECRET: ${VERIFICATION_RECEIPT_SECRET:-}
+      # Optional 1-way outbound connection to Masih Awam Nexus (public native PKCE client, no secret needed).
+      NEXUS_URL: ${NEXUS_URL:-}
+      NEXUS_CLIENT_ID: ${NEXUS_CLIENT_ID:-workspace}
     volumes:
       - data:/data
       - sandbox-token:/run/sandbox:ro

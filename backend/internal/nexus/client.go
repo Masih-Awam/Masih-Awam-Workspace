@@ -114,11 +114,17 @@ type tokenResponse struct {
 }
 
 func (c *Client) token(ctx context.Context, form url.Values) (*tokenResponse, error) {
+	if c.cfg.ClientSecret == "" {
+		// Public native client (RFC 8252 / RFC 6749 §4.1.3): pass client_id in form body, no secret.
+		form.Set("client_id", c.cfg.ClientID)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.InternalURL+"/oidc/token", strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth(url.QueryEscape(c.cfg.ClientID), url.QueryEscape(c.cfg.ClientSecret))
+	if c.cfg.ClientSecret != "" {
+		req.SetBasicAuth(url.QueryEscape(c.cfg.ClientID), url.QueryEscape(c.cfg.ClientSecret))
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
@@ -198,11 +204,16 @@ func (c *Client) Refresh(ctx context.Context, refresh string) (Tokens, error) {
 // Revoke tells Nexus to forget the refresh token (and with it the link's grant). Best effort.
 func (c *Client) Revoke(ctx context.Context, refresh string) error {
 	form := url.Values{"token": {refresh}, "token_type_hint": {"refresh_token"}}
+	if c.cfg.ClientSecret == "" {
+		form.Set("client_id", c.cfg.ClientID)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.InternalURL+"/oidc/token/revocation", strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
-	req.SetBasicAuth(url.QueryEscape(c.cfg.ClientID), url.QueryEscape(c.cfg.ClientSecret))
+	if c.cfg.ClientSecret != "" {
+		req.SetBasicAuth(url.QueryEscape(c.cfg.ClientID), url.QueryEscape(c.cfg.ClientSecret))
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.http.Do(req)
 	if err != nil {

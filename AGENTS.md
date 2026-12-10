@@ -18,17 +18,12 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
    - Proceed ONLY when visibility is confirmed `PUBLIC`. If `PRIVATE`, `INTERNAL`, unexpected, or unverifiable, **STOP immediately** and report the exact repository and blocker to the owner.
    - Never create, use, or push Workspace contributions to private remote repositories; never automatically change repository visibility; never publish private Nexus code, harness logic, credentials, or secrets.
    - Preserve `LICENSE` and `NOTICE` unchanged. This public-remote gate is a Workspace contribution policy; AGPL-3.0-only obligations remain governed by `LICENSE` (including Sections 5, 6, and 13).
-2. **Issue-First, Branch-Only, PR-Only Workflow**:
-   - Every contribution requires a linked GitHub issue before implementation (reuse an existing matching issue; one primary issue per coherent change).
-   - Branch from current `main` using `feat/<issue>-slug`, `fix/<issue>-slug`, or `docs/<issue>-slug` (external contributors use a public fork + dedicated branch).
-   - NEVER commit contribution changes on `main`, push directly to `main`, force-push `main`, bypass branch protection/rulesets, or self-approve/self-merge.
-   - Run the full quality gates (Section 3 and Section 6) once, on the contribution branch, right before the PR is merged (see "When to run" in Section 3), and record commands and results; if a check fails or cannot run, report the blocker instead of bypassing.
-   - Open a PR targeting `main` with `Closes #<number>` (for completed work), change scope, verification evidence, risks, and residual limitations.
-   - **Owner-authorized merge policy**:
-     - **Owner-authored PRs**: Do NOT require a second GitHub account or formal self-approval. Once an independent technical review posts `REVIEWER — APPROVED` on the linked issue for the exact head SHA and all required CI and local quality gates pass, the repository owner may merge via the narrow approval-only PR-only bypass (`RepositoryRole` Admin `actor_id: 5`, `bypass_mode: "pull_request"`).
-     - **External-contributor PRs**: Still require formal GitHub PR approval AND an independent `REVIEWER — APPROVED` issue comment for the exact head SHA, even if the owner merges.
-     - Neither path may bypass non-bypassable PR, CI, direct-push, force-push, or branch-deletion protections, nor waive mandatory quality gates.
-   - **Post-merge branch cleanup**: Once `REVIEWER — APPROVED` is posted and the PR is merged into `main`, delete the merged remote head branch immediately (`delete_branch_on_merge` enabled on GitHub), delete the merged local branch (`git branch -d <branch>`), and prune stale remote-tracking refs (`git fetch --prune`). Never delete `main` or unmerged active branches.
+2. **Two-Branch Workflow (`main` + `dev`)**:
+   - **Owner**: works, commits, and pushes **directly on `dev`** (no per-task feature branch or PR required during owner development). When releasing, open a PR from `dev` → `main` so `main`'s required CI checks (`Frontend Fast Check`, `Backend Fast Check`) and non-bypassable rulesets are satisfied.
+   - **External / non-owner contributors**: MUST fork/branch from `dev` (`feat/<issue>-slug`, `fix/<issue>-slug`, or `docs/<issue>-slug`) and open a PR targeting **`dev`** with `Closes #<number>`, passing CI + local quality gates, `CONTRIBUTOR — READY FOR REVIEW` handoff comment, formal GitHub PR approval, and independent `REVIEWER — APPROVED` comment on the linked issue for the exact head SHA before merge.
+   - **Issues**: still record meaningful features, changes, and bugs in GitHub issues (one primary issue per coherent change).
+   - **Protected `main` rules**: NEVER commit directly on `main`, push/force-push `main`, or bypass non-bypassable `main` rulesets (`id: 29077342`). Owner release PRs (`dev` → `main`) may use the narrow approval-only PR-only bypass (`actor_id: 5`, `bypass_mode: "pull_request"`) once CI and local quality gates pass.
+   - **Post-merge branch cleanup**: Once an external PR is merged into `dev`, delete the merged head branch immediately (`delete_branch_on_merge` + `git branch -d <branch>` + `git fetch --prune`). Keep only `main` and `dev` long-lived.
 3. **GitHub Issue Documentation Standard**:
    - Write in concise English, **general to details, diagram first**: `Overview` → `Execution order — read first` → `Diagram` → `Scope and technical details` → `Acceptance criteria` → `Progress and verification`.
    - Never dump raw agent reasoning, long logs, secrets, or exploitable security details into public issues. Use private security reporting for sensitive vulnerabilities.

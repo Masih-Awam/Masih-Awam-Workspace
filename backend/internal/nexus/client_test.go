@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -42,12 +44,17 @@ func newFake(t *testing.T) *fakeNexus {
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "k1", Algorithm: "RS256", Use: "sig"}}})
 	})
 	mux.HandleFunc("/oidc/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
 		id, pw, ok := r.BasicAuth()
-		if !ok || id != clientID || pw != url.QueryEscape(secret) {
+		if ok {
+			if id != clientID || pw != url.QueryEscape(secret) {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+		} else if r.Form.Get("client_id") != clientID {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_ = r.ParseForm()
 		if r.Form.Get("grant_type") == "refresh_token" {
 			if r.Form.Get("refresh_token") != "r1" {
 				w.WriteHeader(http.StatusBadRequest)
@@ -59,6 +66,20 @@ func newFake(t *testing.T) *fakeNexus {
 		signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: key, KeyID: "k1"}}, nil)
 		idToken, _ := jwt.Signed(signer).Claims(f.claims).Serialize()
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "a1", "refresh_token": "r1", "id_token": idToken, "expires_in": 600})
+	})
+	mux.HandleFunc("/oidc/token/revocation", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		id, pw, ok := r.BasicAuth()
+		if ok {
+			if id != clientID || pw != url.QueryEscape(secret) {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+		} else if r.Form.Get("client_id") != clientID {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
 	})
 	mux.HandleFunc("/api/me", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer a1" {
@@ -161,5 +182,44 @@ func TestSealerRoundTripsAndRefusesTampering(t *testing.T) {
 	}
 	if _, err := s.Open(sealed[:len(sealed)-2] + "AA"); !errors.Is(err, nexus.ErrUnsealable) {
 		t.Fatal("tampered value opened")
+	}
+	if _, err := nexus.NewSealer("too-short"); err == nil {
+		t.Fatal("NewSealer must reject secrets shorter than 32 characters")
+	}
+}
+
+func TestPublicNativeClientWithoutSecret(t *testing.T) {
+	f := newFake(t)
+	c := nexus.New(nexus.Config{
+		PublicURL:   f.srv.URL,
+		ClientID:    clientID,
+		RedirectURI: "http://127.0.0.1:8787/api/ai/callback",
+	})
+	tokens, who, err := c.Exchange(context.Background(), "code", "verifier", "n1")
+	if err != nil || tokens.Access != "a1" || tokens.Refresh != "r1" || who.Subject != "sub-1" {
+		t.Fatalf("public Exchange failed: %+v %+v %v", tokens, who, err)
+	}
+	refreshed, err := c.Refresh(context.Background(), "r1")
+	if err != nil || refreshed.Access != "a2" || refreshed.Refresh != "r2" {
+		t.Fatalf("public Refresh failed: %+v %v", refreshed, err)
+	}
+	if err := c.Revoke(context.Background(), "r2"); err != nil {
+		t.Fatalf("public Revoke failed: %v", err)
+	}
+}
+
+func TestLoadOrCreateSealingKey(t *testing.T) {
+	keyPath := filepath.Join(t.TempDir(), "sub", ".nexus-sealing-key")
+	k1, err := nexus.LoadOrCreateSealingKey(keyPath)
+	if err != nil || len(k1) < 32 {
+		t.Fatalf("LoadOrCreateSealingKey create failed: len=%d err=%v", len(k1), err)
+	}
+	info, err := os.Stat(keyPath)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("expected 0600 file, got mode=%v err=%v", info.Mode().Perm(), err)
+	}
+	k2, err := nexus.LoadOrCreateSealingKey(keyPath)
+	if err != nil || k2 != k1 {
+		t.Fatalf("expected idempotent reload, got k2=%q err=%v", k2, err)
 	}
 }

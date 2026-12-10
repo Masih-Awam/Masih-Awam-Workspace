@@ -1,20 +1,11 @@
-# Optional overlay: the Masih Awam assistant. The Workspace server talks to Masih Awam Nexus (chat over OIDC), so
-# `app` joins the network Nexus is on and reaches it by name. Each user links their own Masih Awam account from the
-# Assistant panel; the tokens stay on this server, sealed.
-#
-#   docker compose -f compose.yaml -f compose.nexus.yaml up -d
-#
-# (or COMPOSE_FILE=compose.yaml:compose.nexus.yaml in .env). The network must already exist: docker network create
-# masih-awam. Register the Workspace at Nexus as a confidential client with the redirect URI
-# <ISSUER>/api/ai/callback and the same secret as NEXUS_CLIENT_SECRET.
+# Optional local-Docker dev overlay: joins a local `masih-awam` Docker network when Nexus runs in Docker on the same host.
+# For Cloud Nexus over HTTPS, set NEXUS_URL directly (or pass `mawam start --nexus-url <url>`) — no overlay needed.
 services:
   app:
     environment:
       NEXUS_URL: ${NEXUS_URL:-http://localhost:8790}
       NEXUS_INTERNAL_URL: ${NEXUS_INTERNAL_URL:-http://nexus:8790}
       NEXUS_CLIENT_ID: ${NEXUS_CLIENT_ID:-workspace}
-      NEXUS_CLIENT_SECRET: ${NEXUS_CLIENT_SECRET:?set NEXUS_CLIENT_SECRET in .env}
-      VERIFICATION_RECEIPT_SECRET: ${VERIFICATION_RECEIPT_SECRET:-}
     networks:
       - default
       - masih-awam

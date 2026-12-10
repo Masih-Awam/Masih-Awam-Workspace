@@ -27,12 +27,12 @@ flowchart LR
 Supported platforms: Linux / macOS (`x64`, `arm64`), Node.js `>= 20`, Docker Engine + Docker Compose v2.
 
 ```bash
-mawam doctor                # Check Docker, Compose v2, Node.js, and Studio /healthz
-mawam start [--with-nexus]  # Start stack preserving existing data volumes
-mawam status                # Show container status and Studio readiness
-mawam logs [service]        # Tail logs (app, sandbox)
-mawam stop                  # Stop containers without removing volumes
-mawam update [--with-nexus]# Rebuild/pull and restart idempotently
+mawam doctor                          # Check Docker, Compose v2, Node.js, and Studio /healthz
+mawam start --nexus-url <url>         # Start standalone stack connected 1-way to Cloud Nexus
+mawam status                          # Show container status and Studio readiness
+mawam logs [service]                  # Tail logs (app, sandbox)
+mawam stop                            # Stop containers without removing volumes
+mawam update [--nexus-url <url>]      # Rebuild/pull and restart idempotently
 ```
 
 ## Common Commands
@@ -66,7 +66,9 @@ docker compose down
 | `SANDBOX_URL` | `http://sandbox:9000` | Private URL of `sandboxd` |
 | `PROJECT_DB_HOSTS` | none | Comma-separated DB hosts connectors may dial |
 | `PROJECT_DB_DIR` | `/data/projects` | Allowed directory for SQLite project databases |
-| `VERIFICATION_RECEIPT_SECRET` | none | Shared HMAC-SHA256 secret (min 32 chars) for signing build verification receipts sent to Nexus (must match `NEXUS_VERIFICATION_RECEIPT_SECRET`) |
+| `NEXUS_URL` | none | Cloud Nexus URL for 1-way outbound OIDC PKCE + AI assistant (no client secret or shared network required) |
+| `NEXUS_CLIENT_ID` | `workspace` | OIDC client ID at Nexus (defaults to the built-in public native `workspace` client) |
+| `NEXUS_TOKEN_KEY` / `NEXUS_TOKEN_KEY_FILE` | auto (`.nexus-sealing-key`) | Optional 32+ char local key for encrypting stored OAuth tokens at rest (auto-generated `0600` if unset) |
 
 ## Exposing Safely (Reverse Proxy + HTTPS)
 

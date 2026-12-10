@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"encoding/json"
-	"math"
 	"strings"
 	"testing"
 )
@@ -67,80 +66,6 @@ func TestBuildFrontendCapabilityCatalogV2(t *testing.T) {
 	}
 	if strings.Contains(string(encoded), "super-secret-token") {
 		t.Fatalf("catalog leaked service secret")
-	}
-}
-
-func TestCanonicalJSONAppendixBAndSignedReceipt(t *testing.T) {
-	// RFC 8785 Appendix B number formatting vectors (ECMAScript Number.toString()).
-	numCase := map[string]any{
-		"a": 333333333.33333329,
-		"b": 1e30,
-		"c": 4.50,
-		"d": 2e-3,
-		"e": 1e-7,
-		"f": math.Copysign(0, -1),
-	}
-	numCanonical, err := CanonicalJSON(numCase)
-	if err != nil {
-		t.Fatalf("CanonicalJSON numbers failed: %v", err)
-	}
-	wantNums := `{"a":333333333.3333333,"b":1e+30,"c":4.5,"d":0.002,"e":1e-7,"f":0}`
-	if string(numCanonical) != wantNums {
-		t.Fatalf("Appendix B mismatch:\ngot:  %s\nwant: %s", string(numCanonical), wantNums)
-	}
-
-	// Full schema-valid v2 VerificationReceipt aligned with Nexus VerificationReceiptSchema.
-	receipt := VerificationReceipt{
-		SchemaVersion:       2,
-		AccountID:           "acc-1",
-		ProjectID:           "proj-1",
-		ContractRevision:    1,
-		ContractDigest:      strings.Repeat("a", 64),
-		BaseRevision:        "rev-10",
-		AppliedRevision:     "rev-11",
-		CandidateDigest:     strings.Repeat("b", 64),
-		GenerationRunID:     "gen-1",
-		RunID:               "run-1",
-		IssuedAt:            "2026-12-09T07:00:00.000Z",
-		Status:              "passed",
-		Applied:             true,
-		RequirementResults:  map[string]string{"req-1": "passed"},
-		CompilerDiagnostics: []string{},
-		CompilerWarnings:    0,
-		TestsPassed:         true,
-		CoveragePercent:     100,
-		ExactCoverage: &ExactCoverageEvidence{
-			TargetsCovered:  3,
-			TargetsTotal:    3,
-			NodesCovered:    12,
-			NodesTotal:      12,
-			BranchesCovered: 4,
-			BranchesTotal:   4,
-			Status:          "pass",
-		},
-		MeaningfulAssertions: 6,
-		BrowserVerified:      true,
-		BrowserErrors:        []string{},
-		Viewports:            []string{"1280x800", "320x640"},
-		ToolchainAvailable:   true,
-	}
-
-	secret := []byte("test-signing-secret")
-	signed, err := SignVerificationReceipt(receipt, secret)
-	if err != nil {
-		t.Fatalf("SignVerificationReceipt failed: %v", err)
-	}
-	if len(signed.Signature) != 64 {
-		t.Fatalf("expected 64-char hex signature, got %q", signed.Signature)
-	}
-	ok, err := VerifyVerificationReceipt(signed, secret)
-	if err != nil || !ok {
-		t.Fatalf("VerifyVerificationReceipt failed: ok=%v err=%v", ok, err)
-	}
-
-	// Invalid UTF-8 must be rejected.
-	if _, err := CanonicalJSON(map[string]any{"bad": string([]byte{0xff, 0xfe})}); err == nil {
-		t.Fatalf("expected invalid UTF-8 to fail")
 	}
 }
 

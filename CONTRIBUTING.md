@@ -11,24 +11,20 @@ flowchart TD
     A["Read AGENTS.md and applicable repository rules"] --> B{"Workspace upstream and contribution remote verified public?"}
     B -- No or unverifiable --> X["STOP: report exact blocker to owner"]
     B -- Yes --> C["Create or select GitHub issue"]
-    C --> D["Create dedicated branch from current main"]
-    D --> E["Implement within issue scope and repository conventions"]
-    E --> F["Document progress, decisions, diagrams and blockers in issue"]
-    F --> G{"All mandatory quality gates pass?"}
-    G -- No --> H["Fix findings or report blocker"]
-    H --> G
-    G -- Yes --> I["Push contribution branch only"]
-    I --> J["Open PR to main and link issue"]
-    J --> Q["CONTRIBUTOR handoff comment: diagram, details, evidence, standards"]
-    Q --> R["Independent technical review and REVIEWER issue comment"]
-    R --> K{"Required CI, gates, and review pass?"}
-    K -- Changes requested or blocked --> E
-    K -- Approved --> O{"Owner-authored PR?"}
-    O -- Yes --> L["Owner-authorized PR merge without formal self-approval"]
-    O -- No --> P["Independent formal GitHub approval + maintainer merge"]
-    L --> D2["Delete merged branch"]
-    P --> D2
-    D2 --> M["Close linked issue with verification evidence"]
+    C --> D{"Owner?"}
+    D -- Yes --> E1["Work & push directly on dev"]
+    E1 --> F1["Run quality gates, then PR dev -> main for release"]
+    D -- No --> E2["Fork/branch from dev & implement"]
+    E2 --> F2{"All mandatory quality gates & CI pass?"}
+    F2 -- No --> H["Fix findings or report blocker"]
+    H --> F2
+    F2 -- Yes --> I["Push branch & open PR to dev"]
+    I --> Q["CONTRIBUTOR handoff comment on linked issue"]
+    Q --> R["Independent REVIEWER — APPROVED + formal approval"]
+    R --> P["Merge into dev & delete merged branch"]
+    F1 --> L["Merge dev -> main (CI + rulesets)"]
+    L --> M["Update/close linked issue with verification evidence"]
+    P --> M
 ```
 
 ---
@@ -77,18 +73,15 @@ Before modifying or pushing Workspace code:
 
 ---
 
-## 3. Issue-First, Branch-Only, PR-Only Workflow
+## 3. Two-Branch Workflow (`main` + `dev`)
 
-1. **Issue first**: Every contribution must link to a GitHub issue before implementation. Reuse an existing matching issue instead of duplicating it; keep one primary issue per coherent change.
-2. **Dedicated branch**: Branch from current upstream `main`:
-   - `feat/<issue>-short-description`
-   - `fix/<issue>-short-description`
-   - `docs/<issue>-short-description`
-   - Contributors without upstream write access must use a **public fork** and a dedicated branch.
+1. **Issue first**: Record meaningful features, changes, and bugs in a GitHub issue (one primary issue per coherent change).
+2. **Owner vs External Contributor**:
+   - **Owner**: works, commits, and pushes **directly on `dev`** (no per-task feature branch or PR required). Release `dev` → `main` via a PR targeting `main` so CI and `main` rulesets run cleanly.
+   - **External / non-owner contributors**: MUST use a **public fork** and a dedicated branch from `dev` (`feat/<issue>-short-description`, `fix/<issue>-short-description`, `docs/<issue>-short-description`) and open a PR targeting **`dev`**.
 3. **Protected `main` rules**:
-   - NEVER commit contribution changes directly on `main`.
-   - NEVER push directly to `main`, force-push `main`, bypass branch protection/rulesets, or self-approve/self-merge without authorized maintainer review.
-4. **Pre-push quality gates** (run on your branch and record commands + results):
+   - NEVER commit directly on `main`, push/force-push `main`, or bypass non-bypassable `main` rulesets (`id: 29077342`).
+4. **Pre-release / pre-PR quality gates** (run and record commands + results):
 
 | Scope | Required Commands |
 | --- | --- |
@@ -98,14 +91,10 @@ Before modifying or pushing Workspace code:
 | **All files** | Max 800 physical lines per source/test file; OWASP Top 10 security check on changed code |
 
    If any required check fails or cannot run locally, report the exact blocker rather than bypassing it.
-5. **Open a Pull Request**:
-   - Target upstream `main` using `.github/PULL_REQUEST_TEMPLATE.md`.
-   - Include `Closes #<number>` (for completed work), concise summary, change scope, verification results, risks, and residual limitations.
-   - **Owner-authorized merge policy**:
-     - **Owner-authored PRs**: Do not require a second GitHub account or formal self-approval. Once `REVIEWER — APPROVED` is posted on the linked issue for the exact head SHA and all required CI/local gates pass, the owner may merge via the narrow approval-only PR-only bypass (`actor_id: 5`, `bypass_mode: "pull_request"`).
-     - **External-contributor PRs**: Still require formal GitHub PR approval AND an independent `REVIEWER — APPROVED` issue comment for the exact head SHA, even when merged by the owner.
-     - Never bypass non-bypassable PR, CI, direct-push, force-push, or deletion protections, and never waive mandatory quality gates.
-   - **Post-merge branch cleanup**: Once `REVIEWER — APPROVED` is posted and the PR is merged into `main`, delete the merged remote head branch immediately (`delete_branch_on_merge` enabled on GitHub), delete the merged local branch (`git branch -d <branch>`), and prune stale remote-tracking refs (`git fetch --prune`). Never delete `main` or unmerged active branches.
+5. **Pull Requests**:
+   - **External PRs** target upstream `dev` using `.github/PULL_REQUEST_TEMPLATE.md` (`Closes #<number>`), require passing CI + local gates, a `CONTRIBUTOR` handoff comment, formal GitHub PR approval, and an independent `REVIEWER — APPROVED` issue comment for the exact head SHA before merge.
+   - **Owner release PRs** target `main` from `dev` and may use the narrow approval-only PR-only bypass (`actor_id: 5`, `bypass_mode: "pull_request"`) once CI and local gates pass.
+   - **Post-merge branch cleanup**: Once an external PR is merged into `dev`, delete the merged head branch immediately (`delete_branch_on_merge` + `git branch -d <branch>` + `git fetch --prune`). Keep only `main` and `dev` long-lived.
 
 ---
 

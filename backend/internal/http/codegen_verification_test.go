@@ -84,10 +84,9 @@ func TestCodegenUIUXReportsStaticOnlyNotVerified(t *testing.T) {
 	}
 }
 
-func TestCodegenEmitsServerSignedReceiptFromActualSandboxVerification(t *testing.T) {
-	const secret = "codegen-receipt-secret-0123456789"
+func TestCodegenEmitsServerVerifiedReceiptFromActualSandboxVerification(t *testing.T) {
 	fake := &fakeSandbox{}
-	e := newEnv(t, httpapi.Options{Sandbox: fake, VerificationReceiptSecret: secret})
+	e := newEnv(t, httpapi.Options{Sandbox: fake})
 	e.signedIn()
 
 	projBody := sampleProjectJSON("p-cg-rcpt", "StockApp", "backend", "nodejs", "express", "")
@@ -95,7 +94,7 @@ func TestCodegenEmitsServerSignedReceiptFromActualSandboxVerification(t *testing
 		t.Fatalf("create project status = %d", code)
 	}
 
-	// 1. Sandbox unconfigured -> server signs blocked receipt with toolchain_available=false
+	// 1. Sandbox unconfigured -> server emits blocked receipt with toolchain_available=false
 	fake.err = sandbox.ErrNotConfigured
 	code, res := e.post("/api/projects/p-cg-rcpt/codegen", `{"requirement_ids":["req-1"]}`, nil)
 	if code != 200 {
@@ -109,11 +108,8 @@ func TestCodegenEmitsServerSignedReceiptFromActualSandboxVerification(t *testing
 	if blockedReceipt.Status != "blocked" || blockedReceipt.ToolchainAvailable || blockedReceipt.RequirementResults["req-1"] != "blocked" {
 		t.Fatalf("unexpected blocked receipt: %+v", blockedReceipt)
 	}
-	if okSig, err := httpapi.VerifyVerificationReceipt(blockedReceipt, []byte(secret)); err != nil || !okSig {
-		t.Fatalf("expected valid HMAC on blocked receipt: ok=%v err=%v", okSig, err)
-	}
 
-	// 2. Sandbox passes without Playwright step -> server signs passed receipt with browser_verified=false and req-1="skipped"
+	// 2. Sandbox passes without Playwright step -> server emits passed receipt with browser_verified=false and req-1="skipped"
 	fake.err = nil
 	code, res = e.post("/api/projects/p-cg-rcpt/codegen", `{"requirement_ids":["req-1"]}`, nil)
 	if code != 200 {
@@ -126,8 +122,5 @@ func TestCodegenEmitsServerSignedReceiptFromActualSandboxVerification(t *testing
 	}
 	if passReceipt.Status != "passed" || passReceipt.BrowserVerified || !passReceipt.TestsPassed || passReceipt.RequirementResults["req-1"] != "skipped" {
 		t.Fatalf("unexpected passed receipt: %+v", passReceipt)
-	}
-	if okSig, err := httpapi.VerifyVerificationReceipt(passReceipt, []byte(secret)); err != nil || !okSig {
-		t.Fatalf("expected valid HMAC on passed receipt: ok=%v err=%v", okSig, err)
 	}
 }

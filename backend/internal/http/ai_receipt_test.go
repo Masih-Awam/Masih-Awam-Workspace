@@ -13,18 +13,15 @@ import (
 )
 
 func TestAIChatRefusesToSignClientVerificationClaims(t *testing.T) {
-	const receiptSecret = "shared-receipt-signing-secret-0123456789"
 	f := newFakeNexus(t)
 	client := nexus.New(nexus.Config{
-		PublicURL:    f.srv.URL,
-		ClientID:     "workspace",
-		ClientSecret: nexusSecret,
-		RedirectURI:  issuer + "/api/ai/callback",
+		PublicURL:   f.srv.URL,
+		ClientID:    "workspace",
+		RedirectURI: issuer + "/api/ai/callback",
 	})
 	e := newEnv(t, httpapi.Options{
-		Nexus:                     client,
-		NexusSecret:               nexusSecret,
-		VerificationReceiptSecret: receiptSecret,
+		Nexus:       client,
+		NexusSecret: nexusSecret,
 	})
 	e.signedIn()
 	if r := connect(t, e, f, "/projects/proj-receipt"); r.StatusCode != http.StatusSeeOther {
@@ -71,8 +68,7 @@ func TestAIChatRefusesToSignClientVerificationClaims(t *testing.T) {
 }
 
 func TestBuildServerVerifiedReceiptOnlyFromServerExecution(t *testing.T) {
-	const receiptSecret = "shared-receipt-signing-secret-0123456789"
-	receipt, err := httpapi.BuildServerVerifiedReceipt(httpapi.ServerReceiptInput{
+	receipt := httpapi.BuildServerVerifiedReceipt(httpapi.ServerReceiptInput{
 		AccountID:            "nexus-sub",
 		ProjectID:            "proj-receipt",
 		AppliedRevision:      "rev-1234567890abcdef",
@@ -86,35 +82,25 @@ func TestBuildServerVerifiedReceiptOnlyFromServerExecution(t *testing.T) {
 		MeaningfulAssertions: 2,
 		ExactCoverage:        &httpapi.ExactCoverageEvidence{TargetsCovered: 1, TargetsTotal: 1, Status: "pass"},
 		RequirementIDs:       []string{"req-1"},
-	}, []byte(receiptSecret))
-	if err != nil {
-		t.Fatalf("build server receipt: %v", err)
-	}
+	})
 	if receipt.Status != "passed" || !receipt.Applied || !receipt.TestsPassed || receipt.RequirementResults["req-1"] != "passed" {
 		t.Fatalf("unexpected receipt status: %+v", receipt)
-	}
-	okSig, err := httpapi.VerifyVerificationReceipt(receipt, []byte(receiptSecret))
-	if err != nil || !okSig {
-		t.Fatalf("expected valid HMAC signature, ok=%v err=%v", okSig, err)
 	}
 }
 
 func TestAISubmitVerificationForwardsServerReceiptOnce(t *testing.T) {
-	const receiptSecret = "shared-receipt-signing-secret-0123456789"
 	const convID = "11111111-1111-4111-8111-111111111111"
 	f := newFakeNexus(t)
 	client := nexus.New(nexus.Config{
-		PublicURL:    f.srv.URL,
-		ClientID:     "workspace",
-		ClientSecret: nexusSecret,
-		RedirectURI:  issuer + "/api/ai/callback",
+		PublicURL:   f.srv.URL,
+		ClientID:    "workspace",
+		RedirectURI: issuer + "/api/ai/callback",
 	})
 	e := newEnv(t, httpapi.Options{
-		Nexus:                     client,
-		NexusSecret:               nexusSecret,
-		Sandbox:                   &fakeSandbox{},
-		ProjectsDir:               t.TempDir(),
-		VerificationReceiptSecret: receiptSecret,
+		Nexus:       client,
+		NexusSecret: nexusSecret,
+		Sandbox:     &fakeSandbox{},
+		ProjectsDir: t.TempDir(),
 	})
 	e.signedIn()
 	if r := connect(t, e, f, "/projects/proj-ver-1"); r.StatusCode != http.StatusSeeOther {
@@ -146,35 +132,21 @@ func TestAISubmitVerificationForwardsServerReceiptOnce(t *testing.T) {
 	}
 }
 
-func TestAISubmitVerificationRejectsDisabledOrStale(t *testing.T) {
-	const receiptSecret = "shared-receipt-signing-secret-0123456789"
+func TestAISubmitVerificationRejectsStale(t *testing.T) {
 	const convID = "11111111-1111-4111-8111-111111111111"
 	f := newFakeNexus(t)
 	client := nexus.New(nexus.Config{
-		PublicURL:    f.srv.URL,
-		ClientID:     "workspace",
-		ClientSecret: nexusSecret,
-		RedirectURI:  issuer + "/api/ai/callback",
+		PublicURL:   f.srv.URL,
+		ClientID:    "workspace",
+		RedirectURI: issuer + "/api/ai/callback",
 	})
 
-	// 1. Disabled when VerificationReceiptSecret is empty
-	eDisabled := newEnv(t, httpapi.Options{Nexus: client, NexusSecret: nexusSecret})
-	eDisabled.signedIn()
-	if r := connect(t, eDisabled, f, "/projects/proj-disabled"); r.StatusCode != http.StatusSeeOther {
-		t.Fatalf("connect failed: %d", r.StatusCode)
-	}
-	respDisabled := eDisabled.apiCall(http.MethodPost, "/api/ai/conversations/"+convID+"/verification", `{"project_id":"proj-disabled"}`, nil)
-	if respDisabled.StatusCode != http.StatusConflict {
-		t.Fatalf("expected 409 when receipts disabled, got %d", respDisabled.StatusCode)
-	}
-
-	// 2. Stale when project changes after codegen
+	// Stale when project changes after codegen
 	e := newEnv(t, httpapi.Options{
-		Nexus:                     client,
-		NexusSecret:               nexusSecret,
-		Sandbox:                   &fakeSandbox{},
-		ProjectsDir:               t.TempDir(),
-		VerificationReceiptSecret: receiptSecret,
+		Nexus:       client,
+		NexusSecret: nexusSecret,
+		Sandbox:     &fakeSandbox{},
+		ProjectsDir: t.TempDir(),
 	})
 	e.signedIn()
 	if r := connect(t, e, f, "/projects/proj-stale"); r.StatusCode != http.StatusSeeOther {

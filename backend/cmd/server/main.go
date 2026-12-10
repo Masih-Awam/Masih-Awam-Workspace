@@ -104,7 +104,18 @@ func run(resetAdmin bool) error {
 	}
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
 	var assistant *nexus.Client
+	var nexusSealingKey string
 	if cfg.NexusURL != "" {
+		nexusSealingKey = cfg.NexusTokenKey
+		if nexusSealingKey == "" {
+			nexusSealingKey = cfg.NexusClientSecret
+		}
+		if nexusSealingKey == "" {
+			nexusSealingKey, err = nexus.LoadOrCreateSealingKey(cfg.NexusTokenKeyFile)
+			if err != nil {
+				return fmt.Errorf("nexus sealing key: %w", err)
+			}
+		}
 		assistant = nexus.New(nexus.Config{
 			PublicURL: cfg.NexusURL, InternalURL: cfg.NexusInternalURL,
 			ClientID: cfg.NexusClientID, ClientSecret: cfg.NexusClientSecret,
@@ -113,20 +124,19 @@ func run(resetAdmin bool) error {
 		slog.Info("the Masih Awam assistant is on", "nexus", cfg.NexusURL)
 	}
 	app := httpapi.New(svc, httpapi.Options{
-		SecureCookies:             cfg.SecureCookies(),
-		WebDir:                    cfg.WebDir,
-		Sandbox:                   sandbox.New(cfg.SandboxURL, cfg.SandboxTokenFile, cfg.SandboxToken),
-		Projects:                  fileProjects,
-		Migrations:                repo,
-		QueryHistory:              repo,
-		Candidates:                repo,
-		TraceEvents:               repo,
-		ProjectsDir:               cfg.ProjectsDir,
-		Nexus:                     assistant,
-		NexusLinks:                repo,
-		NexusSecret:               cfg.NexusClientSecret,
-		VerificationReceiptSecret: cfg.VerificationReceiptSecret,
-		AdminBootstrapFile:        cfg.AdminBootstrapFile,
+		SecureCookies:      cfg.SecureCookies(),
+		WebDir:             cfg.WebDir,
+		Sandbox:            sandbox.New(cfg.SandboxURL, cfg.SandboxTokenFile, cfg.SandboxToken),
+		Projects:           fileProjects,
+		Migrations:         repo,
+		QueryHistory:       repo,
+		Candidates:         repo,
+		TraceEvents:        repo,
+		ProjectsDir:        cfg.ProjectsDir,
+		Nexus:              assistant,
+		NexusLinks:         repo,
+		NexusSecret:        nexusSealingKey,
+		AdminBootstrapFile: cfg.AdminBootstrapFile,
 	})
 
 	go purgeLoop(ctx, repo)
