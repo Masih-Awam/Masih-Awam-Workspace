@@ -392,7 +392,7 @@ func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req toolchain.VerifyRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 48<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, toolchain.MaxBuildPayload)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}
@@ -452,7 +452,7 @@ func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req toolchain.TestRunRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 48<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, toolchain.MaxBuildPayload)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}

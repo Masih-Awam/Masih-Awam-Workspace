@@ -157,12 +157,17 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		DisableStartupMessage: true,
 		ServerHeader:          "",
 		Immutable:             true,
-		BodyLimit:             32 * 1024 * 1024,
-		StreamRequestBody:     true,
-		ReadTimeout:           10 * time.Second,
-		WriteTimeout:          10 * time.Minute,
-		IdleTimeout:           60 * time.Second,
-		ErrorHandler:          errorHandler,
+		// A video or a 3D model (maxMediaUploadBytes) plus the multipart envelope; the body is streamed, not held in memory.
+		BodyLimit:         maxMediaUploadBytes + 1<<20,
+		StreamRequestBody: true,
+		// The upload handler reads the multipart body as a stream and writes the file itself. Left on, the server first
+		// parses the whole form and spills what does not fit in memory to /tmp, which in the container is a 16 MB tmpfs:
+		// a video over 16 MB failed there before the handler ran.
+		DisablePreParseMultipartForm: true,
+		ReadTimeout:                  10 * time.Second,
+		WriteTimeout:                 10 * time.Minute,
+		IdleTimeout:                  60 * time.Second,
+		ErrorHandler:                 errorHandler,
 	})
 
 	app.Use(traceContext())
@@ -210,6 +215,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	// A test makes the sandbox open a connection for the user, so it needs a session, the same-origin guard and a limit.
 	v1.Post("/db/test", s.sameOriginJSON, byIP(opt.DBTestLimit), s.dbTest)
 	projectLimit := byIP(opt.ProjectLimit)
+	v1.Get("/preview/motion", s.motionPreview)
 	v1.Get("/projects", s.listProjects)
 	v1.Post("/projects", s.sameOriginJSON, projectLimit, s.createProject)
 	v1.Get("/projects/:project", s.getProject)

@@ -409,7 +409,7 @@ export interface UiComponentElement extends Base {
   classes: string;
 }
 
-export type AssetKind = "image" | "font" | "file";
+export type AssetKind = "image" | "font" | "video" | "model" | "file";
 
 /** A project resource: an uploaded binary file (stored on disk via storageKey or legacy dataUrl) or an external URL. */
 export interface AssetElement extends Base {

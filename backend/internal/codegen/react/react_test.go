@@ -261,7 +261,7 @@ func TestMotionAndEmbedCodegen(t *testing.T) {
 	for _, f := range files {
 		byPath[f.Path] = f.Content
 	}
-	if !strings.Contains(byPath["index.html"], "three@") || !strings.Contains(byPath["index.html"], "gsap@") {
+	if !strings.Contains(byPath["index.html"], "motion-libs.js") || !strings.Contains(byPath["index.html"], "gsap@") {
 		t.Fatalf("expected index.html to load Three.js and GSAP scripts:\n%s", byPath["index.html"])
 	}
 	if !strings.Contains(byPath["server.mjs"], "https://cdn.jsdelivr.net") {

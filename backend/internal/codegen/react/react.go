@@ -240,6 +240,9 @@ func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 	if strings.TrimSpace(proj.PrototypeCSS) != "" {
 		files = append(files, toolchain.File{Path: "public/prototype.css", Content: proj.PrototypeCSS + "\n"})
 	}
+	if hasMotionScript(proj) {
+		files = append(files, toolchain.File{Path: "public/motion-libs.js", Content: emitReactMotionLibsJS()})
+	}
 	files = append(files, runtimeFiles()...)
 	files = append(files, runtimeTestFile())
 	files = append(files, emitReactVitestTests(proj, screenMeta)...)

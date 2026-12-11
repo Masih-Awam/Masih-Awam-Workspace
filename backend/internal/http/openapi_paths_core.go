@@ -169,6 +169,14 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"204": oaMap{"description": "Skipped."}, "401": oaProblem("Not signed in.")},
 		},
 	}
+	p["/api/v1/preview/motion"] = oaMap{
+		"get": oaMap{
+			"tags":        []string{"Projects"},
+			"summary":     "The sandboxed frame of the motion preview",
+			"description": "A static page the Studio draws a screen's motion in. It runs in an opaque origin (CSP sandbox), can load only Three.js and GSAP from the pinned CDN, can fetch nothing, and holds no project data: the Studio sends the screen to it by postMessage.",
+			"responses":   oaMap{"200": oaMap{"description": "HTML document.", "content": oaMap{"text/html": oaMap{"schema": oaMap{"type": "string"}}}}},
+		},
+	}
 	p["/api/v1/toolchains"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Sandbox"},
@@ -247,25 +255,27 @@ func openapiPathsCore() map[string]any {
 	}
 	p["/api/v1/projects/{project}/assets"] = oaMap{
 		"post": oaMap{
-			"tags":       []string{"Projects"},
-			"summary":    "Upload a project asset",
-			"security":   sec,
-			"parameters": []oaMap{projParam},
+			"tags":        []string{"Projects"},
+			"summary":     "Upload a project asset",
+			"description": "Images, fonts, PDF, text, CSS and JSON files are limited to 15 MiB. A video (MP4, WebM) or a 3D model (GLB, glTF) is limited to 64 MiB. The content is checked against the type it claims.",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
 			"requestBody": oaMap{
 				"required": true,
 				"content":  oaMap{"multipart/form-data": oaMap{"schema": oaMap{"type": "object", "required": []string{"file"}, "properties": oaMap{"file": oaMap{"type": "string", "format": "binary"}}}}},
 			},
-			"responses": oaMap{"201": oaMap{"description": "Uploaded asset.", "content": oaJSON(oaRef("AssetUploadResult"))}, "400": oaProblem("Invalid file.")},
+			"responses": oaMap{"201": oaMap{"description": "Uploaded asset.", "content": oaJSON(oaRef("AssetUploadResult"))}, "400": oaProblem("Invalid file."), "413": oaProblem("The file is over the limit for its type."), "415": oaProblem("Unsupported asset file type.")},
 		},
 	}
 	fileParam := oaPathParam("file", "Asset filename.")
 	p["/api/v1/projects/{project}/assets/{file}"] = oaMap{
 		"get": oaMap{
-			"tags":       []string{"Projects"},
-			"summary":    "Download a project asset",
-			"security":   sec,
-			"parameters": []oaMap{projParam, fileParam},
-			"responses":  oaMap{"200": oaMap{"description": "Asset bytes.", "content": oaMap{"application/octet-stream": oaMap{"schema": oaMap{"type": "string", "format": "binary"}}}}, "404": oaProblem("Asset not found.")},
+			"tags":        []string{"Projects"},
+			"summary":     "Download a project asset",
+			"description": "Answers byte ranges, so a browser can seek in a video.",
+			"security":    sec,
+			"parameters":  []oaMap{projParam, fileParam},
+			"responses":   oaMap{"200": oaMap{"description": "Asset bytes.", "content": oaMap{"application/octet-stream": oaMap{"schema": oaMap{"type": "string", "format": "binary"}}}}, "404": oaProblem("Asset not found.")},
 		},
 		"delete": oaMap{
 			"tags":       []string{"Projects"},

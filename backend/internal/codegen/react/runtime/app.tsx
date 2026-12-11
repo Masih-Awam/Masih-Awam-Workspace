@@ -76,36 +76,53 @@ export function ModelApp({ model, pages }: { model: Model; pages?: Page[] }) {
       THREE?: unknown;
       gsap?: { registerPlugin?: (...plugins: unknown[]) => void; context?: (fn: () => void, scope?: Element) => { revert: () => void } };
       ScrollTrigger?: { defaults?: (vars: Record<string, unknown>) => void; refresh?: () => void };
+      /** Three.js and its add-ons, loaded as modules by `motion-libs.js`; empty when they could not be loaded. */
+      __motionLibs?: Promise<{ THREE?: unknown; GLTFLoader?: unknown; OrbitControls?: unknown }>;
     };
-    if (win.gsap && win.ScrollTrigger && typeof win.gsap.registerPlugin === "function") {
-      win.gsap.registerPlugin(win.ScrollTrigger);
-    }
-    const scroller = root.querySelector('[data-slot="scroll-area-viewport"]') ?? undefined;
-    if (scroller && typeof win.ScrollTrigger?.defaults === "function") {
-      win.ScrollTrigger.defaults({ scroller });
-    }
+    let cancelled = false;
     let cleanup: unknown;
     let ctx: { revert: () => void } | undefined;
     let rafId = 0;
-    try {
-      const run = new Function("root", "libs", script) as (
-        root: HTMLElement,
-        libs: { THREE: unknown; gsap: unknown; ScrollTrigger: unknown; scroller?: Element },
-      ) => unknown;
-      const exec = () => {
-        cleanup = run(root, { THREE: win.THREE, gsap: win.gsap, ScrollTrigger: win.ScrollTrigger, scroller });
-      };
-      if (win.gsap && typeof win.gsap.context === "function") {
-        ctx = win.gsap.context(exec, root);
-      } else {
-        exec();
+    void (async () => {
+      const three = (await win.__motionLibs) ?? {};
+      if (cancelled) return;
+      if (win.gsap && win.ScrollTrigger && typeof win.gsap.registerPlugin === "function") {
+        win.gsap.registerPlugin(win.ScrollTrigger);
       }
-      win.ScrollTrigger?.refresh?.();
-      rafId = window.requestAnimationFrame(() => win.ScrollTrigger?.refresh?.());
-    } catch (err) {
-      console.error("[MotionScript]", err);
-    }
+      const scroller = root.querySelector('[data-slot="scroll-area-viewport"]') ?? undefined;
+      if (scroller && typeof win.ScrollTrigger?.defaults === "function") {
+        win.ScrollTrigger.defaults({ scroller });
+      }
+      try {
+        const run = new Function("root", "libs", script) as (
+          root: HTMLElement,
+          libs: { THREE: unknown; gsap: unknown; ScrollTrigger: unknown; GLTFLoader: unknown; OrbitControls: unknown; scroller?: Element },
+        ) => unknown;
+        const exec = () => {
+          cleanup = run(root, {
+            THREE: three.THREE ?? win.THREE,
+            gsap: win.gsap,
+            ScrollTrigger: win.ScrollTrigger,
+            GLTFLoader: three.GLTFLoader,
+            OrbitControls: three.OrbitControls,
+            scroller,
+          });
+        };
+        if (win.gsap && typeof win.gsap.context === "function") {
+          ctx = win.gsap.context(exec, root);
+        } else {
+          exec();
+        }
+        win.ScrollTrigger?.refresh?.();
+        rafId = window.requestAnimationFrame(() => win.ScrollTrigger?.refresh?.());
+      } catch (err) {
+        // A library that could not load (no network, as in a build check) is not a fault of the script.
+        const libsMissing = !win.gsap || !win.ScrollTrigger || !three.THREE;
+        (libsMissing ? console.warn : console.error)("[MotionScript]", err);
+      }
+    })();
     return () => {
+      cancelled = true;
       if (rafId) window.cancelAnimationFrame(rafId);
       try {
         if (typeof cleanup === "function") (cleanup as () => void)();

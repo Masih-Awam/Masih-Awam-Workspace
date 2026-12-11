@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { FileText, Globe, Image as ImageIcon, Type, Upload } from "lucide-react";
+import { Box, FileText, Film, Globe, Image as ImageIcon, Type, Upload } from "lucide-react";
 import { assetPreviewUrl, deleteProjectAsset, uploadProjectAsset } from "@/adapters/assets-api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,8 +22,22 @@ function inferAssetKind(mimeType: string, fallback: AssetKind): AssetKind {
   const m = mimeType.toLowerCase();
   if (m.startsWith("image/")) return "image";
   if (m.startsWith("font/") || m.includes("font")) return "font";
+  if (m.startsWith("video/")) return "video";
+  if (m.startsWith("model/")) return "model";
   return fallback;
 }
+
+/** What the file picker offers and what the hint says, for each kind of asset. */
+const ACCEPT: Partial<Record<AssetKind, string>> = {
+  font: ".woff2,.woff,.ttf,.otf,font/woff2,font/woff,font/ttf,font/otf",
+  video: ".mp4,.webm,video/mp4,video/webm",
+  model: ".glb,.gltf,model/gltf-binary,model/gltf+json",
+};
+const HINT: Partial<Record<AssetKind, string>> = {
+  image: "PNG, JPG, WebP, GIF, SVG, AVIF · Max 15 MB",
+  video: "MP4 or WebM · Max 64 MB",
+  model: "GLB or glTF · Max 64 MB",
+};
 
 export function AssetEditor({ project, element }: { project: Project; element: AssetElement }) {
   const updateElement = useProjectsStore((state) => state.updateElement);
@@ -82,7 +96,7 @@ export function AssetEditor({ project, element }: { project: Project; element: A
             className="text-3xl font-bold tracking-tight"
           />
           <p className="text-sm text-muted-foreground">
-            Bundle images, fonts, or files into your app&apos;s <code className="font-mono">public/assets/</code> directory or reference an external URL.
+            Bundle images, fonts, videos, 3D models, or files into your app&apos;s <code className="font-mono">public/assets/</code> directory or reference an external URL.
           </p>
         </header>
 
@@ -99,6 +113,8 @@ export function AssetEditor({ project, element }: { project: Project; element: A
               <SelectContent>
                 <SelectItem value="image">Image</SelectItem>
                 <SelectItem value="font">Font</SelectItem>
+                <SelectItem value="video">Video</SelectItem>
+                <SelectItem value="model">3D model</SelectItem>
                 <SelectItem value="file">File</SelectItem>
               </SelectContent>
             </Select>
@@ -135,13 +151,7 @@ export function AssetEditor({ project, element }: { project: Project; element: A
                   type="file"
                   aria-label="Upload asset file"
                   className="hidden"
-                  accept={
-                    element.assetKind === "image"
-                      ? IMAGE_ACCEPT
-                      : element.assetKind === "font"
-                        ? ".woff2,.woff,.ttf,.otf,font/woff2,font/woff,font/ttf,font/otf"
-                        : "*/*"
-                  }
+                  accept={element.assetKind === "image" ? IMAGE_ACCEPT : (ACCEPT[element.assetKind] ?? "*/*")}
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
@@ -179,9 +189,7 @@ export function AssetEditor({ project, element }: { project: Project; element: A
                     <Upload className="size-3.5" />
                     {uploading ? "Uploading..." : hasFile ? "Replace Photo" : element.assetKind === "image" ? "Choose or Drop Photo" : "Choose File"}
                   </Button>
-                  {element.assetKind === "image" && !hasFile && (
-                    <span className="text-xs text-muted-foreground">PNG, JPG, WebP, GIF, SVG, AVIF · Max 15 MB</span>
-                  )}
+                  {!hasFile && HINT[element.assetKind] && <span className="text-xs text-muted-foreground">{HINT[element.assetKind]}</span>}
                   {hasFile && (
                     <span className="text-xs text-muted-foreground">
                       <span className="font-mono text-foreground">{element.fileName || "asset"}</span>
@@ -231,6 +239,10 @@ export function AssetEditor({ project, element }: { project: Project; element: A
                   <ImageIcon className="size-8 opacity-50" />
                 ) : element.assetKind === "font" ? (
                   <Type className="size-8 opacity-50" />
+                ) : element.assetKind === "video" ? (
+                  <Film className="size-8 opacity-50" />
+                ) : element.assetKind === "model" ? (
+                  <Box className="size-8 opacity-50" />
                 ) : (
                   <FileText className="size-8 opacity-50" />
                 )}
@@ -242,6 +254,14 @@ export function AssetEditor({ project, element }: { project: Project; element: A
                 alt={element.name}
                 className="max-h-72 max-w-full rounded border bg-background object-contain shadow-xs"
               />
+            ) : element.assetKind === "video" ? (
+              <video src={previewUrl} controls muted playsInline preload="metadata" className="max-h-72 max-w-full rounded border bg-background shadow-xs" />
+            ) : element.assetKind === "model" ? (
+              <div className="grid justify-items-center gap-1 text-center">
+                <Box className="size-8 text-muted-foreground" />
+                <p className="text-sm font-medium">{element.fileName || element.name}</p>
+                <p className="font-mono text-xs text-muted-foreground">{element.mimeType || "3D model"}</p>
+              </div>
             ) : element.assetKind === "font" ? (
               <div className="grid gap-2 text-center">
                 <p className="text-lg font-medium">{element.fileName || element.name}</p>

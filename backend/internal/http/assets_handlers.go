@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -18,7 +19,24 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
 
-const maxAssetUploadBytes = 15 << 20 // 15 MiB per uploaded asset file
+const (
+	maxAssetUploadBytes = 15 << 20 // 15 MiB per uploaded asset file
+	maxMediaUploadBytes = 64 << 20 // 64 MiB per uploaded video or 3D model
+)
+
+// isMediaMime reports a video or a 3D model, which have their own, larger limit.
+func isMediaMime(m string) bool {
+	m = strings.ToLower(strings.TrimSpace(strings.Split(m, ";")[0]))
+	return strings.HasPrefix(m, "video/") || strings.HasPrefix(m, "model/")
+}
+
+// assetLimit is the largest file of a given type that can be uploaded.
+func assetLimit(m string) int64 {
+	if isMediaMime(m) {
+		return maxMediaUploadBytes
+	}
+	return maxAssetUploadBytes
+}
 
 func (s *server) sameOriginCheck(c *fiber.Ctx) error {
 	if origin := c.Get("Origin"); origin != "" && !s.originAllowed(origin) {
@@ -66,7 +84,8 @@ func allowedAssetMime(m string) bool {
 		return true
 	}
 	switch m {
-	case "application/vnd.ms-fontobject", "application/pdf", "application/octet-stream", "text/plain", "text/css", "application/json":
+	case "application/vnd.ms-fontobject", "application/pdf", "application/octet-stream", "text/plain", "text/css", "application/json",
+		"video/mp4", "video/webm", "model/gltf-binary", "model/gltf+json":
 		return true
 	default:
 		return false
@@ -107,6 +126,36 @@ func matchesClaimedImage(partMime string, sniffBuf []byte, sniffed string) bool 
 		}
 	}
 	return len(sniffBuf) >= 4 && bytes.HasPrefix(sniffBuf, []byte{0x00, 0x00, 0x01, 0x00})
+}
+
+// matchesClaimedMedia checks that a video or a 3D model really is what its type says, from its first bytes.
+func matchesClaimedMedia(partMime string, sniffBuf []byte) bool {
+	switch strings.ToLower(strings.TrimSpace(partMime)) {
+	case "video/mp4":
+		return len(sniffBuf) >= 12 && string(sniffBuf[4:8]) == "ftyp"
+	case "video/webm":
+		return bytes.HasPrefix(sniffBuf, []byte{0x1a, 0x45, 0xdf, 0xa3})
+	case "model/gltf-binary":
+		return bytes.HasPrefix(sniffBuf, []byte("glTF"))
+	case "model/gltf+json":
+		return bytes.HasPrefix(bytes.TrimSpace(sniffBuf), []byte("{"))
+	}
+	return false
+}
+
+// mediaMimeOfBytes names a video or a 3D model that arrived as a plain binary, from its first bytes; "" when it is neither.
+func mediaMimeOfBytes(sniffBuf []byte, fileName string) string {
+	switch {
+	case matchesClaimedMedia("video/mp4", sniffBuf):
+		return "video/mp4"
+	case matchesClaimedMedia("video/webm", sniffBuf):
+		return "video/webm"
+	case matchesClaimedMedia("model/gltf-binary", sniffBuf):
+		return "model/gltf-binary"
+	case strings.EqualFold(filepath.Ext(fileName), ".gltf") && matchesClaimedMedia("model/gltf+json", sniffBuf):
+		return "model/gltf+json"
+	}
+	return ""
 }
 
 func (s *server) projectAssetsDir(projectID string) string {
@@ -178,14 +227,20 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 		msg := "Unsupported asset file type."
 		return writeProblemWithExtensions(c, fiber.StatusUnsupportedMediaType, "unsupported_asset_type", msg, map[string]any{"message": msg})
 	}
-	if partMime == "" || partMime == "application/octet-stream" {
-		if sniffed != "" {
-			partMime = sniffed
-		} else {
-			partMime = "application/octet-stream"
+	if partMime == "" || partMime == "application/octet-stream" || partMime == "text/plain" {
+		if media := mediaMimeOfBytes(sniffBuf, filePart.FileName()); media != "" {
+			partMime = media
+		} else if partMime == "" || partMime == "application/octet-stream" {
+			if sniffed != "" {
+				partMime = sniffed
+			} else {
+				partMime = "application/octet-stream"
+			}
 		}
 	}
-	if !allowedAssetMime(partMime) || (n > 0 && strings.HasPrefix(strings.ToLower(partMime), "image/") && !matchesClaimedImage(partMime, sniffBuf, sniffed)) {
+	if !allowedAssetMime(partMime) ||
+		(n > 0 && strings.HasPrefix(strings.ToLower(partMime), "image/") && !matchesClaimedImage(partMime, sniffBuf, sniffed)) ||
+		(isMediaMime(partMime) && !matchesClaimedMedia(partMime, sniffBuf)) {
 		msg := "Unsupported asset file type."
 		return writeProblemWithExtensions(c, fiber.StatusUnsupportedMediaType, "unsupported_asset_type", msg, map[string]any{"message": msg})
 	}
@@ -216,16 +271,17 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 		}
 	}
 
-	remaining := maxAssetUploadBytes - written + 1
+	limit := assetLimit(partMime)
+	remaining := limit - written + 1
 	copied, copyErr := io.Copy(tmp, io.LimitReader(filePart, remaining))
 	written += copied
 	if copyErr != nil {
 		cleanupTmp()
 		return copyErr
 	}
-	if written > maxAssetUploadBytes {
+	if written > limit {
 		cleanupTmp()
-		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "asset file exceeds 15 MiB limit")
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, fmt.Sprintf("asset file exceeds %d MiB limit", limit>>20))
 	}
 	if err := tmp.Chmod(0o640); err != nil {
 		cleanupTmp()

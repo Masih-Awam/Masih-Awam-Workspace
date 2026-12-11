@@ -161,3 +161,7 @@ type ReadinessStatus struct {
 	ToolchainsError  string `json:"toolchainsError,omitempty"`
 	Toolchains       []Item `json:"toolchains"`
 }
+
+// MaxBuildPayload is the largest request or response that carries a project's files between the app and the sandbox. A file
+// travels base64-encoded (a third larger), and a video or a 3D model may be 64 MiB, so a project with a few of them needs room.
+const MaxBuildPayload = 256 << 20

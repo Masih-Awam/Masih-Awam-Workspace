@@ -87,7 +87,7 @@ func TestStorageKeyAssetURLsAreRewrittenInModelTS(t *testing.T) {
 		t.Fatalf("expected rewritten relative assets/hero.png in model.ts:\n%s", model)
 	}
 	html := emitReactIndexHTML(proj)
-	if !strings.Contains(html, "three@0.149.0/build/three.min.js") {
-		t.Fatalf("expected Three.js r149 UMD CDN script in index.html:\n%s", html)
+	if !strings.Contains(html, `<script src="motion-libs.js"></script>`) {
+		t.Fatalf("expected the Three.js loader script in index.html:\n%s", html)
 	}
 }

@@ -10,6 +10,7 @@ import { WIDGET_DEFS,  findWidget,   ownerCodeClasses } from "@/domain/widgets";
 import {   previewScope } from "@/domain/preview";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
+import { MotionFrame } from "./MotionFrame";
 import { tailwindTheme } from "@/lib/tailwind-theme";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
@@ -281,6 +282,7 @@ export function WidgetPreview({
   const [iframeDoc, setIframeDoc] = useState<Document | null>(null);
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
   const [dropTarget, setDropTarget] = useState<DropIndicator | null>(null);
+  const [motionOpen, setMotionOpen] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const ownerClasses = useMemo(() => ownerCodeClasses(owner, project, tailwindTheme), [owner, project]);
@@ -526,6 +528,8 @@ export function WidgetPreview({
     </div>
   );
 
+  const motionScript = project.motionScript?.trim() ?? "";
+  const showMotion = motionOpen && Boolean(motionScript) && iframeDoc !== null;
   return (
     <div
       ref={canvasRef}
@@ -535,6 +539,12 @@ export function WidgetPreview({
         mode === "edit" && "p-6",
       )}
     >
+      {motionScript && !showMotion && (
+        <Button type="button" size="sm" variant="outline" className="absolute top-2 right-2 z-10 bg-background" onClick={() => setMotionOpen(true)}>
+          Motion
+        </Button>
+      )}
+      {showMotion && iframeDoc && <MotionFrame doc={iframeDoc} script={motionScript} onClose={() => setMotionOpen(false)} />}
       <iframe
         ref={iframeRef}
         title={`${owner.name} canvas`}
@@ -543,6 +553,7 @@ export function WidgetPreview({
         className={cn(
           "block min-h-full flex-1 border-0 bg-white",
           isFrameless ? "w-full" : "mx-auto",
+          showMotion && "hidden",
           mode === "edit" && "rounded-lg border border-zinc-200/90 shadow-xs dark:border-zinc-800",
         )}
         style={{
@@ -551,7 +562,7 @@ export function WidgetPreview({
         }}
       />
       {iframeDoc?.body ? createPortal(canvasContent, iframeDoc.body) : null}
-      {mode === "edit" && (
+      {mode === "edit" && !showMotion && (
         <SelectionOverlay
           canvasRef={canvasRef}
           iframeRef={iframeRef}

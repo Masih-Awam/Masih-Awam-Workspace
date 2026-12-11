@@ -420,6 +420,14 @@ func SafeAssetFileName(fileName, name, mime string) string {
 			base += ".gif"
 		case "font/woff2":
 			base += ".woff2"
+		case "video/mp4":
+			base += ".mp4"
+		case "video/webm":
+			base += ".webm"
+		case "model/gltf-binary":
+			base += ".glb"
+		case "model/gltf+json":
+			base += ".gltf"
 		}
 	}
 	return base

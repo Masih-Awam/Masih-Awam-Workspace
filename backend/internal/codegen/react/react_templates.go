@@ -137,7 +137,7 @@ func emitReactIndexHTML(proj ir.IRProject) string {
 		bodyClass = "antialiased"
 	}
 	if hasMotionScript(proj) {
-		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js\"></script>\n")
+		fonts.WriteString("    <script src=\"motion-libs.js\"></script>\n")
 		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js\"></script>\n")
 		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/ScrollTrigger.min.js\"></script>\n")
 	}
@@ -162,6 +162,31 @@ func emitReactIndexHTML(proj ir.IRProject) string {
 `, styleAttr, ir.HTMLEscapeText(title), fonts.String(), bodyClass)
 }
 
+// emitReactMotionLibsJS is the script that loads Three.js and its add-ons (the glTF loader and the orbit controls) for the
+// page script. They are ES modules of one pinned version, so every add-on shares the same copy of Three.js (a model built
+// by the loader belongs to the scene's classes). It is a classic script that calls import(), like env.js and theme-init.js
+// beside it: Vite would try to bundle a module script and fail to resolve a file of public/. It is a file, not inline,
+// because the Content-Security-Policy has no 'unsafe-inline'. The page script waits for `window.__motionLibs`; a failed load leaves it an empty object, never a crash.
+func emitReactMotionLibsJS() string {
+	return ir.GeneratedHeader + `const THREE_BASE = "https://cdn.jsdelivr.net/npm/three@0.149.0";
+
+window.__motionLibs = Promise.all([
+  import(THREE_BASE + "/+esm"),
+  import(THREE_BASE + "/examples/jsm/loaders/GLTFLoader.js/+esm"),
+  import(THREE_BASE + "/examples/jsm/controls/OrbitControls.js/+esm"),
+])
+  .then(([THREE, loader, controls]) => {
+    window.THREE = THREE;
+    return { THREE, GLTFLoader: loader.GLTFLoader, OrbitControls: controls.OrbitControls };
+  })
+  .catch((err) => {
+    // A warning, not an error: a build check without a network cannot load them, and the page script copes with that.
+    console.warn("[MotionLibs]", err);
+    return {};
+  });
+`
+}
+
 func emitReactThemeInitJS() string {
 	return ir.GeneratedHeader + `(function () {
   try {
@@ -183,7 +208,7 @@ func emitReactServerMJS(proj ir.IRProject) string {
 	if hasMotionScript(proj) {
 		scriptSrc = "script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net"
 	}
-	return ir.GeneratedHeader + fmt.Sprintf(`import { existsSync, readFileSync, statSync } from "node:fs";
+	return ir.GeneratedHeader + fmt.Sprintf(`import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 
@@ -213,7 +238,28 @@ const MIME_TYPES = {
   ".woff2": "font/woff2",
   ".ttf": "font/ttf",
   ".otf": "font/otf",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".glb": "model/gltf-binary",
+  ".gltf": "model/gltf+json",
 };
+
+// One range: "bytes=a-b", "bytes=a-" or "bytes=-n". Null when the request has none (or asks for several), the whole file is sent.
+function parseRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(header || "").trim());
+  if (!match || (match[1] === "" && match[2] === "")) return null;
+  let start;
+  let end;
+  if (match[1] === "") {
+    start = Math.max(0, size - Number(match[2]));
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] === "" ? size - 1 : Math.min(Number(match[2]), size - 1);
+  }
+  if (size === 0 || start >= size || start > end) return "unsatisfiable";
+  return { start, end };
+}
 
 function stripBase(urlPath) {
   if (basePath && urlPath.startsWith(basePath)) {
@@ -229,7 +275,8 @@ function applySecurityHeaders(req, res, fileName) {
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
 
-  const connectSrc = EXTRA_CONNECT_SRC ? ["'self'", EXTRA_CONNECT_SRC].join(" ") : "'self'";
+  // blob: and data: are what a 3D model's own textures and buffers load from; they reach no other server.
+  const connectSrc = ["'self'", "blob:", "data:", EXTRA_CONNECT_SRC].filter(Boolean).join(" ");
   if (SECURITY_PROFILE === "strict-backend") {
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
@@ -242,6 +289,7 @@ function applySecurityHeaders(req, res, fileName) {
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' data: https://fonts.gstatic.com",
         "img-src 'self' data: blob: https:",
+        "media-src 'self' blob: https:",
         ["connect-src", connectSrc].join(" "),
         "object-src 'none'",
         "base-uri 'self'",
@@ -265,6 +313,7 @@ function applySecurityHeaders(req, res, fileName) {
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' data: https://fonts.gstatic.com",
         "img-src 'self' data: blob: https:",
+        "media-src 'self' blob: https:",
         ["connect-src", connectSrc].join(" "),
         "object-src 'none'",
         "base-uri 'self'",
@@ -304,12 +353,32 @@ const server = createServer((req, res) => {
   }
 
   try {
-    const body = readFileSync(target);
+    const size = statSync(target).size;
     const mime = MIME_TYPES[extname(target)] || "application/octet-stream";
     const fileName = target.endsWith("index.html") ? "index.html" : safePath;
     applySecurityHeaders(req, res, fileName);
-    res.writeHead(200, { "Content-Type": mime });
-    res.end(body);
+    // A browser seeks in a video with byte ranges, and Safari will not play one without them.
+    const range = parseRange(req.headers.range, size);
+    if (range === "unsatisfiable") {
+      res.writeHead(416, { "Content-Range": "bytes */" + size });
+      res.end();
+      return;
+    }
+    const headers = { "Content-Type": mime, "Accept-Ranges": "bytes" };
+    const { start, end } = range || { start: 0, end: size - 1 };
+    if (range) {
+      headers["Content-Range"] = "bytes " + start + "-" + end + "/" + size;
+      res.writeHead(206, { ...headers, "Content-Length": end - start + 1 });
+    } else {
+      res.writeHead(200, { ...headers, "Content-Length": size });
+    }
+    if (req.method === "HEAD" || size === 0) {
+      res.end();
+      return;
+    }
+    const stream = createReadStream(target, { start, end });
+    stream.on("error", () => res.destroy());
+    stream.pipe(res);
   } catch {
     applySecurityHeaders(req, res, "");
     res.writeHead(404, { "Content-Type": "text/plain" });
