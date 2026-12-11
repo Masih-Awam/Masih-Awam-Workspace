@@ -724,3 +724,29 @@ func TestFrontendSummaryExposesImagesContainersCSSAndScript(t *testing.T) {
 		t.Fatalf("expected base64 payload to be stripped from variable value, got:\n%s", sum)
 	}
 }
+
+// What the running Workspace really sends to Nexus: a secret-named input of a flow step does not leave, a plain one does.
+func TestMessageToNexusCarriesNoSecretNamedFlowInputs(t *testing.T) {
+	e, f := newAIEnvWithLinks(t)
+	e.signedIn()
+	connect(t, e, f, "/projects")
+	seedProject(t, e, "shop1", "frontend", `{"elements":[
+	  {"id":"act-1","kind":"clientAction","name":"Login","nodes":[
+	    {"id":"n1","type":"callService","name":"Call","props":{"in:ApiKey":"CANARY_WIRE_APIKEY_value_1234567890","arg:AuthToken":"CANARY_WIRE_TOKEN_value_1234567890","in:Page":"Items.Page"}}
+	  ]},
+	  {"id":"sc-1","kind":"screen","name":"Home","route":"/","widgets":[{"id":"w-1","type":"text","name":"Hello","props":{"text":"\"Hi\""}}]}
+	]}`)
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"What does Login do?","mode":"chat","project_id":"shop1"}`, map[string]string{"Origin": issuer})
+	if body := readBody(r); r.StatusCode != 200 {
+		t.Fatalf("message: %d %s", r.StatusCode, body)
+	}
+	f.mu.Lock()
+	sent, _ := json.Marshal(f.lastChat)
+	f.mu.Unlock()
+	if strings.Contains(string(sent), "CANARY_WIRE") {
+		t.Fatalf("a secret reached Nexus:\n%s", sent)
+	}
+	if !strings.Contains(string(sent), "Items.Page") || !strings.Contains(string(sent), "[REDACTED]") {
+		t.Fatalf("the plain input was lost or nothing was redacted:\n%s", sent)
+	}
+}

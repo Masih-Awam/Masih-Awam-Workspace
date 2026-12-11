@@ -320,9 +320,16 @@ func summarizeActionSteps(nodes []rawFlowNode, varNames map[string]string, secre
 		}
 		for k, rawVal := range n.Props {
 			if strings.HasPrefix(k, "in:") || strings.HasPrefix(k, "out:") || strings.HasPrefix(k, "arg:") {
-				if v := strings.TrimSpace(rawVal); v != "" {
-					step[k] = truncateUTF8(redactSensitiveText(v), 100)
+				v := strings.TrimSpace(rawVal)
+				if v == "" {
+					continue
 				}
+				// As for a widget binding: a value given to a secret-named input (in:ApiKey, arg:Token) is never shared.
+				if _, name, _ := strings.Cut(k, ":"); ir.IsSecretEnvName(name) {
+					step[k] = redactedSecretPlaceholder
+					continue
+				}
+				step[k] = truncateUTF8(redactSensitiveText(v), 100)
 			}
 		}
 		steps = append(steps, step)

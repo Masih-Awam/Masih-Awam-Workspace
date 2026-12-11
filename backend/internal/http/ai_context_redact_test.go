@@ -381,3 +381,33 @@ func TestDialectSQLAndURLSchemeCanaries(t *testing.T) {
 		}
 	}
 }
+
+// A value given to a secret-named input of a flow step is never shared, as for a widget binding.
+func TestFlowStepInputsWithSecretNamesAreRedactedLikeWidgetBindings(t *testing.T) {
+	raw := `{"elements":[
+	  {"id":"act-1","kind":"clientAction","name":"Login","nodes":[
+	    {"id":"n1","type":"callService","name":"Call","props":{
+	      "in:ApiKey":"CANARY_STEP_APIKEY_value_1234567890",
+	      "in:Password":"CANARY_STEP_PASSWORD_value_123456",
+	      "arg:AuthToken":"CANARY_STEP_ARG_TOKEN_value_123456",
+	      "out:ClientSecret":"CANARY_STEP_OUT_SECRET_value_12345",
+	      "in:Page":"Items.Page",
+	      "arg:Limit":"20"}}
+	  ]},
+	  {"id":"sc-1","kind":"screen","name":"Home","route":"/","widgets":[
+	    {"id":"w-1","type":"input","name":"Field","props":{"in:apiKey":"CANARY_WIDGET_APIKEY_value_123456"}}
+	  ]}
+	]}`
+	sum := httpapi.FrontendSummaryFor(raw, "proj-steps")
+	for _, canary := range []string{"CANARY_STEP_APIKEY", "CANARY_STEP_PASSWORD", "CANARY_STEP_ARG_TOKEN", "CANARY_STEP_OUT_SECRET", "CANARY_WIDGET_APIKEY"} {
+		if strings.Contains(sum, canary) {
+			t.Fatalf("canary %q leaked:\n%s", canary, sum)
+		}
+	}
+	// What is not secret is still shared, so the assistant can follow the flow.
+	for _, want := range []string{`"in:Page":"Items.Page"`, `"arg:Limit":"20"`, `"in:ApiKey":"[REDACTED]"`, `"arg:AuthToken":"[REDACTED]"`} {
+		if !strings.Contains(sum, want) {
+			t.Fatalf("expected %s in the summary:\n%s", want, sum)
+		}
+	}
+}
