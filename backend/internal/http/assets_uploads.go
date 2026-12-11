@@ -15,7 +15,6 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
 
@@ -340,7 +339,7 @@ func (s *server) patchAssetUpload(c *fiber.Ctx) error {
 	}
 
 	// The last piece: the file is whole. Store it where a single upload would have.
-	safeFileName := ir.SafeAssetFileName(meta.FileName, "asset", meta.MimeType)
+	safeFileName := storedFileName(meta.FileName, meta.MimeType)
 	storedName := uuid.NewString() + "-" + safeFileName
 	if err := os.Rename(partPath, filepath.Join(assetsDir, storedName)); err != nil {
 		return err

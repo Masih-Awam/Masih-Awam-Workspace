@@ -146,6 +146,21 @@ func matchesClaimedMedia(partMime string, sniffBuf []byte) bool {
 	return false
 }
 
+// looksLikeSVG reports an SVG document: markup whose root, after an optional XML declaration, is <svg.
+func looksLikeSVG(head []byte) bool {
+	text := strings.ToLower(strings.TrimSpace(string(head)))
+	if !strings.HasPrefix(text, "<") {
+		return false
+	}
+	text = strings.TrimSpace(strings.TrimPrefix(text, "\ufeff"))
+	if strings.HasPrefix(text, "<?xml") {
+		if end := strings.Index(text, "?>"); end >= 0 {
+			text = strings.TrimSpace(text[end+2:])
+		}
+	}
+	return strings.HasPrefix(text, "<svg") || strings.HasPrefix(text, "<!doctype svg")
+}
+
 // mediaMimeOfBytes names a video or a 3D model that arrived as a plain binary, from its first bytes; "" when it is neither.
 func mediaMimeOfBytes(sniffBuf []byte, fileName string) string {
 	switch {
@@ -176,6 +191,8 @@ func classifyAsset(claimed, fileName string, head []byte) (string, bool) {
 	if mimeType == "" || mimeType == "application/octet-stream" || mimeType == "text/plain" {
 		if media := mediaMimeOfBytes(head, fileName); media != "" {
 			mimeType = media
+		} else if (mimeType == "" || mimeType == "application/octet-stream") && looksLikeSVG(head) {
+			mimeType = "image/svg+xml" // a client that sends every file as plain binary still sends an SVG
 		} else if mimeType == "" || mimeType == "application/octet-stream" {
 			if sniffed != "" {
 				mimeType = sniffed
@@ -190,6 +207,58 @@ func classifyAsset(claimed, fileName string, head []byte) (string, bool) {
 		return "", false
 	}
 	return mimeType, true
+}
+
+// assetExtensions is the extension of each type an upload may be stored as. The extension of a stored file comes from the
+// type the content was checked as, never from the name the uploader chose: a file named a.html that is really an MP4 is
+// stored as a.mp4. (OWASP File Upload Cheat Sheet: the server names the file and decides its extension.)
+var assetExtensions = map[string]string{
+	"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif", "image/avif": ".avif",
+	"image/svg+xml": ".svg", "image/bmp": ".bmp", "image/x-icon": ".ico", "image/vnd.microsoft.icon": ".ico", "image/tiff": ".tiff",
+	"font/woff2": ".woff2", "font/woff": ".woff", "font/ttf": ".ttf", "font/otf": ".otf", "font/sfnt": ".ttf",
+	"application/vnd.ms-fontobject": ".eot", "application/font-woff": ".woff", "application/font-woff2": ".woff2",
+	"application/pdf": ".pdf", "application/json": ".json", "text/css": ".css", "text/plain": ".txt",
+	"video/mp4": ".mp4", "video/webm": ".webm", "model/gltf-binary": ".glb", "model/gltf+json": ".gltf",
+}
+
+// canonicalExtension is the extension a stored file of this type gets. A type with no entry gets ".bin".
+func canonicalExtension(mimeType string) string {
+	if ext, ok := assetExtensions[strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))]; ok {
+		return ext
+	}
+	return ".bin"
+}
+
+// storedFileName is the name a file is kept and shown under: the uploader's name made safe, with the extension of the
+// type the content was checked as.
+func storedFileName(clientName, mimeType string) string {
+	safe := ir.SafeAssetFileName(clientName, "asset", mimeType)
+	base := strings.TrimSuffix(safe, filepath.Ext(safe))
+	if strings.Trim(base, "-.") == "" {
+		base = "asset"
+	}
+	return base + canonicalExtension(mimeType)
+}
+
+// servedTypes is what a stored file is served as, by its extension: the types an asset may be, and nothing that is active
+// content. A file whose extension is not here (one stored before extensions came from the checked type, say a.html) is served as
+// opaque bytes, so it cannot run as a page. SVG stays an image; it is served inside `Content-Security-Policy: sandbox`.
+var servedTypes = func() map[string]string {
+	out := map[string]string{".jpeg": "image/jpeg"}
+	for mimeType, ext := range assetExtensions {
+		if _, taken := out[ext]; !taken {
+			out[ext] = mimeType
+		}
+	}
+	out[".woff"], out[".ttf"], out[".ico"], out[".jpg"] = "font/woff", "font/ttf", "image/x-icon", "image/jpeg"
+	return out
+}()
+
+func servedType(fileName string) string {
+	if t, ok := servedTypes[strings.ToLower(filepath.Ext(fileName))]; ok {
+		return t
+	}
+	return "application/octet-stream"
 }
 
 func (s *server) projectAssetsDir(projectID string) string {
@@ -259,7 +328,7 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 		return writeProblemWithExtensions(c, fiber.StatusUnsupportedMediaType, "unsupported_asset_type", msg, map[string]any{"message": msg})
 	}
 
-	safeFileName := ir.SafeAssetFileName(filePart.FileName(), "asset", partMime)
+	safeFileName := storedFileName(filePart.FileName(), partMime)
 	assetsDir := s.projectAssetsDir(projectID)
 	if err := os.MkdirAll(assetsDir, 0o750); err != nil {
 		return err
@@ -348,7 +417,12 @@ func (s *server) getProjectAsset(c *fiber.Ctx) error {
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Set("Cache-Control", "private, max-age=3600")
 	c.Set("Content-Security-Policy", "sandbox")
-	return c.SendFile(fullPath, false)
+	c.Set("Cross-Origin-Resource-Policy", "same-site")
+	if err := c.SendFile(fullPath, false); err != nil {
+		return err
+	}
+	c.Set("Content-Type", servedType(key))
+	return nil
 }
 
 func (s *server) deleteProjectAsset(c *fiber.Ctx) error {
