@@ -244,13 +244,15 @@ func storedFileName(clientName, mimeType string) string {
 // content. A file whose extension is not here (one stored before extensions came from the checked type, say a.html) is served as
 // opaque bytes, so it cannot run as a page. SVG stays an image; it is served inside `Content-Security-Policy: sandbox`.
 var servedTypes = func() map[string]string {
-	out := map[string]string{".jpeg": "image/jpeg"}
+	// Where two types share an extension, the first of these names it; they are listed, not left to map order.
+	out := map[string]string{
+		".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".ico": "image/x-icon", ".ttf": "font/ttf", ".woff": "font/woff", ".woff2": "font/woff2",
+	}
 	for mimeType, ext := range assetExtensions {
-		if _, taken := out[ext]; !taken {
+		if _, named := out[ext]; !named {
 			out[ext] = mimeType
 		}
 	}
-	out[".woff"], out[".ttf"], out[".ico"], out[".jpg"] = "font/woff", "font/ttf", "image/x-icon", "image/jpeg"
 	return out
 }()
 
