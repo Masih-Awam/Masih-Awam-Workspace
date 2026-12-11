@@ -124,3 +124,35 @@ func TestEmitReactPlaywrightE2EForInteractiveSteps(t *testing.T) {
 		t.Fatalf("expected playwright.config.ts with baseURL and desktop/mobile viewports, got:\n%s", pwCfg)
 	}
 }
+
+func TestOutputFieldReadsADotPathThroughAStructureOutput(t *testing.T) {
+	proj := ir.IRProject{
+		ID:   "proj-dot",
+		Name: "Dot",
+		Kind: "frontend",
+		TestSuites: []ir.IRTestSuite{{
+			ID: "suite-1", Name: "Pick", Layer: "logic", TargetID: "act-1",
+			Cases: []ir.IRTestCase{{
+				ID: "case-1", Name: "pick", TargetID: "act-1",
+				Assertions: []ir.IRTestAssertion{
+					{Kind: "outputField", Target: "Result.Category", Operator: "eq", Expected: "Semua"},
+					{Kind: "outputField", Target: "Sum", Operator: "eq", Expected: "4"},
+				},
+			}},
+		}},
+	}
+	files := emitReactVitestTests(proj, nil)
+	var content string
+	for _, f := range files {
+		content += f.Content
+	}
+	if !strings.Contains(content, `"Result.Category".split(".").reduce`) {
+		t.Fatalf("a dot path should be walked through the output:\n%s", content)
+	}
+	if strings.Contains(content, `result?.["Result.Category"]`) {
+		t.Fatal("a dot path must not be read as one key")
+	}
+	if !strings.Contains(content, `result?.["Sum"]`) {
+		t.Fatal("a plain name is still read as a key")
+	}
+}

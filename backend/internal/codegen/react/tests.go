@@ -187,7 +187,12 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 					case "outputField":
 						b.WriteString("      expect(caught).toBeNull();\n")
 						if a.Target != "" {
-							fmt.Fprintf(&b, "      expect(String(result?.[%s] ?? \"\")).toBe(%s);\n", strconv.Quote(a.Target), strconv.Quote(a.Expected))
+							if strings.Contains(a.Target, ".") {
+								// A dot path (`Result.Category`) is a field of a structure output: walk it from the outputs.
+								fmt.Fprintf(&b, "      expect(String(%s.split(\".\").reduce<unknown>((value, key) => (value as Record<string, unknown> | null | undefined)?.[key], result) ?? \"\")).toBe(%s);\n", strconv.Quote(a.Target), strconv.Quote(a.Expected))
+							} else {
+								fmt.Fprintf(&b, "      expect(String(result?.[%s] ?? \"\")).toBe(%s);\n", strconv.Quote(a.Target), strconv.Quote(a.Expected))
+							}
 						}
 						b.WriteString("      countAssertion();\n")
 					case "errorContains":
