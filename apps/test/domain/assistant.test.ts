@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  routeBinding,
   connectUrl,
   parseEvents,
   parseStatus,
@@ -166,5 +167,36 @@ describe("planner", () => {
         { selected: ["Leave"], other: "Attendance" },
       ]),
     ).toBe("1. Auth?\n   Answer: (Recommended) OIDC\n\n2. Modules?\n   Answer: Leave, Attendance");
+  });
+});
+
+describe("routeBinding", () => {
+  const projects = [
+    { id: "a", name: "Shop", kind: "frontend" },
+    { id: "b", name: "Api", kind: "backend" },
+  ];
+  const base = { routeProjectId: null, wasInStudio: false, projects, projectsReady: true, current: null };
+
+  it("follows the project open in Studio", () => {
+    expect(routeBinding({ ...base, routeProjectId: "a" })).toEqual({ action: "bind", project: { id: "a", name: "Shop", kind: "frontend" } });
+  });
+
+  it("waits for the list before judging a Studio project it cannot find yet, then clears it when the list is ready and it is not there", () => {
+    expect(routeBinding({ ...base, routeProjectId: "zzz", projectsReady: false })).toEqual({ action: "keep" });
+    expect(routeBinding({ ...base, routeProjectId: "zzz" })).toEqual({ action: "clear" });
+  });
+
+  it("keeps the project the person chose on the projects page, also when the list reloads", () => {
+    expect(routeBinding({ ...base, current: { id: "b" } })).toEqual({ action: "keep" });
+    expect(routeBinding({ ...base, current: { id: "b" }, projects: [...projects], projectsReady: false })).toEqual({ action: "keep" });
+  });
+
+  it("clears the project when they leave Studio for the projects page", () => {
+    expect(routeBinding({ ...base, wasInStudio: true, current: { id: "a" } })).toEqual({ action: "clear" });
+  });
+
+  it("clears a chosen project that no longer exists, and leaves an empty choice alone", () => {
+    expect(routeBinding({ ...base, current: { id: "gone" } })).toEqual({ action: "clear" });
+    expect(routeBinding(base)).toEqual({ action: "keep" });
   });
 });

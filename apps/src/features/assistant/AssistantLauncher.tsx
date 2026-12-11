@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   activeProjectIdFromPath,
+  routeBinding,
   SpecPhase } from "@/domain/assistant";
 import { cn } from "@/lib/utils";
 import { clampFloatingPosition } from "@/domain/ui-annotations";
@@ -151,18 +152,20 @@ export function AssistantLauncher() {
     dragRef.current.active = false;
   }, []);
 
-  // Bind the assistant strictly to the open Studio project (and reset to no project when none is open or deleted).
+  // In Studio the assistant follows the open project. Outside Studio it keeps the project the person chose from the
+  // list, and drops it when they leave Studio or the project is gone.
+  const wasInStudio = useRef(false);
   useEffect(() => {
-    if (!routeProjectId) {
-      syncRouteProject(null);
-      return;
-    }
-    const found = projects.find((p) => p.id === routeProjectId);
-    if (found) {
-      syncRouteProject({ id: found.id, name: found.name, kind: found.kind });
-    } else if (projectsStatus === "ready") {
-      syncRouteProject(null);
-    }
+    const decision = routeBinding({
+      routeProjectId,
+      wasInStudio: wasInStudio.current,
+      projects,
+      projectsReady: projectsStatus === "ready",
+      current: useAssistantStore.getState().project,
+    });
+    wasInStudio.current = routeProjectId !== null;
+    if (decision.action === "bind") syncRouteProject(decision.project);
+    else if (decision.action === "clear") syncRouteProject(null);
   }, [routeProjectId, projects, projectsStatus, syncRouteProject]);
 
   if (!status?.configured) return null;

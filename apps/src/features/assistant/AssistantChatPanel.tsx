@@ -237,7 +237,7 @@ export function Chat({
             <div className="py-10 text-center">
               <p className="text-sm text-muted-foreground">
                 {!project
-                  ? "Open a project to start chatting with the assistant."
+                  ? "Choose a project below to start chatting with the assistant."
                   : mode === "planner"
                     ? "Describe what to build. The planner writes a spec for your confirmation before implementation."
                     : `Ask about ${project.name}, or switch to Plan (Shift+Tab) for a spec.`}
@@ -514,7 +514,7 @@ export function Chat({
           onPaste={onPaste}
           placeholder={
             !project
-              ? "Open a project to chat..."
+              ? "Choose a project below to chat..."
               : awaitingAnswers
                 ? "Answer the questions above to continue."
               : mode === "planner"

@@ -126,4 +126,15 @@ describe("assistant project sync", () => {
     useProjectsStore.setState({ projects: [] });
     expect(useAssistantStore.getState().project).toBeNull();
   });
+
+  it("binds a project chosen from the list without opening it, and a different choice starts a clean conversation", () => {
+    const store = useAssistantStore;
+    store.getState().syncRouteProject({ id: "p1", name: "Shop", kind: "frontend" });
+    expect(store.getState().project?.id).toBe("p1");
+    store.setState({ activeId: "conv-1", messages: [{ role: "user", content: "hi" } as never] });
+    store.getState().syncRouteProject({ id: "p2", name: "Api", kind: "backend" });
+    expect(store.getState().project?.id).toBe("p2");
+    expect(store.getState().activeId).toBeNull();
+    expect(store.getState().messages).toEqual([]);
+  });
 });

@@ -73,6 +73,35 @@ export function activeProjectIdFromPath(pathname: string): string | null {
   }
 }
 
+export type RouteBinding =
+  | { action: "bind"; project: { id: string; name: string; kind: string } }
+  | { action: "clear" }
+  | { action: "keep" };
+
+/**
+ * What the assistant's project should become. In Studio it is the open project. Outside Studio it is whatever the person
+ * chose from the list, kept while the project list reloads; it is cleared when they leave Studio, or when the chosen
+ * project is gone.
+ */
+export function routeBinding(input: {
+  routeProjectId: string | null;
+  /** A Studio project was open the last time this was decided. */
+  wasInStudio: boolean;
+  projects: readonly { id: string; name: string; kind: string }[];
+  projectsReady: boolean;
+  current: { id: string } | null;
+}): RouteBinding {
+  const { routeProjectId, wasInStudio, projects, projectsReady, current } = input;
+  if (routeProjectId) {
+    const found = projects.find((p) => p.id === routeProjectId);
+    if (found) return { action: "bind", project: { id: found.id, name: found.name, kind: found.kind } };
+    return projectsReady ? { action: "clear" } : { action: "keep" };
+  }
+  if (wasInStudio) return { action: "clear" };
+  if (current && projectsReady && !projects.some((p) => p.id === current.id)) return { action: "clear" };
+  return { action: "keep" };
+}
+
 /** Projects a mode can work on, newest first as the store keeps them. */
 export function projectsForMode<P extends { kind: string }>(mode: AssistantMode | ComposerMode, projects: P[]): P[] {
   if (mode === "chat") return projects;

@@ -46,6 +46,8 @@ export function ProjectContextChip() {
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [open]);
 
+  const syncRouteProject = useAssistantStore((s) => s.syncRouteProject);
+  const choices = useMemo(() => filterProjectsForPicker("chat", projects, query), [projects, query]);
   const { items, total, truncated } = useMemo(
     () =>
       filterProjectsForPicker(
@@ -58,15 +60,68 @@ export function ProjectContextChip() {
 
   if (!resolvedProject) {
     return (
-      <button
-        type="button"
-        disabled
-        className="inline-flex max-w-[235px] cursor-not-allowed items-center gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs text-muted-foreground opacity-75"
-        title="Open a project in Workspace to enable the assistant"
-      >
-        <FolderKanban className="size-3 shrink-0" />
-        <span className="truncate">No project</span>
-      </button>
+      <div ref={rootRef} className="relative">
+        <button
+          type="button"
+          onClick={() => {
+            setQuery("");
+            setOpen((v) => !v);
+          }}
+          className="inline-flex max-w-[235px] items-center gap-1.5 rounded-md border border-border bg-accent/50 px-2 py-1 text-xs text-foreground transition-colors hover:bg-accent"
+          title="Choose a project for the assistant to work on"
+        >
+          <FolderKanban className="size-3 shrink-0" />
+          <span className="truncate">Choose a project</span>
+          <ChevronDown className="size-3 shrink-0 opacity-60" />
+        </button>
+        {open && (
+          <div className="absolute right-0 bottom-full z-50 mb-1.5 w-72 max-w-[calc(100vw-3rem)] rounded-lg border bg-popover p-2 text-popover-foreground shadow-md">
+            <div className="relative mb-2">
+              <Search className="pointer-events-none absolute top-2 left-2 size-3.5 text-muted-foreground" />
+              <Input
+                autoFocus
+                aria-label="Search projects"
+                placeholder="Search projects..."
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="h-7 pl-7 text-xs"
+              />
+            </div>
+            <div className="grid max-h-48 gap-0.5 overflow-y-auto">
+              {choices.items.length === 0 ? (
+                <p className="px-2 py-2 text-xs text-muted-foreground">
+                  {query.trim() ? "No matching projects." : "No projects yet."}
+                </p>
+              ) : (
+                choices.items.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      syncRouteProject({ id: p.id, name: p.name, kind: p.kind });
+                      setOpen(false);
+                    }}
+                    className="flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent"
+                  >
+                    <span className="grid min-w-0 gap-0.5">
+                      <span className="truncate font-medium">{p.name}</span>
+                      <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                        <span className="rounded bg-muted px-1 py-0.5 font-medium">{kindLabel(p.kind)}</span>
+                        <span>· {techLabel(p)}</span>
+                      </span>
+                    </span>
+                  </button>
+                ))
+              )}
+              {choices.truncated && (
+                <p className="px-2 pt-1 text-[10px] text-muted-foreground">
+                  Showing {choices.items.length} of {choices.total} — type to filter.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
     );
   }
 
