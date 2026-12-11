@@ -487,6 +487,41 @@ export interface AssistantQuestion {
   question: string;
   options: string[];
   multiSelect?: boolean;
+  /** A sample image of an option by the option's text (without the `(Recommended)` mark), as this Workspace serves it. */
+  images?: Record<string, string>;
+}
+
+const STYLE_IMAGE_PATH = /^\/assets\/design-systems\/([a-z0-9]+(?:-[a-z0-9]+)*)\.png$/;
+
+/**
+ * Where this Workspace serves the sample image of a style, from the path the assistant names it by; null for anything
+ * else. The assistant's text is not trusted: only a style image path becomes an address, and it is always one on this
+ * server, so the browser never calls the assistant service.
+ */
+export function styleImageUrl(path: unknown): string | null {
+  if (typeof path !== "string" || path.length > 120) return null;
+  const match = STYLE_IMAGE_PATH.exec(path);
+  return match ? `/api/v1/ai/design-systems/${match[1]}/image` : null;
+}
+
+const withoutMark = (option: string): string => option.replace(/^\(Recommended\)\s*/, "").trim();
+
+/** The sample image of an option, if the question has one for it. */
+export function optionImage(question: AssistantQuestion, option: string): string | undefined {
+  return question.images?.[withoutMark(option)];
+}
+
+/** The `images` of a question, kept only for options it really has and only when the path is a style image. */
+function readImages(raw: unknown, options: readonly string[]): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const known = new Set(options.map(withoutMark));
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const label = withoutMark(key);
+    const url = styleImageUrl(value);
+    if (url && known.has(label)) out[label] = url;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** Extracts the structured `<questions>[...]</questions>` block from an assistant reply, or `[]`. */
@@ -514,12 +549,23 @@ export function parseQuestions(content: string): AssistantQuestion[] {
             .filter((o) => o.length > 0 && !/^other$/i.test(o))
         : [];
       if (!question || options.length === 0) continue;
-      out.push({ question, options, ...(rec.multiSelect === true ? { multiSelect: true } : {}) });
+      const images = readImages(rec.images, options);
+      out.push({ question, options, ...(rec.multiSelect === true ? { multiSelect: true } : {}), ...(images ? { images } : {}) });
     }
     return out;
   } catch {
     return [];
   }
+}
+
+/**
+ * The questions the person still has to answer: those in the last message when it is the assistant's and its reply is
+ * finished. While they wait, the chat box is locked, so an answer is given on the card and not typed by hand.
+ */
+export function pendingQuestionsOf(messages: readonly AssistantMessage[], sending: boolean, draft: string | null): AssistantQuestion[] {
+  if (sending || draft !== null || messages.length === 0) return [];
+  const last = messages[messages.length - 1]!;
+  return last.role === "assistant" ? parseQuestions(last.content) : [];
 }
 
 export interface QuestionAnswer {

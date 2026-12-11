@@ -47,6 +47,9 @@ type fakeNexus struct {
 	truncate bool
 	// documentText, when set, is delivered as a research.md `document` event before the reply, as Nexus does.
 	documentText string
+	// assetHits counts the requests for the style images, and assetAuth is the last Authorization header sent with one.
+	assetHits int
+	assetAuth string
 }
 
 func newFakeNexus(t *testing.T) *fakeNexus {
@@ -81,6 +84,30 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `[{"id":"11111111-1111-4111-8111-111111111111","app":"workspace","title":"Hi"}]`)
+	})
+	// The public sample images of the Design System styles, and a few that are not usable.
+	mux.HandleFunc("/assets/design-systems/", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.assetHits++
+		f.assetAuth = r.Header.Get("Authorization")
+		f.mu.Unlock()
+		png := []byte("\x89PNG\r\n\x1a\n")
+		switch strings.TrimPrefix(r.URL.Path, "/assets/design-systems/") {
+		case "enterprise-dense.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(append(png, make([]byte, 64)...))
+		case "html.png":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, "<html></html>")
+		case "notpng.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = io.WriteString(w, "GIF89a not a png")
+		case "huge.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(append(png, make([]byte, 600<<10)...))
+		default:
+			http.NotFound(w, r)
+		}
 	})
 	mux.HandleFunc("/api/v2/chat/messages", func(w http.ResponseWriter, r *http.Request) {
 		if !f.authorized(r) {

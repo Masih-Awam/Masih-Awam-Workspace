@@ -274,6 +274,20 @@ func (c *Client) Call(ctx context.Context, method, path, access string, body []b
 	return resp, nil
 }
 
+// Public reads a public file of Nexus (its static assets) without any credential: no token is sent, and redirects are
+// not followed. The caller checks the status and the content.
+func (c *Client) Public(ctx context.Context, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.cfg.InternalURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	return resp, nil
+}
+
 func (c *Client) userinfo(ctx context.Context, access string) (Identity, error) {
 	resp, err := c.Call(ctx, http.MethodGet, "/api/v1/me", access, nil)
 	if err != nil {

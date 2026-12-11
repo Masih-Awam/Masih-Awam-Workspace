@@ -159,6 +159,21 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses": oaMap{"200": oaMap{"description": "Link status.", "content": oaJSON(oaRef("AssistantStatus"))}},
 		},
 	}
+	p["/api/v1/ai/design-systems/{id}/image"] = oaMap{
+		"get": oaMap{
+			"tags":        []string{"Assistant"},
+			"summary":     "Sample image of a Design System style",
+			"description": "The assistant offers a list of visual styles, each with a sample image kept by the assistant service. The browser asks this server, which fetches the image there and passes on a small PNG.",
+			"security":    sec,
+			"parameters":  []oaMap{oaPathParam("id", "The style id, lowercase letters, digits and hyphens, for example `enterprise-dense`.")},
+			"responses": oaMap{
+				"200": oaMap{"description": "The PNG image.", "content": oaMap{"image/png": oaMap{"schema": oaMap{"type": "string", "format": "binary"}}}},
+				"404": oaProblem("No such style image."),
+				"502": oaProblem("The assistant service did not give a usable image."),
+				"503": oaProblemRetry("Assistant not configured."),
+			},
+		},
+	}
 	p["/api/v1/ai/connect"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Assistant"},

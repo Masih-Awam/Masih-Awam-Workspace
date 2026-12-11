@@ -24,7 +24,7 @@ import {
   compactErrorSummary,
   IMAGE_GENERATOR_UNAVAILABLE,
   inferAttachmentMime,
-  parseQuestions,
+  pendingQuestionsOf,
   specApprovalBlocker,
   type ChatAttachment,
   SpecPhase } from "@/domain/assistant";
@@ -156,8 +156,12 @@ export function Chat({
     }
   }, []);
 
+  const pendingQuestions = pendingQuestionsOf(messages, sending, draft);
+  // A card waiting for its answers locks the chat box: the answer is given on the card.
+  const awaitingAnswers = pendingQuestions.length > 0;
+
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!project) return;
+    if (!project || awaitingAnswers) return;
     const items = event.clipboardData?.items;
     if (!items) return;
     const files: File[] = [];
@@ -175,7 +179,7 @@ export function Chat({
 
   const onDrop = (event: DragEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!project) return;
+    if (!project || awaitingAnswers) return;
     if (event.dataTransfer?.files?.length) {
       addFiles(event.dataTransfer.files);
     }
@@ -183,7 +187,7 @@ export function Chat({
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
-    if (!project || (!input.trim() && attachments.length === 0) || sending) return;
+    if (!project || awaitingAnswers || (!input.trim() && attachments.length === 0) || sending) return;
     const text = input;
     const toSend = attachments;
     setInput("");
@@ -205,7 +209,6 @@ export function Chat({
   };
 
   const lastMessage = !sending && draft === null && messages.length > 0 ? messages[messages.length - 1]! : null;
-  const pendingQuestions = lastMessage?.role === "assistant" ? parseQuestions(lastMessage.content) : [];
 
   return (
     <>
@@ -491,7 +494,7 @@ export function Chat({
           size="icon-sm"
           aria-label="Attach reference file"
           title="Attach image, TXT, MD, or PDF (or paste image)"
-          disabled={!project || sending}
+          disabled={!project || sending || awaitingAnswers}
           onClick={() => fileInputRef.current?.click()}
         >
           <Paperclip className="size-3.5" />
@@ -504,7 +507,7 @@ export function Chat({
           id="assistant-input"
           rows={1}
           maxLength={8000}
-          disabled={!project}
+          disabled={!project || awaitingAnswers}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={onKeyDown}
@@ -512,6 +515,8 @@ export function Chat({
           placeholder={
             !project
               ? "Open a project to chat..."
+              : awaitingAnswers
+                ? "Answer the questions above to continue."
               : mode === "planner"
                 ? "Describe what to plan or paste/attach ref (Shift+Tab for Chat)"
                 : "Message or paste/attach ref (Shift+Tab for Plan)"
@@ -523,7 +528,7 @@ export function Chat({
             <Square className="size-3.5" />
           </Button>
         ) : (
-          <Button type="submit" size="icon-sm" aria-label="Send" disabled={!project || (!input.trim() && attachments.length === 0)}>
+          <Button type="submit" size="icon-sm" aria-label="Send" disabled={!project || awaitingAnswers || (!input.trim() && attachments.length === 0)}>
             <SendHorizontal className="size-3.5" />
           </Button>
         )}

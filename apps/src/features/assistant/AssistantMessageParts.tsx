@@ -19,6 +19,7 @@ import {
   formatQuestionAnswers,
   IMAGE_GENERATOR_UNAVAILABLE,
   isApprovalMarker,
+  optionImage,
   parsePersistedError,
   parseScreens,
   parseSpecBlocks,
@@ -318,6 +319,22 @@ export { ConnectPrompt } from "./AssistantConnectPrompt";
 
 /** Optional searchable project context chip (recent 5 by default, search across thousands, or create inline). */
 
+/** A sample image beside an option. The picture helps a choice but is not needed for it, so one that fails to load is simply not shown. */
+function OptionImage({ src, label }: { src: string; label: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <img
+      src={src}
+      alt={`Sample of ${label}`}
+      loading="lazy"
+      decoding="async"
+      onError={() => setFailed(true)}
+      className="h-10 w-16 shrink-0 rounded border border-border object-cover object-top"
+    />
+  );
+}
+
 export function QuestionCard({
   questions,
   disabled,
@@ -385,6 +402,7 @@ export function QuestionCard({
                 const recommended = opt.startsWith("(Recommended)");
                 const label = recommended ? opt.replace(/^\(Recommended\)\s*/, "") : opt;
                 const hexColors = extractHexColors(label);
+                const image = optionImage(q, opt);
                 return (
                   <button
                     key={opt}
@@ -408,6 +426,7 @@ export function QuestionCard({
                       >
                         {active && <Check className="size-2.5" />}
                       </span>
+                      {image && <OptionImage src={image} label={label.split(":")[0]!.trim()} />}
                       <span className="break-words">{label}</span>
                       {hexColors.length > 0 && (
                         <span className="inline-flex shrink-0 items-center gap-0.5" aria-hidden="true">

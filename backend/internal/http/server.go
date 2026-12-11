@@ -250,6 +250,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/ai/trace-events", s.sameOriginJSON, s.postTraceEvents)
 	v1.Get("/ai/trace-events/:trace", s.getTraceEvents)
 	v1.Get("/ai/status", s.aiStatus)
+	v1.Get("/ai/design-systems/:id/image", s.designSystemImage)
 	v1.Get("/ai/connect", s.aiConnect)
 	v1.Post("/ai/connect/device", s.sameOriginJSON, byIP(opt.DataLimit), s.aiDeviceStart)
 	v1.Post("/ai/connect/device/poll", s.sameOriginJSON, byIP(opt.DataLimit), s.aiDevicePoll)
