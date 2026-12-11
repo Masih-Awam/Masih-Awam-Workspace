@@ -1,3 +1,4 @@
+import type { BuildRequest } from "@/domain/plan-build";
 import {
   parseEvents,
   parseStatus,
@@ -134,6 +135,8 @@ export async function sendMessage(
     project_id?: string;
     reference_project_ids?: string[];
     attachments?: { name: string; mimeType: string; data: string }[];
+    /** One screen of an approved plan to build; the plan itself comes from the person's library. */
+    build?: BuildRequest;
   },
   onEvent: (event: AssistantEvent) => void,
   signal: AbortSignal,

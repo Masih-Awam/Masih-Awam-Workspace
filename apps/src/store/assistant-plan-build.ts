@@ -1,0 +1,72 @@
+import * as documentsApi from "@/adapters/documents-api";
+import { buildRequestFor, isBuildable, MAX_REPAIRS, parsePlanFile, type PlanBuildState } from "@/domain/plan-build";
+import type { AssistantState } from "./assistant-store-helpers";
+import { userStopped } from "./assistant-store-helpers";
+
+type Set = (partial: Partial<AssistantState>) => void;
+type Get = () => AssistantState;
+
+/**
+ * Builds the screens of an approved plan one after another. Each screen is one request to the assistant, applied to the
+ * project and checked by the same gates as any build before the next is asked for. A screen the checks reject is sent back
+ * with the problems for at most {@link MAX_REPAIRS} repairs; then the build stops, and the problems stay in the chat for
+ * the person (the Fix buttons work on them as always). Nothing is built twice: a screen that passed is never asked for again.
+ */
+export async function runPlanBuild(get: Get, set: Set, documentId: string): Promise<void> {
+  if (get().sending || get().planBuild?.status === "building") return;
+  if (!get().project) {
+    set({ error: "Select the project to build in first." });
+    return;
+  }
+  let plan;
+  try {
+    plan = parsePlanFile((await documentsApi.getDocument(documentId)).data);
+  } catch {
+    set({ error: "The plan could not be read from your library." });
+    return;
+  }
+  if (!plan) {
+    set({ error: "That plan cannot be built: its file is not one this version understands. Ask for the plan again." });
+    return;
+  }
+  if (!isBuildable(plan)) {
+    set({ error: "Only a plan for a Frontend project can be built here for now." });
+    return;
+  }
+
+  const names = plan.plan.screens.map((s) => s.name);
+  // A build that stopped goes on after the screens it built, with the problems it stopped on; it never builds one twice.
+  const earlier = get().planBuild;
+  const resuming = earlier && earlier.documentId === documentId && (earlier.status === "failed" || earlier.status === "stopped") ? earlier : null;
+  const built: string[] = resuming ? resuming.built.slice(0, names.length) : [];
+  let carried: string[] = resuming ? get().blockedIssues : [];
+  const show = (patch: Partial<PlanBuildState>) =>
+    set({ planBuild: { status: "building", documentId, total: names.length, built: [...built], current: null, repair: 0, reason: null, ...patch } });
+
+  for (let index = built.length; index < names.length; index += 1) {
+    let issues: string[] = carried;
+    carried = [];
+    for (let repair = 0; ; repair += 1) {
+      if (userStopped) {
+        show({ status: "stopped", current: names[index]! });
+        return;
+      }
+      show({ current: names[index]!, repair });
+      set({ error: null, blockedIssues: [] });
+      await get().send("", undefined, undefined, undefined, buildRequestFor(plan, index, built, issues));
+      if (userStopped) {
+        show({ status: "stopped", current: names[index]! });
+        return;
+      }
+      const { error, blockedIssues } = get();
+      if (!error && blockedIssues.length === 0) break;
+      if (repair >= MAX_REPAIRS) {
+        show({ status: "failed", current: names[index]!, repair, reason: (blockedIssues[0] ?? error ?? "").slice(0, 300) || null });
+        return;
+      }
+      issues = blockedIssues.length > 0 ? blockedIssues : [error ?? "The screen was not built."];
+    }
+    built.push(names[index]!);
+  }
+  show({ status: "done" });
+}

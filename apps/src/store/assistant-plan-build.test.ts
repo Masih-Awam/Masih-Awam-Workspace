@@ -1,0 +1,127 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { BuildRequest } from "@/domain/plan-build";
+
+const getDocument = vi.fn();
+vi.mock("@/adapters/documents-api", () => ({ getDocument: (id: string) => getDocument(id) }));
+const flags = vi.hoisted(() => ({ userStopped: false }));
+vi.mock("./assistant-store-helpers", () => ({
+  get userStopped() {
+    return flags.userStopped;
+  },
+}));
+
+import { runPlanBuild } from "./assistant-plan-build";
+
+const planData = (kind = "frontend", names = ["Home", "Menu", "Order"]) =>
+  JSON.stringify({ version: 1, kind, language: "en", request: "A cafe", plan: { shared: [], screens: names.map((n, i) => ({ id: `s${i}`, name: n })) } });
+
+interface Harness {
+  state: Record<string, unknown>;
+  sent: BuildRequest[];
+  get: () => never;
+  set: (patch: Record<string, unknown>) => void;
+}
+
+/** A store that answers each build request from a script: ok, or the problems the checks found. */
+function harness(script: (request: BuildRequest, call: number) => { issues?: string[]; error?: string; stop?: boolean }): Harness {
+  const h: Harness = {
+    state: { sending: false, project: { id: "p1", name: "Cafe" }, planBuild: null, error: null, blockedIssues: [] },
+    sent: [],
+    get: () => h.state as never,
+    set: (patch) => {
+      h.state = { ...h.state, ...patch };
+    },
+  };
+  h.state.send = (_c: string, _a: unknown, _v: unknown, _at: unknown, build: BuildRequest) => {
+    h.sent.push(build);
+    const r = script(build, h.sent.length);
+    if (r.stop) flags.userStopped = true;
+    h.state = { ...h.state, error: r.error ?? null, blockedIssues: r.issues ?? [] };
+    return Promise.resolve();
+  };
+  return h;
+}
+
+beforeEach(() => {
+  flags.userStopped = false;
+  getDocument.mockReset();
+  getDocument.mockResolvedValue({ data: planData() });
+});
+
+describe("building an approved plan", () => {
+  it("builds every screen in order, handing each the names built before it", async () => {
+    const h = harness(() => ({}));
+    await runPlanBuild(h.get, h.set, "doc1");
+    expect(h.sent.map((r) => r.screen)).toEqual([0, 1, 2]);
+    expect(h.sent.map((r) => r.built ?? [])).toEqual([[], ["Home"], ["Home", "Menu"]]);
+    expect(h.state.planBuild).toMatchObject({ status: "done", total: 3, built: ["Home", "Menu", "Order"] });
+  });
+
+  it("sends a rejected screen back with the problems it had, then goes on when it passes", async () => {
+    const h = harness((r, call) => (call === 2 ? { issues: ["[error] Route /menu is taken"] } : {}));
+    await runPlanBuild(h.get, h.set, "doc1");
+    expect(h.sent.map((r) => [r.screen, r.issues])).toEqual([[0, undefined], [1, undefined], [1, ["[error] Route /menu is taken"]], [2, undefined]]);
+    expect((h.state.planBuild as { status: string }).status).toBe("done");
+  });
+
+  it("stops at the third failure of a screen with the reason, and never asks for the next one", async () => {
+    const h = harness((r) => (r.screen === 1 ? { issues: ["[error] still broken"] } : {}));
+    await runPlanBuild(h.get, h.set, "doc1");
+    expect(h.sent.map((r) => r.screen)).toEqual([0, 1, 1, 1]);
+    expect(h.state.planBuild).toMatchObject({ status: "failed", current: "Menu", built: ["Home"], reason: "[error] still broken" });
+    expect(h.state.blockedIssues).toEqual(["[error] still broken"]);
+  });
+
+  it("repairs a screen the assistant could not write (an error with no problems) the same way", async () => {
+    const h = harness((_r, call) => (call === 1 ? { error: "Screen 1 could not be built" } : {}));
+    await runPlanBuild(h.get, h.set, "doc1");
+    expect(h.sent[1]!.issues).toEqual(["Screen 1 could not be built"]);
+    expect((h.state.planBuild as { status: string }).status).toBe("done");
+  });
+
+  it("stops when the person stops, and goes on from where it was without building a screen twice", async () => {
+    const h = harness((r) => (r.screen === 1 ? { stop: true, issues: ["[error] cut off"] } : {}));
+    await runPlanBuild(h.get, h.set, "doc1");
+    expect(h.state.planBuild).toMatchObject({ status: "stopped", built: ["Home"], current: "Menu" });
+    expect(h.sent.map((r) => r.screen)).toEqual([0, 1]);
+
+    flags.userStopped = false;
+    h.sent.length = 0;
+    h.state.send = (_c: string, _a: unknown, _v: unknown, _at: unknown, build: BuildRequest) => {
+      h.sent.push(build);
+      h.state = { ...h.state, error: null, blockedIssues: [] };
+      return Promise.resolve();
+    };
+    await runPlanBuild(h.get, h.set, "doc1");
+    expect(h.sent.map((r) => [r.screen, r.built, r.issues])).toEqual([[1, ["Home"], ["[error] cut off"]], [2, ["Home", "Menu"], undefined]]);
+    expect((h.state.planBuild as { status: string }).status).toBe("done");
+  });
+
+  it("does nothing while a message is being sent or a build is running, and without a project", async () => {
+    const busy = harness(() => ({}));
+    busy.state.sending = true;
+    await runPlanBuild(busy.get, busy.set, "doc1");
+    const running = harness(() => ({}));
+    running.state.planBuild = { status: "building" };
+    await runPlanBuild(running.get, running.set, "doc1");
+    const none = harness(() => ({}));
+    none.state.project = null;
+    await runPlanBuild(none.get, none.set, "doc1");
+    expect([busy.sent.length, running.sent.length, none.sent.length]).toEqual([0, 0, 0]);
+    expect(none.state.error).toContain("Select the project");
+  });
+
+  it("tells when the plan cannot be read, is not a plan, or is not for a Frontend project", async () => {
+    for (const [data, message] of [[undefined, "cannot be built"], ["{}", "cannot be built"], [planData("fullstack"), "Only a plan for a Frontend project"]] as const) {
+      getDocument.mockResolvedValueOnce({ data });
+      const h = harness(() => ({}));
+      await runPlanBuild(h.get, h.set, "doc1");
+      expect(h.sent).toHaveLength(0);
+      expect(String(h.state.error)).toContain(message);
+    }
+    getDocument.mockRejectedValueOnce(new Error("gone"));
+    const h = harness(() => ({}));
+    await runPlanBuild(h.get, h.set, "doc1");
+    expect(String(h.state.error)).toContain("could not be read from your library");
+  });
+});

@@ -28,6 +28,7 @@ import {
   validateAiModelBeforeApply,
 } from "@/domain/ai-model-guard";
 import { validateProject } from "@/domain/validate";
+import type { BuildRequest, PlanBuildState } from "@/domain/plan-build";
 import { useProjectsStore } from "@/store/projects-store";
 import { createPendingAssetCollector, extractAndUploadModelAssets } from "@/store/assistant-asset-extract";
 
@@ -220,6 +221,12 @@ export interface AssistantState {
   documentsByMessage: Record<string, DocumentSummary[]>;
   /** Reads the documents kept for a conversation, so its messages can offer to open them again (after a reload, too). */
   loadDocuments: (conversationId: string) => Promise<void>;
+  /** The build of an approved plan, screen after screen; null when none was started. */
+  planBuild: PlanBuildState | null;
+  /** Builds the screens of the plan document with this id, in order, checking each before the next. */
+  buildPlan: (documentId: string) => Promise<void>;
+  /** Closes the progress of a build that has ended. */
+  dismissPlanBuild: () => void;
   approvePendingModel: () => Promise<void>;
   rejectPendingModel: () => void;
   loadStatus: () => Promise<void>;
@@ -235,7 +242,7 @@ export interface AssistantState {
   setComposerDraft: (draft: string | null) => void;
   setComposerInput: (input: string) => void;
   sendExternalPrompt: (text: string, opts?: { autoSend?: boolean }) => Promise<void>;
-  send: (content: string, action?: AssistantAction, validationIssues?: string[], attachments?: ChatAttachment[]) => Promise<void>;
+  send: (content: string, action?: AssistantAction, validationIssues?: string[], attachments?: ChatAttachment[], build?: BuildRequest) => Promise<void>;
   retryLastFailed: () => Promise<void>;
   /** Re-runs the stopped turn without the image generator. */
   continueWithoutImages: () => Promise<void>;

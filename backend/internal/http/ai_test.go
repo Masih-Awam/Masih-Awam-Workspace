@@ -750,3 +750,46 @@ func TestMessageToNexusCarriesNoSecretNamedFlowInputs(t *testing.T) {
 		t.Fatalf("the plain input was lost or nothing was redacted:\n%s", sent)
 	}
 }
+
+func TestABuildRequestReachesNexusWithTheProjectAndNoMode(t *testing.T) {
+	e, f := newAIEnvWithLinks(t)
+	e.signedIn()
+	connect(t, e, f, "/projects")
+	seedProject(t, e, "cafe1", "frontend", `{"elements":[{"kind":"screen","name":"Home","route":"/","html":"<h1>Cafe</h1>"}]}`)
+	origin := map[string]string{"Origin": issuer}
+	conv := "11111111-1111-4111-8111-111111111111"
+
+	body := `{"build":{"plan":{"version":1,"kind":"frontend","language":"en","request":"A cafe","plan":{"shared":[],"screens":[]}},"screen":1,"built":["Home"],"issues":["Route / is taken"]},"mode":"chat","project_id":"cafe1","conversation_id":"` + conv + `"}`
+	r := e.apiCall("POST", "/api/v1/ai/messages", body, origin)
+	if b := readBody(r); r.StatusCode != 200 {
+		t.Fatalf("build: %d %s", r.StatusCode, b)
+	}
+	f.mu.Lock()
+	sent := f.lastChat
+	f.mu.Unlock()
+	build, _ := sent["build"].(map[string]any)
+	if build == nil || build["screen"] != float64(1) || build["built"] == nil || build["issues"] == nil {
+		t.Fatalf("nexus should get the build request as sent: %v", sent)
+	}
+	if _, has := sent["mode"]; has {
+		t.Fatalf("a build does not switch the mode: %v", sent)
+	}
+	if sent["snapshot"] == nil {
+		t.Fatalf("the screens built so far go with it: %v", sent)
+	}
+	if _, has := sent["content"]; has {
+		t.Fatalf("a build has no message text: %v", sent)
+	}
+
+	for name, bad := range map[string]string{
+		"not an object":      `{"build":"x","project_id":"cafe1"}`,
+		"no plan":            `{"build":{"screen":0},"project_id":"cafe1"}`,
+		"no screen":          `{"build":{"plan":{}},"project_id":"cafe1"}`,
+		"screen below zero":  `{"build":{"plan":{},"screen":-1},"project_id":"cafe1"}`,
+		"screen out of plan": `{"build":{"plan":{},"screen":14},"project_id":"cafe1"}`,
+	} {
+		if r := e.apiCall("POST", "/api/v1/ai/messages", bad, origin); r.StatusCode != 422 {
+			t.Errorf("%s: %d, want 422", name, r.StatusCode)
+		}
+	}
+}

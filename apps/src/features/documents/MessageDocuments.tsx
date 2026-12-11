@@ -3,6 +3,7 @@ import { FileText } from "lucide-react";
 import { KIND_LABEL } from "@/domain/documents";
 import { useAssistantStore } from "@/store/assistant-store";
 import { DocumentViewer } from "./DocumentViewer";
+import { PlanBuildPanel } from "./PlanBuildPanel";
 
 /** Under an assistant message that announced documents: one button per document, to open it from the chat. */
 export function MessageDocuments({ messageId }: { messageId: string }) {
@@ -27,6 +28,9 @@ export function MessageDocuments({ messageId }: { messageId: string }) {
           </button>
         ))}
       </div>
+      {documents.filter((d) => d.kind === "plan" && d.name === "plan.md").map((d) => (
+        <PlanBuildPanel key={d.id} doc={d} />
+      ))}
       {open && <DocumentViewer summary={open} onClose={() => setOpenId(null)} />}
     </>
   );

@@ -6,6 +6,8 @@ import { flushPendingStages, flushStages, noteStage } from "./assistant-trace-ev
 import { authorizeNextGroup, beginOperation, takeCheckpoint, terminalAllowsApply } from "./assistant-terminal";
 import { create } from "zustand";
 import * as api from "@/adapters/assistant-api";
+import { runPlanBuild } from "./assistant-plan-build";
+import type { BuildRequest } from "@/domain/plan-build";
 import * as documentsApi from "@/adapters/documents-api";
 import { groupByMessage } from "@/domain/documents";
 import {
@@ -106,6 +108,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         // The chat works without them; the library page still lists everything.
       }
     },
+
+    planBuild: null,
+    buildPlan: (documentId) => runPlanBuild(get, set, documentId),
+    dismissPlanBuild: () => set({ planBuild: null }),
 
     approvePendingModel: async () => {
       const pending = get().pendingApproval;
@@ -387,10 +393,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
 
     setMode: (mode) => set({ mode }),
 
-    send: async (content, action, validationIssues, attachments) => {
+    send: async (content, action, validationIssues, attachments, build) => {
       const initialText = content.trim();
       const wireAttachments = attachments?.map(({ name, mimeType, data }) => ({ name, mimeType, data })) ?? [];
-      if ((!initialText && !action && wireAttachments.length === 0) || get().sending) return;
+      if ((!initialText && !action && !build && wireAttachments.length === 0) || get().sending) return;
       if (!get().project) {
         set({ error: "Select a project before sending a message." });
         return;
@@ -405,6 +411,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           content?: string;
           action?: AssistantAction;
           validationIssues?: string[];
+          build?: BuildRequest;
           diagnosticsChecked?: boolean;
           attachments?: { name: string; mimeType: string; data: string }[];
         },
@@ -466,7 +473,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               ...(payload.action === "approve_handoff" ? (() => { const c = takeCheckpoint(); return c ? { continuation_checkpoint: c } : {}; })() : {}),
               ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
               ...(activeId ? { conversation_id: activeId } : {}),
-              ...(payload.action !== "fix_validation" && payload.action !== "approve_handoff" ? { mode } : {}),
+              ...(payload.build ? { build: payload.build } : {}),
+              ...(payload.action !== "fix_validation" && payload.action !== "approve_handoff" && !payload.build ? { mode } : {}),
               ...(project ? { project_id: project.id } : {}),
               ...(refIds.length > 0 ? { reference_project_ids: refIds } : {}),
             },
@@ -649,7 +657,9 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
 
       try {
         await runTurn(
-          action
+          build
+            ? { build }
+            : action
             ? { action, ...(validationIssues ? { validationIssues } : {}) }
             : {
                 ...(initialText ? { content: initialText } : {}),

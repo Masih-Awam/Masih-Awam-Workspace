@@ -493,6 +493,20 @@ func (s *server) aiTrace(c *fiber.Ctx) error {
 	return relay(c, resp)
 }
 
+// validBuildRequest reports whether a build request has the shape of one screen of a plan: a plan object and a screen
+// number within the most screens a plan has. Nexus checks the plan itself; this only keeps what is not a build request
+// from being forwarded as one.
+func validBuildRequest(raw json.RawMessage) bool {
+	var b struct {
+		Plan   map[string]json.RawMessage `json:"plan"`
+		Screen *int                       `json:"screen"`
+	}
+	if err := json.Unmarshal(raw, &b); err != nil || b.Plan == nil || b.Screen == nil {
+		return false
+	}
+	return *b.Screen >= 0 && *b.Screen < 14
+}
+
 // aiMessage sends the person's message to Nexus as the Workspace app and streams the reply (server-sent events)
 // straight through to the browser.
 func (s *server) aiMessage(c *fiber.Ctx) error {
@@ -512,6 +526,8 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		ReferenceProjectIDs []string `json:"reference_project_ids"`
 		Action              string   `json:"action"`
 		ValidationIssues    []string `json:"validation_issues"`
+		// Build asks for one screen of an approved plan (the plan comes from the person's library, never from Nexus).
+		Build json.RawMessage `json:"build"`
 		// ContinuationCheckpoint is the dependency group the Workspace acknowledged; forwarded untouched.
 		ContinuationCheckpoint *struct {
 			PlanID            string   `json:"plan_id"`
@@ -524,7 +540,7 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		} `json:"attachments"`
 	}
 	if err := json.Unmarshal(c.Body(), &in); err != nil ||
-		(strings.TrimSpace(in.Content) == "" && in.Action == "" && len(in.Attachments) == 0) ||
+		(strings.TrimSpace(in.Content) == "" && in.Action == "" && len(in.Build) == 0 && len(in.Attachments) == 0) ||
 		(in.ConversationID != "" && !validConversationID(in.ConversationID)) {
 		return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Write a message first.")
 	}
@@ -543,6 +559,12 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 	}
 	if len(in.ValidationIssues) > 0 {
 		out["validation_issues"] = in.ValidationIssues
+	}
+	if len(in.Build) > 0 {
+		if !validBuildRequest(in.Build) {
+			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "That is not a screen of a plan.")
+		}
+		out["build"] = in.Build
 	}
 	if in.ContinuationCheckpoint != nil {
 		out["continuation_checkpoint"] = in.ContinuationCheckpoint
@@ -583,14 +605,14 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		if in.ConversationID == "" {
 			out["project"] = map[string]string{"id": project.ID, "name": project.Name}
 		}
-		if in.Action != "fix_validation" && in.Action != "approve_handoff" {
+		if in.Action != "fix_validation" && in.Action != "approve_handoff" && len(in.Build) == 0 {
 			if in.ConversationID == "" && in.Mode != "" {
 				out["mode"] = in.Mode
 			} else if in.Mode == modePlanner || in.Mode == modeChat {
 				out["mode"] = in.Mode
 			}
 		}
-	} else if in.Action != "fix_validation" && in.Action != "approve_handoff" && (in.Mode == modePlanner || in.Mode == modeChat || (in.Mode != "" && in.ConversationID == "")) {
+	} else if in.Action != "fix_validation" && in.Action != "approve_handoff" && len(in.Build) == 0 && (in.Mode == modePlanner || in.Mode == modeChat || (in.Mode != "" && in.ConversationID == "")) {
 		out["mode"] = in.Mode
 	}
 	if len(in.ReferenceProjectIDs) > 0 {
