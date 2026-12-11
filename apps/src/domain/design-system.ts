@@ -33,6 +33,52 @@ export const DEFAULT_COLORS: Readonly<Record<string, string>> = {
   warning: "#b45309",
 };
 
+/**
+ * What dark mode is when a Design System sets no dark colors. `success` and `warning` are not here: they keep their light
+ * values in dark mode unless the Design System sets them.
+ */
+export const DEFAULT_DARK_COLORS: Readonly<Record<string, string>> = {
+  background: "#09090b",
+  foreground: "#fafafa",
+  card: "#09090b",
+  "card-foreground": "#fafafa",
+  popover: "#09090b",
+  "popover-foreground": "#fafafa",
+  primary: "#fafafa",
+  "primary-foreground": "#18181b",
+  secondary: "#27272a",
+  "secondary-foreground": "#fafafa",
+  muted: "#27272a",
+  "muted-foreground": "#a1a1aa",
+  accent: "#27272a",
+  "accent-foreground": "#fafafa",
+  destructive: "#7f1d1d",
+  "destructive-foreground": "#fafafa",
+  border: "#27272a",
+  input: "#27272a",
+  ring: "#d4d4d8",
+};
+
+/** The colors a brand color is made of: if the Design System changed them from the neutral ones, dark mode keeps them. */
+const BRAND_COLORS = ["primary", "primary-foreground", "ring"] as const;
+
+/**
+ * The dark colors of a Design System, by name: the neutral dark ones, with a custom brand primary (and its foreground and
+ * ring) carried over from the light colors so dark mode does not turn the brand color back into white, and then what the
+ * Design System sets for dark mode itself. The same rule the generated app's CSS follows.
+ */
+export function darkPalette(tokens: Pick<DesignTokensElement, "colors" | "darkColors">): Record<string, string> {
+  const dark: Record<string, string> = { ...DEFAULT_DARK_COLORS };
+  for (const name of BRAND_COLORS) {
+    const value = tokens.colors[name]?.trim();
+    if (value && value.toLowerCase() !== DEFAULT_COLORS[name]) dark[name] = tokens.colors[name]!;
+  }
+  for (const [name, value] of Object.entries(tokens.darkColors ?? {})) {
+    if (value.trim() !== "") dark[name] = value;
+  }
+  return dark;
+}
+
 export function buildDesignTokens(id: string, name: string): DesignTokensElement {
   return {
     id,
@@ -75,10 +121,11 @@ export function withDesignSystem(project: Project, projects: readonly Project[])
  * The CSS variables a page of the project is drawn with, so that its colors, fonts, corners and widths are the Design
  * System's. They are set on the page itself, so nothing of the studio around it changes.
  */
-export function pageVariables(tokens: DesignTokensElement | undefined): Record<string, string> {
+export function pageVariables(tokens: DesignTokensElement | undefined, mode: "light" | "dark" = "light"): Record<string, string> {
   if (!tokens) return {};
+  const colors = mode === "dark" ? { ...tokens.colors, ...darkPalette(tokens) } : tokens.colors;
   return {
-    ...Object.fromEntries(Object.entries(tokens.colors).map(([name, value]) => [`--${name}`, value])),
+    ...Object.fromEntries(Object.entries(colors).map(([name, value]) => [`--${name}`, value])),
     "--ds-radius": tokens.radius,
     "--ds-font-sans": tokens.fonts.sans,
     "--ds-font-serif": tokens.fonts.serif,

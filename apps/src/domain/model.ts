@@ -436,6 +436,10 @@ export interface DesignTokensElement extends Base {
   radius: string;
   contentWidth: string;
   wideWidth: string;
+  /** Colors for dark mode, by the same names. A name left out keeps the derived dark value. */
+  darkColors?: Record<string, string>;
+  /** Which mode a generated app starts in for a visitor with no saved choice. Light when not set. */
+  defaultMode?: "light" | "dark";
 }
 
 export type UiElement = ScreenElement | BlockElement;

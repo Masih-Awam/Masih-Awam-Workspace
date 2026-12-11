@@ -86,8 +86,8 @@ type IRProject struct {
 	DesignTokens           *IRDesignTokens
 	ClientActions          []IRFlow
 	ClientVariables        []IRParam
-	SessionVariables []IRParam
-	ServiceImports   []IRServiceImport
+	SessionVariables       []IRParam
+	ServiceImports         []IRServiceImport
 	// FontStylesheets are the Google Fonts stylesheets the screens' classes name fonts from.
 	FontStylesheets []string
 	// PrototypeCSS holds a linked prototype stylesheet CSS (`:root`, `[data-theme="dark"]`, `@media`, custom classes).
@@ -136,7 +136,11 @@ type IRUiComponent struct {
 
 // IRDesignTokens holds the theme colors, fonts, and border radius for a project.
 type IRDesignTokens struct {
-	Colors       map[string]string `json:"colors"`
+	Colors map[string]string `json:"colors"`
+	// DarkColors overrides the dark palette by the same color names; a name left out keeps the derived dark value.
+	DarkColors map[string]string `json:"darkColors,omitempty"`
+	// DefaultMode is "dark" when the app starts dark; empty or "light" starts light.
+	DefaultMode  string            `json:"defaultMode,omitempty"`
 	Fonts        map[string]string `json:"fonts"`
 	Radius       string            `json:"radius"`
 	ContentWidth string            `json:"contentWidth"`
