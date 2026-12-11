@@ -5,7 +5,7 @@ import { assetPreviewUrl } from "@/adapters/assets-api";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { AssetElement,  UiElement, Viewport, Widget } from "@/domain/model";
-import { DEFAULT_COLORS, designSystemOf, pageVariables, tokensOf } from "@/domain/design-system";
+import { DEFAULT_COLORS, designSystemOf, pageVariables, startingMode, tokensOf } from "@/domain/design-system";
 import { WIDGET_DEFS,  findWidget,   ownerCodeClasses } from "@/domain/widgets";
 import {   previewScope } from "@/domain/preview";
 import type { Project } from "@/domain/project";
@@ -209,6 +209,11 @@ function SelectionOverlay({
  * What a screen or block looks like, drawn from its widgets with the values everything starts with. Click a widget to
  * select it. A button runs the Client Action it points to, in the Debugger, and a link opens the screen it points to.
  */
+/** Tells the preview page which mode it is drawn in, so its dark variants and colors follow. */
+function applyTheme(doc: Document | null, mode: "light" | "dark"): void {
+  doc?.documentElement.setAttribute("data-theme", mode);
+}
+
 export function WidgetPreview({
   project,
   owner,
@@ -256,6 +261,8 @@ export function WidgetPreview({
 }) {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  // The page is drawn in the Design System's starting mode, as the generated app starts in it.
+  const startMode = useProjectsStore((state) => startingMode(tokensOf(designSystemOf(project, state.projects)) ?? tokensOf(project)));
   const [iframeDoc, setIframeDoc] = useState<Document | null>(null);
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
   const [dropTarget, setDropTarget] = useState<DropIndicator | null>(null);
@@ -343,10 +350,14 @@ export function WidgetPreview({
     if (doc.body) {
       doc.body.className = "bg-background text-foreground antialiased";
     }
-    doc.documentElement.dataset.theme = "light";
+    doc.documentElement.dataset.theme = startMode;
     syncIframeFonts(doc);
     setIframeDoc(doc);
-  }, [syncIframeFonts]);
+  }, [syncIframeFonts, startMode]);
+
+  useEffect(() => {
+    applyTheme(iframeDoc, startMode);
+  }, [iframeDoc, startMode]);
 
   useEffect(() => {
     if (iframeDoc) return;
@@ -444,7 +455,7 @@ export function WidgetPreview({
     }),
     [],
   );
-  const page = useMemo(() => ({ ...fallbackVars, ...pageVariables(tokens) }), [fallbackVars, tokens]);
+  const page = useMemo<Record<string, string>>(() => ({ ...fallbackVars, ...pageVariables(tokens, startMode) }), [fallbackVars, tokens, startMode]);
   const isFrameless = frameless && mode === "preview";
   const canvasContent = (
     <div
@@ -456,7 +467,7 @@ export function WidgetPreview({
           "--ma-content-width": design?.contentWidth ?? "720px",
           "--ma-wide-width": design?.wideWidth ?? "1200px",
           ...page,
-          ...(tokens ? { fontFamily: tokens.fonts.sans, backgroundColor: tokens.colors.background, color: tokens.colors.foreground } : {}),
+          ...(tokens ? { fontFamily: tokens.fonts.sans, backgroundColor: page["--background"], color: page["--foreground"] } : {}),
         } as CSSProperties
       }
       onMouseLeave={() => setHoveredId(null)}
@@ -495,7 +506,7 @@ export function WidgetPreview({
           <WidgetList widgets={owner.widgets} parentId={null} scope={scope} ctx={ctx} depth={0} bare />
         )}
       </div>
-      <div ref={setPortalContainer} data-theme="light" style={page as CSSProperties} />
+      <div ref={setPortalContainer} data-theme={startMode} style={page as CSSProperties} />
     </div>
   );
 

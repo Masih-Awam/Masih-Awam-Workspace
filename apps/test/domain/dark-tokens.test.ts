@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { contrastChecks, contrastRatio } from "../../src/domain/contrast";
-import { buildDesignTokens, DEFAULT_DARK_COLORS, darkPalette, pageVariables } from "../../src/domain/design-system";
+import { buildDesignTokens, DEFAULT_DARK_COLORS, darkPalette, pageVariables, startingMode } from "../../src/domain/design-system";
 
 const tokens = (colors: Record<string, string> = {}, darkColors?: Record<string, string>) => ({
   ...buildDesignTokens("t", "Tokens"),
@@ -100,5 +100,14 @@ describe("contrast", () => {
     expect(checks.find((c) => c.label === "Focus ring against background")?.required).toBe(3);
     const bad = contrastChecks({ ...tokens().colors, foreground: "red" });
     expect(bad.find((c) => c.label === "Text on background")).toMatchObject({ ratio: null, pass: false });
+  });
+});
+
+describe("startingMode", () => {
+  it("is dark only when the Design System says so", () => {
+    expect(startingMode({ defaultMode: "dark" })).toBe("dark");
+    expect(startingMode({ defaultMode: "light" })).toBe("light");
+    expect(startingMode({})).toBe("light");
+    expect(startingMode(undefined)).toBe("light");
   });
 });
