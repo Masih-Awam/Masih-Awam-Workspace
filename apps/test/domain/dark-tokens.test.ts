@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { contrastChecks, contrastRatio } from "../../src/domain/contrast";
 import { buildDesignTokens, DEFAULT_DARK_COLORS, darkPalette, pageVariables } from "../../src/domain/design-system";
@@ -6,6 +8,18 @@ const tokens = (colors: Record<string, string> = {}, darkColors?: Record<string,
   ...buildDesignTokens("t", "Tokens"),
   colors: { ...buildDesignTokens("t", "Tokens").colors, ...colors },
   ...(darkColors ? { darkColors } : {}),
+});
+
+describe("darkPalette against the cases the generated app is tested with", () => {
+  const cases = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../backend/internal/codegen/testdata/dark-palette-cases.json"), "utf8")) as {
+    name: string;
+    colors: Record<string, string>;
+    darkColors: Record<string, string>;
+    dark: Record<string, string>;
+  }[];
+  it.each(cases.map((c) => [c.name, c] as const))("%s", (_name, c) => {
+    expect(darkPalette(tokens(c.colors, c.darkColors))).toEqual(c.dark);
+  });
 });
 
 describe("darkPalette", () => {

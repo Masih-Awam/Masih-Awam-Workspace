@@ -1,0 +1,50 @@
+[
+  {
+    "name": "no custom colors: the neutral dark palette",
+    "colors": {},
+    "darkColors": {},
+    "dark": {
+      "background": "#09090b", "foreground": "#fafafa", "card": "#09090b", "card-foreground": "#fafafa",
+      "popover": "#09090b", "popover-foreground": "#fafafa", "primary": "#fafafa", "primary-foreground": "#18181b",
+      "secondary": "#27272a", "secondary-foreground": "#fafafa", "muted": "#27272a", "muted-foreground": "#a1a1aa",
+      "accent": "#27272a", "accent-foreground": "#fafafa", "destructive": "#7f1d1d", "destructive-foreground": "#fafafa",
+      "border": "#27272a", "input": "#27272a", "ring": "#d4d4d8"
+    }
+  },
+  {
+    "name": "a custom brand primary, foreground and ring are kept",
+    "colors": {"primary": "#0f766e", "primary-foreground": "#ffffff", "ring": "#0f766e", "background": "#fffaf0"},
+    "darkColors": {},
+    "dark": {
+      "background": "#09090b", "foreground": "#fafafa", "card": "#09090b", "card-foreground": "#fafafa",
+      "popover": "#09090b", "popover-foreground": "#fafafa", "primary": "#0f766e", "primary-foreground": "#ffffff",
+      "secondary": "#27272a", "secondary-foreground": "#fafafa", "muted": "#27272a", "muted-foreground": "#a1a1aa",
+      "accent": "#27272a", "accent-foreground": "#fafafa", "destructive": "#7f1d1d", "destructive-foreground": "#fafafa",
+      "border": "#27272a", "input": "#27272a", "ring": "#0f766e"
+    }
+  },
+  {
+    "name": "the neutral primary in another case is not a brand color",
+    "colors": {"primary": "#18181B"},
+    "darkColors": {},
+    "dark": {
+      "background": "#09090b", "foreground": "#fafafa", "card": "#09090b", "card-foreground": "#fafafa",
+      "popover": "#09090b", "popover-foreground": "#fafafa", "primary": "#fafafa", "primary-foreground": "#18181b",
+      "secondary": "#27272a", "secondary-foreground": "#fafafa", "muted": "#27272a", "muted-foreground": "#a1a1aa",
+      "accent": "#27272a", "accent-foreground": "#fafafa", "destructive": "#7f1d1d", "destructive-foreground": "#fafafa",
+      "border": "#27272a", "input": "#27272a", "ring": "#d4d4d8"
+    }
+  },
+  {
+    "name": "dark colors win, blank ones and names that are not colors are ignored, success and warning can be set",
+    "colors": {"primary": "#0f766e"},
+    "darkColors": {"primary": "#5eead4", "background": "#1c1917", "foreground": "  ", "success": "#4ade80", "not-a-color": "#123456"},
+    "dark": {
+      "background": "#1c1917", "foreground": "#fafafa", "card": "#09090b", "card-foreground": "#fafafa",
+      "popover": "#09090b", "popover-foreground": "#fafafa", "primary": "#5eead4", "primary-foreground": "#18181b",
+      "secondary": "#27272a", "secondary-foreground": "#fafafa", "muted": "#27272a", "muted-foreground": "#a1a1aa",
+      "accent": "#27272a", "accent-foreground": "#fafafa", "destructive": "#7f1d1d", "destructive-foreground": "#fafafa",
+      "border": "#27272a", "input": "#27272a", "ring": "#d4d4d8", "success": "#4ade80"
+    }
+  }
+]

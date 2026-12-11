@@ -73,8 +73,10 @@ export function darkPalette(tokens: Pick<DesignTokensElement, "colors" | "darkCo
     const value = tokens.colors[name]?.trim();
     if (value && value.toLowerCase() !== DEFAULT_COLORS[name]) dark[name] = tokens.colors[name]!;
   }
-  for (const [name, value] of Object.entries(tokens.darkColors ?? {})) {
-    if (value.trim() !== "") dark[name] = value;
+  // Only the colors a class can name, like the generated app's CSS.
+  for (const name of STUDIO_COLORS) {
+    const value = tokens.darkColors?.[name];
+    if (value !== undefined && value.trim() !== "") dark[name] = value;
   }
   return dark;
 }
