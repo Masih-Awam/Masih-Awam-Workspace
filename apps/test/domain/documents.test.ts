@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { documentKindOf, downloadName, groupByMessage, pairDeliveredFiles, type DeliveredFile } from "../../src/domain/documents";
+import { documentKindOf, downloadName, groupByMessage, KIND_NOTICE, pairDeliveredFiles, type DeliveredFile } from "../../src/domain/documents";
 
 const md = (name: string, content = "# Title\n\ntext"): DeliveredFile => ({ name, mimeType: "text/markdown", content });
 const json = (name: string, content = '{"version":2}'): DeliveredFile => ({ name, mimeType: "application/json", content });
@@ -71,5 +71,14 @@ describe("download names and grouping", () => {
     ]);
     expect(Object.keys(grouped).sort()).toEqual(["m1", "m2"]);
     expect(grouped.m1!.map((d) => d.id)).toEqual(["1", "3"]);
+  });
+});
+
+describe("what the person is told when they open a document", () => {
+  it("says a plan is theirs to check, not that it came from web sources", () => {
+    expect(KIND_NOTICE.research).toContain("web sources");
+    expect(KIND_NOTICE.plan).not.toContain("web sources");
+    expect(KIND_NOTICE.plan).toContain("before anything is built");
+    for (const kind of ["research", "plan"] as const) expect(KIND_NOTICE[kind]).toContain("Kept on this machine");
   });
 });

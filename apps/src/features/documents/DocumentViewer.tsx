@@ -4,7 +4,7 @@ import { getDocument } from "@/adapters/documents-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { KIND_LABEL, type DocumentSummary, type LibraryDocument } from "@/domain/documents";
+import { KIND_LABEL, KIND_NOTICE, type DocumentSummary, type LibraryDocument } from "@/domain/documents";
 import { MarkdownText } from "@/features/assistant/MarkdownText";
 import { downloadDocument } from "./download";
 
@@ -39,7 +39,7 @@ export function DocumentViewer({ summary, onClose }: { summary: DocumentSummary;
             <span className="text-xs text-muted-foreground">{new Date(summary.updated_at).toLocaleString()}</span>
           </div>
           <DialogTitle>{summary.title}</DialogTitle>
-          <DialogDescription>Kept on this machine. It was written by the assistant from web sources, so check what matters.</DialogDescription>
+          <DialogDescription>{KIND_NOTICE[summary.kind]}</DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto rounded-md border bg-card p-4">
           {doc ? (

@@ -200,3 +200,28 @@ func TestTheLibraryIsFullAfterTwoHundredDocuments(t *testing.T) {
 		t.Fatalf("replace when full: %d %v", st, resp)
 	}
 }
+
+// A plan the assistant delivers is a document of its own kind, with its structured plan kept beside it.
+func TestAPlanIsSavedAndListedAsAPlan(t *testing.T) {
+	e := newEnv(t, httpapi.Options{})
+	e.signedIn()
+	if r := e.apiCall("POST", "/api/v1/projects", documentProject, map[string]string{"Origin": issuer}); r.StatusCode != 201 {
+		t.Fatalf("create project: %d", r.StatusCode)
+	}
+	body := `{"kind":"plan","name":"plan.md","mime_type":"text/markdown","content":"# Implementation plan: Shop\n\n**Screen 1 of 1: Catalog**","data":"{\"version\":1,\"plan\":{\"screens\":[]}}","conversation_id":"conv-1","message_id":"msg-1","project_id":"fe-docs"}`
+	st, saved, raw := docCall(e, "PUT", "/api/v1/documents", body)
+	if st != 200 || saved["kind"] != "plan" || saved["title"] != "Implementation plan: Shop" || saved["name"] != "plan.md" {
+		t.Fatalf("save a plan: %d %s", st, raw)
+	}
+	id, _ := saved["id"].(string)
+	if st, list, raw := docCall(e, "GET", "/api/v1/documents?kind=plan", ""); st != 200 || !strings.Contains(raw, id) || strings.Contains(raw, "Screen 1 of 1") {
+		t.Fatalf("list plans: %d %v %s", st, list, raw)
+	}
+	if st, _, raw := docCall(e, "GET", "/api/v1/documents?kind=research", ""); st != 200 || strings.Contains(raw, id) {
+		t.Fatalf("a plan listed as research: %d %s", st, raw)
+	}
+	st, full, raw := docCall(e, "GET", "/api/v1/documents/"+id, "")
+	if st != 200 || !strings.Contains(raw, "Screen 1 of 1: Catalog") || full["data"] == nil || !strings.Contains(raw, `\"version\":1`) {
+		t.Fatalf("read a plan with its data: %d %s", st, raw)
+	}
+}

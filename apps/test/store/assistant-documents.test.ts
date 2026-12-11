@@ -95,4 +95,37 @@ describe("the document sink", () => {
     await broken.sink.save("m1");
     expect(broken.failures[0]).toMatch(/could not be saved to your library/);
   });
+
+  it("saves a delivered plan as a plan document, with its structured data, for the message that announced it", async () => {
+    const { sink, remembered, failures } = setup();
+    sink.add(file("plan.md", "text/markdown", "# Implementation plan: Shop\n\n**Screen 1 of 2: Catalog**"));
+    sink.add(file("plan.json", "application/json", '{"version":1,"plan":{"screens":[]}}'));
+    await sink.save("msg-10");
+    expect(saveDocument).toHaveBeenCalledTimes(1);
+    expect(saveDocument).toHaveBeenCalledWith({
+      kind: "plan",
+      name: "plan.md",
+      content: "# Implementation plan: Shop\n\n**Screen 1 of 2: Catalog**",
+      data: '{"version":1,"plan":{"screens":[]}}',
+      mime_type: "text/markdown",
+      conversation_id: "conv-1",
+      message_id: "msg-10",
+      project_id: "proj-1",
+    });
+    expect(failures).toEqual([]);
+    expect(remembered).toHaveLength(1);
+    expect(remembered[0]![0]).toBe("msg-10");
+  });
+
+  it("names a plan, not research, when a plan could not be saved", async () => {
+    const { sink, failures } = setup();
+    saveDocument.mockRejectedValueOnce(new DocumentApiError(409, "library_full", "full"));
+    sink.add(file("plan.md", "text/markdown", "# Plan"));
+    await sink.save("msg-11");
+    expect(failures).toEqual(["The plan could not be saved: your library is full. Delete a document from the library and ask again."]);
+    saveDocument.mockRejectedValueOnce(new Error("offline"));
+    sink.add(file("research.md", "text/markdown", "# Research"));
+    await sink.save("msg-12");
+    expect(failures[1]).toBe("The research could not be saved to your library. It is gone from this chat, so ask again.");
+  });
 });

@@ -78,6 +78,12 @@ export function pairDeliveredFiles(files: readonly DeliveredFile[]): DeliveredDo
 
 export const KIND_LABEL: Record<DocumentKind, string> = { research: "Research", plan: "Plan" };
 
+/** What the person is told about a document they open: where it is kept and why to read it with care. */
+export const KIND_NOTICE: Record<DocumentKind, string> = {
+  research: "Kept on this machine. It was written by the assistant from web sources, so check what matters.",
+  plan: "Kept on this machine. The assistant wrote this plan from your answers, so check that it is what you want before anything is built.",
+};
+
 /**
  * A file name safe to download a document as: the title in lowercase letters, digits and hyphens, then `.md`. A title
  * with nothing usable in it falls back to the kind.

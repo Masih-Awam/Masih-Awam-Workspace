@@ -11,10 +11,11 @@ interface Sink {
   fail: (message: string) => void;
 }
 
-const saveFailure = (error: unknown): string =>
+/** What the person is told when a delivered document could not be kept; `what` is the kind ("research", "plan") or "document". */
+const saveFailure = (error: unknown, what: string): string =>
   error instanceof documentsApi.DocumentApiError && error.code === "library_full"
-    ? "The research could not be saved: your library is full. Delete a document from the library and ask again."
-    : "The research could not be saved to your library. It is gone from this chat, so ask again.";
+    ? `The ${what} could not be saved: your library is full. Delete a document from the library and ask again.`
+    : `The ${what} could not be saved to your library. It is gone from this chat, so ask again.`;
 
 /**
  * Collects the files the assistant delivers during one turn and, when the turn ends, keeps them in the person's own
@@ -49,7 +50,7 @@ export function documentSink(sink: Sink) {
           );
         }
       } catch (error) {
-        sink.fail(saveFailure(error));
+        sink.fail(saveFailure(error, documents.every((d) => d.kind === documents[0]!.kind) ? documents[0]!.kind : "document"));
       }
       if (saved.length > 0 && messageId) sink.remember(messageId, saved);
     },
