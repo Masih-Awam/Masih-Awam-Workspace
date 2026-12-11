@@ -257,7 +257,7 @@ func openapiPathsCore() map[string]any {
 		"post": oaMap{
 			"tags":        []string{"Projects"},
 			"summary":     "Upload a project asset",
-			"description": "Images, fonts, PDF, text, CSS and JSON files are limited to 15 MiB. A video (MP4, WebM) or a 3D model (GLB, glTF) is limited to 64 MiB. The content is checked against the type it claims.",
+			"description": "For a file of up to about 15 MiB sent in one request; a larger one, and every video or 3D model, goes through the resumable upload (`/assets/uploads`). Images, fonts, PDF, text, CSS and JSON files are limited to 15 MiB. A video (MP4, WebM) or a 3D model (GLB, glTF) is limited to 50 MiB. The content is checked against the type it claims.",
 			"security":    sec,
 			"parameters":  []oaMap{projParam},
 			"requestBody": oaMap{
@@ -265,6 +265,68 @@ func openapiPathsCore() map[string]any {
 				"content":  oaMap{"multipart/form-data": oaMap{"schema": oaMap{"type": "object", "required": []string{"file"}, "properties": oaMap{"file": oaMap{"type": "string", "format": "binary"}}}}},
 			},
 			"responses": oaMap{"201": oaMap{"description": "Uploaded asset.", "content": oaJSON(oaRef("AssetUploadResult"))}, "400": oaProblem("Invalid file."), "413": oaProblem("The file is over the limit for its type."), "415": oaProblem("Unsupported asset file type.")},
+		},
+	}
+	uploadParam := oaPathParam("id", "Upload ID, from the answer that started it.")
+	offsetHeader := oaMap{"description": "How many bytes of the file the server has.", "schema": oaMap{"type": "integer", "format": "int64"}}
+	p["/api/v1/projects/{project}/assets/uploads"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Projects"},
+			"summary":     "Start a resumable asset upload",
+			"description": "A file that does not fit one short request (a video is up to 50 MiB) is sent in pieces: this starts the upload and names the size of a piece. The limits are those of a single upload (15 MiB, and 50 MiB for a video or a 3D model); at most four uploads of a project are open at once, and an unfinished one is forgotten after a day.",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{
+				"required": true,
+				"content": oaJSON(oaMap{"type": "object", "required": []string{"fileName", "size"}, "properties": oaMap{
+					"fileName": oaMap{"type": "string"},
+					"mimeType": oaMap{"type": "string"},
+					"size":     oaMap{"type": "integer", "format": "int64", "description": "The size of the whole file in bytes."},
+				}}),
+			},
+			"responses": oaMap{
+				"201": oaMap{"description": "Upload started.", "content": oaJSON(oaMap{"type": "object", "properties": oaMap{
+					"id":        oaMap{"type": "string"},
+					"offset":    oaMap{"type": "integer"},
+					"size":      oaMap{"type": "integer"},
+					"chunkSize": oaMap{"type": "integer", "description": "The most bytes a piece may have."},
+					"expiresAt": oaMap{"type": "string", "format": "date-time"},
+				}})},
+				"400": oaProblem("Invalid request."), "413": oaProblem("The file is over the limit for its type."),
+				"415": oaProblem("Unsupported asset file type."), "429": oaProblemRetry("Too many uploads are open."),
+			},
+		},
+	}
+	p["/api/v1/projects/{project}/assets/uploads/{id}"] = oaMap{
+		"head": oaMap{
+			"tags":        []string{"Projects"},
+			"summary":     "Where a resumable upload stands",
+			"description": "Answers with `Upload-Offset`, the bytes the server has, which is where a client continues after an interruption.",
+			"security":    sec,
+			"parameters":  []oaMap{projParam, uploadParam},
+			"responses":   oaMap{"204": oaMap{"description": "Known upload.", "headers": oaMap{"Upload-Offset": offsetHeader, "Upload-Length": offsetHeader}}, "404": oaProblem("Upload not found or expired.")},
+		},
+		"patch": oaMap{
+			"tags":        []string{"Projects"},
+			"summary":     "Send one piece of a resumable upload",
+			"description": "`Content-Type: application/offset+octet-stream` and `Upload-Offset` (where this piece starts, which must be where the server left off). A piece at another offset is refused with 409 and the offset the server has, so a retry never writes a piece twice. The first piece decides what the file is, as a single upload does. The piece that completes the file stores it and answers 201 with the same body as a single upload.",
+			"security":    sec,
+			"parameters":  []oaMap{projParam, uploadParam},
+			"requestBody": oaMap{"required": true, "content": oaMap{"application/offset+octet-stream": oaMap{"schema": oaMap{"type": "string", "format": "binary"}}}},
+			"responses": oaMap{
+				"201": oaMap{"description": "The file is complete and stored.", "content": oaJSON(oaRef("AssetUploadResult"))},
+				"204": oaMap{"description": "Piece taken.", "headers": oaMap{"Upload-Offset": offsetHeader}},
+				"400": oaProblem("Invalid piece."), "404": oaProblem("Upload not found or expired."),
+				"409": oaProblem("The piece does not start where the server left off."),
+				"413": oaProblem("The piece, or the file, is too large."), "415": oaProblem("Unsupported asset file type."),
+			},
+		},
+		"delete": oaMap{
+			"tags":       []string{"Projects"},
+			"summary":    "Cancel a resumable upload",
+			"security":   sec,
+			"parameters": []oaMap{projParam, uploadParam},
+			"responses":  oaMap{"204": oaMap{"description": "Forgotten."}},
 		},
 	}
 	fileParam := oaPathParam("file", "Asset filename.")

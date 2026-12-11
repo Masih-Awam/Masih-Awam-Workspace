@@ -37,9 +37,21 @@ func isProjectDocumentPath(p string) bool {
 	return ok && rest != "" && !strings.Contains(rest, "/")
 }
 
+// maxUnreadBody is the largest body that is read just to be refused (see limitBody).
+const maxUnreadBody = 1 << 20
+
 func limitBody(limit int) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		if !isProjectDocumentPath(c.Path()) && !isProjectAssetPath(c.Path()) && c.Path() != "/api/v1/ai/messages" && c.Path() != documentsPath && len(c.Body()) > limit {
+		if isProjectDocumentPath(c.Path()) || isProjectAssetPath(c.Path()) || c.Path() == "/api/v1/ai/messages" || c.Path() == documentsPath {
+			return c.Next()
+		}
+		// A body announced as large is refused before it is read: reading it to measure it would hold all of it in memory,
+		// up to the server's body limit, for a request that is refused anyway. A modest one is read and measured as before,
+		// which also takes it off the connection.
+		if c.Request().Header.ContentLength() > maxUnreadBody {
+			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "request too large")
+		}
+		if len(c.Body()) > limit {
 			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "request too large")
 		}
 		return c.Next()

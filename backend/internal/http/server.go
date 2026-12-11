@@ -83,6 +83,8 @@ type server struct {
 	// publishLocks serializes concurrent 1-Click Publish / migration runs per project.
 	publishMu    sync.Mutex
 	publishLocks map[string]*sync.Mutex
+	// uploadLocks serializes the pieces of one chunked asset upload (see assets_uploads.go), keyed by upload id.
+	uploadLocks sync.Map
 	// revisionMu serializes a project save with the staging of a candidate against that project, so a candidate is
 	// bound to the revision it was checked against and a save cannot slip between the check and the write.
 	revisionMu    sync.Mutex
@@ -157,8 +159,9 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		DisableStartupMessage: true,
 		ServerHeader:          "",
 		Immutable:             true,
-		// A video or a 3D model (maxMediaUploadBytes) plus the multipart envelope; the body is streamed, not held in memory.
-		BodyLimit:         maxMediaUploadBytes + 1<<20,
+		// Room for one single upload (maxAssetUploadBytes) and its multipart envelope. A video travels in pieces of
+		// uploadChunkBytes, so no request needs more; a larger body is refused before it is read.
+		BodyLimit:         maxAssetUploadBytes + 1<<20,
 		StreamRequestBody: true,
 		// The upload handler reads the multipart body as a stream and writes the file itself. Left on, the server first
 		// parses the whole form and spills what does not fit in memory to /tmp, which in the container is a 16 MB tmpfs:
@@ -222,6 +225,11 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Put("/projects/:project", s.sameOriginJSON, projectLimit, s.saveProject)
 	v1.Delete("/projects/:project", s.sameOriginJSON, projectLimit, s.deleteProject)
 	v1.Post("/projects/:project/assets", s.sameOriginMultipart, projectLimit, s.uploadProjectAsset)
+	// Chunked, resumable upload for what does not fit in one short request (a video is up to 50 MiB).
+	v1.Post("/projects/:project/assets/uploads", s.sameOriginJSON, projectLimit, s.createAssetUpload)
+	v1.Head("/projects/:project/assets/uploads/:id", s.headAssetUpload)
+	v1.Patch("/projects/:project/assets/uploads/:id", s.sameOriginMultipart, s.patchAssetUpload)
+	v1.Delete("/projects/:project/assets/uploads/:id", s.sameOriginMultipart, s.deleteAssetUpload)
 	v1.Get("/projects/:project/assets/:file", s.getProjectAsset)
 	v1.Delete("/projects/:project/assets/:file", s.sameOriginMultipart, projectLimit, s.deleteProjectAsset)
 	v1.Get("/projects/:project/migrations", s.listMigrations)

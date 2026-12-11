@@ -148,10 +148,10 @@ func TestProjectAssetsLimitsDifferForVideoAndImages(t *testing.T) {
 		t.Errorf("a 16 MiB video: got %d %s, want 201", resp.StatusCode, readBody(resp))
 	}
 
-	// A video over 64 MiB is refused, naming its limit.
-	resp = m.upload("proj-media-size", "huge.mp4", "video/mp4", mp4Bytes(65<<20))
-	if resp.StatusCode != 413 || !strings.Contains(readBody(resp), "64 MiB") {
-		t.Errorf("a 65 MiB video: got %d, want 413 naming 64 MiB", resp.StatusCode)
+	// A video over 50 MiB is refused, naming its limit.
+	resp = m.upload("proj-media-size", "huge.mp4", "video/mp4", mp4Bytes(51<<20))
+	if resp.StatusCode != 413 || !strings.Contains(readBody(resp), "50 MiB") {
+		t.Errorf("a 51 MiB video: got %d, want 413 naming 50 MiB", resp.StatusCode)
 	}
 }
 

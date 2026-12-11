@@ -23,26 +23,113 @@ async function sizeLimitMessage(response: Response): Promise<string> {
   return "Asset file exceeds the upload limit.";
 }
 
+/** At or under this size a file goes in one request; above it, in pieces (see `uploadInPieces`). */
+const SINGLE_REQUEST_MAX = 2 * 1024 * 1024;
+const PIECE_ATTEMPTS = 4;
+
+type UploadOptions = {
+  /** Called with a number from 0 to 1 as the file goes up. */
+  onProgress?: (done: number) => void;
+  /** The wait before a piece is sent again, in ms. Tests pass 0. */
+  retryDelayMs?: (attempt: number) => number;
+};
+
+const defaultRetryDelay = (attempt: number) => 400 * 3 ** attempt;
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function problemMessage(response: Response, fallback: string): Promise<string> {
+  if (response.status === 413) return sizeLimitMessage(response);
+  if (response.status === 415) return "Unsupported asset file type.";
+  if (response.status === 401) return "Your session has expired. Sign in again and retry.";
+  if (response.status === 429) return "Too many uploads are open. Wait a moment and try again.";
+  return fallback;
+}
+
+async function uploadInOneRequest(projectId: string, file: Blob, fileName: string | undefined): Promise<UploadAssetResult> {
+  const form = new FormData();
+  form.append("file", file, fileName ?? (file instanceof File ? file.name : "asset"));
+  const response = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets`, { method: "POST", body: form });
+  if (!response.ok) return { ok: false, message: await problemMessage(response, `Upload failed (${response.status}).`) };
+  return { ok: true, asset: (await response.json()) as UploadedAssetMeta };
+}
+
+/**
+ * Sends a file in pieces the server names the size of, each its own short request, so a slow connection never runs into
+ * the server's read timeout and an interrupted upload continues where it stopped instead of starting over. A piece that
+ * fails is sent again (a few times, waiting longer each time); a piece the server already has, or one that skipped ahead, is
+ * answered with where the server is, and the upload continues from there.
+ */
+async function uploadInPieces(projectId: string, file: Blob, fileName: string, options: UploadOptions): Promise<UploadAssetResult> {
+  const base = `/api/v1/projects/${encodeURIComponent(projectId)}/assets/uploads`;
+  const wait = options.retryDelayMs ?? defaultRetryDelay;
+  const created = await fetch(base, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ fileName, mimeType: file.type, size: file.size }),
+  });
+  if (!created.ok) return { ok: false, message: await problemMessage(created, `Upload failed (${created.status}).`) };
+  const session = (await created.json()) as { id: string; chunkSize: number };
+  const url = `${base}/${session.id}`;
+  const cancel = () => void fetch(url, { method: "DELETE" }).catch(() => undefined);
+
+  let offset = 0;
+  let attempt = 0;
+  options.onProgress?.(0);
+  while (offset < file.size) {
+    const end = Math.min(offset + session.chunkSize, file.size);
+    // A dropped connection is no answer at all: ask the server where it is, then go on.
+    const response = await fetch(url, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/offset+octet-stream", "Upload-Offset": String(offset) },
+      body: file.slice(offset, end),
+    }).catch(() => null);
+
+    if (response && (response.status === 204 || response.status === 201)) {
+      attempt = 0;
+      offset = Number(response.headers.get("Upload-Offset") ?? end);
+      options.onProgress?.(Math.min(offset / file.size, 1));
+      if (response.status === 201) return { ok: true, asset: (await response.json()) as UploadedAssetMeta };
+      continue;
+    }
+    if (response && response.status === 409) {
+      // The server has a different amount than we thought (an answer was lost): continue from what it has.
+      offset = Number(response.headers.get("Upload-Offset") ?? offset);
+      options.onProgress?.(Math.min(offset / file.size, 1));
+      continue;
+    }
+    const retryable = response === null || response.status === 408 || response.status >= 500;
+    if (!retryable) {
+      cancel();
+      return { ok: false, message: await problemMessage(response!, `Upload failed (${response!.status}).`) };
+    }
+    attempt += 1;
+    if (attempt >= PIECE_ATTEMPTS) {
+      return { ok: false, message: `The upload was interrupted at ${Math.round((offset / file.size) * 100)}%. Check the connection and try again.` };
+    }
+    await sleep(wait(attempt));
+    // Where did the server get to? A piece may have arrived although its answer did not.
+    try {
+      const head = await fetch(url, { method: "HEAD" });
+      if (head.ok) offset = Number(head.headers.get("Upload-Offset") ?? offset);
+    } catch {
+      // Still offline: the next attempt will say so.
+    }
+  }
+  return { ok: false, message: "The upload ended without a result. Try again." };
+}
+
+/**
+ * Uploads a project asset. A small file goes in one request; a larger one (a video is up to 50 MB) goes in resumable pieces.
+ */
 export async function uploadProjectAsset(
   projectId: string,
   file: Blob,
   fileName?: string,
+  options: UploadOptions = {},
 ): Promise<UploadAssetResult> {
   try {
-    const form = new FormData();
-    form.append("file", file, fileName ?? (file instanceof File ? file.name : "asset"));
-    const response = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets`, {
-      method: "POST",
-      body: form,
-    });
-    if (!response.ok) {
-      if (response.status === 413) return { ok: false, message: await sizeLimitMessage(response) };
-      if (response.status === 415) return { ok: false, message: "Unsupported asset file type." };
-      if (response.status === 401) return { ok: false, message: "Your session has expired. Sign in again and retry." };
-      return { ok: false, message: `Upload failed (${response.status}).` };
-    }
-    const asset = (await response.json()) as UploadedAssetMeta;
-    return { ok: true, asset };
+    if (file.size <= SINGLE_REQUEST_MAX) return await uploadInOneRequest(projectId, file, fileName);
+    return await uploadInPieces(projectId, file, fileName ?? (file instanceof File ? file.name : "asset"), options);
   } catch {
     return { ok: false, message: "Cannot reach the backend to upload the asset." };
   }

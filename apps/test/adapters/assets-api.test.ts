@@ -31,3 +31,126 @@ describe("uploading an asset", () => {
     expect(await uploadProjectAsset("p-1", new Blob(["x"]), "a.avi")).toEqual({ ok: false, message: "Unsupported asset file type." });
   });
 });
+
+// A file over 2 MB goes in pieces. The fake server below keeps what it was sent, as the real one does.
+const MB = 1024 * 1024;
+const CHUNK = 2 * MB;
+
+type Hooks = {
+  /** Answer a piece with this status instead of taking it (once per entry). */
+  failures?: Array<"drop" | 500 | 409 | 415>;
+  /** Lose the answer of a piece the server did take. */
+  loseAnswerOf?: number;
+};
+
+function fakeServer(size: number, hooks: Hooks = {}) {
+  const calls: string[] = [];
+  let have = 0;
+  const failures = [...(hooks.failures ?? [])];
+  let lost = false;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    calls.push(`${method} ${url.split("/assets")[1] ?? url}`);
+    if (method === "POST") {
+      return new Response(JSON.stringify({ id: "up-1", offset: 0, size, chunkSize: CHUNK }), { status: 201, headers: { "Content-Type": "application/json" } });
+    }
+    if (method === "HEAD") return new Response(null, { status: 204, headers: { "Upload-Offset": String(have) } });
+    if (method === "DELETE") return new Response(null, { status: 204 });
+    // PATCH
+    const offset = Number((init?.headers as Record<string, string>)["Upload-Offset"]);
+    const failure = failures.shift();
+    if (failure === "drop") throw new TypeError("network down");
+    if (failure === 500) return new Response("boom", { status: 500 });
+    if (failure === 415) return new Response(JSON.stringify({ message: "Unsupported asset file type." }), { status: 415 });
+    if (offset !== have) return new Response(null, { status: 409, headers: { "Upload-Offset": String(have) } });
+    const length = (init?.body as Blob).size;
+    have += length;
+    if (hooks.loseAnswerOf === offset && !lost) {
+      lost = true;
+      throw new TypeError("the answer was lost");
+    }
+    if (have >= size) {
+      return new Response(JSON.stringify({ storageKey: "u-v.mp4", fileName: "v.mp4", mimeType: "video/mp4", size, url: "/api/v1/projects/p-1/assets/u-v.mp4" }), {
+        status: 201,
+        headers: { "Content-Type": "application/json", "Upload-Offset": String(have) },
+      });
+    }
+    return new Response(null, { status: 204, headers: { "Upload-Offset": String(have) } });
+  });
+  return { fetchMock, calls, received: () => have };
+}
+
+const video = (bytes: number) => new File([new Uint8Array(bytes)], "v.mp4", { type: "video/mp4" });
+const fast = { retryDelayMs: () => 0 };
+
+describe("uploading a larger file in pieces", () => {
+  it("sends a file over 2 MB in pieces of the size the server names, and reports progress", async () => {
+    const server = fakeServer(5 * MB);
+    vi.stubGlobal("fetch", server.fetchMock);
+    const progress: number[] = [];
+    const result = await uploadProjectAsset("p-1", video(5 * MB), "v.mp4", { ...fast, onProgress: (p) => progress.push(p) });
+    expect(result).toMatchObject({ ok: true, asset: { storageKey: "u-v.mp4", mimeType: "video/mp4" } });
+    expect(server.received()).toBe(5 * MB);
+    expect(server.calls.filter((c) => c.startsWith("PATCH"))).toHaveLength(3);
+    expect(progress[0]).toBe(0);
+    expect(progress.at(-1)).toBe(1);
+    expect([...progress]).toEqual([...progress].sort((a, b) => a - b));
+  });
+
+  it("keeps a small file in one request", async () => {
+    const fetchMock = vi.fn(async (..._args: unknown[]) => new Response(JSON.stringify({ storageKey: "k", fileName: "a.png", mimeType: "image/png", size: 10, url: "/x" }), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await uploadProjectAsset("p-1", new File([new Uint8Array(1000)], "a.png", { type: "image/png" }), "a.png");
+    expect(result.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]![0])).toMatch(/\/assets$/);
+  });
+
+  it("sends a piece again when the connection drops or the server fails, and then goes on", async () => {
+    const server = fakeServer(5 * MB, { failures: ["drop", 500] });
+    vi.stubGlobal("fetch", server.fetchMock);
+    const result = await uploadProjectAsset("p-1", video(5 * MB), "v.mp4", fast);
+    expect(result.ok).toBe(true);
+    expect(server.received()).toBe(5 * MB);
+    // After each failure it asked the server where it was.
+    expect(server.calls.filter((c) => c.startsWith("HEAD")).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("does not write a piece twice when only the answer was lost", async () => {
+    const server = fakeServer(5 * MB, { loseAnswerOf: CHUNK });
+    vi.stubGlobal("fetch", server.fetchMock);
+    const result = await uploadProjectAsset("p-1", video(5 * MB), "v.mp4", fast);
+    expect(result.ok).toBe(true);
+    expect(server.received()).toBe(5 * MB); // exactly the file, no byte twice
+  });
+
+  it("continues from the offset the server names when it answers 409", async () => {
+    const server = fakeServer(5 * MB, { failures: [409] });
+    vi.stubGlobal("fetch", server.fetchMock);
+    const result = await uploadProjectAsset("p-1", video(5 * MB), "v.mp4", fast);
+    expect(result.ok).toBe(true);
+    expect(server.received()).toBe(5 * MB);
+  });
+
+  it("gives up with a clear message after a few failed attempts, and says how far it got", async () => {
+    const server = fakeServer(5 * MB, { failures: [500, 500, 500, 500, 500, 500] });
+    vi.stubGlobal("fetch", server.fetchMock);
+    const result = await uploadProjectAsset("p-1", video(5 * MB), "v.mp4", fast);
+    expect(result).toEqual({ ok: false, message: "The upload was interrupted at 0%. Check the connection and try again." });
+  });
+
+  it("stops at once for a refusal that will not change, and cancels the upload", async () => {
+    const server = fakeServer(5 * MB, { failures: [415] });
+    vi.stubGlobal("fetch", server.fetchMock);
+    const result = await uploadProjectAsset("p-1", video(5 * MB), "v.mp4", fast);
+    expect(result).toEqual({ ok: false, message: "Unsupported asset file type." });
+    expect(server.calls.some((c) => c.startsWith("DELETE"))).toBe(true);
+    expect(server.calls.filter((c) => c.startsWith("PATCH"))).toHaveLength(1);
+  });
+
+  it("says which limit a file is over when the upload cannot start", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "asset file exceeds 50 MiB limit" }), { status: 413 })));
+    expect(await uploadProjectAsset("p-1", video(3 * MB), "v.mp4", fast)).toEqual({ ok: false, message: "Asset file exceeds the 50 MiB upload limit." });
+  });
+});

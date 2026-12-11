@@ -21,7 +21,7 @@ import (
 
 const (
 	maxAssetUploadBytes = 15 << 20 // 15 MiB per uploaded asset file
-	maxMediaUploadBytes = 64 << 20 // 64 MiB per uploaded video or 3D model
+	maxMediaUploadBytes = 50 << 20 // 50 MiB per uploaded video or 3D model (sent in chunks, see assets_uploads.go)
 )
 
 // isMediaMime reports a video or a 3D model, which have their own, larger limit.
@@ -61,6 +61,9 @@ func isProjectAssetPath(p string) bool {
 		return false
 	}
 	parts := strings.Split(rest, "/")
+	if len(parts) == 4 && parts[1] == "assets" && parts[2] == "uploads" && parts[0] != "" && parts[3] != "" {
+		return true // a piece of a chunked upload: its size is checked by its own handler
+	}
 	return (len(parts) == 2 || len(parts) == 3) && parts[1] == "assets" && parts[0] != ""
 }
 
@@ -158,6 +161,37 @@ func mediaMimeOfBytes(sniffBuf []byte, fileName string) string {
 	return ""
 }
 
+// classifyAsset decides what an upload really is from the type it claims and its first bytes (at most 512 are read), and
+// whether it may be stored. It returns the type to record. Nothing is trusted from the file name except for telling a
+// glTF text file from other text.
+func classifyAsset(claimed, fileName string, head []byte) (string, bool) {
+	sniffed := ""
+	if len(head) > 0 {
+		sniffed = strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(head), ";")[0]))
+	}
+	if isDangerousSniffedPayload(head, sniffed) {
+		return "", false
+	}
+	mimeType := strings.TrimSpace(strings.Split(claimed, ";")[0])
+	if mimeType == "" || mimeType == "application/octet-stream" || mimeType == "text/plain" {
+		if media := mediaMimeOfBytes(head, fileName); media != "" {
+			mimeType = media
+		} else if mimeType == "" || mimeType == "application/octet-stream" {
+			if sniffed != "" {
+				mimeType = sniffed
+			} else {
+				mimeType = "application/octet-stream"
+			}
+		}
+	}
+	if !allowedAssetMime(mimeType) ||
+		(len(head) > 0 && strings.HasPrefix(strings.ToLower(mimeType), "image/") && !matchesClaimedImage(mimeType, head, sniffed)) ||
+		(isMediaMime(mimeType) && !matchesClaimedMedia(mimeType, head)) {
+		return "", false
+	}
+	return mimeType, true
+}
+
 func (s *server) projectAssetsDir(projectID string) string {
 	if s.opt.ProjectsDir == "" {
 		return ""
@@ -219,28 +253,8 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "failed to read upload")
 	}
 	sniffBuf = sniffBuf[:n]
-	sniffed := ""
-	if n > 0 {
-		sniffed = strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(sniffBuf), ";")[0]))
-	}
-	if isDangerousSniffedPayload(sniffBuf, sniffed) {
-		msg := "Unsupported asset file type."
-		return writeProblemWithExtensions(c, fiber.StatusUnsupportedMediaType, "unsupported_asset_type", msg, map[string]any{"message": msg})
-	}
-	if partMime == "" || partMime == "application/octet-stream" || partMime == "text/plain" {
-		if media := mediaMimeOfBytes(sniffBuf, filePart.FileName()); media != "" {
-			partMime = media
-		} else if partMime == "" || partMime == "application/octet-stream" {
-			if sniffed != "" {
-				partMime = sniffed
-			} else {
-				partMime = "application/octet-stream"
-			}
-		}
-	}
-	if !allowedAssetMime(partMime) ||
-		(n > 0 && strings.HasPrefix(strings.ToLower(partMime), "image/") && !matchesClaimedImage(partMime, sniffBuf, sniffed)) ||
-		(isMediaMime(partMime) && !matchesClaimedMedia(partMime, sniffBuf)) {
+	partMime, ok := classifyAsset(partMime, filePart.FileName(), sniffBuf)
+	if !ok {
 		msg := "Unsupported asset file type."
 		return writeProblemWithExtensions(c, fiber.StatusUnsupportedMediaType, "unsupported_asset_type", msg, map[string]any{"message": msg})
 	}

@@ -35,14 +35,15 @@ const ACCEPT: Partial<Record<AssetKind, string>> = {
 };
 const HINT: Partial<Record<AssetKind, string>> = {
   image: "PNG, JPG, WebP, GIF, SVG, AVIF · Max 15 MB",
-  video: "MP4 or WebM · Max 64 MB",
-  model: "GLB or glTF · Max 64 MB",
+  video: "MP4 or WebM · Max 50 MB",
+  model: "GLB or glTF · Max 50 MB",
 };
 
 export function AssetEditor({ project, element }: { project: Project; element: AssetElement }) {
   const updateElement = useProjectsStore((state) => state.updateElement);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sourceMode, setSourceMode] = useState<"file" | "url">(
@@ -64,8 +65,9 @@ export function AssetEditor({ project, element }: { project: Project; element: A
     setUploading(true);
     setError(null);
     const oldKey = element.storageKey;
-    const res = await uploadProjectAsset(project.id, file, file.name);
+    const res = await uploadProjectAsset(project.id, file, file.name, { onProgress: setProgress });
     setUploading(false);
+    setProgress(null);
     if (!res.ok) {
       setError(res.message);
       return;
@@ -187,7 +189,7 @@ export function AssetEditor({ project, element }: { project: Project; element: A
                     onClick={() => fileInputRef.current?.click()}
                   >
                     <Upload className="size-3.5" />
-                    {uploading ? "Uploading..." : hasFile ? "Replace Photo" : element.assetKind === "image" ? "Choose or Drop Photo" : "Choose File"}
+                    {uploading ? (progress !== null && progress > 0 ? `Uploading ${Math.round(progress * 100)}%` : "Uploading...") : hasFile ? "Replace Photo" : element.assetKind === "image" ? "Choose or Drop Photo" : "Choose File"}
                   </Button>
                   {!hasFile && HINT[element.assetKind] && <span className="text-xs text-muted-foreground">{HINT[element.assetKind]}</span>}
                   {hasFile && (
