@@ -1,0 +1,102 @@
+[
+  {
+    "name": "nothing set",
+    "tokens": {},
+    "stylePreset": "",
+    "variables": {},
+    "css": ""
+  },
+  {
+    "name": "high-contrast hard shadows (neobrutalism-like)",
+    "tokens": {
+      "borderWidth": "3px",
+      "shadowCard": "6px 6px 0 0 #000",
+      "shadowControl": "3px 3px 0 0 #000",
+      "stylePreset": "neobrutalism-bold"
+    },
+    "stylePreset": "neobrutalism-bold",
+    "variables": {
+      "--ds-border-width": "3px",
+      "--ds-shadow-card": "6px 6px 0 0 #000",
+      "--ds-shadow-control": "3px 3px 0 0 #000"
+    },
+    "css": "/* Structural tokens (Design Tokens): the data-slot hooks. */\n[data-slot=\"card\"], [data-slot=\"button\"], [data-slot=\"input\"], [data-slot=\"table\"], [data-slot=\"badge\"] {\n  border-width: var(--ds-border-width);\n}\n[data-slot=\"card\"] {\n  box-shadow: var(--ds-shadow-card);\n}\n[data-slot=\"button\"], [data-slot=\"input\"] {\n  box-shadow: var(--ds-shadow-control);\n}\n"
+  },
+  {
+    "name": "glass: blur and a soft card shadow",
+    "tokens": {
+      "backdropBlur": "16px",
+      "borderWidth": "1px",
+      "shadowCard": "0 8px 32px rgb(0 0 0 / 0.12)",
+      "stylePreset": "liquid-glass"
+    },
+    "stylePreset": "liquid-glass",
+    "variables": {
+      "--ds-backdrop-blur": "16px",
+      "--ds-border-width": "1px",
+      "--ds-shadow-card": "0 8px 32px rgb(0 0 0 / 0.12)"
+    },
+    "css": "/* Structural tokens (Design Tokens): the data-slot hooks. */\n[data-slot=\"card\"], [data-slot=\"button\"], [data-slot=\"input\"], [data-slot=\"table\"], [data-slot=\"badge\"] {\n  border-width: var(--ds-border-width);\n}\n[data-slot=\"card\"] {\n  box-shadow: var(--ds-shadow-card);\n}\n[data-slot=\"card\"], [data-slot=\"sidebar\"], [data-slot=\"nav\"] {\n  -webkit-backdrop-filter: blur(var(--ds-backdrop-blur));\n  backdrop-filter: blur(var(--ds-backdrop-blur));\n}\n"
+  },
+  {
+    "name": "dense enterprise: tighter controls",
+    "tokens": {
+      "borderWidth": "1px",
+      "density": "0.8",
+      "stylePreset": "enterprise-dense"
+    },
+    "stylePreset": "enterprise-dense",
+    "variables": {
+      "--ds-border-width": "1px",
+      "--ds-density": "0.8"
+    },
+    "css": "/* Structural tokens (Design Tokens): the data-slot hooks. */\n[data-slot=\"card\"], [data-slot=\"button\"], [data-slot=\"input\"], [data-slot=\"table\"], [data-slot=\"badge\"] {\n  border-width: var(--ds-border-width);\n}\n[data-slot=\"input\"]:not(textarea), [data-slot=\"button\"]:not(:has(\u003e svg:only-child)) {\n  height: calc(2.25rem * var(--ds-density));\n}\n[data-slot=\"table\"] :is(th, td) {\n  padding-block: calc(0.5rem * var(--ds-density));\n}\n"
+  },
+  {
+    "name": "values are trimmed and a density is written as a plain number",
+    "tokens": {
+      "borderWidth": "  2px  ",
+      "density": " 1.0 "
+    },
+    "stylePreset": "",
+    "variables": {
+      "--ds-border-width": "2px",
+      "--ds-density": "1"
+    },
+    "css": "/* Structural tokens (Design Tokens): the data-slot hooks. */\n[data-slot=\"card\"], [data-slot=\"button\"], [data-slot=\"input\"], [data-slot=\"table\"], [data-slot=\"badge\"] {\n  border-width: var(--ds-border-width);\n}\n[data-slot=\"input\"]:not(textarea), [data-slot=\"button\"]:not(:has(\u003e svg:only-child)) {\n  height: calc(2.25rem * var(--ds-density));\n}\n[data-slot=\"table\"] :is(th, td) {\n  padding-block: calc(0.5rem * var(--ds-density));\n}\n"
+  },
+  {
+    "name": "unsafe or malformed values are dropped, the safe ones kept",
+    "tokens": {
+      "backdropBlur": "12px",
+      "borderWidth": "url(x)",
+      "density": "5",
+      "shadowCard": "0 0 0 red; } body { display: none",
+      "shadowControl": "0 1px 2px expression(alert(1))",
+      "stylePreset": "Bad Name"
+    },
+    "stylePreset": "",
+    "variables": {
+      "--ds-backdrop-blur": "12px"
+    },
+    "css": "/* Structural tokens (Design Tokens): the data-slot hooks. */\n[data-slot=\"card\"], [data-slot=\"sidebar\"], [data-slot=\"nav\"] {\n  -webkit-backdrop-filter: blur(var(--ds-backdrop-blur));\n  backdrop-filter: blur(var(--ds-backdrop-blur));\n}\n"
+  },
+  {
+    "name": "density out of range or not a number is dropped",
+    "tokens": {
+      "density": "0.2"
+    },
+    "stylePreset": "",
+    "variables": {},
+    "css": ""
+  },
+  {
+    "name": "a comment cannot be smuggled in",
+    "tokens": {
+      "borderWidth": "1px /* x */"
+    },
+    "stylePreset": "",
+    "variables": {},
+    "css": ""
+  }
+]

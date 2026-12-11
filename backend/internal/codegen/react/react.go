@@ -447,6 +447,9 @@ func emitReactIndexCSS(proj ir.IRProject) string {
 	for _, k := range colorOrder {
 		fmt.Fprintf(&b, "  --%s: %s;\n", k, light[k])
 	}
+	for _, kv := range structuralVariables(proj.DesignTokens) {
+		fmt.Fprintf(&b, "  %s: %s;\n", kv[0], kv[1])
+	}
 	b.WriteString("}\n\n")
 	b.WriteString("[data-theme=\"dark\"], .dark {\n")
 	dark := darkPalette(proj.DesignTokens, light)
@@ -480,5 +483,8 @@ func emitReactIndexCSS(proj ir.IRProject) string {
 	b.WriteString("  *::-webkit-scrollbar-button {\n    display: none;\n  }\n")
 	b.WriteString("  @supports not selector(::-webkit-scrollbar) {\n    * {\n      scrollbar-width: thin;\n      scrollbar-color: var(--border) transparent;\n    }\n  }\n")
 	b.WriteString("}\n")
+	if css := structuralCSS(proj.DesignTokens); css != "" {
+		b.WriteString("\n" + css)
+	}
 	return b.String()
 }

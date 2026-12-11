@@ -453,6 +453,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         <button
           id={props.domId || undefined}
           type="button"
+          data-slot="button"
           className={className}
           aria-label={resolved.ariaLabel || undefined}
           data-nav-item={props.navItem === "true" ? "1" : undefined}
@@ -579,6 +580,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         return (
           <textarea
             id={props.domId || undefined}
+            data-slot="input"
             className={className}
             aria-label={resolved.ariaLabel || props.label || undefined}
             rows={props.rows ? Number(props.rows) || undefined : undefined}
@@ -612,6 +614,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
       return (
         <input
           id={props.domId || undefined}
+          data-slot="input"
           className={className}
           aria-label={resolved.ariaLabel || props.label || undefined}
           type={props.inputType || "text"}

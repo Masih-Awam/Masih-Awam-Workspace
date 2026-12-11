@@ -115,7 +115,7 @@ export function renderShadcnDisplayWidget(params: ShadcnRenderParams): ReactNode
     case "badge": {
       const variant = (props.variant || "default") as "default" | "secondary" | "destructive" | "outline";
       return (
-        <span {...domEditProps} className={cn(badgeVariants({ variant }), customShadcnClasses(slug, className))}>
+        <span {...domEditProps} data-slot="badge" className={cn(badgeVariants({ variant }), customShadcnClasses(slug, className))}>
           {props.text || "Badge"}
         </span>
       );
@@ -283,7 +283,7 @@ export function renderShadcnDisplayWidget(params: ShadcnRenderParams): ReactNode
       const items = parseStringList(props.items, ["Getting Started", "Components", "Documentation"]);
       const vertical = props.orientation === "vertical";
       return (
-        <NavigationMenu.Root {...domEditProps} orientation={vertical ? "vertical" : "horizontal"} className={cn("relative flex items-start", className)}>
+        <NavigationMenu.Root {...domEditProps} data-slot="nav" orientation={vertical ? "vertical" : "horizontal"} className={cn("relative flex items-start", className)}>
           <NavigationMenu.List className={vertical ? "flex w-48 flex-col items-stretch gap-1" : "flex items-center gap-1"}>
             {items.map((item) => (
               <NavigationMenu.Item key={item} className="relative">
@@ -554,7 +554,7 @@ export function renderShadcnDisplayWidget(params: ShadcnRenderParams): ReactNode
     case "attachment":
     case "trace":
       return (
-        <div {...domEditProps} className={className}>
+        <div {...domEditProps} data-slot={slug === "card" ? "card" : slug === "sidebar" ? "sidebar" : undefined} className={className}>
           {children}
         </div>
       );

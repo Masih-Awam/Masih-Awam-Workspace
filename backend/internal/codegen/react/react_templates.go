@@ -142,8 +142,12 @@ func emitReactIndexHTML(proj ir.IRProject) string {
 		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/ScrollTrigger.min.js\"></script>\n")
 	}
 	startTheme := startingTheme(proj)
+	styleAttr := ""
+	if preset := stylePresetOf(proj.DesignTokens); preset != "" {
+		styleAttr = fmt.Sprintf(` data-style="%s"`, preset)
+	}
 	return fmt.Sprintf(`<!doctype html>
-<html lang="en" data-theme="%s">
+<html lang="en" data-theme="%s"%s>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -156,7 +160,7 @@ func emitReactIndexHTML(proj ir.IRProject) string {
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-`, startTheme, ir.HTMLEscapeText(title), fonts.String(), bodyClass)
+`, startTheme, styleAttr, ir.HTMLEscapeText(title), fonts.String(), bodyClass)
 }
 
 // startingTheme is the theme a visitor with no saved choice gets: the Design Tokens' default mode, light unless set to dark.

@@ -59,6 +59,76 @@ export const DEFAULT_DARK_COLORS: Readonly<Record<string, string>> = {
   ring: "#d4d4d8",
 };
 
+/** The five structural tokens besides the style name, in the order they are written, with the CSS variable each one sets. */
+export const STRUCTURAL_TOKENS = [
+  { key: "borderWidth", variable: "--ds-border-width" },
+  { key: "shadowCard", variable: "--ds-shadow-card" },
+  { key: "shadowControl", variable: "--ds-shadow-control" },
+  { key: "backdropBlur", variable: "--ds-backdrop-blur" },
+  { key: "density", variable: "--ds-density" },
+] as const;
+
+export type StructuralKey = (typeof STRUCTURAL_TOKENS)[number]["key"];
+
+// What a length or a shadow may be made of: numbers, units, colors, functions and separators. No braces, semicolons, quotes,
+// at-signs or backslashes, so a value cannot close the rule it is written into.
+const CSS_VALUE = /^[a-z0-9#%.,()\s/+*-]{1,200}$/i;
+const CSS_FORBIDDEN = /url\s*\(|expression\s*\(|\/\*|\*\//i;
+
+/** A structural value that is safe to write into CSS, trimmed, or null when it is empty or not safe. */
+export function safeStructuralValue(key: StructuralKey, raw: string | undefined): string | null {
+  const value = raw?.trim() ?? "";
+  if (value === "") return null;
+  if (key === "density") {
+    const n = Number(value);
+    return /^\d+(\.\d+)?$/.test(value) && n >= 0.5 && n <= 2 ? String(n) : null;
+  }
+  if (!CSS_VALUE.test(value) || CSS_FORBIDDEN.test(value)) return null;
+  return value;
+}
+
+/** The style name as `data-style` carries it, or null when it is empty or not made of lowercase letters, digits and dashes. */
+export function safeStylePreset(raw: string | undefined): string | null {
+  const value = raw?.trim() ?? "";
+  return /^[a-z0-9][a-z0-9-]{0,39}$/.test(value) ? value : null;
+}
+
+/** The structural variables a Design System sets, by CSS variable name. Only the ones it sets, and only safe values. */
+export function structuralVariables(tokens: Partial<Pick<DesignTokensElement, StructuralKey>> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!tokens) return out;
+  for (const { key, variable } of STRUCTURAL_TOKENS) {
+    const value = safeStructuralValue(key, tokens[key]);
+    if (value !== null) out[variable] = value;
+  }
+  return out;
+}
+
+/**
+ * The rules that make the `data-slot` hooks follow the structural variables. A rule is written only for a token the
+ * Design System sets, so one that sets none produces no CSS at all. They are not in a layer, so they win over the
+ * utility classes a component carries, which is what lets one set of components be drawn in different styles.
+ */
+export function structuralCss(tokens: Partial<Pick<DesignTokensElement, StructuralKey>> | undefined): string {
+  const set = structuralVariables(tokens);
+  const has = (variable: string) => variable in set;
+  const rules: string[] = [];
+  const rule = (selector: string, declarations: string[]) => {
+    if (declarations.length > 0) rules.push(`${selector} {\n${declarations.map((d) => `  ${d}\n`).join("")}}`);
+  };
+  if (has("--ds-border-width")) rule('[data-slot="card"], [data-slot="button"], [data-slot="input"], [data-slot="table"], [data-slot="badge"]', ["border-width: var(--ds-border-width);"]);
+  if (has("--ds-shadow-card")) rule('[data-slot="card"]', ["box-shadow: var(--ds-shadow-card);"]);
+  if (has("--ds-shadow-control")) rule('[data-slot="button"], [data-slot="input"]', ["box-shadow: var(--ds-shadow-control);"]);
+  if (has("--ds-backdrop-blur")) {
+    rule('[data-slot="card"], [data-slot="sidebar"], [data-slot="nav"]', ["-webkit-backdrop-filter: blur(var(--ds-backdrop-blur));", "backdrop-filter: blur(var(--ds-backdrop-blur));"]);
+  }
+  if (has("--ds-density")) {
+    rule('[data-slot="input"]:not(textarea), [data-slot="button"]:not(:has(> svg:only-child))', ["height: calc(2.25rem * var(--ds-density));"]);
+    rule('[data-slot="table"] :is(th, td)', ["padding-block: calc(0.5rem * var(--ds-density));"]);
+  }
+  return rules.length > 0 ? `/* Structural tokens (Design Tokens): the data-slot hooks. */\n${rules.join("\n")}\n` : "";
+}
+
 /** The mode a page is drawn in: the Design System's starting mode, light unless it says dark. */
 export function startingMode(tokens: Pick<DesignTokensElement, "defaultMode"> | undefined): "light" | "dark" {
   return tokens?.defaultMode === "dark" ? "dark" : "light";
@@ -133,6 +203,7 @@ export function pageVariables(tokens: DesignTokensElement | undefined, mode: "li
   const colors = mode === "dark" ? { ...tokens.colors, ...darkPalette(tokens) } : tokens.colors;
   return {
     ...Object.fromEntries(Object.entries(colors).map(([name, value]) => [`--${name}`, value])),
+    ...structuralVariables(tokens),
     "--ds-radius": tokens.radius,
     "--ds-font-sans": tokens.fonts.sans,
     "--ds-font-serif": tokens.fonts.serif,

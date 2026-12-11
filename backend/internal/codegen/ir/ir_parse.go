@@ -577,13 +577,19 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 			}
 		case "designTokens":
 			var dt struct {
-				Colors       map[string]string `json:"colors"`
-				DarkColors   map[string]string `json:"darkColors"`
-				DefaultMode  string            `json:"defaultMode"`
-				Fonts        map[string]string `json:"fonts"`
-				Radius       string            `json:"radius"`
-				ContentWidth string            `json:"contentWidth"`
-				WideWidth    string            `json:"wideWidth"`
+				Colors        map[string]string `json:"colors"`
+				DarkColors    map[string]string `json:"darkColors"`
+				DefaultMode   string            `json:"defaultMode"`
+				StylePreset   string            `json:"stylePreset"`
+				BorderWidth   string            `json:"borderWidth"`
+				ShadowCard    string            `json:"shadowCard"`
+				ShadowControl string            `json:"shadowControl"`
+				BackdropBlur  string            `json:"backdropBlur"`
+				Density       string            `json:"density"`
+				Fonts         map[string]string `json:"fonts"`
+				Radius        string            `json:"radius"`
+				ContentWidth  string            `json:"contentWidth"`
+				WideWidth     string            `json:"wideWidth"`
 			}
 			if err := json.Unmarshal(rawEl, &dt); err == nil {
 				defaultMode := ""
@@ -591,13 +597,19 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 					defaultMode = "dark"
 				}
 				ir.DesignTokens = &IRDesignTokens{
-					Colors:       dt.Colors,
-					DarkColors:   dt.DarkColors,
-					DefaultMode:  defaultMode,
-					Fonts:        dt.Fonts,
-					Radius:       dt.Radius,
-					ContentWidth: dt.ContentWidth,
-					WideWidth:    dt.WideWidth,
+					Colors:        dt.Colors,
+					DarkColors:    dt.DarkColors,
+					DefaultMode:   defaultMode,
+					StylePreset:   dt.StylePreset,
+					BorderWidth:   dt.BorderWidth,
+					ShadowCard:    dt.ShadowCard,
+					ShadowControl: dt.ShadowControl,
+					BackdropBlur:  dt.BackdropBlur,
+					Density:       dt.Density,
+					Fonts:         dt.Fonts,
+					Radius:        dt.Radius,
+					ContentWidth:  dt.ContentWidth,
+					WideWidth:     dt.WideWidth,
 				}
 			}
 		case "sessionVariable":

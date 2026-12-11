@@ -359,7 +359,7 @@ export function TableWidget({
         </div>
       )}
       <div className="w-full overflow-x-auto">
-        <table className="w-full caption-bottom text-sm">
+        <table data-slot="table" className="w-full caption-bottom text-sm">
           <thead className="border-b border-border bg-muted/50">
             <tr>
               {slug === "data-table" && (

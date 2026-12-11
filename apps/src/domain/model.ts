@@ -440,6 +440,18 @@ export interface DesignTokensElement extends Base {
   darkColors?: Record<string, string>;
   /** Which mode a generated app starts in for a visitor with no saved choice. Light when not set. */
   defaultMode?: "light" | "dark";
+  /** A name for the visual style (`data-style` on the page), such as `editorial-warm`. Lowercase letters, digits and dashes. */
+  stylePreset?: string;
+  /** How thick the border of a card, control, table and badge is, as a CSS length (`1px`). */
+  borderWidth?: string;
+  /** The shadow of a card, as a CSS box-shadow value. */
+  shadowCard?: string;
+  /** The shadow of a button and an input, as a CSS box-shadow value. */
+  shadowControl?: string;
+  /** How much a card, sidebar and navigation blur what is behind them, as a CSS length (`12px`). */
+  backdropBlur?: string;
+  /** A multiplier for control height and table row padding: 1 is as shadcn draws them, 0.8 is tighter, 1.2 is roomier. */
+  density?: string;
 }
 
 export type UiElement = ScreenElement | BlockElement;

@@ -5,7 +5,7 @@ import { assetPreviewUrl } from "@/adapters/assets-api";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { AssetElement,  UiElement, Viewport, Widget } from "@/domain/model";
-import { DEFAULT_COLORS, designSystemOf, pageVariables, startingMode, tokensOf } from "@/domain/design-system";
+import { DEFAULT_COLORS, designSystemOf, pageVariables, safeStylePreset, startingMode, structuralCss, tokensOf } from "@/domain/design-system";
 import { WIDGET_DEFS,  findWidget,   ownerCodeClasses } from "@/domain/widgets";
 import {   previewScope } from "@/domain/preview";
 import type { Project } from "@/domain/project";
@@ -214,6 +214,24 @@ function applyTheme(doc: Document | null, mode: "light" | "dark"): void {
   doc?.documentElement.setAttribute("data-theme", mode);
 }
 
+/** Gives the preview page the Design System's structural rules (borders, shadows, blur, density) and its style name. */
+function applyStructure(doc: Document | null, css: string, preset: string | null): void {
+  if (!doc) return;
+  if (preset) doc.documentElement.setAttribute("data-style", preset);
+  else doc.documentElement.removeAttribute("data-style");
+  let style = doc.getElementById("ma-structural");
+  if (!css) {
+    style?.remove();
+    return;
+  }
+  if (!style) {
+    style = doc.createElement("style");
+    style.id = "ma-structural";
+    doc.head.appendChild(style);
+  }
+  style.textContent = css;
+}
+
 export function WidgetPreview({
   project,
   owner,
@@ -263,6 +281,10 @@ export function WidgetPreview({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   // The page is drawn in the Design System's starting mode, as the generated app starts in it.
   const startMode = useProjectsStore((state) => startingMode(tokensOf(designSystemOf(project, state.projects)) ?? tokensOf(project)));
+  const structure = useProjectsStore((state) => {
+    const found = tokensOf(designSystemOf(project, state.projects)) ?? tokensOf(project);
+    return `${safeStylePreset(found?.stylePreset) ?? ""}\n${structuralCss(found)}`;
+  });
   const [iframeDoc, setIframeDoc] = useState<Document | null>(null);
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
   const [dropTarget, setDropTarget] = useState<DropIndicator | null>(null);
@@ -358,6 +380,11 @@ export function WidgetPreview({
   useEffect(() => {
     applyTheme(iframeDoc, startMode);
   }, [iframeDoc, startMode]);
+
+  useEffect(() => {
+    const at = structure.indexOf("\n");
+    applyStructure(iframeDoc, structure.slice(at + 1), at > 0 ? structure.slice(0, at) : null);
+  }, [iframeDoc, structure]);
 
   useEffect(() => {
     if (iframeDoc) return;

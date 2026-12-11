@@ -140,11 +140,19 @@ type IRDesignTokens struct {
 	// DarkColors overrides the dark palette by the same color names; a name left out keeps the derived dark value.
 	DarkColors map[string]string `json:"darkColors,omitempty"`
 	// DefaultMode is "dark" when the app starts dark; empty or "light" starts light.
-	DefaultMode  string            `json:"defaultMode,omitempty"`
-	Fonts        map[string]string `json:"fonts"`
-	Radius       string            `json:"radius"`
-	ContentWidth string            `json:"contentWidth"`
-	WideWidth    string            `json:"wideWidth"`
+	DefaultMode string `json:"defaultMode,omitempty"`
+	// StylePreset names the visual style (`data-style` on the page); empty when not set.
+	StylePreset string `json:"stylePreset,omitempty"`
+	// The structural tokens, as CSS values; empty when not set. Density is a multiplier (`1`, `0.85`).
+	BorderWidth   string            `json:"borderWidth,omitempty"`
+	ShadowCard    string            `json:"shadowCard,omitempty"`
+	ShadowControl string            `json:"shadowControl,omitempty"`
+	BackdropBlur  string            `json:"backdropBlur,omitempty"`
+	Density       string            `json:"density,omitempty"`
+	Fonts         map[string]string `json:"fonts"`
+	Radius        string            `json:"radius"`
+	ContentWidth  string            `json:"contentWidth"`
+	WideWidth     string            `json:"wideWidth"`
 }
 
 // IRScreen represents a frontend Screen page.

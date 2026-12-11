@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { contrastChecks } from "@/domain/contrast";
-import { darkPalette, STUDIO_COLORS } from "@/domain/design-system";
+import { darkPalette, safeStructuralValue, safeStylePreset, STUDIO_COLORS, type StructuralKey } from "@/domain/design-system";
+import { deriveBrandColors } from "@/domain/oklch";
 import type { DesignTokensElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { importersOfProject } from "@/domain/sharing";
@@ -40,6 +41,14 @@ function ModeTabs({ mode, onChange }: { mode: "light" | "dark"; onChange: (mode:
   );
 }
 
+const STRUCTURAL_FIELDS: readonly { key: StructuralKey; label: string; placeholder: string; hint: string }[] = [
+  { key: "borderWidth", label: "Border width", placeholder: "1px", hint: "Cards, buttons, inputs, tables and badges." },
+  { key: "shadowCard", label: "Card shadow", placeholder: "0 1px 2px rgb(0 0 0 / 0.05)", hint: "A CSS box-shadow." },
+  { key: "shadowControl", label: "Control shadow", placeholder: "none", hint: "Buttons and inputs. A CSS box-shadow." },
+  { key: "backdropBlur", label: "Backdrop blur", placeholder: "12px", hint: "Cards, the sidebar and navigation." },
+  { key: "density", label: "Density", placeholder: "1", hint: "0.5 to 2. Under 1 is tighter, over 1 is roomier." },
+];
+
 function Row({ label, htmlFor, children }: { label: string; htmlFor: string; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[10rem_minmax(0,1fr)] items-center gap-4 px-4 py-3">
@@ -60,6 +69,7 @@ export function DesignTokensEditor({ project, element }: { project: Project; ele
   const users = importersOfProject(projects, project.id);
   const [mode, setMode] = useState<"light" | "dark">("light");
   // The palette shown: the light colors, or what dark mode really is (derived values with this Design System's dark colors on top).
+  const brandOf = (colors: Record<string, string>) => deriveBrandColors(colors.primary ?? "", { background: colors.background ?? "#ffffff" });
   const palette = mode === "dark" ? { ...element.colors, ...darkPalette(element) } : element.colors;
   const checks = contrastChecks(palette);
 
@@ -96,6 +106,22 @@ export function DesignTokensEditor({ project, element }: { project: Project; ele
         </section>
 
         <Section title="Colors" description={mode === "dark" ? "Dark mode. A color you do not set here follows the light palette's brand color, or the neutral dark one." : "Name one in a class, as bg-primary or text-muted-foreground, and it is the color set here."}>
+          <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
+            <span className="text-muted-foreground">Set the text on primary and the focus ring from the {mode} primary color, so they meet WCAG 2.2 AA.</span>
+            <button
+              type="button"
+              disabled={brandOf(palette) === null}
+              onClick={() => {
+                const brand = brandOf(palette);
+                if (!brand) return;
+                const derived = { "primary-foreground": brand.primaryForeground, ring: brand.ring };
+                update((current) => (mode === "dark" ? { ...current, darkColors: { ...current.darkColors, ...derived } } : { ...current, colors: { ...current.colors, ...derived } }));
+              }}
+              className="shrink-0 rounded-md border px-3 py-1 text-xs font-medium hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Derive from primary
+            </button>
+          </div>
           {STUDIO_COLORS.map((name) => {
             const value = palette[name] ?? "#000000";
             const overridden = mode === "dark" && element.darkColors?.[name] !== undefined;
@@ -120,6 +146,27 @@ export function DesignTokensEditor({ project, element }: { project: Project; ele
                       Reset
                     </button>
                   )}
+                </div>
+              </Row>
+            );
+          })}
+        </Section>
+
+        <Section title="Style" description="How a card, a control and a table are drawn. A field left empty keeps shadcn's own look, and one that is not a safe CSS value is not used.">
+          <Row label="Style name" htmlFor="token-style-preset">
+            <div className="grid gap-1">
+              <Input id="token-style-preset" className="h-8 font-mono text-xs" placeholder="editorial-warm" value={element.stylePreset ?? ""} onChange={(event) => update((current) => ({ ...current, stylePreset: event.target.value || undefined }))} />
+              {element.stylePreset && safeStylePreset(element.stylePreset) === null && <p className="text-xs text-destructive">Not used: lowercase letters, digits and dashes only, up to 40.</p>}
+            </div>
+          </Row>
+          {STRUCTURAL_FIELDS.map(({ key, label, placeholder, hint }) => {
+            const value = element[key] ?? "";
+            const unused = value !== "" && safeStructuralValue(key, value) === null;
+            return (
+              <Row key={key} label={label} htmlFor={`token-${key}`}>
+                <div className="grid gap-1">
+                  <Input id={`token-${key}`} className="h-8 font-mono text-xs" placeholder={placeholder} value={value} onChange={(event) => update((current) => ({ ...current, [key]: event.target.value || undefined }))} />
+                  <p className={`text-xs ${unused ? "text-destructive" : "text-muted-foreground"}`}>{unused ? "Not used: this is not a safe CSS value." : hint}</p>
                 </div>
               </Row>
             );
