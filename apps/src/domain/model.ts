@@ -438,8 +438,6 @@ export interface DesignTokensElement extends Base {
   wideWidth: string;
   /** Colors for dark mode, by the same names. A name left out keeps the derived dark value. */
   darkColors?: Record<string, string>;
-  /** Which mode a generated app starts in for a visitor with no saved choice. Light when not set. */
-  defaultMode?: "light" | "dark";
   /** A name for the visual style (`data-style` on the page), such as `editorial-warm`. Lowercase letters, digits and dashes. */
   stylePreset?: string;
   /** How thick the border of a card, control, table and badge is, as a CSS length (`1px`). */

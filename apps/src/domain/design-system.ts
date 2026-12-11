@@ -129,11 +129,6 @@ export function structuralCss(tokens: Partial<Pick<DesignTokensElement, Structur
   return rules.length > 0 ? `/* Structural tokens (Design Tokens): the data-slot hooks. */\n${rules.join("\n")}\n` : "";
 }
 
-/** The mode a page is drawn in: the Design System's starting mode, light unless it says dark. */
-export function startingMode(tokens: Pick<DesignTokensElement, "defaultMode"> | undefined): "light" | "dark" {
-  return tokens?.defaultMode === "dark" ? "dark" : "light";
-}
-
 /** The colors a brand color is made of: if the Design System changed them from the neutral ones, dark mode keeps them. */
 const BRAND_COLORS = ["primary", "primary-foreground", "ring"] as const;
 

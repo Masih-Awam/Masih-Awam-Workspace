@@ -108,21 +108,17 @@ func TestBlankDarkColorsAreIgnored(t *testing.T) {
 	}
 }
 
-func TestDefaultModeDarkStartsTheAppDark(t *testing.T) {
-	out := generateWithTokens(t, `{"id":"dt","kind":"designTokens","name":"T","colors":{},"defaultMode":"dark","fonts":{"sans":"Inter","serif":"Georgia","mono":"monospace"},"radius":"0.5rem"}`)
-	if !strings.Contains(out["index.html"], `<html lang="en" data-theme="dark">`) {
-		t.Fatalf("index.html does not start dark")
+func TestTheAppAlwaysStartsLightAndCarriesBothPalettes(t *testing.T) {
+	// A defaultMode left over in an older project is ignored: the app starts light, and dark is the visitor's choice.
+	out := generateWithTokens(t, `{"id":"dt","kind":"designTokens","name":"T","colors":{},"defaultMode":"dark","darkColors":{"background":"#1c1917"},"fonts":{"sans":"Inter","serif":"Georgia","mono":"monospace"},"radius":"0.5rem"}`)
+	if !strings.Contains(out["index.html"], `<html lang="en" data-theme="light">`) {
+		t.Fatalf("index.html does not start light")
 	}
-	if !strings.Contains(out["public/theme-init.js"], `stored === "light" ? "light" : "dark"`) {
-		t.Fatalf("theme-init.js does not default to dark")
+	if !strings.Contains(out["public/theme-init.js"], `stored === "dark" ? "dark" : "light"`) {
+		t.Fatalf("theme-init.js does not default to light")
 	}
-}
-
-func TestDefaultModeLightOrMissingOrUnknownStartsLight(t *testing.T) {
-	for _, mode := range []string{``, `,"defaultMode":"light"`, `,"defaultMode":"sepia"`} {
-		out := generateWithTokens(t, `{"id":"dt","kind":"designTokens","name":"T","colors":{}`+mode+`,"fonts":{"sans":"Inter","serif":"Georgia","mono":"monospace"},"radius":"0.5rem"}`)
-		if !strings.Contains(out["index.html"], `<html lang="en" data-theme="light">`) || !strings.Contains(out["public/theme-init.js"], `stored === "dark" ? "dark" : "light"`) {
-			t.Fatalf("mode %q does not start light", mode)
-		}
+	css := out["src/index.css"]
+	if !strings.Contains(css, ":root {") || !strings.Contains(darkBlock(t, css), "--background: #1c1917;") {
+		t.Fatalf("the light and the dark palettes are not both there")
 	}
 }

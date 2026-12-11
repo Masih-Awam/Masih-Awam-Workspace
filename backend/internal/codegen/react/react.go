@@ -183,7 +183,7 @@ func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 		{Path: "vite.config.ts", Content: emitReactViteConfig()},
 		{Path: "vitest.config.ts", Content: emitReactVitestConfig()},
 		{Path: "index.html", Content: emitReactIndexHTML(proj)},
-		{Path: "public/theme-init.js", Content: emitReactThemeInitJS(proj)},
+		{Path: "public/theme-init.js", Content: emitReactThemeInitJS()},
 		{Path: "server.mjs", Content: emitReactServerMJS(proj)},
 		{Path: "src/shared/lib/env.ts", Content: emitReactEnvTS(proj)},
 		{Path: "src/shared/types/screen.ts", Content: emitReactScreenPropsTS()},

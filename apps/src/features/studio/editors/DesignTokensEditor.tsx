@@ -86,22 +86,10 @@ export function DesignTokensEditor({ project, element }: { project: Project; ele
         <section className="grid gap-4">
           <div className="grid gap-1">
             <h2 className="text-lg font-semibold tracking-tight">Mode</h2>
-            <p className="text-sm text-muted-foreground">The colors differ between light and dark. Pick which palette to edit, and which one an app starts in.</p>
+            <p className="text-sm text-muted-foreground">The colors differ between light and dark. Both are always there; pick which palette to edit. An app starts light, and dark is the visitor's choice.</p>
           </div>
           <div className="flex flex-wrap items-center gap-4">
             <ModeTabs mode={mode} onChange={setMode} />
-            <div className="flex items-center gap-2 text-sm">
-              <Label htmlFor="token-default-mode">Starts in</Label>
-              <select
-                id="token-default-mode"
-                className="h-8 rounded-md border bg-background px-2 text-sm"
-                value={element.defaultMode ?? "light"}
-                onChange={(event) => update((current) => ({ ...current, defaultMode: event.target.value === "dark" ? "dark" : "light" }))}
-              >
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-            </div>
           </div>
         </section>
 

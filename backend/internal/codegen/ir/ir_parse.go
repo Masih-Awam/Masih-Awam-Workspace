@@ -579,7 +579,6 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 			var dt struct {
 				Colors        map[string]string `json:"colors"`
 				DarkColors    map[string]string `json:"darkColors"`
-				DefaultMode   string            `json:"defaultMode"`
 				StylePreset   string            `json:"stylePreset"`
 				BorderWidth   string            `json:"borderWidth"`
 				ShadowCard    string            `json:"shadowCard"`
@@ -592,14 +591,9 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 				WideWidth     string            `json:"wideWidth"`
 			}
 			if err := json.Unmarshal(rawEl, &dt); err == nil {
-				defaultMode := ""
-				if dt.DefaultMode == "dark" {
-					defaultMode = "dark"
-				}
 				ir.DesignTokens = &IRDesignTokens{
 					Colors:        dt.Colors,
 					DarkColors:    dt.DarkColors,
-					DefaultMode:   defaultMode,
 					StylePreset:   dt.StylePreset,
 					BorderWidth:   dt.BorderWidth,
 					ShadowCard:    dt.ShadowCard,

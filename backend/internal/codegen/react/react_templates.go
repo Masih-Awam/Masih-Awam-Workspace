@@ -141,13 +141,12 @@ func emitReactIndexHTML(proj ir.IRProject) string {
 		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js\"></script>\n")
 		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/ScrollTrigger.min.js\"></script>\n")
 	}
-	startTheme := startingTheme(proj)
 	styleAttr := ""
 	if preset := stylePresetOf(proj.DesignTokens); preset != "" {
 		styleAttr = fmt.Sprintf(` data-style="%s"`, preset)
 	}
 	return fmt.Sprintf(`<!doctype html>
-<html lang="en" data-theme="%s"%s>
+<html lang="en" data-theme="light"%s>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -160,29 +159,10 @@ func emitReactIndexHTML(proj ir.IRProject) string {
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-`, startTheme, styleAttr, ir.HTMLEscapeText(title), fonts.String(), bodyClass)
+`, styleAttr, ir.HTMLEscapeText(title), fonts.String(), bodyClass)
 }
 
-// startingTheme is the theme a visitor with no saved choice gets: the Design Tokens' default mode, light unless set to dark.
-func startingTheme(proj ir.IRProject) string {
-	if proj.DesignTokens != nil && proj.DesignTokens.DefaultMode == "dark" {
-		return "dark"
-	}
-	return "light"
-}
-
-func emitReactThemeInitJS(proj ir.IRProject) string {
-	if startingTheme(proj) == "dark" {
-		return ir.GeneratedHeader + `(function () {
-  try {
-    const stored = localStorage.getItem("theme");
-    document.documentElement.dataset.theme = stored === "light" ? "light" : "dark";
-  } catch {
-    document.documentElement.dataset.theme = "dark";
-  }
-})();
-`
-	}
+func emitReactThemeInitJS() string {
 	return ir.GeneratedHeader + `(function () {
   try {
     const stored = localStorage.getItem("theme");
