@@ -58,7 +58,7 @@ describe("building an approved plan", () => {
   });
 
   it("sends a rejected screen back with the problems it had, then goes on when it passes", async () => {
-    const h = harness((r, call) => (call === 2 ? { issues: ["[error] Route /menu is taken"] } : {}));
+    const h = harness((_r, call) => (call === 2 ? { issues: ["[error] Route /menu is taken"] } : {}));
     await runPlanBuild(h.get, h.set, "doc1");
     expect(h.sent.map((r) => [r.screen, r.issues])).toEqual([[0, undefined], [1, undefined], [1, ["[error] Route /menu is taken"]], [2, undefined]]);
     expect((h.state.planBuild as { status: string }).status).toBe("done");
