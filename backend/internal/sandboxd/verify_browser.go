@@ -171,14 +171,13 @@ func runBrowserCheck(ctx context.Context, dir, toolchainDir, videoDir string, ro
 	lim.MemoryMB = 1024
 	lim.MaxProcs = 256
 	lim.MaxNoFile = 2048
-	step := runToolStepEnv(ctx, dir, runtimeBinDir, "Playwright Browser Check", []string{
+	step := runToolStepEnv(ctx, dir, runtimeBinDir, "Playwright Browser Check", append([]string{
 		"LD_LIBRARY_PATH=" + videoSysrootLDLibraryPath(sysrootDir),
-		"FONTCONFIG_PATH=" + filepath.Join(sysrootDir, "etc", "fonts"),
 		"VIDEO_TOOLCHAIN_DIR=" + videoDir,
 		"DIST_DIR=" + filepath.Join(dir, "dist"),
 		"ROUTES=" + string(routesJSON),
 		"VIEWPORTS=" + string(vpJSON),
-	}, lim, filepath.Join(runtimeBinDir, "node"), scriptPath)
+	}, videoSysrootFontEnv(sysrootDir)...), lim, filepath.Join(runtimeBinDir, "node"), scriptPath)
 
 	check := &toolchain.BrowserCheck{OK: false, Viewports: browserCheckViewports, Routes: concrete}
 	if i := strings.LastIndex(step.Output, browserResultMarker); i >= 0 {

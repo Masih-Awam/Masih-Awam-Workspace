@@ -425,6 +425,7 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 		"TMP=" + tmpDir,
 		"LD_LIBRARY_PATH=" + videoSysrootLDLibraryPath(sysrootDir),
 		"FONTCONFIG_PATH=" + filepath.Join(sysrootDir, "etc", "fonts"),
+		"FONTCONFIG_SYSROOT=" + sysrootDir,
 		"VIDEO_TOOLCHAIN_DIR=" + videoRoot,
 		"JOB_DIR=" + jobDir,
 		"VIDEO_WIDTH=" + strconv.Itoa(req.Width),

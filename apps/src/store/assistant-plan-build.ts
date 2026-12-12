@@ -1,8 +1,14 @@
 import * as documentsApi from "@/adapters/documents-api";
 import { buildRequestFor, isBuildable, MAX_REPAIRS, parsePlanFile, type PlanBuildState } from "@/domain/plan-build";
 import type { AssistantState } from "./assistant-store-helpers";
+import { collectCodegenIssues } from "./assistant-codegen-gate";
 import { userStopped } from "./assistant-store-helpers";
 import { useProjectsStore } from "./projects-store";
+
+/** The checker's own browser died before it opened a page: nothing is wrong with the screen, so the model is not asked. */
+export const CHECKER_BROWSER_DIED = /Playwright Browser Check[\s\S]*Target page, context or browser has been closed/;
+/** How many times the project is checked again when only the checker's browser died. */
+const RECHECKS = 2;
 
 type Set = (partial: Partial<AssistantState>) => void;
 type Get = () => AssistantState;
@@ -79,7 +85,13 @@ export async function runPlanBuild(get: Get, set: Set, documentId: string): Prom
         show({ status: "stopped", current: names[index]! });
         return;
       }
-      const { error, blockedIssues } = get();
+      let { error, blockedIssues } = get();
+      // Only the checker's browser died: check the project again, with no model and no repair spent.
+      for (let again = 0; again < RECHECKS && blockedIssues.length > 0 && blockedIssues.every((i) => CHECKER_BROWSER_DIED.test(i)); again += 1) {
+        const rechecked = await collectCodegenIssues(get().project?.id ?? "");
+        set({ blockedIssues: rechecked, error: rechecked.length > 0 ? get().error : null });
+        ({ error, blockedIssues } = get());
+      }
       if (!error && blockedIssues.length === 0) break;
       if (repair >= MAX_REPAIRS) {
         show({ status: "failed", current: names[index]!, repair, reason: (blockedIssues[0] ?? error ?? "").slice(0, 300) || null });

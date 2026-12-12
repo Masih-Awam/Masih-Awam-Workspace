@@ -28,6 +28,9 @@ vi.mock("./projects-store", () => ({
   },
 }));
 
+const gate = vi.hoisted(() => ({ recheck: [] as string[][] }));
+vi.mock("./assistant-codegen-gate", () => ({ collectCodegenIssues: () => Promise.resolve(gate.recheck.shift() ?? []) }));
+
 import { runPlanBuild } from "./assistant-plan-build";
 
 const planData = (kind = "frontend", names = ["Home", "Menu", "Order"]) =>
@@ -66,6 +69,7 @@ beforeEach(() => {
   projects.list = [{ id: "p1", marker: "base" }];
   projects.replaced = [];
   projects.saveOk = true;
+  gate.recheck = [];
   getDocument.mockResolvedValue({ data: planData() });
 });
 
@@ -171,5 +175,41 @@ describe("what a failed try leaves behind", () => {
     await runPlanBuild(h.get, h.set, "doc1");
     expect(h.sent).toHaveLength(1);
     expect(h.state.planBuild).toMatchObject({ status: "failed", reason: "could not save" });
+  });
+});
+
+const FLAKE = "[Codegen error] Playwright Browser Check: node:internal/modules/run_main:111\n    triggerUncaughtException(\n\nbrowser.newContext: Target page, context or browser has been closed\n  log: []";
+
+describe("a checker whose own browser died", () => {
+  it("is checked again without the model, and the screen counts as built when it then passes", async () => {
+    gate.recheck = [[]];
+    const h = harness((_r, call) => (call === 2 ? { issues: [FLAKE] } : {}));
+    await runPlanBuild(h.get, h.set, "doc1");
+    expect(h.sent.map((r) => r.screen)).toEqual([0, 1, 2]);
+    expect(h.sent.every((r) => !r.issues)).toBe(true);
+    expect((h.state.planBuild as { status: string }).status).toBe("done");
+  });
+
+  it("goes on to repair with what the second check finds, when that is a real problem", async () => {
+    gate.recheck = [["[error] Route /menu is taken"]];
+    const h = harness((_r, call) => (call === 2 ? { issues: [FLAKE] } : {}));
+    await runPlanBuild(h.get, h.set, "doc1");
+    expect(h.sent.map((r) => [r.screen, r.issues])).toEqual([[0, undefined], [1, undefined], [1, ["[error] Route /menu is taken"]], [2, undefined]]);
+  });
+
+  it("is repaired as any other failure when the browser keeps dying (the recheck is bounded)", async () => {
+    gate.recheck = [[FLAKE], [FLAKE]];
+    const h = harness((_r, call) => (call === 2 ? { issues: [FLAKE] } : {}));
+    await runPlanBuild(h.get, h.set, "doc1");
+    expect(h.sent.map((r) => r.screen)).toEqual([0, 1, 1, 2]);
+    expect(h.sent[2]!.issues).toEqual([FLAKE]);
+  });
+
+  it("is not asked about a problem that mixes in a real one", async () => {
+    gate.recheck = [[]];
+    const h = harness((_r, call) => (call === 1 ? { issues: [FLAKE, "[error] real"] } : {}));
+    await runPlanBuild(h.get, h.set, "doc1");
+    expect(h.sent[1]!.issues).toEqual([FLAKE, "[error] real"]);
+    expect(gate.recheck).toEqual([[]]);
   });
 });

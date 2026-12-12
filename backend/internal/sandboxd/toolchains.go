@@ -621,6 +621,17 @@ func videoSysrootLDLibraryPath(sysrootDir string) string {
 	}, ":")
 }
 
+// videoSysrootFontEnv tells fontconfig where the sysroot's fonts are. Its fonts.conf names /usr/share/fonts, which in the sandbox
+// is a path of the container, not of the sysroot that holds the fonts; with FONTCONFIG_SYSROOT every path of the configuration is
+// read under the sysroot. Without it Chromium has no font at all and dies, with no message, the moment a page has an input, a
+// textarea or a select (a page of plain text and buttons renders), which made every screen with a form fail the browser check.
+func videoSysrootFontEnv(sysrootDir string) []string {
+	return []string{
+		"FONTCONFIG_PATH=" + filepath.Join(sysrootDir, "etc", "fonts"),
+		"FONTCONFIG_SYSROOT=" + sysrootDir,
+	}
+}
+
 func (s *ToolchainStore) installVideoSysroot(ctx context.Context, videoRoot string) error {
 	sysrootDir := filepath.Join(videoRoot, "sysroot")
 	_ = os.RemoveAll(sysrootDir)
