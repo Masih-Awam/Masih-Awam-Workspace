@@ -28,6 +28,7 @@ import {
   validateAiModelBeforeApply,
 } from "@/domain/ai-model-guard";
 import { validateProject } from "@/domain/validate";
+import { mergeCss, mergeMotionScript } from "@/domain/motion-merge";
 import type { BuildRequest, PlanBuildState } from "@/domain/plan-build";
 import { useProjectsStore } from "@/store/projects-store";
 import { createPendingAssetCollector, extractAndUploadModelAssets } from "@/store/assistant-asset-extract";
@@ -223,6 +224,8 @@ export interface AssistantState {
   loadDocuments: (conversationId: string) => Promise<void>;
   /** The build of an approved plan, screen after screen; null when none was started. */
   planBuild: PlanBuildState | null;
+  /** The project as it was before the screen being built was first tried: a repair starts from it, never from a failed try. */
+  screenBase: Project | null;
   /** Builds the screens of the plan document with this id, in order, checking each before the next. */
   buildPlan: (documentId: string) => Promise<void>;
   /** Closes the progress of a build that has ended. */
@@ -377,7 +380,7 @@ export async function applyGeneratedScreens(
   screens: readonly ParsedScreen[],
   currentProject: SelectedProject | null,
   _legacyShell?: string | null,
-  options?: { approveSecurityDiff?: boolean; expectedCandidateHash?: string; scope?: CandidateScope },
+  options?: { approveSecurityDiff?: boolean; expectedCandidateHash?: string; scope?: CandidateScope; mergeMotion?: boolean },
 ): Promise<{
   projectId: string | null;
   error?: string;
@@ -549,13 +552,17 @@ export async function applyGeneratedScreens(
     if (typeof entry.model.css === "string" && entry.model.css.trim()) {
       cssSet.add(entry.model.css.trim());
     }
-    const combinedCss = [...cssSet].join("\n").trim();
+    // A screen built after others adds its motion to the project's: one script and one stylesheet serve the whole app.
+    const ownCss = [...cssSet].join("\n").trim();
+    const combinedCss = options?.mergeMotion ? (mergeCss(bound.prototypeCss, ownCss) ?? "") : ownCss;
+    const ownScript = typeof candidateModel.script === "string" ? candidateModel.script.trim() : "";
+    const combinedScript = options?.mergeMotion ? mergeMotionScript(bound.motionScript, ownScript) : ownScript || undefined;
     const stagedCompiled: StagedCompiledPayload = {
       elements: preStaged.elements,
       folders: preStaged.folders,
       ...(fonts.size > 0 ? { fontStylesheets: [...fonts] } : {}),
       ...(combinedCss ? { prototypeCss: combinedCss } : {}),
-      ...(typeof candidateModel.script === "string" && candidateModel.script.trim() ? { motionScript: candidateModel.script.trim() } : {}),
+      ...(combinedScript ? { motionScript: combinedScript } : {}),
     };
     const candidateHash = computeCandidateHash({
       kind: "frontend",

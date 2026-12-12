@@ -10,6 +10,24 @@ vi.mock("./assistant-store-helpers", () => ({
   },
 }));
 
+const projects = vi.hoisted(() => ({
+  list: [] as { id: string; marker: string }[],
+  replaced: [] as { id: string; marker: string }[],
+  saveOk: true,
+}));
+vi.mock("./projects-store", () => ({
+  useProjectsStore: {
+    getState: () => ({
+      projects: projects.list,
+      replaceProject: (p: { id: string; marker: string }) => {
+        projects.replaced.push(p);
+        projects.list = [p];
+      },
+      saveProject: () => Promise.resolve(projects.saveOk ? { ok: true } : { ok: false, message: "could not save" }),
+    }),
+  },
+}));
+
 import { runPlanBuild } from "./assistant-plan-build";
 
 const planData = (kind = "frontend", names = ["Home", "Menu", "Order"]) =>
@@ -45,6 +63,9 @@ function harness(script: (request: BuildRequest, call: number) => { issues?: str
 beforeEach(() => {
   flags.userStopped = false;
   getDocument.mockReset();
+  projects.list = [{ id: "p1", marker: "base" }];
+  projects.replaced = [];
+  projects.saveOk = true;
   getDocument.mockResolvedValue({ data: planData() });
 });
 
@@ -123,5 +144,32 @@ describe("building an approved plan", () => {
     const h = harness(() => ({}));
     await runPlanBuild(h.get, h.set, "doc1");
     expect(String(h.state.error)).toContain("could not be read from your library");
+  });
+});
+
+describe("what a failed try leaves behind", () => {
+  it("is taken back before each repair: the project returns to what it was before the screen's first try", async () => {
+    const seen: string[] = [];
+    const h = harness((_r, call) => (call === 2 ? { issues: ["[error] x"] } : {}));
+    const original = h.state.send as (...a: unknown[]) => Promise<void>;
+    h.state.send = (...a: unknown[]) => {
+      seen.push(projects.list[0]!.marker);
+      // Every try changes the project, as an applied model does.
+      projects.list = [{ id: "p1", marker: `after-call-${seen.length}` }];
+      return original(...a);
+    };
+    await runPlanBuild(h.get, h.set, "doc1");
+    // Screens: 1 (call 1), 2 (call 2 fails; call 3 is its repair), 3 (call 4).
+    expect(seen).toEqual(["base", "after-call-1", "after-call-1", "after-call-3"]);
+    expect(projects.replaced.map((p) => p.marker)).toEqual(["after-call-1"]);
+    expect(h.state.screenBase).toBeNull();
+  });
+
+  it("stops with the reason when the project cannot be put back", async () => {
+    projects.saveOk = false;
+    const h = harness((r) => (r.screen === 0 ? { issues: ["[error] x"] } : {}));
+    await runPlanBuild(h.get, h.set, "doc1");
+    expect(h.sent).toHaveLength(1);
+    expect(h.state.planBuild).toMatchObject({ status: "failed", reason: "could not save" });
   });
 });

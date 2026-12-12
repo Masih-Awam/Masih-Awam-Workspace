@@ -2,6 +2,7 @@ import * as documentsApi from "@/adapters/documents-api";
 import { buildRequestFor, isBuildable, MAX_REPAIRS, parsePlanFile, type PlanBuildState } from "@/domain/plan-build";
 import type { AssistantState } from "./assistant-store-helpers";
 import { userStopped } from "./assistant-store-helpers";
+import { useProjectsStore } from "./projects-store";
 
 type Set = (partial: Partial<AssistantState>) => void;
 type Get = () => AssistantState;
@@ -40,6 +41,8 @@ export async function runPlanBuild(get: Get, set: Set, documentId: string): Prom
   const resuming = earlier && earlier.documentId === documentId && (earlier.status === "failed" || earlier.status === "stopped") ? earlier : null;
   const built: string[] = resuming ? resuming.built.slice(0, names.length) : [];
   let carried: string[] = resuming ? get().blockedIssues : [];
+  // A build that goes on with the screen it stopped on keeps the base of that screen's first try.
+  let keepBase = Boolean(resuming && get().screenBase);
   const show = (patch: Partial<PlanBuildState>) =>
     set({ planBuild: { status: "building", documentId, total: names.length, built: [...built], current: null, repair: 0, reason: null, ...patch } });
 
@@ -52,6 +55,24 @@ export async function runPlanBuild(get: Get, set: Set, documentId: string): Prom
         return;
       }
       show({ current: names[index]!, repair });
+      // Each try of a screen starts from the project as it was before the screen's first try: what a failed try left behind
+      // (a variable that was refused, a screen under another name) is taken back, so a repair is never held up by it.
+      const projects = useProjectsStore.getState();
+      if (repair === 0 && !keepBase) {
+        const current = projects.projects.find((p) => p.id === get().project?.id);
+        set({ screenBase: current ? structuredClone(current) : null });
+      } else {
+        const base = get().screenBase;
+        if (base) {
+          projects.replaceProject(structuredClone(base));
+          const saved = await projects.saveProject(base.id);
+          if (!saved.ok) {
+            show({ status: "failed", current: names[index]!, repair, reason: saved.message.slice(0, 300) });
+            return;
+          }
+        }
+      }
+      keepBase = false;
       set({ error: null, blockedIssues: [] });
       await get().send("", undefined, undefined, undefined, buildRequestFor(plan, index, built, issues));
       if (userStopped) {
@@ -68,5 +89,6 @@ export async function runPlanBuild(get: Get, set: Set, documentId: string): Prom
     }
     built.push(names[index]!);
   }
+  set({ screenBase: null });
   show({ status: "done" });
 }

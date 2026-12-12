@@ -110,6 +110,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     },
 
     planBuild: null,
+    screenBase: null,
     buildPlan: (documentId) => runPlanBuild(get, set, documentId),
     dismissPlanBuild: () => set({ planBuild: null }),
 
@@ -524,7 +525,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                     set({ error: "Select or create a project first so the assistant can save changes." });
                   } else {
                     appliedAny = true;
-                    pendingApply = applyGeneratedScreens(generated, get().project, null, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
+                    pendingApply = applyGeneratedScreens(generated, get().project, null, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id), ...(payload.build ? { mergeMotion: true } : {}) });
                   }
                 }
                 const shouldHoldForVerify =
