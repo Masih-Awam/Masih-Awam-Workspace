@@ -73,6 +73,11 @@ export function activeProjectIdFromPath(pathname: string): string | null {
   }
 }
 
+/** Whether the current URL binds the assistant to an open Studio project (cannot be switched from the picker). */
+export function isProjectRouteLocked(pathname: string): boolean {
+  return activeProjectIdFromPath(pathname) !== null;
+}
+
 export type RouteBinding =
   | { action: "bind"; project: { id: string; name: string; kind: string } }
   | { action: "clear" }

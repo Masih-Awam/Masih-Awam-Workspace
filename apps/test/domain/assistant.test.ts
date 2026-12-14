@@ -70,7 +70,7 @@ describe("problemDetail", () => {
 
 describe("assistant focus", () => {
   it("offers active projects, and reads a saved conversation's focus", async () => {
-    const { focusOf, projectsForMode, activeProjectIdFromPath, filterProjectsForPicker } = await import(
+    const { focusOf, projectsForMode, activeProjectIdFromPath, isProjectRouteLocked, filterProjectsForPicker } = await import(
       "../../src/domain/assistant"
     );
     const projects = [
@@ -92,6 +92,12 @@ describe("assistant focus", () => {
     expect(activeProjectIdFromPath("/projects/erp-hr/preview")).toBe("erp-hr");
     expect(activeProjectIdFromPath("/projects")).toBeNull();
     expect(activeProjectIdFromPath("/")).toBeNull();
+
+    expect(isProjectRouteLocked("/projects/erp-hr")).toBe(true);
+    expect(isProjectRouteLocked("/projects/erp-hr/preview")).toBe(true);
+    expect(isProjectRouteLocked("/projects")).toBe(false);
+    expect(isProjectRouteLocked("/library")).toBe(false);
+    expect(isProjectRouteLocked("/")).toBe(false);
 
     const many = Array.from({ length: 8 }, (_, i) => ({ id: `p-${i}`, name: `Project ${i}`, kind: "backend" }));
     const recent = filterProjectsForPicker("planner", many, "");
