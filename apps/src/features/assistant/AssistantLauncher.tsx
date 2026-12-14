@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   activeProjectIdFromPath,
+  routeBinding,
   SpecPhase } from "@/domain/assistant";
 import { cn } from "@/lib/utils";
 import { clampFloatingPosition } from "@/domain/ui-annotations";
@@ -34,12 +35,12 @@ export function AssistantLauncher() {
   const startNew = useAssistantStore((s) => s.startNew);
   const mode = useAssistantStore((s) => s.mode);
   const project = useAssistantStore((s) => s.project);
-  const setProject = useAssistantStore((s) => s.setProject);
+  const syncRouteProject = useAssistantStore((s) => s.syncRouteProject);
   const spec = useAssistantStore((s) => s.spec);
-  const activeId = useAssistantStore((s) => s.activeId);
   const open = useAssistantStore((s) => s.panelOpen);
   const setOpen = useAssistantStore((s) => s.setPanelOpen);
   const projects = useProjectsStore((s) => s.projects);
+  const projectsStatus = useProjectsStore((s) => s.status);
   const loadProjects = useProjectsStore((s) => s.load);
   const annotateMode = useAnnotationStore((s) => s.annotateMode);
   const annotationCount = useAnnotationStore((s) => s.annotations.length);
@@ -48,7 +49,6 @@ export function AssistantLauncher() {
   const [specTab, setSpecTab] = useState<SpecPhase | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [focusSignal, setFocusSignal] = useState(0);
-  const [manualProject, setManualProject] = useState(false);
   const [pillPosition, setPillPosition] = useState<{ x: number; y: number } | null>(null);
   const [panelPosition, setPanelPosition] = useState<{ x: number; y: number } | null>(null);
   const floatingRef = useRef<HTMLElement | null>(null);
@@ -72,9 +72,11 @@ export function AssistantLauncher() {
     if (status?.connected) void loadConversations();
   }, [status?.connected, loadConversations]);
 
+  const routeProjectId = activeProjectIdFromPath(location.pathname);
+
   useEffect(() => {
-    if (open && status?.connected) void loadProjects();
-  }, [open, status?.connected, loadProjects]);
+    if (status?.connected && (open || Boolean(routeProjectId))) void loadProjects();
+  }, [open, routeProjectId, status?.connected, loadProjects]);
 
   useEffect(() => {
     if (!pillPosition && !panelPosition) return;
@@ -150,14 +152,21 @@ export function AssistantLauncher() {
     dragRef.current.active = false;
   }, []);
 
-  // Implicitly scope to the currently open Studio project on new chats unless a project/session is already kept.
-  const routeProjectId = activeProjectIdFromPath(location.pathname);
+  // In Studio the assistant follows the open project. Outside Studio it keeps the project the person chose from the
+  // list, and drops it when they leave Studio or the project is gone.
+  const wasInStudio = useRef(false);
   useEffect(() => {
-    if (activeId || manualProject || project) return;
-    if (!routeProjectId) return;
-    const found = projects.find((p) => p.id === routeProjectId);
-    if (found) setProject({ id: found.id, name: found.name, kind: found.kind });
-  }, [routeProjectId, projects, activeId, manualProject, project, setProject]);
+    const decision = routeBinding({
+      routeProjectId,
+      wasInStudio: wasInStudio.current,
+      projects,
+      projectsReady: projectsStatus === "ready",
+      current: useAssistantStore.getState().project,
+    });
+    wasInStudio.current = routeProjectId !== null;
+    if (decision.action === "bind") syncRouteProject(decision.project);
+    else if (decision.action === "clear") syncRouteProject(null);
+  }, [routeProjectId, projects, projectsStatus, syncRouteProject]);
 
   if (!status?.configured) return null;
 
@@ -245,8 +254,7 @@ export function AssistantLauncher() {
           <span className="text-sm font-semibold">Assistant</span>
           {status.connected && (
             <span className="truncate text-xs text-muted-foreground">
-              {mode === "planner" ? "Plan" : "Chat"}
-              {project ? ` · ${project.name}` : ""}
+              {project ? `${mode === "planner" ? "Plan" : "Chat"} · ${project.name}` : "No project"}
               {project?.kind ? ` (${kindLabel(project.kind as ProjectKind)})` : ""}
             </span>
           )}
@@ -258,9 +266,9 @@ export function AssistantLauncher() {
               variant="ghost"
               size="icon-sm"
               aria-label="New chat"
+              disabled={!project}
               onClick={() => {
                 setShowSpec(false);
-                setManualProject(false);
                 startNew();
               }}
             >
@@ -269,7 +277,6 @@ export function AssistantLauncher() {
             <PanelMenu
               onOpenConversation={() => {
                 setShowSpec(false);
-                setManualProject(true);
               }}
             />
           </>
@@ -323,7 +330,6 @@ export function AssistantLauncher() {
             />
           ) : (
             <Chat
-              onUserSelectProject={() => setManualProject(true)}
               onOpenSpec={(phase) => {
                 setSpecTab(phase);
                 setShowSpec(true);

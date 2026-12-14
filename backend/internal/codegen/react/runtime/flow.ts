@@ -16,8 +16,32 @@ export interface RunContext {
   ownerParams: readonly Param[];
   navigate(screenId: string, inputs: Record<string, unknown>): void;
   feedback(kind: string, text: string): void;
-  trigger(eventId: string): void;
+  trigger(eventId: string, args?: Record<string, unknown>): void;
+  onAfterFetch?: () => void;
+  fetch?: typeof fetch;
+  signal?: AbortSignal;
+  instanceId?: string;
 }
+
+class ActionCancelledError extends Error {
+  constructor() {
+    super("Action cancelled.");
+  }
+}
+
+/** Test-only probe: the generated tests install one to measure which flow nodes and branch edges ran. */
+export interface FlowProbe {
+  node(actionId: string, nodeId: string): void;
+  edge(actionId: string, fromNodeId: string, port: string): void;
+}
+
+let probe: FlowProbe | null = null;
+
+export function setFlowProbe(next: FlowProbe | null): void {
+  probe = next;
+}
+
+const serviceCallSeq = new Map<string, number>();
 
 const MAX_STEPS = 10_000;
 
@@ -76,19 +100,25 @@ export async function runAction(
     else ctx.globals.set(target.name, next);
   };
 
-  const target = (node: FlowNode, port: string): string | undefined =>
-    action.edges.find((edge) => edge.from === node.id && edge.port === port)?.to;
+  const target = (node: FlowNode, port: string): string | undefined => {
+    const edge = action.edges.find((entry) => entry.from === node.id && entry.port === port);
+    if (edge) probe?.edge(action.id, node.id, port);
+    return edge?.to;
+  };
   const byId = new Map(action.nodes.map((node) => [node.id, node]));
   const start = action.nodes.find((node) => node.type === "start");
   let steps = 0;
 
-  const runFrom = async (firstId: string | undefined): Promise<"end" | "done"> => {
+  const runFrom = async (firstId: string | undefined, stopNodeId?: string): Promise<"end" | "done"> => {
     let currentId = firstId;
     while (currentId) {
+      if (stopNodeId && currentId === stopNodeId) return "done";
+      if (ctx.signal?.aborted) throw new ActionCancelledError();
       steps += 1;
       if (steps > MAX_STEPS) throw new Error(`${action.name} runs for too long.`);
       const node = byId.get(currentId);
       if (!node) return "done";
+      probe?.node(action.id, node.id);
       let next: string | undefined;
       switch (node.type) {
         case "start":
@@ -122,9 +152,18 @@ export async function runAction(
         case "forEach": {
           const list = evaluate(node.props.source ?? "", scope());
           if (!Array.isArray(list)) throw new Error(`${node.name}: the list is not a list.`);
+          // Inside the loop, bare Current / Index name the innermost loop's item (ForEach1.Current still works);
+          // an outer loop's or the action's own Current / Index comes back after it.
+          const shadowed = (["Current", "Index"] as const).map((key) => [key, own.has(key), own.get(key)] as const);
           for (let index = 0; index < list.length; index += 1) {
             own.set(node.name, { Current: list[index], Index: index });
-            if ((await runFrom(target(node, "each"))) === "end") return "end";
+            own.set("Current", list[index]);
+            own.set("Index", index);
+            if ((await runFrom(target(node, "each"), node.id)) === "end") return "end";
+          }
+          for (const [key, had, value] of shadowed) {
+            if (had) own.set(key, value);
+            else own.delete(key);
           }
           next = target(node, "done");
           break;
@@ -148,10 +187,133 @@ export async function runAction(
           next = target(node, "out");
           break;
         }
-        case "triggerEvent":
-          if (node.props.eventId) ctx.trigger(node.props.eventId);
+        case "triggerEvent": {
+          if (node.props.eventId) {
+            const eventArgs: Record<string, unknown> = {};
+            const eventDef = ctx.model.blocks
+              .flatMap((b) => b.events)
+              .find((ev) => ev.id === node.props.eventId);
+            if (eventDef?.params && eventDef.params.length > 0) {
+              for (const param of eventDef.params) {
+                const expr = (node.props[`arg:${param.id}`] ?? "").trim();
+                if (expr) eventArgs[param.name] = evaluate(expr, scope());
+              }
+            } else {
+              for (const [k, expr] of Object.entries(node.props)) {
+                if (k.startsWith("arg:") && expr.trim()) {
+                  eventArgs[k.slice(4)] = evaluate(expr.trim(), scope());
+                }
+              }
+            }
+            ctx.trigger(node.props.eventId, eventArgs);
+          }
           next = target(node, "out");
           break;
+        }
+        case "raiseException": {
+          const rawMsg = (node.props.message ?? "").trim();
+          let msg = rawMsg || `${node.name} failed.`;
+          if (rawMsg) {
+            try {
+              const evaluated = evaluate(rawMsg, scope());
+              if (evaluated !== undefined && evaluated !== null) msg = String(evaluated);
+            } catch {
+              msg = rawMsg;
+            }
+          }
+          throw new Error(msg);
+        }
+        case "callServiceOperation": {
+          const svcId = node.props.serviceId;
+          const svc = ctx.model.services?.find((s) => s.id === svcId || s.projectId === svcId);
+          const doFetch = ctx.fetch ?? (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : undefined);
+          if (!doFetch) throw new Error(`${node.name}: fetch is not available in this runtime.`);
+          const rawPath = (node.props.path || "").trim();
+          const method = (node.props.method || "").trim().toUpperCase();
+          if (!rawPath || !method) {
+            throw new Error(`${node.name}: missing service operation method or route path.`);
+          }
+          const seqKey = `${ctx.instanceId ?? "default"}:${action.id}:${node.id}`;
+          const seq = (serviceCallSeq.get(seqKey) ?? 0) + 1;
+          serviceCallSeq.set(seqKey, seq);
+
+          const payload: Record<string, unknown> = {};
+          for (const [k, expr] of Object.entries(node.props)) {
+            if (k.startsWith("in:") && expr.trim()) {
+              const rawKey = k.slice(3);
+              const fieldName = node.props[`inName:${rawKey}`] || rawKey;
+              payload[fieldName] = evaluate(expr.trim(), scope());
+            }
+          }
+          const basePath = (node.props.basePath || svc?.basePath || "/api").replace(/\/+$/, "");
+          let opPath = rawPath.replace(/^\/?/, "/");
+          const remaining: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(payload)) {
+            const placeholder = `{${k}}`;
+            if (opPath.includes(placeholder)) {
+              opPath = opPath.split(placeholder).join(encodeURIComponent(String(v ?? "")));
+            } else {
+              remaining[k] = v;
+            }
+          }
+          let url = opPath.startsWith("/api/") || basePath === "/api" && opPath.startsWith("/api")
+            ? opPath
+            : `${basePath}${opPath}`;
+          const isQueryMethod = method === "GET" || method === "HEAD" || method === "DELETE";
+          if (isQueryMethod && Object.keys(remaining).length > 0) {
+            const qs = new URLSearchParams();
+            for (const [k, v] of Object.entries(remaining)) {
+              if (v !== undefined && v !== null) qs.set(k, String(v));
+            }
+            const qStr = qs.toString();
+            if (qStr) url += (url.includes("?") ? "&" : "?") + qStr;
+          }
+          const init: RequestInit = {
+            method,
+            headers: { "Content-Type": "application/json" },
+            ...(ctx.signal ? { signal: ctx.signal } : {}),
+            ...(!isQueryMethod ? { body: JSON.stringify(remaining) } : {}),
+          };
+          let res: Response;
+          try {
+            res = await doFetch(url, init);
+          } catch (err) {
+            if (ctx.signal?.aborted) throw new ActionCancelledError();
+            throw err;
+          }
+          if (ctx.signal?.aborted || serviceCallSeq.get(seqKey) !== seq) {
+            throw new ActionCancelledError();
+          }
+          if (!res.ok) {
+            throw new Error(`${node.name}: service request failed with status ${res.status}.`);
+          }
+          let body: unknown = null;
+          try {
+            body = await res.json();
+          } catch {
+            if (ctx.signal?.aborted) throw new ActionCancelledError();
+            body = null;
+          }
+          if (ctx.signal?.aborted || serviceCallSeq.get(seqKey) !== seq) {
+            throw new ActionCancelledError();
+          }
+          const bodyObj = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
+          for (const [k, varId] of Object.entries(node.props)) {
+            if (!k.startsWith("out:") || !varId) continue;
+            const rawOutKey = k.slice(4);
+            const outKey = node.props[`outName:${rawOutKey}`] || rawOutKey;
+            if (bodyObj && outKey in bodyObj) {
+              write(varId, undefined, bodyObj[outKey]);
+            } else if (outKey === "response" || outKey === "body") {
+              write(varId, undefined, body);
+            } else {
+              throw new Error(`${node.name}: service response does not contain expected output "${outKey}".`);
+            }
+          }
+          ctx.onAfterFetch?.();
+          next = target(node, "out");
+          break;
+        }
         case "runClientAction": {
           const callee = ctx.model.actions.find((entry) => entry.id === node.props.actionId);
           if (!callee) throw new Error(`${node.name} has no action to run.`);
@@ -176,6 +338,14 @@ export async function runAction(
     return "done";
   };
 
-  await runFrom(start ? target(start, "out") : undefined);
+  try {
+    await runFrom(start ? target(start, "out") : undefined);
+  } catch (err) {
+    if (err instanceof ActionCancelledError) {
+      if (depth > 0) throw err;
+      return {};
+    }
+    throw err;
+  }
   return Object.fromEntries(action.outputs.map((output) => [output.name, own.get(output.name)]));
 }

@@ -1,6 +1,9 @@
+import type { BuildVerification } from "./assistant-codegen-gate";
 import {
+  activeProjectIdFromPath,
+  mergeModels,
   streamingScreenName,
-  uiuxScreenIssues,
+  type ApprovalStatus,
   type AssistantAction,
   type AssistantMessage,
   type AssistantStatus,
@@ -11,29 +14,26 @@ import {
   type Spec,
   type SpecPhase } from "@/domain/assistant";
 import { uploadProjectAsset } from "@/adapters/assets-api";
-import { runCodegenApi } from "@/adapters/codegen-api";
-import { renderPrototypeBody } from "@/adapters/prototype-render";
-import { computeProjectCoverage } from "@/domain/coverage";
 import { compileFrontendModel } from "@/domain/frontend-model";
-import { fontStylesheetsOf, prototypeStylesOf } from "@/domain/frontend-screens";
-import { composeUiuxHtml } from "@/domain/uiux-shell";
-import { widgetsFromHtml } from "@/domain/html-to-widgets";
-import type { AssetElement, ModelElement, ScreenElement, TestSuiteElement, Widget } from "@/domain/model";
+import type { AssetElement, ModelElement, TestSuiteElement, Widget } from "@/domain/model";
+import type { DocumentSummary } from "@/domain/documents";
 import type { Project } from "@/domain/project";
+import { GENERATED_ASSERTION_KINDS } from "@/domain/testing";
+import { approvedActionScopeIssues, approvedRouteScopeIssues } from "./assistant-scope";
+import { discardExactCandidate, loadRetainedModel, retainRejectedCandidate, serverRevisionOf, type CandidateRef, type CandidateScope } from "./assistant-candidate";
 import { compileBackendModel, type BackendModelSpec } from "@/domain/backend-model";
 import {
   computeCandidateHash,
   detectCompiledSecurityDiff,
   validateAiModelBeforeApply,
-  validateUiuxCandidate,
 } from "@/domain/ai-model-guard";
-import { runTestSuite, type TestSuiteResult } from "@/domain/test-runner";
 import { validateProject } from "@/domain/validate";
+import { mergeCss, mergeMotionScript } from "@/domain/motion-merge";
+import type { BuildRequest, PlanBuildState } from "@/domain/plan-build";
 import { useProjectsStore } from "@/store/projects-store";
 import { createPendingAssetCollector, extractAndUploadModelAssets } from "@/store/assistant-asset-extract";
 
 export function trueChangeIssues(project: Project, allProjects: readonly Project[]): string[] {
-  if (project.kind === "uiux") return [];
   const issues = validateProject(project, allProjects);
   const errors = issues.filter((i) => i.severity === "error");
   const warnings = issues.filter((i) => i.severity !== "error");
@@ -46,11 +46,7 @@ export function collectProjectIssues(projectId: string, appliedProblems: readonl
   const targetProject = latestProjects.find((p) => p.id === projectId);
   const raw = [
     ...appliedProblems,
-    ...(targetProject
-      ? targetProject.kind === "uiux"
-        ? uiuxScreenIssues(targetProject, latestProjects)
-        : trueChangeIssues(targetProject, latestProjects)
-      : []),
+    ...(targetProject ? trueChangeIssues(targetProject, latestProjects) : []),
   ];
   const seen = new Set<string>();
   const errors: string[] = [];
@@ -65,100 +61,64 @@ export function collectProjectIssues(projectId: string, appliedProblems: readonl
   return [...errors, ...warnings].slice(0, 30);
 }
 
-/** Runs server-side codegen/linter/build verification for Frontend and Backend projects before reporting completion. */
-export async function collectCodegenIssues(projectId: string): Promise<string[]> {
-  const targetProject = useProjectsStore.getState().projects.find((p) => p.id === projectId);
-  if (!targetProject || (targetProject.kind !== "frontend" && targetProject.kind !== "backend")) return [];
-  const res = await runCodegenApi(projectId);
-  if (!res.ok) {
-    if (res.code === "toolchain_not_installed" || res.code === "network_error" || res.code === "unsupported_stack") {
-      return [];
-    }
-    return [`[Codegen error] ${res.message.slice(0, 380)}`];
-  }
-  if (res.artifact.ok) return [];
-  const raw = res.artifact.steps
-    .filter((step) => !step.ok)
-    .map((step) => `[Codegen error] ${step.name}: ${(step.output ?? "Failed").trim().slice(0, 320)}`);
-  if (raw.length === 0 && res.artifact.message?.trim()) {
-    raw.push(`[Codegen error] ${res.artifact.message.trim().slice(0, 350)}`);
-  }
-  return [...new Set(raw)].slice(0, 10);
+export { collectCodegenIssues } from "./assistant-codegen-gate";
+
+/** The approved build a verification run belongs to; Nexus's verdict on its receipt replaces the spec's harness. */
+export function buildVerificationOf(get: () => AssistantState, set: (partial: Partial<AssistantState>) => void): BuildVerification {
+  return {
+    spec: get().spec,
+    conversationId: get().activeId,
+    onHarness: (harness) => {
+      const current = get().spec;
+      if (current) set({ spec: { ...current, harness } });
+    },
+  };
 }
 
-/** Runs all project Test Suites and enforces 100% pass rate + 100% target/node/branch coverage before completion. */
-export async function collectTestAndCoverageIssues(projectId: string): Promise<string[]> {
-  const allProjects = useProjectsStore.getState().projects;
-  const targetProject = allProjects.find((p) => p.id === projectId);
+/**
+ * What a project's tests need before they are worth running: the scope the plan approved, a suite for every target, and in each
+ * suite assertions that check something and can run. Whether the tests pass, and how much of each flow they cover, is decided by
+ * the project's own Node run (`collectCodegenIssues`, with the receipt Nexus checks), never by a second runner here.
+ */
+export function collectTestStructureIssues(projectId: string, approvedRoutes: string[] = [], approvedActions: string[] = []): string[] {
+  const targetProject = useProjectsStore.getState().projects.find((p) => p.id === projectId);
   if (!targetProject || (targetProject.kind !== "frontend" && targetProject.kind !== "backend")) return [];
 
   const suites = targetProject.elements.filter((e): e is TestSuiteElement => e.kind === "testSuite");
-  const results: Record<string, TestSuiteResult> = {};
-  const issues: string[] = [];
+  const issues = [...approvedRouteScopeIssues(targetProject, approvedRoutes), ...approvedActionScopeIssues(targetProject, approvedActions, suites)];
 
   for (const suite of suites) {
-    const res = await runTestSuite(targetProject, allProjects, suite);
-    results[suite.id] = res;
-    for (const c of res.cases) {
-      if (c.passed) continue;
-      const failedMsgs = c.assertions
-        .filter((a) => !a.passed)
-        .map((a) => a.message)
-        .join("; ");
-      const detail = failedMsgs || c.outcome.errorMessage || "Failed";
-      issues.push(`[Test error] Suite "${suite.name}" / Case "${c.caseName}": ${detail.slice(0, 260)}`);
+    if (suite.cases.length === 0) {
+      issues.push(`[Coverage error] Suite "${suite.name}" has 0 test cases.`);
+      continue;
     }
+    let meaningful = 0;
+    for (const testCase of suite.cases) {
+      meaningful += testCase.assertions.filter((a) => a.kind !== "succeeded" || a.expected === "false").length + (testCase.steps?.filter((st) => st.action.startsWith("expect")).length ?? 0);
+      for (const assertion of testCase.assertions) {
+        if (GENERATED_ASSERTION_KINDS.has(assertion.kind)) continue;
+        issues.push(`[Coverage error] Suite "${suite.name}" / Case "${testCase.name}": assertion kind "${assertion.kind}" does not run in the generated Node tests (only succeeded, outputField and errorContains do).`);
+      }
+    }
+    if (meaningful === 0) issues.push(`[Coverage error] Suite "${suite.name}" has 0 meaningful assertions (output, error, or DOM checks required).`);
   }
 
-  const report = computeProjectCoverage(targetProject, results);
-  if (report.targets.total > 0 && report.targets.pct < 100) {
-    const suiteKeys = new Set(suites.map((s) => `${s.layer}:${s.targetId}:${s.operationId ?? ""}`));
-    const missingTargets: string[] = [];
-    for (const el of targetProject.elements) {
-      if (el.kind === "screen" && !suiteKeys.has(`interface:${el.id}:`)) {
-        missingTargets.push(`screen "${el.name}" (layer: interface)`);
-      } else if (
-        (el.kind === "serverAction" || el.kind === "workflow" || (el.kind === "clientAction" && !el.ownerId)) &&
-        !suiteKeys.has(`logic:${el.id}:`)
-      ) {
-        missingTargets.push(`${el.kind} "${el.name}" (layer: logic)`);
-      } else if (
-        (el.kind === "repositoryAction" || el.kind === "externalService") &&
-        !suiteKeys.has(`repository:${el.id}:`)
-      ) {
-        missingTargets.push(`${el.kind} "${el.name}" (layer: repository)`);
-      } else if (el.kind === "exposedService") {
-        for (const op of el.operations) {
-          if (!suiteKeys.has(`handlers:${el.id}:${op.id}`)) {
-            missingTargets.push(`${el.name}.${op.httpMethod} ${op.route} (layer: handlers)`);
-          }
-        }
-      } else if (el.kind === "timer" && !suiteKeys.has(`handlers:${el.id}:`)) {
-        missingTargets.push(`timer "${el.name}" (layer: handlers)`);
-      }
+  const suiteKeys = new Set(suites.map((s) => `${s.layer}:${s.targetId}:${s.operationId ?? ""}`));
+  const missingTargets: string[] = [];
+  for (const el of targetProject.elements) {
+    if (el.kind === "screen" && !suiteKeys.has(`interface:${el.id}:`)) {
+      missingTargets.push(`screen "${el.name}" (layer: interface)`);
+    } else if ((el.kind === "serverAction" || el.kind === "workflow" || el.kind === "clientAction") && !suiteKeys.has(`logic:${el.id}:`)) {
+      missingTargets.push(`${el.kind} "${el.name}" (layer: logic)`);
+    } else if ((el.kind === "repositoryAction" || el.kind === "externalService") && !suiteKeys.has(`repository:${el.id}:`)) {
+      missingTargets.push(`${el.kind} "${el.name}" (layer: repository)`);
+    } else if (el.kind === "exposedService") {
+      for (const op of el.operations) if (!suiteKeys.has(`handlers:${el.id}:${op.id}`)) missingTargets.push(`${el.name}.${op.httpMethod} ${op.route} (layer: handlers)`);
+    } else if (el.kind === "timer" && !suiteKeys.has(`handlers:${el.id}:`)) {
+      missingTargets.push(`timer "${el.name}" (layer: handlers)`);
     }
-    issues.push(
-      `[Coverage error] Target test coverage is ${report.targets.pct}% (${report.targets.covered}/${report.targets.total}) — 100% required. Add testSuites for: ${missingTargets.slice(0, 8).join(", ")}.`,
-    );
   }
-
-  if ((report.nodes.total > 0 && report.nodes.pct < 100) || (report.branches.total > 0 && report.branches.pct < 100)) {
-    const uncoveredDetails: string[] = [];
-    for (const suite of suites) {
-      const cov = report.bySuiteId[suite.id];
-      if (!cov) continue;
-      if (cov.nodes.uncoveredNames.length > 0) {
-        uncoveredDetails.push(`${suite.name} uncovered nodes: ${cov.nodes.uncoveredNames.slice(0, 4).join(", ")}`);
-      }
-      if (cov.branches.uncoveredLabels.length > 0) {
-        uncoveredDetails.push(`${suite.name} uncovered branches: ${cov.branches.uncoveredLabels.slice(0, 4).join(", ")}`);
-      }
-    }
-    const suffix = uncoveredDetails.length > 0 ? ` (${uncoveredDetails.slice(0, 4).join("; ")})` : "";
-    issues.push(
-      `[Coverage error] Flow coverage is nodes ${report.nodes.pct}% (${report.nodes.covered}/${report.nodes.total}) / branches ${report.branches.pct}% (${report.branches.covered}/${report.branches.total}) — 100% required${suffix}.`,
-    );
-  }
+  if (missingTargets.length > 0) issues.push(`[Coverage error] ${missingTargets.length} target(s) have no test suite — 100% required. Add testSuites for: ${missingTargets.slice(0, 8).join(", ")}.`);
 
   return [...new Set(issues)].slice(0, 20);
 }
@@ -173,6 +133,8 @@ export interface PendingFrontendAssetPlan {
   model: Parameters<typeof compileFrontendModel>[0];
   prototypeWidgets: Map<string, Widget[]>;
   collector: ReturnType<typeof createPendingAssetCollector>;
+  /** The exact retained candidate merged into this model; only it is resolved after the commit. */
+  retained?: CandidateRef;
 }
 
 export interface StagedCompiledPayload {
@@ -186,7 +148,6 @@ export interface StagedCompiledPayload {
 export interface PendingModelApproval {
   screens: readonly ParsedScreen[];
   project: SelectedProject;
-  uiuxShell: string | null;
   securityDiff: string[];
   candidateHash: string;
   baseRevision: string;
@@ -197,7 +158,7 @@ export interface PendingModelApproval {
 export function toPendingApproval(
   screens: readonly ParsedScreen[],
   project: SelectedProject,
-  uiuxShell: string | null | undefined,
+  _legacyShell: string | null | undefined,
   res: {
     securityDiff?: string[];
     candidateHash?: string;
@@ -209,7 +170,6 @@ export function toPendingApproval(
   return {
     screens,
     project,
-    uiuxShell: uiuxShell ?? null,
     securityDiff: res.securityDiff ?? [],
     candidateHash: res.candidateHash ?? "",
     baseRevision: res.baseRevision ?? "",
@@ -238,6 +198,7 @@ export interface AssistantState {
   /** Live model reasoning summary while streaming. */
   thinking: string;
   sending: boolean;
+  approvalStatus: ApprovalStatus;
   error: string | null;
   /** Why the last turn stopped because the image generator is unreachable; the person decides what to do next. */
   imageIssue: string | null;
@@ -251,8 +212,24 @@ export interface AssistantState {
   composerInput: string;
   /** Last user message that failed before the server accepted the turn, for one-click retry. */
   lastFailedInput: string | null;
+  /** Diagnostics that stopped a build; an explicit user action may send them for one scoped fix. */
+  blockedIssues: string[];
+  /** A retained candidate no longer matches the saved project; only an explicit discard lets work continue. */
+  candidateStale: boolean;
   /** Pending security-sensitive model candidate awaiting explicit user confirmation. */
   pendingApproval: PendingModelApproval | null;
+  /** The documents saved in the library for an assistant message (the research it announced), so the chat can open them. */
+  documentsByMessage: Record<string, DocumentSummary[]>;
+  /** Reads the documents kept for a conversation, so its messages can offer to open them again (after a reload, too). */
+  loadDocuments: (conversationId: string) => Promise<void>;
+  /** The build of an approved plan, screen after screen; null when none was started. */
+  planBuild: PlanBuildState | null;
+  /** The project as it was before the screen being built was first tried: a repair starts from it, never from a failed try. */
+  screenBase: Project | null;
+  /** Builds the screens of the plan document with this id, in order, checking each before the next. */
+  buildPlan: (documentId: string) => Promise<void>;
+  /** Closes the progress of a build that has ended. */
+  dismissPlanBuild: () => void;
   approvePendingModel: () => Promise<void>;
   rejectPendingModel: () => void;
   loadStatus: () => Promise<void>;
@@ -261,23 +238,35 @@ export interface AssistantState {
   startNew: () => void;
   setMode: (mode: ComposerMode) => void;
   setProject: (project: SelectedProject | null) => void;
+  syncRouteProject: (project: SelectedProject | null) => void;
+  clearDeletedProject: (projectId: string) => void;
   toggleReferenceProject: (project: SelectedProject) => void;
   setPanelOpen: (open: boolean) => void;
   setComposerDraft: (draft: string | null) => void;
   setComposerInput: (input: string) => void;
   sendExternalPrompt: (text: string, opts?: { autoSend?: boolean }) => Promise<void>;
-  send: (content: string, action?: AssistantAction, validationIssues?: string[], attachments?: ChatAttachment[]) => Promise<void>;
+  send: (content: string, action?: AssistantAction, validationIssues?: string[], attachments?: ChatAttachment[], build?: BuildRequest) => Promise<void>;
   retryLastFailed: () => Promise<void>;
   /** Re-runs the stopped turn without the image generator. */
   continueWithoutImages: () => Promise<void>;
   /** Retries the stopped turn WITH the image generator after the user fixed Molab. */
   retryWithImages: () => Promise<void>;
   dismissImageIssue: () => void;
-  applyScreens: (screens: readonly ParsedScreen[], uiuxShell?: string | null) => Promise<void>;
+  applyScreens: (screens: readonly ParsedScreen[], legacyShell?: string | null) => Promise<void>;
   stop: () => void;
   remove: (id: string) => Promise<void>;
   /** Approves the spec's current phase and asks the planner for the next one. */
   approve: () => Promise<void>;
+  /** Resumes an already-approved build handoff without re-approving the spec. */
+  resumeBuild: () => Promise<void>;
+  /** Explicit, user-authorized single fix of the diagnostics that blocked the build (never automatic). */
+  fixBlockedIssues: () => Promise<void>;
+  /** Explicit, user-authorized run through everything that blocked the build, one small piece per round, with a limit. */
+  fixAllDiagnostics: () => Promise<void>;
+  /** Explicit, deterministic revalidation of the retained candidate through every gate, with no model call. */
+  revalidateRetained: () => Promise<void>;
+  /** Explicitly discards the stale retained candidate (never automatic). */
+  discardStaleCandidate: () => Promise<void>;
   /** Saves inline user edits to one phase of the active spec. */
   saveSpec: (phase: SpecPhase, content: string) => Promise<boolean>;
   disconnect: () => Promise<void>;
@@ -321,10 +310,12 @@ export function saveActiveProject(project: SelectedProject | null) {
 export function readActiveProject(): SelectedProject | null {
   try {
     if (typeof window === "undefined" || !window.localStorage) return null;
+    const routeId = activeProjectIdFromPath(window.location.pathname);
+    if (!routeId) return null;
     const raw = window.localStorage.getItem(ACTIVE_PROJ_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SelectedProject>;
-    return parsed?.id && parsed?.name ? { id: parsed.id, name: parsed.name, kind: parsed.kind } : null;
+    return parsed?.id === routeId && parsed?.name ? { id: parsed.id, name: parsed.name, kind: parsed.kind } : null;
   } catch {
     return null;
   }
@@ -388,27 +379,30 @@ export function createDeltaBatcher(onFlush: (chunk: string) => void) {
 export async function applyGeneratedScreens(
   screens: readonly ParsedScreen[],
   currentProject: SelectedProject | null,
-  uiuxShell?: string | null,
-  options?: { approveSecurityDiff?: boolean; expectedCandidateHash?: string },
+  _legacyShell?: string | null,
+  options?: { approveSecurityDiff?: boolean; expectedCandidateHash?: string; scope?: CandidateScope; mergeMotion?: boolean },
 ): Promise<{
   projectId: string | null;
   error?: string;
   problems?: string[];
+  repairable?: boolean;
   requiresApproval?: boolean;
   securityDiff?: string[];
   candidateHash?: string;
   baseRevision?: string;
+  /** The retained candidate is stale against the saved project; execution stops until it is explicitly discarded. */
+  staleCandidate?: boolean;
   stagedCompiled?: StagedCompiledPayload;
   frontendAssetPlan?: PendingFrontendAssetPlan;
 }> {
-  if ((screens.length === 0 && !uiuxShell?.trim()) || !currentProject) return { projectId: null };
+  if (screens.length === 0 || !currentProject) return { projectId: null };
   const problems: string[] = [];
   const store = useProjectsStore.getState();
   if (store.projects.length === 0) await store.load();
   const allProjects = useProjectsStore.getState().projects;
   const bound = allProjects.find((p) => p.id === currentProject.id);
-  // Fail-closed: AI can never create projects, and writes models/screens only into UI/UX, Frontend, and Backend projects.
-  if (!bound || (bound.kind !== "uiux" && bound.kind !== "frontend" && bound.kind !== "backend")) return { projectId: null };
+  // Fail-closed: AI can never create projects, and writes models only into Frontend and Backend projects.
+  if (!bound || (bound.kind !== "frontend" && bound.kind !== "backend")) return { projectId: null };
   const baseRevision = computeCandidateHash({
     id: bound.id,
     updatedAt: bound.updatedAt,
@@ -416,15 +410,7 @@ export async function applyGeneratedScreens(
     folders: bound.folders,
   });
 
-  if (bound.kind === "uiux") {
-    const candidateHash = computeCandidateHash({ kind: bound.kind, targetId: bound.id, baseRevision, screens, uiuxShell: uiuxShell ?? null });
-    if (options?.expectedCandidateHash && options.expectedCandidateHash !== candidateHash) {
-      return { projectId: null, error: "Staged candidate changed; explicit approval was invalidated." };
-    }
-    const uiuxCheck = validateUiuxCandidate(screens, uiuxShell);
-    if (!uiuxCheck.ok) return { projectId: null, error: uiuxCheck.error ?? "UI/UX candidate failed validation." };
-    useProjectsStore.getState().upsertUiuxScreens(bound.id, screens, uiuxShell);
-  } else if (bound.kind === "backend") {
+  if (bound.kind === "backend") {
     const entry = screens.find((s) => s.model);
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
     const guard = validateAiModelBeforeApply("backend", { id: bound.id, kind: bound.kind, existingProject: bound }, entry.model);
@@ -434,6 +420,7 @@ export async function applyGeneratedScreens(
       return {
         projectId: null,
         problems: staged.problems,
+        repairable: true,
         error: `Staged backend model failed reference validation: ${staged.problems[0]}`,
       };
     }
@@ -444,6 +431,7 @@ export async function applyGeneratedScreens(
       return {
         projectId: null,
         problems: validationErrors.map((i) => i.message),
+        repairable: true,
         error: `Staged backend candidate failed project validation: ${validationErrors[0]!.message}`,
       };
     }
@@ -477,60 +465,56 @@ export async function applyGeneratedScreens(
   } else {
     const entry = screens.find((s) => s.model);
     if (!entry?.model) return { projectId: null, error: "The assistant's reply had no <model>, so nothing was saved." };
-    const guard = validateAiModelBeforeApply("frontend", { id: bound.id, kind: bound.kind, existingProject: bound }, entry.model);
+    // The base is the revision captured before generation; reading it now would bless whatever the project became meanwhile.
+    const revision = options?.scope?.baseRevision ? { revision: options.scope.baseRevision } : await serverRevisionOf(bound.id);
+    if ("error" in revision) return { projectId: null, error: revision.error };
+    const retained = await loadRetainedModel(bound.id, options?.scope);
+    if (retained.kind === "stale") return { projectId: null, error: retained.reason, staleCandidate: true };
+    if (retained.kind === "unrelated") return { projectId: null, error: retained.reason, staleCandidate: true };
+    if (retained.kind === "unavailable") return { projectId: null, error: retained.reason };
+    if (retained.kind === "model" && options?.scope?.expectedCandidateId && retained.ref.id !== options.scope.expectedCandidateId) return { projectId: null, error: "The retained candidate changed while it was being revalidated; nothing was applied." };
+    const candidateModel = retained.kind === "model" ? mergeModels(retained.model, entry.model) : entry.model;
+    const guard = validateAiModelBeforeApply("frontend", { id: bound.id, kind: bound.kind, existingProject: bound }, candidateModel);
     if (!guard.ok) return { projectId: null, error: guard.error ?? "AI frontend model failed validation." };
     // Stage and validate the compiled frontend candidate BEFORE any asset uploads or store mutations.
-    const prototypes = (bound.uiuxImports ?? [])
-      .map((link) => allProjects.find((p) => p.id === link.projectId))
-      .flatMap((p) =>
-        p
-          ? p.elements
-              .filter((e): e is ScreenElement => e.kind === "screen")
-              .map((screen) => ({ screen, uiuxShell: p.uiuxShell }))
-          : [],
-      );
-    const routes = new Set([
-      ...prototypes.map((p) => p.screen.route.toLowerCase()),
-      ...(entry.model.screens ?? [])
-        .filter((sc): sc is typeof sc & { route: string } => Boolean(sc.route))
-        .map((sc) => (sc.route.startsWith("/") ? sc.route : `/${sc.route}`).toLowerCase()),
-    ]);
     const prototypeWidgets = new Map<string, Widget[]>();
     const existingAssets = bound.elements.filter((e): e is AssetElement => e.kind === "asset");
     const collector = createPendingAssetCollector(existingAssets);
-    for (const sc of entry.model.screens ?? []) {
-      const from = sc.from?.toLowerCase();
-      if (!from || prototypeWidgets.has(from)) continue;
-      const original = prototypes.find((p) => p.screen.route.toLowerCase() === from);
-      if (original?.screen.html?.trim()) {
-        const composed = composeUiuxHtml(original.screen, original.uiuxShell);
-        prototypeWidgets.set(
-          from,
-          widgetsFromHtml(composed, { routes, registerAsset: collector.registerAsset }, await renderPrototypeBody(composed)),
-        );
-      }
-    }
     const pendingPreviewAssets = [...collector.pendingAssets.values()].map((p) => p.asset);
-    const preStaged = compileFrontendModel(entry.model, structuredClone(bound), {
+    const preStaged = compileFrontendModel(candidateModel, structuredClone(bound), {
       prototypeWidgets,
+      projects: allProjects,
       ...(pendingPreviewAssets.length > 0 ? { prototypeAssets: pendingPreviewAssets } : {}),
     });
     if (preStaged.problems.length > 0) {
+      const retainError = await retainRejectedCandidate(bound.id, candidateModel, preStaged.problems, undefined, options?.scope, revision.revision);
       return {
         projectId: null,
         problems: preStaged.problems,
-        error: `Staged frontend model failed validation: ${preStaged.problems[0]}`,
+        repairable: true,
+        error: `Staged frontend model failed validation: ${preStaged.problems[0]}${retainError ? `; ${retainError}` : ""}`,
       };
     }
     const candidateProject: Project = { ...bound, elements: preStaged.elements, folders: preStaged.folders };
     const validationErrors = validateProject(candidateProject, allProjects).filter((i) => i.severity === "error");
     if (validationErrors.length > 0) {
+      const retainError = await retainRejectedCandidate(
+        bound.id,
+        candidateModel,
+        validationErrors.map((i) => i.message),
+        undefined,
+        options?.scope,
+        revision.revision,
+      );
       return {
         projectId: null,
         problems: validationErrors.map((i) => i.message),
-        error: `Staged frontend candidate failed project validation: ${validationErrors[0]!.message}`,
+        repairable: true,
+        error: `Staged frontend candidate failed project validation: ${validationErrors[0]!.message}${retainError ? `; ${retainError}` : ""}`,
       };
     }
+    // The retained candidate is NOT cleared here: staging is not a durable commit. It is discarded only after the
+    // saved revision is confirmed (see finalizeAndCommitFrontend) or by an explicit authorized discard.
     const fonts = new Set<string>();
     const cssSet = new Set<string>();
     const systemFonts = new Set([
@@ -551,7 +535,7 @@ export async function applyGeneratedScreens(
       "segoe ui",
       "inherit",
     ]);
-    for (const rawSheet of entry.model.fontStylesheets ?? []) {
+    for (const rawSheet of candidateModel.fontStylesheets ?? []) {
       if (typeof rawSheet === "string" && /^https:\/\/fonts\.googleapis\.com\//i.test(rawSheet.trim())) {
         fonts.add(rawSheet.trim());
       }
@@ -568,19 +552,17 @@ export async function applyGeneratedScreens(
     if (typeof entry.model.css === "string" && entry.model.css.trim()) {
       cssSet.add(entry.model.css.trim());
     }
-    for (const el of prototypes) {
-      const composed = composeUiuxHtml(el.screen, el.uiuxShell);
-      fontStylesheetsOf(composed).forEach((f) => fonts.add(f));
-      const css = prototypeStylesOf(composed);
-      if (css) cssSet.add(css);
-    }
-    const combinedCss = [...cssSet].join("\n").trim();
+    // A screen built after others adds its motion to the project's: one script and one stylesheet serve the whole app.
+    const ownCss = [...cssSet].join("\n").trim();
+    const combinedCss = options?.mergeMotion ? (mergeCss(bound.prototypeCss, ownCss) ?? "") : ownCss;
+    const ownScript = typeof candidateModel.script === "string" ? candidateModel.script.trim() : "";
+    const combinedScript = options?.mergeMotion ? mergeMotionScript(bound.motionScript, ownScript) : ownScript || undefined;
     const stagedCompiled: StagedCompiledPayload = {
       elements: preStaged.elements,
       folders: preStaged.folders,
       ...(fonts.size > 0 ? { fontStylesheets: [...fonts] } : {}),
       ...(combinedCss ? { prototypeCss: combinedCss } : {}),
-      ...(typeof entry.model.script === "string" && entry.model.script.trim() ? { motionScript: entry.model.script.trim() } : {}),
+      ...(combinedScript ? { motionScript: combinedScript } : {}),
     };
     const candidateHash = computeCandidateHash({
       kind: "frontend",
@@ -592,9 +574,10 @@ export async function applyGeneratedScreens(
       return { projectId: null, error: "Staged candidate or base project revision changed; explicit approval was invalidated." };
     }
     const frontendAssetPlan: PendingFrontendAssetPlan = {
-      model: entry.model,
+      model: candidateModel,
       prototypeWidgets,
       collector,
+      ...(retained.kind === "model" ? { retained: retained.ref } : {}),
     };
 
     if (guard.requiresApproval && !options?.approveSecurityDiff) {
@@ -644,11 +627,13 @@ async function finalizeAndCommitFrontend(
     assetPlan.collector,
     uploadProjectAsset,
   );
+  const allProjects = useProjectsStore.getState().projects;
   const finalCompiled =
     prototypeAssets.length > 0
       ? compileFrontendModel(assetPlan.model, structuredClone(bound), {
           prototypeWidgets: assetPlan.prototypeWidgets,
           prototypeAssets,
+          projects: allProjects,
         })
       : { elements: stagedCompiled.elements, folders: stagedCompiled.folders, problems: [] as string[] };
   if (finalCompiled.problems.length > 0) {
@@ -658,7 +643,6 @@ async function finalizeAndCommitFrontend(
       error: `Compiled frontend model failed validation: ${finalCompiled.problems[0]}`,
     };
   }
-  const allProjects = useProjectsStore.getState().projects;
   const latestBound = allProjects.find((p) => p.id === bound.id);
   if (!latestBound || projectBaseRevision(latestBound) !== baseRevision) {
     return { projectId: null, error: "Base project changed before commit; approval invalidated." };
@@ -683,6 +667,12 @@ async function finalizeAndCommitFrontend(
   const result = await useProjectsStore.getState().saveProject(bound.id);
   if (!result.ok) {
     return { projectId: null, error: result.message };
+  }
+  // Durable commit confirmed: only now is the retained candidate resolved. A failed discard leaves a candidate that the
+  // server reports as stale (the saved revision moved), which then requires an explicit discard rather than a replay.
+  if (assetPlan.retained) {
+    const discardError = await discardExactCandidate(bound.id, assetPlan.retained);
+    if (discardError) console.error(`[assistant] ${discardError}`);
   }
   return { projectId: bound.id, problems: finalCompiled.problems };
 }
@@ -726,7 +716,7 @@ export async function commitApprovedCandidate(
     return { projectId: bound.id, problems: [] };
   }
 
-  return applyGeneratedScreens(pending.screens, pending.project, pending.uiuxShell, {
+  return applyGeneratedScreens(pending.screens, pending.project, null, {
     approveSecurityDiff: true,
     expectedCandidateHash: pending.candidateHash,
   });

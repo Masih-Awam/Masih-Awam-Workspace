@@ -38,7 +38,7 @@ export async function executeQueryApi(
   },
 ): Promise<ExecuteQueryCallResult> {
   try {
-    const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/query`, {
+    const response = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/query`, {
       method: "POST",
       headers: JSON_HEADERS,
       body: JSON.stringify(payload),
@@ -76,7 +76,7 @@ export async function executeQueryApi(
 
 export async function fetchQueryHistoryApi(projectId: string): Promise<QueryHistoryCallResult> {
   try {
-    const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/query/history`, {
+    const response = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/query/history`, {
       cache: "no-store",
     });
     if (!response.ok) {
@@ -92,7 +92,7 @@ export async function fetchQueryHistoryApi(projectId: string): Promise<QueryHist
 
 export async function clearQueryHistoryApi(projectId: string): Promise<ClearQueryHistoryCallResult> {
   try {
-    const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/query/history`, {
+    const response = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/query/history`, {
       method: "DELETE",
       headers: JSON_HEADERS,
     });

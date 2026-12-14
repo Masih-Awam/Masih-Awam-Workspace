@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -11,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -36,7 +38,7 @@ type NexusLinkStore interface {
 
 const (
 	aiTxCookie = "mawam_ai_tx"
-	aiTxPath   = "/api/ai"
+	aiTxPath   = "/api/v1/ai"
 	aiTxTTL    = 10 * time.Minute
 	// chatApp is the Workspace's context in the Nexus chatbot.
 	chatApp = "workspace"
@@ -216,14 +218,15 @@ func (s *server) aiStatus(c *fiber.Ctx) error {
 	if s.ai == nil {
 		return c.JSON(fiber.Map{"configured": false, "connected": false})
 	}
+	mode := s.ai.client.ConnectMode()
 	link, err := s.ai.links.NexusLinkByUser(c.UserContext(), user.ID)
 	if errors.Is(err, domain.ErrNotFound) {
-		return c.JSON(fiber.Map{"configured": true, "connected": false})
+		return c.JSON(fiber.Map{"configured": true, "connected": false, "connect_mode": mode})
 	}
 	if err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"configured": true, "connected": true, "email": link.Email})
+	return c.JSON(fiber.Map{"configured": true, "connected": true, "connect_mode": mode, "email": link.Email})
 }
 
 // aiConnect starts linking: it sends the browser to the Masih Awam sign-in (code + PKCE, state, nonce).
@@ -338,7 +341,41 @@ func relay(c *fiber.Ctx, resp *http.Response) error {
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		c.Set("Content-Type", ct)
 	}
+	if resp.StatusCode >= 400 {
+		body = withLocalTrace(c, body)
+	}
 	return c.Status(resp.StatusCode).Send(body)
+}
+
+// withLocalTrace keeps an upstream problem body verbatim (its code and detail are the causal error) and only adds
+// the trace and request ids this Workspace knows when the upstream did not provide them. A body that is not a JSON
+// object is returned untouched.
+func withLocalTrace(c *fiber.Ctx, body []byte) []byte {
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
+		return body
+	}
+	changed := false
+	if traceID, _ := c.Locals(localTraceID).(string); traceID != "" {
+		if v, _ := obj["traceId"].(string); v == "" {
+			obj["traceId"] = traceID
+			changed = true
+		}
+	}
+	if reqID, _ := c.Locals(localRequestID).(string); reqID != "" {
+		if v, _ := obj["requestId"].(string); v == "" {
+			obj["requestId"] = reqID
+			changed = true
+		}
+	}
+	if !changed {
+		return body
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
 }
 
 func (s *server) aiConversations(c *fiber.Ctx) error {
@@ -346,7 +383,7 @@ func (s *server) aiConversations(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodGet, "/api/chat/conversations?app="+chatApp, nil)
+	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodGet, "/api/v1/chat/conversations?app="+chatApp, nil)
 	if err != nil {
 		return assistantProblem(c, err)
 	}
@@ -356,6 +393,31 @@ func (s *server) aiConversations(c *fiber.Ctx) error {
 func validConversationID(id string) bool {
 	_, err := uuid.Parse(id)
 	return err == nil && len(id) == 36
+}
+
+var (
+	traceparentRE = regexp.MustCompile(`^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$`)
+	traceIDRE     = regexp.MustCompile(`^[a-zA-Z0-9_-]{8,64}$`)
+)
+
+func ensureTraceContext(c *fiber.Ctx, base context.Context) (context.Context, string, string) {
+	rawTP := strings.ToLower(strings.TrimSpace(c.Get("traceparent")))
+	traceID := ""
+	flags := "01"
+	if m := traceparentRE.FindStringSubmatch(rawTP); len(m) == 4 && strings.Trim(m[1], "0") != "" && strings.Trim(m[2], "0") != "" {
+		traceID = m[1]
+		flags = m[3]
+	} else {
+		traceID = randomHex(16)
+	}
+	tp := "00-" + traceID + "-" + randomHex(8) + "-" + flags
+	reqID := strings.TrimSpace(c.Get("X-Request-Id"))
+	if reqID == "" || len(reqID) > 128 || strings.ContainsAny(reqID, "\r\n\t") {
+		reqID = uuid.NewString()
+	}
+	c.Set("traceparent", tp)
+	c.Set("X-Request-Id", reqID)
+	return nexus.WithTraceContext(base, tp, reqID), traceID, reqID
 }
 
 func (s *server) aiConversation(c *fiber.Ctx) error {
@@ -371,7 +433,7 @@ func (s *server) aiConversation(c *fiber.Ctx) error {
 	if c.Method() == fiber.MethodDelete {
 		method = http.MethodDelete
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, method, "/api/chat/conversations/"+id, nil)
+	resp, err := s.ai.call(c.UserContext(), user.ID, method, "/api/v1/chat/conversations/"+id, nil)
 	if err != nil {
 		return assistantProblem(c, err)
 	}
@@ -392,7 +454,7 @@ func (s *server) aiSpec(c *fiber.Ctx) error {
 	if !validConversationID(id) {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Conversation not found.")
 	}
-	method, path, body := http.MethodGet, "/api/chat/conversations/"+id+"/spec", []byte(nil)
+	method, path, body := http.MethodGet, "/api/v1/chat/conversations/"+id+"/spec", []byte(nil)
 	switch c.Method() {
 	case fiber.MethodPut:
 		if len(c.Body()) > 200*1024 {
@@ -403,11 +465,46 @@ func (s *server) aiSpec(c *fiber.Ctx) error {
 	case fiber.MethodPost:
 		method, path, body = http.MethodPost, path+"/approve", []byte("{}")
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, method, path, body)
+	ctx, traceID, reqID := ensureTraceContext(c, c.UserContext())
+	resp, err := s.ai.call(ctx, user.ID, method, path, body)
 	if err != nil {
+		slog.Warn("ai_spec_relay_failed", "trace_id", traceID, "request_id", reqID, "conversation_id", id, "method", method, "err", err)
+		return assistantProblem(c, err)
+	}
+	slog.Info("ai_spec_relay", "trace_id", traceID, "request_id", reqID, "conversation_id", id, "method", method, "status_code", resp.StatusCode)
+	return relay(c, resp)
+}
+
+func (s *server) aiTrace(c *fiber.Ctx) error {
+	user, ok, err := s.requireAssistant(c)
+	if !ok {
+		return err
+	}
+	traceParam := strings.TrimSpace(c.Params("traceId"))
+	if !traceIDRE.MatchString(traceParam) {
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Trace not found.")
+	}
+	ctx, traceID, reqID := ensureTraceContext(c, c.UserContext())
+	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/v1/chat/traces/"+traceParam, nil)
+	if err != nil {
+		slog.Warn("ai_trace_lookup_failed", "trace_id", traceID, "request_id", reqID, "lookup_trace_id", traceParam, "err", err)
 		return assistantProblem(c, err)
 	}
 	return relay(c, resp)
+}
+
+// validBuildRequest reports whether a build request has the shape of one screen of a plan: a plan object and a screen
+// number within the most screens a plan has. Nexus checks the plan itself; this only keeps what is not a build request
+// from being forwarded as one.
+func validBuildRequest(raw json.RawMessage) bool {
+	var b struct {
+		Plan   map[string]json.RawMessage `json:"plan"`
+		Screen *int                       `json:"screen"`
+	}
+	if err := json.Unmarshal(raw, &b); err != nil || b.Plan == nil || b.Screen == nil {
+		return false
+	}
+	return *b.Screen >= 0 && *b.Screen < 14
 }
 
 // aiMessage sends the person's message to Nexus as the Workspace app and streams the reply (server-sent events)
@@ -429,14 +526,21 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		ReferenceProjectIDs []string `json:"reference_project_ids"`
 		Action              string   `json:"action"`
 		ValidationIssues    []string `json:"validation_issues"`
-		Attachments         []struct {
+		// Build asks for one screen of an approved plan (the plan comes from the person's library, never from Nexus).
+		Build json.RawMessage `json:"build"`
+		// ContinuationCheckpoint is the dependency group the Workspace acknowledged; forwarded untouched.
+		ContinuationCheckpoint *struct {
+			PlanID            string   `json:"plan_id"`
+			CompletedRouteIDs []string `json:"completed_route_ids"`
+		} `json:"continuation_checkpoint"`
+		Attachments []struct {
 			Name     string `json:"name"`
 			MimeType string `json:"mimeType"`
 			Data     string `json:"data"`
 		} `json:"attachments"`
 	}
 	if err := json.Unmarshal(c.Body(), &in); err != nil ||
-		(strings.TrimSpace(in.Content) == "" && in.Action == "" && len(in.Attachments) == 0) ||
+		(strings.TrimSpace(in.Content) == "" && in.Action == "" && len(in.Build) == 0 && len(in.Attachments) == 0) ||
 		(in.ConversationID != "" && !validConversationID(in.ConversationID)) {
 		return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Write a message first.")
 	}
@@ -456,15 +560,21 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 	if len(in.ValidationIssues) > 0 {
 		out["validation_issues"] = in.ValidationIssues
 	}
+	if len(in.Build) > 0 {
+		if !validBuildRequest(in.Build) {
+			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "That is not a screen of a plan.")
+		}
+		out["build"] = in.Build
+	}
+	if in.ContinuationCheckpoint != nil {
+		out["continuation_checkpoint"] = in.ContinuationCheckpoint
+	}
 	if in.ConversationID != "" {
 		out["conversation_id"] = in.ConversationID
 	}
 	if in.Mode != "" {
 		if _, ok := projectKindForMode[in.Mode]; !ok {
 			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Choose what to do first.")
-		}
-		if in.Mode == modeUIUX && in.ProjectID == "" {
-			return writeProblem(c, fiber.StatusUnprocessableEntity, "validation_error", "Choose what to do and a project first.")
 		}
 	}
 	if in.ProjectID != "" {
@@ -488,18 +598,21 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
+		s.attachRetainedSymbols(c.UserContext(), user.ID, project, snapshot, in.ValidationIssues)
 		// The screens go with every message (always current); project binds new conversations,
-		// and planner/chat mode can be toggled per-turn.
+		// and planner/chat mode can be toggled per-turn (except internal build/fix actions).
 		out["snapshot"] = snapshot
 		if in.ConversationID == "" {
 			out["project"] = map[string]string{"id": project.ID, "name": project.Name}
 		}
-		if in.ConversationID == "" && in.Mode != "" {
-			out["mode"] = in.Mode
-		} else if in.Mode == modePlanner || in.Mode == modeChat {
-			out["mode"] = in.Mode
+		if in.Action != "fix_validation" && in.Action != "approve_handoff" && len(in.Build) == 0 {
+			if in.ConversationID == "" && in.Mode != "" {
+				out["mode"] = in.Mode
+			} else if in.Mode == modePlanner || in.Mode == modeChat {
+				out["mode"] = in.Mode
+			}
 		}
-	} else if in.Mode == modePlanner || in.Mode == modeChat || (in.Mode != "" && in.ConversationID == "") {
+	} else if in.Action != "fix_validation" && in.Action != "approve_handoff" && len(in.Build) == 0 && (in.Mode == modePlanner || in.Mode == modeChat || (in.Mode != "" && in.ConversationID == "")) {
 		out["mode"] = in.Mode
 	}
 	if len(in.ReferenceProjectIDs) > 0 {
@@ -542,12 +655,16 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 	payload, _ := json.Marshal(out)
 
 	// The stream outlives this handler (fasthttp writes it afterwards), so it gets its own deadline.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	resp, err := s.ai.call(ctx, user.ID, http.MethodPost, "/api/chat/messages", payload)
+	startedAt := time.Now()
+	tracedBase, traceID, reqID := ensureTraceContext(c, context.Background())
+	ctx, cancel := context.WithTimeout(tracedBase, 10*time.Minute)
+	resp, err := s.ai.call(ctx, user.ID, http.MethodPost, "/api/v2/chat/messages", payload)
 	if err != nil {
 		cancel()
+		slog.Warn("ai_message_relay_failed", "trace_id", traceID, "request_id", reqID, "conversation_id", in.ConversationID, "project_id", in.ProjectID, "action", in.Action, "err", err)
 		return assistantProblem(c, err)
 	}
+	slog.Info("ai_message_relay", "trace_id", traceID, "request_id", reqID, "conversation_id", in.ConversationID, "project_id", in.ProjectID, "action", in.Action, "status_code", resp.StatusCode, "duration_ms", time.Since(startedAt).Milliseconds())
 	if resp.StatusCode != http.StatusOK {
 		cancel()
 		return relay(c, resp)
@@ -564,12 +681,15 @@ func (s *server) aiConversationStream(c *fiber.Ctx) error {
 	if !validConversationID(id) {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Conversation not found.")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/chat/conversations/"+id+"/stream", nil)
+	tracedBase, traceID, reqID := ensureTraceContext(c, context.Background())
+	ctx, cancel := context.WithTimeout(tracedBase, 10*time.Minute)
+	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/v2/chat/conversations/"+id+"/stream", nil)
 	if err != nil {
 		cancel()
+		slog.Warn("ai_stream_attach_failed", "trace_id", traceID, "request_id", reqID, "conversation_id", id, "err", err)
 		return assistantProblem(c, err)
 	}
+	slog.Info("ai_stream_attach", "trace_id", traceID, "request_id", reqID, "conversation_id", id, "status_code", resp.StatusCode)
 	if resp.StatusCode != http.StatusOK {
 		cancel()
 		return relay(c, resp)
@@ -586,7 +706,7 @@ func (s *server) aiConversationStop(c *fiber.Ctx) error {
 	if !validConversationID(id) {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Conversation not found.")
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodPost, "/api/chat/conversations/"+id+"/stop", []byte("{}"))
+	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodPost, "/api/v2/chat/conversations/"+id+"/stop", []byte("{}"))
 	if err != nil {
 		return assistantProblem(c, err)
 	}
@@ -597,13 +717,21 @@ func relaySSE(c *fiber.Ctx, resp *http.Response, cancel context.CancelFunc) erro
 	c.Set("Content-Type", "text/event-stream; charset=utf-8")
 	c.Set("Cache-Control", "no-store")
 	c.Set("X-Accel-Buffering", "no")
+	traceID, _ := c.Locals(localTraceID).(string)
 	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
 		defer cancel()
 		defer func() { _ = resp.Body.Close() }()
 		buf := make([]byte, 4096)
+		terminal := false
+		var tail []byte // the end of the previous chunk, so a marker split across reads is still seen
 		for {
 			n, readErr := resp.Body.Read(buf)
 			if n > 0 {
+				window := append(tail, buf[:n]...)
+				if hasTerminalEvent(window) {
+					terminal = true
+				}
+				tail = append(tail[:0], window[max(0, len(window)-32):]...)
 				if _, err := w.Write(buf[:n]); err != nil {
 					return
 				}
@@ -612,9 +740,32 @@ func relaySSE(c *fiber.Ctx, resp *http.Response, cancel context.CancelFunc) erro
 				}
 			}
 			if readErr != nil {
+				// EOF without a terminal event is NOT a success: tell the client explicitly, with the trace id.
+				if !terminal {
+					slog.Warn("assistant stream ended without a terminal event", "event", "sse.interrupted", "trace_id", traceID)
+					_, _ = w.WriteString(interruptedEvent(traceID))
+					_ = w.Flush()
+				}
 				return
 			}
 		}
 	})
 	return nil
+}
+
+// hasTerminalEvent reports whether the bytes contain a terminal SSE event (`done` or `error`).
+func hasTerminalEvent(b []byte) bool {
+	return bytes.Contains(b, []byte(`"type":"done"`)) || bytes.Contains(b, []byte(`"type":"error"`))
+}
+
+// interruptedEvent is the typed terminal error sent when the upstream stream ends without one. HTTP headers were
+// already sent, so the status cannot change; the event carries the same safe diagnostic semantics instead.
+func interruptedEvent(traceID string) string {
+	payload, _ := json.Marshal(map[string]any{
+		"type":    "error",
+		"code":    "upstream_stream_interrupted",
+		"detail":  "The connection to Masih Awam ended before the build reported a result. Nothing was lost: reload to see the saved state, then resume explicitly.",
+		"traceId": traceID,
+	})
+	return "data: " + string(payload) + "\n\n"
 }

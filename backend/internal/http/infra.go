@@ -10,16 +10,19 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	fiberrecover "github.com/gofiber/fiber/v2/middleware/recover"
 )
 
 const (
-	localTraceID   = "trace_id"
-	localSpanID    = "span_id"
-	localRequestID = "request_id"
+	localTraceID    = "trace_id"
+	localSpanID     = "span_id"
+	localRequestID  = "request_id"
+	localPanicStack = "panic_stack"
 
 	problemContentType = "application/problem+json; charset=utf-8"
 )
@@ -116,6 +119,19 @@ func traceContext() fiber.Handler {
 	}
 }
 
+// panicRecover catches unexpected handler panics, records the stack trace for structured logging,
+// and delegates to Fiber's centralized ErrorHandler so clients receive a sanitized RFC 9457 500.
+func panicRecover() fiber.Handler {
+	return fiberrecover.New(fiberrecover.Config{
+		EnableStackTrace: true,
+		StackTraceHandler: func(c *fiber.Ctx, _ any) {
+			buf := make([]byte, 4096)
+			n := runtime.Stack(buf, false)
+			c.Locals(localPanicStack, string(buf[:n]))
+		},
+	})
+}
+
 func traceLogFields(c *fiber.Ctx) []any {
 	traceID, _ := c.Locals(localTraceID).(string)
 	spanID, _ := c.Locals(localSpanID).(string)
@@ -143,6 +159,50 @@ func problemTypeAndTitle(status int, code string) (string, string) {
 // writeProblem writes an RFC 9457 `application/problem+json` response with W3C Trace Context and ISO 8601 UTC timestamp.
 func writeProblem(c *fiber.Ctx, status int, code, detail string) error {
 	return writeProblemWithErrors(c, status, code, detail, nil)
+}
+
+// writeProblemWithExtensions writes an RFC 9457 `application/problem+json` response with optional §3.2 extension members.
+func writeProblemWithExtensions(c *fiber.Ctx, status int, code, detail string, extra map[string]any) error {
+	if status < 400 || status > 599 {
+		status = fiber.StatusInternalServerError
+	}
+	if status == fiber.StatusServiceUnavailable && c.GetRespHeader("Retry-After") == "" {
+		c.Set("Retry-After", "30")
+	}
+	if status == fiber.StatusTooManyRequests && c.GetRespHeader("Retry-After") == "" {
+		c.Set("Retry-After", "60")
+	}
+	traceID, _ := c.Locals(localTraceID).(string)
+	reqID, _ := c.Locals(localRequestID).(string)
+	pType, title := problemTypeAndTitle(status, code)
+	if strings.TrimSpace(detail) == "" {
+		detail = title
+	}
+	payload := make(map[string]any, len(extra)+10)
+	for k, v := range extra {
+		payload[k] = v
+	}
+	payload["type"] = pType
+	payload["title"] = title
+	payload["status"] = status
+	payload["detail"] = detail
+	payload["instance"] = c.OriginalURL()
+	payload["code"] = code
+	payload["error"] = code
+	payload["timestamp"] = time.Now().UTC().Format(time.RFC3339Nano)
+	if traceID != "" {
+		payload["traceId"] = traceID
+	}
+	if reqID != "" {
+		payload["requestId"] = reqID
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		c.Set(fiber.HeaderContentType, problemContentType)
+		return c.Status(fiber.StatusInternalServerError).SendString(`{"type":"https://masihawam.dev/problems/internal-error","title":"Internal Server Error","status":500,"detail":"Failed to serialize error response.","code":"internal_error","error":"internal_error"}`)
+	}
+	c.Set(fiber.HeaderContentType, problemContentType)
+	return c.Status(status).Send(body)
 }
 
 // writeValidationProblem writes an HTTP 422 Unprocessable Entity RFC 9457 response with field-level `errors` (§3.2).

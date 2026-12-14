@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
@@ -26,6 +27,15 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
 		os.Exit(healthcheck())
 	}
+	// Every log line carries the service identity and the exact source revision, so a trace can be tied to the deployed build.
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if len(groups) == 0 && a.Key == slog.TimeKey {
+				return slog.String("timestamp", a.Value.Time().UTC().Format("2006-01-02T15:04:05.000Z"))
+			}
+			return a
+		},
+	})).With("service.name", buildinfo.Service, "service.version", buildinfo.Revision))
 	resetAdmin := flag.Bool("reset-admin-password", false, "reset the administrator password from ADMIN_PASSWORD_FILE or ADMIN_PASSWORD and exit")
 	flag.Parse()
 	if err := run(*resetAdmin); err != nil {
@@ -94,11 +104,22 @@ func run(resetAdmin bool) error {
 	}
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
 	var assistant *nexus.Client
+	var nexusSealingKey string
 	if cfg.NexusURL != "" {
+		nexusSealingKey = cfg.NexusTokenKey
+		if nexusSealingKey == "" {
+			nexusSealingKey = cfg.NexusClientSecret
+		}
+		if nexusSealingKey == "" {
+			nexusSealingKey, err = nexus.LoadOrCreateSealingKey(cfg.NexusTokenKeyFile)
+			if err != nil {
+				return fmt.Errorf("nexus sealing key: %w", err)
+			}
+		}
 		assistant = nexus.New(nexus.Config{
 			PublicURL: cfg.NexusURL, InternalURL: cfg.NexusInternalURL,
 			ClientID: cfg.NexusClientID, ClientSecret: cfg.NexusClientSecret,
-			RedirectURI: cfg.Issuer + "/api/ai/callback",
+			RedirectURI: cfg.Issuer + "/api/v1/ai/callback",
 		})
 		slog.Info("the Masih Awam assistant is on", "nexus", cfg.NexusURL)
 	}
@@ -109,10 +130,13 @@ func run(resetAdmin bool) error {
 		Projects:           fileProjects,
 		Migrations:         repo,
 		QueryHistory:       repo,
+		Documents:          repo,
+		Candidates:         repo,
+		TraceEvents:        repo,
 		ProjectsDir:        cfg.ProjectsDir,
 		Nexus:              assistant,
 		NexusLinks:         repo,
-		NexusSecret:        cfg.NexusClientSecret,
+		NexusSecret:        nexusSealingKey,
 		AdminBootstrapFile: cfg.AdminBootstrapFile,
 	})
 
@@ -124,7 +148,7 @@ func run(resetAdmin bool) error {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- app.Listener(ln) }()
-	slog.Info("identity provider listening", "addr", ln.Addr().String(), "issuer", cfg.Issuer, "db", cfg.DBDriver, "projectsDir", cfg.ProjectsDir)
+	slog.Info("service.start", "event", "service.start", "revision_known", buildinfo.Known(), "addr", ln.Addr().String(), "issuer", cfg.Issuer, "db", cfg.DBDriver, "projectsDir", cfg.ProjectsDir)
 
 	select {
 	case err := <-errc:

@@ -10,29 +10,54 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
+func isInteractiveCase(tc ir.IRTestCase) bool {
+	for _, st := range tc.Steps {
+		if st.Action == "goto" || st.Action == "click" || st.Action == "fill" {
+			return true
+		}
+	}
+	return false
+}
+
 func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []toolchain.File {
 	hasCases := false
+	hasCountedAssertions := false
 	for _, suite := range proj.TestSuites {
-		if len(suite.Cases) > 0 {
+		for _, tc := range suite.Cases {
+			if isInteractiveCase(tc) {
+				continue
+			}
 			hasCases = true
-			break
+			for _, a := range tc.Assertions {
+				if a.Kind == "outputField" || a.Kind == "errorContains" || (a.Kind == "succeeded" && a.Expected == "false") {
+					hasCountedAssertions = true
+				}
+			}
+			for _, st := range tc.Steps {
+				if st.Action == "expectText" || st.Action == "expectVisible" || st.Action == "expectUrl" {
+					hasCountedAssertions = true
+				}
+			}
 		}
 	}
 	var b strings.Builder
 	b.WriteString(ir.GeneratedHeader)
 	b.WriteString("import { createElement } from \"react\";\n")
 	b.WriteString("import { renderToString } from \"react-dom/server\";\n")
-	b.WriteString("import { describe, expect, it } from \"vitest\";\n")
+	b.WriteString("import { writeFileSync } from \"node:fs\";\n")
+	b.WriteString("import { afterAll, beforeEach, describe, expect, it } from \"vitest\";\n")
 	if hasCases {
 		b.WriteString("import { CLIENT_ACTIONS } from \"../src/actions\";\n")
 	}
 	b.WriteString("import { MODEL } from \"../src/model\";\n")
 	b.WriteString("import { SCREENS } from \"../src/pages\";\n")
 	b.WriteString("import { ENV_DEFAULTS, getEnv } from \"../src/shared/lib/env\";\n")
-	b.WriteString("import { runAction } from \"../src/shared/runtime/flow\";\n")
+	b.WriteString("import { runAction, setFlowProbe } from \"../src/shared/runtime/flow\";\n")
 	b.WriteString("import { type Runtime, RuntimeProvider, ScreenView } from \"../src/shared/runtime/render\";\n")
 	b.WriteString("import { defaultOf, Globals } from \"../src/shared/runtime/store\";\n")
 	b.WriteString("import type { WidgetNode } from \"../src/shared/runtime/types\";\n\n")
+
+	emitCoverageProbe(&b, proj, hasCountedAssertions)
 
 	b.WriteString("function walkWidgets(widgets: readonly WidgetNode[], visit: (widget: WidgetNode) => void): void {\n")
 	b.WriteString("  for (const widget of widgets) {\n")
@@ -117,9 +142,18 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 	b.WriteString("});\n")
 
 	for _, suite := range proj.TestSuites {
+		var unitCases []ir.IRTestCase
+		for _, tc := range suite.Cases {
+			if !isInteractiveCase(tc) {
+				unitCases = append(unitCases, tc)
+			}
+		}
+		if len(unitCases) == 0 {
+			continue
+		}
 		suiteTitle := fmt.Sprintf("[suite:%s] %s", suite.ID, suite.Name)
 		fmt.Fprintf(&b, "\ndescribe(%s, () => {\n", strconv.Quote(suiteTitle))
-		for _, tc := range suite.Cases {
+		for _, tc := range unitCases {
 			caseTitle := fmt.Sprintf("[case:%s] %s", tc.ID, tc.Name)
 			targetID := tc.TargetID
 			if targetID == "" {
@@ -132,17 +166,148 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 			fmt.Fprintf(&b, "  it(%s, async () => {\n", strconv.Quote(caseTitle))
 			fmt.Fprintf(&b, "    const action = CLIENT_ACTIONS[%s];\n", strconv.Quote(targetID))
 			b.WriteString("    if (action) {\n")
-			fmt.Fprintf(&b, "      const result = await action(%s);\n", string(rawInputs))
-			b.WriteString("      expect(result).toBeDefined();\n")
+			if len(tc.Assertions) > 0 {
+				b.WriteString("      let caught: unknown = null;\n")
+				b.WriteString("      let result: Record<string, unknown> | undefined;\n")
+				b.WriteString("      try {\n")
+				fmt.Fprintf(&b, "        result = await action(%s);\n", string(rawInputs))
+				b.WriteString("      } catch (err) {\n")
+				b.WriteString("        caught = err;\n")
+				b.WriteString("      }\n")
+				for _, a := range tc.Assertions {
+					switch a.Kind {
+					case "succeeded":
+						if a.Expected == "false" {
+							b.WriteString("      expect(caught).not.toBeNull();\n")
+							b.WriteString("      countAssertion();\n")
+						} else {
+							b.WriteString("      expect(caught).toBeNull();\n")
+							b.WriteString("      expect(result).toBeDefined();\n")
+						}
+					case "outputField":
+						b.WriteString("      expect(caught).toBeNull();\n")
+						if a.Target != "" {
+							if strings.Contains(a.Target, ".") {
+								// A dot path (`Result.Category`) is a field of a structure output: walk it from the outputs.
+								fmt.Fprintf(&b, "      expect(String(%s.split(\".\").reduce<unknown>((value, key) => (value as Record<string, unknown> | null | undefined)?.[key], result) ?? \"\")).toBe(%s);\n", strconv.Quote(a.Target), strconv.Quote(a.Expected))
+							} else {
+								fmt.Fprintf(&b, "      expect(String(result?.[%s] ?? \"\")).toBe(%s);\n", strconv.Quote(a.Target), strconv.Quote(a.Expected))
+							}
+						}
+						b.WriteString("      countAssertion();\n")
+					case "errorContains":
+						b.WriteString("      expect(caught).not.toBeNull();\n")
+						fmt.Fprintf(&b, "      expect(caught instanceof Error ? caught.message : String(caught)).toContain(%s);\n", strconv.Quote(a.Expected))
+						b.WriteString("      countAssertion();\n")
+					default:
+						fmt.Fprintf(&b, "      throw new Error(%s);\n", strconv.Quote(fmt.Sprintf("Unsupported test assertion kind %q in generated React test", a.Kind)))
+					}
+				}
+			} else {
+				fmt.Fprintf(&b, "      const result = await action(%s);\n", string(rawInputs))
+				b.WriteString("      expect(result).toBeDefined();\n")
+			}
 			b.WriteString("    } else {\n")
-			b.WriteString("      expect(Array.isArray(SCREENS)).toBe(true);\n")
+			fmt.Fprintf(&b, "      const targetScreen = MODEL.screens.find((s) => s.id === %s);\n", strconv.Quote(targetID))
+			b.WriteString("      expect(targetScreen, \"Test target screen or action not found\").toBeDefined();\n")
+			b.WriteString("      const mem = new Map<string, string>();\n")
+			b.WriteString("      const globals = new Globals(MODEL, { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); } });\n")
+			b.WriteString("      const runtime: Runtime = { model: MODEL, globals, navigate: () => undefined, feedback: () => undefined };\n")
+			b.WriteString("      const html = renderToString(createElement(RuntimeProvider, { value: runtime }, createElement(ScreenView, { screen: targetScreen!, inputs: {} })));\n")
+			b.WriteString("      expect(html.length).toBeGreaterThan(0);\n")
+			for _, step := range tc.Steps {
+				switch step.Action {
+				case "expectText":
+					fmt.Fprintf(&b, "      expect(html).toContain(%s);\n", strconv.Quote(step.Value))
+					b.WriteString("      countAssertion();\n")
+				case "expectVisible":
+					fmt.Fprintf(&b, "      expect(html).toContain(%s);\n", strconv.Quote(step.Target))
+					b.WriteString("      countAssertion();\n")
+				case "expectUrl":
+					fmt.Fprintf(&b, "      expect(targetScreen!.route).toBe(%s);\n", strconv.Quote(step.Value))
+					b.WriteString("      countAssertion();\n")
+				case "goto", "click", "fill":
+					fmt.Fprintf(&b, "      throw new Error(%s);\n", strconv.Quote(fmt.Sprintf("Interactive step %q requires browser harness execution and cannot be verified by SSR renderToString.", step.Action)))
+				default:
+					fmt.Fprintf(&b, "      throw new Error(%s);\n", strconv.Quote(fmt.Sprintf("Unsupported test step action %q in generated React test", step.Action)))
+				}
+			}
 			b.WriteString("    }\n")
 			b.WriteString("  });\n")
 		}
 		b.WriteString("});\n")
 	}
 
-	return []toolchain.File{
+	files := []toolchain.File{
 		{Path: "tests/frontend.test.ts", Content: b.String()},
 	}
+	if e2e := emitReactPlaywrightE2E(proj); e2e != nil {
+		files = append(files, *e2e)
+	}
+	return files
+}
+
+func hasInteractiveBrowserSteps(proj ir.IRProject) bool {
+	for _, suite := range proj.TestSuites {
+		for _, tc := range suite.Cases {
+			if isInteractiveCase(tc) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func emitReactPlaywrightE2E(proj ir.IRProject) *toolchain.File {
+	type e2eSuite struct {
+		name  string
+		cases []ir.IRTestCase
+	}
+	var interactiveSuites []e2eSuite
+	for _, suite := range proj.TestSuites {
+		var e2eCases []ir.IRTestCase
+		for _, tc := range suite.Cases {
+			if isInteractiveCase(tc) {
+				e2eCases = append(e2eCases, tc)
+			}
+		}
+		if len(e2eCases) > 0 {
+			interactiveSuites = append(interactiveSuites, e2eSuite{name: suite.Name, cases: e2eCases})
+		}
+	}
+	if len(interactiveSuites) == 0 {
+		return nil
+	}
+
+	var b strings.Builder
+	b.WriteString(ir.GeneratedHeader)
+	b.WriteString("import { test, expect } from \"@playwright/test\";\n\n")
+	for _, suite := range interactiveSuites {
+		fmt.Fprintf(&b, "test.describe(%s, () => {\n", strconv.Quote(suite.name))
+		for _, tc := range suite.cases {
+			fmt.Fprintf(&b, "  test(%s, async ({ page }) => {\n", strconv.Quote(tc.Name))
+			for _, step := range tc.Steps {
+				switch step.Action {
+				case "goto":
+					fmt.Fprintf(&b, "    await page.goto(%s);\n", strconv.Quote(step.Target))
+				case "fill":
+					fmt.Fprintf(&b, "    await page.getByLabel(%s).fill(%s);\n", strconv.Quote(step.Target), strconv.Quote(step.Value))
+				case "click":
+					qTarget := strconv.Quote(step.Target)
+					fmt.Fprintf(&b, "    await page.getByRole(\"button\", { name: %s }).or(page.getByRole(\"link\", { name: %s })).first().click();\n", qTarget, qTarget)
+				case "expectUrl":
+					fmt.Fprintf(&b, "    await expect(page).toHaveURL(%s);\n", strconv.Quote(step.Value))
+				case "expectVisible":
+					fmt.Fprintf(&b, "    await expect(page.getByText(%s).first()).toBeVisible();\n", strconv.Quote(step.Target))
+				case "expectText":
+					fmt.Fprintf(&b, "    await expect(page.getByText(%s).first()).toBeVisible();\n", strconv.Quote(step.Value))
+				default:
+					fmt.Fprintf(&b, "    throw new Error(%s);\n", strconv.Quote(fmt.Sprintf("Unsupported Playwright step %q", step.Action)))
+				}
+			}
+			b.WriteString("  });\n")
+		}
+		b.WriteString("});\n")
+	}
+	return &toolchain.File{Path: "tests/frontend.e2e.spec.ts", Content: b.String()}
 }

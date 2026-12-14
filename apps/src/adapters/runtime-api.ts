@@ -1,4 +1,4 @@
-import { runCodegenApi } from "@/adapters/codegen-api";
+import { runCodegenApi, type CodegenArtifact } from "@/adapters/codegen-api";
 export interface RuntimeStatus {
   projectId: string;
   stack: string;
@@ -16,7 +16,7 @@ export interface RuntimeStatus {
  */
 export function appAddress(status: Pick<RuntimeStatus, "stack" | "port" | "proxyUrl" | "projectId">): string {
   if (status.stack === "react" && status.port > 0) return `${window.location.protocol}//${window.location.hostname}:${status.port}/`;
-  return `${status.proxyUrl ?? `/api/runtime/${status.projectId}`}/`;
+  return `${status.proxyUrl ?? `/api/v1/runtime/${status.projectId}`}/`;
 }
 
 /** Opens a published app in a new tab, starting it first if it is not running (after the sandbox restarted, say). */
@@ -60,7 +60,7 @@ export async function viewAppApi(projectId: string): Promise<{ ok: true } | { ok
 
 export async function getRuntimeStatusApi(projectId: string): Promise<RuntimeStatus | null> {
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/runtime/status`, {
+    const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/runtime/status`, {
       cache: "no-store",
     });
     if (!res.ok) return null;
@@ -72,7 +72,7 @@ export async function getRuntimeStatusApi(projectId: string): Promise<RuntimeSta
 
 export async function listRuntimeStatusesApi(): Promise<RuntimeStatus[]> {
   try {
-    const res = await fetch("/api/runtime/statuses", { cache: "no-store" });
+    const res = await fetch("/api/v1/runtimes", { cache: "no-store" });
     if (!res.ok) return [];
     return (await res.json()) as RuntimeStatus[];
   } catch {
@@ -82,19 +82,34 @@ export async function listRuntimeStatusesApi(): Promise<RuntimeStatus[]> {
 
 export async function startRuntimeApi(projectId: string): Promise<{ ok: true; status: RuntimeStatus } | { ok: false; message: string }> {
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/runtime/start`, {
+    const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/runtime/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });
-    const body = (await res.json().catch(() => ({}))) as Partial<RuntimeStatus> & { error?: string; message?: string };
+    const body = (await res.json().catch(() => ({}))) as Partial<RuntimeStatus> & {
+      error?: string;
+      message?: string;
+      detail?: string;
+    };
     if (!res.ok) {
-      return { ok: false, message: body.message || body.error || "Failed to start server." };
+      return { ok: false, message: body.message || body.detail || body.error || "Failed to start server." };
     }
     return { ok: true, status: body as RuntimeStatus };
   } catch {
     return { ok: false, message: "Could not reach workspace server." };
   }
 }
+
+export type RunAppResult =
+  | { ok: true; url: string; artifact: CodegenArtifact; runtime: RuntimeStatus }
+  | {
+      ok: false;
+      message: string;
+      code?: string;
+      artifact?: CodegenArtifact;
+      runtime?: RuntimeStatus;
+      logs?: string[];
+    };
 
 /**
  * Runs a project as the real app: saves it, generates and builds its code, starts its server, and gives the address.
@@ -103,32 +118,47 @@ export async function startRuntimeApi(projectId: string): Promise<{ ok: true; st
 export async function runAppApi(
   projectId: string,
   saveFirst: () => Promise<{ ok: boolean; message?: string }>,
-): Promise<{ ok: true; url: string } | { ok: false; message: string; logs?: string[] }> {
+): Promise<RunAppResult> {
   const saved = await saveFirst();
   if (!saved.ok) return { ok: false, message: saved.message || "Could not save the project." };
   const built = await runCodegenApi(projectId);
-  if (!built.ok) return { ok: false, message: built.message };
+  if (!built.ok) return { ok: false, code: built.code, message: built.message };
   if (!built.artifact.ok) {
     const failed = built.artifact.steps?.find((step) => !step.ok);
-    return { ok: false, message: built.artifact.message || `The app did not build${failed ? `: ${failed.name} failed` : ""}.`, logs: failed?.output ? [failed.output] : undefined };
+    return {
+      ok: false,
+      artifact: built.artifact,
+      message: built.artifact.message || `The app did not build${failed ? `: ${failed.name} failed` : ""}.`,
+      logs: failed?.output ? [failed.output] : undefined,
+    };
   }
   const started = await startRuntimeApi(projectId);
-  if (!started.ok) return { ok: false, message: started.message };
+  if (!started.ok) return { ok: false, artifact: built.artifact, message: started.message };
   if (started.status.error || !started.status.running) {
-    return { ok: false, message: started.status.error || "The server did not start.", logs: started.status.logs };
+    return {
+      ok: false,
+      artifact: built.artifact,
+      runtime: started.status,
+      message: started.status.error || "The server did not start.",
+      logs: started.status.logs,
+    };
   }
-  return { ok: true, url: appAddress(started.status) };
+  return { ok: true, url: appAddress(started.status), artifact: built.artifact, runtime: started.status };
 }
 
 export async function stopRuntimeApi(projectId: string): Promise<{ ok: true; status: RuntimeStatus } | { ok: false; message: string }> {
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/runtime/stop`, {
+    const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/runtime/stop`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });
-    const body = (await res.json().catch(() => ({}))) as Partial<RuntimeStatus> & { error?: string; message?: string };
+    const body = (await res.json().catch(() => ({}))) as Partial<RuntimeStatus> & {
+      error?: string;
+      message?: string;
+      detail?: string;
+    };
     if (!res.ok) {
-      return { ok: false, message: body.message || body.error || "Failed to stop server." };
+      return { ok: false, message: body.message || body.detail || body.error || "Failed to stop server." };
     }
     return { ok: true, status: body as RuntimeStatus };
   } catch {

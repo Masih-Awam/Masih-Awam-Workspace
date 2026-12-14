@@ -88,7 +88,7 @@ export function startingValue(variable: VariableDef, structures: readonly Struct
   return text;
 }
 
-/** The client variables: kept in the browser (localStorage) until a backend is connected. */
+/** The client/session variables: persisted to localStorage (client) or sessionStorage (session). */
 export class Globals {
   private readonly values = new Map<string, unknown>();
   private readonly listeners = new Set<() => void>();
@@ -97,11 +97,24 @@ export class Globals {
   constructor(
     private readonly model: Model,
     private readonly storage: Pick<Storage, "getItem" | "setItem"> | null,
+    private readonly sessionStorageRef: Pick<Storage, "getItem" | "setItem"> | null = typeof window !== "undefined"
+      ? (() => {
+          try {
+            return window.sessionStorage;
+          } catch {
+            return null;
+          }
+        })()
+      : null,
   ) {
     for (const variable of model.variables) {
       const stored = this.read(variable);
       this.values.set(variable.name, stored !== undefined ? stored : startingValue(variable, model.structures));
     }
+  }
+
+  private backingFor(variable: VariableDef): Pick<Storage, "getItem" | "setItem"> | null {
+    return variable.kind === "session" ? (this.sessionStorageRef ?? this.storage) : this.storage;
   }
 
   private key(variable: VariableDef): string {
@@ -110,7 +123,7 @@ export class Globals {
 
   private read(variable: VariableDef): unknown {
     try {
-      const raw = this.storage?.getItem(this.key(variable));
+      const raw = this.backingFor(variable)?.getItem(this.key(variable));
       return raw ? JSON.parse(raw) : undefined;
     } catch {
       return undefined;
@@ -130,7 +143,7 @@ export class Globals {
     if (!variable) return;
     this.values.set(name, value);
     try {
-      this.storage?.setItem(this.key(variable), JSON.stringify(value));
+      this.backingFor(variable)?.setItem(this.key(variable), JSON.stringify(value));
     } catch {
       // A full or blocked storage keeps the value for this visit only.
     }

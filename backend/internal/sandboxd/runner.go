@@ -123,7 +123,7 @@ func (rd *RunnerDaemon) handleVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req toolchain.VerifyRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 48<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, toolchain.MaxBuildPayload)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}
@@ -134,7 +134,7 @@ func (rd *RunnerDaemon) handleVerify(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "busy"})
 		return
 	}
-	res, err := VerifyNodeJS(r.Context(), toolchainDir, req.Files)
+	res, err := VerifyNodeJS(r.Context(), toolchainDir, req.Files, rd.toolchains.verifyOptions(req.Routes))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "verify_failed", "message": err.Error()})
 		return
@@ -149,7 +149,7 @@ func (rd *RunnerDaemon) handleTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req toolchain.TestRunRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 48<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, toolchain.MaxBuildPayload)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}
@@ -183,7 +183,7 @@ func (rd *RunnerDaemon) handleRuntimeStart(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var req toolchain.RuntimeStartRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 48<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, toolchain.MaxBuildPayload)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}

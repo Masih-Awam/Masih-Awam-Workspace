@@ -29,14 +29,13 @@ type Sandbox interface {
 	ListToolchains(ctx context.Context) ([]toolchain.Item, error)
 	Readiness(ctx context.Context) (toolchain.ReadinessStatus, error)
 	InstallToolchain(ctx context.Context, stack string) (toolchain.Item, error)
-	VerifyToolchain(ctx context.Context, stack string, files []toolchain.File) (toolchain.VerifyResult, error)
+	VerifyToolchain(ctx context.Context, stack string, files []toolchain.File, routes []string) (toolchain.VerifyResult, error)
 	RunToolchainTests(ctx context.Context, stack string, files []toolchain.File, nameRegex string) (toolchain.TestRunResult, error)
 	StartRuntime(ctx context.Context, project string, req toolchain.RuntimeStartRequest) (toolchain.RuntimeStatus, error)
 	StopRuntime(ctx context.Context, project string) (toolchain.RuntimeStatus, error)
 	RuntimeStatus(ctx context.Context, project string) (toolchain.RuntimeStatus, error)
 	ListRuntimeStatuses(ctx context.Context) ([]toolchain.RuntimeStatus, error)
 	ProxyRuntime(ctx context.Context, project, method, tailPath, rawQuery string, headers http.Header, body []byte) (*http.Response, error)
-	RenderVideo(ctx context.Context, in sandbox.VideoRenderRequest) (*http.Response, error)
 }
 
 // requireUser finds the signed-in user. When there is none it has already answered 401 and ok is false, so the
@@ -63,6 +62,8 @@ func sandboxProblem(c *fiber.Ctx, err error) error {
 	case errors.Is(err, sandbox.ErrNothingToSkip):
 		return writeProblem(c, fiber.StatusConflict, "nothing_to_skip", "There is no pending connector update to skip.")
 	case errors.Is(err, sandbox.ErrBadRequest):
+		fields := append([]any{"path", c.Path(), "err", err}, traceLogFields(c)...)
+		slog.Warn("sandbox rejected request", fields...)
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "The sandbox rejected the request parameters.")
 	case errors.Is(err, sandbox.ErrNoConnection):
 		return writeProblem(c, fiber.StatusConflict, "no_connection", "No database connection is configured for this project.")

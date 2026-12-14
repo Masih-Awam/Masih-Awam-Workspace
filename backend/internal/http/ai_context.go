@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,12 +19,11 @@ import (
 // Assistant modes a chat can start in; a new mode is one entry here and one at Nexus.
 const (
 	modeChat    = "chat"
-	modeUIUX    = "uiux"
 	modePlanner = "planner"
 )
 
 // projectKindForMode is the kind of project each mode works on; "" means any kind.
-var projectKindForMode = map[string]string{modeChat: "", modeUIUX: "uiux", modePlanner: ""}
+var projectKindForMode = map[string]string{modeChat: "", modePlanner: ""}
 
 const (
 	maxSnapshotScreens = 50
@@ -31,9 +32,6 @@ const (
 	// maxSnapshotSummary caps the outline of a project without HTML screens.
 	maxSnapshotSummary = 96_000
 	maxRefSummary      = 12_000
-	// A UI/UX prototype's first screens go along as a reference so the design tokens can be read.
-	maxRefDesignScreens = 8
-	maxRefScreenHTML    = 60_000
 )
 
 // inlineImages are pictures written into a page as text; they say nothing about its design and can be hundreds of KB.
@@ -57,7 +55,9 @@ type projectSnapshot struct {
 	Shell   string           `json:"shell,omitempty"`
 	Screens []screenSnapshot `json:"screens"`
 	// Summary outlines a project that has no screens (its document, compacted and capped).
-	Summary string `json:"summary,omitempty"`
+	Summary  string                     `json:"summary,omitempty"`
+	Revision string                     `json:"revision,omitempty"`
+	Catalog  *FrontendCapabilityCatalog `json:"catalog,omitempty"`
 }
 
 type referenceScreen struct {
@@ -81,8 +81,7 @@ type referenceSnapshot struct {
 
 func referenceSnapshotFor(p *domain.Project) (*referenceSnapshot, error) {
 	var doc struct {
-		UIUXShell string `json:"uiuxShell"`
-		Elements  []struct {
+		Elements []struct {
 			Kind  string `json:"kind"`
 			Name  string `json:"name"`
 			Route string `json:"route"`
@@ -98,7 +97,6 @@ func referenceSnapshotFor(p *domain.Project) (*referenceSnapshot, error) {
 		Name:    p.Name,
 		Kind:    p.Kind,
 		Stack:   p.StackID,
-		Shell:   truncateUTF8(redactSensitiveText(doc.UIUXShell), maxRefScreenHTML),
 		Screens: []referenceScreen{},
 	}
 	for _, el := range doc.Elements {
@@ -109,9 +107,6 @@ func referenceSnapshotFor(p *domain.Project) (*referenceSnapshot, error) {
 			Name:  truncateUTF8(el.Name, 200),
 			Route: truncateUTF8(el.Route, 300),
 			Shell: truncateUTF8(el.Shell, 20),
-		}
-		if p.Kind == "uiux" && len(out.Screens) < maxRefDesignScreens {
-			screen.HTML = truncateUTF8(redactSensitiveText(el.HTML), maxRefScreenHTML)
 		}
 		out.Screens = append(out.Screens, screen)
 	}
@@ -146,8 +141,7 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 		}
 	}
 	var doc struct {
-		UIUXShell string `json:"uiuxShell"`
-		Elements  []struct {
+		Elements []struct {
 			Kind  string `json:"kind"`
 			Name  string `json:"name"`
 			Route string `json:"route"`
@@ -162,7 +156,6 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 		Name:    p.Name,
 		Kind:    p.Kind,
 		Stack:   p.StackID,
-		Shell:   truncateUTF8(redactSensitiveText(doc.UIUXShell), maxSnapshotHTML),
 		Screens: []screenSnapshot{},
 	}
 	var htmls []string
@@ -183,6 +176,11 @@ func snapshotFor(p *domain.Project, mode string) (*projectSnapshot, error) {
 	}
 	for i, n := range fairShares(htmls, maxSnapshotHTML) {
 		out.Screens[i].HTML = truncateUTF8(htmls[i], n)
+	}
+	if p.Kind == "frontend" {
+		sum := sha256.Sum256([]byte(p.Data))
+		out.Revision = "rev-" + hex.EncodeToString(sum[:8])
+		out.Catalog = BuildFrontendCapabilityCatalog(p.Data, p.ID)
 	}
 	if len(out.Screens) == 0 || !hasAnyHTML {
 		if p.Kind == "frontend" {
@@ -315,8 +313,22 @@ func summarizeActionSteps(nodes []rawFlowNode, varNames map[string]string, secre
 			}
 			step["assign"] = assigns
 		}
-		for _, k := range []string{"screenId", "condition", "message", "kind", "actionId"} {
+		for _, k := range []string{"screenId", "condition", "message", "messageType", "kind", "actionId", "eventId", "serviceId", "operationId", "source", "cases", "severity"} {
 			if v := strings.TrimSpace(n.Props[k]); v != "" {
+				step[k] = truncateUTF8(redactSensitiveText(v), 100)
+			}
+		}
+		for k, rawVal := range n.Props {
+			if strings.HasPrefix(k, "in:") || strings.HasPrefix(k, "out:") || strings.HasPrefix(k, "arg:") {
+				v := strings.TrimSpace(rawVal)
+				if v == "" {
+					continue
+				}
+				// As for a widget binding: a value given to a secret-named input (in:ApiKey, arg:Token) is never shared.
+				if _, name, _ := strings.Cut(k, ":"); ir.IsSecretEnvName(name) {
+					step[k] = redactedSecretPlaceholder
+					continue
+				}
 				step[k] = truncateUTF8(redactSensitiveText(v), 100)
 			}
 		}
@@ -381,15 +393,25 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 				RefStructureID string `json:"refStructureId"`
 			} `json:"inputs"`
 			Outputs []struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
+				ID             string `json:"id"`
+				Name           string `json:"name"`
+				DataType       string `json:"dataType"`
+				RefStructureID string `json:"refStructureId"`
 			} `json:"outputs"`
 			Locals []struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
+				ID             string `json:"id"`
+				Name           string `json:"name"`
+				DataType       string `json:"dataType"`
+				RefStructureID string `json:"refStructureId"`
 			} `json:"locals"`
 			Events []struct {
-				Name string `json:"name"`
+				Name      string `json:"name"`
+				Mandatory bool   `json:"mandatory"`
+				Params    []struct {
+					Name           string `json:"name"`
+					DataType       string `json:"dataType"`
+					RefStructureID string `json:"refStructureId"`
+				} `json:"params"`
 			} `json:"events"`
 			Nodes    []rawFlowNode `json:"nodes"`
 			Widgets  []rawWidget   `json:"widgets"`
@@ -444,6 +466,8 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 		Route    string
 		Handlers map[string]string
 		Widgets  []rawWidget
+		Inputs   []namedSummary
+		Locals   []namedSummary
 	}
 	var toolboxComponents []string
 	var designTokensSummary map[string]any
@@ -456,7 +480,7 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 				m["fileName"] = fn
 			}
 			if el.StorageKey != "" && pid != "" {
-				m["url"] = "/api/projects/" + url.PathEscape(pid) + "/assets/" + url.PathEscape(el.StorageKey)
+				m["url"] = "/api/v1/projects/" + url.PathEscape(pid) + "/assets/" + url.PathEscape(el.StorageKey)
 			} else if u := strings.TrimSpace(el.URL); u != "" {
 				m["url"] = sanitizeStructuredURL(u)
 			}
@@ -518,6 +542,20 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 				}
 				m["inputs"] = ins
 			}
+			if len(el.Outputs) > 0 {
+				outs := make([]namedSummary, 0, len(el.Outputs))
+				for _, out := range el.Outputs {
+					outs = append(outs, namedSummary{"name": out.Name, "type": formatParamType(out.DataType, out.RefStructureID, structNames)})
+				}
+				m["outputs"] = outs
+			}
+			if len(el.Locals) > 0 {
+				locs := make([]namedSummary, 0, len(el.Locals))
+				for _, loc := range el.Locals {
+					locs = append(locs, namedSummary{"name": loc.Name, "type": formatParamType(loc.DataType, loc.RefStructureID, structNames)})
+				}
+				m["locals"] = locs
+			}
 			if steps := summarizeActionSteps(el.Nodes, varNames, secretVarIDs); len(steps) > 0 {
 				m["steps"] = steps
 			}
@@ -548,27 +586,56 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 				}
 				m["inputs"] = ins
 			}
+			if len(el.Locals) > 0 {
+				locs := make([]namedSummary, 0, len(el.Locals))
+				for _, loc := range el.Locals {
+					locs = append(locs, namedSummary{"name": loc.Name, "type": formatParamType(loc.DataType, loc.RefStructureID, structNames)})
+				}
+				m["locals"] = locs
+			}
 			if len(el.Events) > 0 {
 				evs := make([]namedSummary, 0, len(el.Events))
 				for _, ev := range el.Events {
-					evs = append(evs, namedSummary{"name": ev.Name})
+					evMap := namedSummary{"name": ev.Name}
+					if ev.Mandatory {
+						evMap["mandatory"] = true
+					}
+					if len(ev.Params) > 0 {
+						ps := make([]namedSummary, 0, len(ev.Params))
+						for _, p := range ev.Params {
+							ps = append(ps, namedSummary{"name": p.Name, "type": formatParamType(p.DataType, p.RefStructureID, structNames)})
+						}
+						evMap["params"] = ps
+					}
+					evs = append(evs, evMap)
 				}
 				m["events"] = evs
 			}
 			blocks = append(blocks, m)
 		case "screen":
+			var ins, locs []namedSummary
+			for _, in := range el.Inputs {
+				ins = append(ins, namedSummary{"name": in.Name, "type": formatParamType(in.DataType, in.RefStructureID, structNames)})
+			}
+			for _, loc := range el.Locals {
+				locs = append(locs, namedSummary{"name": loc.Name, "type": formatParamType(loc.DataType, loc.RefStructureID, structNames)})
+			}
 			rawScreens = append(rawScreens, struct {
 				ID       string
 				Name     string
 				Route    string
 				Handlers map[string]string
 				Widgets  []rawWidget
+				Inputs   []namedSummary
+				Locals   []namedSummary
 			}{
 				ID:       el.ID,
 				Name:     el.Name,
 				Route:    el.Route,
 				Handlers: el.Handlers,
 				Widgets:  el.Widgets,
+				Inputs:   ins,
+				Locals:   locs,
 			})
 		}
 	}
@@ -591,6 +658,12 @@ func FrontendSummaryFor(rawData string, projectID ...string) string {
 			}
 			if len(sc.Handlers) > 0 {
 				m["handlers"] = sanitizeHandlersMap(sc.Handlers)
+			}
+			if len(sc.Inputs) > 0 {
+				m["inputs"] = sc.Inputs
+			}
+			if len(sc.Locals) > 0 {
+				m["locals"] = sc.Locals
 			}
 			out = append(out, m)
 		}

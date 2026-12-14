@@ -386,10 +386,7 @@ export interface ScreenElement extends UiBody {
   kind: "screen";
   route: string;
   access: "anyone" | "signedIn";
-  /** Raw standalone HTML5 source (or content fragment when `shell === "app"`) for UI/UX prototype screens. */
   html?: string;
-  /** When `"app"`, `html` is composed inside `project.uiuxShell` at `<!-- @slot:content -->`. */
-  shell?: "app";
 }
 
 /** A reusable part of a screen: no address of its own. Data goes in as inputs and out as events. */
@@ -412,7 +409,7 @@ export interface UiComponentElement extends Base {
   classes: string;
 }
 
-export type AssetKind = "image" | "font" | "file";
+export type AssetKind = "image" | "font" | "video" | "model" | "file";
 
 /** A project resource: an uploaded binary file (stored on disk via storageKey or legacy dataUrl) or an external URL. */
 export interface AssetElement extends Base {
@@ -439,6 +436,20 @@ export interface DesignTokensElement extends Base {
   radius: string;
   contentWidth: string;
   wideWidth: string;
+  /** Colors for dark mode, by the same names. A name left out keeps the derived dark value. */
+  darkColors?: Record<string, string>;
+  /** A name for the visual style (`data-style` on the page), such as `editorial-warm`. Lowercase letters, digits and dashes. */
+  stylePreset?: string;
+  /** How thick the border of a card, control, table and badge is, as a CSS length (`1px`). */
+  borderWidth?: string;
+  /** The shadow of a card, as a CSS box-shadow value. */
+  shadowCard?: string;
+  /** The shadow of a button and an input, as a CSS box-shadow value. */
+  shadowControl?: string;
+  /** How much a card, sidebar and navigation blur what is behind them, as a CSS length (`12px`). */
+  backdropBlur?: string;
+  /** A multiplier for control height and table row padding: 1 is as shadcn draws them, 0.8 is tighter, 1.2 is roomier. */
+  density?: string;
 }
 
 export type UiElement = ScreenElement | BlockElement;

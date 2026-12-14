@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Database, Globe, Layers, Layout, Link2, Loader2, Palette, Server, Upload, Wrench, X } from "lucide-react";
+import { CheckCircle2, Database, Globe, Layers, Link2, Loader2, Palette, Server, Upload, Wrench, X } from "lucide-react";
 import { installToolchainApi, listToolchainsApi, type ToolchainItem } from "@/adapters/codegen-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,7 +26,7 @@ import { ProjectIcon } from "./ProjectIcon";
 import { BrandLogo } from "./BrandLogo";
 import { OptionCard } from "./OptionCard";
 
-const KIND_ICONS = { frontend: Globe, backend: Server, fullstack: Layers, database: Database, design: Palette, uiux: Layout } as const;
+const KIND_ICONS = { frontend: Globe, backend: Server, fullstack: Layers, database: Database, design: Palette } as const;
 
 interface Props {
   /** Existing Database projects that Backend and Full-stack projects can link to. */
@@ -89,12 +89,12 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
     reader.readAsDataURL(file);
   };
 
-  const hasDatabase = kind !== null && kind !== "frontend" && kind !== "design" && kind !== "uiux";
+  const hasDatabase = kind !== null && kind !== "frontend" && kind !== "design";
   const canUseExistingDb = kind === "backend" || kind === "fullstack";
   const useExistingDb = canUseExistingDb && dbMode === "existing";
-  // A Database project has no language or framework, so it skips the Stack step, and so do Design System and UI/UX.
+  // A Database project has no language or framework, so it skips the Stack step, and so does Design System.
   const steps =
-    kind === "design" || kind === "uiux"
+    kind === "design"
       ? (["Type", "Details"] as const)
       : kind === "database"
       ? (["Type", "Database", "Details"] as const)
@@ -102,7 +102,7 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
         ? (["Type", "Stack", "Database", "Details"] as const)
         : (["Type", "Stack", "Details"] as const);
   // The engine stands in for the stack of a Database project.
-  const chosenStackId = kind === "database" ? database.engine : kind === "design" ? "tailwind" : kind === "uiux" ? "html" : stackId;
+  const chosenStackId = kind === "database" ? database.engine : kind === "design" ? "tailwind" : stackId;
   const current = steps[step];
 
   const needsNodeToolchain = stackId === "nodejs" || kind === "frontend" || kind === "fullstack";
@@ -404,51 +404,6 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
                 ))}
               </div>
             </div>
-            {kind === "uiux" && toolchains.length > 0 && (
-              <div className="grid gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium">Optional Sandbox Tools</span>
-                  <span className="text-[11px] text-muted-foreground">Install only when needed</span>
-                </div>
-                <div className="grid gap-2">
-                  {toolchains.map((tc) => {
-                    const installed = Boolean(tc.installed);
-                    const needsUpdate = installed && Boolean(tc.bundled) && tc.installed !== tc.bundled;
-                    const isBusy = installingStack === tc.stack;
-                    return (
-                      <div key={tc.stack} className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          {installed ? (
-                            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
-                          ) : (
-                            <Wrench className="size-3.5 shrink-0 text-muted-foreground" />
-                          )}
-                          <span>{tc.name}</span>
-                          {installed && (
-                            <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                              {needsUpdate ? `v${tc.installed} → ${tc.bundled}` : `v${tc.installed}`}
-                            </span>
-                          )}
-                        </div>
-                        {(!installed || needsUpdate) && (
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            disabled={installingStack !== null}
-                            onClick={() => void installToolchain(tc.stack)}
-                          >
-                            {isBusy && <Loader2 className="size-3 animate-spin" />}
-                            {isBusy ? (needsUpdate ? "Updating..." : "Installing...") : needsUpdate ? "Update" : "Install"}
-                          </Button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-                {toolchainError && <span className="text-destructive">{toolchainError}</span>}
-              </div>
-            )}
           </div>
         )}
 

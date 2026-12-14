@@ -7,12 +7,13 @@ import { casePort, isServiceNode, portLabel, readCases } from "./flow";
 import { errorType, isLogSeverity, readLogAttributes, type FlowSpan, type SpanOutcome, type TelemetryAttributes } from "./flow-telemetry";
 import type { ExternalServiceElement, FlowElement, FlowNode, Parameter, ServerLogicElement, ServiceOperation, VariableElement } from "./model";
 import type { Project } from "./project";
+import { routeParams, routeValueProblem } from "./route-path";
 import { protocolOf } from "./services";
 import { RunError, UpstreamError } from "./transports";
 import { structuresFor } from "./service-imports";
 import { HTTP_STATUSES, forbidsBody, needsLocation, readValidationErrors, supportsValidationErrors, validValidationErrors } from "./http-status";
 import {
-  actionAttributes, defaultOf, failedResponse, failureType, fromJson, MAX_DEPTH, MAX_SCHEDULED_RUNS, MAX_STEPS,
+  actionAttributes, defaultOf, failedResponse, failureType, fromJson, MAX_DEPTH, MAX_SCHEDULED_RUNS, MAX_STEPS, startingValue,
   redactOutputValue, redactSensitive, repositoryFailure, RepositoryFailure, setField, SimulatedResponse, toInputMap,
   type RunLevel, type RunOptions,
 } from "./run-types";
@@ -121,7 +122,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
       }
       if (element.kind === "serverVariable" && current.kind !== "clientAction") scope.set(element.name, defaultOf(element as VariableElement, structures));
       if ((element.kind === "clientVariable" || element.kind === "sessionVariable") && current.kind === "clientAction") {
-        scope.set(element.name, clientState.has(element.id) ? clientState.get(element.id) : defaultOf(element as VariableElement, structures));
+        scope.set(element.name, clientState.has(element.id) ? clientState.get(element.id) : startingValue(element as VariableElement, structures));
       }
     }
     const params: Parameter[] = [...current.inputs, ...current.outputs, ...current.locals];
@@ -264,10 +265,19 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             if (!Array.isArray(list)) throw new RunError(`${node.name}: the record list is not a list.`);
             nodeIterations = list.length;
             nodeDetail = `${list.length} item(s)`;
+            // Inside the loop, bare Current / Index name the innermost loop's item (ForEach1.Current still works);
+            // an outer loop's or the action's own Current / Index comes back after it.
+            const shadowed = (["Current", "Index"] as const).map((key) => [key, scope.has(key), scope.get(key)] as const);
             for (let index = 0; index < list.length; index += 1) {
               scope.set(node.name, { Current: list[index], Index: index });
+              scope.set("Current", list[index]);
+              scope.set("Index", index);
               const result = await runFrom(target(node, "each"), node.id, nodeProfileId ?? loopParentId);
               if (result === "end") return "end";
+            }
+            for (const [key, had, value] of shadowed) {
+              if (had) scope.set(key, value);
+              else scope.delete(key);
             }
             next = target(node, "done");
             break;
@@ -376,8 +386,9 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
               const expression = node.props[`arg:${param.id}`] ?? "";
               return expression.trim() ? [[param.name, withContext(node, () => evaluate(expression, scope))] as const] : [];
             });
-            emit("info", `${block.name} triggered ${event.name}`, depth, carried.length > 0 ? JSON.stringify(Object.fromEntries(carried), null, 2) : undefined);
-            options.onTriggerEvent?.(event.id);
+            const carriedObj = Object.fromEntries(carried);
+            emit("info", `${block.name} triggered ${event.name}`, depth, carried.length > 0 ? JSON.stringify(carriedObj, null, 2) : undefined);
+            options.onTriggerEvent?.(event.id, carriedObj);
             next = target(node, "out");
             break;
           }
@@ -389,6 +400,15 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
               for (const input of screen.inputs) {
                 const expr = String(node.props[`in:${input.id}`] ?? "").trim();
                 if (expr) navInputs[input.name] = withContext(node, () => evaluate(expr, scope));
+              }
+            }
+            if (screen.kind === "screen") {
+              for (const param of routeParams(screen.route)) {
+                const value = navInputs[param.name];
+                if (value === undefined || value === null || String(value) === "") throw new RunError(`${node.name} goes to ${screen.name} (${screen.route}) without a value for ":${param.name}".`);
+                const input = screen.inputs.find((entry) => entry.name === param.name);
+                const bad = input ? routeValueProblem(input.dataType, String(value)) : null;
+                if (bad) throw new RunError(`${node.name}: the value of ":${param.name}" for ${screen.name} ${bad}.`);
               }
             }
             emit("info", `Navigate to ${screen.name}`, depth);

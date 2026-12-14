@@ -2,7 +2,6 @@ import {
   useMemo,
   useState,
   type ReactNode } from "react";
-import { useLocation } from "react-router-dom";
 import {
   AlertTriangle,
   Check,
@@ -12,21 +11,20 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  approvalButtonLabel,
   canApprove,
   compactErrorSummary,
-  connectUrl,
   displayTextForChat,
   extractHexColors,
   formatQuestionAnswers,
   IMAGE_GENERATOR_UNAVAILABLE,
   isApprovalMarker,
+  optionImage,
   parsePersistedError,
   parseScreens,
-  parseShell,
   parseSpecBlocks,
   recommendedAnswers,
   SPEC_PHASES,
-  uiuxScreenIssues,
   type AssistantMessage,
   type AssistantQuestion,
   type QuestionAnswer,
@@ -34,6 +32,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useAssistantStore } from "@/store/assistant-store";
 import { useProjectsStore } from "@/store/projects-store";
+import { MessageDocuments } from "@/features/documents/MessageDocuments";
 import { MarkdownText } from "./MarkdownText";
 
 
@@ -91,6 +90,7 @@ export function InlineNotice({
 
 /** Assistant replies render XSS-safe Markdown; user messages stay plain text. */
 export function Bubble({
+  messageId,
   role,
   content,
   pending,
@@ -99,6 +99,8 @@ export function Bubble({
   onReviewSpec,
   onApproveSpec,
 }: {
+  /** The saved message's id; with it the bubble offers the documents the message announced. */
+  messageId?: string;
   role: AssistantMessage["role"];
   content: string;
   pending?: boolean;
@@ -116,19 +118,20 @@ export function Bubble({
     [activeError],
   );
   const screens = useMemo(() => (mine ? [] : parseScreens(content)), [mine, content]);
-  const shell = useMemo(() => (mine ? null : parseShell(content)), [mine, content]);
   const specBlocks = useMemo(() => (mine ? [] : parseSpecBlocks(content)), [mine, content]);
   const activeProject = useAssistantStore((s) => s.project);
   const spec = useAssistantStore((s) => s.spec);
   const sending = useAssistantStore((s) => s.sending);
   const applyScreens = useAssistantStore((s) => s.applyScreens);
+  const approvalStatus = useAssistantStore((s) => s.approvalStatus);
+  const resumeBuild = useAssistantStore((s) => s.resumeBuild);
   const projects = useProjectsStore((s) => s.projects);
   const boundProject = useMemo(
     () => (activeProject ? projects.find((p) => p.id === activeProject.id) : undefined),
     [activeProject, projects],
   );
   const allSavedInProject = useMemo(() => {
-    if (!boundProject || (boundProject.kind !== "uiux" && boundProject.kind !== "frontend" && boundProject.kind !== "backend") || screens.length === 0) return false;
+    if (!boundProject || (boundProject.kind !== "frontend" && boundProject.kind !== "backend") || screens.length === 0) return false;
     const savedRoutes = new Set(
       boundProject.elements.filter((e) => e.kind === "screen").map((e) => (e.route ?? "").toLowerCase()),
     );
@@ -169,10 +172,6 @@ export function Bubble({
         : savedRoutes.has(s.route.toLowerCase()),
     );
   }, [boundProject, screens]);
-  const validationIssues = useMemo(() => {
-    if (!isLatestApplied || !boundProject || boundProject.kind !== "uiux" || screens.length === 0) return null;
-    return uiuxScreenIssues(boundProject, projects);
-  }, [isLatestApplied, boundProject, projects, screens.length]);
   if (mine && isApprovalMarker(content)) {
     return (
       <div className="flex justify-center py-0.5">
@@ -203,6 +202,7 @@ export function Bubble({
         )}
       >
         {mine ? text : text ? <MarkdownText text={text} /> : null}
+        {!mine && messageId && <MessageDocuments messageId={messageId} />}
         {errorSummary && activeError && (
           <InlineNotice
             tone={activeError.code === IMAGE_GENERATOR_UNAVAILABLE ? "warning" : "error"}
@@ -218,7 +218,22 @@ export function Bubble({
                 blk.phase === "requirements"
                   ? "Implementation Plan"
                   : `${SPEC_PHASES.find((p) => p.id === blk.phase)?.label ?? blk.phase} Spec`;
-              const approvable = !pending && !sending && canApprove(spec) && spec?.phase === blk.phase;
+              const busy =
+                sending ||
+                approvalStatus === "approving" ||
+                approvalStatus === "starting_build" ||
+                approvalStatus === "building";
+              const canResumeInline =
+                spec?.phase === "done" &&
+                (approvalStatus === "handoff_failed" ||
+                  approvalStatus === "starting_build" ||
+                  approvalStatus === "building");
+              const showApprove =
+                !pending &&
+                Boolean(onApproveSpec) &&
+                ((canApprove(spec) && spec?.phase === blk.phase) ||
+                  canResumeInline ||
+                  (busy && spec?.phase === blk.phase));
               const liveBody = (isLatestApplied || spec?.phase === blk.phase) ? spec?.[blk.phase]?.trim() : undefined;
               const liveLines = liveBody ? liveBody.split(/\r?\n/) : null;
               const liveHeading =
@@ -240,9 +255,21 @@ export function Bubble({
                         <Pencil className="size-3" /> Review & Edit
                       </Button>
                     )}
-                    {approvable && onApproveSpec && (
-                      <Button type="button" size="sm" className="h-7 px-2.5 text-xs" onClick={onApproveSpec}>
-                        <Check className="size-3" /> Approve & Build
+                    {showApprove && onApproveSpec && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-7 px-2.5 text-xs"
+                        disabled={busy}
+                        onClick={() => {
+                          if (approvalStatus === "handoff_failed" || spec?.phase === "done") {
+                            void resumeBuild();
+                          } else {
+                            onApproveSpec();
+                          }
+                        }}
+                      >
+                        <Check className="size-3" /> {approvalButtonLabel(approvalStatus, spec?.phase === "done")}
                       </Button>
                     )}
                   </div>
@@ -267,7 +294,7 @@ export function Bubble({
                 <button
                   type="button"
                   disabled={sending}
-                  onClick={() => void applyScreens(screens, shell)}
+                  onClick={() => void applyScreens(screens)}
                   className="rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
                 >
                   Apply to Project
@@ -281,18 +308,6 @@ export function Bubble({
                 <span className="truncate text-muted-foreground">{s.route}</span>
               </div>
             ))}
-            {validationIssues !== null && (
-              <p
-                className={cn(
-                  "mt-1 border-t pt-1.5 text-xs font-medium",
-                  validationIssues.length === 0 ? "text-emerald-600" : "text-amber-600",
-                )}
-              >
-                {validationIssues.length === 0
-                  ? "Done · 0 errors, 0 warnings — ready to review in Studio."
-                  : `Done with ${validationIssues.length} validation issue(s).`}
-              </p>
-            )}
           </div>
         )}
       </div>
@@ -300,22 +315,25 @@ export function Bubble({
   );
 }
 
-export function ConnectPrompt() {
-  const location = useLocation();
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-      <p className="text-sm font-medium">Connect your Masih Awam account</p>
-      <p className="text-xs text-muted-foreground">
-        The assistant runs on Masih Awam. Sign in there once; your Workspace keeps the connection on its server.
-      </p>
-      <Button asChild size="sm">
-        <a href={connectUrl(location.pathname + location.search)}>Connect</a>
-      </Button>
-    </div>
-  );
-}
+export { ConnectPrompt } from "./AssistantConnectPrompt";
 
 /** Optional searchable project context chip (recent 5 by default, search across thousands, or create inline). */
+
+/** A sample image beside an option. The picture helps a choice but is not needed for it, so one that fails to load is simply not shown. */
+function OptionImage({ src, label }: { src: string; label: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <img
+      src={src}
+      alt={`Sample of ${label}`}
+      loading="lazy"
+      decoding="async"
+      onError={() => setFailed(true)}
+      className="h-10 w-16 shrink-0 rounded border border-border object-cover object-top"
+    />
+  );
+}
 
 export function QuestionCard({
   questions,
@@ -384,6 +402,7 @@ export function QuestionCard({
                 const recommended = opt.startsWith("(Recommended)");
                 const label = recommended ? opt.replace(/^\(Recommended\)\s*/, "") : opt;
                 const hexColors = extractHexColors(label);
+                const image = optionImage(q, opt);
                 return (
                   <button
                     key={opt}
@@ -407,6 +426,7 @@ export function QuestionCard({
                       >
                         {active && <Check className="size-2.5" />}
                       </span>
+                      {image && <OptionImage src={image} label={label.split(":")[0]!.trim()} />}
                       <span className="break-words">{label}</span>
                       {hexColors.length > 0 && (
                         <span className="inline-flex shrink-0 items-center gap-0.5" aria-hidden="true">

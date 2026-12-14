@@ -1,4 +1,5 @@
 import { DEFAULT_CANVAS_GRID_SIZE, snapPoint, snapToGridValue } from "./canvas-grid";
+import { layerFlowNodes } from "./flow-layering";
 import { NODE_WIDTH, canFlip, edgeBends, nodeHeight, nodeWidth, portsOf, type Point } from "./flow";
 import type { FlowElement, FlowNode } from "./model";
 import {
@@ -112,7 +113,8 @@ export function backEdgeCenterX(
 
   const srcCenter = sourceRect.x + sourceRect.width / 2;
   const dstCenter = targetRect.x + targetRect.width / 2;
-  const routeLeft = srcCenter < dstCenter || (Math.abs(srcCenter - dstCenter) < 1 && start.x < end.x);
+  // Straight above a loop, the way back goes round the body's side (where "each" leads), keeping the right side for "done".
+  const routeLeft = srcCenter < dstCenter || (Math.abs(srcCenter - dstCenter) < 1 && (target.type === "forEach" || start.x < end.x));
   return routeLeft ? minLeft - 28 : maxRight + 28;
 }
 
@@ -184,6 +186,17 @@ function toSegments(points: readonly Point[]): Segment[] {
     segs.push({ p1, p2 });
   }
   return segs;
+}
+
+/**
+ * How many trailing segments of an edge form the shared approach into its target. A forward edge shares its last
+ * horizontal and the drop into the target; a back edge (loop return) also shares the vertical bus it climbs, so two
+ * loop returns into the same node may run on one bus without that being a crossing.
+ */
+function sharedTailLength(segments: readonly Segment[]): number {
+  const bus = segments[segments.length - 3];
+  const isUpwardBus = bus !== undefined && Math.abs(bus.p1.x - bus.p2.x) < 1 && bus.p2.y < bus.p1.y;
+  return isUpwardBus ? 3 : 2;
 }
 
 function segmentHitsRect(seg: Segment, rect: FlowRect): boolean {
@@ -424,8 +437,8 @@ export function findFlowLayoutIssues(
           const s2 = e2.segments[s2Idx];
           const isSharedTargetBus =
             e1.edge.to === e2.edge.to &&
-            s1Idx >= e1.segments.length - 2 &&
-            s2Idx >= e2.segments.length - 2;
+            s1Idx >= e1.segments.length - sharedTailLength(e1.segments) &&
+            s2Idx >= e2.segments.length - sharedTailLength(e2.segments);
           if (segmentsCrossOrOverlap(s1, s2, isSharedTargetBus)) {
             crossed = true;
             break;
@@ -542,24 +555,7 @@ export function autoLayoutFlow<T extends Pick<FlowElement, "nodes" | "edges">>(
     }
   }
 
-  // Longest-path topological layering
-  const layer = new Map<string, number>();
-  for (const id of mainIds) layer.set(id, 0);
-  const inDeg = new Map<string, number>();
-  for (const id of mainIds) inDeg.set(id, forwardIn.get(id)!.length);
-  const topoQueue = [...mainIds].filter((id) => inDeg.get(id) === 0);
-  const topoOrder: string[] = [];
-  while (topoQueue.length > 0) {
-    const u = topoQueue.shift()!;
-    topoOrder.push(u);
-    const lu = layer.get(u)!;
-    for (const e of forwardOut.get(u) ?? []) {
-      layer.set(e.to, Math.max(layer.get(e.to)!, lu + 1));
-      const rem = inDeg.get(e.to)! - 1;
-      inDeg.set(e.to, rem);
-      if (rem === 0) topoQueue.push(e.to);
-    }
-  }
+  const { layer, topoOrder, loopBodies } = layerFlowNodes(mainIds, nodeById, forwardOut);
 
   // Port-ordered column assignment
   const col = new Map<string, number>();
@@ -601,6 +597,10 @@ export function autoLayoutFlow<T extends Pick<FlowElement, "nodes" | "edges">>(
         const prefs = skipCols && skipCols.length > 0 ? skipCols : (preferredCol.get(id) ?? [0]);
         const avg = prefs.reduce((s, v) => s + v, 0) / prefs.length;
         col.set(id, Math.round(avg * 2) / 2);
+        // The way out of a loop sits to the right of the loop's body, so its line never runs behind the body's nodes.
+        const body = loopBodies.get(id);
+        const rightmost = body ? Math.max(...[...body].map((b) => col.get(b) ?? Number.NEGATIVE_INFINITY)) : Number.NEGATIVE_INFINITY;
+        if (Number.isFinite(rightmost) && col.get(id)! <= rightmost) col.set(id, rightmost + 1);
       }
     }
     // Collision resolution: keep minimum 1 column separation inside the same layer
@@ -668,9 +668,11 @@ export function autoLayoutFlow<T extends Pick<FlowElement, "nodes" | "edges">>(
     const uCol = col.get(id) ?? 0;
     const targetCol = col.get(backOut[0].to) ?? 0;
     const portIdx = ports.indexOf(backOut[0].port);
-    if (uCol < targetCol && portIdx !== 0) {
+    // Straight above a loop the way back goes round its left side, like a target further right.
+    const backLeft = uCol < targetCol || (uCol === targetCol && nodeById.get(backOut[0].to)?.type === "forEach");
+    if (backLeft && portIdx !== 0) {
       flippedOverrides.set(id, !node.flipped);
-    } else if (uCol > targetCol && portIdx !== 1) {
+    } else if (!backLeft && uCol > targetCol && portIdx !== 1) {
       flippedOverrides.set(id, !node.flipped);
     }
   }

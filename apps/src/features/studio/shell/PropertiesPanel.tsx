@@ -133,71 +133,18 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
                   <TabsList className={`${PANEL_TABS_LIST} grid grid-cols-2`}>
                     <TabsTrigger value="settings" className={PANEL_TAB}>Settings</TabsTrigger>
                     <TabsTrigger value="styles" className={PANEL_TAB}>
-                      {project.kind === "uiux" && element.kind === "screen" ? "HTML" : "Styles"}
+                      Styles
                     </TabsTrigger>
                   </TabsList>
                 </div>
                 <TabsContent value="settings" className="mt-0"><UiProperties project={project} element={element} /></TabsContent>
                 <TabsContent value="styles" className="mt-0">
-                  {project.kind === "uiux" && element.kind === "screen" ? (
-                    <div className="grid gap-2 px-3 py-1">
-                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                        <span className="font-mono">{(element.html ?? "").split("\n").length} lines</span>
-                        {!(element.html ?? "").trim() && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="xs"
-                            onClick={() =>
-                              updateElement<typeof element>(project.id, element.id, (current) => ({
-                                ...current,
-                                html: `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>${element.name}</title>\n    <style>\n      body { margin: 0; font-family: system-ui, sans-serif; padding: 32px; background: #F8F9FA; color: #1F1F1F; }\n    </style>\n  </head>\n  <body>\n    <h1>${element.name}</h1>\n  </body>\n</html>\n`,
-                              }))
-                            }
-                          >
-                            Insert Starter
-                          </Button>
-                        )}
-                      </div>
-                      <textarea
-                        aria-label={`HTML source for ${element.name}`}
-                        spellCheck={false}
-                        value={element.html ?? ""}
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          updateElement<typeof element>(project.id, element.id, (current) => ({
-                            ...current,
-                            html: next,
-                          }));
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key !== "Tab") return;
-                          e.preventDefault();
-                          const target = e.currentTarget;
-                          const start = target.selectionStart;
-                          const end = target.selectionEnd;
-                          const currentVal = element.html ?? "";
-                          const next = `${currentVal.slice(0, start)}  ${currentVal.slice(end)}`;
-                          updateElement<typeof element>(project.id, element.id, (current) => ({
-                            ...current,
-                            html: next,
-                          }));
-                          window.requestAnimationFrame(() => {
-                            target.selectionStart = target.selectionEnd = start + 2;
-                          });
-                        }}
-                        placeholder="Write or paste HTML5, <style>, fonts, animations, and <script>..."
-                        className="min-h-[360px] w-full resize-y rounded-md border border-border bg-muted/40 p-2.5 font-mono text-[11.5px] leading-relaxed text-foreground focus:border-ring focus:outline-none"
-                      />
-                    </div>
-                  ) : (
-                    <StyleInspector
-                      project={project}
-                      style={element.style ?? {}}
-                      viewport={viewport}
-                      onChange={(style: BlockStyle) => updateElement<typeof element>(project.id, element.id, (current) => ({ ...current, style }))}
-                    />
-                  )}
+                  <StyleInspector
+                    project={project}
+                    style={element.style ?? {}}
+                    viewport={viewport}
+                    onChange={(style: BlockStyle) => updateElement<typeof element>(project.id, element.id, (current) => ({ ...current, style }))}
+                  />
                 </TabsContent>
               </Tabs>
             )}
@@ -257,7 +204,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
             <Row label="Type">
               <ReadOnly>{kindLabel(project.kind)}</ReadOnly>
             </Row>
-            {project.kind !== "database" && project.kind !== "design" && project.kind !== "uiux" && (
+            {project.kind !== "database" && project.kind !== "design" && (
               <Row label="Stack">
                 <ReadOnly>{stackLabel(project.stackId)}</ReadOnly>
               </Row>
@@ -267,7 +214,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
                 <ReadOnly>{frameworkLabel(project.stackId, project.frameworkId)}</ReadOnly>
               </Row>
             )}
-            {project.kind !== "frontend" && project.kind !== "design" && project.kind !== "uiux" && (() => {
+            {project.kind !== "frontend" && project.kind !== "design" && (() => {
               const linkedDbNames = [...new Set(importedTables(project, projects).map((t) => t.source.name))];
               const dbText = project.database
                 ? connectionSummary(project.database)

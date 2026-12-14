@@ -8,14 +8,11 @@ import type { ClientActionElement, Parameter, ScreenElement, UiElement, Variable
 import { defaultOf, runFlow, startingValue } from "@/domain/run";
 import { structuresFor } from "@/domain/service-imports";
 import { extractElementTarget } from "@/domain/ui-annotations";
-import { composeUiuxHtml } from "@/domain/uiux-shell";
 import { useAnnotationStore } from "@/store/annotation-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { PreviewAnnotator } from "./PreviewAnnotator";
 import { readProtoVar, writeProtoVar } from "./proto-storage";
-import { UiuxPreviewFrame } from "./UiuxPreviewFrame";
-import { resolveUiuxScreenByHref } from "./uiux-navigation";
 import { WidgetPreview } from "./WidgetPreview";
 
 const noop = () => {};
@@ -67,7 +64,7 @@ export function StandalonePreviewPage() {
     setPreviewContext({
       projectId: project.id,
       projectName: project.name,
-      projectKind: project.kind === "uiux" ? "uiux" : "frontend",
+      projectKind: "frontend",
       screenId: activeScreen.id,
       screenName: activeScreen.name,
       screenRoute: activeScreen.route || "/",
@@ -228,7 +225,7 @@ export function StandalonePreviewPage() {
 
   // Capture-phase DOM inspection for Frontend projects when Annotate mode is active.
   useEffect(() => {
-    if (!annotateMode || !project || project.kind === "uiux") return;
+    if (!annotateMode || !project) return;
     const root = frontendRootRef.current;
     if (!root) return;
 
@@ -304,25 +301,6 @@ export function StandalonePreviewPage() {
       <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">
         {!loaded ? "Loading preview..." : "Screen not found."}
       </div>
-    );
-  }
-
-  if (project.kind === "uiux" && activeScreen.html?.trim()) {
-    return (
-      <main className="relative h-dvh w-full overflow-hidden bg-white">
-        <UiuxPreviewFrame
-          html={composeUiuxHtml(activeScreen, project.uiuxShell)}
-          title={activeScreen.name}
-          className="h-dvh w-full border-0"
-          annotateMode={annotateMode}
-          onAnnotatePick={(target) => setPendingTarget(target)}
-          onNavigateHref={(href) => {
-            const target = resolveUiuxScreenByHref(project, href);
-            if (target) setSearchParams({ screen: target.id });
-          }}
-        />
-        <PreviewAnnotator />
-      </main>
     );
   }
 

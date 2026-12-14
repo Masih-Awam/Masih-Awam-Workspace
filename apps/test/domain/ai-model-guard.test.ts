@@ -3,7 +3,6 @@ import {
   computeCandidateHash,
   detectCompiledSecurityDiff,
   validateAiModelBeforeApply,
-  validateUiuxCandidate,
 } from "@/domain/ai-model-guard";
 import type { ModelElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
@@ -196,8 +195,5 @@ describe("validateAiModelBeforeApply (OWASP LLM05)", () => {
     const diff = detectCompiledSecurityDiff(existing, compiledModified);
     expect(diff.some((d) => d.includes("RequireJwt"))).toBe(true);
     expect(diff.some((d) => d.includes("authActionId"))).toBe(true);
-
-    expect(validateUiuxCandidate([], null).ok).toBe(false);
-    expect(validateUiuxCandidate([{ name: "Home", route: "/" }], "<div>{{content}}</div>").ok).toBe(true);
   });
 });

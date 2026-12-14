@@ -146,11 +146,9 @@ export function BlockPicker({
       .filter((entry) => entry.components.length > 0);
   }, [components, query]);
 
-  const blocks = project.kind === "uiux"
-    ? []
-    : project.elements.filter(
-        (element): element is BlockElement => element.kind === "block" && element.id !== owner.id && !blockReaches(uses, element.id, owner.id),
-      );
+  const blocks = project.elements.filter(
+    (element): element is BlockElement => element.kind === "block" && element.id !== owner.id && !blockReaches(uses, element.id, owner.id),
+  );
   const shownBlocks = filterOptions(
     blocks.map((block) => ({ value: block.id, label: block.name })),
     query,

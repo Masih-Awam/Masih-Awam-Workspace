@@ -1,7 +1,7 @@
 import type { CryptoExecutor, CryptoRequest, CryptoResult } from "@/domain/crypto";
 
 /**
- * Executes a Crypto node operation on the workspace backend (`/api/crypto`) so Argon2id, Bcrypt,
+ * Executes a Crypto node operation on the workspace backend (`/api/v1/crypto`) so Argon2id, Bcrypt,
  * CSPRNG tokens, SHA-256 hashes, and HS256 JWT signing/verification run in Go rather than the browser.
  */
 export const executeCrypto: CryptoExecutor = async (request: CryptoRequest): Promise<CryptoResult> => {
@@ -14,7 +14,7 @@ export const executeCrypto: CryptoExecutor = async (request: CryptoRequest): Pro
     VerifyJWT: "verifyJwt",
   };
   try {
-    const response = await fetch("/api/crypto", {
+    const response = await fetch("/api/v1/crypto", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: request.signal,

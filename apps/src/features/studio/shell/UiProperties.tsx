@@ -36,46 +36,42 @@ export function UiProperties({ project, element }: { project: Project; element: 
           <Row label="Address">
             <Input aria-label="Address" className="h-7 font-mono text-xs" value={element.route} onChange={(event) => update((current) => ({ ...(current as ScreenElement), route: event.target.value }))} />
           </Row>
-          {project.kind !== "uiux" && (
-            <Row label="Who can open">
-              <Select value={element.access} onValueChange={(access) => update((current) => ({ ...(current as ScreenElement), access: access as ScreenElement["access"] }))}>
-                <SelectTrigger size="sm" className="w-full" aria-label="Who can open the screen">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="anyone">Anyone</SelectItem>
-                  <SelectItem value="signedIn">People who are signed in</SelectItem>
-                </SelectContent>
-              </Select>
-            </Row>
-          )}
+          <Row label="Who can open">
+            <Select value={element.access} onValueChange={(access) => update((current) => ({ ...(current as ScreenElement), access: access as ScreenElement["access"] }))}>
+              <SelectTrigger size="sm" className="w-full" aria-label="Who can open the screen">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="anyone">Anyone</SelectItem>
+                <SelectItem value="signedIn">People who are signed in</SelectItem>
+              </SelectContent>
+            </Select>
+          </Row>
         </>
       )}
 
-      {project.kind !== "uiux" && (
-        <div className="border-b px-3 py-2">
-          <div className="flex items-center gap-1 pb-1 text-sm font-medium">
-            Lifecycle
-            <InfoTip label="About the lifecycle">Pick the Client Action to run at each moment. Its own actions come first, then the shared ones. Run in the editor goes through them in order.</InfoTip>
-          </div>
-          <div className="grid gap-1.5">
-            {lifecycleFor(element.kind).map((event) => (
-              <div key={event.id} className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-2 text-sm">
-                <span className="flex items-center gap-1 text-muted-foreground" title={event.hint}>
-                  {event.label}
-                </span>
-                <SearchableSelect
-                  label={`${event.label} action`}
-                  value={element.handlers[event.id] ?? NONE}
-                  placeholder="Nothing"
-                  options={[{ value: NONE, label: "Nothing" }, ...choices.map((choice) => ({ value: choice.id, label: choice.own ? `${choice.name} (own)` : choice.name }))]}
-                  onChange={(id) => update((current) => setHandler(current, event.id, id === NONE ? undefined : id))}
-                />
-              </div>
-            ))}
-          </div>
+      <div className="border-b px-3 py-2">
+        <div className="flex items-center gap-1 pb-1 text-sm font-medium">
+          Lifecycle
+          <InfoTip label="About the lifecycle">Pick the Client Action to run at each moment. Its own actions come first, then the shared ones. Run in the editor goes through them in order.</InfoTip>
         </div>
-      )}
+        <div className="grid gap-1.5">
+          {lifecycleFor(element.kind).map((event) => (
+            <div key={event.id} className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-2 text-sm">
+              <span className="flex items-center gap-1 text-muted-foreground" title={event.hint}>
+                {event.label}
+              </span>
+              <SearchableSelect
+                label={`${event.label} action`}
+                value={element.handlers[event.id] ?? NONE}
+                placeholder="Nothing"
+                options={[{ value: NONE, label: "Nothing" }, ...choices.map((choice) => ({ value: choice.id, label: choice.own ? `${choice.name} (own)` : choice.name }))]}
+                onChange={(id) => update((current) => setHandler(current, event.id, id === NONE ? undefined : id))}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
 
       {element.kind === "block" && (
         <div className="grid gap-2 border-b px-3 py-2">

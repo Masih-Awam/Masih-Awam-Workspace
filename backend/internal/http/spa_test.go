@@ -105,37 +105,9 @@ func TestSPAAndIdPGetTheirOwnPolicies(t *testing.T) {
 	}
 }
 
-func TestRuntimePreviewShellAndIsolatedCSP(t *testing.T) {
+func TestRuntimeIsolatedCSP(t *testing.T) {
 	e := newSPAEnv(t)
-	r := e.do("GET", "/api/runtime/_preview-shell", nil, nil)
-	if r.StatusCode != http.StatusOK {
-		t.Fatalf("GET /api/runtime/_preview-shell = %d, want 200", r.StatusCode)
-	}
-	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
-		t.Errorf("Content-Type = %q, want text/html", ct)
-	}
-	if xfo := r.Header.Get("X-Frame-Options"); xfo != "SAMEORIGIN" {
-		t.Errorf("X-Frame-Options = %q, want SAMEORIGIN", xfo)
-	}
-	csp := r.Header.Get("Content-Security-Policy")
-	for _, want := range []string{
-		"sandbox allow-scripts",
-		"form-action 'none'",
-		"connect-src 'none'",
-		"frame-ancestors 'self'",
-		"base-uri 'none'",
-	} {
-		if !strings.Contains(csp, want) {
-			t.Errorf("preview shell CSP missing %q in %q", want, csp)
-		}
-	}
-	for _, forbidden := range []string{"allow-same-origin", "allow-forms"} {
-		if strings.Contains(csp, forbidden) {
-			t.Errorf("preview shell CSP must omit %q, got %q", forbidden, csp)
-		}
-	}
-
-	rt := e.do("GET", "/api/runtime/test-proj", nil, nil)
+	rt := e.do("GET", "/api/v1/runtime/test-proj", nil, nil)
 	rtCSP := rt.Header.Get("Content-Security-Policy")
 	for _, want := range []string{
 		"sandbox allow-scripts",
@@ -152,37 +124,14 @@ func TestRuntimePreviewShellAndIsolatedCSP(t *testing.T) {
 			t.Errorf("generic runtime route CSP must omit %q, got %q", forbidden, rtCSP)
 		}
 	}
-	body := readBody(r)
-	if !strings.Contains(body, "preview-shell-ready") || !strings.Contains(body, "preview-snapshot-body") ||
-		!strings.Contains(body, "frame.srcdoc") || !strings.Contains(body, "__previewNav") ||
-		!strings.Contains(body, `addEventListener(\"submit\"`) {
-		t.Errorf("preview shell HTML missing postMessage srcdoc bridge, snapshot handler, or nav interception")
-	}
 }
 
 func TestRuntimeRouteCaseVariantsAndJSONAPIPolicy(t *testing.T) {
 	e := newSPAEnv(t)
 
-	for _, previewPath := range []string{
-		"/API/RUNTIME/_PREVIEW-SHELL",
-		"/Api/Runtime/_Preview-Shell",
-	} {
-		r := e.do("GET", previewPath, nil, nil)
-		if r.StatusCode != http.StatusOK {
-			t.Fatalf("GET %s = %d, want 200", previewPath, r.StatusCode)
-		}
-		csp := r.Header.Get("Content-Security-Policy")
-		if !strings.Contains(csp, "sandbox allow-scripts") || !strings.Contains(csp, "form-action 'none'") {
-			t.Errorf("%s missing sandbox CSP, got %q", previewPath, csp)
-		}
-		if xfo := r.Header.Get("X-Frame-Options"); xfo != "SAMEORIGIN" {
-			t.Errorf("%s X-Frame-Options = %q, want SAMEORIGIN", previewPath, xfo)
-		}
-	}
-
 	for _, rtPath := range []string{
-		"/API/RUNTIME/test-proj",
-		"/Api/Runtime/test-proj/index.html",
+		"/API/V1/RUNTIME/test-proj",
+		"/Api/V1/Runtime/test-proj/index.html",
 	} {
 		r := e.do("GET", rtPath, nil, nil)
 		csp := r.Header.Get("Content-Security-Policy")
@@ -194,8 +143,8 @@ func TestRuntimeRouteCaseVariantsAndJSONAPIPolicy(t *testing.T) {
 		}
 	}
 
-	// JSON API endpoints (including /api/runtime/statuses) must keep DENY + API CSP.
-	for _, apiPath := range []string{"/api/runtime/statuses", "/API/RUNTIME/STATUSES", "/api/me"} {
+	// JSON API endpoints (including /api/v1/runtimes) must keep DENY + API CSP.
+	for _, apiPath := range []string{"/api/v1/runtimes", "/API/RUNTIME/STATUSES", "/api/v1/me"} {
 		r := e.do("GET", apiPath, nil, nil)
 		if xfo := r.Header.Get("X-Frame-Options"); xfo != "DENY" {
 			t.Errorf("%s X-Frame-Options = %q, want DENY", apiPath, xfo)

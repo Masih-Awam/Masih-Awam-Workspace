@@ -234,7 +234,7 @@ func (s *server) requireMigrations(c *fiber.Ctx) (user *domain.User, ok bool, er
 		return nil, false, err
 	}
 	if s.opt.Projects == nil || s.opt.Migrations == nil {
-		return nil, false, c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "migrations_not_configured"})
+		return nil, false, writeProblem(c, fiber.StatusServiceUnavailable, "migrations_not_configured", "Migrations are not configured on this server.")
 	}
 	return user, true, nil
 }
@@ -245,7 +245,7 @@ func (s *server) listMigrations(c *fiber.Ctx) error {
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
 	}
 	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), id); err != nil {
 		return projectError(c, err)
@@ -272,7 +272,7 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
 	}
 	var body struct {
 		DryRun             bool   `json:"dryRun"`
@@ -400,22 +400,13 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 		})
 	}
 	if strings.TrimSpace(body.PlanFingerprint) == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error":           "plan_fingerprint_required",
-			"planFingerprint": fp,
-		})
+		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "plan_fingerprint_required", "Migration plan fingerprint is required.", map[string]any{"planFingerprint": fp})
 	}
 	if body.PlanFingerprint != fp {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-			"error":           "plan_changed",
-			"planFingerprint": fp,
-		})
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "plan_changed", "The migration plan changed before confirmation.", map[string]any{"planFingerprint": fp})
 	}
 	if destructive && !body.ConfirmDestructive {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error":           "confirmation_required",
-			"planFingerprint": fp,
-		})
+		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "confirmation_required", "Destructive migration requires explicit confirmation.", map[string]any{"planFingerprint": fp})
 	}
 
 	stmtsJSON, _ := json.Marshal(preview.Statements)
@@ -461,10 +452,7 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 	}
 	if res.PlanMismatch {
 		_ = s.opt.Migrations.FinalizeMigration(c.UserContext(), id, journal.ID, domain.MigrationFailed, "Plan changed before execution; no DDL applied.", "", "plan_changed")
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-			"error":           "plan_changed",
-			"planFingerprint": res.PlanFingerprint,
-		})
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "plan_changed", "The migration plan changed before execution.", map[string]any{"planFingerprint": res.PlanFingerprint})
 	}
 
 	stmts := res.Statements
@@ -472,10 +460,7 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 		stmts = preview.Statements
 	} else if execFP := computePlanFingerprint(engine, stmts); execFP != fp {
 		_ = s.opt.Migrations.FinalizeMigration(c.UserContext(), id, journal.ID, domain.MigrationFailed, "Executed plan diverged from approved fingerprint.", "", "plan_changed")
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-			"error":           "plan_changed",
-			"planFingerprint": execFP,
-		})
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "plan_changed", "Executed plan diverged from approved fingerprint.", map[string]any{"planFingerprint": execFP})
 	}
 	finalStmtsJSON, _ := json.Marshal(stmts)
 	status := domain.MigrationApplied
@@ -514,7 +499,7 @@ func (s *server) rollbackMigration(c *fiber.Ctx) error {
 	id := c.Params("project")
 	mid := c.Params("migration")
 	if !domain.ValidProjectID(id) || strings.TrimSpace(mid) == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project or migration identifier.")
 	}
 	var body struct {
 		DryRun       bool `json:"dryRun"`
@@ -535,7 +520,7 @@ func (s *server) rollbackMigration(c *fiber.Ctx) error {
 		return projectError(c, err)
 	}
 	if journal.Status != domain.MigrationApplied {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "not_applied"})
+		return writeProblem(c, fiber.StatusConflict, "not_applied", "Only applied migrations can be rolled back.")
 	}
 
 	var stmts []projectdb.Statement
@@ -547,7 +532,7 @@ func (s *server) rollbackMigration(c *fiber.Ctx) error {
 		}
 	}
 	if len(down) == 0 {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "no_rollback_sql"})
+		return writeProblem(c, fiber.StatusConflict, "no_rollback_sql", "This migration has no rollback SQL.")
 	}
 	if body.DryRun {
 		return c.JSON(fiber.Map{

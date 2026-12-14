@@ -183,7 +183,7 @@ func TestAICallback_StaleCallbackRejectedAfterDisconnectOrNewConnect(t *testing.
 	e.signedIn()
 
 	// Start OAuth connect #1 and capture its transaction cookie + state.
-	r1 := e.do("GET", "/api/ai/connect?return_to=%2Fprojects%2Fp1", nil, nil)
+	r1 := e.do("GET", "/api/v1/ai/connect?return_to=%2Fprojects%2Fp1", nil, nil)
 	if r1.StatusCode != http.StatusSeeOther {
 		t.Fatalf("connect 1: %d", r1.StatusCode)
 	}
@@ -191,7 +191,7 @@ func TestAICallback_StaleCallbackRejectedAfterDisconnectOrNewConnect(t *testing.
 	tx1Cookie := r1.Cookies()
 
 	// User disconnects before callback #1 completes.
-	del := e.apiCall("POST", "/api/ai/disconnect", "{}", nil)
+	del := e.apiCall("POST", "/api/v1/ai/disconnect", "{}", nil)
 	if del.StatusCode != http.StatusNoContent {
 		t.Fatalf("disconnect: %d", del.StatusCode)
 	}
@@ -205,7 +205,7 @@ func TestAICallback_StaleCallbackRejectedAfterDisconnectOrNewConnect(t *testing.
 	f.mu.Lock()
 	f.nonce = auth1.Query().Get("nonce")
 	f.mu.Unlock()
-	cb1 := e.do("GET", "/api/ai/callback?code=good-code&state="+url.QueryEscape(auth1.Query().Get("state")), nil, nil)
+	cb1 := e.do("GET", "/api/v1/ai/callback?code=good-code&state="+url.QueryEscape(auth1.Query().Get("state")), nil, nil)
 	if cb1.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 link_stale for delayed callback after disconnect, got %d (%s)", cb1.StatusCode, readBody(cb1))
 	}

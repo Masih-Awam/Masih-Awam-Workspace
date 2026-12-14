@@ -537,6 +537,7 @@ export function Node({
         <button
           {...domEditProps}
           type="button"
+          data-slot="button"
           className={fullCls}
           aria-label={r.ariaLabel || undefined}
           data-nav-item={p.navItem === "true" ? "1" : undefined}
@@ -635,6 +636,7 @@ export function Node({
         return (
           <textarea
             {...domEditProps}
+            data-slot="input"
             readOnly={ctx.mode !== "preview"}
             tabIndex={ctx.mode === "preview" ? 0 : -1}
             rows={p.rows ? Number(p.rows) || undefined : undefined}
@@ -680,6 +682,7 @@ export function Node({
       return (
         <input
           {...domEditProps}
+          data-slot="input"
           readOnly={ctx.mode !== "preview"}
           tabIndex={ctx.mode === "preview" ? 0 : -1}
           type={p.inputType || "text"}

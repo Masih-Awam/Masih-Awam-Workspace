@@ -5,11 +5,12 @@ import { assetPreviewUrl } from "@/adapters/assets-api";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { AssetElement,  UiElement, Viewport, Widget } from "@/domain/model";
-import { DEFAULT_COLORS, designSystemOf, pageVariables, tokensOf } from "@/domain/design-system";
+import { DEFAULT_COLORS, designSystemOf, pageVariables, safeStylePreset, structuralCss, tokensOf } from "@/domain/design-system";
 import { WIDGET_DEFS,  findWidget,   ownerCodeClasses } from "@/domain/widgets";
 import {   previewScope } from "@/domain/preview";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
+import { MotionFrame } from "./MotionFrame";
 import { tailwindTheme } from "@/lib/tailwind-theme";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
@@ -209,6 +210,24 @@ function SelectionOverlay({
  * What a screen or block looks like, drawn from its widgets with the values everything starts with. Click a widget to
  * select it. A button runs the Client Action it points to, in the Debugger, and a link opens the screen it points to.
  */
+/** Gives the preview page the Design System's structural rules (borders, shadows, blur, density) and its style name. */
+function applyStructure(doc: Document | null, css: string, preset: string | null): void {
+  if (!doc) return;
+  if (preset) doc.documentElement.setAttribute("data-style", preset);
+  else doc.documentElement.removeAttribute("data-style");
+  let style = doc.getElementById("ma-structural");
+  if (!css) {
+    style?.remove();
+    return;
+  }
+  if (!style) {
+    style = doc.createElement("style");
+    style.id = "ma-structural";
+    doc.head.appendChild(style);
+  }
+  style.textContent = css;
+}
+
 export function WidgetPreview({
   project,
   owner,
@@ -256,9 +275,14 @@ export function WidgetPreview({
 }) {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const structure = useProjectsStore((state) => {
+    const found = tokensOf(designSystemOf(project, state.projects)) ?? tokensOf(project);
+    return `${safeStylePreset(found?.stylePreset) ?? ""}\n${structuralCss(found)}`;
+  });
   const [iframeDoc, setIframeDoc] = useState<Document | null>(null);
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
   const [dropTarget, setDropTarget] = useState<DropIndicator | null>(null);
+  const [motionOpen, setMotionOpen] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const ownerClasses = useMemo(() => ownerCodeClasses(owner, project, tailwindTheme), [owner, project]);
@@ -347,6 +371,11 @@ export function WidgetPreview({
     syncIframeFonts(doc);
     setIframeDoc(doc);
   }, [syncIframeFonts]);
+
+  useEffect(() => {
+    const at = structure.indexOf("\n");
+    applyStructure(iframeDoc, structure.slice(at + 1), at > 0 ? structure.slice(0, at) : null);
+  }, [iframeDoc, structure]);
 
   useEffect(() => {
     if (iframeDoc) return;
@@ -444,7 +473,7 @@ export function WidgetPreview({
     }),
     [],
   );
-  const page = useMemo(() => ({ ...fallbackVars, ...pageVariables(tokens) }), [fallbackVars, tokens]);
+  const page = useMemo<Record<string, string>>(() => ({ ...fallbackVars, ...pageVariables(tokens) }), [fallbackVars, tokens]);
   const isFrameless = frameless && mode === "preview";
   const canvasContent = (
     <div
@@ -456,7 +485,7 @@ export function WidgetPreview({
           "--ma-content-width": design?.contentWidth ?? "720px",
           "--ma-wide-width": design?.wideWidth ?? "1200px",
           ...page,
-          ...(tokens ? { fontFamily: tokens.fonts.sans, backgroundColor: tokens.colors.background, color: tokens.colors.foreground } : {}),
+          ...(tokens ? { fontFamily: tokens.fonts.sans, backgroundColor: page["--background"], color: page["--foreground"] } : {}),
         } as CSSProperties
       }
       onMouseLeave={() => setHoveredId(null)}
@@ -499,6 +528,8 @@ export function WidgetPreview({
     </div>
   );
 
+  const motionScript = project.motionScript?.trim() ?? "";
+  const showMotion = motionOpen && Boolean(motionScript) && iframeDoc !== null;
   return (
     <div
       ref={canvasRef}
@@ -508,6 +539,12 @@ export function WidgetPreview({
         mode === "edit" && "p-6",
       )}
     >
+      {motionScript && !showMotion && (
+        <Button type="button" size="sm" variant="outline" className="absolute top-2 right-2 z-10 bg-background" onClick={() => setMotionOpen(true)}>
+          Motion
+        </Button>
+      )}
+      {showMotion && iframeDoc && <MotionFrame doc={iframeDoc} script={motionScript} onClose={() => setMotionOpen(false)} />}
       <iframe
         ref={iframeRef}
         title={`${owner.name} canvas`}
@@ -516,6 +553,7 @@ export function WidgetPreview({
         className={cn(
           "block min-h-full flex-1 border-0 bg-white",
           isFrameless ? "w-full" : "mx-auto",
+          showMotion && "hidden",
           mode === "edit" && "rounded-lg border border-zinc-200/90 shadow-xs dark:border-zinc-800",
         )}
         style={{
@@ -524,7 +562,7 @@ export function WidgetPreview({
         }}
       />
       {iframeDoc?.body ? createPortal(canvasContent, iframeDoc.body) : null}
-      {mode === "edit" && (
+      {mode === "edit" && !showMotion && (
         <SelectionOverlay
           canvasRef={canvasRef}
           iframeRef={iframeRef}

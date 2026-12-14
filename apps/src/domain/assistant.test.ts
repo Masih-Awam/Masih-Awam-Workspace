@@ -7,16 +7,10 @@ import {
   parsePersistedError,
   parseModel,
   parseModelErrors,
-  parseScreens,
-  parseShell,
   parseSpecBlocks,
   recommendedAnswers,
-  uiuxScreenIssues,
   type AssistantQuestion,
 } from "./assistant";
-import { composeUiuxHtml } from "./uiux-shell";
-import { createProject } from "./factories";
-import { newScreen } from "./ui";
 
 describe("assistant planner helpers", () => {
   it("extracts spec blocks with heading and line count while keeping chat text clean", () => {
@@ -77,79 +71,6 @@ describe("assistant planner helpers", () => {
     ]);
   });
 
-  it("flags broken internal routes, raw Unicode UI emojis, and placeholder image URLs", () => {
-    const base = createProject({ name: "Shop", description: "", kind: "uiux", stackId: "html", colorId: "amber" });
-    const bad = {
-      ...base,
-      elements: [
-        {
-          ...newScreen("s1", "Home"),
-          route: "/",
-          html: '<!doctype html><html><body><a href="/missing">Go</a><img src="https://picsum.photos/400/300" alt="x"><p>🚀 Launch</p></body></html>',
-        },
-      ],
-    };
-    const issues = uiuxScreenIssues(bad, [bad]);
-    expect(issues.some((i) => i.includes('missing route "/missing"'))).toBe(true);
-    expect(issues.some((i) => i.includes("external placeholder image URL"))).toBe(true);
-    expect(issues.some((i) => i.includes("raw Unicode emoji"))).toBe(true);
-
-    const good = {
-      ...base,
-      elements: [
-        { ...newScreen("s1", "Home"), route: "/", html: '<!doctype html><html><body><a href="/orders">Orders</a></body></html>' },
-        { ...newScreen("s2", "Orders"), route: "/orders", html: "<!doctype html><html><body><h1>Orders</h1></body></html>" },
-      ],
-    };
-    expect(uiuxScreenIssues(good, [good])).toEqual([]);
-  });
-
-  it("parses <shell> + shell='app' screens, composes HTML, and validates shell integrity", () => {
-    const reply = [
-      '<shell>\n<!doctype html><html><head><title>App</title></head><body><aside class="fixed"><a href="/dashboard">Dash</a></aside><main><!-- @slot:content --></main></body></html>\n</shell>',
-      '<screen name="Dashboard" route="/dashboard" shell="app"><section>KPIs</section></screen>',
-    ].join("\n\n");
-
-    const shell = parseShell(reply);
-    expect(shell).toContain("<!-- @slot:content -->");
-    expect(displayTextForChat(reply)).toBe("");
-
-    const screens = parseScreens(reply);
-    expect(screens).toEqual([
-      { name: "Dashboard", route: "/dashboard", html: "<section>KPIs</section>", shell: "app" },
-    ]);
-
-    const composed = composeUiuxHtml(
-      { name: "Dashboard", route: "/dashboard", html: "<section>KPIs</section>", shell: "app" },
-      shell ?? undefined,
-    );
-    expect(composed).toContain('window.__MAWAM_ROUTE__="/dashboard"');
-    expect(composed).toContain("<title>Dashboard</title>");
-    expect(composed).toContain("<section>KPIs</section>");
-    expect(composed).toContain("data-mawam-nav-active");
-
-    const base = createProject({ name: "ERP", description: "", kind: "uiux", stackId: "html", colorId: "amber" });
-    const missingShell = {
-      ...base,
-      elements: [{ ...newScreen("s1", "Dashboard"), route: "/dashboard", shell: "app" as const, html: "<section>OK</section>" }],
-    };
-    expect(uiuxScreenIssues(missingShell, [missingShell]).some((i) => i.includes("no App Shell"))).toBe(true);
-
-    const dupSidebar = {
-      ...base,
-      uiuxShell: shell ?? undefined,
-      elements: [
-        {
-          ...newScreen("s1", "Dashboard"),
-          route: "/dashboard",
-          shell: "app" as const,
-          html: '<aside class="fixed w-60"><a href="/dashboard">Dash</a></aside><section>OK</section>',
-        },
-      ],
-    };
-    expect(uiuxScreenIssues(dupSidebar, [dupSidebar]).some((i) => i.includes("must NOT repeat"))).toBe(true);
-  });
-
   it("parses persisted turn errors and strips the marker from chat bubble text", () => {
     const standalone = "[Error: molab_unavailable] Molab /api/sessions returned HTTP 410.";
     expect(parsePersistedError(standalone)).toEqual({
@@ -178,29 +99,6 @@ describe("assistant planner helpers", () => {
       title: "Request failed",
       reason: "Provider timeout",
     });
-  });
-
-  it("flags unresolved molab:// images and wireframe leak copy in uiuxScreenIssues", () => {
-    const base = createProject({ name: "Studio", description: "", kind: "uiux", stackId: "html", colorId: "amber" });
-    const bad = {
-      ...base,
-      elements: [
-        {
-          ...newScreen("s1", "Home"),
-          route: "/",
-          html: '<html><body><img src="molab://img_1" alt="hero"/><p>Image to be supplied by studio</p></body></html>',
-        },
-      ],
-    };
-    const issues = uiuxScreenIssues(bad, [bad]);
-    expect(issues.some((i) => i.includes("[error]") && i.includes("unresolved molab://"))).toBe(true);
-    expect(issues.some((i) => i.includes("[warning]") && i.includes("placeholder/wireframe copy"))).toBe(true);
-
-    const indoLeak = {
-      ...base,
-      elements: [{ ...newScreen("s2", "Footer"), route: "/footer", html: "<html><body><p>Alamat atelier: diisi atelier, Bandung</p></body></html>" }],
-    };
-    expect(uiuxScreenIssues(indoLeak, [indoLeak]).some((i) => i.includes("placeholder/wireframe copy"))).toBe(true);
   });
 
   it("recovers valid <model> JSON with stray trailing closing braces but still rejects real syntax errors", () => {

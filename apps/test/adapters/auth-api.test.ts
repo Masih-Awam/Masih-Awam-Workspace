@@ -12,12 +12,12 @@ function respond(status: number, body?: unknown) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("auth api", () => {
-  it("sends the login as JSON to /api/login", async () => {
+  it("sends the login as JSON to /api/v1/login", async () => {
     const fetchMock = respond(204);
     vi.stubGlobal("fetch", fetchMock);
     expect(await signIn("a@b.co", "pw")).toBe("ok");
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("/api/login");
+    expect(url).toBe("/api/v1/login");
     expect(init.method).toBe("POST");
     expect(init.headers).toEqual({ "Content-Type": "application/json" });
     expect(JSON.parse(init.body as string)).toEqual({ email: "a@b.co", password: "pw" });
@@ -30,7 +30,7 @@ describe("auth api", () => {
     expect(await signIn("a@b.co", "pw")).toBe("error");
   });
 
-  it("reads /api/me without caching it", async () => {
+  it("reads /api/v1/me without caching it", async () => {
     const fetchMock = respond(200, { email: "a@b.co", name: "A" });
     vi.stubGlobal("fetch", fetchMock);
     expect(await fetchMe()).toEqual({ kind: "user", user: { email: "a@b.co", name: "A" } });
@@ -52,7 +52,7 @@ describe("auth api", () => {
     const fetchMock = respond(204);
     vi.stubGlobal("fetch", fetchMock);
     expect(await signOut()).toBe(true);
-    expect((fetchMock.mock.calls[0] as [string, RequestInit])[0]).toBe("/api/logout");
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[0]).toBe("/api/v1/logout");
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network")));
     expect(await signOut()).toBe(false);
   });

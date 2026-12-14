@@ -34,11 +34,9 @@ type rawProjectDoc struct {
 		FolderID  string `json:"folderId"`
 	} `json:"imports"`
 	ServiceImports  []IRServiceImport `json:"serviceImports"`
-	UIUXImports     []IRUIUXImport    `json:"uiuxImports"`
 	FontStylesheets []string          `json:"fontStylesheets"`
 	PrototypeCSS    string            `json:"prototypeCss"`
 	MotionScript    string            `json:"motionScript"`
-	UIUXShell       string            `json:"uiuxShell"`
 	Folders         []struct {
 		ID       string `json:"id"`
 		Name     string `json:"name"`
@@ -160,10 +158,6 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 	if len(doc.ServiceImports) > 0 {
 		ir.ServiceImports = append(ir.ServiceImports, doc.ServiceImports...)
 	}
-	if len(doc.UIUXImports) > 0 {
-		ir.UIUXImports = append(ir.UIUXImports, doc.UIUXImports...)
-	}
-	ir.UIUXShell = doc.UIUXShell
 	ir.PrototypeCSS = doc.PrototypeCSS
 	ir.MotionScript = doc.MotionScript
 	for _, u := range doc.FontStylesheets {
@@ -583,19 +577,33 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 			}
 		case "designTokens":
 			var dt struct {
-				Colors       map[string]string `json:"colors"`
-				Fonts        map[string]string `json:"fonts"`
-				Radius       string            `json:"radius"`
-				ContentWidth string            `json:"contentWidth"`
-				WideWidth    string            `json:"wideWidth"`
+				Colors        map[string]string `json:"colors"`
+				DarkColors    map[string]string `json:"darkColors"`
+				StylePreset   string            `json:"stylePreset"`
+				BorderWidth   string            `json:"borderWidth"`
+				ShadowCard    string            `json:"shadowCard"`
+				ShadowControl string            `json:"shadowControl"`
+				BackdropBlur  string            `json:"backdropBlur"`
+				Density       string            `json:"density"`
+				Fonts         map[string]string `json:"fonts"`
+				Radius        string            `json:"radius"`
+				ContentWidth  string            `json:"contentWidth"`
+				WideWidth     string            `json:"wideWidth"`
 			}
 			if err := json.Unmarshal(rawEl, &dt); err == nil {
 				ir.DesignTokens = &IRDesignTokens{
-					Colors:       dt.Colors,
-					Fonts:        dt.Fonts,
-					Radius:       dt.Radius,
-					ContentWidth: dt.ContentWidth,
-					WideWidth:    dt.WideWidth,
+					Colors:        dt.Colors,
+					DarkColors:    dt.DarkColors,
+					StylePreset:   dt.StylePreset,
+					BorderWidth:   dt.BorderWidth,
+					ShadowCard:    dt.ShadowCard,
+					ShadowControl: dt.ShadowControl,
+					BackdropBlur:  dt.BackdropBlur,
+					Density:       dt.Density,
+					Fonts:         dt.Fonts,
+					Radius:        dt.Radius,
+					ContentWidth:  dt.ContentWidth,
+					WideWidth:     dt.WideWidth,
 				}
 			}
 		case "sessionVariable":

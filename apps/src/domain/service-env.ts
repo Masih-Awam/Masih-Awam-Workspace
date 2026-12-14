@@ -20,7 +20,7 @@ export function backendPortEnvName(backend: Pick<Project, "id" | "name">): strin
 }
 
 export function runtimeProxyUrl(backendId: string): string {
-  return `/api/runtime/${backendId}`;
+  return `/api/v1/runtime/${backendId}`;
 }
 
 export function importedBackendProjects(frontend: Project, allProjects: readonly Project[]): Project[] {

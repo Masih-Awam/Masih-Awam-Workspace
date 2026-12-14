@@ -7,7 +7,7 @@ const JSON_HEADERS = { "Content-Type": "application/json" };
 
 export async function fetchConnectors(): Promise<ConnectorsResult> {
   try {
-    const response = await fetch("/api/connectors", { cache: "no-store" });
+    const response = await fetch("/api/v1/connectors", { cache: "no-store" });
     if (!response.ok) return { ok: false, message: connectorFailureMessage(response.status) };
     return { ok: true, items: parseConnectors(await response.json()) };
   } catch {
@@ -17,7 +17,7 @@ export async function fetchConnectors(): Promise<ConnectorsResult> {
 
 async function change(engine: string, action: "install" | "skip"): Promise<ConnectorResult> {
   try {
-    const response = await fetch(`/api/connectors/${encodeURIComponent(engine)}/${action}`, {
+    const response = await fetch(`/api/v1/connectors/${encodeURIComponent(engine)}/${action}`, {
       method: "POST",
       headers: JSON_HEADERS,
       body: "{}",

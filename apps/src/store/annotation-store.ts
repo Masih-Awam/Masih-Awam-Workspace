@@ -4,7 +4,7 @@ import type { AnnotationTarget, UiAnnotation } from "@/domain/ui-annotations";
 export interface PreviewContext {
   projectId: string;
   projectName: string;
-  projectKind: "uiux" | "frontend";
+  projectKind: "frontend";
   screenId: string;
   screenName: string;
   screenRoute: string;

@@ -28,7 +28,7 @@ async function failure(response: Response): Promise<DataCall<never>> {
 
 const unreachable: DataCall<never> = { ok: false, problem: "failed", message: PROBLEM_MESSAGES.failed };
 
-const project = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
+const project = (id: string) => `/api/v1/projects/${encodeURIComponent(id)}`;
 
 /**
  * Saves a project's connection in the sandbox, encrypted. The password goes in and never comes back. Leaving the

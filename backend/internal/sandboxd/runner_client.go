@@ -58,7 +58,7 @@ func (c *RunnerClient) forwardJSON(ctx context.Context, method, path string, bod
 		return 0, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 48<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, toolchain.MaxBuildPayload))
 	if err != nil {
 		return 0, nil, err
 	}

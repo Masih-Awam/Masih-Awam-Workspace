@@ -16,12 +16,12 @@ func TestResolveReactPublicEnvUsesSingleExplicitPublicContract(t *testing.T) {
 		},
 		PublicEnv: map[string]string{
 			"PUBLIC_APP_NAME": "MasihAwam",
-			"HR_BACKEND_URL":  "/api/runtime/hr-be",
+			"HR_BACKEND_URL":  "/api/v1/runtime/hr-be",
 		},
 	}
 
 	got := resolveReactPublicEnv(req)
-	if len(got) != 2 || got["PUBLIC_APP_NAME"] != "MasihAwam" || got["HR_BACKEND_URL"] != "/api/runtime/hr-be" {
+	if len(got) != 2 || got["PUBLIC_APP_NAME"] != "MasihAwam" || got["HR_BACKEND_URL"] != "/api/v1/runtime/hr-be" {
 		t.Fatalf("expected exact PublicEnv entries in react public env, got %+v", got)
 	}
 	for _, forbidden := range []string{"INTERNAL_HOST", "OPAQUE_PRIVATE_CANARY", "JWT_SECRET"} {
@@ -34,7 +34,7 @@ func TestResolveReactPublicEnvUsesSingleExplicitPublicContract(t *testing.T) {
 	absentReq := toolchain.RuntimeStartRequest{
 		Stack: "react",
 		Env: map[string]string{
-			"HR_BACKEND_URL":        "/api/runtime/hr",
+			"HR_BACKEND_URL":        "/api/v1/runtime/hr",
 			"OPAQUE_PRIVATE_CANARY": "CANARY_ABSENT_4412",
 		},
 	}
@@ -45,7 +45,7 @@ func TestResolveReactPublicEnvUsesSingleExplicitPublicContract(t *testing.T) {
 	// Explicitly empty PublicEnv must also return empty map.
 	emptyReq := toolchain.RuntimeStartRequest{
 		Stack:     "react",
-		Env:       map[string]string{"HR_BACKEND_URL": "/api/runtime/hr"},
+		Env:       map[string]string{"HR_BACKEND_URL": "/api/v1/runtime/hr"},
 		PublicEnv: map[string]string{},
 	}
 	if emptyGot := resolveReactPublicEnv(emptyReq); len(emptyGot) != 0 {

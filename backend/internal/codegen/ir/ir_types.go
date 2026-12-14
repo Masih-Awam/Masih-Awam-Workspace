@@ -88,15 +88,12 @@ type IRProject struct {
 	ClientVariables        []IRParam
 	SessionVariables       []IRParam
 	ServiceImports         []IRServiceImport
-	UIUXImports            []IRUIUXImport
 	// FontStylesheets are the Google Fonts stylesheets the screens' classes name fonts from.
 	FontStylesheets []string
-	// PrototypeCSS holds the linked UI/UX prototype's stylesheet CSS (`:root`, `[data-theme="dark"]`, `@media`, custom classes).
+	// PrototypeCSS holds a linked prototype stylesheet CSS (`:root`, `[data-theme="dark"]`, `@media`, custom classes).
 	PrototypeCSS string
 	// MotionScript holds optional GSAP/Three.js page choreography executed in 1-Click Publish React builds.
 	MotionScript string
-	// UIUXShell is the shared HTML5 App Shell for UI/UX prototype screens with shell == "app".
-	UIUXShell string
 	// BundledFontCSS is true when local bundled fonts CSS is emitted at public/assets/fonts.css.
 	BundledFontCSS bool
 	// Assets are the project's images, fonts and files, which screens point at by name.
@@ -113,11 +110,6 @@ type IRAsset struct {
 	StorageKey string
 	Data       []byte
 	URL        string
-}
-
-// IRUIUXImport represents a linked UI/UX Prototype project used as a design/AI reference.
-type IRUIUXImport struct {
-	ProjectID string `json:"projectId"`
 }
 
 // IRWidget represents a UI widget node on a Screen or Block.
@@ -144,11 +136,21 @@ type IRUiComponent struct {
 
 // IRDesignTokens holds the theme colors, fonts, and border radius for a project.
 type IRDesignTokens struct {
-	Colors       map[string]string `json:"colors"`
-	Fonts        map[string]string `json:"fonts"`
-	Radius       string            `json:"radius"`
-	ContentWidth string            `json:"contentWidth"`
-	WideWidth    string            `json:"wideWidth"`
+	Colors map[string]string `json:"colors"`
+	// DarkColors overrides the dark palette by the same color names; a name left out keeps the derived dark value.
+	DarkColors map[string]string `json:"darkColors,omitempty"`
+	// StylePreset names the visual style (`data-style` on the page); empty when not set.
+	StylePreset string `json:"stylePreset,omitempty"`
+	// The structural tokens, as CSS values; empty when not set. Density is a multiplier (`1`, `0.85`).
+	BorderWidth   string            `json:"borderWidth,omitempty"`
+	ShadowCard    string            `json:"shadowCard,omitempty"`
+	ShadowControl string            `json:"shadowControl,omitempty"`
+	BackdropBlur  string            `json:"backdropBlur,omitempty"`
+	Density       string            `json:"density,omitempty"`
+	Fonts         map[string]string `json:"fonts"`
+	Radius        string            `json:"radius"`
+	ContentWidth  string            `json:"contentWidth"`
+	WideWidth     string            `json:"wideWidth"`
 }
 
 // IRScreen represents a frontend Screen page.
@@ -365,6 +367,13 @@ type IRTestAssertion struct {
 	Expected string `json:"expected"`
 }
 
+type IRPlaywrightStep struct {
+	ID     string `json:"id"`
+	Action string `json:"action"`
+	Target string `json:"target"`
+	Value  string `json:"value,omitempty"`
+}
+
 type IRTestCase struct {
 	ID         string
 	Name       string
@@ -374,5 +383,6 @@ type IRTestCase struct {
 	AuthInputs map[string]any
 	Stubs      []IRTestActionStub
 	DbStub     *IRTestDbStub
+	Steps      []IRPlaywrightStep
 	Assertions []IRTestAssertion
 }

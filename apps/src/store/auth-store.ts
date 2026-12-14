@@ -6,7 +6,7 @@ import { useProjectsStore } from "./projects-store";
 
 interface AuthState {
   user: User | null;
-  /** False until the first GET /api/me has answered, so a reload does not flash the login page. */
+  /** False until the first GET /api/v1/me has answered, so a reload does not flash the login page. */
   checked: boolean;
   /** Asks the backend whether the cookie is a live session. */
   check: () => Promise<void>;

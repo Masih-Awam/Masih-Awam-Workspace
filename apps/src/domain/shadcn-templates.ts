@@ -192,7 +192,7 @@ export function buildShadcnChildren(slug: string, takenNames: readonly string[])
       ];
     case "trace":
       return [
-        text("TraceLine1", "[INFO] GET /api/projects 200 OK (12ms)", "font-mono text-xs text-foreground"),
+        text("TraceLine1", "[INFO] GET /api/v1/projects 200 OK (12ms)", "font-mono text-xs text-foreground"),
         text("TraceLine2", "[TRACE] traceparent=00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "font-mono text-xs text-muted-foreground"),
       ];
     case "direction":

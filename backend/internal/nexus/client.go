@@ -114,11 +114,17 @@ type tokenResponse struct {
 }
 
 func (c *Client) token(ctx context.Context, form url.Values) (*tokenResponse, error) {
+	if c.cfg.ClientSecret == "" {
+		// Public native client (RFC 8252 / RFC 6749 §4.1.3): pass client_id in form body, no secret.
+		form.Set("client_id", c.cfg.ClientID)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.InternalURL+"/oidc/token", strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth(url.QueryEscape(c.cfg.ClientID), url.QueryEscape(c.cfg.ClientSecret))
+	if c.cfg.ClientSecret != "" {
+		req.SetBasicAuth(url.QueryEscape(c.cfg.ClientID), url.QueryEscape(c.cfg.ClientSecret))
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
@@ -150,6 +156,9 @@ func (c *Client) tokens(t *tokenResponse) Tokens {
 // Exchange redeems the authorization code, verifies the ID token (signature, issuer, audience, expiry, nonce) and
 // asks Nexus who the person is.
 func (c *Client) Exchange(ctx context.Context, code, verifier, nonce string) (Tokens, Identity, error) {
+	if nonce == "" {
+		return Tokens{}, Identity{}, ErrIDToken
+	}
 	t, err := c.token(ctx, url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
@@ -198,11 +207,16 @@ func (c *Client) Refresh(ctx context.Context, refresh string) (Tokens, error) {
 // Revoke tells Nexus to forget the refresh token (and with it the link's grant). Best effort.
 func (c *Client) Revoke(ctx context.Context, refresh string) error {
 	form := url.Values{"token": {refresh}, "token_type_hint": {"refresh_token"}}
+	if c.cfg.ClientSecret == "" {
+		form.Set("client_id", c.cfg.ClientID)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.InternalURL+"/oidc/token/revocation", strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
-	req.SetBasicAuth(url.QueryEscape(c.cfg.ClientID), url.QueryEscape(c.cfg.ClientSecret))
+	if c.cfg.ClientSecret != "" {
+		req.SetBasicAuth(url.QueryEscape(c.cfg.ClientID), url.QueryEscape(c.cfg.ClientSecret))
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -213,6 +227,25 @@ func (c *Client) Revoke(ctx context.Context, refresh string) error {
 }
 
 // Call makes an API request to Nexus as the linked person. The caller closes the response body.
+type traceContextKey struct{}
+
+// TraceHeaders carries W3C traceparent and request ID across Nexus API calls.
+type TraceHeaders struct {
+	Traceparent string
+	RequestID   string
+}
+
+// WithTraceContext attaches W3C traceparent and X-Request-Id to ctx for outbound Nexus requests.
+func WithTraceContext(ctx context.Context, traceparent, requestID string) context.Context {
+	return context.WithValue(ctx, traceContextKey{}, TraceHeaders{Traceparent: traceparent, RequestID: requestID})
+}
+
+// TraceFromContext extracts outbound trace headers from ctx if present.
+func TraceFromContext(ctx context.Context) (TraceHeaders, bool) {
+	v, ok := ctx.Value(traceContextKey{}).(TraceHeaders)
+	return v, ok
+}
+
 func (c *Client) Call(ctx context.Context, method, path, access string, body []byte) (*http.Response, error) {
 	var r io.Reader
 	if body != nil {
@@ -223,6 +256,14 @@ func (c *Client) Call(ctx context.Context, method, path, access string, body []b
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+access)
+	if th, ok := TraceFromContext(ctx); ok {
+		if th.Traceparent != "" {
+			req.Header.Set("traceparent", th.Traceparent)
+		}
+		if th.RequestID != "" {
+			req.Header.Set("X-Request-Id", th.RequestID)
+		}
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -233,8 +274,22 @@ func (c *Client) Call(ctx context.Context, method, path, access string, body []b
 	return resp, nil
 }
 
+// Public reads a public file of Nexus (its static assets) without any credential: no token is sent, and redirects are
+// not followed. The caller checks the status and the content.
+func (c *Client) Public(ctx context.Context, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.cfg.InternalURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	return resp, nil
+}
+
 func (c *Client) userinfo(ctx context.Context, access string) (Identity, error) {
-	resp, err := c.Call(ctx, http.MethodGet, "/api/me", access, nil)
+	resp, err := c.Call(ctx, http.MethodGet, "/api/v1/me", access, nil)
 	if err != nil {
 		return Identity{}, err
 	}

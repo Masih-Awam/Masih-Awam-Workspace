@@ -139,7 +139,7 @@ export interface RunOptions {
   /** Invoked when a flow reaches a Feedback Message node. */
   onFeedback?: (kind: string, text: string) => void;
   /** Invoked when a Block Action triggers a block event so the parent screen can run its handler. */
-  onTriggerEvent?: (eventId: string) => void;
+  onTriggerEvent?: (eventId: string, args?: Record<string, unknown>) => void;
 }
 
 export class SimulatedResponse extends Error {

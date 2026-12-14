@@ -11,17 +11,22 @@ RUN npm run build
 # 2. The Go server: one static binary (no cgo, so it runs on a base image with nothing else in it).
 FROM golang:1.27-alpine AS server
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
+# The exact commit this image is built from; the build is refused later by the deploy gate when it is "unknown".
+ARG SOURCE_REVISION=unknown
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY backend/ ./
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    go build -ldflags="-s -w" -o /out/server ./cmd/server
+    go build -ldflags="-s -w -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${SOURCE_REVISION}" -o /out/server ./cmd/server
 # Empty folders that the unprivileged user owns, so a volume mounted on them starts out writable.
 RUN mkdir -p /out/data/projects /out/data/workspace-projects
 
 # 3. Runtime: distroless static has no shell, no package manager and a built-in non-root user.
 FROM gcr.io/distroless/static-debian12:nonroot
+ARG SOURCE_REVISION=unknown
+LABEL org.opencontainers.image.source="https://github.com/Masih-Awam/Masih-Awam-Workspace" \
+      org.opencontainers.image.revision="${SOURCE_REVISION}"
 COPY --from=server /out/server /server
 COPY --from=web /src/apps/dist /app/web
 COPY --from=server --chown=65532:65532 /out/data /data

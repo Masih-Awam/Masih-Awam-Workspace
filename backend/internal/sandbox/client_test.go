@@ -8,10 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
 const token = "0123456789abcdef0123456789abcdef"
@@ -204,5 +206,35 @@ func TestProxyRuntimeSeparatesInternalTokenAndFiltersHeaders(t *testing.T) {
 	}
 	if redirectCalls != 0 {
 		t.Fatalf("expected ProxyRuntime not to follow redirects, got %d calls", redirectCalls)
+	}
+}
+
+func TestClientSurfacesBadRequestDetailAndPreconditionFailed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/runtime/proj-bad/start":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"runtime failed readiness check on port 9100"}`))
+		case "/v1/runtime/proj-missing/start":
+			w.WriteHeader(http.StatusPreconditionFailed)
+			_, _ = w.Write([]byte(`{"error":"toolchain_not_installed","stack":"nodejs"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "", token)
+	_, err := c.StartRuntime(context.Background(), "proj-bad", toolchain.RuntimeStartRequest{})
+	if !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("expected ErrBadRequest, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "runtime failed readiness check on port 9100") {
+		t.Fatalf("expected upstream detail in error, got %q", err.Error())
+	}
+
+	_, err = c.StartRuntime(context.Background(), "proj-missing", toolchain.RuntimeStartRequest{})
+	if !errors.Is(err, ErrToolchainNotInstalled) {
+		t.Fatalf("expected ErrToolchainNotInstalled on 412, got %v", err)
 	}
 }

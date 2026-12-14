@@ -16,7 +16,7 @@ export function renderRuntimeShadcnForm(params: ShadcnRuntimeParams): ReactNode 
       const variant = (props.variant || "default") as "default" | "primary" | "destructive" | "outline" | "secondary" | "ghost" | "link";
       const size = (props.size || "default") as "default" | "sm" | "lg" | "icon";
       return (
-        <button type="button" disabled={disabled} className={cn(buttonVariants({ variant, size }), customShadcnClasses(slug, className))} onClick={onAction}>
+        <button type="button" data-slot="button" disabled={disabled} className={cn(buttonVariants({ variant, size }), customShadcnClasses(slug, className))} onClick={onAction}>
           {hasChildren ? children : props.label || "Button"}
         </button>
       );
@@ -270,6 +270,7 @@ export function renderRuntimeShadcnForm(params: ShadcnRuntimeParams): ReactNode 
     case "input":
       return (
         <input
+          data-slot="input"
           type={props.inputType || "text"}
           placeholder={props.placeholder || "Email"}
           value={currentValue ?? ""}
@@ -281,6 +282,7 @@ export function renderRuntimeShadcnForm(params: ShadcnRuntimeParams): ReactNode 
     case "textarea":
       return (
         <textarea
+          data-slot="input"
           rows={3}
           placeholder={props.placeholder || "Type your message here."}
           value={currentValue ?? ""}

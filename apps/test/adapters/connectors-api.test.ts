@@ -14,7 +14,7 @@ describe("connectors api", () => {
     const fetchMock = answer(200, [item]);
     vi.stubGlobal("fetch", fetchMock);
     expect(await fetchConnectors()).toEqual({ ok: true, items: [item] });
-    expect(fetchMock.mock.calls[0]).toEqual(["/api/connectors", { cache: "no-store" }]);
+    expect(fetchMock.mock.calls[0]).toEqual(["/api/v1/connectors", { cache: "no-store" }]);
   });
 
   it("explains why the list failed", async () => {
@@ -32,8 +32,8 @@ describe("connectors api", () => {
     expect(await installConnector("postgres")).toEqual({ ok: true, item });
     expect(await skipConnector("postgres")).toEqual({ ok: true, item });
     const [install, skip] = fetchMock.mock.calls as [string, RequestInit][];
-    expect(install[0]).toBe("/api/connectors/postgres/install");
-    expect(skip[0]).toBe("/api/connectors/postgres/skip");
+    expect(install[0]).toBe("/api/v1/connectors/postgres/install");
+    expect(skip[0]).toBe("/api/v1/connectors/postgres/skip");
     for (const [, init] of [install, skip]) {
       expect(init.method).toBe("POST");
       expect(init.headers).toEqual({ "Content-Type": "application/json" });
@@ -44,7 +44,7 @@ describe("connectors api", () => {
     const fetchMock = answer(200, item);
     vi.stubGlobal("fetch", fetchMock);
     await installConnector("../../x");
-    expect((fetchMock.mock.calls[0] as [string])[0]).toBe("/api/connectors/..%2F..%2Fx/install");
+    expect((fetchMock.mock.calls[0] as [string])[0]).toBe("/api/v1/connectors/..%2F..%2Fx/install");
   });
 
   it("never reports success for a refusal or a malformed answer", async () => {

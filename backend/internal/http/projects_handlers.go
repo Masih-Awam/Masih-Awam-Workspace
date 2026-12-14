@@ -28,18 +28,30 @@ type ProjectStore interface {
 	DeleteProject(ctx context.Context, id string) error
 }
 
-// isProjectDocumentPath matches /api/projects and /api/projects/<id> (excluding nested routes like /connection or /data).
+// isProjectDocumentPath matches /api/v1/projects and /api/v1/projects/<id> (excluding nested routes like /connection or /data).
 func isProjectDocumentPath(p string) bool {
-	if p == "/api/projects" {
+	if p == "/api/v1/projects" {
 		return true
 	}
-	rest, ok := strings.CutPrefix(p, "/api/projects/")
+	rest, ok := strings.CutPrefix(p, "/api/v1/projects/")
 	return ok && rest != "" && !strings.Contains(rest, "/")
 }
 
+// maxUnreadBody is the largest body that is read just to be refused (see limitBody).
+const maxUnreadBody = 1 << 20
+
 func limitBody(limit int) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		if !isProjectDocumentPath(c.Path()) && !isProjectAssetPath(c.Path()) && c.Path() != "/api/ai/messages" && len(c.Body()) > limit {
+		if isProjectDocumentPath(c.Path()) || isProjectAssetPath(c.Path()) || c.Path() == "/api/v1/ai/messages" || c.Path() == documentsPath {
+			return c.Next()
+		}
+		// A body announced as large is refused before it is read: reading it to measure it would hold all of it in memory,
+		// up to the server's body limit, for a request that is refused anyway. A modest one is read and measured as before,
+		// which also takes it off the connection.
+		if c.Request().Header.ContentLength() > maxUnreadBody {
+			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "request too large")
+		}
+		if len(c.Body()) > limit {
 			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "request too large")
 		}
 		return c.Next()
@@ -112,7 +124,7 @@ func (s *server) requireProjects(c *fiber.Ctx) (bool, error) {
 		return false, err
 	}
 	if s.opt.Projects == nil {
-		return false, c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "projects_not_configured"})
+		return false, writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	return true, nil
 }
@@ -120,13 +132,13 @@ func (s *server) requireProjects(c *fiber.Ctx) (bool, error) {
 func projectError(c *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, domain.ErrInvalidProject):
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project payload.")
 	case errors.Is(err, domain.ErrUnsupportedStack):
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "unsupported_stack"})
+		return writeProblem(c, fiber.StatusBadRequest, "unsupported_stack", "Unsupported project stack or framework.")
 	case errors.Is(err, domain.ErrConflict):
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "already_exists"})
+		return writeProblem(c, fiber.StatusConflict, "already_exists", "A project with this identifier already exists.")
 	case errors.Is(err, domain.ErrNotFound):
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Project not found.")
 	}
 	return err
 }
@@ -157,7 +169,7 @@ func (s *server) getProject(c *fiber.Ctx) error {
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
 	}
 	p, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
 	if err != nil {
@@ -186,13 +198,16 @@ func (s *server) saveProject(c *fiber.Ctx) error {
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
 	}
 	p, err := parseProjectPayload(c.Body(), id, false)
 	if err != nil {
 		return projectError(c, err)
 	}
-	if err := s.opt.Projects.SaveProject(c.UserContext(), p); err != nil {
+	unlock := s.lockProjectRevision(id)
+	err = s.opt.Projects.SaveProject(c.UserContext(), p)
+	unlock()
+	if err != nil {
 		return projectError(c, err)
 	}
 	return sendRawJSON(c, fiber.StatusOK, p.Data)
@@ -204,7 +219,7 @@ func (s *server) deleteProject(c *fiber.Ctx) error {
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
 	}
 	if err := s.opt.Projects.DeleteProject(c.UserContext(), id); err != nil {
 		return projectError(c, err)

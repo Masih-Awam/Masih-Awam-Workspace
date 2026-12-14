@@ -24,25 +24,29 @@ import {
   compactErrorSummary,
   IMAGE_GENERATOR_UNAVAILABLE,
   inferAttachmentMime,
-  parseQuestions,
+  pendingQuestionsOf,
+  specApprovalBlocker,
   type ChatAttachment,
   SpecPhase } from "@/domain/assistant";
+import { friendlyFailureCopy } from "@/domain/assistant-failure-copy";
+import { canResumeBuild } from "@/store/assistant-scope";
 import { useAssistantStore } from "@/store/assistant-store";
 
 import { Bubble,  InlineNotice, QuestionCard } from "./AssistantMessageParts";
 import { ComposerBar } from "./AssistantContextControls";
 
 export function Chat({
-  onUserSelectProject,
   onOpenSpec,
   focusSignal,
 }: {
-  onUserSelectProject: () => void;
   onOpenSpec: (phase: SpecPhase) => void;
   focusSignal: number;
 }) {
   const mode = useAssistantStore((s) => s.mode);
+  const activeId = useAssistantStore((s) => s.activeId);
   const project = useAssistantStore((s) => s.project);
+  const spec = useAssistantStore((s) => s.spec);
+  const approvalStatus = useAssistantStore((s) => s.approvalStatus);
   const messages = useAssistantStore((s) => s.messages);
   const draft = useAssistantStore((s) => s.draft);
   const activity = useAssistantStore((s) => s.activity);
@@ -55,6 +59,7 @@ export function Chat({
   const dismissImageIssue = useAssistantStore((s) => s.dismissImageIssue);
   const send = useAssistantStore((s) => s.send);
   const approve = useAssistantStore((s) => s.approve);
+  const resumeBuild = useAssistantStore((s) => s.resumeBuild);
   const stop = useAssistantStore((s) => s.stop);
   const composerDraft = useAssistantStore((s) => s.composerDraft);
   const setComposerDraft = useAssistantStore((s) => s.setComposerDraft);
@@ -62,6 +67,12 @@ export function Chat({
   const setInput = useAssistantStore((s) => s.setComposerInput);
   const lastFailedInput = useAssistantStore((s) => s.lastFailedInput);
   const retryLastFailed = useAssistantStore((s) => s.retryLastFailed);
+  const blockedIssues = useAssistantStore((s) => s.blockedIssues);
+  const fixBlockedIssues = useAssistantStore((s) => s.fixBlockedIssues);
+  const fixAllDiagnostics = useAssistantStore((s) => s.fixAllDiagnostics);
+  const candidateStale = useAssistantStore((s) => s.candidateStale);
+  const discardStaleCandidate = useAssistantStore((s) => s.discardStaleCandidate);
+  const revalidateRetained = useAssistantStore((s) => s.revalidateRetained);
   const pendingApproval = useAssistantStore((s) => s.pendingApproval);
   const approvePendingModel = useAssistantStore((s) => s.approvePendingModel);
   const rejectPendingModel = useAssistantStore((s) => s.rejectPendingModel);
@@ -70,9 +81,22 @@ export function Chat({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showJump, setShowJump] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
-  // The chat follows new text only while the person is at the bottom: scrolling up to read stays where it is.
+  // The chat follows new text only while the person is near the bottom: scrolling up to read stays where it is.
   const following = useRef(true);
+  const programmaticScrollRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const scrollToBottom = useCallback(() => {
+    const box = scroller.current;
+    if (!box) return;
+    programmaticScrollRef.current = true;
+    box.scrollTop = box.scrollHeight;
+    lastScrollTopRef.current = box.scrollTop;
+    requestAnimationFrame(() => {
+      programmaticScrollRef.current = false;
+    });
+  }, []);
 
   useEffect(() => {
     if (focusSignal > 0) textareaRef.current?.focus();
@@ -90,13 +114,15 @@ export function Chat({
   }, [composerDraft, setComposerDraft, setInput]);
 
   useEffect(() => {
-    const box = scroller.current;
-    if (!box) return;
-    if (messages[messages.length - 1]?.role === "user") {
-      following.current = true;
-    }
-    if (following.current) box.scrollTop = box.scrollHeight;
-  }, [messages, draft, activity]);
+    following.current = true;
+    lastScrollTopRef.current = 0;
+    const raf = requestAnimationFrame(() => setShowJump(false));
+    return () => cancelAnimationFrame(raf);
+  }, [activeId]);
+
+  useEffect(() => {
+    if (following.current) scrollToBottom();
+  }, [messages, draft, activity, activitySteps, scrollToBottom]);
 
   const addFiles = useCallback((files: FileList | File[]) => {
     setAttachError(null);
@@ -130,7 +156,12 @@ export function Chat({
     }
   }, []);
 
+  const pendingQuestions = pendingQuestionsOf(messages, sending, draft);
+  // A card waiting for its answers locks the chat box: the answer is given on the card.
+  const awaitingAnswers = pendingQuestions.length > 0;
+
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!project || awaitingAnswers) return;
     const items = event.clipboardData?.items;
     if (!items) return;
     const files: File[] = [];
@@ -148,6 +179,7 @@ export function Chat({
 
   const onDrop = (event: DragEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!project || awaitingAnswers) return;
     if (event.dataTransfer?.files?.length) {
       addFiles(event.dataTransfer.files);
     }
@@ -155,7 +187,7 @@ export function Chat({
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
-    if (!project || (!input.trim() && attachments.length === 0) || sending) return;
+    if (!project || awaitingAnswers || (!input.trim() && attachments.length === 0) || sending) return;
     const text = input;
     const toSend = attachments;
     setInput("");
@@ -167,11 +199,9 @@ export function Chat({
   };
 
   const jumpToLatest = () => {
-    const box = scroller.current;
-    if (!box) return;
     following.current = true;
     setShowJump(false);
-    box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+    scrollToBottom();
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -179,7 +209,6 @@ export function Chat({
   };
 
   const lastMessage = !sending && draft === null && messages.length > 0 ? messages[messages.length - 1]! : null;
-  const pendingQuestions = lastMessage?.role === "assistant" ? parseQuestions(lastMessage.content) : [];
 
   return (
     <>
@@ -189,7 +218,16 @@ export function Chat({
         className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
         onScroll={(event) => {
           const box = event.currentTarget;
-          const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+          const distFromBottom = box.scrollHeight - box.scrollTop - box.clientHeight;
+          const scrolledUp = box.scrollTop < lastScrollTopRef.current - 2;
+          lastScrollTopRef.current = box.scrollTop;
+          if (programmaticScrollRef.current && distFromBottom < 80) return;
+          const atBottom = distFromBottom <= 48;
+          if (scrolledUp && !atBottom) {
+            following.current = false;
+            setShowJump(true);
+            return;
+          }
           following.current = atBottom;
           setShowJump(!atBottom && (sending || messages.length > 0));
         }}
@@ -199,9 +237,9 @@ export function Chat({
             <div className="py-10 text-center">
               <p className="text-sm text-muted-foreground">
                 {!project
-                  ? "Select or create a project below to start a Chat or Plan."
+                  ? "Choose a project below to start chatting with the assistant."
                   : mode === "planner"
-                    ? "Describe what to build. Plan starts with UI/UX first, then full FE & BE after your confirmation."
+                    ? "Describe what to build. The planner writes a spec for your confirmation before implementation."
                     : `Ask about ${project.name}, or switch to Plan (Shift+Tab) for a spec.`}
               </p>
             </div>
@@ -209,6 +247,7 @@ export function Chat({
           {messages.map((m, idx) => (
             <Bubble
               key={m.id}
+              messageId={m.id}
               role={m.role}
               content={m.content}
               isLatestApplied={!sending && lastMessage?.id === m.id}
@@ -238,10 +277,34 @@ export function Chat({
               title="Request failed"
               reason={error.replace(/\.+$/, "")}
               actions={
-                lastFailedInput && !sending ? (
-                  <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void retryLastFailed()}>
-                    Retry
-                  </Button>
+                !sending && (lastFailedInput || blockedIssues.length > 0 || candidateStale) ? (
+                  <>
+                    {lastFailedInput ? (
+                      <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void retryLastFailed()}>
+                        Retry
+                      </Button>
+                    ) : null}
+                    {candidateStale ? (
+                      <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void discardStaleCandidate()}>
+                        Discard stale candidate
+                      </Button>
+                    ) : null}
+                    {blockedIssues.length > 0 ? (
+                      <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void revalidateRetained()}>
+                        Revalidate (no AI)
+                      </Button>
+                    ) : null}
+                    {blockedIssues.length > 0 ? (
+                      <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void fixBlockedIssues()}>
+                        Fix diagnostics once
+                      </Button>
+                    ) : null}
+                    {blockedIssues.length > 0 ? (
+                      <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void fixAllDiagnostics()}>
+                        Fix all
+                      </Button>
+                    ) : null}
+                  </>
                 ) : undefined
               }
             />
@@ -269,6 +332,58 @@ export function Chat({
               />
             );
           })()}
+          {!sending && specApprovalBlocker(spec) && (
+            <InlineNotice
+              tone="warning"
+              title="Plan needs contract repair before approval"
+              reason={specApprovalBlocker(spec) ?? ""}
+              actions={
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() =>
+                    void send(
+                      "Repair the plan's application contract so it satisfies schema validation while preserving all approved business scope and design references.",
+                    )
+                  }
+                >
+                  Repair Plan
+                </Button>
+              }
+            />
+          )}
+          {!sending && approvalStatus === "idle" && canResumeBuild(spec) && (
+            <InlineNotice
+              tone="warning"
+              title="Approved build is not finished"
+              reason={`State: ${spec?.harness?.terminalState ?? "unknown"}. ${friendlyFailureCopy(null, (spec?.harness?.blockers ?? [])[0]) ?? (spec?.harness?.blockers ?? [])[0] ?? "Resume continues from the last valid checkpoint without re-approving or re-planning."}`}
+              actions={
+                <Button type="button" size="sm" variant="default" className="h-6 px-2 text-[11px]" onClick={() => void resumeBuild()}>
+                  Resume Build
+                </Button>
+              }
+            />
+          )}
+          {!sending && approvalStatus === "handoff_failed" && (
+            <InlineNotice
+              tone="warning"
+              title="Plan approved, but build handoff failed"
+              reason={error ?? "Could not start the build turn. Resume without re-approving the specification."}
+              actions={
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => void resumeBuild()}
+                >
+                  Resume Build
+                </Button>
+              }
+            />
+          )}
           {pendingApproval && (
             <InlineNotice
               tone="warning"
@@ -314,9 +429,18 @@ export function Chat({
       )}
       </div>
       {pendingQuestions.length > 0 && lastMessage && (
-        <QuestionCard key={lastMessage.id} questions={pendingQuestions} disabled={sending} onSubmit={(reply) => void send(reply)} />
+        <QuestionCard
+          key={lastMessage.id}
+          questions={pendingQuestions}
+          disabled={sending}
+          onSubmit={(reply) => {
+            following.current = true;
+            setShowJump(false);
+            void send(reply);
+          }}
+        />
       )}
-      <ComposerBar onUserSelectProject={onUserSelectProject} />
+      <ComposerBar />
       {(attachments.length > 0 || attachError) && (
         <div className="border-t bg-muted/20 px-2.5 py-1.5">
           {attachError && <p className="mb-1 text-[11px] text-destructive">{attachError}</p>}
@@ -370,7 +494,7 @@ export function Chat({
           size="icon-sm"
           aria-label="Attach reference file"
           title="Attach image, TXT, MD, or PDF (or paste image)"
-          disabled={!project || sending}
+          disabled={!project || sending || awaitingAnswers}
           onClick={() => fileInputRef.current?.click()}
         >
           <Paperclip className="size-3.5" />
@@ -383,14 +507,16 @@ export function Chat({
           id="assistant-input"
           rows={1}
           maxLength={8000}
-          disabled={!project}
+          disabled={!project || awaitingAnswers}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
           placeholder={
             !project
-              ? "Select a project above before chatting..."
+              ? "Choose a project below to chat..."
+              : awaitingAnswers
+                ? "Answer the questions above to continue."
               : mode === "planner"
                 ? "Describe what to plan or paste/attach ref (Shift+Tab for Chat)"
                 : "Message or paste/attach ref (Shift+Tab for Plan)"
@@ -402,7 +528,7 @@ export function Chat({
             <Square className="size-3.5" />
           </Button>
         ) : (
-          <Button type="submit" size="icon-sm" aria-label="Send" disabled={!project || (!input.trim() && attachments.length === 0)}>
+          <Button type="submit" size="icon-sm" aria-label="Send" disabled={!project || awaitingAnswers || (!input.trim() && attachments.length === 0)}>
             <SendHorizontal className="size-3.5" />
           </Button>
         )}

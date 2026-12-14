@@ -12,7 +12,7 @@ function sampleAnnotation(overrides: Partial<UiAnnotation> = {}): UiAnnotation {
     screenId: "scr-1",
     screenName: "DashboardHR",
     screenRoute: "/dashboard",
-    projectKind: "uiux",
+    projectKind: "frontend",
     viewport: { width: 1440, height: 900 },
     scroll: { x: 0, y: 120 },
     dpr: 2,
@@ -52,14 +52,14 @@ function sampleAnnotation(overrides: Partial<UiAnnotation> = {}): UiAnnotation {
 }
 
 describe("formatAnnotationsMarkdown", () => {
-  it("formats a forensic UI/UX annotation with DOM path, styles, a11y, nearby context, and bounding box", () => {
+  it("formats a forensic Frontend annotation with DOM path, styles, a11y, nearby context, and bounding box", () => {
     const md = formatAnnotationsMarkdown({
       projectName: "ERP HR",
-      projectKind: "uiux",
+      projectKind: "frontend",
       annotations: [sampleAnnotation()],
     });
 
-    expect(md).toContain("## UI Forensic Annotations — ERP HR (UI/UX)");
+    expect(md).toContain("## UI Forensic Annotations — ERP HR (Frontend)");
     expect(md).toContain("### #1 · DashboardHR (`/dashboard`) — `<button>`");
     expect(md).toContain("- **Feedback:** Tombol terpotong di viewport mobile, tambahkan padding.");
     expect(md).toContain("- **Full DOM Path:** `body > div.app > header > div.actions > button.btn-primary`");

@@ -1,7 +1,7 @@
 import * as LucideIcons from "lucide-react";
 import { ChevronsUpDown, LogOut, Settings, User } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentType, ReactElement, ReactNode } from "react";
 import { asText, evaluate, resolveWidgetExpressionProps, truthy } from "./expression";
 import { type Frame, runAction } from "./flow";
@@ -57,7 +57,7 @@ interface Host {
   ownerParams: readonly Param[];
   frame: Frame;
   /** Runs an action of this screen or block (or a shared one) by id. */
-  run(actionId: string | undefined, inputs?: Record<string, unknown>): void;
+  run(actionId: string | undefined, inputs?: Record<string, unknown>, opts?: { ignoreAbort?: boolean }): Promise<void>;
   /** What runs in the parent for each event of this block, by event id. */
   handlers: Record<string, string>;
 }
@@ -67,24 +67,35 @@ function useHost(
   ownerParams: readonly Param[],
   frame: Frame,
   handlers: Record<string, string>,
-  parentRun?: (actionId: string | undefined) => void,
+  parentRun?: (actionId: string | undefined, inputs?: Record<string, unknown>) => Promise<void>,
+  onAfterFetch?: () => void,
+  acRef?: { current: AbortController | null },
+  instanceId?: string,
 ): Host {
   const run = useCallback(
-    (actionId: string | undefined, inputs: Record<string, unknown> = {}) => {
-      if (!actionId) return;
+    async (actionId: string | undefined, inputs: Record<string, unknown> = {}, opts?: { ignoreAbort?: boolean }): Promise<void> => {
+      const signal = opts?.ignoreAbort ? undefined : acRef?.current?.signal;
+      if (!actionId || signal?.aborted) return;
       const action: ActionDef | undefined = runtime.model.actions.find((entry) => entry.id === actionId);
       if (!action) return;
-      runAction(action, inputs, {
-        model: runtime.model,
-        globals: runtime.globals,
-        frame,
-        ownerParams,
-        navigate: runtime.navigate,
-        feedback: runtime.feedback,
-        trigger: (eventId) => parentRun?.(handlers[eventId]),
-      }).catch((error: unknown) => runtime.feedback("error", error instanceof Error ? error.message : String(error)));
+      try {
+        await runAction(action, inputs, {
+          model: runtime.model,
+          globals: runtime.globals,
+          frame,
+          ownerParams,
+          navigate: runtime.navigate,
+          feedback: runtime.feedback,
+          trigger: (eventId, args) => void parentRun?.(handlers[eventId], args),
+          onAfterFetch,
+          signal,
+          instanceId,
+        });
+      } catch (error: unknown) {
+        if (!signal?.aborted) runtime.feedback("error", error instanceof Error ? error.message : String(error));
+      }
     },
-    [runtime, frame, ownerParams, handlers, parentRun],
+    [runtime, frame, ownerParams, handlers, parentRun, onAfterFetch, acRef, instanceId],
   );
   return { runtime, ownerParams, frame, run, handlers };
 }
@@ -442,6 +453,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         <button
           id={props.domId || undefined}
           type="button"
+          data-slot="button"
           className={className}
           aria-label={resolved.ariaLabel || undefined}
           data-nav-item={props.navItem === "true" ? "1" : undefined}
@@ -562,13 +574,15 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         const next = setPath(current, rest, nextValue);
         if (isOwn) host.frame.set(name, next);
         else host.runtime.globals.set(name, next);
+        if (props.onChange) host.run(props.onChange);
       };
       if (props.inputType === "textarea") {
         return (
           <textarea
             id={props.domId || undefined}
+            data-slot="input"
             className={className}
-            aria-label={resolved.ariaLabel || undefined}
+            aria-label={resolved.ariaLabel || props.label || undefined}
             rows={props.rows ? Number(props.rows) || undefined : undefined}
             placeholder={resolved.placeholder}
             value={hasVar ? val : undefined}
@@ -588,7 +602,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
           }
         }
         return (
-          <select id={props.domId || undefined} className={className} aria-label={resolved.ariaLabel || undefined} value={val} onChange={(event) => updateVar(event.target.value)}>
+          <select id={props.domId || undefined} className={className} aria-label={resolved.ariaLabel || props.label || undefined} value={val} onChange={(event) => updateVar(event.target.value)}>
             {opts.map((opt, idx) => (
               <option key={`${opt.value}-${idx}`} value={opt.value}>
                 {opt.label}
@@ -600,8 +614,9 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
       return (
         <input
           id={props.domId || undefined}
+          data-slot="input"
           className={className}
-          aria-label={resolved.ariaLabel || undefined}
+          aria-label={resolved.ariaLabel || props.label || undefined}
           type={props.inputType || "text"}
           placeholder={resolved.placeholder}
           value={hasVar ? val : undefined}
@@ -694,12 +709,7 @@ function BlockView({
   const params = useMemo(() => [...(block?.inputs ?? []), ...(block?.locals ?? [])], [block]);
   const { frame, values } = useFrame(runtime, params, given);
   const givenKey = JSON.stringify(given);
-  useEffect(() => {
-    for (const input of block?.inputs ?? []) {
-      if (input.name in given) frame.set(input.name, given[input.name]);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [givenKey, block?.id]);
+  const paramsMounted = useRef(false);
   const handlers = useMemo(() => {
     const out: Record<string, string> = {};
     for (const event of block?.events ?? []) {
@@ -708,14 +718,31 @@ function BlockView({
     }
     return out;
   }, [block, widget.props]);
-  const inner = useHost(runtime, params, frame, handlers, host.run);
-  const started = useRef(false);
+  const acRef = useRef<AbortController | null>(null);
+  const instanceId = useId();
+  const innerRef = useRef<Host | null>(null);
+  const inner = useHost(runtime, params, frame, handlers, host.run, () => void innerRef.current?.run(block?.handlers.onAfterFetch), acRef, instanceId);
+  innerRef.current = inner;
   useEffect(() => {
-    if (started.current || !block) return;
-    started.current = true;
-    inner.run(block.handlers.onInitialize);
-    inner.run(block.handlers.onReady);
-  });
+    for (const input of block?.inputs ?? []) {
+      if (input.name in given) frame.set(input.name, given[input.name]);
+    }
+    if (paramsMounted.current) void inner.run(block?.handlers.onParametersChanged);
+    else paramsMounted.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [givenKey, block?.id]);
+  useEffect(() => {
+    const ac = new AbortController();
+    acRef.current = ac;
+    void (async () => {
+      if (!block) return;
+      await inner.run(block.handlers.onInitialize);
+      if (!ac.signal.aborted) await inner.run(block.handlers.onReady);
+      if (!ac.signal.aborted) await inner.run(block.handlers.onRender);
+    })();
+    return () => { ac.abort(); if (block?.handlers.onDestroy) void inner.run(block.handlers.onDestroy, {}, { ignoreAbort: true }); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [block?.id]);
   if (!block) return null;
   const blockScope = new Map(runtime.globals.snapshot());
   for (const [name, value] of values) blockScope.set(name, value);
@@ -735,14 +762,22 @@ export function ScreenView({ screen, inputs }: { screen: ScreenDef; inputs: Reco
   useGlobalsVersion(runtime.globals);
   const params = useMemo(() => [...screen.inputs, ...screen.locals], [screen]);
   const { frame, values } = useFrame(runtime, params, inputs);
-  const host = useHost(runtime, params, frame, {});
-  const started = useRef(false);
+  const acRef = useRef<AbortController | null>(null);
+  const instanceId = useId();
+  const hostRef = useRef<Host | null>(null);
+  const host = useHost(runtime, params, frame, {}, undefined, () => void hostRef.current?.run(screen.handlers.onAfterFetch), acRef, instanceId);
+  hostRef.current = host;
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    host.run(screen.handlers.onInitialize);
-    host.run(screen.handlers.onReady);
-  });
+    const ac = new AbortController();
+    acRef.current = ac;
+    void (async () => {
+      await host.run(screen.handlers.onInitialize);
+      if (!ac.signal.aborted) await host.run(screen.handlers.onReady);
+      if (!ac.signal.aborted) await host.run(screen.handlers.onRender);
+    })();
+    return () => { ac.abort(); if (screen.handlers.onDestroy) void host.run(screen.handlers.onDestroy, {}, { ignoreAbort: true }); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen.id]);
   const scope = new Map(runtime.globals.snapshot());
   for (const [name, value] of values) scope.set(name, value);
   return (

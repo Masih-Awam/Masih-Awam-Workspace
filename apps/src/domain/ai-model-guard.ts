@@ -30,27 +30,6 @@ export function computeCandidateHash(payload: unknown): string {
   return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
 }
 
-/** Validates a staged UI/UX candidate before mutating store state. */
-export function validateUiuxCandidate(
-  screens: readonly { name?: string; route?: string; html?: string }[],
-  uiuxShell?: string | null,
-): AiModelGuardResult {
-  if (screens.length === 0 && !uiuxShell?.trim()) {
-    return { ok: false, error: "UI/UX candidate contains no screens or shell markup." };
-  }
-  for (const s of screens) {
-    if (!s.route?.trim() && !s.name?.trim()) {
-      return { ok: false, error: "UI/UX screen candidate is missing a name or route." };
-    }
-  }
-  return {
-    ok: true,
-    requiresApproval: false,
-    securityDiff: [],
-    candidateHash: computeCandidateHash({ screens, uiuxShell: uiuxShell ?? null }),
-  };
-}
-
 /**
  * Compares compiled candidate elements against the existing project to detect
  * security-sensitive changes (weakened auth, newly anonymous operations, modified auth

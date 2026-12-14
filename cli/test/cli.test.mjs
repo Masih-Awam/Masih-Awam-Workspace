@@ -14,9 +14,10 @@ import {
 } from "../bin/mawam.mjs";
 
 test("parseArgs parses commands and options accurately", () => {
-  const parsed = parseArgs(["recover", "--with-nexus", "--dir", "/tmp/ws", "--bind-host", "0.0.0.0", "--build"]);
+  const parsed = parseArgs(["recover", "--with-nexus", "--nexus-url", "https://nexus.example.com/", "--dir", "/tmp/ws", "--bind-host", "0.0.0.0", "--build"]);
   assert.equal(parsed.command, "recover");
   assert.equal(parsed.flags.withNexus, true);
+  assert.equal(parsed.flags.nexusUrl, "https://nexus.example.com");
   assert.equal(parsed.flags.explicitDir, true);
   assert.equal(parsed.flags.build, true);
   assert.equal(parsed.flags.dir, path.resolve("/tmp/ws"));
@@ -70,6 +71,7 @@ test("doctor returns non-zero exit code when Studio or Nexus /healthz/ready is u
   try {
     assert.equal(await main(["doctor"]), 1);
     assert.equal(await main(["doctor", "--with-nexus"]), 1);
+    assert.equal(await main(["doctor", "--nexus-url", "http://127.0.0.1:19998"]), 1);
   } finally {
     if (prevStudioUrl === undefined) delete process.env.MAWAM_STUDIO_URL;
     else process.env.MAWAM_STUDIO_URL = prevStudioUrl;

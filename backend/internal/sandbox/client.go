@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -106,7 +107,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return ErrUnavailable
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 48<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, toolchain.MaxBuildPayload))
 	if err != nil {
 		return ErrUnavailable
 	}
@@ -143,7 +144,28 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		}
 		return ErrNotInstalled
 	case http.StatusBadRequest:
+		var e struct {
+			Error   string `json:"error"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		detail := strings.TrimSpace(e.Message)
+		if detail == "" {
+			detail = strings.TrimSpace(e.Error)
+		}
+		if detail != "" {
+			return fmt.Errorf("%w: %s", ErrBadRequest, detail)
+		}
 		return ErrBadRequest
+	case http.StatusPreconditionFailed:
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		if e.Error == "toolchain_not_installed" {
+			return ErrToolchainNotInstalled
+		}
+		return ErrFailed
 	case http.StatusBadGateway:
 		var e struct {
 			Error string `json:"error"`
@@ -236,11 +258,12 @@ func (c *Client) InstallToolchain(ctx context.Context, stack string) (toolchain.
 	return item, err
 }
 
-func (c *Client) VerifyToolchain(ctx context.Context, stack string, files []toolchain.File) (toolchain.VerifyResult, error) {
+func (c *Client) VerifyToolchain(ctx context.Context, stack string, files []toolchain.File, routes []string) (toolchain.VerifyResult, error) {
 	var res toolchain.VerifyResult
 	err := c.do(ctx, http.MethodPost, "/v1/toolchains/"+url.PathEscape(stack)+"/verify", toolchain.VerifyRequest{
-		Stack: stack,
-		Files: files,
+		Stack:  stack,
+		Files:  files,
+		Routes: routes,
 	}, &res)
 	return res, err
 }

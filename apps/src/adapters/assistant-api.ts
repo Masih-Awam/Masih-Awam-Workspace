@@ -1,3 +1,4 @@
+import type { BuildRequest } from "@/domain/plan-build";
 import {
   parseEvents,
   parseStatus,
@@ -19,6 +20,8 @@ export class AssistantError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** W3C trace id of the failed request (RFC 9457 `traceId` extension), for correlation and support. */
+    readonly traceId?: string,
   ) {
     super(message);
     this.name = "AssistantError";
@@ -27,8 +30,10 @@ export class AssistantError extends Error {
 
 async function failure(response: Response): Promise<AssistantError> {
   const body: unknown = await response.json().catch(() => null);
-  const code = body && typeof body === "object" ? String((body as Record<string, unknown>).code ?? "") : "";
-  return new AssistantError(response.status, code, problemDetail(body));
+  const obj = body && typeof body === "object" ? (body as Record<string, unknown>) : null;
+  const code = obj ? String(obj.code ?? "") : "";
+  const traceId = obj && typeof obj.traceId === "string" && /^[0-9a-f]{32}$/.test(obj.traceId) ? obj.traceId : undefined;
+  return new AssistantError(response.status, code, problemDetail(body), traceId);
 }
 
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
@@ -37,15 +42,43 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export const fetchStatus = async (): Promise<AssistantStatus> => parseStatus(await json("/api/ai/status"));
+export interface DeviceConnectStart {
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete?: string;
+  expires_in: number;
+  interval: number;
+}
 
-export const fetchConversations = () => json<Conversation[]>("/api/ai/conversations");
+export interface DeviceConnectPoll {
+  status: "pending" | "connected" | "denied" | "expired";
+  interval?: number;
+  email?: string;
+}
+
+export const startDeviceConnect = () =>
+  json<DeviceConnectStart>("/api/v1/ai/connect/device", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: "{}",
+  });
+
+export const pollDeviceConnect = () =>
+  json<DeviceConnectPoll>("/api/v1/ai/connect/device/poll", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: "{}",
+  });
+
+export const fetchStatus = async (): Promise<AssistantStatus> => parseStatus(await json("/api/v1/ai/status"));
+
+export const fetchConversations = () => json<Conversation[]>("/api/v1/ai/conversations");
 
 export const fetchConversation = (id: string) =>
-  json<{ messages: AssistantMessage[]; running?: boolean }>(`/api/ai/conversations/${encodeURIComponent(id)}`);
+  json<{ messages: AssistantMessage[]; running?: boolean }>(`/api/v1/ai/conversations/${encodeURIComponent(id)}`);
 
 export async function deleteConversation(id: string): Promise<void> {
-  const response = await fetch(`/api/ai/conversations/${encodeURIComponent(id)}`, {
+  const response = await fetch(`/api/v1/ai/conversations/${encodeURIComponent(id)}`, {
     method: "DELETE",
     headers: JSON_HEADERS,
     body: "{}",
@@ -53,24 +86,24 @@ export async function deleteConversation(id: string): Promise<void> {
   if (!response.ok) throw await failure(response);
 }
 
-export const fetchSpec = (id: string) => json<Spec>(`/api/ai/conversations/${encodeURIComponent(id)}/spec`);
+export const fetchSpec = (id: string) => json<Spec>(`/api/v1/ai/conversations/${encodeURIComponent(id)}/spec`);
 
 export const updateSpec = (id: string, phase: SpecPhase, content: string) =>
-  json<Spec>(`/api/ai/conversations/${encodeURIComponent(id)}/spec`, {
+  json<Spec>(`/api/v1/ai/conversations/${encodeURIComponent(id)}/spec`, {
     method: "PUT",
     headers: JSON_HEADERS,
     body: JSON.stringify({ phase, content }),
   });
 
 export const approveSpec = (id: string) =>
-  json<Spec>(`/api/ai/conversations/${encodeURIComponent(id)}/spec/approve`, {
+  json<Spec>(`/api/v1/ai/conversations/${encodeURIComponent(id)}/spec/approve`, {
     method: "POST",
     headers: JSON_HEADERS,
     body: "{}",
   });
 
 export async function disconnect(): Promise<void> {
-  const response = await fetch("/api/ai/disconnect", { method: "POST", headers: JSON_HEADERS, body: "{}" });
+  const response = await fetch("/api/v1/ai/disconnect", { method: "POST", headers: JSON_HEADERS, body: "{}" });
   if (!response.ok) throw await failure(response);
 }
 
@@ -94,17 +127,24 @@ export async function sendMessage(
     content?: string;
     action?: AssistantAction;
     validation_issues?: string[];
+    /** The project's checks already ran for this message, so Nexus does not ask for them again. */
+    diagnostics_checked?: boolean;
+    /** The group acknowledged so far, from the previous turn's continuation evidence. */
+    continuation_checkpoint?: { plan_id: string; completed_route_ids: string[] };
     mode?: string;
     project_id?: string;
     reference_project_ids?: string[];
     attachments?: { name: string; mimeType: string; data: string }[];
+    /** One screen of an approved plan to build; the plan itself comes from the person's library. */
+    build?: BuildRequest;
   },
   onEvent: (event: AssistantEvent) => void,
   signal: AbortSignal,
+  extraHeaders?: Record<string, string>,
 ): Promise<void> {
-  const response = await fetch("/api/ai/messages", {
+  const response = await fetch("/api/v1/ai/messages", {
     method: "POST",
-    headers: { ...JSON_HEADERS, Accept: "text/event-stream" },
+    headers: { ...JSON_HEADERS, Accept: "text/event-stream", ...(extraHeaders ?? {}) },
     body: JSON.stringify(body),
     signal,
   });
@@ -117,9 +157,10 @@ export async function attachConversationStream(
   id: string,
   onEvent: (event: AssistantEvent) => void,
   signal: AbortSignal,
+  extraHeaders?: Record<string, string>,
 ): Promise<boolean> {
-  const response = await fetch(`/api/ai/conversations/${encodeURIComponent(id)}/stream`, {
-    headers: { Accept: "text/event-stream" },
+  const response = await fetch(`/api/v1/ai/conversations/${encodeURIComponent(id)}/stream`, {
+    headers: { Accept: "text/event-stream", ...(extraHeaders ?? {}) },
     cache: "no-store",
     signal,
   });
@@ -131,10 +172,28 @@ export async function attachConversationStream(
 
 /** Explicitly stops an active background run at Nexus. */
 export async function stopConversationRun(id: string): Promise<void> {
-  const response = await fetch(`/api/ai/conversations/${encodeURIComponent(id)}/stop`, {
+  const response = await fetch(`/api/v1/ai/conversations/${encodeURIComponent(id)}/stop`, {
     method: "POST",
     headers: JSON_HEADERS,
     body: "{}",
   });
   if (!response.ok && response.status !== 204) throw await failure(response);
+}
+
+/** What Nexus made of a build verification receipt: the build's terminal state and, when not verified, why. */
+export interface VerificationOutcome {
+  terminalState: string | null;
+  blockers: string[];
+  harness: Record<string, unknown> | null;
+}
+
+/** Asks the server to send its own receipt of the project's latest build verification to Nexus for this conversation. */
+export async function submitBuildVerification(conversationId: string, projectId: string): Promise<VerificationOutcome> {
+  const response = await fetch(`/api/v1/ai/conversations/${encodeURIComponent(conversationId)}/verification`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ project_id: projectId }),
+  });
+  if (!response.ok) throw await failure(response);
+  return (await response.json()) as VerificationOutcome;
 }

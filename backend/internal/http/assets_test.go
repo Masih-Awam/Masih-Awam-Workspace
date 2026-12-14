@@ -17,7 +17,7 @@ func TestProjectAssetsMultipartUploadServeDelete(t *testing.T) {
 	e := newEnv(t, httpapi.Options{ProjectsDir: t.TempDir()})
 	e.signedIn()
 
-	createResp := e.apiCall("POST", "/api/projects", sampleProjectJSON("proj-assets", "Assets App", "frontend", "react", "", ""), map[string]string{"Origin": issuer})
+	createResp := e.apiCall("POST", "/api/v1/projects", sampleProjectJSON("proj-assets", "Assets App", "frontend", "react", "", ""), map[string]string{"Origin": issuer})
 	if createResp.StatusCode != 201 {
 		t.Fatalf("create project: %d %s", createResp.StatusCode, readBody(createResp))
 	}
@@ -31,7 +31,7 @@ func TestProjectAssetsMultipartUploadServeDelete(t *testing.T) {
 	_, _ = fw.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="5" r="5"/></svg>`))
 	_ = mw.Close()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/projects/proj-assets/assets", &buf)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/proj-assets/assets", &buf)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("Origin", issuer)
 	for k, v := range e.jar {
@@ -70,7 +70,7 @@ func TestProjectAssetsMultipartUploadServeDelete(t *testing.T) {
 	}
 
 	// Path traversal must be rejected.
-	badResp := e.apiCall("GET", "/api/projects/proj-assets/assets/..%2Fmodel.yaml", "", nil)
+	badResp := e.apiCall("GET", "/api/v1/projects/proj-assets/assets/..%2Fmodel.yaml", "", nil)
 	if badResp.StatusCode != 400 {
 		t.Errorf("path traversal: %d, want 400", badResp.StatusCode)
 	}
@@ -90,7 +90,7 @@ func TestProjectAssetsRejectSpoofedHTMLAndMissingProject(t *testing.T) {
 	e := newEnv(t, httpapi.Options{ProjectsDir: t.TempDir()})
 	e.signedIn()
 
-	createResp := e.apiCall("POST", "/api/projects", sampleProjectJSON("proj-sec", "Sec App", "frontend", "react", "", ""), map[string]string{"Origin": issuer})
+	createResp := e.apiCall("POST", "/api/v1/projects", sampleProjectJSON("proj-sec", "Sec App", "frontend", "react", "", ""), map[string]string{"Origin": issuer})
 	if createResp.StatusCode != 201 {
 		t.Fatalf("create project: %d %s", createResp.StatusCode, readBody(createResp))
 	}
@@ -107,7 +107,7 @@ func TestProjectAssetsRejectSpoofedHTMLAndMissingProject(t *testing.T) {
 	_, _ = fw.Write([]byte("<html><script>alert(1)</script></html>"))
 	_ = mw.Close()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/projects/proj-sec/assets", &buf)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/proj-sec/assets", &buf)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("Origin", issuer)
 	for k, v := range e.jar {
@@ -121,12 +121,12 @@ func TestProjectAssetsRejectSpoofedHTMLAndMissingProject(t *testing.T) {
 		t.Errorf("spoofed HTML as image/png: got %d, want 415", spoofResp.StatusCode)
 	}
 
-	missingGet := e.apiCall("GET", "/api/projects/proj-missing/assets/logo.png", "", nil)
+	missingGet := e.apiCall("GET", "/api/v1/projects/proj-missing/assets/logo.png", "", nil)
 	if missingGet.StatusCode != 404 {
 		t.Errorf("missing project GET: got %d, want 404", missingGet.StatusCode)
 	}
 
-	missingDel := e.apiCall("DELETE", "/api/projects/proj-missing/assets/logo.png", "", map[string]string{"Origin": issuer})
+	missingDel := e.apiCall("DELETE", "/api/v1/projects/proj-missing/assets/logo.png", "", map[string]string{"Origin": issuer})
 	if missingDel.StatusCode != 404 {
 		t.Errorf("missing project DELETE: got %d, want 404", missingDel.StatusCode)
 	}

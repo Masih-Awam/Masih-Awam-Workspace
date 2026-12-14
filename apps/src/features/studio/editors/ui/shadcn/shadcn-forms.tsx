@@ -21,6 +21,7 @@ export function renderShadcnFormWidget(params: ShadcnRenderParams): ReactNode | 
         <button
           {...domEditProps}
           type="button"
+          data-slot="button"
           className={cn(buttonVariants({ variant, size }), customShadcnClasses(slug, className))}
           onClick={(e) => {
             if (isEdit && typeof domEditProps.onClick === "function") {
@@ -287,6 +288,7 @@ export function renderShadcnFormWidget(params: ShadcnRenderParams): ReactNode | 
       return (
         <input
           {...domEditProps}
+          data-slot="input"
           readOnly={isEdit}
           tabIndex={isEdit ? -1 : 0}
           type={props.inputType || "text"}
@@ -301,6 +303,7 @@ export function renderShadcnFormWidget(params: ShadcnRenderParams): ReactNode | 
       return (
         <textarea
           {...domEditProps}
+          data-slot="input"
           readOnly={isEdit}
           tabIndex={isEdit ? -1 : 0}
           rows={3}

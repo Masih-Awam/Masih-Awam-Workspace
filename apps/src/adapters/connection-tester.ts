@@ -26,7 +26,7 @@ export const testConnection: ConnectionTester = async (connection, password) => 
     }
   }
   try {
-    const response = await fetch("/api/db/test", {
+    const response = await fetch("/api/v1/db/test", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(testPayload(connection, password)),

@@ -133,7 +133,7 @@ export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceF
         // Roles are defined on the server side, so a frontend keeps none of its own.
         !(element.kind === "role" && project.kind === "frontend"),
     );
-    if (project.kind !== "frontend" && project.kind !== "design" && project.kind !== "uiux") {
+    if (project.kind !== "frontend" && project.kind !== "design") {
       elements.push(
         diagram ?? {
           id: `diagram-${project.id}`,

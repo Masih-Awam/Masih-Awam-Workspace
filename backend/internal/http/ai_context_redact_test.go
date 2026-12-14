@@ -58,7 +58,7 @@ func TestOutboundAIContextRedactsSecretsInActiveAndReferenceFallbacks(t *testing
 	origin := map[string]string{"Origin": issuer}
 
 	// 1. Active backend project fallback + frontend reference project.
-	r := e.apiCall("POST", "/api/ai/messages", `{"content":"Review backend","mode":"chat","project_id":"be-sec","reference_project_ids":["fe-ref"]}`, origin)
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Review backend","mode":"chat","project_id":"be-sec","reference_project_ids":["fe-ref"]}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("active backend + fe ref: %d %s", r.StatusCode, body)
 	}
@@ -79,7 +79,7 @@ func TestOutboundAIContextRedactsSecretsInActiveAndReferenceFallbacks(t *testing
 	}
 
 	// 2. Active frontend project referencing backend project (exercises referenceSnapshotFor fallback).
-	r = e.apiCall("POST", "/api/ai/messages", `{"content":"Connect FE to BE","mode":"chat","project_id":"fe-active","reference_project_ids":["be-sec"]}`, origin)
+	r = e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Connect FE to BE","mode":"chat","project_id":"fe-active","reference_project_ids":["be-sec"]}`, origin)
 	if body := readBody(r); r.StatusCode != 200 {
 		t.Fatalf("active fe + be ref: %d %s", r.StatusCode, body)
 	}
@@ -131,36 +131,35 @@ func TestFrontendSummaryRedactsSecretsWhileKeepingNamesAndTypes(t *testing.T) {
 	}
 }
 
-func TestUIUXSnapshotRedactsEmbeddedCredentialsInHTMLAndShell(t *testing.T) {
+func TestFrontendSnapshotRedactsEmbeddedCredentialsInHTML(t *testing.T) {
 	e, f := newAIEnvWithLinks(t)
 	e.signedIn()
 	connect(t, e, f, "/projects")
 
 	screenStripeCanary := "sk_live_" + "CanaryScreenKey999888777"
 	doc := `{
-		"uiuxShell": "<header data-dsn=\"postgres://user:CANARY_SHELL_DSN@db.local:5432/prod\">App</header>",
 		"elements": [
 			{"kind":"screen","name":"Home","route":"/","html":"<script>const k='` + screenStripeCanary + `'; fetch('/api',{headers:{Authorization:'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig1234567890'}})</script><p>Hello</p>"}
 		]
 	}`
-	seedProject(t, e, "uiux-sec", "uiux", doc)
+	seedProject(t, e, "fe-sec", "frontend", doc)
 
-	r := e.apiCall("POST", "/api/ai/messages", `{"content":"Polish UI","mode":"uiux","project_id":"uiux-sec"}`, map[string]string{"Origin": issuer})
+	r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Polish UI","mode":"chat","project_id":"fe-sec"}`, map[string]string{"Origin": issuer})
 	if body := readBody(r); r.StatusCode != 200 {
-		t.Fatalf("uiux message: %d %s", r.StatusCode, body)
+		t.Fatalf("frontend message: %d %s", r.StatusCode, body)
 	}
 	f.mu.Lock()
 	sentBytes, _ := json.Marshal(f.lastChat["snapshot"])
 	f.mu.Unlock()
 	sentStr := string(sentBytes)
 
-	for _, canary := range []string{"CANARY_SHELL_DSN", screenStripeCanary, "eyJhbGciOiJIUzI1NiJ9"} {
+	for _, canary := range []string{screenStripeCanary, "eyJhbGciOiJIUzI1NiJ9"} {
 		if strings.Contains(sentStr, canary) {
-			t.Fatalf("canary %q leaked in UI/UX snapshot:\n%s", canary, sentStr)
+			t.Fatalf("canary %q leaked in Frontend snapshot:\n%s", canary, sentStr)
 		}
 	}
 	if !strings.Contains(sentStr, "Hello") || !strings.Contains(sentStr, "[REDACTED]") {
-		t.Fatalf("expected normal HTML content and [REDACTED] placeholder in UI/UX snapshot:\n%s", sentStr)
+		t.Fatalf("expected normal HTML content and [REDACTED] placeholder in Frontend snapshot:\n%s", sentStr)
 	}
 }
 
@@ -220,7 +219,7 @@ func TestOpaqueSyntheticCanariesAcrossAllRetainedFields(t *testing.T) {
 	origin := map[string]string{"Origin": issuer}
 
 	// Active backend + reference frontend
-	r1 := e.apiCall("POST", "/api/ai/messages", `{"content":"Review","mode":"chat","project_id":"be-opaque","reference_project_ids":["fe-opaque"]}`, origin)
+	r1 := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Review","mode":"chat","project_id":"be-opaque","reference_project_ids":["fe-opaque"]}`, origin)
 	if r1.StatusCode != 200 {
 		t.Fatalf("be-opaque active + fe-opaque ref: %d %s", r1.StatusCode, readBody(r1))
 	}
@@ -235,7 +234,7 @@ func TestOpaqueSyntheticCanariesAcrossAllRetainedFields(t *testing.T) {
 	}
 
 	// Active frontend + reference backend
-	r2 := e.apiCall("POST", "/api/ai/messages", `{"content":"Review","mode":"chat","project_id":"fe-opaque","reference_project_ids":["be-opaque"]}`, origin)
+	r2 := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Review","mode":"chat","project_id":"fe-opaque","reference_project_ids":["be-opaque"]}`, origin)
 	if r2.StatusCode != 200 {
 		t.Fatalf("fe-opaque active + be-opaque ref: %d %s", r2.StatusCode, readBody(r2))
 	}
@@ -321,7 +320,7 @@ func TestDialectSQLAndURLSchemeCanaries(t *testing.T) {
 	seedProject(t, e, "be-dialect", "backend", string(projData))
 
 	origin := map[string]string{"Origin": issuer}
-	resp := e.apiCall("POST", "/api/ai/messages", `{"content":"Check SQL","mode":"chat","project_id":"be-dialect"}`, origin)
+	resp := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Check SQL","mode":"chat","project_id":"be-dialect"}`, origin)
 	if resp.StatusCode != 200 {
 		t.Fatalf("dialect ai message: %d %s", resp.StatusCode, readBody(resp))
 	}
@@ -367,7 +366,7 @@ func TestDialectSQLAndURLSchemeCanaries(t *testing.T) {
 	seedProject(t, e, "be-oracle", "backend", string(unknownDoc))
 
 	for _, pid := range []string{"be-mysql", "be-oracle"} {
-		r := e.apiCall("POST", "/api/ai/messages", `{"content":"Check","mode":"chat","project_id":"`+pid+`"}`, origin)
+		r := e.apiCall("POST", "/api/v1/ai/messages", `{"content":"Check","mode":"chat","project_id":"`+pid+`"}`, origin)
 		if r.StatusCode != 200 {
 			t.Fatalf("%s ai message: %d %s", pid, r.StatusCode, readBody(r))
 		}
@@ -379,6 +378,36 @@ func TestDialectSQLAndURLSchemeCanaries(t *testing.T) {
 			if strings.Contains(outStr, c) {
 				t.Fatalf("%s leaked canary %q:\n%s", pid, c, outStr)
 			}
+		}
+	}
+}
+
+// A value given to a secret-named input of a flow step is never shared, as for a widget binding.
+func TestFlowStepInputsWithSecretNamesAreRedactedLikeWidgetBindings(t *testing.T) {
+	raw := `{"elements":[
+	  {"id":"act-1","kind":"clientAction","name":"Login","nodes":[
+	    {"id":"n1","type":"callService","name":"Call","props":{
+	      "in:ApiKey":"CANARY_STEP_APIKEY_value_1234567890",
+	      "in:Password":"CANARY_STEP_PASSWORD_value_123456",
+	      "arg:AuthToken":"CANARY_STEP_ARG_TOKEN_value_123456",
+	      "out:ClientSecret":"CANARY_STEP_OUT_SECRET_value_12345",
+	      "in:Page":"Items.Page",
+	      "arg:Limit":"20"}}
+	  ]},
+	  {"id":"sc-1","kind":"screen","name":"Home","route":"/","widgets":[
+	    {"id":"w-1","type":"input","name":"Field","props":{"in:apiKey":"CANARY_WIDGET_APIKEY_value_123456"}}
+	  ]}
+	]}`
+	sum := httpapi.FrontendSummaryFor(raw, "proj-steps")
+	for _, canary := range []string{"CANARY_STEP_APIKEY", "CANARY_STEP_PASSWORD", "CANARY_STEP_ARG_TOKEN", "CANARY_STEP_OUT_SECRET", "CANARY_WIDGET_APIKEY"} {
+		if strings.Contains(sum, canary) {
+			t.Fatalf("canary %q leaked:\n%s", canary, sum)
+		}
+	}
+	// What is not secret is still shared, so the assistant can follow the flow.
+	for _, want := range []string{`"in:Page":"Items.Page"`, `"arg:Limit":"20"`, `"in:ApiKey":"[REDACTED]"`, `"arg:AuthToken":"[REDACTED]"`} {
+		if !strings.Contains(sum, want) {
+			t.Fatalf("expected %s in the summary:\n%s", want, sum)
 		}
 	}
 }

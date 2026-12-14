@@ -51,11 +51,15 @@ type Config struct {
 	ExtraClients       []ExtraClient
 	// NexusURL is Masih Awam Nexus as browsers open it. Empty leaves the Masih Awam assistant off.
 	NexusURL string
-	// NexusInternalURL is Nexus as this server reaches it (e.g. http://nexus:8790 on a shared network).
+	// NexusInternalURL is Nexus as this server reaches it (e.g. over a container network). Empty means NexusURL.
 	NexusInternalURL string
 	NexusClientID    string
-	// NexusClientSecret is the Workspace's client secret at Nexus (also keys the sealing of stored tokens).
+	// NexusClientSecret is optional: when empty, Workspace connects as a 1-way public native PKCE client (RFC 8252).
 	NexusClientSecret string
+	// NexusTokenKey is an optional 32+ char key used to encrypt stored OAuth tokens at rest.
+	// When empty, NexusTokenKeyFile (default <dataDir>/.nexus-sealing-key) is auto-generated with mode 0600.
+	NexusTokenKey     string
+	NexusTokenKeyFile string
 }
 
 // Load reads and validates the environment.
@@ -86,6 +90,10 @@ func Load() (*Config, error) {
 	if c.NexusClientSecret, err = secret("NEXUS_CLIENT_SECRET", ""); err != nil {
 		return nil, err
 	}
+	if c.NexusTokenKey, err = secret("NEXUS_TOKEN_KEY", ""); err != nil {
+		return nil, err
+	}
+	c.NexusTokenKeyFile = get("NEXUS_TOKEN_KEY_FILE", defaultSealingKeyFile(driver, dsn))
 	raw, err := secret("OIDC_CLIENTS", "")
 	if err != nil {
 		return nil, err
@@ -131,8 +139,11 @@ func (c *Config) validate() error {
 				return fmt.Errorf("NEXUS_URL and NEXUS_INTERNAL_URL must be absolute http(s) URLs, got %q", raw)
 			}
 		}
-		if len(c.NexusClientSecret) < 32 {
-			return fmt.Errorf("NEXUS_URL needs NEXUS_CLIENT_SECRET (at least 32 characters)")
+		if c.NexusClientSecret != "" && len(c.NexusClientSecret) < 32 {
+			return fmt.Errorf("NEXUS_CLIENT_SECRET must be at least 32 characters when set")
+		}
+		if c.NexusTokenKey != "" && len(c.NexusTokenKey) < 32 {
+			return fmt.Errorf("NEXUS_TOKEN_KEY must be at least 32 characters when set")
 		}
 	}
 	if c.AdminEmail == "" || !strings.Contains(c.AdminEmail, "@") {
@@ -187,10 +198,18 @@ func ValidateAdminPassword(password string) error {
 }
 
 func defaultBootstrapFile(driver, dsn string) string {
+	return filepath.Join(defaultDataDir(driver, dsn), ".admin-bootstrap-password")
+}
+
+func defaultSealingKeyFile(driver, dsn string) string {
+	return filepath.Join(defaultDataDir(driver, dsn), ".nexus-sealing-key")
+}
+
+func defaultDataDir(driver, dsn string) string {
 	if driver == "sqlite" && dsn != "" && !strings.HasPrefix(dsn, "file:") && dsn != ":memory:" {
-		return filepath.Join(filepath.Dir(dsn), ".admin-bootstrap-password")
+		return filepath.Dir(dsn)
 	}
-	return filepath.Join(defaultProjectsDir(driver, dsn), ".admin-bootstrap-password")
+	return defaultProjectsDir(driver, dsn)
 }
 
 func defaultProjectsDir(driver, dsn string) string {

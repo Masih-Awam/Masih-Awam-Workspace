@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { LOGIN_MESSAGES, loginOutcome, parseUser } from "../../src/domain/auth";
 
 describe("parseUser", () => {
-  it("reads the /api/me payload", () => {
+  it("reads the /api/v1/me payload", () => {
     expect(parseUser({ email: "admin@masihawam.com", name: "Administrator" })).toEqual({
       email: "admin@masihawam.com",
       name: "Administrator",

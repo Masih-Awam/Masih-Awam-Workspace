@@ -177,7 +177,7 @@ func (s *server) requireQueryHistory(c *fiber.Ctx) (*domain.User, bool, error) {
 		return nil, false, err
 	}
 	if s.opt.Projects == nil || s.opt.QueryHistory == nil {
-		return nil, false, c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "query_history_not_configured"})
+		return nil, false, writeProblem(c, fiber.StatusServiceUnavailable, "query_history_not_configured", "Query history is not configured on this server.")
 	}
 	return user, true, nil
 }
@@ -194,7 +194,7 @@ func (s *server) executeQuery(c *fiber.Ctx) error {
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
 	}
 
 	var body struct {
@@ -211,23 +211,23 @@ func (s *server) executeQuery(c *fiber.Ctx) error {
 	}
 	sqlText := strings.TrimSpace(body.SQL)
 	if sqlText == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "empty_sql"})
+		return writeProblem(c, fiber.StatusBadRequest, "empty_sql", "SQL query text is required.")
 	}
 	if len(body.SQL) > projectdb.MaxQueryLength {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "sql_too_large"})
+		return writeProblem(c, fiber.StatusBadRequest, "sql_too_large", "SQL query exceeds maximum allowed length.")
 	}
 	if len(body.Schema) > 63 || projectdb.HasControl(body.Schema) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_schema"})
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_schema", "Invalid schema name.")
 	}
 	if len(body.Params) > maxQueryParams {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "too_many_params"})
+		return writeProblem(c, fiber.StatusBadRequest, "too_many_params", "Too many query parameters.")
 	}
 	totalParamBytes := 0
 	for _, p := range body.Params {
 		if p != nil {
 			totalParamBytes += len(*p)
 			if totalParamBytes > maxQueryParamBytes {
-				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "params_too_large"})
+				return writeProblem(c, fiber.StatusBadRequest, "params_too_large", "Query parameters exceed maximum allowed size.")
 			}
 		}
 	}
@@ -245,10 +245,7 @@ func (s *server) executeQuery(c *fiber.Ctx) error {
 
 	if !readOnly && !body.ConfirmDestructive {
 		if reasons := detectDestructiveSQL(body.SQL); len(reasons) > 0 {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error":   "confirmation_required",
-				"reasons": reasons,
-			})
+			return writeProblemWithExtensions(c, fiber.StatusBadRequest, "confirmation_required", "Destructive SQL requires explicit confirmation.", map[string]any{"reasons": reasons})
 		}
 	}
 
@@ -328,7 +325,7 @@ func (s *server) listQueryHistory(c *fiber.Ctx) error {
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
 	}
 	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), id); err != nil {
 		return projectError(c, err)
@@ -350,7 +347,7 @@ func (s *server) clearQueryHistory(c *fiber.Ctx) error {
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad_request"})
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
 	}
 	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), id); err != nil {
 		return projectError(c, err)

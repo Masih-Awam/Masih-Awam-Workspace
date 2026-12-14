@@ -17,6 +17,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
@@ -51,13 +52,20 @@ type Options struct {
 	Migrations MigrationStore
 	// QueryHistory holds the persisted per-project SQL console history. Nil is treated as "not configured".
 	QueryHistory QueryHistoryStore
+	// Candidates durably retains generated models that are not part of a saved project. Nil means not configured.
+	Candidates CandidateStore
+	// Documents keeps the research and plan documents the assistant wrote for each person, on this machine. Nil means not
+	// configured.
+	Documents DocumentStore
+	// TraceEvents durably retains the Workspace-side stages of an assistant operation. Nil means not configured.
+	TraceEvents TraceEventStore
 	// ProjectsDir is the directory on disk where per-project files and published artifacts live.
 	ProjectsDir string
 	// Nexus is the Masih Awam assistant (Nexus chat over OIDC). Nil leaves the assistant off.
 	Nexus *nexus.Client
 	// NexusLinks stores each user's link to Nexus. Needed with Nexus.
 	NexusLinks NexusLinkStore
-	// NexusSecret is the Workspace's client secret at Nexus; it also keys the sealing of stored tokens.
+	// NexusSecret is used to seal stored OAuth tokens at rest (auto-generated locally if no secret is configured).
 	NexusSecret string
 	// AdminBootstrapFile is deleted on the first successful sign-in so generated bootstrap
 	// credentials remain single-use.
@@ -75,6 +83,27 @@ type server struct {
 	// publishLocks serializes concurrent 1-Click Publish / migration runs per project.
 	publishMu    sync.Mutex
 	publishLocks map[string]*sync.Mutex
+	// uploadLocks serializes the pieces of one chunked asset upload (see assets_uploads.go), keyed by upload id.
+	uploadLocks sync.Map
+	// revisionMu serializes a project save with the staging of a candidate against that project, so a candidate is
+	// bound to the revision it was checked against and a save cannot slip between the check and the write.
+	revisionMu    sync.Mutex
+	revisionLocks map[string]*sync.Mutex
+}
+
+func (s *server) lockProjectRevision(projectID string) func() {
+	s.revisionMu.Lock()
+	if s.revisionLocks == nil {
+		s.revisionLocks = make(map[string]*sync.Mutex)
+	}
+	l, ok := s.revisionLocks[projectID]
+	if !ok {
+		l = &sync.Mutex{}
+		s.revisionLocks[projectID] = l
+	}
+	s.revisionMu.Unlock()
+	l.Lock()
+	return l.Unlock
 }
 
 func (s *server) lockProjectPublish(projectID string) func() {
@@ -130,15 +159,22 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		DisableStartupMessage: true,
 		ServerHeader:          "",
 		Immutable:             true,
-		BodyLimit:             32 * 1024 * 1024,
-		StreamRequestBody:     true,
-		ReadTimeout:           10 * time.Second,
-		WriteTimeout:          10 * time.Minute,
-		IdleTimeout:           60 * time.Second,
-		ErrorHandler:          errorHandler,
+		// Room for one single upload (maxAssetUploadBytes) and its multipart envelope. A video travels in pieces of
+		// uploadChunkBytes, so no request needs more; a larger body is refused before it is read.
+		BodyLimit:         maxAssetUploadBytes + 1<<20,
+		StreamRequestBody: true,
+		// The upload handler reads the multipart body as a stream and writes the file itself. Left on, the server first
+		// parses the whole form and spills what does not fit in memory to /tmp, which in the container is a 16 MB tmpfs:
+		// a video over 16 MB failed there before the handler ran.
+		DisablePreParseMultipartForm: true,
+		ReadTimeout:                  10 * time.Second,
+		WriteTimeout:                 10 * time.Minute,
+		IdleTimeout:                  60 * time.Second,
+		ErrorHandler:                 errorHandler,
 	})
 
 	app.Use(traceContext())
+	app.Use(panicRecover())
 	app.Use(securityHeaders(opt.SecureCookies))
 	app.Use(limitBody(defaultBodyLimit))
 
@@ -154,7 +190,12 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		})
 	}
 
-	app.Get("/healthz", func(c *fiber.Ctx) error { return c.SendString("ok") })
+	app.Get("/healthz", func(c *fiber.Ctx) error {
+		c.Set("X-Source-Revision", buildinfo.Revision)
+		return c.SendString("ok")
+	})
+	app.Get("/openapi.json", s.openapiSpec)
+	app.Get("/docs", s.scalarDocs)
 	app.Get("/.well-known/openid-configuration", s.discovery)
 	app.Get("/oidc/jwks", s.jwks)
 	app.Get("/oidc/authorize", s.authorize)
@@ -163,64 +204,83 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	// One counter for both ways of submitting a password.
 	loginLimit := byIP(opt.LoginLimit)
 	app.Post("/oidc/login", loginLimit, s.loginSubmit)
+	v1 := app.Group("/api/v1")
 	// The origin check runs first so a forged cross-site request cannot burn the victim's attempt counter.
-	app.Post("/api/login", s.sameOriginJSON, loginLimit, s.apiLogin)
-	app.Post("/api/logout", s.sameOriginJSON, s.apiLogout)
-	app.Get("/api/me", s.apiMe)
-	app.Post("/api/crypto", s.sameOriginJSON, byIP(opt.DataLimit), s.cryptoOp)
-	app.Get("/api/connectors", s.connectors)
-	app.Post("/api/connectors/:engine/install", s.sameOriginJSON, s.connectorInstall)
-	app.Post("/api/connectors/:engine/skip", s.sameOriginJSON, s.connectorSkip)
-	app.Get("/api/toolchains", s.listToolchains)
-	app.Get("/api/toolchains/readiness", s.toolchainReadiness)
-	app.Post("/api/toolchains/:stack/install", s.sameOriginJSON, s.installToolchain)
+	v1.Post("/login", s.sameOriginJSON, loginLimit, s.apiLogin)
+	v1.Post("/logout", s.sameOriginJSON, s.apiLogout)
+	v1.Get("/me", s.apiMe)
+	v1.Post("/crypto", s.sameOriginJSON, byIP(opt.DataLimit), s.cryptoOp)
+	v1.Get("/connectors", s.connectors)
+	v1.Post("/connectors/:engine/install", s.sameOriginJSON, s.connectorInstall)
+	v1.Post("/connectors/:engine/skip", s.sameOriginJSON, s.connectorSkip)
+	v1.Get("/toolchains", s.listToolchains)
+	v1.Post("/toolchains/:stack/install", s.sameOriginJSON, s.installToolchain)
 	// A test makes the sandbox open a connection for the user, so it needs a session, the same-origin guard and a limit.
-	app.Post("/api/db/test", s.sameOriginJSON, byIP(opt.DBTestLimit), s.dbTest)
+	v1.Post("/db/test", s.sameOriginJSON, byIP(opt.DBTestLimit), s.dbTest)
 	projectLimit := byIP(opt.ProjectLimit)
-	app.Get("/api/projects", s.listProjects)
-	app.Post("/api/projects", s.sameOriginJSON, projectLimit, s.createProject)
-	app.Get("/api/projects/:project", s.getProject)
-	app.Put("/api/projects/:project", s.sameOriginJSON, projectLimit, s.saveProject)
-	app.Delete("/api/projects/:project", s.sameOriginJSON, projectLimit, s.deleteProject)
-	app.Post("/api/projects/:project/assets", s.sameOriginMultipart, projectLimit, s.uploadProjectAsset)
-	app.Get("/api/projects/:project/assets/:file", s.getProjectAsset)
-	app.Delete("/api/projects/:project/assets/:file", s.sameOriginMultipart, projectLimit, s.deleteProjectAsset)
-	app.Get("/api/projects/:project/migrations", s.listMigrations)
-	app.Post("/api/projects/:project/publish", s.sameOriginJSON, projectLimit, s.publishProject)
-	app.Post("/api/projects/:project/codegen", s.sameOriginJSON, projectLimit, s.runCodegen)
-	app.Get("/api/projects/:project/codegen/latest", s.getLatestCodegen)
-	app.Get("/api/projects/:project/codegen/download", s.downloadCodegen)
-	app.Post("/api/projects/:project/runtime/start", s.sameOriginJSON, projectLimit, s.startRuntime)
-	app.Post("/api/projects/:project/runtime/stop", s.sameOriginJSON, projectLimit, s.stopRuntime)
-	app.Get("/api/projects/:project/runtime/status", s.getRuntimeStatus)
-	app.Get("/api/runtime/statuses", s.listRuntimeStatuses)
-	app.Get("/api/runtime/_preview-shell", previewShellIsolationMiddleware, s.servePreviewShell)
-	app.Post("/api/projects/:project/screens/:screenId/render-video", s.sameOriginJSON, projectLimit, s.renderScreenVideo)
-	app.All("/api/runtime/:project", runtimeIsolationMiddleware, s.proxyRuntime)
-	app.All("/api/runtime/:project/*", runtimeIsolationMiddleware, s.proxyRuntime)
-	app.Post("/api/projects/:project/tests/run", s.sameOriginJSON, projectLimit, s.runGeneratedTests)
-	app.Post("/api/projects/:project/migrations/:migration/rollback", s.sameOriginJSON, projectLimit, s.rollbackMigration)
-	app.Put("/api/projects/:project/connection", s.sameOriginJSON, s.saveConnection)
-	app.Get("/api/projects/:project/connection", s.connection)
-	app.Delete("/api/projects/:project/connection", s.sameOriginJSON, s.deleteConnection)
-	app.Post("/api/projects/:project/data", s.sameOriginJSON, byIP(opt.DataLimit), s.data)
-	app.Post("/api/projects/:project/query", s.sameOriginJSON, byIP(opt.DataLimit), s.executeQuery)
-	app.Get("/api/projects/:project/query/history", s.listQueryHistory)
-	app.Delete("/api/projects/:project/query/history", s.sameOriginJSON, s.clearQueryHistory)
+	v1.Get("/preview/motion", s.motionPreview)
+	v1.Get("/projects", s.listProjects)
+	v1.Post("/projects", s.sameOriginJSON, projectLimit, s.createProject)
+	v1.Get("/projects/:project", s.getProject)
+	v1.Put("/projects/:project", s.sameOriginJSON, projectLimit, s.saveProject)
+	v1.Delete("/projects/:project", s.sameOriginJSON, projectLimit, s.deleteProject)
+	v1.Post("/projects/:project/assets", s.sameOriginMultipart, projectLimit, s.uploadProjectAsset)
+	// Chunked, resumable upload for what does not fit in one short request (a video is up to 50 MiB).
+	v1.Post("/projects/:project/assets/uploads", s.sameOriginJSON, projectLimit, s.createAssetUpload)
+	v1.Head("/projects/:project/assets/uploads/:id", s.headAssetUpload)
+	v1.Patch("/projects/:project/assets/uploads/:id", s.sameOriginMultipart, s.patchAssetUpload)
+	v1.Delete("/projects/:project/assets/uploads/:id", s.sameOriginMultipart, s.deleteAssetUpload)
+	v1.Get("/projects/:project/assets/:file", s.getProjectAsset)
+	v1.Delete("/projects/:project/assets/:file", s.sameOriginMultipart, projectLimit, s.deleteProjectAsset)
+	v1.Get("/projects/:project/migrations", s.listMigrations)
+	v1.Post("/projects/:project/publish", s.sameOriginJSON, projectLimit, s.publishProject)
+	v1.Post("/projects/:project/codegen", s.sameOriginJSON, projectLimit, s.runCodegen)
+	v1.Get("/projects/:project/codegen/latest", s.getLatestCodegen)
+	v1.Get("/projects/:project/codegen/download", s.downloadCodegen)
+	v1.Post("/projects/:project/runtime/start", s.sameOriginJSON, projectLimit, s.startRuntime)
+	v1.Post("/projects/:project/runtime/stop", s.sameOriginJSON, projectLimit, s.stopRuntime)
+	v1.Get("/projects/:project/runtime/status", s.getRuntimeStatus)
+	v1.Get("/runtimes", s.listRuntimeStatuses)
+	v1.All("/runtime/:project", runtimeIsolationMiddleware, s.proxyRuntime)
+	v1.All("/runtime/:project/*", runtimeIsolationMiddleware, s.proxyRuntime)
+	v1.Post("/projects/:project/tests/run", s.sameOriginJSON, projectLimit, s.runGeneratedTests)
+	v1.Post("/projects/:project/migrations/:migration/rollback", s.sameOriginJSON, projectLimit, s.rollbackMigration)
+	v1.Put("/projects/:project/connection", s.sameOriginJSON, s.saveConnection)
+	v1.Get("/projects/:project/connection", s.connection)
+	v1.Delete("/projects/:project/connection", s.sameOriginJSON, s.deleteConnection)
+	v1.Post("/projects/:project/data", s.sameOriginJSON, byIP(opt.DataLimit), s.data)
+	v1.Post("/projects/:project/query", s.sameOriginJSON, byIP(opt.DataLimit), s.executeQuery)
+	v1.Get("/projects/:project/query/history", s.listQueryHistory)
+	v1.Delete("/projects/:project/query/history", s.sameOriginJSON, s.clearQueryHistory)
+	v1.Put("/projects/:project/assistant-candidate", s.sameOriginJSON, s.putCandidate)
+	v1.Get("/projects/:project/assistant-candidate", s.getCandidate)
+	v1.Get("/projects/:project/revision", s.projectRevisionHandler)
+	v1.Get("/documents", s.listDocuments)
+	v1.Put("/documents", s.sameOriginJSON, s.putDocument)
+	v1.Get("/documents/:id", s.getDocument)
+	v1.Delete("/documents/:id", s.sameOriginJSON, s.deleteDocument)
+	v1.Delete("/projects/:project/assistant-candidate/:id", s.sameOriginJSON, s.deleteCandidate)
 	// The Masih Awam assistant: each user links their own Masih Awam account; chat goes through this server.
-	app.Get("/api/ai/status", s.aiStatus)
-	app.Get("/api/ai/connect", s.aiConnect)
-	app.Get("/api/ai/callback", s.aiCallback)
-	app.Post("/api/ai/disconnect", s.sameOriginJSON, s.aiDisconnect)
-	app.Get("/api/ai/conversations", s.aiConversations)
-	app.Get("/api/ai/conversations/:id", s.aiConversation)
-	app.Get("/api/ai/conversations/:id/stream", s.aiConversationStream)
-	app.Post("/api/ai/conversations/:id/stop", s.sameOriginJSON, s.aiConversationStop)
-	app.Delete("/api/ai/conversations/:id", s.sameOriginJSON, s.aiConversation)
-	app.Get("/api/ai/conversations/:id/spec", s.aiSpec)
-	app.Put("/api/ai/conversations/:id/spec", s.sameOriginJSON, s.aiSpec)
-	app.Post("/api/ai/conversations/:id/spec/approve", s.sameOriginJSON, s.aiSpec)
-	app.Post("/api/ai/messages", s.sameOriginJSON, byIP(opt.DataLimit), s.aiMessage)
+	v1.Post("/ai/trace-events", s.sameOriginJSON, s.postTraceEvents)
+	v1.Get("/ai/trace-events/:trace", s.getTraceEvents)
+	v1.Get("/ai/status", s.aiStatus)
+	v1.Get("/ai/design-systems/:id/image", s.designSystemImage)
+	v1.Get("/ai/connect", s.aiConnect)
+	v1.Post("/ai/connect/device", s.sameOriginJSON, byIP(opt.DataLimit), s.aiDeviceStart)
+	v1.Post("/ai/connect/device/poll", s.sameOriginJSON, byIP(opt.DataLimit), s.aiDevicePoll)
+	v1.Get("/ai/callback", s.aiCallback)
+	v1.Post("/ai/disconnect", s.sameOriginJSON, s.aiDisconnect)
+	v1.Get("/ai/conversations", s.aiConversations)
+	v1.Get("/ai/conversations/:id", s.aiConversation)
+	v1.Get("/ai/conversations/:id/stream", s.aiConversationStream)
+	v1.Post("/ai/conversations/:id/stop", s.sameOriginJSON, s.aiConversationStop)
+	v1.Post("/ai/conversations/:id/verification", s.sameOriginJSON, s.aiSubmitVerification)
+	v1.Delete("/ai/conversations/:id", s.sameOriginJSON, s.aiConversation)
+	v1.Get("/ai/conversations/:id/spec", s.aiSpec)
+	v1.Put("/ai/conversations/:id/spec", s.sameOriginJSON, s.aiSpec)
+	v1.Post("/ai/conversations/:id/spec/approve", s.sameOriginJSON, s.aiSpec)
+	v1.Get("/ai/traces/:traceId", s.aiTrace)
+	v1.Post("/ai/messages", s.sameOriginJSON, byIP(opt.DataLimit), s.aiMessage)
 	app.Post("/oidc/token", byIP(opt.TokenLimit), s.token)
 	app.Get("/oidc/userinfo", s.userinfo)
 	app.Post("/oidc/userinfo", s.userinfo)
@@ -231,7 +291,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 }
 
 // apiPrefixes never fall back to the SPA: a wrong API path must be a JSON 404, not an HTML page.
-var apiPrefixes = []string{"/oidc", "/api", "/.well-known", "/healthz"}
+var apiPrefixes = []string{"/oidc", "/api", "/.well-known", "/healthz", "/openapi.json", "/docs"}
 
 func isAPIPath(p string) bool {
 	p = strings.ToLower(p)
@@ -290,11 +350,15 @@ const (
 	idpCSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
 	// The SPA: its own scripts only (no eval, no inline script), Google Fonts, and https/wss for the services a
 	// user wires into a flow. Radix and Tailwind set inline styles, hence style-src 'unsafe-inline'.
-	// frame-src 'self' allows Studio's UI/UX live preview iframe to embed /api/runtime/_preview-shell.
 	spaCSP = "default-src 'self'; script-src 'self'; " +
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; " +
 		"img-src 'self' data: blob: https:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; " +
 		"frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+	// Scalar API Reference loads its script and styles from jsDelivr.
+	docsCSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; " +
+		"style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; " +
+		"font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: https:; " +
+		"connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 	// /api/runtime/:project/* is scoped to backend API proxy traffic. Applying `sandbox allow-scripts`
 	// (without `allow-same-origin` or `allow-forms`) and `form-action 'none'` forces any HTML or
 	// active document returned by a generated backend into an opaque `null` origin so it cannot
@@ -310,38 +374,13 @@ const (
 		"worker-src blob: data:; " +
 		"connect-src 'none'; " +
 		"frame-src data: blob: https:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
-	// previewShellCSP isolates /api/runtime/_preview-shell into an opaque origin via `sandbox allow-scripts`
-	// (omitting allow-same-origin and allow-forms) and blocks outbound/same-origin network requests via `connect-src 'none'`.
-	// Ref: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/form-action
-	previewShellCSP = "sandbox allow-scripts; form-action 'none'; " +
-		"default-src https: data: blob:; " +
-		"script-src 'unsafe-inline' 'unsafe-eval' https: data: blob:; " +
-		"style-src 'unsafe-inline' https: data: blob:; " +
-		"font-src data: blob: https:; " +
-		"img-src data: blob: https:; " +
-		"media-src data: blob: https:; " +
-		"worker-src blob: data:; " +
-		"connect-src 'none'; " +
-		"frame-src data: blob: https:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
 )
-
-func applyPreviewShellIsolation(c *fiber.Ctx) {
-	c.Set("X-Frame-Options", "SAMEORIGIN")
-	c.Set("Content-Security-Policy", previewShellCSP)
-	c.Set("Cache-Control", "no-store")
-	c.Set("Pragma", "no-cache")
-}
 
 func applyRuntimeIsolation(c *fiber.Ctx) {
 	c.Set("X-Frame-Options", "SAMEORIGIN")
 	c.Set("Content-Security-Policy", runtimeCSP)
 	c.Set("Cache-Control", "no-store")
 	c.Set("Pragma", "no-cache")
-}
-
-func previewShellIsolationMiddleware(c *fiber.Ctx) error {
-	applyPreviewShellIsolation(c)
-	return c.Next()
 }
 
 func runtimeIsolationMiddleware(c *fiber.Ctx) error {
@@ -359,9 +398,12 @@ func securityHeaders(secure bool) fiber.Handler {
 		}
 		// Canonicalize path to lowercase to match Fiber's default case-insensitive router.
 		path := strings.ToLower(c.Path())
-		if path == "/api/runtime/_preview-shell" {
-			applyPreviewShellIsolation(c)
-		} else if strings.HasPrefix(path, "/api/runtime/") && path != "/api/runtime/statuses" {
+		if path == "/docs" {
+			c.Set("X-Frame-Options", "DENY")
+			c.Set("Content-Security-Policy", docsCSP)
+			c.Set("Cache-Control", "no-store")
+			c.Set("Pragma", "no-cache")
+		} else if strings.HasPrefix(path, "/api/v1/runtime/") {
 			applyRuntimeIsolation(c)
 		} else if isAPIPath(path) {
 			c.Set("X-Frame-Options", "DENY")
@@ -380,7 +422,32 @@ func errorHandler(c *fiber.Ctx, err error) error {
 	status, code, detail := classifyError(err)
 	if status >= 500 {
 		fields := append([]any{"path", c.Path(), "method", c.Method(), "status", status, "err", err}, traceLogFields(c)...)
+		if stack, ok := c.Locals(localPanicStack).(string); ok && stack != "" {
+			fields = append(fields, "stack", stack)
+		}
 		slog.Error("request failed", fields...)
 	}
 	return writeProblem(c, status, code, detail)
+}
+
+// originAllowed reports whether a browser Origin may call the API: the issuer's own origin, or, when the issuer is
+// plain http (a development or private-network deployment), the same port on a loopback name. Loopback is reachable
+// only from the machine itself, so it widens nothing for other hosts. An https issuer never allows it.
+func (s *server) originAllowed(origin string) bool {
+	if origin == s.origin {
+		return true
+	}
+	issuer, err := url.Parse(s.origin)
+	if err != nil || issuer.Scheme != "http" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "http" || u.Port() != issuer.Port() {
+		return false
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }

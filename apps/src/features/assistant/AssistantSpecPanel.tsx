@@ -24,6 +24,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  approvalButtonLabel,
   canApprove,
   focusOf,
   SPEC_PHASES,
@@ -48,9 +49,18 @@ export function SpecBar({
   const mode = useAssistantStore((s) => s.mode);
   const spec = useAssistantStore((s) => s.spec);
   const sending = useAssistantStore((s) => s.sending);
+  const approvalStatus = useAssistantStore((s) => s.approvalStatus);
   const approve = useAssistantStore((s) => s.approve);
+  const resumeBuild = useAssistantStore((s) => s.resumeBuild);
   const phase = spec?.phase ?? "requirements";
   const ready = canApprove(spec);
+  const hasWrittenDraft = phase !== "done" && Boolean(spec?.[phase]?.trim());
+  const busy =
+    sending ||
+    approvalStatus === "approving" ||
+    approvalStatus === "starting_build" ||
+    approvalStatus === "building";
+  const showAction = phase !== "done" || approvalStatus !== "idle";
 
   return (
     <div className="flex flex-wrap items-center gap-1.5 border-b px-3 py-2">
@@ -63,10 +73,14 @@ export function SpecBar({
           <span
             className={cn(
               "inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium",
-              ready ? "bg-accent text-foreground" : "text-muted-foreground",
+              ready
+                ? "bg-accent text-foreground"
+                : hasWrittenDraft
+                  ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                  : "text-muted-foreground",
             )}
           >
-            {ready ? "Plan ready" : "Drafting plan"}
+            {ready ? "Plan ready" : hasWrittenDraft ? "Plan needs repair" : "Drafting plan"}
           </span>
         )}
       </div>
@@ -78,17 +92,21 @@ export function SpecBar({
       <Button type="button" variant="ghost" size="sm" onClick={onToggle} aria-pressed={showSpec}>
         <FileText className="size-3.5" /> {showSpec ? "Chat" : "Spec"}
       </Button>
-      {phase !== "done" && (
+      {showAction && (
         <Button
           type="button"
           size="sm"
-          disabled={sending || !ready}
+          disabled={busy || (phase !== "done" && !ready)}
           onClick={() => {
             onApproveTriggered();
-            void approve();
+            if (approvalStatus === "handoff_failed" || phase === "done") {
+              void resumeBuild();
+            } else {
+              void approve();
+            }
           }}
         >
-          <Check className="size-3.5" /> Approve & Build
+          <Check className="size-3.5" /> {approvalButtonLabel(approvalStatus, phase === "done")}
         </Button>
       )}
     </div>
@@ -263,11 +281,15 @@ export function SpecView({
 
 export function PanelMenu({ onOpenConversation }: { onOpenConversation: () => void }) {
   const status = useAssistantStore((s) => s.status);
+  const project = useAssistantStore((s) => s.project);
   const conversations = useAssistantStore((s) => s.conversations);
   const loadConversations = useAssistantStore((s) => s.loadConversations);
   const open = useAssistantStore((s) => s.open);
   const remove = useAssistantStore((s) => s.remove);
   const disconnect = useAssistantStore((s) => s.disconnect);
+  const visibleConversations = project
+    ? conversations.filter((c) => c.context?.project?.id === project.id)
+    : [];
 
   return (
     <DropdownMenu onOpenChange={(isOpen) => isOpen && void loadConversations()}>
@@ -278,12 +300,12 @@ export function PanelMenu({ onOpenConversation }: { onOpenConversation: () => vo
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuLabel className="font-normal text-muted-foreground">Recent conversations</DropdownMenuLabel>
-        {conversations.length === 0 && (
+        {visibleConversations.length === 0 && (
           <DropdownMenuItem disabled className="text-xs">
-            No conversations yet
+            {project ? "No conversations yet" : "Open a project to view conversations"}
           </DropdownMenuItem>
         )}
-        {conversations.slice(0, 15).map((c) => {
+        {visibleConversations.slice(0, 15).map((c) => {
           const itemFocus = focusOf(c);
           const sublabel = itemFocus?.project?.name ?? (itemFocus?.mode === "planner" ? "Plan" : null);
           return (

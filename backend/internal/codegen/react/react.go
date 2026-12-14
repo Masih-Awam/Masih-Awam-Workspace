@@ -1,7 +1,6 @@
 package react
 
 import (
-	"encoding/json"
 	"fmt"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"sort"
@@ -191,6 +190,9 @@ func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 		{Path: "src/shared/types/variables.ts", Content: emitReactVariablesTypesTS(proj)},
 		{Path: "src/shared/services/api.ts", Content: emitReactServicesAPI(proj)},
 	}
+	if hasInteractiveBrowserSteps(proj) {
+		files = append(files, toolchain.File{Path: "playwright.config.ts", Content: emitReactPlaywrightConfig()})
+	}
 
 	var barrelItems []reactBarrelItem
 
@@ -238,20 +240,12 @@ func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 	if strings.TrimSpace(proj.PrototypeCSS) != "" {
 		files = append(files, toolchain.File{Path: "public/prototype.css", Content: proj.PrototypeCSS + "\n"})
 	}
+	if hasMotionScript(proj) {
+		files = append(files, toolchain.File{Path: "public/motion-libs.js", Content: emitReactMotionLibsJS()})
+	}
 	files = append(files, runtimeFiles()...)
 	files = append(files, runtimeTestFile())
 	files = append(files, emitReactVitestTests(proj, screenMeta)...)
-	if len(proj.UIUXImports) > 0 {
-		refBytes, refErr := json.MarshalIndent(map[string]any{
-			"uiuxReferences": proj.UIUXImports,
-		}, "", "  ")
-		if refErr == nil {
-			files = append(files, toolchain.File{
-				Path:    "uiux-reference.json",
-				Content: string(refBytes) + "\n",
-			})
-		}
-	}
 
 	// Deduplicate deterministically
 	seen := make(map[string]int, len(files))
@@ -349,6 +343,51 @@ func emitReactFeatureBarrels(items []reactBarrelItem) []toolchain.File {
 	return files
 }
 
+// defaultLight is what the light palette is when a project says nothing; a custom brand color is one that differs from it.
+var defaultLight = map[string]string{
+	"primary":            "#18181b",
+	"primary-foreground": "#fafafa",
+	"ring":               "#18181b",
+}
+
+// defaultDark is the dark palette of a project that sets no dark colors. success and warning are not here: they keep their
+// light values in dark mode unless the project sets them.
+var defaultDark = map[string]string{
+	"background": "#09090b", "foreground": "#fafafa",
+	"card": "#09090b", "card-foreground": "#fafafa",
+	"popover": "#09090b", "popover-foreground": "#fafafa",
+	"primary": "#fafafa", "primary-foreground": "#18181b",
+	"secondary": "#27272a", "secondary-foreground": "#fafafa",
+	"muted": "#27272a", "muted-foreground": "#a1a1aa",
+	"accent": "#27272a", "accent-foreground": "#fafafa",
+	"destructive": "#7f1d1d", "destructive-foreground": "#fafafa",
+	"border": "#27272a", "input": "#27272a", "ring": "#d4d4d8",
+}
+
+// darkPalette is the dark colors of a project: the neutral dark defaults, with a custom brand primary, its foreground and
+// its ring carried over from the light palette (so dark mode does not turn the brand color back into white), and then
+// whatever the project sets for dark mode itself.
+func darkPalette(tokens *ir.IRDesignTokens, light map[string]string) map[string]string {
+	dark := make(map[string]string, len(defaultDark))
+	for k, v := range defaultDark {
+		dark[k] = v
+	}
+	if tokens == nil {
+		return dark
+	}
+	for k, base := range defaultLight {
+		if v := strings.TrimSpace(tokens.Colors[k]); v != "" && !strings.EqualFold(v, base) {
+			dark[k] = light[k]
+		}
+	}
+	for k, v := range tokens.DarkColors {
+		if strings.TrimSpace(v) != "" {
+			dark[k] = v
+		}
+	}
+	return dark
+}
+
 func emitReactIndexCSS(proj ir.IRProject) string {
 	light := map[string]string{
 		"background":             "#ffffff",
@@ -411,17 +450,17 @@ func emitReactIndexCSS(proj ir.IRProject) string {
 	for _, k := range colorOrder {
 		fmt.Fprintf(&b, "  --%s: %s;\n", k, light[k])
 	}
+	for _, kv := range structuralVariables(proj.DesignTokens) {
+		fmt.Fprintf(&b, "  %s: %s;\n", kv[0], kv[1])
+	}
 	b.WriteString("}\n\n")
 	b.WriteString("[data-theme=\"dark\"], .dark {\n")
-	b.WriteString("  --background: #09090b;\n  --foreground: #fafafa;\n")
-	b.WriteString("  --card: #09090b;\n  --card-foreground: #fafafa;\n")
-	b.WriteString("  --popover: #09090b;\n  --popover-foreground: #fafafa;\n")
-	b.WriteString("  --primary: #fafafa;\n  --primary-foreground: #18181b;\n")
-	b.WriteString("  --secondary: #27272a;\n  --secondary-foreground: #fafafa;\n")
-	b.WriteString("  --muted: #27272a;\n  --muted-foreground: #a1a1aa;\n")
-	b.WriteString("  --accent: #27272a;\n  --accent-foreground: #fafafa;\n")
-	b.WriteString("  --destructive: #7f1d1d;\n  --destructive-foreground: #fafafa;\n")
-	b.WriteString("  --border: #27272a;\n  --input: #27272a;\n  --ring: #d4d4d8;\n")
+	dark := darkPalette(proj.DesignTokens, light)
+	for _, k := range colorOrder {
+		if v, ok := dark[k]; ok {
+			fmt.Fprintf(&b, "  --%s: %s;\n", k, v)
+		}
+	}
 	b.WriteString("}\n\n")
 	b.WriteString("@theme inline {\n")
 	b.WriteString("  --radius-sm: calc(var(--radius) - 4px);\n")
@@ -447,5 +486,8 @@ func emitReactIndexCSS(proj ir.IRProject) string {
 	b.WriteString("  *::-webkit-scrollbar-button {\n    display: none;\n  }\n")
 	b.WriteString("  @supports not selector(::-webkit-scrollbar) {\n    * {\n      scrollbar-width: thin;\n      scrollbar-color: var(--border) transparent;\n    }\n  }\n")
 	b.WriteString("}\n")
+	if css := structuralCSS(proj.DesignTokens); css != "" {
+		b.WriteString("\n" + css)
+	}
 	return b.String()
 }

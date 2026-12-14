@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
@@ -25,18 +25,19 @@ import (
 type codegenArtifact struct {
 	// OK reports whether generation AND verification both succeeded (fail-closed:
 	// unverified sandbox-skipped builds report OK=false; see Verified & VerificationStatus).
-	OK                 bool                   `json:"ok"`
-	Generated          bool                   `json:"generated"`
-	Verified           bool                   `json:"verified"`
-	VerificationStatus string                 `json:"verificationStatus"`
-	Stack              string                 `json:"stack"`
-	Framework          string                 `json:"framework"`
-	Steps              []toolchain.VerifyStep `json:"steps"`
-	Files              []toolchain.File       `json:"files"`
-	Sync               *codegen.SyncReport    `json:"sync,omitempty"`
-	HasZip             bool                   `json:"hasZip"`
-	GeneratedAt        time.Time              `json:"generatedAt"`
-	Message            string                 `json:"message,omitempty"`
+	OK                  bool                   `json:"ok"`
+	Generated           bool                   `json:"generated"`
+	Verified            bool                   `json:"verified"`
+	VerificationStatus  string                 `json:"verificationStatus"`
+	Stack               string                 `json:"stack"`
+	Framework           string                 `json:"framework"`
+	Steps               []toolchain.VerifyStep `json:"steps"`
+	Files               []toolchain.File       `json:"files"`
+	Sync                *codegen.SyncReport    `json:"sync,omitempty"`
+	HasZip              bool                   `json:"hasZip"`
+	GeneratedAt         time.Time              `json:"generatedAt"`
+	Message             string                 `json:"message,omitempty"`
+	VerificationReceipt *VerificationReceipt   `json:"verification_receipt,omitempty"`
 }
 
 func (s *server) listToolchains(c *fiber.Ctx) error {
@@ -48,20 +49,6 @@ func (s *server) listToolchains(c *fiber.Ctx) error {
 		return sandboxProblem(c, err)
 	}
 	return c.JSON(items)
-}
-
-func (s *server) toolchainReadiness(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
-		return err
-	}
-	status, err := s.opt.Sandbox.Readiness(c.UserContext())
-	if err != nil {
-		return sandboxProblem(c, err)
-	}
-	if !status.Ready {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(status)
-	}
-	return c.JSON(status)
 }
 
 func (s *server) installToolchain(c *fiber.Ctx) error {
@@ -91,38 +78,33 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 		return err
 	}
 	if s.opt.Projects == nil {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "projects_not_configured"})
+		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	projectID := c.Params("project")
 	if !domain.ValidProjectID(projectID) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_project"})
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
 	}
 	proj, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID)
 	if errors.Is(err, domain.ErrNotFound) {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Project not found.")
 	}
 	if err != nil {
 		return err
 	}
 	isNodeBackend := proj.Kind == "backend" && proj.StackID == "nodejs"
 	isReactFrontend := proj.Kind == "frontend" && proj.StackID == "react"
-	isUIUX := proj.Kind == "uiux" && proj.StackID == "html"
-	if !isNodeBackend && !isReactFrontend && !isUIUX {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error":   "unsupported_stack",
-			"message": "Code generation currently supports Backend Node.js, Frontend React, and UI/UX HTML projects.",
-		})
+	if !isNodeBackend && !isReactFrontend {
+		msg := "Code generation currently supports Backend Node.js and Frontend React projects."
+		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "unsupported_stack", msg, map[string]any{"message": msg})
 	}
 
 	ir, err := codegen.ParseProjectJSON(proj.ID, proj.Data)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_model", "message": err.Error()})
+		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "invalid_model", err.Error(), map[string]any{"message": err.Error()})
 	}
 	if len(ir.Workflows) > 0 && !ir.RedisEnabled {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error":   "redis_required",
-			"message": "Workflows require Redis for durable queues and SLA timers. Enable Redis in Project Settings.",
-		})
+		msg := "Workflows require Redis for durable queues and SLA timers. Enable Redis in Project Settings."
+		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "redis_required", msg, map[string]any{"message": msg})
 	}
 
 	appendAppliedMigrations := func(journals []domain.MigrationJournal, sourceProj *domain.Project) {
@@ -197,9 +179,6 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 	var files []toolchain.File
 	verifyStack := "nodejs"
 	switch {
-	case isUIUX:
-		verifyStack = "html"
-		files, err = codegen.GenerateUIUX(ir)
 	case isReactFrontend:
 		verifyStack = "react"
 		if ir.DesignSystemID != "" {
@@ -234,7 +213,8 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 		files, err = codegen.GenerateNodeJS(ir)
 	}
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "codegen_failed", "message": err.Error()})
+		slog.Error("codegen failed", append([]any{"path", c.Path(), "method", c.Method(), "project_id", projectID, "err", err}, traceLogFields(c)...)...)
+		return writeProblem(c, fiber.StatusInternalServerError, "codegen_failed", "Code generation failed.")
 	}
 	genStep := toolchain.VerifyStep{
 		Name:       "Generate IR & Code",
@@ -245,34 +225,16 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 
 	var verifyRes toolchain.VerifyResult
 	verificationStatus := "failed"
-	if isUIUX {
-		htmlCount, htmlErr := validateUIUXHTMLFiles(files)
-		if htmlErr != nil {
-			verifyRes = toolchain.VerifyResult{
-				OK:      false,
-				Files:   files,
-				Steps:   []toolchain.VerifyStep{{Name: "Validate Standalone HTML (Static)", OK: false, DurationMs: 1, Output: htmlErr.Error()}},
-				Message: "UI/UX static HTML validation failed: " + htmlErr.Error(),
-			}
-			verificationStatus = "failed"
-		} else {
-			verifyRes = toolchain.VerifyResult{
-				OK:      true,
-				Files:   files,
-				Steps:   []toolchain.VerifyStep{{Name: "Validate Standalone HTML (Static)", OK: true, DurationMs: 1, Output: fmt.Sprintf("Static HTML5 structural check passed (%d HTML file(s)); browser runtime not executed.", htmlCount)}},
-				Message: "Standalone UI/UX HTML prototype generated (static validation only; browser runtime not verified).",
-			}
-			verificationStatus = "static_only"
-		}
-	} else {
+	{
 		var verifyErr error
-		verifyRes, verifyErr = s.opt.Sandbox.VerifyToolchain(c.UserContext(), verifyStack, files)
+		var routes []string
+		if isReactFrontend {
+			routes = screenRoutes(ir)
+		}
+		verifyRes, verifyErr = s.opt.Sandbox.VerifyToolchain(c.UserContext(), verifyStack, files, routes)
 		if errors.Is(verifyErr, sandbox.ErrToolchainNotInstalled) {
-			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-				"error":   "toolchain_not_installed",
-				"stack":   "nodejs",
-				"message": "Node.js toolchain is not installed in the sandbox. Click Install Node.js to format, lint, typecheck, and run unit tests.",
-			})
+			msg := "Node.js toolchain is not installed in the sandbox. Click Install Node.js to format, lint, typecheck, and run unit tests."
+			return writeProblemWithExtensions(c, fiber.StatusConflict, "toolchain_not_installed", msg, map[string]any{"stack": "nodejs", "message": msg})
 		}
 		if errors.Is(verifyErr, sandbox.ErrNotConfigured) {
 			// Fail-closed verification state: code was generated, but sandbox verification
@@ -298,7 +260,8 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 
 	zipBytes, err := codegen.BuildZIP(finalFiles)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "zip_failed", "message": err.Error()})
+		slog.Error("codegen zip failed", append([]any{"path", c.Path(), "method", c.Method(), "project_id", projectID, "err", err}, traceLogFields(c)...)...)
+		return writeProblem(c, fiber.StatusInternalServerError, "zip_failed", "Failed to package generated code archive.")
 	}
 
 	var syncReport *codegen.SyncReport
@@ -323,6 +286,81 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 		Message:            verifyRes.Message,
 	}
 
+	{
+		var bind struct {
+			ContractRevision int      `json:"contract_revision"`
+			ContractDigest   string   `json:"contract_digest"`
+			BaseRevision     string   `json:"base_revision"`
+			CandidateDigest  string   `json:"candidate_digest"`
+			GenerationRunID  string   `json:"generation_run_id"`
+			RequirementIDs   []string `json:"requirement_ids"`
+		}
+		if len(c.Body()) > 0 {
+			_ = json.Unmarshal(c.Body(), &bind)
+		}
+		accountID := user.ID
+		if s.ai != nil {
+			if link, lErr := s.ai.links.NexusLinkByUser(c.UserContext(), user.ID); lErr == nil && link.Subject != "" {
+				accountID = link.Subject
+			}
+		}
+		appliedRev := proj.ID
+		if snap, sErr := snapshotFor(proj, ""); sErr == nil && snap.Revision != "" {
+			appliedRev = snap.Revision
+		}
+		var compilerDiagnostics, browserErrors, viewports []string
+		testsPassed := verificationStatus == "verified"
+		browserVerified := false
+		for _, step := range verifyRes.Steps {
+			lower := strings.ToLower(step.Name)
+			if !step.OK {
+				if strings.Contains(lower, "playwright") || strings.Contains(lower, "e2e") || strings.Contains(lower, "browser") {
+					browserErrors = append(browserErrors, step.Name+": "+strings.TrimSpace(step.Output))
+				} else {
+					compilerDiagnostics = append(compilerDiagnostics, step.Name+": "+strings.TrimSpace(step.Output))
+				}
+				if strings.Contains(lower, "test") || strings.Contains(lower, "vitest") {
+					testsPassed = false
+				}
+			}
+		}
+		// Browser evidence comes only from the headless render the sandbox actually ran, never from a step name.
+		if b := verifyRes.Browser; b != nil {
+			browserVerified = b.OK && len(b.Viewports) > 0
+			viewports = b.Viewports
+			browserErrors = append(browserErrors, b.Errors...)
+		}
+		var exactCoverage *ExactCoverageEvidence
+		meaningfulAssertions := 0
+		if isReactFrontend {
+			exactCoverage, meaningfulAssertions = measuredExactCoverage(ir, verifyRes)
+		}
+		// Coverage and assertions are what the generated tests measured in the sandbox, never declared counts.
+		receipt := BuildServerVerifiedReceipt(ServerReceiptInput{
+			AccountID:            accountID,
+			ProjectID:            proj.ID,
+			ContractRevision:     bind.ContractRevision,
+			ContractDigest:       bind.ContractDigest,
+			BaseRevision:         bind.BaseRevision,
+			AppliedRevision:      appliedRev,
+			CandidateDigest:      bind.CandidateDigest,
+			GenerationRunID:      bind.GenerationRunID,
+			RunID:                uuid.NewString(),
+			IssuedAt:             time.Now().UTC().Format(time.RFC3339),
+			Verified:             verificationStatus == "verified",
+			ToolchainAvailable:   verificationStatus != "unverified",
+			CompilerDiagnostics:  compilerDiagnostics,
+			TestsPassed:          testsPassed,
+			ExactCoverage:        exactCoverage,
+			MeaningfulAssertions: meaningfulAssertions,
+			BrowserVerified:      browserVerified,
+			BrowserErrors:        browserErrors,
+			Viewports:            viewports,
+			RequirementIDs:       bind.RequirementIDs,
+		})
+		artifact.VerificationReceipt = &receipt
+	}
+
 	if dir, metaPath, zipPath := s.artifactPaths(projectID); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err == nil {
 			if rawMeta, err := json.MarshalIndent(artifact, "", "  "); err == nil {
@@ -342,15 +380,15 @@ func (s *server) getLatestCodegen(c *fiber.Ctx) error {
 	}
 	projectID := c.Params("project")
 	if !domain.ValidProjectID(projectID) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_project"})
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
 	}
 	_, metaPath, _ := s.artifactPaths(projectID)
 	if metaPath == "" {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Codegen artifact not found.")
 	}
 	raw, err := os.ReadFile(metaPath)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Codegen artifact not found.")
 	}
 	c.Set("Content-Type", "application/json")
 	return c.Send(raw)
@@ -362,15 +400,15 @@ func (s *server) downloadCodegen(c *fiber.Ctx) error {
 	}
 	projectID := c.Params("project")
 	if !domain.ValidProjectID(projectID) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_project"})
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
 	}
 	_, _, zipPath := s.artifactPaths(projectID)
 	if zipPath == "" {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Codegen archive not found.")
 	}
 	zipBytes, err := os.ReadFile(zipPath)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		return writeProblem(c, fiber.StatusNotFound, "not_found", "Codegen archive not found.")
 	}
 	c.Set("Content-Type", "application/zip")
 	c.Set("Content-Disposition", `attachment; filename="`+projectID+`-source.zip"`)
@@ -383,30 +421,24 @@ func (s *server) runGeneratedTests(c *fiber.Ctx) error {
 	}
 	projectID := c.Params("project")
 	if !domain.ValidProjectID(projectID) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_project"})
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
 	}
 	dir, _, _ := s.artifactPaths(projectID)
 	if dir == "" {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-			"error":   "code_not_generated",
-			"message": "Generated source code not found. Run 1-Click Publish first before running unit tests.",
-		})
+		msg := "Generated source code not found. Run 1-Click Publish first before running unit tests."
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "code_not_generated", msg, map[string]any{"message": msg})
 	}
 	manifestPath := filepath.Join(dir, "manifest.json")
 	sourceDir := filepath.Join(dir, "source")
 	rawManifest, err := os.ReadFile(manifestPath)
 	if err != nil {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-			"error":   "code_not_generated",
-			"message": "Generated source code not found. Run 1-Click Publish first before running unit tests.",
-		})
+		msg := "Generated source code not found. Run 1-Click Publish first before running unit tests."
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "code_not_generated", msg, map[string]any{"message": msg})
 	}
 	var manifest codegen.SyncManifest
 	if err := json.Unmarshal(rawManifest, &manifest); err != nil || len(manifest.Files) == 0 {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-			"error":   "code_not_generated",
-			"message": "Generated source code not found. Run 1-Click Publish first before running unit tests.",
-		})
+		msg := "Generated source code not found. Run 1-Click Publish first before running unit tests."
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "code_not_generated", msg, map[string]any{"message": msg})
 	}
 
 	files := make([]toolchain.File, 0, len(manifest.Files))
@@ -414,10 +446,8 @@ func (s *server) runGeneratedTests(c *fiber.Ctx) error {
 		diskPath := filepath.Join(sourceDir, filepath.FromSlash(entry.Path))
 		contentBytes, readErr := os.ReadFile(diskPath)
 		if readErr != nil {
-			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-				"error":   "code_not_generated",
-				"message": "Generated source files are incomplete on disk. Run 1-Click Publish to regenerate.",
-			})
+			msg := "Generated source files are incomplete on disk. Run 1-Click Publish to regenerate."
+			return writeProblemWithExtensions(c, fiber.StatusConflict, "code_not_generated", msg, map[string]any{"message": msg})
 		}
 		file := toolchain.File{Path: entry.Path, Content: string(contentBytes)}
 		if !utf8.Valid(contentBytes) {
@@ -463,50 +493,17 @@ func (s *server) runGeneratedTests(c *fiber.Ctx) error {
 
 	res, runErr := s.opt.Sandbox.RunToolchainTests(c.UserContext(), testStack, files, nameRegex)
 	if errors.Is(runErr, sandbox.ErrToolchainNotInstalled) {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-			"error":   "toolchain_not_installed",
-			"stack":   "nodejs",
-			"message": "Node.js toolchain is not installed in the sandbox. Run 1-Click Publish to install it.",
-		})
+		msg := "Node.js toolchain is not installed in the sandbox. Run 1-Click Publish to install it."
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "toolchain_not_installed", msg, map[string]any{"stack": "nodejs", "message": msg})
 	}
 	if errors.Is(runErr, sandbox.ErrNotConfigured) {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
-			"error":   "sandbox_not_configured",
-			"message": "Sandbox test runner is not configured.",
-		})
+		msg := "Sandbox test runner is not configured."
+		return writeProblemWithExtensions(c, fiber.StatusServiceUnavailable, "sandbox_not_configured", msg, map[string]any{"message": msg})
 	}
 	if runErr != nil {
 		return sandboxProblem(c, runErr)
 	}
 	return c.JSON(res)
-}
-
-func validateUIUXHTMLFiles(files []toolchain.File) (int, error) {
-	htmlCount := 0
-	for _, f := range files {
-		if !strings.HasSuffix(strings.ToLower(f.Path), ".html") {
-			continue
-		}
-		htmlCount++
-		lower := strings.ToLower(f.Content)
-		if strings.TrimSpace(f.Content) == "" {
-			return 0, fmt.Errorf("empty HTML file %q", f.Path)
-		}
-		for _, required := range []string{"<html", "<head", "<body", "</body>", "</html>"} {
-			if !strings.Contains(lower, required) {
-				return 0, fmt.Errorf("HTML file %q missing required tag %q", f.Path, required)
-			}
-		}
-		bodyStart := strings.Index(lower, "<body")
-		bodyEnd := strings.Index(lower, "</body>")
-		if bodyStart < 0 || bodyEnd <= bodyStart || strings.TrimSpace(f.Content[bodyStart:bodyEnd]) == "" {
-			return 0, fmt.Errorf("HTML file %q has empty or malformed <body>", f.Path)
-		}
-	}
-	if htmlCount == 0 {
-		return 0, errors.New("no HTML files generated for UI/UX project")
-	}
-	return htmlCount, nil
 }
 
 func regexpQuoteMeta(s string) string {

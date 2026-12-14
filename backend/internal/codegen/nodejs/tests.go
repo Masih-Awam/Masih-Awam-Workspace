@@ -20,7 +20,7 @@ func emitVitestTests(proj ir.IRProject) []toolchain.File {
 	// 1b. Infra layer: RFC 9457, W3C Trace Context, ISO 8601, OWASP headers
 	files = append(files, toolchain.File{
 		Path:    "tests/infra/infra.test.ts",
-		Content: emitInfraTestFile(),
+		Content: emitInfraTestFile(proj),
 	})
 
 	// 2. Compute targets covered by Studio TestSuites so auto-tests don't duplicate them
@@ -176,7 +176,25 @@ describe("Data :: Migration Journal", () => {
 `, migImport, dbImport)
 }
 
-func emitInfraTestFile() string {
+func projectUsesBearerAuth(proj ir.IRProject) bool {
+	for _, h := range proj.Handlers {
+		if h.AuthActionID == "" {
+			continue
+		}
+		for _, op := range h.Ops {
+			if !op.AllowAnonymous {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func emitInfraTestFile(proj ir.IRProject) string {
+	securityAssertion := "expect(components.securitySchemes).toBeUndefined();"
+	if projectUsesBearerAuth(proj) {
+		securityAssertion = "expect(components.securitySchemes.bearerAuth).toBeDefined();"
+	}
 	return ir.GeneratedHeader + `import { describe, expect, it } from "vitest";
 import {
   BadGatewayError,
@@ -369,7 +387,7 @@ describe("Infra :: RFC 9457, W3C Trace Context, ISO 8601, OWASP", () => {
     expect(OPENAPI_SPEC.openapi).toBe("3.1.0");
     const components = OPENAPI_SPEC.components as Record<string, Record<string, unknown>>;
     expect(components.schemas.ProblemDetails).toBeDefined();
-    expect(components.securitySchemes.bearerAuth).toBeDefined();
+    ` + securityAssertion + `
     const paths = OPENAPI_SPEC.paths as Record<string, unknown>;
     expect(paths["/healthz"]).toBeDefined();
     const html = renderScalarDocsHtml("Demo API");

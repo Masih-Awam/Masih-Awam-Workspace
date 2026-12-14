@@ -1,12 +1,21 @@
+import type { AssistantContinuation } from "@/domain/assistant-continuation";
+import { ledgerActions } from "./assistant-ledger-actions";
+import { projectSyncActions, subscribeProjectDeletions } from "./assistant-project-sync";
+import { diagnosticsFollowUp } from "./assistant-diagnostic-gate";
+import { flushPendingStages, flushStages, noteStage } from "./assistant-trace-events";
+import { authorizeNextGroup, beginOperation, takeCheckpoint, terminalAllowsApply } from "./assistant-terminal";
 import { create } from "zustand";
 import * as api from "@/adapters/assistant-api";
+import { runPlanBuild } from "./assistant-plan-build";
+import type { BuildRequest } from "@/domain/plan-build";
+import * as documentsApi from "@/adapters/documents-api";
+import { groupByMessage } from "@/domain/documents";
 import {
   IMAGE_GENERATOR_UNAVAILABLE,
   parseModelErrors,
   parsePersistedError,
   parseQuestions,
   parseScreens,
-  parseShell,
   type AssistantAction,
   type AssistantEvent,
   type AssistantMessage,
@@ -14,12 +23,16 @@ import {
   type Spec,
 } from "@/domain/assistant";
 import { useProjectsStore } from "@/store/projects-store";
+import { restoreLedgerState } from "./assistant-candidate";
+import { documentSink } from "./assistant-documents";
+import { approvedActionsOf, approvedRoutesOf, candidateScopeOf, captureGenerationBase } from "./assistant-scope";
+import { collectReferenceProjectIds, createOperationTrace, formatCausalError } from "./assistant-trace";
 import {
   applyGeneratedScreens,
   collectCodegenIssues,
   collectProjectIssues,
-  collectTestAndCoverageIssues,
-  commitApprovedCandidate,
+  collectTestStructureIssues,
+  buildVerificationOf, commitApprovedCandidate,
   controller,
   createDeltaBatcher,
   message,
@@ -39,15 +52,23 @@ import {
 
 export type { SelectedProject };
 
-const MAX_VALIDATION_FIX_ROUNDS = 5;
-
 export const useAssistantStore = create<AssistantState>()((set, get) => {
+  /** Keeps what the assistant delivers in a turn (the research before a plan) in the person's own library. */
+  const newDocumentSink = () =>
+    documentSink({
+      getConversationId: () => get().activeId,
+      getProjectId: () => get().project?.id,
+      remember: (messageId, documents) => set((s) => ({ documentsByMessage: { ...s.documentsByMessage, [messageId]: documents } })),
+      fail: (error) => set({ error }),
+    });
+
   /** A link Masih Awam no longer accepts sends the person back to "Connect". */
   const handle = (err: unknown) => {
     if (err instanceof api.AssistantError && err.code === "assistant_not_connected") {
       set((s) => ({ status: s.status ? { ...s.status, connected: false } : s.status, error: null }));
     } else {
-      set({ error: message(err) });
+      const traceId = err instanceof api.AssistantError ? err.traceId : undefined;
+      set({ error: traceId ? `${message(err)} [Trace: ${traceId}]` : message(err) });
     }
   };
 
@@ -64,6 +85,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     activitySteps: [],
     thinking: "",
     sending: false,
+    approvalStatus: "idle",
     error: null,
     imageIssue: null,
     spec: null,
@@ -71,7 +93,26 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     composerDraft: null,
     composerInput: "",
     lastFailedInput: null,
+    blockedIssues: [],
+    candidateStale: false,
     pendingApproval: null,
+    documentsByMessage: {},
+
+    loadDocuments: async (conversationId) => {
+      try {
+        const grouped = groupByMessage(await documentsApi.listDocuments({ conversation: conversationId }));
+        // A conversation that was opened on while this was loading is not the one these belong to; messages are keyed by
+        // id, so merging is harmless either way.
+        set((s) => ({ documentsByMessage: { ...s.documentsByMessage, ...grouped } }));
+      } catch {
+        // The chat works without them; the library page still lists everything.
+      }
+    },
+
+    planBuild: null,
+    screenBase: null,
+    buildPlan: (documentId) => runPlanBuild(get, set, documentId),
+    dismissPlanBuild: () => set({ planBuild: null }),
 
     approvePendingModel: async () => {
       const pending = get().pendingApproval;
@@ -119,9 +160,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       try {
         const list = await api.fetchConversations();
         set({ conversations: list, error: null });
-        if (get().activeId === null && list.length > 0) {
+        const boundProjectId = get().project?.id;
+        if (get().activeId === null && boundProjectId && list.length > 0) {
           const savedId = readActiveConversationId();
-          const target = list.find((c) => c.running) ?? (savedId ? list.find((c) => c.id === savedId) : undefined);
+          const matching = list.filter((c) => c.context?.project?.id === boundProjectId);
+          const target = matching.find((c) => c.running) ?? (savedId ? matching.find((c) => c.id === savedId) : undefined);
           if (target) await get().open(target);
         }
       } catch (err) {
@@ -150,6 +193,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         activitySteps: [],
         thinking: "",
         sending: false,
+        approvalStatus: "idle",
         error: null,
         imageIssue: null,
         spec: null,
@@ -163,6 +207,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           }),
         ]);
         if (get().activeId !== id) return;
+        void get().loadDocuments(id);
         const hasPendingDraft = !!spec && spec.phase !== "done" && spec[spec.phase].trim() !== "";
         const nextMode: ComposerMode = !spec
           ? mode
@@ -179,6 +224,12 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           mode: nextMode,
           ...(persistedErr?.code === IMAGE_GENERATOR_UNAVAILABLE ? { imageIssue: persistedErr.detail } : {}),
         });
+        if (!running && project) {
+          const ledger = await restoreLedgerState(project.id);
+          if (get().activeId === id && (ledger.blockedIssues.length > 0 || ledger.candidateStale)) {
+            set({ ...ledger, error: ledger.candidateStale ? "A retained candidate is stale; discard it explicitly to continue." : `A retained candidate is not saved: ${ledger.blockedIssues[0]}` });
+          }
+        }
         if (running) {
           const resumeCtrl = new AbortController();
           setController(resumeCtrl);
@@ -188,6 +239,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           let resumedDoneMessage: AssistantMessage | null = null;
           let resumedDoneSpec: Spec | undefined;
           let resumedShouldHold = false;
+          const resumedDocuments = newDocumentSink();
           const resumeBatcher = createDeltaBatcher((chunk) => {
             set((s) => {
               const nextDraft = (s.draft ?? "") + chunk;
@@ -201,7 +253,6 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           });
           try {
             let resumedScreens: ReturnType<typeof parseScreens> = [];
-            let resumedShell: string | null = null;
             await api.attachConversationStream(
               id,
               (event: AssistantEvent) => {
@@ -219,18 +270,21 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   }));
                 } else if (event.type === "delta") {
                   resumeBatcher.push(event.text);
+                } else if (event.type === "document") {
+                  resumedDocuments.add(event);
                 } else if (event.type === "done") {
                   resumeBatcher.flushNow();
-                  const generated = event.message ? parseScreens(event.message.content) : [];
-                  const shell = event.message ? parseShell(event.message.content) : null;
+                  void resumedDocuments.save(event.message?.id);
+                  const mayApply = terminalAllowsApply(event);
+                  const generated = event.message && mayApply ? parseScreens(event.message.content) : [];
+                  if (!mayApply) set({ error: event.failure ? formatCausalError(event.failure, event.failure.message, event.traceId) : `The operation ended as "${event.outcome ?? "unknown"}", so nothing was applied.` });
                   resumedScreens = generated;
-                  resumedShell = shell;
-                  const holdForVerify = Boolean((generated.length > 0 || shell) && get().project);
+                  const holdForVerify = Boolean(generated.length > 0 && get().project);
                   if (holdForVerify) {
                     resumedShouldHold = true;
                     resumedDoneMessage = event.message;
                     resumedDoneSpec = event.spec;
-                    pendingResumeApply = applyGeneratedScreens(generated, get().project, shell);
+                    pendingResumeApply = applyGeneratedScreens(generated, get().project, null, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
                   }
                   set((s) => ({
                     messages:
@@ -244,11 +298,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   }));
                 } else if (event.type === "error") {
                   resumeBatcher.flushNow();
-                  set(
-                  event.code === IMAGE_GENERATOR_UNAVAILABLE
-                    ? { imageIssue: event.detail, error: null, activity: null }
-                    : { error: event.detail, activity: null },
-                );
+                  set(event.code === IMAGE_GENERATOR_UNAVAILABLE ? { imageIssue: event.detail, error: null, activity: null } : { error: event.detail, activity: null });
                 }
               },
               resumeCtrl.signal,
@@ -266,7 +316,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             };
             if (applied.requiresApproval && applied.candidateHash && get().project) {
               commitResumedDone();
-              set({ pendingApproval: toPendingApproval(resumedScreens, get().project!, resumedShell, applied), error: null });
+              set({ pendingApproval: toPendingApproval(resumedScreens, get().project!, null, applied), error: null });
+            } else if (applied.repairable && applied.problems?.length) {
+              commitResumedDone();
+              resumedValidationIssues = applied.problems;
             } else if (applied.error) {
               commitResumedDone();
               set({ error: `Failed to save screens to project: ${applied.error}` });
@@ -277,14 +330,14 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                   activity: "Running unit tests & 100% coverage check...",
                   activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check..."),
                 }));
-                resumedValidationIssues = await collectTestAndCoverageIssues(applied.projectId);
+                resumedValidationIssues = collectTestStructureIssues(applied.projectId, approvedRoutesOf(get().spec), approvedActionsOf(get().spec));
               }
               if (resumedValidationIssues.length === 0 && !userStopped) {
                 set((s) => ({
                   activity: "Running linter & build verification...",
                   activitySteps: pushActivityStep(s.activitySteps, "Running linter & build verification..."),
                 }));
-                resumedValidationIssues = await collectCodegenIssues(applied.projectId);
+                resumedValidationIssues = await collectCodegenIssues(applied.projectId, buildVerificationOf(get, set));
               }
               if (resumedValidationIssues.length === 0) {
                 commitResumedDone();
@@ -301,35 +354,11 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
             set({ sending: false, draft: null, activity: null });
           }
           if (!userStopped && resumedValidationIssues.length > 0) {
-            void get().send("", "fix_validation", resumedValidationIssues);
-          }
-        } else if (project) {
-          // If the background run completed while away, ensure any unapplied screens and shell are synced to the project.
-          const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
-          const generated = latestAssistant ? parseScreens(latestAssistant.content) : [];
-          const shell = latestAssistant ? parseShell(latestAssistant.content) : null;
-          if (generated.length > 0 || shell) {
-            const pStore = useProjectsStore.getState();
-            if (pStore.projects.length === 0) await pStore.load();
-            const bound = useProjectsStore.getState().projects.find((p) => p.id === project.id);
-            if (bound?.kind === "uiux") {
-              const existingRoutes = new Set(
-                bound.elements
-                  .filter((e) => e.kind === "screen")
-                  .map((e) => (e.route ?? "").toLowerCase()),
-              );
-              const missing =
-                generated.some((g) => !existingRoutes.has(g.route.toLowerCase())) ||
-                Boolean(shell && !bound.uiuxShell?.trim());
-              if (missing) {
-                const applied = await applyGeneratedScreens(generated, project, shell);
-                if (applied.requiresApproval && applied.candidateHash) {
-                  set({ pendingApproval: toPendingApproval(generated, project, shell, applied), error: null });
-                } else if (applied.error) {
-                  set({ error: `Failed to save screens to project: ${applied.error}` });
-                }
-              }
-            }
+            // Fail closed: surface the first causal diagnostic and wait for an explicit, user-authorized fix.
+            set({
+              blockedIssues: resumedValidationIssues,
+              error: `Verification blocked: ${resumedValidationIssues.length} issue(s). First issue: ${resumedValidationIssues[0]}`,
+            });
           }
         }
       } catch (err) {
@@ -352,64 +381,47 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         activitySteps: [],
         thinking: "",
         sending: false,
+        approvalStatus: "idle",
         error: null,
         imageIssue: null,
         spec: null,
         composerInput: "",
         lastFailedInput: null,
+        blockedIssues: [],
+        candidateStale: false,
       });
     },
 
     setMode: (mode) => set({ mode }),
 
-    setProject: (project) => {
-      if (get().activeId !== null && get().project !== null) return;
-      saveActiveProject(project);
-      set((s) => ({
-        project,
-        referenceProjects: project ? s.referenceProjects.filter((r) => r.id !== project.id) : s.referenceProjects,
-      }));
-    },
-
-    toggleReferenceProject: (ref) => {
-      const boundId = get().project?.id;
-      if (boundId && ref.id === boundId) return;
-      set((s) => {
-        const exists = s.referenceProjects.some((r) => r.id === ref.id);
-        return {
-          referenceProjects: exists
-            ? s.referenceProjects.filter((r) => r.id !== ref.id)
-            : [...s.referenceProjects, ref].slice(0, 5),
-        };
-      });
-    },
-
-    send: async (content, action, validationIssues, attachments) => {
+    send: async (content, action, validationIssues, attachments, build) => {
       const initialText = content.trim();
       const wireAttachments = attachments?.map(({ name, mimeType, data }) => ({ name, mimeType, data })) ?? [];
-      if ((!initialText && !action && wireAttachments.length === 0) || get().sending) return;
+      if ((!initialText && !action && !build && wireAttachments.length === 0) || get().sending) return;
       if (!get().project) {
         set({ error: "Select a project before sending a message." });
         return;
       }
       setUserStopped(false);
-      set({ sending: true, error: null, imageIssue: null, lastFailedInput: null });
+      beginOperation(); let nextGroup = false; let needsDiagnostics = false;
+      set({ sending: true, error: null, imageIssue: null, lastFailedInput: null, blockedIssues: [] });
+      const opTrace = createOperationTrace(); await captureGenerationBase(get().project?.id ?? ""); void flushPendingStages();
 
       const runTurn = async (
         payload: {
           content?: string;
           action?: AssistantAction;
           validationIssues?: string[];
+          build?: BuildRequest;
+          diagnosticsChecked?: boolean;
           attachments?: { name: string; mimeType: string; data: string }[];
         },
-        fixCount: number,
-        previousIssueSignature?: string,
       ): Promise<void> => {
         const activeCtrl = new AbortController();
         setController(activeCtrl);
         const initialActivity =
           payload.action === "fix_validation"
-            ? `Fixing diagnostics (attempt ${fixCount}/${MAX_VALIDATION_FIX_ROUNDS})...`
+            ? "Applying explicit fix to the failed group..."
             : get().mode === "planner"
               ? "Researching & thinking..."
               : "Thinking...";
@@ -418,6 +430,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         let finalContent = "";
         let doneMessage: AssistantMessage | null = null;
         let doneSpec: Spec | undefined;
+        let doneTraceId = opTrace.traceId; let doneContinuation: AssistantContinuation | undefined;
+        let doneOutcome: string | undefined;
+        let doneFailure: ReturnType<typeof formatCausalError> | null = null;
+        let doneFailureRaw = null as NonNullable<Extract<AssistantEvent, { type: "done" }>["failure"]> | null;
         let appliedAny = false;
         let streamErrored = false;
         let receivedStart = false;
@@ -437,62 +453,29 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           const { activeId, mode, project, referenceProjects } = get();
           const allProjects = useProjectsStore.getState().projects;
           const boundProject = project ? allProjects.find((p) => p.id === project.id) : undefined;
-          const linkedIds = boundProject
-            ? [
-                ...(boundProject.uiuxImports ?? []).map((i) => i.projectId),
-                ...(boundProject.serviceImports ?? []).map((i) => i.projectId),
-                ...(boundProject.imports ?? []).map((i) => i.projectId),
-              ]
-            : [];
-          const reverseLinkedIds = boundProject
-            ? allProjects
-                .filter(
-                  (p) =>
-                    p.id !== boundProject.id &&
-                    [...(p.uiuxImports ?? []), ...(p.serviceImports ?? []), ...(p.imports ?? [])].some(
-                      (i) => i.projectId === boundProject.id,
-                    ),
-                )
-                .map((p) => p.id)
-            : [];
-          const boundTokens = new Set(
-            (boundProject?.name ?? "")
-              .toLowerCase()
-              .split(/[^a-z0-9]+/)
-              .filter((t) => t.length >= 3),
+          const refIds = collectReferenceProjectIds(
+            boundProject,
+            allProjects,
+            referenceProjects.map((r) => r.id),
+            project?.id,
           );
-          const siblingIds = boundProject
-            ? [...allProjects]
-                .filter((p) => p.id !== boundProject.id)
-                .sort((a, b) => {
-                  const score = (name: string) =>
-                    name
-                      .toLowerCase()
-                      .split(/[^a-z0-9]+/)
-                      .filter((t) => boundTokens.has(t)).length;
-                  return score(b.name) - score(a.name);
-                })
-                .map((p) => p.id)
-            : [];
-          const refIds = [
-            ...new Set([...referenceProjects.map((r) => r.id), ...linkedIds, ...reverseLinkedIds, ...siblingIds]),
-          ]
-            .filter((id) => id && id !== project?.id)
-            .slice(0, 5);
           const liveIssues = (payload.validationIssues ?? (boundProject ? collectProjectIssues(boundProject.id) : []))
             .map((s) => s.trim().slice(0, 1800))
             .filter(Boolean)
             .slice(0, 30);
           let lastGeneratedScreens: ReturnType<typeof parseScreens> = [];
-          let lastGeneratedShell: string | null = null;
+          const sentDocuments = newDocumentSink();
           await api.sendMessage(
             {
               ...(payload.content ? { content: payload.content } : {}),
               ...(payload.action ? { action: payload.action } : {}),
               ...(liveIssues.length > 0 ? { validation_issues: liveIssues } : {}),
+              ...(payload.diagnosticsChecked ? { diagnostics_checked: true } : {}),
+              ...(payload.action === "approve_handoff" ? (() => { const c = takeCheckpoint(); return c ? { continuation_checkpoint: c } : {}; })() : {}),
               ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
               ...(activeId ? { conversation_id: activeId } : {}),
-              mode,
+              ...(payload.build ? { build: payload.build } : {}),
+              ...(payload.action !== "fix_validation" && payload.action !== "approve_handoff" && !payload.build ? { mode } : {}),
               ...(project ? { project_id: project.id } : {}),
               ...(refIds.length > 0 ? { reference_project_ids: refIds } : {}),
             },
@@ -503,6 +486,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 set((s) => ({
                   activeId: event.conversation.id,
                   lastFailedInput: null,
+                  ...(payload.action === "approve_handoff" ? { approvalStatus: "building" as const } : {}),
                   messages: [...s.messages, event.message],
                   conversations: [event.conversation, ...s.conversations.filter((c) => c.id !== event.conversation.id)],
                 }));
@@ -515,17 +499,25 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                 set((s) => ({ thinking: s.thinking + event.text, activity: s.activity ?? "Thinking..." }));
               } else if (event.type === "delta") {
                 deltaBatcher.push(event.text);
+              } else if (event.type === "document") {
+                sentDocuments.add(event);
               } else if (event.type === "done") {
                 deltaBatcher.flushNow();
+                void sentDocuments.save(event.message?.id);
                 finalContent = event.message?.content ?? "";
                 doneMessage = event.message;
                 doneSpec = event.spec;
-                const generated = event.message ? parseScreens(finalContent) : [];
-                const shell = event.message ? parseShell(finalContent) : null;
+                doneTraceId = event.traceId ?? opTrace.traceId;
+                doneOutcome = event.outcome;
+                if (event.outcome === "diagnostics_needed") needsDiagnostics = true;
+                doneFailureRaw = event.failure ?? null;
+                doneContinuation = event.continuation;
+                doneFailure = doneFailureRaw ? formatCausalError(doneFailureRaw, doneFailureRaw.message, doneTraceId) : null;
+                const mayApply = terminalAllowsApply(event);
+                const generated = event.message && mayApply ? parseScreens(finalContent) : [];
                 lastGeneratedScreens = generated;
-                lastGeneratedShell = shell;
                 const modelErrors = event.message ? parseModelErrors(finalContent) : [];
-                const hasGenerated = generated.length > 0 || shell !== null;
+                const hasGenerated = generated.length > 0;
                 const hasQuestionsOnly =
                   !hasGenerated && modelErrors.length === 0 && Boolean(event.message && parseQuestions(finalContent).length > 0);
                 if (hasGenerated) {
@@ -533,7 +525,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
                     set({ error: "Select or create a project first so the assistant can save changes." });
                   } else {
                     appliedAny = true;
-                    pendingApply = applyGeneratedScreens(generated, get().project, shell);
+                    pendingApply = applyGeneratedScreens(generated, get().project, null, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id), ...(payload.build ? { mergeMotion: true } : {}) });
                   }
                 }
                 const shouldHoldForVerify =
@@ -549,16 +541,24 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
               } else {
                 streamErrored = true;
                 deltaBatcher.flushNow();
+                const errMsg = formatCausalError(event.failure, event.detail, event.traceId ?? opTrace.traceId);
                 set(
                   event.code === IMAGE_GENERATOR_UNAVAILABLE
                     ? { imageIssue: event.detail, error: null, activity: null }
-                    : { error: event.detail, activity: null },
+                    : {
+                        error: errMsg,
+                        activity: null,
+                        ...(payload.action === "approve_handoff" ? { approvalStatus: "handoff_failed" as const } : {}),
+                      },
                 );
               }
             },
             activeCtrl.signal,
+            opTrace.nextHeaders(),
           );
           const applied = await pendingApply;
+          noteStage(doneTraceId, { stage: "terminal", status: doneFailureRaw ? "error" : "ok", ...(doneFailureRaw ? { code: doneFailureRaw.code } : {}), detail: doneOutcome ?? "unknown" });
+          if (appliedAny) noteStage(doneTraceId, { stage: "apply", status: applied.error ? "error" : "ok", ...(applied.error ? { detail: applied.error } : {}) });
           const commitDoneMessage = () => {
             if (!doneMessage && !doneSpec) return;
             set((s) => ({
@@ -571,61 +571,61 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           };
           if (applied.requiresApproval && applied.candidateHash && get().project) {
             commitDoneMessage();
-            set({ pendingApproval: toPendingApproval(lastGeneratedScreens, get().project!, lastGeneratedShell, applied), error: null });
+            set({ pendingApproval: toPendingApproval(lastGeneratedScreens, get().project!, null, applied), error: null });
             return;
           }
-          if (applied.error) {
+          if (applied.error && !applied.repairable) {
             commitDoneMessage();
-            set({ error: `Failed to save screens to project: ${applied.error}` });
+            set({ error: `Failed to save screens to project: ${applied.error}`, candidateStale: applied.staleCandidate === true });
             return;
           }
 
+          if (doneFailure && (doneOutcome === "blocked" || doneFailureRaw?.retryable === false || !appliedAny)) {
+            commitDoneMessage();
+            set({ error: doneFailure });
+            return;
+          }
           const modelErrors = doneMessage ? parseModelErrors(finalContent) : [];
           const hasQuestionsOnly =
-            !appliedAny && modelErrors.length === 0 && Boolean(doneMessage && parseQuestions(finalContent).length > 0);
+            !appliedAny && !applied.repairable && modelErrors.length === 0 && Boolean(doneMessage && parseQuestions(finalContent).length > 0);
           const shouldVerify =
             !hasQuestionsOnly &&
             !streamErrored &&
             !userStopped &&
-            (Boolean(applied.projectId) || modelErrors.length > 0 || payload.action === "fix_validation");
+            (Boolean(applied.projectId) || Boolean(applied.repairable && applied.problems?.length) || modelErrors.length > 0 || payload.action === "fix_validation");
           if (shouldVerify) {
             const verifyProjectId = applied.projectId ?? get().project?.id ?? null;
-            const projectIssues = verifyProjectId ? collectProjectIssues(verifyProjectId, applied.problems ?? []) : [];
-            const issues = [...modelErrors, ...projectIssues];
-            if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
-              set((s) => ({
-                activity: "Running unit tests & 100% coverage check...",
-                activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check..."),
-              }));
-              const testIssues = await collectTestAndCoverageIssues(verifyProjectId);
+            const projectIssues = applied.projectId && verifyProjectId
+              ? collectProjectIssues(verifyProjectId, applied.problems ?? [])
+              : (applied.problems?.length ? applied.problems : (payload.validationIssues ?? []));
+            const noOpFix = payload.action === "fix_validation" && !appliedAny && !applied.repairable && !applied.error && modelErrors.length === 0 && !doneFailure;
+            const issues = [...modelErrors, ...projectIssues, ...(noOpFix ? [`[error] Explicit fix produced no model changes to apply. [Trace: ${doneTraceId}]`] : [])];
+            const verifiable = modelErrors.length === 0 && Boolean(applied.projectId ?? (payload.action === "fix_validation" && !applied.problems?.length));
+            if (verifiable && verifyProjectId) {
+              set((s) => ({ activity: "Running unit tests & 100% coverage check...", activitySteps: pushActivityStep(s.activitySteps, "Running unit tests & 100% coverage check...") }));
+              // Between dependency groups the saved scope is checked against what exists; the full approved scope is checked once no group remains.
+              const group = doneContinuation && !doneFailureRaw ? doneContinuation.completedRoutes : null;
+              const scopeRoutes = group ? approvedRoutesOf(get().spec).filter((r) => group.some((g) => g.toLowerCase() === r)) : approvedRoutesOf(get().spec);
+              const testIssues = collectTestStructureIssues(verifyProjectId, scopeRoutes, approvedActionsOf(get().spec, group ?? undefined));
               if (testIssues.length > 0) issues.push(...testIssues);
             }
-            if (issues.length === 0 && verifyProjectId && (appliedAny || payload.action === "fix_validation")) {
-              set((s) => ({
-                activity: "Running linter & build verification...",
-                activitySteps: pushActivityStep(s.activitySteps, "Running linter & build verification..."),
-              }));
-              const codegenIssues = await collectCodegenIssues(verifyProjectId);
+            if (verifiable && verifyProjectId) {
+              set((s) => ({ activity: "Running linter & build verification...", activitySteps: pushActivityStep(s.activitySteps, "Running linter & build verification...") }));
+              // The build receipt only goes to Nexus when nothing else failed: a build that passes next to failing tests is not a verified one.
+              const codegenIssues = await collectCodegenIssues(verifyProjectId, issues.length === 0 ? buildVerificationOf(get, set) : undefined);
               if (codegenIssues.length > 0) issues.push(...codegenIssues);
             }
+            noteStage(doneTraceId, { stage: "verify", status: issues.length === 0 ? "ok" : "error", ...(issues.length > 0 ? { code: "verification_blocked", detail: issues[0] } : {}) });
             if (issues.length === 0) {
               commitDoneMessage();
+              nextGroup = authorizeNextGroup({ ...(doneContinuation ? { continuation: doneContinuation } : {}), failure: doneFailureRaw }, (useProjectsStore.getState().projects.find((p) => p.id === verifyProjectId)?.elements ?? []).flatMap((e) => (e.kind === "screen" ? [e.route] : [])));
               return;
             }
-            const sig = issues.join("\n");
-            const stagnated = previousIssueSignature !== undefined && sig === previousIssueSignature;
-            if (fixCount < MAX_VALIDATION_FIX_ROUNDS && !stagnated) {
-              const nextLabel = `Fixing ${issues.length} diagnostic(s) (attempt ${fixCount + 1}/${MAX_VALIDATION_FIX_ROUNDS})...`;
-              set((s) => ({
-                activity: nextLabel,
-                activitySteps: pushActivityStep(s.activitySteps, nextLabel),
-              }));
-              await runTurn({ action: "fix_validation", validationIssues: issues }, fixCount + 1, sig);
-              return;
-            }
+            // Fail closed: stop at the first failed gate, keep the original causal diagnostics, and wait for an explicit fix.
             commitDoneMessage();
             set({
-              error: `Verification blocked: ${issues.length} error(s)/warning(s) remain after ${fixCount} auto-fix attempt(s). First issue: ${issues[0]}`,
+              blockedIssues: issues,
+              error: `Verification blocked: ${issues.length} issue(s). First issue: ${issues[0]} [Trace: ${doneTraceId}]`,
             });
           } else if (appliedAny || payload.action === "fix_validation") {
             commitDoneMessage();
@@ -634,6 +634,9 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           deltaBatcher.flushNow();
           if (!(err instanceof DOMException && err.name === "AbortError")) {
             handle(err);
+            if (payload.action === "approve_handoff") {
+              set({ approvalStatus: "handoff_failed" });
+            }
             if (!receivedStart && payload.content) {
               set((s) => ({
                 lastFailedInput: payload.content ?? null,
@@ -643,6 +646,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           }
         } finally {
           deltaBatcher.flushNow();
+          noteStage(doneTraceId, { stage: "ui_outcome", status: get().error ? "error" : "ok", ...(get().error ? { detail: get().error ?? "" } : {}) });
+          void flushStages(doneTraceId);
           setController(null);
           const { draft, activeId, conversations } = get();
           set({ draft: null, activity: null });
@@ -653,18 +658,30 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
 
       try {
         await runTurn(
-          action
+          build
+            ? { build }
+            : action
             ? { action, ...(validationIssues ? { validationIssues } : {}) }
             : {
                 ...(initialText ? { content: initialText } : {}),
                 ...(wireAttachments.length > 0 ? { attachments: wireAttachments } : {}),
               },
-          0,
         );
+        if (needsDiagnostics && !userStopped) await runTurn(await diagnosticsFollowUp(initialText, get, set));
       } finally {
-        set({ sending: false, draft: null, activity: null });
+        set((s) => ({
+          sending: false,
+          draft: null,
+          activity: null,
+          approvalStatus: s.approvalStatus === "handoff_failed" ? "handoff_failed" : "idle",
+        }));
       }
+      if (nextGroup && !userStopped && !get().error) await get().send("", "approve_handoff");
+      if (needsDiagnostics && !userStopped) await get().fixAllDiagnostics();
     },
+
+    ...ledgerActions(set, get),
+    ...projectSyncActions(set, get),
 
     retryLastFailed: async () => {
       const text = get().lastFailedInput?.trim();
@@ -673,15 +690,22 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       await get().send(text);
     },
 
-    applyScreens: async (screens, uiuxShell) => {
+    applyScreens: async (screens) => {
       const target = get().project;
-      if (!target || (screens.length === 0 && !uiuxShell?.trim())) {
-        set({ error: "Select a UI/UX project before applying screens." });
+      if (!target || screens.length === 0) {
+        set({ error: "Select a Frontend or Backend project before applying a model." });
         return;
       }
-      const res = await applyGeneratedScreens(screens, target, uiuxShell);
+      const res = await applyGeneratedScreens(screens, target, null, { scope: candidateScopeOf(get().spec, get().activeId, get().project?.id) });
       if (res.requiresApproval && res.candidateHash) {
-        set({ pendingApproval: toPendingApproval(screens, target, uiuxShell, res), error: null });
+        set({ pendingApproval: toPendingApproval(screens, target, null, res), error: null });
+        return;
+      }
+      if (res.repairable && res.problems?.length) {
+        set({
+          blockedIssues: res.problems,
+          error: `Failed to save screens to project: ${res.error ?? res.problems[0]}`,
+        });
         return;
       }
       if (res.error) set({ error: `Failed to save screens to project: ${res.error}` });
@@ -723,18 +747,19 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     dismissImageIssue: () => set({ imageIssue: null }),
 
     approve: async () => {
-      const { activeId, sending } = get();
-      if (!activeId || sending) return;
+      const { activeId, sending, approvalStatus, spec } = get();
+      if (!activeId || sending || (approvalStatus !== "idle" && approvalStatus !== "handoff_failed")) return;
+      if (spec?.phase === "done") return get().resumeBuild();
+      set({ approvalStatus: "approving", error: null });
       try {
-        const spec = await api.approveSpec(activeId);
+        const nextSpec = await api.approveSpec(activeId);
         const proj = get().project;
-        set({ spec, mode: "chat", error: null });
-        if (!proj) {
-          set({ error: "Plan approved. Select or create a project below, then send a message to start building." });
-          return;
-        }
+        set({ spec: nextSpec, mode: "chat", error: null, approvalStatus: proj ? "starting_build" : "idle" });
+        if (!proj) return set({ error: "Plan approved. Select or create a project below, then send a message to start building." });
         await get().send("", "approve_handoff");
       } catch (err) {
+        const refreshed = await api.fetchSpec(activeId).catch(() => null);
+        set({ ...(refreshed ? { spec: refreshed } : {}), approvalStatus: refreshed?.phase === "done" ? "handoff_failed" : "idle" });
         handle(err);
       }
     },
@@ -764,3 +789,5 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     },
   };
 });
+
+subscribeProjectDeletions(useAssistantStore.getState);

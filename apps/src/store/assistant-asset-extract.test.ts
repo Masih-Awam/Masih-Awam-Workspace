@@ -46,7 +46,7 @@ describe("extractAndUploadModelAssets", () => {
         fileName: fileName ?? "asset.png",
         mimeType: blob.type || "image/png",
         size: blob.size,
-        url: `/api/projects/p1/assets/uuid-${fileName ?? "asset"}`,
+        url: `/api/v1/projects/p1/assets/uuid-${fileName ?? "asset"}`,
       },
     }));
 
@@ -58,8 +58,8 @@ describe("extractAndUploadModelAssets", () => {
     expect(assets.every((a) => Boolean(a.storageKey) && a.dataUrl === undefined)).toBe(true);
 
     const vars = model.variables?.[0]?.value as { title: string; image: string }[];
-    expect(vars[0]!.image).toMatch(/^\/api\/projects\/p1\/assets\/uuid-/);
-    expect(vars[1]!.image).toMatch(/^\/api\/projects\/p1\/assets\/uuid-/);
+    expect(vars[0]!.image).toMatch(/^\/api\/v1\/projects\/p1\/assets\/uuid-/);
+    expect(vars[1]!.image).toMatch(/^\/api\/v1\/projects\/p1\/assets\/uuid-/);
     expect(JSON.stringify(model)).not.toContain("data:image/");
 
     const heroWidget = model.screens?.[0]?.widgets?.[0];
@@ -67,7 +67,7 @@ describe("extractAndUploadModelAssets", () => {
     expect(heroWidget?.props?.src).toBeUndefined();
 
     const patternWidget = model.screens?.[0]?.widgets?.[1];
-    expect(patternWidget?.props?.src).toMatch(/^\/api\/projects\/p1\/assets\/uuid-/);
+    expect(patternWidget?.props?.src).toMatch(/^\/api\/v1\/projects\/p1\/assets\/uuid-/);
   });
 
   it("extracts base64 images from screen/block patches (props.src and replaceWith)", async () => {
@@ -91,7 +91,7 @@ describe("extractAndUploadModelAssets", () => {
         fileName: fileName ?? "img.webp",
         mimeType: blob.type || "image/webp",
         size: blob.size,
-        url: `/api/projects/p1/assets/k-${fileName ?? "img"}`,
+        url: `/api/v1/projects/p1/assets/k-${fileName ?? "img"}`,
       },
     }));
 

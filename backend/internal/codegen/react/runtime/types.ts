@@ -44,12 +44,19 @@ export interface ActionDef {
   edges: FlowEdge[];
 }
 
+export interface BlockEventDef {
+  id: string;
+  name: string;
+  mandatory?: boolean;
+  params?: Param[];
+}
+
 export interface BlockDef {
   id: string;
   name: string;
   inputs: Param[];
   locals: Param[];
-  events: { id: string; name: string }[];
+  events: BlockEventDef[];
   handlers: Record<string, string>;
   widgets: WidgetNode[];
 }
@@ -71,7 +78,15 @@ export interface StructureDef {
 }
 
 export interface VariableDef extends Param {
+  kind?: "client" | "session";
   value: string;
+}
+
+export interface ServiceDef {
+  id: string;
+  projectId: string;
+  name: string;
+  basePath?: string;
 }
 
 export interface AssetDef {
@@ -87,6 +102,7 @@ export interface Model {
   assets?: AssetDef[];
   structures: StructureDef[];
   variables: VariableDef[];
+  services?: ServiceDef[];
   actions: ActionDef[];
   blocks: BlockDef[];
   screens: ScreenDef[];

@@ -114,7 +114,7 @@ func sanitizeRuntimeSetCookie(raw, projectID string, secureCookies bool) string 
 		return ""
 	}
 	ck.Domain = ""
-	basePath := "/api/runtime/" + projectID
+	basePath := "/api/v1/runtime/" + projectID
 	if !strings.HasPrefix(ck.Path, "/") {
 		ck.Path = basePath
 	} else {

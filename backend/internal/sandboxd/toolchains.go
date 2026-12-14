@@ -154,6 +154,16 @@ func (s *ToolchainStore) isInstalledOnDisk(stack string, st toolchainState) bool
 	return false
 }
 
+// verifyOptions are the verification options the installed toolchains allow: the browser check runs only when the
+// Chromium (video) toolchain is installed.
+func (s *ToolchainStore) verifyOptions(routes []string) VerifyOptions {
+	opts := VerifyOptions{Routes: routes}
+	if s != nil && s.IsInstalled("video") {
+		opts.BrowserToolchainDir = s.stackDir("video")
+	}
+	return opts
+}
+
 // IsInstalled reports whether the given toolchain stack is currently installed on disk.
 func (s *ToolchainStore) IsInstalled(stack string) bool {
 	s.mu.Lock()
@@ -609,6 +619,17 @@ func videoSysrootLDLibraryPath(sysrootDir string) string {
 		filepath.Join(sysrootDir, "usr", "lib"),
 		filepath.Join(sysrootDir, "lib"),
 	}, ":")
+}
+
+// videoSysrootFontEnv tells fontconfig where the sysroot's fonts are. Its fonts.conf names /usr/share/fonts, which in the sandbox
+// is a path of the container, not of the sysroot that holds the fonts; with FONTCONFIG_SYSROOT every path of the configuration is
+// read under the sysroot. Without it Chromium has no font at all and dies, with no message, the moment a page has an input, a
+// textarea or a select (a page of plain text and buttons renders), which made every screen with a form fail the browser check.
+func videoSysrootFontEnv(sysrootDir string) []string {
+	return []string{
+		"FONTCONFIG_PATH=" + filepath.Join(sysrootDir, "etc", "fonts"),
+		"FONTCONFIG_SYSROOT=" + sysrootDir,
+	}
 }
 
 func (s *ToolchainStore) installVideoSysroot(ctx context.Context, videoRoot string) error {

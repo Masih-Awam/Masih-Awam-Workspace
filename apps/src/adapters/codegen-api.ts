@@ -49,7 +49,7 @@ export type CodegenRunResult =
 
 export async function listToolchainsApi(): Promise<ToolchainItem[]> {
   try {
-    const res = await fetch("/api/toolchains", { cache: "no-store" });
+    const res = await fetch("/api/v1/toolchains", { cache: "no-store" });
     if (!res.ok) return [];
     return (await res.json()) as ToolchainItem[];
   } catch {
@@ -61,13 +61,13 @@ export async function installToolchainApi(
   stack: string,
 ): Promise<{ ok: true; item: ToolchainItem } | { ok: false; message: string }> {
   try {
-    const res = await fetch(`/api/toolchains/${encodeURIComponent(stack)}/install`, {
+    const res = await fetch(`/api/v1/toolchains/${encodeURIComponent(stack)}/install`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });
     if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
-      return { ok: false, message: err.message || err.error || "Failed to install toolchain." };
+      const err = (await res.json().catch(() => ({}))) as { message?: string; detail?: string; error?: string };
+      return { ok: false, message: err.message || err.detail || err.error || "Failed to install toolchain." };
     }
     return { ok: true, item: (await res.json()) as ToolchainItem };
   } catch {
@@ -75,76 +75,33 @@ export async function installToolchainApi(
   }
 }
 
-export interface RenderVideoOptions {
-  width: number;
-  height: number;
-  fps: number;
-  durationS: number;
-  format?: "mp4" | "webm-alpha";
-  allScenes?: boolean;
-  audioBase64?: string;
-  audioExt?: string;
+/** Binds a build verification to the approved build it verifies, so the server signs it into the receipt. */
+export interface VerificationBind {
+  contract_revision?: number;
+  contract_digest?: string;
+  base_revision?: string;
+  candidate_digest?: string;
+  generation_run_id?: string;
+  requirement_ids?: string[];
 }
 
-export type RenderVideoResult =
-  | { ok: true; blob: Blob; filename: string }
-  | { ok: false; code: "toolchain_not_installed" | "error"; message: string };
-
-export async function renderScreenVideo(
-  projectId: string,
-  screenId: string,
-  options: RenderVideoOptions,
-): Promise<RenderVideoResult> {
+export async function runCodegenApi(projectId: string, bind?: VerificationBind): Promise<CodegenRunResult> {
   try {
-    const res = await fetch(
-      `/api/projects/${encodeURIComponent(projectId)}/screens/${encodeURIComponent(screenId)}/render-video`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(options),
-      },
-    );
-    if (res.status === 409) {
-      return {
-        ok: false,
-        code: "toolchain_not_installed",
-        message: "The Video Renderer toolchain is not installed yet.",
-      };
-    }
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-      return {
-        ok: false,
-        code: "error",
-        message: err.message || err.error || "Failed to render video.",
-      };
-    }
-    const disp = res.headers.get("Content-Disposition") || "";
-    const match = disp.match(/filename="([^"]+)"/);
-    const fallbackName = options.format === "webm-alpha" ? "screen.webm" : "screen.mp4";
-    const filename = match?.[1] || fallbackName;
-    const blob = await res.blob();
-    return { ok: true, blob, filename };
-  } catch {
-    return { ok: false, code: "error", message: "Video render request failed." };
-  }
-}
-
-export async function runCodegenApi(projectId: string): Promise<CodegenRunResult> {
-  try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/codegen`, {
+    const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/codegen`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(bind ?? {}),
     });
     const body = (await res.json().catch(() => ({}))) as Partial<CodegenArtifact> & {
       error?: string;
       message?: string;
+      detail?: string;
     };
     if (!res.ok) {
       return {
         ok: false,
         code: body.error || "codegen_failed",
-        message: body.message || body.error || "Code generation failed.",
+        message: body.message || body.detail || body.error || "Code generation failed.",
       };
     }
     return { ok: true, artifact: body as CodegenArtifact };
@@ -155,7 +112,7 @@ export async function runCodegenApi(projectId: string): Promise<CodegenRunResult
 
 export async function getLatestCodegenApi(projectId: string): Promise<CodegenArtifact | null> {
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/codegen/latest`, {
+    const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/codegen/latest`, {
       cache: "no-store",
     });
     if (!res.ok) return null;
@@ -166,7 +123,7 @@ export async function getLatestCodegenApi(projectId: string): Promise<CodegenArt
 }
 
 export function codegenDownloadUrl(projectId: string): string {
-  return `/api/projects/${encodeURIComponent(projectId)}/codegen/download`;
+  return `/api/v1/projects/${encodeURIComponent(projectId)}/codegen/download`;
 }
 
 export interface TestCaseOutcome {
@@ -198,7 +155,7 @@ export async function runGeneratedTestsApi(
   opts?: { suiteIds?: string[]; caseId?: string },
 ): Promise<RunGeneratedTestsResponse> {
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/tests/run`, {
+    const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/tests/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(opts ?? {}),
@@ -206,12 +163,13 @@ export async function runGeneratedTestsApi(
     const body = (await res.json().catch(() => ({}))) as Partial<GeneratedTestsResult> & {
       error?: string;
       message?: string;
+      detail?: string;
     };
     if (!res.ok) {
       return {
         ok: false,
         code: body.error || "test_run_failed",
-        message: body.message || body.error || "Failed to run generated tests.",
+        message: body.message || body.detail || body.error || "Failed to run generated tests.",
       };
     }
     return { ok: true, result: body as GeneratedTestsResult };

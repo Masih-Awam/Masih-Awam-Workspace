@@ -2,10 +2,9 @@
  * The Masih Awam assistant: chat with Masih Awam Nexus through this Workspace. Each person links their own
  * Masih Awam account once; the Workspace keeps the tokens on the server, so the browser never sees them.
  */
-import type { ScreenElement } from "./model";
+import type { AssistantContinuation } from "./assistant-continuation";
 import type { ModelSpec } from "./frontend-model";
 import type { Project } from "./project";
-import { composeUiuxHtml, uiuxShellIssues } from "./uiux-shell";
 import { validateProject } from "./validate";
 
 export interface AssistantStatus {
@@ -13,19 +12,13 @@ export interface AssistantStatus {
   configured: boolean;
   /** This person linked their Masih Awam account. */
   connected: boolean;
+  /** OIDC connection flow for this origin: loopback PKCE redirect or RFC 8628 device code. */
+  connectMode?: "redirect" | "device";
   email?: string;
 }
 
 /** What a chat can be about; a new mode is one entry here (and one at Nexus). `projectKind` null: any project. */
 export const ASSISTANT_MODES = [
-  {
-    id: "uiux",
-    label: "UI/UX design",
-    description: "Design and review the screens of a UI/UX project.",
-    projectKind: "uiux",
-    requiresProject: true,
-    hint: "Ask about this project's screens: layout, type, color, copy, or a new section.",
-  },
   {
     id: "planner",
     label: "Plan a project",
@@ -80,6 +73,40 @@ export function activeProjectIdFromPath(pathname: string): string | null {
   }
 }
 
+/** Whether the current URL binds the assistant to an open Studio project (cannot be switched from the picker). */
+export function isProjectRouteLocked(pathname: string): boolean {
+  return activeProjectIdFromPath(pathname) !== null;
+}
+
+export type RouteBinding =
+  | { action: "bind"; project: { id: string; name: string; kind: string } }
+  | { action: "clear" }
+  | { action: "keep" };
+
+/**
+ * What the assistant's project should become. In Studio it is the open project. Outside Studio it is whatever the person
+ * chose from the list, kept while the project list reloads; it is cleared when they leave Studio, or when the chosen
+ * project is gone.
+ */
+export function routeBinding(input: {
+  routeProjectId: string | null;
+  /** A Studio project was open the last time this was decided. */
+  wasInStudio: boolean;
+  projects: readonly { id: string; name: string; kind: string }[];
+  projectsReady: boolean;
+  current: { id: string } | null;
+}): RouteBinding {
+  const { routeProjectId, wasInStudio, projects, projectsReady, current } = input;
+  if (routeProjectId) {
+    const found = projects.find((p) => p.id === routeProjectId);
+    if (found) return { action: "bind", project: { id: found.id, name: found.name, kind: found.kind } };
+    return projectsReady ? { action: "clear" } : { action: "keep" };
+  }
+  if (wasInStudio) return { action: "clear" };
+  if (current && projectsReady && !projects.some((p) => p.id === current.id)) return { action: "clear" };
+  return { action: "keep" };
+}
+
 /** Projects a mode can work on, newest first as the store keeps them. */
 export function projectsForMode<P extends { kind: string }>(mode: AssistantMode | ComposerMode, projects: P[]): P[] {
   if (mode === "chat") return projects;
@@ -126,6 +153,14 @@ export const SPEC_PHASES = [
 
 export type SpecPhase = (typeof SPEC_PHASES)[number]["id"];
 
+/** Lifecycle state of a spec approval and build handoff. */
+export type ApprovalStatus =
+  | "idle"
+  | "approving"
+  | "starting_build"
+  | "building"
+  | "handoff_failed";
+
 /** A planner conversation's spec, as Nexus keeps it. */
 export interface Spec {
   phase: SpecPhase | "done";
@@ -133,11 +168,64 @@ export interface Spec {
   design: string;
   tasks: string;
   updated_at?: string | null;
+  approvable?: boolean;
+  approval_blocker?: string | null;
+  harness?: {
+    terminalState?: string;
+    contractDigest?: string | null; catalogVersion?: string | null;
+    contractStale?: boolean;
+    blockers?: string[];
+    contract?: {
+      approvalRevision?: number;
+      routes?: { route: string; required?: boolean; requiredActions?: string[] }[];
+    } | null;
+  } | null;
 }
 
-/** Whether the phase being worked on has been written, so it can be approved. */
+/** Whether the phase being worked on has been written and passes approval checks. */
 export function canApprove(spec: Spec | null): boolean {
-  return !!spec && spec.phase !== "done" && spec[spec.phase].trim() !== "";
+  if (!spec || spec.phase === "done" || spec[spec.phase].trim() === "") return false;
+  if (typeof spec.approvable === "boolean") return spec.approvable;
+  if (!spec.harness) return true;
+  return (
+    !spec.harness.contractStale &&
+    Boolean(spec.harness.contract) &&
+    spec.harness.terminalState !== "blocked"
+  );
+}
+
+/** Returns a user-facing reason when a written plan cannot yet be approved. */
+export function specApprovalBlocker(spec: Spec | null): string | null {
+  if (!spec || spec.phase === "done" || spec[spec.phase].trim() === "") return null;
+  if (canApprove(spec)) return null;
+  if (spec.approval_blocker && spec.approval_blocker.trim()) {
+    return spec.approval_blocker.trim();
+  }
+  const blocker = spec.harness?.blockers?.find((item) => item.trim().length > 0);
+  if (blocker) return blocker.trim();
+  if (spec.harness?.contractStale) {
+    return "The plan changed after its build contract was generated and needs repair before approval.";
+  }
+  if (!spec.harness?.contract) {
+    return "The plan is missing a valid application build contract and needs repair before approval.";
+  }
+  return "The plan did not pass contract validation and needs repair before approval.";
+}
+
+/** Label for the shared Approve & Build button across approval states. */
+export function approvalButtonLabel(status: ApprovalStatus, canResume = false): string {
+  switch (status) {
+    case "approving":
+      return "Approving...";
+    case "starting_build":
+      return "Starting build...";
+    case "building":
+      return "Building...";
+    case "handoff_failed":
+      return "Resume Build";
+    default:
+      return canResume ? "Resume Build" : "Approve & Build";
+  }
 }
 
 /** What is sent after approving, so the planner writes the next phase. */
@@ -261,19 +349,9 @@ export interface ParsedScreen {
 /** The route the entry of a `<model>` block carries, so it is told apart from a real screen. */
 export const MODEL_ROUTE = "model:";
 
-const SCREEN_BLOCK = /<screen\s+([^>]*)>([\s\S]*?)<\/screen>/gi;
-
 function readAttr(attrs: string, key: string): string | null {
   const m = attrs.match(new RegExp(`\\b${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i"));
   return (m?.[1] ?? m?.[2] ?? "").trim() || null;
-}
-
-function slugRoute(name: string): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return `/${slug || "screen"}`;
 }
 
 export function sanitizeScreenName(raw: string, fallback = "Screen"): string {
@@ -285,41 +363,11 @@ export function sanitizeScreenName(raw: string, fallback = "Screen"): string {
   return /^[A-Za-z]/.test(cleaned) ? cleaned : `${fallback}_${cleaned}`;
 }
 
-/** Extracts the shared `<shell>...</shell>` block emitted by the UI/UX agent, or null. */
-export function parseShell(content: string): string | null {
-  let found: string | null = null;
-  for (const m of content.matchAll(/<shell\b[^>]*>([\s\S]*?)<\/shell>/gi)) {
-    const raw = (m[1] ?? "")
-      .trim()
-      .replace(/^```(?:html)?\s*/i, "")
-      .replace(/\s*```$/i, "")
-      .trim();
-    if (raw) found = raw;
-  }
-  return found;
-}
-
-/** Extracts `<screen name="..." route="...">...</screen>` blocks emitted by the UI/UX agent. */
+/** Extracts `<model>...</model>` blocks emitted by the assistant. */
 export function parseScreens(content: string): ParsedScreen[] {
   const out: ParsedScreen[] = [];
   const spec = parseModel(content);
   if (spec) out.push({ name: "Reusable model", route: MODEL_ROUTE, html: "", model: spec });
-  let idx = 0;
-  for (const m of content.matchAll(SCREEN_BLOCK)) {
-    idx += 1;
-    const attrs = m[1] ?? "";
-    const rawBody = (m[2] ?? "")
-      .trim()
-      .replace(/^```(?:html)?\s*/i, "")
-      .replace(/\s*```$/i, "")
-      .trim();
-    if (!rawBody) continue;
-    const name = readAttr(attrs, "name") ?? `Screen ${idx}`;
-    const rawRoute = readAttr(attrs, "route");
-    const route = rawRoute ? (rawRoute.startsWith("/") ? rawRoute : `/${rawRoute}`) : slugRoute(name);
-    const shell = readAttr(attrs, "shell")?.toLowerCase() === "app" ? ("app" as const) : undefined;
-    out.push({ name, route, html: rawBody, ...(shell ? { shell } : {}) });
-  }
   return out;
 }
 
@@ -384,7 +432,7 @@ export function parseModelErrors(content: string): string[] {
 }
 
 /** Later batches add to earlier ones: what they name again replaces it. */
-function mergeModels(a: ModelSpec | null, b: ModelSpec): ModelSpec {
+export function mergeModels(a: ModelSpec | null, b: ModelSpec): ModelSpec {
   if (!a) return b;
   const merged: Record<string, unknown> = { ...a, ...b };
   if (a.tokens || b.tokens) {
@@ -406,6 +454,7 @@ function mergeModels(a: ModelSpec | null, b: ModelSpec): ModelSpec {
     "blocks",
     "actions",
     "screens",
+    "testSuites",
     "environments",
     "roles",
     "entities",
@@ -463,99 +512,50 @@ export function streamingScreenName(content: string): string | null {
   return readAttr(header, "name") ?? "screen";
 }
 
-const LOCAL_ASSET_RE = /<(?:link[^>]+href|script[^>]+src)\s*=\s*["'](?!https?:|data:|#|\/\/)[^"']+["']/i;
-const PLACEHOLDER_IMG_RE = /https?:\/\/(?:via\.placeholder\.com|picsum\.photos|placehold\.co|source\.unsplash\.com|loremflickr\.com)\b/i;
-const UNRESOLVED_MOLAB_RE = /src\s*=\s*["']molab:\/\//i;
-const WIREFRAME_LEAK_RE = /\b(?:lorem ipsum|image to be supplied|address to be supplied|to be supplied by studio|diisi\s+(?:atelier|studio|klien|admin|nanti|sendiri)|belum\s+diisi)\b/i;
-const UI_EMOJI_RE = /[⏳⚠📍📶🤳✔✅❌🚀✨🔥💡👋🎉]/u;
-const INTERNAL_HREF_RE = /<a\b[^>]*\bhref\s*=\s*["'](\/[^"'#?]*)["']/gi;
-const MOTION_CHROME_RE = /<(?:nav|aside|footer)\b/i;
-const MOTION_LONG_SVG_TEXT_RE = /<text\b[^>]*>([^<]{90,})<\/text>/i;
-
-function normalizeUiuxRoute(route: string): string {
-  const trimmed = (route || "/").trim().toLowerCase();
-  const withSlash = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-  return withSlash.length > 1 ? withSlash.replace(/\/+$/, "") : withSlash;
-}
-
-/** Validates all UI/UX screens in a project for errors/warnings (routes, empty HTML, links, emojis, placeholders). */
-export function uiuxScreenIssues(project: Project, allProjects: readonly Project[]): string[] {
-  const issues = [
-    ...validateProject(project, allProjects).map((i) => `[${i.severity}] ${i.message}`),
-    ...uiuxShellIssues(project),
-  ];
-  const definedRoutes = new Set(
-    project.elements
-      .filter((e): e is ScreenElement => e.kind === "screen")
-      .map((s) => normalizeUiuxRoute(s.route ?? "/")),
-  );
-  for (const el of project.elements) {
-    // Only a UI/UX screen is HTML; a Frontend screen is a widget tree, which the model checks above already cover.
-    if (el.kind !== "screen" || project.kind !== "uiux") continue;
-    const s: ScreenElement = el;
-    const rawHtml = (s.html ?? "").trim();
-    if (!rawHtml) {
-      issues.push(`[error] Screen "${s.name}" (${s.route}) has empty HTML.`);
-      continue;
-    }
-    const html = composeUiuxHtml(s, project.uiuxShell);
-    if (LOCAL_ASSET_RE.test(html)) {
-      issues.push(`[warning] Screen "${s.name}" (${s.route}) references an external local file; inline all CSS/JS inside <screen>.`);
-    }
-    if (/<(?:!doctype|html)\b/i.test(html) && !/<\/(?:html|body)>/i.test(html)) {
-      issues.push(`[error] Screen "${s.name}" (${s.route}) has truncated/unclosed HTML.`);
-    }
-    if (PLACEHOLDER_IMG_RE.test(html)) {
-      issues.push(
-        `[error] Screen "${s.name}" (${s.route}) uses an external placeholder image URL; use a Molab generated image or inline SVG/styled slot.`,
-      );
-    }
-    if (UNRESOLVED_MOLAB_RE.test(html)) {
-      issues.push(
-        `[error] Screen "${s.name}" (${s.route}) contains an unresolved molab:// image reference.`,
-      );
-    }
-    const visibleHtml = html
-      .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style\b[\s\S]*?<\/style>/gi, " ");
-    if (WIREFRAME_LEAK_RE.test(visibleHtml)) {
-      issues.push(
-        `[warning] Screen "${s.name}" (${s.route}) contains placeholder/wireframe copy ("Image/Address to be supplied" or "Lorem ipsum"); replace with realistic domain content or a text-only archive layout.`,
-      );
-    }
-    if (UI_EMOJI_RE.test(visibleHtml)) {
-      issues.push(
-        `[warning] Screen "${s.name}" (${s.route}) uses raw Unicode emoji; replace with Lucide or inline SVG icons.`,
-      );
-    }
-    if (html.includes("__mawamTimeline")) {
-      if (MOTION_CHROME_RE.test(visibleHtml)) {
-        issues.push(
-          `[warning] Motion screen "${s.name}" (${s.route}) contains web chrome (<nav>/<aside>/<footer>); motion canvases must be pure video stage.`,
-        );
-      }
-      if (MOTION_LONG_SVG_TEXT_RE.test(html)) {
-        issues.push(
-          `[warning] Motion screen "${s.name}" (${s.route}) puts a long sentence (>90 chars) inside SVG <text>; keep on-screen labels short (1–4 words) to avoid overlap.`,
-        );
-      }
-    }
-    for (const m of html.matchAll(INTERNAL_HREF_RE)) {
-      const href = m[1]!;
-      const norm = normalizeUiuxRoute(href);
-      if (norm === "/assets" || norm.startsWith("/assets/") || norm === "/api" || norm.startsWith("/api/")) continue;
-      if (!definedRoutes.has(norm)) {
-        issues.push(`[error] Screen "${s.name}" (${s.route}) links to missing route "${href}".`);
-      }
-    }
-  }
-  return issues;
+/** Validates a project's model for errors/warnings. */
+export function projectModelIssues(project: Project, allProjects: readonly Project[]): string[] {
+  return validateProject(project, allProjects).map((i) => `[${i.severity}] ${i.message}`);
 }
 
 export interface AssistantQuestion {
   question: string;
   options: string[];
   multiSelect?: boolean;
+  /** A sample image of an option by the option's text (without the `(Recommended)` mark), as this Workspace serves it. */
+  images?: Record<string, string>;
+}
+
+const STYLE_IMAGE_PATH = /^\/assets\/design-systems\/([a-z0-9]+(?:-[a-z0-9]+)*)\.png$/;
+
+/**
+ * Where this Workspace serves the sample image of a style, from the path the assistant names it by; null for anything
+ * else. The assistant's text is not trusted: only a style image path becomes an address, and it is always one on this
+ * server, so the browser never calls the assistant service.
+ */
+export function styleImageUrl(path: unknown): string | null {
+  if (typeof path !== "string" || path.length > 120) return null;
+  const match = STYLE_IMAGE_PATH.exec(path);
+  return match ? `/api/v1/ai/design-systems/${match[1]}/image` : null;
+}
+
+const withoutMark = (option: string): string => option.replace(/^\(Recommended\)\s*/, "").trim();
+
+/** The sample image of an option, if the question has one for it. */
+export function optionImage(question: AssistantQuestion, option: string): string | undefined {
+  return question.images?.[withoutMark(option)];
+}
+
+/** The `images` of a question, kept only for options it really has and only when the path is a style image. */
+function readImages(raw: unknown, options: readonly string[]): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const known = new Set(options.map(withoutMark));
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const label = withoutMark(key);
+    const url = styleImageUrl(value);
+    if (url && known.has(label)) out[label] = url;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** Extracts the structured `<questions>[...]</questions>` block from an assistant reply, or `[]`. */
@@ -583,12 +583,23 @@ export function parseQuestions(content: string): AssistantQuestion[] {
             .filter((o) => o.length > 0 && !/^other$/i.test(o))
         : [];
       if (!question || options.length === 0) continue;
-      out.push({ question, options, ...(rec.multiSelect === true ? { multiSelect: true } : {}) });
+      const images = readImages(rec.images, options);
+      out.push({ question, options, ...(rec.multiSelect === true ? { multiSelect: true } : {}), ...(images ? { images } : {}) });
     }
     return out;
   } catch {
     return [];
   }
+}
+
+/**
+ * The questions the person still has to answer: those in the last message when it is the assistant's and its reply is
+ * finished. While they wait, the chat box is locked, so an answer is given on the card and not typed by hand.
+ */
+export function pendingQuestionsOf(messages: readonly AssistantMessage[], sending: boolean, draft: string | null): AssistantQuestion[] {
+  if (sending || draft !== null || messages.length === 0) return [];
+  const last = messages[messages.length - 1]!;
+  return last.role === "assistant" ? parseQuestions(last.content) : [];
 }
 
 export interface QuestionAnswer {
@@ -642,19 +653,38 @@ export type AssistantAction = "approve_handoff" | "fix_validation" | "continue_w
 /** Error code of a turn that stopped because Nexus could not reach its image generator. */
 export const IMAGE_GENERATOR_UNAVAILABLE = "molab_unavailable";
 
+export interface AssistantCausalFailure {
+  origin: "nexus" | "workspace" | "provider";
+  stage: string;
+  code: string;
+  message: string;
+  diagnostics: string[];
+  retryable: boolean;
+  traceId: string;
+  requestId: string;
+  turnId: string;
+  batchIndex?: number;
+  candidateHash?: string | null;
+  priorRevision?: string | null;
+}
+
 export type AssistantEvent =
-  | { type: "start"; conversation: Conversation; message: AssistantMessage }
+  | { type: "start"; conversation: Conversation; message: AssistantMessage; traceId?: string }
   | { type: "status"; label: string }
   | { type: "thinking"; text: string }
   | { type: "delta"; text: string }
-  | { type: "done"; message: AssistantMessage | null; spec?: Spec }
-  | { type: "error"; code: string; detail: string };
+  /** A file the assistant produced (the research before a plan): it is kept in the person's own library, not by the assistant. */
+  | { type: "document"; name: string; mimeType: string; content: string }
+  | { type: "done"; message: AssistantMessage | null; spec?: Spec; traceId?: string; outcome?: string; continuation?: AssistantContinuation; failure?: AssistantCausalFailure | null }
+  | { type: "error"; code: string; detail: string; traceId?: string; failure?: AssistantCausalFailure | null };
 
 export function parseStatus(raw: unknown): AssistantStatus {
   const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const connectMode = o.connect_mode === "redirect" || o.connect_mode === "device" ? o.connect_mode : undefined;
   return {
     configured: o.configured === true,
     connected: o.connected === true,
+    ...(connectMode ? { connectMode } : {}),
     ...(typeof o.email === "string" ? { email: o.email } : {}),
   };
 }
@@ -662,7 +692,7 @@ export function parseStatus(raw: unknown): AssistantStatus {
 /** Where the browser goes to link the account; it comes back to `returnTo` (a path on this Workspace). */
 export function connectUrl(returnTo: string): string {
   const path = returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/projects";
-  return `/api/ai/connect?return_to=${encodeURIComponent(path)}`;
+  return `/api/v1/ai/connect?return_to=${encodeURIComponent(path)}`;
 }
 
 /**
@@ -707,20 +737,16 @@ export interface ChatAttachment {
 export const ACCEPTED_ATTACHMENT_EXTENSIONS = "image/png,image/jpeg,image/webp,image/gif,.txt,.md,.markdown,.pdf";
 
 const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const EXT_MIME: [string, string][] = [
+  [".md", "text/markdown"], [".markdown", "text/markdown"], [".txt", "text/plain"], [".pdf", "application/pdf"],
+  [".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".webp", "image/webp"], [".gif", "image/gif"],
+];
 
 /** Resolves a supported MIME type for image, `.txt`, `.md`, or `.pdf` files, or `null` if unsupported. */
 export function inferAttachmentMime(file: Pick<File, "name" | "type">): string | null {
-  if (IMAGE_MIMES.has(file.type)) return file.type;
-  if (file.type === "application/pdf") return "application/pdf";
-  if (file.type === "text/markdown") return "text/markdown";
-  if (file.type === "text/plain") return "text/plain";
+  if (IMAGE_MIMES.has(file.type) || file.type === "application/pdf" || file.type === "text/markdown" || file.type === "text/plain") {
+    return file.type;
+  }
   const lower = file.name.toLowerCase();
-  if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "text/markdown";
-  if (lower.endsWith(".txt")) return "text/plain";
-  if (lower.endsWith(".pdf")) return "application/pdf";
-  if (lower.endsWith(".png")) return "image/png";
-  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-  if (lower.endsWith(".webp")) return "image/webp";
-  if (lower.endsWith(".gif")) return "image/gif";
-  return null;
+  return EXT_MIME.find(([ext]) => lower.endsWith(ext))?.[1] ?? null;
 }

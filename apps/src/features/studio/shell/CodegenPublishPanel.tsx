@@ -73,14 +73,33 @@ function buildFileTree(files: readonly { path: string }[]): FileTreeNode[] {
   return sortNodes(root);
 }
 
+export interface ExternalPublishState {
+  running: boolean;
+  artifact?: CodegenArtifact | null;
+  runtime?: RuntimeStatus | null;
+  error?: string | null;
+  needsToolchain?: boolean;
+  logs?: readonly string[];
+  revision: number;
+}
+
 interface Props {
   project: Project;
   publishLog: readonly string[];
   codegenTrigger: number;
+  externalPublish?: ExternalPublishState | null;
+  onRetryAppPublish?: () => void;
   onMigrateDb?: () => void;
 }
 
-export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMigrateDb }: Props) {
+export function CodegenPublishPanel({
+  project,
+  publishLog,
+  codegenTrigger,
+  externalPublish,
+  onRetryAppPublish,
+  onMigrateDb,
+}: Props) {
   const saveProject = useProjectsStore((state) => state.saveProject);
   const [running, setRunning] = useState(false);
   const [installingToolchain, setInstallingToolchain] = useState(false);
@@ -93,6 +112,40 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
   const [runtimeBusy, setRuntimeBusy] = useState(false);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [showLogs, setShowLogs] = useState(false);
+
+  const isRunning = running || Boolean(externalPublish?.running);
+
+  // What the publish run outside this panel reports is taken in when it changes, while rendering (not in an effect).
+  const [seenExternal, setSeenExternal] = useState<ExternalPublishState | null | undefined>(null);
+  if (seenExternal !== externalPublish) {
+    setSeenExternal(externalPublish);
+    if (externalPublish) {
+      if (externalPublish.artifact) {
+        const nextArtifact = externalPublish.artifact;
+        setArtifact(nextArtifact);
+        setSelectedPath((prev) =>
+          prev && nextArtifact.files.some((f) => f.path === prev)
+            ? prev
+            : nextArtifact.files[0]?.path ?? null,
+        );
+      }
+      if (externalPublish.runtime) {
+        setRuntime(externalPublish.runtime);
+        if (externalPublish.runtime.error) {
+          setRuntimeError(externalPublish.runtime.error);
+          setShowLogs(true);
+        } else {
+          setRuntimeError(null);
+        }
+      }
+      if (externalPublish.error !== undefined) {
+        setError(externalPublish.error);
+      }
+      if (externalPublish.needsToolchain !== undefined) {
+        setNeedsToolchain(externalPublish.needsToolchain);
+      }
+    }
+  }
 
   const fileTree = useMemo(() => buildFileTree(artifact?.files ?? []), [artifact]);
   const syncStatusByPath = useMemo(() => {
@@ -115,8 +168,7 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
 
   const supportsCodegen =
     (project.kind === "backend" && project.stackId === "nodejs") ||
-    (project.kind === "frontend" && project.stackId === "react") ||
-    (project.kind === "uiux" && project.stackId === "html");
+    (project.kind === "frontend" && project.stackId === "react");
 
   useEffect(() => {
     if (!supportsCodegen) return;
@@ -192,6 +244,23 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
         ? prev
         : res.artifact.files[0]?.path ?? null,
     );
+    if (!res.artifact.ok) {
+      setError(res.artifact.message || "Code verification failed. Inspect step logs below.");
+      return;
+    }
+    setRuntimeBusy(true);
+    setRuntimeError(null);
+    const started = await startRuntimeApi(project.id);
+    if (started.ok) {
+      setRuntime(started.status);
+      if (started.status.error) {
+        setRuntimeError(started.status.error);
+        setShowLogs(true);
+      }
+    } else {
+      setRuntimeError(started.message);
+    }
+    setRuntimeBusy(false);
   }, [supportsCodegen, project.id, saveProject]);
 
   useEffect(() => {
@@ -212,6 +281,10 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
       return;
     }
     setNeedsToolchain(false);
+    if (project.kind === "frontend" && project.stackId === "react" && onRetryAppPublish) {
+      onRetryAppPublish();
+      return;
+    }
     await executeCodegen();
   };
 
@@ -291,13 +364,13 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        {running && (
+        {isRunning && (
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" /> Generating &amp; Verifying...
           </span>
         )}
 
-        {artifact?.hasZip && !running && (
+        {artifact?.hasZip && !isRunning && (
           <Button variant="outline" size="xs" asChild>
             <a href={codegenDownloadUrl(project.id)} download={`${project.id}-source.zip`}>
               <Download className="size-3.5" /> Download ZIP
@@ -340,7 +413,7 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
                 <Terminal className="size-3.5" /> {showLogs ? "Hide Logs" : "Logs"}
               </Button>
             )}
-            {(project.kind === "frontend" || project.kind === "uiux") && runtime?.running && runtime.proxyUrl && (
+            {project.kind === "frontend" && runtime?.running && runtime.proxyUrl && (
               <Button type="button" variant="outline" size="xs" asChild>
                 <a href={appAddress(runtime)} target="_blank" rel="noreferrer">
                   <ExternalLink className="size-3.5" /> Open App
@@ -351,12 +424,12 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
         )}
 
         {project.database && onMigrateDb && (
-          <Button variant="ghost" size="xs" onClick={onMigrateDb} disabled={running}>
+          <Button variant="ghost" size="xs" onClick={onMigrateDb} disabled={isRunning}>
             Sync DB Schema
           </Button>
         )}
 
-        {!artifact && !running && !error && (
+        {!artifact && !isRunning && !error && (
           <span className="text-xs text-muted-foreground">
             Click 1-Click Publish above to generate and verify code.
           </span>
@@ -398,7 +471,7 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
       {showLogs && runtime && (
         <div className="rounded-md border bg-muted/40 p-2">
           <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
-            <span className="font-mono">{runtime.stack === "react" ? appAddress(runtime) : `Proxy: ${runtime.proxyUrl || `/api/runtime/${project.id}`}`}</span>
+            <span className="font-mono">{runtime.stack === "react" ? appAddress(runtime) : `Proxy: ${runtime.proxyUrl || `/api/v1/runtime/${project.id}`}`}</span>
             {runtime.running && <span className="font-mono">127.0.0.1:{runtime.port}</span>}
           </div>
           <pre className="max-h-28 overflow-auto font-mono text-[11px] leading-relaxed text-foreground/85">
@@ -408,9 +481,14 @@ export function CodegenPublishPanel({ project, publishLog, codegenTrigger, onMig
       )}
 
       {error && (
-        <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {error}
-        </p>
+        <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          <p>{error}</p>
+          {!artifact?.steps?.some((s) => !s.ok && s.output) && (externalPublish?.logs?.length ?? 0) > 0 && (
+            <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-destructive/90">
+              {externalPublish?.logs?.join("\n")}
+            </pre>
+          )}
+        </div>
       )}
 
       {artifact && (

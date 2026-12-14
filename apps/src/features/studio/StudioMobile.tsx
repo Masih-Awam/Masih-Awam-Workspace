@@ -3,6 +3,7 @@ import type { PublishButtonState } from "@/domain/publish-state";
 import type { Issue } from "@/domain/validate";
 import { useStudioStore } from "@/store/studio-store";
 import { BottomPanel } from "./shell/BottomPanel";
+import type { ExternalPublishState } from "./shell/CodegenPublishPanel";
 import { EditorArea } from "./shell/EditorArea";
 import { SideTreePanel } from "./shell/SideTreePanel";
 import { MobileNav } from "./shell/MobileNav";
@@ -14,12 +15,22 @@ interface Props {
   project: Project;
   issues: readonly Issue[];
   publishLog: readonly string[];
+  codegenTrigger?: number;
+  externalPublish?: ExternalPublishState | null;
   publishState: PublishButtonState;
   onPublish: () => void;
 }
 
 /** The Studio on a phone: one pane fills the screen and a bottom bar switches between them. */
-export function StudioMobile({ project, issues, publishLog, publishState, onPublish }: Props) {
+export function StudioMobile({
+  project,
+  issues,
+  publishLog,
+  codegenTrigger = 0,
+  externalPublish,
+  publishState,
+  onPublish,
+}: Props) {
   const pane = useStudioStore((state) => state.mobilePane);
   const activeId = useStudioStore((state) => state.activeId);
   const active = project.elements.find((element) => element.id === activeId) ?? null;
@@ -33,7 +44,17 @@ export function StudioMobile({ project, issues, publishLog, publishState, onPubl
         {pane === "editor" && <EditorArea project={project} />}
         {pane === "properties" && <PropertiesPanel project={project} />}
         {pane === "toolbox" && <Toolbox project={project} active={active} />}
-        {pane === "output" && <BottomPanel project={project} issues={issues} publishLog={publishLog} embedded />}
+        {pane === "output" && (
+          <BottomPanel
+            project={project}
+            issues={issues}
+            publishLog={publishLog}
+            codegenTrigger={codegenTrigger}
+            externalPublish={externalPublish}
+            onRetryAppPublish={onPublish}
+            embedded
+          />
+        )}
       </div>
       <MobileNav issueCount={errors} />
     </div>

@@ -39,7 +39,7 @@ describe("startingValue and previewScope hydration", () => {
           dataType: "list",
           item: { dataType: "structure", refStructureId: "st-project" },
           value: JSON.stringify([
-            { Title: "Meridian Audio", Photo: "/api/projects/proj-1/assets/meridian.webp" },
+            { Title: "Meridian Audio", Photo: "/api/v1/projects/proj-1/assets/meridian.webp" },
           ]),
         },
         {
@@ -60,7 +60,7 @@ describe("startingValue and previewScope hydration", () => {
     const screen = project.elements.find((el) => el.id === "sc-projects")!;
     const scope = previewScope(project, screen as Extract<typeof screen, { kind: "screen" }>);
     expect(scope.get("AllProjects")).toEqual([
-      { Title: "Meridian Audio", Photo: "/api/projects/proj-1/assets/meridian.webp" },
+      { Title: "Meridian Audio", Photo: "/api/v1/projects/proj-1/assets/meridian.webp" },
     ]);
   });
 });

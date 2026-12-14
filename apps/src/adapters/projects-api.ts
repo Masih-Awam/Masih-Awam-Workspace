@@ -17,7 +17,7 @@ async function readErrorCode(response: Response): Promise<string> {
 
 export async function fetchProjects(): Promise<ProjectsResult> {
   try {
-    const response = await fetch("/api/projects", { cache: "no-store" });
+    const response = await fetch("/api/v1/projects", { cache: "no-store" });
     if (!response.ok) return { ok: false, message: projectFailureMessage(response.status, await readErrorCode(response)) };
     return { ok: true, projects: parseProjects(await response.json()) };
   } catch {
@@ -27,7 +27,7 @@ export async function fetchProjects(): Promise<ProjectsResult> {
 
 export async function createProjectRequest(project: Project): Promise<ProjectResult> {
   try {
-    const response = await fetch("/api/projects", {
+    const response = await fetch("/api/v1/projects", {
       method: "POST",
       headers: JSON_HEADERS,
       body: JSON.stringify(project),
@@ -42,7 +42,7 @@ export async function createProjectRequest(project: Project): Promise<ProjectRes
 
 export async function saveProjectRequest(project: Project): Promise<ProjectResult> {
   try {
-    const response = await fetch(`/api/projects/${encodeURIComponent(project.id)}`, {
+    const response = await fetch(`/api/v1/projects/${encodeURIComponent(project.id)}`, {
       method: "PUT",
       headers: JSON_HEADERS,
       body: JSON.stringify(project),
@@ -57,7 +57,7 @@ export async function saveProjectRequest(project: Project): Promise<ProjectResul
 
 export async function deleteProjectRequest(projectId: string): Promise<DeleteProjectResult> {
   try {
-    const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+    const response = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}`, {
       method: "DELETE",
       headers: JSON_HEADERS,
       body: "{}",

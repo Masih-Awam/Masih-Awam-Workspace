@@ -53,7 +53,7 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
     { id: "exposed-services", label: "Exposed Services", kind: "exposedService", projectKinds: WITH_SERVER },
   ],
   interface: [
-    { id: "screens", label: "Screens", kind: "screen", projectKinds: [...WITH_UI, "uiux"], nested: true },
+    { id: "screens", label: "Screens", kind: "screen", projectKinds: [...WITH_UI], nested: true },
     { id: "blocks", label: "Blocks", kind: "block", projectKinds: WITH_UI, nested: true },
     { id: "assets", label: "Assets", kind: "asset", projectKinds: WITH_UI, nested: true },
     // What a Design System decides for the projects that use it: one entry, which opens its editor.
@@ -108,7 +108,6 @@ const TABS_BY_PROJECT_KIND: Record<ProjectKind, readonly StudioTab[]> = {
   fullstack: ["handlers", "interface", "logic", "repository", "data"],
   database: ["data"],
   design: ["interface"],
-  uiux: ["interface"],
 };
 
 export function tabsFor(kind: ProjectKind): readonly StudioTab[] {

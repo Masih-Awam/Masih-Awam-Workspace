@@ -1,6 +1,6 @@
 import type { Attribute, EntityElement, ModelElement } from "./model";
 
-/** One column as the backend's POST /api/db/apply expects it. */
+/** One column as the backend's POST /api/v1/db/apply expects it. */
 interface ApplyColumn {
   name: string;
   type: string;
