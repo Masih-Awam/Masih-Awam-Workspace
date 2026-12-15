@@ -1,0 +1,25 @@
+{
+  "name": "masih-awam-workspace",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "apps",
+    "web"
+  ],
+  "scripts": {
+    "dev": "tsx server.ts",
+    "build": "npm run build --workspace=masih-awam-workspace-app",
+    "lint": "npm run lint --workspace=masih-awam-workspace-app",
+    "start": "tsx server.ts"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "tsx": "^4.19.3"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "vite": "^8.4.4"
+  }
+}
