@@ -4,7 +4,7 @@ import type { BuildRequest } from "@/domain/plan-build";
 const getDocument = vi.fn();
 vi.mock("@/adapters/documents-api", () => ({ getDocument: (id: string) => getDocument(id) }));
 const flags = vi.hoisted(() => ({ userStopped: false }));
-vi.mock("./assistant-store-helpers", () => ({
+vi.mock("@/store/assistant-store-helpers", () => ({
   get userStopped() {
     return flags.userStopped;
   },
@@ -15,7 +15,7 @@ const projects = vi.hoisted(() => ({
   replaced: [] as { id: string; marker: string }[],
   saveOk: true,
 }));
-vi.mock("./projects-store", () => ({
+vi.mock("@/store/projects-store", () => ({
   useProjectsStore: {
     getState: () => ({
       projects: projects.list,
@@ -29,9 +29,9 @@ vi.mock("./projects-store", () => ({
 }));
 
 const gate = vi.hoisted(() => ({ recheck: [] as string[][] }));
-vi.mock("./assistant-codegen-gate", () => ({ collectCodegenIssues: () => Promise.resolve(gate.recheck.shift() ?? []) }));
+vi.mock("@/store/assistant-codegen-gate", () => ({ collectCodegenIssues: () => Promise.resolve(gate.recheck.shift() ?? []) }));
 
-import { runPlanBuild } from "./assistant-plan-build";
+import { runPlanBuild } from "@/store/assistant-plan-build";
 
 const planData = (kind = "frontend", names = ["Home", "Menu", "Order"]) =>
   JSON.stringify({ version: 1, kind, language: "en", request: "A cafe", plan: { shared: [], screens: names.map((n, i) => ({ id: `s${i}`, name: n })) } });
@@ -158,12 +158,10 @@ describe("what a failed try leaves behind", () => {
     const original = h.state.send as (...a: unknown[]) => Promise<void>;
     h.state.send = (...a: unknown[]) => {
       seen.push(projects.list[0]!.marker);
-      // Every try changes the project, as an applied model does.
       projects.list = [{ id: "p1", marker: `after-call-${seen.length}` }];
       return original(...a);
     };
     await runPlanBuild(h.get, h.set, "doc1");
-    // Screens: 1 (call 1), 2 (call 2 fails; call 3 is its repair), 3 (call 4).
     expect(seen).toEqual(["base", "after-call-1", "after-call-1", "after-call-3"]);
     expect(projects.replaced.map((p) => p.marker)).toEqual(["after-call-1"]);
     expect(h.state.screenBase).toBeNull();

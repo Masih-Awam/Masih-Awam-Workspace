@@ -151,22 +151,22 @@ func TestAllErrorStatusMappingsAndProxyEdgeCases(t *testing.T) {
 	}
 
 	// RenderVideo error cases + not configured
-	if _, err := sandbox.New("", "", "").RenderVideo(ctx, toolchain.VideoRenderRequest{}); !errors.Is(err, sandbox.ErrNotConfigured) {
+	if _, err := sandbox.New("", "", "").RenderVideo(ctx, sandbox.VideoRenderRequest{}); !errors.Is(err, sandbox.ErrNotConfigured) {
 		t.Fatalf("expected ErrNotConfigured, got %v", err)
 	}
-	if _, err := sandbox.New(srv.URL, "", "").RenderVideo(ctx, toolchain.VideoRenderRequest{}); !errors.Is(err, sandbox.ErrNotConfigured) {
+	if _, err := sandbox.New(srv.URL, "", "").RenderVideo(ctx, sandbox.VideoRenderRequest{}); !errors.Is(err, sandbox.ErrNotConfigured) {
 		t.Fatalf("expected ErrNotConfigured on missing token, got %v", err)
 	}
 	curCode, curBody = http.StatusConflict, ""
-	if _, err := c.RenderVideo(ctx, toolchain.VideoRenderRequest{}); !errors.Is(err, sandbox.ErrToolchainNotInstalled) {
+	if _, err := c.RenderVideo(ctx, sandbox.VideoRenderRequest{}); !errors.Is(err, sandbox.ErrToolchainNotInstalled) {
 		t.Fatalf("expected ErrToolchainNotInstalled, got %v", err)
 	}
 	curCode, curBody = http.StatusBadRequest, "invalid html"
-	if _, err := c.RenderVideo(ctx, toolchain.VideoRenderRequest{}); err == nil || err.Error() != "invalid html" {
+	if _, err := c.RenderVideo(ctx, sandbox.VideoRenderRequest{}); err == nil || err.Error() != "invalid html" {
 		t.Fatalf("expected error message, got %v", err)
 	}
 	curCode, curBody = http.StatusInternalServerError, ""
-	if _, err := c.RenderVideo(ctx, toolchain.VideoRenderRequest{}); !errors.Is(err, sandbox.ErrFailed) {
+	if _, err := c.RenderVideo(ctx, sandbox.VideoRenderRequest{}); !errors.Is(err, sandbox.ErrFailed) {
 		t.Fatalf("expected ErrFailed, got %v", err)
 	}
 
@@ -177,7 +177,7 @@ func TestAllErrorStatusMappingsAndProxyEdgeCases(t *testing.T) {
 	if _, err := sandbox.New(srv.URL, "", "").ProxyRuntime(ctx, "p1", http.MethodGet, "x", "", nil, nil); !errors.Is(err, sandbox.ErrNotConfigured) {
 		t.Fatal("expected ErrNotConfigured")
 	}
-	resp, err := c.ProxyRuntime(ctx, "p1", http.MethodPost, "health", "", http.Header{
+	resp, err := c.ProxyRuntime(ctx, "p1", http.MethodPost, "health", "q=1", http.Header{
 		"Connection": {"Cookie"},
 		"Cookie":     {"app=1"},
 	}, []byte(`{"ok":true}`))
@@ -188,6 +188,30 @@ func TestAllErrorStatusMappingsAndProxyEdgeCases(t *testing.T) {
 	_ = resp.Body.Close()
 	if string(raw) != "/v1/runtime/p1/proxy/health:" {
 		t.Fatalf("unexpected proxy output: %q", string(raw))
+	}
+
+	// Normal cookie forwarding strips mawam_* and keeps app cookies
+	resp2, err := c.ProxyRuntime(ctx, "p1", http.MethodGet, "/ok", "", http.Header{
+		"Cookie": {"mawam_session=secret; app_theme=dark"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw2, _ := io.ReadAll(resp2.Body)
+	_ = resp2.Body.Close()
+	if !strings.Contains(string(raw2), "app_theme=dark") || strings.Contains(string(raw2), "mawam_session") {
+		t.Fatalf("unexpected filtered cookies: %q", string(raw2))
+	}
+
+	// Invalid HTTP method triggers request creation error
+	if _, err := c.ProxyRuntime(ctx, "p1", "BAD METHOD\n", "/x", "", nil, nil); err == nil {
+		t.Fatal("invalid HTTP method must fail")
+	}
+
+	// Closed server triggers ErrUnavailable on RenderVideo
+	srv.Close()
+	if _, err := c.RenderVideo(ctx, sandbox.VideoRenderRequest{HTML: "<div></div>"}); !errors.Is(err, sandbox.ErrUnavailable) {
+		t.Fatalf("closed server RenderVideo: got %v, want ErrUnavailable", err)
 	}
 
 	_ = projectdb.ActionTable

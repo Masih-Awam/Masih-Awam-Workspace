@@ -70,4 +70,9 @@ func TestResolveXDGPaths(t *testing.T) {
 		p.PIDFile != filepath.Join(home, "state", "mawam.pid") {
 		t.Fatalf("unexpected MAWAM_HOME paths: %+v", p)
 	}
+
+	t.Setenv("OIDC_CLIENTS", "{bad-json")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid OIDC_CLIENTS JSON must fail")
+	}
 }

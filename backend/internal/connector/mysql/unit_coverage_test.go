@@ -24,26 +24,28 @@ import (
 
 // Minimal fake database/sql/driver so every MySQL/MariaDB connector path runs deterministically without a daemon.
 type fakeMySQLState struct {
-	version    string
-	pingErr    error
-	execErr    error
-	queryErr   error
-	countVal   int64
-	tables     []string
-	cols       [][]driver.Value
-	liveCols   [][]driver.Value
-	liveFKs    [][]driver.Value
-	listRows   [][]driver.Value
-	queryCols  []string
-	queryRows  [][]driver.Value
-	lastExec   string
-	execCount  int
+	version   string
+	pingErr   error
+	execErr   error
+	queryErr  error
+	countVal  int64
+	tables    []string
+	cols      [][]driver.Value
+	liveCols  [][]driver.Value
+	liveFKs   [][]driver.Value
+	listRows  [][]driver.Value
+	queryCols []string
+	queryRows [][]driver.Value
+	lastExec  string
+	execCount int
 }
 
 type fakeConnector struct{ st *fakeMySQLState }
 
-func (fc *fakeConnector) Connect(context.Context) (driver.Conn, error) { return &fakeConn{st: fc.st}, nil }
-func (fc *fakeConnector) Driver() driver.Driver                        { return nil }
+func (fc *fakeConnector) Connect(context.Context) (driver.Conn, error) {
+	return &fakeConn{st: fc.st}, nil
+}
+func (fc *fakeConnector) Driver() driver.Driver { return nil }
 
 type fakeConn struct{ st *fakeMySQLState }
 
@@ -102,8 +104,8 @@ type fakeRows struct {
 	idx  int
 }
 
-func (r *fakeRows) Columns() []string              { return r.cols }
-func (r *fakeRows) Close() error                   { return nil }
+func (r *fakeRows) Columns() []string                     { return r.cols }
+func (r *fakeRows) Close() error                          { return nil }
 func (r *fakeRows) ColumnTypeDatabaseTypeName(int) string { return "VARCHAR" }
 func (r *fakeRows) Next(dest []driver.Value) error {
 	if r.idx >= len(r.data) {
@@ -485,4 +487,3 @@ func TestMySQLMoreBranches(t *testing.T) {
 		t.Fatal("expected sync inspect error")
 	}
 }
-

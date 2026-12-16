@@ -10,7 +10,7 @@ import (
 type errSubFS struct{}
 
 func (errSubFS) Open(string) (fs.File, error) { return nil, fs.ErrNotExist }
-func (errSubFS) Sub(string) (fs.FS, error)   { return nil, errors.New("sub failed") }
+func (errSubFS) Sub(string) (fs.FS, error)    { return nil, errors.New("sub failed") }
 
 func TestDistFS(t *testing.T) {
 	// Default embedded FS state (true if apps/dist was synced, false otherwise).

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readProtoVar, writeProtoVar } from "./proto-storage";
+import { readProtoVar, writeProtoVar } from "@/features/studio/editors/ui/proto-storage";
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();

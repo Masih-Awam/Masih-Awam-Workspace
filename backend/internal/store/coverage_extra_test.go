@@ -455,4 +455,3 @@ func TestClosedDBAndUnsupportedOpenBranches(t *testing.T) {
 	_ = SeedClient(ctx, repo, "c", "n", "s", nil, nil)
 	_ = WriteBootstrapPasswordFile(filepath.Join(filepath.Join(t.TempDir(), "file-not-dir"), "pw"), "secret")
 }
-

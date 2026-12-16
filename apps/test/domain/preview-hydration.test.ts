@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { previewScope } from "./preview";
-import type { Project } from "./project";
-import { startingValue } from "./run";
+import { previewScope } from "@/domain/preview";
+import type { Project } from "@/domain/project";
+import { startingValue } from "@/domain/run";
 
 describe("startingValue and previewScope hydration", () => {
   it("hydrates primitive clientVariable values in startingValue", () => {

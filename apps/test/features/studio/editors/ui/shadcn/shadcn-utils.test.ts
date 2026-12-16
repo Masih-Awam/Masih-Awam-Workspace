@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SHADCN_INTERNAL_CLASSES } from "./shadcn-utils";
+import { SHADCN_INTERNAL_CLASSES } from "@/features/studio/editors/ui/shadcn/shadcn-utils";
 
 describe("SHADCN_INTERNAL_CLASSES", () => {
   it("includes responsive Hero and PasswordGroup utility classes needed in the Studio iframe", () => {

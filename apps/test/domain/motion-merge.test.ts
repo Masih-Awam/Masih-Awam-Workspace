@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeCss, mergeMotionScript, scriptParts } from "./motion-merge";
+import { mergeCss, mergeMotionScript, scriptParts } from "@/domain/motion-merge";
 
 const THREE = "const { THREE } = libs;\nconst host = root.querySelector('#stage');\nif (!host || !THREE) return;\nhost.dataset.ready = '1';";
 const GSAP = "const { gsap } = libs;\nif (!gsap) return;\ngsap.from('.card', { opacity: 0 });";
@@ -19,7 +19,6 @@ describe("a later screen's motion script", () => {
   it("is added to the earlier one instead of replacing it, each part on its own", () => {
     const merged = mergeMotionScript(THREE, GSAP)!;
     expect(scriptParts(merged)).toEqual([THREE, GSAP]);
-    // Each part is its own function: both declare names the other uses, and both return early.
     expect(() => new Function("root", "libs", merged)).not.toThrow();
     const run = (libs: Record<string, unknown>, host: unknown) => new Function("root", "libs", merged)({ querySelector: () => host }, libs);
     const host = { dataset: {} as Record<string, string> };
@@ -27,7 +26,6 @@ describe("a later screen's motion script", () => {
     run({ THREE: {}, gsap: { from: (s: string) => calls.push(s) } }, host);
     expect(host.dataset.ready).toBe("1");
     expect(calls).toEqual([".card"]);
-    // The three part returns early with no library; the gsap part still runs.
     const gsapOnly: string[] = [];
     run({ gsap: { from: (s: string) => gsapOnly.push(s) } }, null);
     expect(gsapOnly).toEqual([".card"]);

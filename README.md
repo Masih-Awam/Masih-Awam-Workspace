@@ -2,6 +2,10 @@
 
 Agentic AI workspace: **prompt → low-code → production code**.
 
+> [!IMPORTANT]
+> **AI Coding Agents — Read [`AGENTS.md`](AGENTS.md) First.**
+> Before modifying any file, installing packages, or running builds/tests, you **MUST** read and follow every rule in [`AGENTS.md`](AGENTS.md) (including the `Workspace app` vs `Workspace projects` disambiguation gate, the mandatory **Go backend** & toolchain policy — never replace/wrap Go with Node.js/Express — test placement & 100% coverage targets, 800-line file limit, OWASP/RFC 9457/OpenAPI 3.1.0 standards, and the public contribution workflow).
+
 ## Big Picture
 
 ```mermaid

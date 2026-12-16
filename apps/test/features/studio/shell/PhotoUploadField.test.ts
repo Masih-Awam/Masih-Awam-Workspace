@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSupportedImageFile } from "./photo-upload";
+import { isSupportedImageFile } from "@/features/studio/shell/photo-upload";
 
 describe("isSupportedImageFile", () => {
   it("accepts common photo MIME types and extensions", () => {

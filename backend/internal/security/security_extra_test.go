@@ -70,6 +70,23 @@ func TestSignAndVerifyJWTHS256EdgeCases(t *testing.T) {
 	if claims, ok := VerifyJWTHS256(validNbfTok, "secret", now); !ok || claims["sub"] != "1" {
 		t.Fatalf("expected valid nbf token to succeed: %v %v", claims, ok)
 	}
+
+	// Future nbf, non-numeric nbf, and expired exp
+	futureNbfTok, _ := SignJWTHS256(map[string]any{"sub": "1", "nbf": now.Add(time.Minute).Unix()}, "secret", 60, now)
+	if _, ok := VerifyJWTHS256(futureNbfTok, "secret", now); ok {
+		t.Fatal("future nbf token must fail")
+	}
+	expiredTok, _ := SignJWTHS256(map[string]any{"sub": "1"}, "secret", 10, now)
+	if _, ok := VerifyJWTHS256(expiredTok, "secret", now.Add(time.Minute)); ok {
+		t.Fatal("expired token must fail")
+	}
+	noneHdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
+	if _, ok := VerifyJWTHS256(noneHdr+"."+parts[1]+"."+parts[2], "secret", now); ok {
+		t.Fatal("alg=none token must fail")
+	}
+	if _, ok := VerifyJWTHS256(parts[0]+"."+parts[1]+".!!!", "secret", now); ok {
+		t.Fatal("bad sig base64 must fail")
+	}
 }
 
 func split3(s string) []string {

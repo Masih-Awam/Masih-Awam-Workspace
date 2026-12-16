@@ -48,12 +48,18 @@ func main() {
 }
 
 func run(resetAdmin bool) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runWithContext(ctx, resetAdmin)
+}
+
+func runWithContext(ctx context.Context, resetAdmin bool) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	db, err := store.Open(cfg.DBDriver, cfg.DBDSN)
 	if err != nil {

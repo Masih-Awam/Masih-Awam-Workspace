@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ScreenElement } from "./model";
-import { addPatternAt, LAYOUT_PATTERNS } from "./shadcn-patterns";
-import { walkWidgets } from "./widgets";
+import type { ScreenElement } from "@/domain/model";
+import { addPatternAt, LAYOUT_PATTERNS } from "@/domain/shadcn-patterns";
+import { walkWidgets } from "@/domain/widgets";
 
 function emptyScreen(): ScreenElement {
   return {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ModelSpec } from "@/domain/frontend-model-types";
-import { createPendingAssetCollector, extractAndUploadModelAssets } from "./assistant-asset-extract";
+import { createPendingAssetCollector, extractAndUploadModelAssets } from "@/store/assistant-asset-extract";
 
 describe("extractAndUploadModelAssets", () => {
   it("extracts base64 images from variables and widgets, uploads them as Studio assets, and rewrites references", async () => {

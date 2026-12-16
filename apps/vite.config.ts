@@ -39,7 +39,13 @@ export default defineConfig({
     },
   },
   test: {
+    include: ["test/**/*.test.{ts,tsx}"],
     // The widgets' Tailwind engine reads Tailwind's own stylesheets as text, so tests must not blank them out.
     css: { include: [/tailwindcss\/(preflight|theme|utilities)\.css/] },
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.d.ts", "src/vite-env.d.ts"],
+    },
   },
 });

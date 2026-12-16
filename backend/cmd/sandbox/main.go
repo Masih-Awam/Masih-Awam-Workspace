@@ -27,7 +27,9 @@ func main() {
 		os.Exit(healthcheck())
 	}
 	flag.Parse()
-	if err := run(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)
 	}
@@ -40,9 +42,9 @@ func env(key, def string) string {
 	return def
 }
 
-func run() error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+func run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	paths := config.ResolveXDGPaths()
 	stateDir := env("SANDBOX_STATE_DIR", paths.SandboxStateDir)

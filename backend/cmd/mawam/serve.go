@@ -118,6 +118,12 @@ func resolveWebSource(explicitWebDir string) (webDir string, webFS fs.FS) {
 }
 
 func runServe(args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runServeWithContext(ctx, args)
+}
+
+func runServeWithContext(ctx context.Context, args []string) error {
 	f, err := parseServeFlags(args)
 	if err != nil {
 		return err
@@ -149,8 +155,8 @@ func runServe(args []string) error {
 		cfg.NexusTokenKeyFile = paths.SealingKeyFile
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	db, err := store.Open(cfg.DBDriver, cfg.DBDSN)
 	if err != nil {

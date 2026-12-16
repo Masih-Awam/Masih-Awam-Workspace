@@ -18,11 +18,11 @@ import (
 )
 
 type mockPGResult struct {
-	cols    []string
-	oids    []uint32
-	rows    [][][]byte
-	tag     string
-	pgErr   *pgproto3.ErrorResponse
+	cols  []string
+	oids  []uint32
+	rows  [][][]byte
+	tag   string
+	pgErr *pgproto3.ErrorResponse
 }
 
 type mockPGServer struct {
@@ -156,11 +156,11 @@ func makeRowDesc(cols []string, oids []uint32) *pgproto3.RowDescription {
 			oid = oids[i]
 		}
 		fields[i] = pgproto3.FieldDescription{
-			Name:                 []byte(c),
-			DataTypeOID:          oid,
-			DataTypeSize:         -1,
-			TypeModifier:         -1,
-			Format:               0,
+			Name:         []byte(c),
+			DataTypeOID:  oid,
+			DataTypeSize: -1,
+			TypeModifier: -1,
+			Format:       0,
 		}
 	}
 	return &pgproto3.RowDescription{Fields: fields}

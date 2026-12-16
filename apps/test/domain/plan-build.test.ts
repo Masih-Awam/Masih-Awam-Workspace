@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildProgressLine, buildRequestFor, isBuildable, MAX_ISSUES_SENT, parsePlanFile, type PlanBuildState } from "./plan-build";
+import { buildProgressLine, buildRequestFor, isBuildable, MAX_ISSUES_SENT, parsePlanFile, type PlanBuildState } from "@/domain/plan-build";
 
 const file = (over: Record<string, unknown> = {}) =>
   JSON.stringify({ version: 1, kind: "frontend", language: "en", request: "A cafe", plan: { shared: [], screens: [{ id: "s1", name: "Home" }, { id: "s2", name: "Menu" }] }, ...over });

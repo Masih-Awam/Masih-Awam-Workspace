@@ -30,16 +30,16 @@ type memRepo struct {
 	revokedFam []string
 	keys       []domain.SigningKey
 
-	errSigningKeys  error
-	errCreateKey    error
-	errUserByEmail  error
-	errUserByID     error
-	errClientByID   error
-	errCreateSess   error
-	errCreateCode   error
-	errConsumeCode  error
-	errCreateRef    error
-	errConsumeRef   error
+	errSigningKeys error
+	errCreateKey   error
+	errUserByEmail error
+	errUserByID    error
+	errClientByID  error
+	errCreateSess  error
+	errCreateCode  error
+	errConsumeCode error
+	errCreateRef   error
+	errConsumeRef  error
 }
 
 func newMemRepo() *memRepo {
@@ -570,4 +570,35 @@ func TestOIDCAuthorizeTokenUserInfoLogout(t *testing.T) {
 	if got := svc.ResolveLogout(ctx, tokResp.IDToken, "", "https://app.example/bye"); got != "https://app.example/bye" {
 		t.Fatalf("ResolveLogout failed: %q", got)
 	}
+
+	// NewService with nil Now uses UTC clock
+	defaultSvc := NewService(repo, k, Options{Issuer: "https://op.example"})
+	if defaultSvc.opt.Now().Location() != time.UTC {
+		t.Fatal("expected UTC default Now")
+	}
+
+	// IssueCode CreateAuthCode error
+	repo.errCreateCode = errors.New("code db err")
+	if _, err := svc.IssueCode(ctx, authReq, sess); err == nil {
+		t.Fatal("expected IssueCode error when CreateAuthCode fails")
+	}
+	repo.errCreateCode = nil
+
+	// Refresh token expired branch
+	c5, _ := svc.IssueCode(ctx, authReq, sess)
+	tok5, _ := svc.Token(ctx, TokenRequest{GrantType: "authorization_code", Code: c5, RedirectURI: "https://app.example/cb", CodeVerifier: verifier, ClientID: "pub"})
+	now = now.Add(31 * 24 * time.Hour)
+	if _, oe := svc.Token(ctx, TokenRequest{GrantType: "refresh_token", RefreshToken: tok5.RefreshToken, ClientID: "pub"}); oe == nil || oe.Code != "invalid_grant" {
+		t.Fatalf("expired refresh token must fail: %v", oe)
+	}
+	now = time.Unix(1700000000, 0).UTC()
+
+	// CreateRefreshToken failure during exchangeRefresh
+	c6, _ := svc.IssueCode(ctx, authReq, sess)
+	tok6, _ := svc.Token(ctx, TokenRequest{GrantType: "authorization_code", Code: c6, RedirectURI: "https://app.example/cb", CodeVerifier: verifier, ClientID: "pub"})
+	repo.errCreateRef = errors.New("ref write fail")
+	if _, oe := svc.Token(ctx, TokenRequest{GrantType: "refresh_token", RefreshToken: tok6.RefreshToken, ClientID: "pub"}); oe == nil || oe.Status != 500 {
+		t.Fatalf("CreateRefreshToken failure in exchangeRefresh must return 500: %v", oe)
+	}
+	repo.errCreateRef = nil
 }
