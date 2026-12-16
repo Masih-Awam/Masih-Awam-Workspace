@@ -1,10 +1,21 @@
 # Masih Awam Workspace — Repository Rules
 
-## Test Organization
+## Scope Distinction: `Workspace app` vs `Workspace projects`
 
-- Put all automated tests, including unit, integration, and end-to-end tests, in a `test/` directory at the root of the application they cover. For an application at the repository root, use the repository's root `test/` directory. For applications in subdirectories, place `test/` inside that application directory.
-- Mirror the relevant source structure under `test/` where practical. Keep test files out of source directories.
-- Update test-runner and type-checker configuration when moving or adding tests so they remain discoverable and checked.
+- **`Workspace app`**: This repository's own application codebase (`backend/` Go server/CLI, `apps/` Studio SPA, `web/` landing & docs, `cli/` wrapper) — especially the Go backend and its unified runtime.
+- **`Workspace projects`**: User-authored low-code models, generated code, databases, and runtime workloads managed inside the Studio sandbox (`~/.local/share/mawam/workspace-projects`, codegen output, and sandboxed apps).
+- **Mandatory Disambiguation Gate (Fail-Closed)**: Whenever a user request is ambiguous about whether a change applies to **`Workspace app`** or **`Workspace projects`**, **STOP and ask** for clarification before modifying files so changes are never applied to the wrong target.
+
+## Mandatory Go Backend & Toolchain Policy
+
+- **Backend MUST be Go (`backend/`)**: All Workspace app backend logic and serving MUST run directly on Go (`cmd/mawam` / `scripts/serve-go.mjs`). **STRICTLY FORBIDDEN** to replace, proxy, or wrap the Go backend with Node.js/Express or any other language/runtime wrapper.
+- **Install & Update Required Toolchains**: If **Go** or **Node.js** is missing or outdated relative to project requirements (`backend/go.mod` toolchain and current Node.js LTS supporting required `node:crypto` APIs such as `argon2Sync`), install or update them immediately before running builds or tests.
+
+## Test Organization & Coverage
+
+- **Go (`backend/`)**: Keep unit tests (`*_test.go`) alongside their respective packages so white-box testing never requires exposing private symbols solely for tests. Place Go integration and end-to-end tests in `backend/test/`. Target **100% statement coverage** across Go packages.
+- **JavaScript / TypeScript (`apps/`, `web/`, `cli/`)**: Place all automated unit, integration, and end-to-end tests in each sub-application's `test/` directory (`apps/test/`, `web/test/`, `cli/test/`), mirroring the source structure where practical. Keep test files out of `src/` and `bin/`. Target **100% line, statement, function, and branch coverage** across all production source files.
+- **Integrity**: Never artificially inflate coverage through meaningless assertions, exclusions, skipped tests, or weakened production logic. Update test-runner and type-checker configurations when moving or adding tests so they remain discoverable and checked.
 
 Rules for all agents working in **Masih Awam Workspace** (the agentic AI coding workspace sub-app of **Masih Awam**, part of the ecosystem unified by `Masih Awam Hub`).
 

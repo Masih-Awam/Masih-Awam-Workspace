@@ -14,3 +14,5 @@ cli/vendor/
 .mawam-data/
 backend/internal/webui/dist/*
 !backend/internal/webui/dist/.keep
+coverage/
+*.coverprofile

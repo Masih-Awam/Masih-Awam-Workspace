@@ -2,6 +2,7 @@
 package main
 
 import (
+	"io"
 	"os"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/connector/protocol"
@@ -9,8 +10,12 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 )
 
-func main() {
+func run(args []string, in io.Reader, out io.Writer) int {
 	// The version is the driver's own, so an update means the driver really changed.
 	info := protocol.Info{Engine: "sqlite", Name: "SQLite", Driver: "go-sqlite", Version: protocol.ModuleVersion("github.com/glebarez/go-sqlite")}
-	os.Exit(protocol.Run(info, sqlite.New(projectdb.ConfigFromEnv(os.Getenv)), os.Args[1:], os.Stdin, os.Stdout))
+	return protocol.Run(info, sqlite.New(projectdb.ConfigFromEnv(os.Getenv)), args, in, out)
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout))
 }

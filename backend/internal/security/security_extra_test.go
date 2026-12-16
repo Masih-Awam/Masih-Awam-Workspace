@@ -1,0 +1,89 @@
+package security
+
+import (
+	"encoding/base64"
+	"math"
+	"testing"
+	"time"
+)
+
+func TestBurnPasswordCheckAndNewID(t *testing.T) {
+	BurnPasswordCheck("anything")
+	id1 := NewID()
+	id2 := NewID()
+	if len(id1) != 36 || id1 == id2 {
+		t.Fatalf("unexpected NewIDs: %q %q", id1, id2)
+	}
+}
+
+func TestVerifyPasswordExtraMalformedBranches(t *testing.T) {
+	for name, h := range map[string]string{
+		"wrong version":   "$argon2id$v=18$m=65536,t=3,p=2$c2FsdA$aGFzaA",
+		"bad params":      "$argon2id$v=19$bad$c2FsdA$aGFzaA",
+		"bad hash base64": "$argon2id$v=19$m=65536,t=3,p=2$c2FsdA$!!!",
+	} {
+		if VerifyPassword(h, "secret") {
+			t.Errorf("%s: must not verify", name)
+		}
+	}
+}
+
+func TestSignAndVerifyJWTHS256EdgeCases(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	if _, err := SignJWTHS256(map[string]any{"sub": "1"}, "", 60, now); err == nil {
+		t.Fatal("empty secret must fail")
+	}
+	if _, err := SignJWTHS256(map[string]any{"bad": math.NaN()}, "secret", 60, now); err == nil {
+		t.Fatal("unmarshalable claim must fail")
+	}
+
+	if _, ok := VerifyJWTHS256("", "secret", now); ok {
+		t.Fatal("empty token must fail")
+	}
+	if _, ok := VerifyJWTHS256("a.b", "secret", now); ok {
+		t.Fatal("2-part token must fail")
+	}
+	if _, ok := VerifyJWTHS256("!!!.b.c", "secret", now); ok {
+		t.Fatal("bad header base64 must fail")
+	}
+
+	// Non-object JSON payload signed cleanly
+	hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	// Valid JSON array instead of object
+	arrTok, _ := SignJWTHS256(map[string]any{"sub": "1"}, "secret", 0, now)
+	parts := split3(arrTok)
+	if parts == nil {
+		t.Fatal("expected 3 parts")
+	}
+	if _, ok := VerifyJWTHS256(hdr+".!!!."+parts[2], "secret", now); ok {
+		t.Fatal("tampered bad base64 payload must fail")
+	}
+
+	// Non-numeric exp claim
+	badExpTok, _ := SignJWTHS256(map[string]any{"sub": "1", "exp": "never"}, "secret", 0, now)
+	if _, ok := VerifyJWTHS256(badExpTok, "secret", now); ok {
+		t.Fatal("non-numeric exp must fail")
+	}
+
+	// Valid past nbf claim succeeds
+	validNbfTok, _ := SignJWTHS256(map[string]any{"sub": "1", "nbf": now.Add(-time.Minute).Unix()}, "secret", 60, now)
+	if claims, ok := VerifyJWTHS256(validNbfTok, "secret", now); !ok || claims["sub"] != "1" {
+		t.Fatalf("expected valid nbf token to succeed: %v %v", claims, ok)
+	}
+}
+
+func split3(s string) []string {
+	var out []string
+	start := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '.' {
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	out = append(out, s[start:])
+	if len(out) != 3 {
+		return nil
+	}
+	return out
+}

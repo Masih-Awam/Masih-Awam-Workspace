@@ -7,7 +7,9 @@ import (
 )
 
 //go:embed all:dist
-var embedded embed.FS
+var embeddedFS embed.FS
+
+var embedded fs.FS = embeddedFS
 
 // DistFS returns the embedded apps/dist filesystem when a built index.html is present.
 func DistFS() (fs.FS, bool) {

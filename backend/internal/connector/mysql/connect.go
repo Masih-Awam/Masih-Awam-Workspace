@@ -116,6 +116,8 @@ func parseCerts(mode string, ssl projectdb.SSL, host string) (tlsName string, en
 	return name, mode != "DISABLED" && mode != "PREFERRED", ""
 }
 
+var sqlOpen = sql.Open
+
 func (c *Connector) dial(ctx context.Context, req projectdb.Request, multiStatements bool) (*sql.DB, bool, *projectdb.Result) {
 	bad := func(r projectdb.Result) (*sql.DB, bool, *projectdb.Result) { return nil, false, &r }
 	if req.Engine != "" && req.Engine != "mysql" && req.Engine != "mariadb" {
@@ -161,7 +163,7 @@ func (c *Connector) dial(ctx context.Context, req projectdb.Request, multiStatem
 	cfg.MultiStatements = multiStatements
 	cfg.InterpolateParams = true
 
-	db, err := sql.Open("mysql", cfg.FormatDSN())
+	db, err := sqlOpen("mysql", cfg.FormatDSN())
 	if err != nil {
 		return bad(fail("These settings cannot be used."))
 	}

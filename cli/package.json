@@ -24,6 +24,6 @@
   },
   "scripts": {
     "postinstall": "node ./bin/install.mjs",
-    "test": "node --test test/cli.test.mjs"
+    "test": "node --test --experimental-test-coverage --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 test/cli.test.mjs"
   }
 }

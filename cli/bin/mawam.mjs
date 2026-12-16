@@ -9,16 +9,16 @@ import { binaryName, managedBinDir, PACKAGE_ROOT, REPO_ROOT, vendorBinPath } fro
 
 const __filename = fileURLToPath(import.meta.url);
 
-function safeRealpath(p) {
+export function safeRealpath(p, realpathFn = realpathSync) {
   try {
-    return realpathSync(p);
+    return realpathFn(p);
   } catch {
     return path.resolve(p);
   }
 }
 
-function findOnPath(exeName, pathEnv = process.env.PATH ?? "") {
-  const selfReal = safeRealpath(__filename);
+export function findOnPath(exeName, pathEnv = process.env.PATH ?? "", selfPath = __filename) {
+  const selfReal = safeRealpath(selfPath);
   for (const dir of pathEnv.split(path.delimiter).filter(Boolean)) {
     const candidate = path.join(dir, exeName);
     if (!existsSync(candidate)) continue;
@@ -50,32 +50,35 @@ export function resolveMawamBinary(options = {}) {
     if (existsSync(c.path)) return c;
   }
 
-  const onPath = findOnPath(exeName, env.PATH ?? "");
+  const onPath = findOnPath(exeName, env.PATH ?? "", options.selfPath ?? __filename);
   if (onPath) return { path: onPath, source: "path" };
   return null;
 }
 
-export function main(argv = process.argv.slice(2)) {
-  const resolved = resolveMawamBinary();
+export function main(argv = process.argv.slice(2), options = {}) {
+  const resolveFn = options.resolve ?? resolveMawamBinary;
+  const spawnFn = options.spawnSync ?? spawnSync;
+  const logError = options.error ?? console.error;
+  const resolved = resolveFn(options);
   if (!resolved) {
-    console.error("Native `mawam` binary not found for this platform.");
-    console.error("Install with Go (`go install github.com/Masih-Awam/Masih-Awam-Workspace/backend/cmd/mawam@latest`) or set MAWAM_BIN.");
+    logError("Native `mawam` binary not found for this platform.");
+    logError("Install with Go (`go install github.com/Masih-Awam/Masih-Awam-Workspace/backend/cmd/mawam@latest`) or set MAWAM_BIN.");
     return 1;
   }
-  const res = spawnSync(resolved.path, argv, { stdio: "inherit" });
+  const res = spawnFn(resolved.path, argv, { stdio: options.stdio ?? "inherit" });
   if (res.error) {
-    console.error(`Failed to execute ${resolved.path}: ${res.error.message}`);
+    logError(`Failed to execute ${resolved.path}: ${res.error.message}`);
     return 1;
   }
   return res.status ?? 1;
 }
 
-function isMainEntrypoint() {
-  if (!process.argv[1]) return false;
+export function isMainEntrypoint(argv1 = process.argv[1], realpathFn = realpathSync) {
+  if (!argv1) return false;
   try {
-    return realpathSync(__filename) === realpathSync(path.resolve(process.argv[1]));
+    return realpathFn(__filename) === realpathFn(path.resolve(argv1));
   } catch {
-    return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+    return import.meta.url === pathToFileURL(path.resolve(argv1)).href;
   }
 }
 

@@ -23,10 +23,12 @@ type Info struct {
 	Version string `json:"version"`
 }
 
+var readBuildInfo = debug.ReadBuildInfo
+
 // ModuleVersion returns the version of a Go module this program was built with ("5.13.0" for pgx v5.13.0), or
 // "unknown" when the build carries no module information.
 func ModuleVersion(path string) string {
-	info, ok := debug.ReadBuildInfo()
+	info, ok := readBuildInfo()
 	if !ok {
 		return "unknown"
 	}

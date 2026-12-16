@@ -34,9 +34,6 @@ func ToPascal(s string) string {
 	words := splitWords(s)
 	var b strings.Builder
 	for _, w := range words {
-		if len(w) == 0 {
-			continue
-		}
 		b.WriteString(strings.ToUpper(w[:1]) + strings.ToLower(w[1:]))
 	}
 	if b.Len() == 0 {
@@ -47,9 +44,6 @@ func ToPascal(s string) string {
 
 func ToCamel(s string) string {
 	p := ToPascal(s)
-	if len(p) == 0 {
-		return "item"
-	}
 	return strings.ToLower(p[:1]) + p[1:]
 }
 
