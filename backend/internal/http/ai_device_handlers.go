@@ -22,9 +22,9 @@ type aiDeviceTx struct {
 	Expires    time.Time `json:"exp"`
 }
 
-func (s *server) setDeviceCookie(c *fiber.Ctx, tx aiDeviceTx) error {
+func (s *server) setDeviceCookie(c *fiber.Ctx, ai *assistant, tx aiDeviceTx) error {
 	raw, _ := json.Marshal(tx)
-	sealed, err := s.ai.sealer.Seal(string(raw))
+	sealed, err := ai.sealer.Seal(string(raw))
 	if err != nil {
 		return err
 	}
@@ -37,18 +37,18 @@ func (s *server) setDeviceCookie(c *fiber.Ctx, tx aiDeviceTx) error {
 
 // aiDeviceStart begins an RFC 8628 Device Authorization flow for non-loopback Workspace origins.
 func (s *server) aiDeviceStart(c *fiber.Ctx) error {
-	user, ok, err := s.requireAssistant(c)
+	user, ai, ok, err := s.requireAssistant(c)
 	if !ok {
 		return err
 	}
 	ctx := c.UserContext()
-	unlock := s.ai.lock(user.ID)
-	gen, err := s.ai.links.AdvanceNexusLinkGeneration(ctx, user.ID)
+	unlock := ai.lock(user.ID)
+	gen, err := ai.links.AdvanceNexusLinkGeneration(ctx, user.ID)
 	unlock()
 	if err != nil {
 		return err
 	}
-	auth, err := s.ai.client.StartDeviceAuth(ctx)
+	auth, err := ai.client.StartDeviceAuth(ctx)
 	if err != nil {
 		return assistantProblem(c, err)
 	}
@@ -56,9 +56,9 @@ func (s *server) aiDeviceStart(c *fiber.Ctx) error {
 		DeviceCode: auth.DeviceCode,
 		Generation: gen,
 		Interval:   auth.Interval,
-		Expires:    s.ai.now().Add(time.Duration(auth.ExpiresIn) * time.Second),
+		Expires:    ai.now().Add(time.Duration(auth.ExpiresIn) * time.Second),
 	}
-	if err := s.setDeviceCookie(c, tx); err != nil {
+	if err := s.setDeviceCookie(c, ai, tx); err != nil {
 		return err
 	}
 	return c.JSON(fiber.Map{
@@ -72,25 +72,25 @@ func (s *server) aiDeviceStart(c *fiber.Ctx) error {
 
 // aiDevicePoll polls Nexus for completion of the sealed device authorization grant.
 func (s *server) aiDevicePoll(c *fiber.Ctx) error {
-	user, ok, err := s.requireAssistant(c)
+	user, ai, ok, err := s.requireAssistant(c)
 	if !ok {
 		return err
 	}
-	raw, openErr := s.ai.sealer.Open(c.Cookies(aiDeviceCookie))
+	raw, openErr := ai.sealer.Open(c.Cookies(aiDeviceCookie))
 	var tx aiDeviceTx
-	if openErr != nil || json.Unmarshal([]byte(raw), &tx) != nil || tx.DeviceCode == "" || s.ai.now().After(tx.Expires) {
+	if openErr != nil || json.Unmarshal([]byte(raw), &tx) != nil || tx.DeviceCode == "" || ai.now().After(tx.Expires) {
 		s.clearCookie(c, aiDeviceCookie, aiTxPath)
 		return c.JSON(fiber.Map{"status": "expired"})
 	}
 	ctx := c.UserContext()
-	tokens, who, err := s.ai.client.PollDevice(ctx, tx.DeviceCode)
+	tokens, who, err := ai.client.PollDevice(ctx, tx.DeviceCode)
 	if err != nil {
 		switch {
 		case errors.Is(err, nexus.ErrAuthPending):
 			return c.JSON(fiber.Map{"status": "pending", "interval": tx.Interval})
 		case errors.Is(err, nexus.ErrSlowDown):
 			tx.Interval += 5
-			if sealErr := s.setDeviceCookie(c, tx); sealErr != nil {
+			if sealErr := s.setDeviceCookie(c, ai, tx); sealErr != nil {
 				return sealErr
 			}
 			return c.JSON(fiber.Map{"status": "pending", "interval": tx.Interval})
@@ -110,11 +110,11 @@ func (s *server) aiDevicePoll(c *fiber.Ctx) error {
 	}
 
 	s.clearCookie(c, aiDeviceCookie, aiTxPath)
-	unlock := s.ai.lock(user.ID)
-	err = s.ai.saveIfGeneration(ctx, tx.Generation, user.ID, who, tokens)
+	unlock := ai.lock(user.ID)
+	err = ai.saveIfGeneration(ctx, tx.Generation, user.ID, who, tokens)
 	unlock()
 	if errors.Is(err, store.ErrNexusLinkConflict) {
-		if revokeErr := s.ai.client.Revoke(ctx, tokens.Refresh); revokeErr != nil {
+		if revokeErr := ai.client.Revoke(ctx, tokens.Refresh); revokeErr != nil {
 			slog.Warn("revoking stale nexus device token failed", "err", revokeErr)
 		}
 		return writeProblem(c, fiber.StatusConflict, "link_stale", "This connection attempt was superseded by a newer sign-in or disconnect. Start again from the Workspace.")

@@ -14,6 +14,8 @@ export interface AssistantStatus {
   connected: boolean;
   /** OIDC connection flow for this origin: loopback PKCE redirect or RFC 8628 device code. */
   connectMode?: "redirect" | "device";
+  nexusUrl?: string;
+  clientId?: string;
   email?: string;
 }
 
@@ -685,8 +687,32 @@ export function parseStatus(raw: unknown): AssistantStatus {
     configured: o.configured === true,
     connected: o.connected === true,
     ...(connectMode ? { connectMode } : {}),
+    ...(typeof o.nexus_url === "string" && o.nexus_url !== "" ? { nexusUrl: o.nexus_url } : {}),
+    ...(typeof o.client_id === "string" && o.client_id !== "" ? { clientId: o.client_id } : {}),
     ...(typeof o.email === "string" ? { email: o.email } : {}),
   };
+}
+
+/** Validates a Masih Awam Nexus server URL entered in the UI before saving to the backend. */
+export function validateNexusUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return "Enter your Masih Awam Nexus server URL.";
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return "Enter a valid http:// or https:// URL.";
+  }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.host === "" || parsed.search !== "" || parsed.hash !== "") {
+    return "Nexus URL must be an absolute http:// or https:// URL without query or fragment.";
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host === "github.com" || host.endsWith(".github.com") || host === "gitlab.com" || host.endsWith(".gitlab.com")) {
+    return "Enter the running Masih Awam Nexus server URL (e.g. https://nexus.example.com), not a repository link.";
+  }
+  return null;
 }
 
 /** Where the browser goes to link the account; it comes back to `returnTo` (a path on this Workspace). */

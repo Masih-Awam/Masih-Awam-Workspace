@@ -2,8 +2,6 @@
 package config
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -11,14 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/security"
 )
 
-// Default bootstrap email. There is no registration: on a fresh install the first administrator
-// account is created with ADMIN_EMAIL and ADMIN_PASSWORD (or a generated one-time password if unset).
+// Default bootstrap email when ADMIN_PASSWORD is configured explicitly on a fresh install.
+// When ADMIN_PASSWORD is unset, the user configures their email and password interactively in the UI.
 const DefaultAdminEmail = "admin@masihawam.com"
-
-// SHA-256 hex of the retired public default password so it is rejected without keeping it in source.
-const retiredDefaultAdminPasswordHash = "5d5a02b1c8aa022dfec1e6708aa9aaf9e558d3bf0af311e47bae634ce884caee"
 
 // ExtraClient is an additional relying party (another app signing in through this provider).
 // An empty Secret makes it a public PKCE client; otherwise the secret must be at least 32 characters.
@@ -62,6 +59,7 @@ type Config struct {
 	// When empty, NexusTokenKeyFile (default <dataDir>/.nexus-sealing-key) is auto-generated with mode 0600.
 	NexusTokenKey     string
 	NexusTokenKeyFile string
+	NexusConfigFile   string
 }
 
 // Load reads and validates the environment.
@@ -97,6 +95,7 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	c.NexusTokenKeyFile = get("NEXUS_TOKEN_KEY_FILE", defaultSealingKeyFile(driver, dsn))
+	c.NexusConfigFile = get("NEXUS_CONFIG_FILE", defaultNexusConfigFile(driver, dsn))
 	raw, err := secret("OIDC_CLIENTS", "")
 	if err != nil {
 		return nil, err
@@ -191,14 +190,10 @@ func secret(name, def string) (string, error) {
 	return get(name, def), nil
 }
 
-// ValidateAdminPassword enforces minimum length and rejects the retired public default password.
+// ValidateAdminPassword enforces non-empty/maximum length and rejects the retired public default password.
 func ValidateAdminPassword(password string) error {
-	if len(password) < 12 {
-		return fmt.Errorf("ADMIN_PASSWORD must be at least 12 characters")
-	}
-	sum := sha256.Sum256([]byte(password))
-	if hex.EncodeToString(sum[:]) == retiredDefaultAdminPasswordHash {
-		return fmt.Errorf("ADMIN_PASSWORD cannot use the retired public default password")
+	if err := security.ValidateAdminPassword(password); err != nil {
+		return fmt.Errorf("ADMIN_PASSWORD invalid: %w", err)
 	}
 	return nil
 }
@@ -209,6 +204,10 @@ func defaultBootstrapFile(driver, dsn string) string {
 
 func defaultSealingKeyFile(driver, dsn string) string {
 	return filepath.Join(defaultDataDir(driver, dsn), ".nexus-sealing-key")
+}
+
+func defaultNexusConfigFile(driver, dsn string) string {
+	return filepath.Join(defaultDataDir(driver, dsn), ".nexus-config.json")
 }
 
 func defaultDataDir(driver, dsn string) string {

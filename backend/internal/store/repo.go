@@ -53,6 +53,21 @@ func (r *Repo) CreateUser(ctx context.Context, u *domain.User) error {
 	return r.q(ctx).Create(u).Error
 }
 
+// CreateInitialUser atomically creates u only when zero users exist in the database.
+// Concurrent or subsequent attempts return domain.ErrConflict.
+func (r *Repo) CreateInitialUser(ctx context.Context, u *domain.User) error {
+	return r.q(ctx).Transaction(func(tx *gorm.DB) error {
+		var n int64
+		if err := tx.Model(&domain.User{}).Count(&n).Error; err != nil {
+			return err
+		}
+		if n > 0 {
+			return domain.ErrConflict
+		}
+		return tx.Create(u).Error
+	})
+}
+
 func (r *Repo) UpdateUserPasswordHash(ctx context.Context, email, hash string) error {
 	res := r.q(ctx).Model(&domain.User{}).Where("email = ?", email).Update("password_hash", hash)
 	if res.Error != nil {

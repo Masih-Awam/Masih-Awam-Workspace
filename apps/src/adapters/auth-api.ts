@@ -1,9 +1,67 @@
-import { loginOutcome, parseUser, type LoginOutcome, type User } from "@/domain/auth";
+import {
+  loginOutcome,
+  parseCheckEmailResponse,
+  parseUser,
+  setupOutcome,
+  type CheckEmailResult,
+  type LoginOutcome,
+  type SetupOutcome,
+  type User,
+} from "@/domain/auth";
 
 /** The session lives in an HttpOnly cookie the backend sets, so none of these calls handle a credential token. */
 export type MeResult = { kind: "user"; user: User } | { kind: "anonymous" } | { kind: "unreachable" };
 
+export interface SetupResult {
+  outcome: SetupOutcome;
+  detail?: string;
+}
+
 const JSON_HEADERS = { "Content-Type": "application/json" };
+
+/** Checks whether the server still requires initial password creation before sign-in. */
+export async function checkEmail(email: string): Promise<CheckEmailResult> {
+  try {
+    const response = await fetch("/api/v1/auth/check-email", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ email }),
+    });
+    if (response.status === 400 || response.status === 422) return { kind: "invalid" };
+    if (response.status === 429) return { kind: "limited" };
+    if (response.status === 404 || response.status === 405) return { kind: "wrongServer" };
+    if (!response.ok) return { kind: "error" };
+    const parsed = parseCheckEmailResponse(await response.json());
+    return parsed ? { kind: "ok", ...parsed } : { kind: "error" };
+  } catch {
+    return { kind: "error" };
+  }
+}
+
+/** Creates the initial administrator account with user-chosen email and password. Sets the session cookie. */
+export async function setupAdmin(email: string, password: string, confirmPassword: string): Promise<SetupResult> {
+  try {
+    const response = await fetch("/api/v1/auth/setup", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ email, password, confirmPassword }),
+    });
+    const outcome = setupOutcome(response.status);
+    if (outcome === "invalid") {
+      try {
+        const problem = (await response.json()) as { detail?: unknown };
+        if (typeof problem?.detail === "string" && problem.detail.trim() !== "") {
+          return { outcome, detail: problem.detail };
+        }
+      } catch {
+        // Ignore body parse failures and fall back to default message.
+      }
+    }
+    return { outcome };
+  } catch {
+    return { outcome: "error" };
+  }
+}
 
 /** Checks the password. On success the backend has set the session cookie. */
 export async function signIn(email: string, password: string): Promise<LoginOutcome> {

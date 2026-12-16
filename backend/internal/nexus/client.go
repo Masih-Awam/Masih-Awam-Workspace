@@ -82,6 +82,12 @@ func New(cfg Config) *Client {
 	}
 }
 
+// PublicURL returns the configured browser-facing Nexus base URL.
+func (c *Client) PublicURL() string { return c.cfg.PublicURL }
+
+// ClientID returns the OAuth 2.0 client identifier used with Nexus.
+func (c *Client) ClientID() string { return c.cfg.ClientID }
+
 // Issuer is the OpenID issuer the ID tokens must carry.
 func (c *Client) Issuer() string { return c.cfg.PublicURL + "/oidc" }
 

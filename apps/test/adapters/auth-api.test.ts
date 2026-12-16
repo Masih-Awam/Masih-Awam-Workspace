@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchMe, signIn, signOut } from "../../src/adapters/auth-api";
+import { checkEmail, fetchMe, setupAdmin, signIn, signOut } from "../../src/adapters/auth-api";
 
 function respond(status: number, body?: unknown) {
   return vi.fn().mockResolvedValue({
@@ -12,6 +12,59 @@ function respond(status: number, body?: unknown) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("auth api", () => {
+  it("checks whether initial setup is needed via /api/v1/auth/check-email", async () => {
+    const fetchMock = respond(200, { email: "owner@example.com", setupRequired: true });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await checkEmail("owner@example.com")).toEqual({
+      kind: "ok",
+      email: "owner@example.com",
+      setupRequired: true,
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/v1/auth/check-email");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ email: "owner@example.com" });
+
+    vi.stubGlobal("fetch", respond(422));
+    expect(await checkEmail("bad")).toEqual({ kind: "invalid" });
+    vi.stubGlobal("fetch", respond(429));
+    expect(await checkEmail("a@b.co")).toEqual({ kind: "limited" });
+    vi.stubGlobal("fetch", respond(404));
+    expect(await checkEmail("a@b.co")).toEqual({ kind: "wrongServer" });
+    vi.stubGlobal("fetch", respond(500));
+    expect(await checkEmail("a@b.co")).toEqual({ kind: "error" });
+    vi.stubGlobal("fetch", respond(200, { malformed: true }));
+    expect(await checkEmail("a@b.co")).toEqual({ kind: "error" });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network")));
+    expect(await checkEmail("a@b.co")).toEqual({ kind: "error" });
+  });
+
+  it("submits initial setup to /api/v1/auth/setup and surfaces validation detail", async () => {
+    const fetchMock = respond(204);
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await setupAdmin("owner@example.com", "StrongPassw0rd!", "StrongPassw0rd!")).toEqual({ outcome: "ok" });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/v1/auth/setup");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({
+      email: "owner@example.com",
+      password: "StrongPassw0rd!",
+      confirmPassword: "StrongPassw0rd!",
+    });
+
+    vi.stubGlobal("fetch", respond(422, { detail: "Passwords do not match." }));
+    expect(await setupAdmin("owner@example.com", "StrongPassw0rd!", "Other")).toEqual({
+      outcome: "invalid",
+      detail: "Passwords do not match.",
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 422, json: () => Promise.reject(new Error("bad json")) }));
+    expect(await setupAdmin("owner@example.com", "x", "x")).toEqual({ outcome: "invalid" });
+    vi.stubGlobal("fetch", respond(409));
+    expect(await setupAdmin("owner@example.com", "StrongPassw0rd!", "StrongPassw0rd!")).toEqual({ outcome: "conflict" });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network")));
+    expect(await setupAdmin("owner@example.com", "StrongPassw0rd!", "StrongPassw0rd!")).toEqual({ outcome: "error" });
+  });
+
   it("sends the login as JSON to /api/v1/login", async () => {
     const fetchMock = respond(204);
     vi.stubGlobal("fetch", fetchMock);

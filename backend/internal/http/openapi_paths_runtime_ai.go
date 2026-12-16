@@ -159,6 +159,19 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses": oaMap{"200": oaMap{"description": "Link status.", "content": oaJSON(oaRef("AssistantStatus"))}},
 		},
 	}
+	p["/api/v1/ai/config"] = oaMap{
+		"put": oaMap{
+			"tags":        []string{"Assistant"},
+			"summary":     "Configure Masih Awam Nexus SSO server URL",
+			"security":    sec,
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("NexusConfigRequest"))},
+			"responses": oaMap{
+				"200": oaMap{"description": "Updated link status.", "content": oaJSON(oaRef("AssistantStatus"))},
+				"422": oaProblem("Invalid Nexus server URL or client ID."),
+				"503": oaProblemRetry("Assistant storage not enabled."),
+			},
+		},
+	}
 	p["/api/v1/ai/design-systems/{id}/image"] = oaMap{
 		"get": oaMap{
 			"tags":        []string{"Assistant"},

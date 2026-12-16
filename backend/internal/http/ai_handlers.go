@@ -184,15 +184,16 @@ func safeReturnPath(raw string) string {
 	return raw
 }
 
-func (s *server) requireAssistant(c *fiber.Ctx) (*domain.User, bool, error) {
+func (s *server) requireAssistant(c *fiber.Ctx) (*domain.User, *assistant, bool, error) {
 	user, ok, err := s.requireUser(c)
 	if !ok {
-		return nil, false, err
+		return nil, nil, false, err
 	}
-	if s.ai == nil {
-		return nil, false, assistantProblem(c, errNoAssistant)
+	ai := s.currentAI()
+	if ai == nil {
+		return nil, nil, false, assistantProblem(c, errNoAssistant)
 	}
-	return user, true, nil
+	return user, ai, true, nil
 }
 
 func assistantProblem(c *fiber.Ctx, err error) error {
@@ -209,34 +210,113 @@ func assistantProblem(c *fiber.Ctx, err error) error {
 	}
 }
 
+func (s *server) aiStatusPayload(ctx context.Context, user *domain.User, ai *assistant) (fiber.Map, error) {
+	if ai == nil {
+		return fiber.Map{"configured": false, "connected": false}, nil
+	}
+	mode := ai.client.ConnectMode()
+	base := fiber.Map{
+		"configured":   true,
+		"connected":    false,
+		"connect_mode": mode,
+		"nexus_url":    ai.client.PublicURL(),
+		"client_id":    ai.client.ClientID(),
+	}
+	link, err := ai.links.NexusLinkByUser(ctx, user.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return base, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	base["connected"] = true
+	base["email"] = link.Email
+	return base, nil
+}
+
 // aiStatus tells the app whether the assistant is set up and whether this user has connected their account.
 func (s *server) aiStatus(c *fiber.Ctx) error {
 	user, ok, err := s.requireUser(c)
 	if !ok {
 		return err
 	}
-	if s.ai == nil {
-		return c.JSON(fiber.Map{"configured": false, "connected": false})
-	}
-	mode := s.ai.client.ConnectMode()
-	link, err := s.ai.links.NexusLinkByUser(c.UserContext(), user.ID)
-	if errors.Is(err, domain.ErrNotFound) {
-		return c.JSON(fiber.Map{"configured": true, "connected": false, "connect_mode": mode})
-	}
+	payload, err := s.aiStatusPayload(c.UserContext(), user, s.currentAI())
 	if err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"configured": true, "connected": true, "connect_mode": mode, "email": link.Email})
+	return c.JSON(payload)
+}
+
+// aiConfigure updates and persists the Masih Awam Nexus server URL so SSO can be configured from the UI.
+func (s *server) aiConfigure(c *fiber.Ctx) error {
+	user, ok, err := s.requireUser(c)
+	if !ok {
+		return err
+	}
+	if s.opt.NexusLinks == nil || s.opt.NexusSecret == "" {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "assistant_not_configured", "The Masih Awam assistant storage is not enabled on this server.")
+	}
+	var body struct {
+		NexusURL string `json:"nexusUrl"`
+		ClientID string `json:"clientId"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
+	}
+	cleanURL, err := nexus.ValidateURL(body.NexusURL)
+	if err != nil {
+		return writeValidationProblem(c, "validation_error", err.Error(), []ValidationError{
+			{Pointer: "/nexusUrl", Detail: err.Error(), Code: "invalid_nexus_url"},
+		})
+	}
+	clientID := strings.TrimSpace(body.ClientID)
+	if clientID == "" {
+		clientID = s.opt.NexusClientID
+	}
+	if clientID == "" {
+		clientID = "workspace"
+	}
+	if len(clientID) > 120 || strings.ContainsAny(clientID, " \t\r\n") {
+		return writeValidationProblem(c, "validation_error", "Client ID must be a single token under 120 characters.", []ValidationError{
+			{Pointer: "/clientId", Detail: "Client ID must be a single token under 120 characters.", Code: "invalid_client_id"},
+		})
+	}
+	redirectURI := s.opt.NexusRedirectURI
+	if redirectURI == "" && s.origin != "" {
+		redirectURI = s.origin + "/api/v1/ai/callback"
+	}
+	client := nexus.New(nexus.Config{
+		PublicURL:    cleanURL,
+		ClientID:     clientID,
+		ClientSecret: s.opt.NexusClientSecret,
+		RedirectURI:  redirectURI,
+	})
+	nextAI, err := newAssistant(client, s.opt.NexusLinks, s.opt.NexusSecret)
+	if err != nil {
+		return err
+	}
+	if prev := s.currentAI(); prev == nil || prev.client.PublicURL() != cleanURL || prev.client.ClientID() != clientID {
+		_ = s.opt.NexusLinks.DeleteNexusLink(c.UserContext(), user.ID)
+	}
+	if err := nexus.SaveConfig(s.opt.NexusConfigFile, nexus.SavedConfig{URL: cleanURL, ClientID: clientID}); err != nil {
+		return err
+	}
+	s.setAI(nextAI)
+	payload, err := s.aiStatusPayload(c.UserContext(), user, nextAI)
+	if err != nil {
+		return err
+	}
+	return c.JSON(payload)
 }
 
 // aiConnect starts linking: it sends the browser to the Masih Awam sign-in (code + PKCE, state, nonce).
 func (s *server) aiConnect(c *fiber.Ctx) error {
-	user, ok, err := s.requireAssistant(c)
+	user, ai, ok, err := s.requireAssistant(c)
 	if !ok {
 		return err
 	}
-	unlock := s.ai.lock(user.ID)
-	gen, err := s.ai.links.AdvanceNexusLinkGeneration(c.UserContext(), user.ID)
+	unlock := ai.lock(user.ID)
+	gen, err := ai.links.AdvanceNexusLinkGeneration(c.UserContext(), user.ID)
 	unlock()
 	if err != nil {
 		return err
@@ -253,9 +333,9 @@ func (s *server) aiConnect(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	tx := aiTx{State: state, Nonce: nonce, Verifier: verifier, ReturnTo: safeReturnPath(c.Query("return_to")), Generation: gen, Expires: s.ai.now().Add(aiTxTTL)}
+	tx := aiTx{State: state, Nonce: nonce, Verifier: verifier, ReturnTo: safeReturnPath(c.Query("return_to")), Generation: gen, Expires: ai.now().Add(aiTxTTL)}
 	raw, _ := json.Marshal(tx)
-	sealed, err := s.ai.sealer.Seal(string(raw))
+	sealed, err := ai.sealer.Seal(string(raw))
 	if err != nil {
 		return err
 	}
@@ -264,19 +344,19 @@ func (s *server) aiConnect(c *fiber.Ctx) error {
 		HTTPOnly: true, Secure: s.opt.SecureCookies, SameSite: "Lax",
 	})
 	sum := sha256.Sum256([]byte(verifier))
-	return c.Redirect(s.ai.client.AuthorizeURL(state, nonce, base64.RawURLEncoding.EncodeToString(sum[:])), fiber.StatusSeeOther)
+	return c.Redirect(ai.client.AuthorizeURL(state, nonce, base64.RawURLEncoding.EncodeToString(sum[:])), fiber.StatusSeeOther)
 }
 
 // aiCallback finishes linking: it checks the state, redeems the code server-side and stores the sealed tokens.
 func (s *server) aiCallback(c *fiber.Ctx) error {
-	user, ok, err := s.requireAssistant(c)
+	user, ai, ok, err := s.requireAssistant(c)
 	if !ok {
 		return err
 	}
-	raw, openErr := s.ai.sealer.Open(c.Cookies(aiTxCookie))
+	raw, openErr := ai.sealer.Open(c.Cookies(aiTxCookie))
 	s.clearCookie(c, aiTxCookie, aiTxPath)
 	var tx aiTx
-	if openErr != nil || json.Unmarshal([]byte(raw), &tx) != nil || s.ai.now().After(tx.Expires) ||
+	if openErr != nil || json.Unmarshal([]byte(raw), &tx) != nil || ai.now().After(tx.Expires) ||
 		!security.EqualHashes(security.HashToken(tx.State), security.HashToken(c.Query("state"))) {
 		return writeProblem(c, fiber.StatusBadRequest, "link_expired", "This connection attempt has expired. Start again from the Workspace.")
 	}
@@ -286,7 +366,7 @@ func (s *server) aiCallback(c *fiber.Ctx) error {
 		return c.Redirect(tx.ReturnTo, fiber.StatusSeeOther)
 	}
 	ctx := c.UserContext()
-	tokens, who, err := s.ai.client.Exchange(ctx, code, tx.Verifier, tx.Nonce)
+	tokens, who, err := ai.client.Exchange(ctx, code, tx.Verifier, tx.Nonce)
 	if err != nil {
 		if errors.Is(err, nexus.ErrIDToken) || errors.Is(err, nexus.ErrUnauthorized) {
 			slog.Warn("nexus link refused", "err", err)
@@ -294,11 +374,11 @@ func (s *server) aiCallback(c *fiber.Ctx) error {
 		}
 		return assistantProblem(c, err)
 	}
-	unlock := s.ai.lock(user.ID)
-	err = s.ai.saveIfGeneration(ctx, tx.Generation, user.ID, who, tokens)
+	unlock := ai.lock(user.ID)
+	err = ai.saveIfGeneration(ctx, tx.Generation, user.ID, who, tokens)
 	unlock()
 	if errors.Is(err, store.ErrNexusLinkConflict) {
-		if revokeErr := s.ai.client.Revoke(ctx, tokens.Refresh); revokeErr != nil {
+		if revokeErr := ai.client.Revoke(ctx, tokens.Refresh); revokeErr != nil {
 			slog.Warn("revoking stale nexus callback token failed", "err", revokeErr)
 		}
 		return writeProblem(c, fiber.StatusConflict, "link_stale", "This connection attempt was superseded by a newer sign-in or disconnect. Start again from the Workspace.")
@@ -311,21 +391,21 @@ func (s *server) aiCallback(c *fiber.Ctx) error {
 
 // aiDisconnect revokes the link at Nexus (best effort) and forgets it here.
 func (s *server) aiDisconnect(c *fiber.Ctx) error {
-	user, ok, err := s.requireAssistant(c)
+	user, ai, ok, err := s.requireAssistant(c)
 	if !ok {
 		return err
 	}
 	ctx := c.UserContext()
-	unlock := s.ai.lock(user.ID)
+	unlock := ai.lock(user.ID)
 	defer unlock()
-	if link, err := s.ai.links.NexusLinkByUser(ctx, user.ID); err == nil {
-		if refresh, err := s.ai.sealer.Open(link.RefreshSealed); err == nil {
-			if err := s.ai.client.Revoke(ctx, refresh); err != nil {
+	if link, err := ai.links.NexusLinkByUser(ctx, user.ID); err == nil {
+		if refresh, err := ai.sealer.Open(link.RefreshSealed); err == nil {
+			if err := ai.client.Revoke(ctx, refresh); err != nil {
 				slog.Warn("revoking the nexus link failed", "err", err)
 			}
 		}
 	}
-	if err := s.ai.links.DeleteNexusLink(ctx, user.ID); err != nil {
+	if err := ai.links.DeleteNexusLink(ctx, user.ID); err != nil {
 		return err
 	}
 	return c.SendStatus(fiber.StatusNoContent)
@@ -379,11 +459,11 @@ func withLocalTrace(c *fiber.Ctx, body []byte) []byte {
 }
 
 func (s *server) aiConversations(c *fiber.Ctx) error {
-	user, ok, err := s.requireAssistant(c)
+	user, ai, ok, err := s.requireAssistant(c)
 	if !ok {
 		return err
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodGet, "/api/v1/chat/conversations?app="+chatApp, nil)
+	resp, err := ai.call(c.UserContext(), user.ID, http.MethodGet, "/api/v1/chat/conversations?app="+chatApp, nil)
 	if err != nil {
 		return assistantProblem(c, err)
 	}
@@ -421,7 +501,7 @@ func ensureTraceContext(c *fiber.Ctx, base context.Context) (context.Context, st
 }
 
 func (s *server) aiConversation(c *fiber.Ctx) error {
-	user, ok, err := s.requireAssistant(c)
+	user, ai, ok, err := s.requireAssistant(c)
 	if !ok {
 		return err
 	}
@@ -433,7 +513,7 @@ func (s *server) aiConversation(c *fiber.Ctx) error {
 	if c.Method() == fiber.MethodDelete {
 		method = http.MethodDelete
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, method, "/api/v1/chat/conversations/"+id, nil)
+	resp, err := ai.call(c.UserContext(), user.ID, method, "/api/v1/chat/conversations/"+id, nil)
 	if err != nil {
 		return assistantProblem(c, err)
 	}
@@ -446,7 +526,7 @@ func (s *server) aiConversation(c *fiber.Ctx) error {
 
 // aiSpec relays a planner conversation's spec (GET) or approves its current phase (POST .../approve).
 func (s *server) aiSpec(c *fiber.Ctx) error {
-	user, ok, err := s.requireAssistant(c)
+	user, ai, ok, err := s.requireAssistant(c)
 	if !ok {
 		return err
 	}
@@ -466,7 +546,7 @@ func (s *server) aiSpec(c *fiber.Ctx) error {
 		method, path, body = http.MethodPost, path+"/approve", []byte("{}")
 	}
 	ctx, traceID, reqID := ensureTraceContext(c, c.UserContext())
-	resp, err := s.ai.call(ctx, user.ID, method, path, body)
+	resp, err := ai.call(ctx, user.ID, method, path, body)
 	if err != nil {
 		slog.Warn("ai_spec_relay_failed", "trace_id", traceID, "request_id", reqID, "conversation_id", id, "method", method, "err", err)
 		return assistantProblem(c, err)
@@ -476,7 +556,7 @@ func (s *server) aiSpec(c *fiber.Ctx) error {
 }
 
 func (s *server) aiTrace(c *fiber.Ctx) error {
-	user, ok, err := s.requireAssistant(c)
+	user, ai, ok, err := s.requireAssistant(c)
 	if !ok {
 		return err
 	}
@@ -485,7 +565,7 @@ func (s *server) aiTrace(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Trace not found.")
 	}
 	ctx, traceID, reqID := ensureTraceContext(c, c.UserContext())
-	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/v1/chat/traces/"+traceParam, nil)
+	resp, err := ai.call(ctx, user.ID, http.MethodGet, "/api/v1/chat/traces/"+traceParam, nil)
 	if err != nil {
 		slog.Warn("ai_trace_lookup_failed", "trace_id", traceID, "request_id", reqID, "lookup_trace_id", traceParam, "err", err)
 		return assistantProblem(c, err)
@@ -510,7 +590,7 @@ func validBuildRequest(raw json.RawMessage) bool {
 // aiMessage sends the person's message to Nexus as the Workspace app and streams the reply (server-sent events)
 // straight through to the browser.
 func (s *server) aiMessage(c *fiber.Ctx) error {
-	user, ok, err := s.requireAssistant(c)
+	user, ai, ok, err := s.requireAssistant(c)
 	if !ok {
 		return err
 	}
@@ -658,7 +738,7 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 	startedAt := time.Now()
 	tracedBase, traceID, reqID := ensureTraceContext(c, context.Background())
 	ctx, cancel := context.WithTimeout(tracedBase, 10*time.Minute)
-	resp, err := s.ai.call(ctx, user.ID, http.MethodPost, "/api/v2/chat/messages", payload)
+	resp, err := ai.call(ctx, user.ID, http.MethodPost, "/api/v2/chat/messages", payload)
 	if err != nil {
 		cancel()
 		slog.Warn("ai_message_relay_failed", "trace_id", traceID, "request_id", reqID, "conversation_id", in.ConversationID, "project_id", in.ProjectID, "action", in.Action, "err", err)
@@ -673,7 +753,7 @@ func (s *server) aiMessage(c *fiber.Ctx) error {
 }
 
 func (s *server) aiConversationStream(c *fiber.Ctx) error {
-	user, ok, err := s.requireAssistant(c)
+	user, ai, ok, err := s.requireAssistant(c)
 	if !ok {
 		return err
 	}
@@ -683,7 +763,7 @@ func (s *server) aiConversationStream(c *fiber.Ctx) error {
 	}
 	tracedBase, traceID, reqID := ensureTraceContext(c, context.Background())
 	ctx, cancel := context.WithTimeout(tracedBase, 10*time.Minute)
-	resp, err := s.ai.call(ctx, user.ID, http.MethodGet, "/api/v2/chat/conversations/"+id+"/stream", nil)
+	resp, err := ai.call(ctx, user.ID, http.MethodGet, "/api/v2/chat/conversations/"+id+"/stream", nil)
 	if err != nil {
 		cancel()
 		slog.Warn("ai_stream_attach_failed", "trace_id", traceID, "request_id", reqID, "conversation_id", id, "err", err)
@@ -698,7 +778,7 @@ func (s *server) aiConversationStream(c *fiber.Ctx) error {
 }
 
 func (s *server) aiConversationStop(c *fiber.Ctx) error {
-	user, ok, err := s.requireAssistant(c)
+	user, ai, ok, err := s.requireAssistant(c)
 	if !ok {
 		return err
 	}
@@ -706,7 +786,7 @@ func (s *server) aiConversationStop(c *fiber.Ctx) error {
 	if !validConversationID(id) {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Conversation not found.")
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodPost, "/api/v2/chat/conversations/"+id+"/stop", []byte("{}"))
+	resp, err := ai.call(c.UserContext(), user.ID, http.MethodPost, "/api/v2/chat/conversations/"+id+"/stop", []byte("{}"))
 	if err != nil {
 		return assistantProblem(c, err)
 	}

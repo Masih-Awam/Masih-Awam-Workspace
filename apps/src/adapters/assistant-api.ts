@@ -72,6 +72,18 @@ export const pollDeviceConnect = () =>
 
 export const fetchStatus = async (): Promise<AssistantStatus> => parseStatus(await json("/api/v1/ai/status"));
 
+export const configureNexus = async (nexusUrl: string, clientId?: string): Promise<AssistantStatus> =>
+  parseStatus(
+    await json("/api/v1/ai/config", {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        nexusUrl,
+        ...(clientId && clientId.trim() !== "" ? { clientId: clientId.trim() } : {}),
+      }),
+    }),
+  );
+
 export const fetchConversations = () => json<Conversation[]>("/api/v1/ai/conversations");
 
 export const fetchConversation = (id: string) =>

@@ -243,7 +243,8 @@ func applyStandardOpenAPIErrors(paths map[string]any) {
 					addErr(400)
 				}
 			}
-			if pathStr == "/api/v1/login" || pathStr == "/oidc/token" || pathStr == "/api/v1/crypto" || pathStr == "/api/v1/db/test" ||
+			if pathStr == "/api/v1/login" || pathStr == "/api/v1/auth/check-email" || pathStr == "/api/v1/auth/setup" ||
+				pathStr == "/oidc/token" || pathStr == "/api/v1/crypto" || pathStr == "/api/v1/db/test" ||
 				strings.HasPrefix(pathStr, "/api/v1/projects") || pathStr == "/api/v1/ai/messages" {
 				addErr(429)
 			}

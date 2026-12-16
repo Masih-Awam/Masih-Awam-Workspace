@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 )
 
 func serveOn(t *testing.T, status int) string {
@@ -113,10 +115,28 @@ func TestRunWithContextServerAndResetAdmin(t *testing.T) {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	cancel()
 	if !ok {
 		t.Fatal("server did not start cleanly")
 	}
+	if _, err := os.Stat(bootFile); !os.IsNotExist(err) {
+		t.Fatalf("expected no bootstrap password file on unconfigured start, got err=%v", err)
+	}
+	setupReq, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+port+"/api/v1/auth/setup",
+		strings.NewReader(`{"email":"`+config.DefaultAdminEmail+`","password":"InitialStrongPassword!2026","confirmPassword":"InitialStrongPassword!2026"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setupReq.Header.Set("Content-Type", "application/json")
+	setupReq.Header.Set("Origin", "http://127.0.0.1:"+port)
+	setupResp, err := http.DefaultClient.Do(setupReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = setupResp.Body.Close()
+	if setupResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("interactive setup status = %d, want 204", setupResp.StatusCode)
+	}
+	cancel()
 	if err := <-errc; err != nil {
 		t.Fatalf("runWithContext server returned error: %v", err)
 	}

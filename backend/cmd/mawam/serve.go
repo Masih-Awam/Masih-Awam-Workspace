@@ -89,6 +89,7 @@ func applyCLIConfigDefaults(f serveFlags) (config.XDGPaths, error) {
 	}
 	setIfUnset("PROJECTS_DIR", paths.ProjectsDir)
 	setIfUnset("ADMIN_BOOTSTRAP_FILE", paths.BootstrapFile)
+	setIfUnset("NEXUS_CONFIG_FILE", paths.NexusConfigFile)
 	if os.Getenv("ISSUER") == "" {
 		port := os.Getenv("PORT")
 		if port == "" {
@@ -198,25 +199,37 @@ func runServeWithContext(ctx context.Context, args []string) error {
 	}
 
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
-	var assistant *nexus.Client
-	var nexusSealingKey string
-	if cfg.NexusURL != "" {
-		nexusSealingKey = cfg.NexusTokenKey
-		if nexusSealingKey == "" {
-			nexusSealingKey = cfg.NexusClientSecret
-		}
-		if nexusSealingKey == "" {
-			nexusSealingKey, err = nexus.LoadOrCreateSealingKey(cfg.NexusTokenKeyFile)
-			if err != nil {
-				return fmt.Errorf("nexus sealing key: %w", err)
+	nexusURL := cfg.NexusURL
+	nexusClientID := cfg.NexusClientID
+	if nexusURL == "" {
+		if saved, err := nexus.LoadSavedConfig(cfg.NexusConfigFile); err != nil {
+			slog.Warn("ignoring invalid saved nexus config", "err", err)
+		} else if saved.URL != "" {
+			nexusURL = saved.URL
+			if saved.ClientID != "" {
+				nexusClientID = saved.ClientID
 			}
 		}
+	}
+	nexusSealingKey := cfg.NexusTokenKey
+	if nexusSealingKey == "" {
+		nexusSealingKey = cfg.NexusClientSecret
+	}
+	if nexusSealingKey == "" {
+		nexusSealingKey, err = nexus.LoadOrCreateSealingKey(cfg.NexusTokenKeyFile)
+		if err != nil {
+			return fmt.Errorf("nexus sealing key: %w", err)
+		}
+	}
+	nexusRedirectURI := cfg.Issuer + "/api/v1/ai/callback"
+	var assistant *nexus.Client
+	if nexusURL != "" {
 		assistant = nexus.New(nexus.Config{
-			PublicURL: cfg.NexusURL, InternalURL: cfg.NexusInternalURL,
-			ClientID: cfg.NexusClientID, ClientSecret: cfg.NexusClientSecret,
-			RedirectURI: cfg.Issuer + "/api/v1/ai/callback",
+			PublicURL: nexusURL, InternalURL: cfg.NexusInternalURL,
+			ClientID: nexusClientID, ClientSecret: cfg.NexusClientSecret,
+			RedirectURI: nexusRedirectURI,
 		})
-		slog.Info("the Masih Awam assistant is on", "nexus", cfg.NexusURL)
+		slog.Info("the Masih Awam assistant is on", "nexus", nexusURL)
 	}
 
 	webDir, webFS := resolveWebSource(explicitWebDir)
@@ -236,6 +249,10 @@ func runServeWithContext(ctx context.Context, args []string) error {
 		Nexus:              assistant,
 		NexusLinks:         repo,
 		NexusSecret:        nexusSealingKey,
+		NexusConfigFile:    cfg.NexusConfigFile,
+		NexusClientID:      nexusClientID,
+		NexusClientSecret:  cfg.NexusClientSecret,
+		NexusRedirectURI:   nexusRedirectURI,
 		AdminBootstrapFile: cfg.AdminBootstrapFile,
 	})
 
@@ -334,7 +351,7 @@ func buildSandbox(ctx context.Context, cfg *config.Config, paths config.XDGPaths
 func runResetAdminPassword(args []string) error {
 	var password string
 	fsFlags := flag.NewFlagSet("reset-admin-password", flag.ContinueOnError)
-	fsFlags.StringVar(&password, "password", "", "New administrator password (min 12 chars)")
+	fsFlags.StringVar(&password, "password", "", "New administrator password")
 	if err := fsFlags.Parse(args); err != nil {
 		return err
 	}
@@ -400,16 +417,21 @@ func healthcheckCmd(args []string) int {
 }
 
 func bootstrapAdmin(ctx context.Context, repo *store.Repo, cfg *config.Config) error {
-	created, generatedPassword, err := store.SeedAdmin(ctx, repo, cfg.AdminEmail, cfg.AdminPassword)
+	if cfg.AdminPassword == "" {
+		n, err := repo.CountUsers(ctx)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			slog.Info("initial administrator setup pending; open the web UI to enter email and create a password")
+		}
+		return nil
+	}
+	created, _, err := store.SeedAdmin(ctx, repo, cfg.AdminEmail, cfg.AdminPassword)
 	if err != nil {
 		return err
 	}
-	if created && generatedPassword != "" {
-		if err := store.WriteBootstrapPasswordFile(cfg.AdminBootstrapFile, generatedPassword); err != nil {
-			return err
-		}
-		slog.Warn("generated one-time bootstrap administrator password; written to mode-0600 file and removed on first sign-in (or configure ADMIN_PASSWORD_FILE)", "email", cfg.AdminEmail, "bootstrap_file", cfg.AdminBootstrapFile)
-	} else if created {
+	if created {
 		slog.Info("created administrator account", "email", cfg.AdminEmail)
 	}
 	return nil

@@ -168,7 +168,7 @@ export function AssistantLauncher() {
     else if (decision.action === "clear") syncRouteProject(null);
   }, [routeProjectId, projects, projectsStatus, syncRouteProject]);
 
-  if (!status?.configured) return null;
+  // Keep the floating assistant launcher visible even before Nexus URL is configured.
 
   if (!open) {
     const pillStyle = pillPosition ? { left: `${pillPosition.x}px`, top: `${pillPosition.y}px` } : undefined;
@@ -252,14 +252,14 @@ export function AssistantLauncher() {
         <GripVertical className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
         <span className="grid min-w-0 flex-1">
           <span className="text-sm font-semibold">Assistant</span>
-          {status.connected && (
+          {status?.configured && status.connected && (
             <span className="truncate text-xs text-muted-foreground">
               {project ? `${mode === "planner" ? "Plan" : "Chat"} · ${project.name}` : "No project"}
               {project?.kind ? ` (${kindLabel(project.kind as ProjectKind)})` : ""}
             </span>
           )}
         </span>
-        {status.connected && (
+        {status?.configured && status.connected && (
           <>
             <Button
               type="button"
@@ -305,7 +305,7 @@ export function AssistantLauncher() {
           <X className="size-4" />
         </Button>
       </header>
-      {!status.connected ? (
+      {!status?.configured || !status.connected ? (
         <ConnectPrompt />
       ) : (
         <>

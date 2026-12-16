@@ -73,6 +73,11 @@ type Options struct {
 	NexusLinks NexusLinkStore
 	// NexusSecret is used to seal stored OAuth tokens at rest (auto-generated locally if no secret is configured).
 	NexusSecret string
+	// NexusConfigFile persists runtime-configured Nexus URL/client ID across restarts.
+	NexusConfigFile   string
+	NexusClientID     string
+	NexusClientSecret string
+	NexusRedirectURI  string
 	// AdminBootstrapFile is deleted on the first successful sign-in so generated bootstrap
 	// credentials remain single-use.
 	AdminBootstrapFile string
@@ -85,7 +90,8 @@ type server struct {
 	// origin is scheme://host of the issuer, which is what a browser sends as Origin.
 	origin string
 	// ai is the Masih Awam assistant, or nil when it is not configured.
-	ai *assistant
+	aiMu sync.RWMutex
+	ai   *assistant
 	// publishLocks serializes concurrent 1-Click Publish / migration runs per project.
 	publishMu    sync.Mutex
 	publishLocks map[string]*sync.Mutex
@@ -95,6 +101,18 @@ type server struct {
 	// bound to the revision it was checked against and a save cannot slip between the check and the write.
 	revisionMu    sync.Mutex
 	revisionLocks map[string]*sync.Mutex
+}
+
+func (s *server) currentAI() *assistant {
+	s.aiMu.RLock()
+	defer s.aiMu.RUnlock()
+	return s.ai
+}
+
+func (s *server) setAI(ai *assistant) {
+	s.aiMu.Lock()
+	s.ai = ai
+	s.aiMu.Unlock()
 }
 
 func (s *server) lockProjectRevision(projectID string) func() {
@@ -212,6 +230,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Post("/oidc/login", loginLimit, s.loginSubmit)
 	v1 := app.Group("/api/v1")
 	// The origin check runs first so a forged cross-site request cannot burn the victim's attempt counter.
+	v1.Post("/auth/check-email", s.sameOriginJSON, loginLimit, s.apiCheckEmail)
+	v1.Post("/auth/setup", s.sameOriginJSON, loginLimit, s.apiSetup)
 	v1.Post("/login", s.sameOriginJSON, loginLimit, s.apiLogin)
 	v1.Post("/logout", s.sameOriginJSON, s.apiLogout)
 	v1.Get("/me", s.apiMe)
@@ -270,6 +290,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/ai/trace-events", s.sameOriginJSON, s.postTraceEvents)
 	v1.Get("/ai/trace-events/:trace", s.getTraceEvents)
 	v1.Get("/ai/status", s.aiStatus)
+	v1.Put("/ai/config", s.sameOriginJSON, s.aiConfigure)
 	v1.Get("/ai/design-systems/:id/image", s.designSystemImage)
 	v1.Get("/ai/connect", s.aiConnect)
 	v1.Post("/ai/connect/device", s.sameOriginJSON, byIP(opt.DataLimit), s.aiDeviceStart)

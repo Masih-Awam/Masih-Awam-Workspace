@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,6 +15,34 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/argon2"
 )
+
+const (
+	// MaxPasswordLen caps password inputs before hashing to bound Argon2id CPU/memory work.
+	MaxPasswordLen = 1024
+	// retiredDefaultAdminPasswordHash is the SHA-256 hex of the retired public default password.
+	retiredDefaultAdminPasswordHash = "5d5a02b1c8aa022dfec1e6708aa9aaf9e558d3bf0af311e47bae634ce884caee"
+)
+
+var (
+	ErrPasswordEmpty   = errors.New("password is required")
+	ErrPasswordTooLong = errors.New("password must be at most 1024 characters")
+	ErrPasswordRetired = errors.New("password cannot use the retired public default password")
+)
+
+// ValidateAdminPassword enforces non-empty/maximum length and rejects the retired public default password.
+func ValidateAdminPassword(password string) error {
+	if password == "" {
+		return ErrPasswordEmpty
+	}
+	if len(password) > MaxPasswordLen {
+		return ErrPasswordTooLong
+	}
+	sum := sha256.Sum256([]byte(password))
+	if hex.EncodeToString(sum[:]) == retiredDefaultAdminPasswordHash {
+		return ErrPasswordRetired
+	}
+	return nil
+}
 
 type params struct {
 	time    uint32

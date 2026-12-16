@@ -36,6 +36,21 @@ func openapiSchemas() map[string]any {
 			},
 			"additionalProperties": true,
 		},
+		"CheckEmailRequest": oaMap{
+			"type":       "object",
+			"required":   []string{"email"},
+			"properties": oaMap{"email": str},
+		},
+		"CheckEmailResponse": oaMap{
+			"type":       "object",
+			"required":   []string{"email", "setupRequired"},
+			"properties": oaMap{"email": str, "setupRequired": boolT},
+		},
+		"SetupAdminRequest": oaMap{
+			"type":       "object",
+			"required":   []string{"email", "password", "confirmPassword"},
+			"properties": oaMap{"email": str, "password": str, "confirmPassword": str},
+		},
 		"LoginRequest": oaMap{
 			"type":       "object",
 			"required":   []string{"email", "password"},
@@ -321,9 +336,21 @@ func openapiSchemas() map[string]any {
 			},
 		},
 		"AssistantStatus": oaMap{
+			"type":     "object",
+			"required": []string{"configured", "connected"},
+			"properties": oaMap{
+				"configured":   boolT,
+				"connected":    boolT,
+				"connect_mode": oaMap{"type": "string", "enum": []string{"redirect", "device"}},
+				"nexus_url":    str,
+				"client_id":    str,
+				"email":        str,
+			},
+		},
+		"NexusConfigRequest": oaMap{
 			"type":       "object",
-			"required":   []string{"configured", "connected"},
-			"properties": oaMap{"configured": boolT, "connected": boolT, "connect_mode": oaMap{"type": "string", "enum": []string{"redirect", "device"}}, "email": str},
+			"required":   []string{"nexusUrl"},
+			"properties": oaMap{"nexusUrl": str, "clientId": str},
 		},
 		"DeviceConnectStartResponse": oaMap{
 			"type":     "object",

@@ -59,11 +59,14 @@ func TestStoreOpenBootstrapResetAndPurge(t *testing.T) {
 		t.Fatal("expected bootstrap dir creation error")
 	}
 
-	// SeedAdmin generated password -> ResetAdminPassword missing & success
+	// SeedAdmin requires explicit password -> ResetAdminPassword missing & success
 	repo := store.NewRepo(db)
-	created, genPW, err := store.SeedAdmin(ctx, repo, "admin@example.test", "")
-	if err != nil || !created || genPW == "" {
-		t.Fatalf("SeedAdmin generated failed: created=%v err=%v", created, err)
+	if created, _, err := store.SeedAdmin(ctx, repo, "admin@example.test", ""); err == nil || created {
+		t.Fatalf("expected error for empty SeedAdmin password on fresh DB, got created=%v err=%v", created, err)
+	}
+	created, _, err := store.SeedAdmin(ctx, repo, "admin@example.test", "initial-strong-password-1234")
+	if err != nil || !created {
+		t.Fatalf("SeedAdmin explicit failed: created=%v err=%v", created, err)
 	}
 	if err := store.ResetAdminPassword(ctx, repo, "missing@example.test", "new-password-12345"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound for missing user, got %v", err)

@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation } from "react-router-dom";
-import { Check, Copy, ExternalLink, Loader2 } from "lucide-react";
+import { Check, Copy, ExternalLink, Loader2, Settings2 } from "lucide-react";
 import {
+  configureNexus,
   pollDeviceConnect,
   startDeviceConnect,
   type DeviceConnectStart,
 } from "@/adapters/assistant-api";
 import { Button } from "@/components/ui/button";
-import { connectUrl } from "@/domain/assistant";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { connectUrl, validateNexusUrl } from "@/domain/assistant";
 import { useAssistantStore } from "@/store/assistant-store";
 
 export function ConnectPrompt() {
@@ -20,6 +23,10 @@ export function ConnectPrompt() {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [editingConfig, setEditingConfig] = useState(false);
+  const [nexusUrl, setNexusUrl] = useState(status?.nexusUrl ?? "");
+  const [clientId, setClientId] = useState(status?.clientId ?? "workspace");
+  const [savingConfig, setSavingConfig] = useState(false);
   const activeRef = useRef(false);
 
   const stopPolling = useCallback(() => {
@@ -72,6 +79,26 @@ export function ConnectPrompt() {
     };
   }, [device, pollState, loadStatus, stopPolling]);
 
+  const handleSaveConfig = async (event: FormEvent) => {
+    event.preventDefault();
+    const validation = validateNexusUrl(nexusUrl);
+    if (validation) {
+      setError(validation);
+      return;
+    }
+    setError(null);
+    setSavingConfig(true);
+    try {
+      await configureNexus(nexusUrl.trim(), clientId.trim());
+      setEditingConfig(false);
+      await loadStatus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save Nexus configuration.");
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
   const handleStartDevice = async () => {
     stopPolling();
     setError(null);
@@ -99,15 +126,102 @@ export function ConnectPrompt() {
     }
   };
 
-  if (status?.connectMode !== "device") {
+  if (!status?.configured || editingConfig) {
+    return (
+      <div className="flex flex-1 flex-col justify-center p-6">
+        <div className="mx-auto w-full max-w-xs space-y-4">
+          <div className="space-y-1 text-center">
+            <p className="text-sm font-medium">Configure Masih Awam Nexus SSO</p>
+            <p className="text-xs text-muted-foreground">
+              Enter your running Masih Awam Nexus server URL to link your account via OIDC SSO.
+            </p>
+          </div>
+          <form onSubmit={(e) => void handleSaveConfig(e)} className="grid gap-3" noValidate>
+            <div className="grid gap-1.5">
+              <Label htmlFor="nexus-server-url" className="text-xs">
+                Nexus server URL
+              </Label>
+              <Input
+                id="nexus-server-url"
+                type="url"
+                placeholder="https://nexus.example.com"
+                value={nexusUrl}
+                onChange={(e) => setNexusUrl(e.target.value)}
+                disabled={savingConfig}
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="nexus-client-id" className="text-xs">
+                Client ID
+              </Label>
+              <Input
+                id="nexus-client-id"
+                type="text"
+                placeholder="workspace"
+                value={clientId}
+                onChange={(e) => setClientId(e.target.value)}
+                disabled={savingConfig}
+              />
+            </div>
+            {error && (
+              <p role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            )}
+            <div className="flex items-center gap-2">
+              <Button type="submit" size="sm" className="flex-1" disabled={savingConfig}>
+                {savingConfig ? "Saving..." : "Save & Continue"}
+              </Button>
+              {editingConfig && status?.configured && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={savingConfig}
+                  onClick={() => {
+                    setError(null);
+                    setEditingConfig(false);
+                  }}
+                >
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  if (status.connectMode !== "device") {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
         <p className="text-sm font-medium">Connect your Masih Awam account</p>
         <p className="text-xs text-muted-foreground">
-          The assistant runs on Masih Awam. Sign in there once; your Workspace keeps the connection on its server.
+          The assistant runs on Masih Awam Nexus. Sign in there once via SSO; your Workspace keeps the connection on its server.
         </p>
+        {status.nexusUrl && (
+          <p className="max-w-full truncate font-mono text-[11px] text-muted-foreground" title={status.nexusUrl}>
+            {status.nexusUrl}
+          </p>
+        )}
         <Button asChild size="sm">
-          <a href={connectUrl(location.pathname + location.search)}>Connect</a>
+          <a href={connectUrl(location.pathname + location.search)}>Connect with Masih Awam Nexus</a>
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 text-xs text-muted-foreground"
+          onClick={() => {
+            setError(null);
+            setNexusUrl(status.nexusUrl ?? "");
+            setClientId(status.clientId ?? "workspace");
+            setEditingConfig(true);
+          }}
+        >
+          <Settings2 className="mr-1.5 size-3.5" aria-hidden="true" />
+          Change Nexus server
         </Button>
       </div>
     );
@@ -158,15 +272,35 @@ export function ConnectPrompt() {
     <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
       <p className="text-sm font-medium">Connect your Masih Awam account</p>
       <p className="text-xs text-muted-foreground">
-        The assistant runs on Masih Awam. Approve a one-time code there; your Workspace keeps the connection on its server.
+        The assistant runs on Masih Awam Nexus. Approve a one-time code there via SSO; your Workspace keeps the connection on its server.
       </p>
+      {status.nexusUrl && (
+        <p className="max-w-full truncate font-mono text-[11px] text-muted-foreground" title={status.nexusUrl}>
+          {status.nexusUrl}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-xs text-destructive">
           {error}
         </p>
       )}
       <Button type="button" size="sm" disabled={starting} onClick={handleStartDevice}>
-        {starting ? "Starting..." : error ? "Try again" : "Connect"}
+        {starting ? "Starting..." : error ? "Try again" : "Connect with Masih Awam Nexus"}
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-7 text-xs text-muted-foreground"
+        onClick={() => {
+          setError(null);
+          setNexusUrl(status.nexusUrl ?? "");
+          setClientId(status.clientId ?? "workspace");
+          setEditingConfig(true);
+        }}
+      >
+        <Settings2 className="mr-1.5 size-3.5" aria-hidden="true" />
+        Change Nexus server
       </Button>
     </div>
   );

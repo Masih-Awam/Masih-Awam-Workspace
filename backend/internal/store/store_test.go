@@ -79,28 +79,27 @@ func TestSeedAdminIsIdempotentAndHashed(t *testing.T) {
 	}
 }
 
-func TestSeedAdminGeneratesUniquePasswordWhenEmpty(t *testing.T) {
+func TestSeedAdminRequiresExplicitPasswordAndAtomicInitialUser(t *testing.T) {
 	ctx := context.Background()
 	repo1, _ := openTemp(t)
-	repo2, _ := openTemp(t)
 
+	// Fresh install must not auto-generate a password when password is empty.
 	created, pw1, err := SeedAdmin(ctx, repo1, config.DefaultAdminEmail, "")
-	if err != nil || !created || len(pw1) < 24 {
-		t.Fatalf("first auto-seed: created=%v len=%d err=%v", created, len(pw1), err)
+	if err == nil || created || pw1 != "" {
+		t.Fatalf("empty password must fail on fresh DB: created=%v pw=%q err=%v", created, pw1, err)
 	}
-	u1, err := repo1.UserByEmail(ctx, config.DefaultAdminEmail)
-	if err != nil || !security.VerifyPassword(u1.PasswordHash, pw1) {
-		t.Fatalf("generated password must verify against stored hash: %v", err)
+	if n, err := repo1.CountUsers(ctx); err != nil || n != 0 {
+		t.Fatalf("expected 0 users after rejected empty seed, got n=%d err=%v", n, err)
 	}
 
+	// Explicit password creates initial user, and subsequent calls are idempotent no-ops.
+	created, pw1, err = SeedAdmin(ctx, repo1, config.DefaultAdminEmail, "ExplicitStrongPassword!2026")
+	if err != nil || !created || pw1 != "" {
+		t.Fatalf("explicit seed failed: created=%v pw=%q err=%v", created, pw1, err)
+	}
 	created2, pw2, err := SeedAdmin(ctx, repo1, config.DefaultAdminEmail, "")
 	if err != nil || created2 || pw2 != "" {
-		t.Fatalf("repeat seed must be a no-op: created=%v generated=%q err=%v", created2, pw2, err)
-	}
-
-	_, pwOther, err := SeedAdmin(ctx, repo2, config.DefaultAdminEmail, "")
-	if err != nil || pwOther == "" || pwOther == pw1 {
-		t.Fatalf("fresh installs must generate distinct passwords: err=%v", err)
+		t.Fatalf("repeat seed on configured DB must be a no-op: created=%v pw=%q err=%v", created2, pw2, err)
 	}
 }
 

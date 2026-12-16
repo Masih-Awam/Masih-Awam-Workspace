@@ -221,14 +221,17 @@ func TestMigrationsDocumentsProjectsHistoryAndOpenCoverage(t *testing.T) {
 		t.Fatalf("ListQueryHistory default limit: len=%d err=%v", len(hist), err)
 	}
 
-	// SeedAdmin generated password + idempotent second call + SeedClient public client
-	created, genPW, err := SeedAdmin(ctx, repo, "admin@local", "")
-	if err != nil || !created || genPW == "" {
-		t.Fatalf("SeedAdmin generated: created=%v len=%d err=%v", created, len(genPW), err)
+	// SeedAdmin explicit password + idempotent second call + CreateInitialUser conflict + SeedClient public client
+	created, _, err := SeedAdmin(ctx, repo, "admin@local", "explicit-admin-password-1234")
+	if err != nil || !created {
+		t.Fatalf("SeedAdmin explicit: created=%v err=%v", created, err)
 	}
 	created2, _, err := SeedAdmin(ctx, repo, "admin2@local", "")
 	if err != nil || created2 {
 		t.Fatalf("second SeedAdmin should be no-op: created=%v err=%v", created2, err)
+	}
+	if err := repo.CreateInitialUser(ctx, &domain.User{ID: "u2", Email: "u2@local", Name: "Admin", PasswordHash: "h"}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("expected ErrConflict on second CreateInitialUser, got %v", err)
 	}
 	if err := SeedClient(ctx, repo, "pub-cli", "Public CLI", "", []string{"http://localhost/cb"}, nil); err != nil {
 		t.Fatalf("SeedClient public: %v", err)
