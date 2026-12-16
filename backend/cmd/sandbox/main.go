@@ -22,16 +22,19 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 )
 
+var exitFunc = os.Exit
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
-		os.Exit(healthcheck())
+		exitFunc(healthcheck())
+		return
 	}
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx); err != nil {
 		slog.Error("fatal", "err", err)
-		os.Exit(1)
+		exitFunc(1)
 	}
 }
 

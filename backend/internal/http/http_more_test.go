@@ -296,7 +296,7 @@ func TestAIMessageReferencesSpecAndQueryCodegenErrors(t *testing.T) {
 	if code, _ := e.getJSON("/api/v1/projects/p-db/query/history"); code != 200 {
 		t.Fatalf("list query history: %d", code)
 	}
-	if resp := e.do("DELETE", "/api/v1/projects/p-db/query/history", nil, nil); resp.StatusCode != 204 {
+	if resp := e.apiCall("DELETE", "/api/v1/projects/p-db/query/history", "", map[string]string{"Origin": issuer, "Content-Type": "application/json"}); resp.StatusCode != 204 {
 		t.Fatalf("clear query history: %d", resp.StatusCode)
 	}
 
@@ -304,7 +304,7 @@ func TestAIMessageReferencesSpecAndQueryCodegenErrors(t *testing.T) {
 	if code, body := e.post("/api/v1/projects/p-db/codegen", `{}`, nil); code != 400 || body["code"] != "unsupported_stack" {
 		t.Fatalf("expected unsupported_stack for database project, got %d %v", code, body)
 	}
-	wfProj := `{"id":"p-wf","name":"WfAPI","kind":"backend","stackId":"nodejs","frameworkId":"express","redisEnabled":false,"elements":[{"id":"w1","type":"workflow","name":"OrderFlow"}]}`
+	wfProj := `{"id":"p-wf","name":"WfAPI","kind":"backend","stackId":"nodejs","frameworkId":"express","redisEnabled":false,"elements":[{"id":"w1","type":"flow","kind":"workflow","name":"OrderFlow"}]}`
 	if code, _ := e.post("/api/v1/projects", wfProj, nil); code != 201 {
 		t.Fatalf("create wf project: %d", code)
 	}
@@ -317,7 +317,7 @@ func TestAIMessageReferencesSpecAndQueryCodegenErrors(t *testing.T) {
 	if resp := e.do("GET", "/api/v1/projects/p-be/codegen/download", nil, nil); resp.StatusCode != 404 {
 		t.Fatalf("expected 404 download codegen before publish, got %d", resp.StatusCode)
 	}
-	if code, body := e.post("/api/v1/projects/p-be/codegen/tests", `{}`, nil); code != 409 || body["code"] != "code_not_generated" {
+	if code, body := e.post("/api/v1/projects/p-be/tests/run", `{}`, nil); code != 409 || body["code"] != "code_not_generated" {
 		t.Fatalf("expected 409 code_not_generated, got %d %v", code, body)
 	}
 	if code, _ := e.getJSON("/api/v1/toolchains"); code != 503 {
@@ -328,10 +328,10 @@ func TestAIMessageReferencesSpecAndQueryCodegenErrors(t *testing.T) {
 	}
 
 	// Project delete cleanup & invalid project IDs
-	if resp := e.do("DELETE", "/api/v1/projects/bad!id", nil, nil); resp.StatusCode != 400 {
+	if resp := e.doJSONRaw("DELETE", "/api/v1/projects/bad!id", ""); resp.StatusCode != 400 {
 		t.Fatalf("expected 400 bad project id delete, got %d", resp.StatusCode)
 	}
-	if resp := e.do("DELETE", "/api/v1/projects/p-wf", nil, nil); resp.StatusCode != 204 {
+	if resp := e.doJSONRaw("DELETE", "/api/v1/projects/p-wf", ""); resp.StatusCode != 204 {
 		t.Fatalf("delete p-wf failed: %d", resp.StatusCode)
 	}
 	if code, _ := e.getJSON("/api/v1/projects/p-wf"); code != 404 {
@@ -373,4 +373,3 @@ func (e *env) put(path, body string) (int, map[string]any) {
 	_ = json.NewDecoder(resp.Body).Decode(&out)
 	return resp.StatusCode, out
 }
-

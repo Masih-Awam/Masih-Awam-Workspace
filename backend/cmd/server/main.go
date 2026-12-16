@@ -25,10 +25,13 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/webui"
 )
 
+var exitFunc = os.Exit
+
 func main() {
 	// The container image has no shell or curl, so its HEALTHCHECK runs the binary itself.
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
-		os.Exit(healthcheck())
+		exitFunc(healthcheck())
+		return
 	}
 	// Every log line carries the service identity and the exact source revision, so a trace can be tied to the deployed build.
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
@@ -43,7 +46,7 @@ func main() {
 	flag.Parse()
 	if err := run(*resetAdmin); err != nil {
 		slog.Error("fatal", "err", err)
-		os.Exit(1)
+		exitFunc(1)
 	}
 }
 

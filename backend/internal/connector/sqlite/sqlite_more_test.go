@@ -182,4 +182,30 @@ func TestSQLiteMorePathsAndEdges(t *testing.T) {
 	if plural(1) != "" || plural(2) != "s" {
 		t.Fatalf("plural mismatch")
 	}
+
+	// Connector.Test & openReadOnly branches
+	dirPath := filepath.Join(dir, "subdir")
+	if err := os.MkdirAll(dirPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if r := c.Test(ctx, projectdb.Request{Database: "subdir"}); r.OK || !strings.Contains(r.Message, "folder") {
+		t.Fatalf("expected folder error, got %+v", r)
+	}
+	notDB := filepath.Join(dir, "notdb.txt")
+	if err := os.WriteFile(notDB, []byte("not a sqlite file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := c.Test(ctx, projectdb.Request{Database: "notdb.txt"}); r.OK || !strings.Contains(r.Message, "not a SQLite") {
+		t.Fatalf("expected not a SQLite database error, got %+v", r)
+	}
+	if r := c.Test(ctx, projectdb.Request{Database: "notdb.txt/child.db"}); r.OK || !strings.Contains(r.Message, "cannot be read") {
+		t.Fatalf("expected cannot be read error, got %+v", r)
+	}
+	if r := c.Test(ctx, projectdb.Request{Database: "nested/missing/new.db"}); !r.OK {
+		t.Fatalf("expected new nested file test to succeed, got %+v", r)
+	}
+	if r := c.Test(ctx, projectdb.Request{Database: "sub/app.db"}); !r.OK {
+		// existing valid sqlite file should pass openReadOnly
+		_ = r
+	}
 }

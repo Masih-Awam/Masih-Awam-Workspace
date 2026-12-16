@@ -214,5 +214,33 @@ func TestAllErrorStatusMappingsAndProxyEdgeCases(t *testing.T) {
 		t.Fatalf("closed server RenderVideo: got %v, want ErrUnavailable", err)
 	}
 
+	// ListToolchains error branch (unconfigured)
+	if _, err := sandbox.New("", "", "").ListToolchains(ctx); !errors.Is(err, sandbox.ErrNotConfigured) {
+		t.Fatalf("expected ErrNotConfigured on ListToolchains, got %v", err)
+	}
+
+	// Invalid base URL triggers http.NewRequestWithContext error in do and RenderVideo
+	badBase := sandbox.New("http://[::1]:bad", "", "tok")
+	if _, err := badBase.ListToolchains(ctx); err == nil {
+		t.Fatal("expected URL error in do")
+	}
+	if _, err := badBase.RenderVideo(ctx, sandbox.VideoRenderRequest{HTML: "<div></div>"}); err == nil {
+		t.Fatal("expected URL error in RenderVideo")
+	}
+
+	// Cookie header with no valid cookies triggers len(parsed) == 0 branch
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(r.Header.Get("Cookie")))
+	}))
+	defer srv2.Close()
+	c2 := sandbox.New(srv2.URL, "", "tok")
+	resp3, err := c2.ProxyRuntime(ctx, "p1", http.MethodGet, "/empty-cookie", "", http.Header{
+		"Cookie": {""},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp3.Body.Close()
+
 	_ = projectdb.ActionTable
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { uploadProjectAsset } from "../../src/adapters/assets-api";
+import { assetPreviewUrl, deleteProjectAsset, uploadProjectAsset } from "../../src/adapters/assets-api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -152,5 +152,74 @@ describe("uploading a larger file in pieces", () => {
   it("says which limit a file is over when the upload cannot start", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "asset file exceeds 50 MiB limit" }), { status: 413 })));
     expect(await uploadProjectAsset("p-1", video(3 * MB), "v.mp4", fast)).toEqual({ ok: false, message: "Asset file exceeds the 50 MiB upload limit." });
+  });
+
+  it("handles deleteProjectAsset, assetPreviewUrl, and network catch in uploadProjectAsset", async () => {
+    await deleteProjectAsset("p-1", "");
+    const fetchMock = vi.fn().mockRejectedValueOnce(new Error("offline"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(deleteProjectAsset("p-1", "logo.png")).resolves.toBeUndefined();
+
+    expect(assetPreviewUrl("p-1", undefined)).toBe("");
+    expect(assetPreviewUrl("p-1", { storageKey: "k1" })).toBe("/api/v1/projects/p-1/assets/k1");
+    expect(assetPreviewUrl("p-1", { dataUrl: "data:image/png;base64,AA==" })).toBe("data:image/png;base64,AA==");
+    expect(assetPreviewUrl("p-1", { url: "https://example.com/a.png" })).toBe("https://example.com/a.png");
+    expect(assetPreviewUrl("p-1", {})).toBe("");
+
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("offline")));
+    expect(await uploadProjectAsset("p-1", new Blob(["hi"]), "a.txt")).toEqual({
+      ok: false,
+      message: "Cannot reach the backend to upload the asset.",
+    });
+
+    // 401 and 429 problemMessage branches, plus 409 without Upload-Offset header & 204->204->end
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({}), { status: 401 })));
+    expect(await uploadProjectAsset("p-1", new Blob(["hi"]), "a.txt")).toEqual({
+      ok: false,
+      message: "Your session has expired. Sign in again and retry.",
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({}), { status: 429 })));
+    expect(await uploadProjectAsset("p-1", new Blob(["hi"]), "a.txt")).toEqual({
+      ok: false,
+      message: "Too many uploads are open. Wait a moment and try again.",
+    });
+
+    // 204 without 201 exits while loop when offset reaches file.size -> "The upload ended without a result. Try again."
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ id: "u1", chunkSize: 5 * MB }), { status: 201 }))
+        .mockResolvedValueOnce(new Response(null, { status: 409 }))
+        .mockResolvedValueOnce(new Response(null, { status: 204, headers: { "Upload-Offset": String(5 * MB) } })),
+    );
+    expect(await uploadProjectAsset("p-1", video(5 * MB), "v.mp4", fast)).toEqual({
+      ok: false,
+      message: "The upload ended without a result. Try again.",
+    });
+
+    // 500 hits fallback in problemMessage
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({}), { status: 500 })));
+    expect(await uploadProjectAsset("p-1", new Blob(["hi"]), "a.txt")).toEqual({
+      ok: false,
+      message: "Upload failed (500).",
+    });
+
+    // Large File without fileName or options: hits File.name, defaultRetryDelay, missing Upload-Offset header, and !head.ok
+    vi.useFakeTimers();
+    const bigFile = new File([video(5 * MB)], "movie.mp4", { type: "video/mp4" });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ id: "u2", chunkSize: 5 * MB }), { status: 201 }))
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockResolvedValueOnce(new Response(null, { status: 404 })) // !head.ok
+        .mockResolvedValueOnce(new Response(JSON.stringify({ storageKey: "k2" }), { status: 201 })), // no Upload-Offset header -> ?? end
+    );
+    const pending = uploadProjectAsset("p-1", bigFile);
+    await vi.runAllTimersAsync();
+    expect(await pending).toEqual({ ok: true, asset: { storageKey: "k2" } });
+    vi.useRealTimers();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { oklchToHex, tailwindTheme } from "../../src/lib/tailwind-theme";
+import { oklchToHex, parseTheme, tailwindTheme } from "../../src/lib/tailwind-theme";
 
 describe("what Tailwind's names mean", () => {
   it("turns OKLCH into the hex a color field shows", () => {
@@ -21,5 +21,7 @@ describe("what Tailwind's names mean", () => {
     expect(tailwindTheme.fontFamily.sans).toContain("Segoe UI");
     // The studio's own colors can be used by name too.
     expect(tailwindTheme.colors.primary).toBe("var(--primary)");
+    // Falls back to 4px spacing when --spacing is absent.
+    expect(parseTheme("").spacing).toBe(4);
   });
 });

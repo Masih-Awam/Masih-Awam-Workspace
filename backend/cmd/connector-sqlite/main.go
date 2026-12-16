@@ -16,6 +16,8 @@ func run(args []string, in io.Reader, out io.Writer) int {
 	return protocol.Run(info, sqlite.New(projectdb.ConfigFromEnv(os.Getenv)), args, in, out)
 }
 
+var exitFunc = os.Exit
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout))
+	exitFunc(run(os.Args[1:], os.Stdin, os.Stdout))
 }

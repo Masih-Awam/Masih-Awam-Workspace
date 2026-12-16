@@ -48,4 +48,18 @@ describe("the document library API", () => {
     vi.stubGlobal("fetch", answer(500, { detail: "boom" }));
     await expect(deleteDocument("x")).rejects.toBeInstanceOf(DocumentApiError);
   });
+
+  it("handles getDocument and error branches for list/get/non-object JSON", async () => {
+    vi.stubGlobal("fetch", answer(200, { id: "d1", name: "Spec", text: "hi" }));
+    expect((await getDocument("d1")).id).toBe("d1");
+
+    vi.stubGlobal("fetch", answer(500, "not-an-object"));
+    await expect(listDocuments()).rejects.toBeInstanceOf(DocumentApiError);
+
+    vi.stubGlobal("fetch", answer(404, { code: "not_found" }));
+    await expect(getDocument("missing")).rejects.toBeInstanceOf(DocumentApiError);
+
+    vi.stubGlobal("fetch", answer(500));
+    await expect(getDocument("bad-json")).rejects.toBeInstanceOf(DocumentApiError);
+  });
 });
