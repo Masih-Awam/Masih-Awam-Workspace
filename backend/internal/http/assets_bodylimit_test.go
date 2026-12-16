@@ -32,7 +32,6 @@ func TestLargeBodiesAreRefusedWithoutBeingBuffered(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", issuer)
 		var before, after runtime.MemStats
-		body = nil // the request holds its own copy
 		runtime.GC()
 		runtime.ReadMemStats(&before)
 		resp, err := http.DefaultClient.Do(req)

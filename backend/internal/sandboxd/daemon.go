@@ -26,9 +26,6 @@ type Config struct {
 	ApplyTimeout time.Duration
 	// MaxRuns bounds how many connectors run at once.
 	MaxRuns int
-	// AllowLocalWorkloads permits legacy in-process workload execution when no runner is configured.
-	// Production deployments leave this false so sandbox fails closed with 503 runner_required.
-	AllowLocalWorkloads bool
 }
 
 type Daemon struct {
@@ -37,18 +34,12 @@ type Daemon struct {
 	conns      *Connections
 	toolchains *ToolchainStore
 	runtime    *RuntimeManager
-	runner     *RunnerClient
 	slots      chan struct{}
 }
 
 // SetToolchains attaches an optional on-demand language toolchain store to the sandbox daemon.
 func (d *Daemon) SetToolchains(ts *ToolchainStore) {
 	d.toolchains = ts
-}
-
-// SetRunner attaches an optional isolated runner client to delegate untrusted workloads.
-func (d *Daemon) SetRunner(rc *RunnerClient) {
-	d.runner = rc
 }
 
 func New(cfg Config, store *Store, conns *Connections) *Daemon {
@@ -302,7 +293,7 @@ func (d *Daemon) listToolchains(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, items)
 }
 
-func (d *Daemon) readiness(w http.ResponseWriter, r *http.Request) {
+func (d *Daemon) readiness(w http.ResponseWriter, _ *http.Request) {
 	items := []toolchain.Item{}
 	var toolchainsErr string
 	if d.toolchains != nil {
@@ -313,14 +304,9 @@ func (d *Daemon) readiness(w http.ResponseWriter, r *http.Request) {
 			items = listed
 		}
 	}
-	runnerCfg := d.runner != nil
-	runnerReady := d.cfg.AllowLocalWorkloads
-	if runnerCfg {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		runnerReady = d.runner.Health(ctx)
-		cancel()
-	}
-	ready := runnerReady && toolchainsErr == ""
+	caps := DetectCapabilities()
+	sandboxReady := caps.StrictReady()
+	ready := sandboxReady && toolchainsErr == ""
 	execReady := false
 	if ready {
 		for _, item := range items {
@@ -333,8 +319,9 @@ func (d *Daemon) readiness(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toolchain.ReadinessStatus{
 		Live:             true,
 		Authenticated:    true,
-		RunnerConfigured: runnerCfg,
-		RunnerReady:      runnerReady,
+		SandboxDriver:    string(caps.ActiveDriver),
+		RunnerConfigured: true,
+		RunnerReady:      sandboxReady,
 		Ready:            ready,
 		ExecutionReady:   execReady,
 		ToolchainsError:  toolchainsErr,
@@ -369,10 +356,6 @@ func (d *Daemon) installToolchain(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
-	if d.runner == nil && !d.cfg.AllowLocalWorkloads {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
-		return
-	}
 	if d.toolchains == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
 		return
@@ -407,11 +390,6 @@ func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if d.runner != nil {
-		d.runner.ForwardVerify(w, r, stack, req)
-		return
-	}
-
 	select {
 	case d.slots <- struct{}{}:
 		defer func() { <-d.slots }()
@@ -429,10 +407,6 @@ func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
-	if d.runner == nil && !d.cfg.AllowLocalWorkloads {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
-		return
-	}
 	if d.toolchains == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "toolchains_disabled"})
 		return
@@ -467,11 +441,6 @@ func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if d.runner != nil {
-		d.runner.ForwardTest(w, r, stack, req)
-		return
-	}
-
 	select {
 	case d.slots <- struct{}{}:
 		defer func() { <-d.slots }()
@@ -491,7 +460,7 @@ func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
 // run starts the installed connector for an engine, gives it one request and reads its one answer. The connector
 // sees only the limits in ConnectorEnv, and is killed when the time is up.
 func (d *Daemon) run(ctx context.Context, engine string, req protocol.Request, timeout time.Duration) (protocol.Response, int, error) {
-	path, err := d.store.Path(engine)
+	path, args, err := d.store.RunSpec(engine)
 	if err != nil {
 		return protocol.Response{}, 0, err
 	}
@@ -507,7 +476,7 @@ func (d *Daemon) run(ctx context.Context, engine string, req protocol.Request, t
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path)
+	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Env = d.cfg.ConnectorEnv
 	contain(cmd)
 	cmd.Stdin = bytes.NewReader(in)

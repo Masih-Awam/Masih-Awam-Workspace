@@ -30,11 +30,20 @@ func cleanRelativePath(p string) (string, error) {
 }
 
 func runToolStep(ctx context.Context, dir, runtimeBinDir, name, bin string, args ...string) toolchain.VerifyStep {
-	return runToolStepEnv(ctx, dir, runtimeBinDir, name, nil, DefaultBuildLimits(), bin, args...)
+	return runToolStepWithOptions(ctx, dir, runtimeBinDir, name, nil, nil, DefaultBuildLimits(), bin, args...)
 }
 
-// runToolStepEnv is runToolStep with extra environment variables for the workload.
-func runToolStepEnv(ctx context.Context, dir, runtimeBinDir, name string, extraEnv []string, lim WorkloadLimits, bin string, args ...string) toolchain.VerifyStep {
+func inferToolchainRoot(runtimeBinDir string) string {
+	if runtimeBinDir == "" {
+		return ""
+	}
+	if filepath.Base(runtimeBinDir) == "bin" && filepath.Base(filepath.Dir(runtimeBinDir)) == "runtime" {
+		return filepath.Dir(filepath.Dir(runtimeBinDir))
+	}
+	return runtimeBinDir
+}
+
+func runToolStepWithOptions(ctx context.Context, dir, runtimeBinDir, name string, extraEnv, extraRead []string, lim WorkloadLimits, bin string, args ...string) toolchain.VerifyStep {
 	start := time.Now()
 	homeDir, tmpDir, dirErr := prepareWorkloadDirs(dir)
 	if dirErr != nil {
@@ -49,11 +58,17 @@ func runToolStepEnv(ctx context.Context, dir, runtimeBinDir, name string, extraE
 		"TEMP=" + tmpDir,
 		"TMP=" + tmpDir,
 	}, extraEnv...), nil, lim.MemoryMB)
-	releaseUID, isoErr := prepareIsolatedWorkload("build:"+filepath.Base(dir), dir, cmd, lim, true)
+	cleanup, isoErr := prepareIsolatedWorkloadWithOptions("build:"+filepath.Base(dir), dir, cmd, SandboxOptions{
+		ToolchainDir:   inferToolchainRoot(runtimeBinDir),
+		ExtraReadPaths: extraRead,
+		TmpDir:         tmpDir,
+		IsolateNet:     true,
+		Limits:         lim,
+	})
 	if isoErr != nil {
 		return toolchain.VerifyStep{Name: name, OK: false, Output: isoErr.Error()}
 	}
-	defer releaseUID()
+	defer cleanup()
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out

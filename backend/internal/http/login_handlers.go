@@ -65,6 +65,13 @@ func (s *server) consumeBootstrapFile() {
 	}
 }
 
+func (s *server) sessionCookieSameSite() string {
+	if s.opt.FrameAncestors != "" && s.opt.SecureCookies {
+		return "None"
+	}
+	return "Lax"
+}
+
 // startSession signs the user in by setting the session cookie.
 func (s *server) startSession(c *fiber.Ctx, userID string) error {
 	raw, expires, err := s.svc.CreateSession(c.UserContext(), userID)
@@ -73,7 +80,7 @@ func (s *server) startSession(c *fiber.Ctx, userID string) error {
 	}
 	c.Cookie(&fiber.Cookie{
 		Name: sessionCookie, Value: raw, Path: "/", Expires: expires,
-		HTTPOnly: true, Secure: s.opt.SecureCookies, SameSite: "Lax",
+		HTTPOnly: true, Secure: s.opt.SecureCookies, SameSite: s.sessionCookieSameSite(),
 	})
 	return nil
 }
@@ -183,9 +190,13 @@ func (s *server) render(c *fiber.Ctx, status int, name string, data any) error {
 }
 
 func (s *server) clearCookie(c *fiber.Ctx, name, path string) {
+	sameSite := "Lax"
+	if name == sessionCookie {
+		sameSite = s.sessionCookieSameSite()
+	}
 	c.Cookie(&fiber.Cookie{
 		Name: name, Value: "", Path: path, Expires: time.Unix(0, 0),
-		HTTPOnly: true, Secure: s.opt.SecureCookies, SameSite: "Lax",
+		HTTPOnly: true, Secure: s.opt.SecureCookies, SameSite: sameSite,
 	})
 }
 

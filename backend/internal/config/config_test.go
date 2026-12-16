@@ -7,6 +7,9 @@ import (
 )
 
 func TestDefaults(t *testing.T) {
+	for _, k := range []string{"BIND_HOST", "PORT", "DEFAULT_APP_PORT", "ISSUER", "DB_DRIVER", "DB_DSN", "WEB_DIR", "ADMIN_EMAIL", "ADMIN_PASSWORD", "SANDBOX_URL", "NEXUS_URL"} {
+		t.Setenv(k, "")
+	}
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)

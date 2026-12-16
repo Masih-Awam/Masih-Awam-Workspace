@@ -1,98 +1,73 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import {
-  BUNDLED_ASSETS_DIR,
-  buildComposeArgs,
-  composeFilesFor,
-  main,
-  parseArgs,
-  resolveDeployment,
-} from "../bin/mawam.mjs";
+import { managedBinDir, releaseAssetName, vendorBinPath } from "../bin/install.mjs";
+import { main, resolveMawamBinary } from "../bin/mawam.mjs";
 
-test("parseArgs parses commands and options accurately", () => {
-  const parsed = parseArgs(["recover", "--with-nexus", "--nexus-url", "https://nexus.example.com/", "--dir", "/tmp/ws", "--bind-host", "0.0.0.0", "--build"]);
-  assert.equal(parsed.command, "recover");
-  assert.equal(parsed.flags.withNexus, true);
-  assert.equal(parsed.flags.nexusUrl, "https://nexus.example.com");
-  assert.equal(parsed.flags.explicitDir, true);
-  assert.equal(parsed.flags.build, true);
-  assert.equal(parsed.flags.dir, path.resolve("/tmp/ws"));
-  assert.equal(parsed.flags.bindHost, "0.0.0.0");
+test("managedBinDir honors MAWAM_HOME and XDG_DATA_HOME", () => {
+  assert.equal(
+    managedBinDir({ MAWAM_HOME: "/tmp/custom-mawam" }, "/home/tester"),
+    path.join(path.resolve("/tmp/custom-mawam"), "bin"),
+  );
+  assert.equal(
+    managedBinDir({ XDG_DATA_HOME: "/tmp/xdg-data" }, "/home/tester"),
+    path.join(path.resolve("/tmp/xdg-data"), "mawam", "bin"),
+  );
+  assert.equal(
+    managedBinDir({}, "/home/tester"),
+    path.join("/home/tester", ".local", "share", "mawam", "bin"),
+  );
 });
 
-test("resolveDeployment falls back to bundled assets when cwd has no compose.yaml", () => {
-  const emptyDir = mkdtempSync(path.join(os.tmpdir(), "mawam-cli-empty-"));
-  try {
-    const dep = resolveDeployment(emptyDir, true, false);
-    assert.equal(dep.source, "bundled");
-    assert.equal(dep.files.length, 2);
-    assert.equal(dep.files[0], path.join(BUNDLED_ASSETS_DIR, "compose.yaml"));
-    assert.equal(dep.files[1], path.join(BUNDLED_ASSETS_DIR, "compose.nexus.yaml"));
-  } finally {
-    rmSync(emptyDir, { recursive: true, force: true });
-  }
+test("releaseAssetName and vendorBinPath match platform/arch layout", () => {
+  assert.equal(releaseAssetName("linux", "x64"), "mawam_linux_amd64");
+  assert.equal(releaseAssetName("darwin", "arm64"), "mawam_darwin_arm64");
+  assert.equal(releaseAssetName("win32", "x64"), "mawam_windows_amd64.exe");
+  assert.ok(vendorBinPath("linux", "x64", "/pkg").endsWith(path.join("vendor", "linux-x64", "mawam")));
 });
 
-test("composeFilesFor and buildComposeArgs preserve overlays, stable project name, and zero -v", () => {
-  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-cli-unit-"));
+test("resolveMawamBinary delegates all CLI flags verbatim to native binary", () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-cli-bin-"));
+  const fakeBin = path.join(tmp, "fake-mawam.sh");
+  const argsOut = path.join(tmp, "args.txt");
+  writeFileSync(fakeBin, `#!/bin/sh\nprintf '%s\\n' "$@" > "${argsOut}"\n`);
+  chmodSync(fakeBin, 0o755);
+
+  const prevBin = process.env.MAWAM_BIN;
+  process.env.MAWAM_BIN = fakeBin;
   try {
-    writeFileSync(path.join(tmp, "compose.yaml"), "services: {}\n");
-    writeFileSync(path.join(tmp, "compose.nexus.yaml"), "services: {}\n");
-    const files = composeFilesFor(tmp, true, true);
-    assert.equal(files.length, 2);
-    const args = buildComposeArgs(files, ["pull"], tmp);
-    assert.deepEqual(args, [
-      "compose",
-      "-p",
-      "masih-awam-workspace",
-      "--project-directory",
-      tmp,
-      "-f",
-      files[0],
-      "-f",
-      files[1],
-      "pull",
-    ]);
-    assert.equal(args.includes("-v"), false);
+    const resolved = resolveMawamBinary();
+    assert.equal(resolved?.source, "env");
+    assert.equal(resolved?.path, fakeBin);
+
+    const code = main(["serve", "--port", "9090", "--bind", "0.0.0.0"]);
+    assert.equal(code, 0);
+    assert.deepEqual(readFileSync(argsOut, "utf8").trim().split("\n"), ["serve", "--port", "9090", "--bind", "0.0.0.0"]);
   } finally {
+    if (prevBin === undefined) delete process.env.MAWAM_BIN;
+    else process.env.MAWAM_BIN = prevBin;
     rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test("doctor returns non-zero exit code when Studio or Nexus /healthz/ready is unreachable", async () => {
-  const prevStudioUrl = process.env.MAWAM_STUDIO_URL;
-  const prevNexusUrl = process.env.MAWAM_NEXUS_URL;
-  process.env.MAWAM_STUDIO_URL = "http://127.0.0.1:19999";
-  process.env.MAWAM_NEXUS_URL = "http://127.0.0.1:19998";
+test("symlinked executable resolves native binary from unrelated empty cwd", () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-cli-symlink-"));
+  const fakeBin = path.join(tmp, "fake-mawam.sh");
+  const linkPath = path.join(tmp, "mawam");
+  writeFileSync(fakeBin, "#!/bin/sh\necho 'mawam dev'\n");
+  chmodSync(fakeBin, 0o755);
   try {
-    assert.equal(await main(["doctor"]), 1);
-    assert.equal(await main(["doctor", "--with-nexus"]), 1);
-    assert.equal(await main(["doctor", "--nexus-url", "http://127.0.0.1:19998"]), 1);
+    symlinkSync(path.resolve(import.meta.dirname, "..", "bin", "mawam.mjs"), linkPath);
+    const out = execFileSync(linkPath, ["version"], {
+      cwd: tmp,
+      encoding: "utf8",
+      env: { ...process.env, MAWAM_BIN: fakeBin },
+    }).trim();
+    assert.equal(out, "mawam dev");
   } finally {
-    if (prevStudioUrl === undefined) delete process.env.MAWAM_STUDIO_URL;
-    else process.env.MAWAM_STUDIO_URL = prevStudioUrl;
-    if (prevNexusUrl === undefined) delete process.env.MAWAM_NEXUS_URL;
-    else process.env.MAWAM_NEXUS_URL = prevNexusUrl;
+    rmSync(tmp, { recursive: true, force: true });
   }
-});
-
-test("symlinked executable runs from an unrelated empty directory", () => {
-  const emptyDir = mkdtempSync(path.join(os.tmpdir(), "mawam-cli-symlink-"));
-  const linkPath = path.join(emptyDir, "mawam");
-  try {
-    symlinkSync(path.resolve(BUNDLED_ASSETS_DIR, "..", "bin", "mawam.mjs"), linkPath);
-    const versionOut = execFileSync(linkPath, ["--version"], { cwd: emptyDir, encoding: "utf8" }).trim();
-    assert.equal(versionOut, "0.1.0");
-  } finally {
-    rmSync(emptyDir, { recursive: true, force: true });
-  }
-});
-
-test("main prints help and version cleanly", async () => {
-  assert.equal(await main(["--help"]), 0);
-  assert.equal(await main(["--version"]), 0);
 });

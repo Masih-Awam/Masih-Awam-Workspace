@@ -408,7 +408,20 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string) er
 	if runtime.GOARCH == "arm64" {
 		arch = "arm64"
 	}
-	tarFileName := fmt.Sprintf("node-v%s-linux-%s.tar.xz", targetVer, arch)
+	var osName, ext, tarExtractFlag string
+	switch runtime.GOOS {
+	case "darwin":
+		osName = "darwin"
+		ext = "tar.gz"
+		tarExtractFlag = "-xzf"
+	case "linux":
+		osName = "linux"
+		ext = "tar.xz"
+		tarExtractFlag = "-xJf"
+	default:
+		return fmt.Errorf("%w: unsupported OS %s for Node.js toolchain", ErrToolchainDownload, runtime.GOOS)
+	}
+	tarFileName := fmt.Sprintf("node-v%s-%s-%s.%s", targetVer, osName, arch, ext)
 	tarURL := fmt.Sprintf("https://nodejs.org/dist/v%s/%s", targetVer, tarFileName)
 
 	installCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
@@ -418,7 +431,7 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string) er
 	if err := os.MkdirAll(scratchRoot, 0o755); err != nil {
 		return err
 	}
-	tmpFile, err := os.CreateTemp(scratchRoot, "node-*.tar.xz")
+	tmpFile, err := os.CreateTemp(scratchRoot, "node-*."+ext)
 	if err != nil {
 		return err
 	}
@@ -488,7 +501,7 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string) er
 	}
 
 	var tarOut bytes.Buffer
-	tarCmd := exec.CommandContext(installCtx, "tar", "-xJf", tmpTarPath, "--strip-components=1", "-C", runtimeDir)
+	tarCmd := exec.CommandContext(installCtx, "tar", tarExtractFlag, tmpTarPath, "--strip-components=1", "-C", runtimeDir)
 	tarCmd.Stdout = &tarOut
 	tarCmd.Stderr = &tarOut
 	if err := tarCmd.Run(); err != nil {
@@ -638,6 +651,15 @@ func (s *ToolchainStore) installVideoSysroot(ctx context.Context, videoRoot stri
 	if err := os.MkdirAll(sysrootDir, 0o755); err != nil {
 		return err
 	}
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	if _, err := exec.LookPath("apt-get"); err != nil {
+		return nil
+	}
+	if _, err := os.Stat("/var/lib/dpkg/status"); err != nil {
+		return nil
+	}
 
 	workDir, err := os.MkdirTemp("", "apt-video-*")
 	if err != nil {
@@ -761,12 +783,57 @@ func (s *ToolchainStore) EnsureFrontendPackages(ctx context.Context) error {
 	if err := os.MkdirAll(dstNM, 0o755); err != nil {
 		return err
 	}
-	var cpOut bytes.Buffer
-	cpCmd := exec.CommandContext(installCtx, "cp", "-rn", srcNM+"/.", dstNM+"/")
-	cpCmd.Stdout = &cpOut
-	cpCmd.Stderr = &cpOut
-	if err := cpCmd.Run(); err != nil {
-		return fmt.Errorf("merge frontend packages: %w (%s)", err, cpOut.String())
+	if err := mergeDirNoClobber(srcNM, dstNM); err != nil {
+		return fmt.Errorf("merge frontend packages: %w", err)
+	}
+	return nil
+}
+
+func mergeDirNoClobber(src, dst string) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		srcPath := filepath.Join(src, entry.Name())
+		dstPath := filepath.Join(dst, entry.Name())
+		if _, statErr := os.Lstat(dstPath); statErr == nil {
+			if entry.IsDir() {
+				if err := mergeDirNoClobber(srcPath, dstPath); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if renameErr := os.Rename(srcPath, dstPath); renameErr == nil {
+			continue
+		}
+		if entry.IsDir() {
+			if err := os.MkdirAll(dstPath, 0o755); err != nil {
+				return err
+			}
+			if err := mergeDirNoClobber(srcPath, dstPath); err != nil {
+				return err
+			}
+			continue
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(srcPath)
+			if err != nil {
+				return err
+			}
+			if err := os.Symlink(target, dstPath); err != nil {
+				return err
+			}
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if err := copyFile(srcPath, dstPath, info.Mode().Perm()); err != nil {
+			return err
+		}
 	}
 	return nil
 }

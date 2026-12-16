@@ -5,11 +5,13 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/webui"
 )
 
 func main() {
@@ -123,9 +126,21 @@ func run(resetAdmin bool) error {
 		})
 		slog.Info("the Masih Awam assistant is on", "nexus", cfg.NexusURL)
 	}
+	webDir := cfg.WebDir
+	var webFS fs.FS
+	if os.Getenv("WEB_DIR") == "" {
+		if _, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil {
+			if dist, ok := webui.DistFS(); ok {
+				webDir = ""
+				webFS = dist
+			}
+		}
+	}
 	app := httpapi.New(svc, httpapi.Options{
 		SecureCookies:      cfg.SecureCookies(),
-		WebDir:             cfg.WebDir,
+		WebDir:             webDir,
+		WebFS:              webFS,
+		FrameAncestors:     cfg.FrameAncestors,
 		Sandbox:            sandbox.New(cfg.SandboxURL, cfg.SandboxTokenFile, cfg.SandboxToken),
 		Projects:           fileProjects,
 		Migrations:         repo,

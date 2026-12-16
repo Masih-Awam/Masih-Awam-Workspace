@@ -1,15 +1,14 @@
 {
   "name": "@masih-awam/workspace",
   "version": "0.1.0",
-  "description": "CLI lifecycle manager for Masih Awam Workspace",
+  "description": "Masih Awam Workspace CLI (native Go binary distributed via npm)",
   "license": "AGPL-3.0-only",
   "type": "module",
   "bin": {
     "mawam": "./bin/mawam.mjs"
   },
   "files": [
-    "bin/",
-    "assets/"
+    "bin/"
   ],
   "os": [
     "linux",
@@ -24,6 +23,7 @@
     "node": ">=20.0.0"
   },
   "scripts": {
+    "postinstall": "node ./bin/install.mjs",
     "test": "node --test test/cli.test.mjs"
   }
 }

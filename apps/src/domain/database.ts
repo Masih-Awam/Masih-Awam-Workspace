@@ -189,7 +189,7 @@ export function testFailureMessage(status: number): string {
   if (status === 429) return "Too many tests. Wait a minute and try again.";
   if (status === 404 || status === 405) return "This page is not served by the Masih Awam backend, so the connection cannot be tested.";
   if (status === 409) return "Install the connector for this database first.";
-  if (status === 503) return "The sandbox is not running. Start it with docker compose.";
+  if (status === 503) return "The sandbox is unavailable. Check `mawam doctor` or restart the Workspace CLI server.";
   if (status === 403 || status === 415) return "The backend refused the request.";
   return "Cannot reach the backend. Check that it is running.";
 }

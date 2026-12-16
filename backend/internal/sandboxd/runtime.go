@@ -47,19 +47,18 @@ func linkReadOnlyNodeModules(srcDir, dstDir string) error {
 }
 
 type managedProcess struct {
-	projectID  string
-	generation uint64
-	stack      string
-	dir        string
-	port       int
-	startedAt  time.Time
-	cmd        *exec.Cmd
-	running    bool
-	lastErr    string
-	logs       []string
-	done       chan struct{}
-	releaseUID func()
-	cgroup     *workloadCgroup
+	projectID      string
+	generation     uint64
+	stack          string
+	dir            string
+	port           int
+	startedAt      time.Time
+	cmd            *exec.Cmd
+	running        bool
+	lastErr        string
+	logs           []string
+	done           chan struct{}
+	sandboxCleanup func()
 }
 
 func (m *managedProcess) appendLog(line string) {
@@ -122,6 +121,16 @@ func appPortRange() (int, int) {
 	return lo, hi
 }
 
+func runtimeBindHost() string {
+	if v := strings.TrimSpace(os.Getenv("RUNTIME_BIND_HOST")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("BIND_HOST")); v != "" {
+		return v
+	}
+	return "127.0.0.1"
+}
+
 // allocateAppPort gives a project a free port of the published range. It starts from a port the project name points to, so the
 // same project keeps its address from one start to the next.
 func (rm *RuntimeManager) allocateAppPort(projectID string) (int, error) {
@@ -139,12 +148,13 @@ func (rm *RuntimeManager) allocateAppPort(projectID string) (int, error) {
 		}
 	}
 	rm.mu.Unlock()
+	bindHost := runtimeBindHost()
 	for i := 0; i < size; i++ {
 		port := lo + (sum+i)%size
 		if taken[port] {
 			continue
 		}
-		ln, err := net.Listen("tcp", "0.0.0.0:"+strconv.Itoa(port))
+		ln, err := net.Listen("tcp", net.JoinHostPort(bindHost, strconv.Itoa(port)))
 		if err != nil {
 			continue
 		}
@@ -228,11 +238,10 @@ func (rm *RuntimeManager) stopLocked(projectID string) toolchain.RuntimeStatus {
 	gen := p.generation
 	done := p.done
 	workDir := p.dir
-	cg := p.cgroup
 	rm.mu.Unlock()
 
 	pid := cmd.Process.Pid
-	terminateAndVerifyWorkload(pid, done, cg)
+	terminateAndVerifyWorkload(pid, done)
 	<-done
 
 	if workDir != "" {
@@ -342,7 +351,7 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 			"BASE_PATH=/api/runtime/" + projectID,
 			"NODE_ENV=production",
 		}, nil, lim.MemoryMB)
-		return rm.launchProcessWithContext(ctx, projectID, gen, stack, workDir, port, cmd, lim)
+		return rm.launchProcessWithOptions(ctx, projectID, gen, stack, workDir, toolchainDir, port, cmd, lim)
 	}
 	if stack == "react" {
 		viteBin := filepath.Join(workDir, "node_modules", ".bin", "vite")
@@ -384,14 +393,14 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 			"TMPDIR=" + tmpDir,
 			"TEMP=" + tmpDir,
 			"TMP=" + tmpDir,
-			"HOST=0.0.0.0",
+			"HOST=" + runtimeBindHost(),
 			"PORT=" + strconv.Itoa(port),
 			"BASE_PATH=",
 			"NODE_ENV=production",
 		}, publicEnv, lim.MemoryMB)
 
 		// Use allocated port below
-		return rm.launchProcessWithContext(ctx, projectID, gen, stack, workDir, port, cmd, lim)
+		return rm.launchProcessWithOptions(ctx, projectID, gen, stack, workDir, toolchainDir, port, cmd, lim)
 	}
 
 	tscBin := filepath.Join(workDir, "node_modules", ".bin", "tsc")
@@ -431,7 +440,7 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		"PORT=" + strconv.Itoa(port),
 		"NODE_ENV=development",
 	}, req.Env, lim.MemoryMB)
-	return rm.launchProcessWithContext(ctx, projectID, gen, stack, workDir, port, cmd, lim)
+	return rm.launchProcessWithOptions(ctx, projectID, gen, stack, workDir, toolchainDir, port, cmd, lim)
 }
 
 func (rm *RuntimeManager) launchProcess(projectID string, gen uint64, stack, workDir string, port int, cmd *exec.Cmd, lim WorkloadLimits) (toolchain.RuntimeStatus, error) {
@@ -439,11 +448,21 @@ func (rm *RuntimeManager) launchProcess(projectID string, gen uint64, stack, wor
 }
 
 func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectID string, gen uint64, stack, workDir string, port int, cmd *exec.Cmd, lim WorkloadLimits) (toolchain.RuntimeStatus, error) {
+	return rm.launchProcessWithOptions(ctx, projectID, gen, stack, workDir, "", port, cmd, lim)
+}
+
+func (rm *RuntimeManager) launchProcessWithOptions(ctx context.Context, projectID string, gen uint64, stack, workDir, toolchainDir string, port int, cmd *exec.Cmd, lim WorkloadLimits) (toolchain.RuntimeStatus, error) {
 	if err := ctx.Err(); err != nil {
 		_ = os.RemoveAll(workDir)
 		return toolchain.RuntimeStatus{}, err
 	}
-	cg, releaseUID, err := prepareIsolatedWorkloadWithCgroup("runtime:"+projectID, workDir, cmd, lim, false)
+	sandboxCleanup, err := prepareIsolatedWorkloadWithOptions("runtime:"+projectID, workDir, cmd, SandboxOptions{
+		ToolchainDir: toolchainDir,
+		TmpDir:       filepath.Join(workDir, ".tmp"),
+		IsolateNet:   false,
+		BindPort:     port,
+		Limits:       lim,
+	})
 	if err != nil {
 		return toolchain.RuntimeStatus{}, err
 	}
@@ -453,25 +472,23 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 	cmd.Stderr = pw
 
 	if err := cmd.Start(); err != nil {
-		releaseUID()
+		sandboxCleanup()
 		_ = pw.Close()
 		_ = pr.Close()
 		return toolchain.RuntimeStatus{}, err
 	}
-	cg.closeFD()
 
 	proc := &managedProcess{
-		projectID:  projectID,
-		generation: gen,
-		stack:      stack,
-		dir:        workDir,
-		port:       port,
-		startedAt:  time.Now().UTC(),
-		cmd:        cmd,
-		running:    true,
-		done:       make(chan struct{}),
-		releaseUID: releaseUID,
-		cgroup:     cg,
+		projectID:      projectID,
+		generation:     gen,
+		stack:          stack,
+		dir:            workDir,
+		port:           port,
+		startedAt:      time.Now().UTC(),
+		cmd:            cmd,
+		running:        true,
+		done:           make(chan struct{}),
+		sandboxCleanup: sandboxCleanup,
 	}
 
 	rm.mu.Lock()
@@ -491,17 +508,14 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 		_ = pr.Close()
 	}()
 
-	// Monitor exit: ensure all descendants in the process group / cgroup are terminated before releasing UID.
+	// Monitor exit: ensure all descendants in the process group are terminated before releasing resources.
 	go func() {
 		waitErr := cmd.Wait()
 		if cmd.Process != nil {
 			_ = terminateProcessGroup(cmd.Process.Pid, syscall.SIGKILL)
 		}
-		if proc.cgroup != nil {
-			_ = proc.cgroup.killAndWait(1500 * time.Millisecond)
-		}
-		if proc.releaseUID != nil {
-			proc.releaseUID()
+		if proc.sandboxCleanup != nil {
+			proc.sandboxCleanup()
 		}
 		_ = pw.Close()
 		rm.mu.Lock()
@@ -521,7 +535,7 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 		for time.Now().Before(deadline) {
 			select {
 			case <-ctx.Done():
-				terminateAndVerifyWorkload(cmd.Process.Pid, proc.done, proc.cgroup)
+				terminateAndVerifyWorkload(cmd.Process.Pid, proc.done)
 				<-proc.done
 				_ = os.RemoveAll(workDir)
 				return toolchain.RuntimeStatus{}, ctx.Err()
@@ -543,7 +557,7 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 			}
 			select {
 			case <-ctx.Done():
-				terminateAndVerifyWorkload(cmd.Process.Pid, proc.done, proc.cgroup)
+				terminateAndVerifyWorkload(cmd.Process.Pid, proc.done)
 				<-proc.done
 				_ = os.RemoveAll(workDir)
 				return toolchain.RuntimeStatus{}, ctx.Err()
@@ -559,7 +573,7 @@ func (rm *RuntimeManager) launchProcessWithContext(ctx context.Context, projectI
 			}
 		}
 		if !ready {
-			terminateAndVerifyWorkload(cmd.Process.Pid, proc.done, proc.cgroup)
+			terminateAndVerifyWorkload(cmd.Process.Pid, proc.done)
 			<-proc.done
 			_ = os.RemoveAll(workDir)
 			rm.mu.Lock()
@@ -627,13 +641,6 @@ func (rm *RuntimeManager) Proxy(w http.ResponseWriter, r *http.Request, projectI
 }
 
 func (d *Daemon) handleStartRuntime(w http.ResponseWriter, r *http.Request) {
-	if d.runner == nil && !d.cfg.AllowLocalWorkloads {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"error":   "runner_required",
-			"message": "Isolated workload runner is required.",
-		})
-		return
-	}
 	if d.toolchains == nil || d.runtime == nil {
 		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "runtime_not_configured"})
 		return
@@ -663,10 +670,6 @@ func (d *Daemon) handleStartRuntime(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if d.runner != nil {
-		d.runner.ForwardRuntimeStart(w, r, project, req)
-		return
-	}
 	st, err := d.runtime.Start(r.Context(), project, stackDir, req)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -679,14 +682,6 @@ func (d *Daemon) handleStopRuntime(w http.ResponseWriter, r *http.Request) {
 	project := r.PathValue("project")
 	if !domain.ValidProjectID(project) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_project"})
-		return
-	}
-	if d.runner != nil {
-		d.runner.ForwardRuntimeStop(w, r, project)
-		return
-	}
-	if !d.cfg.AllowLocalWorkloads {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
 		return
 	}
 	if d.runtime == nil {
@@ -702,14 +697,6 @@ func (d *Daemon) handleStatusRuntime(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_project"})
 		return
 	}
-	if d.runner != nil {
-		d.runner.ForwardRuntimeStatus(w, r, project)
-		return
-	}
-	if !d.cfg.AllowLocalWorkloads {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
-		return
-	}
 	if d.runtime == nil {
 		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "runtime_not_configured"})
 		return
@@ -717,15 +704,7 @@ func (d *Daemon) handleStatusRuntime(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d.runtime.Status(project))
 }
 
-func (d *Daemon) handleListRuntimeStatuses(w http.ResponseWriter, r *http.Request) {
-	if d.runner != nil {
-		d.runner.ForwardRuntimeListStatuses(w, r)
-		return
-	}
-	if !d.cfg.AllowLocalWorkloads {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
-		return
-	}
+func (d *Daemon) handleListRuntimeStatuses(w http.ResponseWriter, _ *http.Request) {
 	if d.runtime == nil {
 		writeJSON(w, http.StatusOK, []toolchain.RuntimeStatus{})
 		return
@@ -743,14 +722,6 @@ func (d *Daemon) handleProxyRuntime(w http.ResponseWriter, r *http.Request) {
 	tail := strings.TrimPrefix(r.URL.Path, prefix)
 	if tail == "" {
 		tail = "/"
-	}
-	if d.runner != nil {
-		d.runner.ProxyRuntime(w, r, project, tail)
-		return
-	}
-	if !d.cfg.AllowLocalWorkloads {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
-		return
 	}
 	if d.runtime == nil {
 		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "runtime_not_configured"})

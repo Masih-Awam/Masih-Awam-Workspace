@@ -1,0 +1,347 @@
+//go:build linux
+
+package sandboxd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"github.com/landlock-lsm/go-landlock/landlock"
+)
+
+const (
+	rlimitNoFile        = syscall.RLIMIT_NOFILE
+	rlimitNProc         = 6   // Linux RLIMIT_NPROC
+	prSetNoNewPrivs     = 38  // PR_SET_NO_NEW_PRIVS
+	sysLandlockVersion  = 444 // __NR_landlock_create_ruleset on x86_64/arm64
+	landlockFlagVersion = 1   // LANDLOCK_CREATE_RULESET_VERSION
+)
+
+var (
+	probeLinuxOnce sync.Once
+	cachedBwrapOK  bool
+	cachedLLABI    int
+)
+
+func probeLinuxFeatures() {
+	probeLinuxOnce.Do(func() {
+		cachedLLABI = probeLandlockABI()
+		cachedBwrapOK = probeBwrap()
+	})
+}
+
+func probeLandlockABI() int {
+	r0, _, errno := syscall.Syscall(sysLandlockVersion, 0, 0, landlockFlagVersion)
+	if errno != 0 {
+		return 0
+	}
+	if int(r0) < 0 {
+		return 0
+	}
+	return int(r0)
+}
+
+func probeBwrap() bool {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bwrap", "--unshare-pid", "--ro-bind", "/", "/", "--", "true")
+	return cmd.Run() == nil
+}
+
+func detectOSCapabilities(requested SandboxDriver) SandboxCapabilities {
+	probeLinuxFeatures()
+	caps := SandboxCapabilities{
+		BwrapAvailable: cachedBwrapOK,
+		LandlockABI:    cachedLLABI,
+	}
+	switch requested {
+	case DriverBwrap:
+		if caps.BwrapAvailable {
+			caps.ActiveDriver = DriverBwrap
+		} else {
+			caps.ActiveDriver = DriverBasic
+		}
+	case DriverLandlock:
+		if caps.LandlockABI > 0 {
+			caps.ActiveDriver = DriverLandlock
+		} else {
+			caps.ActiveDriver = DriverBasic
+		}
+	case DriverBasic:
+		caps.ActiveDriver = DriverBasic
+	default:
+		if caps.BwrapAvailable {
+			caps.ActiveDriver = DriverBwrap
+		} else if caps.LandlockABI > 0 {
+			caps.ActiveDriver = DriverLandlock
+		} else {
+			caps.ActiveDriver = DriverBasic
+		}
+	}
+	return caps
+}
+
+func applyOSSandbox(workDir string, cmd *exec.Cmd, opts SandboxOptions, driver SandboxDriver) (func(), error) {
+	useLandlock := driver == DriverLandlock || (driver == DriverBwrap && cachedLLABI > 0)
+	spec, err := buildShimSpec(workDir, cmd, opts, useLandlock)
+	if err != nil {
+		return nil, err
+	}
+	if err := wrapCmdWithShim(cmd, spec); err != nil {
+		return nil, err
+	}
+	if driver == DriverBwrap {
+		if err := wrapCmdWithBwrap(cmd, spec); err != nil {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+func wrapCmdWithBwrap(cmd *exec.Cmd, spec shimSpec) error {
+	bwrapBin, err := exec.LookPath("bwrap")
+	if err != nil {
+		return fmt.Errorf("bwrap not found: %w", err)
+	}
+	args := []string{
+		bwrapBin,
+		"--die-with-parent",
+		"--new-session",
+		"--unshare-pid",
+		"--unshare-ipc",
+		"--unshare-uts",
+	}
+	if spec.IsolateNet {
+		args = append(args, "--unshare-net")
+	}
+	args = append(args, "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp")
+
+	bound := map[string]bool{}
+	roBindIfExists := func(p string) {
+		p = filepath.Clean(p)
+		if p == "" || p == "/" || bound[p] {
+			return
+		}
+		info, lerr := os.Lstat(p)
+		if lerr != nil {
+			return
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			if target, rerr := os.Readlink(p); rerr == nil {
+				args = append(args, "--symlink", target, p)
+				bound[p] = true
+				return
+			}
+		}
+		args = append(args, "--ro-bind", p, p)
+		bound[p] = true
+	}
+	for _, sysDir := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/etc", "/opt", "/var/cache"} {
+		roBindIfExists(sysDir)
+	}
+	if spec.ToolchainDir != "" {
+		roBindIfExists(spec.ToolchainDir)
+	}
+	for _, extra := range spec.ExtraReadPaths {
+		roBindIfExists(extra)
+	}
+	if selfExe, selfErr := os.Executable(); selfErr == nil {
+		roBindIfExists(filepath.Dir(selfExe))
+	}
+	if spec.Target != "" {
+		roBindIfExists(filepath.Dir(spec.Target))
+	}
+	if spec.WorkDir != "" {
+		args = append(args, "--bind", spec.WorkDir, spec.WorkDir, "--chdir", spec.WorkDir)
+	}
+	if spec.TmpDir != "" && !strings.HasPrefix(spec.TmpDir, spec.WorkDir+string(os.PathSeparator)) && spec.TmpDir != spec.WorkDir {
+		args = append(args, "--bind", spec.TmpDir, spec.TmpDir)
+	}
+
+	shimArgs := cmd.Args
+	args = append(args, "--")
+	args = append(args, shimArgs...)
+	cmd.Path = bwrapBin
+	cmd.Args = args
+	return nil
+}
+
+func execTarget(target string, args []string, env []string) error {
+	return syscall.Exec(target, args, env)
+}
+
+func applyLandlockSelf(spec shimSpec) error {
+	_, _, errno := syscall.Syscall(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0)
+	if errno != 0 && !errors.Is(errno, syscall.ENOSYS) {
+		return fmt.Errorf("prctl(PR_SET_NO_NEW_PRIVS): %w", errno)
+	}
+
+	var roDirs []string
+	var rwDirs []string
+	var rwFiles []string
+
+	addRO := func(p string) {
+		p = filepath.Clean(p)
+		if p == "" || p == "/" {
+			return
+		}
+		if resolved, rerr := filepath.EvalSymlinks(p); rerr == nil && resolved != "" && resolved != "/" {
+			p = resolved
+		}
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			roDirs = append(roDirs, p)
+		}
+	}
+	addRWDir := func(p string) {
+		p = filepath.Clean(p)
+		if p == "" || p == "/" {
+			return
+		}
+		if resolved, rerr := filepath.EvalSymlinks(p); rerr == nil && resolved != "" && resolved != "/" {
+			p = resolved
+		}
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			rwDirs = append(rwDirs, p)
+		}
+	}
+	addRWFile := func(p string) {
+		if _, err := os.Stat(p); err == nil {
+			rwFiles = append(rwFiles, p)
+		}
+	}
+
+	for _, sysDir := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/etc", "/opt", "/proc", "/dev", "/var/cache"} {
+		addRO(sysDir)
+	}
+	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/tty"} {
+		addRWFile(dev)
+	}
+	if spec.ToolchainDir != "" {
+		addRO(spec.ToolchainDir)
+	}
+	for _, extra := range spec.ExtraReadPaths {
+		addRO(extra)
+	}
+	if spec.Target != "" {
+		addRO(filepath.Dir(spec.Target))
+	}
+	if spec.WorkDir != "" {
+		addRWDir(spec.WorkDir)
+	}
+	if spec.TmpDir != "" {
+		addRWDir(spec.TmpDir)
+	}
+	if len(rwDirs) == 0 {
+		// Fallback for tests without explicit WorkDir: still protect sensitive home/system roots while allowing OS temp.
+		addRWDir(os.TempDir())
+	}
+
+	rules := make([]landlock.Rule, 0, 4)
+	if len(roDirs) > 0 {
+		rules = append(rules, landlock.RODirs(roDirs...).IgnoreIfMissing())
+	}
+	if len(rwDirs) > 0 {
+		rules = append(rules, landlock.RWDirs(rwDirs...).IgnoreIfMissing())
+	}
+	if len(rwFiles) > 0 {
+		rules = append(rules, landlock.RWFiles(rwFiles...).IgnoreIfMissing())
+	}
+	if err := landlock.V5.BestEffort().RestrictPaths(rules...); err != nil {
+		return err
+	}
+	if spec.IsolateNet {
+		// Restrict TCP bind/connect when Landlock ABI V4+ is available on the kernel.
+		_ = landlock.V4.BestEffort().RestrictNet()
+	} else if spec.BindPort > 0 && spec.BindPort <= 65535 {
+		_ = landlock.V4.BestEffort().RestrictNet(landlock.BindTCP(uint16(spec.BindPort)))
+	}
+	return nil
+}
+
+func applyRlimitsSelf(lim WorkloadLimits) error {
+	return applyWorkloadRlimits(0, lim)
+}
+
+// applyWorkloadRlimits enforces CPU, file size, open-file, and optional process limits on pid
+// (0 means current process) using prlimit64, clamping to existing hard limits so unprivileged
+// processes can tighten limits without EPERM.
+func applyWorkloadRlimits(pid int, lim WorkloadLimits) error {
+	if pid < 0 {
+		return errors.New("invalid pid for rlimit")
+	}
+	if lim.CPUSeconds > 0 {
+		if err := clampAndSetPrlimit(pid, syscall.RLIMIT_CPU, uint64(lim.CPUSeconds)); err != nil {
+			return err
+		}
+	}
+	if lim.MaxFSizeMB > 0 {
+		if err := clampAndSetPrlimit(pid, syscall.RLIMIT_FSIZE, uint64(lim.MaxFSizeMB)*1024*1024); err != nil {
+			return err
+		}
+	}
+	if lim.MaxNoFile > 0 {
+		if err := clampAndSetPrlimit(pid, rlimitNoFile, uint64(lim.MaxNoFile)); err != nil && !errors.Is(err, syscall.EPERM) {
+			return err
+		}
+	}
+	if lim.MaxProcs > 0 {
+		if err := clampAndSetPrlimit(pid, rlimitNProc, uint64(lim.MaxProcs)); err != nil && !errors.Is(err, syscall.EPERM) {
+			return err
+		}
+	}
+	return nil
+}
+
+func clampAndSetPrlimit(pid int, resource int, want uint64) error {
+	var cur syscall.Rlimit
+	if err := getPrlimit(pid, resource, &cur); err == nil {
+		if cur.Max != ^uint64(0) && want > cur.Max {
+			want = cur.Max
+		}
+	}
+	return setPrlimit(pid, resource, syscall.Rlimit{Cur: want, Max: want})
+}
+
+func getPrlimit(pid int, resource int, old *syscall.Rlimit) error {
+	_, _, errno := syscall.Syscall6(
+		syscall.SYS_PRLIMIT64,
+		uintptr(pid),
+		uintptr(resource),
+		0,
+		uintptr(unsafe.Pointer(old)),
+		0,
+		0,
+	)
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+func setPrlimit(pid int, resource int, rl syscall.Rlimit) error {
+	_, _, errno := syscall.Syscall6(
+		syscall.SYS_PRLIMIT64,
+		uintptr(pid),
+		uintptr(resource),
+		uintptr(unsafe.Pointer(&rl)),
+		0,
+		0,
+		0,
+	)
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}

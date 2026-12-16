@@ -64,8 +64,8 @@ func TestOpenAPIAndScalarContract(t *testing.T) {
 
 	raw, _ := io.ReadAll(resp.Body)
 	var doc struct {
-		OpenAPI    string                    `json:"openapi"`
-		Servers    []map[string]any          `json:"servers"`
+		OpenAPI    string                               `json:"openapi"`
+		Servers    []map[string]any                     `json:"servers"`
 		Tags       []struct{ Name, Description string } `json:"tags"`
 		Components struct {
 			Schemas         map[string]any `json:"schemas"`
@@ -166,18 +166,18 @@ func TestOpenAPIAndScalarContract(t *testing.T) {
 		definedTags[tg.Name] = tg.Description
 	}
 	noBody := map[string]bool{
-		"POST /api/v1/logout":                                                true,
-		"POST /api/v1/connectors/{engine}/install":                           true,
-		"POST /api/v1/connectors/{engine}/skip":                              true,
-		"POST /api/v1/toolchains/{stack}/install":                            true,
-		"POST /api/v1/projects/{project}/publish":                            true,
-		"POST /api/v1/projects/{project}/migrations/{migration}/rollback":    true,
-		"POST /api/v1/projects/{project}/runtime/start":                      true,
-		"POST /api/v1/projects/{project}/runtime/stop":                       true,
-		"POST /api/v1/ai/disconnect":                                         true,
-		"POST /api/v1/ai/conversations/{id}/stop":                            true,
-		"POST /api/v1/ai/conversations/{id}/spec/approve":                    true,
-		"POST /oidc/userinfo":                                                true,
+		"POST /api/v1/logout":                                             true,
+		"POST /api/v1/connectors/{engine}/install":                        true,
+		"POST /api/v1/connectors/{engine}/skip":                           true,
+		"POST /api/v1/toolchains/{stack}/install":                         true,
+		"POST /api/v1/projects/{project}/publish":                         true,
+		"POST /api/v1/projects/{project}/migrations/{migration}/rollback": true,
+		"POST /api/v1/projects/{project}/runtime/start":                   true,
+		"POST /api/v1/projects/{project}/runtime/stop":                    true,
+		"POST /api/v1/ai/disconnect":                                      true,
+		"POST /api/v1/ai/conversations/{id}/stop":                         true,
+		"POST /api/v1/ai/conversations/{id}/spec/approve":                 true,
+		"POST /oidc/userinfo":                                             true,
 	}
 
 	for pathStr, methods := range doc.Paths {

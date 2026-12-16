@@ -9,17 +9,16 @@
     "web"
   ],
   "scripts": {
-    "dev": "tsx server.ts",
-    "build": "npm run build --workspace=masih-awam-workspace-app",
+    "dev": "node scripts/serve-go.mjs",
+    "build": "npm run build --workspace=masih-awam-workspace-app && node scripts/sync-webui.mjs && go -C backend build -o ../bin/mawam ./cmd/mawam",
     "lint": "npm run lint --workspace=masih-awam-workspace-app",
-    "start": "tsx server.ts"
-  },
-  "dependencies": {
-    "express": "^4.21.2",
-    "tsx": "^4.19.3"
+    "test": "npm test --workspace=masih-awam-workspace-app && node --test cli/test/cli.test.mjs",
+    "start": "node scripts/serve-go.mjs"
   },
   "devDependencies": {
-    "@types/express": "^4.17.21",
     "vite": "^8.4.4"
+  },
+  "overrides": {
+    "@babel/core": "7.29.19"
   }
 }

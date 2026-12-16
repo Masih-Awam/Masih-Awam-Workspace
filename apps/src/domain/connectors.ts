@@ -64,7 +64,7 @@ export function parseConnectors(value: unknown): Connector[] {
 /** What to tell the user when a connector request fails with this status. */
 export function connectorFailureMessage(status: number): string {
   if (status === 401) return "Your session has expired. Sign in again.";
-  if (status === 503) return "The sandbox is not running. Start it with docker compose.";
+  if (status === 503) return "The sandbox is unavailable. Check `mawam doctor` or restart the Workspace CLI server.";
   if (status === 404) return "That connector does not exist.";
   return "Could not reach the backend. Check that it is running.";
 }

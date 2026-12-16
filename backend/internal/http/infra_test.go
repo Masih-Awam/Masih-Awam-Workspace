@@ -26,7 +26,7 @@ func newInfraTestApp() *fiber.App {
 	})
 	app.Use(traceContext())
 	app.Use(panicRecover())
-	app.Use(securityHeaders(true))
+	app.Use(securityHeaders(true, ""))
 
 	app.Get("/healthz", func(c *fiber.Ctx) error {
 		return c.SendString("ok")

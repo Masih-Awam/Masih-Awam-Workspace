@@ -21,18 +21,18 @@ func DefaultBuildLimits() WorkloadLimits {
 		MemoryMB:   512,
 		MaxFSizeMB: 64,
 		MaxNoFile:  512,
-		MaxProcs:   64,
+		MaxProcs:   0, // Set via WORKLOAD_MAX_PROCS when desired; unprivileged UIDs share host process counts.
 	})
 }
 
 // DefaultRuntimeLimits returns resource limits for long-lived generated runtime servers.
 func DefaultRuntimeLimits() WorkloadLimits {
 	return loadWorkloadLimitsFromEnv(WorkloadLimits{
-		CPUSeconds: 0, // Long-lived servers are bounded by container CPU/cgroup, not cumulative CPU seconds.
+		CPUSeconds: 0,
 		MemoryMB:   512,
 		MaxFSizeMB: 64,
 		MaxNoFile:  512,
-		MaxProcs:   64,
+		MaxProcs:   0,
 	})
 }
 

@@ -90,7 +90,7 @@ describe("testFailureMessage", () => {
     expect(testFailureMessage(429)).toMatch(/Too many/);
     expect(testFailureMessage(404)).toMatch(/not served by the Masih Awam backend/);
     expect(testFailureMessage(409)).toMatch(/Install the connector/);
-    expect(testFailureMessage(503)).toMatch(/sandbox is not running/);
+    expect(testFailureMessage(503)).toMatch(/sandbox is unavailable/);
     expect(testFailureMessage(403)).toMatch(/refused/);
     expect(testFailureMessage(500)).toMatch(/Cannot reach/);
   });

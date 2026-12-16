@@ -40,6 +40,8 @@ type Config struct {
 	ProjectsDir string
 	// WebDir is the built Workspace SPA (apps/dist). The backend serves it so everything shares one port.
 	WebDir string
+	// FrameAncestors optionally overrides the SPA CSP frame-ancestors directive (e.g. for preview iframes).
+	FrameAncestors string
 	// SandboxURL is where the sandbox answers (the database connectors live there). Empty means there is none.
 	// The token is read from SandboxTokenFile, or taken from SandboxToken.
 	SandboxURL         string
@@ -68,12 +70,13 @@ func Load() (*Config, error) {
 	dsn := get("DB_DSN", "data/masihawam.db")
 	c := &Config{
 		BindHost:           strings.TrimSpace(get("BIND_HOST", "127.0.0.1")),
-		Port:               get("PORT", "8787"),
+		Port:               get("PORT", get("DEFAULT_APP_PORT", "8787")),
 		Issuer:             strings.TrimRight(get("ISSUER", "http://localhost:8787"), "/"),
 		DBDriver:           driver,
 		DBDSN:              dsn,
 		ProjectsDir:        get("PROJECTS_DIR", defaultProjectsDir(driver, dsn)),
 		WebDir:             get("WEB_DIR", "../apps/dist"),
+		FrameAncestors:     strings.TrimSpace(os.Getenv("FRAME_ANCESTORS")),
 		AdminEmail:         strings.ToLower(strings.TrimSpace(get("ADMIN_EMAIL", DefaultAdminEmail))),
 		AdminBootstrapFile: get("ADMIN_BOOTSTRAP_FILE", defaultBootstrapFile(driver, dsn)),
 		SandboxURL:         strings.TrimRight(os.Getenv("SANDBOX_URL"), "/"),
@@ -167,6 +170,9 @@ func (c *Config) validate() error {
 				return fmt.Errorf("OIDC_CLIENTS entry %q: %q must be https (http only for localhost) without a fragment", cl.ID, u)
 			}
 		}
+	}
+	if strings.ContainsAny(c.FrameAncestors, ";\r\n") {
+		return fmt.Errorf("FRAME_ANCESTORS must not contain semicolons or newlines")
 	}
 	return nil
 }

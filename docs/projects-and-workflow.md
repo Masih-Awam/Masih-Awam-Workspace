@@ -11,7 +11,7 @@ flowchart LR
   DB --> Pub["3. 1-Click Publish (Migrations + Codegen)"]
   BE --> Pub
   FE --> Pub
-  Pub --> Run["4. Sandbox Runtime & Tests (:9000)"]
+  Pub --> Run["4. OS Sandbox Runtime & Tests"]
 ```
 
 ## Capabilities by Project Kind

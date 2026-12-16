@@ -5,7 +5,9 @@ package httpapi
 import (
 	"embed"
 	"html/template"
+	"io/fs"
 	"log/slog"
+	"mime"
 	"net/url"
 	"os"
 	"path"
@@ -34,8 +36,12 @@ const (
 // Options configures the HTTP layer.
 type Options struct {
 	SecureCookies bool
-	// WebDir is the built SPA (apps/dist). Empty, or without an index.html, serves the API only.
+	// WebDir is the built SPA (apps/dist) on disk. When empty, WebFS is checked; if neither has index.html, serves API only.
 	WebDir string
+	// WebFS is an optional embedded filesystem containing the built SPA (index.html, assets/...).
+	WebFS fs.FS
+	// FrameAncestors optionally overrides the SPA CSP frame-ancestors directive (omits X-Frame-Options: DENY on SPA routes).
+	FrameAncestors string
 	// Requests per minute per client IP. Zero picks the default.
 	LoginLimit  int
 	TokenLimit  int
@@ -175,7 +181,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 
 	app.Use(traceContext())
 	app.Use(panicRecover())
-	app.Use(securityHeaders(opt.SecureCookies))
+	app.Use(securityHeaders(opt.SecureCookies, opt.FrameAncestors))
 	app.Use(limitBody(defaultBodyLimit))
 
 	byIP := func(max int) fiber.Handler {
@@ -286,7 +292,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Post("/oidc/userinfo", s.userinfo)
 
 	// Last, so the API above always wins over a file or a client-side route of the same name.
-	mountSPA(app, opt.WebDir)
+	mountSPA(app, opt.WebDir, opt.WebFS)
 	return app
 }
 
@@ -303,11 +309,14 @@ func isAPIPath(p string) bool {
 	return false
 }
 
-// mountSPA serves the built React app: real files as-is, and every other extension-less GET as index.html so
-// client-side routes (/projects/123) survive a reload. A missing file (/assets/gone.js) stays a 404 rather than
-// becoming an HTML page that the browser would choke on.
-func mountSPA(app *fiber.App, dir string) {
+// mountSPA serves the built React app from disk (WebDir) or an embedded filesystem (WebFS): real files as-is,
+// and every other extension-less GET as index.html so client-side routes (/projects/123) survive a reload.
+// A missing file (/assets/gone.js) stays a 404 rather than becoming an HTML page that the browser would choke on.
+func mountSPA(app *fiber.App, dir string, embedded fs.FS) {
 	if dir == "" {
+		if embedded != nil {
+			mountSPAFS(app, embedded)
+		}
 		return
 	}
 	root, err := filepath.Abs(dir)
@@ -323,8 +332,7 @@ func mountSPA(app *fiber.App, dir string) {
 
 	app.Static("/", root, fiber.Static{
 		Index: "index.html",
-		// No Compress: fasthttp would cache compressed copies next to the files, which fails (and answers 404 to every
-		// browser) on the container's read-only filesystem. Compression is left to the reverse proxy.
+		// No Compress: fasthttp caches compressed copies beside files; compression is left to the reverse proxy.
 		// Vite fingerprints everything under /assets, so it can be cached forever; the entry page must always be re-checked.
 		ModifyResponse: func(c *fiber.Ctx) error {
 			if strings.HasPrefix(c.Path(), "/assets/") {
@@ -342,6 +350,55 @@ func mountSPA(app *fiber.App, dir string) {
 		}
 		c.Set("Cache-Control", "no-cache")
 		return c.SendFile(index, false)
+	})
+}
+
+func mountSPAFS(app *fiber.App, webFS fs.FS) {
+	if f, err := webFS.Open("index.html"); err != nil {
+		slog.Warn("embedded web UI has no index.html; serving the API only")
+		return
+	} else {
+		_ = f.Close()
+	}
+
+	app.Use(func(c *fiber.Ctx) error {
+		if c.Method() != fiber.MethodGet && c.Method() != fiber.MethodHead {
+			return c.Next()
+		}
+		p := c.Path()
+		if isAPIPath(p) {
+			return c.Next()
+		}
+		rel := strings.TrimPrefix(path.Clean("/"+p), "/")
+		if rel == "" {
+			rel = "index.html"
+		}
+		if info, err := fs.Stat(webFS, rel); err == nil && !info.IsDir() {
+			data, readErr := fs.ReadFile(webFS, rel)
+			if readErr == nil {
+				ct := mime.TypeByExtension(path.Ext(rel))
+				if ct == "" {
+					ct = "application/octet-stream"
+				}
+				c.Set("Content-Type", ct)
+				if strings.HasPrefix(p, "/assets/") {
+					c.Set("Cache-Control", "public, max-age=31536000, immutable")
+				} else {
+					c.Set("Cache-Control", "no-cache")
+				}
+				return c.Status(fiber.StatusOK).Send(data)
+			}
+		}
+		if path.Ext(p) != "" {
+			return c.Next()
+		}
+		indexData, err := fs.ReadFile(webFS, "index.html")
+		if err != nil {
+			return c.Next()
+		}
+		c.Set("Content-Type", "text/html; charset=utf-8")
+		c.Set("Cache-Control", "no-cache")
+		return c.Status(fiber.StatusOK).Send(indexData)
 	})
 }
 
@@ -388,7 +445,11 @@ func runtimeIsolationMiddleware(c *fiber.Ctx) error {
 	return c.Next()
 }
 
-func securityHeaders(secure bool) fiber.Handler {
+func securityHeaders(secure bool, frameAncestors string) fiber.Handler {
+	customSpaCSP := ""
+	if fa := strings.TrimSpace(frameAncestors); fa != "" && !strings.ContainsAny(fa, ";\r\n") {
+		customSpaCSP = strings.Replace(spaCSP, "frame-ancestors 'none'", "frame-ancestors "+fa, 1)
+	}
 	return func(c *fiber.Ctx) error {
 		c.Set("X-Content-Type-Options", "nosniff")
 		c.Set("Referrer-Policy", "no-referrer")
@@ -410,6 +471,8 @@ func securityHeaders(secure bool) fiber.Handler {
 			c.Set("Content-Security-Policy", idpCSP)
 			c.Set("Cache-Control", "no-store")
 			c.Set("Pragma", "no-cache")
+		} else if customSpaCSP != "" {
+			c.Set("Content-Security-Policy", customSpaCSP)
 		} else {
 			c.Set("X-Frame-Options", "DENY")
 			c.Set("Content-Security-Policy", spaCSP)

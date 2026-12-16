@@ -150,10 +150,11 @@ type TestRunResult struct {
 	Output     string            `json:"output,omitempty"`
 }
 
-// ReadinessStatus distinguishes sandbox liveness, token authentication, runner reachability, and installed toolchains.
+// ReadinessStatus distinguishes sandbox liveness, token authentication, OS sandbox driver, and installed toolchains.
 type ReadinessStatus struct {
 	Live             bool   `json:"live"`
 	Authenticated    bool   `json:"authenticated"`
+	SandboxDriver    string `json:"sandboxDriver,omitempty"`
 	RunnerConfigured bool   `json:"runnerConfigured"`
 	RunnerReady      bool   `json:"runnerReady"`
 	Ready            bool   `json:"ready"`

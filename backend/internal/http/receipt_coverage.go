@@ -43,7 +43,7 @@ func measuredExactCoverage(proj codegen.IRProject, res toolchain.VerifyResult) (
 			ev.TargetsCovered++
 		}
 	}
-	var ran *toolchain.FlowCoverageRun = res.Coverage
+	ran := res.Coverage
 	contains := func(m map[string][]string, actionID, key string) bool {
 		if ran == nil {
 			return false

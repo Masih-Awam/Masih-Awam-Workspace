@@ -1,0 +1,106 @@
+package sandboxd
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+// SandboxDriver selects the unprivileged OS-level workload isolation backend.
+type SandboxDriver string
+
+const (
+	DriverAuto     SandboxDriver = "auto"
+	DriverBwrap    SandboxDriver = "bwrap"
+	DriverLandlock SandboxDriver = "landlock"
+	DriverSeatbelt SandboxDriver = "seatbelt"
+	DriverBasic    SandboxDriver = "basic"
+)
+
+// SandboxCapabilities describes the unprivileged OS isolation mechanisms available on this host.
+type SandboxCapabilities struct {
+	ActiveDriver   SandboxDriver `json:"activeDriver"`
+	BwrapAvailable bool          `json:"bwrapAvailable"`
+	LandlockABI    int           `json:"landlockAbi"`
+	Seatbelt       bool          `json:"seatbelt"`
+}
+
+// StrictReady reports whether a kernel-enforced or namespace OS sandbox is active when required.
+func (c SandboxCapabilities) StrictReady() bool {
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_OS_SANDBOX")), "true") {
+		return true
+	}
+	return c.ActiveDriver == DriverBwrap || c.ActiveDriver == DriverLandlock || c.ActiveDriver == DriverSeatbelt
+}
+
+// SandboxOptions configures OS-level isolation for a single workload command.
+type SandboxOptions struct {
+	ToolchainDir   string
+	ExtraReadPaths []string
+	TmpDir         string
+	IsolateNet     bool
+	BindPort       int
+	Limits         WorkloadLimits
+	Driver         SandboxDriver
+}
+
+// DetectCapabilities probes the host OS for supported unprivileged sandboxing features
+// (Bubblewrap user namespaces, Linux Landlock LSM, or macOS Seatbelt).
+func DetectCapabilities() SandboxCapabilities {
+	return detectOSCapabilities(requestedDriverFromEnv())
+}
+
+func requestedDriverFromEnv() SandboxDriver {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv("SANDBOX_DRIVER")))
+	switch SandboxDriver(raw) {
+	case DriverBwrap, DriverLandlock, DriverSeatbelt, DriverBasic:
+		return SandboxDriver(raw)
+	default:
+		return DriverAuto
+	}
+}
+
+// prepareIsolatedWorkload is the unified OS isolation boundary for all untrusted workloads
+// (build/lint, unit tests, browser checks, video renders, and preview runtimes).
+func prepareIsolatedWorkload(workloadKey, workDir string, cmd *exec.Cmd, lim WorkloadLimits, isolateNet bool) (func(), error) {
+	return prepareIsolatedWorkloadWithOptions(workloadKey, workDir, cmd, SandboxOptions{
+		IsolateNet: isolateNet,
+		Limits:     lim,
+	})
+}
+
+func prepareIsolatedWorkloadWithOptions(workloadKey, workDir string, cmd *exec.Cmd, opts SandboxOptions) (func(), error) {
+	_ = workloadKey
+	if opts.Driver == "" {
+		opts.Driver = requestedDriverFromEnv()
+	}
+	if opts.TmpDir == "" && workDir != "" {
+		opts.TmpDir = workDir + string(os.PathSeparator) + ".tmp"
+	}
+	caps := detectOSCapabilities(opts.Driver)
+	if !caps.StrictReady() {
+		return nil, errors.New("WORKLOAD_REQUIRE_OS_SANDBOX=true requires bwrap, Linux Landlock, or macOS sandbox-exec")
+	}
+
+	configureWorkloadCmd(cmd, opts.IsolateNet)
+	if cmd.Path == "" {
+		return nil, errors.New("workload command path is empty")
+	}
+	cleanupDriver, err := applyOSSandbox(workDir, cmd, opts, caps.ActiveDriver)
+	if err != nil {
+		return nil, fmt.Errorf("workload OS sandbox (%s) failed: %w", caps.ActiveDriver, err)
+	}
+
+	return func() {
+		if cleanupDriver != nil {
+			cleanupDriver()
+		}
+		pid := 0
+		if cmd.Process != nil {
+			pid = cmd.Process.Pid
+		}
+		terminateAndVerifyWorkload(pid, nil)
+	}, nil
+}

@@ -32,7 +32,7 @@ describe("saveConnection", () => {
 
   it("explains why it failed", async () => {
     vi.stubGlobal("fetch", answer(503, { error: "sandbox_unavailable" }));
-    expect(await saveConnection("p", connection, "")).toEqual({ ok: false, problem: "sandbox", message: expect.stringMatching(/sandbox is not running/) });
+    expect(await saveConnection("p", connection, "")).toEqual({ ok: false, problem: "sandbox", message: expect.stringMatching(/sandbox is unavailable/) });
     vi.stubGlobal("fetch", answer(401, { error: "unauthenticated" }));
     expect(await saveConnection("p", connection, "")).toMatchObject({ ok: false, problem: "session" });
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network")));
