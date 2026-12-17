@@ -54,7 +54,7 @@ func TestResolveWebSourceAndBuildSandboxBranches(t *testing.T) {
 	}
 }
 
-func TestBootstrapAdminGeneratedPasswordAndFileError(t *testing.T) {
+func TestBootstrapAdminPendingSetupAndExplicitSeed(t *testing.T) {
 	tmp := t.TempDir()
 	db, err := store.Open("sqlite", filepath.Join(tmp, "ws.db"))
 	if err != nil {
@@ -76,37 +76,25 @@ func TestBootstrapAdminGeneratedPasswordAndFileError(t *testing.T) {
 		AdminBootstrapFile: bootFile,
 	}
 	if err := bootstrapAdmin(context.Background(), repo, cfg); err != nil {
-		t.Fatalf("bootstrapAdmin generated: %v", err)
+		t.Fatalf("bootstrapAdmin without password: %v", err)
 	}
-	if _, err := os.Stat(bootFile); err != nil {
-		t.Fatalf("expected bootstrap file to exist: %v", err)
+	if _, err := os.Stat(bootFile); !os.IsNotExist(err) {
+		t.Fatalf("expected no bootstrap file when AdminPassword is empty, got err=%v", err)
+	}
+	if n, err := repo.CountUsers(context.Background()); err != nil || n != 0 {
+		t.Fatalf("expected 0 users when AdminPassword is empty, got n=%d err=%v", n, err)
 	}
 
-	// Second call is no-op
+	// Explicit password seeds the admin account and second call is a no-op.
+	cfg.AdminPassword = "ExplicitAdminPass!2026"
+	if err := bootstrapAdmin(context.Background(), repo, cfg); err != nil {
+		t.Fatalf("bootstrapAdmin explicit seed: %v", err)
+	}
 	if err := bootstrapAdmin(context.Background(), repo, cfg); err != nil {
 		t.Fatalf("bootstrapAdmin idempotent: %v", err)
 	}
-
-	// Write failure when bootstrap file parent is a regular file
-	blocker := filepath.Join(tmp, "blocker")
-	_ = os.WriteFile(blocker, []byte("x"), 0o600)
-	repo2DB, err := store.Open("sqlite", filepath.Join(tmp, "ws2.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Migrate(repo2DB); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if sdb, e := repo2DB.DB(); e == nil {
-			_ = sdb.Close()
-		}
-	}()
-	if err := bootstrapAdmin(context.Background(), store.NewRepo(repo2DB), &config.Config{
-		AdminEmail:         "admin2@example.com",
-		AdminBootstrapFile: filepath.Join(blocker, "boot.txt"),
-	}); err == nil {
-		t.Fatal("expected WriteBootstrapPasswordFile error")
+	if n, err := repo.CountUsers(context.Background()); err != nil || n != 1 {
+		t.Fatalf("expected 1 user after explicit seed, got n=%d err=%v", n, err)
 	}
 }
 
