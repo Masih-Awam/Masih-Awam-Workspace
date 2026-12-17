@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { X } from "lucide-react";
+import { BrandMark } from "@/components/BrandMark";
 import { projectSchemas, supportsSchemas } from "@/domain/database";
 import { OVERVIEW_SCOPE } from "@/domain/diagram";
 import { VARIABLE_TITLES, isVariableKind, type ModelElement } from "@/domain/model";
@@ -64,7 +65,7 @@ export function EditorArea({ project }: { project: Project }) {
           onClose={close}
         />
       ) : (
-        <div ref={tabs} role="tablist" className="flex h-9 shrink-0 touch-pan-x overflow-x-auto overflow-y-hidden border-b bg-muted/40">
+        <div ref={tabs} role="tablist" className="flex h-9 shrink-0 touch-pan-x overflow-x-auto overflow-y-hidden border-b border-border bg-card/70">
           {open.map(({ id, element }) => {
             const selected = id === activeId;
             const data = isDataTab(id);
@@ -72,8 +73,10 @@ export function EditorArea({ project }: { project: Project }) {
               <div
                 key={id}
                 className={cn(
-                  "flex shrink-0 items-center border-r text-sm",
-                  selected ? "bg-background" : "text-muted-foreground hover:bg-accent/60",
+                  "flex shrink-0 items-center border-r border-border text-sm",
+                  selected
+                    ? "bg-background text-foreground shadow-[inset_0_2px_0_0_var(--ring)]"
+                    : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                 )}
               >
                 <button
@@ -108,9 +111,10 @@ export function EditorArea({ project }: { project: Project }) {
             <TableDataEditor entity={active.element} project={project} />
           ) : <EditorFor project={project} element={active.element} />
         ) : (
-          <div className="flex h-full items-center justify-center p-6 text-center">
+          <div className="workspace-dot-grid flex h-full items-center justify-center p-6 text-center">
             <div>
-              <p className="font-medium">{project.name}</p>
+              <BrandMark className="mx-auto mb-3 size-9 text-mint/70" />
+              <p className="font-medium tracking-[-0.02em]">{project.name}</p>
               <p className="mt-1 text-sm text-muted-foreground">
                 Double-click an element in the tree to open it here.
               </p>

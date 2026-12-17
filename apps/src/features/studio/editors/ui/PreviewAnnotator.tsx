@@ -130,8 +130,8 @@ export function PreviewAnnotator() {
               }}
               title={`#${ann.index}: ${ann.comment}`}
               className={cn(
-                "pointer-events-auto absolute flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-[11px] font-bold shadow-md transition-transform hover:scale-110",
-                isSelected ? "bg-amber-500 text-white ring-2 ring-amber-300" : "bg-blue-600 text-white",
+                "pointer-events-auto absolute flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-background text-[11px] font-bold shadow-md transition-transform hover:scale-110",
+                isSelected ? "bg-warning text-background ring-2 ring-warning/50" : "bg-primary text-primary-foreground",
               )}
             >
               {ann.index}
@@ -144,14 +144,14 @@ export function PreviewAnnotator() {
       {annotateMode && !pendingTarget && (
         <div
           data-mawam-annotator="true"
-          className="fixed top-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-blue-200 bg-blue-600 py-1 pr-1.5 pl-3.5 text-xs font-medium text-white shadow-lg"
+          className="fixed top-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-ring/40 bg-primary py-1 pr-1.5 pl-3.5 text-xs font-medium text-primary-foreground shadow-lg"
         >
           <Crosshair className="size-3.5 shrink-0" />
           <span>Click any element to annotate · Esc</span>
           <button
             type="button"
             onClick={() => setAnnotateMode(false)}
-            className="rounded-full bg-white/20 px-2 py-0.5 text-[11px] font-semibold hover:bg-white/30"
+            className="rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[11px] font-semibold hover:bg-primary-foreground/30"
           >
             Done
           </button>
@@ -169,7 +169,7 @@ export function PreviewAnnotator() {
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <p className="text-xs font-semibold text-foreground">Add UI Annotation</p>
-                <span className="rounded bg-blue-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-blue-600">
+                <span className="rounded bg-ring/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-ring">
                   Forensic · {pendingTarget.rect.width}×{pendingTarget.rect.height}
                 </span>
               </div>

@@ -71,22 +71,24 @@ export function LibraryPage() {
   };
 
   return (
-    <div className="flex h-screen flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
-        <BrandMark className="size-7" />
-        <span className="font-semibold">Masih Awam Workspace</span>
-        <div className="ml-auto flex items-center gap-2">
-          <ThemeToggle />
-          <UserMenu />
+    <div className="flex h-screen flex-col bg-background">
+      <header className="sticky top-0 z-30 h-14 shrink-0 border-b border-border bg-background/85 backdrop-blur-xl">
+        <div className="mx-auto flex h-full max-w-6xl items-center gap-3 px-4 sm:px-6 lg:px-8">
+          <BrandMark className="size-7 text-foreground" />
+          <span className="font-medium tracking-[-0.02em]">Masih Awam Workspace</span>
+          <div className="ml-auto flex items-center gap-2">
+            <ThemeToggle />
+            <UserMenu />
+          </div>
         </div>
       </header>
 
       <main className="flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-4xl px-4 py-8">
+        <div className="mx-auto min-h-full w-full max-w-4xl border-x border-border/60 px-4 py-8 sm:px-6">
           <Link to="/projects" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
             <ArrowLeft className="size-4" /> Projects
           </Link>
-          <h1 className="text-xl font-semibold sm:text-2xl">Library</h1>
+          <h1 className="text-xl font-medium tracking-[-0.03em] sm:text-2xl">Library</h1>
           <p className="mt-1 mb-6 text-sm text-muted-foreground">
             The research and plans the assistant wrote for you. They are kept only on this machine, never on the assistant's server.
           </p>
@@ -137,19 +139,19 @@ export function LibraryPage() {
               </div>
             </div>
           ) : shown.length === 0 ? (
-            <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+            <div className="workspace-dot-grid rounded-2xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
               {documents.length === 0
                 ? "Nothing here yet. When the assistant researches a request in plan mode, the research is kept here."
                 : "No document matches these filters."}
             </div>
           ) : (
-            <ul className="grid gap-2">
+            <ul className="grid gap-2.5">
               {shown.map((doc) => (
-                <li key={doc.id} className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3">
+                <li key={doc.id} className="workspace-tile flex flex-wrap items-center gap-3 rounded-xl p-3.5 transition-colors hover:border-ring/40">
                   <FileText className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <button type="button" onClick={() => setOpened(doc)} className="min-w-0 flex-1 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden">
-                    <span className="block truncate font-medium">{doc.title}</span>
-                    <span className="block truncate text-xs text-muted-foreground">
+                    <span className="block truncate font-medium tracking-[-0.01em]">{doc.title}</span>
+                    <span className="block truncate font-mono text-[11px] text-muted-foreground tabular-nums">
                       {projectLabel(doc, names)} · {new Date(doc.updated_at).toLocaleString()} · {sizeLabel(doc.size)}
                     </span>
                   </button>

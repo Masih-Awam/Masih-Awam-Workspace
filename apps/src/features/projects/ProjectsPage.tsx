@@ -127,21 +127,43 @@ export function ProjectsPage() {
   );
 
   return (
-    <div className="flex h-screen flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
-        <BrandMark className="size-7" />
-        <span className="font-semibold">Masih Awam Workspace</span>
-        <div className="ml-auto flex items-center gap-2">
-          <ThemeToggle />
-          <UserMenu />
+    <div className="flex h-screen flex-col bg-background">
+      <header className="sticky top-0 z-30 h-14 shrink-0 border-b border-border bg-background/85 backdrop-blur-xl">
+        <div className="mx-auto flex h-full max-w-6xl items-center gap-3 px-4 sm:px-6 lg:px-8">
+          <BrandMark className="size-7 text-foreground" />
+          <span className="font-medium tracking-[-0.02em]">Masih Awam Workspace</span>
+          <div className="ml-auto flex items-center gap-2">
+            <ThemeToggle />
+            <UserMenu />
+          </div>
         </div>
       </header>
 
       <main className="flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-5xl px-4 py-8">
-          <div className="mb-6 flex flex-wrap items-center gap-3">
-            <h1 className="mr-auto text-xl font-semibold sm:text-2xl">Projects</h1>
-            <Button onClick={() => setWizardOpen(true)}>
+        <div className="mx-auto min-h-full w-full max-w-6xl border-x border-border/60 px-4 py-6 sm:px-6 lg:px-8">
+          <div className="relative mb-6 flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-2xl border border-border bg-[#040807] px-6 py-7 text-white">
+            <img
+              src="/assets/projects-workspace-banner.jpg"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 size-full object-cover opacity-85"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#020202]/95 via-[#020202]/75 to-[#020202]/30"
+            />
+            <div className="relative z-10">
+              <h1 className="text-2xl font-medium tracking-[-0.03em] text-white sm:text-3xl">Projects</h1>
+              {status === "ready" && (
+                <p className="mt-1 font-mono text-xs text-[#A6B4AE] tabular-nums">
+                  {projects.length} total · {runningCount} running
+                </p>
+              )}
+            </div>
+            <Button
+              onClick={() => setWizardOpen(true)}
+              className="relative z-10 rounded-full bg-[#DDFCC5] px-5 font-medium text-[#020202] hover:bg-[#EAFFD8] dark:bg-[#DDFCC5] dark:text-[#020202]"
+            >
               <Plus className="size-4" /> New Project
             </Button>
           </div>
@@ -161,7 +183,7 @@ export function ProjectsPage() {
               <TabsList className="h-auto flex-wrap justify-start gap-1 p-1 group-data-[orientation=horizontal]/tabs:h-auto">
                 <TabsTrigger value="all" className="h-7 min-w-fit">All</TabsTrigger>
                 <TabsTrigger value="running" className="h-7 min-w-fit gap-1.5">
-                  {runningCount > 0 && <span className="size-1.5 rounded-full bg-emerald-500" />}
+                  {runningCount > 0 && <span className="size-1.5 rounded-full bg-success" />}
                   Running{runningCount > 0 ? ` (${runningCount})` : ""}
                 </TabsTrigger>
                 <TabsTrigger value="frontend" className="h-7 min-w-fit">Frontend</TabsTrigger>
@@ -174,17 +196,17 @@ export function ProjectsPage() {
 
           {status === "unknown" || status === "loading" ? (
             <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> Loading projects...
+              <Loader2 className="size-4 animate-spin text-ring" /> Loading projects...
             </div>
           ) : status === "error" ? (
-            <div role="alert" className="flex flex-col items-center gap-3 py-16 text-center">
+            <div role="alert" className="flex flex-col items-center gap-3 rounded-2xl border border-destructive/30 bg-destructive/5 py-16 text-center">
               <p className="text-sm text-destructive">{error ?? "Failed to load projects."}</p>
               <Button variant="outline" size="sm" onClick={() => void load(true)}>
                 Retry
               </Button>
             </div>
           ) : visible.length === 0 ? (
-            <p className="py-16 text-center text-sm text-muted-foreground">
+            <p className="workspace-dot-grid rounded-2xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">
               {projects.length === 0
                 ? "No projects yet. Create your first one."
                 : filter === "running"

@@ -19,6 +19,18 @@ export interface SetupResult {
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
+/** Reports whether the server still requires initial administrator setup (0 users in DB). */
+export async function fetchAuthStatus(): Promise<{ setupRequired: boolean }> {
+  try {
+    const response = await fetch("/api/v1/auth/status", { cache: "no-store" });
+    if (!response.ok) return { setupRequired: false };
+    const body = (await response.json()) as { setupRequired?: unknown };
+    return { setupRequired: body?.setupRequired === true };
+  } catch {
+    return { setupRequired: false };
+  }
+}
+
 /** Checks whether the server still requires initial password creation before sign-in. */
 export async function checkEmail(email: string): Promise<CheckEmailResult> {
   try {

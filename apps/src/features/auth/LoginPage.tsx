@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Navigate } from "react-router-dom";
 import { ArrowLeft, Check, Eye, EyeOff, X } from "lucide-react";
-import { checkEmail } from "@/adapters/auth-api";
+import { checkEmail, fetchAuthStatus } from "@/adapters/auth-api";
 import {
   CHECK_EMAIL_MESSAGES,
   isValidEmail,
@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuthStore } from "@/store/auth-store";
 
-type AuthStep = "email" | "setup" | "password";
+type AuthStep = "signin" | "email" | "setup";
 
 interface PasswordInputFieldProps {
   id: string;
@@ -80,7 +80,8 @@ export function LoginPage() {
   const login = useAuthStore((state) => state.login);
   const setup = useAuthStore((state) => state.setup);
 
-  const [step, setStep] = useState<AuthStep>("email");
+  const [step, setStep] = useState<AuthStep>("signin");
+  const [statusLoaded, setStatusLoaded] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -93,8 +94,21 @@ export function LoginPage() {
     if (!checked) void check();
   }, [checked, check]);
 
+  useEffect(() => {
+    if (!checked || signedIn) return;
+    let active = true;
+    void fetchAuthStatus().then(({ setupRequired }) => {
+      if (!active) return;
+      setStep(setupRequired ? "email" : "signin");
+      setStatusLoaded(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [checked, signedIn]);
+
   if (signedIn) return <Navigate to="/projects" replace />;
-  if (!checked) return null;
+  if (!checked || !statusLoaded) return null;
 
   const returnToEmailStep = () => {
     setStep("email");
@@ -125,7 +139,7 @@ export function LoginPage() {
     setConfirmPassword("");
     setShowPassword(false);
     setShowConfirmPassword(false);
-    setStep(result.setupRequired ? "setup" : "password");
+    setStep(result.setupRequired ? "setup" : "signin");
   };
 
   const submitSetup = async (event: FormEvent) => {
@@ -145,7 +159,7 @@ export function LoginPage() {
       setConfirmPassword("");
       setShowPassword(false);
       setShowConfirmPassword(false);
-      setStep("password");
+      setStep("signin");
       setError(SETUP_MESSAGES.conflict);
       return;
     }
@@ -174,154 +188,176 @@ export function LoginPage() {
       ? "Enter your email address to continue."
       : step === "setup"
         ? "Create your administrator password to finish setup."
-        : "Enter your password to sign in.";
+        : "Enter your email and password to sign in.";
 
   return (
-    <div className="relative flex h-screen items-center justify-center p-4">
-      <div className="absolute top-3 right-3">
-        <ThemeToggle />
+    <div className="grid min-h-dvh bg-background lg:grid-cols-12">
+      <div className="relative hidden flex-col justify-between overflow-hidden border-r border-border bg-[#020202] p-10 text-white lg:col-span-6 lg:flex">
+        <img
+          src="/assets/auth-studio-horizon.jpg"
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 size-full object-cover opacity-85"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#020202] via-[#020202]/45 to-[#020202]/70"
+        />
+        <div className="relative z-10 flex items-center gap-3">
+          <BrandMark className="size-8 text-white" />
+          <span className="font-medium tracking-[-0.02em]">Masih Awam Workspace</span>
+        </div>
+        <div className="relative z-10 max-w-md space-y-3">
+          <h2 className="text-4xl font-medium leading-[1.06] tracking-[-0.035em] text-white">
+            Turn ideas into real software.
+          </h2>
+          <p className="text-sm leading-relaxed text-[#A6B4AE]">
+            One local-first workspace for screens, rules, and shared data you own.
+          </p>
+        </div>
       </div>
-      <Card className="w-full max-w-sm">
-        <CardHeader className="items-center text-center">
-          <BrandMark className="mb-2 size-10" />
-          <CardTitle className="text-xl">Masih Awam Workspace</CardTitle>
-          <CardDescription>{description}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {step === "email" && (
-            <form onSubmit={(event) => void submitEmail(event)} className="grid gap-4" noValidate>
-              <div className="grid gap-2">
-                <Label htmlFor="email">Email</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  autoComplete="username"
-                  autoFocus
-                  placeholder="name@company.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-              </div>
-              {error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
-              )}
-              <Button type="submit" disabled={busy}>
-                {busy ? "Checking..." : "Continue"}
-              </Button>
-            </form>
-          )}
 
-          {step === "setup" && (
-            <form onSubmit={(event) => void submitSetup(event)} className="grid gap-4" noValidate>
-              <div className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
-                <span className="truncate font-medium" title={email}>
-                  {email}
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={returnToEmailStep}
-                  disabled={busy}
-                  className="h-7 shrink-0 px-2 text-xs"
-                >
-                  <ArrowLeft className="mr-1 size-3.5" aria-hidden="true" />
-                  Change
-                </Button>
-              </div>
-              <PasswordInputField
-                id="password"
-                label="Create password"
-                value={password}
-                onChange={setPassword}
-                visible={showPassword}
-                onToggleVisible={() => setShowPassword((prev) => !prev)}
-                toggleLabel={showPassword ? "Hide password" : "Show password"}
-                autoComplete="new-password"
-                autoFocus
-                placeholder="Enter a password"
-              />
-              <PasswordInputField
-                id="confirm-password"
-                label="Confirm password"
-                value={confirmPassword}
-                onChange={setConfirmPassword}
-                visible={showConfirmPassword}
-                onToggleVisible={() => setShowConfirmPassword((prev) => !prev)}
-                toggleLabel={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
-                autoComplete="new-password"
-                placeholder="Re-enter your password"
-              />
-              {confirmPassword.length > 0 && (
-                <div aria-live="polite" className="flex items-center gap-1.5 text-xs">
-                  {passwordsMatch ? (
-                    <>
-                      <Check className="size-3.5 text-emerald-600" aria-hidden="true" />
-                      <span className="font-medium text-emerald-600">Passwords match</span>
-                    </>
-                  ) : (
-                    <>
-                      <X className="size-3.5 text-destructive" aria-hidden="true" />
-                      <span className="font-medium text-destructive">Passwords do not match</span>
-                    </>
-                  )}
+      <div className="relative flex items-center justify-center p-6 lg:col-span-6">
+        <div className="absolute top-4 right-4">
+          <ThemeToggle />
+        </div>
+        <Card className="workspace-tile w-full max-w-sm">
+          <CardHeader className="items-center text-center">
+            <BrandMark className="mb-2 size-10 text-foreground" />
+            <CardTitle className="text-xl font-medium tracking-[-0.025em]">Masih Awam Workspace</CardTitle>
+            <CardDescription>{description}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {step === "email" && (
+              <form onSubmit={(event) => void submitEmail(event)} className="grid gap-4" noValidate>
+                <div className="grid gap-2">
+                  <Label htmlFor="email">Email</Label>
+                  <Input
+                    id="email"
+                    type="email"
+                    autoComplete="username"
+                    autoFocus
+                    placeholder="name@company.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
                 </div>
-              )}
-              {error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
-              )}
-              <Button type="submit" disabled={busy}>
-                {busy ? "Creating password..." : "Create password"}
-              </Button>
-            </form>
-          )}
-
-          {step === "password" && (
-            <form onSubmit={(event) => void submitLogin(event)} className="grid gap-4" noValidate>
-              <div className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
-                <span className="truncate font-medium" title={email}>
-                  {email}
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={returnToEmailStep}
-                  disabled={busy}
-                  className="h-7 shrink-0 px-2 text-xs"
-                >
-                  <ArrowLeft className="mr-1 size-3.5" aria-hidden="true" />
-                  Change
+                {error && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {error}
+                  </p>
+                )}
+                <Button type="submit" disabled={busy} className="rounded-full">
+                  {busy ? "Checking..." : "Continue"}
                 </Button>
-              </div>
-              <PasswordInputField
-                id="password"
-                label="Password"
-                value={password}
-                onChange={setPassword}
-                visible={showPassword}
-                onToggleVisible={() => setShowPassword((prev) => !prev)}
-                toggleLabel={showPassword ? "Hide password" : "Show password"}
-                autoComplete="current-password"
-                autoFocus
-                placeholder="Enter your password"
-              />
-              {error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
-              )}
-              <Button type="submit" disabled={busy}>
-                {busy ? "Signing in..." : "Sign in"}
-              </Button>
-            </form>
-          )}
-        </CardContent>
-      </Card>
+              </form>
+            )}
+
+            {step === "setup" && (
+              <form onSubmit={(event) => void submitSetup(event)} className="grid gap-4" noValidate>
+                <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
+                  <span className="truncate font-medium" title={email}>
+                    {email}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={returnToEmailStep}
+                    disabled={busy}
+                    className="h-7 shrink-0 px-2 text-xs"
+                  >
+                    <ArrowLeft className="mr-1 size-3.5" aria-hidden="true" />
+                    Change
+                  </Button>
+                </div>
+                <PasswordInputField
+                  id="password"
+                  label="Create password"
+                  value={password}
+                  onChange={setPassword}
+                  visible={showPassword}
+                  onToggleVisible={() => setShowPassword((prev) => !prev)}
+                  toggleLabel={showPassword ? "Hide password" : "Show password"}
+                  autoComplete="new-password"
+                  autoFocus
+                  placeholder="Enter a password"
+                />
+                <PasswordInputField
+                  id="confirm-password"
+                  label="Confirm password"
+                  value={confirmPassword}
+                  onChange={setConfirmPassword}
+                  visible={showConfirmPassword}
+                  onToggleVisible={() => setShowConfirmPassword((prev) => !prev)}
+                  toggleLabel={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                  autoComplete="new-password"
+                  placeholder="Re-enter your password"
+                />
+                {confirmPassword.length > 0 && (
+                  <div aria-live="polite" className="flex items-center gap-1.5 text-xs">
+                    {passwordsMatch ? (
+                      <>
+                        <Check className="size-3.5 text-success" aria-hidden="true" />
+                        <span className="font-medium text-success">Passwords match</span>
+                      </>
+                    ) : (
+                      <>
+                        <X className="size-3.5 text-destructive" aria-hidden="true" />
+                        <span className="font-medium text-destructive">Passwords do not match</span>
+                      </>
+                    )}
+                  </div>
+                )}
+                {error && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {error}
+                  </p>
+                )}
+                <Button type="submit" disabled={busy} className="rounded-full">
+                  {busy ? "Creating password..." : "Create password"}
+                </Button>
+              </form>
+            )}
+
+            {step === "signin" && (
+              <form onSubmit={(event) => void submitLogin(event)} className="grid gap-4" noValidate>
+                <div className="grid gap-2">
+                  <Label htmlFor="email">Email</Label>
+                  <Input
+                    id="email"
+                    type="email"
+                    autoComplete="username"
+                    autoFocus
+                    placeholder="name@company.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </div>
+                <PasswordInputField
+                  id="password"
+                  label="Password"
+                  value={password}
+                  onChange={setPassword}
+                  visible={showPassword}
+                  onToggleVisible={() => setShowPassword((prev) => !prev)}
+                  toggleLabel={showPassword ? "Hide password" : "Show password"}
+                  autoComplete="current-password"
+                  placeholder="Enter your password"
+                />
+                {error && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {error}
+                  </p>
+                )}
+                <Button type="submit" disabled={busy} className="rounded-full">
+                  {busy ? "Signing in..." : "Sign in"}
+                </Button>
+              </form>
+            )}
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }

@@ -155,6 +155,15 @@ func validSetupEmail(raw string) (string, bool) {
 	return trimmed, true
 }
 
+// apiAuthStatus reports whether initial administrator setup is still pending (0 users in DB).
+func (s *server) apiAuthStatus(c *fiber.Ctx) error {
+	needsSetup, err := s.svc.NeedsSetup(c.UserContext())
+	if err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"setupRequired": needsSetup})
+}
+
 // apiCheckEmail reports whether initial administrator setup is required before asking for a password.
 // Once at least one user exists, it always returns setupRequired=false without revealing registered emails.
 func (s *server) apiCheckEmail(c *fiber.Ctx) error {

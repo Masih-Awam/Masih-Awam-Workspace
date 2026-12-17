@@ -62,9 +62,6 @@ func TestValidateAdminPassword(t *testing.T) {
 	if err := ValidateAdminPassword(strings.Repeat("a", MaxPasswordLen+1)); err != ErrPasswordTooLong {
 		t.Fatalf("expected ErrPasswordTooLong, got %v", err)
 	}
-	if err := ValidateAdminPassword("Secure" + "MasihAwam" + "Password99!"); err != ErrPasswordRetired {
-		t.Fatalf("expected ErrPasswordRetired, got %v", err)
-	}
 	if err := ValidateAdminPassword("ValidStrongPass!2026"); err != nil {
 		t.Fatalf("expected valid password to pass, got %v", err)
 	}

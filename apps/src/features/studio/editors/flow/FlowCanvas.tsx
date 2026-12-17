@@ -54,7 +54,7 @@ const EDGE_TYPES = { flow: FlowEdgeView };
 // dark theme) and thickness are set in index.css, which also thickens a selected line.
 const EDGE_OPTIONS = {
   type: "flow",
-  markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color: "var(--foreground)" },
+  markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color: "var(--muted-foreground)" },
 } as const;
 
 export function FlowCanvas({ project, action, layoutVersion = 0 }: { project: Project; action: FlowElement; layoutVersion?: number }) {
@@ -250,7 +250,11 @@ export function FlowCanvas({ project, action, layoutVersion = 0 }: { project: Pr
       fitView
       fitViewOptions={{ maxZoom: 1, padding: 0.3 }}
     >
-      <Background gap={gridSize} size={gridSize >= 24 ? 1.5 : 1.2} />
+      <Background
+        gap={gridSize}
+        size={gridSize >= 24 ? 1.5 : 1.2}
+        color={dark ? "rgba(117, 227, 183, 0.2)" : "rgba(13, 122, 86, 0.2)"}
+      />
       <CanvasControls effectiveMode={effectiveMode} />
     </ReactFlow>
     {configuring && action.kind === "externalService" && (

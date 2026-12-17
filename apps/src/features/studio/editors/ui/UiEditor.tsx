@@ -556,7 +556,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
             size="xs"
             aria-pressed={annotateMode}
             title={annotateMode ? "Exit Annotate mode (Esc)" : "Annotate UI elements"}
-            className={annotateMode ? "bg-blue-600 text-white hover:bg-blue-700" : undefined}
+            className={annotateMode ? "bg-primary text-primary-foreground hover:bg-primary/90" : undefined}
             onClick={() => {
               const next = !annotateMode;
               setAnnotateMode(next);
@@ -615,7 +615,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
               width: `${hoverRect.width}px`,
               height: `${hoverRect.height}px`,
             }}
-            className="pointer-events-none fixed z-30 rounded border-2 border-blue-600 bg-blue-600/10 transition-all duration-75"
+            className="pointer-events-none fixed z-30 rounded border-2 border-ring bg-ring/10 transition-all duration-75"
           />
         )}
         <PreviewAnnotator />
@@ -637,7 +637,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
                 <button
                   type="button"
                   onClick={() => selectWidget(crumb.id)}
-                  className={index === breadcrumbs.length - 1 ? "rounded px-1.5 py-0.5 font-medium text-blue-600 bg-blue-500/10" : "rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground"}
+                  className={index === breadcrumbs.length - 1 ? "rounded bg-ring/15 px-1.5 py-0.5 font-medium text-ring" : "rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground"}
                 >
                   {crumb.name}
                 </button>
@@ -694,7 +694,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
           className={
             protoNotice.kind === "error"
               ? "fixed right-4 bottom-4 z-50 max-w-sm rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-800 shadow-md"
-              : "fixed right-4 bottom-4 z-50 max-w-sm rounded-lg border border-zinc-200 bg-white px-4 py-2.5 text-xs font-medium text-zinc-900 shadow-md"
+              : "fixed right-4 bottom-4 z-50 max-w-sm rounded-lg border border-border bg-card px-4 py-2.5 text-xs font-medium text-foreground shadow-md"
           }
         >
           {protoNotice.text}

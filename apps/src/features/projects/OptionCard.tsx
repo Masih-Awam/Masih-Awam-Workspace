@@ -19,9 +19,9 @@ export function OptionCard({ selected, onClick, children, className, disabled }:
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "rounded-lg border p-4 text-left transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
-        disabled ? "cursor-not-allowed opacity-50" : "hover:bg-accent",
-        selected && "border-primary bg-accent",
+        "rounded-xl border p-4 text-left transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
+        disabled ? "cursor-not-allowed opacity-50" : "hover:border-ring/35 hover:bg-accent/60",
+        selected && "border-ring/70 bg-accent shadow-[inset_0_1px_0_rgba(117,227,183,0.16)] dark:bg-[#0D2B20]/65",
         className,
       )}
     >

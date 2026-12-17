@@ -48,11 +48,11 @@ export function UnsavedBar({ project }: { project: Project }) {
       <div
         role="status"
         title={names.join(", ")}
-        className="flex shrink-0 items-center gap-2 border-t bg-muted/60 px-3 py-2 text-sm min-[400px]:gap-3"
+        className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-3 py-2 text-sm min-[400px]:gap-3"
       >
         <span aria-hidden className="size-2 rounded-full bg-warning" />
         <span className="mr-auto min-w-0 truncate font-medium min-[400px]:mr-0">Unsaved changes</span>
-        <span className="mr-auto hidden text-xs whitespace-nowrap text-muted-foreground min-[400px]:inline md:mr-0">{count}</span>
+        <span className="mr-auto hidden font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums min-[400px]:inline md:mr-0">{count}</span>
         {saveError && (
           <span role="alert" className="max-w-xs truncate text-xs text-destructive" title={saveError}>
             {saveError}
@@ -61,7 +61,7 @@ export function UnsavedBar({ project }: { project: Project }) {
         <Button variant="ghost" size="sm" disabled={saving} onClick={() => setConfirming(true)}>
           Discard
         </Button>
-        <Button size="sm" disabled={saving} onClick={save}>
+        <Button size="sm" disabled={saving} onClick={save} className="rounded-full">
           {saving && <Loader2 className="size-4 animate-spin" />}
           Save
         </Button>

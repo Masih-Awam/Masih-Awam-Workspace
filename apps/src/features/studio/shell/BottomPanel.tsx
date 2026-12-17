@@ -76,7 +76,7 @@ export function BottomPanel({
   };
 
   return (
-    <section aria-label="Output" className="flex h-full min-h-0 flex-col">
+    <section aria-label="Output" className="flex h-full min-h-0 flex-col bg-card">
       <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1">
         <Tabs value={bottomTab} onValueChange={(value) => showBottom(value as BottomTab)}>
           <TabsList className="h-7">
@@ -85,7 +85,7 @@ export function BottomPanel({
               {issues.length > 0 && (
                 <span
                   className={cn(
-                    "ml-1 rounded-full px-1.5 text-[10px] font-semibold",
+                    "ml-1 rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums",
                     errors > 0 ? "bg-destructive text-white" : "bg-warning text-background",
                   )}
                 >
@@ -101,11 +101,11 @@ export function BottomPanel({
               {testSuites.length > 0 && (
                 <span
                   className={cn(
-                    "ml-1 rounded-full px-1.5 text-[10px] font-semibold",
+                    "ml-1 rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums",
                     testRan
                       ? testFailed > 0
                         ? "bg-destructive text-white"
-                        : "bg-emerald-600 text-white"
+                        : "bg-success text-background"
                       : "bg-muted text-muted-foreground",
                   )}
                 >

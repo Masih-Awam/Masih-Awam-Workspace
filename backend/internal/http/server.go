@@ -230,6 +230,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Post("/oidc/login", loginLimit, s.loginSubmit)
 	v1 := app.Group("/api/v1")
 	// The origin check runs first so a forged cross-site request cannot burn the victim's attempt counter.
+	v1.Get("/auth/status", s.apiAuthStatus)
 	v1.Post("/auth/check-email", s.sameOriginJSON, loginLimit, s.apiCheckEmail)
 	v1.Post("/auth/setup", s.sameOriginJSON, loginLimit, s.apiSetup)
 	v1.Post("/login", s.sameOriginJSON, loginLimit, s.apiLogin)

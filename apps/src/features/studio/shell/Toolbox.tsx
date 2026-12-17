@@ -125,7 +125,7 @@ export function Toolbox({
   const projects = useProjectsStore((state) => state.projects);
   const sqlProject = project.database ? project : (linkedDatabaseProjects(project, projects)[0] ?? project);
   return (
-    <section aria-label="Toolbox" className="flex h-full flex-col">
+    <section aria-label="Toolbox" className="flex h-full flex-col bg-card">
       <div className="flex items-center border-b py-1 pr-1 pl-3">
         <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Toolbox</h2>
         {onCollapse && (

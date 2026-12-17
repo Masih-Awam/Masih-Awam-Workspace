@@ -52,7 +52,7 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
   const widget = isUiElement(activeElement) && selectedNodeId ? findWidget(activeElement.widgets, selectedNodeId) : undefined;
 
   return (
-    <section aria-label="Properties" className="flex h-full min-h-0 flex-col">
+    <section aria-label="Properties" className="flex h-full min-h-0 flex-col bg-card">
       <div className="flex items-center border-b py-1 pr-1 pl-3">
         <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Properties</h2>
         {onCollapse && (

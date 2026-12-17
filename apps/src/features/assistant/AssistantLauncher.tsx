@@ -204,8 +204,8 @@ export function AssistantLauncher() {
           setOpen(true);
         }}
         className={cn(
-          "fixed z-40 flex size-11 cursor-grab items-center justify-center rounded-full border border-white/15 bg-zinc-950 text-white shadow-lg ring-1 ring-black/10 transition-transform select-none hover:scale-105 active:cursor-grabbing dark:border-zinc-700 dark:bg-zinc-900",
-          annotateMode && "ring-2 ring-blue-500 ring-offset-2",
+          "fixed z-40 flex size-11 cursor-grab items-center justify-center rounded-full border border-ring/40 bg-[#064e3b] text-[#ddfcc5] shadow-lg ring-1 ring-black/10 transition-transform select-none hover:scale-105 hover:border-ring active:cursor-grabbing dark:border-mint/35 dark:bg-[#080d0b] dark:text-mint",
+          annotateMode && "ring-2 ring-ring ring-offset-2",
           pillAnchor,
         )}
         aria-label="Open Masih Awam Assistant"
@@ -213,7 +213,7 @@ export function AssistantLauncher() {
       >
         <AssistantLogoMark className="size-6" />
         {annotationCount > 0 && (
-          <span className="absolute -top-1 -right-1 flex min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] leading-4 font-bold text-white shadow">
+          <span className="absolute -top-1 -right-1 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-4 font-bold text-primary-foreground shadow">
             {annotationCount}
           </span>
         )}
@@ -234,7 +234,7 @@ export function AssistantLauncher() {
       aria-label="Masih Awam assistant"
       style={panelStyle}
       className={cn(
-        "fixed z-40 flex flex-col overflow-hidden rounded-lg border bg-background shadow-lg transition-[width,height] duration-150",
+        "fixed z-40 flex flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl transition-[width,height] duration-150 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_24px_80px_rgba(0,0,0,0.75)]",
         expanded
           ? "h-[min(760px,88vh)] w-[min(720px,calc(100vw-2rem))]"
           : "h-[min(640px,82vh)] w-[min(480px,calc(100vw-2rem))]",
@@ -247,7 +247,7 @@ export function AssistantLauncher() {
         onPointerMove={moveDrag}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
-        className="flex cursor-grab items-center gap-1.5 border-b px-3 py-2 select-none active:cursor-grabbing"
+        className="flex cursor-grab items-center gap-1.5 border-b border-border bg-surface-2/60 px-3 py-2 select-none active:cursor-grabbing"
       >
         <GripVertical className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
         <span className="grid min-w-0 flex-1">

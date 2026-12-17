@@ -19,27 +19,20 @@ import (
 const (
 	// MaxPasswordLen caps password inputs before hashing to bound Argon2id CPU/memory work.
 	MaxPasswordLen = 1024
-	// retiredDefaultAdminPasswordHash is the SHA-256 hex of the retired public default password.
-	retiredDefaultAdminPasswordHash = "5d5a02b1c8aa022dfec1e6708aa9aaf9e558d3bf0af311e47bae634ce884caee"
 )
 
 var (
 	ErrPasswordEmpty   = errors.New("password is required")
 	ErrPasswordTooLong = errors.New("password must be at most 1024 characters")
-	ErrPasswordRetired = errors.New("password cannot use the retired public default password")
 )
 
-// ValidateAdminPassword enforces non-empty/maximum length and rejects the retired public default password.
+// ValidateAdminPassword enforces non-empty and maximum length bounds.
 func ValidateAdminPassword(password string) error {
 	if password == "" {
 		return ErrPasswordEmpty
 	}
 	if len(password) > MaxPasswordLen {
 		return ErrPasswordTooLong
-	}
-	sum := sha256.Sum256([]byte(password))
-	if hex.EncodeToString(sum[:]) == retiredDefaultAdminPasswordHash {
-		return ErrPasswordRetired
 	}
 	return nil
 }
@@ -52,8 +45,8 @@ type params struct {
 	saltLen uint32
 }
 
-// OWASP-recommended argon2id baseline.
-var defaultParams = params{time: 3, memory: 64 * 1024, threads: 2, keyLen: 32, saltLen: 16}
+// RFC 9106 §4 Argon2id (64 MiB memory, 3 iterations, 4 lanes, 32-byte tag).
+var defaultParams = params{time: 3, memory: 64 * 1024, threads: 4, keyLen: 32, saltLen: 16}
 
 // maxMemoryKiB bounds the cost a stored hash may ask for, so a corrupted row cannot exhaust memory.
 const maxMemoryKiB = 1 << 20

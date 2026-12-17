@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -41,10 +42,9 @@ func TestWeakAdminPasswordRejected(t *testing.T) {
 	if _, err := Load(); err != nil {
 		t.Fatalf("short admin password should be allowed: %v", err)
 	}
-	retired := "Secure" + "MasihAwam" + "Password99!"
-	t.Setenv("ADMIN_PASSWORD", retired)
+	t.Setenv("ADMIN_PASSWORD", strings.Repeat("a", 1025))
 	if _, err := Load(); err == nil {
-		t.Fatal("the retired public default password must be rejected")
+		t.Fatal("overlong admin password must be rejected")
 	}
 }
 

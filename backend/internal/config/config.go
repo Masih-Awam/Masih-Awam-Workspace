@@ -190,7 +190,7 @@ func secret(name, def string) (string, error) {
 	return get(name, def), nil
 }
 
-// ValidateAdminPassword enforces non-empty/maximum length and rejects the retired public default password.
+// ValidateAdminPassword enforces non-empty and maximum length bounds.
 func ValidateAdminPassword(password string) error {
 	if err := security.ValidateAdminPassword(password); err != nil {
 		return fmt.Errorf("ADMIN_PASSWORD invalid: %w", err)

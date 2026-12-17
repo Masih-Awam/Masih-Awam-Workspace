@@ -410,7 +410,7 @@ export function AnnotateStrip({ onCollapsePanel }: { onCollapsePanel: () => void
             }}
             className={cn(
               "h-7 gap-1 px-2.5 text-xs",
-              annotateMode && "bg-blue-600 text-white hover:bg-blue-700",
+              annotateMode && "bg-primary text-primary-foreground hover:bg-primary/90",
             )}
           >
             <Crosshair className="size-3" />
@@ -438,7 +438,7 @@ export function AnnotateStrip({ onCollapsePanel }: { onCollapsePanel: () => void
               className="h-7 gap-1 px-2 text-xs"
               title="Copy all annotations as Markdown"
             >
-              {copiedAll ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
+              {copiedAll ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
               <span>{copiedAll ? "Copied" : "Copy"}</span>
             </Button>
             <Button
@@ -476,7 +476,7 @@ export function AnnotateStrip({ onCollapsePanel }: { onCollapsePanel: () => void
               </div>
               {annotations.map((ann) => (
                 <div key={ann.id} className="flex items-start gap-2 px-3 py-2 text-xs">
-                  <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white">
+                  <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
                     {ann.index}
                   </span>
                   <div className="min-w-0 flex-1">

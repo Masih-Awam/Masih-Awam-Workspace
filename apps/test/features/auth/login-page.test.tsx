@@ -6,6 +6,7 @@ import type { MeResult, SetupResult } from "@/adapters/auth-api";
 import type { CheckEmailResult, LoginOutcome } from "@/domain/auth";
 
 const fetchMe = vi.fn<() => Promise<MeResult>>();
+const fetchAuthStatus = vi.fn<() => Promise<{ setupRequired: boolean }>>();
 const checkEmail = vi.fn<(email: string) => Promise<CheckEmailResult>>();
 const setupAdmin = vi.fn<(email: string, password: string, confirmPassword: string) => Promise<SetupResult>>();
 const signIn = vi.fn<(email: string, password: string) => Promise<LoginOutcome>>();
@@ -13,6 +14,7 @@ const signOut = vi.fn<() => Promise<boolean>>();
 
 vi.mock("@/adapters/auth-api", () => ({
   fetchMe: () => fetchMe(),
+  fetchAuthStatus: () => fetchAuthStatus(),
   checkEmail: (email: string) => checkEmail(email),
   setupAdmin: (email: string, password: string, confirmPassword: string) => setupAdmin(email, password, confirmPassword),
   signIn: (email: string, password: string) => signIn(email, password),
@@ -57,13 +59,14 @@ afterEach(() => {
 
 describe("LoginPage email-first & password setup flow", () => {
   it("starts with email only, transitions to create password + confirm password with view toggles on fresh install", async () => {
+    fetchAuthStatus.mockResolvedValue({ setupRequired: true });
     checkEmail.mockResolvedValue({ kind: "ok", email: "owner@example.com", setupRequired: true });
     setupAdmin.mockResolvedValue({ outcome: "ok" });
     fetchMe.mockResolvedValue({ kind: "user", user: { email: "owner@example.com", name: "Administrator" } });
 
     renderLoginPage();
 
-    expect(screen.getByLabelText("Email")).toBeTruthy();
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeTruthy());
     expect(screen.queryByLabelText("Password")).toBeNull();
     expect(screen.queryByLabelText("Create password")).toBeNull();
 
@@ -111,35 +114,36 @@ describe("LoginPage email-first & password setup flow", () => {
     );
   });
 
-  it("transitions to password sign-in step with view toggle when setup is already complete", async () => {
-    checkEmail.mockResolvedValue({ kind: "ok", email: "admin@masihawam.com", setupRequired: false });
+  it("shows email + password together with view toggle immediately when setup is already complete", async () => {
+    fetchAuthStatus.mockResolvedValue({ setupRequired: false });
     signIn.mockResolvedValue("ok");
     fetchMe.mockResolvedValue({ kind: "user", user: { email: "admin@masihawam.com", name: "Administrator" } });
 
     renderLoginPage();
 
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "admin@masihawam.com" } });
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-
-    await waitFor(() => expect(screen.getByLabelText("Password")).toBeTruthy());
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeTruthy());
     const pwdInput = screen.getByLabelText("Password") as HTMLInputElement;
     expect(pwdInput.type).toBe("password");
 
     fireEvent.click(screen.getByRole("button", { name: "Show password" }));
     expect(pwdInput.type).toBe("text");
 
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "admin@masihawam.com" } });
     fireEvent.change(pwdInput, { target: { value: "ExistingStrongPass!2026" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
     await waitFor(() => expect(signIn).toHaveBeenCalledWith("admin@masihawam.com", "ExistingStrongPass!2026"));
+    expect(checkEmail).not.toHaveBeenCalled();
   });
 
-  it("lets the user return to the email step via Change button", async () => {
-    checkEmail.mockResolvedValue({ kind: "ok", email: "admin@masihawam.com", setupRequired: false });
+  it("lets the user return to the email step via Change button during fresh setup", async () => {
+    fetchAuthStatus.mockResolvedValue({ setupRequired: true });
+    checkEmail.mockResolvedValue({ kind: "ok", email: "owner@example.com", setupRequired: true });
 
     renderLoginPage();
 
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "admin@masihawam.com" } });
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "owner@example.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Change" })).toBeTruthy());

@@ -108,6 +108,25 @@ func openapiPathsCore() map[string]any {
 	}
 	p["/oidc/userinfo"] = oaMap{"get": userinfoOp, "post": userinfoOp}
 
+	p["/api/v1/auth/status"] = oaMap{
+		"get": oaMap{
+			"tags":    []string{"Session"},
+			"summary": "Check whether initial administrator setup is still pending",
+			"responses": oaMap{
+				"200": oaMap{
+					"description": "Setup status.",
+					"content": oaJSON(oaMap{
+						"type":     "object",
+						"required": []string{"setupRequired"},
+						"properties": oaMap{
+							"setupRequired": oaMap{"type": "boolean"},
+						},
+					}),
+				},
+			},
+		},
+	}
+
 	p["/api/v1/auth/check-email"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Session"},

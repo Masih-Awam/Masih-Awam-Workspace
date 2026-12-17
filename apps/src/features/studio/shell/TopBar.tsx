@@ -59,7 +59,7 @@ function PublishActionButton({
 }) {
   if (publishState.status === "publishing") {
     return (
-      <Button size="sm" disabled className="rounded-sm bg-emerald-600 px-3 font-semibold sm:px-4 text-white shadow-none">
+      <Button size="sm" disabled className="rounded-full bg-primary px-3 font-medium text-primary-foreground shadow-none sm:px-4">
         <Loader2 className="size-3.5 animate-spin" />
         <span>Publishing…</span>
       </Button>
@@ -70,7 +70,7 @@ function PublishActionButton({
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button size="sm" onClick={viewApp} className="rounded-sm bg-emerald-600 px-3 font-semibold sm:px-4 text-white shadow-none hover:bg-emerald-700">
+          <Button size="sm" onClick={viewApp} className="rounded-full bg-primary px-3 font-medium text-primary-foreground shadow-none hover:bg-primary/90 sm:px-4 dark:hover:bg-[#EAFFD8]">
             <ExternalLink className="size-3.5" />
             <span>Open app</span>
           </Button>
@@ -85,7 +85,7 @@ function PublishActionButton({
       <Tooltip>
         <TooltipTrigger asChild>
           <span tabIndex={0} className="inline-flex">
-            <Button size="sm" variant="outline" disabled className="rounded-sm px-3 font-semibold sm:px-4 shadow-none">
+            <Button size="sm" variant="outline" disabled className="rounded-full px-3 font-medium shadow-none sm:px-4">
               <Loader2 className="size-3.5 animate-spin" />
               <span className="sm:hidden">Publish</span>
               <span className="hidden sm:inline">Checking...</span>
@@ -102,8 +102,8 @@ function PublishActionButton({
       <Tooltip>
         <TooltipTrigger asChild>
           <span tabIndex={0} className="inline-flex">
-            <Button size="sm" variant="outline" disabled className="rounded-sm px-3 font-semibold sm:px-4 shadow-none">
-              <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+            <Button size="sm" variant="outline" disabled className="rounded-full px-3 font-medium shadow-none sm:px-4">
+              <Check className="size-3.5 text-success" />
               <span>Published</span>
             </Button>
           </span>
@@ -121,7 +121,7 @@ function PublishActionButton({
           <Button
             size="sm"
             onClick={onPublish}
-            className="rounded-sm bg-destructive px-3 font-semibold sm:px-4 text-white shadow-none hover:bg-destructive/90"
+            className="rounded-full bg-destructive px-3 font-medium text-white shadow-none hover:bg-destructive/90 sm:px-4 dark:bg-red-600 dark:hover:bg-red-500"
           >
             <CircleAlert className="size-3.5" />
             <span className="sm:hidden">Publish</span>
@@ -144,7 +144,7 @@ function PublishActionButton({
         <Button
           size="sm"
           onClick={onPublish}
-          className="rounded-sm bg-emerald-600 px-3 font-semibold sm:px-4 text-white shadow-none hover:bg-emerald-700"
+          className="rounded-full bg-primary px-3 font-medium text-primary-foreground shadow-none hover:bg-primary/90 sm:px-4 dark:hover:bg-[#EAFFD8]"
         >
           <span className="sm:hidden">Publish</span>
           <span className="hidden sm:inline">1-Click Publish</span>
@@ -181,7 +181,7 @@ export function TopBar({
   };
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2 md:px-3">
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card/85 px-2 backdrop-blur-md md:px-3">
       <Button variant="ghost" size="sm" asChild aria-label="Projects">
         <Link to="/projects">
           <ArrowLeft className="size-4" /> <span className="hidden md:inline">Projects</span>

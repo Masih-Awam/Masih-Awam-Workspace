@@ -52,6 +52,19 @@ func TestEmailFirstInitialSetupFlow(t *testing.T) {
 		t.Fatalf("expected 303 -> /login on unconfigured install, got %d %q", oidcResp.StatusCode, oidcResp.Header.Get("Location"))
 	}
 
+	// 1b. GET /api/v1/auth/status reports setupRequired=true before setup.
+	if statusResp := e.apiCall("GET", "/api/v1/auth/status", "", nil); statusResp.StatusCode != http.StatusOK {
+		t.Fatalf("auth status before setup: got %d, want 200", statusResp.StatusCode)
+	} else {
+		var statusBody struct {
+			SetupRequired bool `json:"setupRequired"`
+		}
+		_ = json.NewDecoder(statusResp.Body).Decode(&statusBody)
+		if !statusBody.SetupRequired {
+			t.Fatal("expected setupRequired=true before setup")
+		}
+	}
+
 	// 2. check-email rejects malformed JSON (400), cross-origin (403), and invalid emails (422).
 	if r := e.apiCall("POST", "/api/v1/auth/check-email", `{bad`, nil); r.StatusCode != http.StatusBadRequest {
 		t.Fatalf("bad json check-email: got %d, want 400", r.StatusCode)
@@ -79,7 +92,7 @@ func TestEmailFirstInitialSetupFlow(t *testing.T) {
 		t.Fatalf("unexpected check-email payload: %+v", checkBody)
 	}
 
-	// 4. Setup rejects malformed JSON, empty password, retired password, and mismatched confirmation.
+	// 4. Setup rejects malformed JSON, empty password, and mismatched confirmation.
 	if r := e.apiCall("POST", "/api/v1/auth/setup", `{bad`, nil); r.StatusCode != http.StatusBadRequest {
 		t.Fatalf("bad json setup: got %d, want 400", r.StatusCode)
 	}
@@ -88,7 +101,6 @@ func TestEmailFirstInitialSetupFlow(t *testing.T) {
 		`{"email":"owner@example.com","password":"","confirmPassword":""}`,
 		`{"email":"owner@example.com","password":"StrongPassword!2026","confirmPassword":""}`,
 		`{"email":"owner@example.com","password":"StrongPassword!2026","confirmPassword":"DifferentPassword!2026"}`,
-		`{"email":"owner@example.com","password":"SecureMasihAwamPassword99!","confirmPassword":"SecureMasihAwamPassword99!"}`,
 	}
 	for _, payload := range badPayloads {
 		resp := e.apiCall("POST", "/api/v1/auth/setup", payload, nil)
@@ -124,7 +136,18 @@ func TestEmailFirstInitialSetupFlow(t *testing.T) {
 		t.Fatalf("second setup: got %d, want 409", secondSetup.StatusCode)
 	}
 
-	// 7. After setup, check-email returns setupRequired=false for any email without enumerating accounts.
+	// 7. After setup, /auth/status and check-email return setupRequired=false without enumerating accounts.
+	if statusAfter := e.apiCall("GET", "/api/v1/auth/status", "", nil); statusAfter.StatusCode != http.StatusOK {
+		t.Fatalf("auth status after setup: got %d, want 200", statusAfter.StatusCode)
+	} else {
+		var statusBody struct {
+			SetupRequired bool `json:"setupRequired"`
+		}
+		_ = json.NewDecoder(statusAfter.Body).Decode(&statusBody)
+		if statusBody.SetupRequired {
+			t.Fatal("expected setupRequired=false after setup")
+		}
+	}
 	for _, email := range []string{"owner@example.com", "unknown@example.com"} {
 		resp := e.apiCall("POST", "/api/v1/auth/check-email", `{"email":"`+email+`"}`, nil)
 		if resp.StatusCode != http.StatusOK {
