@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { AssetElement,  UiElement, Viewport, Widget } from "@/domain/model";
 import { DEFAULT_COLORS, designSystemOf, pageVariables, safeStylePreset, structuralCss, tokensOf } from "@/domain/design-system";
-import { WIDGET_DEFS,  findWidget,   ownerCodeClasses } from "@/domain/widgets";
+import { WIDGET_DEFS, findWidget, ownerCodeClasses, widgetPath } from "@/domain/widgets";
 import {   previewScope } from "@/domain/preview";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
@@ -32,6 +32,7 @@ function SelectionOverlay({
   iframeRef,
   iframeDoc,
   owner,
+  zoom,
   selectedWidget,
   hoveredWidget,
   dropTarget,
@@ -46,6 +47,7 @@ function SelectionOverlay({
   iframeRef: React.RefObject<HTMLIFrameElement | null>;
   iframeDoc: Document | null;
   owner: UiElement;
+  zoom: number;
   selectedWidget: Widget | undefined;
   hoveredWidget: Widget | undefined;
   dropTarget: DropIndicator | null;
@@ -75,11 +77,12 @@ function SelectionOverlay({
       const ir = iframe.getBoundingClientRect();
       const er = target.getBoundingClientRect();
       if (er.width === 0 && er.height === 0) return null;
+      const scale = iframe.offsetWidth > 0 ? ir.width / iframe.offsetWidth : 1;
       return {
-        top: ir.top - cr.top + er.top + container.scrollTop,
-        left: ir.left - cr.left + er.left + container.scrollLeft,
-        width: er.width,
-        height: er.height,
+        top: ir.top - cr.top + er.top * scale + container.scrollTop,
+        left: ir.left - cr.left + er.left * scale + container.scrollLeft,
+        width: er.width * scale,
+        height: er.height * scale,
       };
     },
     [canvasRef, iframeDoc, iframeRef],
@@ -92,26 +95,30 @@ function SelectionOverlay({
   }, [dropTarget, hoveredWidget, measure, selectedWidget]);
 
   useEffect(() => {
-    const raf = requestAnimationFrame(refresh);
+    let raf = requestAnimationFrame(refresh);
+    const scheduleRefresh = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(refresh);
+    };
     const container = canvasRef.current;
     if (!container) return () => cancelAnimationFrame(raf);
-    const ro = new ResizeObserver(() => refresh());
+    const ro = new ResizeObserver(scheduleRefresh);
     ro.observe(container);
     if (iframeDoc?.body) ro.observe(iframeDoc.body);
     container.addEventListener("scroll", refresh, { passive: true });
     const iframeWin = iframeDoc?.defaultView;
     iframeWin?.addEventListener("scroll", refresh, { passive: true });
-    iframeWin?.addEventListener("resize", refresh);
-    window.addEventListener("resize", refresh);
+    iframeWin?.addEventListener("resize", scheduleRefresh);
+    window.addEventListener("resize", scheduleRefresh);
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
       container.removeEventListener("scroll", refresh);
       iframeWin?.removeEventListener("scroll", refresh);
-      iframeWin?.removeEventListener("resize", refresh);
-      window.removeEventListener("resize", refresh);
+      iframeWin?.removeEventListener("resize", scheduleRefresh);
+      window.removeEventListener("resize", scheduleRefresh);
     };
-  }, [canvasRef, iframeDoc, owner, refresh]);
+  }, [canvasRef, iframeDoc, owner, refresh, zoom]);
 
   const placeToolbarBelow = selectedRect ? selectedRect.top < 40 : false;
   const insertParentId = selectedWidget && WIDGET_DEFS[selectedWidget.type].container ? selectedWidget.id : null;
@@ -120,14 +127,14 @@ function SelectionOverlay({
   const dropTargetWidget = dropTarget ? findWidget(owner.widgets, dropTarget.widgetId) : undefined;
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-30">
+    <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
       {dropRect && dropTarget && (
         dropTarget.position === "inside" ? (
           <div
             style={{ top: dropRect.top, left: dropRect.left, width: dropRect.width, height: dropRect.height }}
-            className="absolute rounded border-2 border-dashed border-blue-600 bg-blue-600/10"
+            className="absolute rounded border-2 border-dashed border-[#10b981] bg-[#10b981]/10"
           >
-            <span className="absolute -top-5 left-0 rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-xs">
+            <span className="absolute -top-5 left-0 rounded bg-[#10b981] px-1.5 py-0.5 text-[10px] font-semibold text-[#020202] shadow-xs">
               Drop inside {dropTargetWidget?.name ?? "container"}
             </span>
           </div>
@@ -138,69 +145,86 @@ function SelectionOverlay({
               left: dropRect.left,
               width: dropRect.width,
             }}
-            className="absolute h-0.5 bg-blue-600 shadow-xs"
+            className="absolute h-0.5 bg-[#10b981] shadow-xs"
           >
-            <span className="absolute -top-1 -left-1 size-2 rounded-full bg-blue-600" />
-            <span className="absolute -top-1 -right-1 size-2 rounded-full bg-blue-600" />
+            <span className="absolute -top-1 -left-1 size-2 rounded-full bg-[#10b981]" />
+            <span className="absolute -top-1 -right-1 size-2 rounded-full bg-[#10b981]" />
           </div>
         )
       )}
       {hoveredRect && hoveredWidget && (
         <div
-          style={{ top: Math.max(4, hoveredRect.top - 20), left: hoveredRect.left }}
-          className="absolute rounded bg-blue-600/90 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-xs"
+          style={{ top: hoveredRect.top, left: hoveredRect.left, width: hoveredRect.width, height: hoveredRect.height }}
+          className="absolute border border-[#10b981]/75"
         >
-          {hoveredWidget.name}
+          <span className="absolute -top-5 left-0 rounded bg-[#10b981]/90 px-1.5 py-0.5 text-[10px] font-medium text-[#020202] shadow-xs">
+            {hoveredWidget.name}
+          </span>
         </div>
       )}
       {selectedRect && selectedWidget && (
-        <div
-          role="toolbar"
-          aria-label={`${selectedWidget.name} toolbar`}
-          style={{
-            top: placeToolbarBelow ? selectedRect.top + selectedRect.height + 6 : Math.max(6, selectedRect.top - 34),
-            left: Math.max(8, selectedRect.left),
-          }}
-          className="pointer-events-auto absolute flex items-center gap-0.5 rounded-md border border-blue-600/25 bg-background/95 px-1 py-0.5 shadow-md backdrop-blur-xs"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <span className="max-w-36 truncate px-1.5 text-[11px] font-medium text-blue-600">
-            {selectedWidget.name}
-          </span>
-          <span className="mx-0.5 h-3.5 w-px bg-border" />
-          <Button type="button" variant="ghost" size="icon-xs" title="Select parent" aria-label={`Select parent of ${selectedWidget.name}`} onClick={() => onSelectParent(selectedWidget.id)}>
-            <ChevronUp className="size-3.5" />
-          </Button>
-          <Button type="button" variant="ghost" size="icon-xs" title="Move up" aria-label={`Move ${selectedWidget.name} up`} onClick={() => onNudge(selectedWidget.id, -1)}>
-            <ArrowUp className="size-3.5" />
-          </Button>
-          <Button type="button" variant="ghost" size="icon-xs" title="Move down" aria-label={`Move ${selectedWidget.name} down`} onClick={() => onNudge(selectedWidget.id, 1)}>
-            <ArrowDown className="size-3.5" />
-          </Button>
-          <Button type="button" variant="ghost" size="icon-xs" title="Insert widget" aria-label={`Insert into ${selectedWidget.name}`} onClick={() => onInsertAt(insertParentId, insertIndex)}>
-            <Plus className="size-3.5" />
-          </Button>
-          {selectedWidget.type === "blockInstance" && selectedWidget.props.blockId && (
-            <Button type="button" variant="ghost" size="icon-xs" title="Edit source block" aria-label={`Edit source of ${selectedWidget.name}`} onClick={() => onOpenBlock(selectedWidget.props.blockId)}>
-              <SquareArrowOutUpRight className="size-3.5" />
+        <>
+          <div
+            style={{
+              top: selectedRect.top,
+              left: selectedRect.left,
+              width: selectedRect.width,
+              height: selectedRect.height,
+            }}
+            className="absolute border-[1.5px] border-[#10b981]"
+          >
+            <span className="absolute -top-[3px] -left-[3px] size-1.5 border border-[#10b981] bg-background" />
+            <span className="absolute -top-[3px] -right-[3px] size-1.5 border border-[#10b981] bg-background" />
+            <span className="absolute -bottom-[3px] -left-[3px] size-1.5 border border-[#10b981] bg-background" />
+            <span className="absolute -right-[3px] -bottom-[3px] size-1.5 border border-[#10b981] bg-background" />
+          </div>
+          <div
+            role="toolbar"
+            aria-label={`${selectedWidget.name} toolbar`}
+            style={{
+              top: placeToolbarBelow ? selectedRect.top + selectedRect.height + 6 : Math.max(6, selectedRect.top - 30),
+              left: Math.max(8, selectedRect.left),
+            }}
+            className="pointer-events-auto absolute flex items-center gap-0.5 rounded-md border border-[#10b981]/40 bg-card/95 pr-1 shadow-md backdrop-blur-xs"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <span className="max-w-36 truncate rounded-l-[5px] bg-[#10b981] px-2 py-0.5 text-[11px] font-semibold text-[#020202]">
+              {selectedWidget.name}
+            </span>
+            <Button type="button" variant="ghost" size="icon-xs" title="Select parent" aria-label={`Select parent of ${selectedWidget.name}`} onClick={() => onSelectParent(selectedWidget.id)}>
+              <ChevronUp className="size-3.5" />
             </Button>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon-xs" aria-label="Block options">
-                <EllipsisVertical className="size-3.5" />
+            <Button type="button" variant="ghost" size="icon-xs" title="Move up" aria-label={`Move ${selectedWidget.name} up`} onClick={() => onNudge(selectedWidget.id, -1)}>
+              <ArrowUp className="size-3.5" />
+            </Button>
+            <Button type="button" variant="ghost" size="icon-xs" title="Move down" aria-label={`Move ${selectedWidget.name} down`} onClick={() => onNudge(selectedWidget.id, 1)}>
+              <ArrowDown className="size-3.5" />
+            </Button>
+            <Button type="button" variant="ghost" size="icon-xs" title="Insert widget" aria-label={`Insert into ${selectedWidget.name}`} onClick={() => onInsertAt(insertParentId, insertIndex)}>
+              <Plus className="size-3.5" />
+            </Button>
+            {selectedWidget.type === "blockInstance" && selectedWidget.props.blockId && (
+              <Button type="button" variant="ghost" size="icon-xs" title="Edit source block" aria-label={`Edit source of ${selectedWidget.name}`} onClick={() => onOpenBlock(selectedWidget.props.blockId)}>
+                <SquareArrowOutUpRight className="size-3.5" />
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem aria-label={`Duplicate ${selectedWidget.name}`} onSelect={() => onDuplicate(selectedWidget.id)}>
-                <Copy className="size-4" /> Duplicate
-              </DropdownMenuItem>
-              <DropdownMenuItem variant="destructive" aria-label={`Delete ${selectedWidget.name}`} onSelect={() => onRemove(selectedWidget.id)}>
-                <Trash2 className="size-4" /> Delete
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="ghost" size="icon-xs" aria-label="Block options">
+                  <EllipsisVertical className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem aria-label={`Duplicate ${selectedWidget.name}`} onSelect={() => onDuplicate(selectedWidget.id)}>
+                  <Copy className="size-4" /> Duplicate
+                </DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" aria-label={`Delete ${selectedWidget.name}`} onSelect={() => onRemove(selectedWidget.id)}>
+                  <Trash2 className="size-4" /> Delete
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </>
       )}
     </div>
   );
@@ -247,6 +271,9 @@ export function WidgetPreview({
   previewState,
   previewTick = 0,
   frameless = false,
+  canvasWidth,
+  zoom = 100,
+  macroMode = false,
   onPreviewInputChange,
   onPreviewNavigate,
   onPreviewRunAction,
@@ -269,6 +296,9 @@ export function WidgetPreview({
   previewState?: Map<string, unknown>;
   previewTick?: number;
   frameless?: boolean;
+  canvasWidth?: number;
+  zoom?: number;
+  macroMode?: boolean;
   onPreviewInputChange?: (variableExpr: string, value: string, inputType?: string) => void;
   onPreviewNavigate?: (screenId: string, inputs?: Record<string, unknown>) => void;
   onPreviewRunAction?: (actionId: string | undefined, blockHandlers?: Record<string, string>) => void;
@@ -358,9 +388,9 @@ export function WidgetPreview({
         "*::-webkit-scrollbar-button { display: none; } " +
         "@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: #e4e4e7 transparent; } } " +
         '[data-ma-edit="1"] { cursor: pointer; transition: outline-color 100ms; } ' +
-        '[data-ma-selected="1"] { outline: 2px solid #2563eb; outline-offset: -2px; } ' +
-        '[data-ma-hovered="1"] { outline: 1px solid rgba(59, 130, 246, 0.75); outline-offset: -1px; } ' +
-        '[data-ma-drop="1"] { outline: 2px dashed #3b82f6; outline-offset: -2px; } ' +
+        '[data-ma-selected="1"] { outline: 1.5px solid #10b981; outline-offset: -1.5px; } ' +
+        '[data-ma-hovered="1"] { outline: 1px solid rgba(16, 185, 129, 0.7); outline-offset: -1px; } ' +
+        '[data-ma-drop="1"] { outline: 2px dashed #10b981; outline-offset: -2px; } ' +
         '[data-ma-hidden="1"] { opacity: 0.4; }';
       doc.head.appendChild(base);
     }
@@ -412,6 +442,11 @@ export function WidgetPreview({
   const selectedWidget = useMemo(() => (selectedId ? findWidget(owner.widgets, selectedId) : undefined), [owner.widgets, selectedId]);
   const hoveredWidget = useMemo(() => (hoveredId ? findWidget(owner.widgets, hoveredId) : undefined), [hoveredId, owner.widgets]);
 
+  const resolveTargetId = useCallback(
+    (id: string): string => (macroMode ? (widgetPath(owner.widgets, id)[0]?.id ?? id) : id),
+    [macroMode, owner.widgets],
+  );
+
   const ctx: Context = {
     project,
     projects,
@@ -420,20 +455,20 @@ export function WidgetPreview({
     hoveredId,
     viewport,
     mode,
-    editingTextId,
+    editingTextId: macroMode ? null : editingTextId,
     canEditContent: true,
     portalContainer,
     select: (id) => {
-      select(id);
+      select(resolveTargetId(id));
       useStudioStore.getState().setTreePanel("widgets");
     },
-    setHovered: setHoveredId,
+    setHovered: (id) => setHoveredId(id ? resolveTargetId(id) : null),
     selectParent: onSelectParent,
     duplicate: onDuplicate,
     remove: onRemove,
     nudge: onNudge,
     selectRoot: onSelectRoot,
-    startEditingText: onStartEditingText,
+    startEditingText: macroMode ? () => {} : onStartEditingText,
     changeText: onChangeText,
     finishEditingText: onFinishEditingText,
     insertAt: onInsertAt,
@@ -461,7 +496,8 @@ export function WidgetPreview({
       }
     },
   };
-  const viewportSize = VIEWPORTS.find((entry) => entry.id === viewport)?.width ?? 1200;
+  const viewportSize = canvasWidth ?? VIEWPORTS.find((entry) => entry.id === viewport)?.width ?? 1200;
+  const scale = zoom / 100;
   const rootStyles = styleForViewport(effectiveStyle(project, undefined, owner.style), viewport);
   const design = project.design;
   // The page is drawn in the Design System's colors, fonts and widths, set on the page so the studio around it keeps its own.
@@ -535,8 +571,9 @@ export function WidgetPreview({
       ref={canvasRef}
       className={cn(
         "relative flex min-h-0 flex-1 flex-col overflow-auto",
-        isFrameless ? "min-h-screen w-full bg-background" : "bg-zinc-100/80 dark:bg-zinc-900/60",
-        mode === "edit" && "p-6",
+        isFrameless ? "min-h-screen w-full bg-background" : "bg-background",
+        mode === "edit" && !isFrameless && "workspace-dot-grid p-8",
+        mode === "edit" && isFrameless && "p-8",
       )}
     >
       {motionScript && !showMotion && (
@@ -545,22 +582,33 @@ export function WidgetPreview({
         </Button>
       )}
       {showMotion && iframeDoc && <MotionFrame doc={iframeDoc} script={motionScript} onClose={() => setMotionOpen(false)} />}
-      <iframe
-        ref={iframeRef}
-        title={`${owner.name} canvas`}
-        src="about:blank"
-        onLoad={initIframe}
+      <div
         className={cn(
-          "block min-h-full flex-1 border-0 bg-white",
-          isFrameless ? "w-full" : "mx-auto",
+          "relative flex-1 overflow-hidden",
+          isFrameless ? "w-full min-h-screen" : "mx-auto min-h-full",
           showMotion && "hidden",
-          mode === "edit" && "rounded-lg border border-zinc-200/90 shadow-xs dark:border-zinc-800",
         )}
         style={{
-          width: isFrameless ? "100%" : `${viewportSize}px`,
-          maxWidth: isFrameless ? "none" : "100%",
+          width: isFrameless ? "100%" : `${Math.floor(viewportSize * scale)}px`,
         }}
-      />
+      >
+        <iframe
+          ref={iframeRef}
+          title={`${owner.name} canvas`}
+          src="about:blank"
+          onLoad={initIframe}
+          className={cn(
+            "block border-0 bg-white",
+            mode === "edit" && "rounded-lg border border-border shadow-lg",
+          )}
+          style={{
+            width: isFrameless ? "100%" : `${viewportSize}px`,
+            height: scale !== 1 ? `${(100 / scale).toFixed(3)}%` : "100%",
+            minHeight: scale !== 1 ? `${(100 / scale).toFixed(3)}%` : "100%",
+            ...(scale !== 1 ? { transform: `scale(${scale})`, transformOrigin: "top left" } : {}),
+          }}
+        />
+      </div>
       {iframeDoc?.body ? createPortal(canvasContent, iframeDoc.body) : null}
       {mode === "edit" && !showMotion && (
         <SelectionOverlay
@@ -568,6 +616,7 @@ export function WidgetPreview({
           iframeRef={iframeRef}
           iframeDoc={iframeDoc}
           owner={owner}
+          zoom={zoom}
           selectedWidget={selectedWidget}
           hoveredWidget={hoveredWidget}
           dropTarget={dropTarget}

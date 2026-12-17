@@ -309,3 +309,12 @@
   stroke: var(--ring);
   stroke-width: 2.75;
 }
+
+/* Protect iframe canvases from swallowing pointer events during side-panel resizing */
+body.studio-resizing {
+  user-select: none;
+  cursor: col-resize !important;
+}
+body.studio-resizing iframe {
+  pointer-events: none !important;
+}

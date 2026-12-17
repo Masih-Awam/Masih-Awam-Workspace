@@ -34,7 +34,7 @@ export function AddParameterButton({ project, action }: { project: Project; acti
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-xs" className="mt-0.5" aria-label={`Add to ${action.name}`}>
+        <Button variant="ghost" size="icon-xs" className="size-6 shrink-0 text-muted-foreground hover:text-foreground" aria-label={`Add to ${action.name}`}>
           <Plus className="size-3.5" />
         </Button>
       </DropdownMenuTrigger>
@@ -80,7 +80,7 @@ export function ActionParameters({ project, action }: { project: Project; action
 
   return (
     // Pushed in past the action's own icon (the chevron before it is as wide as the ml), so they read as its children.
-    <ul className="ml-9 border-l pl-1">
+    <ul className="mt-0.5 ml-8 grid gap-0.5 border-l border-border/70 pl-2">
       {parameterKindsFor(action).flatMap(({ group, icon: Icon, tone, label }) =>
         action[group].map((parameter) => (
           <li key={parameter.id}>
@@ -91,12 +91,12 @@ export function ActionParameters({ project, action }: { project: Project; action
                   title={`${label}: ${typeLabel(parameter, structures, entities)}`}
                   onClick={() => selectParameter(action.id, group, parameter.id)}
                   className={cn(
-                    "flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
-                    selected?.parameterId === parameter.id && "bg-accent",
+                    "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+                    selected?.parameterId === parameter.id && "bg-accent font-medium text-foreground",
                   )}
                 >
                   <Icon className={cn("size-3.5 shrink-0", tone)} />
-                  <span className="min-w-0 break-words">{parameter.name || "(unnamed)"}</span>
+                  <span className="min-w-0 flex-1 truncate">{parameter.name || "(unnamed)"}</span>
                 </button>
               </ContextMenuTrigger>
               <ContextMenuContent>

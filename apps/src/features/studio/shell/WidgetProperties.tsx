@@ -86,7 +86,7 @@ const HERO_COPY_FIELDS: readonly WidgetField[] = [
 ];
 
 /** The settings of the widget selected in a screen or block, as its type declares them. */
-export function WidgetProperties({ project: own, owner, widget }: { project: Project; owner: UiElement; widget: Widget }) {
+export function WidgetProperties({ project: own, owner, widget, settingsOnly = false }: { project: Project; owner: UiElement; widget: Widget; settingsOnly?: boolean }) {
   const addElement = useProjectsStore((state) => state.addElement);
   const updateElement = useProjectsStore((state) => state.updateElement);
   const projects = useProjectsStore((state) => state.projects);
@@ -170,24 +170,29 @@ export function WidgetProperties({ project: own, owner, widget }: { project: Pro
 
   return (
     <Tabs defaultValue="settings" className="min-h-full gap-0">
-      <div className="flex items-center gap-2 border-b px-3 py-2 text-sm font-semibold"><Icon className="size-4" />{def.label}</div>
-      <div className="p-2">
-        <TabsList className={`${PANEL_TABS_LIST} grid ${styled ? "grid-cols-2" : "grid-cols-1"}`}>
-          <TabsTrigger value="settings" className={PANEL_TAB}><Settings2 className="size-3.5" /> Settings</TabsTrigger>
-          {styled && <TabsTrigger value="styles" className={PANEL_TAB}><Contrast className="size-3.5" /> Styles</TabsTrigger>}
-        </TabsList>
+      <div className="flex items-center gap-2 border-b border-border px-4 py-2.5 text-xs font-semibold text-foreground">
+        <Icon className="size-3.5 text-ring" />
+        {def.label}
       </div>
-      <TabsContent value="settings" className="mt-0">
+      {!settingsOnly && (
+        <div className="p-2">
+          <TabsList className={`${PANEL_TABS_LIST} grid ${styled ? "grid-cols-2" : "grid-cols-1"}`}>
+            <TabsTrigger value="settings" className={PANEL_TAB}><Settings2 className="size-3.5" /> Settings</TabsTrigger>
+            {styled && <TabsTrigger value="styles" className={PANEL_TAB}><Contrast className="size-3.5" /> Styles</TabsTrigger>}
+          </TabsList>
+        </div>
+      )}
+      <TabsContent value="settings" className="mt-0 pb-16">
       <Row label="Name">
-        <Input aria-label="Widget name" className="h-7" value={widget.name} onChange={(event) => patch({ name: event.target.value })} />
+        <Input aria-label="Widget name" className="h-8 bg-secondary/60 px-2.5 text-xs" value={widget.name} onChange={(event) => patch({ name: event.target.value })} />
       </Row>
       <Row label="Type">
-        <span className="text-sm">{def.label}</span>
+        <span className="text-xs text-foreground">{def.label}</span>
       </Row>
       {widget.componentId && (
         <Row label="Component">
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-sm">{component ? component.name : "Gone"}</span>
+            <span className="min-w-0 flex-1 truncate text-xs text-foreground">{component ? component.name : "Gone"}</span>
             <Button
               type="button"
               variant="outline"
@@ -279,11 +284,10 @@ export function WidgetProperties({ project: own, owner, widget }: { project: Pro
       })()
         .filter((field) => !(field.manualOnly && (widget.classes !== undefined || widget.componentId)))
         .map((field) => (
-        <div key={field.key} className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-2 border-b px-3 py-1.5 text-sm">
-          <span className="pt-1 text-muted-foreground">{field.label}</span>
-          {control(field)}
-        </div>
-      ))}
+          <Row key={field.key} label={field.label} stacked>
+            {control(field)}
+          </Row>
+        ))}
       {widget.type === "container" && !component?.shadcn && props.shellRole !== "brand" && props.shellRole !== "user-menu" && props.shellRole !== "password-group" && props.shellRole !== "hero" && (
         <ContainerLayoutControls
           classes={classes}
@@ -297,33 +301,33 @@ export function WidgetProperties({ project: own, owner, widget }: { project: Pro
         />
       )}
       {widget.type === "blockInstance" && props.blockId && !chosenBlock && (
-        <p role="status" className="border-b px-3 py-2 text-xs text-muted-foreground">
+        <p role="status" className="border-b border-border/70 px-4 py-2.5 text-xs text-muted-foreground">
           This Block source is missing. Choose another source above or remove this instance from List View.
         </p>
       )}
       {chosenBlock && chosenBlock.inputs.length > 0 && (
-        <div className="grid gap-2 border-b px-3 py-2">
-          <div className="flex items-center gap-1 text-sm font-medium">
+        <div className="grid gap-2.5 border-b border-border/70 px-4 py-3">
+          <div className="flex items-center gap-1 text-xs font-semibold text-foreground">
             Inputs
             <InfoTip label="About inputs">What this use of the block is given. The block reads them and cannot change them.</InfoTip>
           </div>
           {chosenBlock.inputs.map((input) => (
-            <div key={input.id} className="grid gap-1">
-              <span className="text-xs text-muted-foreground">{input.name}</span>
+            <div key={input.id} className="grid gap-1.5">
+              <span className="text-[11px] font-medium text-muted-foreground">{input.name}</span>
               <ExpressionField label={`${input.name} input`} value={props[instanceInput(input)] ?? ""} scope={scope} onChange={(next) => setProp(instanceInput(input), next)} />
             </div>
           ))}
         </div>
       )}
       {chosenBlock && chosenBlock.events.length > 0 && (
-        <div className="grid gap-2 border-b px-3 py-2">
-          <div className="flex items-center gap-1 text-sm font-medium">
+        <div className="grid gap-2.5 border-b border-border/70 px-4 py-3">
+          <div className="flex items-center gap-1 text-xs font-semibold text-foreground">
             Events
             <InfoTip label="About events">What runs when the block tells this screen something happened. A mandatory event must have one.</InfoTip>
           </div>
           {chosenBlock.events.map((event) => (
-            <div key={event.id} className="grid gap-1">
-              <span className="text-xs text-muted-foreground">
+            <div key={event.id} className="grid gap-1.5">
+              <span className="text-[11px] font-medium text-muted-foreground">
                 {event.name}
                 {event.mandatory && " (mandatory)"}
               </span>

@@ -1,16 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, Plus, Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { saveConnection } from "@/adapters/data-api";
 import { listRuntimeStatusesApi, stopRuntimeApi, type RuntimeStatus } from "@/adapters/runtime-api";
 import { useNavigate } from "react-router-dom";
 import { BrandMark } from "@/components/BrandMark";
+import { DialogOverlaySkeleton, ProjectsGridSkeleton } from "@/components/PageSkeletons";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Project, ProjectKind } from "@/domain/project";
-import { DatabaseDialog } from "@/features/studio/shell/DatabaseDialog";
 import { useMigrationsStore } from "@/store/migrations-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { NoticeDialog } from "@/components/notice-dialog";
@@ -22,6 +22,9 @@ import { ProjectCard } from "./ProjectCard";
 // Loaded on demand: it carries the stack logos.
 const NewProjectWizard = lazy(() =>
   import("./NewProjectWizard").then((module) => ({ default: module.NewProjectWizard })),
+);
+const DatabaseDialog = lazy(() =>
+  import("@/features/studio/shell/DatabaseDialog").then((module) => ({ default: module.DatabaseDialog })),
 );
 
 type Filter = "all" | "running" | ProjectKind;
@@ -127,11 +130,11 @@ export function ProjectsPage() {
   );
 
   return (
-    <div className="flex h-screen flex-col bg-background">
+    <div className="flex h-dvh flex-col bg-background">
       <header className="sticky top-0 z-30 h-14 shrink-0 border-b border-border bg-background/85 backdrop-blur-xl">
         <div className="mx-auto flex h-full max-w-6xl items-center gap-3 px-4 sm:px-6 lg:px-8">
-          <BrandMark className="size-7 text-foreground" />
-          <span className="font-medium tracking-[-0.02em]">Masih Awam Workspace</span>
+          <BrandMark className="size-7 shrink-0 text-foreground" />
+          <span className="min-w-0 truncate font-medium tracking-[-0.02em]">Masih Awam Workspace</span>
           <div className="ml-auto flex items-center gap-2">
             <ThemeToggle />
             <UserMenu />
@@ -195,9 +198,7 @@ export function ProjectsPage() {
           </div>
 
           {status === "unknown" || status === "loading" ? (
-            <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin text-ring" /> Loading projects...
-            </div>
+            <ProjectsGridSkeleton />
           ) : status === "error" ? (
             <div role="alert" className="flex flex-col items-center gap-3 rounded-2xl border border-destructive/30 bg-destructive/5 py-16 text-center">
               <p className="text-sm text-destructive">{error ?? "Failed to load projects."}</p>
@@ -236,9 +237,8 @@ export function ProjectsPage() {
       </main>
 
       {wizardOpen && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<DialogOverlaySkeleton />}>
           <NewProjectWizard
-            databaseProjects={projects.filter((p) => p.kind === "database")}
             onClose={() => setWizardOpen(false)}
             onCreate={async (input, password) => {
               const result = await createProject(input);
@@ -288,23 +288,25 @@ export function ProjectsPage() {
         />
       )}
       {configuringDb && (
-        <DatabaseDialog
-          projectId={configuringDb.id}
-          initial={configuringDb.database}
-          onClose={() => setConfiguringDb(null)}
-          onSave={async (database) => {
-            const targetId = configuringDb.id;
-            setDatabase(targetId, database);
-            await saveProject(targetId);
-            setOpenErrors((prev) => {
-              if (!(targetId in prev)) return prev;
-              const next = { ...prev };
-              delete next[targetId];
-              return next;
-            });
-            setConfiguringDb(null);
-          }}
-        />
+        <Suspense fallback={<DialogOverlaySkeleton />}>
+          <DatabaseDialog
+            projectId={configuringDb.id}
+            initial={configuringDb.database}
+            onClose={() => setConfiguringDb(null)}
+            onSave={async (database) => {
+              const targetId = configuringDb.id;
+              setDatabase(targetId, database);
+              await saveProject(targetId);
+              setOpenErrors((prev) => {
+                if (!(targetId in prev)) return prev;
+                const next = { ...prev };
+                delete next[targetId];
+                return next;
+              });
+              setConfiguringDb(null);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

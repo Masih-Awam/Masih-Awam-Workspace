@@ -48,16 +48,16 @@ describe("LoginPage", () => {
     cleanup();
   });
 
-  it("calls check() and renders null while unchecked", () => {
+  it("calls check() and renders login skeleton while unchecked", () => {
     const check = vi.fn().mockResolvedValue(undefined);
     setAuthState({ user: null, checked: false, check, login: vi.fn() });
-    const { container } = render(
+    render(
       <MemoryRouter initialEntries={["/login"]}>
         <LoginPage />
       </MemoryRouter>,
     );
     expect(check).toHaveBeenCalledTimes(1);
-    expect(container.firstChild).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Loading sign in");
   });
 
   it("redirects to /projects when already signed in", () => {
@@ -130,10 +130,10 @@ describe("RequireAuth", () => {
     cleanup();
   });
 
-  it("calls check() and renders null while unchecked", () => {
+  it("calls check() and renders workspace skeleton while unchecked", () => {
     const check = vi.fn().mockResolvedValue(undefined);
     setAuthState({ user: null, checked: false, check, login: vi.fn() });
-    const { container } = render(
+    render(
       <MemoryRouter initialEntries={["/projects"]}>
         <Routes>
           <Route element={<RequireAuth />}>
@@ -143,7 +143,7 @@ describe("RequireAuth", () => {
       </MemoryRouter>,
     );
     expect(check).toHaveBeenCalledTimes(1);
-    expect(container.firstChild).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Loading workspace");
   });
 
   it("redirects to /login when checked and signed out", () => {
@@ -161,7 +161,7 @@ describe("RequireAuth", () => {
     expect(screen.getByText("Login View")).toBeTruthy();
   });
 
-  it("renders Outlet and AssistantLauncher when signed in", () => {
+  it("renders Outlet and AssistantLauncher when signed in", async () => {
     setAuthState({
       user: { id: "u1", email: "a@b.c" },
       checked: true,
@@ -178,6 +178,6 @@ describe("RequireAuth", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText("Protected")).toBeTruthy();
-    expect(screen.getByTestId("assistant-launcher")).toBeTruthy();
+    expect(await screen.findByTestId("assistant-launcher")).toBeTruthy();
   });
 });

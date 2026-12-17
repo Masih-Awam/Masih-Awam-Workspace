@@ -1,37 +1,47 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, ArrowLeft, Database, Loader2, RotateCw } from "lucide-react";
-import { usePanelRef } from "react-resizable-panels";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { AlertCircle, ArrowLeft, Database, RotateCw } from "lucide-react";
 import { Link, Navigate, useParams } from "react-router-dom";
+import { DialogOverlaySkeleton, StudioShellSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
-import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { connectionSummary } from "@/domain/database";
 import { simulatePublish } from "@/domain/publish";
 import { databaseConnectionKey, databaseSchemaSignature, projectPublishSignature, resolvePublishButtonState } from "@/domain/publish-state";
 import { techLabel } from "@/domain/project";
 import { syncBackendServiceEnvs } from "@/domain/service-env";
-import { getRuntimeStatusApi, listRuntimeStatusesApi } from "@/adapters/runtime-api";
-import { hasToolbox, tabsFor } from "@/domain/tree";
+import { getRuntimeStatusApi, listRuntimeStatusesApi, runAppApi } from "@/adapters/runtime-api";
+import { tabsFor } from "@/domain/tree";
 import { validateProject } from "@/domain/validate";
 import { isUiElement } from "@/domain/model";
 import { useLayout } from "@/lib/use-layout";
 import { useMigrationsStore } from "@/store/migrations-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
-import { CollapsedRail } from "./shell/CollapsedRail";
-import { useCollapsiblePanel } from "./shell/use-collapsible-panel";
-import { BottomPanel } from "./shell/BottomPanel";
-import { DatabaseDialog } from "./shell/DatabaseDialog";
-import { EditorArea } from "./shell/EditorArea";
-import { SideTreePanel } from "./shell/SideTreePanel";
-import { PropertiesPanel } from "./shell/PropertiesPanel";
-import { runAppApi } from "@/adapters/runtime-api";
-import { PublishDialog } from "./shell/PublishDialog";
 import type { ExternalPublishState } from "./shell/CodegenPublishPanel";
 import { RunInputsDialog } from "./shell/RunInputsDialog";
-import { Toolbox } from "./shell/Toolbox";
-import { TopBar } from "./shell/TopBar";
-import { StudioMobile } from "./StudioMobile";
+
+const DatabaseDialog = lazy(() =>
+  import("./shell/DatabaseDialog").then((module) => ({ default: module.DatabaseDialog })),
+);
+const PublishDialog = lazy(() =>
+  import("./shell/PublishDialog").then((module) => ({ default: module.PublishDialog })),
+);
+
+const StudioMobile = lazy(() =>
+  import("./StudioMobile").then((module) => ({ default: module.StudioMobile })),
+);
+const InterfaceDesignerShell = lazy(() =>
+  import("./editors/ui/designer/InterfaceDesignerShell").then((module) => ({ default: module.InterfaceDesignerShell })),
+);
+const LogicStudioShell = lazy(() =>
+  import("./frontend/LogicStudioShell").then((module) => ({ default: module.LogicStudioShell })),
+);
+const DataStudioShell = lazy(() =>
+  import("./frontend/DataStudioShell").then((module) => ({ default: module.DataStudioShell })),
+);
+const WorkspaceStudioShell = lazy(() =>
+  import("./workspace/WorkspaceStudioShell").then((module) => ({ default: module.WorkspaceStudioShell })),
+);
 
 /** Loads the Google Fonts a project's screens use, while it is open, so the canvas draws them as they will look. */
 function useProjectFonts(urls: readonly string[] | undefined) {
@@ -82,6 +92,7 @@ export function StudioPage() {
   const project = projects.find((p) => p.id === projectId);
   useProjectFonts(project?.fontStylesheets);
   const enter = useStudioStore((state) => state.enter);
+  const tab = useStudioStore((state) => state.tab);
   const activeId = useStudioStore((state) => state.activeId);
   const showBottom = useStudioStore((state) => state.showBottom);
   const setViewport = useStudioStore((state) => state.setViewport);
@@ -98,15 +109,6 @@ export function StudioPage() {
     setPublishProjectId(projectId);
     setExternalPublish(null);
   }
-  // On a tablet the side panels get what they need to show their tabs; the toolbox is collapsed on arrival.
-  const sizes = layout === "tablet" ? { toolbox: "5%", editor: "53%", side: "42%" } : { toolbox: "18%", editor: "50%", side: "32%" };
-  const toolbox = useCollapsiblePanel(sizes.toolbox === "5%" ? "18%" : sizes.toolbox);
-  const autoCollapsedToolbox = useRef(false);
-  const side = useCollapsiblePanel(sizes.side);
-  const properties = useCollapsiblePanel("45%");
-  const bottom = usePanelRef();
-  const bottomOpen = useStudioStore((state) => state.bottomOpen);
-  const setBottomOpen = useStudioStore((state) => state.setBottomOpen);
   const diagramNodeSizes = useStudioStore((state) => state.diagramNodeSizes);
   const canvasGridSize = useStudioStore((state) => state.canvasGridSize);
   const publishCheck = useMigrationsStore((state) => state.publishCheck);
@@ -166,44 +168,10 @@ export function StudioPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, project?.id, connectionKey, checkPublishStatus]);
 
-  useEffect(() => {
-    if (!ready || layout === "mobile") return;
-    const panel = toolbox.ref.current;
-    if (!panel) return;
-    if (!hasToolbox(activeElement)) {
-      if (!panel.isCollapsed()) {
-        autoCollapsedToolbox.current = true;
-        panel.collapse();
-      }
-    } else if (autoCollapsedToolbox.current && layout !== "tablet") {
-      autoCollapsedToolbox.current = false;
-      panel.expand();
-    }
-  }, [ready, activeElement, project?.kind, layout, toolbox.ref]);
-
   // A phone shows a Screen or Block at phone width.
   useEffect(() => {
     if (editingUi && layout === "mobile") setViewport("mobile");
   }, [editingUi, activeId, layout, setViewport]);
-
-  // The store says whether the bottom panel should be open (Publish opens it); keep the panel in step.
-  useEffect(() => {
-    const panel = bottom.current;
-    if (!panel || panel.isCollapsed() === !bottomOpen) return;
-    if (bottomOpen) panel.expand();
-    else panel.collapse();
-  }, [bottom, bottomOpen]);
-
-  // On a tablet the side panels start as slim rails so the editor keeps the width.
-  useEffect(() => {
-    if (layout !== "tablet") return;
-    // The panels register with the group a moment after mount, so wait for that.
-    const timer = setTimeout(() => {
-      toolbox.ref.current?.collapse();
-      properties.ref.current?.collapse();
-    }, 100);
-    return () => clearTimeout(timer);
-  }, [layout, toolbox.ref, properties.ref]);
 
   const issues = useMemo(
     () => (project ? validateProject(project, projects, diagramNodeSizes, canvasGridSize) : []),
@@ -248,11 +216,7 @@ export function StudioPage() {
 
   if (!project) {
     if (projectsStatus === "unknown" || projectsStatus === "loading") {
-      return (
-        <div className="flex h-dvh items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" /> Loading project...
-        </div>
-      );
+      return <StudioShellSkeleton label="Loading project..." />;
     }
     if (projectsStatus === "error") {
       return (
@@ -271,23 +235,12 @@ export function StudioPage() {
     }
     return <Navigate to="/projects" replace />;
   }
-  if (!ready) return null;
+  if (!ready) return <StudioShellSkeleton label="Loading studio..." />;
 
   if (project.database) {
     const dbCheck = publishCheck.projectId === project.id ? publishCheck : null;
     if (!dbCheck || dbCheck.status === "idle" || dbCheck.status === "checking") {
-      return (
-        <div className="flex h-dvh flex-col items-center justify-center gap-3 px-4 text-center">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" /> Connecting to database...
-          </div>
-          <Button variant="ghost" size="sm" asChild>
-            <Link to="/projects">
-              <ArrowLeft className="size-4" /> Back to projects
-            </Link>
-          </Button>
-        </div>
-      );
+      return <StudioShellSkeleton label="Connecting to database..." />;
     }
     if (dbCheck.status === "error") {
       return (
@@ -331,20 +284,22 @@ export function StudioPage() {
             </div>
           </div>
           {editingDb && (
-            <DatabaseDialog
-              projectId={project.id}
-              initial={project.database}
-              onClose={() => setEditingDb(false)}
-              onSave={async (database) => {
-                setDatabase(project.id, database);
-                await saveProject(project.id);
-                setEditingDb(false);
-                const updated = useProjectsStore.getState().projects.find((p) => p.id === project.id);
-                if (updated) {
-                  void checkPublishStatus(updated, useProjectsStore.getState().pending[project.id]);
-                }
-              }}
-            />
+            <Suspense fallback={<DialogOverlaySkeleton />}>
+              <DatabaseDialog
+                projectId={project.id}
+                initial={project.database}
+                onClose={() => setEditingDb(false)}
+                onSave={async (database) => {
+                  setDatabase(project.id, database);
+                  await saveProject(project.id);
+                  setEditingDb(false);
+                  const updated = useProjectsStore.getState().projects.find((p) => p.id === project.id);
+                  if (updated) {
+                    void checkPublishStatus(updated, useProjectsStore.getState().pending[project.id]);
+                  }
+                }}
+              />
+            </Suspense>
           )}
         </>
       );
@@ -424,137 +379,71 @@ export function StudioPage() {
     setPublishOpen(true);
   };
 
-  const active = project.elements.find((element) => element.id === activeId) ?? null;
-
   const publishDialog = publishOpen ? (
-    <PublishDialog
-      project={project}
-      onClose={() => setPublishOpen(false)}
-      onPublished={(steps, ok) => {
-        setPublishLog(steps);
-        showBottom(ok ? "migrations" : "publish");
-      }}
-    />
+    <Suspense fallback={<DialogOverlaySkeleton />}>
+      <PublishDialog
+        project={project}
+        onClose={() => setPublishOpen(false)}
+        onPublished={(steps, ok) => {
+          setPublishLog(steps);
+          showBottom(ok ? "migrations" : "publish");
+        }}
+      />
+    </Suspense>
   ) : null;
 
   if (layout === "mobile") {
     return (
       <TooltipProvider>
-        <StudioMobile
-          project={project}
-          issues={issues}
-          publishLog={publishLog}
-          codegenTrigger={codegenTrigger}
-          externalPublish={externalPublish}
-          publishState={publishState}
-          onPublish={publish}
-        />
+        <Suspense fallback={<StudioShellSkeleton />}>
+          <StudioMobile
+            project={project}
+            issues={issues}
+            publishLog={publishLog}
+            codegenTrigger={codegenTrigger}
+            externalPublish={externalPublish}
+            publishState={publishState}
+            onPublish={publish}
+          />
+        </Suspense>
         {publishDialog}
         <RunInputsDialog />
       </TooltipProvider>
     );
   }
 
+  const activeTab = tab ?? tabsFor(project.kind)[0];
+  const sharedProps = {
+    project,
+    issues,
+    publishLog,
+    codegenTrigger,
+    externalPublish,
+    publishState,
+    onPublish: publish,
+    onMigrateDb: project.database ? () => setPublishOpen(true) : undefined,
+  };
+
   return (
     <TooltipProvider>
-      <div className="flex h-dvh flex-col">
-        <TopBar project={project} publishState={publishState} onPublish={publish} />
-        <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1">
-          <ResizablePanel defaultSize="78%" minSize="30%">
-            <ResizablePanelGroup orientation="horizontal">
-              <ResizablePanel
-                panelRef={toolbox.ref}
-                onResize={toolbox.onResize}
-                collapsible
-                collapsedSize="36px"
-                defaultSize={sizes.toolbox}
-                minSize="150px"
-              >
-                {toolbox.collapsed ? (
-                  <CollapsedRail
-                    label="Toolbox"
-                    edge="left"
-                    onExpand={() => {
-                      autoCollapsedToolbox.current = false;
-                      toolbox.expand();
-                    }}
-                  />
-                ) : (
-                  <Toolbox
-                    project={project}
-                    active={active}
-                    onCollapse={() => {
-                      autoCollapsedToolbox.current = false;
-                      toolbox.collapse();
-                    }}
-                  />
-                )}
-              </ResizablePanel>
-              <ResizableHandle />
-              <ResizablePanel defaultSize={sizes.editor} minSize="25%">
-                <EditorArea project={project} />
-              </ResizablePanel>
-              <ResizableHandle />
-              <ResizablePanel
-                panelRef={side.ref}
-                onResize={side.onResize}
-                collapsible
-                collapsedSize="36px"
-                defaultSize={sizes.side}
-                minSize="240px"
-              >
-                {side.collapsed ? (
-                  <CollapsedRail label="Elements" edge="right" onExpand={side.expand} />
-                ) : (
-                  <ResizablePanelGroup orientation="vertical">
-                    <ResizablePanel defaultSize="55%" minSize="25%">
-                      <SideTreePanel project={project} issues={issues} onCollapse={side.collapse} />
-                    </ResizablePanel>
-                    <ResizableHandle />
-                    <ResizablePanel
-                      panelRef={properties.ref}
-                      onResize={properties.onResize}
-                      collapsible
-                      collapsedSize="36px"
-                      defaultSize="45%"
-                      minSize="120px"
-                    >
-                      {properties.collapsed ? (
-                        <CollapsedRail label="Properties" edge="bottom" onExpand={properties.expand} />
-                      ) : (
-                        <PropertiesPanel project={project} onCollapse={properties.collapse} />
-                      )}
-                    </ResizablePanel>
-                  </ResizablePanelGroup>
-                )}
-              </ResizablePanel>
-            </ResizablePanelGroup>
-          </ResizablePanel>
-          <ResizableHandle />
-          <ResizablePanel
-            panelRef={bottom}
-            onResize={() => setBottomOpen(!bottom.current?.isCollapsed())}
-            collapsible
-            collapsedSize="37px"
-            defaultSize="22%"
-            minSize="120px"
-          >
-            <BottomPanel
-              project={project}
-              issues={issues}
-              publishLog={publishLog}
-              codegenTrigger={codegenTrigger}
-              externalPublish={externalPublish}
-              onRetryAppPublish={publish}
-              onMigrateDb={project.database ? () => setPublishOpen(true) : undefined}
-              onGenerateCode={() => {
-                showBottom("publish");
-                setCodegenTrigger((n) => n + 1);
-              }}
-            />
-          </ResizablePanel>
-        </ResizablePanelGroup>
-      </div>
+      <Suspense fallback={<StudioShellSkeleton />}>
+        {activeTab === "interface" ? (
+          <InterfaceDesignerShell {...sharedProps} />
+        ) : project.kind === "frontend" && activeTab === "logic" ? (
+          <LogicStudioShell {...sharedProps} />
+        ) : project.kind === "frontend" && activeTab === "data" ? (
+          <DataStudioShell {...sharedProps} />
+        ) : (
+          <WorkspaceStudioShell
+            {...sharedProps}
+            tab={activeTab}
+            onGenerateCode={() => {
+              showBottom("publish");
+              setCodegenTrigger((n) => n + 1);
+            }}
+          />
+        )}
+      </Suspense>
       {publishDialog}
       <RunInputsDialog />
     </TooltipProvider>

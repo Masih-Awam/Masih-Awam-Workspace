@@ -45,7 +45,7 @@ export function StructureEditor({ project, element }: { project: Project; elemen
       ) : (
         <ul className="grid gap-2">
           {element.attributes.map((field) => (
-            <li key={field.id} className="grid gap-2 rounded-md border p-2 @xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] @xl:items-center">
+            <li key={field.id} className="grid gap-2 rounded-lg border border-border bg-card p-2.5 transition-colors hover:border-ring/40 @xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] @xl:items-center">
               <Input
                 aria-label="Field name"
                 className="h-8 w-full min-w-0"

@@ -10,12 +10,14 @@ import {
   validateNewPassword,
 } from "@/domain/auth";
 import { BrandMark } from "@/components/BrandMark";
+import { LoginPageSkeleton } from "@/components/PageSkeletons";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuthStore } from "@/store/auth-store";
+import { LoginShowcaseCarousel } from "./LoginShowcaseCarousel";
 
 type AuthStep = "signin" | "email" | "setup";
 
@@ -108,7 +110,7 @@ export function LoginPage() {
   }, [checked, signedIn]);
 
   if (signedIn) return <Navigate to="/projects" replace />;
-  if (!checked || !statusLoaded) return null;
+  if (!checked || !statusLoaded) return <LoginPageSkeleton />;
 
   const returnToEmailStep = () => {
     setStep("email");
@@ -192,30 +194,7 @@ export function LoginPage() {
 
   return (
     <div className="grid min-h-dvh bg-background lg:grid-cols-12">
-      <div className="relative hidden flex-col justify-between overflow-hidden border-r border-border bg-[#020202] p-10 text-white lg:col-span-6 lg:flex">
-        <img
-          src="/assets/auth-studio-horizon.jpg"
-          alt=""
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 size-full object-cover opacity-85"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#020202] via-[#020202]/45 to-[#020202]/70"
-        />
-        <div className="relative z-10 flex items-center gap-3">
-          <BrandMark className="size-8 text-white" />
-          <span className="font-medium tracking-[-0.02em]">Masih Awam Workspace</span>
-        </div>
-        <div className="relative z-10 max-w-md space-y-3">
-          <h2 className="text-4xl font-medium leading-[1.06] tracking-[-0.035em] text-white">
-            Turn ideas into real software.
-          </h2>
-          <p className="text-sm leading-relaxed text-[#A6B4AE]">
-            One local-first workspace for screens, rules, and shared data you own.
-          </p>
-        </div>
-      </div>
+      <LoginShowcaseCarousel />
 
       <div className="relative flex items-center justify-center p-6 lg:col-span-6">
         <div className="absolute top-4 right-4">

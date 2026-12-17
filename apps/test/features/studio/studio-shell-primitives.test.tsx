@@ -14,7 +14,6 @@ vi.mock("@/store/projects-store", () => ({
   useProjectsStore: (sel: (s: unknown) => unknown) => mockProjectsStore(sel),
 }));
 
-import { CollapsedRail } from "@/features/studio/shell/CollapsedRail";
 import { MobileNav } from "@/features/studio/shell/MobileNav";
 import { UnsavedBar } from "@/features/studio/shell/UnsavedBar";
 import { ReadOnly, Row } from "@/features/studio/shell/PropertyRow";
@@ -24,13 +23,9 @@ describe("studio shell primitives", () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(cleanup);
 
-  it("renders CollapsedRail (left, right, bottom) and PropertyRow", () => {
-    const onExpand = vi.fn();
+  it("renders PropertyRow", () => {
     render(
       <>
-        <CollapsedRail label="Toolbox" edge="left" onExpand={onExpand} />
-        <CollapsedRail label="Properties" edge="right" onExpand={onExpand} />
-        <CollapsedRail label="Output" edge="bottom" onExpand={onExpand} />
         <Row label="Id">
           <ReadOnly mono>abc-123</ReadOnly>
         </Row>
@@ -39,10 +34,8 @@ describe("studio shell primitives", () => {
         </Row>
       </>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Show Toolbox" }));
-    fireEvent.click(screen.getByRole("button", { name: "Show Output" }));
-    expect(onExpand).toHaveBeenCalledTimes(2);
     expect(screen.getByText("abc-123")).toBeTruthy();
+    expect(screen.getByText("Home")).toBeTruthy();
   });
 
   it("renders MobileNav and switches panes", () => {

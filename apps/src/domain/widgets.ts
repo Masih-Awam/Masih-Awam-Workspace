@@ -67,7 +67,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: { layout: "column" },
     classes: "flex flex-col gap-3",
     legacyClasses: (props) => `min-w-0 flex ${props.layout === "row" ? "flex-row flex-wrap items-start" : "flex-col"}`,
-    styleSupports: ["padding", "margin", "gap", "width", "maxWidth", "layout", "columns", "wrap", "alignItems", "justifyContent", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
+    styleSupports: ["padding", "margin", "gap", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "layout", "columns", "wrap", "alignItems", "justifyContent", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   folder: {
     type: "folder",
@@ -90,7 +90,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: {},
     classes: "grid gap-3 rounded-lg border border-gray-200 p-3",
     legacyClasses: () => "grid",
-    styleSupports: ["padding", "margin", "gap", "width", "maxWidth", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
+    styleSupports: ["padding", "margin", "gap", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   text: {
     type: "text",
@@ -105,7 +105,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: { text: '"Text"', style: "body" },
     classes: "text-base",
     legacyClasses: (props) => TEXT_LOOK[props.style] ?? TEXT_LOOK.body,
-    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign"],
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign"],
   },
   expression: {
     type: "expression",
@@ -120,7 +120,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: { style: "body" },
     classes: "text-base",
     legacyClasses: (props) => TEXT_LOOK[props.style] ?? TEXT_LOOK.body,
-    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign"],
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign"],
   },
   image: {
     type: "image",
@@ -136,7 +136,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: {},
     classes: "max-w-full rounded-md",
     legacyClasses: () => "max-h-full max-w-full",
-    styleSupports: ["padding", "margin", "width", "maxWidth", "maxHeight", "borderColor", "borderWidth", "borderStyle", "borderRadius", "objectFit", "aspectRatio"],
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "borderColor", "borderWidth", "borderStyle", "borderRadius", "objectFit", "aspectRatio"],
   },
   icon: {
     type: "icon",
@@ -166,7 +166,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: { open: "False", title: "" },
     classes: "relative w-full max-w-lg rounded-xl border border-border bg-background p-6 text-foreground shadow-xl",
     legacyClasses: () => "relative w-full max-w-lg rounded-xl border border-border bg-background p-6 shadow-xl",
-    styleSupports: ["padding", "margin", "gap", "width", "maxWidth", "maxHeight", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
+    styleSupports: ["padding", "margin", "gap", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   button: {
     type: "button",
@@ -186,7 +186,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: { label: '"Button"', variant: "primary" },
     classes: "inline-flex items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700",
     legacyClasses: (props) => `inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap ${props.variant === "outline" ? "border border-border bg-background shadow-xs hover:bg-accent" : "bg-primary text-primary-foreground hover:bg-primary/90"}`,
-    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   link: {
     type: "link",
@@ -197,7 +197,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: { label: '"Link"' },
     classes: "text-sm text-blue-600 underline underline-offset-4 hover:text-blue-700",
     legacyClasses: () => "text-sm text-primary underline underline-offset-4",
-    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   input: {
     type: "input",
@@ -220,7 +220,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: { label: '"Label"', inputType: "text", required: "false" },
     classes: "h-9 w-full rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-900 placeholder:text-gray-400",
     legacyClasses: () => "h-8 w-full rounded-md border border-input bg-transparent px-3 text-sm",
-    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   list: {
     type: "list",
@@ -232,7 +232,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: { emptyText: '"Nothing to show."' },
     classes: "grid gap-2",
     legacyClasses: () => "grid",
-    styleSupports: ["margin", "width", "maxWidth"],
+    styleSupports: ["margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow"],
   },
   if: {
     type: "if",
@@ -243,7 +243,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: {},
     classes: "",
     legacyClasses: () => "",
-    styleSupports: ["margin", "width", "maxWidth"],
+    styleSupports: ["margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow"],
   },
   blockInstance: {
     type: "blockInstance",

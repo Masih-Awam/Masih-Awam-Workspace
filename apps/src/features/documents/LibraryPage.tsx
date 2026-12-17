@@ -3,6 +3,7 @@ import { ArrowLeft, Download, FileText, Loader2, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { deleteDocument, getDocument, listDocuments } from "@/adapters/documents-api";
 import { BrandMark } from "@/components/BrandMark";
+import { LibraryListSkeleton } from "@/components/PageSkeletons";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -71,11 +72,11 @@ export function LibraryPage() {
   };
 
   return (
-    <div className="flex h-screen flex-col bg-background">
+    <div className="flex h-dvh flex-col bg-background">
       <header className="sticky top-0 z-30 h-14 shrink-0 border-b border-border bg-background/85 backdrop-blur-xl">
         <div className="mx-auto flex h-full max-w-6xl items-center gap-3 px-4 sm:px-6 lg:px-8">
-          <BrandMark className="size-7 text-foreground" />
-          <span className="font-medium tracking-[-0.02em]">Masih Awam Workspace</span>
+          <BrandMark className="size-7 shrink-0 text-foreground" />
+          <span className="min-w-0 truncate font-medium tracking-[-0.02em]">Masih Awam Workspace</span>
           <div className="ml-auto flex items-center gap-2">
             <ThemeToggle />
             <UserMenu />
@@ -94,7 +95,7 @@ export function LibraryPage() {
           </p>
 
           <div className="mb-4 flex flex-wrap items-center gap-3">
-            <div role="group" aria-label="Kind" className="inline-flex rounded-md border p-0.5">
+            <div role="group" aria-label="Kind" className="inline-flex flex-wrap rounded-md border p-0.5">
               {KINDS.map((k) => (
                 <Button key={k.id} size="sm" variant={kind === k.id ? "secondary" : "ghost"} aria-pressed={kind === k.id} onClick={() => setKind(k.id)}>
                   {k.label}
@@ -126,9 +127,7 @@ export function LibraryPage() {
           )}
 
           {loaded === null ? (
-            <p className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> Reading your library…
-            </p>
+            <LibraryListSkeleton />
           ) : "error" in loaded ? (
             <div role="alert" className="grid gap-2 text-sm">
               <p className="text-destructive">{loaded.error}</p>

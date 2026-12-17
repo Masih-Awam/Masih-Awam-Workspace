@@ -19,7 +19,7 @@ export function OwnedActions({ project, owner }: { project: Project; owner: UiEl
   const actions = actionsOf(project.elements, owner.id);
   const noun = owner.kind === "screen" ? "Screen Action" : "Block Action";
   return (
-    <ul className="ml-9 border-l pl-1" aria-label={`${noun}s of ${owner.name}`}>
+    <ul className="mt-0.5 ml-8 grid gap-0.5 border-l border-border/70 pl-2" aria-label={`${noun}s of ${owner.name}`}>
       {actions.map((action) => (
         <li key={action.id}>
           <ContextMenu>
@@ -29,12 +29,12 @@ export function OwnedActions({ project, owner }: { project: Project; owner: UiEl
                 title={noun}
                 onClick={() => openElement(action.id)}
                 className={cn(
-                  "flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
-                  activeId === action.id && "bg-accent",
+                  "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+                  activeId === action.id && "bg-accent font-medium text-foreground",
                 )}
               >
                 <MousePointerClick className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 break-words">{action.name}</span>
+                <span className="min-w-0 flex-1 truncate">{action.name}</span>
               </button>
             </ContextMenuTrigger>
             <ContextMenuContent>

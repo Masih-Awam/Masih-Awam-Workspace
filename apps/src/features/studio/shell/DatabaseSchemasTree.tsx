@@ -185,14 +185,15 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
-          className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
         >
-          <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")} />
-          <span className="min-w-0 break-words">Schemas</span>
+          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />
+          <span className="min-w-0 flex-1 truncate">Schemas</span>
         </button>
         <Button
           variant="ghost"
           size="icon-xs"
+          className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
           aria-label="Refresh schemas from database"
           title="Refresh schemas from database"
           disabled={syncing}
@@ -203,6 +204,7 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
         <Button
           variant="ghost"
           size="icon-xs"
+          className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
           aria-label="Add Schema"
           title="Add Schema"
           onClick={() => {
@@ -211,7 +213,7 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
             setSchemaError(null);
           }}
         >
-          <Plus className="size-4" />
+          <Plus className="size-3.5" />
         </Button>
       </div>
 
@@ -254,7 +256,7 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
       )}
 
       {expanded && (
-        <ul className="ml-3 border-l pl-1">
+        <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
           {schemas.map((schemaName) => {
             const isOpen = expandedSchemas.has(schemaName);
             const schemaTables = entities.filter((e) => entitySchema(e, project) === schemaName);
@@ -267,7 +269,7 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
                     <InlineNameInput
                       value={schemaName}
                       label={`Rename schema ${schemaName}`}
-                      className="h-6 px-1.5 text-sm"
+                      className="h-7 px-2 text-xs"
                       onCommit={(next) => {
                         const err = renameSchema(project.id, schemaName, next);
                         if (err) {
@@ -288,9 +290,9 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
                           type="button"
                           aria-expanded={isOpen}
                           onClick={() => toggleSchema(schemaName)}
-                          className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
                         >
-                          <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-90")} />
+                          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-90")} />
                           <Layers className="size-3.5 shrink-0 text-muted-foreground" />
                           <span className="min-w-0 flex-1 truncate">{schemaName}</span>
                           <span className="text-[11px] text-muted-foreground">{schemaTables.length}</span>
@@ -324,7 +326,12 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
 
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon-xs" aria-label={`Add table to ${schemaName}`}>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+                          aria-label={`Add table to ${schemaName}`}
+                        >
                           <Plus className="size-3.5" />
                         </Button>
                       </DropdownMenuTrigger>
@@ -342,7 +349,12 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
 
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon-xs" aria-label={`Actions for schema ${schemaName}`}>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+                          aria-label={`Actions for schema ${schemaName}`}
+                        >
                           <MoreHorizontal className="size-3.5" />
                         </Button>
                       </DropdownMenuTrigger>
@@ -371,9 +383,9 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
                 )}
 
                 {isOpen && (
-                  <ul className="ml-3 border-l pl-1">
+                  <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
                     {schemaTables.length === 0 ? (
-                      <li className="px-2 py-1 text-xs text-muted-foreground">No tables yet.</li>
+                      <li className="px-2 py-1.5 text-[11px] text-muted-foreground">No tables yet.</li>
                     ) : (
                       schemaTables.map((entity) => (
                         <li key={entity.id}>
@@ -383,7 +395,7 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
                               <InlineNameInput
                                 value={entity.name}
                                 label={`Rename ${entity.name}`}
-                                className="h-6 px-1.5 text-sm"
+                                className="h-7 px-2 text-xs"
                                 onCommit={(name) => {
                                   renameElement(project.id, entity.id, name);
                                   setRenamingId(null);
@@ -399,12 +411,12 @@ export function DatabaseSchemasTree({ project, errorIds }: Props) {
                                   onClick={() => (tapOpens ? openElement(entity.id) : select(entity.id))}
                                   onDoubleClick={() => openElement(entity.id)}
                                   className={cn(
-                                    "flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
-                                    selectedId === entity.id && "bg-accent font-medium",
+                                    "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+                                    selectedId === entity.id && "bg-accent font-medium text-foreground",
                                   )}
                                 >
                                   <ElementIcon element={entity} className="size-3.5 shrink-0 text-muted-foreground" />
-                                  <span className="min-w-0 flex-1 break-words">{entity.name}</span>
+                                  <span className="min-w-0 flex-1 truncate">{entity.name}</span>
                                   {errorIds.has(entity.id) && (
                                     <span aria-label="Has errors" className="size-2 shrink-0 rounded-full bg-destructive" />
                                   )}

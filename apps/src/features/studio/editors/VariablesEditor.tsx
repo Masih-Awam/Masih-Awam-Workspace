@@ -28,7 +28,21 @@ import { DefaultValueInput } from "./DefaultValueInput";
  * editor, so they look and behave the same. A variable is defined once here and used by id, so changing its
  * name or value changes it everywhere it is used.
  */
-export function VariablesEditor({ project, kind }: { project: Project; kind: VariableKind }) {
+export function VariablesEditor({
+  project,
+  kind,
+  searchQuery = "",
+  selectedId,
+  onSelect,
+  hideHeader = false,
+}: {
+  project: Project;
+  kind: VariableKind;
+  searchQuery?: string;
+  selectedId?: string | null;
+  onSelect?: (id: string) => void;
+  hideHeader?: boolean;
+}) {
   const addElement = useProjectsStore((state) => state.addElement);
   const renameElement = useProjectsStore((state) => state.renameElement);
   const updateElement = useProjectsStore((state) => state.updateElement);
@@ -83,7 +97,11 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
   }, [connectedBackends.length]);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const structures = structuresFor(project, projects).filter((entry) => entry.layer === "logic").map(({ id, name }) => ({ id, name }));
-  const variables = project.elements.filter((entry): entry is VariableElement => entry.kind === kind);
+  const allVariables = project.elements.filter((entry): entry is VariableElement => entry.kind === kind);
+  const q = searchQuery.trim().toLowerCase();
+  const variables = q
+    ? allVariables.filter((v) => v.name.toLowerCase().includes(q) || v.value.toLowerCase().includes(q))
+    : allVariables;
   const update = (variable: VariableElement, patch: Partial<VariableElement>) =>
     updateElement<VariableElement>(project.id, variable.id, (current) => ({
       ...current,
@@ -104,28 +122,30 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
 
   return (
     <div className="@container h-full overflow-auto p-4">
-      <div className="mb-4 flex items-center gap-2">
-        <h1 className="text-base font-semibold">{title}</h1>
-        {storageHint && (
-          <Badge variant="outline" className="font-mono text-[10px] font-normal text-muted-foreground">
-            {storageHint}
-          </Badge>
-        )}
-        <Button
-          className="ml-auto"
-          size="sm"
-          onClick={() => {
-            const variable = addElement(project.id, kind);
-            if (variable) {
-              requestAnimationFrame(() => {
-                document.getElementById(`variable-name-${variable.id}`)?.focus();
-              });
-            }
-          }}
-        >
-          <Plus className="size-4" /> Add variable
-        </Button>
-      </div>
+      {!hideHeader && (
+        <div className="mb-4 flex items-center gap-2">
+          <h1 className="text-base font-semibold">{title}</h1>
+          {storageHint && (
+            <Badge variant="outline" className="font-mono text-[10px] font-normal text-muted-foreground">
+              {storageHint}
+            </Badge>
+          )}
+          <Button
+            className="ml-auto"
+            size="sm"
+            onClick={() => {
+              const variable = addElement(project.id, kind);
+              if (variable) {
+                requestAnimationFrame(() => {
+                  document.getElementById(`variable-name-${variable.id}`)?.focus();
+                });
+              }
+            }}
+          >
+            <Plus className="size-4" /> Add variable
+          </Button>
+        </div>
+      )}
       {connectedBackends.length > 0 && (
         <div className="mb-4 divide-y divide-border/60 overflow-hidden rounded-md border border-border/80">
           <div className="flex h-8 items-center justify-between bg-muted/25 px-3">
@@ -180,12 +200,14 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
               <section
                 key={variable.id}
                 id={`variable-${variable.id}`}
+                onClick={() => onSelect?.(variable.id)}
+                onFocus={() => onSelect?.(variable.id)}
                 className={cn(
                   structured
                     ? "@2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto] @2xl:items-end"
                     : "@3xl:grid-cols-[minmax(0,1fr)_minmax(0,10rem)_minmax(0,8.5rem)_minmax(0,1.2fr)_auto] @3xl:items-end",
-                  "grid gap-3 rounded-md border p-3 transition-shadow",
-                  focusedId === variable.id && "ring-2 ring-primary",
+                  "grid gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:border-ring/40",
+                  (focusedId === variable.id || selectedId === variable.id) && "border-ring/70 ring-1 ring-ring/50",
                 )}
               >
                 <div className="grid min-w-0 gap-1.5">

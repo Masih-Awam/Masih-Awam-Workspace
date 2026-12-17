@@ -122,7 +122,7 @@ export function TestTreePanel({
           <InlineNameInput
             value={suite.name}
             label={`Rename ${suite.name}`}
-            className="h-6 px-1.5 text-sm"
+            className="h-7 px-2 text-xs"
             onCommit={(name) => {
               renameElement(project.id, suite.id, name);
               setRenamingId(null);
@@ -187,7 +187,7 @@ export function TestTreePanel({
     const targetSuites = suites.filter((s) => s.targetId === target.id);
     if (targetSuites.length === 0) {
       return (
-        <li key={target.id} className="group flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent/50">
+        <li key={target.id} className="group flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent/50">
           <span className="min-w-0 flex-1 truncate">{target.name}</span>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -217,13 +217,13 @@ export function TestTreePanel({
                 aria-label={`Add test suite for ${target.name}`}
                 onClick={() => handleCreateSuite(target.id)}
               >
-                <Plus className="size-3" />
+                <Plus className="size-3.5" />
               </Button>
             </TooltipTrigger>
             <TooltipContent>Add test suite</TooltipContent>
           </Tooltip>
         </div>
-        <ul className="ml-2 border-l pl-1">
+        <ul className="mt-0.5 ml-2 grid gap-0.5 border-l border-border/70 pl-2">
           {targetSuites.map((suite) => renderSuiteRow(suite))}
         </ul>
       </li>
@@ -263,7 +263,7 @@ export function TestTreePanel({
                     type="button"
                     aria-expanded={folderExpanded}
                     onClick={() => toggle(`f:${folder.id}`)}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
                   >
                     {folderExpanded ? (
                       <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
@@ -285,7 +285,7 @@ export function TestTreePanel({
                   )}
                 </div>
                 {folderExpanded && (
-                  <ul className="ml-3 border-l pl-1">
+                  <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
                     {renderFolder(folder.id)}
                   </ul>
                 )}
@@ -304,9 +304,9 @@ export function TestTreePanel({
             type="button"
             aria-expanded={isExpanded}
             onClick={() => toggle(sectionKey)}
-            className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
           >
-            <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", isExpanded && "rotate-90")} />
+            <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", isExpanded && "rotate-90")} />
             <span className="truncate">{title}</span>
           </button>
           {sectionSuites.length > 0 && (
@@ -322,9 +322,9 @@ export function TestTreePanel({
           )}
         </div>
         {isExpanded && (
-          <ul className="ml-3 border-l pl-1">
+          <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
             {targets.length === 0 ? (
-              <li className="px-2 py-1 text-xs text-muted-foreground">No items yet.</li>
+              <li className="px-2 py-1.5 text-[11px] text-muted-foreground">No items yet.</li>
             ) : (
               renderFolder(undefined)
             )}
@@ -352,9 +352,9 @@ export function TestTreePanel({
               type="button"
               aria-expanded={expanded.has("e2e-services")}
               onClick={() => toggle("e2e-services")}
-              className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+              className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
             >
-              <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded.has("e2e-services") && "rotate-90")} />
+              <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded.has("e2e-services") && "rotate-90")} />
               <span className="truncate">Exposed Services</span>
             </button>
             {serviceSuites.length > 0 && (
@@ -370,9 +370,9 @@ export function TestTreePanel({
             )}
           </div>
           {expanded.has("e2e-services") && (
-            <ul className="ml-3 border-l pl-1">
+            <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
               {services.length === 0 ? (
-                <li className="px-2 py-1 text-xs text-muted-foreground">No Exposed Services yet.</li>
+                <li className="px-2 py-1.5 text-[11px] text-muted-foreground">No Exposed Services yet.</li>
               ) : (
                 services.map((service) => {
                   const svcExpanded = expanded.has(`svc:${service.id}`);
@@ -384,7 +384,7 @@ export function TestTreePanel({
                           type="button"
                           aria-expanded={svcExpanded}
                           onClick={() => toggle(`svc:${service.id}`)}
-                          className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
                         >
                           {svcExpanded ? (
                             <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
@@ -405,7 +405,7 @@ export function TestTreePanel({
                         )}
                       </div>
                       {svcExpanded && (
-                        <ul className="ml-3 border-l pl-1">
+                        <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
                           {service.operations.map((op) => {
                             const opSuites = svcSuites.filter((s) => s.operationId === op.id);
                             return (
@@ -421,14 +421,14 @@ export function TestTreePanel({
                                         aria-label={`Add E2E test for ${op.name}`}
                                         onClick={() => handleCreateSuite(service.id, op.id)}
                                       >
-                                        <Plus className="size-3" />
+                                        <Plus className="size-3.5" />
                                       </Button>
                                     </TooltipTrigger>
                                     <TooltipContent>New E2E test for {op.name}</TooltipContent>
                                   </Tooltip>
                                 </div>
                                 {opSuites.length > 0 && (
-                                  <ul className="ml-2 border-l pl-1">
+                                  <ul className="mt-0.5 ml-2 grid gap-0.5 border-l border-border/70 pl-2">
                                     {opSuites.map((suite) => renderSuiteRow(suite))}
                                   </ul>
                                 )}
@@ -452,9 +452,9 @@ export function TestTreePanel({
                 type="button"
                 aria-expanded={expanded.has("e2e-timers")}
                 onClick={() => toggle("e2e-timers")}
-                className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
               >
-                <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded.has("e2e-timers") && "rotate-90")} />
+                <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded.has("e2e-timers") && "rotate-90")} />
                 <span className="truncate">Timers</span>
               </button>
               {timerSuites.length > 0 && (
@@ -469,7 +469,7 @@ export function TestTreePanel({
               )}
             </div>
             {expanded.has("e2e-timers") && (
-              <ul className="ml-3 border-l pl-1">
+              <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
                 {timers.map((timer) => renderTargetNode(timer))}
               </ul>
             )}

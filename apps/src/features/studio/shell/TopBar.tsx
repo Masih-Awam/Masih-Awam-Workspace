@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
+import { DialogOverlaySkeleton } from "@/components/PageSkeletons";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, Loader2, MoreVertical, Redo2, Undo2, Wrench, X } from "lucide-react";
 import { useStore } from "zustand";
 import { Link } from "react-router-dom";
@@ -19,7 +20,10 @@ import { kindLabel, techLabel, type Project } from "@/domain/project";
 import type { PublishButtonState } from "@/domain/publish-state";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
-import { ToolchainsDialog } from "./ToolchainsDialog";
+
+const ToolchainsDialog = lazy(() =>
+  import("./ToolchainsDialog").then((module) => ({ default: module.ToolchainsDialog })),
+);
 
 function IconButton({
   label,
@@ -181,7 +185,7 @@ export function TopBar({
   };
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card/85 px-2 backdrop-blur-md md:px-3">
+    <header className="flex h-12 shrink-0 items-center gap-2 overflow-x-clip border-b border-border bg-card/85 px-2 backdrop-blur-md md:px-3">
       <Button variant="ghost" size="sm" asChild aria-label="Projects">
         <Link to="/projects">
           <ArrowLeft className="size-4" /> <span className="hidden md:inline">Projects</span>
@@ -272,7 +276,11 @@ export function TopBar({
           </button>
         </div>
       )}
-      {toolsOpen && <ToolchainsDialog open={toolsOpen} onClose={() => setToolsOpen(false)} />}
+      {toolsOpen && (
+        <Suspense fallback={<DialogOverlaySkeleton />}>
+          <ToolchainsDialog open={toolsOpen} onClose={() => setToolsOpen(false)} />
+        </Suspense>
+      )}
     </header>
   );
 }

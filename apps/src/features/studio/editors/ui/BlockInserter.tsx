@@ -2,7 +2,7 @@ import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/componen
 import { DialogBody, ScrollableDialogContent } from "@/components/scrollable-dialog";
 import type { UiElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import { BlockPicker } from "./BlockPicker";
+import { AddItemDrawer } from "./designer/AddItemDrawer";
 
 /** Opens from an add-block point on the canvas, and puts what is picked at exactly that point. */
 export function BlockInserter({
@@ -30,25 +30,14 @@ export function BlockInserter({
           <DialogDescription>Pick a UI Component or a reusable Block to put here.</DialogDescription>
         </DialogHeader>
         <DialogBody>
-          <BlockPicker
+          <AddItemDrawer
             project={project}
             owner={owner}
-            onInsertBlock={(blockId) => {
-              onInsertBlock(blockId);
-              onOpenChange(false);
-            }}
-            onInsertComponent={(componentId) => {
-              onInsertComponent(componentId);
-              onOpenChange(false);
-            }}
-            onInsertPattern={
-              onInsertPattern
-                ? (patternId) => {
-                    onInsertPattern(patternId);
-                    onOpenChange(false);
-                  }
-                : undefined
-            }
+            hideHeader
+            onInsertBlock={onInsertBlock}
+            onInsertComponent={onInsertComponent}
+            onInsertPattern={onInsertPattern}
+            onInserted={() => onOpenChange(false)}
           />
         </DialogBody>
       </ScrollableDialogContent>

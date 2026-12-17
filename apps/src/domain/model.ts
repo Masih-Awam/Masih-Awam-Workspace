@@ -335,8 +335,12 @@ export interface BlockStyle {
   margin?: Partial<Record<Viewport, StyleSides>>;
   gap?: StyleValue;
   width?: StyleValue;
+  height?: StyleValue;
+  minWidth?: StyleValue;
+  minHeight?: StyleValue;
   maxWidth?: StyleValue;
   maxHeight?: StyleValue;
+  overflow?: StyleValue;
   /** A friendly layout preset for a visual container: vertical stack, horizontal row, or grid. */
   layout?: StyleValue;
   display?: StyleValue;

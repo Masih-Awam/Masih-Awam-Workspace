@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MeResult, SetupResult } from "@/adapters/auth-api";
@@ -24,6 +24,8 @@ vi.mock("@/adapters/auth-api", () => ({
 const { ThemeProvider } = await import("@/components/theme-provider");
 const { useAuthStore } = await import("@/store/auth-store");
 const { LoginPage } = await import("@/features/auth/LoginPage");
+const { LoginShowcaseCarousel } = await import("@/features/auth/LoginShowcaseCarousel");
+const { CAROUSEL_INTERVAL_MS, LOGIN_SHOWCASE_SLIDES } = await import("@/features/auth/login-showcase-slides");
 
 function renderLoginPage() {
   return render(
@@ -150,5 +152,55 @@ describe("LoginPage email-first & password setup flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
 
     expect(screen.getByLabelText("Email")).toBeTruthy();
+  });
+});
+
+describe("LoginShowcaseCarousel", () => {
+  it("renders the initial slide, switches copy via slide indicators, and omits prev/next/pause buttons", () => {
+    render(<LoginShowcaseCarousel />);
+
+    const [first, , third] = LOGIN_SHOWCASE_SLIDES;
+    expect(screen.getByRole("heading", { name: first.title })).toBeTruthy();
+    expect(screen.getByText(first.description)).toBeTruthy();
+
+    expect(screen.queryByRole("button", { name: "Previous slide" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next slide" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Pause|Play/i })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: `Go to slide 3 of ${LOGIN_SHOWCASE_SLIDES.length}` }));
+    expect(screen.getByRole("heading", { name: third.title })).toBeTruthy();
+    expect(screen.getByText(third.description)).toBeTruthy();
+  });
+
+  it("auto-loops infinitely through all slides and wraps back to slide 1", () => {
+    vi.useFakeTimers();
+    try {
+      render(<LoginShowcaseCarousel />);
+      const [first, second, third, fourth] = LOGIN_SHOWCASE_SLIDES;
+
+      expect(screen.getByRole("heading", { name: first.title })).toBeTruthy();
+
+      act(() => {
+        vi.advanceTimersByTime(CAROUSEL_INTERVAL_MS);
+      });
+      expect(screen.getByRole("heading", { name: second.title })).toBeTruthy();
+
+      act(() => {
+        vi.advanceTimersByTime(CAROUSEL_INTERVAL_MS);
+      });
+      expect(screen.getByRole("heading", { name: third.title })).toBeTruthy();
+
+      act(() => {
+        vi.advanceTimersByTime(CAROUSEL_INTERVAL_MS);
+      });
+      expect(screen.getByRole("heading", { name: fourth.title })).toBeTruthy();
+
+      act(() => {
+        vi.advanceTimersByTime(CAROUSEL_INTERVAL_MS);
+      });
+      expect(screen.getByRole("heading", { name: first.title })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -5,15 +5,23 @@ import type { Project } from "@/domain/project";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 
-/** Drag-and-drop data types: a Block, UI Component, or Layout Pattern from the toolbox, and a widget being moved. */
+/** Drag-and-drop data types: a Block, UI Component, Layout Pattern, preset widget, and a widget being moved. */
 export const WIDGET_MOVE_TYPE = "application/x-mawam-widget-move";
 export const BLOCK_DRAG_TYPE = "application/x-mawam-block";
 export const COMPONENT_DRAG_TYPE = "application/x-mawam-component";
 export const PATTERN_DRAG_TYPE = "application/x-mawam-pattern";
+export const WIDGET_PRESET_DRAG_TYPE = "application/x-mawam-widget-preset";
 
-/** Whether a drag carries something that can be dropped among the widgets: a Block, component, pattern, or a widget being moved. */
+export interface WidgetPresetPayload {
+  type: WidgetType;
+  name?: string;
+  classes?: string;
+  props?: Record<string, string>;
+}
+
+/** Whether a drag carries something that can be dropped among the widgets: a Block, component, pattern, preset, or a widget being moved. */
 export const isWidgetDrag = (data: DataTransfer): boolean =>
-  [BLOCK_DRAG_TYPE, COMPONENT_DRAG_TYPE, PATTERN_DRAG_TYPE, WIDGET_MOVE_TYPE].some((type) => data.types.includes(type));
+  [BLOCK_DRAG_TYPE, COMPONENT_DRAG_TYPE, PATTERN_DRAG_TYPE, WIDGET_PRESET_DRAG_TYPE, WIDGET_MOVE_TYPE].some((type) => data.types.includes(type));
 
 /** What can be done to the widgets of a screen or block, each as one change the undo history keeps. */
 export function useWidgetActions(project: Project, owner: UiElement) {
@@ -48,6 +56,17 @@ export function useWidgetActions(project: Project, owner: UiElement) {
       return res.widget ? { owner: res.owner, widget: res.widget } : addWidgetAt(current, "container", parentId, index);
     });
   };
+  const addPresetTo = (preset: WidgetPresetPayload, parentId: string | null, index: number) => {
+    addBuilt((current) => {
+      const result = addWidgetAt(current, preset.type, parentId, index);
+      const patched = patchWidget(result.owner, result.widget.id, {
+        ...(preset.name ? { name: preset.name } : {}),
+        ...(preset.classes !== undefined ? { classes: preset.classes } : {}),
+        ...(preset.props ? { props: preset.props } : {}),
+      });
+      return { owner: patched, widget: result.widget };
+    });
+  };
   /** Where something chosen from the toolbox lands: inside the selected container, or after the selected widget. */
   const selectionPoint = (): { parentId: string | null; index: number } => {
     const path = selectedId ? widgetPath(owner.widgets, selectedId) : [];
@@ -74,11 +93,19 @@ export function useWidgetActions(project: Project, owner: UiElement) {
       const blockId = data.getData(BLOCK_DRAG_TYPE);
       const componentId = data.getData(COMPONENT_DRAG_TYPE);
       const patternId = data.getData(PATTERN_DRAG_TYPE);
+      const presetRaw = data.getData(WIDGET_PRESET_DRAG_TYPE);
       const movingId = data.getData(WIDGET_MOVE_TYPE);
       if (blockId) addBlockAt(blockId, parentId, index);
       else if (componentId) addComponentTo(componentId, parentId, index);
       else if (patternId) addPatternTo(patternId, parentId, index);
-      else if (movingId) {
+      else if (presetRaw) {
+        try {
+          const parsed = JSON.parse(presetRaw) as WidgetPresetPayload;
+          if (parsed && parsed.type && parsed.type in WIDGET_DEFS) addPresetTo(parsed, parentId, index);
+        } catch {
+          // Ignore malformed preset payload.
+        }
+      } else if (movingId) {
         // Taking it out of its place first moves everything after it up one.
         const siblings = parentId ? findWidget(owner.widgets, parentId)?.children ?? [] : owner.widgets;
         const movingIndex = siblings.findIndex((widget) => widget.id === movingId);
@@ -100,6 +127,11 @@ export function useWidgetActions(project: Project, owner: UiElement) {
     addPatternAtSelection: (patternId: string) => {
       const point = selectionPoint();
       addPatternTo(patternId, point.parentId, point.index);
+    },
+    /** Adds a preset widget (Heading, Div Block, Section, etc.) at the current selection point. */
+    addPresetAtSelection: (preset: WidgetPresetPayload) => {
+      const point = selectionPoint();
+      addPresetTo(preset, point.parentId, point.index);
     },
     remove: (id: string) => {
       change((current) => removeWidget(current, id));

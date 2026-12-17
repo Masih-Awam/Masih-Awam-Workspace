@@ -62,33 +62,27 @@ vi.mock("@/features/studio/shell/PublishDialog", () => ({
 vi.mock("@/features/studio/shell/RunInputsDialog", () => ({
   RunInputsDialog: () => null,
 }));
-vi.mock("@/features/studio/shell/CollapsedRail", () => ({
-  CollapsedRail: ({ label, onExpand }: { label: string; onExpand: () => void }) => (
-    <button type="button" onClick={onExpand}>{label}</button>
-  ),
+vi.mock("@/features/studio/editors/ui/designer/InterfaceDesignerShell", () => ({
+  InterfaceDesignerShell: () => <div data-testid="interface-shell" />,
+}));
+vi.mock("@/features/studio/frontend/LogicStudioShell", () => ({
+  LogicStudioShell: () => <div data-testid="logic-shell" />,
+}));
+vi.mock("@/features/studio/frontend/DataStudioShell", () => ({
+  DataStudioShell: () => <div data-testid="data-shell" />,
+}));
+vi.mock("@/features/studio/workspace/WorkspaceStudioShell", () => ({
+  WorkspaceStudioShell: ({ tab }: { tab: string }) => <div data-testid={`workspace-shell-${tab}`} />,
 }));
 
 import { StudioMobile } from "@/features/studio/StudioMobile";
 import { StudioPage } from "@/features/studio/StudioPage";
 import { useAddOwnedAction } from "@/features/studio/shell/use-add-owned-action";
-import { useCollapsiblePanel } from "@/features/studio/shell/use-collapsible-panel";
 import type { Project } from "@/domain/project";
 
 function OwnedActionProbe({ project }: { project: Project }) {
   const add = useAddOwnedAction(project, { id: "sc1", kind: "screen" } as never);
   return <button type="button" onClick={add}>AddOwned</button>;
-}
-
-function CollapsibleProbe() {
-  const panel = useCollapsiblePanel("20%");
-  return (
-    <div>
-      <button type="button" onClick={() => panel.onResize()}>Resize</button>
-      <button type="button" onClick={() => panel.expand()}>Expand</button>
-      <button type="button" onClick={() => panel.collapse()}>Collapse</button>
-      <span data-testid="collapsed">{String(panel.collapsed)}</span>
-    </div>
-  );
 }
 
 describe("Studio hooks & StudioMobile & StudioPage", () => {
@@ -156,21 +150,11 @@ describe("Studio hooks & StudioMobile & StudioPage", () => {
 
   afterEach(cleanup);
 
-  it("covers useAddOwnedAction and useCollapsiblePanel", () => {
-    render(
-      <>
-        <OwnedActionProbe project={project} />
-        <CollapsibleProbe />
-      </>,
-    );
+  it("covers useAddOwnedAction", () => {
+    render(<OwnedActionProbe project={project} />);
     fireEvent.click(screen.getByRole("button", { name: "AddOwned" }));
     expect(projectsState.updateElement).toHaveBeenCalled();
     expect(studioState.openElement).toHaveBeenCalledWith("ca1");
-
-    fireEvent.click(screen.getByRole("button", { name: "Resize" }));
-    fireEvent.click(screen.getByRole("button", { name: "Expand" }));
-    fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
-    expect(screen.getByTestId("collapsed").textContent).toBe("false");
   });
 
   it("renders StudioMobile across panes", () => {
@@ -190,7 +174,7 @@ describe("Studio hooks & StudioMobile & StudioPage", () => {
     }
   });
 
-  it("renders StudioPage loading, error, missing redirect, and desktop layout", () => {
+  it("renders StudioPage loading, error, missing redirect, and unified desktop shells", async () => {
     mockProjectsStore.mockImplementation((sel: (s: unknown) => unknown) =>
       sel({ ...projectsState, status: "loading", projects: [] }),
     );
@@ -217,6 +201,7 @@ describe("Studio hooks & StudioMobile & StudioPage", () => {
     expect(screen.getByRole("alert").textContent).toContain("Load failed");
 
     mockProjectsStore.mockImplementation((sel: (s: unknown) => unknown) => sel(projectsState));
+    mockStudioStore.mockImplementation((sel: (s: unknown) => unknown) => sel({ ...studioState, tab: "interface" }));
     rerender(
       <MemoryRouter initialEntries={["/projects/p1"]}>
         <Routes>
@@ -224,6 +209,23 @@ describe("Studio hooks & StudioMobile & StudioPage", () => {
         </Routes>
       </MemoryRouter>,
     );
-    expect(screen.getByTestId("editor-area")).toBeTruthy();
+    expect(await screen.findByTestId("interface-shell")).toBeTruthy();
+
+    cleanup();
+    const backendProject = { ...project, id: "p-be", kind: "backend", stackId: "nodejs" } as unknown as Project;
+    mockProjectsStore.mockImplementation((sel: (s: unknown) => unknown) =>
+      sel({ ...projectsState, projects: [backendProject] }),
+    );
+    mockStudioStore.mockImplementation((sel: (s: unknown) => unknown) =>
+      sel({ ...studioState, projectId: "p-be", tab: "handlers" }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/projects/p-be"]}>
+        <Routes>
+          <Route path="/projects/:projectId" element={<StudioPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByTestId("workspace-shell-handlers")).toBeTruthy();
   });
 });

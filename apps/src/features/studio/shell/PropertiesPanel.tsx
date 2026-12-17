@@ -6,12 +6,16 @@ import { importersOfProject, importedTables } from "@/domain/sharing";
 import { frameworkLabel, stackLabel } from "@/domain/stacks";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { DialogOverlaySkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { connectionSummary, entitySchema, projectSchemas, supportsSchemas } from "@/domain/database";
-import { DatabaseDialog } from "./DatabaseDialog";
+
+const DatabaseDialog = lazy(() =>
+  import("./DatabaseDialog").then((module) => ({ default: module.DatabaseDialog })),
+);
 import { NodeProperties } from "./NodeProperties";
 import { ParameterProperties } from "./ParameterProperties";
 import { UiProperties } from "./UiProperties";
@@ -270,15 +274,17 @@ export function PropertiesPanel({ project, onCollapse }: { project: Project; onC
         )}
       </ScrollArea>
       {editingDatabase && (
-        <DatabaseDialog
-          projectId={project.id}
-          initial={project.database}
-          onClose={() => setEditingDatabase(false)}
-          onSave={(database) => {
-            setDatabase(project.id, database);
-            setEditingDatabase(false);
-          }}
-        />
+        <Suspense fallback={<DialogOverlaySkeleton />}>
+          <DatabaseDialog
+            projectId={project.id}
+            initial={project.database}
+            onClose={() => setEditingDatabase(false)}
+            onSave={(database) => {
+              setDatabase(project.id, database);
+              setEditingDatabase(false);
+            }}
+          />
+        </Suspense>
       )}
     </section>
   );
