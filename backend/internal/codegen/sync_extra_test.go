@@ -75,4 +75,57 @@ func TestSyncDirectoryFallbackScanMovesAndErrors(t *testing.T) {
 	if _, err := SyncDirectory(badRoot, "", []toolchain.File{{Path: "sub/file.ts", Content: "x"}}); err == nil {
 		t.Fatalf("expected error writing under file blocker")
 	}
+
+	// Multi-move sorting (report.Moved >= 2)
+	multiRoot := filepath.Join(tmp, "multi-root")
+	multiManifest := filepath.Join(tmp, "multi-manifest.json")
+	if _, err := SyncDirectory(multiRoot, multiManifest, []toolchain.File{
+		{Path: "a/one.ts", Content: "one"},
+		{Path: "a/two.ts", Content: "two"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = SyncDirectory(multiRoot, multiManifest, []toolchain.File{
+		{Path: "b/two.ts", Content: "two"},
+		{Path: "b/one.ts", Content: "one"},
+	})
+	if err != nil || len(rep.Moved) != 2 || rep.Moved[0].To != "b/one.ts" || rep.Moved[1].To != "b/two.ts" {
+		t.Fatalf("unexpected multi-move report: %+v %v", rep, err)
+	}
+
+	// Modified file write error (replace file with directory on disk)
+	modRoot := filepath.Join(tmp, "mod-root")
+	modManifest := filepath.Join(tmp, "mod-manifest.json")
+	if _, err := SyncDirectory(modRoot, modManifest, []toolchain.File{{Path: "x.ts", Content: "v1"}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(modRoot, "x.ts"))
+	_ = os.MkdirAll(filepath.Join(modRoot, "x.ts"), 0o755)
+	if _, err := SyncDirectory(modRoot, modManifest, []toolchain.File{{Path: "x.ts", Content: "v2"}}); err == nil {
+		t.Fatal("expected error when modified target is a directory")
+	}
+
+	// Move-by-hash & move-by-basename relocateSyncFile errors when destination parent is a file
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{"hash-move", "same"},
+		{"basename-move", "changed"},
+	} {
+		r := filepath.Join(tmp, tc.name)
+		m := filepath.Join(tmp, tc.name+"-manifest.json")
+		if _, err := SyncDirectory(r, m, []toolchain.File{
+			{Path: "src/item.ts", Content: "same"},
+			{Path: "blk", Content: "blocker"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := SyncDirectory(r, m, []toolchain.File{
+			{Path: "blk/item.ts", Content: tc.content},
+			{Path: "blk", Content: "blocker"},
+		}); err == nil {
+			t.Fatalf("%s: expected relocateSyncFile error under file blocker", tc.name)
+		}
+	}
 }

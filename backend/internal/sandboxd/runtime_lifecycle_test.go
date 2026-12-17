@@ -8,8 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -144,38 +142,50 @@ func TestRuntimeManager_ReadinessCancellationTerminatesWorkload(t *testing.T) {
 func TestRuntimeManager_StopKillsDescendantsEvenAfterLeaderExitsOnSIGTERM(t *testing.T) {
 	rm := NewRuntimeManager()
 	workDir := t.TempDir()
-	pidFile := filepath.Join(workDir, "child.pid")
+	lockFile := filepath.Join(workDir, "child.lock")
+	readyFile := filepath.Join(workDir, "child.ready")
 
-	// Leader traps SIGTERM and exits 0 immediately after spawning a detached background child.
-	script := fmt.Sprintf(`sleep 30 & echo $! > %q; trap 'exit 0' TERM; wait`, pidFile)
+	// Leader traps SIGTERM and exits 0 immediately after spawning a detached background child
+	// that holds an exclusive flock on lockFile (observable across PID namespaces).
+	script := fmt.Sprintf(`flock -x %q sh -c 'echo ready > %q; sleep 30' & trap 'exit 0' TERM; wait`, lockFile, readyFile)
 	cmd := exec.Command("sh", "-c", script)
 	if _, err := rm.launchProcessWithContext(context.Background(), "proj-descendant", 1, "html", workDir, 0, cmd, WorkloadLimits{}); err != nil {
 		t.Fatalf("launch failed: %v", err)
 	}
 
-	var childPid int
+	ready := false
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if raw, err := os.ReadFile(pidFile); err == nil {
-			if p, pErr := strconv.Atoi(strings.TrimSpace(string(raw))); pErr == nil && p > 0 {
-				childPid = p
-				break
-			}
+		if _, err := os.Stat(readyFile); err == nil {
+			ready = true
+			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if childPid <= 0 {
+	if !ready {
 		_ = rm.Stop("proj-descendant")
-		t.Fatal("background child did not write pid file")
+		t.Fatal("background child did not acquire lock")
+	}
+
+	f, err := os.OpenFile(lockFile, os.O_RDONLY, 0)
+	if err != nil {
+		_ = rm.Stop("proj-descendant")
+		t.Fatalf("open lock file failed: %v", err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = rm.Stop("proj-descendant")
+		t.Fatalf("expected descendant to hold flock before Stop, got err=%v", err)
 	}
 
 	st := rm.Stop("proj-descendant")
 	if st.Running {
 		t.Fatalf("expected Running=false after Stop")
 	}
-	// Verify the descendant process is actually gone (ESRCH).
-	if err := syscall.Kill(childPid, 0); !errors.Is(err, syscall.ESRCH) {
-		_ = syscall.Kill(childPid, syscall.SIGKILL)
-		t.Fatalf("expected descendant pid %d to be killed, got err=%v", childPid, err)
+	// Verify the descendant process is actually gone by acquiring the flock it held.
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatalf("expected descendant lock to be released after Stop, got err=%v", err)
 	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 }

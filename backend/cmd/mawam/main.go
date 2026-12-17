@@ -8,12 +8,16 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 )
 
+var exitFunc = os.Exit
+
 func main() {
 	if len(os.Args) >= 3 && os.Args[1] == "_connector" {
-		os.Exit(runBuiltinConnector(os.Args[2], os.Args[3:]))
+		exitFunc(runBuiltinConnector(os.Args[2], os.Args[3:]))
+		return
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "-healthcheck" {
-		os.Exit(healthcheckCmd(os.Args[2:]))
+		exitFunc(healthcheckCmd(os.Args[2:]))
+		return
 	}
 	if len(os.Args) < 2 {
 		printHelp()
@@ -42,7 +46,8 @@ func main() {
 	case "reset-admin-password":
 		err = runResetAdminPassword(args)
 	case "healthcheck":
-		os.Exit(healthcheckCmd(args))
+		exitFunc(healthcheckCmd(args))
+		return
 	case "version", "-v", "--version":
 		fmt.Printf("mawam %s\n", buildinfo.Revision)
 		return
@@ -52,12 +57,13 @@ func main() {
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command %q\n\n", cmd)
 		printHelp()
-		os.Exit(2)
+		exitFunc(2)
+		return
 	}
 
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mawam %s: %v\n", cmd, err)
-		os.Exit(1)
+		exitFunc(1)
 	}
 }
 

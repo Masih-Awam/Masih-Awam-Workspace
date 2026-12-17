@@ -111,8 +111,10 @@ describe("searching, sorting and paging", () => {
     await useDataStore.getState().toggleSort("Name");
     expect(last()).toMatchObject({ sort: "", desc: false });
   });
-  it("pages, never below the first page", async () => {
+  it("pages, never below the first page, and reloads current query", async () => {
     await useDataStore.getState().goTo(50);
+    expect(last().offset).toBe(50);
+    await useDataStore.getState().reload();
     expect(last().offset).toBe(50);
     await useDataStore.getState().goTo(-50);
     expect(last().offset).toBe(0);

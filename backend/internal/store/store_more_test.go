@@ -154,4 +154,34 @@ func TestNexusLinkGenerationAndCAS(t *testing.T) {
 	if err := repo.SaveNexusLinkIfGeneration(ctx, link.Version, link); !errors.Is(err, store.ErrNexusLinkConflict) {
 		t.Fatalf("expected conflict after delete generation advance, got %v", err)
 	}
+
+	// WriteBootstrapPasswordFile error branches (parent is file, target is directory)
+	tmp := t.TempDir()
+	blocker := filepath.Join(tmp, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteBootstrapPasswordFile(filepath.Join(blocker, "pw"), "secret"); err == nil {
+		t.Fatal("expected mkdir error when parent is a file")
+	}
+	dirTarget := filepath.Join(tmp, "dir-target")
+	if err := os.MkdirAll(dirTarget, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteBootstrapPasswordFile(dirTarget, "secret"); err == nil {
+		t.Fatal("expected open error when target is a directory")
+	}
+
+	// openSQLite error when parent is a file & DSN already containing '?'
+	if _, err := store.Open("sqlite", filepath.Join(blocker, "db.sqlite")); err == nil {
+		t.Fatal("expected Open error when db parent is a file")
+	}
+	dbWithQuery := filepath.Join(tmp, "q.db") + "?cache=shared"
+	qdb, err := store.Open("sqlite", dbWithQuery)
+	if err != nil {
+		t.Fatalf("Open sqlite with query params failed: %v", err)
+	}
+	if sqlDB, dbErr := qdb.DB(); dbErr == nil {
+		_ = sqlDB.Close()
+	}
 }

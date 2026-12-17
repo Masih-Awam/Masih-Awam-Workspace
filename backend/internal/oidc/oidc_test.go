@@ -614,4 +614,13 @@ func TestOIDCAuthorizeTokenUserInfoLogout(t *testing.T) {
 		t.Fatalf("CreateRefreshToken failure in exchangeRefresh must return 500: %v", oe)
 	}
 	repo.errCreateRef = nil
+
+	// Signing with nil active key returns error in Sign and mintTokens
+	nilKeySvc := NewService(repo, &Keys{public: map[string]*rsa.PublicKey{}}, opt)
+	if _, err := nilKeySvc.keys.Sign(typAccessToken, map[string]any{"sub": "u1"}); err == nil {
+		t.Fatal("expected Sign error with nil active key")
+	}
+	if _, oe := nilKeySvc.mintTokens(ctx, mint{client: repo.clients["pub"], user: repo.users["u1"], scope: "openid"}); oe == nil || oe.Status != 500 {
+		t.Fatalf("expected 500 from mintTokens with nil active key, got %v", oe)
+	}
 }

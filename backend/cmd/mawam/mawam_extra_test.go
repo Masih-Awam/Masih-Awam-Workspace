@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -216,5 +217,142 @@ func TestRunServeWithContextAndBundle(t *testing.T) {
 	}
 	if err := <-errc; err != nil {
 		t.Fatalf("runServeWithContext error: %v", err)
+	}
+}
+
+func TestMawamLifecycleBranches(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MAWAM_HOME", home)
+	paths := config.ResolveXDGPaths()
+	if err := os.MkdirAll(filepath.Dir(paths.PIDFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// effectivePort precedence: flag > PORT > DEFAULT_APP_PORT > 8787
+	t.Setenv("PORT", "9001")
+	t.Setenv("DEFAULT_APP_PORT", "9002")
+	if got := effectivePort("9000"); got != "9000" {
+		t.Fatalf("effectivePort flag = %q", got)
+	}
+	if got := effectivePort(""); got != "9001" {
+		t.Fatalf("effectivePort PORT = %q", got)
+	}
+	t.Setenv("PORT", "")
+	if got := effectivePort(""); got != "9002" {
+		t.Fatalf("effectivePort DEFAULT_APP_PORT = %q", got)
+	}
+
+	// pidAlive & readRunningPID
+	if !pidAlive(os.Getpid()) {
+		t.Fatal("expected current pid to be alive")
+	}
+	if pidAlive(99999999) {
+		t.Fatal("expected bogus pid not to be alive")
+	}
+	_ = os.WriteFile(paths.PIDFile, []byte("not-a-pid\n"), 0o600)
+	if _, ok := readRunningPID(paths.PIDFile); ok {
+		t.Fatal("expected invalid pid file to return false")
+	}
+	_ = os.WriteFile(paths.PIDFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
+	if pid, ok := readRunningPID(paths.PIDFile); !ok || pid != os.Getpid() {
+		t.Fatalf("expected current pid, got %d %v", pid, ok)
+	}
+
+	// waitForHealthy & runStatus (healthy + alive, healthy + unmanaged)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	t.Setenv("PORT", u.Port())
+	if !waitForHealthy(u.Port(), 500*time.Millisecond) {
+		t.Fatal("expected waitForHealthy true")
+	}
+	if err := runStatus(nil); err != nil {
+		t.Fatalf("runStatus alive+healthy: %v", err)
+	}
+	// runStart when already running returns nil immediately
+	if err := runStart([]string{"--port", u.Port()}); err != nil {
+		t.Fatalf("runStart already-running: %v", err)
+	}
+	_ = os.Remove(paths.PIDFile)
+	if err := runStatus(nil); err != nil {
+		t.Fatalf("runStatus unmanaged+healthy: %v", err)
+	}
+
+	// runStop against a real child process
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(paths.PIDFile, []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600)
+	go func() { _ = cmd.Wait() }()
+	if err := runStop(nil); err != nil {
+		t.Fatalf("runStop failed: %v", err)
+	}
+	if _, err := os.Stat(paths.PIDFile); !os.IsNotExist(err) {
+		t.Fatal("expected PIDFile removed after runStop")
+	}
+}
+
+func TestMawamMainDispatch(t *testing.T) {
+	origExit, origArgs := exitFunc, os.Args
+	defer func() { exitFunc, os.Args = origExit, origArgs }()
+	t.Setenv("MAWAM_HOME", t.TempDir())
+
+	var gotCode int
+	exitFunc = func(code int) { gotCode = code }
+
+	for _, args := range [][]string{
+		{"mawam"},
+		{"mawam", "version"},
+		{"mawam", "help"},
+		{"mawam", "status"},
+		{"mawam", "stop"},
+		{"mawam", "logs"},
+		{"mawam", "doctor", "--json"},
+	} {
+		gotCode = 0
+		os.Args = args
+		main()
+		if gotCode != 0 {
+			t.Fatalf("args %v exited %d, want 0", args, gotCode)
+		}
+	}
+
+	// _connector unknown -> exit 2
+	gotCode = 0
+	os.Args = []string{"mawam", "_connector", "unknown"}
+	main()
+	if gotCode != 2 {
+		t.Fatalf("_connector unknown exited %d, want 2", gotCode)
+	}
+
+	// unknown command -> exit 2
+	gotCode = 0
+	os.Args = []string{"mawam", "bogus-cmd"}
+	main()
+	if gotCode != 2 {
+		t.Fatalf("bogus-cmd exited %d, want 2", gotCode)
+	}
+
+	// -healthcheck and healthcheck against closed port -> exit 1
+	t.Setenv("PORT", "1")
+	for _, flag := range []string{"-healthcheck", "healthcheck"} {
+		gotCode = 0
+		os.Args = []string{"mawam", flag}
+		main()
+		if gotCode != 1 {
+			t.Fatalf("%s exited %d, want 1", flag, gotCode)
+		}
+	}
+
+	// reset-admin-password without password -> err != nil -> exit 1
+	t.Setenv("ADMIN_PASSWORD", "")
+	gotCode = 0
+	os.Args = []string{"mawam", "reset-admin-password"}
+	main()
+	if gotCode != 1 {
+		t.Fatalf("reset-admin-password without password exited %d, want 1", gotCode)
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -148,5 +149,39 @@ func TestRunWithContextServerAndResetAdmin(t *testing.T) {
 	}
 	if _, err := os.Stat(bootFile); !os.IsNotExist(err) {
 		t.Fatalf("expected bootstrap file removed after reset-admin-password")
+	}
+}
+
+func TestMainAndErrorBranches(t *testing.T) {
+	origExit, origArgs, origFlags := exitFunc, os.Args, flag.CommandLine
+	defer func() { exitFunc, os.Args, flag.CommandLine = origExit, origArgs, origFlags }()
+
+	// -healthcheck path in main()
+	port := serveOn(t, http.StatusOK)
+	t.Setenv("PORT", port)
+	t.Setenv("BIND_HOST", "localhost")
+	got := -1
+	exitFunc = func(code int) { got = code }
+	os.Args = []string{"server", "-healthcheck"}
+	main()
+	if got != 0 {
+		t.Fatalf("expected healthcheck exit 0, got %d", got)
+	}
+
+	// main() fatal path when config.Load() fails (invalid BIND_HOST)
+	t.Setenv("BIND_HOST", "not an ip or localhost")
+	flag.CommandLine = flag.NewFlagSet("server", flag.ContinueOnError)
+	os.Args = []string{"server"}
+	got = -1
+	main()
+	if got != 1 {
+		t.Fatalf("expected fatal exit 1, got %d", got)
+	}
+
+	// store.Open error in runWithContext
+	t.Setenv("BIND_HOST", "127.0.0.1")
+	t.Setenv("DB_DRIVER", "unsupported")
+	if err := runWithContext(context.Background(), false); err == nil {
+		t.Fatal("expected store.Open error for unsupported DB_DRIVER")
 	}
 }

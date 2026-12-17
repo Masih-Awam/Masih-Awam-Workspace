@@ -1,6 +1,8 @@
 package security
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"math"
 	"testing"
@@ -86,6 +88,22 @@ func TestSignAndVerifyJWTHS256EdgeCases(t *testing.T) {
 	}
 	if _, ok := VerifyJWTHS256(parts[0]+"."+parts[1]+".!!!", "secret", now); ok {
 		t.Fatal("bad sig base64 must fail")
+	}
+
+	// Unmarshalable payload in SignJWTHS256
+	if _, err := SignJWTHS256(map[string]any{"bad": func() {}}, "secret", 60, now); err == nil {
+		t.Fatal("unmarshalable payload must fail")
+	}
+
+	// Valid signature over invalid base64 payload and invalid JSON payload in VerifyJWTHS256
+	for _, badPayload := range []string{"!!!", base64.RawURLEncoding.EncodeToString([]byte("{bad-json"))} {
+		unsigned := parts[0] + "." + badPayload
+		mac := hmac.New(sha256.New, []byte("secret"))
+		_, _ = mac.Write([]byte(unsigned))
+		sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+		if _, ok := VerifyJWTHS256(unsigned+"."+sig, "secret", now); ok {
+			t.Fatalf("expected VerifyJWTHS256 to fail for bad payload %q", badPayload)
+		}
 	}
 }
 

@@ -79,5 +79,37 @@ describe("projects API adapter", () => {
 
     const net = await fetchProjects();
     expect(net.ok).toBe(false);
+
+    // Invalid JSON error body & network failures on create/save/delete
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response("not-json", { status: 500 }))
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockRejectedValueOnce(new Error("offline")),
+    );
+    expect((await createProjectRequest(sample)).ok).toBe(false);
+    expect((await createProjectRequest(sample)).ok).toBe(false);
+    expect((await saveProjectRequest(sample)).ok).toBe(false);
+    expect((await deleteProjectRequest("proj-1")).ok).toBe(false);
+
+    // Non-ok responses and unparseable saved project responses
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 500 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify(null), { status: 200 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ error: "conflict" }), { status: 409 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify(null), { status: 200 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ error: "forbidden" }), { status: 403 })),
+    );
+    expect((await fetchProjects()).ok).toBe(false);
+    expect((await createProjectRequest(sample)).ok).toBe(false);
+    expect((await saveProjectRequest(sample)).ok).toBe(false);
+    expect((await saveProjectRequest(sample)).ok).toBe(false);
+    expect((await deleteProjectRequest("proj-1")).ok).toBe(false);
   });
 });

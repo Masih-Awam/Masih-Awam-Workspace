@@ -38,7 +38,7 @@ func TestWorkloadEnvAndLimitsHelpers(t *testing.T) {
 			"PATH":        "/evil",
 			"GOOD_KEY":    "good-val",
 			"BAD=KEY":     "x",
-			"NULL\x00KEY":  "x",
+			"NULL\x00KEY": "x",
 			"NULL_VAL":    "a\x00b",
 			"SANDBOX_KEY": "secret",
 		},
@@ -207,4 +207,3 @@ func TestToolchainStoreDiskAndMergeHelpers(t *testing.T) {
 		t.Fatalf("expected cached version 99.1.0, got %q", ver)
 	}
 }
-

@@ -185,5 +185,25 @@ func TestClientPublicClientRefreshErrorsAndVerifyEdgeCases(t *testing.T) {
 	if _, err := badURLClient.Refresh(ctx, "r"); err == nil {
 		t.Fatal("expected request build error for Refresh")
 	}
+
+	// LoadOrCreateSealingKey edge cases: short key, directory path (non-ENOENT read error), file parent (mkdir error)
+	tmp := t.TempDir()
+	shortPath := filepath.Join(tmp, "short.key")
+	if err := os.WriteFile(shortPath, []byte("too-short"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nexus.LoadOrCreateSealingKey(shortPath); err == nil {
+		t.Fatal("expected error for short sealing key")
+	}
+	dirPath := filepath.Join(tmp, "dir.key")
+	if err := os.MkdirAll(dirPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nexus.LoadOrCreateSealingKey(dirPath); err == nil {
+		t.Fatal("expected error when sealing key path is a directory")
+	}
+	if _, err := nexus.LoadOrCreateSealingKey(filepath.Join(shortPath, "nested.key")); err == nil {
+		t.Fatal("expected mkdir error when parent is a file")
+	}
 	_ = strings.Contains
 }

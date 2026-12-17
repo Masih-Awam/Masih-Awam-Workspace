@@ -75,4 +75,10 @@ func TestResolveXDGPaths(t *testing.T) {
 	if _, err := Load(); err == nil {
 		t.Fatal("invalid OIDC_CLIENTS JSON must fail")
 	}
+
+	t.Setenv("OIDC_CLIENTS", "")
+	t.Setenv("OIDC_CLIENTS_FILE", filepath.Join(t.TempDir(), "missing-clients.json"))
+	if _, err := Load(); err == nil {
+		t.Fatal("missing OIDC_CLIENTS_FILE must fail")
+	}
 }

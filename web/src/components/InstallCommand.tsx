@@ -25,7 +25,7 @@ export function InstallCommand() {
     <div
       aria-disabled={!INSTALL_READY}
       className={cn(
-        "mx-auto flex w-full max-w-2xl items-center gap-3 rounded-lg border bg-surface px-4 py-3 text-left",
+        "mx-auto flex w-full max-w-2xl items-center gap-3 rounded-full border bg-canvas/85 px-5 py-3 text-left",
         INSTALL_READY ? "border-line-strong" : "border-line",
       )}
     >
@@ -42,12 +42,12 @@ export function InstallCommand() {
           type="button"
           onClick={copy}
           aria-label={copied ? "Copied" : "Copy install command"}
-          className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-white/5 hover:text-ink"
+          className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted hover:bg-white/5 hover:text-ink"
         >
-          {copied ? <Check size={16} className="text-accent" /> : <Copy size={16} />}
+          {copied ? <Check size={16} className="text-mint" /> : <Copy size={16} />}
         </button>
       ) : (
-        <span className="shrink-0 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs font-medium text-accent">
+        <span className="shrink-0 rounded-full border border-mint/30 bg-mint/10 px-3 py-1 text-xs font-medium text-mint">
           Coming soon
         </span>
       )}

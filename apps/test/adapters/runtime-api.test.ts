@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CodegenArtifact } from "../../src/adapters/codegen-api";
-import { runAppApi, type RuntimeStatus } from "../../src/adapters/runtime-api";
+import {
+  appAddress,
+  getRuntimeStatusApi,
+  listRuntimeStatusesApi,
+  runAppApi,
+  startRuntimeApi,
+  stopRuntimeApi,
+  viewAppApi,
+  type RuntimeStatus,
+} from "../../src/adapters/runtime-api";
 
 function jsonResponse(status: number, body: unknown) {
   return {
@@ -30,8 +39,151 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("runAppApi", () => {
-  it("returns artifact, runtime, and app URL when codegen and runtime start succeed", async () => {
+describe("runtime-api", () => {
+  it("appAddress formats react port URLs and proxy URLs", () => {
+    vi.stubGlobal("window", { location: { protocol: "https:", hostname: "studio.local" } });
+    expect(appAddress({ projectId: "p1", stack: "react", port: 9100 })).toBe("https://studio.local:9100/");
+    expect(appAddress({ projectId: "p1", stack: "nodejs", port: 0, proxyUrl: "/proxy/p1" })).toBe("/proxy/p1/");
+    expect(appAddress({ projectId: "p1", stack: "nodejs", port: 0 })).toBe("/api/v1/runtime/p1/");
+  });
+
+  it("getRuntimeStatusApi, listRuntimeStatusesApi, startRuntimeApi, and stopRuntimeApi cover all branches", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(200, { projectId: "p1", running: true })));
+    expect(await getRuntimeStatusApi("p1")).toEqual({ projectId: "p1", running: true });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(404, {})));
+    expect(await getRuntimeStatusApi("p1")).toBeNull();
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("offline")));
+    expect(await getRuntimeStatusApi("p1")).toBeNull();
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(200, [{ projectId: "p1" }])));
+    expect(await listRuntimeStatusesApi()).toEqual([{ projectId: "p1" }]);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(500, {})));
+    expect(await listRuntimeStatusesApi()).toEqual([]);
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("offline")));
+    expect(await listRuntimeStatusesApi()).toEqual([]);
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(500, { error: "start_err" })));
+    expect(await startRuntimeApi("p1")).toEqual({ ok: false, message: "start_err" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({ ok: false, json: () => Promise.reject(new Error("bad")) }));
+    expect(await startRuntimeApi("p1")).toEqual({ ok: false, message: "Failed to start server." });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("offline")));
+    expect(await startRuntimeApi("p1")).toEqual({ ok: false, message: "Could not reach workspace server." });
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(200, { projectId: "p1", running: false })));
+    expect(await stopRuntimeApi("p1")).toEqual({ ok: true, status: { projectId: "p1", running: false } });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(500, { message: "stop err" })));
+    expect(await stopRuntimeApi("p1")).toEqual({ ok: false, message: "stop err" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({ ok: false, json: () => Promise.reject(new Error("bad")) }));
+    expect(await stopRuntimeApi("p1")).toEqual({ ok: false, message: "Failed to stop server." });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("offline")));
+    expect(await stopRuntimeApi("p1")).toEqual({ ok: false, message: "Could not reach workspace server." });
+  });
+
+  it("viewAppApi handles already running, auto-start, start failures, and blocked popup", async () => {
+    const mockTab = {
+      closed: false,
+      opener: {} as unknown,
+      location: { href: "" },
+      close: vi.fn(),
+      document: {
+        title: "",
+        body: {
+          childElementCount: 0,
+          appendChild: vi.fn(),
+        },
+        createElement: vi.fn(() => ({ textContent: "", style: { cssText: "" } })),
+      },
+    };
+    vi.stubGlobal("window", {
+      location: { protocol: "http:", hostname: "localhost" },
+      open: vi.fn(() => mockTab),
+    });
+
+    // Already running -> navigates tab
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(jsonResponse(200, { projectId: "p1", stack: "nodejs", running: true, port: 0 })),
+    );
+    expect(await viewAppApi("p1")).toEqual({ ok: true });
+    expect(mockTab.location.href).toBe("/api/v1/runtime/p1/");
+    expect(mockTab.opener).toBeNull();
+
+    // Not running, start succeeds -> navigates tab
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(200, { projectId: "p1", stack: "nodejs", running: false, port: 0 }))
+        .mockResolvedValueOnce(jsonResponse(200, { projectId: "p1", stack: "nodejs", running: true, port: 0 })),
+    );
+    expect(await viewAppApi("p1")).toEqual({ ok: true });
+
+    // Start fails -> closes tab
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(404, {}))
+        .mockResolvedValueOnce(jsonResponse(500, { message: "boom" })),
+    );
+    expect(await viewAppApi("p1")).toEqual({ ok: false, message: "boom" });
+    expect(mockTab.close).toHaveBeenCalled();
+
+    // Started status still not running -> closes tab
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(404, {}))
+        .mockResolvedValueOnce(jsonResponse(200, { projectId: "p1", stack: "nodejs", running: false, port: 0 })),
+    );
+    expect(await viewAppApi("p1")).toEqual({ ok: false, message: "The app did not start." });
+
+    // Popup blocked (window.open returns null) & tab.document throwing
+    const throwingTab = {
+      closed: false,
+      opener: {} as unknown,
+      location: { href: "" },
+      close: vi.fn(),
+      get document(): Document {
+        throw new Error("cross-origin");
+      },
+    };
+    vi.stubGlobal("window", {
+      location: { protocol: "http:", hostname: "localhost" },
+      open: vi.fn(() => throwingTab),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(jsonResponse(200, { projectId: "p1", stack: "nodejs", running: true, port: 0 })),
+    );
+    expect(await viewAppApi("p1")).toEqual({ ok: true });
+
+    vi.stubGlobal("window", {
+      location: { protocol: "http:", hostname: "localhost" },
+      open: vi.fn(() => null),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(jsonResponse(200, { projectId: "p1", stack: "nodejs", running: true, port: 0 })),
+    );
+    expect(await viewAppApi("p1")).toEqual({
+      ok: false,
+      message: "Popup blocked by browser.",
+      url: "/api/v1/runtime/p1/",
+    });
+  });
+
+  it("runAppApi handles save failure, runtime error, and success", async () => {
+    expect(await runAppApi("fe-1", async () => ({ ok: false, message: "save err" }))).toEqual({
+      ok: false,
+      message: "save err",
+    });
+    expect(await runAppApi("fe-1", async () => ({ ok: false }))).toEqual({
+      ok: false,
+      message: "Could not save the project.",
+    });
+
     vi.stubGlobal("window", { location: { protocol: "http:", hostname: "127.0.0.1" } });
     const artifact = sampleArtifact(true);
     const runtime: RuntimeStatus = {
@@ -41,73 +193,91 @@ describe("runAppApi", () => {
       port: 9105,
       proxyUrl: "/api/v1/runtime/fe-1",
     };
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse(200, artifact))
-      .mockResolvedValueOnce(jsonResponse(200, runtime));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const res = await runAppApi("fe-1", async () => ({ ok: true }));
-    expect(res).toEqual({
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(jsonResponse(200, artifact)).mockResolvedValueOnce(jsonResponse(200, runtime)),
+    );
+    expect(await runAppApi("fe-1", async () => ({ ok: true }))).toEqual({
       ok: true,
       url: "http://127.0.0.1:9105/",
       artifact,
       runtime,
     });
-  });
 
-  it("returns failed artifact and step logs when verification fails", async () => {
-    const artifact = sampleArtifact(false);
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(200, artifact)));
+    // Artifact failed without step output / message
+    const bareFail = { ...sampleArtifact(false), message: "", steps: [] };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(200, bareFail)));
+    expect(await runAppApi("fe-1", async () => ({ ok: true }))).toEqual({
+      ok: false,
+      artifact: bareFail,
+      message: "The app did not build.",
+      logs: undefined,
+    });
 
-    const res = await runAppApi("fe-1", async () => ({ ok: true }));
-    expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.artifact).toEqual(artifact);
-      expect(res.message).toBe("Verification failed. Inspect step logs.");
-      expect(res.logs).toEqual(["test failed"]);
-    }
-  });
+    // Artifact failed with failed step that has no output & non-ok without error/message
+    const noOutFail = { ...sampleArtifact(false), message: "", steps: [{ name: "Build", ok: false, durationMs: 1 }] };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(200, noOutFail)));
+    expect(await runAppApi("fe-1", async () => ({ ok: true }))).toEqual({
+      ok: false,
+      artifact: noOutFail,
+      message: "The app did not build: Build failed.",
+      logs: undefined,
+    });
 
-  it("surfaces toolchain_not_installed code and RFC 9457 detail when codegen returns 409", async () => {
+    // Runtime started with error / running: false (with and without error string)
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValueOnce(
-        jsonResponse(409, {
-          error: "toolchain_not_installed",
-          detail: "Node.js toolchain is not installed in the sandbox.",
-        }),
-      ),
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(200, artifact))
+        .mockResolvedValueOnce(jsonResponse(200, { projectId: "fe-1", stack: "react", running: false, port: 0, error: "port in use", logs: ["l1"] })),
     );
-
-    const res = await runAppApi("fe-1", async () => ({ ok: true }));
-    expect(res).toEqual({
+    expect(await runAppApi("fe-1", async () => ({ ok: true }))).toMatchObject({
       ok: false,
-      code: "toolchain_not_installed",
-      message: "Node.js toolchain is not installed in the sandbox.",
+      message: "port in use",
+      logs: ["l1"],
     });
-  });
 
-  it("preserves built artifact and parses RFC 9457 detail when runtime start fails", async () => {
-    const artifact = sampleArtifact(true);
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse(200, artifact))
-      .mockResolvedValueOnce(
-        jsonResponse(400, {
-          type: "https://masihawam.dev/problems/invalid-request",
-          status: 400,
-          code: "invalid_request",
-          detail: "The sandbox rejected the request parameters.",
-        }),
-      );
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(200, artifact))
+        .mockResolvedValueOnce(jsonResponse(200, { projectId: "fe-1", stack: "react", running: false, port: 0 })),
+    );
+    expect(await runAppApi("fe-1", async () => ({ ok: true }))).toMatchObject({
+      ok: false,
+      message: "The server did not start.",
+    });
 
-    const res = await runAppApi("fe-1", async () => ({ ok: true }));
-    expect(res).toEqual({
+    // runAppApi when runCodegenApi returns !built.ok, failed step WITH output, and startRuntimeApi !started.ok
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("codegen offline")));
+    expect(await runAppApi("fe-1", async () => ({ ok: true }))).toEqual({
+      ok: false,
+      code: "network_error",
+      message: "Could not reach backend server.",
+    });
+
+    const outFail = { ...sampleArtifact(false), message: "", steps: [{ name: "Build", ok: false, durationMs: 1, output: "compile err" }] };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(200, outFail)));
+    expect(await runAppApi("fe-1", async () => ({ ok: true }))).toEqual({
+      ok: false,
+      artifact: outFail,
+      message: "The app did not build: Build failed.",
+      logs: ["compile err"],
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(200, artifact))
+        .mockRejectedValueOnce(new Error("start offline")),
+    );
+    expect(await runAppApi("fe-1", async () => ({ ok: true }))).toEqual({
       ok: false,
       artifact,
-      message: "The sandbox rejected the request parameters.",
+      message: "Could not reach workspace server.",
     });
   });
 });

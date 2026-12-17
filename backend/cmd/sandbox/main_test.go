@@ -141,3 +141,75 @@ func TestRunStartsAndShutsDownOnCancel(t *testing.T) {
 		t.Fatalf("run returned error: %v", err)
 	}
 }
+
+func TestMainAndRunErrors(t *testing.T) {
+	origExit, origArgs := exitFunc, os.Args
+	defer func() { exitFunc, os.Args = origExit, origArgs }()
+
+	// -healthcheck flag path in main()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	t.Setenv("SANDBOX_ADDR", "127.0.0.1:"+u.Port())
+
+	got := -1
+	exitFunc = func(code int) { got = code }
+	os.Args = []string{"sandbox", "-healthcheck"}
+	main()
+	if got != 0 {
+		t.Fatalf("expected healthcheck exit 0, got %d", got)
+	}
+
+	// main() fatal path when run() fails (short token)
+	tmp := t.TempDir()
+	t.Setenv("MAWAM_HOME", tmp)
+	t.Setenv("SANDBOX_STATE_DIR", filepath.Join(tmp, "state"))
+	t.Setenv("SANDBOX_TOOLCHAINS_DIR", filepath.Join(tmp, "toolchains"))
+	t.Setenv("SANDBOX_TOKEN", "short")
+	got = -1
+	os.Args = []string{"sandbox"}
+	main()
+	if got != 1 {
+		t.Fatalf("expected fatal exit 1, got %d", got)
+	}
+
+	// run() error branches: bad toolchains dir, bad bundle dir, bad listen addr
+	t.Setenv("SANDBOX_TOKEN", strings.Repeat("x", 40))
+	blocker := filepath.Join(tmp, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SANDBOX_TOOLCHAINS_DIR", blocker)
+	if err := run(context.Background()); err == nil {
+		t.Fatal("expected NewToolchainStore error")
+	}
+	t.Setenv("SANDBOX_TOOLCHAINS_DIR", filepath.Join(tmp, "toolchains2"))
+	t.Setenv("SANDBOX_STATE_DIR", blocker)
+	if err := run(context.Background()); err == nil {
+		t.Fatal("expected NewStore error when SANDBOX_STATE_DIR is a file")
+	}
+	t.Setenv("SANDBOX_STATE_DIR", filepath.Join(tmp, "state2"))
+	t.Setenv("SANDBOX_BUNDLE_DIR", filepath.Join(tmp, "missing-bundle"))
+	t.Setenv("SANDBOX_ADDR", "127.0.0.1:999999")
+	if err := run(context.Background()); err == nil {
+		t.Fatal("expected net.Listen error")
+	}
+
+	// loadOrGenerateToken mkdir error (parent is file) and write error (read-only dir)
+	t.Setenv("TEST_SANDBOX_TOK", "")
+	t.Setenv("TEST_SANDBOX_FILE", filepath.Join(blocker, "token"))
+	if _, err := loadOrGenerateToken("TEST_SANDBOX_TOK", "TEST_SANDBOX_FILE", true); err == nil {
+		t.Fatal("expected mkdir error in loadOrGenerateToken")
+	}
+	roDir := filepath.Join(tmp, "ro")
+	if err := os.MkdirAll(roDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(roDir, 0o755) }()
+	t.Setenv("TEST_SANDBOX_FILE", filepath.Join(roDir, "token"))
+	if _, err := loadOrGenerateToken("TEST_SANDBOX_TOK", "TEST_SANDBOX_FILE", true); err == nil {
+		t.Fatal("expected write error in loadOrGenerateToken")
+	}
+}

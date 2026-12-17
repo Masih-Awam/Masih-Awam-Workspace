@@ -64,7 +64,7 @@ Before modifying or pushing Workspace code:
 | **Tests & File Size** | Application-root `test/` directories (`apps/test/`), discoverable & typechecked; max **800 physical lines** per source/test file |
 | **Frontend / Backend** | `apps/`: shadcn/ui (`new-york`) + Tailwind v4 + lucide + Zustand, English UI, single origin (`:8787`); `backend/`: Go + Fiber + GORM, SQLite WAL, `HttpOnly` session cookie + `sameOriginJSON`, sandbox connectors |
 | **Infrastructure / Security** | RFC 9457 (`application/problem+json`), W3C Trace Context (`traceparent`), ISO 8601 UTC logs, OWASP security headers, OpenAPI 3.1.0 + Scalar `/docs` |
-| **Assets & UI** | Molab-only asset generation, image-first approval before video, visual bans & strict UI scope discipline |
+| **Assets & UI** | Clean visual assets, visual bans & strict UI scope discipline |
 | **AI Ownership Boundary** | Workspace remains a thin client; proprietary Nexus harness, prompts, routing, orchestration, credentials, and private code stay out of this public repo |
 | **Pre-Push Quality Gates** | All `apps/`, `web/` (when modified), and `backend/` quality gates in [AGENTS.md](AGENTS.md) §3 and §6 |
 
