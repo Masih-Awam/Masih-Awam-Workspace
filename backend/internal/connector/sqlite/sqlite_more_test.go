@@ -91,7 +91,7 @@ func TestSQLiteMorePathsAndEdges(t *testing.T) {
 		Action: projectdb.ActionInsert, Connection: conn, Table: "Orders",
 		Values: map[string]string{},
 	}); defIns.OK {
-		// Code is NOT NULL without default -> fails cleanly via describeChangeError
+		t.Fatal("expected insert with missing NOT NULL Code to fail")
 	}
 
 	listed := c.Data(ctx, projectdb.DataRequest{

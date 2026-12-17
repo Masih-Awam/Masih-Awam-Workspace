@@ -36,7 +36,7 @@ exit 1
 		t.Fatal(err)
 	}
 	found, err := ScanBuiltin(ctx, script, []string{"sqlite"})
-	if err != nil || len(found) != 1 || found["sqlite"].Info.Engine != "sqlite" {
+	if err != nil || len(found) != 1 || found["sqlite"].Engine != "sqlite" {
 		t.Fatalf("ScanBuiltin valid failed: %+v err=%v", found, err)
 	}
 	if _, err := ScanBuiltin(ctx, script, []string{"mismatch"}); err == nil {

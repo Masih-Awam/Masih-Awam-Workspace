@@ -26,7 +26,7 @@ func ValidateURL(raw string) (string, error) {
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return "", errors.New("Nexus URL must be an absolute http(s) URL without query or fragment")
+		return "", errors.New("the Nexus URL must be an absolute http(s) URL without query or fragment")
 	}
 	host := strings.ToLower(u.Hostname())
 	if host == "github.com" || strings.HasSuffix(host, ".github.com") || host == "gitlab.com" || strings.HasSuffix(host, ".gitlab.com") {
@@ -34,11 +34,11 @@ func ValidateURL(raw string) (string, error) {
 	}
 	if host == "metadata.google.internal" || strings.HasSuffix(host, ".internal") {
 		if host == "metadata.google.internal" {
-			return "", errors.New("Nexus URL cannot target a metadata endpoint")
+			return "", errors.New("the Nexus URL cannot target a metadata endpoint")
 		}
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsLinkLocalUnicast() {
-		return "", errors.New("Nexus URL cannot target a link-local address")
+		return "", errors.New("the Nexus URL cannot target a link-local address")
 	}
 	return u.Scheme + "://" + u.Host + strings.TrimRight(u.Path, "/"), nil
 }

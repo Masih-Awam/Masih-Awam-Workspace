@@ -172,7 +172,7 @@ func TestRuntimeManager_StopKillsDescendantsEvenAfterLeaderExitsOnSIGTERM(t *tes
 		_ = rm.Stop("proj-descendant")
 		t.Fatalf("open lock file failed: %v", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		_ = rm.Stop("proj-descendant")
