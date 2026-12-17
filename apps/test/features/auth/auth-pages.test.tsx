@@ -3,12 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
-const { mockUseAuthStore } = vi.hoisted(() => ({
+const { mockUseAuthStore, mockCheckEmail } = vi.hoisted(() => ({
   mockUseAuthStore: vi.fn(),
+  mockCheckEmail: vi.fn(),
 }));
 
 vi.mock("@/store/auth-store", () => ({
   useAuthStore: (selector: (s: unknown) => unknown) => mockUseAuthStore(selector),
+}));
+
+vi.mock("@/adapters/auth-api", () => ({
+  checkEmail: (email: string) => mockCheckEmail(email),
 }));
 
 vi.mock("@/features/assistant/AssistantLauncher", () => ({
@@ -87,12 +92,25 @@ describe("LoginPage", () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.getByRole("alert").textContent).toBe("Enter a valid email address.");
+    expect(mockCheckEmail).not.toHaveBeenCalled();
+    expect(login).not.toHaveBeenCalled();
+
+    mockCheckEmail.mockResolvedValueOnce({ kind: "ok", email: "user@example.com", setupRequired: false });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "  user@example.com  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+    });
+    expect(mockCheckEmail).toHaveBeenCalledWith("user@example.com");
+
     const submitBtn = screen.getByRole("button", { name: "Sign in" });
     fireEvent.click(submitBtn);
     expect(screen.getByRole("alert").textContent).toBe("Enter your email and password.");
     expect(login).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "  user@example.com  " } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret" } });
     fireEvent.click(submitBtn);
 

@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 
 const { mockAssistantApi, mockAssistantStore } = vi.hoisted(() => ({
   mockAssistantApi: {
+    configureNexus: vi.fn(),
     startDeviceConnect: vi.fn(),
     pollDeviceConnect: vi.fn(),
   },
@@ -92,7 +93,7 @@ describe("ConnectPrompt", () => {
         <ConnectPrompt />
       </MemoryRouter>,
     );
-    const link = screen.getByRole("link", { name: "Connect" });
+    const link = screen.getByRole("link", { name: "Connect with Masih Awam Nexus" });
     expect(link.getAttribute("href")).toContain("return_to=");
   });
 
@@ -107,7 +108,7 @@ describe("ConnectPrompt", () => {
         <ConnectPrompt />
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect with Masih Awam Nexus" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Start failed"));
 
     vi.useFakeTimers();
@@ -142,7 +143,7 @@ describe("ConnectPrompt", () => {
     expect(loadStatus).toHaveBeenCalledTimes(1);
 
     // Denied path
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect with Masih Awam Nexus" }));
     await act(async () => {
       await Promise.resolve();
     });
@@ -169,6 +170,6 @@ describe("ConnectPrompt", () => {
       await Promise.resolve();
     });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect with Masih Awam Nexus" })).toBeTruthy();
   });
 });
