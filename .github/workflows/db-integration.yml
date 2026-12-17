@@ -216,7 +216,8 @@ jobs:
       - name: Build unified mawam binary
         working-directory: backend
         run: |
-          mkdir -p /tmp/e2e/state /tmp/e2e/projects /tmp/e2e/web /tmp/e2e/home
+          mkdir -p internal/webui/dist /tmp/e2e/state /tmp/e2e/projects /tmp/e2e/web /tmp/e2e/home
+          touch internal/webui/dist/.keep
           go build -o /tmp/e2e/mawam ./cmd/mawam
       - name: Run live E2E DB connectivity smoke test
         run: |

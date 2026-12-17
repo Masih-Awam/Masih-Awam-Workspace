@@ -1,9 +1,10 @@
+import { Agentation } from "agentation";
 import { Navbar } from "@/components/Navbar";
-import { Hero } from "@/components/Hero";
-import { FlowSection } from "@/components/FlowSection";
-import { FeaturesSection } from "@/components/FeaturesSection";
-import { Faq } from "@/components/Faq";
-import { FinalCta } from "@/components/FinalCta";
+import { HeroSection } from "@/components/HeroSection";
+import { BentoSection } from "@/components/BentoSection";
+import { WalkthroughSection } from "@/components/WalkthroughSection";
+import { DeepDiveSection } from "@/components/DeepDiveSection";
+import { ClosingSection } from "@/components/ClosingSection";
 import { Footer } from "@/components/Footer";
 
 export default function App() {
@@ -11,13 +12,14 @@ export default function App() {
     <>
       <Navbar />
       <main>
-        <Hero />
-        <FlowSection />
-        <FeaturesSection />
-        <Faq />
-        <FinalCta />
+        <HeroSection />
+        <BentoSection />
+        <WalkthroughSection />
+        <DeepDiveSection />
+        <ClosingSection />
       </main>
       <Footer />
+      {import.meta.env.MODE === "development" && <Agentation />}
     </>
   );
 }
