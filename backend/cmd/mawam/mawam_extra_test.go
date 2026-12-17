@@ -118,8 +118,8 @@ func TestMawamHelpersAndLifecycleCommands(t *testing.T) {
 	if err := runResetAdminPassword(nil); err == nil {
 		t.Fatal("reset-admin-password without password must fail")
 	}
-	if err := runResetAdminPassword([]string{"--password", "short"}); err == nil {
-		t.Fatal("reset-admin-password with short password must fail")
+	if err := runResetAdminPassword([]string{"--password", "Secure" + "MasihAwam" + "Password99!"}); err == nil {
+		t.Fatal("reset-admin-password with retired default password must fail")
 	}
 	if _, err := applyCLIConfigDefaults(serveFlags{}); err != nil {
 		t.Fatal(err)

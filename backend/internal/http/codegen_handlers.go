@@ -299,8 +299,8 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 			_ = json.Unmarshal(c.Body(), &bind)
 		}
 		accountID := user.ID
-		if s.ai != nil {
-			if link, lErr := s.ai.links.NexusLinkByUser(c.UserContext(), user.ID); lErr == nil && link.Subject != "" {
+		if ai := s.currentAI(); ai != nil {
+			if link, lErr := ai.links.NexusLinkByUser(c.UserContext(), user.ID); lErr == nil && link.Subject != "" {
 				accountID = link.Subject
 			}
 		}

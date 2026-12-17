@@ -16,7 +16,7 @@ import (
 // one this server built after running the checks itself, it must be for the project's current revision, and it is
 // sent once (Nexus also refuses a replayed run).
 func (s *server) aiSubmitVerification(c *fiber.Ctx) error {
-	user, ok, err := s.requireAssistant(c)
+	user, ai, ok, err := s.requireAssistant(c)
 	if !ok {
 		return err
 	}
@@ -67,7 +67,7 @@ func (s *server) aiSubmitVerification(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	resp, err := s.ai.call(c.UserContext(), user.ID, http.MethodPost, "/api/v1/chat/conversations/"+id+"/verification", payload)
+	resp, err := ai.call(c.UserContext(), user.ID, http.MethodPost, "/api/v1/chat/conversations/"+id+"/verification", payload)
 	if err != nil {
 		return assistantProblem(c, err)
 	}

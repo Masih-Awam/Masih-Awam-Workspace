@@ -22,6 +22,8 @@ const (
 type Repository interface {
 	UserByEmail(ctx context.Context, email string) (*domain.User, error)
 	UserByID(ctx context.Context, id string) (*domain.User, error)
+	CountUsers(ctx context.Context) (int64, error)
+	CreateInitialUser(ctx context.Context, u *domain.User) error
 	ClientByID(ctx context.Context, id string) (*domain.Client, error)
 	CreateSession(ctx context.Context, s *domain.Session) error
 	SessionByHash(ctx context.Context, hash string) (*domain.Session, error)

@@ -80,3 +80,34 @@ func (s *Service) ClientName(ctx context.Context, clientID string) string {
 func (s *Service) UserByID(ctx context.Context, id string) (*domain.User, error) {
 	return s.repo.UserByID(ctx, id)
 }
+
+// NeedsSetup reports whether initial administrator setup is still required (zero users exist).
+func (s *Service) NeedsSetup(ctx context.Context) (bool, error) {
+	n, err := s.repo.CountUsers(ctx)
+	if err != nil {
+		return false, err
+	}
+	return n == 0, nil
+}
+
+// SetupAdmin creates the initial administrator account when zero users exist yet.
+// Returns domain.ErrConflict if an account has already been configured.
+func (s *Service) SetupAdmin(ctx context.Context, email, password string) (*domain.User, error) {
+	if err := security.ValidateAdminPassword(password); err != nil {
+		return nil, err
+	}
+	hash, err := security.HashPassword(password)
+	if err != nil {
+		return nil, err
+	}
+	u := &domain.User{
+		ID:           security.NewID(),
+		Email:        strings.ToLower(strings.TrimSpace(email)),
+		Name:         "Administrator",
+		PasswordHash: hash,
+	}
+	if err := s.repo.CreateInitialUser(ctx, u); err != nil {
+		return nil, err
+	}
+	return u, nil
+}

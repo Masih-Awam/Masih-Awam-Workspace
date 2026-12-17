@@ -28,7 +28,8 @@ var pngSignature = []byte("\x89PNG\r\n\x1a\n")
 // is taken, the address it fetches is built here and never from the request, no credential is sent, and only a small
 // PNG is passed on.
 func (s *server) designSystemImage(c *fiber.Ctx) error {
-	if _, ok, err := s.requireAssistant(c); !ok {
+	_, ai, ok, err := s.requireAssistant(c)
+	if !ok {
 		return err
 	}
 	id := c.Params("id")
@@ -37,7 +38,7 @@ func (s *server) designSystemImage(c *fiber.Ctx) error {
 	}
 	ctx, cancel := context.WithTimeout(c.UserContext(), 10*time.Second)
 	defer cancel()
-	resp, err := s.ai.client.Public(ctx, "/assets/design-systems/"+id+".png")
+	resp, err := ai.client.Public(ctx, "/assets/design-systems/"+id+".png")
 	if err != nil {
 		return assistantProblem(c, err)
 	}

@@ -1,13 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MeResult } from "../../src/adapters/auth-api";
+import type { MeResult, SetupResult } from "../../src/adapters/auth-api";
 import type { LoginOutcome } from "../../src/domain/auth";
 
 const fetchMe = vi.fn<() => Promise<MeResult>>();
 const signIn = vi.fn<(email: string, password: string) => Promise<LoginOutcome>>();
+const setupAdmin = vi.fn<(email: string, password: string, confirmPassword: string) => Promise<SetupResult>>();
 const signOut = vi.fn<() => Promise<boolean>>();
 vi.mock("@/adapters/auth-api", () => ({
   fetchMe: () => fetchMe(),
   signIn: (email: string, password: string) => signIn(email, password),
+  setupAdmin: (email: string, password: string, confirmPassword: string) => setupAdmin(email, password, confirmPassword),
   signOut: () => signOut(),
 }));
 
@@ -56,6 +58,29 @@ describe("auth store", () => {
     expect(useAuthStore.getState().user).toEqual(admin);
   });
 
+  it("completes initial setup, then asks the backend who it is", async () => {
+    setupAdmin.mockResolvedValue({ outcome: "ok" });
+    fetchMe.mockResolvedValue({ kind: "user", user: admin });
+    expect(await useAuthStore.getState().setup("admin@masihawam.com", "StrongPassw0rd!", "StrongPassw0rd!")).toEqual({
+      outcome: "ok",
+    });
+    expect(useAuthStore.getState().user).toEqual(admin);
+  });
+
+  it("does not look for a session after failed setup and surfaces failure", async () => {
+    setupAdmin.mockResolvedValue({ outcome: "conflict" });
+    expect(await useAuthStore.getState().setup("admin@masihawam.com", "StrongPassw0rd!", "StrongPassw0rd!")).toEqual({
+      outcome: "conflict",
+    });
+    expect(fetchMe).not.toHaveBeenCalled();
+
+    setupAdmin.mockResolvedValue({ outcome: "ok" });
+    fetchMe.mockResolvedValue({ kind: "anonymous" });
+    expect(await useAuthStore.getState().setup("admin@masihawam.com", "StrongPassw0rd!", "StrongPassw0rd!")).toEqual({
+      outcome: "error",
+    });
+  });
+
   it("does not look for a session after a refused login, and passes the reason on", async () => {
     signIn.mockResolvedValue("invalid");
     expect(await useAuthStore.getState().login("admin@masihawam.com", "bad")).toBe("invalid");
@@ -82,8 +107,10 @@ describe("auth store", () => {
 
   it("never writes anything to web storage", async () => {
     signIn.mockResolvedValue("ok");
+    setupAdmin.mockResolvedValue({ outcome: "ok" });
     fetchMe.mockResolvedValue({ kind: "user", user: admin });
     signOut.mockResolvedValue(true);
+    await useAuthStore.getState().setup("admin@masihawam.com", "StrongPassw0rd!", "StrongPassw0rd!");
     await useAuthStore.getState().login("admin@masihawam.com", "pw");
     await useAuthStore.getState().logout();
     expect(setItem).not.toHaveBeenCalled();

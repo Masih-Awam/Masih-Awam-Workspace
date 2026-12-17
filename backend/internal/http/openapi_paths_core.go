@@ -108,6 +108,31 @@ func openapiPathsCore() map[string]any {
 	}
 	p["/oidc/userinfo"] = oaMap{"get": userinfoOp, "post": userinfoOp}
 
+	p["/api/v1/auth/check-email"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Session"},
+			"summary":     "Check whether initial setup or password sign-in is needed for email step",
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("CheckEmailRequest"))},
+			"responses": oaMap{
+				"200": oaMap{"description": "Email check result.", "content": oaJSON(oaRef("CheckEmailResponse"))},
+				"422": oaProblem("Invalid email address."),
+				"429": oaProblemRetry("Too many attempts."),
+			},
+		},
+	}
+	p["/api/v1/auth/setup"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Session"},
+			"summary":     "Create the initial administrator account and sign in",
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("SetupAdminRequest"))},
+			"responses": oaMap{
+				"204": oaMap{"description": "Administrator created; HttpOnly session cookie set."},
+				"409": oaProblem("Administrator account already exists."),
+				"422": oaProblem("Invalid email, weak password, or password mismatch."),
+				"429": oaProblemRetry("Too many setup attempts."),
+			},
+		},
+	}
 	p["/api/v1/login"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Session"},

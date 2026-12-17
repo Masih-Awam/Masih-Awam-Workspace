@@ -115,25 +115,37 @@ func runWithContext(ctx context.Context, resetAdmin bool) error {
 		slog.Info("migrated projects from database to files", "count", migrated, "dir", cfg.ProjectsDir)
 	}
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
-	var assistant *nexus.Client
-	var nexusSealingKey string
-	if cfg.NexusURL != "" {
-		nexusSealingKey = cfg.NexusTokenKey
-		if nexusSealingKey == "" {
-			nexusSealingKey = cfg.NexusClientSecret
-		}
-		if nexusSealingKey == "" {
-			nexusSealingKey, err = nexus.LoadOrCreateSealingKey(cfg.NexusTokenKeyFile)
-			if err != nil {
-				return fmt.Errorf("nexus sealing key: %w", err)
+	nexusURL := cfg.NexusURL
+	nexusClientID := cfg.NexusClientID
+	if nexusURL == "" {
+		if saved, err := nexus.LoadSavedConfig(cfg.NexusConfigFile); err != nil {
+			slog.Warn("ignoring invalid saved nexus config", "err", err)
+		} else if saved.URL != "" {
+			nexusURL = saved.URL
+			if saved.ClientID != "" {
+				nexusClientID = saved.ClientID
 			}
 		}
+	}
+	nexusSealingKey := cfg.NexusTokenKey
+	if nexusSealingKey == "" {
+		nexusSealingKey = cfg.NexusClientSecret
+	}
+	if nexusSealingKey == "" {
+		nexusSealingKey, err = nexus.LoadOrCreateSealingKey(cfg.NexusTokenKeyFile)
+		if err != nil {
+			return fmt.Errorf("nexus sealing key: %w", err)
+		}
+	}
+	nexusRedirectURI := cfg.Issuer + "/api/v1/ai/callback"
+	var assistant *nexus.Client
+	if nexusURL != "" {
 		assistant = nexus.New(nexus.Config{
-			PublicURL: cfg.NexusURL, InternalURL: cfg.NexusInternalURL,
-			ClientID: cfg.NexusClientID, ClientSecret: cfg.NexusClientSecret,
-			RedirectURI: cfg.Issuer + "/api/v1/ai/callback",
+			PublicURL: nexusURL, InternalURL: cfg.NexusInternalURL,
+			ClientID: nexusClientID, ClientSecret: cfg.NexusClientSecret,
+			RedirectURI: nexusRedirectURI,
 		})
-		slog.Info("the Masih Awam assistant is on", "nexus", cfg.NexusURL)
+		slog.Info("the Masih Awam assistant is on", "nexus", nexusURL)
 	}
 	webDir := cfg.WebDir
 	var webFS fs.FS
@@ -161,6 +173,10 @@ func runWithContext(ctx context.Context, resetAdmin bool) error {
 		Nexus:              assistant,
 		NexusLinks:         repo,
 		NexusSecret:        nexusSealingKey,
+		NexusConfigFile:    cfg.NexusConfigFile,
+		NexusClientID:      nexusClientID,
+		NexusClientSecret:  cfg.NexusClientSecret,
+		NexusRedirectURI:   nexusRedirectURI,
 		AdminBootstrapFile: cfg.AdminBootstrapFile,
 	})
 
@@ -183,20 +199,24 @@ func runWithContext(ctx context.Context, resetAdmin bool) error {
 	}
 }
 
-// bootstrapAdmin creates the initial administrator account and writes any generated
-// one-time password to a mode-0600 file rather than logging plaintext credentials.
-// Ref: OWASP Logging Cheat Sheet — Data to Exclude.
+// bootstrapAdmin creates the initial administrator account only when ADMIN_PASSWORD / ADMIN_PASSWORD_FILE
+// is explicitly configured. Otherwise, the first user configures their email and password in the UI.
 func bootstrapAdmin(ctx context.Context, repo *store.Repo, cfg *config.Config) error {
-	created, generatedPassword, err := store.SeedAdmin(ctx, repo, cfg.AdminEmail, cfg.AdminPassword)
+	if cfg.AdminPassword == "" {
+		n, err := repo.CountUsers(ctx)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			slog.Info("initial administrator setup pending; open the web UI to enter email and create a password")
+		}
+		return nil
+	}
+	created, _, err := store.SeedAdmin(ctx, repo, cfg.AdminEmail, cfg.AdminPassword)
 	if err != nil {
 		return err
 	}
-	if created && generatedPassword != "" {
-		if err := store.WriteBootstrapPasswordFile(cfg.AdminBootstrapFile, generatedPassword); err != nil {
-			return err
-		}
-		slog.Warn("generated one-time bootstrap administrator password; written to mode-0600 file and removed on first sign-in (or configure ADMIN_PASSWORD_FILE)", "email", cfg.AdminEmail, "bootstrap_file", cfg.AdminBootstrapFile)
-	} else if created {
+	if created {
 		slog.Info("created administrator account", "email", cfg.AdminEmail)
 	}
 	return nil

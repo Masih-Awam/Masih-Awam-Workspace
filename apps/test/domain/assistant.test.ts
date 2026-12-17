@@ -5,6 +5,7 @@ import {
   parseEvents,
   parseStatus,
   problemDetail,
+  validateNexusUrl,
   canApprove,
   compactErrorSummary,
   continueMessage,
@@ -38,10 +39,20 @@ describe("parseStatus", () => {
       connectMode: "device",
       email: "a@b.c",
     });
-    expect(parseStatus({ configured: true, connected: false, connect_mode: "redirect" })).toEqual({
+    expect(
+      parseStatus({
+        configured: true,
+        connected: false,
+        connect_mode: "redirect",
+        nexus_url: "https://nexus.example.com",
+        client_id: "workspace",
+      }),
+    ).toEqual({
       configured: true,
       connected: false,
       connectMode: "redirect",
+      nexusUrl: "https://nexus.example.com",
+      clientId: "workspace",
     });
     expect(parseStatus({ configured: true, connected: false, connect_mode: "unknown" })).toEqual({
       configured: true,
@@ -49,6 +60,17 @@ describe("parseStatus", () => {
     });
     expect(parseStatus(null)).toEqual({ configured: false, connected: false });
     expect(parseStatus({ configured: "yes" })).toEqual({ configured: false, connected: false });
+  });
+});
+
+describe("validateNexusUrl", () => {
+  it("accepts running http(s) URLs and rejects empty, malformed, or repository URLs", () => {
+    expect(validateNexusUrl("https://nexus.example.com")).toBeNull();
+    expect(validateNexusUrl("http://localhost:8080")).toBeNull();
+    expect(validateNexusUrl("")).toMatch(/server URL/i);
+    expect(validateNexusUrl("not-a-url")).toMatch(/valid http/i);
+    expect(validateNexusUrl("https://github.com/farismnrr/Masih-Awam-Nexus")).toMatch(/not a repository link/i);
+    expect(validateNexusUrl("https://nexus.example.com?foo=1")).toMatch(/without query or fragment/i);
   });
 });
 

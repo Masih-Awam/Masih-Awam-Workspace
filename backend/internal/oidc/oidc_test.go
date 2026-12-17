@@ -90,6 +90,19 @@ func (m *memRepo) UserByID(_ context.Context, id string) (*domain.User, error) {
 	return u, nil
 }
 
+func (m *memRepo) CountUsers(context.Context) (int64, error) {
+	return int64(len(m.users)), nil
+}
+
+func (m *memRepo) CreateInitialUser(_ context.Context, u *domain.User) error {
+	if len(m.users) > 0 {
+		return domain.ErrConflict
+	}
+	cp := *u
+	m.users[u.ID] = &cp
+	return nil
+}
+
 func (m *memRepo) ClientByID(_ context.Context, id string) (*domain.Client, error) {
 	if m.errClientByID != nil {
 		return nil, m.errClientByID

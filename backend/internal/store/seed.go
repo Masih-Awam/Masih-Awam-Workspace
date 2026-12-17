@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,9 +11,8 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/security"
 )
 
-// SeedAdmin creates the bootstrap account when no user exists yet. It never touches an existing install,
-// so changing ADMIN_PASSWORD later does not silently overwrite anything. When password is empty on a fresh
-// install, it generates a unique CSPRNG password and returns it alongside created=true.
+// SeedAdmin creates the initial administrator account when no user exists yet and an explicit
+// password is provided. It never auto-generates a password and never touches an existing install.
 func SeedAdmin(ctx context.Context, r *Repo, email, password string) (created bool, generatedPassword string, err error) {
 	n, err := r.CountUsers(ctx)
 	if err != nil {
@@ -22,21 +22,20 @@ func SeedAdmin(ctx context.Context, r *Repo, email, password string) (created bo
 		return false, "", nil
 	}
 	if password == "" {
-		generatedPassword, err = security.RandomToken(24)
-		if err != nil {
-			return false, "", fmt.Errorf("generate admin password: %w", err)
-		}
-		password = generatedPassword
+		return false, "", errors.New("seed admin requires an explicit password")
 	}
 	hash, err := security.HashPassword(password)
 	if err != nil {
 		return false, "", err
 	}
 	u := &domain.User{ID: security.NewID(), Email: email, Name: "Administrator", PasswordHash: hash}
-	if err := r.CreateUser(ctx, u); err != nil {
+	if err := r.CreateInitialUser(ctx, u); err != nil {
+		if errors.Is(err, domain.ErrConflict) {
+			return false, "", nil
+		}
 		return false, "", fmt.Errorf("seed admin: %w", err)
 	}
-	return true, generatedPassword, nil
+	return true, "", nil
 }
 
 // WriteBootstrapPasswordFile persists the one-time generated admin password to a mode-0600 file
