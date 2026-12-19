@@ -18,7 +18,6 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
@@ -115,38 +114,6 @@ func runWithContext(ctx context.Context, resetAdmin bool) error {
 		slog.Info("migrated projects from database to files", "count", migrated, "dir", cfg.ProjectsDir)
 	}
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
-	nexusURL := cfg.NexusURL
-	nexusClientID := cfg.NexusClientID
-	if nexusURL == "" {
-		if saved, err := nexus.LoadSavedConfig(cfg.NexusConfigFile); err != nil {
-			slog.Warn("ignoring invalid saved nexus config", "err", err)
-		} else if saved.URL != "" {
-			nexusURL = saved.URL
-			if saved.ClientID != "" {
-				nexusClientID = saved.ClientID
-			}
-		}
-	}
-	nexusSealingKey := cfg.NexusTokenKey
-	if nexusSealingKey == "" {
-		nexusSealingKey = cfg.NexusClientSecret
-	}
-	if nexusSealingKey == "" {
-		nexusSealingKey, err = nexus.LoadOrCreateSealingKey(cfg.NexusTokenKeyFile)
-		if err != nil {
-			return fmt.Errorf("nexus sealing key: %w", err)
-		}
-	}
-	nexusRedirectURI := cfg.Issuer + "/api/v1/ai/callback"
-	var assistant *nexus.Client
-	if nexusURL != "" {
-		assistant = nexus.New(nexus.Config{
-			PublicURL: nexusURL, InternalURL: cfg.NexusInternalURL,
-			ClientID: nexusClientID, ClientSecret: cfg.NexusClientSecret,
-			RedirectURI: nexusRedirectURI,
-		})
-		slog.Info("the Masih Awam assistant is on", "nexus", nexusURL)
-	}
 	webDir := cfg.WebDir
 	var webFS fs.FS
 	if os.Getenv("WEB_DIR") == "" {
@@ -166,17 +133,7 @@ func runWithContext(ctx context.Context, resetAdmin bool) error {
 		Projects:           fileProjects,
 		Migrations:         repo,
 		QueryHistory:       repo,
-		Documents:          repo,
-		Candidates:         repo,
-		TraceEvents:        repo,
 		ProjectsDir:        cfg.ProjectsDir,
-		Nexus:              assistant,
-		NexusLinks:         repo,
-		NexusSecret:        nexusSealingKey,
-		NexusConfigFile:    cfg.NexusConfigFile,
-		NexusClientID:      nexusClientID,
-		NexusClientSecret:  cfg.NexusClientSecret,
-		NexusRedirectURI:   nexusRedirectURI,
 		AdminBootstrapFile: cfg.AdminBootstrapFile,
 	})
 

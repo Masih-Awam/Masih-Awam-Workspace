@@ -1,11 +1,7 @@
-import { lazy, Suspense, useEffect } from "react";
+import { useEffect } from "react";
 import { Navigate, Outlet } from "react-router-dom";
 import { PageShellSkeleton } from "@/components/PageSkeletons";
 import { useAuthStore } from "@/store/auth-store";
-
-const AssistantLauncher = lazy(() =>
-  import("@/features/assistant/AssistantLauncher").then((module) => ({ default: module.AssistantLauncher })),
-);
 
 export function RequireAuth() {
   const user = useAuthStore((state) => state.user);
@@ -17,14 +13,7 @@ export function RequireAuth() {
   }, [checked, check]);
 
   if (user) {
-    return (
-      <>
-        <Outlet />
-        <Suspense fallback={null}>
-          <AssistantLauncher />
-        </Suspense>
-      </>
-    );
+    return <Outlet />;
   }
   if (!checked) return <PageShellSkeleton />;
   return <Navigate to="/login" replace />;

@@ -8,7 +8,7 @@ import (
 )
 
 func TestDefaults(t *testing.T) {
-	for _, k := range []string{"BIND_HOST", "PORT", "DEFAULT_APP_PORT", "ISSUER", "DB_DRIVER", "DB_DSN", "WEB_DIR", "ADMIN_EMAIL", "ADMIN_PASSWORD", "SANDBOX_URL", "NEXUS_URL"} {
+	for _, k := range []string{"BIND_HOST", "PORT", "DEFAULT_APP_PORT", "ISSUER", "DB_DRIVER", "DB_DSN", "WEB_DIR", "ADMIN_EMAIL", "ADMIN_PASSWORD", "SANDBOX_URL"} {
 		t.Setenv(k, "")
 	}
 	c, err := Load()
@@ -133,29 +133,5 @@ func TestSandboxSettings(t *testing.T) {
 	t.Setenv("SANDBOX_URL", "sandbox:9000")
 	if _, err := Load(); err == nil {
 		t.Fatal("a sandbox address that is not an http(s) URL must be refused")
-	}
-}
-
-func TestNexusOneWayPublicNativeConfig(t *testing.T) {
-	t.Setenv("NEXUS_URL", "https://nexus.example.com/")
-	c, err := Load()
-	if err != nil {
-		t.Fatalf("NEXUS_URL without NEXUS_CLIENT_SECRET must succeed: %v", err)
-	}
-	if c.NexusURL != "https://nexus.example.com" || c.NexusClientID != "workspace" || c.NexusClientSecret != "" {
-		t.Fatalf("unexpected nexus config: %+v", c)
-	}
-	t.Setenv("NEXUS_CLIENT_SECRET", "short")
-	if _, err := Load(); err == nil {
-		t.Fatal("short NEXUS_CLIENT_SECRET must be rejected")
-	}
-	t.Setenv("NEXUS_CLIENT_SECRET", "")
-	t.Setenv("NEXUS_TOKEN_KEY", "short")
-	if _, err := Load(); err == nil {
-		t.Fatal("short NEXUS_TOKEN_KEY must be rejected")
-	}
-	t.Setenv("NEXUS_TOKEN_KEY", "0123456789abcdef0123456789abcdef")
-	if _, err := Load(); err != nil {
-		t.Fatalf("valid 32-char NEXUS_TOKEN_KEY must be accepted: %v", err)
 	}
 }

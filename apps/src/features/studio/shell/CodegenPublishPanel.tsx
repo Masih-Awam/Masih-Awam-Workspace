@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -498,16 +499,23 @@ export function CodegenPublishPanel({
               {artifact.steps.map((step) => (
                 <div key={step.name} className="rounded border border-border/70 bg-muted/30 px-2 py-1 text-[11px]">
                   <div className="flex items-center gap-1.5 font-medium">
-                    {step.ok ? (
-                      <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
-                    ) : (
+                    {!step.ok ? (
                       <XCircle className="size-3.5 shrink-0 text-destructive" />
+                    ) : step.warning ? (
+                      <AlertTriangle className="size-3.5 shrink-0 text-amber-500" />
+                    ) : (
+                      <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
                     )}
                     <span className="min-w-0 flex-1 truncate">{step.name}</span>
                     <span className="font-mono text-[10px] text-muted-foreground">{step.durationMs}ms</span>
                   </div>
-                  {step.output && !step.ok && (
-                    <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap font-mono text-[10px] text-destructive">
+                  {step.output && (!step.ok || step.warning) && (
+                    <pre
+                      className={cn(
+                        "mt-1 max-h-24 overflow-auto whitespace-pre-wrap font-mono text-[10px]",
+                        step.ok ? "text-amber-500" : "text-destructive",
+                      )}
+                    >
                       {step.output}
                     </pre>
                   )}

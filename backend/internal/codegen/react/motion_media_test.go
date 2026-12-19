@@ -41,10 +41,11 @@ func TestMotionScriptLoadsThreeAndItsAddOnsAsOneModuleGraph(t *testing.T) {
 
 	libs := byPath["public/motion-libs.js"]
 	for _, want := range []string{
-		"https://cdn.jsdelivr.net/npm/three@0.149.0",
-		`THREE_BASE + "/+esm"`,
-		`"/examples/jsm/loaders/GLTFLoader.js/+esm"`,
-		`"/examples/jsm/controls/OrbitControls.js/+esm"`,
+		"https://cdn.jsdelivr.net/npm/three@0.187.0",
+		"`${THREE_BASE}/+esm`",
+		"`${THREE_BASE}/examples/jsm/loaders/GLTFLoader.js/+esm`",
+		"`${THREE_BASE}/examples/jsm/loaders/DRACOLoader.js/+esm`",
+		"`${THREE_BASE}/examples/jsm/controls/OrbitControls.js/+esm`",
 		"window.__motionLibs",
 	} {
 		if !strings.Contains(libs, want) {
@@ -52,8 +53,10 @@ func TestMotionScriptLoadsThreeAndItsAddOnsAsOneModuleGraph(t *testing.T) {
 		}
 	}
 	index := byPath["index.html"]
-	if !strings.Contains(index, `<script src="motion-libs.js"></script>`) {
-		t.Errorf("index.html does not load the libs module:\n%s", index)
+	for _, want := range []string{`<script src="motion-libs.js"></script>`, "gsap@3.15.1/dist/gsap.min.js", "gsap@3.15.1/dist/Flip.min.js", "gsap@3.15.1/dist/SplitText.min.js"} {
+		if !strings.Contains(index, want) {
+			t.Errorf("index.html is missing %q:\n%s", want, index)
+		}
 	}
 	if strings.Contains(index, "three.min.js") {
 		t.Errorf("index.html still loads the classic Three.js build, which would be a second copy:\n%s", index)
@@ -87,7 +90,7 @@ func TestPublishedServerAllowsMediaAndModelsAndStaysStrict(t *testing.T) {
 		`".glb": "model/gltf-binary"`,
 		`".gltf": "model/gltf+json"`,
 		"Accept-Ranges",
-		"script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net",
+		"script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net",
 	} {
 		if !strings.Contains(server, want) {
 			t.Errorf("server.mjs is missing %q", want)

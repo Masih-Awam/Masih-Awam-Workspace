@@ -5,6 +5,7 @@ import {
   ChevronDown,
   FlaskConical,
   FolderTree,
+  GitFork,
   HelpCircle,
   PanelRightOpen,
   Play,
@@ -63,6 +64,7 @@ const ToolchainsDialog = lazy(() =>
   import("../shell/ToolchainsDialog").then((module) => ({ default: module.ToolchainsDialog })),
 );
 import { BottomPanel } from "../shell/BottomPanel";
+import { DependencyGraphPanel } from "../shell/DependencyGraphPanel";
 import type { ExternalPublishState } from "../shell/CodegenPublishPanel";
 import { ElementTreeList } from "../shell/ElementTree";
 import { TestTreePanel } from "../shell/TestTreePanel";
@@ -72,11 +74,12 @@ import { LogicNodeDrawer } from "./LogicNodeDrawer";
 import { StudioLayerSwitch } from "./StudioLayerSwitch";
 import { StudioPublishChip } from "./StudioPublishChip";
 
-type LogicDrawer = "nodes" | "explorer" | "tests" | null;
+type LogicDrawer = "nodes" | "explorer" | "tests" | "dependencies" | null;
 
 const isLogicElement = (el: ModelElement | null | undefined): el is ModelElement => {
   if (!el) return false;
-  if (el.kind === "clientAction" || el.kind === "structure") return true;
+  if (el.kind === "clientAction") return true;
+  if (el.kind === "structure" && el.layer === "logic") return true;
   return el.kind === "testSuite" && el.layer === "logic";
 };
 
@@ -138,7 +141,7 @@ export function LogicStudioShell({
   } = useResizablePanels();
 
   const logicElements = useMemo(
-    () => project.elements.filter((e) => e.kind === "clientAction" || e.kind === "structure"),
+    () => project.elements.filter((e) => e.kind === "clientAction" || (e.kind === "structure" && e.layer === "logic")),
     [project.elements],
   );
   const activeElement = project.elements.find((e) => e.id === activeId) ?? null;
@@ -347,6 +350,30 @@ export function LogicStudioShell({
               <TooltipTrigger asChild>
                 <button
                   type="button"
+                  aria-label="Dependency Graph"
+                  aria-pressed={effectiveDrawer === "dependencies"}
+                  onClick={() =>
+                    setDrawer((curr) => {
+                      const opening = curr !== "dependencies";
+                      if (opening && isCompact) setInspectorOpen(false);
+                      return opening ? "dependencies" : null;
+                    })
+                  }
+                  className={cn(
+                    "grid size-8 place-items-center rounded-lg transition-colors",
+                    effectiveDrawer === "dependencies" ? "bg-accent text-ring" : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
+                  )}
+                >
+                  <GitFork className="size-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">Dependency Graph</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
                   aria-label="Output and TrueChange"
                   aria-pressed={bottomOpen}
                   onClick={toggleBottom}
@@ -444,6 +471,9 @@ export function LogicStudioShell({
                     </div>
                   </aside>
                 )}
+                {effectiveDrawer === "dependencies" && (
+                  <DependencyGraphPanel project={project} onClose={() => setDrawer(null)} />
+                )}
               </div>
               {!isCompact && (
                 <PanelResizeHandle
@@ -510,7 +540,7 @@ export function LogicStudioShell({
             <UnsavedBar project={project} />
 
             {bottomOpen && (
-              <div className="h-52 shrink-0 border-t border-border bg-card">
+              <div className="shrink-0 bg-card">
                 <BottomPanel
                   project={project}
                   issues={issues}

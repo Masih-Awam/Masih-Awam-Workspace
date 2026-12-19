@@ -78,6 +78,7 @@ type IRProject struct {
 	Workflows              []IRFlow
 	Timers                 []IRTimer
 	Handlers               []IRHandler
+	DependencyOverrides    map[string]string
 	TestSuites             []IRTestSuite
 	Screens                []IRScreen
 	Blocks                 []IRBlock
@@ -155,17 +156,18 @@ type IRDesignTokens struct {
 
 // IRScreen represents a frontend Screen page.
 type IRScreen struct {
-	ID       string
-	Name     string
-	FolderID string
-	Route    string
-	Access   string
-	HTML     string
-	Shell    string
-	Inputs   []IRParam
-	Locals   []IRParam
-	Handlers map[string]string
-	Widgets  []IRWidget
+	ID        string
+	Name      string
+	FolderID  string
+	Route     string
+	Access    string
+	ColorMode string
+	HTML      string
+	Shell     string
+	Inputs    []IRParam
+	Locals    []IRParam
+	Handlers  map[string]string
+	Widgets   []IRWidget
 }
 
 // IRBlock represents a reusable UI Block component.

@@ -152,6 +152,23 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     legacyClasses: () => "size-4 shrink-0",
     styleSupports: ["padding", "margin", "width", "maxWidth", "maxHeight", "color"],
   },
+  svg: {
+    type: "svg",
+    label: "Svg",
+    group: "Content",
+    container: false,
+    fields: [
+      { key: "markup", label: "SVG markup", kind: "expression", placeholder: '<svg viewBox="0 0 24 24">...</svg>' },
+      { key: "ariaLabel", label: "Accessible label", kind: "expression", placeholder: '"Brand mark"' },
+      VISIBLE,
+    ],
+    defaults: {
+      markup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="size-full"><circle cx="12" cy="12" r="9"/></svg>',
+    },
+    classes: "inline-flex size-6 shrink-0 text-foreground",
+    legacyClasses: () => "inline-flex size-6 shrink-0 text-foreground",
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "color"],
+  },
   dialog: {
     type: "dialog",
     label: "Dialog",
@@ -184,8 +201,29 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
       VISIBLE,
     ],
     defaults: { label: '"Button"', variant: "primary" },
-    classes: "inline-flex items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700",
-    legacyClasses: (props) => `inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap ${props.variant === "outline" ? "border border-border bg-background shadow-xs hover:bg-accent" : "bg-primary text-primary-foreground hover:bg-primary/90"}`,
+    classes: "inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90",
+    legacyClasses: (props) => {
+      const variantMap: Record<string, string> = {
+        default: "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90",
+        primary: "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90",
+        destructive: "bg-destructive text-destructive-foreground shadow-xs hover:bg-destructive/90",
+        outline: "border border-input bg-background text-foreground shadow-xs hover:bg-accent hover:text-accent-foreground",
+        secondary: "bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80",
+        ghost: "text-foreground hover:bg-accent hover:text-accent-foreground",
+        link: "text-primary underline-offset-4 hover:underline",
+      };
+      const sizeMap: Record<string, string> = {
+        default: "h-9 px-4 py-2",
+        sm: "h-8 rounded-md gap-1.5 px-3 text-xs",
+        lg: "h-10 rounded-md px-6",
+        icon: "size-9",
+        "icon-sm": "size-8",
+        "icon-lg": "size-10",
+      };
+      const v = variantMap[props.variant ?? "primary"] ?? variantMap.primary;
+      const s = sizeMap[props.size ?? "default"] ?? sizeMap.default;
+      return `inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 ${v} ${s}`;
+    },
     styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   link: {
@@ -195,8 +233,8 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     container: false,
     fields: [{ key: "label", label: "Label", kind: "expression" }, { key: "screenId", label: "Screen", kind: "screen" }, VISIBLE],
     defaults: { label: '"Link"' },
-    classes: "text-sm text-blue-600 underline underline-offset-4 hover:text-blue-700",
-    legacyClasses: () => "text-sm text-primary underline underline-offset-4",
+    classes: "text-sm font-medium hover:opacity-80 transition-opacity",
+    legacyClasses: () => "text-sm font-medium",
     styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   input: {

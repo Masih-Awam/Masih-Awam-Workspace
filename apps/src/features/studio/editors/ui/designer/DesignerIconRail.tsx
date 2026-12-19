@@ -2,6 +2,7 @@ import {
   Box,
   FileText,
   FlaskConical,
+  GitFork,
   HelpCircle,
   Layers,
   Plus,
@@ -15,7 +16,7 @@ import { cn } from "@/lib/utils";
 import type { StudioTab } from "@/domain/tree";
 import { StudioLayerSwitch } from "../../../frontend/StudioLayerSwitch";
 
-export type DesignerDrawer = "add" | "navigator" | "components" | "pages" | "tests" | null;
+export type DesignerDrawer = "add" | "navigator" | "components" | "pages" | "tests" | "dependencies" | null;
 
 function RailButton({
   label,
@@ -123,6 +124,9 @@ export function DesignerIconRail({
       </div>
 
       <div className="mt-auto flex flex-col items-center gap-1.5">
+        <RailButton label="Dependency Graph" active={drawer === "dependencies"} onClick={() => onToggleDrawer("dependencies")}>
+          <GitFork className="size-4" />
+        </RailButton>
         <RailButton label="Output & TrueChange" active={bottomOpen} badge={errorCount} onClick={onToggleBottom}>
           <Terminal className="size-4" />
         </RailButton>

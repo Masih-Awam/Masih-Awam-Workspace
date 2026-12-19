@@ -13,96 +13,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
 
-func TestAssistantCandidatesAndTraceEventsCoverage(t *testing.T) {
-	ctx := context.Background()
-	repo, _ := openTemp(t)
-
-	// Missing lookups & deletes
-	if _, err := repo.LatestAssistantCandidate(ctx, "a1", "p1"); !errors.Is(err, ErrCandidateNotFound) {
-		t.Fatalf("expected ErrCandidateNotFound, got %v", err)
-	}
-	if _, err := repo.AssistantCandidateByDigest(ctx, "a1", "p1", "d1"); !errors.Is(err, ErrCandidateNotFound) {
-		t.Fatalf("expected ErrCandidateNotFound, got %v", err)
-	}
-	if _, err := repo.AssistantCandidateByID(ctx, "a1", "p1", "c1"); !errors.Is(err, ErrCandidateNotFound) {
-		t.Fatalf("expected ErrCandidateNotFound, got %v", err)
-	}
-	if err := repo.DeleteAssistantCandidateExact(ctx, "a1", "p1", "c1", "d1"); !errors.Is(err, ErrCandidateNotFound) {
-		t.Fatalf("expected ErrCandidateNotFound, got %v", err)
-	}
-	if err := repo.DeleteAssistantCandidate(ctx, "a1", "p1", "c1"); !errors.Is(err, ErrCandidateNotFound) {
-		t.Fatalf("expected ErrCandidateNotFound, got %v", err)
-	}
-
-	// Save up to MaxCandidatesPerProject + 1 -> trims oldest
-	for i := 0; i <= domain.MaxCandidatesPerProject; i++ {
-		c := &domain.AssistantCandidate{
-			ID:           fmt.Sprintf("cand-%d", i),
-			AccountID:    "a1",
-			ProjectID:    "p1",
-			OperationID:  "op",
-			BaseRevision: "rev1",
-			Digest:       fmt.Sprintf("dig-%d", i),
-			Status:       domain.CandidateStaged,
-			Payload:      "{}",
-		}
-		if err := repo.SaveAssistantCandidate(ctx, c); err != nil {
-			t.Fatalf("SaveAssistantCandidate(%d): %v", i, err)
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-
-	latest, err := repo.LatestAssistantCandidate(ctx, "a1", "p1")
-	if err != nil || latest.Digest != fmt.Sprintf("dig-%d", domain.MaxCandidatesPerProject) {
-		t.Fatalf("LatestAssistantCandidate: %+v err=%v", latest, err)
-	}
-	byDig, err := repo.AssistantCandidateByDigest(ctx, "a1", "p1", latest.Digest)
-	if err != nil || byDig.ID != latest.ID {
-		t.Fatalf("AssistantCandidateByDigest: %+v err=%v", byDig, err)
-	}
-	byID, err := repo.AssistantCandidateByID(ctx, "a1", "p1", latest.ID)
-	if err != nil || byID.ID != latest.ID {
-		t.Fatalf("AssistantCandidateByID: %+v err=%v", byID, err)
-	}
-
-	// Delete exact wrong digest -> ErrCandidateNotFound, then right digest -> ok
-	if err := repo.DeleteAssistantCandidateExact(ctx, "a1", "p1", latest.ID, "wrong-digest"); !errors.Is(err, ErrCandidateNotFound) {
-		t.Fatalf("expected ErrCandidateNotFound on digest mismatch, got %v", err)
-	}
-	if err := repo.DeleteAssistantCandidateExact(ctx, "a1", "p1", latest.ID, latest.Digest); err != nil {
-		t.Fatalf("DeleteAssistantCandidateExact: %v", err)
-	}
-
-	// Trace events: append, list, overflow room == 0
-	var batch []domain.AssistantTraceEvent
-	for i := 0; i < domain.MaxTraceEventsPerTrace+5; i++ {
-		batch = append(batch, domain.AssistantTraceEvent{
-			Stage:  "stage",
-			Status: "ok",
-			Detail: fmt.Sprintf("ev-%d", i),
-		})
-	}
-	stored, err := repo.AppendAssistantTraceEvents(ctx, "a1", "trace-1", batch)
-	if err != nil || stored != domain.MaxTraceEventsPerTrace {
-		t.Fatalf("AppendAssistantTraceEvents: stored=%d err=%v", stored, err)
-	}
-	// Trace full -> room <= 0 returns 0, nil
-	stored2, err := repo.AppendAssistantTraceEvents(ctx, "a1", "trace-1", []domain.AssistantTraceEvent{{Stage: "extra"}})
-	if err != nil || stored2 != 0 {
-		t.Fatalf("expected (0, nil) when trace full, got (%d, %v)", stored2, err)
-	}
-	// Empty slice on empty trace -> len(events) == 0 returns 0, nil
-	stored3, err := repo.AppendAssistantTraceEvents(ctx, "a1", "trace-2", nil)
-	if err != nil || stored3 != 0 {
-		t.Fatalf("expected (0, nil) for empty events, got (%d, %v)", stored3, err)
-	}
-	evs, err := repo.AssistantTraceEvents(ctx, "a1", "trace-1")
-	if err != nil || len(evs) != domain.MaxTraceEventsPerTrace || evs[0].Seq != 1 {
-		t.Fatalf("AssistantTraceEvents: len=%d err=%v", len(evs), err)
-	}
-}
-
-func TestMigrationsDocumentsProjectsHistoryAndOpenCoverage(t *testing.T) {
+func TestMigrationsProjectsHistoryAndOpenCoverage(t *testing.T) {
 	ctx := context.Background()
 
 	// Open invalid driver and SQLite with query params & invalid directory
@@ -171,41 +82,6 @@ func TestMigrationsDocumentsProjectsHistoryAndOpenCoverage(t *testing.T) {
 	}
 	if err := repo.DeleteProject(ctx, "missing"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
-	}
-
-	// Documents filters, replacement, ErrLibraryFull, Delete not found
-	for i := 0; i < domain.MaxDocumentsPerAccount; i++ {
-		_, err := repo.SaveDocument(ctx, &domain.Document{
-			ID: fmt.Sprintf("d-%d", i), AccountID: "acc1", ConversationID: "c1", MessageID: "m1",
-			Kind: "spec", Name: fmt.Sprintf("doc-%d.md", i), ProjectID: "p1", Title: "T", MimeType: "text/markdown", Content: "body",
-		})
-		if err != nil {
-			t.Fatalf("SaveDocument(%d): %v", i, err)
-		}
-	}
-	// Replace existing
-	if _, err := repo.SaveDocument(ctx, &domain.Document{
-		ID: "ignored", AccountID: "acc1", ConversationID: "c1", MessageID: "m1",
-		Kind: "spec", Name: "doc-0.md", ProjectID: "p1", Title: "Updated", MimeType: "text/markdown", Content: "body2",
-	}); err != nil {
-		t.Fatalf("SaveDocument replace: %v", err)
-	}
-	// Exceed max -> ErrLibraryFull
-	if _, err := repo.SaveDocument(ctx, &domain.Document{
-		ID: "overflow", AccountID: "acc1", ConversationID: "c1", MessageID: "m1",
-		Kind: "spec", Name: "overflow.md",
-	}); !errors.Is(err, domain.ErrLibraryFull) {
-		t.Fatalf("expected ErrLibraryFull, got %v", err)
-	}
-	docs, err := repo.ListDocuments(ctx, "acc1", domain.DocumentFilter{ProjectID: "p1", ConversationID: "c1", Kind: "spec"}, 0)
-	if err != nil || len(docs) != domain.MaxDocumentsPerAccount {
-		t.Fatalf("ListDocuments: len=%d err=%v", len(docs), err)
-	}
-	if err := repo.DeleteDocument(ctx, "acc1", "missing"); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("expected ErrNotFound, got %v", err)
-	}
-	if err := repo.DeleteDocument(ctx, "acc1", docs[0].ID); err != nil {
-		t.Fatalf("DeleteDocument: %v", err)
 	}
 
 	// Query history limit normalization & pruning past 200
@@ -426,33 +302,16 @@ func TestClosedDBAndUnsupportedOpenBranches(t *testing.T) {
 	_, _ = repo.ConsumeRefreshToken(ctx, "rt")
 	_ = repo.PurgeExpired(ctx, time.Now())
 
-	_, _ = repo.SaveDocument(ctx, &domain.Document{ID: "d", AccountID: "a", Name: "n"})
-	_ = repo.DeleteDocument(ctx, "a", "d")
-
 	_ = repo.CreateProject(ctx, &domain.Project{ID: "p"})
 	_ = repo.SaveProject(ctx, &domain.Project{ID: "p"})
 	_ = repo.DeleteProject(ctx, "p")
 
 	_ = repo.CreateQueryHistory(ctx, &domain.QueryHistory{ID: "q", ProjectID: "p"})
 
-	_ = repo.SaveAssistantCandidate(ctx, &domain.AssistantCandidate{ID: "c", AccountID: "a", ProjectID: "p", Digest: "d"})
-	_, _ = repo.LatestAssistantCandidate(ctx, "a", "p")
-	_, _ = repo.AssistantCandidateByDigest(ctx, "a", "p", "d")
-	_ = repo.DeleteAssistantCandidateExact(ctx, "a", "p", "c", "d")
-	_, _ = repo.AssistantCandidateByID(ctx, "a", "p", "c")
-	_ = repo.DeleteAssistantCandidate(ctx, "a", "p", "c")
-	_, _ = repo.AppendAssistantTraceEvents(ctx, "a", "t", []domain.AssistantTraceEvent{{Stage: "s"}})
-
 	_, _ = repo.NextMigrationVersion(ctx, "p")
 	_ = repo.CreatePendingMigration(ctx, &domain.MigrationJournal{ID: "m", ProjectID: "p"})
 	_ = repo.FinalizeMigration(ctx, "p", "m", domain.MigrationApplied, "", "", "")
 	_ = repo.MarkMigrationRolledBack(ctx, "p", "m", "u", time.Now())
-
-	_, _ = repo.AdvanceNexusLinkGeneration(ctx, "u")
-	_ = repo.SaveNexusLink(ctx, &domain.NexusLink{UserID: "u"})
-	_ = repo.SaveNexusLinkIfGeneration(ctx, 1, &domain.NexusLink{UserID: "u"})
-	_ = repo.CompareAndSwapNexusLink(ctx, 1, &domain.NexusLink{UserID: "u"})
-	_ = repo.DeleteNexusLink(ctx, "u")
 
 	_, _, _ = SeedAdmin(ctx, repo, "a@b.c", "secret-pass-123")
 	_ = SeedClient(ctx, repo, "c", "n", "s", nil, nil)

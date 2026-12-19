@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, Crosshair, ExternalLink, Eye, Loader2, Monitor, Pencil, Play, RotateCcw, Smartphone, Square, Tablet, Type } from "lucide-react";
+import { ArrowLeft, ChevronRight, ExternalLink, Eye, Loader2, Monitor, Pencil, Play, RotateCcw, Smartphone, Square, Tablet, Type } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { executeCrypto } from "@/adapters/crypto-executor";
@@ -15,14 +15,11 @@ import { structuresFor } from "@/domain/service-imports";
 import { VIEWPORTS } from "@/domain/ui-styles";
 import { WIDGET_DEFS, classesOf, findWidget, patchWidget, widgetPath } from "@/domain/widgets";
 import { tailwindTheme } from "@/lib/tailwind-theme";
-import { useAnnotationStore } from "@/store/annotation-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { startRun, stopRun } from "../../debug";
 import { EditableTitle } from "../EditableTitle";
 import { BlockInserter } from "./BlockInserter";
-import { PreviewAnnotator } from "./PreviewAnnotator";
-import { useCanvasAnnotator } from "./use-canvas-annotator";
 import { WidgetPreview } from "./WidgetPreview";
 import { useWidgetActions } from "./use-widget-actions";
 
@@ -43,7 +40,6 @@ export function UiEditor({ project: own, element }: { project: Project; element:
   const setTreePanel = useStudioStore((state) => state.setTreePanel);
   const updateElement = useProjectsStore((state) => state.updateElement);
   const actions = useWidgetActions(project, element);
-  const setAnnotateMode = useAnnotationStore((s) => s.setAnnotateMode);
 
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   // A Frontend project is previewed as the real app, which 1-Click Publish builds and starts; Studio has no preview of its own for it.
@@ -61,7 +57,6 @@ export function UiEditor({ project: own, element }: { project: Project; element:
   const [protoState, setProtoState] = useState<Map<string, unknown>>(() => new Map());
   const protoStateRef = useRef<Map<string, unknown>>(new Map());
   const protoSeqRef = useRef(0);
-  const canvasRef = useRef<HTMLDivElement>(null);
 
   const activePreviewOwner = useMemo<UiElement>(() => {
     if (mode !== "preview") return element;
@@ -320,13 +315,6 @@ export function UiEditor({ project: own, element }: { project: Project; element:
     else selectRoot();
   };
 
-  const { annotateMode, hoverRect, annotationCount } = useCanvasAnnotator({
-    canvasRef,
-    project,
-    activePreviewOwner,
-    mode,
-  });
-
   const hasLiveBackend = (own.serviceImports?.length ?? 0) > 0 || Boolean(designSystemOf(own, projects));
 
   return (
@@ -413,39 +401,16 @@ export function UiEditor({ project: own, element }: { project: Project; element:
               {running ? <Square className="size-3.5" /> : <Play className="size-3.5" />} {running ? "Stop" : "Run"}
             </Button>
           )}
-          <Button
-            type="button"
-            variant={annotateMode ? "default" : "outline"}
-            size="xs"
-            aria-pressed={annotateMode}
-            title={annotateMode ? "Exit Annotate mode (Esc)" : "Annotate UI elements"}
-            className={annotateMode ? "bg-primary text-primary-foreground hover:bg-primary/90" : undefined}
-            onClick={() => {
-              const next = !annotateMode;
-              setAnnotateMode(next);
-              if (next) {
-                setEditingTextId(null);
-                setInserterOpen(false);
-              }
-            }}
-          >
-            <Crosshair className="size-3.5" />
-            <span>{annotateMode ? "Annotating" : "Annotate"}</span>
-            {annotationCount > 0 && (
-              <span className="ml-0.5 rounded-full bg-background/20 px-1 text-[10px] font-semibold">
-                {annotationCount}
-              </span>
-            )}
-          </Button>
         </div>
       </div>
 
-      <div ref={canvasRef} className={annotateMode ? "relative flex min-h-0 flex-1 flex-col cursor-crosshair" : "flex min-h-0 flex-1 flex-col"}>
+      <div className="flex min-h-0 flex-1 flex-col">
         <WidgetPreview
           project={project}
           owner={activePreviewOwner}
           mode={mode}
           viewport={viewport}
+          colorMode={activePreviewOwner.kind === "screen" && activePreviewOwner.colorMode ? activePreviewOwner.colorMode : "light"}
           onSelectRoot={selectRoot}
           onSelectParent={selectParent}
           onDuplicate={actions.duplicate}
@@ -469,19 +434,6 @@ export function UiEditor({ project: own, element }: { project: Project; element:
           onPreviewNavigate={navigatePrototype}
           onPreviewRunAction={(actionId, blockHandlers) => void runPrototypeAction(actionId, blockHandlers)}
         />
-        {annotateMode && hoverRect && (
-          <div
-            data-mawam-annotator="true"
-            style={{
-              left: `${hoverRect.x}px`,
-              top: `${hoverRect.y}px`,
-              width: `${hoverRect.width}px`,
-              height: `${hoverRect.height}px`,
-            }}
-            className="pointer-events-none fixed z-30 rounded border-2 border-ring bg-ring/10 transition-all duration-75"
-          />
-        )}
-        <PreviewAnnotator />
       </div>
 
       {mode === "edit" && (

@@ -89,72 +89,7 @@ func TestStoreOpenBootstrapResetAndPurge(t *testing.T) {
 	}
 }
 
-func TestNexusLinkGenerationAndCAS(t *testing.T) {
-	ctx := context.Background()
-	db, err := store.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Migrate(db); err != nil {
-		t.Fatal(err)
-	}
-	repo := store.NewRepo(db)
-	uid := "user-1"
-
-	// Missing generation fails CAS
-	link := &domain.NexusLink{
-		UserID:          uid,
-		Subject:         "sub-1",
-		Email:           "u@example.test",
-		AccessSealed:    "v1.a.b",
-		RefreshSealed:   "v1.c.d",
-		AccessExpiresAt: time.Now().UTC().Add(time.Hour),
-	}
-	if err := repo.SaveNexusLinkIfGeneration(ctx, 1, link); !errors.Is(err, store.ErrNexusLinkConflict) {
-		t.Fatalf("expected ErrNexusLinkConflict on missing generation, got %v", err)
-	}
-
-	// Advance generation, fail stale expectedGen, succeed matching expectedGen
-	gen, err := repo.AdvanceNexusLinkGeneration(ctx, uid)
-	if err != nil || gen != 1 {
-		t.Fatalf("AdvanceNexusLinkGeneration failed: gen=%d err=%v", gen, err)
-	}
-	if err := repo.SaveNexusLinkIfGeneration(ctx, 99, link); !errors.Is(err, store.ErrNexusLinkConflict) {
-		t.Fatalf("expected conflict for stale generation, got %v", err)
-	}
-	if err := repo.SaveNexusLinkIfGeneration(ctx, gen, link); err != nil {
-		t.Fatalf("SaveNexusLinkIfGeneration failed: %v", err)
-	}
-
-	// SaveNexusLink bumps existing generation and version cleanly
-	if err := repo.SaveNexusLink(ctx, link); err != nil {
-		t.Fatalf("SaveNexusLink failed: %v", err)
-	}
-	got, err := repo.NexusLinkByUser(ctx, uid)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// CAS with wrong version conflicts; CAS with exact version succeeds
-	if err := repo.CompareAndSwapNexusLink(ctx, got.Version+5, link); !errors.Is(err, store.ErrNexusLinkConflict) {
-		t.Fatalf("expected CAS conflict, got %v", err)
-	}
-	link.AccessSealed = "v1.new.body"
-	if err := repo.CompareAndSwapNexusLink(ctx, got.Version, link); err != nil {
-		t.Fatalf("CompareAndSwapNexusLink failed: %v", err)
-	}
-
-	// DeleteNexusLink removes row and advances durable generation
-	if err := repo.DeleteNexusLink(ctx, uid); err != nil {
-		t.Fatalf("DeleteNexusLink failed: %v", err)
-	}
-	if _, err := repo.NexusLinkByUser(ctx, uid); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("expected ErrNotFound after delete, got %v", err)
-	}
-	if err := repo.SaveNexusLinkIfGeneration(ctx, link.Version, link); !errors.Is(err, store.ErrNexusLinkConflict) {
-		t.Fatalf("expected conflict after delete generation advance, got %v", err)
-	}
-
+func TestWriteBootstrapPasswordFileErrors(t *testing.T) {
 	// WriteBootstrapPasswordFile error branches (parent is file, target is directory)
 	tmp := t.TempDir()
 	blocker := filepath.Join(tmp, "blocker")

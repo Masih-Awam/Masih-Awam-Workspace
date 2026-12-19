@@ -7,7 +7,7 @@ import { isUiElement, type ParameterGroup, type ParameterOwner } from "@/domain/
 import type { Project } from "@/domain/project";
 import { entityChoices } from "@/domain/sharing";
 import { structuresFor } from "@/domain/service-imports";
-import { layerOf, typeLabel } from "@/domain/types";
+import { isStructureAllowedIn, layerOf, typeLabel } from "@/domain/types";
 import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
@@ -75,7 +75,7 @@ export function ActionParameters({ project, action }: { project: Project; action
   const selected = useStudioStore((state) => state.selectedParameter);
   const selectParameter = useStudioStore((state) => state.selectParameter);
   const layer = layerOf(action) ?? "logic";
-  const structures = structuresFor(project, projects).filter((entry) => entry.layer === layer);
+  const structures = structuresFor(project, projects).filter((entry) => isStructureAllowedIn(entry.layer, layer));
   const entities = entityChoices(project, projects);
 
   return (

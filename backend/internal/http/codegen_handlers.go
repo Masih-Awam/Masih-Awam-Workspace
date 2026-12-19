@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -252,7 +254,9 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 		}
 	}
 
+	covStep, _, _ := buildCoverageVerifyStep(ir, verifyRes)
 	allSteps := append([]toolchain.VerifyStep{genStep}, verifyRes.Steps...)
+	allSteps = append(allSteps, covStep)
 	finalFiles := verifyRes.Files
 	if len(finalFiles) == 0 {
 		finalFiles = files
@@ -299,15 +303,7 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 			_ = json.Unmarshal(c.Body(), &bind)
 		}
 		accountID := user.ID
-		if ai := s.currentAI(); ai != nil {
-			if link, lErr := ai.links.NexusLinkByUser(c.UserContext(), user.ID); lErr == nil && link.Subject != "" {
-				accountID = link.Subject
-			}
-		}
 		appliedRev := proj.ID
-		if snap, sErr := snapshotFor(proj, ""); sErr == nil && snap.Revision != "" {
-			appliedRev = snap.Revision
-		}
 		var compilerDiagnostics, browserErrors, viewports []string
 		testsPassed := verificationStatus == "verified"
 		browserVerified := false
@@ -372,6 +368,184 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 
 	slog.Info("project codegen completed", "user", user.Email, "project", projectID, "framework", ir.FrameworkID, "ok", artifact.OK, "files", len(finalFiles))
 	return c.JSON(artifact)
+}
+
+// runMCPPublish executes the full 1-Click Publish pipeline (codegen, sandbox build/lint/test/browser verification,
+// and artifact packaging) for the MCP project_verify_publish tool.
+func (s *server) runMCPPublish(ctx context.Context, projectID string) (mcpserver.PublishResult, error) {
+	if s.opt.Projects == nil {
+		return mcpserver.PublishResult{}, errors.New("projects are not configured on this server")
+	}
+	proj, err := s.opt.Projects.ProjectByID(ctx, projectID)
+	if err != nil {
+		return mcpserver.PublishResult{}, err
+	}
+	isNodeBackend := proj.Kind == "backend" && proj.StackID == "nodejs"
+	isReactFrontend := proj.Kind == "frontend" && proj.StackID == "react"
+	if !isNodeBackend && !isReactFrontend {
+		return mcpserver.PublishResult{
+			OK:                 false,
+			Verified:           false,
+			VerificationStatus: "unsupported_stack",
+			Message:            "1-Click Publish currently supports Backend Node.js and Frontend React projects.",
+		}, nil
+	}
+
+	ir, err := codegen.ParseProjectJSON(proj.ID, proj.Data)
+	if err != nil {
+		return mcpserver.PublishResult{OK: false, Verified: false, VerificationStatus: "invalid_model", Message: err.Error()}, nil
+	}
+	if len(ir.Workflows) > 0 && !ir.RedisEnabled {
+		return mcpserver.PublishResult{OK: false, Verified: false, VerificationStatus: "redis_required", Message: "Workflows require Redis for durable queues and SLA timers. Enable Redis in Project Settings."}, nil
+	}
+
+	genStart := time.Now()
+	var files []toolchain.File
+	verifyStack := "nodejs"
+	switch {
+	case isReactFrontend:
+		verifyStack = "react"
+		if ir.DesignSystemID != "" {
+			if dsProj, dsErr := s.opt.Projects.ProjectByID(ctx, ir.DesignSystemID); dsErr == nil && dsProj != nil && dsProj.Kind == "design" {
+				if dsIR, parseErr := codegen.ParseProjectJSON(dsProj.ID, dsProj.Data); parseErr == nil {
+					ir.MergeDesignSystem(dsIR)
+					ir.ResolveComponentWidgets()
+				}
+			}
+		}
+		if assetsDir := s.projectAssetsDir(proj.ID); assetsDir != "" {
+			for i := range ir.Assets {
+				if len(ir.Assets[i].Data) == 0 && ir.Assets[i].StorageKey != "" {
+					if key, ok := safeAssetStorageKey(ir.Assets[i].StorageKey); ok {
+						if data, rErr := os.ReadFile(filepath.Join(assetsDir, key)); rErr == nil {
+							ir.Assets[i].Data = data
+						}
+					}
+				}
+			}
+		}
+		var fontCache string
+		if s.opt.ProjectsDir != "" {
+			fontCache = filepath.Join(s.opt.ProjectsDir, "_font-cache")
+		}
+		fontFiles := codegen.BundleReactFonts(ctx, fontCache, &ir, nil)
+		files, err = codegen.GenerateReact(ir)
+		if err == nil && len(fontFiles) > 0 {
+			files = append(files, fontFiles...)
+		}
+	default:
+		files, err = codegen.GenerateNodeJS(ir)
+	}
+	if err != nil {
+		return mcpserver.PublishResult{OK: false, Verified: false, VerificationStatus: "codegen_failed", Message: err.Error()}, nil
+	}
+
+	genStep := mcpserver.PublishStep{
+		Name:       "Generate IR & Code",
+		OK:         true,
+		DurationMs: time.Since(genStart).Milliseconds(),
+		Output:     ir.StackID + " / " + ir.FrameworkID,
+	}
+
+	var routes []string
+	if isReactFrontend {
+		routes = screenRoutes(ir)
+	}
+	verifyRes, verifyErr := s.opt.Sandbox.VerifyToolchain(ctx, verifyStack, files, routes)
+	if errors.Is(verifyErr, sandbox.ErrToolchainNotInstalled) {
+		return mcpserver.PublishResult{
+			OK:                  false,
+			Verified:            false,
+			VerificationStatus:  "toolchain_not_installed",
+			GeneratedFilesCount: len(files),
+			Steps:               []mcpserver.PublishStep{genStep},
+			Message:             "Node.js toolchain is not installed in the sandbox. Install Node.js toolchain in Studio first.",
+		}, nil
+	}
+	if errors.Is(verifyErr, sandbox.ErrNotConfigured) {
+		return mcpserver.PublishResult{
+			OK:                  false,
+			Verified:            false,
+			VerificationStatus:  "unverified",
+			GeneratedFilesCount: len(files),
+			Steps:               []mcpserver.PublishStep{genStep},
+			Message:             "Sandbox is not configured on this server; cannot run 1-Click Publish verification.",
+		}, nil
+	}
+	if verifyErr != nil {
+		return mcpserver.PublishResult{}, verifyErr
+	}
+
+	finalFiles := verifyRes.Files
+	if len(finalFiles) == 0 {
+		finalFiles = files
+	}
+	steps := []mcpserver.PublishStep{genStep}
+	for _, st := range verifyRes.Steps {
+		steps = append(steps, mcpserver.PublishStep{
+			Name:       st.Name,
+			OK:         st.OK,
+			Warning:    st.Warning,
+			DurationMs: st.DurationMs,
+			Output:     st.Output,
+		})
+	}
+	covStep, covPct, covWarn := buildCoverageVerifyStep(ir, verifyRes)
+	steps = append(steps, mcpserver.PublishStep{
+		Name:       covStep.Name,
+		OK:         covStep.OK,
+		Warning:    covStep.Warning,
+		DurationMs: covStep.DurationMs,
+		Output:     covStep.Output,
+	})
+	var browserErrors []string
+	if verifyRes.Browser != nil {
+		browserErrors = append(browserErrors, verifyRes.Browser.Errors...)
+	}
+	status := "failed"
+	if verifyRes.OK {
+		status = "verified"
+		if zipBytes, zErr := codegen.BuildZIP(finalFiles); zErr == nil {
+			if dir, metaPath, zipPath := s.artifactPaths(projectID); dir != "" {
+				if mkErr := os.MkdirAll(dir, 0o755); mkErr == nil {
+					var syncReport *codegen.SyncReport
+					if sr, syncErr := codegen.SyncDirectory(filepath.Join(dir, "source"), filepath.Join(dir, "manifest.json"), finalFiles); syncErr == nil {
+						syncReport = &sr
+					}
+					artifact := codegenArtifact{
+						OK:                 true,
+						Generated:          true,
+						Verified:           true,
+						VerificationStatus: status,
+						Stack:              ir.StackID,
+						Framework:          ir.FrameworkID,
+						Steps:              append([]toolchain.VerifyStep{{Name: genStep.Name, OK: true, DurationMs: genStep.DurationMs, Output: genStep.Output}}, verifyRes.Steps...),
+						Files:              finalFiles,
+						Sync:               syncReport,
+						HasZip:             len(zipBytes) > 0,
+						GeneratedAt:        time.Now().UTC(),
+						Message:            verifyRes.Message,
+					}
+					if rawMeta, mErr := json.MarshalIndent(artifact, "", "  "); mErr == nil {
+						_ = os.WriteFile(metaPath, rawMeta, 0o600)
+					}
+					_ = os.WriteFile(zipPath, zipBytes, 0o600)
+				}
+			}
+		}
+	}
+
+	return mcpserver.PublishResult{
+		OK:                  verifyRes.OK,
+		Verified:            verifyRes.OK,
+		VerificationStatus:  status,
+		GeneratedFilesCount: len(finalFiles),
+		CoveragePercent:     covPct,
+		CoverageWarning:     covWarn,
+		Steps:               steps,
+		BrowserErrors:       browserErrors,
+		Message:             verifyRes.Message,
+	}, nil
 }
 
 func (s *server) getLatestCodegen(c *fiber.Ctx) error {

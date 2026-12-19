@@ -486,6 +486,8 @@ func emitReactIndexCSS(proj ir.IRProject) string {
 	b.WriteString("  *::-webkit-scrollbar-button {\n    display: none;\n  }\n")
 	b.WriteString("  @supports not selector(::-webkit-scrollbar) {\n    * {\n      scrollbar-width: thin;\n      scrollbar-color: var(--border) transparent;\n    }\n  }\n")
 	b.WriteString("}\n")
+	b.WriteString("\n" + declarativeMotionCSS)
+	b.WriteString("\n" + defaultMicroInteractionCSS)
 	if css := structuralCSS(proj.DesignTokens); css != "" {
 		b.WriteString("\n" + css)
 	}

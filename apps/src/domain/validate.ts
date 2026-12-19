@@ -182,6 +182,14 @@ const attributeRule: Rule = (element, context) => {
 const structureRule: Rule = (element, context) => {
   if (element.kind !== "structure") return [];
   const issues: Issue[] = [];
+  const raw = element as unknown as { value?: unknown; records?: unknown[]; sampleRecords?: unknown[] };
+  if (
+    (typeof raw.value === "string" && raw.value.trim() !== "") ||
+    (Array.isArray(raw.records) && raw.records.length > 0) ||
+    (Array.isArray(raw.sampleRecords) && raw.sampleRecords.length > 0)
+  ) {
+    issues.push(error(element.id, "data", `${element.name} must define schema only (no data values). Store data in a Variable or Table instead.`));
+  }
   const seen = new Set<string>();
   for (const field of element.attributes) {
     issues.push(...nameIssues(element, `Field of ${element.name}`, field.id, field.name, seen));
@@ -224,9 +232,15 @@ const variableRule: Rule = (element, context) => {
   if (!isVariableKind(element.kind)) return [];
   const label = `${ELEMENT_LABELS[element.kind]} "${element.name}"`;
   const variable = element as VariableElement;
-  // A Server or Client Variable is a structure; an Environment is a basic value, so it has no structure to check.
-  const problem = element.kind === "siteProperty" ? null : typeProblem(variable, "logic", context, "variable");
+  const raw = element as unknown as { attributes?: unknown[] };
+  const inlineSchemaIssue =
+    Array.isArray(raw.attributes) && raw.attributes.length > 0
+      ? [error(element.id, "inline-schema", `${label} cannot define inline structure fields. Define fields in a Data Structure under Structures instead.`)]
+      : [];
+  // Server, Client, and Session Variables support primitives (like Environments) or Data structures/lists.
+  const problem = element.kind === "siteProperty" ? null : typeProblem(variable, "data", context, "field");
   return [
+    ...inlineSchemaIssue,
     ...identifierIssue(element, "target", label, variable, context),
     ...(problem ? [error(element.id, "type", `${label} ${problem}`)] : []),
     ...valueIssue(variable, label),

@@ -247,6 +247,20 @@ func (l *LocalSandbox) VerifyToolchain(ctx context.Context, stack string, files 
 	return res, nil
 }
 
+func (l *LocalSandbox) AuditToolchain(ctx context.Context, stack string, packageJSON string) (toolchain.DependencyAuditReport, error) {
+	if l == nil || l.daemon == nil || l.daemon.toolchains == nil {
+		return toolchain.DependencyAuditReport{}, sandbox.ErrUnknownToolchain
+	}
+	if stack != "nodejs" && stack != "react" {
+		return toolchain.DependencyAuditReport{}, sandbox.ErrUnknownToolchain
+	}
+	toolchainDir, err := l.daemon.toolchains.RuntimeDir(stack)
+	if err != nil {
+		return toolchain.DependencyAuditReport{}, mapLocalError(err)
+	}
+	return AuditNodeJS(ctx, toolchainDir, packageJSON), nil
+}
+
 func (l *LocalSandbox) RunToolchainTests(ctx context.Context, stack string, files []toolchain.File, nameRegex string) (toolchain.TestRunResult, error) {
 	if l == nil || l.daemon == nil || l.daemon.toolchains == nil {
 		return toolchain.TestRunResult{}, sandbox.ErrUnknownToolchain

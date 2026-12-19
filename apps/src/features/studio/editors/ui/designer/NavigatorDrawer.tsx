@@ -74,7 +74,7 @@ export function NavigatorDrawer({
         const collapsed = visibleCollapsedIds.has(widget.id);
 
         return (
-          <li key={widget.id} className="group/row">
+          <li key={widget.id}>
             {marker(widget.id, "before", parentId, index)}
             <div
               draggable
@@ -87,7 +87,7 @@ export function NavigatorDrawer({
               onDragLeave={() => setDropTarget(null)}
               onDrop={(e) => (container ? placeDrop(e, widget.id, widget.children.length) : placeDrop(e, parentId, index + 1))}
               className={cn(
-                "flex items-center gap-1 rounded-md px-1 py-0.5 text-xs transition-colors",
+                "group/row relative flex items-center gap-1 rounded-md px-1 py-0.5 text-xs transition-colors",
                 selected ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                 dropTarget === `${widget.id}:inside` && "outline outline-1 outline-ring",
               )}
@@ -105,12 +105,12 @@ export function NavigatorDrawer({
                       return next;
                     })
                   }
-                  className="grid size-5 shrink-0 place-items-center rounded hover:bg-muted"
+                  className="grid size-4 shrink-0 place-items-center rounded hover:bg-muted"
                 >
                   {collapsed ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
                 </button>
               ) : (
-                <span className="size-5 shrink-0" />
+                <span className="w-3 shrink-0" />
               )}
 
               {renamingId === widget.id ? (
@@ -130,6 +130,7 @@ export function NavigatorDrawer({
               ) : (
                 <button
                   type="button"
+                  title={widget.name}
                   aria-pressed={selected}
                   onClick={() => select(widget.id)}
                   onDoubleClick={() => setRenamingId(widget.id)}
@@ -140,7 +141,12 @@ export function NavigatorDrawer({
                 </button>
               )}
 
-              <span className="flex shrink-0 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100">
+              <span
+                className={cn(
+                  "pointer-events-none absolute top-1/2 right-1 hidden -translate-y-1/2 items-center rounded pl-1 shadow-xs group-focus-within/row:pointer-events-auto group-focus-within/row:flex group-hover/row:pointer-events-auto group-hover/row:flex",
+                  selected ? "bg-accent/95" : "bg-card/95",
+                )}
+              >
                 <Button variant="ghost" size="icon-xs" aria-label={`Move ${widget.name} up`} disabled={index === 0} onClick={() => nudge(widget.id, -1)}>
                   <ArrowUp className="size-3" />
                 </Button>
@@ -153,7 +159,7 @@ export function NavigatorDrawer({
               </span>
             </div>
             {container && !collapsed && widget.children.length > 0 && (
-              <div className="ml-3 border-l border-border/70 pl-1.5">{renderRows(widget.children, widget.id)}</div>
+              <div className="ml-2.5 border-l border-border/50 pl-1">{renderRows(widget.children, widget.id)}</div>
             )}
             {marker(widget.id, "after", parentId, index + 1)}
           </li>
@@ -196,7 +202,7 @@ export function NavigatorDrawer({
         </div>
       </div>
 
-      <ScrollArea className="min-h-0 flex-1 px-3 py-2.5">
+      <ScrollArea className="min-h-0 flex-1 px-2 py-2">
         {owner.widgets.length === 0 ? (
           <p className="px-2 py-4 text-xs text-muted-foreground">
             This {owner.kind === "screen" ? "Screen" : "Block"} is empty. Add elements from the + menu.

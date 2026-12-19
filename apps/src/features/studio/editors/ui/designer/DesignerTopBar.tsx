@@ -1,7 +1,6 @@
 import {
   ArrowLeft,
   ChevronDown,
-  Crosshair,
   Eye,
   Monitor,
   Pencil,
@@ -27,7 +26,6 @@ import type { UiElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import type { PublishButtonState } from "@/domain/publish-state";
 import { cn } from "@/lib/utils";
-import { useAnnotationStore } from "@/store/annotation-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { StudioPublishChip } from "../../../frontend/StudioPublishChip";
@@ -37,7 +35,7 @@ const ZOOM_OPTIONS: readonly ZoomMode[] = ["fit", 50, 75, 100, 125];
 
 /**
  * Compact 44px Webflow-style top bar with hamburger menu, screen switcher,
- * 4 responsive breakpoints + live width/zoom readout, undo/redo, annotate, publish, theme & user menu.
+ * 4 responsive breakpoints + live width/zoom readout, undo/redo, publish, theme & user menu.
  */
 export function DesignerTopBar({
   project,
@@ -47,7 +45,6 @@ export function DesignerTopBar({
   breakpoint,
   zoomMode,
   effectiveZoom,
-  annotationCount,
   publishState,
   onToggleMode,
   onToggleMacroMode,
@@ -62,7 +59,6 @@ export function DesignerTopBar({
   breakpoint: BreakpointPreset;
   zoomMode: ZoomMode;
   effectiveZoom: number;
-  annotationCount: number;
   publishState: PublishButtonState;
   onToggleMode: () => void;
   onToggleMacroMode: () => void;
@@ -74,8 +70,6 @@ export function DesignerTopBar({
   const temporal = useProjectsStore.temporal;
   const canUndo = useStore(temporal, (s) => s.pastStates.length > 0);
   const canRedo = useStore(temporal, (s) => s.futureStates.length > 0);
-  const annotateMode = useAnnotationStore((s) => s.annotateMode);
-  const setAnnotateMode = useAnnotationStore((s) => s.setAnnotateMode);
 
   const screens = project.elements.filter((el): el is UiElement => el.kind === "screen" || el.kind === "block");
   const activeBp = DESIGNER_BREAKPOINTS.find((b) => b.id === breakpoint) ?? DESIGNER_BREAKPOINTS[0];
@@ -230,23 +224,6 @@ export function DesignerTopBar({
         >
           {mode === "preview" ? <Pencil className="size-3" /> : <Eye className="size-3" />}
           <span className="hidden lg:inline">{mode === "preview" ? "Edit" : "Preview"}</span>
-        </Button>
-        <Button
-          type="button"
-          variant={annotateMode ? "default" : "outline"}
-          size="xs"
-          aria-pressed={annotateMode}
-          title={annotateMode ? "Exit Annotate mode (Esc)" : "Annotate UI elements"}
-          onClick={() => setAnnotateMode(!annotateMode)}
-          className={cn("h-7 gap-1.5 px-2.5 text-xs", annotateMode && "bg-ring text-white dark:text-[#020202]")}
-        >
-          <Crosshair className="size-3" />
-          <span className="hidden lg:inline">{annotateMode ? "Annotating" : "Annotate"}</span>
-          {annotationCount > 0 && (
-            <span className="ml-0.5 rounded-full bg-background/20 px-1 text-[10px] font-semibold">
-              {annotationCount}
-            </span>
-          )}
         </Button>
         <StudioPublishChip project={project} publishState={publishState} onPublish={onPublish} />
         <ThemeToggle />

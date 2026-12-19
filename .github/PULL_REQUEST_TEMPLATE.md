@@ -30,8 +30,8 @@ Record the exact commands run on this branch and their observed results (do not 
 
 - [ ] Verified upstream (`Masih-Awam/Masih-Awam-Workspace`) and push remote/fork are `PUBLIC` via GitHub metadata.
 - [ ] Read and followed `AGENTS.md` and `CONTRIBUTING.md` (architecture, foldering, `test/` placement, security standards, 800-line limit).
-- [ ] No secrets, credentials, private Nexus code/harness logic, or unrelated refactors included.
-- [ ] `LICENSE` and `NOTICE` preserved unchanged; `Masih-Awam-Nexus` untouched.
+- [ ] No secrets, credentials, or unrelated refactors included.
+- [ ] `LICENSE` and `NOTICE` preserved unchanged.
 - [ ] Developed on a dedicated branch from `main`; no direct pushes to `main` or self-merge.
 - [ ] Posted mandatory `CONTRIBUTOR — READY FOR REVIEW` (or `CONTRIBUTOR — BLOCKED`) handoff comment on the linked issue (diagram-first, evidence, commit SHA, standards references).
 

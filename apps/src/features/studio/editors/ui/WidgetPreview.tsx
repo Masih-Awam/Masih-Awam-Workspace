@@ -5,7 +5,8 @@ import { assetPreviewUrl } from "@/adapters/assets-api";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { AssetElement,  UiElement, Viewport, Widget } from "@/domain/model";
-import { DEFAULT_COLORS, designSystemOf, pageVariables, safeStylePreset, structuralCss, tokensOf } from "@/domain/design-system";
+import { DECLARATIVE_MOTION_CSS, DEFAULT_COLORS, DEFAULT_MICRO_INTERACTION_CSS, designSystemOf, pageVariables, safeStylePreset, structuralCss, tokensOf } from "@/domain/design-system";
+import { inferThemePreset, loadPresetFont } from "@/domain/theme-presets";
 import { WIDGET_DEFS, findWidget, ownerCodeClasses, widgetPath } from "@/domain/widgets";
 import {   previewScope } from "@/domain/preview";
 import type { Project } from "@/domain/project";
@@ -14,13 +15,13 @@ import { MotionFrame } from "./MotionFrame";
 import { tailwindTheme } from "@/lib/tailwind-theme";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
-import { startRun } from "../../debug";
 import { SHADCN_INTERNAL_CLASSES } from "./shadcn/shadcn-utils";
 import {  isWidgetDrag } from "./use-widget-actions";
 import { useWidgetTailwind } from "./use-widget-tailwind";
 import { effectiveStyle, styleForViewport, VIEWPORTS } from "@/domain/ui-styles";
 
 import { WidgetList, type Context, type DropIndicator, type RectBox } from "./WidgetPreviewNodes";
+import { useLocalPreviewRuntime } from "./use-preview-runner";
 
 
 /**
@@ -235,6 +236,12 @@ function SelectionOverlay({
  * select it. A button runs the Client Action it points to, in the Debugger, and a link opens the screen it points to.
  */
 /** Gives the preview page the Design System's structural rules (borders, shadows, blur, density) and its style name. */
+function syncIframeTheme(doc: Document | null, colorMode: "light" | "dark"): void {
+  if (!doc) return;
+  doc.documentElement.dataset.theme = colorMode;
+  doc.documentElement.classList.toggle("dark", colorMode === "dark");
+}
+
 function applyStructure(doc: Document | null, css: string, preset: string | null): void {
   if (!doc) return;
   if (preset) doc.documentElement.setAttribute("data-style", preset);
@@ -271,6 +278,8 @@ export function WidgetPreview({
   previewState,
   previewTick = 0,
   frameless = false,
+  fluid = false,
+  colorMode = "light",
   canvasWidth,
   zoom = 100,
   macroMode = false,
@@ -296,6 +305,8 @@ export function WidgetPreview({
   previewState?: Map<string, unknown>;
   previewTick?: number;
   frameless?: boolean;
+  fluid?: boolean;
+  colorMode?: "light" | "dark";
   canvasWidth?: number;
   zoom?: number;
   macroMode?: boolean;
@@ -307,13 +318,33 @@ export function WidgetPreview({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const structure = useProjectsStore((state) => {
     const found = tokensOf(designSystemOf(project, state.projects)) ?? tokensOf(project);
-    return `${safeStylePreset(found?.stylePreset) ?? ""}\n${structuralCss(found)}`;
+    return `${safeStylePreset(found?.stylePreset) ?? ""}\n${DECLARATIVE_MOTION_CSS}\n${DEFAULT_MICRO_INTERACTION_CSS}\n${structuralCss(found)}`;
   });
   const [iframeDoc, setIframeDoc] = useState<Document | null>(null);
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
   const [dropTarget, setDropTarget] = useState<DropIndicator | null>(null);
-  const [motionOpen, setMotionOpen] = useState(false);
+  const [dismissedKey, setDismissedKey] = useState("");
+  const [motionReadyKey, setMotionReadyKey] = useState("");
+  const [previewToast, setPreviewToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  const showPreviewToast = useCallback((message: string) => {
+    setPreviewToast(message);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setPreviewToast(null), 2800);
+  }, []);
+
+  const motionScript = project.motionScript?.trim() ?? "";
+  const currentMotionKey = mode === "preview" && motionScript && iframeDoc ? `${owner.id}:${motionScript.length}` : "";
+  const motionReady = Boolean(currentMotionKey) && motionReadyKey === currentMotionKey;
+  const motionDismissed = Boolean(currentMotionKey) && dismissedKey === currentMotionKey;
+
+  useEffect(() => {
+    if (!currentMotionKey) return;
+    const timer = window.setTimeout(() => setMotionReadyKey(currentMotionKey), 250);
+    return () => window.clearTimeout(timer);
+  }, [currentMotionKey]);
 
   const ownerClasses = useMemo(() => ownerCodeClasses(owner, project, tailwindTheme), [owner, project]);
   const allIframeClasses = useMemo(() => [...new Set([...ownerClasses, ...SHADCN_INTERNAL_CLASSES])], [ownerClasses]);
@@ -380,7 +411,13 @@ export function WidgetPreview({
       const base = doc.createElement("style");
       base.id = "ma-canvas-base";
       base.textContent =
+        "@layer theme, base, components, utilities; " +
+        "@layer base { " +
+        "*, ::before, ::after { box-sizing: border-box; border-width: 0; border-style: solid; border-color: var(--border, currentColor); } " +
+        "button, input, select, textarea { font: inherit; color: inherit; } " +
+        "button { background: transparent; padding: 0; cursor: pointer; } " +
         "html, body { margin: 0; padding: 0; min-height: 100%; } " +
+        "} " +
         "*::-webkit-scrollbar { width: 8px; height: 8px; } " +
         "*::-webkit-scrollbar-thumb { border-radius: 9999px; border: 2px solid transparent; background-clip: content-box; background-color: #e4e4e7; } " +
         "*::-webkit-scrollbar-thumb:hover { background-color: rgba(113, 113, 122, 0.5); } " +
@@ -408,6 +445,51 @@ export function WidgetPreview({
   }, [iframeDoc, structure]);
 
   useEffect(() => {
+    if (!iframeDoc) return;
+    const nodes = Array.from(iframeDoc.querySelectorAll<HTMLElement>("[data-motion]"));
+    if (nodes.length === 0) return;
+    if (mode !== "preview") {
+      for (const el of nodes) delete el.dataset.motionState;
+      return;
+    }
+    const win = iframeDoc.defaultView ?? window;
+    const reduced = win.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    const ObserverCtor = (win as Window & { IntersectionObserver?: typeof IntersectionObserver }).IntersectionObserver ?? IntersectionObserver;
+    if (reduced || typeof ObserverCtor !== "function") {
+      for (const el of nodes) el.dataset.motionState = "visible";
+      return;
+    }
+    const vh = win.innerHeight || 900;
+    const pending: HTMLElement[] = [];
+    for (const el of nodes) {
+      if (el.getBoundingClientRect().top < vh * 1.05) {
+        el.dataset.motionState = "visible";
+      } else {
+        el.dataset.motionState = "pending";
+        pending.push(el);
+      }
+    }
+    if (pending.length === 0) return;
+    const observer = new ObserverCtor(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            (entry.target as HTMLElement).dataset.motionState = "visible";
+            observer.unobserve(entry.target);
+          }
+        }
+      },
+      { threshold: 0.08, rootMargin: "0px 0px -40px 0px" },
+    );
+    for (const el of pending) observer.observe(el);
+    return () => observer.disconnect();
+  }, [iframeDoc, mode, owner.id, owner.widgets]);
+
+  useEffect(() => {
+    syncIframeTheme(iframeDoc, colorMode);
+  }, [iframeDoc, colorMode]);
+
+  useEffect(() => {
     if (iframeDoc) return;
     const raf = requestAnimationFrame(() => {
       const doc = iframeRef.current?.contentDocument;
@@ -423,22 +505,31 @@ export function WidgetPreview({
   const selectedId = useStudioStore((state) => state.selectedNodeId);
   const select = useStudioStore((state) => state.selectNode);
   const openElement = useStudioStore((state) => state.openElement);
-  const running = useStudioStore((state) => state.debugRunning);
+  const localRuntime = useLocalPreviewRuntime(
+    project,
+    owner,
+    projects,
+    mode === "preview" && !onPreviewRunAction,
+    showPreviewToast,
+    openElement,
+  );
+  const activePreviewState = previewState ?? localRuntime.state;
+  const activePreviewTick = previewState ? previewTick : localRuntime.tick;
   const scope = useMemo(() => {
     const base = new Map(previewScope(project, owner, projects));
-    if (mode === "preview" && previewState) {
+    if (mode === "preview" && activePreviewState) {
       const vars = [
         ...owner.inputs,
         ...owner.locals,
         ...project.elements.filter((entry) => entry.kind === "clientVariable" || entry.kind === "sessionVariable"),
       ];
       for (const v of vars) {
-        if (previewState.has(v.id)) base.set(v.name, previewState.get(v.id));
+        if (activePreviewState.has(v.id)) base.set(v.name, activePreviewState.get(v.id));
       }
     }
     return base;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, owner, projects, mode, previewState, previewTick]);
+  }, [project, owner, projects, mode, activePreviewState, activePreviewTick]);
   const selectedWidget = useMemo(() => (selectedId ? findWidget(owner.widgets, selectedId) : undefined), [owner.widgets, selectedId]);
   const hoveredWidget = useMemo(() => (hoveredId ? findWidget(owner.widgets, hoveredId) : undefined), [hoveredId, owner.widgets]);
 
@@ -476,13 +567,14 @@ export function WidgetPreview({
     dropTarget,
     setDropTarget,
     run: (actionId, blockHandlers) => {
-      if (mode === "preview" && onPreviewRunAction) {
+      if (mode !== "preview") return;
+      if (onPreviewRunAction) {
         onPreviewRunAction(actionId, blockHandlers);
         return;
       }
-      const action = project.elements.find((element) => element.kind === "clientAction" && element.id === actionId);
-      if (action?.kind === "clientAction" && !running) void startRun(project, action);
+      void localRuntime.runAction(actionId, blockHandlers);
     },
+    notify: showPreviewToast,
     open: (elementId, inputs) => {
       if (mode === "preview" && onPreviewNavigate && elementId) {
         onPreviewNavigate(elementId, inputs);
@@ -491,9 +583,12 @@ export function WidgetPreview({
       if (elementId) openElement(elementId);
     },
     changeInput: (variableExpr, value, inputType) => {
-      if (mode === "preview" && onPreviewInputChange && variableExpr) {
+      if (mode !== "preview") return;
+      if (onPreviewInputChange && variableExpr) {
         onPreviewInputChange(variableExpr, value, inputType);
+        return;
       }
+      if (variableExpr) localRuntime.changeInput(variableExpr, value, inputType);
     },
   };
   const viewportSize = canvasWidth ?? VIEWPORTS.find((entry) => entry.id === viewport)?.width ?? 1200;
@@ -502,6 +597,10 @@ export function WidgetPreview({
   const design = project.design;
   // The page is drawn in the Design System's colors, fonts and widths, set on the page so the studio around it keeps its own.
   const tokens = tokensOf(designSystemOf(project, projects)) ?? tokensOf(project);
+  const presetFontId = tokens ? inferThemePreset(tokens).font : null;
+  useEffect(() => {
+    if (presetFontId) loadPresetFont(presetFontId, iframeDoc);
+  }, [presetFontId, iframeDoc]);
   const fallbackVars = useMemo(
     () => ({
       ...Object.fromEntries(Object.entries(DEFAULT_COLORS).map(([name, value]) => [`--${name}`, value])),
@@ -509,15 +608,17 @@ export function WidgetPreview({
     }),
     [],
   );
-  const page = useMemo<Record<string, string>>(() => ({ ...fallbackVars, ...pageVariables(tokens) }), [fallbackVars, tokens]);
+  const page = useMemo<Record<string, string>>(() => ({ ...fallbackVars, ...pageVariables(tokens, colorMode) }), [fallbackVars, tokens, colorMode]);
   const isFrameless = frameless && mode === "preview";
+  const isFluid = fluid && mode === "preview";
   const canvasContent = (
     <div
       data-canvas={viewport}
-      className="min-h-full w-full bg-white text-zinc-900"
+      className={cn("min-h-full w-full bg-white text-zinc-900", colorMode === "dark" && "dark")}
       style={
         {
-          minHeight: "100vh",
+          minHeight: isFluid ? "100%" : "100vh",
+          height: isFluid ? "100%" : undefined,
           "--ma-content-width": design?.contentWidth ?? "720px",
           "--ma-wide-width": design?.wideWidth ?? "1200px",
           ...page,
@@ -560,36 +661,52 @@ export function WidgetPreview({
           <WidgetList widgets={owner.widgets} parentId={null} scope={scope} ctx={ctx} depth={0} bare />
         )}
       </div>
-      <div ref={setPortalContainer} data-theme="light" style={page as CSSProperties} />
+      <div ref={setPortalContainer} data-theme={colorMode} style={page as CSSProperties} />
     </div>
   );
 
-  const motionScript = project.motionScript?.trim() ?? "";
-  const showMotion = motionOpen && Boolean(motionScript) && iframeDoc !== null;
+  const motionAssetsMeta = useMemo(
+    () =>
+      project.elements
+        .filter((el): el is AssetElement => el.kind === "asset")
+        .map((asset) => ({ url: assetPreviewUrl(project.id, asset), name: asset.name, fileName: asset.fileName }))
+        .filter((entry) => Boolean(entry.url)),
+    [project.elements, project.id],
+  );
+  const showMotion = mode === "preview" && Boolean(motionScript) && iframeDoc !== null && motionReady && !motionDismissed;
   return (
     <div
       ref={canvasRef}
       className={cn(
-        "relative flex min-h-0 flex-1 flex-col overflow-auto",
-        isFrameless ? "min-h-screen w-full bg-background" : "bg-background",
+        "relative flex min-h-0 flex-1 flex-col",
+        isFluid ? "h-full w-full overflow-hidden" : "overflow-auto",
+        isFrameless ? "h-full w-full bg-background" : "bg-background",
         mode === "edit" && !isFrameless && "workspace-dot-grid p-8",
         mode === "edit" && isFrameless && "p-8",
       )}
     >
-      {motionScript && !showMotion && (
-        <Button type="button" size="sm" variant="outline" className="absolute top-2 right-2 z-10 bg-background" onClick={() => setMotionOpen(true)}>
+      {mode === "preview" && motionScript && motionDismissed && !isFrameless && (
+        <Button type="button" size="sm" variant="outline" className="absolute top-2 right-2 z-10 bg-background" onClick={() => setDismissedKey("")}>
           Motion
         </Button>
       )}
-      {showMotion && iframeDoc && <MotionFrame doc={iframeDoc} script={motionScript} onClose={() => setMotionOpen(false)} />}
+      {showMotion && iframeDoc && <MotionFrame doc={iframeDoc} script={motionScript} assetsMeta={motionAssetsMeta} frameless={isFrameless} onAction={(actionId) => ctx.run(actionId)} onClose={() => setDismissedKey(currentMotionKey)} />}
+      {mode === "preview" && previewToast && (
+        <div
+          role="status"
+          className="pointer-events-none fixed right-4 bottom-4 z-50 max-w-sm rounded-lg border border-border bg-card px-4 py-2.5 text-xs font-medium text-foreground shadow-md"
+        >
+          {previewToast}
+        </div>
+      )}
       <div
         className={cn(
           "relative flex-1 overflow-hidden",
-          isFrameless ? "w-full min-h-screen" : "mx-auto min-h-full",
+          isFluid ? "h-full w-full" : isFrameless ? "h-full w-full" : "mx-auto min-h-full",
           showMotion && "hidden",
         )}
         style={{
-          width: isFrameless ? "100%" : `${Math.floor(viewportSize * scale)}px`,
+          width: isFluid || isFrameless ? "100%" : `${Math.floor(viewportSize * scale)}px`,
         }}
       >
         <iframe
@@ -602,9 +719,9 @@ export function WidgetPreview({
             mode === "edit" && "rounded-lg border border-border shadow-lg",
           )}
           style={{
-            width: isFrameless ? "100%" : `${viewportSize}px`,
-            height: scale !== 1 ? `${(100 / scale).toFixed(3)}%` : "100%",
-            minHeight: scale !== 1 ? `${(100 / scale).toFixed(3)}%` : "100%",
+            width: isFluid || isFrameless ? "100%" : `${viewportSize}px`,
+            height: isFluid || isFrameless ? "100%" : scale !== 1 ? `${(100 / scale).toFixed(3)}%` : "100%",
+            minHeight: isFluid || isFrameless ? "100%" : scale !== 1 ? `${(100 / scale).toFixed(3)}%` : "100%",
             ...(scale !== 1 ? { transform: `scale(${scale})`, transformOrigin: "top left" } : {}),
           }}
         />

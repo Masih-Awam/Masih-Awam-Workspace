@@ -7,11 +7,8 @@ import { withDesignSystem } from "@/domain/design-system";
 import type { ClientActionElement, Parameter, ScreenElement, UiElement, VariableElement } from "@/domain/model";
 import { defaultOf, runFlow, startingValue } from "@/domain/run";
 import { structuresFor } from "@/domain/service-imports";
-import { extractElementTarget } from "@/domain/ui-annotations";
-import { useAnnotationStore } from "@/store/annotation-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
-import { PreviewAnnotator } from "./PreviewAnnotator";
 import { readProtoVar, writeProtoVar } from "./proto-storage";
 import { WidgetPreview } from "./WidgetPreview";
 
@@ -50,27 +47,6 @@ export function StandalonePreviewPage() {
   const [protoState, setProtoState] = useState<Map<string, unknown>>(() => new Map());
   const [protoTick, setProtoTick] = useState(0);
   const [toast, setToast] = useState<{ kind: string; text: string } | null>(null);
-  const annotateMode = useAnnotationStore((s) => s.annotateMode);
-  const setPendingTarget = useAnnotationStore((s) => s.setPendingTarget);
-  const setPreviewContext = useAnnotationStore((s) => s.setPreviewContext);
-  const [hoverRect, setHoverRect] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
-  const frontendRootRef = useRef<HTMLElement>(null);
-
-  useEffect(() => {
-    if (!project || !activeScreen) {
-      setPreviewContext(null);
-      return;
-    }
-    setPreviewContext({
-      projectId: project.id,
-      projectName: project.name,
-      projectKind: "frontend",
-      screenId: activeScreen.id,
-      screenName: activeScreen.name,
-      screenRoute: activeScreen.route || "/",
-    });
-    return () => setPreviewContext(null);
-  }, [activeScreen, project, setPreviewContext]);
   const protoStateRef = useRef<Map<string, unknown>>(new Map());
   const hydratedProjectRef = useRef<string | null>(null);
   const lastReadyScreenRef = useRef<string | null>(null);
@@ -223,63 +199,6 @@ export function StandalonePreviewPage() {
     [activeScreen, persistGlobals, project, projects],
   );
 
-  // Capture-phase DOM inspection for Frontend projects when Annotate mode is active.
-  useEffect(() => {
-    if (!annotateMode || !project) return;
-    const root = frontendRootRef.current;
-    if (!root) return;
-
-    const isAnnotateTarget = (target: EventTarget | null): target is Element => {
-      if (!(target instanceof Element)) return false;
-      if (!root.contains(target)) return false;
-      return !target.closest("[data-mawam-annotator], [data-mawam-assistant]");
-    };
-
-    const onMouseMove = (e: MouseEvent) => {
-      if (!isAnnotateTarget(e.target) || e.target === root) {
-        setHoverRect(null);
-        return;
-      }
-      const r = e.target.getBoundingClientRect();
-      setHoverRect({ x: r.left, y: r.top, width: r.width, height: r.height });
-    };
-
-    const onMouseDown = (e: MouseEvent) => {
-      if (!isAnnotateTarget(e.target)) return;
-      e.preventDefault();
-      e.stopPropagation();
-    };
-
-    const onClick = (e: MouseEvent) => {
-      if (!isAnnotateTarget(e.target)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      e.stopImmediatePropagation();
-      setHoverRect(null);
-      setPendingTarget(
-        extractElementTarget(e.target, e.clientX, e.clientY, window.innerWidth, window.innerHeight),
-      );
-    };
-
-    const onSubmit = (e: SubmitEvent) => {
-      if (!isAnnotateTarget(e.target)) return;
-      e.preventDefault();
-      e.stopPropagation();
-    };
-
-    root.addEventListener("mousemove", onMouseMove, true);
-    root.addEventListener("mousedown", onMouseDown, true);
-    root.addEventListener("click", onClick, true);
-    root.addEventListener("submit", onSubmit, true);
-    return () => {
-      root.removeEventListener("mousemove", onMouseMove, true);
-      root.removeEventListener("mousedown", onMouseDown, true);
-      root.removeEventListener("click", onClick, true);
-      root.removeEventListener("submit", onSubmit, true);
-      setHoverRect(null);
-    };
-  }, [annotateMode, project, setPendingTarget]);
-
   const handleNavigate = useCallback(
     (screenId: string, inputs: Record<string, unknown> = {}) => {
       if (!project) return;
@@ -305,16 +224,14 @@ export function StandalonePreviewPage() {
   }
 
   return (
-    <main
-      ref={frontendRootRef}
-      className={annotateMode ? "relative min-h-screen w-full cursor-crosshair bg-background" : "relative min-h-screen w-full bg-background"}
-    >
+    <main className="relative flex h-screen w-full flex-col overflow-hidden bg-background">
       <WidgetPreview
         project={project}
         owner={activeScreen as UiElement}
         mode="preview"
         viewport="desktop"
         frameless
+        colorMode={activeScreen.colorMode ?? "light"}
         onSelectRoot={noop}
         onSelectParent={noop}
         onDuplicate={noop}
@@ -332,19 +249,6 @@ export function StandalonePreviewPage() {
         onPreviewNavigate={handleNavigate}
         onPreviewRunAction={(actionId, blockHandlers) => void runAction(actionId, blockHandlers)}
       />
-      {annotateMode && hoverRect && (
-        <div
-          data-mawam-annotator="true"
-          style={{
-            left: `${hoverRect.x}px`,
-            top: `${hoverRect.y}px`,
-            width: `${hoverRect.width}px`,
-            height: `${hoverRect.height}px`,
-          }}
-          className="pointer-events-none fixed z-30 rounded border-2 border-ring bg-ring/10 transition-all duration-75"
-        />
-      )}
-      <PreviewAnnotator />
       {toast && (
         <div
           role="status"

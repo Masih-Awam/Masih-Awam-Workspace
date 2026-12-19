@@ -66,7 +66,7 @@ func buildOpenAPIDocument() map[string]any {
 		"info": map[string]any{
 			"title":       "Masih Awam Workspace API",
 			"version":     "1.0.0",
-			"description": "Visual full-stack builder, built-in OIDC provider, sandboxed codegen/runtime engine, and Masih Awam Assistant proxy.",
+			"description": "Visual full-stack builder, built-in OIDC provider, and sandboxed codegen/runtime engine.",
 		},
 		"servers": []map[string]any{
 			{"url": "/", "description": "This Workspace instance"},
@@ -80,8 +80,7 @@ func buildOpenAPIDocument() map[string]any {
 			{"name": "Projects", "description": "Visual project CRUD, revisions, and uploaded media assets."},
 			{"name": "Database", "description": "Per-project database connections, migrations, data explorer, and SQL console."},
 			{"name": "Codegen & Runtime", "description": "1-Click Publish, code generation, test runner, live runtime proxy, and video rendering."},
-			{"name": "Documents", "description": "The research and plan documents the assistant wrote for a person, kept on this machine: list, read, save and delete."},
-			{"name": "Assistant", "description": "Nexus OIDC linking, chat SSE proxy, plan approval, candidate staging, verification receipts, and trace events."},
+			{"name": "MCP", "description": "Model Context Protocol Streamable HTTP transport for AI coding agents."},
 		},
 		"components": map[string]any{
 			"securitySchemes": map[string]any{
@@ -159,21 +158,6 @@ func oaSession() []oaMap {
 	return []oaMap{{"sessionCookie": []string{}}}
 }
 
-func oaSSE(desc, example string) oaMap {
-	return oaMap{
-		"description": desc,
-		"content": oaMap{
-			"text/event-stream": oaMap{
-				"schema": oaMap{
-					"type":        "string",
-					"description": "Server-sent events stream (`event: <type>\\ndata: <JSON>`).",
-				},
-				"example": example,
-			},
-		},
-	}
-}
-
 var oaErrorDescs = map[int]string{
 	400: "The request could not be understood or failed input checks.",
 	401: "Not signed in or invalid credentials.",
@@ -185,7 +169,7 @@ var oaErrorDescs = map[int]string{
 	422: "Validation failed; `errors` or `detail` explains what was wrong.",
 	429: "Too many requests; honour `Retry-After`.",
 	500: "Internal error; details are logged with `trace_id` and never leaked.",
-	502: "Upstream dependency (Sandbox or Nexus) returned an error.",
+	502: "Upstream dependency (Sandbox) returned an error.",
 	503: "Service or dependency unavailable; honour `Retry-After`.",
 	504: "Upstream dependency timed out.",
 }

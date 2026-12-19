@@ -20,6 +20,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
@@ -87,20 +88,15 @@ func newEnv(t *testing.T, opt httpapi.Options) *env {
 	if opt.QueryHistory == nil {
 		opt.QueryHistory = repo
 	}
-	if opt.Candidates == nil {
-		opt.Candidates = repo
-	}
-	if opt.TraceEvents == nil {
-		opt.TraceEvents = repo
-	}
-	if opt.Documents == nil {
-		opt.Documents = repo
-	}
-	if opt.Nexus != nil && opt.NexusLinks == nil {
-		opt.NexusLinks = repo
-	}
 	app := httpapi.New(oidc.NewService(repo, keys, oidc.DefaultOptions(issuer)), opt)
 	return &env{t: t, app: app, jar: map[string]string{}, repo: repo}
+}
+
+func seedProject(t *testing.T, e *env, id, kind, data string) {
+	t.Helper()
+	if err := e.repo.CreateProject(context.Background(), &domain.Project{ID: id, Name: "Cafe " + id, Kind: kind, StackID: "html", Data: data}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (e *env) do(method, path string, form url.Values, hdr map[string]string) *http.Response {

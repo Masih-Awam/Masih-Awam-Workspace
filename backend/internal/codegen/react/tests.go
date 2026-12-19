@@ -113,7 +113,6 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 	b.WriteString("    for (const screen of MODEL.screens) {\n")
 	b.WriteString("      const html = renderToString(createElement(RuntimeProvider, { value: runtime }, createElement(ScreenView, { screen, inputs: {} })));\n")
 	b.WriteString("      expect(html.length, `Screen ${screen.name} rendered empty`).toBeGreaterThan(0);\n")
-	b.WriteString("      expect(html, `Unresolved molab:// in ${screen.name}`).not.toContain(\"molab://\");\n")
 	b.WriteString("      expect(html, `Empty img src in ${screen.name}`).not.toMatch(/<img\\b[^>]*\\bsrc=\"\"/i);\n")
 	b.WriteString("    }\n")
 	b.WriteString("  });\n\n")

@@ -28,9 +28,9 @@ const BUILDERS: Record<ElementKind, (id: string, name: string) => ModelElement> 
   }),
   structure: (id, name) => ({ id, name, kind: "structure", layer: "logic", attributes: [] }),
   siteProperty: (id, name) => ({ id, name, kind: "siteProperty", dataType: "text", value: "" }),
-  serverVariable: (id, name) => ({ id, name, kind: "serverVariable", dataType: "structure", value: "" }),
-  clientVariable: (id, name) => ({ id, name, kind: "clientVariable", dataType: "structure", value: "" }),
-  sessionVariable: (id, name) => ({ id, name, kind: "sessionVariable", dataType: "structure", value: "" }),
+  serverVariable: (id, name) => ({ id, name, kind: "serverVariable", dataType: "text", value: "" }),
+  clientVariable: (id, name) => ({ id, name, kind: "clientVariable", dataType: "text", value: "" }),
+  sessionVariable: (id, name) => ({ id, name, kind: "sessionVariable", dataType: "text", value: "" }),
   entityDiagram: (id, name) => ({ id, name, kind: "entityDiagram", positions: {} }),
   sqlQuery: (id, name) => ({ id, name, kind: "sqlQuery", sql: "", readOnly: true }),
   serverAction: (id, name) => ({
@@ -225,8 +225,8 @@ export function buildElement(kind: ElementKind, name: string): ModelElement {
 }
 
 /** Variants of an element kind that the tree offers separately, like Add Static Entity. */
-/** "static" is a static table; "logic" and "repository" say which layer a new structure belongs to. */
-export type ElementVariant = "static" | "logic" | "repository" | WidgetType;
+/** "static" is a static table; "data", "logic", and "repository" say which layer a new structure belongs to. */
+export type ElementVariant = "static" | "data" | "logic" | "repository" | WidgetType;
 
 /** A static table starts with Label and Is_Active, which stay fixed. The row order is the record order. */
 export function buildStaticEntity(name: string): EntityElement {
@@ -255,7 +255,10 @@ export function createElement(
   const name = uniqueName(base, names);
   if (isStatic) return buildStaticEntity(name);
   const element = buildElement(kind, name);
-  if (element.kind === "structure") return { ...element, layer: variant === "repository" ? "repository" : "logic" };
+  if (element.kind === "structure") {
+    const layer = variant === "repository" ? "repository" : variant === "data" ? "data" : "logic";
+    return { ...element, layer };
+  }
   // New tables keep created and updated times by default, as most frameworks do.
   return element.kind === "entity" ? setTrackTimes(element, true).entity : element;
 }

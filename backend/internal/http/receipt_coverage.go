@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"fmt"
+
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
@@ -100,4 +102,29 @@ func screenRoutes(proj codegen.IRProject) []string {
 		}
 	}
 	return routes
+}
+
+func buildCoverageVerifyStep(proj codegen.IRProject, res toolchain.VerifyResult) (toolchain.VerifyStep, float64, string) {
+	ev, _ := measuredExactCoverage(proj, res)
+	covPct := 100.0
+	if ev.TargetsTotal > 0 {
+		covPct = float64(ev.TargetsCovered) * 100.0 / float64(ev.TargetsTotal)
+	}
+	if covPct <= 90.0 {
+		msg := fmt.Sprintf("WARNING: Measured test coverage is %.1f%% (must be >90%%; targets %d/%d, nodes %d/%d, branches %d/%d). Add unit tests via tests_upsert_suite covering screens & actions.",
+			covPct, ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal)
+		return toolchain.VerifyStep{
+			Name:    "Unit Test Coverage (>90%)",
+			OK:      true,
+			Warning: true,
+			Output:  msg,
+		}, covPct, msg
+	}
+	return toolchain.VerifyStep{
+		Name:    "Unit Test Coverage (>90%)",
+		OK:      true,
+		Warning: false,
+		Output: fmt.Sprintf("Coverage %.1f%% (targets %d/%d, nodes %d/%d, branches %d/%d) — meets >90%% requirement.",
+			covPct, ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal),
+	}, covPct, ""
 }

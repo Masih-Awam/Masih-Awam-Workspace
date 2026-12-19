@@ -11,7 +11,17 @@ function formatIsoDate(year: number, monthIndex: number, day: number): string {
   return `${year}-${m}-${d}`;
 }
 
-export function CalendarGrid({ selectedIso, onSelectIso }: { selectedIso: string; onSelectIso: (iso: string) => void }) {
+export function CalendarGrid({
+  selectedIso,
+  onSelectIso,
+  mode = "single",
+  disabled = false,
+}: {
+  selectedIso: string;
+  onSelectIso: (iso: string) => void;
+  mode?: "single" | "range" | "multiple";
+  disabled?: boolean;
+}) {
   const [monthOffset, setMonthOffset] = useState(0);
   const now = new Date();
   const baseDate = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
@@ -22,13 +32,17 @@ export function CalendarGrid({ selectedIso, onSelectIso }: { selectedIso: string
   const startDay = baseDate.getDay();
   const cells: (number | null)[] = [...Array.from({ length: startDay }, () => null), ...Array.from({ length: daysInMonth }, (_, i) => i + 1)];
 
+  const [rangeStart, rangeEnd] = mode === "range" ? selectedIso.split("..") : ["", ""];
+  const multiSet = mode === "multiple" ? new Set(selectedIso.split(",").filter(Boolean)) : null;
+
   return (
-    <div className="w-64 select-none">
+    <div className={cn("w-64 select-none", disabled && "pointer-events-none opacity-50")} data-mode={mode}>
       <div className="mb-2 flex items-center justify-between">
         <button
           type="button"
+          disabled={disabled}
           onClick={() => setMonthOffset((m) => m - 1)}
-          className="inline-flex size-7 items-center justify-center rounded-md border border-border bg-background hover:bg-accent"
+          className="inline-flex size-7 items-center justify-center rounded-md border border-border bg-background hover:bg-accent disabled:cursor-not-allowed"
           aria-label="Previous month"
         >
           <ChevronLeft className="size-4" />
@@ -36,8 +50,9 @@ export function CalendarGrid({ selectedIso, onSelectIso }: { selectedIso: string
         <span className="text-sm font-medium">{monthLabel}</span>
         <button
           type="button"
+          disabled={disabled}
           onClick={() => setMonthOffset((m) => m + 1)}
-          className="inline-flex size-7 items-center justify-center rounded-md border border-border bg-background hover:bg-accent"
+          className="inline-flex size-7 items-center justify-center rounded-md border border-border bg-background hover:bg-accent disabled:cursor-not-allowed"
           aria-label="Next month"
         >
           <ChevronRight className="size-4" />
@@ -54,15 +69,27 @@ export function CalendarGrid({ selectedIso, onSelectIso }: { selectedIso: string
         {cells.map((day, idx) => {
           if (day === null) return <div key={`e-${idx}`} />;
           const iso = formatIsoDate(year, monthIndex, day);
-          const isSelected = iso === selectedIso;
+          const isSelected =
+            mode === "multiple"
+              ? multiSet?.has(iso) ?? false
+              : mode === "range"
+                ? iso === rangeStart || iso === rangeEnd
+                : iso === selectedIso;
+          const isInRange = Boolean(mode === "range" && rangeStart && rangeEnd && iso > rangeStart && iso < rangeEnd);
           return (
             <button
               key={day}
               type="button"
+              disabled={disabled}
+              aria-pressed={isSelected || undefined}
               onClick={() => onSelectIso(iso)}
               className={cn(
-                "flex size-8 items-center justify-center rounded-md transition-colors",
-                isSelected ? "bg-primary font-medium text-primary-foreground" : "hover:bg-accent hover:text-accent-foreground",
+                "flex size-8 items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed",
+                isSelected
+                  ? "bg-primary font-medium text-primary-foreground"
+                  : isInRange
+                    ? "bg-primary/15 text-foreground"
+                    : "hover:bg-accent hover:text-accent-foreground",
               )}
             >
               {day}
@@ -76,10 +103,14 @@ export function CalendarGrid({ selectedIso, onSelectIso }: { selectedIso: string
 
 export function CalendarRuntime({
   className,
+  mode = "single",
+  disabled = false,
   currentValue,
   onSelectDate,
 }: {
   className: string;
+  mode?: "single" | "range" | "multiple";
+  disabled?: boolean;
   currentValue?: string;
   onSelectDate: (iso: string) => void;
 }) {
@@ -88,26 +119,40 @@ export function CalendarRuntime({
     return formatIsoDate(d.getFullYear(), d.getMonth(), d.getDate());
   });
   const selectedIso = currentValue || localIso;
+  const handleSelect = (iso: string) => {
+    if (disabled) return;
+    let next = iso;
+    if (mode === "range") {
+      const [start, end] = selectedIso.split("..");
+      if (!start || end) next = iso;
+      else next = iso < start ? `${iso}..${start}` : `${start}..${iso}`;
+    } else if (mode === "multiple") {
+      const set = new Set(selectedIso.split(",").filter(Boolean));
+      if (set.has(iso)) set.delete(iso);
+      else set.add(iso);
+      next = [...set].sort().join(",");
+    }
+    setLocalIso(next);
+    onSelectDate(next);
+  };
   return (
-    <div className={cn("inline-block rounded-md border border-border bg-card p-3 text-card-foreground shadow-xs", className)}>
-      <CalendarGrid
-        selectedIso={selectedIso}
-        onSelectIso={(iso) => {
-          setLocalIso(iso);
-          onSelectDate(iso);
-        }}
-      />
+    <div data-slot="card" data-mode={mode} data-disabled={disabled ? "true" : undefined} className={cn("inline-block rounded-md border border-border bg-card p-3 text-card-foreground shadow-xs", className)}>
+      <CalendarGrid selectedIso={selectedIso} mode={mode} disabled={disabled} onSelectIso={handleSelect} />
     </div>
   );
 }
 
 export function DatePickerRuntime({
   className,
+  disabled,
+  invalid,
   placeholder,
   currentValue,
   onSelectDate,
 }: {
   className: string;
+  disabled?: boolean;
+  invalid?: boolean;
   placeholder: string;
   currentValue?: string;
   onSelectDate: (iso: string) => void;
@@ -116,13 +161,18 @@ export function DatePickerRuntime({
   const [open, setOpen] = useState(false);
   const activeIso = currentValue || localIso;
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>
+    <Popover.Root open={disabled ? false : open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild disabled={disabled}>
         <button
           type="button"
+          data-slot="select-trigger"
+          disabled={disabled}
+          aria-invalid={invalid || undefined}
           className={cn(
             "flex h-9 w-full items-center justify-start gap-2 rounded-md border border-input bg-background px-3 py-1 text-left text-sm shadow-xs",
             activeIso ? "text-foreground" : "text-muted-foreground",
+            invalid && "border-destructive focus-visible:ring-destructive/30",
+            disabled && "cursor-not-allowed opacity-50",
             className,
           )}
         >
@@ -131,7 +181,7 @@ export function DatePickerRuntime({
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="start" className="z-50 rounded-md border border-border bg-popover p-3 text-popover-foreground shadow-md">
+        <Popover.Content data-slot="popover" align="start" className="z-50 rounded-md border border-border bg-popover p-3 text-popover-foreground shadow-md">
           <CalendarGrid
             selectedIso={activeIso}
             onSelectIso={(iso) => {
@@ -148,12 +198,18 @@ export function DatePickerRuntime({
 
 export function ComboboxRuntime({
   className,
+  disabled,
+  invalid,
+  size = "default",
   placeholder,
   options,
   selected,
   onSelect,
 }: {
   className: string;
+  disabled?: boolean;
+  invalid?: boolean;
+  size?: "default" | "sm";
   placeholder: string;
   options: { value: string; label: string }[];
   selected: string | undefined;
@@ -165,20 +221,30 @@ export function ComboboxRuntime({
   const activeLabel = selected ?? options.find((o) => o.value === localValue)?.label;
   const filtered = options.filter((o) => o.label.toLowerCase().includes(query.toLowerCase()));
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>
+    <Popover.Root open={disabled ? false : open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild disabled={disabled}>
         <button
           type="button"
-          className={cn("flex h-9 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs", className)}
+          data-slot="select-trigger"
+          disabled={disabled}
+          aria-invalid={invalid || undefined}
+          className={cn(
+            "flex w-full items-center justify-between rounded-md border border-input bg-background px-3 py-1 text-foreground shadow-xs",
+            size === "sm" ? "h-8 text-xs" : "h-9 text-sm",
+            invalid && "border-destructive focus-visible:ring-destructive/30",
+            disabled && "cursor-not-allowed opacity-50",
+            className,
+          )}
         >
           <span className={activeLabel ? "text-foreground" : "text-muted-foreground"}>{activeLabel ?? placeholder}</span>
           <ChevronsUpDown className="size-4 opacity-50" />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="start" className="z-50 w-60 rounded-md border border-border bg-popover p-2 text-popover-foreground shadow-md">
+        <Popover.Content data-slot="popover" align="start" className="z-50 w-60 rounded-md border border-border bg-popover p-2 text-popover-foreground shadow-md">
           <input
             type="text"
+            data-slot="input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search..."
@@ -209,11 +275,15 @@ export function ComboboxRuntime({
 
 export function InputOtpRuntime({
   className,
+  disabled,
+  invalid,
   length,
   value,
   onChange,
 }: {
   className: string;
+  disabled?: boolean;
+  invalid?: boolean;
   length: number;
   value: string;
   onChange: (next: string) => void;
@@ -228,21 +298,26 @@ export function InputOtpRuntime({
   };
 
   return (
-    <div className={cn("inline-flex items-center gap-1.5", className)}>
+    <div className={cn("inline-flex items-center gap-1.5", disabled && "opacity-50", className)}>
       {Array.from({ length }, (_, i) => (
         <input
           key={i}
+          data-slot="input"
           type="text"
           inputMode="numeric"
           maxLength={1}
+          disabled={disabled}
+          aria-invalid={invalid || undefined}
           aria-label={`Digit ${i + 1}`}
           value={current[i] ?? ""}
           onPaste={(e) => {
+            if (disabled) return;
             e.preventDefault();
             const pasted = e.clipboardData.getData("text").replace(/\s+/g, "");
             if (pasted) update(pasted);
           }}
           onChange={(e) => {
+            if (disabled) return;
             const ch = e.target.value.slice(-1);
             const arr = Array.from({ length }, (_, idx) => current[idx] ?? "");
             arr[i] = ch;
@@ -252,11 +327,15 @@ export function InputOtpRuntime({
             }
           }}
           onKeyDown={(e) => {
+            if (disabled) return;
             if (e.key === "Backspace" && !current[i] && e.currentTarget.previousElementSibling instanceof HTMLInputElement) {
               e.currentTarget.previousElementSibling.focus();
             }
           }}
-          className="flex size-9 items-center justify-center rounded-md border border-input bg-background text-center font-mono text-sm font-medium text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className={cn(
+            "flex size-9 items-center justify-center rounded-md border border-input bg-background text-center font-mono text-sm font-medium text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed",
+            invalid && "border-destructive focus-visible:border-destructive focus-visible:ring-destructive/30",
+          )}
         />
       ))}
     </div>
@@ -281,12 +360,16 @@ export function RuntimeTable({
   const [pageIdx, setPageIdx] = useState(0);
 
   let cols = parseStringList(props.columns, ["Invoice", "Status", "Method", "Amount"]);
-  let rows = parseTableRows(props.rows);
-  if (listData && listData.length > 0 && typeof listData[0] === "object" && listData[0] !== null) {
-    const keys = Object.keys(listData[0] as Record<string, unknown>);
-    if (keys.length > 0) {
-      cols = keys;
-      rows = listData.map((row) => keys.map((k) => String((row as Record<string, unknown>)[k] ?? "")));
+  let rows = props.rows?.trim() === "[]" ? [] : parseTableRows(props.rows);
+  if (listData !== undefined) {
+    if (listData.length === 0) {
+      rows = [];
+    } else if (typeof listData[0] === "object" && listData[0] !== null) {
+      const keys = Object.keys(listData[0] as Record<string, unknown>);
+      if (keys.length > 0) {
+        cols = keys;
+        rows = listData.map((row) => keys.map((k) => String((row as Record<string, unknown>)[k] ?? "")));
+      }
     }
   }
 
@@ -304,13 +387,19 @@ export function RuntimeTable({
   const safePage = Math.min(pageIdx, totalPages - 1);
   const pageRows = slug === "data-table" ? sorted.slice(safePage * pageSize, (safePage + 1) * pageSize) : sorted;
   const allSelected = pageRows.length > 0 && pageRows.every((_, idx) => selectedRows.has(safePage * pageSize + idx));
+  const compact = props.density === "compact";
+  const isLoading = props.loading === "true";
+  const cellPad = compact ? "px-3 py-1.5 text-xs" : "px-4 py-2.5";
+  const headPad = compact ? "h-8 px-3 text-xs" : "h-10 px-4";
+  const colSpan = cols.length + (slug === "data-table" ? 1 : 0);
 
   return (
-    <div className={cn("w-full overflow-hidden rounded-md border border-border bg-card text-sm text-card-foreground shadow-xs", className)}>
+    <div data-slot="table-wrapper" data-density={compact ? "compact" : "default"} className={cn("w-full overflow-hidden rounded-md border border-border bg-card text-sm text-card-foreground shadow-xs", className)}>
       {slug === "data-table" && (
         <div className="flex items-center justify-between border-b border-border px-3 py-2">
           <input
             type="text"
+            data-slot="input"
             value={filter}
             onChange={(e) => {
               setFilter(e.target.value);
@@ -329,6 +418,7 @@ export function RuntimeTable({
               {slug === "data-table" && (
                 <th className="w-10 px-3">
                   <Checkbox.Root
+                    data-slot="checkbox"
                     checked={allSelected}
                     onCheckedChange={(checked) => {
                       const next = new Set(selectedRows);
@@ -349,7 +439,7 @@ export function RuntimeTable({
                 </th>
               )}
               {cols.map((col, colIdx) => (
-                <th key={col} className="h-10 px-4 text-left align-middle font-medium text-muted-foreground">
+                <th key={col} className={cn("text-left align-middle font-medium text-muted-foreground", headPad)}>
                   {slug === "data-table" ? (
                     <button
                       type="button"
@@ -373,38 +463,62 @@ export function RuntimeTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {pageRows.map((row, idx) => {
-              const globalIdx = safePage * pageSize + idx;
-              const isRowSelected = selectedRows.has(globalIdx);
-              return (
-                <tr key={globalIdx} className={cn("hover:bg-muted/50", isRowSelected && "bg-muted/50")}>
+            {isLoading ? (
+              Array.from({ length: 3 }, (_, rIdx) => (
+                <tr key={`skeleton-${rIdx}`}>
                   {slug === "data-table" && (
-                    <td className="px-3 py-2.5 align-middle">
-                      <Checkbox.Root
-                        checked={isRowSelected}
-                        onCheckedChange={(checked) => {
-                          const next = new Set(selectedRows);
-                          if (checked === true) next.add(globalIdx);
-                          else next.delete(globalIdx);
-                          setSelectedRows(next);
-                        }}
-                        aria-label={`Select row ${globalIdx + 1}`}
-                        className="flex size-4 items-center justify-center rounded-[4px] border border-input bg-background data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground"
-                      >
-                        <Checkbox.Indicator>
-                          <Check className="size-3" />
-                        </Checkbox.Indicator>
-                      </Checkbox.Root>
+                    <td className="px-3 py-2.5">
+                      <div className="size-4 animate-pulse rounded bg-muted" />
                     </td>
                   )}
-                  {row.map((cell, cIdx) => (
-                    <td key={cIdx} className="px-4 py-2.5 align-middle">
-                      {cell}
+                  {cols.map((col) => (
+                    <td key={col} className={cn("align-middle", cellPad)}>
+                      <div className="h-3.5 w-3/4 animate-pulse rounded bg-muted" />
                     </td>
                   ))}
                 </tr>
-              );
-            })}
+              ))
+            ) : pageRows.length === 0 ? (
+              <tr>
+                <td colSpan={colSpan} className="px-4 py-8 text-center text-sm text-muted-foreground">
+                  {props.emptyMessage || "No results."}
+                </td>
+              </tr>
+            ) : (
+              pageRows.map((row, idx) => {
+                const globalIdx = safePage * pageSize + idx;
+                const isRowSelected = selectedRows.has(globalIdx);
+                return (
+                  <tr key={globalIdx} className={cn("hover:bg-muted/50", isRowSelected && "bg-muted/50")}>
+                    {slug === "data-table" && (
+                      <td className="px-3 py-2.5 align-middle">
+                        <Checkbox.Root
+                          data-slot="checkbox"
+                          checked={isRowSelected}
+                          onCheckedChange={(checked) => {
+                            const next = new Set(selectedRows);
+                            if (checked === true) next.add(globalIdx);
+                            else next.delete(globalIdx);
+                            setSelectedRows(next);
+                          }}
+                          aria-label={`Select row ${globalIdx + 1}`}
+                          className="flex size-4 items-center justify-center rounded-[4px] border border-input bg-background data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground"
+                        >
+                          <Checkbox.Indicator>
+                            <Check className="size-3" />
+                          </Checkbox.Indicator>
+                        </Checkbox.Root>
+                      </td>
+                    )}
+                    {row.map((cell, cIdx) => (
+                      <td key={cIdx} className={cn("align-middle", cellPad)}>
+                        {cell}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })
+            )}
           </tbody>
         </table>
       </div>

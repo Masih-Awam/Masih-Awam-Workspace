@@ -92,6 +92,9 @@ func (f *fakeSandbox) VerifyToolchain(_ context.Context, _ string, files []toolc
 func (f *fakeSandbox) RunToolchainTests(_ context.Context, _ string, _ []toolchain.File, _ string) (toolchain.TestRunResult, error) {
 	return toolchain.TestRunResult{OK: true, Cases: []toolchain.TestCaseOutcome{}}, f.err
 }
+func (f *fakeSandbox) AuditToolchain(_ context.Context, _ string, _ string) (toolchain.DependencyAuditReport, error) {
+	return toolchain.DependencyAuditReport{OK: true}, f.err
+}
 func (f *fakeSandbox) StartRuntime(_ context.Context, project string, _ toolchain.RuntimeStartRequest) (toolchain.RuntimeStatus, error) {
 	return toolchain.RuntimeStatus{ProjectID: project, Stack: "nodejs", Running: true, Port: 41234}, f.err
 }

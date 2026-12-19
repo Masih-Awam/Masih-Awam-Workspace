@@ -41,11 +41,12 @@ func emitReactPackageJSON(proj ir.IRProject) string {
   },
   "devDependencies": {
 %s
-  }
+  }%s
 }
 `, strconv.Quote(slug), e2eScript,
 		toolchain.PackageJSONDeps(false, []string{"react", "react-dom", "lucide-react", "radix-ui", "class-variance-authority", "clsx", "tailwind-merge"}),
-		toolchain.PackageJSONDeps(true, devPkgs))
+		toolchain.PackageJSONDeps(true, devPkgs),
+		toolchain.FormatPackageOverrides(proj.DependencyOverrides))
 }
 
 func emitReactTSConfig() string {
@@ -131,6 +132,11 @@ func emitReactIndexHTML(proj ir.IRProject) string {
 	for _, u := range proj.FontStylesheets {
 		fmt.Fprintf(&fonts, "    <link rel=\"stylesheet\" href=\"%s\" />\n", ir.HTMLEscapeText(u))
 	}
+	if !proj.BundledFontCSS {
+		if u := presetFontStylesheet(proj.DesignTokens); u != "" && !strings.Contains(fonts.String(), u) {
+			fmt.Fprintf(&fonts, "    <link rel=\"stylesheet\" href=\"%s\" />\n", ir.HTMLEscapeText(u))
+		}
+	}
 	bodyClass := "bg-background text-foreground antialiased"
 	if strings.TrimSpace(proj.PrototypeCSS) != "" {
 		fonts.WriteString("    <link rel=\"stylesheet\" href=\"prototype.css\" />\n")
@@ -138,8 +144,10 @@ func emitReactIndexHTML(proj ir.IRProject) string {
 	}
 	if hasMotionScript(proj) {
 		fonts.WriteString("    <script src=\"motion-libs.js\"></script>\n")
-		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js\"></script>\n")
-		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/ScrollTrigger.min.js\"></script>\n")
+		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js\"></script>\n")
+		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/ScrollTrigger.min.js\"></script>\n")
+		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/Flip.min.js\"></script>\n")
+		fonts.WriteString("    <script src=\"https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/SplitText.min.js\"></script>\n")
 	}
 	styleAttr := ""
 	if preset := stylePresetOf(proj.DesignTokens); preset != "" {
@@ -168,16 +176,28 @@ func emitReactIndexHTML(proj ir.IRProject) string {
 // beside it: Vite would try to bundle a module script and fail to resolve a file of public/. It is a file, not inline,
 // because the Content-Security-Policy has no 'unsafe-inline'. The page script waits for `window.__motionLibs`; a failed load leaves it an empty object, never a crash.
 func emitReactMotionLibsJS() string {
-	return ir.GeneratedHeader + `const THREE_BASE = "https://cdn.jsdelivr.net/npm/three@0.149.0";
+	return ir.GeneratedHeader + `const THREE_BASE = "https://cdn.jsdelivr.net/npm/three@0.187.0";
 
 window.__motionLibs = Promise.all([
-  import(THREE_BASE + "/+esm"),
-  import(THREE_BASE + "/examples/jsm/loaders/GLTFLoader.js/+esm"),
-  import(THREE_BASE + "/examples/jsm/controls/OrbitControls.js/+esm"),
+  import(` + "`${THREE_BASE}/+esm`" + `),
+  import(` + "`${THREE_BASE}/examples/jsm/loaders/GLTFLoader.js/+esm`" + `),
+  import(` + "`${THREE_BASE}/examples/jsm/loaders/DRACOLoader.js/+esm`" + `),
+  import(` + "`${THREE_BASE}/examples/jsm/controls/OrbitControls.js/+esm`" + `),
 ])
-  .then(([THREE, loader, controls]) => {
+  .then(async ([THREE, loader, draco, controls]) => {
     window.THREE = THREE;
-    return { THREE, GLTFLoader: loader.GLTFLoader, OrbitControls: controls.OrbitControls };
+    const [envRes, roundedRes] = await Promise.allSettled([
+      import(` + "`${THREE_BASE}/examples/jsm/environments/RoomEnvironment.js/+esm`" + `),
+      import(` + "`${THREE_BASE}/examples/jsm/geometries/RoundedBoxGeometry.js/+esm`" + `),
+    ]);
+    return {
+      THREE,
+      GLTFLoader: loader.GLTFLoader,
+      DRACOLoader: draco.DRACOLoader,
+      OrbitControls: controls.OrbitControls,
+      RoomEnvironment: envRes.status === "fulfilled" ? envRes.value.RoomEnvironment : undefined,
+      RoundedBoxGeometry: roundedRes.status === "fulfilled" ? roundedRes.value.RoundedBoxGeometry : undefined,
+    };
   })
   .catch((err) => {
     // A warning, not an error: a build check without a network cannot load them, and the page script copes with that.
@@ -205,8 +225,10 @@ func emitReactServerMJS(proj ir.IRProject) string {
 		securityProfile = "strict-backend"
 	}
 	scriptSrc := "script-src 'self'"
+	motionConnect := ""
 	if hasMotionScript(proj) {
-		scriptSrc = "script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net"
+		scriptSrc = "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net"
+		motionConnect = "https://cdn.jsdelivr.net"
 	}
 	return ir.GeneratedHeader + fmt.Sprintf(`import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -218,6 +240,7 @@ const port = Number(process.env.PORT || 3000);
 const basePath = (process.env.BASE_PATH || "").replace(/\/+$/, "");
 const SECURITY_PROFILE = %q;
 const SCRIPT_SRC = %q;
+const MOTION_CONNECT_SRC = %q;
 const EXTRA_CONNECT_SRC = (process.env.CSP_CONNECT_SRC || "").trim();
 
 const MIME_TYPES = {
@@ -276,7 +299,7 @@ function applySecurityHeaders(req, res, fileName) {
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
 
   // blob: and data: are what a 3D model's own textures and buffers load from; they reach no other server.
-  const connectSrc = ["'self'", "blob:", "data:", EXTRA_CONNECT_SRC].filter(Boolean).join(" ");
+  const connectSrc = ["'self'", "blob:", "data:", MOTION_CONNECT_SRC, EXTRA_CONNECT_SRC].filter(Boolean).join(" ");
   if (SECURITY_PROFILE === "strict-backend") {
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
@@ -291,6 +314,7 @@ function applySecurityHeaders(req, res, fileName) {
         "img-src 'self' data: blob: https:",
         "media-src 'self' blob: https:",
         ["connect-src", connectSrc].join(" "),
+        "worker-src 'self' blob:",
         "object-src 'none'",
         "base-uri 'self'",
         "form-action 'self'",
@@ -315,6 +339,7 @@ function applySecurityHeaders(req, res, fileName) {
         "img-src 'self' data: blob: https:",
         "media-src 'self' blob: https:",
         ["connect-src", connectSrc].join(" "),
+        "worker-src 'self' blob:",
         "object-src 'none'",
         "base-uri 'self'",
         "form-action 'self'",
@@ -360,14 +385,14 @@ const server = createServer((req, res) => {
     // A browser seeks in a video with byte ranges, and Safari will not play one without them.
     const range = parseRange(req.headers.range, size);
     if (range === "unsatisfiable") {
-      res.writeHead(416, { "Content-Range": "bytes */" + size });
+      res.writeHead(416, { "Content-Range": `+"`bytes */${size}`"+` });
       res.end();
       return;
     }
     const headers = { "Content-Type": mime, "Accept-Ranges": "bytes" };
     const { start, end } = range || { start: 0, end: size - 1 };
     if (range) {
-      headers["Content-Range"] = "bytes " + start + "-" + end + "/" + size;
+      headers["Content-Range"] = `+"`bytes ${start}-${end}/${size}`"+`;
       res.writeHead(206, { ...headers, "Content-Length": end - start + 1 });
     } else {
       res.writeHead(200, { ...headers, "Content-Length": size });
@@ -389,7 +414,7 @@ const server = createServer((req, res) => {
 server.listen(port, host, () => {
   console.log(["Frontend server listening on http://", host, ":", port, " (", SECURITY_PROFILE, ")"].join(""));
 });
-`, securityProfile, scriptSrc)
+`, securityProfile, scriptSrc, motionConnect)
 }
 
 func emitReactEnvTS(proj ir.IRProject) string {

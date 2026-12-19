@@ -18,10 +18,6 @@ vi.mock("@/adapters/auth-api", () => ({
   checkEmail: (email: string) => mockCheckEmail(email),
 }));
 
-vi.mock("@/features/assistant/AssistantLauncher", () => ({
-  AssistantLauncher: () => <div data-testid="assistant-launcher">Launcher</div>,
-}));
-
 vi.mock("@/components/theme-toggle", () => ({
   ThemeToggle: () => <button type="button">Theme</button>,
 }));
@@ -161,7 +157,7 @@ describe("RequireAuth", () => {
     expect(screen.getByText("Login View")).toBeTruthy();
   });
 
-  it("renders Outlet and AssistantLauncher when signed in", async () => {
+  it("renders Outlet when signed in", () => {
     setAuthState({
       user: { id: "u1", email: "a@b.c" },
       checked: true,
@@ -178,6 +174,5 @@ describe("RequireAuth", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText("Protected")).toBeTruthy();
-    expect(await screen.findByTestId("assistant-launcher")).toBeTruthy();
   });
 });

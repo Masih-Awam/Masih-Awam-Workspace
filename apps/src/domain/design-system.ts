@@ -104,29 +104,215 @@ export function structuralVariables(tokens: Partial<Pick<DesignTokensElement, St
   return out;
 }
 
+function formatCssRule(selector: string, declarations: readonly string[]): string {
+  return `${selector} {\n${declarations.map((d) => `  ${d}\n`).join("")}}`;
+}
+
+const STYLE_SIGNATURE_RULES: Readonly<Record<string, readonly (readonly [string, readonly string[]])[]>> = {
+  fluent: [
+    ['[data-style="fluent"] :is([data-slot="button"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="tabs-trigger"], [data-slot="checkbox"], [data-slot="switch"], [data-slot="radio-item"])', ["transition-duration: 150ms;", "transition-timing-function: cubic-bezier(0.33, 0, 0.67, 1);"]],
+    ['[data-style="fluent"] :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="input-group"])', ["border-bottom-color: color-mix(in srgb, var(--foreground) 38%, transparent);"]],
+    ['[data-style="fluent"] [data-slot="input"]:focus-visible', ["border-bottom-width: 2px;", "border-bottom-color: var(--primary);", "box-shadow: none;", "outline: none;"]],
+    ['[data-style="fluent"] [data-slot="tabs-list"]', ["background-color: transparent;", "border-bottom: 1px solid var(--border);", "border-radius: 0px;", "padding: 0px;"]],
+    ['[data-style="fluent"] [data-slot="tabs-trigger"]', ["border-radius: 0px;", "border-bottom: 2px solid transparent;"]],
+    ['[data-style="fluent"] [data-slot="tabs-trigger"][data-state="active"]', ["background-color: transparent;", "box-shadow: none;", "border-bottom-color: var(--primary);", "color: var(--foreground);"]],
+    ['[data-style="fluent"] [data-slot="badge"]', ["border-radius: 9999px;"]],
+    ['[data-style="fluent"] [data-slot="button"]', ["border-bottom-color: color-mix(in srgb, var(--foreground) 20%, transparent);"]],
+    ['[data-style="fluent"] [data-slot="button"]:is([data-variant="ghost"], [data-variant="link"])', ["border-width: 0px;", "border-color: transparent;", "box-shadow: none;"]],
+    ['[data-style="fluent"] [data-slot="button"]:not([data-variant="ghost"]):not([data-variant="link"]):hover', ["filter: brightness(0.97);"]],
+    ['[data-style="fluent"] [data-slot="button"]:active', ["transform: scale(0.98);"]],
+    ['[data-style="fluent"] :is([data-slot="button"], [data-slot="select-trigger"], [data-slot="tabs-trigger"], [data-slot="checkbox"], [data-slot="switch"], [data-slot="radio-item"]):focus-visible', ["outline: 2px solid var(--foreground);", "outline-offset: 2px;", "box-shadow: none;"]],
+    ['[data-style="fluent"] :is([data-slot="popover"], [data-slot="dialog"])', ["background-color: color-mix(in srgb, var(--popover) 86%, transparent);", "-webkit-backdrop-filter: blur(20px) saturate(1.25);", "backdrop-filter: blur(20px) saturate(1.25);", "box-shadow: 0 8px 16px rgb(0 0 0 / 0.14), 0 0 2px rgb(0 0 0 / 0.12);"]],
+    ['[data-style="fluent"] [data-slot="table"] tbody tr:hover', ["background-color: color-mix(in srgb, var(--foreground) 4%, transparent);"]],
+    ['[data-style="fluent"] [data-slot="progress"]', ["height: 0.25rem;"]],
+  ],
+  material: [
+    ['[data-style="material"] :is([data-slot="button"], [data-slot="card"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="tabs-trigger"], [data-slot="checkbox"], [data-slot="switch"], [data-slot="radio-item"])', ["transition-duration: 200ms;", "transition-timing-function: cubic-bezier(0.2, 0, 0, 1);"]],
+    ['[data-style="material"] :is([data-slot="button"], [data-slot="badge"])', ["border-radius: 9999px;"]],
+    ['[data-style="material"] [data-slot="button"]:is([data-variant="ghost"], [data-variant="link"])', ["border-width: 0px;", "border-color: transparent;", "box-shadow: none;"]],
+    ['[data-style="material"] [data-slot="button"]:not([data-variant="ghost"]):not([data-variant="link"]):hover', ["box-shadow: 0 2px 6px 2px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.18);", "filter: brightness(0.96);"]],
+    ['[data-style="material"] [data-slot="button"]:active', ["border-radius: 0.75rem;", "transform: scale(0.98);"]],
+    ['[data-style="material"] :is([data-slot="card"], [data-slot="tabs-content"], [data-slot="table-wrapper"], [data-slot="code-block"], [data-slot="empty"], [data-slot="item"], [data-slot="attachment"], [data-slot="bubble"], [data-slot="trace"])', ["border-width: 0px;", "background-color: color-mix(in srgb, var(--primary) 5%, var(--card));"]],
+    ['[data-style="material"] :is([data-slot="popover"], [data-slot="dialog"])', ["border-width: 0px;", "border-radius: 1.5rem;", "background-color: color-mix(in srgb, var(--primary) 7%, var(--popover));", "box-shadow: 0 6px 20px 4px rgb(0 0 0 / 0.12), 0 2px 6px rgb(0 0 0 / 0.16);"]],
+    ['[data-style="material"] [data-slot="tabs-list"]', ["background-color: transparent;", "border-bottom: 1px solid var(--border);", "border-radius: 0px;", "padding: 0px;"]],
+    ['[data-style="material"] [data-slot="tabs-trigger"]', ["border-radius: 0px;", "border-bottom: 3px solid transparent;"]],
+    ['[data-style="material"] [data-slot="tabs-trigger"][data-state="active"]', ["background-color: transparent;", "box-shadow: none;", "border-bottom-color: var(--primary);", "color: var(--primary);"]],
+    ['[data-style="material"] :is([data-slot="button"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="checkbox"], [data-slot="switch"], [data-slot="radio-item"]):focus-visible', ["outline: 3px solid color-mix(in srgb, var(--primary) 35%, transparent);", "outline-offset: 2px;"]],
+    ['[data-style="material"] [data-slot="progress"]', ["height: 0.25rem;"]],
+  ],
+  apple: [
+    ['[data-style="apple"] :is([data-slot="button"], [data-slot="card"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="tabs-trigger"], [data-slot="switch"])', ["transition-duration: 220ms;", "transition-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);"]],
+    ['[data-style="apple"] :is([data-slot="card"], [data-slot="tabs-content"], [data-slot="table-wrapper"], [data-slot="code-block"], [data-slot="empty"], [data-slot="item"], [data-slot="attachment"], [data-slot="bubble"], [data-slot="trace"], [data-slot="sidebar"], [data-slot="nav"], [data-slot="popover"], [data-slot="dialog"])', ["background-color: color-mix(in srgb, var(--card) 78%, transparent);", "-webkit-backdrop-filter: blur(20px) saturate(1.8);", "backdrop-filter: blur(20px) saturate(1.8);", "box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 35%, transparent), 0 8px 28px rgb(0 0 0 / 0.1);"]],
+    ['[data-style="apple"] :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="input-group"])', ["background-color: color-mix(in srgb, var(--muted) 72%, transparent);", "border-color: transparent;"]],
+    ['[data-style="apple"] [data-slot="button"]:is([data-variant="ghost"], [data-variant="link"])', ["border-width: 0px;", "border-color: transparent;", "box-shadow: none;"]],
+    ['[data-style="apple"] [data-slot="button"]:active', ["transform: scale(0.96);"]],
+    ['[data-style="apple"] :is([data-slot="button"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="checkbox"], [data-slot="switch"], [data-slot="radio-item"]):focus-visible', ["outline: none;", "box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--primary) 42%, transparent);"]],
+    ['[data-style="apple"] [data-slot="progress"]', ["height: 0.375rem;"]],
+  ],
+  linear: [
+    ['[data-style="linear"] :is([data-slot="button"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="card"], [data-slot="tabs-trigger"])', ["transition-duration: 120ms;", "transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);"]],
+    ['[data-style="linear"] :is([data-slot="card"], [data-slot="tabs-content"], [data-slot="table-wrapper"], [data-slot="code-block"], [data-slot="empty"], [data-slot="item"], [data-slot="attachment"], [data-slot="bubble"], [data-slot="trace"], [data-slot="popover"], [data-slot="dialog"])', ["box-shadow: inset 0 1px 0 color-mix(in srgb, var(--foreground) 9%, transparent);"]],
+    ['[data-style="linear"] :is([data-slot="button"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="input-group"])', ["box-shadow: none;"]],
+    ['[data-style="linear"] [data-slot="button"]:is([data-variant="ghost"], [data-variant="link"])', ["border-width: 0px;", "border-color: transparent;", "box-shadow: none;"]],
+    ['[data-style="linear"] :is([data-slot="button"][data-variant="outline"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="input-group"]):hover', ["border-color: color-mix(in srgb, var(--foreground) 28%, transparent);"]],
+    ['[data-style="linear"] [data-slot="button"]:active', ["transform: scale(0.985);"]],
+    ['[data-style="linear"] :is([data-slot="button"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="input-group"]):focus-visible', ["outline: 1.5px solid var(--primary);", "outline-offset: 1px;", "box-shadow: none;"]],
+  ],
+  brutalist: [
+    ['[data-style="brutalist"] :is([data-slot="button"], [data-slot="card"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="tabs-trigger"])', ["transition-duration: 50ms;", "transition-timing-function: linear;"]],
+    ['[data-style="brutalist"] :is([data-slot="card"], [data-slot="tabs-content"], [data-slot="table-wrapper"], [data-slot="code-block"], [data-slot="empty"], [data-slot="item"], [data-slot="attachment"], [data-slot="bubble"], [data-slot="trace"], [data-slot="button"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="input-group"], [data-slot="table"], [data-slot="badge"], [data-slot="kbd"], [data-slot="progress"], [data-slot="popover"], [data-slot="dialog"], [data-slot="checkbox"], [data-slot="radio-item"])', ["border-color: var(--foreground);", "border-radius: 0px;"]],
+    ['[data-style="brutalist"] :is([data-slot="popover"], [data-slot="dialog"])', ["border-width: 2px;", "box-shadow: 6px 6px 0px var(--foreground);"]],
+    ['[data-style="brutalist"] [data-slot="button"]', ["text-transform: uppercase;", "letter-spacing: 0.04em;", "font-weight: 700;"]],
+    ['[data-style="brutalist"] [data-slot="button"]:is([data-variant="ghost"], [data-variant="link"])', ["border-width: 0px;", "border-color: transparent;", "box-shadow: none;"]],
+    ['[data-style="brutalist"] [data-slot="button"]:hover', ["transform: translate(-1px, -1px);", "box-shadow: 4px 4px 0px var(--foreground);"]],
+    ['[data-style="brutalist"] [data-slot="button"]:is([data-variant="ghost"], [data-variant="link"]):hover', ["transform: none;", "box-shadow: none;"]],
+    ['[data-style="brutalist"] [data-slot="button"]:active', ["transform: translate(2px, 2px);", "box-shadow: none;"]],
+    ['[data-style="brutalist"] :is([data-slot="button"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="checkbox"], [data-slot="radio-item"]):focus-visible', ["outline: 3px solid var(--primary);", "outline-offset: 2px;", "box-shadow: none;"]],
+  ],
+};
+
+/**
+ * Per-style `[data-style="<preset>"]` CSS signature rules for the 5 non-default styles, or empty string for `shadcn`
+ * or unknown/empty presets.
+ */
+export function stylePresetCss(rawPreset: string | undefined): string {
+  const preset = safeStylePreset(rawPreset);
+  if (!preset) return "";
+  const entries = STYLE_SIGNATURE_RULES[preset];
+  if (!entries || entries.length === 0) return "";
+  return entries.map(([selector, declarations]) => formatCssRule(selector, declarations)).join("\n");
+}
+
+function structuralRuleEntries(tokens: Partial<Pick<DesignTokensElement, StructuralKey | "stylePreset">> | undefined): Array<[string, string[]]> {
+  const set = structuralVariables(tokens);
+  const has = (variable: string) => variable in set;
+  const entries: Array<[string, string[]]> = [];
+  if (has("--ds-border-width")) {
+    entries.push(['[data-slot="card"], [data-slot="button"], [data-slot="input"], [data-slot="table"], [data-slot="badge"]', ["border-width: var(--ds-border-width);"]]);
+  }
+  if (has("--ds-shadow-card")) entries.push(['[data-slot="card"]', ["box-shadow: var(--ds-shadow-card);"]]);
+  if (has("--ds-shadow-control")) entries.push(['[data-slot="button"], [data-slot="input"]', ["box-shadow: var(--ds-shadow-control);"]]);
+  if (has("--ds-backdrop-blur")) {
+    entries.push(['[data-slot="card"], [data-slot="sidebar"], [data-slot="nav"]', ["-webkit-backdrop-filter: blur(var(--ds-backdrop-blur));", "backdrop-filter: blur(var(--ds-backdrop-blur));"]]);
+  }
+  if (has("--ds-density")) {
+    entries.push(['[data-slot="input"]:not(textarea), [data-slot="button"]:not(:has(> svg:only-child))', ["height: calc(2.25rem * var(--ds-density));"]]);
+    entries.push(['[data-slot="table"] :is(th, td)', ["padding-block: calc(0.5rem * var(--ds-density));"]]);
+  }
+  return entries;
+}
+
+function prefixSelector(selector: string, scopeSelector: string): string {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i];
+    if (ch === "(") depth += 1;
+    else if (ch === ")" && depth > 0) depth -= 1;
+    else if (ch === "," && depth === 0) {
+      parts.push(`${scopeSelector} ${selector.slice(start, i).trim()}`);
+      start = i + 1;
+    }
+  }
+  parts.push(`${scopeSelector} ${selector.slice(start).trim()}`);
+  return parts.join(", ");
+}
+
+export const DECLARATIVE_MOTION_CSS = `/* Declarative CSS motion presets (data-motion) */
+@keyframes ma-fade-up { from { opacity: 0; transform: translate3d(0, 16px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+@keyframes ma-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ma-scale-in { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
+@keyframes ma-slide-left { from { opacity: 0; transform: translate3d(20px, 0, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+@keyframes ma-slide-right { from { opacity: 0; transform: translate3d(-20px, 0, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+[data-motion] { animation-duration: var(--ma-motion-duration, 420ms); animation-delay: var(--ma-motion-delay, 0ms); animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1); animation-fill-mode: both; }
+[data-motion][data-motion-state="pending"] { opacity: 0; animation: none !important; }
+[data-motion="fade-up"][data-motion-state="pending"] { transform: translate3d(0, 16px, 0); }
+[data-motion="scale-in"][data-motion-state="pending"] { transform: scale(0.96); }
+[data-motion="slide-left"][data-motion-state="pending"] { transform: translate3d(20px, 0, 0); }
+[data-motion="slide-right"][data-motion-state="pending"] { transform: translate3d(-20px, 0, 0); }
+[data-motion="fade-up"] { animation-name: ma-fade-up; }
+[data-motion="fade-in"] { animation-name: ma-fade-in; }
+[data-motion="scale-in"] { animation-name: ma-scale-in; }
+[data-motion="slide-left"] { animation-name: ma-slide-left; }
+[data-motion="slide-right"] { animation-name: ma-slide-right; }
+@media (prefers-reduced-motion: reduce) { [data-motion], [data-motion][data-motion-state="pending"] { animation: none !important; opacity: 1 !important; transform: none !important; } }`;
+
+export const DEFAULT_MICRO_INTERACTION_CSS = `/* Default design-system-governed micro-interactions & Radix open/close animations */
+@keyframes maOverlayIn { from { opacity: 0; transform: scale(0.96) translateY(-2px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+@keyframes maFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes maAccordionIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes maCheckIn { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: scale(1); } }
+[data-slot="button"] { cursor: pointer; transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out, transform 120ms ease-out, opacity 150ms ease-out; }
+[data-slot="button"]:active:not(:disabled) { transform: scale(0.98); }
+[data-slot="button"]:is([data-variant="default"], [data-variant="primary"], :not([data-variant])):hover:not(:disabled) { background-color: color-mix(in srgb, var(--primary) 86%, var(--primary-foreground)); }
+[data-slot="button"][data-variant="destructive"]:hover:not(:disabled) { background-color: color-mix(in srgb, var(--destructive) 86%, black); }
+[data-slot="button"][data-variant="outline"]:hover:not(:disabled) { border-color: color-mix(in srgb, var(--foreground) 35%, transparent); background-color: var(--accent); color: var(--accent-foreground); }
+[data-slot="button"][data-variant="secondary"]:hover:not(:disabled) { background-color: color-mix(in srgb, var(--secondary) 82%, var(--foreground)); }
+[data-slot="button"][data-variant="ghost"]:hover:not(:disabled) { background-color: color-mix(in srgb, var(--accent) 75%, transparent); color: var(--foreground); }
+[data-slot="button"][data-variant="link"]:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; opacity: 0.85; }
+[data-slot="button"][data-variant="link"]:active:not(:disabled) { transform: none; }
+:is([data-slot="input"], [data-slot="select-trigger"]) { transition: border-color 150ms ease-out, box-shadow 150ms ease-out, background-color 150ms ease-out; }
+:is([data-slot="input"], [data-slot="select-trigger"]):hover:not(:disabled) { border-color: color-mix(in srgb, var(--foreground) 30%, transparent); }
+:is([data-slot="input"], [data-slot="select-trigger"]):focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 25%, transparent); }
+:is([data-slot="checkbox"], [data-slot="radio-item"], [data-slot="switch"]) { transition: background-color 150ms ease-out, border-color 150ms ease-out, transform 120ms ease-out; }
+:is([data-slot="checkbox"], [data-slot="radio-item"], [data-slot="switch"]):hover:not(:disabled) { border-color: color-mix(in srgb, var(--primary) 65%, transparent); }
+:is([data-slot="checkbox"], [data-slot="radio-item"], [data-slot="switch"]):active:not(:disabled) { transform: scale(0.94); }
+:is([data-slot="checkbox"], [data-slot="radio-item"])[data-state="checked"] > * { animation: maCheckIn 140ms cubic-bezier(0.16, 1, 0.3, 1); }
+[data-slot="tabs-trigger"] { transition: color 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out; }
+[data-slot="tabs-trigger"][data-state="inactive"]:hover:not(:disabled) { color: var(--foreground); }
+[data-slot="card"] { transition: border-color 160ms ease-out, box-shadow 160ms ease-out, background-color 160ms ease-out, transform 160ms ease-out; }
+[data-slot="card"][data-interactive="true"] { cursor: pointer; }
+[data-slot="card"][data-interactive="true"]:hover { border-color: color-mix(in srgb, var(--foreground) 24%, transparent); box-shadow: 0 8px 24px -8px rgb(0 0 0 / 0.18); transform: translateY(-2px); }
+[data-slot="card"][data-interactive="true"]:active { transform: translateY(0) scale(0.99); }
+[data-slot="card"][data-interactive="true"]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+[data-slot="table"] tbody tr { transition: background-color 120ms ease-out; }
+[data-slot="table"] tbody tr:hover { background-color: color-mix(in srgb, var(--muted) 55%, transparent); }
+:is([data-slot="dialog"], [data-slot="popover"])[data-state="open"] { animation: maOverlayIn 160ms cubic-bezier(0.16, 1, 0.3, 1); }
+[data-slot="dialog-overlay"][data-state="open"] { animation: maFadeIn 150ms ease-out; }
+:is([data-slot="accordion-content"], [data-slot="collapsible-content"])[data-state="open"] { animation: maAccordionIn 180ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="button"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="checkbox"], [data-slot="radio-item"], [data-slot="switch"], [data-slot="tabs-trigger"], [data-slot="card"], [data-slot="table"] tbody tr { transition: none !important; }
+  :is([data-slot="dialog"], [data-slot="popover"], [data-slot="dialog-overlay"], [data-slot="accordion-content"], [data-slot="collapsible-content"])[data-state="open"], :is([data-slot="checkbox"], [data-slot="radio-item"])[data-state="checked"] > * { animation: none !important; }
+}`;
+
+/** Scopes `DEFAULT_MICRO_INTERACTION_CSS` under `scopeSelector` so inline previews match Studio Canvas without leaking to outer chrome. */
+export function scopedMicroInteractionCss(scopeSelector: string): string {
+  return DEFAULT_MICRO_INTERACTION_CSS
+    .split("\n")
+    .map((line) => {
+      if (line.startsWith("[data-slot=") || line.startsWith(":is([data-slot=")) {
+        return `${scopeSelector} ${line}`;
+      }
+      if (line.startsWith("  [data-slot=") || line.startsWith("  :is([data-slot=")) {
+        return `  ${scopeSelector} ${line.slice(2)}`;
+      }
+      return line;
+    })
+    .join("\n");
+}
+
 /**
  * The rules that make the `data-slot` hooks follow the structural variables. A rule is written only for a token the
  * Design System sets, so one that sets none produces no CSS at all. They are not in a layer, so they win over the
  * utility classes a component carries, which is what lets one set of components be drawn in different styles.
  */
-export function structuralCss(tokens: Partial<Pick<DesignTokensElement, StructuralKey>> | undefined): string {
-  const set = structuralVariables(tokens);
-  const has = (variable: string) => variable in set;
-  const rules: string[] = [];
-  const rule = (selector: string, declarations: string[]) => {
-    if (declarations.length > 0) rules.push(`${selector} {\n${declarations.map((d) => `  ${d}\n`).join("")}}`);
-  };
-  if (has("--ds-border-width")) rule('[data-slot="card"], [data-slot="button"], [data-slot="input"], [data-slot="table"], [data-slot="badge"]', ["border-width: var(--ds-border-width);"]);
-  if (has("--ds-shadow-card")) rule('[data-slot="card"]', ["box-shadow: var(--ds-shadow-card);"]);
-  if (has("--ds-shadow-control")) rule('[data-slot="button"], [data-slot="input"]', ["box-shadow: var(--ds-shadow-control);"]);
-  if (has("--ds-backdrop-blur")) {
-    rule('[data-slot="card"], [data-slot="sidebar"], [data-slot="nav"]', ["-webkit-backdrop-filter: blur(var(--ds-backdrop-blur));", "backdrop-filter: blur(var(--ds-backdrop-blur));"]);
-  }
-  if (has("--ds-density")) {
-    rule('[data-slot="input"]:not(textarea), [data-slot="button"]:not(:has(> svg:only-child))', ["height: calc(2.25rem * var(--ds-density));"]);
-    rule('[data-slot="table"] :is(th, td)', ["padding-block: calc(0.5rem * var(--ds-density));"]);
-  }
+export function structuralCss(tokens: Partial<Pick<DesignTokensElement, StructuralKey | "stylePreset">> | undefined): string {
+  const rules = structuralRuleEntries(tokens).map(([selector, declarations]) => formatCssRule(selector, declarations));
+  const presetCss = stylePresetCss(tokens?.stylePreset);
+  if (presetCss) rules.push(presetCss);
   return rules.length > 0 ? `/* Structural tokens (Design Tokens): the data-slot hooks. */\n${rules.join("\n")}\n` : "";
+}
+
+/**
+ * Same structural + per-style rules as `structuralCss`, with every structural selector prefixed by `scopeSelector` so
+ * an inline preview container renders 1:1 with the real app without leaking into surrounding Studio chrome.
+ */
+export function scopedStructuralCss(tokens: Partial<Pick<DesignTokensElement, StructuralKey | "stylePreset">> | undefined, scopeSelector: string): string {
+  const rules = structuralRuleEntries(tokens).map(([selector, declarations]) => formatCssRule(prefixSelector(selector, scopeSelector), declarations));
+  const presetCss = stylePresetCss(tokens?.stylePreset);
+  if (presetCss) rules.push(presetCss);
+  return rules.join("\n");
 }
 
 /** The colors a brand color is made of: if the Design System changed them from the neutral ones, dark mode keeps them. */

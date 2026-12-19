@@ -1,5 +1,5 @@
 import type { ElementVariant } from "./factories";
-import { VARIABLE_TITLES, type ElementKind } from "./model";
+import { VARIABLE_TITLES, type ElementKind, type StructureLayer } from "./model";
 import { COMPONENT_BASES, WIDGET_DEFS } from "./widgets";
 import type { ProjectKind } from "./project";
 
@@ -19,7 +19,7 @@ export interface FolderDef {
   kind: ElementKind;
   projectKinds: readonly ProjectKind[];
   /** For structures: which layer's structures this section lists, and creates. */
-  layer?: "logic" | "repository";
+  layer?: StructureLayer;
   /** Elements here can be grouped into folders, up to MAX_FOLDER_DEPTH deep. */
   nested?: boolean;
   /** Shown inside a collapsible group of folders in the tree, like the three kinds of variables. */
@@ -90,6 +90,7 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
     },
     { id: "diagrams", label: "Table Diagram", kind: "entityDiagram", projectKinds: WITH_TABLES, fixed: true, requiresDatabase: true },
     { id: "queries", label: "Queries", kind: "sqlQuery", projectKinds: WITH_TABLES, nested: true },
+    { id: "data-structures", label: "Structures", kind: "structure", layer: "data", projectKinds: ALL, nested: true },
     { id: "environment", label: VARIABLE_TITLES.siteProperty, kind: "siteProperty", projectKinds: ["frontend", "backend", "fullstack"], group: "Variables", list: true },
     { id: "server-variables", label: VARIABLE_TITLES.serverVariable, kind: "serverVariable", projectKinds: WITH_SERVER, group: "Variables", list: true },
     { id: "client-variables", label: VARIABLE_TITLES.clientVariable, kind: "clientVariable", projectKinds: WITH_UI, group: "Variables", list: true },
@@ -123,7 +124,7 @@ export function tabOfKind(elementKind: ElementKind, kind: ProjectKind): StudioTa
 }
 
 /** The tree section an element kind lives in, which is also the scope of the folders that hold it. */
-export function folderScope(kind: ElementKind, layer?: "logic" | "repository"): string | null {
+export function folderScope(kind: ElementKind, layer?: StructureLayer): string | null {
   for (const folders of Object.values(FOLDERS)) {
     const found = folders.find((folder) => folder.kind === kind && (!folder.layer || folder.layer === layer));
     if (found) return found.id;

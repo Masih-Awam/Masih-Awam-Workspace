@@ -107,8 +107,11 @@ describe("how a widget looks", () => {
     // Its own style is added to that: a color here, a padding there.
     const styled = classesOf({ ...base, type: "text", style: { color: { desktop: "#ff0000" }, padding: { desktop: { top: "8px", right: "8px", bottom: "8px", left: "8px" } } } }, project(), theme);
     expect(styled.split(" ").sort()).toEqual(["font-semibold", "p-2", "text-[#ff0000]", "text-lg"].sort());
-    // A button used to be the studio's own, in its colors.
+    // A button used to be the studio's own, in its colors and variant/size.
     expect(classesOf({ ...base, type: "button", props: { variant: "outline" } }, project(), theme)).toContain("border");
+    expect(classesOf({ ...base, type: "button", props: { variant: "secondary", size: "lg" } }, project(), theme)).toContain("bg-secondary");
+    expect(classesOf({ ...base, type: "button", props: { variant: "secondary", size: "lg" } }, project(), theme)).toContain("px-6");
+    expect(classesOf({ ...base, type: "button", props: { variant: "ghost" } }, project(), theme)).toContain("hover:bg-accent");
     // The project says how a container is laid out and spaced unless it says otherwise.
     const container = classesOf({ ...base, type: "container", props: {} }, project(), theme);
     expect(container).toContain("flex-col");
@@ -127,7 +130,7 @@ describe("how a widget looks", () => {
     expect(listed).toEqual([...new Set(listed)].sort());
     expect(listed).toContain("text-base");
     expect(listed).toContain("flex");
-    expect(listed).toContain("underline");
+    expect(listed).toContain("font-medium");
     expect(listed).not.toContain("bg-blue-600");
   });
 });
@@ -153,7 +156,7 @@ describe("UI Components", () => {
     const second = createElement("uiComponent", [text], "text");
     expect(second.name).toBe("Text2");
     // Only the widgets that have a look of their own can be one.
-    expect(foldersFor("interface", "design").find((folder) => folder.kind === "uiComponent")?.variants?.map((variant) => variant.id)).toEqual(["container", "folder", "form", "dialog", "text", "expression", "image", "icon", "button", "link", "input", "list", "if"]);
+    expect(foldersFor("interface", "design").find((folder) => folder.kind === "uiComponent")?.variants?.map((variant) => variant.id)).toEqual(["container", "folder", "form", "dialog", "text", "expression", "image", "icon", "svg", "button", "link", "input", "list", "if"]);
     // Frontend and full-stack projects include built-in UI Components; backend does not.
     for (const kind of ["frontend", "fullstack"] as const) expect(foldersFor("interface", kind).some((folder) => folder.kind === "uiComponent")).toBe(true);
     expect(foldersFor("interface", "backend").some((folder) => folder.kind === "uiComponent")).toBe(false);

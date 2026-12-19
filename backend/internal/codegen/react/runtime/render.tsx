@@ -2,13 +2,16 @@ import * as LucideIcons from "lucide-react";
 import { ChevronsUpDown, LogOut, Settings, User } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { cloneElement, isValidElement, useEffect, useId, useMemo, useRef } from "react";
-import type { ComponentType, ReactElement, ReactNode } from "react";
+import type { ComponentType, CSSProperties, ReactElement, ReactNode } from "react";
+
 import { asText, evaluate, resolveWidgetExpressionProps, truthy } from "./expression";
 import type { Frame } from "./flow";
 import { RuntimeHeroView } from "./hero-block";
 import { RuntimePasswordGroupView } from "./password-group";
 import { type Host, type Runtime, RuntimeProvider, useFrame, useGlobalsVersion, useHost, useRuntime } from "./runtime-hooks";
 import { renderRuntimeShadcnWidget } from "./shadcn-renderer";
+import { RuntimeLazyImage } from "./shadcn-display-parts";
+import { buttonVariants, cn, navigateHref, sanitizeInlineSvg } from "./shadcn-utils";
 import type { AssetDef, BlockDef, Model, ScreenDef, WidgetNode } from "./types";
 
 export { type Runtime, RuntimeProvider };
@@ -170,6 +173,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         else if (props.onSubmit) host.run(props.onSubmit);
         else if (props.onClose) host.run(props.onClose);
         else if (props.screenId) host.runtime.navigate(props.screenId, {});
+        else if (props.href) navigateHref(document, props.href);
       },
     });
     if (rendered !== undefined) {
@@ -320,12 +324,40 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
           />
         );
       }
+      const motionStyle = (props.motionDelay || props.motionDuration)
+        ? ({
+            ...(props.motionDelay ? { "--ma-motion-delay": props.motionDelay } : {}),
+            ...(props.motionDuration ? { "--ma-motion-duration": props.motionDuration } : {}),
+          } as CSSProperties)
+        : undefined;
+      const isInteractive = props.interactive === "true" || Boolean(props.onClick || props.screenId || props.href);
+      const triggerContainer = (doc: Document) => {
+        if (props.onClick) host.run(props.onClick);
+        else if (props.screenId) host.runtime.navigate(props.screenId, {});
+        else if (props.href) navigateHref(doc, props.href);
+      };
       return (
         <div
           id={props.domId || undefined}
           data-app-shell={props.shellRole === "shell" ? "1" : undefined}
           data-sidebar={props.shellRole === "sidebar" ? "1" : undefined}
-          className={className}
+          data-motion={props.motion || undefined}
+          data-interactive={isInteractive ? "true" : undefined}
+          role={isInteractive ? "button" : undefined}
+          tabIndex={isInteractive ? 0 : undefined}
+          style={motionStyle}
+          className={isInteractive ? cn(className, "cursor-pointer") : className}
+          onClick={isInteractive ? (event) => {
+            event.stopPropagation();
+            triggerContainer(event.currentTarget.ownerDocument);
+          } : undefined}
+          onKeyDown={isInteractive ? (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+              triggerContainer(event.currentTarget.ownerDocument);
+            }
+          } : undefined}
         >
           {kids()}
         </div>
@@ -358,12 +390,16 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
       );
     case "button": {
       const BtnIcon = resolved.icon?.trim() ? lucideIcon(resolved.icon) : undefined;
+      const btnVariant = (props.variant || "primary") as "default" | "primary" | "destructive" | "outline" | "secondary" | "ghost" | "link";
+      const btnSize = (props.size || "default") as "default" | "sm" | "lg" | "icon" | "icon-sm" | "icon-lg";
+      const btnClassName = cn(buttonVariants({ variant: btnVariant, size: btnSize }), className);
       return (
         <button
           id={props.domId || undefined}
           type="button"
           data-slot="button"
-          className={className}
+          data-variant={btnVariant}
+          className={btnClassName}
           aria-label={resolved.ariaLabel || undefined}
           data-nav-item={props.navItem === "true" ? "1" : undefined}
           aria-pressed={props.pressed?.trim() ? holds(props.pressed, scope, false) : undefined}
@@ -401,6 +437,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
             }
             if (props.onClick) host.run(props.onClick);
             else if (props.screenId) host.runtime.navigate(props.screenId, {});
+            else if (props.href) navigateHref(event.currentTarget.ownerDocument, props.href);
           }}
         >
           {widget.children.length > 0 ? (
@@ -470,7 +507,40 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         </button>
       );
     case "image":
-      return <img id={props.domId || undefined} className={className} src={resolveImageSrc(props, scope, host.runtime.model.assets)} alt={resolved.alt ?? ""} />;
+      return (
+        <RuntimeLazyImage
+          domId={props.domId || undefined}
+          motion={props.motion || undefined}
+          src={resolveImageSrc(props, scope, host.runtime.model.assets)}
+          alt={resolved.alt ?? ""}
+          eager={props.eager === "true"}
+          className={className}
+        />
+      );
+    case "svg": {
+      const cleanSvg = sanitizeInlineSvg(props.markup ?? "");
+      if (!cleanSvg) return null;
+      const label = resolved.ariaLabel?.trim();
+      const svgStyle: CSSProperties | undefined =
+        props.motionDelay || props.motionDuration
+          ? ({
+              ...(props.motionDelay ? { "--ma-motion-delay": props.motionDelay } : {}),
+              ...(props.motionDuration ? { "--ma-motion-duration": props.motionDuration } : {}),
+            } as CSSProperties)
+          : undefined;
+      return (
+        <span
+          id={props.domId || undefined}
+          data-motion={props.motion || undefined}
+          style={svgStyle}
+          className={["inline-flex shrink-0", className].filter(Boolean).join(" ")}
+          role={label ? "img" : undefined}
+          aria-label={label || undefined}
+          aria-hidden={label ? undefined : true}
+          dangerouslySetInnerHTML={{ __html: cleanSvg }}
+        />
+      );
+    }
     case "input": {
       const path = (props.variable ?? "").split(".").filter(Boolean);
       const hasVar = path.length > 0;
@@ -607,7 +677,7 @@ function BlockView({
       : [];
   for (const input of block?.inputs ?? []) {
     let expression = (widget.props[`in:${input.id}`] ?? widget.props[`in:${input.name}`] ?? "").trim();
-    if (!expression && singleInFallback.length === 1) expression = singleInFallback[0]![1].trim();
+    if (!expression && singleInFallback.length === 1) expression = (singleInFallback[0]?.[1] ?? "").trim();
     if (!expression) continue;
     try {
       given[input.name] = evaluate(expression, scope);
@@ -689,13 +759,9 @@ export function ScreenView({ screen, inputs }: { screen: ScreenDef; inputs: Reco
   }, [screen.id]);
   const scope = new Map(runtime.globals.snapshot());
   for (const [name, value] of values) scope.set(name, value);
-  return (
-    <>
-      {screen.widgets.map((widget) => (
-        <WidgetView key={widget.id} widget={widget} scope={scope} host={host} />
-      ))}
-    </>
-  );
+  const nodes = screen.widgets.map((widget) => <WidgetView key={widget.id} widget={widget} scope={scope} host={host} />);
+  if (!screen.colorMode) return <>{nodes}</>;
+  return <div data-theme={screen.colorMode} className={screen.colorMode === "dark" ? "dark min-h-screen bg-background text-foreground" : "min-h-screen bg-background text-foreground"}>{nodes}</div>;
 }
 
 /** A block used on its own, outside any screen: it is given its inputs as values. */

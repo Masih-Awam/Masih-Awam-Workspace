@@ -1,6 +1,6 @@
 # Masih Awam Workspace Backend
 
-Pure Go (`cmd/mawam`, Fiber + GORM) CLI and server bundling the Workspace SPA (`go:embed`), session auth & OIDC SSO, codegen/1-Click Publish, multicall DB connectors, unprivileged OS-isolated runtimes, and the Nexus AI assistant into one binary.
+Pure Go (`cmd/mawam`, Fiber + GORM) CLI and server bundling the Workspace SPA (`go:embed`), session auth & OIDC SSO, codegen/1-Click Publish, multicall DB connectors, and unprivileged OS-isolated runtimes into one binary.
 
 ## Architecture
 
@@ -11,7 +11,6 @@ flowchart LR
   A --> S["In-Process sandboxd\nMulticall Connectors + AES-256-GCM Creds"]
   S -->|"DB drivers"| PDB[("Project DBs\nSQLite / Postgres / MySQL / MariaDB")]
   S -->|"bwrap / Landlock / Seatbelt + rlimit"| R["Isolated React & Node.js Runtimes"]
-  A -.->|"Optional OIDC + SSE"| N["Masih Awam Nexus"]
 ```
 
 ## Auth & OIDC SSO
@@ -68,8 +67,6 @@ Or run `go -C backend run ./cmd/mawam serve` during backend development.
 | `SANDBOX_DRIVER` | `auto` | OS isolation backend (`auto`, `bwrap`, `landlock`, `seatbelt`, `basic`) |
 | `WORKLOAD_REQUIRE_OS_SANDBOX` | `false` | Require `bwrap`, Landlock, or `sandbox-exec` |
 | `PROJECT_DB_HOSTS` / `PROJECT_DB_DIR` | none / XDG project-dbs | Sandbox DB host allowlist & SQLite root |
-| `NEXUS_URL` / `NEXUS_INTERNAL_URL` | none | Browser & server URLs for Nexus AI (1-way public native PKCE client) |
-| `NEXUS_CLIENT_ID` / `NEXUS_TOKEN_KEY*` | `workspace` / auto | Nexus client ID & local AES-256-GCM sealing key (auto-generated `0600` file if unset) |
 
 ## API Surface
 
@@ -79,7 +76,6 @@ Or run `go -C backend run ./cmd/mawam serve` during backend development.
 | **Projects & Migrations** | `/api/projects`, `/api/projects/{id}`, `/api/projects/{id}/{publish,migrations,migrations/{migration}/rollback}` |
 | **Connectors & Data** | `/api/connectors`, `/api/connectors/{engine}/{install,skip}`, `/api/db/test`, `/api/projects/{id}/{connection,data}` |
 | **Runtime** | `/api/runtime/{project}/{start,stop,status,logs}` & `/api/runtime/{project}/*` |
-| **AI Assistant** | `/api/ai/{status,connect,callback,disconnect,conversations,messages}` |
 | **Health** | `/healthz` |
 
 ## Checks

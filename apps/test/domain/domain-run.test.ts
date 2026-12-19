@@ -26,7 +26,7 @@ import { validateProject } from "../../src/domain/validate";
 const backendProject = () => createProject({ name: "P", description: "", kind: "backend", stackId: "go", colorId: "amber" });
 
 describe("inputs and outputs are always structures, and table rows enter only through a structure", () => {
-  const structure = (name: string, layer: "logic" | "repository") => ({ ...(createElement("structure", [], layer) as StructureElement), name });
+  const structure = (name: string, layer: "data" | "logic" | "repository") => ({ ...(createElement("structure", [], layer) as StructureElement), name });
   const logic = structure("Request", "logic");
   const context = { structures: [logic], entityIds: new Set(["t"]) };
 
@@ -87,7 +87,7 @@ describe("inputs and outputs are always structures, and table rows enter only th
 });
 
 describe("structures take values from Environments, and variables are structures", () => {
-  const structure = (name: string, layer: "logic" | "repository") => ({ ...(createElement("structure", [], layer) as StructureElement), name });
+  const structure = (name: string, layer: "data" | "logic" | "repository") => ({ ...(createElement("structure", [], layer) as StructureElement), name });
   const backend = () => createProject({ name: "P", description: "", kind: "backend", stackId: "go", colorId: "amber" });
   const env = (name: string) => ({ ...(buildElement("siteProperty", name) as VariableElement), name });
 
@@ -113,30 +113,31 @@ describe("structures take values from Environments, and variables are structures
     project.elements = [holder];
     expect(validateProject(project).some((i) => /Field "Max" of Policy uses an environment variable that no longer exists/.test(i.message))).toBe(true);
   });
-  it("starts a new Server or Client Variable as a structure and an Environment as text", () => {
-    expect((buildElement("serverVariable", "S") as VariableElement).dataType).toBe("structure");
-    expect((buildElement("clientVariable", "C") as VariableElement).dataType).toBe("structure");
+  it("starts a new Server, Client, Session, or Environment variable as text", () => {
+    expect((buildElement("serverVariable", "S") as VariableElement).dataType).toBe("text");
+    expect((buildElement("clientVariable", "C") as VariableElement).dataType).toBe("text");
+    expect((buildElement("sessionVariable", "Sess") as VariableElement).dataType).toBe("text");
     expect((buildElement("siteProperty", "E") as VariableElement).dataType).toBe("text");
   });
-  it("flags a Server or Client Variable that is not a structure, but not an Environment of a basic type", () => {
+  it("allows Server or Client Variables to use primitives or Data structures", () => {
     const project = backend();
-    const server = { ...(buildElement("serverVariable", "Counter") as VariableElement), dataType: "integer" as const };
-    const client = { ...(buildElement("clientVariable", "Mode") as VariableElement), dataType: "text" as const };
+    const server = { ...(buildElement("serverVariable", "Counter") as VariableElement), dataType: "integer" as const, value: "0" };
+    const client = { ...(buildElement("clientVariable", "Mode") as VariableElement), dataType: "text" as const, value: "studio" };
     project.elements = [server, client, { ...env("Limit"), dataType: "integer" as const, value: "5" }];
-    const messages = validateProject(project).map((i) => i.message);
-    expect(messages.some((m) => /Server Variable "Counter" must be a Structure/.test(m))).toBe(true);
-    expect(messages.some((m) => /Client Variable "Mode" must be a Structure/.test(m))).toBe(true);
-    expect(messages.some((m) => /Environment Variable "Limit"/.test(m))).toBe(false);
-  });
-  it("accepts a variable that uses a Logic structure, and refuses one of the Repository", () => {
-    const project = backend();
-    const logic = structure("Paging", "logic");
-    const repo = structure("Rows", "repository");
-    const ok = { ...(buildElement("clientVariable", "Paging") as VariableElement), dataType: "structure" as const, refStructureId: logic.id };
-    project.elements = [logic, ok];
     expect(validateProject(project)).toEqual([]);
+  });
+  it("accepts a variable that uses a Data structure, and refuses Logic or Repository structures", () => {
+    const project = backend();
+    const dataSt = structure("Paging", "data");
+    const logic = structure("LogicDto", "logic");
+    const repo = structure("Rows", "repository");
+    const ok = { ...(buildElement("clientVariable", "Paging") as VariableElement), dataType: "structure" as const, refStructureId: dataSt.id };
+    project.elements = [dataSt, ok];
+    expect(validateProject(project)).toEqual([]);
+    project.elements = [logic, { ...ok, refStructureId: logic.id }];
+    expect(validateProject(project).some((i) => /Data can only use Data structures/.test(i.message))).toBe(true);
     project.elements = [repo, { ...ok, refStructureId: repo.id }];
-    expect(validateProject(project).some((i) => /Repository structure. Logic can only use its own/.test(i.message))).toBe(true);
+    expect(validateProject(project).some((i) => /Data can only use Data structures/.test(i.message))).toBe(true);
   });
   it("lets a frontend project define Logic structures for its Client Variables", () => {
     expect(foldersFor("logic", "frontend").some((f) => f.kind === "structure" && f.layer === "logic")).toBe(true);

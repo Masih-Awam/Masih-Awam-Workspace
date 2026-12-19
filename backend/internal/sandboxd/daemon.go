@@ -74,6 +74,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/toolchains/{stack}/install", d.installToolchain)
 	mux.HandleFunc("POST /v1/toolchains/{stack}/verify", d.verifyToolchain)
 	mux.HandleFunc("POST /v1/toolchains/{stack}/test", d.testToolchain)
+	mux.HandleFunc("POST /v1/toolchains/{stack}/audit", d.auditToolchain)
 	mux.HandleFunc("POST /v1/video/render", d.handleRenderVideo)
 	mux.HandleFunc("POST /v1/runtime/{project}/start", d.handleStartRuntime)
 	mux.HandleFunc("POST /v1/runtime/{project}/stop", d.handleStopRuntime)

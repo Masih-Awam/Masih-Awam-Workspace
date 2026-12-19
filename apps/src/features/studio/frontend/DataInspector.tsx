@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { resolveEnvVisibility } from "@/domain/env-visibility";
-import { VARIABLE_TITLES, type VariableElement, type VariableKind } from "@/domain/model";
+import { VARIABLE_TITLES, type StructureElement, type VariableElement, type VariableKind } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { useStudioStore } from "@/store/studio-store";
 
@@ -31,16 +31,22 @@ export function DataInspector({
   project,
   activeKind,
   selectedVariable,
+  selectedStructure,
+  onOpenStructure,
+  onSelectVariable,
   onAddVariable,
   onCollapse,
 }: {
   project: Project;
   activeKind: VariableKind;
   selectedVariable: VariableElement | null;
+  selectedStructure?: StructureElement | null;
+  onOpenStructure?: (id: string) => void;
+  onSelectVariable?: (kind: VariableKind, id: string) => void;
   onAddVariable: (kind: VariableKind) => void;
   onCollapse?: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const openElement = useStudioStore((s) => s.openElement);
   const setTab = useStudioStore((s) => s.setTab);
 
@@ -51,24 +57,26 @@ export function DataInspector({
       : null;
 
   const usages = useMemo(() => {
-    if (!selectedVariable) return [];
-    const needle = selectedVariable.name;
-    if (!needle) return [];
+    const target = selectedStructure ?? selectedVariable;
+    if (!target) return [];
+    const needle = target.name;
+    const targetId = target.id;
     return project.elements.filter((el) => {
-      if (el.id === selectedVariable.id) return false;
+      if (el.id === targetId) return false;
       try {
-        return JSON.stringify(el).includes(needle);
+        const raw = JSON.stringify(el);
+        return raw.includes(targetId) || (needle ? raw.includes(needle) : false);
       } catch {
         return false;
       }
     });
-  }, [project.elements, selectedVariable]);
+  }, [project.elements, selectedStructure, selectedVariable]);
 
-  const handleCopy = () => {
-    if (!exprRef) return;
-    void navigator.clipboard?.writeText(exprRef);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+  const copyText = (key: string, value: string) => {
+    if (!value) return;
+    void navigator.clipboard?.writeText(value);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 1500);
   };
 
   return (
@@ -93,16 +101,88 @@ export function DataInspector({
       <div className="grid gap-2 border-b border-border px-4 py-3">
         <div className="flex items-center justify-between rounded-md border border-input bg-secondary/60 px-2.5 py-1.5">
           <span className="inline-flex max-w-[calc(100%-24px)] items-center truncate rounded bg-ring px-2 py-0.5 text-xs font-semibold text-white dark:text-[#020202]">
-            {selectedVariable ? selectedVariable.name : VARIABLE_TITLES[activeKind]}
+            {selectedStructure
+              ? selectedStructure.name
+              : selectedVariable
+                ? selectedVariable.name
+                : VARIABLE_TITLES[activeKind]}
           </span>
         </div>
         <p className="text-[11px] text-muted-foreground">
-          {selectedVariable ? PERSISTENCE_LABEL[selectedVariable.kind] : PERSISTENCE_LABEL[activeKind]}
+          {selectedStructure
+            ? "Data Structure (Schema Only)"
+            : selectedVariable
+              ? PERSISTENCE_LABEL[selectedVariable.kind]
+              : PERSISTENCE_LABEL[activeKind]}
         </p>
       </div>
 
       <ScrollArea className="min-h-0 flex-1">
-        {selectedVariable ? (
+        {selectedStructure ? (
+          <div className="divide-y divide-border">
+            <div className="grid gap-2 px-3 py-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Fields</span>
+                <Badge variant="secondary" className="h-4 px-1.5 font-mono text-[10px] font-normal tabular-nums">
+                  {selectedStructure.attributes.length}
+                </Badge>
+              </div>
+              {selectedStructure.attributes.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground">No fields defined yet.</p>
+              ) : (
+                <ul className="grid gap-1">
+                  {selectedStructure.attributes.map((attr) => (
+                    <li
+                      key={attr.id}
+                      className="flex items-center justify-between gap-2 rounded border border-border/60 bg-secondary/30 px-2 py-1 text-[11px]"
+                    >
+                      <span className="truncate font-mono text-foreground">{attr.name}</span>
+                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{attr.dataType}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="grid gap-2 px-3 py-3">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Where Used ({usages.length})
+              </span>
+              {usages.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground">Not referenced by any variable, action, or screen yet.</p>
+              ) : (
+                <ul className="grid gap-1">
+                  {usages.map((el) => (
+                    <li key={el.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (el.kind === "clientVariable" || el.kind === "sessionVariable" || el.kind === "siteProperty") {
+                            onSelectVariable?.(el.kind, el.id);
+                          } else if (el.kind === "structure" && el.layer === "data" && onOpenStructure) {
+                            onOpenStructure(el.id);
+                          } else if (el.kind === "screen" || el.kind === "block") {
+                            setTab("interface");
+                            openElement(el.id);
+                          } else if (el.kind === "clientAction" || el.kind === "structure") {
+                            setTab("logic");
+                            openElement(el.id);
+                          } else {
+                            openElement(el.id);
+                          }
+                        }}
+                        className="flex w-full items-center justify-between rounded-md border border-border bg-secondary/45 px-2 py-1.5 text-left text-xs hover:border-ring/50 hover:bg-accent"
+                      >
+                        <span className="truncate font-medium text-foreground">{el.name}</span>
+                        <span className="text-[10px] text-muted-foreground">{el.kind}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        ) : selectedVariable ? (
           <div className="divide-y divide-border">
             {/* Expression Reference */}
             <div className="grid gap-2 px-3 py-3">
@@ -112,10 +192,10 @@ export function DataInspector({
                 <button
                   type="button"
                   aria-label="Copy expression reference"
-                  onClick={handleCopy}
+                  onClick={() => copyText("expr", exprRef)}
                   className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
-                  {copied ? <Check className="size-3.5 text-ring" /> : <Copy className="size-3.5" />}
+                  {copiedKey === "expr" ? <Check className="size-3.5 text-ring" /> : <Copy className="size-3.5" />}
                 </button>
               </div>
             </div>

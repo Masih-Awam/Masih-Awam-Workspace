@@ -82,13 +82,14 @@ type modelBlock struct {
 }
 
 type modelScreen struct {
-	ID       string            `json:"id"`
-	Name     string            `json:"name"`
-	Route    string            `json:"route"`
-	Inputs   []modelParam      `json:"inputs"`
-	Locals   []modelParam      `json:"locals"`
-	Handlers map[string]string `json:"handlers"`
-	Widgets  []modelWidget     `json:"widgets"`
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Route     string            `json:"route"`
+	ColorMode string            `json:"colorMode,omitempty"`
+	Inputs    []modelParam      `json:"inputs"`
+	Locals    []modelParam      `json:"locals"`
+	Handlers  map[string]string `json:"handlers"`
+	Widgets   []modelWidget     `json:"widgets"`
 }
 
 type modelStructure struct {
@@ -279,7 +280,7 @@ func emitReactModelTS(proj ir.IRProject) string {
 	}
 	for _, s := range proj.Screens {
 		doc.Screens = append(doc.Screens, modelScreen{
-			ID: s.ID, Name: s.Name, Route: s.Route, Inputs: toModelParams(s.Inputs), Locals: toModelParams(s.Locals),
+			ID: s.ID, Name: s.Name, Route: s.Route, ColorMode: s.ColorMode, Inputs: toModelParams(s.Inputs), Locals: toModelParams(s.Locals),
 			Handlers: nonNilMap(s.Handlers), Widgets: toModelWidgets(s.Widgets, replacer),
 		})
 	}

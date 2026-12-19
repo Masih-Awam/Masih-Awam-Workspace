@@ -10,6 +10,7 @@ import type { BlockElement, Parameter, ScreenElement, UiElement } from "@/domain
 import type { Project } from "@/domain/project";
 import { entityChoices } from "@/domain/sharing";
 import { structuresFor } from "@/domain/service-imports";
+import { isStructureAllowedIn } from "@/domain/types";
 import { retype } from "@/domain/types";
 import { handlerChoices, lifecycleFor, newBlockEvent, patchBlockEvent, removeBlockEvent, setEventParams, setHandler } from "@/domain/ui";
 import { useProjectsStore } from "@/store/projects-store";
@@ -27,7 +28,7 @@ export function UiProperties({ project, element }: { project: Project; element: 
   const projects = useProjectsStore((state) => state.projects);
   const update = (change: (current: UiElement) => UiElement) => updateElement<UiElement>(project.id, element.id, change);
   const choices = handlerChoices(project.elements, element);
-  const structures = structuresFor(project, projects).filter((entry) => entry.layer === "logic").map(({ id, name }) => ({ id, name }));
+  const structures = structuresFor(project, projects).filter((entry) => isStructureAllowedIn(entry.layer, "logic")).map(({ id, name }) => ({ id, name }));
 
   return (
     <div className="pb-16">

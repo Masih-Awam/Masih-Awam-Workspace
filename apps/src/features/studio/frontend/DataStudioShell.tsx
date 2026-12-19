@@ -3,6 +3,7 @@ import { DialogOverlaySkeleton } from "@/components/PageSkeletons";
 import {
   ArrowLeft,
   FolderTree,
+  GitFork,
   HelpCircle,
   PanelRightOpen,
   Plus,
@@ -21,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { isVariableKind, VARIABLE_TITLES, type VariableElement, type VariableKind } from "@/domain/model";
+import { isVariableKind, VARIABLE_TITLES, type StructureElement, type VariableElement, type VariableKind } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import type { PublishButtonState } from "@/domain/publish-state";
 import type { Issue } from "@/domain/validate";
@@ -37,8 +38,10 @@ import {
 } from "./use-resizable-panels";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
+import { StructureEditor } from "../editors/StructureEditor";
 import { VariablesEditor } from "../editors/VariablesEditor";
 import { BottomPanel } from "../shell/BottomPanel";
+import { DependencyGraphPanel } from "../shell/DependencyGraphPanel";
 import type { ExternalPublishState } from "../shell/CodegenPublishPanel";
 import { ElementTreeList } from "../shell/ElementTree";
 import { UnsavedBar } from "../shell/UnsavedBar";
@@ -51,7 +54,7 @@ import { DataInspector } from "./DataInspector";
 import { StudioLayerSwitch } from "./StudioLayerSwitch";
 import { StudioPublishChip } from "./StudioPublishChip";
 
-type DataDrawer = "explorer" | "tree" | null;
+type DataDrawer = "explorer" | "tree" | "dependencies" | null;
 
 /**
  * Full Obsidian-Emerald studio shell for Frontend → Data (Environments, Client Variables,
@@ -92,6 +95,7 @@ export function DataStudioShell({
 
   const [activeKind, setActiveKind] = useState<VariableKind>("siteProperty");
   const [selectedVarId, setSelectedVarId] = useState<string | null>(null);
+  const [selectedStructureId, setSelectedStructureId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [drawer, setDrawer] = useState<DataDrawer>(() => (layout === "desktop" ? "explorer" : null));
   const [inspectorOpen, setInspectorOpen] = useState(() => layout === "desktop");
@@ -113,7 +117,11 @@ export function DataStudioShell({
   if (syncedActiveId !== activeId) {
     setSyncedActiveId(activeId);
     if (activeElement && isVariableKind(activeElement.kind) && activeElement.kind !== "serverVariable") {
+      setSelectedStructureId(null);
       setActiveKind(activeElement.kind);
+    } else if (activeElement?.kind === "structure" && activeElement.layer === "data") {
+      setSelectedStructureId(activeElement.id);
+      setSelectedVarId(null);
     }
   }
 
@@ -122,15 +130,28 @@ export function DataStudioShell({
   }, [setBottomOpen]);
 
   const errorCount = useMemo(() => issues.filter((i) => i.severity === "error").length, [issues]);
-  const selectedVariable = useMemo(
+  const varsOfActiveKind = useMemo(
+    () => project.elements.filter((e): e is VariableElement => e.kind === activeKind),
+    [activeKind, project.elements],
+  );
+  const effectiveSelectedVarId = useMemo(() => {
+    if (selectedVarId && varsOfActiveKind.some((v) => v.id === selectedVarId)) return selectedVarId;
+    return activeKind !== "siteProperty" ? (varsOfActiveKind[0]?.id ?? null) : null;
+  }, [activeKind, selectedVarId, varsOfActiveKind]);
+  const selectedStructure = useMemo(
     () =>
-      project.elements.find(
-        (e): e is VariableElement => e.kind === activeKind && e.id === selectedVarId,
-      ) ?? null,
-    [activeKind, project.elements, selectedVarId],
+      selectedStructureId
+        ? project.elements.find((e): e is StructureElement => e.kind === "structure" && e.layer === "data" && e.id === selectedStructureId) ?? null
+        : null,
+    [project.elements, selectedStructureId],
+  );
+  const selectedVariable = useMemo(
+    () => (selectedStructure ? null : varsOfActiveKind.find((v) => v.id === effectiveSelectedVarId) ?? null),
+    [effectiveSelectedVarId, selectedStructure, varsOfActiveKind],
   );
 
   const handleAddVariable = (kind: VariableKind) => {
+    setSelectedStructureId(null);
     setActiveKind(kind);
     const created = addElement(project.id, kind);
     if (created) {
@@ -138,6 +159,14 @@ export function DataStudioShell({
       requestAnimationFrame(() => {
         document.getElementById(`variable-name-${created.id}`)?.focus();
       });
+    }
+  };
+
+  const handleAddStructure = () => {
+    const created = addElement(project.id, "structure", "data");
+    if (created) {
+      setSelectedStructureId(created.id);
+      setSelectedVarId(null);
     }
   };
 
@@ -157,7 +186,7 @@ export function DataStudioShell({
           </span>
           <span aria-hidden="true" className="mx-0.5 hidden h-4 w-px bg-border/80 sm:inline-block" />
           <span className="hidden rounded-md border border-border bg-secondary/60 px-2 py-1 text-xs font-medium text-foreground md:inline-block">
-            {VARIABLE_TITLES[activeKind]}
+            {selectedStructure ? "Structures" : VARIABLE_TITLES[activeKind]}
           </span>
         </div>
 
@@ -252,6 +281,30 @@ export function DataStudioShell({
               <TooltipTrigger asChild>
                 <button
                   type="button"
+                  aria-label="Dependency Graph"
+                  aria-pressed={drawer === "dependencies"}
+                  onClick={() =>
+                    setDrawer((curr) => {
+                      const opening = curr !== "dependencies";
+                      if (opening && isCompact) setInspectorOpen(false);
+                      return opening ? "dependencies" : null;
+                    })
+                  }
+                  className={cn(
+                    "grid size-8 place-items-center rounded-lg transition-colors",
+                    drawer === "dependencies" ? "bg-accent text-ring" : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
+                  )}
+                >
+                  <GitFork className="size-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">Dependency Graph</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
                   aria-label="Output and TrueChange"
                   aria-pressed={bottomOpen}
                   onClick={toggleBottom}
@@ -320,12 +373,26 @@ export function DataStudioShell({
                 <DataExplorerDrawer
                   project={project}
                   activeKind={activeKind}
+                  selectedVarId={effectiveSelectedVarId}
+                  selectedStructureId={selectedStructure?.id ?? null}
                   search={search}
                   onSearchChange={setSearch}
                   onSelectKind={(k) => {
+                    setSelectedStructureId(null);
                     setActiveKind(k);
                     setSelectedVarId(null);
                   }}
+                  onSelectVariable={(k, id) => {
+                    setSelectedStructureId(null);
+                    setActiveKind(k);
+                    setSelectedVarId(id);
+                  }}
+                  onSelectStructure={(id) => {
+                    setSelectedStructureId(id);
+                    setSelectedVarId(null);
+                  }}
+                  onAddVariable={handleAddVariable}
+                  onAddStructure={handleAddStructure}
                   onClose={() => setDrawer(null)}
                 />
               )}
@@ -341,6 +408,9 @@ export function DataStudioShell({
                     <ElementTreeList project={project} issues={issues} />
                   </div>
                 </aside>
+              )}
+              {drawer === "dependencies" && (
+                <DependencyGraphPanel project={project} onClose={() => setDrawer(null)} />
               )}
             </div>
             {!isCompact && (
@@ -361,14 +431,19 @@ export function DataStudioShell({
         {/* Center Variables Table Workspace */}
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
           <div className="relative min-h-0 flex-1">
-            <VariablesEditor
-              project={project}
-              kind={activeKind}
-              searchQuery={search}
-              selectedId={selectedVarId}
-              onSelect={setSelectedVarId}
-              hideHeader
-            />
+            {selectedStructure ? (
+              <StructureEditor project={project} element={selectedStructure} />
+            ) : (
+              <VariablesEditor
+                project={project}
+                kind={activeKind}
+                searchQuery={search}
+                selectedId={effectiveSelectedVarId}
+                onSelect={setSelectedVarId}
+                masterDetail
+                hideHeader
+              />
+            )}
             {!inspectorOpen && (
               <Button
                 type="button"
@@ -389,7 +464,7 @@ export function DataStudioShell({
           <UnsavedBar project={project} />
 
           {bottomOpen && (
-            <div className="h-52 shrink-0 border-t border-border bg-card">
+            <div className="shrink-0 bg-card">
               <BottomPanel
                 project={project}
                 issues={issues}
@@ -429,6 +504,16 @@ export function DataStudioShell({
                 project={project}
                 activeKind={activeKind}
                 selectedVariable={selectedVariable}
+                selectedStructure={selectedStructure}
+                onOpenStructure={(id) => {
+                  setSelectedStructureId(id);
+                  setSelectedVarId(null);
+                }}
+                onSelectVariable={(k, id) => {
+                  setSelectedStructureId(null);
+                  setActiveKind(k);
+                  setSelectedVarId(id);
+                }}
                 onAddVariable={handleAddVariable}
                 onCollapse={() => setInspectorOpen(false)}
               />

@@ -561,3 +561,30 @@ func (s *ToolchainStore) RuntimeDir(stack string) (string, error) {
 	}
 	return s.stackDir(stack), nil
 }
+
+func (d *Daemon) auditToolchain(w http.ResponseWriter, r *http.Request) {
+	if d.toolchains == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "toolchains not configured"})
+		return
+	}
+	var req toolchain.DependencyAuditRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	stack := r.PathValue("stack")
+	if stack == "" {
+		stack = req.Stack
+	}
+	dir, err := d.toolchains.RuntimeDir(stack)
+	if err != nil {
+		code := http.StatusBadRequest
+		if errors.Is(err, ErrToolchainNotInstalled) {
+			code = http.StatusPreconditionFailed
+		}
+		writeJSON(w, code, map[string]string{"error": err.Error()})
+		return
+	}
+	rep := AuditNodeJS(r.Context(), dir, req.PackageJSON)
+	writeJSON(w, http.StatusOK, rep)
+}

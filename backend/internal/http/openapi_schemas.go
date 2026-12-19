@@ -2,7 +2,6 @@ package httpapi
 
 func openapiSchemas() map[string]any {
 	str := oaMap{"type": "string"}
-	strNull := oaMap{"type": []string{"string", "null"}}
 	boolT := oaMap{"type": "boolean"}
 	intT := oaMap{"type": "integer"}
 	anyObj := oaMap{"type": "object", "additionalProperties": true}
@@ -165,11 +164,6 @@ func openapiSchemas() map[string]any {
 			},
 			"additionalProperties": true,
 		},
-		"ProjectRevision": oaMap{
-			"type":       "object",
-			"required":   []string{"projectId", "revision"},
-			"properties": oaMap{"projectId": str, "revision": str},
-		},
 		"AssetUploadResult": oaMap{
 			"type":       "object",
 			"required":   []string{"file", "url"},
@@ -205,49 +199,6 @@ func openapiSchemas() map[string]any {
 			"type":                 "object",
 			"properties":           oaMap{"columns": oaMap{"type": "array", "items": str}, "rows": oaMap{"type": "array", "items": anyObj}, "rowCount": intT, "durationMs": intT},
 			"additionalProperties": true,
-		},
-		"DocumentSummary": oaMap{
-			"type":     "object",
-			"required": []string{"id", "kind", "name", "title", "mime_type", "size", "created_at", "updated_at"},
-			"properties": oaMap{
-				"id": str, "project_id": str, "conversation_id": str, "message_id": str,
-				"kind":       oaMap{"type": "string", "enum": []string{"research", "plan"}},
-				"name":       oaMap{"type": "string", "description": "The file name, for example `research.md`."},
-				"title":      str,
-				"mime_type":  oaMap{"type": "string", "enum": []string{"text/markdown"}},
-				"size":       oaMap{"type": "integer", "description": "Length of the content in characters."},
-				"created_at": str, "updated_at": str,
-			},
-		},
-		"Document": oaMap{
-			"type":     "object",
-			"required": []string{"id", "kind", "name", "title", "mime_type", "size", "created_at", "updated_at", "content"},
-			"properties": oaMap{
-				"id": str, "project_id": str, "conversation_id": str, "message_id": str,
-				"kind":       oaMap{"type": "string", "enum": []string{"research", "plan"}},
-				"name":       str,
-				"title":      str,
-				"mime_type":  oaMap{"type": "string", "enum": []string{"text/markdown"}},
-				"size":       intT,
-				"created_at": str, "updated_at": str,
-				"content": oaMap{"type": "string", "description": "The text the person reads (Markdown). It comes from an AI that read web pages: untrusted text, never to be rendered as HTML."},
-				"data":    oaMap{"type": "string", "description": "The structured form, as JSON text. Empty when there is none."},
-			},
-		},
-		"DocumentInput": oaMap{
-			"type":     "object",
-			"required": []string{"kind", "name", "mime_type", "content"},
-			"properties": oaMap{
-				"kind":            oaMap{"type": "string", "enum": []string{"research", "plan"}},
-				"name":            oaMap{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$"},
-				"title":           oaMap{"type": "string", "description": "Optional; the first heading of the content is used when empty."},
-				"mime_type":       oaMap{"type": "string", "enum": []string{"text/markdown"}},
-				"content":         oaMap{"type": "string", "maxLength": 262144},
-				"data":            oaMap{"type": "string", "description": "Optional JSON text, at most 256 KiB."},
-				"project_id":      str,
-				"conversation_id": str,
-				"message_id":      oaMap{"type": "string", "description": "The assistant message that announced the document; each message keeps its own copy."},
-			},
 		},
 		"QueryHistoryItem": oaMap{
 			"type":       "object",
@@ -307,111 +258,6 @@ func openapiSchemas() map[string]any {
 		"RuntimeStatus": oaMap{
 			"type":                 "object",
 			"properties":           oaMap{"projectId": str, "running": boolT, "port": intT, "proxyUrl": str, "url": str, "error": str},
-			"additionalProperties": true,
-		},
-		"AssistantCandidateRequest": oaMap{
-			"type":                 "object",
-			"required":             []string{"model"},
-			"properties":           oaMap{"model": anyObj, "conversationId": str, "baseRevision": str, "candidateDigest": str, "approvalRevision": intT, "contractDigest": str, "catalogVersion": str},
-			"additionalProperties": true,
-		},
-		"AssistantCandidate": oaMap{
-			"type":                 "object",
-			"properties":           oaMap{"id": str, "projectId": str, "model": anyObj, "baseRevision": str, "candidateDigest": str, "createdAt": str},
-			"additionalProperties": true,
-		},
-		"TraceEventsRequest": oaMap{
-			"type":     "object",
-			"required": []string{"trace_id", "events"},
-			"properties": oaMap{
-				"trace_id": oaMap{"type": "string", "pattern": "^[0-9a-f]{32}$"},
-				"events":   oaMap{"type": "array", "items": oaMap{"type": "object", "required": []string{"stage", "status"}, "properties": oaMap{"stage": str, "status": oaMap{"type": "string", "enum": []string{"ok", "warn", "error"}}, "code": str, "detail": str, "revision": str}}},
-			},
-		},
-		"TraceEventsResponse": oaMap{
-			"type": "object",
-			"properties": oaMap{
-				"trace_id": str,
-				"events":   oaMap{"type": "array", "items": oaMap{"type": "object", "properties": oaMap{"seq": intT, "stage": str, "status": str, "code": str, "detail": str, "revision": str, "at": str}}},
-			},
-		},
-		"AssistantStatus": oaMap{
-			"type":     "object",
-			"required": []string{"configured", "connected"},
-			"properties": oaMap{
-				"configured":   boolT,
-				"connected":    boolT,
-				"connect_mode": oaMap{"type": "string", "enum": []string{"redirect", "device"}},
-				"nexus_url":    str,
-				"client_id":    str,
-				"email":        str,
-			},
-		},
-		"NexusConfigRequest": oaMap{
-			"type":       "object",
-			"required":   []string{"nexusUrl"},
-			"properties": oaMap{"nexusUrl": str, "clientId": str},
-		},
-		"DeviceConnectStartResponse": oaMap{
-			"type":     "object",
-			"required": []string{"user_code", "verification_uri", "expires_in", "interval"},
-			"properties": oaMap{
-				"user_code":                 str,
-				"verification_uri":          str,
-				"verification_uri_complete": str,
-				"expires_in":                intT,
-				"interval":                  intT,
-			},
-		},
-		"DeviceConnectPollResponse": oaMap{
-			"type":       "object",
-			"required":   []string{"status"},
-			"properties": oaMap{"status": oaMap{"type": "string", "enum": []string{"pending", "connected", "denied", "expired"}}, "interval": intT, "email": str},
-		},
-		"ConversationView": oaMap{
-			"type":       "object",
-			"required":   []string{"id", "app", "title", "created_at", "updated_at"},
-			"properties": oaMap{"id": str, "app": str, "title": str, "context": oaMap{"type": []string{"object", "null"}}, "created_at": str, "updated_at": str, "running": boolT},
-		},
-		"ConversationWithMessages": oaMap{
-			"type":       "object",
-			"required":   []string{"conversation", "messages"},
-			"properties": oaMap{"conversation": oaRef("ConversationView"), "messages": oaMap{"type": "array", "items": anyObj}},
-		},
-		"SpecView": oaMap{
-			"type":       "object",
-			"required":   []string{"phase", "requirements", "design", "tasks", "approvable"},
-			"properties": oaMap{"phase": str, "requirements": str, "design": str, "tasks": str, "history": oaMap{"type": "array", "items": anyObj}, "harness": oaMap{"type": []string{"object", "null"}}, "approvable": boolT, "approval_blocker": strNull, "updated_at": strNull},
-		},
-		"SpecUpdateRequest": oaMap{
-			"type":       "object",
-			"required":   []string{"phase", "content"},
-			"properties": oaMap{"phase": oaMap{"type": "string", "enum": []string{"requirements", "design", "tasks"}}, "content": str},
-		},
-		"ChatMessageRequest": oaMap{
-			"type": "object",
-			"properties": oaMap{
-				"conversation_id":         str,
-				"content":                 str,
-				"action":                  str,
-				"mode":                    oaMap{"type": "string", "enum": []string{"chat", "planner"}},
-				"project_id":              str,
-				"validation_issues":       oaMap{"type": "array", "items": str},
-				"diagnostics_checked":     boolT,
-				"continuation_checkpoint": anyObj,
-				"verification_receipt":    oaRef("VerificationReceipt"),
-				"reference_project_ids":   oaMap{"type": "array", "items": str},
-				"attachments":             oaMap{"type": "array", "items": anyObj},
-			},
-		},
-		"VerificationSubmitRequest": oaMap{
-			"type":       "object",
-			"required":   []string{"project_id", "snapshot_revision", "verification_receipt"},
-			"properties": oaMap{"project_id": str, "snapshot_revision": str, "verification_receipt": oaRef("VerificationReceipt")},
-		},
-		"AssistantTrace": oaMap{
-			"type":                 "object",
-			"properties":           oaMap{"traceId": str, "turnId": str, "outcome": str, "failure": anyObj, "events": oaMap{"type": "array", "items": anyObj}},
 			"additionalProperties": true,
 		},
 	}

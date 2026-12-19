@@ -97,55 +97,6 @@ export function PageShellSkeleton() {
   );
 }
 
-/** Document row list skeleton for LibraryPage. */
-export function LibraryListSkeleton({ labelled = true }: { labelled?: boolean }) {
-  return (
-    <div role={labelled ? "status" : undefined} className="grid gap-3">
-      {labelled && <span className="sr-only">Reading your library...</span>}
-      {Array.from({ length: 4 }, (_, i) => (
-        <div key={i} className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
-          <div className="min-w-0 flex-1 space-y-2">
-            <Skeleton className="h-4 w-52" />
-            <Skeleton className="h-3 w-36" />
-          </div>
-          <Skeleton className="h-8 w-24 rounded-md" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** Full-page Library route skeleton. */
-export function LibrarySkeleton() {
-  return (
-    <div role="status" className="flex h-dvh flex-col bg-background">
-      <span className="sr-only">Loading library...</span>
-      <header className="h-14 shrink-0 border-b border-border bg-background/85">
-        <div className="mx-auto flex h-full max-w-6xl items-center gap-3 px-4 sm:px-6 lg:px-8">
-          <Skeleton className="size-7 rounded-lg" />
-          <Skeleton className="h-4 w-36" />
-          <div className="ml-auto flex items-center gap-2">
-            <Skeleton className="size-8 rounded-full" />
-            <Skeleton className="size-8 rounded-full" />
-          </div>
-        </div>
-      </header>
-      <main className="flex-1 overflow-hidden">
-        <div className="mx-auto w-full max-w-4xl space-y-4 px-4 py-8 sm:px-6">
-          <Skeleton className="h-4 w-20" />
-          <Skeleton className="h-7 w-32" />
-          <Skeleton className="h-4 w-80 max-w-full" />
-          <div className="flex gap-3 pt-2">
-            <Skeleton className="h-8 w-44" />
-            <Skeleton className="h-8 w-40" />
-          </div>
-          <LibraryListSkeleton labelled={false} />
-        </div>
-      </main>
-    </div>
-  );
-}
-
 /** Center editor canvas skeleton used inside EditorFor and Studio shells. */
 export function EditorCanvasSkeleton({ label = "Loading editor..." }: { label?: string }) {
   return (

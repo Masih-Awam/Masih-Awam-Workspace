@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, Trash2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -7,6 +8,7 @@ import { tabOfKind } from "@/domain/tree";
 import type { Issue } from "@/domain/validate";
 import { cn } from "@/lib/utils";
 import { useStudioStore, type BottomTab } from "@/store/studio-store";
+import { BottomResizeHandle, clampBottomHeight, DEFAULT_BOTTOM_HEIGHT } from "./BottomResizeHandle";
 import { CodegenPublishPanel, type ExternalPublishState } from "./CodegenPublishPanel";
 import { DebuggerPanel } from "./DebuggerPanel";
 import { MigrationsPanel } from "./MigrationsPanel";
@@ -61,6 +63,26 @@ export function BottomPanel({
   const warnings = issues.length - errors;
 
   const selectNode = useStudioStore((state) => state.selectNode);
+  const [panelHeight, setPanelHeight] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem("studio.bottomPanelHeight"));
+      return Number.isFinite(saved) && saved > 0 ? clampBottomHeight(saved) : DEFAULT_BOTTOM_HEIGHT;
+    } catch {
+      return DEFAULT_BOTTOM_HEIGHT;
+    }
+  });
+
+  const commitHeight = (next: number) => {
+    const clamped = clampBottomHeight(next);
+    setPanelHeight(clamped);
+    try {
+      localStorage.setItem("studio.bottomPanelHeight", String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const resetHeight = () => commitHeight(DEFAULT_BOTTOM_HEIGHT);
 
   const goTo = (issue: Issue) => {
     const element = project.elements.find((entry) => entry.id === issue.elementId);
@@ -76,7 +98,19 @@ export function BottomPanel({
   };
 
   return (
-    <section aria-label="Output" className="flex h-full min-h-0 flex-col bg-card">
+    <section
+      aria-label="Output"
+      style={embedded ? undefined : { height: panelHeight }}
+      className={cn("flex min-h-0 flex-col bg-card", embedded && "h-full")}
+    >
+      {!embedded && (
+        <BottomResizeHandle
+          height={panelHeight}
+          onResize={setPanelHeight}
+          onCommit={commitHeight}
+          onReset={resetHeight}
+        />
+      )}
       <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1">
         <Tabs value={bottomTab} onValueChange={(value) => showBottom(value as BottomTab)}>
           <TabsList className="h-7">

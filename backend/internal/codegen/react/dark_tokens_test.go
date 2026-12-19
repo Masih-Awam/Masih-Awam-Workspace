@@ -122,3 +122,32 @@ func TestTheAppAlwaysStartsLightAndCarriesBothPalettes(t *testing.T) {
 		t.Fatalf("the light and the dark palettes are not both there")
 	}
 }
+
+func TestPerScreenColorModeEmittedInModelAndRuntime(t *testing.T) {
+	raw := `{
+		"id":"p1","name":"P","kind":"frontend","stackId":"react",
+		"elements":[
+			{"id":"dt","kind":"designTokens","name":"T","colors":{"background":"#ffffff"},"darkColors":{"background":"#08090a"},"fonts":{"sans":"Inter","serif":"Georgia","mono":"monospace"},"radius":"0.5rem"},
+			{"id":"s1","kind":"screen","name":"Home","route":"/","access":"anyone","colorMode":"dark","widgets":[]},
+			{"id":"s2","kind":"screen","name":"Login","route":"/login","access":"anyone","colorMode":"light","widgets":[]}
+		]
+	}`
+	proj, err := ir.ParseProjectJSON("p1", raw)
+	if err != nil {
+		t.Fatalf("ParseProjectJSON: %v", err)
+	}
+	files, err := Generate(proj)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	out := map[string]string{}
+	for _, f := range files {
+		out[f.Path] = f.Content
+	}
+	if !strings.Contains(out["src/model.ts"], `"colorMode": "dark"`) || !strings.Contains(out["src/model.ts"], `"colorMode": "light"`) {
+		t.Fatalf("expected per-screen colorMode in src/model.ts:\n%s", out["src/model.ts"])
+	}
+	if !strings.Contains(out["src/shared/runtime/render.tsx"], "screen.colorMode") {
+		t.Fatalf("expected ScreenView runtime to handle screen.colorMode")
+	}
+}

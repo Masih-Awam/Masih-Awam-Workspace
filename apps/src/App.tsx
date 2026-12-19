@@ -1,9 +1,8 @@
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import {
   EditorCanvasSkeleton,
-  LibrarySkeleton,
   LoginPageSkeleton,
   PageShellSkeleton,
   StudioShellSkeleton,
@@ -27,13 +26,19 @@ const StudioPage = lazy(() =>
   import("@/features/studio/StudioPage").then((module) => ({ default: module.StudioPage })),
 );
 
-const LibraryPage = lazy(() =>
-  import("@/features/documents/LibraryPage").then((module) => ({ default: module.LibraryPage })),
-);
-
 const StandalonePreviewPage = lazy(() =>
   import("@/features/studio/editors/ui/StandalonePreviewPage").then((module) => ({ default: module.StandalonePreviewPage })),
 );
+
+function ConditionalAgentation() {
+  const { pathname } = useLocation();
+  if (/^\/projects\/[^/]+\/preview/.test(pathname)) return null;
+  return (
+    <Suspense fallback={null}>
+      <Agentation />
+    </Suspense>
+  );
+}
 
 export function App() {
   return (
@@ -59,14 +64,6 @@ export function App() {
                 }
               />
               <Route
-                path="/library"
-                element={
-                  <Suspense fallback={<LibrarySkeleton />}>
-                    <LibraryPage />
-                  </Suspense>
-                }
-              />
-              <Route
                 path="/projects/:projectId"
                 element={
                   <Suspense fallback={<StudioShellSkeleton />}>
@@ -85,11 +82,9 @@ export function App() {
             </Route>
             <Route path="*" element={<Navigate to="/projects" replace />} />
           </Routes>
+          <ConditionalAgentation />
         </BrowserRouter>
       </AppErrorBoundary>
-      <Suspense fallback={null}>
-        <Agentation />
-      </Suspense>
     </ThemeProvider>
   );
 }

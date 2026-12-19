@@ -6,6 +6,7 @@ import {
   Database,
   FlaskConical,
   FolderTree,
+  GitFork,
   HelpCircle,
   PanelRightOpen,
   Play,
@@ -65,6 +66,7 @@ import {
   useResizablePanels,
 } from "../frontend/use-resizable-panels";
 import { BottomPanel } from "../shell/BottomPanel";
+import { DependencyGraphPanel } from "../shell/DependencyGraphPanel";
 import type { ExternalPublishState } from "../shell/CodegenPublishPanel";
 import { ElementTreeList } from "../shell/ElementTree";
 import { TestTreePanel } from "../shell/TestTreePanel";
@@ -75,7 +77,7 @@ const ToolchainsDialog = lazy(() =>
 );
 import { WorkspaceInspector } from "./WorkspaceInspector";
 
-type WorkspaceDrawer = "explorer" | "nodes" | "schema" | "tests" | null;
+type WorkspaceDrawer = "explorer" | "nodes" | "schema" | "tests" | "dependencies" | null;
 
 const TESTABLE_TABS = new Set<StudioTab>(["handlers", "logic", "repository"]);
 
@@ -492,6 +494,30 @@ export function WorkspaceStudioShell({
               <TooltipTrigger asChild>
                 <button
                   type="button"
+                  aria-label="Dependency Graph"
+                  aria-pressed={effectiveDrawer === "dependencies"}
+                  onClick={() =>
+                    setDrawer((curr) => {
+                      const opening = curr !== "dependencies";
+                      if (opening && isCompact) setInspectorOpen(false);
+                      return opening ? "dependencies" : null;
+                    })
+                  }
+                  className={cn(
+                    "grid size-8 place-items-center rounded-lg transition-colors",
+                    effectiveDrawer === "dependencies" ? "bg-accent text-ring" : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
+                  )}
+                >
+                  <GitFork className="size-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">Dependency Graph</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
                   aria-label="Output and TrueChange"
                   aria-pressed={bottomOpen}
                   onClick={toggleBottom}
@@ -558,6 +584,8 @@ export function WorkspaceStudioShell({
               >
                 {effectiveDrawer === "nodes" && flowElement ? (
                   <LogicNodeDrawer project={project} action={flowElement} onClose={() => setDrawer(null)} />
+                ) : effectiveDrawer === "dependencies" ? (
+                  <DependencyGraphPanel project={project} onClose={() => setDrawer(null)} />
                 ) : (
                   <aside aria-label={drawerTitle} className="flex h-full min-h-0 w-full min-w-0 flex-col bg-card">
                     <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
@@ -657,7 +685,7 @@ export function WorkspaceStudioShell({
             <UnsavedBar project={project} />
 
             {bottomOpen && (
-              <div className="h-52 shrink-0 border-t border-border bg-card">
+              <div className="shrink-0 bg-card">
                 <BottomPanel
                   project={project}
                   issues={issues}

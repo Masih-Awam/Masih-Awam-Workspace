@@ -10,13 +10,13 @@ import type { Issue } from "@/domain/validate";
 import { findWidget, patchWidget, widgetPath } from "@/domain/widgets";
 import { tabsFor } from "@/domain/tree";
 import { useLayout } from "@/lib/use-layout";
-import { useAnnotationStore } from "@/store/annotation-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { EditorFor } from "../../EditorFor";
 import { BottomPanel } from "../../../shell/BottomPanel";
 import type { ExternalPublishState } from "../../../shell/CodegenPublishPanel";
 import { ElementTreeList } from "../../../shell/ElementTree";
+import { DependencyGraphPanel } from "../../../shell/DependencyGraphPanel";
 import { TestTreePanel } from "../../../shell/TestTreePanel";
 import { UnsavedBar } from "../../../shell/UnsavedBar";
 
@@ -26,8 +26,6 @@ const ToolchainsDialog = lazy(() =>
 const DesignerCommandPalette = lazy(() =>
   import("./DesignerCommandPalette").then((module) => ({ default: module.DesignerCommandPalette })),
 );
-import { PreviewAnnotator } from "../PreviewAnnotator";
-import { useCanvasAnnotator } from "../use-canvas-annotator";
 import { WidgetPreview } from "../WidgetPreview";
 import { useWidgetActions } from "../use-widget-actions";
 import { AddItemDrawer } from "./AddItemDrawer";
@@ -108,7 +106,6 @@ export function InterfaceDesignerShell({
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const canvasRef = useRef<HTMLDivElement>(null);
-  const setAnnotateMode = useAnnotationStore((s) => s.setAnnotateMode);
   const {
     leftWidth,
     rightWidth,
@@ -197,18 +194,6 @@ export function InterfaceDesignerShell({
 
   const canvasZoom = macroMode && mode === "edit" ? Math.min(effectiveZoom, 55) : effectiveZoom;
 
-  const emptyOwner = useMemo<UiElement>(
-    () => ({ id: "", kind: "screen", name: "", route: "/", access: "anyone", inputs: [], outputs: [], locals: [], handlers: {}, widgets: [] }),
-    [],
-  );
-
-  const { annotateMode, hoverRect, annotationCount } = useCanvasAnnotator({
-    canvasRef,
-    project,
-    activePreviewOwner: activeUi ?? fallbackUi ?? emptyOwner,
-    mode,
-  });
-
   useEffect(() => {
     const isEditable = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return false;
@@ -254,8 +239,6 @@ export function InterfaceDesignerShell({
       if (event.key === "Escape") {
         if (paletteOpen) {
           setPaletteOpen(false);
-        } else if (annotateMode) {
-          setAnnotateMode(false);
         } else if (macroMode) {
           setMacroMode(false);
         } else if (mode === "preview") {
@@ -274,14 +257,13 @@ export function InterfaceDesignerShell({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeUi, annotateMode, editingTextId, macroMode, mode, paletteOpen, selectElement, selectNode, selectedWidget, setAnnotateMode, widgetActions]);
+  }, [activeUi, editingTextId, macroMode, mode, paletteOpen, selectElement, selectNode, selectedWidget, widgetActions]);
 
   const handleToggleMode = () => {
     setMode((curr) => {
       const next = curr === "edit" ? "preview" : "edit";
       if (next === "preview") {
         setEditingTextId(null);
-        setAnnotateMode(false);
         setMacroMode(false);
       }
       return next;
@@ -317,7 +299,6 @@ export function InterfaceDesignerShell({
         breakpoint={breakpoint}
         zoomMode={zoomMode}
         effectiveZoom={canvasZoom}
-        annotationCount={annotationCount}
         publishState={publishState}
         onToggleMode={handleToggleMode}
         onToggleMacroMode={handleToggleMacroMode}
@@ -403,6 +384,9 @@ export function InterfaceDesignerShell({
                     </div>
                   </aside>
                 )}
+                {drawer === "dependencies" && (
+                  <DependencyGraphPanel project={project} onClose={() => setDrawer(null)} />
+                )}
               </div>
               {!isCompact && (
                 <PanelResizeHandle
@@ -437,13 +421,14 @@ export function InterfaceDesignerShell({
               )}
               <div
                 ref={canvasRef}
-                className={annotateMode ? "relative flex min-h-0 flex-1 flex-col cursor-crosshair" : "relative flex min-h-0 flex-1 flex-col"}
+                className="relative flex min-h-0 flex-1 flex-col"
               >
                 <WidgetPreview
                   project={project}
                   owner={activeUi}
                   mode={mode}
                   viewport={viewport}
+                  colorMode={activeUi.kind === "screen" && activeUi.colorMode ? activeUi.colorMode : "light"}
                   canvasWidth={activeBpConfig.width}
                   zoom={canvasZoom}
                   macroMode={macroMode && mode === "edit"}
@@ -475,19 +460,6 @@ export function InterfaceDesignerShell({
                   onInsertAt={() => setDrawer("add")}
                   onPlace={(data, parentId, index) => widgetActions.place(data, parentId, index)}
                 />
-                {annotateMode && hoverRect && (
-                  <div
-                    data-mawam-annotator="true"
-                    style={{
-                      left: `${hoverRect.x}px`,
-                      top: `${hoverRect.y}px`,
-                      width: `${hoverRect.width}px`,
-                      height: `${hoverRect.height}px`,
-                    }}
-                    className="pointer-events-none fixed z-30 rounded border-2 border-ring bg-ring/10 transition-all duration-75"
-                  />
-                )}
-                <PreviewAnnotator />
                 {mode === "edit" && !inspectorOpen && (
                   <Button
                     type="button"
@@ -546,7 +518,7 @@ export function InterfaceDesignerShell({
           <UnsavedBar project={project} />
 
           {bottomOpen && (
-            <div className="h-52 shrink-0 border-t border-border bg-card">
+            <div className="shrink-0 bg-card">
               <BottomPanel
                 project={project}
                 issues={issues}

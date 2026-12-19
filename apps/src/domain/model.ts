@@ -104,8 +104,8 @@ export interface EntityElement extends Base {
   sampleRecords?: StaticRecord[];
 }
 
-/** Logic and Repository each have their own structures, and neither can use the other's. */
-export type StructureLayer = "logic" | "repository";
+/** Data, Logic, and Repository each have their own structures. Flow is strictly Data → Logic → Interface (never backwards). */
+export type StructureLayer = "data" | "logic" | "repository";
 
 /** A shape of data the user defines, such as an Address with a Street and a City. It is not a table. */
 export interface StructureElement extends Base {
@@ -303,6 +303,7 @@ export type WidgetType =
   | "list"
   | "if"
   | "image"
+  | "svg"
   | "icon"
   | "dialog"
   | "blockInstance";
@@ -390,6 +391,7 @@ export interface ScreenElement extends UiBody {
   kind: "screen";
   route: string;
   access: "anyone" | "signedIn";
+  colorMode?: "light" | "dark";
   html?: string;
 }
 

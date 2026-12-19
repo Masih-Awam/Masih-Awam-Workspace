@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { SHADCN_UI_COMPONENTS, shadcnSpecBySlug } from "@/domain/shadcn-catalog";
 
 export const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
@@ -20,6 +20,8 @@ export const buttonVariants = cva(
         sm: "h-8 rounded-md gap-1.5 px-3 text-xs",
         lg: "h-10 rounded-md px-6",
         icon: "size-9",
+        "icon-sm": "size-8",
+        "icon-lg": "size-10",
       },
     },
     defaultVariants: {
@@ -30,7 +32,7 @@ export const buttonVariants = cva(
 );
 
 export const badgeVariants = cva(
-  "inline-flex w-fit shrink-0 items-center justify-center gap-1 rounded-md border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap transition-colors",
+  "inline-flex w-fit self-start shrink-0 items-center justify-center gap-1 rounded-md border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap transition-colors",
   {
     variants: {
       variant: {
@@ -38,6 +40,9 @@ export const badgeVariants = cva(
         secondary: "border-transparent bg-secondary text-secondary-foreground",
         destructive: "border-transparent bg-destructive text-destructive-foreground",
         outline: "border-border text-foreground",
+        success: "border-success/30 bg-success/15 text-success",
+        warning: "border-warning/30 bg-warning/15 text-warning",
+        info: "border-sky-500/30 bg-sky-500/15 text-sky-600 dark:text-sky-400",
       },
     },
     defaultVariants: {
@@ -52,11 +57,97 @@ export const alertVariants = cva(
     variants: {
       variant: {
         default: "border-border bg-card text-card-foreground",
-        destructive: "border-destructive/50 bg-card text-destructive",
+        destructive: "border-destructive/50 bg-destructive/10 text-destructive",
+        success: "border-success/50 bg-success/10 text-success",
+        warning: "border-warning/50 bg-warning/10 text-warning",
+        info: "border-sky-500/50 bg-sky-500/10 text-sky-600 dark:text-sky-400",
       },
     },
     defaultVariants: {
       variant: "default",
+    },
+  },
+);
+
+export const toggleVariants = cva(
+  "inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 data-[state=on]:bg-accent data-[state=on]:text-accent-foreground",
+  {
+    variants: {
+      variant: {
+        default: "bg-transparent",
+        outline: "border border-input bg-transparent shadow-xs hover:bg-accent hover:text-accent-foreground",
+      },
+      size: {
+        default: "h-9 min-w-9 px-3",
+        sm: "h-8 min-w-8 px-2 text-xs",
+        lg: "h-10 min-w-10 px-4",
+      },
+    },
+    defaultVariants: {
+      variant: "outline",
+      size: "default",
+    },
+  },
+);
+
+export const toastVariants = cva(
+  "flex items-center justify-between gap-4 rounded-lg border px-4 py-3 text-sm shadow-md",
+  {
+    variants: {
+      variant: {
+        default: "border-border bg-background text-foreground",
+        success: "border-success/40 bg-card text-success",
+        info: "border-sky-500/40 bg-card text-sky-600 dark:text-sky-400",
+        warning: "border-warning/40 bg-card text-warning",
+        error: "border-destructive/40 bg-card text-destructive",
+        loading: "border-border bg-background text-foreground",
+      },
+    },
+    defaultVariants: {
+      variant: "default",
+    },
+  },
+);
+
+export const itemVariants = cva(
+  "flex items-center justify-between gap-3 rounded-md border text-sm text-card-foreground transition-colors",
+  {
+    variants: {
+      variant: {
+        default: "border-transparent bg-card",
+        outline: "border-border bg-transparent",
+        muted: "border-transparent bg-muted/50",
+      },
+      size: {
+        default: "px-3 py-2.5",
+        sm: "px-2.5 py-1.5 text-xs",
+        xs: "px-2 py-1 text-xs",
+      },
+    },
+    defaultVariants: {
+      variant: "outline",
+      size: "default",
+    },
+  },
+);
+
+export const cardVariants = cva(
+  "flex flex-col rounded-xl border text-card-foreground shadow-sm",
+  {
+    variants: {
+      variant: {
+        default: "border-border bg-card",
+        outline: "border-border bg-transparent shadow-none",
+        muted: "border-transparent bg-muted/40 shadow-none",
+      },
+      size: {
+        default: "gap-4 p-6",
+        sm: "gap-3 p-4",
+      },
+    },
+    defaultVariants: {
+      variant: "default",
+      size: "default",
     },
   },
 );
@@ -110,6 +201,7 @@ export interface TabItemData {
   value: string;
   label: string;
   content: string;
+  disabled?: boolean;
 }
 
 export interface ChartPoint {
@@ -241,14 +333,42 @@ const INTERNAL_CLASS_STRINGS = [
   buttonVariants({ variant: "secondary", size: "sm" }),
   buttonVariants({ variant: "outline", size: "lg" }),
   buttonVariants({ variant: "ghost", size: "icon" }),
+  buttonVariants({ variant: "ghost", size: "icon-sm" }),
+  buttonVariants({ variant: "ghost", size: "icon-lg" }),
   buttonVariants({ variant: "destructive" }),
   buttonVariants({ variant: "link" }),
   badgeVariants({ variant: "default" }),
   badgeVariants({ variant: "secondary" }),
   badgeVariants({ variant: "destructive" }),
   badgeVariants({ variant: "outline" }),
+  badgeVariants({ variant: "success" }),
+  badgeVariants({ variant: "warning" }),
+  badgeVariants({ variant: "info" }),
   alertVariants({ variant: "default" }),
   alertVariants({ variant: "destructive" }),
+  alertVariants({ variant: "success" }),
+  alertVariants({ variant: "warning" }),
+  alertVariants({ variant: "info" }),
+  toggleVariants({ variant: "default", size: "sm" }),
+  toggleVariants({ variant: "outline", size: "lg" }),
+  toastVariants({ variant: "default" }),
+  toastVariants({ variant: "success" }),
+  toastVariants({ variant: "info" }),
+  toastVariants({ variant: "warning" }),
+  toastVariants({ variant: "error" }),
+  toastVariants({ variant: "loading" }),
+  itemVariants({ variant: "default", size: "default" }),
+  itemVariants({ variant: "outline", size: "sm" }),
+  itemVariants({ variant: "muted", size: "xs" }),
+  cardVariants({ variant: "default", size: "default" }),
+  cardVariants({ variant: "outline", size: "sm" }),
+  cardVariants({ variant: "muted", size: "sm" }),
+  "bg-success bg-warning border-destructive focus-visible:ring-destructive/30 opacity-50 aria-invalid:border-destructive",
+  "size-2 size-2.5 size-3.5 size-8 size-10 size-12 max-w-2xl max-w-4xl bg-emerald-500 bg-zinc-400 bg-amber-500 ring-2 ring-background",
+  "border-b-2 border-primary rounded-none bg-transparent text-muted-foreground data-[state=active]:border-primary data-[state=active]:shadow-none",
+  "w-14 w-64 bg-primary/15 bg-muted/30 bg-muted/40 bg-muted/50 ring-1 ring-destructive rounded-xl shadow-none",
+  "[&>input]:h-8 [&>input]:text-xs fill-primary/80 fill-primary/60 fill-primary/40 fill-primary/25",
+  "bg-success/5 bg-warning/5 bg-destructive/5 bg-primary/5 bg-destructive/15 border-primary/40 ml-auto bg-muted-foreground/30 bg-muted-foreground opacity-60 cursor-not-allowed contents max-w-[80%] gap-1.5 p-2",
   typographyVariants({ level: "h1" }),
   typographyVariants({ level: "h2" }),
   typographyVariants({ level: "h3" }),

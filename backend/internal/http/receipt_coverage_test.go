@@ -92,6 +92,31 @@ func TestMeasuredExactCoveragePassAndFail(t *testing.T) {
 	}
 }
 
+func TestBuildCoverageVerifyStep(t *testing.T) {
+	proj := sampleCoverageProject()
+	// 0% coverage -> Warning: true
+	stepLow, pctLow, warnLow := buildCoverageVerifyStep(proj, toolchain.VerifyResult{})
+	if !stepLow.OK || !stepLow.Warning || pctLow != 0 || warnLow == "" {
+		t.Fatalf("expected warning step at 0%% coverage, got step=%+v pct=%.1f warn=%q", stepLow, pctLow, warnLow)
+	}
+	// 100% coverage -> Warning: false
+	passRes := toolchain.VerifyResult{
+		Cases: []toolchain.TestCaseOutcome{
+			{SuiteID: "suite-home", CaseID: "c1", Status: "passed"},
+			{SuiteID: "suite-save", CaseID: "c2", Status: "passed"},
+		},
+		Coverage: &toolchain.FlowCoverageRun{
+			Nodes:      map[string][]string{"act-save": {"n-start", "n-if", "n-ok", "n-err"}},
+			Edges:      map[string][]string{"act-save": {"n-if:true", "n-if:false"}},
+			Assertions: 4,
+		},
+	}
+	stepHigh, pctHigh, warnHigh := buildCoverageVerifyStep(proj, passRes)
+	if !stepHigh.OK || stepHigh.Warning || pctHigh != 100 || warnHigh != "" {
+		t.Fatalf("expected clean step at 100%% coverage, got step=%+v pct=%.1f warn=%q", stepHigh, pctHigh, warnHigh)
+	}
+}
+
 func TestBuildServerVerifiedReceiptSanitizesDiagnostics(t *testing.T) {
 	huge := strings.Repeat("x", 2500)
 	receipt := BuildServerVerifiedReceipt(ServerReceiptInput{

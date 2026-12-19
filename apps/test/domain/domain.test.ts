@@ -54,6 +54,7 @@ describe("stacks and tree", () => {
   it("hides local Tables and Diagram in Data tab when backend has no own database, while keeping Queries", () => {
     expect(foldersFor("data", "backend", false).map((f) => f.id)).toEqual([
       "queries",
+      "data-structures",
       "environment",
       "server-variables",
     ]);
@@ -61,6 +62,7 @@ describe("stacks and tree", () => {
       "entities",
       "diagrams",
       "queries",
+      "data-structures",
       "environment",
       "server-variables",
     ]);
@@ -100,7 +102,7 @@ describe("factories", () => {
     expect(fe.elements.filter((e) => e.kind === "designTokens").map((e) => e.name)).toEqual(["Tokens"]);
     expect(fe.elements.filter((e) => e.kind === "uiComponent" && e.shadcn)).toHaveLength(68);
     const ds = createProject({ ...base, kind: "design", stackId: "tailwind" });
-    expect(ds.elements.filter((e) => e.kind === "uiComponent").map((e) => e.name)).toEqual(["Container", "Folder", "Form", "Dialog", "Text", "Expression", "Image", "Icon", "Button", "Link", "Input", "List", "If"]);
+    expect(ds.elements.filter((e) => e.kind === "uiComponent").map((e) => e.name)).toEqual(["Container", "Folder", "Form", "Dialog", "Text", "Expression", "Image", "Icon", "Svg", "Button", "Link", "Input", "List", "If"]);
     expect(be.elements.map((e) => e.kind)).toEqual(["entityDiagram"]);
   });
 });

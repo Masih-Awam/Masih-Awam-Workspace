@@ -27,7 +27,7 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
    - Identify the canonical upstream (`https://github.com/Masih-Awam/Masih-Awam-Workspace`) and actual push destination (including any fork).
    - Verify public visibility via GitHub metadata (`gh repo view OWNER/REPO --json nameWithOwner,visibility` or the authenticated GitHub API). Local directory names or remote URLs alone are NOT proof.
    - Proceed ONLY when visibility is confirmed `PUBLIC`. If `PRIVATE`, `INTERNAL`, unexpected, or unverifiable, **STOP immediately** and report the exact repository and blocker to the owner.
-   - Never create, use, or push Workspace contributions to private remote repositories; never automatically change repository visibility; never publish private Nexus code, harness logic, credentials, or secrets.
+   - Never create, use, or push Workspace contributions to private remote repositories; never automatically change repository visibility; never publish credentials or secrets.
    - Preserve `LICENSE` and `NOTICE` unchanged. This public-remote gate is a Workspace contribution policy; AGPL-3.0-only obligations remain governed by `LICENSE` (including Sections 5, 6, and 13).
 2. **Two-Branch Workflow (`main` + `dev`)**:
    - **Owner**: works, commits, and pushes **directly on `dev`** (no per-task feature branch or PR required during owner development). When releasing, open a PR from `dev` → `main` so `main`'s required CI checks (`Frontend Fast Check`, `Backend Fast Check`) and non-bypassable rulesets are satisfied.
@@ -39,7 +39,7 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
    - Write in concise English, **general to details, diagram first**: `Overview` → `Execution order — read first` → `Diagram` → `Scope and technical details` → `Acceptance criteria` → `Progress and verification`.
    - Never dump raw agent reasoning, long logs, secrets, or exploitable security details into public issues. Use private security reporting for sensitive vulnerabilities.
 4. **Rule Compliance & Conflict Escalation**:
-   - Read and follow every applicable section of `AGENTS.md` (architecture, foldering, `test/` placement, coding conventions, security/infra standards, asset rules, AI ownership boundary, pre-push gates, and the 800-line file limit).
+   - Read and follow every applicable section of `AGENTS.md` (architecture, foldering, `test/` placement, coding conventions, security/infra standards, asset rules, pre-push gates, and the 800-line file limit).
    - Never silently relax rules or perform unrelated refactors. If a rule conflicts with framework tooling or actual repository structure, stop and ask the maintainer.
    - See `CONTRIBUTING.md` for the human-facing workflow guide and copy-paste comment templates.
 5. **Mandatory Contributor Handoff Comment**:
@@ -50,7 +50,7 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
    - Every reviewer (human or agent) MUST independently verify the linked issue's scope and acceptance criteria, read changed code and affected paths/tests, check repository rules, recheck repository visibility/authorization, and compare against authoritative standards — never rely solely on the contributor's summary.
    - Post a review comment on the **same original GitHub issue** (in addition to formal PR review) using exact first-line headings without round numbers: `REVIEWER — APPROVED`, `REVIEWER — CHANGES REQUESTED`, or `REVIEWER — BLOCKED`.
    - Follow the same diagram-first, general-to-details 5-part structure: (1) Verdict & diagram, (2) Findings, (3) Verification (distinguishing contributor-reported vs independently verified), (4) Required action (exact blockers/order/fix for rejected/blocked; rationale for approved), (5) Standards & references + reviewed PR and exact commit SHA.
-   - Never invent test results, approve incomplete work, self-review a contribution as independent, add unrelated scope to block acceptance, bypass non-bypassable branch protection, or close an unmerged issue. Both owner-authored and external-contributor PRs require an independent `REVIEWER — APPROVED` issue comment for the exact head SHA (and external-contributor PRs also require formal GitHub approval) before merge. Once `REVIEWER — APPROVED` is posted and the PR is merged, ensure the merged head branch is deleted (`delete_branch_on_merge` + local `git branch -d <branch>`). Keep public comments free of secrets, private Nexus details, or exploitable security details.
+   - Never invent test results, approve incomplete work, self-review a contribution as independent, add unrelated scope to block acceptance, bypass non-bypassable branch protection, or close an unmerged issue. Both owner-authored and external-contributor PRs require an independent `REVIEWER — APPROVED` issue comment for the exact head SHA (and external-contributor PRs also require formal GitHub approval) before merge. Once `REVIEWER — APPROVED` is posted and the PR is merged, ensure the merged head branch is deleted (`delete_branch_on_merge` + local `git branch -d <branch>`). Keep public comments free of secrets or exploitable security details.
 
 ## 1. Asset Generation Guidelines
 
@@ -84,7 +84,7 @@ The full gates:
 
 - **Clean Architecture**: dependencies point inward only: `components (UI) -> store/hooks -> domain`. `domain/` holds types and **pure functions** with no React or Zustand imports, so it can be tested without rendering and later ported to Go.
 - **SOLID**: one responsibility per component or function. Extend through **registries** (a new node, widget, or stack is one new entry, never a scattered `switch`). Keep props small and specific.
-- **YAGNI**: no abstraction, config, or feature for a need that does not exist yet. Do NOT build any AI feature until the user asks; the one that exists is the Masih Awam assistant, which runs on Masih Awam Nexus (the Workspace only links each user's account and relays chat; see `backend/README.md`). The backend is in scope only as far as the user has asked for it (currently: login, testing a project's database connection, creating its tables in PostgreSQL, and the assistant link).
+- **YAGNI**: no abstraction, config, or feature for a need that does not exist yet. Do NOT build any AI feature until the user asks. The backend is in scope only as far as the user has asked for it (currently: login, testing a project's database connection, and creating its tables in PostgreSQL).
 - **DRY**: one source of truth per concept (model types in one place, one registry file each for nodes, widgets, and stacks, theme tokens in one place).
 
 ## 5. Frontend Rules (`apps/`)
@@ -158,12 +158,3 @@ Both the Go backend (`backend/internal/http/`) and all generated backend code (`
 ## 11. UI Copy & Default Language
 
 - **Default app language is English (`en`)**: all Workspace UI copy in `apps/src/` and `backend/` (labels, buttons, placeholders, tooltips, empty states, status banners, and error messages) MUST be written in clear, natural English — never Indonesian — regardless of the language used in conversation with the user.
-
-## 12. Proprietary Harness Boundary (Public Repo Security)
-
-- **`Masih-Awam-Workspace` is a public repository** and MUST remain strictly a **thin client** for AI features.
-- **NEVER place proprietary AI harness logic in this repo**:
-  - No system prompts, persona instructions, handoff/continuation/fix prompt strings, or prompt templates.
-  - No agent routing heuristics, multi-batch continuation loops, or LLM orchestration logic.
-  - No internal Nexus protocol XML tags (`<continue>`, `<generate_image>`), image-generation pipelines, or model-runner code.
-- **What belongs here**: pure client UX and project mechanics (Floating Assistant UI, Full-UI Forensic Annotation, `_preview-shell`, `<model>`/`<questions>`/`<spec>` rendering, and raw validation diagnostics passed via opaque `action` signals to Nexus).
