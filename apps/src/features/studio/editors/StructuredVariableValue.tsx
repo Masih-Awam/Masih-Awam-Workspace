@@ -25,11 +25,11 @@ import type { Parameter, StructureElement, VariableElement, VariableKind } from 
 import { cn } from "@/lib/utils";
 import {
   buildStructureTemplate,
-  EditableCell,
   formatCellTitle,
   isNumericType,
   isPlainObject,
-} from "./EditableCell";
+} from "./structured-value-utils";
+import { EditableCell } from "./EditableCell";
 import { readProtoVar, writeProtoVar } from "./ui/proto-storage";
 
 const EXPR_PREFIX: Record<VariableKind, string> = {
