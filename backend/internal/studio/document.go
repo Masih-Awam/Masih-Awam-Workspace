@@ -646,7 +646,7 @@ func ValidateProject(p domain.Project) []Diagnostic {
 								Severity: "error",
 								Pointer:  fmt.Sprintf("%s/attributes/%d", ptr, aIdx),
 								Code:     "invalid_structure_layer",
-								Detail:   fmt.Sprintf("%s structure %q field %q references a %s structure; reverse/cross-layer dependency is forbidden (flow: Data => Logic => Interface).", strings.Title(stLayer), strField(el, "name"), strField(rawAttr, "name"), refLayer),
+								Detail:   fmt.Sprintf("%s structure %q field %q references a %s structure; reverse/cross-layer dependency is forbidden (flow: Data => Logic => Interface).", strings.ToUpper(stLayer[:1])+stLayer[1:], strField(el, "name"), strField(rawAttr, "name"), refLayer),
 								Hint:     "Fix the structure layer or reference a structure from an allowed lower/same layer.",
 							})
 						}

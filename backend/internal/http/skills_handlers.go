@@ -145,7 +145,7 @@ func (s *server) getSkillFile(c *fiber.Ctx) error {
 	if err != nil {
 		return writeProblem(c, fiber.StatusNotFound, "skill_not_found", "Skill file not found.")
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil || info.IsDir() {
 		return writeProblem(c, fiber.StatusNotFound, "skill_not_found", "Skill file not found.")

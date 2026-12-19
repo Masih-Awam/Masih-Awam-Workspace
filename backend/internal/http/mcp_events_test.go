@@ -135,7 +135,7 @@ func TestProjectEventsSSEAuthValidationAndLiveDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SSE connect failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
 		t.Fatalf("unexpected SSE response: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}

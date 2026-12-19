@@ -41,7 +41,7 @@ func (s *server) captureProjectScreenshot(ctx context.Context, req mcpserver.Scr
 	if err != nil {
 		return nil, fmt.Errorf("listen ephemeral preview port: %w", err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/me", func(w http.ResponseWriter, _ *http.Request) {
@@ -99,7 +99,7 @@ func (s *server) captureProjectScreenshot(ctx context.Context, req mcpserver.Scr
 		if err == nil {
 			info, statErr := f.Stat()
 			if statErr == nil && !info.IsDir() {
-				defer f.Close()
+				defer func() { _ = f.Close() }()
 				if ct := mime.TypeByExtension(filepath.Ext(rel)); ct != "" {
 					w.Header().Set("Content-Type", ct)
 				}
@@ -215,7 +215,7 @@ func runHeadlessScreenshot(ctx context.Context, browserBin, targetURL string, wi
 	}
 	shotPath := tmpFile.Name()
 	_ = tmpFile.Close()
-	defer os.Remove(shotPath)
+	defer func() { _ = os.Remove(shotPath) }()
 
 	runCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()

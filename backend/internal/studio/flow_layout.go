@@ -511,9 +511,10 @@ func autoLayoutFlowNodes(nodes []FlowNodeInput, edges []FlowEdgeInput) []FlowNod
 		dfsState[id] = 1
 		for _, e := range outEdges[id] {
 			key := e.From + "->" + e.To + ":" + e.Port
-			if dfsState[e.To] == 1 {
+			switch dfsState[e.To] {
+			case 1:
 				backEdge[key] = true
-			} else if dfsState[e.To] == 0 {
+			case 0:
 				dfs(e.To)
 			}
 		}

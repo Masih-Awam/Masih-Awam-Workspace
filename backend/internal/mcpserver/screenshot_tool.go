@@ -68,9 +68,10 @@ func registerScreenshotTool(s *mcp.Server, deps Dependencies) {
 		diags := studio.ValidateProject(*p)
 		valErrors, valWarnings := 0, 0
 		for _, d := range diags {
-			if d.Severity == "error" {
+			switch d.Severity {
+			case "error":
 				valErrors++
-			} else if d.Severity == "warning" {
+			case "warning":
 				valWarnings++
 			}
 		}

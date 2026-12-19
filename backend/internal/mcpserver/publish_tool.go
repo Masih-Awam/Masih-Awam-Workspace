@@ -45,9 +45,10 @@ func registerPublishTools(s *mcp.Server, deps Dependencies) {
 		}
 		errCount, warnCount := 0, 0
 		for _, d := range diags {
-			if d.Severity == "error" {
+			switch d.Severity {
+			case "error":
 				errCount++
-			} else if d.Severity == "warning" {
+			case "warning":
 				warnCount++
 			}
 		}

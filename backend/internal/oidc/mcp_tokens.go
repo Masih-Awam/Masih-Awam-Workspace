@@ -90,7 +90,7 @@ func isAllowedMCPRedirectURI(raw string) bool {
 	}
 	for i := 1; i < len(scheme); i++ {
 		c := scheme[i]
-		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '+' && c != '-' && c != '.' {
 			return false
 		}
 	}
