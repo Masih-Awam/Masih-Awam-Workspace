@@ -1,12 +1,11 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { RotateCcw } from "lucide-react";
-import type { BlockStyle, StyleSides, Viewport } from "@/domain/model";
+import type { BlockStyle, Viewport } from "@/domain/model";
 import { responsiveSides, setResponsiveSides } from "@/domain/ui-styles";
 import { cn } from "@/lib/utils";
 
 type Side = "top" | "right" | "bottom" | "left";
 type Area = "margin" | "padding";
-type LinkMode = "single" | "axis" | "all";
 
 function formatDisplayValue(raw: string | undefined): string {
   if (!raw) return "0";
@@ -173,7 +172,6 @@ export function SpacingBoxModel({
   viewport: Viewport;
   onChange: (next: BlockStyle) => void;
 }) {
-  const [linkMode, setLinkMode] = useState<LinkMode>("single");
   const effectiveMargin = { ...responsiveSides(defaultStyle.margin, viewport), ...responsiveSides(style.margin, viewport) };
   const effectivePadding = { ...responsiveSides(defaultStyle.padding, viewport), ...responsiveSides(style.padding, viewport) };
   const localMargin = style.margin?.[viewport] ?? {};
@@ -182,17 +180,9 @@ export function SpacingBoxModel({
   const hasOverrides = Object.keys(localMargin).length > 0 || Object.keys(localPadding).length > 0;
 
   const setSide = (area: Area, side: Side, next: string) => {
-    let patch: StyleSides;
-    if (linkMode === "all") {
-      patch = { top: next, right: next, bottom: next, left: next };
-    } else if (linkMode === "axis") {
-      patch = side === "left" || side === "right" ? { left: next, right: next } : { top: next, bottom: next };
-    } else {
-      patch = { [side]: next };
-    }
     onChange({
       ...style,
-      [area]: setResponsiveSides(style[area], viewport, patch),
+      [area]: setResponsiveSides(style[area], viewport, { [side]: next }),
     });
   };
 
@@ -206,36 +196,8 @@ export function SpacingBoxModel({
 
   return (
     <div className="relative select-none">
-      {/* Link Mode & Reset bar */}
-      <div className="mb-1.5 flex items-center justify-between gap-2">
-        <div role="group" aria-label="Spacing link mode" className="inline-flex rounded border border-border bg-secondary/50 p-0.5 text-[10px]">
-          {(
-            [
-              { id: "single", short: "1", label: "Edit single side" },
-              { id: "axis", short: "X·Y", label: "Link opposite sides" },
-              { id: "all", short: "All", label: "Link all sides" },
-            ] as const
-          ).map((opt) => {
-            const active = linkMode === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                aria-label={opt.label}
-                aria-pressed={active}
-                title={opt.label}
-                onClick={() => setLinkMode(opt.id)}
-                className={cn(
-                  "rounded px-1.5 py-0.5 font-medium transition-colors",
-                  active ? "bg-ring text-white dark:text-[#020202]" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {opt.short}
-              </button>
-            );
-          })}
-        </div>
-        {hasOverrides && (
+      {hasOverrides && (
+        <div className="mb-1.5 flex justify-end">
           <button
             type="button"
             onClick={resetAll}
@@ -245,8 +207,8 @@ export function SpacingBoxModel({
           >
             <RotateCcw className="size-2.5" /> Reset
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Outer Margin Layer */}
       <div className="relative rounded-lg border border-border bg-secondary/75 p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">

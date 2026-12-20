@@ -13,12 +13,12 @@ func TestRuntimeIncludesAllShadcnPartsAndStates(t *testing.T) {
 	}
 
 	requiredFiles := []string{
-		"src/shared/runtime/shadcn-utils.ts",
-		"src/shared/runtime/shadcn-layout-parts.tsx",
-		"src/shared/runtime/shadcn-form-parts.tsx",
-		"src/shared/runtime/shadcn-forms.tsx",
-		"src/shared/runtime/shadcn-display-parts.tsx",
-		"src/shared/runtime/shadcn-display.tsx",
+		"src/shared/runtime/ui-utils.ts",
+		"src/shared/runtime/ui-layout-parts.tsx",
+		"src/shared/runtime/ui-form-parts.tsx",
+		"src/shared/runtime/ui-forms.tsx",
+		"src/shared/runtime/ui-display-parts.tsx",
+		"src/shared/runtime/ui-display.tsx",
 	}
 	for _, path := range requiredFiles {
 		if _, ok := byPath[path]; !ok {
@@ -30,11 +30,11 @@ func TestRuntimeIncludesAllShadcnPartsAndStates(t *testing.T) {
 		file    string
 		symbols []string
 	}{
-		{"src/shared/runtime/shadcn-utils.ts", []string{"toggleVariants", "toastVariants", "itemVariants", "cardVariants"}},
-		{"src/shared/runtime/shadcn-layout-parts.tsx", []string{"SidebarRuntime", "EmptyRuntime", "ItemRuntime", "CardRuntime", "AspectRatioRuntime", "CodeBlockRuntime", "BubbleRuntime", "TraceRuntime", "AttachmentRuntime"}},
-		{"src/shared/runtime/shadcn-display-parts.tsx", []string{"pagination-ellipsis", "toastVariants", "data-chart-type"}},
-		{"src/shared/runtime/shadcn-display.tsx", []string{"data-indeterminate", "SidebarRuntime", "CodeBlockRuntime"}},
-		{"src/shared/runtime/shadcn-forms.tsx", []string{"toggleVariants", "data-invalid", "aria-busy"}},
+		{"src/shared/runtime/ui-utils.ts", []string{"toggleVariants", "toastVariants", "itemVariants", "cardVariants"}},
+		{"src/shared/runtime/ui-layout-parts.tsx", []string{"SidebarRuntime", "EmptyRuntime", "ItemRuntime", "CardRuntime", "AspectRatioRuntime", "CodeBlockRuntime", "BubbleRuntime", "TraceRuntime", "AttachmentRuntime"}},
+		{"src/shared/runtime/ui-display-parts.tsx", []string{"pagination-ellipsis", "toastVariants", "data-chart-type"}},
+		{"src/shared/runtime/ui-display.tsx", []string{"data-indeterminate", "SidebarRuntime", "CodeBlockRuntime"}},
+		{"src/shared/runtime/ui-forms.tsx", []string{"toggleVariants", "data-invalid", "aria-busy"}},
 	}
 	for _, chk := range checks {
 		content := byPath[chk.file]

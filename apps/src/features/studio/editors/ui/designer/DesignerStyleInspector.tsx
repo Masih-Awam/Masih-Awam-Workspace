@@ -5,26 +5,23 @@ import {
   AlignLeft,
   AlignRight,
   ArrowUpDown,
+  Box,
   ChevronDown,
   ChevronRight,
   Code2,
   Eye,
   EyeOff,
+  Layers,
+  LayoutTemplate,
   MoreHorizontal,
   Paintbrush,
   PanelRightClose,
   Pencil,
   RotateCcw,
   Settings2,
+  Type,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -34,7 +31,7 @@ import type { BlockStyle, UiElement, Viewport, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { applyStyleToClasses, styleFromClasses } from "@/domain/tailwind-style";
 import { designOf, responsiveValue, setResponsiveValue } from "@/domain/ui-styles";
-import { classesOf, componentOf, patchWidget, walkWidgets, widgetPath, WIDGET_DEFS } from "@/domain/widgets";
+import { classesOf, componentOf, patchWidget, widgetPath, WIDGET_DEFS } from "@/domain/widgets";
 import { tailwindTheme } from "@/lib/tailwind-theme";
 import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
@@ -268,10 +265,15 @@ export function DesignerStyleInspector({
   );
 
   const selectorName = widget ? widget.name : owner.name;
-  const sameTypeCount = useMemo(() => {
-    if (!widget) return 1;
-    return walkWidgets(owner.widgets).filter((entry) => entry.widget.type === widget.type).length;
-  }, [owner.widgets, widget]);
+  const LayerIcon = !widget
+    ? LayoutTemplate
+    : widget.type === "container"
+      ? Box
+      : widget.type === "text"
+        ? Type
+        : Layers;
+  const trailAncestors = ancestors.length > 2 ? [ancestors[ancestors.length - 1]!] : ancestors;
+  const hasCollapsedAncestors = ancestors.length > 2;
 
   const currentLayout = val("layout") || (widget?.type === "container" ? "stack" : "");
 
@@ -373,77 +375,96 @@ export function DesignerStyleInspector({
           </div>
         ) : (
           <div className="pb-16">
-            {/* Interactive Selector Pill Header */}
-            <div className="grid gap-2 border-b border-border px-4 py-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-foreground">Style</span>
-                <span className="font-mono text-[10px] uppercase text-muted-foreground">{viewport}</span>
-              </div>
-              {renaming ? (
-                <Input
-                  autoFocus
-                  aria-label="Rename selected element"
-                  value={nameDraft}
-                  onChange={(e) => setNameDraft(e.target.value)}
-                  onBlur={commitRename}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      commitRename();
-                    } else if (e.key === "Escape") {
-                      e.preventDefault();
-                      setRenaming(false);
-                    }
-                  }}
-                  className="h-8 bg-secondary/60 px-2 text-xs font-semibold"
-                />
-              ) : (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
+            {/* Selected Element Header (Figma / Framer style) */}
+            <div className="grid gap-1.5 border-b border-border px-4 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <LayerIcon className="size-3.5 shrink-0 text-ring" aria-hidden="true" />
+                  {renaming ? (
+                    <Input
+                      autoFocus
+                      aria-label="Rename selected element"
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      onBlur={commitRename}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          commitRename();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          setRenaming(false);
+                        }
+                      }}
+                      className="h-7 bg-secondary/60 px-2 text-xs font-semibold"
+                    />
+                  ) : (
                     <button
                       type="button"
-                      aria-label="Element selector and hierarchy"
-                      className="flex w-full items-center justify-between rounded-md border border-input bg-secondary/60 px-2 py-1.5 text-left transition-colors hover:border-ring/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      title="Click to rename"
+                      onClick={startRename}
+                      className="group/name flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                     >
-                      <span className="inline-flex max-w-[calc(100%-24px)] items-center truncate rounded bg-ring px-2 py-0.5 text-xs font-semibold text-white dark:text-[#020202]">
-                        {selectorName}
-                      </span>
-                      <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className="truncate text-xs font-semibold text-foreground">{selectorName}</span>
+                      <Pencil className="size-2.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/name:opacity-75" aria-hidden="true" />
                     </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-56">
-                    <DropdownMenuItem onSelect={startRename}>
-                      <Pencil className="size-3.5" /> Rename element
-                    </DropdownMenuItem>
-                    {widget && (
-                      <DropdownMenuItem
-                        disabled={classes === defaultClasses}
-                        onSelect={() =>
-                          updateElement<UiElement>(project.id, owner.id, (current) =>
-                            patchWidget(current, widget.id, { classes: defaultClasses }),
-                          )
-                        }
+                  )}
+                </div>
+
+                {widget && classes !== defaultClasses && (
+                  <button
+                    type="button"
+                    aria-label="Reset styles"
+                    title="Reset styles"
+                    onClick={() =>
+                      updateElement<UiElement>(project.id, owner.id, (current) =>
+                        patchWidget(current, widget.id, { classes: defaultClasses }),
+                      )
+                    }
+                    className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    <RotateCcw className="size-3" />
+                  </button>
+                )}
+              </div>
+
+              {widget ? (
+                <nav aria-label="Element hierarchy" className="flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
+                  <button
+                    type="button"
+                    onClick={() => selectNode(null)}
+                    className="max-w-[7rem] truncate rounded px-1 py-0.5 transition-colors hover:bg-accent/70 hover:text-foreground"
+                  >
+                    {owner.name}
+                  </button>
+                  {hasCollapsedAncestors && (
+                    <>
+                      <ChevronRight className="size-3 shrink-0 opacity-60" aria-hidden="true" />
+                      <span className="px-0.5">…</span>
+                    </>
+                  )}
+                  {trailAncestors.map((ancestor) => (
+                    <span key={ancestor.id} className="inline-flex min-w-0 items-center gap-1">
+                      <ChevronRight className="size-3 shrink-0 opacity-60" aria-hidden="true" />
+                      <button
+                        type="button"
+                        onClick={() => selectNode(ancestor.id)}
+                        className="max-w-[7rem] truncate rounded px-1 py-0.5 transition-colors hover:bg-accent/70 hover:text-foreground"
                       >
-                        <RotateCcw className="size-3.5" /> Reset styles
-                      </DropdownMenuItem>
-                    )}
-                    {(widget || ancestors.length > 0) && <DropdownMenuSeparator />}
-                    {widget && (
-                      <DropdownMenuItem onSelect={() => selectNode(null)}>
-                        <span className="truncate text-muted-foreground">Root · {owner.name}</span>
-                      </DropdownMenuItem>
-                    )}
-                    {ancestors.map((ancestor) => (
-                      <DropdownMenuItem key={ancestor.id} onSelect={() => selectNode(ancestor.id)}>
-                        <span className="truncate">↑ {ancestor.name}</span>
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                        {ancestor.name}
+                      </button>
+                    </span>
+                  ))}
+                  <ChevronRight className="size-3 shrink-0 opacity-60" aria-hidden="true" />
+                  <span className="max-w-[8rem] truncate font-medium text-foreground">{widget.name}</span>
+                </nav>
+              ) : (
+                <div className="px-1 text-[11px] text-muted-foreground">
+                  <span className="truncate font-mono">
+                    {owner.kind === "screen" ? `Screen · ${owner.route || "/"}` : "Reusable Block"}
+                  </span>
+                </div>
               )}
-              <p className="text-[11px] text-muted-foreground">
-                {sameTypeCount} {sameTypeCount === 1 ? "item" : "items"} on the page
-              </p>
             </div>
 
             {/* Spacing Box Model */}

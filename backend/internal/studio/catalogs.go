@@ -205,6 +205,7 @@ func WidgetCatalog() []CatalogEntry {
 			States:      []string{"collapsible", "disabled"},
 		},
 		{ID: "image", Label: "Image", Category: "media", Description: "Responsive image bound to an asset or URL."},
+		{ID: "video", Label: "Video", Category: "media", Description: "HTML5 video player or looping hero background video."},
 		{ID: "svg", Label: "Custom SVG", Category: "media", Description: "Sanitized inline SVG vector graphic supporting currentColor and stroke animations."},
 	}
 }

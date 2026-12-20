@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react";
-import { Braces, FolderCog, PanelRightClose, Plus, SlidersHorizontal, Trash2, Variable } from "lucide-react";
+import { Braces, Database, FlaskConical, FolderCog, PanelRightClose, Plus, SlidersHorizontal, Trash2, Variable, Zap } from "lucide-react";
 import { DialogOverlaySkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -292,14 +292,21 @@ export function WorkspaceInspector({
         )}
       </div>
 
-      {/* Emerald Selector Pill Header */}
-      <div className="grid gap-2 border-b border-border px-4 py-3">
-        <div className="flex items-center justify-between rounded-md border border-input bg-secondary/60 px-2.5 py-1.5">
-          <span className="inline-flex max-w-[calc(100%-24px)] items-center truncate rounded bg-ring px-2 py-0.5 text-xs font-semibold text-white dark:text-[#020202]">
-            {pillTitle}
-          </span>
+      {/* Selected Element Header */}
+      <div className="grid gap-1 border-b border-border px-4 py-3">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {selectedParameter || activeElement?.kind === "structure" ? (
+            <Braces className="size-3.5 shrink-0 text-ring" aria-hidden="true" />
+          ) : activeElement?.kind === "entity" ? (
+            <Database className="size-3.5 shrink-0 text-ring" aria-hidden="true" />
+          ) : activeElement?.kind === "testSuite" ? (
+            <FlaskConical className="size-3.5 shrink-0 text-ring" aria-hidden="true" />
+          ) : (
+            <Zap className="size-3.5 shrink-0 text-ring" aria-hidden="true" />
+          )}
+          <span className="truncate text-xs font-semibold text-foreground">{pillTitle}</span>
         </div>
-        <p className="text-[11px] text-muted-foreground">{pillSubtitle}</p>
+        <p className="truncate text-[11px] text-muted-foreground">{pillSubtitle}</p>
       </div>
 
       <ScrollArea className="min-h-0 flex-1 pb-16">

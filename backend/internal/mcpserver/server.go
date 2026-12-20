@@ -32,6 +32,7 @@ type ScreenshotRequest struct {
 	ScreenID string
 	Width    int
 	Height   int
+	FullPage bool
 }
 
 // ScreenshotFunc renders a project screen and returns PNG bytes.
@@ -39,9 +40,12 @@ type ScreenshotFunc func(ctx context.Context, req ScreenshotRequest) ([]byte, er
 
 // ReferenceScreenshotRequest configures a headless browser capture of a public HTTPS reference URL.
 type ReferenceScreenshotRequest struct {
-	URL    string
-	Width  int
-	Height int
+	URL             string
+	Width           int
+	Height          int
+	FullPage        bool
+	ScrollY         int
+	DismissOverlays bool
 }
 
 // ReferenceScreenshotFunc renders a public HTTPS URL and returns PNG bytes.

@@ -130,7 +130,19 @@ func (s *server) captureProjectScreenshot(ctx context.Context, req mcpserver.Scr
 		url.PathEscape(req.Project.ID),
 		url.QueryEscape(req.ScreenID),
 	)
-	return runHeadlessScreenshot(ctx, browserBin, targetURL, req.Width, req.Height)
+	if pngBytes, err := runCDPScreenshot(ctx, browserBin, targetURL, cdpShotOptions{
+		Width:           req.Width,
+		Height:          req.Height,
+		FullPage:        req.FullPage,
+		DismissOverlays: false,
+	}); err == nil {
+		return pngBytes, nil
+	}
+	fallbackHeight := req.Height
+	if req.FullPage && fallbackHeight < 3600 {
+		fallbackHeight = 3600
+	}
+	return runHeadlessScreenshot(ctx, browserBin, targetURL, req.Width, fallbackHeight)
 }
 
 func (s *server) captureReferenceScreenshot(ctx context.Context, req mcpserver.ReferenceScreenshotRequest) ([]byte, error) {
@@ -142,7 +154,20 @@ func (s *server) captureReferenceScreenshot(ctx context.Context, req mcpserver.R
 	if err != nil {
 		return nil, err
 	}
-	return runHeadlessScreenshot(ctx, browserBin, parsed.String(), req.Width, req.Height)
+	if pngBytes, err := runCDPScreenshot(ctx, browserBin, parsed.String(), cdpShotOptions{
+		Width:           req.Width,
+		Height:          req.Height,
+		FullPage:        req.FullPage,
+		ScrollY:         req.ScrollY,
+		DismissOverlays: req.DismissOverlays,
+	}); err == nil {
+		return pngBytes, nil
+	}
+	fallbackHeight := req.Height
+	if req.FullPage && fallbackHeight < 3600 {
+		fallbackHeight = 3600
+	}
+	return runHeadlessScreenshot(ctx, browserBin, parsed.String(), req.Width, fallbackHeight)
 }
 
 func validatePublicHTTPSURL(ctx context.Context, rawURL string) (*url.URL, error) {

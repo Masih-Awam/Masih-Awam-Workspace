@@ -6,7 +6,9 @@ Model **Logic** after Data so every endpoint and UI button executes real, valida
 - **`repositoryAction`**: Data access only (CRUD, `aggregate`, `sql`). Never called directly by screens.
 - **`serverAction`**: Business rules, validation, `raiseException` (mapped to RFC 9457 Problem Details), and orchestration calling `repositoryAction`s.
 - **`exposedService` (`api_upsert_exposed_service`)**: Exposes `serverAction`s as typed REST endpoints (`method`, `path`, `actionId`, `auth`) with OpenAPI 3.1.0 contracts.
-- **`clientAction`**: Frontend event handlers (`ownerId` = screen/block ID or empty for shared) invoked by screen lifecycle (`handlers.onInitialize`, `handlers.onReady`) or widget events (`onClick`, `onSubmit`).
+- **`clientAction`**:
+  - **Screen/Block Actions (`ownerId` = screen/block ID)**: Entry point for ALL widget events (`onClick`, `onSubmit`) and lifecycle handlers (`handlers.onInitialize`, `handlers.onReady`). Declare explicit `inputs`, `outputs`, and `locals` on the Screen/Block Action so parameters are visible and tracked under `Screens -> <Name>` in Studio.
+  - **Shared Client Actions (`ownerId` omitted)**: Reusable frontend logic in the Logic tab called by Screen/Block Actions via `callAction`. NEVER bind widget `onClick`/`onSubmit` directly to a shared `clientAction`.
 
 ## 2. Flow Graph Rules (`logic_upsert_flow`)
 - Every flow must have a `start` node and at least one terminal `end` or `raiseException` node.

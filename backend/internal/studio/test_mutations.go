@@ -11,13 +11,17 @@ import (
 
 // TestCaseInput defines one test case inside a Studio testSuite element.
 type TestCaseInput struct {
-	ID         string           `json:"id"`
-	Name       string           `json:"name"`
-	TargetID   string           `json:"targetId,omitempty"`
-	RoleID     string           `json:"roleId,omitempty"`
-	Inputs     map[string]any   `json:"inputs,omitempty"`
-	AuthInputs map[string]any   `json:"authInputs,omitempty"`
-	Assertions []map[string]any `json:"assertions,omitempty"`
+	ID           string           `json:"id"`
+	Name         string           `json:"name"`
+	TargetID     string           `json:"targetId,omitempty"`
+	RoleID       string           `json:"roleId,omitempty"`
+	Inputs       map[string]any   `json:"inputs,omitempty"`
+	InitialState map[string]any   `json:"initialState,omitempty"`
+	AuthInputs   map[string]any   `json:"authInputs,omitempty"`
+	Stubs        []map[string]any `json:"stubs,omitempty"`
+	DbStub       map[string]any   `json:"dbStub,omitempty"`
+	Steps        []map[string]any `json:"steps,omitempty"`
+	Assertions   []map[string]any `json:"assertions,omitempty"`
 }
 
 // UpsertTestSuiteInput defines a Studio unit/integration testSuite for a screen, action, or handler.
@@ -96,8 +100,20 @@ func UpsertTestSuite(doc map[string]any, in UpsertTestSuiteInput) (map[string]an
 		} else {
 			tc["inputs"] = map[string]any{}
 		}
+		if len(c.InitialState) > 0 {
+			tc["initialState"] = c.InitialState
+		}
 		if c.AuthInputs != nil {
 			tc["authInputs"] = c.AuthInputs
+		}
+		if len(c.Stubs) > 0 {
+			tc["stubs"] = c.Stubs
+		}
+		if len(c.DbStub) > 0 {
+			tc["dbStub"] = c.DbStub
+		}
+		if len(c.Steps) > 0 {
+			tc["steps"] = c.Steps
 		}
 		if c.Assertions != nil {
 			tc["assertions"] = c.Assertions
@@ -111,13 +127,18 @@ func UpsertTestSuite(doc map[string]any, in UpsertTestSuiteInput) (map[string]an
 	if id == "" {
 		id = "ts-" + uuid.NewString()[:8]
 	}
+	methodology := "whitebox"
+	if layer == "interface" || layer == "handlers" {
+		methodology = "blackbox"
+	}
 	suite := map[string]any{
-		"id":       id,
-		"kind":     "testSuite",
-		"name":     name,
-		"layer":    layer,
-		"targetId": targetID,
-		"cases":    cases,
+		"id":          id,
+		"kind":        "testSuite",
+		"name":        name,
+		"layer":       layer,
+		"methodology": methodology,
+		"targetId":    targetID,
+		"cases":       cases,
 	}
 	if in.FolderID != "" {
 		suite["folderId"] = in.FolderID

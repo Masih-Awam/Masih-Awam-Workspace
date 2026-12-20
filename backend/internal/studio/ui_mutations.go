@@ -26,6 +26,7 @@ var KnownWidgetTypes = []string{
 	"text",
 	"expression",
 	"image",
+	"video",
 	"svg",
 	"icon",
 	"dialog",

@@ -105,14 +105,43 @@ func screenRoutes(proj codegen.IRProject) []string {
 }
 
 func buildCoverageVerifyStep(proj codegen.IRProject, res toolchain.VerifyResult) (toolchain.VerifyStep, float64, string) {
-	ev, _ := measuredExactCoverage(proj, res)
-	covPct := 100.0
+	ev, assertions := measuredExactCoverage(proj, res)
+	targetPct := 100.0
 	if ev.TargetsTotal > 0 {
-		covPct = float64(ev.TargetsCovered) * 100.0 / float64(ev.TargetsTotal)
+		targetPct = float64(ev.TargetsCovered) * 100.0 / float64(ev.TargetsTotal)
 	}
-	if covPct <= 90.0 {
-		msg := fmt.Sprintf("WARNING: Measured test coverage is %.1f%% (must be >90%%; targets %d/%d, nodes %d/%d, branches %d/%d). Add unit tests via tests_upsert_suite covering screens & actions.",
-			covPct, ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal)
+	nodePct := 100.0
+	if ev.NodesTotal > 0 {
+		nodePct = float64(ev.NodesCovered) * 100.0 / float64(ev.NodesTotal)
+	}
+	branchPct := 100.0
+	if ev.BranchesTotal > 0 {
+		branchPct = float64(ev.BranchesCovered) * 100.0 / float64(ev.BranchesTotal)
+	}
+
+	covPct := targetPct
+	if nodePct < covPct {
+		covPct = nodePct
+	}
+	if ev.BranchesTotal > 0 && branchPct < covPct {
+		covPct = branchPct
+	}
+
+	totalCases := 0
+	for _, suite := range proj.TestSuites {
+		totalCases += len(suite.Cases)
+	}
+	weakAssertions := totalCases > 0 && assertions < totalCases
+
+	if covPct <= 90.0 || weakAssertions {
+		reason := fmt.Sprintf("must be >90%% across targets, nodes, and branches (targets %d/%d, nodes %d/%d, branches %d/%d, meaningful assertions %d/%d cases)",
+			ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal, assertions, totalCases)
+		if weakAssertions && covPct > 90.0 {
+			reason = fmt.Sprintf("assertion-free or succeeded-only tests detected: meaningful assertions %d < %d test cases (targets %d/%d, nodes %d/%d, branches %d/%d)",
+				assertions, totalCases, ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal)
+		}
+		msg := fmt.Sprintf("WARNING: Measured test coverage is %.1f%% — %s. Add AAA unit tests with meaningful assertions (variableField/outputField/feedbackContains/expectText) via tests_upsert_suite.",
+			covPct, reason)
 		return toolchain.VerifyStep{
 			Name:    "Unit Test Coverage (>90%)",
 			OK:      true,
@@ -124,7 +153,7 @@ func buildCoverageVerifyStep(proj codegen.IRProject, res toolchain.VerifyResult)
 		Name:    "Unit Test Coverage (>90%)",
 		OK:      true,
 		Warning: false,
-		Output: fmt.Sprintf("Coverage %.1f%% (targets %d/%d, nodes %d/%d, branches %d/%d) — meets >90%% requirement.",
-			covPct, ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal),
+		Output: fmt.Sprintf("Coverage %.1f%% (targets %d/%d, nodes %d/%d, branches %d/%d, meaningful assertions %d/%d cases) — meets >90%% requirement.",
+			covPct, ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal, assertions, totalCases),
 	}, covPct, ""
 }

@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, GripHorizontal, GripVertical, Info, Loader2, MoreHorizontal, Search, X } from "lucide-react";
-import { buttonVariants, cn, parseChartData, parseStringList, stripAxisClasses, toastVariants } from "./shadcn-utils";
+import { buttonVariants, cn, parseChartData, parseStringList, stripAxisClasses, toastVariants } from "./ui-utils";
 
 export function ChartRuntime({
   props,

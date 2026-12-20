@@ -38,16 +38,16 @@ function SuiteResultBadge({ suite }: { suite: TestSuiteElement }) {
   const result = useStudioStore((state) => state.testResults[suite.id]);
   const running = useStudioStore((state) => state.runningTestIds.includes(suite.id));
   if (running) {
-    return <span className="ml-auto font-mono text-[10px] text-amber-600 dark:text-amber-400">...</span>;
+    return <span className="ml-auto shrink-0 font-mono text-[10px] text-amber-600 dark:text-amber-400">...</span>;
   }
   if (!result) {
-    return <span className="ml-auto font-mono text-[10px] text-muted-foreground">{suite.cases.length}</span>;
+    return <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">{suite.cases.length}</span>;
   }
   const allPassed = result.failedCount === 0;
   return (
     <span
       className={cn(
-        "ml-auto rounded px-1 py-0.2 font-mono text-[10px] font-medium",
+        "ml-auto shrink-0 rounded px-1 py-0.2 font-mono text-[10px] font-medium",
         allPassed
           ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
           : "bg-destructive/15 text-destructive",
@@ -133,22 +133,23 @@ export function TestTreePanel({
       );
     }
     return (
-      <li key={suite.id}>
+      <li key={suite.id} className="min-w-0">
         <ContextMenu>
           <ContextMenuTrigger asChild>
-            <div className="group flex items-center gap-0.5">
+            <div className="group flex min-w-0 items-center gap-0.5">
               <button
                 type="button"
+                title={suite.name}
                 onClick={() => select(suite.id)}
                 onDoubleClick={() => openElement(suite.id)}
                 className={cn(
-                  "flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-xs transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+                  "flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
                   selectedId === suite.id && "bg-accent font-medium",
                   errorIds.has(suite.id) && "text-destructive",
                 )}
               >
                 <FlaskConical className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate">{suite.name}</span>
+                <span className="min-w-0 flex-1 truncate">{suite.name}</span>
                 <SuiteResultBadge suite={suite} />
               </button>
               <Button
@@ -156,7 +157,7 @@ export function TestTreePanel({
                 size="icon-xs"
                 aria-label={`Run ${suite.name}`}
                 title="Run test suite"
-                className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                className="hidden shrink-0 group-hover:inline-flex focus-visible:inline-flex"
                 onClick={() => void handleRunSuites([suite])}
               >
                 <Play className="size-3" />
@@ -187,13 +188,14 @@ export function TestTreePanel({
     const targetSuites = suites.filter((s) => s.targetId === target.id);
     if (targetSuites.length === 0) {
       return (
-        <li key={target.id} className="group flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent/50">
-          <span className="min-w-0 flex-1 truncate">{target.name}</span>
+        <li key={target.id} className="group flex min-w-0 items-center gap-1 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent/50">
+          <span title={target.name} className="min-w-0 flex-1 truncate">{target.name}</span>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
                 size="icon-xs"
+                className="shrink-0"
                 aria-label={`Create test for ${target.name}`}
                 onClick={() => handleCreateSuite(target.id)}
               >
@@ -206,14 +208,15 @@ export function TestTreePanel({
       );
     }
     return (
-      <li key={target.id} className="space-y-0.5">
-        <div className="flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-          <span className="min-w-0 flex-1 truncate">{target.name}</span>
+      <li key={target.id} className="min-w-0 space-y-0.5">
+        <div className="flex min-w-0 items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+          <span title={target.name} className="min-w-0 flex-1 truncate">{target.name}</span>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
                 size="icon-xs"
+                className="shrink-0"
                 aria-label={`Add test suite for ${target.name}`}
                 onClick={() => handleCreateSuite(target.id)}
               >
@@ -223,7 +226,7 @@ export function TestTreePanel({
             <TooltipContent>Add test suite</TooltipContent>
           </Tooltip>
         </div>
-        <ul className="mt-0.5 ml-2 grid gap-0.5 border-l border-border/70 pl-2">
+        <ul className="mt-0.5 ml-2 flex min-w-0 flex-col gap-0.5 border-l border-border/70 pl-2">
           {targetSuites.map((suite) => renderSuiteRow(suite))}
         </ul>
       </li>
@@ -257,8 +260,8 @@ export function TestTreePanel({
             const folderExpanded = expanded.has(`f:${folder.id}`);
             const folderSuites = collectFolderSuites(folder.id);
             return (
-              <li key={folder.id}>
-                <div className="group flex items-center gap-1">
+              <li key={folder.id} className="min-w-0">
+                <div className="group flex min-w-0 items-center gap-1">
                   <button
                     type="button"
                     aria-expanded={folderExpanded}
@@ -270,12 +273,13 @@ export function TestTreePanel({
                     ) : (
                       <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
                     )}
-                    <span className="truncate">{folder.name}</span>
+                    <span className="min-w-0 flex-1 truncate">{folder.name}</span>
                   </button>
                   {folderSuites.length > 0 && (
                     <Button
                       variant="ghost"
                       size="icon-xs"
+                      className="shrink-0"
                       aria-label={`Run all tests in ${folder.name}`}
                       title={`Run ${folderSuites.length} suite(s)`}
                       onClick={() => void handleRunSuites(folderSuites)}
@@ -285,7 +289,7 @@ export function TestTreePanel({
                   )}
                 </div>
                 {folderExpanded && (
-                  <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
+                  <ul className="mt-0.5 ml-3.5 flex min-w-0 flex-col gap-0.5 border-l border-border/70 pl-2">
                     {renderFolder(folder.id)}
                   </ul>
                 )}
@@ -298,8 +302,8 @@ export function TestTreePanel({
     };
 
     return (
-      <li key={sectionKey} className="mb-1">
-        <div className="flex items-center gap-1">
+      <li key={sectionKey} className="mb-1 min-w-0">
+        <div className="flex min-w-0 items-center gap-1">
           <button
             type="button"
             aria-expanded={isExpanded}
@@ -307,12 +311,13 @@ export function TestTreePanel({
             className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
           >
             <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", isExpanded && "rotate-90")} />
-            <span className="truncate">{title}</span>
+            <span className="min-w-0 flex-1 truncate">{title}</span>
           </button>
           {sectionSuites.length > 0 && (
             <Button
               variant="ghost"
               size="icon-xs"
+              className="shrink-0"
               aria-label={`Run all ${title}`}
               title={`Run all ${sectionSuites.length} suite(s)`}
               onClick={() => void handleRunSuites(sectionSuites)}
@@ -322,7 +327,7 @@ export function TestTreePanel({
           )}
         </div>
         {isExpanded && (
-          <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
+          <ul className="mt-0.5 ml-3.5 flex min-w-0 flex-col gap-0.5 border-l border-border/70 pl-2">
             {targets.length === 0 ? (
               <li className="px-2 py-1.5 text-[11px] text-muted-foreground">No items yet.</li>
             ) : (
@@ -346,8 +351,8 @@ export function TestTreePanel({
 
     return (
       <>
-        <li className="mb-1">
-          <div className="flex items-center gap-1">
+        <li className="mb-1 min-w-0">
+          <div className="flex min-w-0 items-center gap-1">
             <button
               type="button"
               aria-expanded={expanded.has("e2e-services")}
@@ -355,12 +360,13 @@ export function TestTreePanel({
               className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
             >
               <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded.has("e2e-services") && "rotate-90")} />
-              <span className="truncate">Exposed Services</span>
+              <span className="min-w-0 flex-1 truncate">Exposed Services</span>
             </button>
             {serviceSuites.length > 0 && (
               <Button
                 variant="ghost"
                 size="icon-xs"
+                className="shrink-0"
                 aria-label="Run all service E2E tests"
                 title={`Run ${serviceSuites.length} suite(s)`}
                 onClick={() => void handleRunSuites(serviceSuites)}
@@ -370,7 +376,7 @@ export function TestTreePanel({
             )}
           </div>
           {expanded.has("e2e-services") && (
-            <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
+            <ul className="mt-0.5 ml-3.5 flex min-w-0 flex-col gap-0.5 border-l border-border/70 pl-2">
               {services.length === 0 ? (
                 <li className="px-2 py-1.5 text-[11px] text-muted-foreground">No Exposed Services yet.</li>
               ) : (
@@ -378,8 +384,8 @@ export function TestTreePanel({
                   const svcExpanded = expanded.has(`svc:${service.id}`);
                   const svcSuites = suites.filter((s) => s.targetId === service.id);
                   return (
-                    <li key={service.id}>
-                      <div className="flex items-center gap-1">
+                    <li key={service.id} className="min-w-0">
+                      <div className="flex min-w-0 items-center gap-1">
                         <button
                           type="button"
                           aria-expanded={svcExpanded}
@@ -391,12 +397,13 @@ export function TestTreePanel({
                           ) : (
                             <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
                           )}
-                          <span className="truncate">{service.name}</span>
+                          <span className="min-w-0 flex-1 truncate">{service.name}</span>
                         </button>
                         {svcSuites.length > 0 && (
                           <Button
                             variant="ghost"
                             size="icon-xs"
+                            className="shrink-0"
                             aria-label={`Run all tests for ${service.name}`}
                             onClick={() => void handleRunSuites(svcSuites)}
                           >
@@ -405,19 +412,20 @@ export function TestTreePanel({
                         )}
                       </div>
                       {svcExpanded && (
-                        <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
+                        <ul className="mt-0.5 ml-3.5 flex min-w-0 flex-col gap-0.5 border-l border-border/70 pl-2">
                           {service.operations.map((op) => {
                             const opSuites = svcSuites.filter((s) => s.operationId === op.id);
                             return (
-                              <li key={op.id} className="space-y-0.5">
-                                <div className="flex items-center gap-1 px-2 py-0.5 text-[11px] text-muted-foreground">
-                                  <span className="font-mono text-[10px] font-semibold">{op.httpMethod}</span>
-                                  <span className="min-w-0 flex-1 truncate font-mono">{op.route}</span>
+                              <li key={op.id} className="min-w-0 space-y-0.5">
+                                <div className="flex min-w-0 items-center gap-1 px-2 py-0.5 text-[11px] text-muted-foreground">
+                                  <span className="shrink-0 font-mono text-[10px] font-semibold">{op.httpMethod}</span>
+                                  <span title={op.route} className="min-w-0 flex-1 truncate font-mono">{op.route}</span>
                                   <Tooltip>
                                     <TooltipTrigger asChild>
                                       <Button
                                         variant="ghost"
                                         size="icon-xs"
+                                        className="shrink-0"
                                         aria-label={`Add E2E test for ${op.name}`}
                                         onClick={() => handleCreateSuite(service.id, op.id)}
                                       >
@@ -428,7 +436,7 @@ export function TestTreePanel({
                                   </Tooltip>
                                 </div>
                                 {opSuites.length > 0 && (
-                                  <ul className="mt-0.5 ml-2 grid gap-0.5 border-l border-border/70 pl-2">
+                                  <ul className="mt-0.5 ml-2 flex min-w-0 flex-col gap-0.5 border-l border-border/70 pl-2">
                                     {opSuites.map((suite) => renderSuiteRow(suite))}
                                   </ul>
                                 )}
@@ -446,8 +454,8 @@ export function TestTreePanel({
         </li>
 
         {timers.length > 0 && (
-          <li className="mb-1">
-            <div className="flex items-center gap-1">
+          <li className="mb-1 min-w-0">
+            <div className="flex min-w-0 items-center gap-1">
               <button
                 type="button"
                 aria-expanded={expanded.has("e2e-timers")}
@@ -455,12 +463,13 @@ export function TestTreePanel({
                 className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded.has("e2e-timers") && "rotate-90")} />
-                <span className="truncate">Timers</span>
+                <span className="min-w-0 flex-1 truncate">Timers</span>
               </button>
               {timerSuites.length > 0 && (
                 <Button
                   variant="ghost"
                   size="icon-xs"
+                  className="shrink-0"
                   aria-label="Run all Timer tests"
                   onClick={() => void handleRunSuites(timerSuites)}
                 >
@@ -469,7 +478,7 @@ export function TestTreePanel({
               )}
             </div>
             {expanded.has("e2e-timers") && (
-              <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
+              <ul className="mt-0.5 ml-3.5 flex min-w-0 flex-col gap-0.5 border-l border-border/70 pl-2">
                 {timers.map((timer) => renderTargetNode(timer))}
               </ul>
             )}
@@ -491,12 +500,12 @@ export function TestTreePanel({
   const allProjectSuites = orderedProjectTestSuites(project);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="mx-2 mb-1.5 flex items-center justify-between gap-1.5 rounded border bg-muted/20 px-2 py-1">
-        <span className="font-mono text-[10px] font-medium text-muted-foreground">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="mx-2 mb-1.5 flex min-w-0 items-center justify-between gap-1.5 rounded border bg-muted/20 px-2 py-1">
+        <span title={layerTestBadge(layer)} className="min-w-0 truncate whitespace-nowrap font-mono text-[10px] font-medium text-muted-foreground">
           {layerTestBadge(layer)}
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <InfoHint text={methodologyHint} />
           {allProjectSuites.length > 0 && (
             <Tooltip>
@@ -516,8 +525,8 @@ export function TestTreePanel({
           )}
         </div>
       </div>
-      <ScrollArea className="min-h-0 flex-1">
-        <ul className="px-2 pb-2">
+      <ScrollArea className="min-h-0 min-w-0 flex-1">
+        <ul className="min-w-0 px-2 pb-2">
           {layer === "interface" &&
             renderMirroredScope(
               "scr-tests",
@@ -543,13 +552,22 @@ export function TestTreePanel({
                   )}
                 </>
               )}
-              {(project.kind === "frontend" || project.kind === "fullstack") &&
-                renderMirroredScope(
-                  "ca-tests",
-                  "Client Actions",
-                  "client-actions",
-                  project.elements.filter((e): e is ClientActionElement => e.kind === "clientAction" && !e.ownerId),
-                )}
+              {(project.kind === "frontend" || project.kind === "fullstack") && (
+                <>
+                  {renderMirroredScope(
+                    "ca-tests",
+                    "Client Actions",
+                    "client-actions",
+                    project.elements.filter((e): e is ClientActionElement => e.kind === "clientAction" && !e.ownerId),
+                  )}
+                  {renderMirroredScope(
+                    "owned-ca-tests",
+                    "Screen & Block Actions",
+                    "owned-actions",
+                    project.elements.filter((e): e is ClientActionElement => e.kind === "clientAction" && Boolean(e.ownerId)),
+                  )}
+                </>
+              )}
             </>
           )}
           {layer === "repository" && (

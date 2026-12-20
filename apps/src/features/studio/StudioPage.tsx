@@ -181,6 +181,10 @@ export function StudioPage() {
     () => issues.filter((issue) => issue.severity === "error").length,
     [issues],
   );
+  const warningCount = useMemo(
+    () => issues.filter((issue) => issue.severity === "warning").length,
+    [issues],
+  );
   const [publishingApp, setPublishingApp] = useState(false);
   const [appRuntime, setAppRuntime] = useState<{ projectId: string; running: boolean } | null>(null);
 
@@ -209,10 +213,11 @@ export function StudioPage() {
     return resolvePublishButtonState({
       project,
       errorCount,
+      warningCount,
       dbSync: publishCheck.projectId === project.id ? publishCheck : null,
       lastSimulatedSignature: stoppedApp ? null : (simulatedPublished[project.id] ?? storedPublishedSignature(project.id)),
     });
-  }, [project, errorCount, publishCheck, simulatedPublished, publishingApp, appRuntime]);
+  }, [project, errorCount, warningCount, publishCheck, simulatedPublished, publishingApp, appRuntime]);
 
   if (!project) {
     if (projectsStatus === "unknown" || projectsStatus === "loading") {

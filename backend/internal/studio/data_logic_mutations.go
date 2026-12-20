@@ -250,6 +250,10 @@ func UpsertFlow(doc map[string]any, in UpsertFlowInput) (map[string]any, error) 
 		}
 	}
 
+	if err := resolveFlowAssignments(doc, in); err != nil {
+		return nil, err
+	}
+
 	laidOut := autoLayoutFlowNodes(in.Nodes, in.Edges)
 	nodesOut := make([]any, 0, len(laidOut))
 	for _, n := range laidOut {
@@ -307,6 +311,69 @@ func UpsertFlow(doc map[string]any, in UpsertFlowInput) (map[string]any, error) 
 	}
 	upsertElement(doc, flow)
 	return flow, nil
+}
+
+func resolveFlowAssignments(doc map[string]any, in UpsertFlowInput) error {
+	varByName := map[string]string{}
+	registerParam := func(raw any) {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return
+		}
+		id := strings.TrimSpace(strField(m, "id"))
+		name := strings.TrimSpace(strField(m, "name"))
+		if id != "" && name != "" {
+			varByName[name] = id
+			varByName[strings.ToLower(name)] = id
+		}
+	}
+	for _, p := range in.Inputs {
+		registerParam(p)
+	}
+	for _, p := range in.Outputs {
+		registerParam(p)
+	}
+	for _, p := range in.Locals {
+		registerParam(p)
+	}
+	for _, el := range sliceOfMaps(doc["elements"]) {
+		switch strField(el, "kind") {
+		case "clientVariable", "sessionVariable", "serverVariable", "siteProperty":
+			registerParam(el)
+		}
+	}
+
+	for _, n := range in.Nodes {
+		if n.Type != "assign" {
+			continue
+		}
+		for _, a := range n.Assignments {
+			if a == nil {
+				continue
+			}
+			if strings.TrimSpace(strField(a, "variableId")) == "" {
+				if target := strings.TrimSpace(strField(a, "target")); target != "" {
+					varName, fieldPath, hasDot := strings.Cut(target, ".")
+					varID := varByName[varName]
+					if varID == "" {
+						varID = varByName[strings.ToLower(varName)]
+					}
+					if varID == "" {
+						return fmt.Errorf("%w: assign node %q target %q could not be resolved to any variable; use variableId + optional field + value", domain.ErrInvalidProject, n.Name, target)
+					}
+					a["variableId"] = varID
+					if hasDot && strings.TrimSpace(fieldPath) != "" && strings.TrimSpace(strField(a, "field")) == "" {
+						a["field"] = strings.TrimSpace(fieldPath)
+					}
+					delete(a, "target")
+				}
+			}
+			if strings.TrimSpace(strField(a, "variableId")) == "" || strings.TrimSpace(strField(a, "value")) == "" {
+				return fmt.Errorf("%w: assign node %q assignment requires variableId and value", domain.ErrInvalidProject, n.Name)
+			}
+		}
+	}
+	return nil
 }
 
 // UpsertExposedService creates or replaces an exposed REST service element.

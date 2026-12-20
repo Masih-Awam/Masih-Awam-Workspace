@@ -180,7 +180,7 @@ export function stylePresetCss(rawPreset: string | undefined): string {
   if (!preset) return "";
   const entries = STYLE_SIGNATURE_RULES[preset];
   if (!entries || entries.length === 0) return "";
-  return entries.map(([selector, declarations]) => formatCssRule(selector, declarations)).join("\n");
+  return `@layer components {\n${entries.map(([selector, declarations]) => formatCssRule(selector, declarations)).join("\n")}\n}`;
 }
 
 function structuralRuleEntries(tokens: Partial<Pick<DesignTokensElement, StructuralKey | "stylePreset">> | undefined): Array<[string, string[]]> {

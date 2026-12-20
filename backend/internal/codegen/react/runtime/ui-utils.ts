@@ -17,7 +17,7 @@ const DEFAULT_CVA_CLASSES: Readonly<Record<string, string>> = {
   card: "flex flex-col gap-4 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm",
 };
 
-export function customShadcnClasses(slug: string, className: string): string {
+export function customUiClasses(slug: string, className: string): string {
   const def = DEFAULT_CVA_CLASSES[slug];
   return def && className.trim() === def ? "" : className;
 }
@@ -190,7 +190,7 @@ export const typographyVariants = cva("text-foreground", {
   },
 });
 
-export interface ShadcnRuntimeParams {
+export interface UiRuntimeParams {
   slug: string;
   props: Record<string, string>;
   className: string;

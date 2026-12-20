@@ -1,5 +1,4 @@
-import { createElement, type ComponentType, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from "react";
-import * as LucideIcons from "lucide-react";
+import { type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { assetPreviewUrl } from "@/adapters/assets-api";
 import { Button } from "@/components/ui/button";
@@ -7,7 +6,7 @@ import type { BlockElement, UiElement, Viewport, Widget } from "@/domain/model";
 import type { Scope } from "@/domain/expression";
 import { evaluate, resolveWidgetExpressionProps } from "@/domain/expression";
 import { WIDGET_DEFS, classesOf, componentOf, instanceHandler, instanceInput, propsOf } from "@/domain/widgets";
-import { isShown, listRows, previewScope, showValue, withItem } from "@/domain/preview";
+import { isShown, listRows, previewScope, resolveClickActionInputs, showValue, withItem } from "@/domain/preview";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
 import { tailwindTheme } from "@/lib/tailwind-theme";
@@ -15,43 +14,13 @@ import { renderShadcnWidget } from "./shadcn/shadcn-renderer";
 import { buttonVariants } from "./shadcn/shadcn-utils";
 import { StudioHeroView } from "./shadcn/hero-block";
 import { StudioBrandView, StudioPasswordGroupView, StudioUserMenuView } from "./shadcn/shell-blocks";
-import { attachDomPreviewAttrs, motionVarsStyle, navigateHref, withDomPreviewProps } from "./motion-vars";
-import { ImagePreviewNode, InlineTextEditor, SvgPreviewNode } from "./widget-media-nodes";
+import { attachDomPreviewAttrs, calculateDropPosition, motionVarsStyle, navigateHref, safeImage, toggleDocumentTheme, withDomPreviewProps } from "./motion-vars";
+import { VideoPreviewNode } from "./VideoPreviewNode";
+import { ImagePreviewNode, InlineTextEditor, LucideIconView, SvgPreviewNode, Value } from "./widget-media-nodes";
 import { WIDGET_MOVE_TYPE, isWidgetDrag } from "./use-widget-actions";
 
 /** A block inside a block inside a block, no deeper: a block that holds itself is a mistake flagged elsewhere, not a loop here. */
 const MAX_DEPTH = 6;
-
-function toggleDocumentTheme(): void {
-  const root = document.documentElement;
-  const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
-  root.setAttribute("data-theme", next);
-  try {
-    localStorage.setItem("theme", next);
-  } catch {
-    // Ignore storage errors in preview.
-  }
-}
-
-/** Only an address that is safe to put in an image: https, a data image, or one on this site. */
-const safeImage = (value: string): boolean => /^(https:\/\/|data:image\/|\/)/i.test(value.trim());
-
-type LucideComp = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
-const LUCIDE_REGISTRY = LucideIcons as unknown as Record<string, LucideComp | undefined>;
-
-function resolveLucideIcon(name: string | undefined): LucideComp {
-  const pascal = (name ?? "")
-    .trim()
-    .split(/[^a-zA-Z0-9]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join("");
-  return (pascal && LUCIDE_REGISTRY[pascal]) || LucideIcons.Circle;
-}
-
-function LucideIconView({ name, className, ...rest }: { name?: string; className?: string } & Record<string, unknown>) {
-  return createElement(resolveLucideIcon(name), { ...rest, className, "aria-hidden": true });
-}
 
 export interface RectBox {
   top: number;
@@ -93,25 +62,11 @@ export interface Context {
   place: (data: DataTransfer, parentId: string | null, index: number) => void;
   dropTarget: DropIndicator | null;
   setDropTarget: (target: DropIndicator | null) => void;
-  run: (actionId: string | undefined, blockHandlers?: Record<string, string>) => void;
+  run: (actionId: string | undefined, blockHandlers?: Record<string, string>, inputs?: Record<string, unknown>) => void;
   open: (elementId: string | undefined, inputs?: Record<string, unknown>) => void;
   changeInput: (variableExpr: string | undefined, value: string, inputType?: string) => void;
   notify?: (message: string) => void;
   blockHandlers?: Record<string, string>;
-}
-
-function calculateDropPosition(event: DragEvent, isContainer: boolean): DropPosition {
-  const target = event.currentTarget;
-  if (!(target instanceof HTMLElement)) return isContainer ? "inside" : "after";
-  const rect = target.getBoundingClientRect();
-  if (rect.height <= 0) return isContainer ? "inside" : "after";
-  const y = event.clientY - rect.top;
-  if (isContainer) {
-    if (y < rect.height * 0.25) return "before";
-    if (y > rect.height * 0.75) return "after";
-    return "inside";
-  }
-  return y < rect.height * 0.5 ? "before" : "after";
 }
 
 /**
@@ -172,11 +127,6 @@ function editAttrs(widget: Widget, parentId: string | null, index: number, ctx: 
       ctx.select(widget.id);
     },
   };
-}
-
-function Value({ expression, scope, className, style }: { expression: string; scope: Scope; className?: string; style?: CSSProperties }) {
-  const shown = showValue(expression, scope);
-  return <span className={cn(className, shown.failed && "text-destructive")} style={style}>{shown.text}</span>;
 }
 
 export function WidgetList({
@@ -284,7 +234,7 @@ export function Node({
         if (ctx.mode !== "preview") return;
         const actionId = p.onClick ?? p.onSubmit ?? p.onClose;
         const label = r.label || widget.name || "Button";
-        if (actionId) ctx.run(actionId, ctx.blockHandlers);
+        if (actionId) ctx.run(actionId, ctx.blockHandlers, resolveClickActionInputs(ctx.project.elements, p, actionId, scope));
         else if (p.screenId) ctx.open(p.screenId, {});
         else if (p.href) {
           if (!navigateHref(ctx.portalContainer?.ownerDocument ?? document, p.href)) {
@@ -375,7 +325,7 @@ export function Node({
       const isInteractive = p.interactive === "true" || Boolean(p.onClick || p.screenId || p.href);
       const triggerContainer = (doc: Document) => {
         const label = r.label || widget.name || "Card";
-        if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers);
+        if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers, resolveClickActionInputs(ctx.project.elements, p, p.onClick, scope));
         else if (p.screenId) ctx.open(p.screenId, {});
         else if (p.href) {
           if (!navigateHref(doc, p.href)) {
@@ -467,6 +417,29 @@ export function Node({
       const assetUrl = asset?.kind === "asset" ? assetPreviewUrl(ctx.project.id, asset) : "";
       const src = showValue(p.src ?? "", scope);
       return <ImagePreviewNode domEditProps={domEditProps} domId={p.domId || undefined} motion={p.motion} style={motionVarsStyle(p)} assetUrl={assetUrl} srcText={src.text} srcFailed={src.failed} safeSrc={assetUrl ? safeImage(assetUrl) : safeImage(src.text)} alt={r.alt ?? ""} className={fullCls} />;
+    }
+    case "video": {
+      const asset = p.asset ? ctx.project.elements.find((entry) => entry.kind === "asset" && entry.id === p.asset) : undefined;
+      const assetUrl = asset?.kind === "asset" ? assetPreviewUrl(ctx.project.id, asset) : "";
+      const src = showValue(p.src ?? "", scope);
+      const poster = showValue(p.poster ?? "", scope);
+      return (
+        <VideoPreviewNode
+          domEditProps={domEditProps}
+          domId={p.domId || undefined}
+          motion={p.motion}
+          style={motionVarsStyle(p)}
+          src={assetUrl || src.text}
+          poster={poster.text}
+          autoPlay={p.autoPlay === "true"}
+          muted={p.muted !== "false"}
+          loop={p.loop !== "false"}
+          controls={p.controls === "true"}
+          ariaLabel={r.ariaLabel}
+          isPreview={ctx.mode === "preview"}
+          className={fullCls}
+        />
+      );
     }
     case "svg":
       return <SvgPreviewNode domEditProps={domEditProps} domId={p.domId} motion={p.motion} style={motionVarsStyle(p)} markup={p.markup} ariaLabel={r.ariaLabel} className={fullCls} />;
@@ -569,7 +542,7 @@ export function Node({
               const titleEl = shell?.querySelector("[data-page-title]");
               if (titleEl && r.label) titleEl.textContent = r.label;
             }
-            if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers);
+            if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers, resolveClickActionInputs(ctx.project.elements, p, p.onClick, scope));
             else if (p.screenId) ctx.open(p.screenId, {});
             else if (p.href) {
               if (!navigateHref(event.currentTarget.ownerDocument, p.href)) {
@@ -685,6 +658,23 @@ export function Node({
               </option>
             ))}
           </select>
+        );
+      }
+      if (p.inputType === "checkbox") {
+        const checked = hasVar ? isShown(p.variable, scope, false) : false;
+        return (
+          <input
+            {...domEditProps}
+            data-slot="input"
+            type="checkbox"
+            disabled={ctx.mode !== "preview"}
+            tabIndex={ctx.mode === "preview" ? 0 : -1}
+            checked={checked}
+            onChange={(event) => {
+              if (ctx.mode === "preview") ctx.changeInput(p.variable, String(event.target.checked), "checkbox");
+            }}
+            className={cls}
+          />
         );
       }
       return (

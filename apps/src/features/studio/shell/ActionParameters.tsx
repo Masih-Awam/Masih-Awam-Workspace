@@ -11,7 +11,7 @@ import { isStructureAllowedIn, layerOf, typeLabel } from "@/domain/types";
 import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
-import { AddOwnedActionDropdownItem, AddOwnedActionMenuItem } from "./OwnedActions";
+import { AddOwnedActionDropdownItem, AddOwnedActionMenuItem } from "./OwnedActionMenuItems";
 import { parameterKindsFor } from "./parameter-kinds";
 
 function useAddParameter(project: Project, action: ParameterOwner) {

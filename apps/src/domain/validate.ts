@@ -6,10 +6,11 @@ import { addressProblem, authProblems, pathNames, protocolOf, protocolProblem, r
 import { routeParamProblems, routeParams, routesCollide } from "./route-path";
 import { lifecycleFor, screenRouteProblem } from "./ui";
 import { withDesignSystem } from "./design-system";
-import { widgetProblems } from "./widgets";
+import { walkWidgets, widgetProblems } from "./widgets";
 import { scheduleProblem } from "./timers";
 import {
   ELEMENT_LABELS,
+  isFlowElement,
   type Attribute,
   type EntityElement,
   type ModelElement,
@@ -17,6 +18,7 @@ import {
   type ExternalServiceElement,
   type ServiceOperation,
   isVariableKind,
+  type BlockElement,
   type ScreenElement,
   type VariableElement } from "./model";
 import type { Project } from "./project";
@@ -228,6 +230,9 @@ const recordRule: Rule = (element) => {
   return issues;
 };
 
+const TRANSIENT_CLIENT_VAR_RE =
+  /(modal|dialog|drawer|menu|open|active|selected|tab|slide|step|form|input|draft|submitted|loading|error|contact|catalog)/i;
+
 const variableRule: Rule = (element, context) => {
   if (!isVariableKind(element.kind)) return [];
   const label = `${ELEMENT_LABELS[element.kind]} "${element.name}"`;
@@ -237,10 +242,21 @@ const variableRule: Rule = (element, context) => {
     Array.isArray(raw.attributes) && raw.attributes.length > 0
       ? [error(element.id, "inline-schema", `${label} cannot define inline structure fields. Define fields in a Data Structure under Structures instead.`)]
       : [];
+  const transientIssue =
+    element.kind === "clientVariable" && TRANSIENT_CLIENT_VAR_RE.test(element.name)
+      ? [
+          warning(
+            element.id,
+            "outsystems:transient-client-var",
+            `Client Variable "${element.name}" looks like transient UI/form state persisted in localStorage. Move it to a Screen/Block Local Variable unless it must persist globally across sessions.`,
+          ),
+        ]
+      : [];
   // Server, Client, and Session Variables support primitives (like Environments) or Data structures/lists.
   const problem = element.kind === "siteProperty" ? null : typeProblem(variable, "data", context, "field");
   return [
     ...inlineSchemaIssue,
+    ...transientIssue,
     ...identifierIssue(element, "target", label, variable, context),
     ...(problem ? [error(element.id, "type", `${label} ${problem}`)] : []),
     ...valueIssue(variable, label),
@@ -406,6 +422,91 @@ const uiRule: Rule = (element, context) => {
   for (const problem of widgetProblems(element, context.elements)) {
     issues.push({ ...error(element.id, `widget:${problem.widgetId}:${problem.key}`, problem.message), nodeId: problem.widgetId });
   }
+  const actionInputs = new Map(
+    context.elements
+      .filter((entry) => entry.kind === "clientAction" || entry.kind === "serverAction")
+      .map((entry) => [entry.id, entry as { id: string; name: string; inputs: readonly { id: string; name: string }[] }]),
+  );
+  const domIds = new Set<string>();
+  for (const el of context.elements) {
+    if (el.kind !== "screen" && el.kind !== "block") continue;
+    for (const { widget: w } of walkWidgets(el.widgets)) {
+      const domId = String(w.props.domId ?? "").trim();
+      if (domId) domIds.add(domId);
+    }
+  }
+  const kindLabel = element.kind === "screen" ? "Screen" : "Block";
+  const ownedActionsCount = context.elements.filter(
+    (entry) => entry.kind === "clientAction" && entry.ownerId === element.id,
+  ).length;
+  let isInteractive = false;
+  for (const { widget: w } of walkWidgets(element.widgets)) {
+    const onClick = String(w.props.onClick ?? "").trim();
+    const onSubmit = String(w.props.onSubmit ?? "").trim();
+    if (w.type === "input" || onClick !== "" || onSubmit !== "") {
+      isInteractive = true;
+    }
+    for (const eventProp of ["onClick", "onSubmit"] as const) {
+      const targetActionId = String(w.props[eventProp] ?? "").trim();
+      if (!targetActionId) continue;
+      const targetAct = actionInputs.get(targetActionId);
+      if (targetAct && context.clientActions.has(targetActionId) && !context.clientActions.get(targetActionId)) {
+        issues.push({
+          ...warning(
+            element.id,
+            `widget:${w.id}:${eventProp}:shared-action-direct`,
+            `Widget "${w.name}" ${eventProp} calls shared Client Action "${targetAct.name}" directly. Bind UI events to a ${kindLabel} Action (ownerId) that delegates to "${targetAct.name}" so parameters and handlers are tracked under ${element.name}.`,
+          ),
+          nodeId: w.id,
+        });
+      }
+    }
+    if (onClick) {
+      const act = actionInputs.get(onClick);
+      if (act && act.inputs.length > 0) {
+        const missing = act.inputs.filter((inp) => !String(w.props[`in:${inp.id}`] ?? w.props[`in:${inp.name}`] ?? "").trim());
+        if (missing.length > 0) {
+          issues.push({
+            ...warning(
+              element.id,
+              `widget:${w.id}:onclick-parameterized-action`,
+              `Widget "${w.name}" onClick calls "${act.name}" which expects ${act.inputs.length} input(s) (${missing.map((m) => `in:${m.name}`).join(", ")} missing).`,
+            ),
+            nodeId: w.id,
+          });
+        }
+      }
+    }
+    const href = String(w.props.href ?? "").trim();
+    if (href.startsWith("#") && href.length > 1 && !domIds.has(href.slice(1))) {
+      issues.push({
+        ...warning(
+          element.id,
+          `widget:${w.id}:anchor-missing-dom-id`,
+          `Widget "${w.name}" links to "${href}", but no widget declares props.domId = "${href.slice(1)}".`,
+        ),
+        nodeId: w.id,
+      });
+    }
+  }
+  if (isInteractive && element.inputs.length === 0 && element.locals.length === 0) {
+    issues.push(
+      warning(
+        element.id,
+        "outsystems:ui-no-parameters",
+        `${kindLabel} "${element.name}" has interactive widgets but declares no Input Parameters or Local Variables ("No parameters."). Declare ${kindLabel} Local Variables or Input Parameters so UI state is explicit and tracked.`,
+      ),
+    );
+  }
+  if (isInteractive && ownedActionsCount === 0) {
+    issues.push(
+      warning(
+        element.id,
+        "outsystems:empty-ui-scope",
+        `${kindLabel} "${element.name}" has interactive widgets but no ${kindLabel} Actions. Bind widget events to owned ${kindLabel} Actions (ownerId) so handlers are tracked under ${element.name}.`,
+      ),
+    );
+  }
   return issues;
 };
 
@@ -438,6 +539,52 @@ const testSuiteRule: Rule = (element, context) => {
       );
     }
   }
+
+  for (const tc of element.cases) {
+    const hasMeaningfulAssertion = tc.assertions.some((a) => a.kind !== "succeeded" || a.expected === "false");
+    const hasExpectStep =
+      element.layer === "interface" &&
+      (tc.steps ?? []).some((s) => s.action === "expectText" || s.action === "expectVisible" || s.action === "expectUrl");
+    if (!hasMeaningfulAssertion && !hasExpectStep) {
+      issues.push(
+        warning(
+          element.id,
+          "test-no-meaningful-assertion",
+          `${element.name} / "${tc.name}": no meaningful assertion (assertion-free or succeeded=true-only). Add variableField, outputField, feedbackContains, errorContains, or expectText/expectUrl.`,
+        ),
+      );
+    }
+  }
+
+  if (isFlowElement(target)) {
+    const branchCount = target.nodes.filter(
+      (n) => n.type === "if" || n.type === "switch" || n.type === "forEach" || n.type === "checkRole",
+    ).length;
+    if (branchCount > 0 && element.cases.length < branchCount + 1) {
+      issues.push(
+        warning(
+          element.id,
+          "test-insufficient-branch-cases",
+          `${element.name}: "${target.name}" has ${branchCount} branch node(s) but only ${element.cases.length} case(s) (need >= ${branchCount + 1} AAA cases).`,
+        ),
+      );
+    }
+    if ((branchCount > 0 || target.inputs.length > 0) && element.cases.length >= 2) {
+      const signatures = new Set(
+        element.cases.map((tc) => JSON.stringify({ inputs: tc.inputs ?? {}, initialState: tc.initialState ?? {} })),
+      );
+      if (signatures.size <= 1) {
+        issues.push(
+          warning(
+            element.id,
+            "test-duplicate-variation",
+            `${element.name}: all ${element.cases.length} cases share identical inputs and initialState; vary inputs/initialState to cover branches and edge cases.`,
+          ),
+        );
+      }
+    }
+  }
+
   return issues;
 };
 
@@ -454,12 +601,44 @@ const assetRule: Rule = (element) => {
   return [];
 };
 
+const clientActionParameterRule: Rule = (element, context) => {
+  if (element.kind !== "clientAction") return [];
+  if (element.inputs.length > 0 || element.outputs.length > 0 || element.locals.length > 0) return [];
+  const owner = element.ownerId
+    ? context.elements.find((entry): entry is ScreenElement | BlockElement => (entry.kind === "screen" || entry.kind === "block") && entry.id === element.ownerId)
+    : undefined;
+  const ownerParamIds = new Set([...(owner?.inputs ?? []), ...(owner?.locals ?? [])].map((p) => p.id));
+  const mutatesNonOwnerState = element.nodes.some(
+    (node) =>
+      node.type === "assign" &&
+      (node.assignments ?? []).some((a) => Boolean(a.variableId) && !ownerParamIds.has(a.variableId)),
+  );
+  const sharedStatefulOrBranching =
+    !element.ownerId &&
+    element.nodes.some((node) =>
+      node.type === "assign" ||
+      node.type === "if" ||
+      node.type === "switch" ||
+      node.type === "forEach" ||
+      node.type === "callServiceOperation",
+    );
+  if (!mutatesNonOwnerState && !sharedStatefulOrBranching) return [];
+  return [
+    warning(
+      element.id,
+      "outsystems:action-no-parameters",
+      `Client Action "${element.name}" bypasses parameters ("No parameters.") while mutating state or branching. Declare explicit Input, Output, or Local parameters so data flow is tracked.`,
+    ),
+  ];
+};
+
 const RULES: readonly Rule[] = [
   attributeRule,
   structureRule,
   recordRule,
   variableRule,
   flowRule,
+  clientActionParameterRule,
   uiRule,
   assetRule,
   timerRule,

@@ -17,14 +17,14 @@ type upsertTestSuiteInput struct {
 	Layer           string                 `json:"layer" jsonschema:"Target layer: interface, logic, handlers, or repository"`
 	TargetID        string                 `json:"targetId" jsonschema:"Element ID of the screen, clientAction, serverAction, or repositoryAction under test"`
 	OperationID     string                 `json:"operationId,omitempty" jsonschema:"Optional operation ID for exposed services"`
-	Cases           []studio.TestCaseInput `json:"cases" jsonschema:"One or more test cases with inputs and assertions"`
+	Cases           []studio.TestCaseInput `json:"cases" jsonschema:"One or more AAA test cases. For logic/handlers/repository: provide inputs and/or initialState (Arrange) + meaningful assertions (variableField, feedbackContains, outputField, errorContains, succeeded=false). For interface: provide steps (expectText, expectVisible, expectUrl, click, fill). Assertion-free or succeeded=true-only tests are rejected by TrueChange."`
 }
 
 func registerTestTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "tests_upsert_suite",
 		Title:       "Create or Update Unit Test Suite",
-		Description: "Create or update a Studio unit/integration testSuite targeting a screen, clientAction, serverAction, or repositoryAction. Use this to achieve 100% passing unit tests and >90% measured test coverage before 1-Click Publish.",
+		Description: "Create or update a Studio unit/integration testSuite targeting a screen, clientAction, serverAction, or repositoryAction. Follow AAA (Arrange via inputs/initialState, Act, Assert via variableField/feedbackContains/outputField/errorContains or interface steps). Assertion-free and succeeded=true-only tautology tests fail the >90% branch & assertion coverage gate.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in upsertTestSuiteInput) (*mcp.CallToolResult, mutationOutput, error) {
 		return mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
 			_, err := studio.UpsertTestSuite(doc, studio.UpsertTestSuiteInput{

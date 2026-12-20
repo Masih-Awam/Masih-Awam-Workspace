@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, Copy, Lock, PanelRightClose, Plus, ShieldCheck } from "lucide-react";
+import { Braces, Check, Copy, Database, Globe, KeyRound, Lock, PanelRightClose, Plus, Server, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -79,6 +79,17 @@ export function DataInspector({
     setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 1500);
   };
 
+  const headerKind = selectedVariable?.kind ?? activeKind;
+  const HeaderIcon = selectedStructure
+    ? Braces
+    : headerKind === "siteProperty"
+      ? KeyRound
+      : headerKind === "sessionVariable"
+        ? Globe
+        : headerKind === "serverVariable"
+          ? Server
+          : Database;
+
   return (
     <aside aria-label="Data Inspector" className="flex h-full min-h-0 w-full min-w-0 flex-col bg-card">
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
@@ -97,10 +108,11 @@ export function DataInspector({
         )}
       </div>
 
-      {/* Emerald Selector Pill Header */}
-      <div className="grid gap-2 border-b border-border px-4 py-3">
-        <div className="flex items-center justify-between rounded-md border border-input bg-secondary/60 px-2.5 py-1.5">
-          <span className="inline-flex max-w-[calc(100%-24px)] items-center truncate rounded bg-ring px-2 py-0.5 text-xs font-semibold text-white dark:text-[#020202]">
+      {/* Selected Element Header */}
+      <div className="grid gap-1 border-b border-border px-4 py-3">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <HeaderIcon className="size-3.5 shrink-0 text-ring" aria-hidden="true" />
+          <span className="truncate text-xs font-semibold text-foreground">
             {selectedStructure
               ? selectedStructure.name
               : selectedVariable
@@ -108,7 +120,7 @@ export function DataInspector({
                 : VARIABLE_TITLES[activeKind]}
           </span>
         </div>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="truncate text-[11px] text-muted-foreground">
           {selectedStructure
             ? "Data Structure (Schema Only)"
             : selectedVariable

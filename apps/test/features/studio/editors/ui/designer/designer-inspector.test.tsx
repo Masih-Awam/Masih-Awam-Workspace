@@ -76,8 +76,9 @@ describe("Interface Designer Inspector components", () => {
     project.elements.push(screenEl);
 
     render(<DesignerStyleInspector project={project} owner={screenEl} widget={widget} />);
-    expect(screen.getByText("H1 - heading")).toBeTruthy();
-    expect(screen.getByText("1 item on the page")).toBeTruthy();
+    expect(screen.getAllByText("H1 - heading").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("navigation", { name: "Element hierarchy" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Home" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Overflow Hidden" })).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Width" })).toBeTruthy();
   });
@@ -145,34 +146,18 @@ describe("Interface Designer Inspector components", () => {
     expect(screen.getByText("No matching elements.")).toBeTruthy();
   });
 
-  it("links opposite sides and all sides in SpacingBoxModel", () => {
+  it("resets spacing overrides in SpacingBoxModel", () => {
     const onChange = vi.fn();
     const style: BlockStyle = {
       padding: { desktop: { top: "8px", right: "8px", bottom: "8px", left: "8px" } },
     };
     render(<SpacingBoxModel style={style} defaultStyle={{}} viewport="desktop" onChange={onChange} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Link opposite sides" }));
-    fireEvent.click(screen.getByRole("button", { name: "padding left" }));
-    const leftInput = screen.getByRole("textbox", { name: "padding left" });
-    fireEvent.change(leftInput, { target: { value: "24" } });
-    fireEvent.keyDown(leftInput, { key: "Enter" });
-
-    expect(onChange).toHaveBeenLastCalledWith(
+    fireEvent.click(screen.getByRole("button", { name: "Reset spacing" }));
+    expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
-        padding: { desktop: { top: "8px", right: "24px", bottom: "8px", left: "24px" } },
-      }),
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Link all sides" }));
-    fireEvent.click(screen.getByRole("button", { name: "margin top" }));
-    const marginTopInput = screen.getByRole("textbox", { name: "margin top" });
-    fireEvent.change(marginTopInput, { target: { value: "16" } });
-    fireEvent.keyDown(marginTopInput, { key: "Enter" });
-
-    expect(onChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        margin: { desktop: { top: "16px", right: "16px", bottom: "16px", left: "16px" } },
+        margin: undefined,
+        padding: undefined,
       }),
     );
   });

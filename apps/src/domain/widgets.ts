@@ -138,6 +138,27 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     legacyClasses: () => "max-h-full max-w-full",
     styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "borderColor", "borderWidth", "borderStyle", "borderRadius", "objectFit", "aspectRatio"],
   },
+  video: {
+    type: "video",
+    label: "Video",
+    group: "Content",
+    container: false,
+    fields: [
+      { key: "asset", label: "Asset", kind: "asset" },
+      { key: "src", label: "Source", kind: "expression", placeholder: '"https://…" or a variable' },
+      { key: "poster", label: "Poster URL", kind: "expression", placeholder: '"https://…/poster.webp"' },
+      { key: "autoPlay", label: "Autoplay", kind: "choice", options: [{ id: "false", label: "No" }, { id: "true", label: "Yes" }] },
+      { key: "muted", label: "Muted", kind: "choice", options: [{ id: "true", label: "Yes" }, { id: "false", label: "No" }] },
+      { key: "loop", label: "Loop", kind: "choice", options: [{ id: "true", label: "Yes" }, { id: "false", label: "No" }] },
+      { key: "controls", label: "Controls", kind: "choice", options: [{ id: "false", label: "No" }, { id: "true", label: "Yes" }] },
+      { key: "ariaLabel", label: "Aria label", kind: "expression" },
+      VISIBLE,
+    ],
+    defaults: { autoPlay: "true", muted: "true", loop: "true", controls: "false" },
+    classes: "w-full h-full object-cover",
+    legacyClasses: () => "w-full h-full object-cover",
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "borderColor", "borderWidth", "borderStyle", "borderRadius", "objectFit", "aspectRatio"],
+  },
   icon: {
     type: "icon",
     label: "Icon",
@@ -588,7 +609,8 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
       const value = String(widget.props[field.key] ?? "").trim();
       if (field.kind === "expression" && value) {
         validatedKeys.add(field.key);
-        const bad = expressionProblem(value);
+        const bareUrl = (widget.type === "image" || widget.type === "video") && (field.key === "src" || field.key === "poster") && /^(https?:\/\/|data:|\/|assets\/)/i.test(value);
+        const bad = bareUrl ? null : expressionProblem(value);
         if (bad) report(widget, field.key, `${field.label} does not read right. ${bad}`);
       }
     }
@@ -629,7 +651,8 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
       case "expression":
         need("value", "a value");
         break;
-      case "image": {
+      case "image":
+      case "video": {
         const assetId = String(widget.props.asset ?? "").trim();
         const hasAsset = assetId !== "" && elements.some((e) => e.kind === "asset" && e.id === assetId);
         if (assetId !== "" && !hasAsset) {

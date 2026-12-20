@@ -377,14 +377,15 @@ type IRPlaywrightStep struct {
 }
 
 type IRTestCase struct {
-	ID         string
-	Name       string
-	TargetID   string
-	RoleID     string
-	Inputs     map[string]any
-	AuthInputs map[string]any
-	Stubs      []IRTestActionStub
-	DbStub     *IRTestDbStub
-	Steps      []IRPlaywrightStep
-	Assertions []IRTestAssertion
+	ID           string
+	Name         string
+	TargetID     string
+	RoleID       string
+	Inputs       map[string]any
+	InitialState map[string]any
+	AuthInputs   map[string]any
+	Stubs        []IRTestActionStub
+	DbStub       *IRTestDbStub
+	Steps        []IRPlaywrightStep
+	Assertions   []IRTestAssertion
 }

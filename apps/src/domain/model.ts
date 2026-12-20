@@ -303,6 +303,7 @@ export type WidgetType =
   | "list"
   | "if"
   | "image"
+  | "video"
   | "svg"
   | "icon"
   | "dialog"
@@ -641,6 +642,8 @@ export type AssertionKind =
   | "headerContains"
   | "bodyField"
   | "outputField"
+  | "variableField"
+  | "feedbackContains"
   | "succeeded"
   | "errorContains"
   | "nodeExecuted"
@@ -696,6 +699,7 @@ export interface TestCase {
   name: string;
   roleId?: string;
   inputs: Record<string, unknown>;
+  initialState?: Record<string, unknown>;
   authInputs?: Record<string, unknown>;
   stubs?: TestActionStub[];
   dbStub?: TestDbStub;

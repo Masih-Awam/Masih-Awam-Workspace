@@ -57,10 +57,21 @@ export function StudioPublishChip({
         <Button
           size="xs"
           onClick={onPublish}
+          title={`${publishState.errorCount} error(s)${publishState.warningCount ? `, ${publishState.warningCount} warning(s)` : ""} in TrueChange`}
           className="h-7 rounded-full bg-destructive px-3 font-medium text-white hover:bg-destructive/90"
         >
           <CircleAlert className="size-3" />
-          <span>Publish ({publishState.errorCount})</span>
+          <span>Publish ({publishState.errorCount + (publishState.warningCount ?? 0)})</span>
+        </Button>
+      ) : publishState.status === "changes" && (publishState.warningCount ?? 0) > 0 ? (
+        <Button
+          size="xs"
+          onClick={onPublish}
+          title={`${publishState.warningCount} warning(s) in TrueChange`}
+          className="h-7 rounded-full bg-amber-500 px-3 font-medium text-black hover:bg-amber-500/90"
+        >
+          <CircleAlert className="size-3" />
+          <span>Publish ({publishState.warningCount})</span>
         </Button>
       ) : (
         <Button

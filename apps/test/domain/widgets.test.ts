@@ -156,7 +156,7 @@ describe("UI Components", () => {
     const second = createElement("uiComponent", [text], "text");
     expect(second.name).toBe("Text2");
     // Only the widgets that have a look of their own can be one.
-    expect(foldersFor("interface", "design").find((folder) => folder.kind === "uiComponent")?.variants?.map((variant) => variant.id)).toEqual(["container", "folder", "form", "dialog", "text", "expression", "image", "icon", "svg", "button", "link", "input", "list", "if"]);
+    expect(foldersFor("interface", "design").find((folder) => folder.kind === "uiComponent")?.variants?.map((variant) => variant.id)).toEqual(["container", "folder", "form", "dialog", "text", "expression", "image", "video", "icon", "svg", "button", "link", "input", "list", "if"]);
     // Frontend and full-stack projects include built-in UI Components; backend does not.
     for (const kind of ["frontend", "fullstack"] as const) expect(foldersFor("interface", kind).some((folder) => folder.kind === "uiComponent")).toBe(true);
     expect(foldersFor("interface", "backend").some((folder) => folder.kind === "uiComponent")).toBe(false);

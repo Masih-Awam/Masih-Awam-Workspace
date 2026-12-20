@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { PanelResizeHandle } from "../frontend/PanelResizeHandle";
+import { clampPanelWidth } from "../frontend/use-resizable-panels";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -93,6 +95,22 @@ interface Props {
   onMigrateDb?: () => void;
 }
 
+const PUBLISH_SIDEBAR_STORAGE_KEY = "mawam.publish.sidebarWidth";
+const DEFAULT_SIDEBAR_WIDTH = 260;
+const MIN_SIDEBAR_WIDTH = 180;
+const MAX_SIDEBAR_WIDTH = 520;
+
+function readInitialSidebarWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(PUBLISH_SIDEBAR_STORAGE_KEY);
+    if (!raw) return DEFAULT_SIDEBAR_WIDTH;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? clampPanelWidth(parsed, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH) : DEFAULT_SIDEBAR_WIDTH;
+  } catch {
+    return DEFAULT_SIDEBAR_WIDTH;
+  }
+}
+
 export function CodegenPublishPanel({
   project,
   publishLog,
@@ -113,6 +131,19 @@ export function CodegenPublishPanel({
   const [runtimeBusy, setRuntimeBusy] = useState(false);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [showLogs, setShowLogs] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(readInitialSidebarWidth);
+  const commitSidebarWidth = useCallback((finalWidth: number) => {
+    const clamped = clampPanelWidth(finalWidth, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
+    setSidebarWidth(clamped);
+    try {
+      window.localStorage.setItem(PUBLISH_SIDEBAR_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage quota / private mode failures.
+    }
+  }, []);
+  const resetSidebarWidth = useCallback(() => {
+    commitSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+  }, [commitSidebarWidth]);
 
   const isRunning = running || Boolean(externalPublish?.running);
 
@@ -363,8 +394,8 @@ export function CodegenPublishPanel({
     });
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex h-full min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         {isRunning && (
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" /> Generating &amp; Verifying...
@@ -493,8 +524,11 @@ export function CodegenPublishPanel({
       )}
 
       {artifact && (
-        <div className="grid min-h-0 flex-1 gap-2 md:grid-cols-[260px_1fr]">
-          <div className="flex min-h-0 flex-col gap-2 overflow-y-auto rounded-md border border-border p-2">
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden md:flex-row md:gap-0">
+          <div
+            style={{ "--publish-sidebar-w": `${sidebarWidth}px` } as CSSProperties}
+            className="flex max-h-48 w-full min-h-0 shrink-0 flex-col gap-2 overflow-y-auto rounded-md border border-border p-2 md:h-full md:max-h-none md:w-[var(--publish-sidebar-w)]"
+          >
             <div className="grid gap-1">
               {artifact.steps.map((step) => (
                 <div key={step.name} className="rounded border border-border/70 bg-muted/30 px-2 py-1 text-[11px]">
@@ -531,12 +565,25 @@ export function CodegenPublishPanel({
             </div>
           </div>
 
-          <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-muted/20">
+          <div className="hidden md:flex">
+            <PanelResizeHandle
+              side="left"
+              label="Resize Generated Files sidebar"
+              width={sidebarWidth}
+              min={MIN_SIDEBAR_WIDTH}
+              max={MAX_SIDEBAR_WIDTH}
+              onResize={setSidebarWidth}
+              onCommit={commitSidebarWidth}
+              onReset={resetSidebarWidth}
+            />
+          </div>
+
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-border bg-muted/20">
             {activeFile ? (
               <>
-                <div className="flex items-center justify-between border-b border-border bg-muted/40 px-3 py-1 font-mono text-[11px] text-muted-foreground">
-                  <span>{activeFile.path}</span>
-                  <span>{activeFile.content.split("\n").length} lines</span>
+                <div className="flex shrink-0 items-center justify-between border-b border-border bg-muted/40 px-3 py-1 font-mono text-[11px] text-muted-foreground">
+                  <span className="min-w-0 truncate">{activeFile.path}</span>
+                  <span className="shrink-0 pl-2">{activeFile.content.split("\n").length} lines</span>
                 </div>
                 <pre className="min-h-0 flex-1 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-foreground">
                   {activeFile.content}

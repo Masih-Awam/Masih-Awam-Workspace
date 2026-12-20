@@ -118,6 +118,7 @@ func structuralCSS(tokens *ir.IRDesignTokens) string {
 		rule(`[data-slot="input"]:not(textarea), [data-slot="button"]:not(:has(> svg:only-child))`, "height: calc(2.25rem * var(--ds-density));")
 		rule(`[data-slot="table"] :is(th, td)`, "padding-block: calc(0.5rem * var(--ds-density));")
 	}
+	presetStart := len(rules)
 	switch stylePresetOf(tokens) {
 	case "fluent":
 		rule(`[data-style="fluent"] :is([data-slot="button"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="tabs-trigger"], [data-slot="checkbox"], [data-slot="switch"], [data-slot="radio-item"])`, "transition-duration: 150ms;", "transition-timing-function: cubic-bezier(0.33, 0, 0.67, 1);")
@@ -174,6 +175,10 @@ func structuralCSS(tokens *ir.IRDesignTokens) string {
 		rule(`[data-style="brutalist"] [data-slot="button"]:is([data-variant="ghost"], [data-variant="link"]):hover`, "transform: none;", "box-shadow: none;")
 		rule(`[data-style="brutalist"] [data-slot="button"]:active`, "transform: translate(2px, 2px);", "box-shadow: none;")
 		rule(`[data-style="brutalist"] :is([data-slot="button"], [data-slot="input"], [data-slot="select-trigger"], [data-slot="checkbox"], [data-slot="radio-item"]):focus-visible`, "outline: 3px solid var(--primary);", "outline-offset: 2px;", "box-shadow: none;")
+	}
+	if len(rules) > presetStart {
+		presetBlock := "@layer components {\n" + strings.Join(rules[presetStart:], "\n") + "\n}"
+		rules = append(rules[:presetStart], presetBlock)
 	}
 	if len(rules) == 0 {
 		return ""

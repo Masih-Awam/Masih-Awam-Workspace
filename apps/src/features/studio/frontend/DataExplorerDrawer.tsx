@@ -16,22 +16,6 @@ const DATA_GROUPS: readonly {
   { kind: "sessionVariable", label: "Session Variables", hint: "sessionStorage", icon: Globe },
 ];
 
-function variableCountTag(v: VariableElement): string {
-  if (v.dataType !== "structure" && v.dataType !== "list") {
-    return v.dataType;
-  }
-  const trimmed = v.value.trim();
-  if (!trimmed) return "—";
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (Array.isArray(parsed)) return `${parsed.length}r`;
-    if (typeof parsed === "object" && parsed !== null) return `${Object.keys(parsed).length}k`;
-  } catch {
-    return "!";
-  }
-  return "";
-}
-
 /**
  * Supabase Studio-inspired left explorer for Frontend → Data, listing variable categories
  * with live counts, nested variable items for master-detail navigation, and connected backends.
@@ -219,7 +203,6 @@ export function DataExplorerDrawer({
                       {items.map((item) => {
                         const isSelected = active && selectedVarId === item.id;
                         const VarIcon = item.dataType === "list" ? Table2 : item.dataType === "structure" ? Database : KeyRound;
-                        const tag = variableCountTag(item);
                         return (
                           <li key={item.id}>
                             <button
@@ -238,11 +221,6 @@ export function DataExplorerDrawer({
                                 aria-hidden="true"
                               />
                               <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{item.name}</span>
-                              {tag && (
-                                <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
-                                  {tag}
-                                </span>
-                              )}
                             </button>
                           </li>
                         );

@@ -125,16 +125,16 @@ func TestOneClickPublishIncludesStylePresetCSSAndGoogleFont(t *testing.T) {
 			t.Fatalf("1-click publish src/index.css missing %q", want)
 		}
 	}
-	forms := out["src/shared/runtime/shadcn-forms.tsx"]
-	display := out["src/shared/runtime/shadcn-display.tsx"]
+	forms := out["src/shared/runtime/ui-forms.tsx"]
+	display := out["src/shared/runtime/ui-display.tsx"]
 	for _, want := range []string{`data-slot="button"`, `data-variant={variant}`, `data-slot="input-group"`} {
 		if !strings.Contains(forms, want) {
-			t.Fatalf("1-click publish runtime shadcn-forms.tsx missing %q", want)
+			t.Fatalf("1-click publish runtime ui-forms.tsx missing %q", want)
 		}
 	}
 	for _, want := range []string{`data-slot="card"`, `data-slot="popover"`, `data-slot="dialog"`} {
 		if !strings.Contains(display, want) {
-			t.Fatalf("1-click publish runtime shadcn-display.tsx missing %q", want)
+			t.Fatalf("1-click publish runtime ui-display.tsx missing %q", want)
 		}
 	}
 }

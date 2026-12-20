@@ -92,7 +92,8 @@ func TestValidateProject(t *testing.T) {
 				{"id":"dt","kind":"designTokens","name":"Tokens","stylePreset":"linear","colors":{"primary":"#5E6AD2"},"darkColors":{"background":"#08090A"}},
 				{"id":"scr-home","kind":"screen","name":"Home","route":"/","access":"anyone","widgets":[
 					{"id":"lnk-docs","type":"link","name":"DocsLink","props":{"label":"\"Docs\"","href":"#docs"}},
-					{"id":"lnk-mock","type":"link","name":"MockLink","props":{"label":"\"Security\"","href":"#"}}
+					{"id":"lnk-mock","type":"link","name":"MockLink","props":{"label":"\"Security\"","href":"#"}},
+					{"id":"sec-docs","type":"container","name":"DocsSection","props":{"domId":"docs"}}
 				]}
 			]
 		}`,

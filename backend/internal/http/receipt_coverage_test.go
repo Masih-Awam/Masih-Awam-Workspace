@@ -115,6 +115,37 @@ func TestBuildCoverageVerifyStep(t *testing.T) {
 	if !stepHigh.OK || stepHigh.Warning || pctHigh != 100 || warnHigh != "" {
 		t.Fatalf("expected clean step at 100%% coverage, got step=%+v pct=%.1f warn=%q", stepHigh, pctHigh, warnHigh)
 	}
+
+	// 100% targets but 50% branches (1/2) -> Warning: true, pct == 50.0 (never 100%!)
+	partialBranchRes := toolchain.VerifyResult{
+		Cases: passRes.Cases,
+		Coverage: &toolchain.FlowCoverageRun{
+			Nodes:      map[string][]string{"act-save": {"n-start", "n-if", "n-ok", "n-err"}},
+			Edges:      map[string][]string{"act-save": {"n-if:true"}},
+			Assertions: 2,
+		},
+	}
+	stepBranch, pctBranch, warnBranch := buildCoverageVerifyStep(proj, partialBranchRes)
+	if !stepBranch.Warning || pctBranch != 50.0 || warnBranch == "" {
+		t.Fatalf("expected warning at 50%% branch coverage, got step=%+v pct=%.1f warn=%q", stepBranch, pctBranch, warnBranch)
+	}
+
+	// 100% targets/nodes/branches but 0 meaningful assertions (tautology succeeded=true only) -> Warning: true!
+	projWithCases := proj
+	projWithCases.TestSuites[0].Cases = []ir.IRTestCase{{ID: "c1", Name: "Home"}}
+	projWithCases.TestSuites[1].Cases = []ir.IRTestCase{{ID: "c2", Name: "Save"}}
+	tautologyRes := toolchain.VerifyResult{
+		Cases: passRes.Cases,
+		Coverage: &toolchain.FlowCoverageRun{
+			Nodes:      map[string][]string{"act-save": {"n-start", "n-if", "n-ok", "n-err"}},
+			Edges:      map[string][]string{"act-save": {"n-if:true", "n-if:false"}},
+			Assertions: 0,
+		},
+	}
+	stepTaut, _, warnTaut := buildCoverageVerifyStep(projWithCases, tautologyRes)
+	if !stepTaut.Warning || !strings.Contains(warnTaut, "meaningful assertions") {
+		t.Fatalf("expected warning on 0 meaningful assertions, got step=%+v warn=%q", stepTaut, warnTaut)
+	}
 }
 
 func TestBuildServerVerifiedReceiptSanitizesDiagnostics(t *testing.T) {

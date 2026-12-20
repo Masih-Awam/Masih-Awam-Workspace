@@ -180,40 +180,9 @@ export function BottomPanel({
         </div>
       </div>
 
-      {open && (
-        <ScrollArea className="min-h-0 flex-1">
-          <div className="p-2 text-sm">
-          {bottomTab === "truechange" &&
-            (issues.length === 0 ? (
-              <p className="flex items-center gap-2 p-1 text-muted-foreground">
-                <CircleCheck className="size-4 text-success" /> No errors or warnings.
-              </p>
-            ) : (
-              <ul>
-                {issues.map((issue) => (
-                  <li key={issue.id}>
-                    <button
-                      type="button"
-                      onClick={() => goTo(issue)}
-                      className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-                    >
-                      {issue.severity === "error" ? (
-                        <CircleAlert className="size-4 shrink-0 text-destructive" />
-                      ) : (
-                        <TriangleAlert className="size-4 shrink-0 text-warning" />
-                      )}
-                      {issue.message}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ))}
-
-          {bottomTab === "debugger" && <DebuggerPanel project={project} showRun={embedded} />}
-
-          {bottomTab === "tests" && <TestResultsPanel project={project} onGenerateCode={onGenerateCode} />}
-
-          {bottomTab === "publish" && (
+      {open &&
+        (bottomTab === "publish" ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2 text-sm">
             <CodegenPublishPanel
               project={project}
               publishLog={publishLog}
@@ -222,12 +191,44 @@ export function BottomPanel({
               onRetryAppPublish={onRetryAppPublish}
               onMigrateDb={onMigrateDb}
             />
-          )}
-
-          {bottomTab === "migrations" && project.database && <MigrationsPanel project={project} />}
           </div>
-        </ScrollArea>
-      )}
+        ) : (
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="p-2 text-sm">
+              {bottomTab === "truechange" &&
+                (issues.length === 0 ? (
+                  <p className="flex items-center gap-2 p-1 text-muted-foreground">
+                    <CircleCheck className="size-4 text-success" /> No errors or warnings.
+                  </p>
+                ) : (
+                  <ul>
+                    {issues.map((issue) => (
+                      <li key={issue.id}>
+                        <button
+                          type="button"
+                          onClick={() => goTo(issue)}
+                          className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                        >
+                          {issue.severity === "error" ? (
+                            <CircleAlert className="size-4 shrink-0 text-destructive" />
+                          ) : (
+                            <TriangleAlert className="size-4 shrink-0 text-warning" />
+                          )}
+                          {issue.message}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ))}
+
+              {bottomTab === "debugger" && <DebuggerPanel project={project} showRun={embedded} />}
+
+              {bottomTab === "tests" && <TestResultsPanel project={project} onGenerateCode={onGenerateCode} />}
+
+              {bottomTab === "migrations" && project.database && <MigrationsPanel project={project} />}
+            </div>
+          </ScrollArea>
+        ))}
     </section>
   );
 }

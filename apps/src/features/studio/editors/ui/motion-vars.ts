@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { cloneElement, isValidElement, type CSSProperties, type DragEvent, type ReactElement, type ReactNode } from "react";
 
 export function withDomPreviewProps(
   base: Record<string, unknown>,
@@ -55,4 +55,32 @@ export function navigateHref(doc: Document, rawHref?: string): boolean {
     return true;
   }
   return false;
+}
+
+/** Only an address that is safe to put in an image: https, a data image, or one on this site. */
+export const safeImage = (value: string): boolean => /^(https:\/\/|data:image\/|\/)/i.test(value.trim());
+
+export function toggleDocumentTheme(): void {
+  const root = document.documentElement;
+  const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  root.setAttribute("data-theme", next);
+  try {
+    localStorage.setItem("theme", next);
+  } catch {
+    // Ignore storage errors in preview.
+  }
+}
+
+export function calculateDropPosition(event: DragEvent, isContainer: boolean): "before" | "after" | "inside" {
+  const target = event.currentTarget;
+  if (!(target instanceof HTMLElement)) return isContainer ? "inside" : "after";
+  const rect = target.getBoundingClientRect();
+  if (rect.height <= 0) return isContainer ? "inside" : "after";
+  const y = event.clientY - rect.top;
+  if (isContainer) {
+    if (y < rect.height * 0.25) return "before";
+    if (y > rect.height * 0.75) return "after";
+    return "inside";
+  }
+  return y < rect.height * 0.5 ? "before" : "after";
 }

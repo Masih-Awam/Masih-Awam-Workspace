@@ -908,6 +908,8 @@ func ValidateProject(p domain.Project) []Diagnostic {
 		}
 	}
 
+	validateTestSuites(elements, &diags)
+	validateTrueChangeParity(elements, &diags)
 	return diags
 }
 

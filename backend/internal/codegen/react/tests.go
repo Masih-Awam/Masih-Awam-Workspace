@@ -29,7 +29,7 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 			}
 			hasCases = true
 			for _, a := range tc.Assertions {
-				if a.Kind == "outputField" || a.Kind == "errorContains" || (a.Kind == "succeeded" && a.Expected == "false") {
+				if a.Kind == "outputField" || a.Kind == "variableField" || a.Kind == "feedbackContains" || a.Kind == "errorContains" || (a.Kind == "succeeded" && a.Expected == "false") {
 					hasCountedAssertions = true
 				}
 			}
@@ -47,7 +47,7 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 	b.WriteString("import { writeFileSync } from \"node:fs\";\n")
 	b.WriteString("import { afterAll, beforeEach, describe, expect, it } from \"vitest\";\n")
 	if hasCases {
-		b.WriteString("import { CLIENT_ACTIONS } from \"../src/actions\";\n")
+		b.WriteString("import { runActionIsolated } from \"../src/shared/runtime/headless\";\n")
 	}
 	b.WriteString("import { MODEL } from \"../src/model\";\n")
 	b.WriteString("import { SCREENS } from \"../src/pages\";\n")
@@ -65,6 +65,47 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 	b.WriteString("    if (widget.children.length > 0) walkWidgets(widget.children, visit);\n")
 	b.WriteString("  }\n")
 	b.WriteString("}\n\n")
+	if hasCases {
+		b.WriteString("function readDotPath(root: unknown, path: string): unknown {\n")
+		b.WriteString("  if (!path) return root;\n")
+		b.WriteString("  let cursor: unknown = root;\n")
+		b.WriteString("  for (const part of path.split(\".\").filter(Boolean)) {\n")
+		b.WriteString("    if (cursor === null || cursor === undefined || typeof cursor !== \"object\") return undefined;\n")
+		b.WriteString("    const rec = cursor as Record<string, unknown>;\n")
+		b.WriteString("    const key = Object.keys(rec).find((k) => k === part || k.toLowerCase() === part.toLowerCase());\n")
+		b.WriteString("    if (key === undefined) return undefined;\n")
+		b.WriteString("    cursor = rec[key];\n")
+		b.WriteString("  }\n")
+		b.WriteString("  return cursor;\n")
+		b.WriteString("}\n\n")
+		b.WriteString("function assertOp(actual: unknown, operator: string, expected: string): void {\n")
+		b.WriteString("  const op = operator || \"eq\";\n")
+		b.WriteString("  if (op === \"exists\") {\n")
+		b.WriteString("    expect(actual !== undefined && actual !== null && actual !== \"\").toBe(true);\n")
+		b.WriteString("    return;\n")
+		b.WriteString("  }\n")
+		b.WriteString("  const actualStr = actual === undefined || actual === null ? \"\" : typeof actual === \"object\" ? JSON.stringify(actual) : String(actual);\n")
+		b.WriteString("  if (op === \"contains\") {\n")
+		b.WriteString("    expect(actualStr.toLowerCase()).toContain(expected.toLowerCase());\n")
+		b.WriteString("    return;\n")
+		b.WriteString("  }\n")
+		b.WriteString("  if (op === \"gt\" || op === \"gte\" || op === \"lt\" || op === \"lte\") {\n")
+		b.WriteString("    const a = Number(actual);\n")
+		b.WriteString("    const b = Number(expected);\n")
+		b.WriteString("    expect(Number.isNaN(a) || Number.isNaN(b)).toBe(false);\n")
+		b.WriteString("    if (op === \"gt\") expect(a).toBeGreaterThan(b);\n")
+		b.WriteString("    if (op === \"gte\") expect(a).toBeGreaterThanOrEqual(b);\n")
+		b.WriteString("    if (op === \"lt\") expect(a).toBeLessThan(b);\n")
+		b.WriteString("    if (op === \"lte\") expect(a).toBeLessThanOrEqual(b);\n")
+		b.WriteString("    return;\n")
+		b.WriteString("  }\n")
+		b.WriteString("  if (op === \"neq\") {\n")
+		b.WriteString("    expect(actualStr).not.toBe(expected);\n")
+		b.WriteString("    return;\n")
+		b.WriteString("  }\n")
+		b.WriteString("  expect(actualStr).toBe(expected);\n")
+		b.WriteString("}\n\n")
+	}
 
 	b.WriteString("describe(\"Frontend baseline\", () => {\n")
 	b.WriteString("  it(\"registers generated screens and env defaults\", () => {\n")
@@ -116,7 +157,7 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 	b.WriteString("      expect(html, `Empty img src in ${screen.name}`).not.toMatch(/<img\\b[^>]*\\bsrc=\"\"/i);\n")
 	b.WriteString("    }\n")
 	b.WriteString("  });\n\n")
-	b.WriteString("  it(\"executes all shared client actions without runtime errors\", async () => {\n")
+	b.WriteString("  it(\"executes all client actions without runtime errors\", async () => {\n")
 	b.WriteString("    const mem = new Map<string, string>();\n")
 	b.WriteString("    const globals = new Globals(MODEL, {\n")
 	b.WriteString("      getItem: (key: string) => mem.get(key) ?? null,\n")
@@ -125,12 +166,16 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 	b.WriteString("      },\n")
 	b.WriteString("    });\n")
 	b.WriteString("    for (const action of MODEL.actions) {\n")
-	b.WriteString("      if (action.ownerId) continue;\n")
+	b.WriteString("      const owner = action.ownerId ? [...MODEL.screens, ...MODEL.blocks].find((entry) => entry.id === action.ownerId) : undefined;\n")
+	b.WriteString("      const ownerParams = owner ? [...owner.inputs, ...owner.locals] : [];\n")
+	b.WriteString("      const held = new Map(ownerParams.map((param) => [param.name, defaultOf(param, MODEL.structures)]));\n")
+	b.WriteString("      const frame = { get: (name: string) => held.get(name), set: (name: string, value: unknown) => void held.set(name, value) };\n")
 	b.WriteString("      const inputs = Object.fromEntries(action.inputs.map((input) => [input.name, defaultOf(input, MODEL.structures)]));\n")
 	b.WriteString("      const res = await runAction(action, inputs, {\n")
 	b.WriteString("        model: MODEL,\n")
 	b.WriteString("        globals,\n")
-	b.WriteString("        ownerParams: [],\n")
+	b.WriteString("        frame,\n")
+	b.WriteString("        ownerParams,\n")
 	b.WriteString("        navigate: () => undefined,\n")
 	b.WriteString("        feedback: () => undefined,\n")
 	b.WriteString("        trigger: () => undefined,\n")
@@ -162,17 +207,27 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 			if err != nil || string(rawInputs) == "null" {
 				rawInputs = []byte("{}")
 			}
+			rawInitialState, err := json.Marshal(tc.InitialState)
+			if err != nil || string(rawInitialState) == "null" {
+				rawInitialState = []byte("undefined")
+			}
 			fmt.Fprintf(&b, "  it(%s, async () => {\n", strconv.Quote(caseTitle))
-			fmt.Fprintf(&b, "    const action = CLIENT_ACTIONS[%s];\n", strconv.Quote(targetID))
-			b.WriteString("    if (action) {\n")
+			fmt.Fprintf(&b, "    const actionDef = MODEL.actions.find((a) => a.id === %s);\n", strconv.Quote(targetID))
+			b.WriteString("    if (actionDef) {\n")
 			if len(tc.Assertions) > 0 {
 				b.WriteString("      let caught: unknown = null;\n")
 				b.WriteString("      let result: Record<string, unknown> | undefined;\n")
+				b.WriteString("      let state: Record<string, unknown> = {};\n")
+				b.WriteString("      let feedbacks: string[] = [];\n")
 				b.WriteString("      try {\n")
-				fmt.Fprintf(&b, "        result = await action(%s);\n", string(rawInputs))
+				fmt.Fprintf(&b, "        const run = await runActionIsolated(MODEL, %s, %s, %s);\n", strconv.Quote(targetID), string(rawInputs), string(rawInitialState))
+				b.WriteString("        result = run.outputs;\n")
+				b.WriteString("        state = run.state;\n")
+				b.WriteString("        feedbacks = run.feedbacks;\n")
 				b.WriteString("      } catch (err) {\n")
 				b.WriteString("        caught = err;\n")
 				b.WriteString("      }\n")
+				b.WriteString("      void [caught, result, state, feedbacks];\n")
 				for _, a := range tc.Assertions {
 					switch a.Kind {
 					case "succeeded":
@@ -185,14 +240,15 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 						}
 					case "outputField":
 						b.WriteString("      expect(caught).toBeNull();\n")
-						if a.Target != "" {
-							if strings.Contains(a.Target, ".") {
-								// A dot path (`Result.Category`) is a field of a structure output: walk it from the outputs.
-								fmt.Fprintf(&b, "      expect(String(%s.split(\".\").reduce<unknown>((value, key) => (value as Record<string, unknown> | null | undefined)?.[key], result) ?? \"\")).toBe(%s);\n", strconv.Quote(a.Target), strconv.Quote(a.Expected))
-							} else {
-								fmt.Fprintf(&b, "      expect(String(result?.[%s] ?? \"\")).toBe(%s);\n", strconv.Quote(a.Target), strconv.Quote(a.Expected))
-							}
-						}
+						fmt.Fprintf(&b, "      assertOp(readDotPath(result, %s), %s, %s);\n", strconv.Quote(a.Target), strconv.Quote(a.Operator), strconv.Quote(a.Expected))
+						b.WriteString("      countAssertion();\n")
+					case "variableField":
+						b.WriteString("      expect(caught).toBeNull();\n")
+						fmt.Fprintf(&b, "      assertOp(readDotPath(state, %s), %s, %s);\n", strconv.Quote(a.Target), strconv.Quote(a.Operator), strconv.Quote(a.Expected))
+						b.WriteString("      countAssertion();\n")
+					case "feedbackContains":
+						b.WriteString("      expect(caught).toBeNull();\n")
+						fmt.Fprintf(&b, "      expect(feedbacks.join(\" | \").toLowerCase()).toContain(%s.toLowerCase());\n", strconv.Quote(a.Expected))
 						b.WriteString("      countAssertion();\n")
 					case "errorContains":
 						b.WriteString("      expect(caught).not.toBeNull();\n")
@@ -203,16 +259,17 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 					}
 				}
 			} else {
-				fmt.Fprintf(&b, "      const result = await action(%s);\n", string(rawInputs))
-				b.WriteString("      expect(result).toBeDefined();\n")
+				fmt.Fprintf(&b, "      const run = await runActionIsolated(MODEL, %s, %s, %s);\n", strconv.Quote(targetID), string(rawInputs), string(rawInitialState))
+				b.WriteString("      expect(run.outputs).toBeDefined();\n")
 			}
 			b.WriteString("    } else {\n")
 			fmt.Fprintf(&b, "      const targetScreen = MODEL.screens.find((s) => s.id === %s);\n", strconv.Quote(targetID))
 			b.WriteString("      expect(targetScreen, \"Test target screen or action not found\").toBeDefined();\n")
+			b.WriteString("      if (!targetScreen) throw new Error(\"Test target screen not found\");\n")
 			b.WriteString("      const mem = new Map<string, string>();\n")
 			b.WriteString("      const globals = new Globals(MODEL, { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); } });\n")
 			b.WriteString("      const runtime: Runtime = { model: MODEL, globals, navigate: () => undefined, feedback: () => undefined };\n")
-			b.WriteString("      const html = renderToString(createElement(RuntimeProvider, { value: runtime }, createElement(ScreenView, { screen: targetScreen!, inputs: {} })));\n")
+			b.WriteString("      const html = renderToString(createElement(RuntimeProvider, { value: runtime }, createElement(ScreenView, { screen: targetScreen, inputs: {} })));\n")
 			b.WriteString("      expect(html.length).toBeGreaterThan(0);\n")
 			for _, step := range tc.Steps {
 				switch step.Action {
@@ -223,7 +280,7 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 					fmt.Fprintf(&b, "      expect(html).toContain(%s);\n", strconv.Quote(step.Target))
 					b.WriteString("      countAssertion();\n")
 				case "expectUrl":
-					fmt.Fprintf(&b, "      expect(targetScreen!.route).toBe(%s);\n", strconv.Quote(step.Value))
+					fmt.Fprintf(&b, "      expect(targetScreen.route).toBe(%s);\n", strconv.Quote(step.Value))
 					b.WriteString("      countAssertion();\n")
 				case "goto", "click", "fill":
 					fmt.Fprintf(&b, "      throw new Error(%s);\n", strconv.Quote(fmt.Sprintf("Interactive step %q requires browser harness execution and cannot be verified by SSR renderToString.", step.Action)))

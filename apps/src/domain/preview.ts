@@ -33,13 +33,42 @@ export function showValue(expression: string, scope: Scope): { text: string; fai
 }
 
 /** Whether a widget is shown. No expression means shown, and so does one that cannot be worked out, so it is not hidden by a mistake. */
-export function isShown(expression: string | undefined, scope: Scope): boolean {
-  if (!expression?.trim()) return true;
+export function isShown(expression: string | undefined, scope: Scope, defaultWhenEmpty = true): boolean {
+  if (!expression?.trim()) return defaultWhenEmpty;
   try {
     return truthy(evaluate(expression, scope));
   } catch {
-    return true;
+    return defaultWhenEmpty;
   }
+}
+
+/** Evaluates `in:<paramName>` / `in:<paramId>` widget props for a target action's declared inputs. */
+export function resolveClickActionInputs(
+  elements: Project["elements"],
+  props: Record<string, string>,
+  actionId: string | undefined,
+  scope: Scope,
+): Record<string, unknown> {
+  if (!actionId) return {};
+  const action = elements.find((entry) => entry.kind === "clientAction" && entry.id === actionId);
+  if (!action || action.kind !== "clientAction" || action.inputs.length === 0) return {};
+  const out: Record<string, unknown> = {};
+  for (const input of action.inputs) {
+    const raw = (props[`in:${input.id}`] ?? props[`in:${input.name}`] ?? "").trim();
+    if (!raw) continue;
+    try {
+      let val = evaluate(raw, scope);
+      if (input.dataType === "structure" && (typeof val !== "object" || val === null)) {
+        const struct = elements.find((e) => e.kind === "structure" && e.id === input.refStructureId);
+        const attrName = struct && struct.kind === "structure" && struct.attributes.length === 1 ? struct.attributes[0].name : "value";
+        val = { [attrName]: val };
+      }
+      out[input.name] = val;
+    } catch {
+      // Ignore unevaluated click input in preview.
+    }
+  }
+  return out;
 }
 
 /** The rows of a list: its items, or one made-up row from the type when it is empty, so what is inside it can be seen. */

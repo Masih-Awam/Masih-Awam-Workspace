@@ -19,9 +19,14 @@ Never ship half-wired UI shells or mock-only buttons. Every interactive project 
 - **Variables (`clientVariable`, `serverVariable`, `sessionVariable`)**: Strictly data-only (never inline `attributes`). Default to `text` and accept any primitive (`text`, `integer`, `boolean`, etc.) OR `dataType: "structure"` (with `refStructureId` pointing to a **`layer: "data"`** structure) OR `dataType: "list"` (with `item`). For `structure`/`list`, initial `value` must be valid JSON (`{...}` or `[...]`). Only `siteProperty` is restricted to primitives.
 - **Canonical Identifier Names**: Every element name (`entity`, `structure`, `clientVariable`, `clientAction`, `asset`, `block`, `screen`) MUST be a valid identifier (`^[A-Za-z][A-Za-z0-9_]*$` — no spaces or hyphens, e.g. `ApexEngineV8`).
 
-## 2. Layer 2 — Logic (`logic_upsert_flow`, `api_upsert_exposed_service`)
+## 2. Layer 2 — OutSystems Reactive Scoping & Logic (`logic_upsert_flow`, `api_upsert_exposed_service`)
 
-- **Complete Input/Output Wiring**: Every `clientAction` triggered by a form, toggle, filter, or CTA button MUST declare explicit `inputs` (when parameterized) and update bound `clientVariable` / screen `locals` via `assign` nodes, followed by a `feedbackMessage` (`success` / `info` / `error`) so every click produces real state changes and user feedback.
+- **OutSystems Reactive Scoping Rule (MANDATORY)**:
+  - **Screen/Block Local Variables vs Client Variables**: Put ALL transient UI/form state (modal open, active slide/tab, form inputs, submitted/loading flags) in `screen.locals` / `block.locals`. Reserve `clientVariable` (`localStorage`) strictly for persistent cross-session preferences (`Language`, `Theme`, `CookieConsent`).
+  - **Screen/Block Actions (`ownerId`) vs Shared Client Actions**: Bind every widget `onClick`/`onSubmit` and lifecycle `handlers` (`onInitialize`/`onReady`) to an **owned Screen/Block Action** (`logic_upsert_flow` with `ownerId: screenId | blockId`) and declare explicit `inputs`/`outputs`/`locals` on it. Reserve shared `clientAction` (`ownerId` omitted) strictly for reusable logic invoked by Screen/Block Actions. Interactive Screens/Blocks or stateful/branching Client Actions left with `No parameters.` are flagged by TrueChange & `project_validate` (`screen_missing_parameters`, `action_no_parameters`).
+  - **Block Isolation**: Blocks receive data via `block.inputs`, store internal state in `block.locals`, and notify parent screens via `block.events` (`triggerEvent`).
+- **Complete Input/Output Wiring**: Every `clientAction` triggered by a form, toggle, filter, or CTA button MUST declare explicit `inputs` (when parameterized) and update bound screen/block `locals` or `clientVariable` via `assign` nodes, followed by a `feedbackMessage` (`success` / `info` / `error`) so every click produces real state changes and user feedback.
+  - Canonical `assign` node item format: `{"variableId": "<var-id>", "field": "<optional-field>", "value": "<expression>"}` (e.g. `{"variableId": "<KoesiaState-id>", "field": "language", "value": "\"EN\""}`).
 - **Backend / Fullstack**: Encapsulate DB reads/writes in `repositoryAction`, validate inputs in `serverAction` / `exposedService`, and return typed DTO outputs (`callServiceOperation` -> `assign` -> `navigate` / `feedbackMessage`).
 - **Modular JS / 3D / GSAP Assets (`asset_upsert_file`)**: Store reusable `.js` (Three.js/GSAP), `.css`, or `.svg` modules inside organized `Assets` folders (`Scripts`, `Styles`, `Vectors`) and load them cleanly from `motionScript` (`libs.loadAsset(url)`) rather than dumping unorganized code.
 
@@ -33,7 +38,10 @@ Every data-driven screen MUST handle all 4 states explicitly:
 3. **Error**: Show contextual `Alert` / `feedbackMessage` (`error`) on failure without wiping form input.
 4. **Success**: Render normalized data and confirm mutations with clear `feedbackMessage` (`success`).
 
-## 4. Mandatory Unit Tests & >90% Coverage (`tests_upsert_suite`)
+## 4. Mandatory AAA Unit Tests & >90% Branch/Assertion Coverage (`tests_upsert_suite`)
 
 - Every action (`clientAction`, `serverAction`, `repositoryAction`) and screen (`interface`) MUST have a passing `testSuite` created via `tests_upsert_suite`.
-- Cover all `if`/`switch` branches and assertions so Vitest passes 100% and 1-Click Publish measured coverage exceeds **90%** (`coveragePercent > 90`) with zero coverage warnings.
+- **No Tautology / Assertion-Free Tests**: `succeeded: true` alone or empty `assertions: []` is forbidden. Every test case MUST follow **AAA (Arrange–Act–Assert)**:
+  - **Arrange**: Set `inputs` and/or `initialState` (e.g. `{"StudioState.currentLevel": 2}`) so each case runs in isolation.
+  - **Assert**: Verify state/outputs/UI using `variableField`, `feedbackContains`, `outputField`, `errorContains` + `succeeded: "false"`, or `interface` `steps` (`expectText`, `expectVisible`, `expectUrl`).
+- **Branch & Edge Diversity**: A flow with `N` branches (`if`/`switch`) MUST have `>= N + 1` varied cases covering happy path, all branches, boundary/edge values (min/max, toggle ON/OFF), and negative/error inputs so targets, nodes, AND branches all exceed **90%** (`coveragePercent > 90`).

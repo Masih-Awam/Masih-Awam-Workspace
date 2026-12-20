@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Check, Copy, Inbox, X } from "lucide-react";
-import { cardVariants, cn, customShadcnClasses, itemVariants } from "./shadcn-utils";
+import { cardVariants, cn, customUiClasses, itemVariants } from "./ui-utils";
 
 export function SidebarRuntime({
   props,
@@ -93,7 +93,7 @@ export function ItemRuntime({
       data-slot="item"
       data-variant={variant}
       data-size={size}
-      className={cn(itemVariants({ variant, size }), customShadcnClasses("item", className))}
+      className={cn(itemVariants({ variant, size }), customUiClasses("item", className))}
     >
       {children}
     </div>
@@ -140,7 +140,7 @@ export function CardRuntime({
             }
           : undefined
       }
-      className={cn(cardVariants({ variant, size }), interactive && "cursor-pointer", customShadcnClasses("card", className))}
+      className={cn(cardVariants({ variant, size }), interactive && "cursor-pointer", customUiClasses("card", className))}
     >
       {children}
     </div>

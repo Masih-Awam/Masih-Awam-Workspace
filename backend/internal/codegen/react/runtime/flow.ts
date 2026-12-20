@@ -339,6 +339,7 @@ export async function runAction(
   };
 
   try {
+    if (start) probe?.node(action.id, start.id);
     await runFrom(start ? target(start, "out") : undefined);
   } catch (err) {
     if (err instanceof ActionCancelledError) {

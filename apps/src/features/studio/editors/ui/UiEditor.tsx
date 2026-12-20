@@ -91,8 +91,8 @@ export function UiEditor({ project: own, element }: { project: Project; element:
   }, [project]);
 
   const runPrototypeAction = useCallback(
-    async (actionId: string | undefined, blockHandlers?: Record<string, string>) => {
-      const exec = async (targetId: string | undefined, handlers?: Record<string, string>, currentScreenId = protoScreenId): Promise<void> => {
+    async (actionId: string | undefined, blockHandlers?: Record<string, string>, actionInputs?: Record<string, unknown>) => {
+      const exec = async (targetId: string | undefined, handlers?: Record<string, string>, currentScreenId = protoScreenId, inputs?: Record<string, unknown>): Promise<void> => {
         if (!targetId) return;
         const action = project.elements.find((entry): entry is ClientActionElement => entry.kind === "clientAction" && entry.id === targetId);
         if (!action) return;
@@ -106,6 +106,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
             liveBackend: true,
             projects,
             state: protoStateRef.current,
+            inputs,
             runEntityAction: executeEntityAction,
             runQuery: executeQuery,
             runCrypto: executeCrypto,
@@ -160,7 +161,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
           }
         }
       };
-      await exec(actionId, blockHandlers);
+      await exec(actionId, blockHandlers, protoScreenId, actionInputs);
     },
     [persistPrototypeGlobals, project, projects, protoScreenId],
   );
@@ -229,7 +230,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
         ...project.elements.filter((entry): entry is VariableElement => entry.kind === "clientVariable" || entry.kind === "sessionVariable"),
       ].find((entry) => entry.name === rootName);
       if (!targetVar) return;
-      const coerced: unknown = inputType === "number" ? (rawValue === "" ? 0 : Number(rawValue)) : rawValue;
+      const coerced: unknown = inputType === "checkbox" ? rawValue === "true" : inputType === "number" ? (rawValue === "" ? 0 : Number(rawValue)) : rawValue;
       const structures = structuresFor(project, projects);
       if (!fieldPath) {
         protoStateRef.current.set(targetVar.id, coerced);
@@ -432,7 +433,7 @@ export function UiEditor({ project: own, element }: { project: Project; element:
           previewTick={protoTick}
           onPreviewInputChange={handlePrototypeInputChange}
           onPreviewNavigate={navigatePrototype}
-          onPreviewRunAction={(actionId, blockHandlers) => void runPrototypeAction(actionId, blockHandlers)}
+          onPreviewRunAction={(actionId, blockHandlers, inputs) => void runPrototypeAction(actionId, blockHandlers, inputs)}
         />
       </div>
 

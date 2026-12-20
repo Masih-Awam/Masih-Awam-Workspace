@@ -169,7 +169,7 @@ func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "logic_upsert_flow",
 		Title:       "Upsert Logic Flow",
-		Description: "Create or update a serverAction, repositoryAction, clientAction, or workflow with validated edges and automatic DAG layout.",
+		Description: "Create or update a serverAction, repositoryAction, clientAction, or workflow with validated edges and automatic DAG layout. Canonical assign format: {\"variableId\": \"<var-id>\", \"field\": \"<optional-field>\", \"value\": \"<expr>\"} (target: \"Var.field\" is also auto-resolved).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in upsertFlowMCPInput) (*mcp.CallToolResult, uiMutationOutput, error) {
 		var elementID string
 		_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {

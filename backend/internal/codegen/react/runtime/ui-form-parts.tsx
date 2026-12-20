@@ -1,7 +1,7 @@
 import { ArrowUpDown, Calendar as CalendarIcon, Check, ChevronLeft, ChevronRight, ChevronsUpDown } from "lucide-react";
 import { Checkbox, Popover } from "radix-ui";
 import { useState } from "react";
-import { buttonVariants, cn, parseStringList, parseTableRows } from "./shadcn-utils";
+import { buttonVariants, cn, parseStringList, parseTableRows } from "./ui-utils";
 
 const DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 

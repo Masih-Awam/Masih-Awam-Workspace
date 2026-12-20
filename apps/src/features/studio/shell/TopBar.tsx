@@ -118,7 +118,10 @@ function PublishActionButton({
   }
 
   if (publishState.status === "errors") {
-    const plural = publishState.errorCount === 1 ? "" : "s";
+    const errPlural = publishState.errorCount === 1 ? "" : "s";
+    const warnSuffix = publishState.warningCount
+      ? `, ${publishState.warningCount} warning${publishState.warningCount === 1 ? "" : "s"}`
+      : "";
     return (
       <Tooltip>
         <TooltipTrigger asChild>
@@ -132,7 +135,7 @@ function PublishActionButton({
             <span className="hidden sm:inline">1-Click Publish</span>
           </Button>
         </TooltipTrigger>
-        <TooltipContent>{`${publishState.errorCount} error${plural} in TrueChange. Click to review.`}</TooltipContent>
+        <TooltipContent>{`${publishState.errorCount} error${errPlural}${warnSuffix} in TrueChange. Click to review.`}</TooltipContent>
       </Tooltip>
     );
   }

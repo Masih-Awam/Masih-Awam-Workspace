@@ -62,9 +62,9 @@ export function StandalonePreviewPage() {
   }, [project]);
 
   const runAction = useCallback(
-    async (actionId: string | undefined, blockHandlers?: Record<string, string>) => {
+    async (actionId: string | undefined, blockHandlers?: Record<string, string>, actionInputs?: Record<string, unknown>) => {
       if (!project || !actionId) return;
-      const exec = async (targetId: string | undefined, handlers?: Record<string, string>): Promise<void> => {
+      const exec = async (targetId: string | undefined, handlers?: Record<string, string>, inputs?: Record<string, unknown>): Promise<void> => {
         if (!targetId) return;
         const action = project.elements.find((entry): entry is ClientActionElement => entry.kind === "clientAction" && entry.id === targetId);
         if (!action) return;
@@ -76,6 +76,7 @@ export function StandalonePreviewPage() {
             liveBackend: true,
             projects,
             state: protoStateRef.current,
+            inputs,
             runEntityAction: executeEntityAction,
             runQuery: executeQuery,
             runCrypto: executeCrypto,
@@ -115,7 +116,7 @@ export function StandalonePreviewPage() {
           setToast({ kind: "error", text: error instanceof Error ? error.message : String(error) });
         }
       };
-      await exec(actionId, blockHandlers);
+      await exec(actionId, blockHandlers, actionInputs);
     },
     [persistGlobals, project, projects, setSearchParams],
   );
@@ -182,7 +183,7 @@ export function StandalonePreviewPage() {
         ...project.elements.filter((entry): entry is VariableElement => entry.kind === "clientVariable" || entry.kind === "sessionVariable"),
       ].find((entry) => entry.name === rootName);
       if (!targetVar) return;
-      const coerced: unknown = inputType === "number" ? (rawValue === "" ? 0 : Number(rawValue)) : rawValue;
+      const coerced: unknown = inputType === "checkbox" ? rawValue === "true" : inputType === "number" ? (rawValue === "" ? 0 : Number(rawValue)) : rawValue;
       const structures = structuresFor(project, projects);
       if (!fieldPath) {
         protoStateRef.current.set(targetVar.id, coerced);
@@ -223,13 +224,23 @@ export function StandalonePreviewPage() {
     );
   }
 
+  const vpParam = searchParams.get("viewport");
+  const viewportMode: "desktop" | "tablet" | "mobile" =
+    vpParam === "mobile" || vpParam === "tablet" || vpParam === "desktop"
+      ? vpParam
+      : typeof window !== "undefined" && window.innerWidth <= 430
+        ? "mobile"
+        : typeof window !== "undefined" && window.innerWidth <= 900
+          ? "tablet"
+          : "desktop";
+
   return (
     <main className="relative flex h-screen w-full flex-col overflow-hidden bg-background">
       <WidgetPreview
         project={project}
         owner={activeScreen as UiElement}
         mode="preview"
-        viewport="desktop"
+        viewport={viewportMode}
         frameless
         colorMode={activeScreen.colorMode ?? "light"}
         onSelectRoot={noop}
@@ -247,7 +258,7 @@ export function StandalonePreviewPage() {
         previewTick={protoTick}
         onPreviewInputChange={handleInputChange}
         onPreviewNavigate={handleNavigate}
-        onPreviewRunAction={(actionId, blockHandlers) => void runAction(actionId, blockHandlers)}
+        onPreviewRunAction={(actionId, blockHandlers, inputs) => void runAction(actionId, blockHandlers, inputs)}
       />
       {toast && (
         <div

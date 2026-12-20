@@ -1,24 +1,24 @@
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronsUpDown, Info, Loader2, Terminal, X } from "lucide-react";
 import { Accordion, AlertDialog, Avatar, Collapsible, ContextMenu, Dialog, DropdownMenu, HoverCard, Menubar, NavigationMenu, Popover, Progress, ScrollArea, Separator, Tabs, Tooltip } from "radix-ui";
 import type { ReactNode } from "react";
-import { CarouselRuntime, ChartRuntime, CommandRuntime, PaginationRuntime, ResizableRuntime, ToastRuntime } from "./shadcn-display-parts";
-import { RuntimeTable } from "./shadcn-form-parts";
-import { AspectRatioRuntime, AttachmentRuntime, BubbleRuntime, CardRuntime, CodeBlockRuntime, EmptyRuntime, ItemRuntime, SidebarRuntime, TraceRuntime } from "./shadcn-layout-parts";
+import { CarouselRuntime, ChartRuntime, CommandRuntime, PaginationRuntime, ResizableRuntime, ToastRuntime } from "./ui-display-parts";
+import { RuntimeTable } from "./ui-form-parts";
+import { AspectRatioRuntime, AttachmentRuntime, BubbleRuntime, CardRuntime, CodeBlockRuntime, EmptyRuntime, ItemRuntime, SidebarRuntime, TraceRuntime } from "./ui-layout-parts";
 import {
   alertVariants,
   badgeVariants,
   buttonVariants,
   cn,
-  customShadcnClasses,
+  customUiClasses,
   parseAccordionItems,
   parseStringList,
   parseTabsItems,
   stripAxisClasses,
   typographyVariants,
-  type ShadcnRuntimeParams,
-} from "./shadcn-utils";
+  type UiRuntimeParams,
+} from "./ui-utils";
 
-export function renderRuntimeShadcnDisplay(params: ShadcnRuntimeParams): ReactNode | undefined {
+export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | undefined {
   const { slug, props, className, children, hasChildren, onAction, onChangeAction, onChangeValue, currentValue, listData } = params;
 
   switch (slug) {
@@ -133,7 +133,7 @@ export function renderRuntimeShadcnDisplay(params: ShadcnRuntimeParams): ReactNo
           <Terminal className="mt-0.5 size-4" />
         );
       return (
-        <div data-slot="card" role="alert" data-variant={variant} className={cn(alertVariants({ variant }), customShadcnClasses(slug, className))}>
+        <div data-slot="card" role="alert" data-variant={variant} className={cn(alertVariants({ variant }), customUiClasses(slug, className))}>
           {icon}
           <div className="grid gap-1">
             <h5 className="leading-none font-medium tracking-tight">{props.title || "Heads up!"}</h5>
@@ -171,7 +171,7 @@ export function renderRuntimeShadcnDisplay(params: ShadcnRuntimeParams): ReactNo
     case "badge": {
       const variant = (props.variant || "default") as "default" | "secondary" | "destructive" | "outline" | "success" | "warning" | "info";
       return (
-        <span data-slot="badge" data-variant={variant} className={cn(badgeVariants({ variant }), customShadcnClasses(slug, className))}>
+        <span data-slot="badge" data-variant={variant} className={cn(badgeVariants({ variant }), customUiClasses(slug, className))}>
           {props.text || "Badge"}
         </span>
       );
@@ -179,7 +179,7 @@ export function renderRuntimeShadcnDisplay(params: ShadcnRuntimeParams): ReactNo
 
     case "typography": {
       const level = (props.level || "h2") as "h1" | "h2" | "h3" | "h4" | "p" | "lead" | "muted" | "blockquote";
-      return <p className={cn(typographyVariants({ level }), customShadcnClasses(slug, className))}>{props.text || "The People of the Kingdom"}</p>;
+      return <p className={cn(typographyVariants({ level }), customUiClasses(slug, className))}>{props.text || "The People of the Kingdom"}</p>;
     }
 
     case "label": {

@@ -68,8 +68,8 @@ export function useLocalPreviewRuntime(
   }, [project]);
 
   const runAction = useCallback(
-    async (actionId: string | undefined, blockHandlers?: Record<string, string>) => {
-      const exec = async (targetId: string | undefined, handlers?: Record<string, string>): Promise<void> => {
+    async (actionId: string | undefined, blockHandlers?: Record<string, string>, actionInputs?: Record<string, unknown>) => {
+      const exec = async (targetId: string | undefined, handlers?: Record<string, string>, inputs?: Record<string, unknown>): Promise<void> => {
         if (!targetId) return;
         const action = project.elements.find((entry): entry is ClientActionElement => entry.kind === "clientAction" && entry.id === targetId);
         if (!action) return;
@@ -80,6 +80,7 @@ export function useLocalPreviewRuntime(
             liveBackend: true,
             projects,
             state: stateRef.current,
+            inputs,
             runEntityAction: executeEntityAction,
             runQuery: executeQuery,
             runCrypto: executeCrypto,
@@ -105,7 +106,7 @@ export function useLocalPreviewRuntime(
         }
         if (pendingNavigate) onOpenScreen(pendingNavigate);
       };
-      await exec(actionId, blockHandlers);
+      await exec(actionId, blockHandlers, actionInputs);
     },
     [onFeedback, onOpenScreen, persistGlobals, project, projects],
   );
@@ -123,7 +124,7 @@ export function useLocalPreviewRuntime(
         ...project.elements.filter((entry): entry is VariableElement => entry.kind === "clientVariable" || entry.kind === "sessionVariable"),
       ].find((entry) => entry.name === rootName);
       if (!targetVar) return;
-      const coerced: unknown = inputType === "number" ? (rawValue === "" ? 0 : Number(rawValue)) : rawValue;
+      const coerced: unknown = inputType === "checkbox" ? rawValue === "true" : inputType === "number" ? (rawValue === "" ? 0 : Number(rawValue)) : rawValue;
       const next = new Map(stateRef.current);
       if (!fieldPath) {
         next.set(targetVar.id, coerced);

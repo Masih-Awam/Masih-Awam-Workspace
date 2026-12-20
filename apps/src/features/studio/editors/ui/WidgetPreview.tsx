@@ -312,7 +312,7 @@ export function WidgetPreview({
   macroMode?: boolean;
   onPreviewInputChange?: (variableExpr: string, value: string, inputType?: string) => void;
   onPreviewNavigate?: (screenId: string, inputs?: Record<string, unknown>) => void;
-  onPreviewRunAction?: (actionId: string | undefined, blockHandlers?: Record<string, string>) => void;
+  onPreviewRunAction?: (actionId: string | undefined, blockHandlers?: Record<string, string>, inputs?: Record<string, unknown>) => void;
 }) {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -490,6 +490,10 @@ export function WidgetPreview({
   }, [iframeDoc, colorMode]);
 
   useEffect(() => {
+    if (iframeDoc) syncIframeFonts(iframeDoc);
+  }, [iframeDoc, syncIframeFonts]);
+
+  useEffect(() => {
     if (iframeDoc) return;
     const raf = requestAnimationFrame(() => {
       const doc = iframeRef.current?.contentDocument;
@@ -566,13 +570,13 @@ export function WidgetPreview({
     place: onPlace,
     dropTarget,
     setDropTarget,
-    run: (actionId, blockHandlers) => {
+    run: (actionId, blockHandlers, inputs) => {
       if (mode !== "preview") return;
       if (onPreviewRunAction) {
-        onPreviewRunAction(actionId, blockHandlers);
+        onPreviewRunAction(actionId, blockHandlers, inputs);
         return;
       }
-      void localRuntime.runAction(actionId, blockHandlers);
+      void localRuntime.runAction(actionId, blockHandlers, inputs);
     },
     notify: showPreviewToast,
     open: (elementId, inputs) => {

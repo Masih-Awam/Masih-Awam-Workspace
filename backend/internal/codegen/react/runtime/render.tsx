@@ -9,9 +9,9 @@ import type { Frame } from "./flow";
 import { RuntimeHeroView } from "./hero-block";
 import { RuntimePasswordGroupView } from "./password-group";
 import { type Host, type Runtime, RuntimeProvider, useFrame, useGlobalsVersion, useHost, useRuntime } from "./runtime-hooks";
-import { renderRuntimeShadcnWidget } from "./shadcn-renderer";
-import { RuntimeLazyImage } from "./shadcn-display-parts";
-import { buttonVariants, cn, navigateHref, sanitizeInlineSvg } from "./shadcn-utils";
+import { renderRuntimeUiWidget } from "./ui-renderer";
+import { RuntimeLazyImage } from "./ui-display-parts";
+import { buttonVariants, cn, navigateHref, sanitizeInlineSvg } from "./ui-utils";
 import type { AssetDef, BlockDef, Model, ScreenDef, WidgetNode } from "./types";
 
 export { type Runtime, RuntimeProvider };
@@ -117,6 +117,35 @@ function resolveImageSrc(props: Record<string, string>, scope: ReadonlyMap<strin
   return show(rawSrc, scope);
 }
 
+function resolveClickActionInputs(
+  props: Record<string, string>,
+  actionId: string | undefined,
+  actions: readonly { id: string; inputs: readonly { id: string; name: string; dataType?: string; refStructureId?: string }[] }[],
+  scope: ReadonlyMap<string, unknown>,
+  structures?: readonly { id: string; attributes: readonly { name: string }[] }[],
+): Record<string, unknown> {
+  if (!actionId) return {};
+  const action = actions.find((entry) => entry.id === actionId);
+  if (!action || action.inputs.length === 0) return {};
+  const out: Record<string, unknown> = {};
+  for (const input of action.inputs) {
+    const raw = (props[`in:${input.id}`] ?? props[`in:${input.name}`] ?? "").trim();
+    if (!raw) continue;
+    try {
+      let val = evaluate(raw, scope);
+      if (input.dataType === "structure" && (typeof val !== "object" || val === null)) {
+        const struct = structures?.find((s) => s.id === input.refStructureId);
+        const attrName = struct && struct.attributes.length === 1 ? struct.attributes[0].name : "value";
+        val = { [attrName]: val };
+      }
+      out[input.name] = val;
+    } catch {
+      // Ignore unevaluated click input.
+    }
+  }
+  return out;
+}
+
 function setPath(current: unknown, path: string[], value: unknown): unknown {
   if (path.length === 0) return value;
   const base = current !== null && typeof current === "object" && !Array.isArray(current) ? { ...(current as Record<string, unknown>) } : {};
@@ -155,7 +184,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         listData = undefined;
       }
     }
-    const rendered = renderRuntimeShadcnWidget({
+    const rendered = renderRuntimeUiWidget({
       slug: shadcnSlug,
       props: shadcnSlug === "avatar" ? { ...resolved, src: resolveImageSrc(props, scope, host.runtime.model.assets) } : resolved,
       className,
@@ -169,7 +198,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
       },
       disabled: widget.type === "button" ? !holds(props.enabled, scope) : false,
       onAction: () => {
-        if (props.onClick) host.run(props.onClick);
+        if (props.onClick) host.run(props.onClick, resolveClickActionInputs(props, props.onClick, host.runtime.model.actions, scope, host.runtime.model.structures));
         else if (props.onSubmit) host.run(props.onSubmit);
         else if (props.onClose) host.run(props.onClose);
         else if (props.screenId) host.runtime.navigate(props.screenId, {});
@@ -332,7 +361,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         : undefined;
       const isInteractive = props.interactive === "true" || Boolean(props.onClick || props.screenId || props.href);
       const triggerContainer = (doc: Document) => {
-        if (props.onClick) host.run(props.onClick);
+        if (props.onClick) host.run(props.onClick, resolveClickActionInputs(props, props.onClick, host.runtime.model.actions, scope, host.runtime.model.structures));
         else if (props.screenId) host.runtime.navigate(props.screenId, {});
         else if (props.href) navigateHref(doc, props.href);
       };
@@ -435,7 +464,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
               const titleEl = shell?.querySelector("[data-page-title]");
               if (titleEl && resolved.label) titleEl.textContent = resolved.label;
             }
-            if (props.onClick) host.run(props.onClick);
+            if (props.onClick) host.run(props.onClick, resolveClickActionInputs(props, props.onClick, host.runtime.model.actions, scope, host.runtime.model.structures));
             else if (props.screenId) host.runtime.navigate(props.screenId, {});
             else if (props.href) navigateHref(event.currentTarget.ownerDocument, props.href);
           }}
@@ -517,6 +546,42 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
           className={className}
         />
       );
+    case "video": {
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const autoPlay = props.autoPlay === "true" && !reducedMotion;
+      const muted = props.muted !== "false" || autoPlay;
+      const videoLabel = resolved.ariaLabel?.trim();
+      const rawPoster = (props.poster ?? "").trim();
+      const posterUrl = /^(https?:\/\/|data:image\/|\/|assets\/)/i.test(rawPoster) ? rawPoster : (resolved.poster?.trim() || "");
+      const videoStyle: CSSProperties | undefined = posterUrl
+        ? {
+            backgroundImage: `url("${posterUrl}")`,
+            backgroundSize: "cover",
+            backgroundPosition: "center",
+          }
+        : undefined;
+      return (
+        <video
+          id={props.domId || undefined}
+          data-motion={props.motion || undefined}
+          style={videoStyle}
+          src={resolveImageSrc(props, scope, host.runtime.model.assets)}
+          poster={posterUrl || undefined}
+          autoPlay={autoPlay}
+          muted={muted}
+          loop={props.loop !== "false"}
+          controls={props.controls === "true"}
+          playsInline
+          preload="metadata"
+          aria-label={videoLabel || undefined}
+          aria-hidden={videoLabel ? undefined : true}
+          className={className}
+        />
+      );
+    }
     case "svg": {
       const cleanSvg = sanitizeInlineSvg(props.markup ?? "");
       if (!cleanSvg) return null;
@@ -545,7 +610,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
       const path = (props.variable ?? "").split(".").filter(Boolean);
       const hasVar = path.length > 0;
       const val = hasVar ? show(props.variable, scope) : "";
-      const updateVar = (nextValue: string) => {
+      const updateVar = (nextValue: string | boolean) => {
         const [name, ...rest] = path as [string, ...string[]];
         if (!name) return;
         const isOwn = host.ownerParams.some((param) => param.name === name);
@@ -555,6 +620,19 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         else host.runtime.globals.set(name, next);
         if (props.onChange) host.run(props.onChange);
       };
+      if (props.inputType === "checkbox") {
+        return (
+          <input
+            id={props.domId || undefined}
+            data-slot="input"
+            className={className}
+            aria-label={resolved.ariaLabel || props.label || undefined}
+            type="checkbox"
+            checked={hasVar ? holds(props.variable, scope, false) : false}
+            onChange={(event) => updateVar(event.target.checked)}
+          />
+        );
+      }
       if (props.inputType === "textarea") {
         return (
           <textarea

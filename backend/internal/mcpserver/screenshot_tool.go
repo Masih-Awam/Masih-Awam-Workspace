@@ -16,13 +16,15 @@ type previewScreenshotInput struct {
 	ProjectID string `json:"projectId" jsonschema:"The unique project identifier"`
 	ScreenID  string `json:"screenId,omitempty" jsonschema:"Optional screen element ID to capture (defaults to / or first screen)"`
 	Viewport  string `json:"viewport,omitempty" jsonschema:"Viewport preset: desktop (1440x900, default), tablet (834x1112), or mobile (390x844)"`
-	FullPage  bool   `json:"fullPage,omitempty" jsonschema:"When true, captures a tall full-page viewport (7200px height on desktop, 4800px on tablet/mobile) to inspect below-the-fold sections"`
+	FullPage  bool   `json:"fullPage,omitempty" jsonschema:"When true, scrolls the page and captures the full document height without extra blank space"`
 }
 
 type referenceScreenshotInput struct {
-	URL      string `json:"url" jsonschema:"Public HTTPS URL of the reference website or route to inspect (e.g. https://linear.app/pricing)"`
-	Viewport string `json:"viewport,omitempty" jsonschema:"Viewport preset: desktop (1440x900, default), tablet (834x1112), or mobile (390x844)"`
-	FullPage bool   `json:"fullPage,omitempty" jsonschema:"When true, captures a tall full-page viewport (7200px height on desktop, 4800px on tablet/mobile) to inspect all page sections"`
+	URL             string `json:"url" jsonschema:"Public HTTPS URL of the reference website or route to inspect (e.g. https://linear.app/pricing)"`
+	Viewport        string `json:"viewport,omitempty" jsonschema:"Viewport preset: desktop (1440x900, default), tablet (834x1112), or mobile (390x844)"`
+	FullPage        bool   `json:"fullPage,omitempty" jsonschema:"When true, scrolls the page and captures the full document height (up to 12000px)"`
+	ScrollY         int    `json:"scrollY,omitempty" jsonschema:"Optional vertical scroll offset in pixels before capturing"`
+	DismissOverlays *bool  `json:"dismissOverlays,omitempty" jsonschema:"Automatically dismiss/hide intro preloaders and cookie consent banners before capturing (default: true)"`
 }
 
 type referenceInspectInput struct {
@@ -60,6 +62,7 @@ func registerScreenshotTool(s *mcp.Server, deps Dependencies) {
 			ScreenID: screenID,
 			Width:    width,
 			Height:   height,
+			FullPage: in.FullPage,
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("screenshot capture failed: %w", err)
@@ -114,10 +117,18 @@ func registerScreenshotTool(s *mcp.Server, deps Dependencies) {
 			return nil, nil, err
 		}
 
+		dismissOverlays := true
+		if in.DismissOverlays != nil {
+			dismissOverlays = *in.DismissOverlays
+		}
+
 		pngBytes, err := deps.ReferenceScreenshot(ctx, ReferenceScreenshotRequest{
-			URL:    targetURL,
-			Width:  width,
-			Height: height,
+			URL:             targetURL,
+			Width:           width,
+			Height:          height,
+			FullPage:        in.FullPage,
+			ScrollY:         in.ScrollY,
+			DismissOverlays: dismissOverlays,
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("reference screenshot failed: %w", err)
@@ -196,26 +207,14 @@ func resolveScreenshotScreen(doc map[string]any, requestedID string) (string, st
 	return screens[0].id, screens[0].name, screens[0].route, nil
 }
 
-func resolveScreenshotViewport(raw string, fullPage bool) (string, int, int, error) {
+func resolveScreenshotViewport(raw string, _ bool) (string, int, int, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "desktop":
-		h := 900
-		if fullPage {
-			h = 7200
-		}
-		return "desktop", 1440, h, nil
+		return "desktop", 1440, 900, nil
 	case "tablet":
-		h := 1112
-		if fullPage {
-			h = 4800
-		}
-		return "tablet", 834, h, nil
+		return "tablet", 834, 1112, nil
 	case "mobile":
-		h := 844
-		if fullPage {
-			h = 4800
-		}
-		return "mobile", 390, h, nil
+		return "mobile", 390, 844, nil
 	default:
 		return "", 0, 0, fmt.Errorf("invalid viewport %q: expected desktop, tablet, or mobile", raw)
 	}

@@ -68,15 +68,19 @@ function fillPortal(project: Project, api: Project): Project {
   };
 
   const creds = asStructure("Credentials", credentials);
+  const submitLogin: ClientActionElement = flow(
+    { ...(buildElement("clientAction", "SubmitLogin") as ClientActionElement), ownerId: login.id },
+    [{ type: "runClientAction", patch: { props: { actionId: toInvoices.id } } }],
+  );
   const filledLogin: ScreenElement = {
     ...login,
     locals: [creds],
     widgets: [
       widget("text", "Title", { text: "Sign in", style: "heading" }),
-      widget("form", "SignInForm", { onSubmit: toInvoices.id }, [
+      widget("form", "SignInForm", { onSubmit: submitLogin.id }, [
         widget("input", "Email", { label: "Email", variable: "Credentials.email", inputType: "email", required: "true" }),
         widget("input", "Password", { label: "Password", variable: "Credentials.password", inputType: "password", required: "true" }),
-        widget("button", "SignIn", { label: "Sign in", onClick: toInvoices.id }),
+        widget("button", "SignIn", { label: "Sign in", onClick: submitLogin.id }),
       ]),
     ],
   };
@@ -114,6 +118,10 @@ function fillPortal(project: Project, api: Project): Project {
   };
 
   const invoice = asStructure("Invoice", summary);
+  const approveCurrent: ClientActionElement = flow(
+    { ...(buildElement("clientAction", "ApproveCurrent") as ClientActionElement), ownerId: detail.id },
+    [{ type: "runClientAction", patch: { props: { actionId: approve.id } } }],
+  );
   const filledDetail: ScreenElement = {
     ...detail,
     inputs: [invoice],
@@ -121,12 +129,12 @@ function fillPortal(project: Project, api: Project): Project {
       widget("link", "Back", { label: "Back to the invoices", screenId: invoices.id }),
       widget("expression", "Number", { value: "Invoice.Number", style: "heading" }),
       widget("expression", "Total", { value: "Invoice.Total" }),
-      widget("button", "Approve", { label: "Approve", onClick: approve.id }),
+      widget("button", "Approve", { label: "Approve", onClick: approveCurrent.id }),
     ],
   };
 
   const replaced = new Map<string, ModelElement>([[login.id, filledLogin], [invoices.id, filledInvoices], [detail.id, filledDetail], [header.id, filledHeader]]);
-  return { ...project, elements: [...elements.map((element) => replaced.get(element.id) ?? element), signOut, prepare, ...(load ? [load] : [])] };
+  return { ...project, elements: [...elements.map((element) => replaced.get(element.id) ?? element), signOut, submitLogin, prepare, ...(load ? [load] : []), approveCurrent] };
 }
 
 /** Gives the suite's screens and block something to show. */
@@ -136,22 +144,30 @@ function fillSuite(project: Project): Project {
   const header = named<BlockElement>(project.elements, "block", "Header");
   const open = named<ClientActionElement>(project.elements, "clientAction", "OpenInvoice");
   if (!invoices || !detail || !header || !open || ![invoices, detail, header].every(untouched)) return project;
+  const viewState = named<StructureElement>(project.elements, "structure", "SuiteViewState") ?? structure("SuiteViewState", [field("selectedId")]);
+  const selected = asStructure("ViewState", viewState);
+  const openDetail: ClientActionElement = flow(
+    { ...(buildElement("clientAction", "OpenDetail") as ClientActionElement), ownerId: invoices.id },
+    [{ type: "runClientAction", patch: { props: { actionId: open.id } } }],
+  );
   const replaced = new Map<string, ModelElement>([
     [header.id, { ...header, widgets: [widget("text", "Title", { text: "Invoice Suite", style: "heading" })] }],
     [
       invoices.id,
       {
         ...invoices,
+        locals: [selected],
         widgets: [
           widget("blockInstance", "Header", { blockId: header.id }),
           widget("text", "Intro", { text: "Your invoices", style: "muted" }),
-          widget("button", "OpenButton", { label: "Open an invoice", onClick: open.id }),
+          widget("button", "OpenButton", { label: "Open an invoice", onClick: openDetail.id }),
         ],
       },
     ],
     [detail.id, { ...detail, widgets: [widget("link", "Back", { label: "Back to the invoices", screenId: invoices.id }), widget("text", "Title", { text: "Invoice detail", style: "heading" })] }],
   ]);
-  return { ...project, elements: project.elements.map((element) => replaced.get(element.id) ?? element) };
+  const extras = project.elements.includes(viewState) ? [openDetail] : [viewState, openDetail];
+  return { ...project, elements: [...project.elements.map((element) => replaced.get(element.id) ?? element), ...extras] };
 }
 
 /** The Invoice examples' Client Actions, screens and Header block. They look across projects, so they take every project. */

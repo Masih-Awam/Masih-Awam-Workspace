@@ -623,15 +623,17 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 				TargetID    string `json:"targetId"`
 				OperationID string `json:"operationId"`
 				Cases       []struct {
-					ID         string             `json:"id"`
-					Name       string             `json:"name"`
-					TargetID   string             `json:"targetId"`
-					RoleID     string             `json:"roleId"`
-					Inputs     map[string]any     `json:"inputs"`
-					AuthInputs map[string]any     `json:"authInputs"`
-					Stubs      []IRTestActionStub `json:"stubs"`
-					DbStub     *IRTestDbStub      `json:"dbStub"`
-					Assertions []IRTestAssertion  `json:"assertions"`
+					ID           string             `json:"id"`
+					Name         string             `json:"name"`
+					TargetID     string             `json:"targetId"`
+					RoleID       string             `json:"roleId"`
+					Inputs       map[string]any     `json:"inputs"`
+					InitialState map[string]any     `json:"initialState"`
+					AuthInputs   map[string]any     `json:"authInputs"`
+					Stubs        []IRTestActionStub `json:"stubs"`
+					DbStub       *IRTestDbStub      `json:"dbStub"`
+					Steps        []IRPlaywrightStep `json:"steps"`
+					Assertions   []IRTestAssertion  `json:"assertions"`
 				} `json:"cases"`
 			}
 			if err := json.Unmarshal(rawEl, &ts); err == nil {
@@ -645,15 +647,17 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 				}
 				for _, c := range ts.Cases {
 					suite.Cases = append(suite.Cases, IRTestCase{
-						ID:         c.ID,
-						Name:       c.Name,
-						TargetID:   c.TargetID,
-						RoleID:     c.RoleID,
-						Inputs:     c.Inputs,
-						AuthInputs: c.AuthInputs,
-						Stubs:      c.Stubs,
-						DbStub:     c.DbStub,
-						Assertions: c.Assertions,
+						ID:           c.ID,
+						Name:         c.Name,
+						TargetID:     c.TargetID,
+						RoleID:       c.RoleID,
+						Inputs:       c.Inputs,
+						InitialState: c.InitialState,
+						AuthInputs:   c.AuthInputs,
+						Stubs:        c.Stubs,
+						DbStub:       c.DbStub,
+						Steps:        c.Steps,
+						Assertions:   c.Assertions,
 					})
 				}
 				ir.TestSuites = append(ir.TestSuites, suite)

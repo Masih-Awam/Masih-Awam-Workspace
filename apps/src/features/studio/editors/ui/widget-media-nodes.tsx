@@ -1,7 +1,22 @@
-import { useState, type CSSProperties } from "react";
-import { quoteLiteral, unquoteLiteral } from "@/domain/expression";
+import { createElement, useState, type ComponentType, type CSSProperties } from "react";
+import * as LucideIcons from "lucide-react";
+
+type LucideComp = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
+const LUCIDE_REGISTRY = LucideIcons as unknown as Record<string, LucideComp | undefined>;
+
+function resolveLucideIcon(name: string | undefined): LucideComp {
+  const pascal = (name ?? "")
+    .trim()
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join("");
+  return (pascal && LUCIDE_REGISTRY[pascal]) || LucideIcons.Circle;
+}
+import { quoteLiteral, unquoteLiteral, type Scope } from "@/domain/expression";
 import { scopeForWidget } from "@/domain/expression-catalog";
 import type { UiElement, Widget } from "@/domain/model";
+import { showValue } from "@/domain/preview";
 import type { Project } from "@/domain/project";
 import { sanitizeInlineSvg } from "@/domain/svg-sanitize";
 import { propsOf } from "@/domain/widgets";
@@ -181,4 +196,13 @@ export function InlineTextEditor({
       className={cn("w-full resize-y rounded-sm border border-blue-500/60 bg-background px-1.5 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-blue-500", style)}
     />
   );
+}
+
+export function LucideIconView({ name, className, ...rest }: { name?: string; className?: string } & Record<string, unknown>) {
+  return createElement(resolveLucideIcon(name), { ...rest, className, "aria-hidden": true });
+}
+
+export function Value({ expression, scope, className, style }: { expression: string; scope: Scope; className?: string; style?: CSSProperties }) {
+  const shown = showValue(expression, scope);
+  return <span className={cn(className, shown.failed && "text-destructive")} style={style}>{shown.text}</span>;
 }

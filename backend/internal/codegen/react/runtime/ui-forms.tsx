@@ -1,10 +1,10 @@
 import { Check, ChevronDown, Loader2, Minus } from "lucide-react";
 import { Checkbox, RadioGroup, Select, Slider, Switch, Toggle, ToggleGroup } from "radix-ui";
 import type { ReactNode } from "react";
-import { CalendarRuntime, ComboboxRuntime, DatePickerRuntime, InputOtpRuntime } from "./shadcn-form-parts";
-import { buttonVariants, cn, customShadcnClasses, parseOptions, parseStringList, stripAxisClasses, toggleVariants, type ShadcnRuntimeParams } from "./shadcn-utils";
+import { CalendarRuntime, ComboboxRuntime, DatePickerRuntime, InputOtpRuntime } from "./ui-form-parts";
+import { buttonVariants, cn, customUiClasses, parseOptions, parseStringList, stripAxisClasses, toggleVariants, type UiRuntimeParams } from "./ui-utils";
 
-export function renderRuntimeShadcnForm(params: ShadcnRuntimeParams): ReactNode | undefined {
+export function renderRuntimeUiForm(params: UiRuntimeParams): ReactNode | undefined {
   const { slug, props, className, children, hasChildren, onAction, onChangeAction, onChangeValue, currentValue, disabled } = params;
   const emitChange = (val: string) => {
     onChangeValue?.(val);
@@ -24,7 +24,7 @@ export function renderRuntimeShadcnForm(params: ShadcnRuntimeParams): ReactNode 
           data-variant={variant}
           disabled={isDisabled || isLoading}
           aria-busy={isLoading || undefined}
-          className={cn(buttonVariants({ variant, size }), customShadcnClasses(slug, className))}
+          className={cn(buttonVariants({ variant, size }), customUiClasses(slug, className))}
           onClick={() => {
             if (!isDisabled && !isLoading) onAction?.();
           }}
@@ -308,7 +308,7 @@ export function renderRuntimeShadcnForm(params: ShadcnRuntimeParams): ReactNode 
           pressed={pressed}
           disabled={isDisabled}
           onPressedChange={(next) => emitChange(next ? "true" : "false")}
-          className={cn(toggleVariants({ variant, size }), customShadcnClasses(slug, className))}
+          className={cn(toggleVariants({ variant, size }), customUiClasses(slug, className))}
         >
           {hasChildren ? children : props.label || "Bold"}
         </Toggle.Root>

@@ -330,15 +330,15 @@ describe("a model written with maps where lists belong", () => {
     const { elements, problems } = compileFrontendModel(
       {
         structures: [{ name: "Form", fields: [{ name: "name", type: "text" }] }],
-        variables: [{ name: "FormState", type: "Form", value: { name: "" } }],
+        variables: [{ name: "ProfilePrefs", type: "Form", value: { name: "" } }],
         actions: [
           {
             name: "SubmitForm",
             steps: [
               {
-                if: 'Trim(FormState.name) = ""',
+                if: 'Trim(ProfilePrefs.name) = ""',
                 then: [{ feedback: '"Nama wajib diisi"', kind: "error" }],
-                else: [{ assign: [{ to: "FormState.name", value: "Trim(FormState.name)" }] }, { feedback: '"Tersimpan"', kind: "success" }],
+                else: [{ assign: [{ to: "ProfilePrefs.name", value: "Trim(ProfilePrefs.name)" }] }, { feedback: '"Tersimpan"', kind: "success" }],
               },
             ],
           },
@@ -348,10 +348,10 @@ describe("a model written with maps where lists belong", () => {
     );
     expect(problems).toEqual([]);
     const action = elements.find((e) => e.kind === "clientAction" && e.name === "SubmitForm");
-    expect(action && "nodes" in action && action.nodes.some((n) => n.type === "if" && n.props.condition === 'Trim(FormState.name) = ""')).toBe(true);
+    expect(action && "nodes" in action && action.nodes.some((n) => n.type === "if" && n.props.condition === 'Trim(ProfilePrefs.name) = ""')).toBe(true);
     expect(action && "edges" in action && action.edges.some((edge) => edge.port === "true")).toBe(true);
     expect(action && "edges" in action && action.edges.some((edge) => edge.port === "false")).toBe(true);
-    expect(validateProject({ ...project, elements })).toEqual([]);
+    expect(validateProject({ ...project, elements }).filter((i) => !i.id.includes(":outsystems:"))).toEqual([]);
   });
 
   it("auto-layouts nested { if, then, else } branches without TrueChange layout warnings", () => {
@@ -382,7 +382,7 @@ describe("a model written with maps where lists belong", () => {
       project,
     );
     expect(problems).toEqual([]);
-    expect(validateProject({ ...project, elements })).toEqual([]);
+    expect(validateProject({ ...project, elements }).filter((i) => !i.id.includes(":outsystems:"))).toEqual([]);
   });
 
   it("creates and reuses up to 2-level feature folders for structures, blocks, shared actions, and screens", () => {
@@ -406,7 +406,7 @@ describe("a model written with maps where lists belong", () => {
       project,
     );
     expect(problems).toEqual([]);
-    expect(validateProject({ ...project, elements, folders })).toEqual([]);
+    expect(validateProject({ ...project, elements, folders }).filter((i) => !i.id.includes(":outsystems:"))).toEqual([]);
 
     const structFolder = folders.find((f) => f.scope === "logic-structures" && f.name === "Payment");
     expect(structFolder?.parentId).toBeTruthy();
@@ -551,7 +551,7 @@ describe("a model written with maps where lists belong", () => {
     );
 
     expect(second.problems).toEqual([]);
-    expect(validateProject({ ...project, elements: second.elements, folders: second.folders })).toEqual([]);
+    expect(validateProject({ ...project, elements: second.elements, folders: second.folders }).filter((i) => !i.id.includes(":outsystems:"))).toEqual([]);
     const landingAfter = second.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === "LandingPage")!;
     const patchedSlot = landingAfter.widgets[0]!.children[0]!;
     expect(patchedSlot.id).toBe(headerRowId);
@@ -637,7 +637,7 @@ describe("a model written with maps where lists belong", () => {
       project,
     );
     expect(first.problems).toEqual([]);
-    expect(validateProject({ ...project, elements: first.elements, folders: first.folders })).toEqual([]);
+    expect(validateProject({ ...project, elements: first.elements, folders: first.folders }).filter((i) => !i.id.includes(":outsystems:"))).toEqual([]);
     const confirmBlock = first.elements.find((e): e is BlockElement => e.kind === "block" && e.name === "ConfirmDialog")!;
     const confirmNo = first.elements.find((e) => e.kind === "clientAction" && e.name === "ConfirmNo")!;
     expect(confirmBlock.widgets[0]!.props.onClose).toBe(confirmNo.id);
@@ -651,7 +651,7 @@ describe("a model written with maps where lists belong", () => {
       { ...project, elements: first.elements, folders: first.folders },
     );
     expect(second.problems).toEqual([]);
-    expect(validateProject({ ...project, elements: second.elements, folders: second.folders })).toEqual([]);
+    expect(validateProject({ ...project, elements: second.elements, folders: second.folders }).filter((i) => !i.id.includes(":outsystems:"))).toEqual([]);
     const closeDlg = second.elements.find((e) => e.kind === "clientAction" && e.name === "CloseDlg")!;
     const tinjauanAfter = second.elements.find((e): e is ScreenElement => e.kind === "screen" && e.name === "Tinjauan")!;
     expect(tinjauanAfter.widgets[0]!.props.onClose).toBe(closeDlg.id);
@@ -684,7 +684,7 @@ describe("a model written with maps where lists belong", () => {
       { ...project, elements: first.elements, folders: first.folders },
     );
     expect(second.problems).toEqual([]);
-    expect(validateProject({ ...project, elements: second.elements, folders: second.folders })).toEqual([]);
+    expect(validateProject({ ...project, elements: second.elements, folders: second.folders }).filter((i) => !i.id.includes(":outsystems:"))).toEqual([]);
     const blockAfter = second.elements.find((e): e is BlockElement => e.kind === "block" && e.name === "ConfirmDialog")!;
     const confirmNo = second.elements.find((e) => e.kind === "clientAction" && e.name === "ConfirmNo")!;
     expect(blockAfter.inputs).toHaveLength(1);
