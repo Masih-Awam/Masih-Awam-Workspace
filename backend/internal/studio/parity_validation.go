@@ -9,11 +9,11 @@ import (
 )
 
 var (
-	dvIntegerRe  = regexp.MustCompile(`^-?\d+$`)
-	dvDecimalRe  = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
-	dvEmailRe    = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
-	dvPhoneRe    = regexp.MustCompile(`^\+?[\d\s\-()]{3,}$`)
-	dvDateRe     = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})$`)
+	dvIntegerRe        = regexp.MustCompile(`^-?\d+$`)
+	dvDecimalRe        = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
+	dvEmailRe          = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
+	dvPhoneRe          = regexp.MustCompile(`^\+?[\d\s\-()]{3,}$`)
+	dvDateRe           = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})$`)
 	dvTimeRe           = regexp.MustCompile(`^(\d{2}):(\d{2})(?::(\d{2}))?$`)
 	dvDateTimeRe       = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}(?::\d{2})?)$`)
 	transientClientVar = regexp.MustCompile(`(?i)(modal|dialog|drawer|menu|open|active|selected|tab|slide|step|form|input|draft|submitted|loading|error|contact|catalog)`)
