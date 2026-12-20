@@ -2,6 +2,14 @@
 
 All generated apps group domain code by **Studio folder (feature-based)** while following each framework's idiomatic layout.
 
+```mermaid
+flowchart LR
+  S["Screens & Blocks"] --> P["src/pages/ · src/features/*/"]
+  A["Actions & Structures"] --> R["src/actions/ · src/shared/runtime/ui-*"]
+  M["Assets (Images · 3D · Scripts)"] --> Pub["public/assets/ · public/prototype.css"]
+  T["TestSuites (AAA)"] --> Ts["tests/ (runtime.test.tsx · frontend.test.ts)"]
+```
+
 ## Directory Trees
 
 ### Frontend (`React + Vite + Tailwind`)

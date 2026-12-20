@@ -10,20 +10,22 @@ Agentic AI workspace: **prompt → low-code → production code**.
 
 ```mermaid
 flowchart LR
-  DB["Database (Tables & Schema)"] -- "shared tables" --> BE["Backend (Express / NestJS)"]
-  BE -- "exposed APIs & OpenAPI" --> FE["Frontend (React + Vite)"]
-  FS["Full-stack (FE + BE)"] --- DB
-  BE -- "1-Click Publish" --> SB["OS Sandbox (bwrap / Landlock / Seatbelt)"]
-  FE -- "1-Click Publish" --> SB
+  Agent["Prompt / MCP + Skills"] --> Model["Studio Model (Data => Logic => Interface)"]
+  Human["Visual Studio UI"] --> Model
+  Model --> Gate["1-Click Publish Gate (0 warn · >90% cov · 0 vuln)"]
+  Gate --> Runtime["OS Sandbox (bwrap / Landlock / Seatbelt)"]
+  DB["Database (Tables & Schema)"] -- "shared tables" --> Runtime
 ```
 
 ## Key Capabilities
 
-- **Dual-Surface Studio & Native MCP Server**: Visual drag-and-drop Studio (`apps/`) and an embedded Go MCP server (`mawam mcp` via `stdio` & `POST/GET /mcp` via Streamable HTTP + OAuth 2.1) sharing one canonical engine (`backend/internal/studio/`) with OCC + SSE live sync.
-- **OutSystems-Grade Scoping & TrueChange Parity**: Strict `Data => Logic => Interface` layering, Screen/Block `locals` vs persistent `clientVariable`s, owned Screen/Block Actions (`ownerId`) with tracked `inputs`/`outputs`/`locals`, and 100% TS ↔ Go validation parity (`project_validate`).
-- **6 Design System Presets & Rich Media**: `shadcn`, `fluent`, `material`, `apple`, `linear`, `brutalist`, per-screen `colorMode` (`light`/`dark`), native `<video>` & `<svg>` primitives, Three.js/GSAP `motionScript`, and design-system-agnostic `ui-*.tsx` runtime codegen.
-- **Visual Reference & Preview QA**: Built-in Pure-Go CDP screenshot & DOM inspection (`web_reference_inspect`, `web_reference_screenshot`, `ui_preview_screenshot`) for 1:1 visual verification.
-- **1-Click Publish Quality Gates**: Enforces 0 TrueChange errors/warnings, Biome + TypeScript checks, AAA Vitest unit tests with **>90% measured target/node/branch/assertion coverage**, 0 npm vulnerabilities, and an IDE-grade resizable code viewer in Studio.
+| Capability | Summary |
+| --- | --- |
+| **Dual-Surface Studio & MCP** | Visual Studio + native Go MCP (`stdio` / `/mcp`) with OCC & SSE live sync. |
+| **Reactive Scoping & TrueChange** | Strict `Data => Logic => Interface` layering and TS ↔ Go validation parity. |
+| **Design Systems & Media** | 6 presets (`shadcn`, `fluent`, `material`, `apple`, `linear`, `brutalist`), `<video>`, 3D/GSAP, agnostic `ui-*` runtime. |
+| **Visual Reference & QA** | Pure-Go CDP DOM inspection and `fullPage` screenshot verification. |
+| **1-Click Publish Gate** | 0 errors/warnings, Biome + TS checks, >90% test coverage, 0 vulnerabilities. |
 
 ## Project Types
 

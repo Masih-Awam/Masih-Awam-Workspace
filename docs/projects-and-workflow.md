@@ -25,15 +25,27 @@ flowchart LR
 | Entities & SQL Migrations | — | Yes | Yes | Yes |
 | Sandbox Tests & Live Runtime | Vitest + Vite | Node + API | Both | Migrations |
 
-## Layering & OutSystems Reactive Scoping
+## Layering & Reactive Scoping
 
-- **Strict Unidirectional Flow**: `Data => Logic => Interface` (and `Data => Repository => Logic => Handlers` on backends). Lower layers never reference upper layers; Structures hold schemas only while Variables hold data only.
-- **Screen & Block Scoping**:
-  - Transient UI/form state (modals, active slides/tabs, form inputs) lives in `screen.locals` / `block.locals`; persistent cross-session preferences (`Language`, `Theme`) live in `clientVariable` (`localStorage`).
-  - Widget events (`onClick`, `onSubmit`) and lifecycle handlers (`onInitialize`, `onReady`) bind to **owned Screen/Block Actions** (`clientAction` with `ownerId`), which declare explicit `inputs`/`outputs`/`locals` and delegate to shared `clientAction`s when reusable.
-  - Blocks receive data down via `block.inputs`, manage internal state in `block.locals`, and notify parents up via `block.events` (`triggerEvent`).
+```mermaid
+flowchart LR
+  Data["Data (Entities · Structures · ClientVars)"] --> Logic["Logic (Shared Actions · APIs)"]
+  Logic --> UI["Screen / Block (Locals · Owned Actions · Events)"]
+```
+
+- **Unidirectional Flow**: Lower layers never depend on upper layers; Structures hold schemas only, Variables hold data only.
+- **Transient vs Persistent State**: UI/form state lives in `screen.locals` / `block.locals`; cross-session preferences (`Language`, `Theme`) live in `clientVariable`.
+- **Owned Actions & Block Isolation**: UI events bind to owned Screen/Block Actions (`ownerId`) with explicit `inputs`/`outputs`/`locals`; Blocks pass data down via `inputs` and notify up via `events`.
 
 ## Design Systems & 1-Click Publish Quality Gates
 
-- **6 Style Presets**: `shadcn`, `fluent`, `material`, `apple`, `linear`, `brutalist`, layered under `@layer components` with per-screen `colorMode` (`light` | `dark`), native `<video>` / `<svg>` widgets, and Three.js/GSAP `motionScript`.
-- **Publish Gate**: 1-Click Publish (`project_verify_publish`) blocks on any TrueChange error/warning, runs Biome + TypeScript + Vite build, audits npm dependencies (0 vulnerabilities), and requires **>90% measured coverage** across targets, nodes, branches, and meaningful AAA assertions. Studio's bottom **1-Click Publish** panel provides independent scrolling for the file tree and code viewer with a resizable divider bar.
+```mermaid
+flowchart LR
+  V["TrueChange (0 err/warn)"] --> CG["Codegen (ui-* runtime)"]
+  CG --> LT["Biome + TypeScript"]
+  LT --> VT["Vitest (>90% cov)"]
+  VT --> AU["Audit (0 vuln)"]
+  AU --> RT["Live Runtime / ZIP"]
+```
+
+- **6 Style Presets**: `shadcn`, `fluent`, `material`, `apple`, `linear`, `brutalist` (`@layer components`, light/dark `colorMode`, native `<video>`/`<svg>`, Three.js/GSAP `motionScript`), paired with a resizable split file tree + code viewer in Studio.

@@ -82,7 +82,7 @@ Following Anthropic's tool design guidelines, tools are **high-leverage semantic
 | --- | --- | --- | --- |
 | **1. Project & Validation** | `Project`, `folders`, `imports`, `serviceImports`, `schemas`, `redis`, `fontStylesheets`, `prototypeCss`, `motionScript`, dependency graph, 1-Click Publish gate | `project_list`, `project_create`, `project_get_outline`, `project_get_element`, `project_delete_element`, `project_update_settings`, `project_manage_folders`, `project_manage_imports`, `project_delete`, `project_validate`, `project_dependency_graph`, `project_verify_publish`, `skills_route` | `project_list`, `project_get_outline`, `project_get_element`, `project_validate`, `project_dependency_graph`: `readOnlyHint: true`; `project_delete`: `destructiveHint: true` |
 | **2. Data Layer** | `entity` (regular & static), `attributes`, `records`, `structure` (`data`/`logic`/`repository`), `siteProperty`, `serverVariable`, `clientVariable`, `sessionVariable` | `data_upsert_entity`, `data_upsert_structure`, `data_upsert_variable` | Enforces `Data => Logic => Interface` & schema/data separation |
-| **3. Logic & APIs** | `repositoryAction`, `serverAction`, `clientAction` (shared & Screen/Block-owned via `ownerId`), `workflow`, `exposedService` | `logic_upsert_flow`, `api_upsert_exposed_service` | Deterministic DAG auto-layout + OutSystems `ownerId` parameter scoping |
+| **3. Logic & APIs** | `repositoryAction`, `serverAction`, `clientAction` (shared & Screen/Block-owned via `ownerId`), `workflow`, `exposedService` | `logic_upsert_flow`, `api_upsert_exposed_service` | Deterministic DAG auto-layout + Screen/Block `ownerId` parameter scoping |
 | **4. Interface & Visual QA** | `designTokens` (6 presets + light/dark), `block`, `screen`, widget trees (`video`, `svg`, `dialog`, `if`, `in:<param>`), CDP screenshots & live URL inspection | `ui_update_design_tokens`, `ui_upsert_block`, `ui_upsert_screen`, `ui_mutate_widget_tree`, `ui_preview_screenshot`, `web_reference_inspect`, `web_reference_screenshot` | Pure-Go CDP engine (`mcp_screenshot_cdp.go`) for `fullPage`, `scrollY`, & preloader bypass |
 | **5. Assets & Testing** | Organized `Assets` folders (`Images`, `Vectors`, `Models`, `Scripts`, `Styles`), AAA `testSuite`s | `asset_list`, `asset_upsert_image`, `asset_upsert_model`, `asset_upsert_file`, `tests_upsert_suite` | `tests_upsert_suite` + `project_verify_publish` enforce >90% coverage & 0 vulnerabilities |
 
@@ -90,7 +90,7 @@ Following Anthropic's tool design guidelines, tools are **high-leverage semantic
 
 1. **Canonical Go Studio Engine (`backend/internal/studio/`)**: All element mutators, ID/reference checks, and invariant validators run in Go so Studio REST calls and MCP tool calls obey the exact same rules.
 2. **Deterministic Auto-Layout**: When MCP creates or updates flow nodes or ERD entities without explicit `(x, y)` coordinates, the Go engine computes layered DAG positions (flows) or spaced grid positions (ERD) so diagrams render cleanly in the browser canvas.
-3. **Identical Validation & TrueChange Parity**: `backend/internal/studio/parity_validation.go` mirrors `apps/src/domain/validate.ts` (including OutSystems Reactive Web scoping rules: `screen_missing_parameters`, `screen_missing_owned_actions`, `widget_calls_shared_action_directly`, `action_no_parameters`, `transient_state_in_client_variable`). Invalid widget types, circular foreign keys, dangling flow edges, or mismatched parameter types return structured `{ pointer, detail, hint }` diagnostics so agents self-correct before publishing.
+3. **TrueChange Parity**: `parity_validation.go` mirrors `validate.ts` (including Reactive Scoping rules: `screen_missing_parameters`, `screen_missing_owned_actions`, `widget_calls_shared_action_directly`, `action_no_parameters`, `transient_state_in_client_variable`), returning `{ pointer, detail, hint }` diagnostics before persistence.
 4. **Optimistic Concurrency Control (OCC) + SSE Live Sync**:
    - Every persisted `Project` carries a monotonically increasing `version` (`ETag`).
    - Concurrent human + agent edits detect stale writes (`409 Conflict`) and trigger clean re-sync.
@@ -103,7 +103,7 @@ Bundled skills live under `backend/internal/webui/skills/` (embedded in `mawam` 
 
 ```text
 backend/internal/webui/skills/
-├── masih-awam-workspace/         # End-to-end SOP, OutSystems scoping & 1-Click Publish gate
+├── masih-awam-workspace/         # End-to-end SOP, Reactive Scoping & 1-Click Publish gate
 │   ├── SKILL.md
 │   └── references/               # data-layer.md, logic-and-api.md, interface-design.md, project-workflow.md
 ├── data-logic-architecture/      # Strict Data -> Logic -> Interface & AAA test coverage (>90%)
@@ -112,10 +112,20 @@ backend/internal/webui/skills/
 └── art-direction-image-prompting/# Asset reuse, photography & 3D/SVG art direction
 ```
 
-## 7. Implemented Verification & Visual Inspection
+## 7. Agent Build & Visual QA Loop
 
-- **Pure-Go CDP Visual Engine (`backend/internal/http/mcp_screenshot_cdp.go`)**: Powers `web_reference_inspect`, `web_reference_screenshot`, and `ui_preview_screenshot` with `fullPage` iframe expansion, `scrollY` capture, preloader/overlay dismissal, and async media readiness.
-- **1-Click Publish Gate (`project_verify_publish`)**: Runs codegen, Biome format/lint, TypeScript typecheck, Vitest unit/runtime tests (including Screen/Block-owned `clientAction`s with `owner.locals` isolation in `headless.ts`), dependency vulnerability audit, and >90% measured target/node/branch/assertion coverage.
+```mermaid
+sequenceDiagram
+  participant A as AI Agent
+  participant CDP as Pure-Go CDP Engine
+  participant MCP as Go MCP Server
+  participant Pub as 1-Click Publish Gate
+  A->>CDP: web_reference_inspect & web_reference_screenshot
+  A->>MCP: data_* / logic_* / ui_* / asset_* / tests_upsert_suite
+  A->>MCP: project_validate (0 errors, 0 warnings)
+  A->>CDP: ui_preview_screenshot (desktop & mobile)
+  A->>Pub: project_verify_publish (Biome + TS + Vitest >90% + 0 vuln)
+```
 
 ## 8. Standards & References
 
