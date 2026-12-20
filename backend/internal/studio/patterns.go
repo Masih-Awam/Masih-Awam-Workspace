@@ -134,9 +134,10 @@ func BuildPatternWidget(patternID string, existingNames []string, defaultScreenI
 	case "cols-2", "cols-3", "cols-4":
 		n := 2
 		rootName := "TwoColumns"
-		if id == "cols-3" {
+		switch id {
+		case "cols-3":
 			n, rootName = 3, "ThreeColumns"
-		} else if id == "cols-4" {
+		case "cols-4":
 			n, rootName = 4, "FourColumns"
 		}
 		cols := make([]map[string]any, 0, n)
