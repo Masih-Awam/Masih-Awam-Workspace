@@ -409,14 +409,14 @@ func buildPageHeaderPattern(taken map[string]bool) map[string]any {
 	)
 	modal := pModalDialog(taken, "page-header-modal", "Create Record", "Fill in the details for your new record.", "Create", "Record created successfully.")
 	return pNode("container", "PageHeader", taken, map[string]string{
-		"layout":       "row",
-		"shellRole":    "page-header",
-		"headerStyle":  "classic",
-		"breadcrumb":   q("Workspace / Projects"),
-		"statusBadge":  q("12 Active"),
-		"tabs":         q("Overview, Active, Archived, Settings"),
-		"src":          q("https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&fit=crop&w=1400&q=80"),
-		"alt":          q("Workspace cover banner"),
+		"layout":      "row",
+		"shellRole":   "page-header",
+		"headerStyle": "classic",
+		"breadcrumb":  q("Workspace / Projects"),
+		"statusBadge": q("12 Active"),
+		"tabs":        q("Overview, Active, Archived, Settings"),
+		"src":         q("https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&fit=crop&w=1400&q=80"),
+		"alt":         q("Workspace cover banner"),
 	}, "flex w-full flex-wrap items-center justify-between gap-4 border-b border-border pb-4", left, acts, modal)
 }
 
