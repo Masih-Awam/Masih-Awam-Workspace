@@ -181,6 +181,20 @@ func openapiPathsCore() map[string]any {
 			},
 		},
 	}
+	p["/api/v1/auth/change-password"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Session"},
+			"summary":     "Change signed-in user password",
+			"security":    sec,
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("ChangePasswordRequest"))},
+			"responses": oaMap{
+				"204": oaMap{"description": "Password updated and existing sessions revoked."},
+				"401": oaProblem("Not signed in or current password is incorrect."),
+				"422": oaProblem("Validation failed."),
+				"429": oaProblemRetry("Too many attempts."),
+			},
+		},
+	}
 	p["/api/v1/login"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Session"},

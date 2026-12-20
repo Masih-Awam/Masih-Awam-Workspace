@@ -1,6 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import { Check, ChevronsUpDown, Circle, Eye, EyeOff, LogOut, Settings, User, X } from "lucide-react";
-import { DropdownMenu } from "radix-ui";
+import { Check, Circle, Eye, EyeOff, X } from "lucide-react";
 import { assetPreviewUrl } from "@/adapters/assets-api";
 import type { Scope } from "@/domain/expression";
 import { showValue } from "@/domain/preview";
@@ -18,14 +17,36 @@ function resolveImageUrl(project: Project, scope: Scope, assetId?: string, srcEx
   return src.text && !src.failed && safeImage(src.text) ? src.text : "";
 }
 
-function initialsOf(name: string, fallback: string): string {
+export function MasihAwamLogoMark({ className = "size-8" }: { className?: string }) {
   return (
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0]?.toUpperCase() ?? "")
-      .join("") || fallback
+    <span
+      className={className}
+      aria-hidden="true"
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: "var(--ds-radius, 0.5rem)",
+        border: "1.5px solid color-mix(in srgb, var(--brand-mark, var(--primary)) 45%, transparent)",
+        backgroundColor: "color-mix(in srgb, var(--brand-mark, var(--primary)) 8%, transparent)",
+      }}
+    >
+      <svg viewBox="0 0 32 32" fill="none" className="size-full">
+        <text
+          x="16"
+          y="16.5"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill="var(--brand-mark, var(--primary))"
+          fontSize="9"
+          fontWeight="700"
+          letterSpacing="-0.03em"
+          style={{ fontFamily: "var(--ds-font-sans, var(--font-sans, inherit))" }}
+        >
+          0...n
+        </text>
+      </svg>
+    </span>
   );
 }
 
@@ -49,120 +70,67 @@ export function StudioBrandView({
   const logoUrl = resolveImageUrl(project, scope, p.asset, p.src);
   const brandTitle = p.title || "Masih Awam";
   const brandSubtitle = p.subtitle ?? "";
+  const logoTint = p.logoTint ?? "none";
+
+  let logoNode: ReactNode;
+  if (!logoUrl) {
+    logoNode = (
+      <div
+        data-brand-logo="default"
+        className="flex size-8 shrink-0 items-center justify-center"
+      >
+        <MasihAwamLogoMark className="size-8" />
+      </div>
+    );
+  } else if (logoTint === "primary" || logoTint === "foreground") {
+    const safeUrl = logoUrl.replace(/"/g, '\\"');
+    logoNode = (
+      <div
+        data-brand-logo="tinted"
+        role="img"
+        aria-label={`${brandTitle} logo`}
+        className="size-8 shrink-0"
+        style={{
+          backgroundColor: logoTint === "foreground" ? "var(--brand-fg, var(--foreground))" : "var(--brand-mark, var(--primary))",
+          WebkitMaskImage: `url("${safeUrl}")`,
+          maskImage: `url("${safeUrl}")`,
+          WebkitMaskRepeat: "no-repeat",
+          maskRepeat: "no-repeat",
+          WebkitMaskPosition: "center",
+          maskPosition: "center",
+          WebkitMaskSize: "contain",
+          maskSize: "contain",
+        }}
+      />
+    );
+  } else {
+    logoNode = (
+      <img
+        data-brand-logo="custom"
+        src={logoUrl}
+        alt={`${brandTitle} logo`}
+        className="size-8 shrink-0 rounded-lg object-contain"
+      />
+    );
+  }
+
   return (
     <div {...domEditProps} id={domId} data-app-brand="1" className={className}>
-      {logoUrl ? (
-        <img src={logoUrl} alt={`${brandTitle} logo`} className="size-8 shrink-0 rounded-lg object-cover" />
-      ) : (
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground">
-          {initialsOf(brandTitle, "MA")}
-        </div>
-      )}
+      {logoNode}
       <div className="flex min-w-0 flex-col">
-        <span className="truncate text-sm leading-tight font-semibold text-foreground">{brandTitle}</span>
-        {brandSubtitle ? <span className="truncate text-[11px] text-muted-foreground">{brandSubtitle}</span> : null}
+        <span className="truncate text-sm leading-tight font-semibold text-foreground" style={{ color: "var(--brand-fg, var(--foreground))" }}>{brandTitle}</span>
+        {brandSubtitle ? (
+          <span className="truncate text-[11px] text-muted-foreground" style={{ color: "var(--brand-muted, var(--muted-foreground))" }}>
+            {brandSubtitle}
+          </span>
+        ) : null}
       </div>
       {extraChildren}
     </div>
   );
 }
 
-export function StudioUserMenuView({
-  props: p,
-  domId,
-  className,
-  domEditProps,
-  project,
-  scope,
-  isEdit,
-  portalContainer,
-  onLogout,
-}: {
-  props: Record<string, string>;
-  domId?: string;
-  className: string;
-  domEditProps: Record<string, unknown>;
-  project: Project;
-  scope: Scope;
-  isEdit: boolean;
-  portalContainer?: HTMLElement | null;
-  onLogout: () => void;
-}) {
-  const avatarUrl = resolveImageUrl(project, scope, p.asset, p.src);
-  const userName = p.name || "Alex Doe";
-  const userEmail = p.email || "alex@company.com";
-  const triggerBody = (
-    <>
-      {avatarUrl ? (
-        <img src={avatarUrl} alt={`${userName} avatar`} className="size-8 shrink-0 rounded-full object-cover" />
-      ) : (
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-          {initialsOf(userName, "AD")}
-        </div>
-      )}
-      <div className="flex min-w-0 flex-1 flex-col text-left">
-        <span className="truncate text-xs font-medium text-foreground">{userName}</span>
-        {userEmail ? <span className="truncate text-[11px] text-muted-foreground">{userEmail}</span> : null}
-      </div>
-      <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-    </>
-  );
-
-  if (isEdit) {
-    return (
-      <div {...domEditProps} id={domId} data-user-menu="1" className={className}>
-        <div className="flex w-full items-center gap-2.5 rounded-md p-1.5 transition-colors hover:bg-accent">{triggerBody}</div>
-      </div>
-    );
-  }
-
-  return (
-    <div {...domEditProps} id={domId} data-user-menu="1" className={className}>
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <button
-            type="button"
-            className={cn(
-              "flex w-full cursor-pointer items-center gap-2.5 rounded-md p-1.5 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
-            )}
-          >
-            {triggerBody}
-          </button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal container={portalContainer ?? undefined}>
-          <DropdownMenu.Content
-            side="top"
-            align="start"
-            sideOffset={6}
-            className="z-50 min-w-52 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
-          >
-            <div className="px-2 py-1.5 text-xs">
-              <p className="font-medium text-foreground">{userName}</p>
-              {userEmail ? <p className="text-[11px] text-muted-foreground">{userEmail}</p> : null}
-            </div>
-            <DropdownMenu.Separator className="my-1 h-px bg-border" />
-            <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent">
-              <User className="size-4" aria-hidden="true" />
-              Account
-            </DropdownMenu.Item>
-            <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent">
-              <Settings className="size-4" aria-hidden="true" />
-              Settings
-            </DropdownMenu.Item>
-            <DropdownMenu.Separator className="my-1 h-px bg-border" />
-            <DropdownMenu.Item
-              onSelect={onLogout}
-              className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-destructive outline-none hover:bg-destructive/10"
-            >
-              <LogOut className="size-4" aria-hidden="true" />
-              Log out
-            </DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
-    </div>
-  );
-}
+export { StudioUserMenuView } from "./user-profile-block";
 
 const PWD_INPUT_CLS =
   "flex h-9 w-full rounded-md border border-input bg-background py-1 pr-9 pl-3 text-sm text-foreground shadow-xs placeholder:text-muted-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";

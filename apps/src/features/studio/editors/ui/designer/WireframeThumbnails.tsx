@@ -85,6 +85,40 @@ export function WireframePreview({ kind, compact = false }: { kind: string; comp
             <rect x="40" y="14" width="16" height="18" rx="2" fill="currentColor" fillOpacity="0.14" />
           </>
         );
+      case "sidebar":
+        return (
+          <>
+            <rect x="18" y="4" width="24" height="28" rx="2.5" fill="currentColor" fillOpacity="0.14" stroke="currentColor" strokeOpacity="0.35" />
+            <rect x="21" y="7" width="18" height="3.5" rx="1" fill="currentColor" fillOpacity="0.35" />
+            <rect x="21" y="13" width="18" height="3" rx="1" fill={ring} fillOpacity="0.75" />
+            <rect x="21" y="17.5" width="18" height="2.5" rx="1" fill="currentColor" fillOpacity="0.25" />
+            <rect x="21" y="21.5" width="18" height="2.5" rx="1" fill="currentColor" fillOpacity="0.25" />
+            <rect x="21" y="26.5" width="18" height="3" rx="1" fill="currentColor" fillOpacity="0.3" />
+          </>
+        );
+      case "topbar":
+        return (
+          <>
+            <rect x="4" y="12" width="52" height="12" rx="2.5" fill="currentColor" fillOpacity="0.14" stroke="currentColor" strokeOpacity="0.35" />
+            <rect x="7" y="15.5" width="5" height="5" rx="1" fill="currentColor" fillOpacity="0.45" />
+            <rect x="14" y="16.5" width="10" height="3" rx="1" fill="currentColor" fillOpacity="0.35" />
+            <rect x="27" y="15.5" width="14" height="5" rx="1.5" fill={ring} fillOpacity="0.22" stroke={ring} strokeOpacity="0.55" />
+            <circle cx="46" cy="18" r="2" fill="currentColor" fillOpacity="0.35" />
+            <rect x="50" y="15.5" width="4" height="5" rx="1" fill="currentColor" fillOpacity="0.35" />
+          </>
+        );
+      case "userProfile":
+        return (
+          <>
+            <rect x="14" y="4" width="32" height="14" rx="2.5" fill="currentColor" fillOpacity="0.14" stroke="currentColor" strokeOpacity="0.35" />
+            <rect x="18" y="7.5" width="24" height="2.5" rx="1" fill="currentColor" fillOpacity="0.3" />
+            <rect x="18" y="12" width="18" height="2.5" rx="1" fill="currentColor" fillOpacity="0.22" />
+            <rect x="11" y="21" width="38" height="11" rx="3" fill={ring} fillOpacity="0.16" stroke={ring} strokeOpacity="0.55" />
+            <circle cx="17.5" cy="26.5" r="3" fill={ring} fillOpacity="0.85" />
+            <rect x="23" y="24" width="16" height="2.2" rx="1" fill="currentColor" fillOpacity="0.45" />
+            <rect x="23" y="27.5" width="21" height="1.8" rx="0.9" fill="currentColor" fillOpacity="0.25" />
+          </>
+        );
       case "loginScreen":
       case "signupScreen":
         return (
@@ -93,6 +127,16 @@ export function WireframePreview({ kind, compact = false }: { kind: string; comp
             <rect x="20" y="10" width="20" height="4" rx="1" fill="currentColor" fillOpacity="0.3" />
             <rect x="20" y="17" width="20" height="4" rx="1" fill="currentColor" fillOpacity="0.3" />
             <rect x="20" y="24" width="20" height="4" rx="1.5" fill={ring} fillOpacity="0.85" />
+          </>
+        );
+      case "resetPasswordScreen":
+        return (
+          <>
+            <rect x="15" y="4" width="30" height="28" rx="3" fill="currentColor" fillOpacity="0.12" stroke="currentColor" strokeOpacity="0.35" />
+            <circle cx="30" cy="10.5" r="2.2" fill={ring} fillOpacity="0.85" />
+            <rect x="20" y="15.5" width="20" height="4" rx="1" fill="currentColor" fillOpacity="0.3" />
+            <rect x="20" y="21.5" width="20" height="4" rx="1.5" fill={ring} fillOpacity="0.85" />
+            <rect x="24" y="27.5" width="12" height="2" rx="1" fill="currentColor" fillOpacity="0.28" />
           </>
         );
       case "pricingSection":

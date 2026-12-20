@@ -5,7 +5,7 @@ import { assetPreviewUrl } from "@/adapters/assets-api";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { AssetElement,  UiElement, Viewport, Widget } from "@/domain/model";
-import { DECLARATIVE_MOTION_CSS, DEFAULT_COLORS, DEFAULT_MICRO_INTERACTION_CSS, designSystemOf, pageVariables, safeStylePreset, structuralCss, tokensOf } from "@/domain/design-system";
+import { DECLARATIVE_MOTION_CSS, DEFAULT_COLORS, DEFAULT_DARK_COLORS, DEFAULT_MICRO_INTERACTION_CSS, designSystemOf, pageVariables, safeStylePreset, structuralCss, tokensOf } from "@/domain/design-system";
 import { inferThemePreset, loadPresetFont } from "@/domain/theme-presets";
 import { WIDGET_DEFS, findWidget, ownerCodeClasses, widgetPath } from "@/domain/widgets";
 import {   previewScope } from "@/domain/preview";
@@ -579,6 +579,11 @@ export function WidgetPreview({
       void localRuntime.runAction(actionId, blockHandlers, inputs);
     },
     notify: showPreviewToast,
+    toggleTheme: () => {
+      if (mode === "preview") {
+        setPreviewColorModeOverride((prev) => ((prev ?? colorMode) === "dark" ? "light" : "dark"));
+      }
+    },
     open: (elementId, inputs) => {
       if (mode === "preview" && onPreviewNavigate && elementId) {
         onPreviewNavigate(elementId, inputs);
@@ -602,23 +607,31 @@ export function WidgetPreview({
   // The page is drawn in the Design System's colors, fonts and widths, set on the page so the studio around it keeps its own.
   const tokens = tokensOf(designSystemOf(project, projects)) ?? tokensOf(project);
   const presetFontId = tokens ? inferThemePreset(tokens).font : null;
+  const [previewColorModeOverride, setPreviewColorModeOverride] = useState<"light" | "dark" | null>(null);
+  useEffect(() => {
+    setPreviewColorModeOverride(null);
+  }, [colorMode, mode]);
+  const effectiveColorMode = mode === "preview" && previewColorModeOverride ? previewColorModeOverride : colorMode;
   useEffect(() => {
     if (presetFontId) loadPresetFont(presetFontId, iframeDoc);
   }, [presetFontId, iframeDoc]);
-  const fallbackVars = useMemo(
-    () => ({
-      ...Object.fromEntries(Object.entries(DEFAULT_COLORS).map(([name, value]) => [`--${name}`, value])),
+  useEffect(() => {
+    iframeRef.current?.contentDocument?.documentElement.setAttribute("data-theme", effectiveColorMode);
+  }, [iframeDoc, effectiveColorMode]);
+  const fallbackVars = useMemo(() => {
+    const palette = effectiveColorMode === "dark" ? DEFAULT_DARK_COLORS : DEFAULT_COLORS;
+    return {
+      ...Object.fromEntries(Object.entries(palette).map(([name, value]) => [`--${name}`, value])),
       "--ds-radius": "0.5rem",
-    }),
-    [],
-  );
-  const page = useMemo<Record<string, string>>(() => ({ ...fallbackVars, ...pageVariables(tokens, colorMode) }), [fallbackVars, tokens, colorMode]);
+    };
+  }, [effectiveColorMode]);
+  const page = useMemo<Record<string, string>>(() => ({ ...fallbackVars, ...pageVariables(tokens, effectiveColorMode) }), [fallbackVars, tokens, effectiveColorMode]);
   const isFrameless = frameless && mode === "preview";
   const isFluid = fluid && mode === "preview";
   const canvasContent = (
     <div
       data-canvas={viewport}
-      className={cn("min-h-full w-full bg-white text-zinc-900", colorMode === "dark" && "dark")}
+      className={cn("min-h-full w-full bg-white text-zinc-900", effectiveColorMode === "dark" && "dark")}
       style={
         {
           minHeight: isFluid ? "100%" : "100vh",

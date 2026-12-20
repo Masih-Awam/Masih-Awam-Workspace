@@ -925,6 +925,9 @@ func validateWidgetTreeParity(widgets []map[string]any, basePtr string, projectK
 			onClick := strings.TrimSpace(strField(props, "onClick"))
 			screenID := strings.TrimSpace(strField(props, "screenId"))
 			href := strings.TrimSpace(strField(props, "href"))
+			openDialogID := strings.TrimSpace(strField(props, "openDialogId"))
+			closeDialogID := strings.TrimSpace(strField(props, "closeDialogId"))
+			feedbackMsg := strings.TrimSpace(strField(props, "feedbackMessage"))
 			btnType := strings.TrimSpace(strField(props, "type"))
 			isShellToggle := strField(props, "sidebarToggle") == "true" || strField(props, "themeToggle") == "true" || strField(props, "navItem") == "true"
 			if onClick != "" && !actionIDs[onClick] && !blockHandlers[onClick] {
@@ -935,7 +938,7 @@ func validateWidgetTreeParity(widgets []map[string]any, basePtr string, projectK
 					Detail:   fmt.Sprintf("Button %q references missing action %q.", strField(w, "name"), onClick),
 					Hint:     "Set props.onClick to an existing clientAction/serverAction ID created via logic_upsert_flow.",
 				})
-			} else if onClick == "" && screenID == "" && href == "" && !isShellToggle && btnType != "submit" {
+			} else if onClick == "" && screenID == "" && href == "" && openDialogID == "" && closeDialogID == "" && feedbackMsg == "" && !isShellToggle && btnType != "submit" {
 				*diags = append(*diags, Diagnostic{
 					Severity: "error",
 					Pointer:  ptr + "/props/onClick",
@@ -960,10 +963,11 @@ func validateWidgetTreeParity(widgets []map[string]any, basePtr string, projectK
 			screenID, _ := props["screenId"].(string)
 			extURL, _ := props["url"].(string)
 			href, _ := props["href"].(string)
+			openDialogID := strings.TrimSpace(strField(props, "openDialogId"))
 			toggleTheme, _ := props["toggleTheme"].(string)
 			themeToggle, _ := props["themeToggle"].(string)
 			isAnchor := strings.HasPrefix(strings.TrimSpace(href), "#")
-			if strings.TrimSpace(extURL) == "" && !isAnchor && toggleTheme != "true" && themeToggle != "true" && (screenID == "" || !screenIDs[screenID]) {
+			if strings.TrimSpace(extURL) == "" && !isAnchor && openDialogID == "" && toggleTheme != "true" && themeToggle != "true" && (screenID == "" || !screenIDs[screenID]) {
 				*diags = append(*diags, Diagnostic{
 					Severity: "error",
 					Pointer:  ptr + "/props/screenId",

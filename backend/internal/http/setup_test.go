@@ -170,3 +170,53 @@ func TestEmailFirstInitialSetupFlow(t *testing.T) {
 		t.Fatalf("login with setup password failed: %d", r.StatusCode)
 	}
 }
+
+func TestChangePasswordFlow(t *testing.T) {
+	e := newUnseededEnv(t, httpapi.Options{})
+	adminEmail := "owner@example.com"
+	initialPass := "InitialPass!2026"
+
+	// 1. Unauthenticated change-password returns 401.
+	unauth := e.apiCall("POST", "/api/v1/auth/change-password", `{"currentPassword":"x","newPassword":"NewPassword!2026","confirmPassword":"NewPassword!2026"}`, nil)
+	if unauth.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated change-password: got %d, want 401", unauth.StatusCode)
+	}
+
+	// Setup admin account (also opens session cookie).
+	if r := e.apiCall("POST", "/api/v1/auth/setup", `{"email":"`+adminEmail+`","password":"`+initialPass+`","confirmPassword":"`+initialPass+`"}`, nil); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("setup admin: got %d, want 204", r.StatusCode)
+	}
+
+	// 2. Wrong current password returns 401.
+	wrongCur := e.apiCall("POST", "/api/v1/auth/change-password", `{"currentPassword":"wrong-password","newPassword":"NewPassword!2026","confirmPassword":"NewPassword!2026"}`, nil)
+	if wrongCur.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong current password: got %d, want 401", wrongCur.StatusCode)
+	}
+
+	// 3. Mismatched confirm password returns 422.
+	mismatch := e.apiCall("POST", "/api/v1/auth/change-password", `{"currentPassword":"`+initialPass+`","newPassword":"NewPassword!2026","confirmPassword":"OtherPassword!2026"}`, nil)
+	if mismatch.StatusCode != fiber.StatusUnprocessableEntity {
+		t.Fatalf("mismatched confirm: got %d, want 422", mismatch.StatusCode)
+	}
+
+	// 4. Valid password change returns 204 and rotates session cookie while keeping /me authenticated.
+	nextPass := "UpdatedSecret!2026"
+	okResp := e.apiCall("POST", "/api/v1/auth/change-password", `{"currentPassword":"`+initialPass+`","newPassword":"`+nextPass+`","confirmPassword":"`+nextPass+`"}`, nil)
+	if okResp.StatusCode != http.StatusNoContent {
+		b, _ := io.ReadAll(okResp.Body)
+		t.Fatalf("valid change-password: got %d (%s), want 204", okResp.StatusCode, b)
+	}
+	if meResp := e.apiCall("GET", "/api/v1/me", "", nil); meResp.StatusCode != http.StatusOK {
+		t.Fatalf("/me after password change: got %d, want 200", meResp.StatusCode)
+	}
+
+	// 5. Old password is rejected and new password succeeds on /api/v1/login.
+	oldLogin := e.apiCall("POST", "/api/v1/login", loginBody(adminEmail, initialPass), nil)
+	if oldLogin.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("old password login: got %d, want 401", oldLogin.StatusCode)
+	}
+	newLogin := e.apiCall("POST", "/api/v1/login", loginBody(adminEmail, nextPass), nil)
+	if newLogin.StatusCode != http.StatusNoContent {
+		t.Fatalf("new password login: got %d, want 204", newLogin.StatusCode)
+	}
+}

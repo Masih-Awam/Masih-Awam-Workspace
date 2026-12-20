@@ -52,3 +52,17 @@ Never declare a UI or Workspace build finished until every item below passes.
 - [ ] Verify **zero non-Design-System fonts**: no `font-[...]`, no raw `font-family:` in `prototypeCss`, and `font-mono`/`font-serif` only when declared in `designTokens.fonts`.
 - [ ] Verify **no image flicker**: zero `animate-pulse` or looping opacity animations on photos.
 - [ ] Verify loading, empty, and error states are handled on data-driven screens.
+
+## 5. Mandatory 1:1 Industry-Standard Craft Critique
+
+After capturing `ui_preview_screenshot` (`desktop` fullPage + `mobile`), inspect the rendered PNG critically against your gathered `web_reference_screenshot` and fix EVERY defect before reporting:
+
+- [ ] **Navigation Chrome**: Sidebar/nav links MUST have crisp icons (`type: "icon"`), a visibly highlighted active-state background tint + accent indicator bar for the current route (never unhighlighted), and a **top global app bar** with a visible pill/bordered search container (never floating bare placeholder text).
+- [ ] **Zero Double-Border Card-Ception**: Never wrap `Chart` or `Table` (`componentId` already renders a bordered card!) inside another bordered `bg-card border` container.
+- [ ] **Form Input Labels**: Every form `input`, `textarea`, and `select` MUST render a readable `<label>` above the control (never bare unlabeled boxes).
+- [ ] **Table Readability & Semantic Status Pills**: Pass a concise `props.columns` subset where appropriate, render human-readable column headers (never raw camelCase keys like `stokSistem`), keep IDs/dates/numbers on single lines (`whitespace-nowrap` + `tabular-nums`), and render operational statuses (`Berjalan`, `Menunggu`, `Disetujui`, `Selisih`, `Cocok`) as color-coded pills with status dots rather than flat plain black text.
+- [ ] **Modern Surface Depth & Radius**: Card corner radius and elevation MUST match modern Fluent 2 (`8px`–`12px` rounded cards with subtle layered shadow on `#F3F3F3` Mica canvas, never stiff flat `4px` wireframe boxes).
+- [ ] **Mandatory Login Gate & Visual Imagery (Dashboards / ERPs)**: Confirm a dedicated **Login Screen (`/login`)** + Logout action exists for every dashboard/ERP app, and confirm generated editorial/product photography (`image-generator` + `asset_upsert_image`) is rendered cleanly on Login/workspace banners rather than sterile text-only boxes.
+- [ ] **Usability Flow Gate (5-Second Rule & Zero-Memorization)**: Confirm a new user can spot their **next action within 5 seconds** (Action Queue / Lifecycle Stepper), never has to manually type SKU/system quantities already present in a list (click-to-auto-populate), and sees role-appropriate primary actions.
+- [ ] **Balanced Density & Zero Dead Whitespace**: Confirm desktop (`1440×900`) and mobile (`390×844`) have balanced vertical rhythm with no giant empty half-cards or barren page bodies.
+- [ ] **1:1 Reference Parity**: Compare side-by-side with `web_reference_screenshot`. If the output looks like a plain wireframe instead of an industry-standard app, refine and re-shoot before finishing.

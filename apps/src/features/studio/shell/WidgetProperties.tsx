@@ -31,13 +31,37 @@ const BRAND_FIELDS: readonly WidgetField[] = [
   { key: "subtitle", label: "Subtitle", kind: "expression" },
   { key: "asset", label: "Logo Asset", kind: "asset" },
   { key: "src", label: "Logo URL", kind: "expression", placeholder: 'https://... or "data:image/..."' },
+  {
+    key: "logoTint",
+    label: "Custom Logo Color",
+    kind: "choice",
+    options: [
+      { id: "none", label: "Original Colors (Recommended for colored logos)" },
+      { id: "foreground", label: "Auto Light / Dark (Monochrome B&W logo only)" },
+      { id: "primary", label: "Adapt to Primary Color (Monochrome B&W logo only)" },
+    ],
+  },
 ];
 
 const USER_MENU_FIELDS: readonly WidgetField[] = [
+  {
+    key: "profileStyle",
+    label: "Profile Style",
+    kind: "choice",
+    options: [
+      { id: "compact-card", label: "Style 1 — Compact Row + Classic Menu" },
+      { id: "avatar-pill", label: "Style 2 — Avatar Pill + Rich Card" },
+      { id: "profile-card", label: "Style 3 — Elevated Card + Workspace Menu" },
+      { id: "minimal-inline", label: "Style 4 — Minimal Monogram + Shortcuts" },
+    ],
+  },
   { key: "name", label: "Name", kind: "expression" },
   { key: "email", label: "Email", kind: "expression" },
+  { key: "role", label: "Role Badge", kind: "expression", placeholder: '"Admin"' },
   { key: "asset", label: "Avatar Asset", kind: "asset" },
   { key: "src", label: "Avatar URL", kind: "expression", placeholder: 'https://... or "data:image/..."' },
+  { key: "accountScreenId", label: "Account Screen", kind: "screen" },
+  { key: "settingsScreenId", label: "Settings Screen", kind: "screen" },
   { key: "onClick", label: "On Logout", kind: "clientAction" },
   { key: "screenId", label: "Logout Screen", kind: "screen" },
 ];
@@ -68,10 +92,51 @@ const HERO_STYLE_FIELD: WidgetField = {
   ],
 };
 
+const SIDEBAR_FIELDS: readonly WidgetField[] = [
+  {
+    key: "sidebarStyle",
+    label: "Sidebar Style",
+    kind: "choice",
+    options: [
+      { id: "classic", label: "Style 1 — Classic Left Sidebar" },
+      { id: "top-pill", label: "Style 2 — Top Pill Navbar" },
+      { id: "profile-brand", label: "Style 3 — Profile-Top Brand Sidebar" },
+      { id: "icon-rail", label: "Style 4 — Compact Icon Rail" },
+      { id: "floating", label: "Style 5 — Floating Card Sidebar" },
+    ],
+  },
+];
+
 const HERO_IMAGE_FIELDS: readonly WidgetField[] = [
   { key: "asset", label: "Hero Asset", kind: "asset" },
   { key: "src", label: "Hero Image URL", kind: "expression", placeholder: '"https://images.unsplash.com/..."' },
   { key: "alt", label: "Image Alt", kind: "expression", placeholder: '"Hero cover photo"' },
+];
+
+const AUTH_PHOTO_STYLES = new Set(["split-photo", "photo-backdrop", "boxed-split"]);
+const AUTH_COVER_COPY_STYLES = new Set(["split-photo", "boxed-split"]);
+
+const AUTH_STYLE_FIELD: WidgetField = {
+  key: "authStyle",
+  label: "Auth Style",
+  kind: "choice",
+  options: [
+    { id: "centered-card", label: "Style 1 — Centered Card" },
+    { id: "split-photo", label: "Style 2 — Full-Bleed Split (Photo Left)" },
+    { id: "photo-backdrop", label: "Style 3 — Full-Screen Photo Backdrop" },
+    { id: "boxed-split", label: "Style 4 — Boxed Split Card (Photo Right)" },
+  ],
+};
+
+const AUTH_COVER_FIELDS: readonly WidgetField[] = [
+  { key: "coverTitle", label: "Cover Headline", kind: "expression", placeholder: '"Build faster with clarity."' },
+  { key: "coverSubtitle", label: "Cover Subcopy", kind: "expression", placeholder: '"Design interfaces visually..."' },
+];
+
+const AUTH_IMAGE_FIELDS: readonly WidgetField[] = [
+  { key: "asset", label: "Cover Asset", kind: "asset" },
+  { key: "src", label: "Cover Image URL", kind: "expression", placeholder: '"https://images.unsplash.com/..."' },
+  { key: "alt", label: "Image Alt", kind: "expression", placeholder: '"Auth cover photo"' },
 ];
 
 const HERO_COPY_FIELDS: readonly WidgetField[] = [
@@ -84,6 +149,68 @@ const HERO_COPY_FIELDS: readonly WidgetField[] = [
   { key: "secondaryLabel", label: "Secondary CTA", kind: "expression", placeholder: '"View Live Demo"' },
   { key: "secondaryScreenId", label: "Secondary Screen", kind: "screen" },
 ];
+
+const TOPBAR_STYLE_FIELD: WidgetField = {
+  key: "topbarStyle",
+  label: "TopBar Style",
+  kind: "choice",
+  options: [
+    { id: "classic", label: "Style 1 — Classic Minimal (Shadcn)" },
+    { id: "command-search", label: "Style 2 — Command Search ⌘K (Linear / Vercel)" },
+    { id: "breadcrumb-env", label: "Style 3 — Glass + Environment Pill (Vercel)" },
+    { id: "floating-bar", label: "Style 4 — Floating Card Bar (Modern SaaS)" },
+  ],
+};
+
+const TOPBAR_SEARCH_FIELD: WidgetField = { key: "searchPlaceholder", label: "Search Placeholder", kind: "expression", placeholder: '"Search anything..."' };
+const TOPBAR_ENV_FIELD: WidgetField = { key: "envBadge", label: "Environment Pill", kind: "expression", placeholder: '"Production"' };
+
+function topbarFieldsFor(topbarStyle?: string): readonly WidgetField[] {
+  const style = topbarStyle || "classic";
+  if (style === "command-search" || style === "floating-bar") {
+    return [TOPBAR_STYLE_FIELD, TOPBAR_SEARCH_FIELD];
+  }
+  if (style === "breadcrumb-env") {
+    return [TOPBAR_STYLE_FIELD, TOPBAR_ENV_FIELD];
+  }
+  return [TOPBAR_STYLE_FIELD];
+}
+
+const PAGE_HEADER_STYLE_FIELD: WidgetField = {
+  key: "headerStyle",
+  label: "Header Style",
+  kind: "choice",
+  options: [
+    { id: "classic", label: "Style 1 — Classic Split (Title + Actions)" },
+    { id: "breadcrumb-badge", label: "Style 2 — Breadcrumb + Status (Linear)" },
+    { id: "tabbed", label: "Style 3 — Tabbed Navigation (Stripe)" },
+    { id: "banner-card", label: "Style 4 — Tinted Card Banner (Untitled UI)" },
+    { id: "cover-banner", label: "Style 5 — Cover Photo Banner (Workspace)" },
+  ],
+};
+
+const PAGE_HEADER_BREADCRUMB_FIELD: WidgetField = { key: "breadcrumb", label: "Breadcrumb", kind: "expression", placeholder: '"Workspace / Projects"' };
+const PAGE_HEADER_STATUS_FIELD: WidgetField = { key: "statusBadge", label: "Status Badge", kind: "expression", placeholder: '"12 Active"' };
+const PAGE_HEADER_TABS_FIELD: WidgetField = { key: "tabs", label: "Tabs (Comma-separated)", kind: "expression", placeholder: '"Overview, Active, Archived, Settings"' };
+const PAGE_HEADER_COVER_FIELDS: readonly WidgetField[] = [
+  { key: "asset", label: "Cover Asset", kind: "asset" },
+  { key: "src", label: "Cover Image URL", kind: "expression", placeholder: '"https://images.unsplash.com/..."' },
+  { key: "alt", label: "Cover Alt", kind: "expression", placeholder: '"Workspace cover banner"' },
+];
+
+function pageHeaderFieldsFor(headerStyle?: string): readonly WidgetField[] {
+  const style = headerStyle || "classic";
+  if (style === "breadcrumb-badge" || style === "banner-card") {
+    return [PAGE_HEADER_STYLE_FIELD, PAGE_HEADER_BREADCRUMB_FIELD, PAGE_HEADER_STATUS_FIELD];
+  }
+  if (style === "tabbed") {
+    return [PAGE_HEADER_STYLE_FIELD, PAGE_HEADER_TABS_FIELD];
+  }
+  if (style === "cover-banner") {
+    return [PAGE_HEADER_STYLE_FIELD, ...PAGE_HEADER_COVER_FIELDS];
+  }
+  return [PAGE_HEADER_STYLE_FIELD];
+}
 
 /** The settings of the widget selected in a screen or block, as its type declares them. */
 export function WidgetProperties({ project: own, owner, widget, settingsOnly = false }: { project: Project; owner: UiElement; widget: Widget; settingsOnly?: boolean }) {
@@ -169,7 +296,7 @@ export function WidgetProperties({ project: own, owner, widget, settingsOnly = f
   };
 
   return (
-    <Tabs defaultValue="settings" className="min-h-full gap-0">
+    <Tabs defaultValue="settings" className="min-h-full min-w-0 max-w-full gap-0 overflow-x-hidden">
       <div className="flex items-center gap-2 border-b border-border px-4 py-2.5 text-xs font-semibold text-foreground">
         <Icon className="size-3.5 text-ring" />
         {def.label}
@@ -182,7 +309,7 @@ export function WidgetProperties({ project: own, owner, widget, settingsOnly = f
           </TabsList>
         </div>
       )}
-      <TabsContent value="settings" className="mt-0 pb-16">
+      <TabsContent value="settings" className="mt-0 min-w-0 pb-16">
       <Row label="Name">
         <Input aria-label="Widget name" className="h-8 bg-secondary/60 px-2.5 text-xs" value={widget.name} onChange={(event) => patch({ name: event.target.value })} />
       </Row>
@@ -210,7 +337,9 @@ export function WidgetProperties({ project: own, owner, widget, settingsOnly = f
         (widget.type === "container" &&
           (props.shellRole === "brand" ||
             props.shellRole === "user-menu" ||
-            (props.shellRole === "hero" && HERO_PHOTO_STYLES.has(props.heroStyle || "style-1"))))) && (() => {
+            (props.shellRole === "hero" && HERO_PHOTO_STYLES.has(props.heroStyle || "style-1")) ||
+            (props.shellRole === "auth-screen" && AUTH_PHOTO_STYLES.has(props.authStyle || "centered-card")) ||
+            (props.shellRole === "page-header" && props.headerStyle === "cover-banner")))) && (() => {
         const matchedAsset = props.asset ? assets.find((entry) => entry.id === props.asset) : undefined;
         const assetUrl = matchedAsset ? assetPreviewUrl(own.id, matchedAsset) : "";
         const rawSrc = (props.src ?? "").trim().replace(/^"(.*)"$/, "$1");
@@ -220,6 +349,12 @@ export function WidgetProperties({ project: own, owner, widget, settingsOnly = f
           <PhotoUploadField
             projectId={own.id}
             previewUrl={previewUrl}
+            imageFit={props.shellRole === "brand" ? "contain" : "cover"}
+            hint={
+              props.shellRole === "brand"
+                ? "Tip: Monochrome (black/white) logos can adapt to Light/Dark & Primary theme colors via Custom Logo Color below. Keep Original Colors for multi-color logos."
+                : undefined
+            }
             label={
               props.shellRole === "brand"
                 ? "Brand Logo"
@@ -227,7 +362,11 @@ export function WidgetProperties({ project: own, owner, widget, settingsOnly = f
                   ? "Avatar Photo"
                   : props.shellRole === "hero"
                     ? "Hero Photo"
-                    : "Photo"
+                    : props.shellRole === "auth-screen"
+                      ? "Cover Photo"
+                      : props.shellRole === "page-header"
+                        ? "Cover Banner"
+                        : "Photo"
             }
             onUploaded={(uploaded) => {
               const created = addElement(own.id, "asset");
@@ -268,13 +407,25 @@ export function WidgetProperties({ project: own, owner, widget, settingsOnly = f
               ? USER_MENU_FIELDS
               : widget.type === "container" && props.shellRole === "password-group"
                 ? PASSWORD_GROUP_FIELDS
-                : widget.type === "container" && props.shellRole === "hero"
+                : widget.type === "container" && props.shellRole === "sidebar"
+                  ? SIDEBAR_FIELDS
+                  : widget.type === "container" && props.shellRole === "hero"
                   ? [
                       HERO_STYLE_FIELD,
                       ...(HERO_PHOTO_STYLES.has(props.heroStyle || "style-1") ? HERO_IMAGE_FIELDS : []),
                       ...HERO_COPY_FIELDS,
                     ]
-                  : shadcnFieldsFor(component?.shadcn);
+                  : widget.type === "container" && props.shellRole === "topbar"
+                    ? topbarFieldsFor(props.topbarStyle)
+                    : widget.type === "container" && props.shellRole === "page-header"
+                    ? pageHeaderFieldsFor(props.headerStyle)
+                    : widget.type === "container" && props.shellRole === "auth-screen"
+                    ? [
+                        AUTH_STYLE_FIELD,
+                        ...(AUTH_COVER_COPY_STYLES.has(props.authStyle || "centered-card") ? AUTH_COVER_FIELDS : []),
+                        ...(AUTH_PHOTO_STYLES.has(props.authStyle || "centered-card") ? AUTH_IMAGE_FIELDS : []),
+                      ]
+                    : shadcnFieldsFor(component?.shadcn);
         for (const f of [...def.fields, ...extraFields]) {
           if (seenKeys.has(f.key)) continue;
           seenKeys.add(f.key);
@@ -288,7 +439,7 @@ export function WidgetProperties({ project: own, owner, widget, settingsOnly = f
             {control(field)}
           </Row>
         ))}
-      {widget.type === "container" && !component?.shadcn && props.shellRole !== "brand" && props.shellRole !== "user-menu" && props.shellRole !== "password-group" && props.shellRole !== "hero" && (
+      {widget.type === "container" && !component?.shadcn && props.shellRole !== "brand" && props.shellRole !== "user-menu" && props.shellRole !== "password-group" && props.shellRole !== "hero" && props.shellRole !== "sidebar" && props.shellRole !== "auth-screen" && props.shellRole !== "page-header" && props.shellRole !== "topbar" && (
         <ContainerLayoutControls
           classes={classes}
           props={props}

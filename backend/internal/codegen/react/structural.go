@@ -213,9 +213,10 @@ const defaultMicroInteractionCSS = `/* Default design-system-governed micro-inte
 @keyframes maCheckIn { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: scale(1); } }
 [data-slot="button"] { cursor: pointer; transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out, transform 120ms ease-out, opacity 150ms ease-out; }
 [data-slot="button"]:active:not(:disabled) { transform: scale(0.98); }
-[data-slot="button"]:is([data-variant="default"], [data-variant="primary"], :not([data-variant])):hover:not(:disabled) { background-color: color-mix(in srgb, var(--primary) 86%, var(--primary-foreground)); }
+[data-slot="button"]:is([data-variant="default"], [data-variant="primary"]):hover:not(:disabled) { background-color: color-mix(in srgb, var(--primary) 86%, var(--primary-foreground)); }
+[data-slot="button"]:not([data-variant]):hover:not(:disabled) { background-color: var(--accent); color: var(--accent-foreground); }
 [data-slot="button"][data-variant="destructive"]:hover:not(:disabled) { background-color: color-mix(in srgb, var(--destructive) 86%, black); }
-[data-slot="button"][data-variant="outline"]:hover:not(:disabled) { border-color: color-mix(in srgb, var(--foreground) 35%, transparent); background-color: var(--accent); color: var(--accent-foreground); }
+[data-slot="button"][data-variant="outline"]:hover:not(:disabled) { border-color: color-mix(in srgb, var(--foreground) 22%, transparent); background-color: var(--accent); color: var(--accent-foreground); }
 [data-slot="button"][data-variant="secondary"]:hover:not(:disabled) { background-color: color-mix(in srgb, var(--secondary) 82%, var(--foreground)); }
 [data-slot="button"][data-variant="ghost"]:hover:not(:disabled) { background-color: color-mix(in srgb, var(--accent) 75%, transparent); color: var(--foreground); }
 [data-slot="button"][data-variant="link"]:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; opacity: 0.85; }

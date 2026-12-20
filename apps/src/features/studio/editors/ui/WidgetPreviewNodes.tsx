@@ -14,6 +14,12 @@ import { renderShadcnWidget } from "./shadcn/shadcn-renderer";
 import { buttonVariants } from "./shadcn/shadcn-utils";
 import { StudioHeroView } from "./shadcn/hero-block";
 import { StudioBrandView, StudioPasswordGroupView, StudioUserMenuView } from "./shadcn/shell-blocks";
+import { StudioPageHeaderView } from "./shadcn/page-header-variant";
+import { StudioTopBarView } from "./shadcn/topbar-variant";
+import { StudioDialogNode, dispatchDialogToggle } from "./shadcn/dialog-node";
+import { AuthCoverPanel } from "./shadcn/auth-variant";
+import { MobileBottomBar } from "./shadcn/mobile-bottom-bar";
+import { SIDEBAR_VARIANT_CSS, activateSidebarNavButton, collectSidebarNavWidgets, sidebarDataAttrs, toggleSidebarFromButton } from "./shadcn/sidebar-variant";
 import { attachDomPreviewAttrs, calculateDropPosition, motionVarsStyle, navigateHref, safeImage, toggleDocumentTheme, withDomPreviewProps } from "./motion-vars";
 import { VideoPreviewNode } from "./VideoPreviewNode";
 import { ImagePreviewNode, InlineTextEditor, LucideIconView, SvgPreviewNode, Value } from "./widget-media-nodes";
@@ -21,6 +27,16 @@ import { WIDGET_MOVE_TYPE, isWidgetDrag } from "./use-widget-actions";
 
 /** A block inside a block inside a block, no deeper: a block that holds itself is a mistake flagged elsewhere, not a loop here. */
 const MAX_DEPTH = 6;
+
+function cleanProp(val: string | undefined): string {
+  return (val ?? "").trim().replace(/^["']|["']$/g, "");
+}
+
+function resolveCoverUrl(project: Project, assetId?: string, srcText?: string): string | undefined {
+  const asset = assetId ? project.elements.find((e) => e.kind === "asset" && e.id === assetId) : undefined;
+  const u = asset?.kind === "asset" ? assetPreviewUrl(project.id, asset) : (srcText ?? "");
+  return safeImage(u) ? u : undefined;
+}
 
 export interface RectBox {
   top: number;
@@ -66,6 +82,7 @@ export interface Context {
   open: (elementId: string | undefined, inputs?: Record<string, unknown>) => void;
   changeInput: (variableExpr: string | undefined, value: string, inputType?: string) => void;
   notify?: (message: string) => void;
+  toggleTheme?: () => void;
   blockHandlers?: Record<string, string>;
 }
 
@@ -251,33 +268,14 @@ export function Node({
   switch (widget.type) {
     case "container": {
       if (p.shellRole === "brand") {
-        return (
-          <StudioBrandView
-            props={r}
-            domId={p.domId || undefined}
-            className={fullCls}
-            domEditProps={domEditProps}
-            project={ctx.project}
-            scope={scope}
-            extraChildren={widget.children.length > 0 ? children() : null}
-          />
-        );
+        return <StudioBrandView props={r} domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} project={ctx.project} scope={scope} extraChildren={widget.children.length > 0 ? children() : null} />;
       }
       if (p.shellRole === "user-menu") {
         return (
           <StudioUserMenuView
-            props={r}
-            domId={p.domId || undefined}
-            className={fullCls}
-            domEditProps={domEditProps}
-            project={ctx.project}
-            scope={scope}
-            isEdit={ctx.mode === "edit"}
-            portalContainer={ctx.portalContainer}
-            onLogout={() => {
-              if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers);
-              else if (p.screenId) ctx.open(p.screenId, {});
-            }}
+            props={r} domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} project={ctx.project} scope={scope} isEdit={ctx.mode === "edit"} portalContainer={ctx.portalContainer}
+            onLogout={() => { if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers); else if (p.screenId) ctx.open(p.screenId, {}); else ctx.notify?.("Signed out."); }}
+            onNavigate={(screenId, label) => { if (screenId) ctx.open(screenId, {}); else ctx.notify?.(`"${label}" clicked — pick a target screen in Settings.`); }}
           />
         );
       }
@@ -286,40 +284,44 @@ export function Node({
         const hasConfirmVar = Boolean(p.confirmVariable?.trim());
         return (
           <StudioPasswordGroupView
-            props={r}
-            domId={p.domId || undefined}
-            className={fullCls}
-            domEditProps={domEditProps}
-            isEdit={ctx.mode !== "preview"}
+            props={r} domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} isEdit={ctx.mode !== "preview"}
             passwordValue={hasPwdVar ? showValue(p.variable ?? "", scope).text : undefined}
             confirmValue={hasConfirmVar ? showValue(p.confirmVariable ?? "", scope).text : undefined}
-            onPasswordChange={(val) => {
-              if (ctx.mode === "preview" && hasPwdVar) ctx.changeInput(p.variable, val, "password");
-            }}
-            onConfirmChange={(val) => {
-              if (ctx.mode === "preview" && hasConfirmVar) ctx.changeInput(p.confirmVariable, val, "password");
-            }}
+            onPasswordChange={(val) => { if (ctx.mode === "preview" && hasPwdVar) ctx.changeInput(p.variable, val, "password"); }}
+            onConfirmChange={(val) => { if (ctx.mode === "preview" && hasConfirmVar) ctx.changeInput(p.confirmVariable, val, "password"); }}
           />
         );
       }
       if (p.shellRole === "hero") {
         return (
           <StudioHeroView
-            props={r}
-            domId={p.domId || undefined}
-            className={fullCls}
-            domEditProps={domEditProps}
-            project={ctx.project}
-            scope={scope}
-            isEdit={ctx.mode !== "preview"}
-            onPrimary={() => {
-              if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers);
-              else if (p.screenId) ctx.open(p.screenId, {});
-            }}
-            onSecondary={() => {
-              if (p.secondaryScreenId) ctx.open(p.secondaryScreenId, {});
-            }}
+            props={r} domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} project={ctx.project} scope={scope} isEdit={ctx.mode !== "preview"}
+            onPrimary={() => { if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers); else if (p.screenId) ctx.open(p.screenId, {}); }}
+            onSecondary={() => { if (p.secondaryScreenId) ctx.open(p.secondaryScreenId, {}); }}
           />
+        );
+      }
+      if (p.shellRole === "topbar") {
+        return (
+          <StudioTopBarView
+            domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} topbarStyle={p.topbarStyle}
+            searchPlaceholder={r.searchPlaceholder} envBadge={r.envBadge} isEdit={ctx.mode !== "preview"}
+            onSearchClick={() => ctx.notify?.("Quick search opened (⌘K).")}
+          >
+            {children()}
+          </StudioTopBarView>
+        );
+      }
+      if (p.shellRole === "page-header") {
+        return (
+          <StudioPageHeaderView
+            domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} headerStyle={p.headerStyle}
+            breadcrumb={r.breadcrumb} statusBadge={r.statusBadge} tabs={r.tabs}
+            imageUrl={resolveCoverUrl(ctx.project, p.asset, r.src)} alt={r.alt} isEdit={ctx.mode !== "preview"}
+            onTabSelect={(tab) => ctx.notify?.(`Switched to "${tab}" view.`)}
+          >
+            {children()}
+          </StudioPageHeaderView>
         );
       }
       const isInteractive = p.interactive === "true" || Boolean(p.onClick || p.screenId || p.href);
@@ -335,12 +337,15 @@ export function Node({
           ctx.notify?.(`"${label}" works — no action or screen linked yet.`);
         }
       };
+      const isSidebar = p.shellRole === "sidebar";
       return (
         <div
           {...domEditProps}
           id={p.domId || undefined}
           data-app-shell={p.shellRole === "shell" ? "1" : undefined}
-          data-sidebar={p.shellRole === "sidebar" ? "1" : undefined}
+          data-auth-screen={p.shellRole === "auth-screen" ? "1" : undefined}
+          data-auth-style={p.shellRole === "auth-screen" ? (p.authStyle || "centered-card") : undefined}
+          {...(isSidebar ? sidebarDataAttrs(p) : {})}
           data-motion={p.motion || undefined}
           data-interactive={isInteractive ? "true" : undefined}
           data-href={p.href || undefined}
@@ -366,7 +371,16 @@ export function Node({
             }
           } : undefined}
         >
+          {isSidebar && <style data-ma-sidebar-css="1">{SIDEBAR_VARIANT_CSS}</style>}
+          {p.shellRole === "auth-screen" && <AuthCoverPanel authStyle={p.authStyle} coverTitle={r.coverTitle} coverSubtitle={r.coverSubtitle} imageUrl={resolveCoverUrl(ctx.project, p.asset, r.src)} alt={r.alt} />}
           {children()}
+          {p.shellRole === "shell" && (
+            <MobileBottomBar
+              items={collectSidebarNavWidgets(widget, (nw, lbl) => nw.props.onClick ? ctx.run(nw.props.onClick, ctx.blockHandlers) : nw.props.screenId ? ctx.open(nw.props.screenId, {}) : nw.props.href ? navigateHref(document, nw.props.href) : ctx.notify?.(`Navigated to ${lbl}`))}
+              renderIcon={(name, cls) => <LucideIconView name={name || "circle"} className={cls} />}
+              isEditMode={ctx.mode === "edit"}
+            />
+          )}
         </div>
       );
     }
@@ -445,60 +459,32 @@ export function Node({
       return <SvgPreviewNode domEditProps={domEditProps} domId={p.domId} motion={p.motion} style={motionVarsStyle(p)} markup={p.markup} ariaLabel={r.ariaLabel} className={fullCls} />;
     case "icon":
       return <LucideIconView {...domEditProps} name={r.name} className={cls || "size-4 shrink-0"} />;
-    case "dialog": {
-      if (ctx.mode === "edit") {
-        return (
-          <div {...domEditProps} className={cn("rounded-lg border border-dashed border-blue-400/70 bg-background/80 p-3", fullCls)}>
-            <div className="mb-2 flex items-center justify-between text-xs font-medium text-muted-foreground">
-              <span>Dialog{r.title ? ` · ${r.title}` : ""}</span>
-              <span className="font-mono text-[10px]">open: {p.open || "False"}</span>
-            </div>
-            {children()}
-          </div>
-        );
-      }
-      let isOpen = false;
-      if (p.open?.trim()) {
-        try {
-          isOpen = Boolean(evaluate(p.open, scope));
-        } catch {
-          isOpen = false;
-        }
-      }
-      if (!isOpen) return null;
+    case "dialog":
       return (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          onClick={(event) => {
-            if (event.target === event.currentTarget && p.onClose) ctx.run(p.onClose, ctx.blockHandlers);
-          }}
+        <StudioDialogNode
+          mode={ctx.mode}
+          domId={p.domId}
+          title={r.title}
+          openExpr={p.open}
+          onCloseAction={p.onClose}
+          scope={scope}
+          className={cls}
+          fullCls={fullCls}
+          domEditProps={domEditProps}
+          onRunAction={(actionId) => ctx.run(actionId, ctx.blockHandlers)}
         >
-          <div className={cls || "relative w-full max-w-lg rounded-xl border bg-background p-6 shadow-xl"}>
-            {(r.title || p.onClose) && (
-              <div className="mb-3 flex items-center justify-between gap-2">
-                {r.title ? <h2 className="text-base font-semibold">{r.title}</h2> : <span />}
-                {p.onClose && (
-                  <button
-                    type="button"
-                    aria-label="Close dialog"
-                    onClick={() => ctx.run(p.onClose, ctx.blockHandlers)}
-                    className="rounded p-1 text-sm opacity-70 hover:opacity-100"
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            )}
-            {children()}
-          </div>
-        </div>
+          {children()}
+        </StudioDialogNode>
       );
-    }
     case "button": {
-      const btnVariant = (p.variant || "primary") as "default" | "primary" | "destructive" | "outline" | "secondary" | "ghost" | "link";
-      const btnSize = (p.size || "default") as "default" | "sm" | "lg" | "icon" | "icon-sm" | "icon-lg";
+      const inferredVariant =
+        !r.variant && /\bbg-(background|card|white|transparent|muted|secondary)\b/.test(fullCls)
+          ? /\bborder\b/.test(fullCls)
+            ? "outline"
+            : "ghost"
+          : "primary";
+      const btnVariant = (r.variant || inferredVariant) as "default" | "primary" | "destructive" | "outline" | "secondary" | "ghost" | "link";
+      const btnSize = (r.size || "default") as "default" | "sm" | "lg" | "icon" | "icon-sm" | "icon-lg";
       return (
         <button
           {...domEditProps}
@@ -506,9 +492,11 @@ export function Node({
           data-slot="button"
           data-variant={btnVariant}
           data-href={p.href || undefined}
-          className={cn(buttonVariants({ variant: btnVariant, size: btnSize }), fullCls)}
+          className={cn(buttonVariants({ variant: btnVariant, size: btnSize }), p.navItem === "true" && "justify-start", fullCls)}
           aria-label={r.ariaLabel || undefined}
           data-nav-item={p.navItem === "true" ? "1" : undefined}
+          data-sidebar-toggle={p.sidebarToggle === "true" ? "1" : undefined}
+          data-active={p.navItem === "true" && (p.variant === "secondary" || fullCls.split(/\s+/).includes("bg-accent")) ? "1" : undefined}
           aria-pressed={p.pressed?.trim() ? isShown(p.pressed, scope) : undefined}
           disabled={ctx.mode === "preview" && !isShown(p.enabled, scope)}
           onClick={(event) => {
@@ -517,30 +505,22 @@ export function Node({
               return;
             }
             event.stopPropagation();
-            if (p.sidebarToggle === "true") {
-              const sidebar = event.currentTarget.closest("[data-app-shell]")?.querySelector("[data-sidebar]");
-              if (sidebar instanceof HTMLElement) {
-                const collapsed = sidebar.classList.toggle("hidden");
-                event.currentTarget.setAttribute("aria-expanded", String(!collapsed));
-              }
+            if (p.sidebarToggle === "true") toggleSidebarFromButton(event.currentTarget);
+            if (p.themeToggle === "true") ctx.toggleTheme?.();
+            if (p.navItem === "true") activateSidebarNavButton(event.currentTarget, r.label);
+            const openId = cleanProp(r.openDialogId);
+            const closeId = cleanProp(r.closeDialogId);
+            const feedbackMsg = cleanProp(r.feedbackMessage);
+            if (openId) {
+              dispatchDialogToggle(event.currentTarget.ownerDocument, openId, true);
+              if (!p.onClick) return;
             }
-            if (p.themeToggle === "true") {
-              const root = event.currentTarget.ownerDocument.documentElement;
-              const next = root.dataset.theme === "dark" ? "light" : "dark";
-              root.dataset.theme = next;
-            }
-            if (p.navItem === "true") {
-              const shell = event.currentTarget.closest("[data-app-shell]");
-              const navButtons = shell?.querySelectorAll("[data-nav-item]") ?? [];
-              for (const btn of navButtons) {
-                const active = btn === event.currentTarget;
-                btn.classList.toggle("bg-accent", active);
-                btn.classList.toggle("font-medium", active);
-                btn.classList.toggle("text-accent-foreground", active);
-                btn.classList.toggle("text-muted-foreground", !active);
+            if (closeId) {
+              dispatchDialogToggle(event.currentTarget.ownerDocument, closeId, false);
+              if (!p.onClick && !p.screenId) {
+                if (feedbackMsg) ctx.notify?.(feedbackMsg);
+                return;
               }
-              const titleEl = shell?.querySelector("[data-page-title]");
-              if (titleEl && r.label) titleEl.textContent = r.label;
             }
             if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers, resolveClickActionInputs(ctx.project.elements, p, p.onClick, scope));
             else if (p.screenId) ctx.open(p.screenId, {});
@@ -548,6 +528,8 @@ export function Node({
               if (!navigateHref(event.currentTarget.ownerDocument, p.href)) {
                 ctx.notify?.(`"${r.label || widget.name || "Button"}" works — placeholder link (${p.href}), no target screen yet.`);
               }
+            } else if (feedbackMsg) {
+              ctx.notify?.(feedbackMsg);
             } else if (p.sidebarToggle !== "true" && p.themeToggle !== "true" && p.navItem !== "true") {
               ctx.notify?.(`"${r.label || widget.name || "Button"}" works — no action or screen linked yet.`);
             }
@@ -580,8 +562,14 @@ export function Node({
             }
             event.stopPropagation();
             if (p.themeToggle === "true") {
+              ctx.toggleTheme?.();
               toggleDocumentTheme();
               if (!p.screenId && !p.href) return;
+            }
+            const openId = cleanProp(r.openDialogId);
+            if (openId) {
+              dispatchDialogToggle(event.currentTarget.ownerDocument, openId, true);
+              return;
             }
             if (p.href) {
               if (!navigateHref(event.currentTarget.ownerDocument, p.href)) {
@@ -613,8 +601,11 @@ export function Node({
     case "input": {
       const hasVar = Boolean(p.variable?.trim());
       const val = hasVar ? showValue(p.variable ?? "", scope).text : "";
+      const fieldLabel = r.label?.trim();
+      const wrapLabeled = (node: ReactNode) =>
+        fieldLabel ? <div className="w-full space-y-1.5"><label className="block text-xs font-medium text-foreground">{fieldLabel}</label>{node}</div> : node;
       if (p.inputType === "textarea") {
-        return (
+        return wrapLabeled(
           <textarea
             {...domEditProps}
             data-slot="input"
@@ -628,7 +619,7 @@ export function Node({
               if (ctx.mode === "preview") ctx.changeInput(p.variable, event.target.value, p.inputType);
             }}
             className={cls}
-          />
+          />,
         );
       }
       if (p.inputType === "select") {
@@ -641,7 +632,7 @@ export function Node({
             opts = [];
           }
         }
-        return (
+        return wrapLabeled(
           <select
             {...domEditProps}
             disabled={ctx.mode !== "preview"}
@@ -657,7 +648,7 @@ export function Node({
                 {opt.label}
               </option>
             ))}
-          </select>
+          </select>,
         );
       }
       if (p.inputType === "checkbox") {
@@ -677,7 +668,7 @@ export function Node({
           />
         );
       }
-      return (
+      return wrapLabeled(
         <input
           {...domEditProps}
           data-slot="input"
@@ -691,7 +682,7 @@ export function Node({
             if (ctx.mode === "preview") ctx.changeInput(p.variable, event.target.value, p.inputType);
           }}
           className={cls}
-        />
+        />,
       );
     }
     case "list": {
@@ -751,7 +742,12 @@ export function Node({
         if (!expression && singleInFallback.length === 1) expression = String(singleInFallback[0]![1]).trim();
         if (!expression) continue;
         try {
-          own.set(input.name, evaluate(expression, scope));
+          let val = evaluate(expression, scope);
+          if (input.dataType === "structure" && (typeof val !== "object" || val === null) && input.refStructureId) {
+            const st = ctx.project.elements.find((e) => e.kind === "structure" && e.id === input.refStructureId);
+            if (st && st.kind === "structure" && st.attributes.length === 1) val = { [st.attributes[0].name]: val };
+          }
+          own.set(input.name, val);
         } catch {
           // An input that cannot be worked out keeps the block's own default.
         }

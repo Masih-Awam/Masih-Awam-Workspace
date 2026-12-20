@@ -63,11 +63,11 @@ export function SearchableSelect({
           aria-label={label}
           disabled={disabled}
           className={cn(
-            "flex h-8 w-full items-center justify-between gap-2 rounded-md border border-input bg-secondary/60 px-2.5 text-left text-xs shadow-xs transition-colors outline-none hover:border-ring/50 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50",
+            "flex h-8 w-full min-w-0 max-w-full items-center justify-between gap-2 overflow-hidden rounded-md border border-input bg-secondary/60 px-2.5 text-left text-xs shadow-xs transition-colors outline-none hover:border-ring/50 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50",
             className,
           )}
         >
-          <span title={selected?.label ?? placeholder} className={cn("min-w-0 flex-1 truncate", !selected && "text-muted-foreground")}>
+          <span title={selected?.label ?? placeholder} className={cn("block min-w-0 flex-1 truncate", !selected && "text-muted-foreground")}>
             {selected?.label ?? placeholder}
           </span>
           <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />

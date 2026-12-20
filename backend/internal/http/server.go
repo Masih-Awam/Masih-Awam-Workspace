@@ -227,6 +227,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/auth/status", s.apiAuthStatus)
 	v1.Post("/auth/check-email", s.sameOriginJSON, loginLimit, s.apiCheckEmail)
 	v1.Post("/auth/setup", s.sameOriginJSON, loginLimit, s.apiSetup)
+	v1.Post("/auth/change-password", s.sameOriginJSON, loginLimit, s.apiChangePassword)
 	v1.Post("/login", s.sameOriginJSON, loginLimit, s.apiLogin)
 	v1.Post("/logout", s.sameOriginJSON, s.apiLogout)
 	v1.Get("/me", s.apiMe)

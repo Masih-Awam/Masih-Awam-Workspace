@@ -245,7 +245,7 @@ export function ModelApp({ model, pages }: { model: Model; pages?: Page[] }) {
       {notice ? (
         <output
           className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-lg px-4 py-3 text-sm shadow-lg ${
-            notice.kind === "error" ? "bg-red-600 text-white" : notice.kind === "warning" ? "bg-amber-500 text-black" : "bg-zinc-900 text-white"
+            notice.kind === "error" ? "bg-destructive text-destructive-foreground" : notice.kind === "warning" ? "bg-warning text-foreground" : "bg-foreground text-background"
           }`}
         >
           {notice.text}

@@ -103,11 +103,12 @@ type UpsertBlockInput struct {
 // MutateWidgetTreeInput describes a granular widget tree mutation inside a screen or block.
 type MutateWidgetTreeInput struct {
 	ContainerID    string         `json:"containerId"` // screen or block ID
-	Action         string         `json:"action"`      // "insert" | "update" | "move" | "delete"
+	Action         string         `json:"action"`      // "insert" | "insert_pattern" | "update" | "move" | "delete"
 	ParentID       string         `json:"parentId,omitempty"`
 	TargetParentID string         `json:"targetParentId,omitempty"`
 	Index          *int           `json:"index,omitempty"`
 	WidgetID       string         `json:"widgetId,omitempty"`
+	PatternID      string         `json:"patternId,omitempty"`
 	Widget         *WidgetInput   `json:"widget,omitempty"`
 	Patch          *WidgetPatchIn `json:"patch,omitempty"`
 }
@@ -418,6 +419,31 @@ func MutateWidgetTree(doc map[string]any, in MutateWidgetTreeInput) (map[string]
 			return nil, err
 		}
 		container["widgets"] = toAnySlice(updated)
+		doc["elements"] = toAnySlice(elements)
+		return node, nil
+
+	case "insert_pattern":
+		if strings.TrimSpace(in.PatternID) == "" {
+			return nil, domain.ErrInvalidProject
+		}
+		defaultScreenID := ""
+		if strField(container, "kind") == "screen" {
+			defaultScreenID = strField(container, "id")
+		}
+		node, err := BuildPatternWidget(in.PatternID, CollectWidgetNames(rootWidgets), defaultScreenID)
+		if err != nil {
+			return nil, err
+		}
+		idx := -1
+		if in.Index != nil {
+			idx = *in.Index
+		}
+		updated, err := insertWidget(rootWidgets, in.ParentID, idx, node)
+		if err != nil {
+			return nil, err
+		}
+		container["widgets"] = toAnySlice(updated)
+		elements = ScaffoldPatternBindings(elements, container, node)
 		doc["elements"] = toAnySlice(elements)
 		return node, nil
 

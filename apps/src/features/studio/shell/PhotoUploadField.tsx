@@ -10,12 +10,16 @@ export function PhotoUploadField({
   projectId,
   previewUrl,
   label = "Photo",
+  hint,
+  imageFit = "cover",
   onUploaded,
   onRemove,
 }: {
   projectId: string;
   previewUrl: string;
   label?: string;
+  hint?: string;
+  imageFit?: "cover" | "contain";
   onUploaded: (asset: UploadedAssetMeta) => void;
   onRemove?: () => void;
 }) {
@@ -90,7 +94,11 @@ export function PhotoUploadField({
         {previewUrl ? (
           <div className="grid gap-2">
             <div className="h-28 w-full overflow-hidden rounded-md border border-border bg-background">
-              <img src={previewUrl} alt={label} className="size-full object-cover" />
+              <img
+                src={previewUrl}
+                alt={label}
+                className={imageFit === "contain" ? "size-full object-contain p-2" : "size-full object-cover"}
+              />
             </div>
             <div className="flex items-center gap-1.5">
               <Button
@@ -135,6 +143,8 @@ export function PhotoUploadField({
           </button>
         )}
       </div>
+
+      {hint && <p className="text-[11px] leading-relaxed text-muted-foreground">{hint}</p>}
 
       {error && (
         <p role="alert" className="text-xs text-destructive">

@@ -360,3 +360,34 @@ func TestValidateProjectStudioUIParity(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateProjectPlugAndPlayDialogAndFeedbackProps(t *testing.T) {
+	proj := domain.Project{
+		ID:   "plug-and-play-valid",
+		Name: "Plug And Play Valid",
+		Kind: "frontend",
+		Data: `{
+			"elements":[
+				{"id":"dt","kind":"designTokens","name":"Tokens","stylePreset":"shadcn"},
+				{"id":"st1","kind":"structure","name":"UiState","layer":"data","attributes":[{"name":"ok","dataType":"boolean"}]},
+				{"id":"ca1","kind":"clientAction","name":"InitHome","nodes":[
+					{"id":"n1","type":"start","name":"Start"},
+					{"id":"n2","type":"feedbackMessage","name":"Toast","props":{"message":"\"Ready\""}},
+					{"id":"n3","type":"end","name":"End"}
+				],"edges":[{"from":"n1","port":"out","to":"n2"},{"from":"n2","port":"out","to":"n3"}]},
+				{"id":"scr1","kind":"screen","name":"Home","route":"/","widgets":[
+					{"id":"b1","type":"button","name":"OpenModalBtn","props":{"label":"\"Open\"","openDialogId":"my-modal"}},
+					{"id":"b2","type":"button","name":"CloseModalBtn","props":{"label":"\"Close\"","closeDialogId":"my-modal"}},
+					{"id":"b3","type":"button","name":"FeedbackBtn","props":{"label":"\"Toast\"","feedbackMessage":"Saved!"}},
+					{"id":"l1","type":"link","name":"ForgotLink","props":{"label":"\"Forgot?\"","openDialogId":"my-modal"}}
+				]}
+			]
+		}`,
+	}
+	diags := ValidateProject(proj)
+	for _, d := range diags {
+		if d.Severity == "error" {
+			t.Fatalf("unexpected error diagnostic for plug-and-play dialog/feedback props: %+v", d)
+		}
+	}
+}

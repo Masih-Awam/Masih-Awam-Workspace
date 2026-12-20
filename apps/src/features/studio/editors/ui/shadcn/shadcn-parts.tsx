@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowUpDown, Calendar as CalendarIcon, Check, ChevronLeft, ChevronRight, ChevronsUpDown } from "lucide-react";
 import { Checkbox, Popover } from "radix-ui";
 import { cn } from "@/lib/utils";
@@ -370,6 +370,35 @@ export function InputOtpWidget({
   );
 }
 
+function humanizeColumnHeader(col: string, labels: Record<string, string>): string {
+  if (labels[col]) return labels[col];
+  if (col.includes(" ")) return col;
+  return col.replace(/[_-]+/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function renderTableCell(colKey: string, value: string): ReactNode {
+  const key = colKey.toLowerCase();
+  if (key === "status" || key === "state") {
+    const norm = value.trim().toLowerCase();
+    const tone = /^(disetujui|cocok|selesai|active|paid|approved|success|online|matched)$/.test(norm)
+      ? { pill: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/25", dot: "bg-emerald-500" }
+      : /^(menunggu|pending|selisih|review|warning|hold)$/.test(norm)
+        ? { pill: "bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/25", dot: "bg-amber-500" }
+        : /^(berjalan|in progress|processing|open|draft)$/.test(norm)
+          ? { pill: "bg-primary/12 text-primary border-primary/25", dot: "bg-primary" }
+          : /^(ditolak|failed|error|rejected|batal|cancelled)$/.test(norm)
+            ? { pill: "bg-destructive/12 text-destructive border-destructive/25", dot: "bg-destructive" }
+            : { pill: "bg-muted text-muted-foreground border-border", dot: "bg-muted-foreground" };
+    return (
+      <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium", tone.pill)}>
+        <span className={cn("size-1.5 rounded-full", tone.dot)} />
+        <span>{value}</span>
+      </span>
+    );
+  }
+  return value;
+}
+
 export function TableWidget({
   slug,
   props,
@@ -392,14 +421,33 @@ export function TableWidget({
   const [pageIdx, setPageIdx] = useState(0);
 
   let cols = parseStringList(props.columns, ["Invoice", "Status", "Method", "Amount"]);
+  let columnLabels: Record<string, string> = {};
+  if (props.columnLabels?.trim()) {
+    try {
+      const parsed = JSON.parse(props.columnLabels);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) columnLabels = parsed as Record<string, string>;
+    } catch {
+      columnLabels = {};
+    }
+  }
   let rows = props.rows?.trim() === "[]" ? [] : parseTableRows(props.rows);
   if (listData !== undefined) {
     if (listData.length === 0) {
       rows = [];
     } else if (typeof listData[0] === "object" && listData[0] !== null) {
-      const keys = Object.keys(listData[0] as Record<string, unknown>);
+      const availableKeys = Object.keys(listData[0] as Record<string, unknown>);
+      const requested = props.columns?.trim() ? parseStringList(props.columns, []) : [];
+      const matched = requested.filter((req) =>
+        availableKeys.some((k) => k === req || k.toLowerCase() === req.toLowerCase()),
+      );
+      const keys =
+        matched.length > 0
+          ? matched.map(
+              (req) => availableKeys.find((k) => k === req || k.toLowerCase() === req.toLowerCase()) ?? req,
+            )
+          : availableKeys;
       if (keys.length > 0) {
-        cols = keys;
+        cols = matched.length > 0 ? matched : keys;
         rows = listData.map((row) => keys.map((k) => String((row as Record<string, unknown>)[k] ?? "")));
       }
     }
@@ -426,7 +474,7 @@ export function TableWidget({
   const colSpan = cols.length + (slug === "data-table" ? 1 : 0);
 
   return (
-    <div {...domEditProps} data-slot="table-wrapper" data-density={compact ? "compact" : "default"} className={cn("w-full overflow-hidden rounded-md border border-border bg-card text-sm text-card-foreground shadow-xs", className)}>
+    <div {...domEditProps} data-slot="table-wrapper" data-density={compact ? "compact" : "default"} className={cn("w-full overflow-hidden rounded-lg border border-border bg-card text-sm text-card-foreground shadow-sm", className)}>
       {slug === "data-table" && (
         <div className="flex items-center justify-between border-b border-border px-3 py-2">
           <input
@@ -473,7 +521,7 @@ export function TableWidget({
                 </th>
               )}
               {cols.map((col, colIdx) => (
-                <th key={col} className={cn("text-left align-middle font-medium text-muted-foreground", headPad)}>
+                <th key={col} className={cn("whitespace-nowrap text-left align-middle font-medium text-muted-foreground", headPad)}>
                   {slug === "data-table" ? (
                     <button
                       type="button"
@@ -487,11 +535,11 @@ export function TableWidget({
                       }}
                       className="inline-flex items-center gap-1 hover:text-foreground"
                     >
-                      <span>{col}</span>
+                      <span>{humanizeColumnHeader(col, columnLabels)}</span>
                       <ArrowUpDown className="size-3" />
                     </button>
                   ) : (
-                    col
+                    humanizeColumnHeader(col, columnLabels)
                   )}
                 </th>
               ))}
@@ -547,8 +595,8 @@ export function TableWidget({
                       </td>
                     )}
                     {row.map((cell, cIdx) => (
-                      <td key={cIdx} className={cn("align-middle", cellPad)}>
-                        {cell}
+                      <td key={cIdx} className={cn("whitespace-nowrap align-middle tabular-nums", cellPad)}>
+                        {renderTableCell(cols[cIdx] ?? "", cell)}
                       </td>
                     ))}
                   </tr>

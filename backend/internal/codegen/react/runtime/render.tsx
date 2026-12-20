@@ -1,6 +1,4 @@
 import * as LucideIcons from "lucide-react";
-import { ChevronsUpDown, LogOut, Settings, User } from "lucide-react";
-import { DropdownMenu } from "radix-ui";
 import { cloneElement, isValidElement, useEffect, useId, useMemo, useRef } from "react";
 import type { ComponentType, CSSProperties, ReactElement, ReactNode } from "react";
 
@@ -8,6 +6,20 @@ import { asText, evaluate, resolveWidgetExpressionProps, truthy } from "./expres
 import type { Frame } from "./flow";
 import { RuntimeHeroView } from "./hero-block";
 import { RuntimePasswordGroupView } from "./password-group";
+import { DialogView, dispatchDialogToggle } from "./dialog-node";
+import { AuthCoverPanel } from "./auth-variant";
+import { RuntimePageHeaderView } from "./page-header-variant";
+import { RuntimeTopBarView } from "./topbar-variant";
+import { RuntimeBrandView } from "./brand-block";
+import { MobileBottomBar } from "./mobile-bottom-bar";
+import { RuntimeUserMenuView } from "./user-profile-block";
+import {
+  SIDEBAR_VARIANT_CSS,
+  activateSidebarNavButton,
+  collectSidebarNavWidgets,
+  sidebarDataAttrs,
+  toggleSidebarFromButton,
+} from "./sidebar-variant";
 import { type Host, type Runtime, RuntimeProvider, useFrame, useGlobalsVersion, useHost, useRuntime } from "./runtime-hooks";
 import { renderRuntimeUiWidget } from "./ui-renderer";
 import { RuntimeLazyImage } from "./ui-display-parts";
@@ -15,6 +27,10 @@ import { buttonVariants, cn, navigateHref, sanitizeInlineSvg } from "./ui-utils"
 import type { AssetDef, BlockDef, Model, ScreenDef, WidgetNode } from "./types";
 
 export { type Runtime, RuntimeProvider };
+
+function cleanProp(val: string | undefined): string {
+  return (val ?? "").trim().replace(/^["']|["']$/g, "");
+}
 
 function holds(expression: string | undefined, scope: ReadonlyMap<string, unknown>, defaultWhenEmpty = true): boolean {
   if (!expression?.trim()) return defaultWhenEmpty;
@@ -37,66 +53,6 @@ function lucideIcon(name: string | undefined): IconComponent | null {
     .join("");
   const registry = LucideIcons as unknown as Record<string, IconComponent | undefined>;
   return registry[pascal] ?? registry.Circle ?? null;
-}
-
-function DialogView({
-  open,
-  title,
-  domId,
-  className,
-  onClose,
-  children,
-}: {
-  open: boolean;
-  title?: string;
-  domId?: string;
-  className: string;
-  onClose?: () => void;
-  children: ReactNode;
-}): ReactNode {
-  useEffect(() => {
-    if (!open || !onClose) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={title || undefined}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose?.();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") onClose?.();
-      }}
-    >
-      <div id={domId || undefined} className={className || "relative w-full max-w-lg rounded-xl border bg-white p-6 shadow-xl"}>
-        {(title || onClose) && (
-          <div className="mb-3 flex items-center justify-between gap-2">
-            {title ? <h2 className="text-base font-semibold">{title}</h2> : <span />}
-            {onClose && (
-              <button
-                type="button"
-                aria-label="Close dialog"
-                onClick={onClose}
-                className="rounded p-1 text-sm opacity-70 hover:opacity-100"
-              >
-                ×
-              </button>
-            )}
-          </div>
-        )}
-        {children}
-      </div>
-    </div>
-  );
 }
 
 function show(expression: string | undefined, scope: ReadonlyMap<string, unknown>): string {
@@ -214,100 +170,40 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
     case "container": {
       if (props.shellRole === "brand") {
         const logoUrl = resolveImageSrc(props, scope, host.runtime.model.assets);
-        const brandTitle = resolved.title || "Masih Awam";
-        const brandSubtitle = resolved.subtitle ?? "";
-        const initials = brandTitle
-          .split(/\s+/)
-          .filter(Boolean)
-          .slice(0, 2)
-          .map((w) => w[0]?.toUpperCase() ?? "")
-          .join("");
         return (
-          <div id={props.domId || undefined} data-app-brand="1" className={className}>
-            {logoUrl ? (
-              <img src={logoUrl} alt={`${brandTitle} logo`} className="size-8 shrink-0 rounded-lg object-cover" />
-            ) : (
-              <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground">
-                {initials || "MA"}
-              </div>
-            )}
-            <div className="flex min-w-0 flex-col">
-              <span className="truncate text-sm leading-tight font-semibold text-foreground">{brandTitle}</span>
-              {brandSubtitle ? <span className="truncate text-[11px] text-muted-foreground">{brandSubtitle}</span> : null}
-            </div>
-            {widget.children.length > 0 ? kids() : null}
-          </div>
+          <RuntimeBrandView
+            domId={props.domId || undefined}
+            className={className}
+            logoUrl={logoUrl}
+            logoTint={props.logoTint}
+            brandTitle={resolved.title || "Masih Awam"}
+            brandSubtitle={resolved.subtitle ?? ""}
+            extraChildren={widget.children.length > 0 ? kids() : null}
+          />
         );
       }
       if (props.shellRole === "user-menu") {
         const avatarUrl = resolveImageSrc(props, scope, host.runtime.model.assets);
-        const userName = resolved.name || "Alex Doe";
-        const userEmail = resolved.email || "alex@company.com";
-        const initials =
-          userName
-            .split(/\s+/)
-            .filter(Boolean)
-            .slice(0, 2)
-            .map((w) => w[0]?.toUpperCase() ?? "")
-            .join("") || "AD";
         return (
-          <div id={props.domId || undefined} data-user-menu="1" className={className}>
-            <DropdownMenu.Root>
-              <DropdownMenu.Trigger asChild>
-                <button
-                  type="button"
-                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-md p-1.5 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {avatarUrl ? (
-                    <img src={avatarUrl} alt={`${userName} avatar`} className="size-8 shrink-0 rounded-full object-cover" />
-                  ) : (
-                    <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-                      {initials}
-                    </div>
-                  )}
-                  <div className="flex min-w-0 flex-1 flex-col text-left">
-                    <span className="truncate text-xs font-medium text-foreground">{userName}</span>
-                    {userEmail ? <span className="truncate text-[11px] text-muted-foreground">{userEmail}</span> : null}
-                  </div>
-                  <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" aria-hidden={true} />
-                </button>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Portal>
-                <DropdownMenu.Content
-                  side="top"
-                  align="start"
-                  sideOffset={6}
-                  className="z-50 min-w-52 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
-                >
-                  <div className="px-2 py-1.5 text-xs">
-                    <p className="font-medium text-foreground">{userName}</p>
-                    {userEmail ? <p className="text-[11px] text-muted-foreground">{userEmail}</p> : null}
-                  </div>
-                  <DropdownMenu.Separator className="my-1 h-px bg-border" />
-                  <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent">
-                    <User className="size-4" aria-hidden={true} />
-                    Account
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent">
-                    <Settings className="size-4" aria-hidden={true} />
-                    Settings
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Separator className="my-1 h-px bg-border" />
-                  <DropdownMenu.Item
-                    onSelect={() => {
-                      if (props.onClick) host.run(props.onClick);
-                      else if (props.screenId) host.runtime.navigate(props.screenId, {});
-                      else host.runtime.feedback("info", "Signed out");
-                    }}
-                    className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-destructive outline-none hover:bg-destructive/10"
-                  >
-                    <LogOut className="size-4" aria-hidden={true} />
-                    Log out
-                  </DropdownMenu.Item>
-                </DropdownMenu.Content>
-              </DropdownMenu.Portal>
-            </DropdownMenu.Root>
-          </div>
+          <RuntimeUserMenuView
+            domId={props.domId || undefined}
+            className={className}
+            profileStyle={props.profileStyle}
+            avatarUrl={avatarUrl}
+            userName={resolved.name || "Alex Doe"}
+            userEmail={resolved.email || "alex@company.com"}
+            userRole={resolved.role || "Admin"}
+            accountScreenId={props.accountScreenId}
+            settingsScreenId={props.settingsScreenId}
+            onLogout={() => {
+              if (props.onClick) host.run(props.onClick);
+              else if (props.screenId) host.runtime.navigate(props.screenId, {});
+              else host.runtime.feedback("info", "Signed out");
+            }}
+            onNavigate={(screenId) => {
+              if (screenId) host.runtime.navigate(screenId, {});
+            }}
+          />
         );
       }
       if (props.shellRole === "password-group") {
@@ -339,18 +235,28 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         const imageUrl = resolveImageSrc(props, scope, host.runtime.model.assets);
         return (
           <RuntimeHeroView
-            props={resolved}
-            domId={props.domId || undefined}
-            className={className}
-            imageUrl={imageUrl}
-            onPrimary={() => {
-              if (props.onClick) host.run(props.onClick);
-              else if (props.screenId) host.runtime.navigate(props.screenId, {});
-            }}
-            onSecondary={() => {
-              if (props.secondaryScreenId) host.runtime.navigate(props.secondaryScreenId, {});
-            }}
+            props={resolved} domId={props.domId || undefined} className={className} imageUrl={imageUrl}
+            onPrimary={() => { if (props.onClick) host.run(props.onClick); else if (props.screenId) host.runtime.navigate(props.screenId, {}); }}
+            onSecondary={() => { if (props.secondaryScreenId) host.runtime.navigate(props.secondaryScreenId, {}); }}
           />
+        );
+      }
+      if (props.shellRole === "topbar") {
+        return (
+          <RuntimeTopBarView domId={props.domId || undefined} className={className} topbarStyle={props.topbarStyle} searchPlaceholder={resolved.searchPlaceholder} envBadge={resolved.envBadge}>
+            {kids()}
+          </RuntimeTopBarView>
+        );
+      }
+      if (props.shellRole === "page-header") {
+        return (
+          <RuntimePageHeaderView
+            domId={props.domId || undefined} className={className} headerStyle={props.headerStyle}
+            breadcrumb={resolved.breadcrumb} statusBadge={resolved.statusBadge} tabs={resolved.tabs}
+            imageUrl={resolveImageSrc(props, scope, host.runtime.model.assets) || undefined} alt={resolved.alt}
+          >
+            {kids()}
+          </RuntimePageHeaderView>
         );
       }
       const motionStyle = (props.motionDelay || props.motionDuration)
@@ -365,11 +271,14 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         else if (props.screenId) host.runtime.navigate(props.screenId, {});
         else if (props.href) navigateHref(doc, props.href);
       };
+      const isSidebar = props.shellRole === "sidebar";
       return (
         <div
           id={props.domId || undefined}
           data-app-shell={props.shellRole === "shell" ? "1" : undefined}
-          data-sidebar={props.shellRole === "sidebar" ? "1" : undefined}
+          data-auth-screen={props.shellRole === "auth-screen" ? "1" : undefined}
+          data-auth-style={props.shellRole === "auth-screen" ? (props.authStyle || "centered-card") : undefined}
+          {...(isSidebar ? sidebarDataAttrs(props) : {})}
           data-motion={props.motion || undefined}
           data-interactive={isInteractive ? "true" : undefined}
           role={isInteractive ? "button" : undefined}
@@ -388,7 +297,23 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
             }
           } : undefined}
         >
+          {isSidebar && <style data-ma-sidebar-css="1">{SIDEBAR_VARIANT_CSS}</style>}
+          {props.shellRole === "auth-screen" && <AuthCoverPanel authStyle={props.authStyle} coverTitle={resolved.coverTitle} coverSubtitle={resolved.coverSubtitle} imageUrl={resolveImageSrc(props, scope, host.runtime.model.assets)} alt={resolved.alt} />}
           {kids()}
+          {props.shellRole === "shell" && (
+            <MobileBottomBar
+              items={collectSidebarNavWidgets(widget, (nw, lbl) => {
+                if (nw.props.onClick) host.run(nw.props.onClick);
+                else if (nw.props.screenId) host.runtime.navigate(nw.props.screenId, {});
+                else if (nw.props.href) navigateHref(document, nw.props.href);
+                else host.runtime.feedback("info", `Navigated to ${lbl}`);
+              })}
+              renderIcon={(name, cls) => {
+                const Icon = lucideIcon(name || "circle");
+                return <Icon className={cls} aria-hidden={true} />;
+              }}
+            />
+          )}
         </div>
       );
     }
@@ -419,9 +344,15 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
       );
     case "button": {
       const BtnIcon = resolved.icon?.trim() ? lucideIcon(resolved.icon) : undefined;
-      const btnVariant = (props.variant || "primary") as "default" | "primary" | "destructive" | "outline" | "secondary" | "ghost" | "link";
-      const btnSize = (props.size || "default") as "default" | "sm" | "lg" | "icon" | "icon-sm" | "icon-lg";
-      const btnClassName = cn(buttonVariants({ variant: btnVariant, size: btnSize }), className);
+      const inferredVariant =
+        !resolved.variant && /\bbg-(background|card|white|transparent|muted|secondary)\b/.test(className)
+          ? /\bborder\b/.test(className)
+            ? "outline"
+            : "ghost"
+          : "primary";
+      const btnVariant = (resolved.variant || inferredVariant) as "default" | "primary" | "destructive" | "outline" | "secondary" | "ghost" | "link";
+      const btnSize = (resolved.size || "default") as "default" | "sm" | "lg" | "icon" | "icon-sm" | "icon-lg";
+      const btnClassName = cn(buttonVariants({ variant: btnVariant, size: btnSize }), props.navItem === "true" && "justify-start", className);
       return (
         <button
           id={props.domId || undefined}
@@ -431,16 +362,12 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
           className={btnClassName}
           aria-label={resolved.ariaLabel || undefined}
           data-nav-item={props.navItem === "true" ? "1" : undefined}
+          data-sidebar-toggle={props.sidebarToggle === "true" ? "1" : undefined}
+          data-active={props.navItem === "true" && (props.variant === "secondary" || className.split(/\s+/).includes("bg-accent")) ? "1" : undefined}
           aria-pressed={props.pressed?.trim() ? holds(props.pressed, scope, false) : undefined}
           disabled={!holds(props.enabled, scope)}
           onClick={(event) => {
-            if (props.sidebarToggle === "true") {
-              const sidebar = event.currentTarget.closest("[data-app-shell]")?.querySelector("[data-sidebar]");
-              if (sidebar instanceof HTMLElement) {
-                const collapsed = sidebar.classList.toggle("hidden");
-                event.currentTarget.setAttribute("aria-expanded", String(!collapsed));
-              }
-            }
+            if (props.sidebarToggle === "true") toggleSidebarFromButton(event.currentTarget);
             if (props.themeToggle === "true") {
               const root = document.documentElement;
               const next = root.dataset.theme === "dark" ? "light" : "dark";
@@ -451,22 +378,25 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
                 // Ignore storage errors in restricted contexts.
               }
             }
-            if (props.navItem === "true") {
-              const shell = event.currentTarget.closest("[data-app-shell]");
-              const navButtons = shell?.querySelectorAll("[data-nav-item]") ?? [];
-              for (const btn of navButtons) {
-                const active = btn === event.currentTarget;
-                btn.classList.toggle("bg-accent", active);
-                btn.classList.toggle("font-medium", active);
-                btn.classList.toggle("text-accent-foreground", active);
-                btn.classList.toggle("text-muted-foreground", !active);
+            if (props.navItem === "true") activateSidebarNavButton(event.currentTarget, resolved.label);
+            const openId = cleanProp(resolved.openDialogId);
+            const closeId = cleanProp(resolved.closeDialogId);
+            const feedbackMsg = cleanProp(resolved.feedbackMessage);
+            if (openId) {
+              dispatchDialogToggle(event.currentTarget.ownerDocument, openId, true);
+              if (!props.onClick) return;
+            }
+            if (closeId) {
+              dispatchDialogToggle(event.currentTarget.ownerDocument, closeId, false);
+              if (!props.onClick && !props.screenId) {
+                if (feedbackMsg) host.runtime.feedback("info", feedbackMsg);
+                return;
               }
-              const titleEl = shell?.querySelector("[data-page-title]");
-              if (titleEl && resolved.label) titleEl.textContent = resolved.label;
             }
             if (props.onClick) host.run(props.onClick, resolveClickActionInputs(props, props.onClick, host.runtime.model.actions, scope, host.runtime.model.structures));
             else if (props.screenId) host.runtime.navigate(props.screenId, {});
             else if (props.href) navigateHref(event.currentTarget.ownerDocument, props.href);
+            else if (feedbackMsg) host.runtime.feedback("info", feedbackMsg);
           }}
         >
           {widget.children.length > 0 ? (
@@ -483,27 +413,17 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
       );
     }
     case "link":
-      if (props.href?.trim().startsWith("#")) {
-        const targetId = props.href.trim().slice(1);
-        return (
-          <button
-            id={props.domId || undefined}
-            type="button"
-            className={widget.children.length > 0 ? `${className} text-left` : className}
-            onClick={() => {
-              document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth" });
-            }}
-          >
-            {widget.children.length > 0 ? kids() : resolved.label}
-          </button>
-        );
-      }
       return (
         <button
           id={props.domId || undefined}
           type="button"
           className={widget.children.length > 0 ? `${className} text-left` : className}
-          onClick={() => {
+          onClick={(event) => {
+            const openId = cleanProp(resolved.openDialogId);
+            if (openId) {
+              dispatchDialogToggle(event.currentTarget.ownerDocument, openId, true);
+              return;
+            }
             if (props.themeToggle === "true") {
               const root = document.documentElement;
               const next = root.dataset.theme === "dark" ? "light" : "dark";
@@ -513,7 +433,11 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
               } catch {
                 // Ignore storage errors in restricted contexts.
               }
-              if (!props.screenId) return;
+              if (!props.screenId && !props.href) return;
+            }
+            if (props.href?.trim()) {
+              navigateHref(event.currentTarget.ownerDocument, props.href);
+              return;
             }
             if (!props.screenId) return;
             const targetScreen = host.runtime.model.screens.find((entry) => entry.id === props.screenId);
@@ -633,19 +557,31 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
           />
         );
       }
+      const fieldLabel = resolved.label?.trim();
+      const wrapLabeled = (node: ReactNode) =>
+        fieldLabel ? (
+          <div className="w-full space-y-1.5">
+            <label htmlFor={props.domId || undefined} className="block text-xs font-medium text-foreground">
+              {fieldLabel}
+            </label>
+            {node}
+          </div>
+        ) : (
+          node
+        );
       if (props.inputType === "textarea") {
-        return (
+        return wrapLabeled(
           <textarea
             id={props.domId || undefined}
             data-slot="input"
             className={className}
-            aria-label={resolved.ariaLabel || props.label || undefined}
+            aria-label={resolved.ariaLabel || fieldLabel || undefined}
             rows={props.rows ? Number(props.rows) || undefined : undefined}
             placeholder={resolved.placeholder}
             value={hasVar ? val : undefined}
             defaultValue={hasVar ? undefined : ""}
             onChange={(event) => updateVar(event.target.value)}
-          />
+          />,
         );
       }
       if (props.inputType === "select") {
@@ -658,28 +594,28 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
             opts = [];
           }
         }
-        return (
-          <select id={props.domId || undefined} className={className} aria-label={resolved.ariaLabel || props.label || undefined} value={val} onChange={(event) => updateVar(event.target.value)}>
+        return wrapLabeled(
+          <select id={props.domId || undefined} className={className} aria-label={resolved.ariaLabel || fieldLabel || undefined} value={val} onChange={(event) => updateVar(event.target.value)}>
             {opts.map((opt, idx) => (
               <option key={`${opt.value}-${idx}`} value={opt.value}>
                 {opt.label}
               </option>
             ))}
-          </select>
+          </select>,
         );
       }
-      return (
+      return wrapLabeled(
         <input
           id={props.domId || undefined}
           data-slot="input"
           className={className}
-          aria-label={resolved.ariaLabel || props.label || undefined}
+          aria-label={resolved.ariaLabel || fieldLabel || undefined}
           type={props.inputType || "text"}
           placeholder={resolved.placeholder}
           value={hasVar ? val : undefined}
           defaultValue={hasVar ? undefined : ""}
           onChange={(event) => updateVar(event.target.value)}
-        />
+        />,
       );
     }
     case "list": {
@@ -758,7 +694,14 @@ function BlockView({
     if (!expression && singleInFallback.length === 1) expression = (singleInFallback[0]?.[1] ?? "").trim();
     if (!expression) continue;
     try {
-      given[input.name] = evaluate(expression, scope);
+      let val = evaluate(expression, scope);
+      if (input.dataType === "structure" && (typeof val !== "object" || val === null) && input.refStructureId) {
+        const struct = runtime.model.structures.find((s) => s.id === input.refStructureId);
+        if (struct && struct.attributes.length === 1) {
+          val = { [struct.attributes[0].name]: val };
+        }
+      }
+      given[input.name] = val;
     } catch {
       // An input that cannot be worked out keeps the block's own default.
     }

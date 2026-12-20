@@ -10,18 +10,18 @@ export function Row({
 }) {
   if (stacked) {
     return (
-      <div className="grid gap-1.5 border-b border-border/70 px-4 py-3 text-xs">
-        <span className="text-[11px] font-medium leading-none text-muted-foreground">{label}</span>
-        {children}
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 border-b border-border/70 px-4 py-3 text-xs">
+        <span className="truncate text-[11px] font-medium leading-none text-muted-foreground" title={label}>{label}</span>
+        <div className="min-w-0">{children}</div>
       </div>
     );
   }
   return (
-    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-3 border-b border-border/70 px-4 py-2.5 text-xs">
+    <div className="grid min-w-0 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-3 border-b border-border/70 px-4 py-2.5 text-xs">
       <span className="truncate text-[11px] font-medium text-muted-foreground" title={label}>
         {label}
       </span>
-      {children}
+      <div className="min-w-0">{children}</div>
     </div>
   );
 }

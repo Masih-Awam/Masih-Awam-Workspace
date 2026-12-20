@@ -18,7 +18,7 @@ Before calling `ui_update_design_tokens` or any `ui_*` / `data_*` / `logic_*` mu
 
 | Task / Topic | Auto-Routed Skills |
 |---|---|
-| **Always (Core)** | `competitive-research-teardown`, `design-system-tokens`, `anti-ai-slop`, `ui-layout-composition`, `frontend-design-craft`, `ux-copywriting-microcopy`, `visual-qa-self-review` |
+| **Always (Core)** | `competitive-research-teardown`, `product-scoping-requirements`, `design-system-tokens`, `anti-ai-slop`, `ui-layout-composition`, `frontend-design-craft`, `ux-copywriting-microcopy`, `ux-usability-flow-architecture`, `visual-qa-self-review` |
 | **`landing` / `hero` / `clone` / `website`** | + `svg-design-mastery`, `art-direction-image-prompting`, `gsap-motion`, `accessibility-responsive-audit` |
 | **`dashboard` / `admin` / `erp` / `iot` / `chart`** | + `data-visualization-dashboards`, `data-logic-architecture`, `product-scoping-requirements` |
 | **`svg` / `vector` / `icon` / `diagram`** | + `svg-design-mastery` |
@@ -26,10 +26,21 @@ Before calling `ui_update_design_tokens` or any `ui_*` / `data_*` / `logic_*` mu
 
 You can also read any sibling `../<skill-name>/SKILL.md` directly if needed, or pass `topics: ["all"]` to `skills_route`.
 
+## Phase 0 — Mandatory Resource Gathering & Ask-Back Scope Gate (EVERY Prompt)
+
+Never jump straight into `project_create`, `ui_update_design_tokens`, or `ui_upsert_screen` from memory or a vague prompt. On **EVERY** new project or major feature prompt:
+
+1. **Mandatory Visual Resource Gathering (Even Without a User URL)**:
+   - Search the web for the user's domain + requested Design System (`stylePreset`), find **1–2 real public reference URLs** (official Design System showcase, live category leader, or vertical app), and call **`web_reference_screenshot`** (and `web_reference_inspect` when applicable) BEFORE designing tokens or screens. Never invent layouts from memory alone.
+2. **Mandatory Ask-Back Scope Gate (Unless Scope Is Already Explicit)**:
+   - Summarize your research in a compact 5–8 line **Research Brief**, then **ALWAYS ask the user 2–4 concise, high-impact clarifying questions** with recommended defaults (roles/personas, core workflows & approval gates, data density/modules, visual polarity) BEFORE mutating any project.
+   - Skip asking ONLY when the user already provided a full specification / exact reference URL or explicitly instructs you to build immediately without asking.
+
 ## Non-Negotiable Architecture Rules
 
 1. **Discover Before Mutating**:
-   - Read `workspace://projects/{id}/outline`, `workspace://projects/{id}/components`, `workspace://projects/{id}/blocks`, and `workspace://projects/{id}/contracts` before creating or editing anything.
+   - Read `workspace://projects/{id}/outline`, `workspace://projects/{id}/components`, `workspace://projects/{id}/blocks`, `workspace://catalogs/patterns`, and `workspace://projects/{id}/contracts` before creating or editing anything.
+   - **Template-First Rule (Default for Dashboards, ERPs, Auth & Standard Apps)**: Whenever building a dashboard, ERP, admin console, login/signup screen, or standard page—including style requests like *"gaya Microsoft Fluent"*, *"gaya Apple"*, *"gaya Linear"*, *"gaya Material"*—**ALWAYS insert built-in Studio templates FIRST via `ui_mutate_widget_tree(action: "insert_pattern", patternId: ...)`** (`dashboard-page`, `login-screen`, `stat-cards`, `page-header`, `data-table-card`, `activity-feed`, etc.), apply the Design System (`ui_update_design_tokens` with `stylePreset`), and customize the inner widgets (`namedWidgets`). Build custom layout containers from scratch **ONLY** when the user explicitly provides a specific URL/screenshot and asks to clone that exact UI 1:1.
 2. **Design Systems First (`ui_update_design_tokens`), Style Preset != Brand Color**:
    - Always call `ui_update_design_tokens` first, setting **`stylePreset`** (`shadcn` | `fluent` | `material` | `apple` | `linear` | `brutalist`), **domain-tailored `colors` & `darkColors`** (kebab-case keys: `primary`, `primary-foreground`, `background`, `card`, `muted`, `muted-foreground`, `border`), `fonts`, and `radius`.
    - **Never copy a vendor's default blue when the user's domain calls for its own identity** (e.g., *"Microsoft Fluent style for cooking oil inventory"* -> `stylePreset: "fluent"` + `radius: "0.25rem"` + `Segoe UI Variable`, **paired with warm golden-amber `#B45309` primary**, NOT `#0F6CBD` blue).
@@ -72,7 +83,7 @@ You can also read any sibling `../<skill-name>/SKILL.md` directly if needed, or 
         - `project_verify_publish`: `publishReady: true`, `verified: true`, `validationErrors: 0`, `validationWarnings: 0`, `coveragePercent > 90`, `coverageWarning: ""`, `0 vulnerabilities`, zero `browserErrors`, and **every single step** in `steps` has `ok: true` AND no `warning: true`.
         - If ANY error, warning, vulnerability, or coverage gap exists, inspect `project_dependency_graph` (pinning overrides via `project_update_settings(dependencyOverrides)`), add missing tests via `tests_upsert_suite`, fix every diagnostic, and re-run until completely clean. Never leave broken links or unresolved warnings behind; for secondary nav/footer links whose target screen isn't in scope, use `props.href: "#section-id"` or wire a real `clientAction` with `feedbackMessage`.
    - **Visual Screenshot QA**: Call `ui_preview_screenshot` on EVERY screen you build or edit (`desktop` and `mobile` viewports) to inspect the rendered PNG yourself. Never report a screen as verified if you edited it after its last screenshot. Verify critically that sidebar link labels are visible, charts render bars cleanly, hero sections have rich imagery/artwork, zero regions are clipped, and `darkColors` are configured — iterate until the UI looks truly modern before reporting completion.
-   - **1:1 Visual Reference & Clone Rule**: Whenever the user provides a reference URL or asks to clone a site 1:1, **ALWAYS call BOTH `web_reference_inspect` AND `web_reference_screenshot` (`fullPage: true`) on the live URL and key sub-routes BEFORE writing design tokens or screens — NEVER build from memory.** Match the observed reference 1:1:
+   - **1:1 Visual Reference & Craft Rule (URL Clones & Greenfield Apps)**: Whether the user provided a target URL or you gathered 1–2 real public reference URLs in Phase 0, **ALWAYS call BOTH `web_reference_inspect` AND `web_reference_screenshot` (`fullPage: true`) BEFORE writing design tokens or screens — NEVER build from memory.** Match industry-standard craft 1:1:
      - **Asset Reuse & Media Primitives (`video` & `image`)**: Before generating any photo/image, **reuse existing project assets (`asset_list` across existing projects) or real reference image/video URLs from `web_reference_inspect`** — do NOT regenerate photos for every new project unless genuinely missing. When the reference hero or section uses a `<video>`, use the native `type: "video"` widget (`src`, `poster`, `autoPlay: "true"`, `muted: "true"`, `loop: "true"`) instead of downgrading to a static card. For raster images, use `type: "image"` (`loading="lazy"`). Reserve `type: "svg"` for crisp vector brand marks, icons, and diagrams.
      - **Real Interactive Wiring (`in:<param>`, `input`, `dialog`, `if`)**:
        - Pass arguments to parameterized `clientAction`s via widget props `"in:<paramName>"` (e.g. `"in:slug": "\"k-up\""`), rather than turning every button into a generic cycler.

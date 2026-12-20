@@ -17,6 +17,7 @@ This directory contains **17 open-standard (`agentskills.io`) skills** bundled w
 | [`ui-layout-composition`](./ui-layout-composition/SKILL.md) | 4pt/8pt grids, 12/8/4 responsive columns, asymmetric Bento grids, and Gestalt grouping. |
 | [`design-system-tokens`](./design-system-tokens/SKILL.md) | `designTokens` governance, style presets (Shadcn, Fluent 2, Material 3, Apple HIG, Linear, Brutalist). |
 | [`ux-copywriting-microcopy`](./ux-copywriting-microcopy/SKILL.md) | Verb-first CTAs, contextual errors, actionable empty states, and anti-cliché microcopy. |
+| [`ux-usability-flow-architecture`](./ux-usability-flow-architecture/SKILL.md) | Task-first ERP/SaaS usability: 5-second rule, zero-memorization context, progressive disclosure, and role-aware actions. |
 | [`data-visualization-dashboards`](./data-visualization-dashboards/SKILL.md) | Chart selection, KPI card hierarchy with `tabular-nums`, and dense table UX. |
 
 ## Motion, Vector, 3D & Media

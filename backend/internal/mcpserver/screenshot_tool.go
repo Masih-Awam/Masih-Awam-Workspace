@@ -90,7 +90,7 @@ func registerScreenshotTool(s *mcp.Server, deps Dependencies) {
 			"bytes":              len(pngBytes),
 			"validationErrors":   valErrors,
 			"validationWarnings": valWarnings,
-			"qaGate":             "MANDATORY 1:1 VISUAL QA GATE: Inspect the returned PNG carefully against your web_reference_screenshot. Do NOT finish if ANY defect exists (empty cards, wrong announcement bar or CTA pill color/shape, wrong button variant styling, horizontal overflow/clipping on mobile, clipped text, low contrast, crude 3-line SVG wireframes instead of detailed UI/artwork, or missing sections). Fix EVERY defect and call ui_preview_screenshot(fullPage: true) on desktop AND mobile AFTER your final edit before completing.",
+			"qaGate":             "MANDATORY 1:1 VISUAL QA GATE: Inspect the returned PNG critically against your gathered web_reference_screenshot. Do NOT finish if ANY defect exists: missing nav icons/active indicator bar, missing top app header bar, double-border card-ception (e.g. Chart/Table wrapped in another bordered card), awkward multi-line wrapping on table IDs/dates, flat unstyled status text instead of semantic pills, dead empty whitespace, clipped text, low contrast, or mobile overflow. Fix EVERY defect and re-shoot ui_preview_screenshot(fullPage: true) on desktop AND mobile AFTER your final edit.",
 		})
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{

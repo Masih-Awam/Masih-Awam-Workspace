@@ -258,6 +258,8 @@ describe("UI Components", () => {
       expect(res.widget).toBeDefined();
       if (res.widget!.props.shellRole === "hero") {
         expect(res.widget!.props.heroStyle).toBeTruthy();
+      } else if (res.widget!.props.shellRole === "user-menu") {
+        expect(res.widget!.props.profileStyle).toBeTruthy();
       } else {
         expect(res.widget!.children.length).toBeGreaterThan(0);
       }
@@ -466,7 +468,7 @@ describe("container layout and shadcn toolbox metadata", () => {
     const brand = all.find((w) => w.name.startsWith("AppBrand"));
     expect(brand?.props.shellRole).toBe("brand");
     expect(brand?.props.title).toBe('"Masih Awam"');
-    expect(brand?.props.src).toBeTruthy();
+    expect(brand?.props.subtitle).toBe('"Workspace"');
     const userMenu = all.find((w) => w.name.startsWith("UserProfile"));
     expect(userMenu?.props.shellRole).toBe("user-menu");
     expect(userMenu?.props.name).toBe('"Alex Doe"');

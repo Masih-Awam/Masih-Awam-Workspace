@@ -50,6 +50,11 @@ func openapiSchemas() map[string]any {
 			"required":   []string{"email", "password", "confirmPassword"},
 			"properties": oaMap{"email": str, "password": str, "confirmPassword": str},
 		},
+		"ChangePasswordRequest": oaMap{
+			"type":       "object",
+			"required":   []string{"currentPassword", "newPassword", "confirmPassword"},
+			"properties": oaMap{"currentPassword": str, "newPassword": str, "confirmPassword": str},
+		},
 		"LoginRequest": oaMap{
 			"type":       "object",
 			"required":   []string{"email", "password"},

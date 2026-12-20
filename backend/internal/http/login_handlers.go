@@ -227,6 +227,53 @@ func (s *server) apiSetup(c *fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+// apiChangePassword verifies the signed-in user's current password, updates the password hash,
+// revokes existing sessions, and rotates the current browser session cookie.
+func (s *server) apiChangePassword(c *fiber.Ctx) error {
+	user, err := s.currentUser(c)
+	if errors.Is(err, domain.ErrNotFound) {
+		return writeProblem(c, fiber.StatusUnauthorized, "unauthenticated", "Sign in to continue.")
+	}
+	if err != nil {
+		return err
+	}
+	var body struct {
+		CurrentPassword string `json:"currentPassword"`
+		NewPassword     string `json:"newPassword"`
+		ConfirmPassword string `json:"confirmPassword"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
+	}
+	var errs []ValidationError
+	if body.CurrentPassword == "" {
+		errs = append(errs, ValidationError{Pointer: "/currentPassword", Detail: "Enter your current password.", Code: "current_password_required"})
+	}
+	if err := security.ValidateAdminPassword(body.NewPassword); err != nil {
+		errs = append(errs, ValidationError{Pointer: "/newPassword", Detail: err.Error(), Code: "invalid_password"})
+	} else if body.CurrentPassword != "" && body.NewPassword == body.CurrentPassword {
+		errs = append(errs, ValidationError{Pointer: "/newPassword", Detail: "New password must be different from your current password.", Code: "password_unchanged"})
+	}
+	if body.ConfirmPassword == "" {
+		errs = append(errs, ValidationError{Pointer: "/confirmPassword", Detail: "Confirm your new password.", Code: "confirm_password_required"})
+	} else if body.NewPassword != body.ConfirmPassword {
+		errs = append(errs, ValidationError{Pointer: "/confirmPassword", Detail: "Passwords do not match.", Code: "password_mismatch"})
+	}
+	if len(errs) > 0 {
+		return writeValidationProblem(c, "validation_error", errs[0].Detail, errs)
+	}
+	if err := s.svc.ChangePassword(c.UserContext(), user.ID, body.CurrentPassword, body.NewPassword); err != nil {
+		if errors.Is(err, domain.ErrInvalidCredentials) {
+			return writeProblem(c, fiber.StatusUnauthorized, "invalid_credentials", "Current password is incorrect.")
+		}
+		return err
+	}
+	if err := s.startSession(c, user.ID); err != nil {
+		return err
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
 // currentUser resolves the session cookie to its user, or domain.ErrNotFound when there is no live session.
 func (s *server) currentUser(c *fiber.Ctx) (*domain.User, error) {
 	ctx := c.UserContext()

@@ -25,12 +25,14 @@ type skillsRouteOutput struct {
 
 var coreRoutedSkills = []string{
 	"competitive-research-teardown",
+	"product-scoping-requirements",
 	"data-logic-architecture",
 	"design-system-tokens",
 	"anti-ai-slop",
 	"ui-layout-composition",
 	"frontend-design-craft",
 	"ux-copywriting-microcopy",
+	"ux-usability-flow-architecture",
 	"visual-qa-self-review",
 }
 
@@ -50,6 +52,7 @@ var allCompanionSkills = []string{
 	"threejs-3d-scenes",
 	"ui-layout-composition",
 	"ux-copywriting-microcopy",
+	"ux-usability-flow-architecture",
 	"visual-qa-self-review",
 }
 
@@ -59,7 +62,8 @@ var topicSkillMap = map[string][]string{
 	"motion":        {"gsap-motion"},
 	"3d":            {"threejs-3d-scenes"},
 	"video":         {"remotion-programmatic-video"},
-	"dashboard":     {"data-visualization-dashboards", "data-logic-architecture", "product-scoping-requirements"},
+	"dashboard":     {"data-visualization-dashboards", "data-logic-architecture", "product-scoping-requirements", "ux-usability-flow-architecture"},
+	"flow":          {"ux-usability-flow-architecture"},
 	"data-logic":    {"data-logic-architecture", "product-scoping-requirements"},
 	"images":        {"art-direction-image-prompting"},
 	"a11y":          {"accessibility-responsive-audit"},

@@ -135,6 +135,25 @@ func (m *memRepo) DeleteSession(_ context.Context, hash string) error {
 	return nil
 }
 
+func (m *memRepo) UpdateUserPasswordHash(_ context.Context, email, hash string) error {
+	for _, u := range m.users {
+		if u.Email == email {
+			u.PasswordHash = hash
+			return nil
+		}
+	}
+	return domain.ErrNotFound
+}
+
+func (m *memRepo) DeleteUserSessions(_ context.Context, userID string) error {
+	for k, s := range m.sessions {
+		if s.UserID == userID {
+			delete(m.sessions, k)
+		}
+	}
+	return nil
+}
+
 func (m *memRepo) CreateAuthCode(_ context.Context, c *domain.AuthCode) error {
 	if m.errCreateCode != nil {
 		return m.errCreateCode

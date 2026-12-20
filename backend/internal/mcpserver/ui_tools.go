@@ -58,20 +58,22 @@ type mutateWidgetTreeMCPInput struct {
 	ProjectID       string                `json:"projectId" jsonschema:"The unique project identifier"`
 	ExpectedVersion *int64                `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
 	ContainerID     string                `json:"containerId" jsonschema:"Target screen or block ID"`
-	Action          string                `json:"action" jsonschema:"Mutation action: insert, update, move, or delete"`
+	Action          string                `json:"action" jsonschema:"Mutation action: insert, insert_pattern, update, move, or delete"`
 	ParentID        string                `json:"parentId,omitempty" jsonschema:"Parent container widget ID for insert (empty for root)"`
 	TargetParentID  string                `json:"targetParentId,omitempty" jsonschema:"Destination container widget ID for move (empty for root)"`
 	Index           *int                  `json:"index,omitempty" jsonschema:"Optional insertion index"`
 	WidgetID        string                `json:"widgetId,omitempty" jsonschema:"Target widget ID for update, move, or delete"`
+	PatternID       string                `json:"patternId,omitempty" jsonschema:"Built-in Studio template ID for action=insert_pattern (e.g. dashboard-page, login-screen, stat-cards, page-header, data-table-card)"`
 	Widget          map[string]any        `json:"widget,omitempty" jsonschema:"Widget definition for insert"`
 	Patch           *studio.WidgetPatchIn `json:"patch,omitempty" jsonschema:"Partial widget updates for update"`
 }
 
 type uiMutationOutput struct {
-	ProjectID string `json:"projectId"`
-	ElementID string `json:"elementId"`
-	Version   int64  `json:"version"`
-	Status    string `json:"status"`
+	ProjectID    string            `json:"projectId"`
+	ElementID    string            `json:"elementId"`
+	Version      int64             `json:"version"`
+	Status       string            `json:"status"`
+	NamedWidgets map[string]string `json:"namedWidgets,omitempty"`
 }
 
 func registerUITools(s *mcp.Server, deps Dependencies) {
@@ -177,13 +179,14 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "ui_mutate_widget_tree",
 		Title:       "Mutate Widget Tree",
-		Description: "Insert, update, move, or delete a widget inside a screen or block (1:1 with drag-and-drop).",
+		Description: "Insert, insert_pattern (built-in Studio templates like dashboard-page, login-screen, stat-cards), update, move, or delete a widget inside a screen or block.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in mutateWidgetTreeMCPInput) (*mcp.CallToolResult, uiMutationOutput, error) {
 		widget, err := decodeWidget(in.Widget)
 		if err != nil {
 			return nil, uiMutationOutput{}, err
 		}
 		var widgetID string
+		var namedWidgets map[string]string
 		_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
 			w, err := studio.MutateWidgetTree(doc, studio.MutateWidgetTreeInput{
 				ContainerID:    in.ContainerID,
@@ -192,6 +195,7 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 				TargetParentID: in.TargetParentID,
 				Index:          in.Index,
 				WidgetID:       in.WidgetID,
+				PatternID:      in.PatternID,
 				Widget:         widget,
 				Patch:          in.Patch,
 			})
@@ -199,12 +203,15 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 				return err
 			}
 			widgetID, _ = w["id"].(string)
+			if in.Action == "insert_pattern" {
+				namedWidgets = studio.CollectNamedWidgets(w)
+			}
 			return nil
 		})
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: widgetID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: widgetID, Version: res.Version, Status: res.Status, NamedWidgets: namedWidgets}, nil
 	})
 }
 

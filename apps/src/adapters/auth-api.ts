@@ -111,3 +111,38 @@ export async function signOut(): Promise<boolean> {
     return false;
   }
 }
+
+export type ChangePasswordResult = { ok: true } | { ok: false; message: string };
+
+/** Verifies currentPassword, updates the password hash, and rotates the active session cookie. */
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string,
+  confirmPassword: string,
+): Promise<ChangePasswordResult> {
+  try {
+    const response = await fetch("/api/v1/auth/change-password", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+    });
+    if (response.ok) return { ok: true };
+    if (response.status === 429) {
+      return { ok: false, message: "Too many attempts. Please wait a moment and try again." };
+    }
+    try {
+      const problem = (await response.json()) as { detail?: unknown };
+      if (typeof problem?.detail === "string" && problem.detail.trim() !== "") {
+        return { ok: false, message: problem.detail };
+      }
+    } catch {
+      // Ignore parse errors and fall back to status-based messages.
+    }
+    if (response.status === 401) {
+      return { ok: false, message: "Current password is incorrect or your session expired." };
+    }
+    return { ok: false, message: "Could not update password. Please try again." };
+  } catch {
+    return { ok: false, message: "Cannot reach the server. Please try again." };
+  }
+}

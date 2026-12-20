@@ -93,7 +93,7 @@ describe("NavigatorDrawer", () => {
 
     render(<NavigatorDrawer project={project} owner={owner} onClose={vi.fn()} />);
 
-    const leafBtn = screen.getByTitle("TeamBadge");
+    const leafBtn = screen.getByTitle(/^TeamBadge\b/);
     expect(leafBtn).toBeTruthy();
 
     const delBtn = screen.getByRole("button", { name: "Delete TeamBadge" });

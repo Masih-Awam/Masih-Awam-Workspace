@@ -198,6 +198,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     fields: [
       { key: "open", label: "Open", kind: "expression", placeholder: "Boolean expression (e.g. ShowModal)" },
       { key: "title", label: "Title", kind: "expression" },
+      { key: "domId", label: "Modal ID", kind: "expression", placeholder: 'e.g. "new-item-modal"' },
       { key: "onClose", label: "On Close", kind: "clientAction" },
       VISIBLE,
     ],
@@ -215,6 +216,8 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
       { key: "label", label: "Label", kind: "expression" },
       { key: "icon", label: "Icon", kind: "expression", placeholder: 'e.g. "layout-dashboard"' },
       { key: "screenId", label: "Screen", kind: "screen" },
+      { key: "href", label: "Section / URL", kind: "expression", placeholder: 'e.g. "#pricing" or https://...' },
+      { key: "openDialogId", label: "Open Modal ID", kind: "expression", placeholder: 'e.g. "new-item-modal"' },
       { key: "variant", label: "Look", kind: "choice", options: [{ id: "primary", label: "Primary" }, { id: "outline", label: "Outline" }], manualOnly: true },
       { key: "onClick", label: "On Click", kind: "clientAction" },
       { key: "enabled", label: "Enabled", kind: "expression", placeholder: "Always, unless an expression says no" },
@@ -252,7 +255,13 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     label: "Link",
     group: "Input",
     container: false,
-    fields: [{ key: "label", label: "Label", kind: "expression" }, { key: "screenId", label: "Screen", kind: "screen" }, VISIBLE],
+    fields: [
+      { key: "label", label: "Label", kind: "expression" },
+      { key: "screenId", label: "Screen", kind: "screen" },
+      { key: "href", label: "Section / URL", kind: "expression", placeholder: 'e.g. "#features" or https://...' },
+      { key: "openDialogId", label: "Open Modal ID", kind: "expression", placeholder: 'e.g. "forgot-password-modal"' },
+      VISIBLE,
+    ],
     defaults: { label: '"Link"' },
     classes: "text-sm font-medium hover:opacity-80 transition-opacity",
     legacyClasses: () => "text-sm font-medium",
@@ -610,7 +619,9 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
       if (field.kind === "expression" && value) {
         validatedKeys.add(field.key);
         const bareUrl = (widget.type === "image" || widget.type === "video") && (field.key === "src" || field.key === "poster") && /^(https?:\/\/|data:|\/|assets\/)/i.test(value);
-        const bad = bareUrl ? null : expressionProblem(value);
+        const bareHref = field.key === "href" && /^(#|https?:\/\/|mailto:|tel:|\/)/i.test(value);
+        const bareDialogId = (field.key === "openDialogId" || field.key === "closeDialogId") && /^[a-zA-Z0-9_-]+$/.test(value);
+        const bad = bareUrl || bareHref || bareDialogId ? null : expressionProblem(value);
         if (bad) report(widget, field.key, `${field.label} does not read right. ${bad}`);
       }
     }
@@ -637,7 +648,7 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
         break;
       case "link":
         if (widget.children.length === 0) need("label", "a label");
-        if (!widget.props.href?.trim().startsWith("#") && !screens.has(widget.props.screenId ?? "")) report(widget, "screenId", "needs a screen to go to.");
+        if (!widget.props.href?.trim().startsWith("#") && !widget.props.openDialogId?.trim() && !screens.has(widget.props.screenId ?? "")) report(widget, "screenId", "needs a screen to go to.");
         break;
       case "input":
         if (!shadcnSlug) need("variable", "a variable to put what is typed in");

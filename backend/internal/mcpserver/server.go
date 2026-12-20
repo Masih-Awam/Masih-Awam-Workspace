@@ -241,6 +241,15 @@ func registerResources(s *mcp.Server, deps Dependencies) {
 	})
 
 	s.AddResource(&mcp.Resource{
+		URI:         "workspace://catalogs/patterns",
+		Name:        "Studio Layout & Block Templates",
+		Description: "Built-in Studio templates (dashboard-page, login-screen, stat-cards, page-header, data-table-card, activity-feed, etc.) usable via ui_mutate_widget_tree(action='insert_pattern').",
+		MIMEType:    "application/json",
+	}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return jsonResource(req.Params.URI, studio.PatternCatalog())
+	})
+
+	s.AddResource(&mcp.Resource{
 		URI:         "workspace://catalogs/flow-nodes",
 		Name:        "Studio Flow Node Catalog",
 		Description: "Canonical backend and client flow node types.",
@@ -418,7 +427,7 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 		deps.Events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: p.ID, Version: 1, Source: "mcp"})
 		return nil, createProjectOutput{
 			Project:          summarizeProject(*p),
-			NextRequiredStep: "Call skills_route(task: <your user request>) before ui_update_design_tokens or ui_upsert_screen so all required design, SVG, motion, and QA skills are loaded.",
+			NextRequiredStep: "Call skills_route(task: <your user request>) FIRST, complete visual resource gathering (web search + web_reference_screenshot on 1-2 real references), confirm scope with the user unless already fully specified, and only then call ui_update_design_tokens or ui_upsert_screen.",
 		}, nil
 	})
 

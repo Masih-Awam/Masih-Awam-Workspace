@@ -1,5 +1,5 @@
 import { useState, type DragEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, Box, ChevronDown, ChevronRight, FolderPlus, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, FolderPlus, Trash2, X } from "lucide-react";
 import { InlineNameInput } from "@/components/inline-name-input";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { WIDGET_MOVE_TYPE, isWidgetDrag, useWidgetActions } from "../use-widget-actions";
-import { WIDGET_ICONS } from "../widget-style";
+import { resolveWidgetTreeVisual } from "../widget-style";
 
 /**
  * Webflow-style Navigator drawer with emerald container cubes, vertical indent guide lines,
@@ -69,7 +69,7 @@ export function NavigatorDrawer({
     <ul aria-label={parentId ? "Nested elements" : "Navigator tree"} className="min-w-0">
       {widgets.map((widget, index) => {
         const container = WIDGET_DEFS[widget.type].container;
-        const Icon = container ? Box : WIDGET_ICONS[widget.type];
+        const { icon: Icon, colorClass, kindLabel } = resolveWidgetTreeVisual(widget);
         const selected = selectedId === widget.id;
         const collapsed = visibleCollapsedIds.has(widget.id);
 
@@ -115,7 +115,7 @@ export function NavigatorDrawer({
 
               {renamingId === widget.id ? (
                 <span className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5">
-                  <Icon className={cn("size-3.5 shrink-0", container ? "text-ring" : "text-muted-foreground")} aria-hidden="true" />
+                  <Icon className={cn("size-3.5 shrink-0", colorClass)} aria-hidden="true" />
                   <InlineNameInput
                     value={widget.name}
                     label={`Rename ${widget.name}`}
@@ -130,13 +130,13 @@ export function NavigatorDrawer({
               ) : (
                 <button
                   type="button"
-                  title={widget.name}
+                  title={`${widget.name} · ${kindLabel}`}
                   aria-pressed={selected}
                   onClick={() => select(widget.id)}
                   onDoubleClick={() => setRenamingId(widget.id)}
                   className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left focus-visible:outline-none"
                 >
-                  <Icon className={cn("size-3.5 shrink-0", container ? "text-ring" : "text-muted-foreground")} aria-hidden="true" />
+                  <Icon className={cn("size-3.5 shrink-0", colorClass)} aria-hidden="true" />
                   <span className={cn("min-w-0 truncate", selected && "font-medium text-foreground")}>{widget.name}</span>
                 </button>
               )}

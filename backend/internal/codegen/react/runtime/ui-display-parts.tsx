@@ -108,7 +108,7 @@ export function ChartRuntime({
                 onMouseLeave={() => setHoverIdx(null)}
                 className="relative z-10 flex flex-1 flex-col items-center gap-1"
               >
-                <span className={cn("text-[11px] font-medium tabular-nums", neg ? "text-destructive" : "text-foreground")}>{pt.value}</span>
+                <span className={cn("text-[11px] font-medium tabular-nums", neg ? "text-destructive" : "text-foreground")}>{pt.value.toLocaleString()}</span>
                 <div className="flex w-full shrink-0 items-end justify-center" style={{ height: "96px" }}>
                   <div
                     className="w-full max-w-10 rounded-t-md transition-opacity hover:opacity-85"

@@ -18,6 +18,8 @@ Identify these 5 essentials before designing Data or UI:
 3. **MVP vs. Nice-to-Have**: Separate must-have workflows from phase-2 bells and whistles so the first release stays focused and reliable.
 4. **Domain Vocabulary**: Use the user's real business terms (e.g., *Stock Opname*, *Warehouse*, *Batch*, *Discrepancy*) instead of generic `"Item"` / `"Record"`.
 5. **Key Constraints**: Auth requirements (`anyone` vs `signedIn`), audit trails, approval gates, or external integrations.
+   - **Mandatory Auth Gate Rule (Dashboards & ERPs)**: Every Dashboard, ERP, Admin, or Internal Operations app MUST include a dedicated **Login Screen (`/login`)** with corporate branding, split-screen visual, credentials + plant/role login (`OnLoginAct`), session state, and Logout (`OnLogoutAct`) in the top bar—NEVER ship a public-only dashboard without login.
+   - **Mandatory Modern Visual Assets Rule**: Use `image-generator` + `asset_upsert_image` for modern editorial hero/warehouse/product photography on Login screens, workspace banners, or catalog visuals rather than sterile text-only boxes.
 
 ## 2. Feature-to-Layer Mapping
 
@@ -35,8 +37,9 @@ For every screen and workflow, define:
 - **Error Recovery**: Clear user feedback (`feedbackMessage` error) without losing form input.
 - **Destructive Actions**: Confirmation dialog or explicit gate before delete/reset.
 
-## 4. When to Ask Clarifying Questions
+## 4. Mandatory Ask-Back Gate on EVERY Prompt
 
-If a requirement has multiple valid business interpretations (e.g., approval workflow, multi-tenant vs single-org, auth vs public):
-- Ask **2–4 concise, high-impact questions** with recommended defaults so the user can confirm in one reply.
+Before creating or mutating any project from a new/greenfield prompt:
+- **ALWAYS ask 2–4 concise, high-impact clarifying questions** with recommended defaults (roles/auth, core workflows & approval gates, modules/KPIs/density, visual references/polarity) so the scope is locked with the user first.
+- Skip asking **ONLY** if the prompt already provides a complete specification / exact target URL or explicitly instructs you to proceed immediately without asking.
 - Once confirmed, lock the scope and execute cleanly in `Design Tokens -> Data -> Logic -> Interface` order.
