@@ -501,13 +501,14 @@ func (c *cdpClient) readTextMessage(ctx context.Context) ([]byte, error) {
 		opcode := hdr[0] & 0x0f
 		masked := (hdr[1] & 0x80) != 0
 		length := uint64(hdr[1] & 0x7f)
-		if length == 126 {
+		switch length {
+		case 126:
 			var ext uint16
 			if err := binary.Read(c.br, binary.BigEndian, &ext); err != nil {
 				return nil, err
 			}
 			length = uint64(ext)
-		} else if length == 127 {
+		case 127:
 			if err := binary.Read(c.br, binary.BigEndian, &length); err != nil {
 				return nil, err
 			}
