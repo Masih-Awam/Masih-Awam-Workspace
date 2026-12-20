@@ -17,6 +17,14 @@ flowchart LR
   FE -- "1-Click Publish" --> SB
 ```
 
+## Key Capabilities
+
+- **Dual-Surface Studio & Native MCP Server**: Visual drag-and-drop Studio (`apps/`) and an embedded Go MCP server (`mawam mcp` via `stdio` & `POST/GET /mcp` via Streamable HTTP + OAuth 2.1) sharing one canonical engine (`backend/internal/studio/`) with OCC + SSE live sync.
+- **OutSystems-Grade Scoping & TrueChange Parity**: Strict `Data => Logic => Interface` layering, Screen/Block `locals` vs persistent `clientVariable`s, owned Screen/Block Actions (`ownerId`) with tracked `inputs`/`outputs`/`locals`, and 100% TS ↔ Go validation parity (`project_validate`).
+- **6 Design System Presets & Rich Media**: `shadcn`, `fluent`, `material`, `apple`, `linear`, `brutalist`, per-screen `colorMode` (`light`/`dark`), native `<video>` & `<svg>` primitives, Three.js/GSAP `motionScript`, and design-system-agnostic `ui-*.tsx` runtime codegen.
+- **Visual Reference & Preview QA**: Built-in Pure-Go CDP screenshot & DOM inspection (`web_reference_inspect`, `web_reference_screenshot`, `ui_preview_screenshot`) for 1:1 visual verification.
+- **1-Click Publish Quality Gates**: Enforces 0 TrueChange errors/warnings, Biome + TypeScript checks, AAA Vitest unit tests with **>90% measured target/node/branch/assertion coverage**, 0 npm vulnerabilities, and an IDE-grade resizable code viewer in Studio.
+
 ## Project Types
 
 | Kind | Output | Purpose |
@@ -85,7 +93,7 @@ npm run build
 | [docs/architecture.md](docs/architecture.md) | System topology, auth flow, CSP & OS sandbox isolation |
 | [docs/mcp-architecture.md](docs/mcp-architecture.md) | Go MCP server (`stdio` + Streamable HTTP), Studio parity, SSE live sync & Agent Skills |
 | [docs/projects-and-workflow.md](docs/projects-and-workflow.md) | Prompt → Frontend / Backend / Full-stack → 1-Click Publish workflow |
-| [docs/generated-code-layout.md](docs/generated-code-layout.md) | Feature-based output trees & infra standards |
+| [docs/generated-code-layout.md](docs/generated-code-layout.md) | Feature-based output trees, agnostic `ui-*` runtime & infra standards |
 | [docs/cli-and-env.md](docs/cli-and-env.md) | `mawam` CLI, XDG paths, OS sandbox drivers (`bwrap`/`landlock`/`seatbelt`) & env vars |
 | [backend/README.md](backend/README.md) | Go server, OIDC PKCE, OS sandbox internals & DB connectors |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Mandatory public issue -> branch -> PR workflow for humans & agents |

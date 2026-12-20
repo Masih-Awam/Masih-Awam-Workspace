@@ -80,47 +80,42 @@ Following Anthropic's tool design guidelines, tools are **high-leverage semantic
 
 | Domain | Covered Studio Elements & Features | Semantic Tools | Safety & Annotations |
 | --- | --- | --- | --- |
-| **1. Project & Workspace** | `Project`, `folders`, `imports`, `serviceImports`, `schemas`, `redis`, `fontStylesheets`, `prototypeCss`, `motionScript` | `project_list`, `project_create`, `project_get_outline`, `project_update_settings`, `project_manage_folders`, `project_manage_imports`, `project_delete` | `project_list` & `project_get_outline`: `readOnlyHint: true`; `project_delete`: `destructiveHint: true` |
-| **2. Database & ERD** | `entity` (regular & static), `attributes`, `records`, `sampleRecords`, `entityDiagram`, `sqlQuery`, DB connection & data | `db_upsert_entity`, `db_manage_attributes`, `db_upsert_records`, `db_layout_diagram`, `db_upsert_sql_query`, `db_preview_migration`, `db_apply_migration`, `db_rollback_migration`, `db_execute_query` | `db_apply_migration` & `db_rollback_migration`: `destructiveHint: true` (must preview first) |
-| **3. Backend Logic & APIs** | `structure`, `siteProperty`, `serverVariable`, `role`, `repositoryAction`, `serverAction`, `workflow`, `timer`, `exposedService`, `externalService` | `logic_upsert_structure`, `logic_upsert_variable`, `logic_upsert_role`, `logic_upsert_flow`, `logic_patch_flow_nodes`, `logic_upsert_timer`, `api_upsert_exposed_service`, `api_upsert_external_service` | `logic_upsert_flow` & `logic_patch_flow_nodes` run deterministic DAG auto-layout |
-| **4. Frontend Canvas & Design** | `screen`, `block`, `uiComponent`, `designTokens`, `clientVariable`, `sessionVariable`, `clientAction`, `asset` | `ui_upsert_screen`, `ui_upsert_block_or_component`, `ui_mutate_widget_tree`, `ui_update_design_tokens`, `ui_upsert_client_action`, `asset_manage` | `ui_mutate_widget_tree` supports `insert`, `move`, `update_props`, `delete` |
-| **5. Testing, Build & Runtime** | `testSuite`, codegen, sandbox runtime, 1-click publish, connectors & toolchains | `project_validate`, `test_upsert_suite`, `test_run`, `codegen_run`, `runtime_control`, `project_publish`, `env_list_capabilities` | `project_validate` & `env_list_capabilities`: `readOnlyHint: true` |
+| **1. Project & Validation** | `Project`, `folders`, `imports`, `serviceImports`, `schemas`, `redis`, `fontStylesheets`, `prototypeCss`, `motionScript`, dependency graph, 1-Click Publish gate | `project_list`, `project_create`, `project_get_outline`, `project_get_element`, `project_delete_element`, `project_update_settings`, `project_manage_folders`, `project_manage_imports`, `project_delete`, `project_validate`, `project_dependency_graph`, `project_verify_publish`, `skills_route` | `project_list`, `project_get_outline`, `project_get_element`, `project_validate`, `project_dependency_graph`: `readOnlyHint: true`; `project_delete`: `destructiveHint: true` |
+| **2. Data Layer** | `entity` (regular & static), `attributes`, `records`, `structure` (`data`/`logic`/`repository`), `siteProperty`, `serverVariable`, `clientVariable`, `sessionVariable` | `data_upsert_entity`, `data_upsert_structure`, `data_upsert_variable` | Enforces `Data => Logic => Interface` & schema/data separation |
+| **3. Logic & APIs** | `repositoryAction`, `serverAction`, `clientAction` (shared & Screen/Block-owned via `ownerId`), `workflow`, `exposedService` | `logic_upsert_flow`, `api_upsert_exposed_service` | Deterministic DAG auto-layout + OutSystems `ownerId` parameter scoping |
+| **4. Interface & Visual QA** | `designTokens` (6 presets + light/dark), `block`, `screen`, widget trees (`video`, `svg`, `dialog`, `if`, `in:<param>`), CDP screenshots & live URL inspection | `ui_update_design_tokens`, `ui_upsert_block`, `ui_upsert_screen`, `ui_mutate_widget_tree`, `ui_preview_screenshot`, `web_reference_inspect`, `web_reference_screenshot` | Pure-Go CDP engine (`mcp_screenshot_cdp.go`) for `fullPage`, `scrollY`, & preloader bypass |
+| **5. Assets & Testing** | Organized `Assets` folders (`Images`, `Vectors`, `Models`, `Scripts`, `Styles`), AAA `testSuite`s | `asset_list`, `asset_upsert_image`, `asset_upsert_model`, `asset_upsert_file`, `tests_upsert_suite` | `tests_upsert_suite` + `project_verify_publish` enforce >90% coverage & 0 vulnerabilities |
 
 ## 5. Drag-and-Drop Parity Guarantees
 
 1. **Canonical Go Studio Engine (`backend/internal/studio/`)**: All element mutators, ID/reference checks, and invariant validators run in Go so Studio REST calls and MCP tool calls obey the exact same rules.
 2. **Deterministic Auto-Layout**: When MCP creates or updates flow nodes or ERD entities without explicit `(x, y)` coordinates, the Go engine computes layered DAG positions (flows) or spaced grid positions (ERD) so diagrams render cleanly in the browser canvas.
-3. **Identical Validation & Self-Correction**: Invalid widget types, circular foreign keys, dangling flow edges, or mismatched parameter types are rejected before persistence with structured `{ pointer, detail, hint }` errors so agents self-correct on the next turn.
+3. **Identical Validation & TrueChange Parity**: `backend/internal/studio/parity_validation.go` mirrors `apps/src/domain/validate.ts` (including OutSystems Reactive Web scoping rules: `screen_missing_parameters`, `screen_missing_owned_actions`, `widget_calls_shared_action_directly`, `action_no_parameters`, `transient_state_in_client_variable`). Invalid widget types, circular foreign keys, dangling flow edges, or mismatched parameter types return structured `{ pointer, detail, hint }` diagnostics so agents self-correct before publishing.
 4. **Optimistic Concurrency Control (OCC) + SSE Live Sync**:
    - Every persisted `Project` carries a monotonically increasing `version` (`ETag`).
    - Concurrent human + agent edits detect stale writes (`409 Conflict`) and trigger clean re-sync.
    - Successful mutations emit `project.updated` over `GET /api/v1/projects/:project/events` (SSE), updating the open Studio Zustand store in real time.
 5. **Human-in-the-Loop Guardrails**: Destructive actions (`db_apply_migration` with drops, `db_rollback_migration`, `project_delete`) carry `destructiveHint: true` and require preview/confirmation gates aligned with `AGENTS.md` §6.
 
-## 6. Companion Agent Skill (`agentskills.io`)
+## 6. Bundled Agent Skills (`agentskills.io`)
 
-The companion skill teaches any standards-compliant AI agent *how* to operate the Workspace MCP tools using progressive disclosure:
+Bundled skills live under `backend/internal/webui/skills/` (embedded in `mawam` and routed via `skills_route`) and teach standards-compliant AI agents how to operate the Workspace MCP tools using progressive disclosure:
 
 ```text
-skills/masih-awam-workspace/
-├── SKILL.md                      # Frontmatter (name, description, allowed-tools) + end-to-end SOP
-└── references/
-    └── project-workflow.md       # 5-domain sequence, 22 ElementKinds, & error self-correction loop
+backend/internal/webui/skills/
+├── masih-awam-workspace/         # End-to-end SOP, OutSystems scoping & 1-Click Publish gate
+│   ├── SKILL.md
+│   └── references/               # data-layer.md, logic-and-api.md, interface-design.md, project-workflow.md
+├── data-logic-architecture/      # Strict Data -> Logic -> Interface & AAA test coverage (>90%)
+├── visual-qa-self-review/        # Pre-delivery 2-pass visual diff & validation checklist
+├── design-system-tokens/         # 6 style presets & WCAG/APCA contrast
+└── art-direction-image-prompting/# Asset reuse, photography & 3D/SVG art direction
 ```
 
-1. **Discovery**: Agent loads only YAML `name` and `description` (~100 tokens).
-2. **Activation**: Agent reads `SKILL.md` when working on a `Masih-Awam-Workspace` project.
-3. **Execution**: Agent loads `references/project-workflow.md` on demand for detailed workflow sequences.
+## 7. Implemented Verification & Visual Inspection
 
-## 7. Phased Implementation Roadmap
-
-| Phase | Scope | Key Deliverables |
-| --- | --- | --- |
-| **Phase 1 — Foundation & Live Sync** | Transport, OCC, SSE, Core Read/Project Tools, Skill Skeleton | `go-sdk` dependency, `mawam mcp` (`stdio`) + `/mcp` (`Streamable HTTP`), `version`/ETag OCC, SSE `/api/v1/projects/:project/events`, MCP Resources, `project_*` & `project_validate` tools, initial `SKILL.md` |
-| **Phase 2 — Database & Backend Logic** | Data modeling, migrations, server flows & APIs | `backend/internal/studio/` mutators & DAG auto-layout for `db_*`, `logic_*`, and `api_*` tools |
-| **Phase 3 — Frontend Canvas & Design** | Visual UI trees, design tokens, client logic & assets | `ui_*` and `asset_manage` tools validated against shadcn widget catalog |
-| **Phase 4 — Build, Test, Runtime & Publish** | Verification & execution loop | `test_upsert_suite`, `test_run`, `codegen_run`, `runtime_control`, `project_publish`, `env_list_capabilities` |
-| **Phase 5 — Full Skill & Agent Evals** | Turnkey agent onboarding | Complete `references/` guides, `mawam skill install`, and multi-step agent evals |
+- **Pure-Go CDP Visual Engine (`backend/internal/http/mcp_screenshot_cdp.go`)**: Powers `web_reference_inspect`, `web_reference_screenshot`, and `ui_preview_screenshot` with `fullPage` iframe expansion, `scrollY` capture, preloader/overlay dismissal, and async media readiness.
+- **1-Click Publish Gate (`project_verify_publish`)**: Runs codegen, Biome format/lint, TypeScript typecheck, Vitest unit/runtime tests (including Screen/Block-owned `clientAction`s with `owner.locals` isolation in `headless.ts`), dependency vulnerability audit, and >90% measured target/node/branch/assertion coverage.
 
 ## 8. Standards & References
 

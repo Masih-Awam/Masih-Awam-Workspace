@@ -41,7 +41,8 @@ npm run build
 
 | Command | Purpose |
 | --- | --- |
-| `mawam serve` | Run web UI, API, OIDC, and OS sandbox in the foreground |
+| `mawam serve` | Run web UI, API, OIDC, MCP (`/mcp`), and OS sandbox in the foreground |
+| `mawam mcp` | Run the native Go MCP server over `stdio` for local CLI/IDE agents |
 | `mawam start [--open]` | Start background daemon and optionally open browser |
 | `mawam stop` | Stop background daemon cleanly (`SIGTERM`, preserving all data) |
 | `mawam restart` | Restart background daemon |

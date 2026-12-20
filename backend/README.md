@@ -73,7 +73,8 @@ Or run `go -C backend run ./cmd/mawam serve` during backend development.
 | Group | Endpoints |
 | --- | --- |
 | **Auth & OIDC** | `/api/login`, `/api/me`, `/api/logout`, `/.well-known/openid-configuration`, `/oidc/{authorize,login,token,userinfo,jwks,logout}` |
-| **Projects & Migrations** | `/api/projects`, `/api/projects/{id}`, `/api/projects/{id}/{publish,migrations,migrations/{migration}/rollback}` |
+| **Projects, SSE & Codegen** | `/api/projects`, `/api/projects/{id}`, `/api/v1/projects/{id}/events` (SSE), `/api/projects/{id}/{codegen,publish,migrations,migrations/{migration}/rollback}` |
+| **MCP (Streamable HTTP)** | `/mcp` (`POST` JSON-RPC / SSE, `GET` notifications, OAuth 2.1 + PKCE) |
 | **Connectors & Data** | `/api/connectors`, `/api/connectors/{engine}/{install,skip}`, `/api/db/test`, `/api/projects/{id}/{connection,data}` |
 | **Runtime** | `/api/runtime/{project}/{start,stop,status,logs}` & `/api/runtime/{project}/*` |
 | **Health** | `/healthz` |
