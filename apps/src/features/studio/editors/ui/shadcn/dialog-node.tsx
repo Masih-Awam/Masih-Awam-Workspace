@@ -3,18 +3,7 @@ import { X } from "lucide-react";
 import { evaluate } from "@/domain/expression";
 import type { Scope } from "@/domain/expression";
 import { cn } from "@/lib/utils";
-
-const DIALOG_EVENT = "ma-dialog-toggle";
-const dialogListeners = new Set<(dialogId: string, open: boolean) => void>();
-
-export function dispatchDialogToggle(doc: Document, dialogId: string, open: boolean): void {
-  const id = dialogId.trim();
-  if (!id) return;
-  for (const listener of dialogListeners) {
-    listener(id, open);
-  }
-  doc.dispatchEvent(new CustomEvent(DIALOG_EVENT, { detail: { dialogId: id, open } }));
-}
+import { DIALOG_EVENT, dialogListeners } from "./dialog-events";
 
 export function StudioDialogNode({
   mode,
