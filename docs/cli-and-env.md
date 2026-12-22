@@ -29,6 +29,8 @@ mawam doctor
 mawam start --open
 ```
 
+- **Release Checksum Trust Boundary**: `@masih-awam/workspace` verifies downloaded release binaries against its bundled `release-checksums.json` manifest shipped inside the npm package. Because the expected SHA-256 digests are pinned in the published package rather than fetched from the same remote download origin, a compromised or tampered download mirror cannot substitute a matching checksum file.
+
 ### Option 3 — Build From Source
 
 ```bash
@@ -49,7 +51,7 @@ npm run build
 | `mawam status` | Show daemon PID, health, XDG paths, and local URL |
 | `mawam logs [-f] [--tail N]` | Inspect or stream daemon logs |
 | `mawam doctor [--json]` | Probe OS sandbox drivers (`bwrap`, Landlock ABI, `sandbox-exec`), paths, Node.js, and health |
-| `mawam reset-admin-password` | Reset administrator password via hidden TTY prompt, `--password-file <path>` (`0600` on Unix), `--password-stdin`, `ADMIN_PASSWORD_FILE`, or `ADMIN_PASSWORD` (plaintext `--password` is retired; conflicting sources are rejected) |
+| `mawam reset-admin-password` | Reset administrator password via hidden TTY prompt (`golang.org/x/term` cross-platform echo suppression with automatic terminal state restoration; aborts without plaintext fallback if echo suppression fails), `--password-file <path>` (`0600` on Unix), `--password-stdin`, `ADMIN_PASSWORD_FILE`, or `ADMIN_PASSWORD` (plaintext `--password` is retired; conflicting sources are rejected) |
 
 ## Platform Support & OS Sandboxing Drivers
 

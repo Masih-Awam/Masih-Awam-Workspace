@@ -51,6 +51,13 @@ var toolchainCatalog = map[string]ToolchainSpec{
 type toolchainState struct {
 	Installed string   `json:"installed,omitempty"`
 	Profiles  []string `json:"profiles,omitempty"`
+	Revision  string   `json:"revision,omitempty"`
+}
+
+type nodeRevisionMeta struct {
+	Version  string   `json:"version"`
+	Profiles []string `json:"profiles,omitempty"`
+	Revision string   `json:"revision"`
 }
 
 type cachedVersion struct {
@@ -77,19 +84,25 @@ type ToolchainStore struct {
 	httpClient             *http.Client
 	verifyStagingFunc      func(ctx context.Context, stack, stagingDir string) error
 	approvedInstallScripts map[string]bool
+	lockfileLookupFunc     func(profiles []string) ([]byte, error)
+	afterSymlinkSwitchHook func() error
+	saveStateFunc          func(m map[string]toolchainState) error
 }
 
-// NewToolchainStore creates a toolchain state store under stateDir.
+// NewToolchainStore creates a toolchain state store under stateDir and reconciles any
+// interrupted activation state on startup (MA-14).
 func NewToolchainStore(stateDir string) (*ToolchainStore, error) {
 	if err := os.MkdirAll(filepath.Join(stateDir, "toolchains"), 0o755); err != nil {
 		return nil, err
 	}
-	return &ToolchainStore{
+	s := &ToolchainStore{
 		dir:         stateDir,
 		catalog:     toolchainCatalog,
 		stackLocks:  map[string]*sync.Mutex{},
 		latestCache: map[string]cachedVersion{},
-	}, nil
+	}
+	s.reconcileState()
+	return s, nil
 }
 
 func (s *ToolchainStore) stackLock(stack string) *sync.Mutex {
@@ -148,16 +161,134 @@ func (s *ToolchainStore) load() (map[string]toolchainState, error) {
 }
 
 func (s *ToolchainStore) save(m map[string]toolchainState) error {
+	if s.saveStateFunc != nil {
+		return s.saveStateFunc(m)
+	}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := s.statePath() + ".tmp"
+	tmp := s.statePath() + ".tmp-" + randHex(6)
 	// 0640 so the isolated runner (GID 65532, :ro mount, no DAC_OVERRIDE) can read non-secret toolchain versions.
-	if err := os.WriteFile(tmp, b, 0o640); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.statePath())
+	if _, err := f.Write(b); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, s.statePath()); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func (s *ToolchainStore) nodeRevisionsDir() string {
+	return filepath.Join(s.dir, "toolchains", "nodejs-revisions")
+}
+
+// reconcileState reconciles interrupted activations or metadata mismatches between the active
+// symlink target and toolchains.json, and cleans orphaned temporary directories on startup (MA-14).
+func (s *ToolchainStore) reconcileState() {
+	toolchainsRoot := filepath.Join(s.dir, "toolchains")
+	if entries, err := os.ReadDir(toolchainsRoot); err == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if strings.HasPrefix(name, ".staging-") || strings.HasPrefix(name, ".tmp-") || strings.HasPrefix(name, ".backup-") {
+				_ = os.RemoveAll(filepath.Join(toolchainsRoot, name))
+			}
+		}
+	}
+	if entries, err := os.ReadDir(s.dir); err == nil {
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "toolchains.json.tmp") {
+				_ = os.Remove(filepath.Join(s.dir, e.Name()))
+			}
+		}
+	}
+
+	m, err := s.load()
+	if err != nil {
+		return
+	}
+	activeLink := s.stackDir("nodejs")
+	linfo, lerr := os.Lstat(activeLink)
+	if lerr != nil {
+		if m["nodejs"].Installed != "" {
+			delete(m, "nodejs")
+			_ = s.save(m)
+		}
+		return
+	}
+
+	var activeRevID string
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		if target, rerr := os.Readlink(activeLink); rerr == nil {
+			cleanTarget := filepath.Clean(target)
+			if strings.HasPrefix(cleanTarget, "nodejs-revisions"+string(os.PathSeparator)) {
+				activeRevID = filepath.Base(cleanTarget)
+			}
+		}
+	}
+
+	if !hasAllNodeCoreBinaries(activeLink) {
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			_ = os.Remove(activeLink)
+		}
+		if m["nodejs"].Installed != "" {
+			delete(m, "nodejs")
+			_ = s.save(m)
+		}
+		return
+	}
+
+	if metaBytes, merr := os.ReadFile(filepath.Join(activeLink, ".revision.json")); merr == nil {
+		var meta nodeRevisionMeta
+		if json.Unmarshal(metaBytes, &meta) == nil && meta.Version != "" {
+			normProfiles, _ := toolchain.NormalizeProfiles(meta.Profiles)
+			cur := m["nodejs"]
+			if cur.Installed != meta.Version || !stringSlicesEqual(cur.Profiles, normProfiles) || cur.Revision != meta.Revision {
+				m["nodejs"] = toolchainState{
+					Installed: meta.Version,
+					Profiles:  normProfiles,
+					Revision:  meta.Revision,
+				}
+				_ = s.save(m)
+			}
+			if activeRevID == "" {
+				activeRevID = meta.Revision
+			}
+		}
+	}
+	if activeRevID != "" {
+		s.cleanupSupersededNodeRevisions(activeRevID)
+	}
+}
+
+func (s *ToolchainStore) cleanupSupersededNodeRevisions(activeRevID string) {
+	revRoot := s.nodeRevisionsDir()
+	entries, err := os.ReadDir(revRoot)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.Name() == activeRevID {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(revRoot, e.Name()))
+	}
 }
 
 func (s *ToolchainStore) isInstalledOnDisk(stack string, st toolchainState) bool {
@@ -323,8 +454,12 @@ func (s *ToolchainStore) resolveTargetVersion(ctx context.Context, stack string,
 
 func (s *ToolchainStore) itemWithLatest(stack string, spec ToolchainSpec, st toolchainState, latest string) toolchain.Item {
 	installed := ""
+	var profiles []string
 	if s.isInstalledOnDisk(stack, st) {
 		installed = s.installedVersionOnDisk(stack, st)
+		if len(st.Profiles) > 0 {
+			profiles = append([]string(nil), st.Profiles...)
+		}
 	}
 	if latest == "" {
 		latest = spec.Version
@@ -336,6 +471,7 @@ func (s *ToolchainStore) itemWithLatest(stack string, spec ToolchainSpec, st too
 		Name:              spec.Name,
 		Bundled:           latest,
 		Installed:         installed,
+		Profiles:          profiles,
 		Tools:             spec.Tools,
 		Supported:         supported,
 		CompatibilityNote: note,
@@ -464,21 +600,39 @@ func (s *ToolchainStore) InstallWithProfiles(ctx context.Context, stack string, 
 	}
 
 	targetVer := s.resolveTargetVersion(ctx, stack, spec)
-	currentInstalled := s.installedVersionOnDisk(stack, m[stack])
-	if currentInstalled == targetVer && stringSlicesEqual(m[stack].Profiles, normProfiles) && s.isInstalledOnDisk(stack, m[stack]) {
-		return s.itemWithLatest(stack, spec, m[stack], targetVer), nil
+	existingState := m[stack]
+	existingOnDisk := s.isInstalledOnDisk(stack, existingState)
+	if stack == "nodejs" && existingOnDisk && len(existingState.Profiles) > 0 {
+		merged, mergeErr := toolchain.MergeProfiles(existingState.Profiles, normProfiles)
+		if mergeErr != nil {
+			return toolchain.Item{}, mergeErr
+		}
+		normProfiles = merged
+	}
+	currentInstalled := s.installedVersionOnDisk(stack, existingState)
+	if currentInstalled == targetVer && stringSlicesEqual(existingState.Profiles, normProfiles) && existingOnDisk {
+		return s.itemWithLatest(stack, spec, existingState, targetVer), nil
 	}
 
+	var activeRevID string
 	if installFn != nil {
 		if err := installFn(ctx, stack); err != nil {
 			return toolchain.Item{}, err
 		}
 	} else if stack == "nodejs" {
-		if err := s.installNodeJS(ctx, targetVer, normProfiles); err != nil {
-			return toolchain.Item{}, err
+		var installErr error
+		activeRevID, installErr = s.installNodeJS(ctx, targetVer, normProfiles)
+		if installErr != nil {
+			return toolchain.Item{}, installErr
 		}
 	} else if stack == "video" {
 		if err := s.installVideoToolchain(ctx, targetVer); err != nil {
+			return toolchain.Item{}, err
+		}
+	}
+
+	if s.afterSymlinkSwitchHook != nil {
+		if err := s.afterSymlinkSwitchHook(); err != nil {
 			return toolchain.Item{}, err
 		}
 	}
@@ -489,16 +643,22 @@ func (s *ToolchainStore) InstallWithProfiles(ctx context.Context, stack string, 
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	m, err = s.load()
 	if err != nil {
+		s.mu.Unlock()
 		return toolchain.Item{}, err
 	}
-	m[stack] = toolchainState{Installed: actualVer, Profiles: normProfiles}
-	if err := s.save(m); err != nil {
-		return toolchain.Item{}, err
+	m[stack] = toolchainState{Installed: actualVer, Profiles: normProfiles, Revision: activeRevID}
+	saveErr := s.save(m)
+	item := s.itemWithLatest(stack, spec, m[stack], targetVer)
+	s.mu.Unlock()
+	if saveErr != nil {
+		return toolchain.Item{}, saveErr
 	}
-	return s.itemWithLatest(stack, spec, m[stack], targetVer), nil
+	if stack == "nodejs" && activeRevID != "" {
+		s.cleanupSupersededNodeRevisions(activeRevID)
+	}
+	return item, nil
 }
 
 // RuntimeDir returns the installed toolchain root directory, or ErrToolchainNotInstalled.

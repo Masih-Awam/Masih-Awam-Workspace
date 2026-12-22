@@ -335,13 +335,29 @@ func (d *Daemon) installToolchain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
 		return
 	}
-	item, err := d.toolchains.Install(r.Context(), r.PathValue("stack"))
+	var req toolchain.InstallToolchainRequest
+	if r.Body != nil {
+		raw, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+		if readErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
+			return
+		}
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
+				return
+			}
+		}
+	}
+	item, err := d.toolchains.InstallWithProfiles(r.Context(), r.PathValue("stack"), req.Profiles)
 	switch {
 	case err == nil:
-		slog.Info("toolchain installed", "stack", item.Stack, "version", item.Installed)
+		slog.Info("toolchain installed", "stack", item.Stack, "version", item.Installed, "profiles", item.Profiles)
 		writeJSON(w, http.StatusOK, item)
 	case errors.Is(err, ErrUnknownToolchain):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
+	case errors.Is(err, toolchain.ErrUnknownProfile):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_profile", "message": err.Error()})
 	case errors.Is(err, ErrToolchainEgress):
 		slog.Warn("toolchain egress failed", "err", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "sandbox_egress_unavailable"})
@@ -384,8 +400,13 @@ func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
 		return
 	}
-	if stack == "react" || stack == "nextjs" {
+	if stack == "react" {
 		if ensureErr := d.toolchains.EnsureFrontendPackages(r.Context()); ensureErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "verify_failed", "message": ensureErr.Error()})
+			return
+		}
+	} else if stack == "nextjs" {
+		if ensureErr := d.toolchains.EnsureFullstackPackages(r.Context()); ensureErr != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "verify_failed", "message": ensureErr.Error()})
 			return
 		}
@@ -435,8 +456,13 @@ func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
 		return
 	}
-	if stack == "react" || stack == "nextjs" {
+	if stack == "react" {
 		if ensureErr := d.toolchains.EnsureFrontendPackages(r.Context()); ensureErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "test_failed", "message": ensureErr.Error()})
+			return
+		}
+	} else if stack == "nextjs" {
+		if ensureErr := d.toolchains.EnsureFullstackPackages(r.Context()); ensureErr != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "test_failed", "message": ensureErr.Error()})
 			return
 		}

@@ -83,8 +83,8 @@ func (f *fakeSandbox) ListToolchains(context.Context) ([]toolchain.Item, error) 
 func (f *fakeSandbox) Readiness(context.Context) (toolchain.ReadinessStatus, error) {
 	return toolchain.ReadinessStatus{Live: true, Authenticated: true, RunnerConfigured: true, RunnerReady: f.err == nil, Ready: f.err == nil}, f.err
 }
-func (f *fakeSandbox) InstallToolchain(_ context.Context, stack string) (toolchain.Item, error) {
-	return toolchain.Item{Stack: stack, Name: "Node.js 26", Bundled: "26.14.0", Installed: "26.14.0", Tools: []string{"node", "biome", "tsc", "vitest"}}, f.err
+func (f *fakeSandbox) InstallToolchain(_ context.Context, stack string, profiles ...string) (toolchain.Item, error) {
+	return toolchain.Item{Stack: stack, Name: "Node.js 26", Bundled: "26.14.0", Installed: "26.14.0", Profiles: profiles, Tools: []string{"node", "biome", "tsc", "vitest"}}, f.err
 }
 func (f *fakeSandbox) VerifyToolchain(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
 	return toolchain.VerifyResult{OK: true, Files: files}, f.err
@@ -320,5 +320,34 @@ func TestSandboxBadRequestReturnsRFC9457Problem(t *testing.T) {
 	}
 	if !strings.Contains(raw, `"code":"invalid_request"`) {
 		t.Fatalf("expected invalid_request code in RFC 9457 problem, got %s", raw)
+	}
+}
+
+func TestInstallToolchainForwardsProfiles_MA18(t *testing.T) {
+	e, _ := newSandboxEnv(t)
+	e.signedIn()
+
+	status, res := e.post("/api/v1/toolchains/nodejs/install", `{"profiles":["frontend","fullstack"]}`, nil)
+	if status != 200 {
+		t.Fatalf("expected 200, got %d: %v", status, res)
+	}
+	profiles, ok := res["profiles"].([]any)
+	if !ok || len(profiles) != 2 || profiles[0] != "frontend" || profiles[1] != "fullstack" {
+		t.Fatalf("expected echoed profiles [frontend fullstack], got %v", res["profiles"])
+	}
+
+	// Empty body with application/json header still works for backward compatibility.
+	r := e.apiCall("POST", "/api/v1/toolchains/nodejs/install", "", map[string]string{
+		"Origin":       issuer,
+		"Content-Type": "application/json",
+	})
+	if r.StatusCode != 200 {
+		t.Fatalf("expected 200 with empty body, got %d: %s", r.StatusCode, readBody(r))
+	}
+
+	// Invalid JSON body returns 400.
+	status, _ = e.post("/api/v1/toolchains/nodejs/install", "{invalid", nil)
+	if status != 400 {
+		t.Fatalf("expected 400 with invalid body, got %d", status)
 	}
 }

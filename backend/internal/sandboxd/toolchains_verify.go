@@ -8,8 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
 // ErrToolchainVerify indicates that one or more core toolchain binaries are missing or failed health checks.
@@ -27,6 +30,12 @@ var nodeCoreTools = []coreToolCheck{
 	{name: "vitest", rel: filepath.Join("node_modules", ".bin", "vitest")},
 }
 
+var (
+	tscVersionRe    = regexp.MustCompile(`(?i)\bVersion\s+(\d+\.\d+\.\d+)\b`)
+	biomeVersionRe  = regexp.MustCompile(`(?i)\bVersion:\s*(\d+\.\d+\.\d+)\b`)
+	vitestVersionRe = regexp.MustCompile(`(?i)\bvitest/(\d+\.\d+\.\d+)\b`)
+)
+
 // hasAllNodeCoreBinaries reports whether all 4 core Node.js toolchain executables
 // (node, tsc, biome, vitest) exist on disk under stackRoot as non-directory files.
 func hasAllNodeCoreBinaries(stackRoot string) bool {
@@ -39,9 +48,60 @@ func hasAllNodeCoreBinaries(stackRoot string) bool {
 	return true
 }
 
+func parseAndVerifyToolVersion(toolName, output, expectedNodeVersion string) error {
+	trimmed := strings.TrimSpace(output)
+	if trimmed == "" {
+		return fmt.Errorf("%w: %s --version returned empty output", ErrToolchainVerify, toolName)
+	}
+	switch toolName {
+	case "node":
+		want := "v" + strings.TrimPrefix(strings.TrimSpace(expectedNodeVersion), "v")
+		if expectedNodeVersion == "" {
+			want = "v" + nodeJSVersion
+		}
+		if trimmed != want {
+			return fmt.Errorf("%w: node --version got %q, want %q", ErrToolchainVerify, trimmed, want)
+		}
+		return nil
+	case "tsc":
+		want := toolchain.PinnedVersions["typescript"]
+		m := tscVersionRe.FindStringSubmatch(trimmed)
+		if len(m) < 2 {
+			return fmt.Errorf("%w: malformed tsc --version output %q (want Version %s)", ErrToolchainVerify, trimmed, want)
+		}
+		if m[1] != want {
+			return fmt.Errorf("%w: tsc --version got %q, want %q", ErrToolchainVerify, m[1], want)
+		}
+		return nil
+	case "biome":
+		want := toolchain.PinnedVersions["@biomejs/biome"]
+		m := biomeVersionRe.FindStringSubmatch(trimmed)
+		if len(m) < 2 {
+			return fmt.Errorf("%w: malformed biome --version output %q (want Version: %s)", ErrToolchainVerify, trimmed, want)
+		}
+		if m[1] != want {
+			return fmt.Errorf("%w: biome --version got %q, want %q", ErrToolchainVerify, m[1], want)
+		}
+		return nil
+	case "vitest":
+		want := toolchain.PinnedVersions["vitest"]
+		m := vitestVersionRe.FindStringSubmatch(trimmed)
+		if len(m) < 2 {
+			return fmt.Errorf("%w: malformed vitest --version output %q (want vitest/%s)", ErrToolchainVerify, trimmed, want)
+		}
+		if m[1] != want {
+			return fmt.Errorf("%w: vitest --version got %q, want %q", ErrToolchainVerify, m[1], want)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: unknown core tool %q", ErrToolchainVerify, toolName)
+	}
+}
+
 // verifyNodeJSStaging executes `--version` against all 4 core tools (node, tsc, biome, vitest)
-// inside stagingDir with a bounded timeout and minimal sanitized environment before activation (MA-16).
-func verifyNodeJSStaging(ctx context.Context, stagingDir string) error {
+// inside stagingDir with a bounded timeout and minimal sanitized environment, verifying exact
+// expected versions before activation (MA-16).
+func verifyNodeJSStaging(ctx context.Context, stagingDir, expectedNodeVersion string) error {
 	if !hasAllNodeCoreBinaries(stagingDir) {
 		return fmt.Errorf("%w: one or more core binaries (node, tsc, biome, vitest) missing in %s", ErrToolchainVerify, stagingDir)
 	}
@@ -79,11 +139,8 @@ func verifyNodeJSStaging(ctx context.Context, stagingDir string) error {
 		if runErr != nil {
 			return fmt.Errorf("%w: %s --version failed: %w (%s)", ErrToolchainVerify, tool.name, runErr, output)
 		}
-		if output == "" {
-			return fmt.Errorf("%w: %s --version returned empty output", ErrToolchainVerify, tool.name)
-		}
-		if tool.name == "node" && !strings.HasPrefix(output, "v") {
-			return fmt.Errorf("%w: unexpected node --version output %q", ErrToolchainVerify, output)
+		if err := parseAndVerifyToolVersion(tool.name, output, expectedNodeVersion); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -1,11 +1,15 @@
 package toolchain
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 )
+
+// ErrUnknownProfile is returned when a requested optional nodejs dependency profile is not recognized.
+var ErrUnknownProfile = errors.New("unknown nodejs dependency profile")
 
 // PinnedVersions is the single source of truth for exact npm package versions used by
 // the sandbox toolchain and generated project manifests.
@@ -129,7 +133,7 @@ func NormalizeProfiles(profiles []string) ([]string, error) {
 			continue
 		}
 		if _, ok := ProfilePackages(p); !ok {
-			return nil, fmt.Errorf("unknown nodejs dependency profile %q", raw)
+			return nil, fmt.Errorf("%w: %q", ErrUnknownProfile, raw)
 		}
 		if !seen[p] {
 			seen[p] = true
@@ -138,6 +142,14 @@ func NormalizeProfiles(profiles []string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// MergeProfiles returns the normalized, deduplicated, sorted union of existing and requested profiles.
+func MergeProfiles(existing, requested []string) ([]string, error) {
+	combined := make([]string, 0, len(existing)+len(requested))
+	combined = append(combined, existing...)
+	combined = append(combined, requested...)
+	return NormalizeProfiles(combined)
 }
 
 // PackagesForProfiles returns the core NodeToolPackages followed by any requested optional profiles.

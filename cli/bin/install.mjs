@@ -2,14 +2,18 @@
 import { spawnSync } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
+  accessSync,
   chmodSync,
+  constants,
   createReadStream,
   createWriteStream,
   existsSync,
   mkdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -74,11 +78,30 @@ export function safeRealpath(p, realpathFn = realpathSync) {
   }
 }
 
-export function findOnPath(exeName, pathEnv = process.env.PATH ?? "", selfPath = MAWAM_ENTRYPOINT) {
+/**
+ * Check whether `filePath` is a usable native executable for `platform`.
+ * Rejects directories, missing paths, broken symlinks, and (on POSIX) non-executable files.
+ */
+export function isUsableBinary(filePath, platform = process.platform) {
+  try {
+    if (!statSync(filePath).isFile()) return false;
+    if (platform !== "win32") accessSync(filePath, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function findOnPath(
+  exeName,
+  pathEnv = process.env.PATH ?? "",
+  selfPath = MAWAM_ENTRYPOINT,
+  platform = process.platform,
+) {
   const selfReal = safeRealpath(selfPath);
   for (const dir of pathEnv.split(path.delimiter).filter(Boolean)) {
     const candidate = path.join(dir, exeName);
-    if (!existsSync(candidate)) continue;
+    if (!isUsableBinary(candidate, platform)) continue;
     if (safeRealpath(candidate) === selfReal) continue;
     return candidate;
   }
@@ -94,8 +117,11 @@ export function resolveMawamBinary(options = {}) {
   const packageRoot = options.packageRoot ?? PACKAGE_ROOT;
   const exeName = binaryName(platform);
 
-  if (env.MAWAM_BIN && existsSync(env.MAWAM_BIN)) {
-    return { path: path.resolve(env.MAWAM_BIN), source: "env" };
+  if (env.MAWAM_BIN) {
+    const resolvedEnv = path.resolve(env.MAWAM_BIN);
+    if (isUsableBinary(resolvedEnv, platform)) {
+      return { path: resolvedEnv, source: "env" };
+    }
   }
 
   const candidates = [
@@ -104,10 +130,10 @@ export function resolveMawamBinary(options = {}) {
     { path: path.join(managedBinDir(env, homeDir), exeName), source: "managed" },
   ];
   for (const c of candidates) {
-    if (existsSync(c.path)) return c;
+    if (isUsableBinary(c.path, platform)) return c;
   }
 
-  const onPath = findOnPath(exeName, env.PATH ?? "", options.selfPath ?? MAWAM_ENTRYPOINT);
+  const onPath = findOnPath(exeName, env.PATH ?? "", options.selfPath ?? MAWAM_ENTRYPOINT, platform);
   if (onPath) return { path: onPath, source: "path" };
   return null;
 }
@@ -134,17 +160,53 @@ async function computeFileSha256(filePath) {
   return hash.digest();
 }
 
+/**
+ * Normalize a SHA-256 hex digest and reject missing, malformed, or all-zero placeholder digests.
+ */
+export function normalizeTrustedSha256(value) {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(normalized)) return null;
+  if (/^0{64}$/.test(normalized)) return null;
+  return normalized;
+}
+
+/**
+ * Load the bundled trusted release checksum manifest (`release-checksums.json`).
+ */
+export function loadBundledChecksums(packageRoot = PACKAGE_ROOT) {
+  const manifestPath = path.join(packageRoot, "release-checksums.json");
+  try {
+    return JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/*
+ * Trust boundary (MA-01):
+ * A release binary downloaded from a remote URL MUST NOT be verified against an
+ * unauthenticated `checksums.txt` co-located at the same release URL by default,
+ * because an attacker able to tamper with the release asset could also replace
+ * the adjacent checksums file.
+ *
+ * By default, `resolveExpectedSha256` verifies against trusted metadata shipped
+ * inside the CLI package (`cli/release-checksums.json`) or caller-supplied
+ * `options.expectedSha256` / `options.trustedChecksums`. Remote `options.checksumsUrl`
+ * is fetched ONLY when explicitly provided by the caller.
+ */
 async function resolveExpectedSha256(version, asset, options, fetchFn) {
   if (options.expectedSha256 !== undefined) {
-    const normalized = String(options.expectedSha256).trim().toLowerCase();
-    return /^[a-f0-9]{64}$/.test(normalized) ? normalized : null;
+    return normalizeTrustedSha256(options.expectedSha256);
   }
-  const checksumsUrl =
-    options.checksumsUrl ?? `https://github.com/${REPO_SLUG}/releases/download/v${version}/checksums.txt`;
-  const res = await fetchFn(checksumsUrl, { redirect: "follow", signal: AbortSignal.timeout(30000) });
-  if (!res.ok) return null;
-  const text = await res.text();
-  return parseChecksumForAsset(text, asset);
+  if (options.checksumsUrl !== undefined) {
+    const res = await fetchFn(options.checksumsUrl, { redirect: "follow", signal: AbortSignal.timeout(30000) });
+    if (!res.ok) return null;
+    const text = await res.text();
+    return normalizeTrustedSha256(parseChecksumForAsset(text, asset));
+  }
+  const manifest = options.trustedChecksums ?? loadBundledChecksums(options.packageRoot ?? PACKAGE_ROOT);
+  return normalizeTrustedSha256(manifest?.[version]?.[asset]);
 }
 
 export function buildFromRepo(destPath, repoRoot = REPO_ROOT, deps = {}) {

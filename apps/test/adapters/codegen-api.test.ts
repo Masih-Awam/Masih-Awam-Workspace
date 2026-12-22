@@ -36,6 +36,23 @@ describe("codegen-api", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ stack: "nodejs" }) }));
     expect(await installToolchainApi("nodejs")).toEqual({ ok: true, item: { stack: "nodejs" } });
 
+    const profileFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ stack: "nodejs", profiles: ["frontend", "fullstack"] }),
+    });
+    vi.stubGlobal("fetch", profileFetch);
+    expect(await installToolchainApi("nodejs", ["frontend", "fullstack"])).toEqual({
+      ok: true,
+      item: { stack: "nodejs", profiles: ["frontend", "fullstack"] },
+    });
+    expect(profileFetch).toHaveBeenCalledWith(
+      "/api/v1/toolchains/nodejs/install",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ profiles: ["frontend", "fullstack"] }),
+      }),
+    );
+
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({ ok: false, json: async () => ({ detail: "no disk" }) }));
     expect(await installToolchainApi("nodejs")).toEqual({ ok: false, message: "no disk" });
 

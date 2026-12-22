@@ -6,6 +6,7 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   findOnPath,
+  isUsableBinary,
   platformCompatibilityMessage,
   resolveMawamBinary,
   safeRealpath,
@@ -13,7 +14,7 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 
-export { findOnPath, resolveMawamBinary, safeRealpath };
+export { findOnPath, isUsableBinary, resolveMawamBinary, safeRealpath };
 
 export function main(argv = process.argv.slice(2), options = {}) {
   const resolveFn = options.resolve ?? resolveMawamBinary;

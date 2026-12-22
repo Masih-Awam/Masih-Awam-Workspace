@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -58,11 +59,17 @@ func (s *server) installToolchain(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	item, err := s.opt.Sandbox.InstallToolchain(c.UserContext(), c.Params("stack"))
+	var req toolchain.InstallToolchainRequest
+	if len(bytes.TrimSpace(c.Body())) > 0 {
+		if err := json.Unmarshal(c.Body(), &req); err != nil {
+			return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "Invalid toolchain install request body.")
+		}
+	}
+	item, err := s.opt.Sandbox.InstallToolchain(c.UserContext(), c.Params("stack"), req.Profiles...)
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
-	slog.Info("toolchain installed", "user", user.Email, "stack", item.Stack, "version", item.Installed)
+	slog.Info("toolchain installed", "user", user.Email, "stack", item.Stack, "version", item.Installed, "profiles", item.Profiles)
 	return c.JSON(item)
 }
 

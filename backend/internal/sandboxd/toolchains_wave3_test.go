@@ -208,7 +208,7 @@ func TestVerifyNodeJSStagingAndAllFourBinaries_MA16(t *testing.T) {
 	if hasAllNodeCoreBinaries(dir) {
 		t.Fatal("expected hasAllNodeCoreBinaries false when vitest is missing")
 	}
-	if err := verifyNodeJSStaging(context.Background(), dir); !errors.Is(err, ErrToolchainVerify) {
+	if err := verifyNodeJSStaging(context.Background(), dir, "26.14.0"); !errors.Is(err, ErrToolchainVerify) {
 		t.Fatalf("expected ErrToolchainVerify with missing vitest, got %v", err)
 	}
 
@@ -217,19 +217,19 @@ func TestVerifyNodeJSStagingAndAllFourBinaries_MA16(t *testing.T) {
 	if !hasAllNodeCoreBinaries(dir) {
 		t.Fatal("expected hasAllNodeCoreBinaries true when all 4 files exist")
 	}
-	if err := verifyNodeJSStaging(context.Background(), dir); !errors.Is(err, ErrToolchainVerify) {
+	if err := verifyNodeJSStaging(context.Background(), dir, "26.14.0"); !errors.Is(err, ErrToolchainVerify) {
 		t.Fatalf("expected ErrToolchainVerify on failing vitest, got %v", err)
 	}
 
 	// Fix vitest -> must succeed
-	writeScript(filepath.Join(modBinDir, "vitest"), "#!/bin/sh\necho vitest/3.1.4\n")
-	if err := verifyNodeJSStaging(context.Background(), dir); err != nil {
+	writeScript(filepath.Join(modBinDir, "vitest"), "#!/bin/sh\necho vitest/3.1.4 linux-x64 node-v26.14.0\n")
+	if err := verifyNodeJSStaging(context.Background(), dir, "26.14.0"); err != nil {
 		t.Fatalf("expected verifyNodeJSStaging to pass, got %v", err)
 	}
 
 	// Bad node --version output (missing 'v' prefix) -> must fail
 	writeScript(filepath.Join(nodeBinDir, "node"), "#!/bin/sh\necho 26.14.0\n")
-	if err := verifyNodeJSStaging(context.Background(), dir); !errors.Is(err, ErrToolchainVerify) {
+	if err := verifyNodeJSStaging(context.Background(), dir, "26.14.0"); !errors.Is(err, ErrToolchainVerify) {
 		t.Fatalf("expected ErrToolchainVerify on invalid node --version output, got %v", err)
 	}
 }
@@ -348,27 +348,28 @@ func TestStagedInstallLockfileScriptsAtomicSwitchAndProfiles_MA12_MA13_MA14_MA18
 	// Build a real .tar.gz containing fake node + npm binaries that record invocations and create core tool stubs.
 	// Log files are written inside the working directory (stagingDir) because OS sandbox isolation (MA-13)
 	// confines npm writes strictly to stagingDir and npmCacheDir.
-	fakeNpmScript := `#!/bin/sh
+	fakeNpmScript := fmt.Sprintf(`#!/bin/sh
 set -eu
-printf '%s\n' "$*" >> .npm-invocations.log
+printf '%%s\n' "$*" >> .npm-invocations.log
 env >> .npm-env.log
 case "$1" in
-  install)
-    printf '{"lockfileVersion":3,"packages":{}}\n' > package-lock.json
-    ;;
   ci)
     test -f package-lock.json
     ;;
   rebuild)
     exit 0
     ;;
+  *)
+    echo "unexpected npm subcommand: $1" >&2
+    exit 1
+    ;;
 esac
 mkdir -p node_modules/.bin
-for b in tsc biome vitest; do
-  printf '#!/bin/sh\necho %s 1.0.0\n' "$b" > "node_modules/.bin/$b"
-  chmod +x "node_modules/.bin/$b"
-done
-`
+printf '#!/bin/sh\necho Version %s\n' > node_modules/.bin/tsc
+printf '#!/bin/sh\necho Version: %s\n' > node_modules/.bin/biome
+printf '#!/bin/sh\necho vitest/%s linux-x64 node-v26.14.0\n' > node_modules/.bin/vitest
+chmod +x node_modules/.bin/tsc node_modules/.bin/biome node_modules/.bin/vitest
+`, toolchain.PinnedVersions["typescript"], toolchain.PinnedVersions["@biomejs/biome"], toolchain.PinnedVersions["vitest"])
 
 	var gzBuf bytes.Buffer
 	gzw := gzip.NewWriter(&gzBuf)
@@ -455,8 +456,8 @@ done
 	if strings.Contains(invStr, "--no-package-lock") {
 		t.Fatalf("must never pass --no-package-lock, got: %s", invStr)
 	}
-	if !strings.Contains(invStr, "install --ignore-scripts --no-audit --no-fund --package-lock") {
-		t.Fatalf("expected bootstrap npm install with --ignore-scripts --package-lock, got: %s", invStr)
+	if !strings.Contains(invStr, "ci --ignore-scripts --no-audit --no-fund") {
+		t.Fatalf("expected first clean install to run frozen npm ci with shipped lockfile, got: %s", invStr)
 	}
 
 	envDump, err := os.ReadFile(filepath.Join(store.stackDir("nodejs"), ".npm-env.log"))
@@ -472,7 +473,7 @@ done
 
 	// 2. Repeat install with matching lockfile must run frozen `npm ci` (MA-12) and allowlisted rebuild (MA-13).
 	store.approvedInstallScripts = map[string]bool{"vitest": true}
-	if err := store.installNodeJS(context.Background(), "26.14.0", nil); err != nil {
+	if _, err := store.installNodeJS(context.Background(), "26.14.0", nil); err != nil {
 		t.Fatalf("repeat installNodeJS: %v", err)
 	}
 	invocations, _ = os.ReadFile(filepath.Join(store.stackDir("nodejs"), ".npm-invocations.log"))
@@ -492,7 +493,7 @@ done
 	store.verifyStagingFunc = func(_ context.Context, _, _ string) error {
 		return fmt.Errorf("%w: injected verify failure", ErrToolchainVerify)
 	}
-	if err := store.installNodeJS(context.Background(), "26.14.0", nil); !errors.Is(err, ErrToolchainVerify) {
+	if _, err := store.installNodeJS(context.Background(), "26.14.0", nil); !errors.Is(err, ErrToolchainVerify) {
 		t.Fatalf("expected ErrToolchainVerify on failed staging, got %v", err)
 	}
 	store.verifyStagingFunc = nil

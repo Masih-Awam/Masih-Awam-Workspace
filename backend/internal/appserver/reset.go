@@ -1,17 +1,16 @@
 package appserver
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"runtime"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
+	"golang.org/x/term"
 )
 
 const maxPasswordInputBytes = 64 * 1024
@@ -26,6 +25,7 @@ type ResetOptions struct {
 	Stderr            io.Writer
 	IsTTY             func() bool
 	ReadPassword      func(prompt string) (string, error)
+	ReadPasswordFD    func(fd int) ([]byte, error)
 }
 
 // ResetAdminPassword validates credential sources (rejecting retired --password and conflicting
@@ -117,9 +117,15 @@ func resolveResetPassword(opts ResetOptions) (string, error) {
 	case envPassword != "":
 		return envPassword, nil
 	default:
+		inFile := os.Stdin
+		if f, ok := opts.Stdin.(*os.File); ok && f != nil {
+			inFile = f
+		}
 		isTTY := opts.IsTTY
 		if isTTY == nil {
-			isTTY = defaultIsTTY
+			isTTY = func() bool {
+				return isTerminalFile(inFile)
+			}
 		}
 		if !isTTY() {
 			return "", fmt.Errorf("no password source provided and stdin is not a TTY; run interactively in a terminal or provide --password-file, --password-stdin, ADMIN_PASSWORD_FILE, or ADMIN_PASSWORD")
@@ -131,7 +137,7 @@ func resolveResetPassword(opts ResetOptions) (string, error) {
 				stderr = os.Stderr
 			}
 			readPW = func(prompt string) (string, error) {
-				return readHiddenTTYPassword(os.Stdin, stderr, prompt)
+				return readHiddenTTYPassword(inFile, stderr, prompt, opts.ReadPasswordFD)
 			}
 		}
 		first, err := readPW("New administrator password: ")
@@ -173,43 +179,30 @@ func trimSingleLineEnding(s string) string {
 	return s
 }
 
-func defaultIsTTY() bool {
-	fi, err := os.Stdin.Stat()
-	if err != nil {
+func isTerminalFile(in *os.File) bool {
+	if in == nil {
 		return false
 	}
-	return (fi.Mode() & os.ModeCharDevice) != 0
+	return term.IsTerminal(int(in.Fd()))
 }
 
-func readHiddenTTYPassword(in *os.File, out io.Writer, prompt string) (string, error) {
+func readHiddenTTYPassword(in *os.File, out io.Writer, prompt string, readFD func(fd int) ([]byte, error)) (string, error) {
+	if in == nil {
+		return "", fmt.Errorf("cannot read password with terminal echo suppressed: stdin is unavailable; use --password-file, --password-stdin, or ADMIN_PASSWORD_FILE instead")
+	}
+	if readFD == nil {
+		if !term.IsTerminal(int(in.Fd())) {
+			return "", fmt.Errorf("cannot disable terminal echo because stdin is not a terminal; aborting without reading plaintext — use --password-file, --password-stdin, or ADMIN_PASSWORD_FILE instead")
+		}
+		readFD = term.ReadPassword
+	}
 	if _, err := fmt.Fprint(out, prompt); err != nil {
 		return "", err
 	}
-	restore := disableEcho(in)
-	defer func() {
-		restore()
-		_, _ = fmt.Fprintln(out)
-	}()
-	reader := bufio.NewReader(in)
-	line, err := reader.ReadString('\n')
-	if err != nil && err != io.EOF {
-		return "", fmt.Errorf("read password from terminal: %w", err)
+	pwBytes, err := readFD(int(in.Fd()))
+	_, _ = fmt.Fprintln(out)
+	if err != nil {
+		return "", fmt.Errorf("failed to read password with terminal echo suppressed (%w); aborting without reading plaintext — use --password-file, --password-stdin, or ADMIN_PASSWORD_FILE instead", err)
 	}
-	return trimSingleLineEnding(line), nil
-}
-
-func disableEcho(in *os.File) func() {
-	if runtime.GOOS == "windows" {
-		return func() {}
-	}
-	cmd := exec.Command("stty", "-echo")
-	cmd.Stdin = in
-	if err := cmd.Run(); err != nil {
-		return func() {}
-	}
-	return func() {
-		restoreCmd := exec.Command("stty", "echo")
-		restoreCmd.Stdin = in
-		_ = restoreCmd.Run()
-	}
+	return trimSingleLineEnding(string(pwBytes)), nil
 }

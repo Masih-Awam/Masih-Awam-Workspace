@@ -97,9 +97,15 @@ type Item struct {
 	Name              string   `json:"name"`
 	Bundled           string   `json:"bundled"`
 	Installed         string   `json:"installed,omitempty"`
+	Profiles          []string `json:"profiles,omitempty"`
 	Tools             []string `json:"tools"`
 	Supported         bool     `json:"supported"`
 	CompatibilityNote string   `json:"compatibilityNote,omitempty"`
+}
+
+// InstallToolchainRequest carries optional dependency profiles for POST /toolchains/:stack/install.
+type InstallToolchainRequest struct {
+	Profiles []string `json:"profiles,omitempty"`
 }
 
 // File represents one generated source or config file to verify/format or return.

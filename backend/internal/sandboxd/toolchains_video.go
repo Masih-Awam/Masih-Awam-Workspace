@@ -190,14 +190,24 @@ func allExist(paths ...string) bool {
 
 // EnsureFrontendPackages ensures React and Vite packages are installed into the nodejs toolchain directory.
 func (s *ToolchainStore) EnsureFrontendPackages(ctx context.Context) error {
+	return s.ensureNodeProfilePackages(ctx, "frontend", toolchain.NodeFrontendPackages)
+}
+
+// EnsureFullstackPackages ensures Frontend and Fullstack (Next.js) packages are installed into the nodejs toolchain directory.
+func (s *ToolchainStore) EnsureFullstackPackages(ctx context.Context) error {
+	return s.ensureNodeProfilePackages(ctx, "fullstack", toolchain.NodeFrontendPackages, toolchain.NodeFullstackPackages)
+}
+
+func (s *ToolchainStore) ensureNodeProfilePackages(ctx context.Context, label string, groups ...[]string) error {
 	sl := s.stackLock("nodejs")
 	sl.Lock()
 	defer sl.Unlock()
 	stackRoot := s.stackDir("nodejs")
-	// A toolchain installed before a package joined the list is topped up with it.
-	requiredDirs := make([]string, 0, len(toolchain.NodeFrontendPackages))
-	for _, pkg := range toolchain.NodeFrontendPackages {
-		requiredDirs = append(requiredDirs, filepath.Join(stackRoot, "node_modules", filepath.FromSlash(pkg)))
+	var requiredDirs []string
+	for _, g := range groups {
+		for _, pkg := range g {
+			requiredDirs = append(requiredDirs, filepath.Join(stackRoot, "node_modules", filepath.FromSlash(pkg)))
+		}
 	}
 	if allExist(requiredDirs...) {
 		return nil
@@ -217,19 +227,19 @@ func (s *ToolchainStore) EnsureFrontendPackages(ctx context.Context) error {
 	if err := os.MkdirAll(scratchRoot, 0o755); err != nil {
 		return err
 	}
-	tmpInstallDir, err := os.MkdirTemp(scratchRoot, "fe-deps-*")
+	tmpInstallDir, err := os.MkdirTemp(scratchRoot, label+"-deps-*")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(tmpInstallDir) }()
 
-	pkgJSON := "{\n  \"name\": \"masih-awam-toolchain-react\",\n  \"private\": true,\n  \"dependencies\": {\n" +
-		toolchain.PackageJSONDeps(false, toolchain.NodeFrontendPackages) + "\n  }\n}\n"
+	pkgJSON := "{\n  \"name\": \"masih-awam-toolchain-" + label + "\",\n  \"private\": true,\n  \"dependencies\": {\n" +
+		toolchain.PackageJSONDeps(false, groups...) + "\n  }\n}\n"
 	if err := os.WriteFile(filepath.Join(tmpInstallDir, "package.json"), []byte(pkgJSON), 0o644); err != nil {
 		return err
 	}
 
-	npmCacheDir, err := os.MkdirTemp(scratchRoot, "fe-cache-*")
+	npmCacheDir, err := os.MkdirTemp(scratchRoot, label+"-cache-*")
 	if err != nil {
 		return err
 	}
@@ -241,11 +251,14 @@ func (s *ToolchainStore) EnsureFrontendPackages(ctx context.Context) error {
 	npmCmd.Env = buildNpmInstallEnv(filepath.Join(stackRoot, "runtime", "bin"), tmpInstallDir, npmCacheDir, true)
 	npmCmd.Stdout = &npmOut
 	npmCmd.Stderr = &npmOut
-	cleanup := applyNpmInstallIsolation(tmpInstallDir, npmCacheDir, filepath.Join(stackRoot, "runtime"), npmCmd)
+	cleanup, isoErr := applyNpmInstallIsolation(tmpInstallDir, npmCacheDir, filepath.Join(stackRoot, "runtime"), npmCmd)
+	if isoErr != nil {
+		return isoErr
+	}
 	runErr := npmCmd.Run()
 	cleanup()
 	if runErr != nil {
-		return fmt.Errorf("npm install frontend packages: %w (%s)", runErr, npmOut.String())
+		return fmt.Errorf("npm install %s packages: %w (%s)", label, runErr, npmOut.String())
 	}
 
 	srcNM := filepath.Join(tmpInstallDir, "node_modules")
@@ -254,7 +267,7 @@ func (s *ToolchainStore) EnsureFrontendPackages(ctx context.Context) error {
 		return err
 	}
 	if err := mergeDirNoClobber(srcNM, dstNM); err != nil {
-		return fmt.Errorf("merge frontend packages: %w", err)
+		return fmt.Errorf("merge %s packages: %w", label, err)
 	}
 	return nil
 }

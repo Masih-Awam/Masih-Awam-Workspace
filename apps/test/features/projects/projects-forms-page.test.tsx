@@ -164,7 +164,10 @@ describe("NewProjectWizard & ProjectsPage", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockFetchToolchains.mockResolvedValue({ ok: true, items: [{ stack: "nodejs", installed: "26.0.0", bundled: "26.0.0", name: "Node.js", tools: [] }] });
+    mockFetchToolchains.mockResolvedValue({
+      ok: true,
+      items: [{ stack: "nodejs", installed: "26.0.0", bundled: "26.0.0", profiles: ["frontend"], name: "Node.js", tools: [] }],
+    });
     mockRuntimeApi.listRuntimeStatusesApi.mockResolvedValue([
       { projectId: "p1", stack: "react", running: true, port: 4200, proxyUrl: "/api/v1/runtime/p1" },
     ]);
@@ -240,7 +243,7 @@ describe("NewProjectWizard & ProjectsPage", () => {
     let resolveInstall!: (v: unknown) => void;
     mockFetchToolchains.mockResolvedValueOnce({
       ok: true,
-      items: [{ stack: "nodejs", name: "Node.js", bundled: "26.1.0", installed: "26.0.0", tools: [], supported: true }],
+      items: [{ stack: "nodejs", name: "Node.js", bundled: "26.1.0", installed: "26.0.0", profiles: ["frontend"], tools: [], supported: true }],
     });
     mockInstallToolchain.mockImplementationOnce(
       () => new Promise((resolve) => { resolveInstall = resolve; }),
@@ -253,9 +256,33 @@ describe("NewProjectWizard & ProjectsPage", () => {
 
     await waitFor(() => expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Update Node.js" }));
+    expect(mockInstallToolchain).toHaveBeenCalledWith("nodejs", ["frontend"]);
     expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
 
-    resolveInstall({ ok: true, item: { stack: "nodejs", name: "Node.js", bundled: "26.1.0", installed: "26.1.0", tools: [], supported: true } });
+    resolveInstall({ ok: true, item: { stack: "nodejs", name: "Node.js", bundled: "26.1.0", installed: "26.1.0", profiles: ["frontend"], tools: [], supported: true } });
+    await waitFor(() => expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it("MA-18: re-enables Update when required profiles are missing and passes kind-derived profiles", async () => {
+    mockFetchToolchains.mockResolvedValueOnce({
+      ok: true,
+      items: [{ stack: "nodejs", name: "Node.js", bundled: "26.14.0", installed: "26.14.0", profiles: ["backend"], tools: [], supported: true }],
+    });
+    mockInstallToolchain.mockResolvedValueOnce({
+      ok: true,
+      item: { stack: "nodejs", name: "Node.js", bundled: "26.14.0", installed: "26.14.0", profiles: ["backend", "frontend", "fullstack"], tools: [], supported: true },
+    });
+    render(<NewProjectWizard onCreate={vi.fn()} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByText("Full-stack"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByText("Next.js"));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Update Node.js" })).toBeTruthy());
+    expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Update Node.js" }));
+    await waitFor(() => expect(mockInstallToolchain).toHaveBeenCalledWith("nodejs", ["frontend", "fullstack"]));
     await waitFor(() => expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false));
   });
 

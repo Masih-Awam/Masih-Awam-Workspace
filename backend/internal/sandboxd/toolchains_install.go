@@ -7,9 +7,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -30,6 +32,10 @@ var (
 	ErrToolchainExtractUnsafe = errors.New("toolchain archive extraction rejected")
 	// ErrToolchainUnsupportedPlatform is returned when installing a toolchain on an unsupported OS/architecture.
 	ErrToolchainUnsupportedPlatform = errors.New("toolchain is not supported on this platform")
+	// ErrToolchainLockfileMismatch is returned when the shipped reviewed lockfile is missing or does not match package.json.
+	ErrToolchainLockfileMismatch = errors.New("toolchain lockfile missing or incompatible")
+	// ErrToolchainIsolationRequired is returned when strict OS sandbox isolation is required but unavailable for npm execution.
+	ErrToolchainIsolationRequired = errors.New("toolchain npm isolation policy failed")
 )
 
 const (
@@ -110,8 +116,14 @@ func buildNpmInstallEnv(runtimeBinDir, homeDir, cacheDir string, ignoreScripts b
 
 // applyNpmInstallIsolation applies process-group containment and OS-level non-privileged sandbox
 // isolation (where available) while preserving registry egress for npm downloads (MA-13).
-func applyNpmInstallIsolation(workDir, cacheDir, runtimeDir string, cmd *exec.Cmd) func() {
+// When strict OS sandbox isolation is required, driver/policy failures are propagated immediately.
+func applyNpmInstallIsolation(workDir, cacheDir, runtimeDir string, cmd *exec.Cmd) (func(), error) {
 	contain(cmd)
+	caps := DetectCapabilities()
+	strictRequired := strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_OS_SANDBOX")), "true")
+	if strictRequired && !caps.StrictReady() {
+		return nil, fmt.Errorf("%w: WORKLOAD_REQUIRE_OS_SANDBOX=true requires bwrap, Linux Landlock, or macOS sandbox-exec (active driver: %s)", ErrToolchainIsolationRequired, caps.ActiveDriver)
+	}
 	cleanup, err := prepareIsolatedWorkloadWithOptions("toolchain-npm-install", workDir, cmd, SandboxOptions{
 		ToolchainDir: runtimeDir,
 		TmpDir:       cacheDir,
@@ -119,10 +131,16 @@ func applyNpmInstallIsolation(workDir, cacheDir, runtimeDir string, cmd *exec.Cm
 		Limits:       DefaultBuildLimits(),
 	})
 	if err != nil {
-		// Fallback to basic process-group containment when OS sandbox driver is unavailable.
-		return func() {}
+		if strictRequired || !caps.StrictReady() {
+			return nil, fmt.Errorf("%w: %w", ErrToolchainIsolationRequired, err)
+		}
+		slog.Warn("OS sandbox unavailable for toolchain npm command; falling back to process-group containment",
+			"driver", caps.ActiveDriver,
+			"err", err,
+		)
+		return func() {}, nil
 	}
-	return cleanup
+	return cleanup, nil
 }
 
 // downloadBoundedFile downloads tarURL into dst using client, enforcing a strict maxBytes cap
@@ -316,7 +334,9 @@ func extractNodeArchive(ctx context.Context, archivePath, ext, runtimeDir string
 		defer func() { _ = gz.Close() }()
 		return extractTarSafely(gz, runtimeDir, 1, maxExtractedBytes)
 	case "tar.xz":
-		cmd := exec.CommandContext(ctx, "xz", "-dc", archivePath)
+		xzCtx, xzCancel := context.WithCancel(ctx)
+		defer xzCancel()
+		cmd := exec.CommandContext(xzCtx, "xz", "-dc", archivePath)
 		contain(cmd)
 		stdout, err := cmd.StdoutPipe()
 		if err != nil {
@@ -328,10 +348,13 @@ func extractNodeArchive(ctx context.Context, archivePath, ext, runtimeDir string
 			return fmt.Errorf("start xz decompressor: %w", err)
 		}
 		extractErr := extractTarSafely(stdout, runtimeDir, 1, maxExtractedBytes)
-		waitErr := cmd.Wait()
 		if extractErr != nil {
+			xzCancel()
+			_ = stdout.Close()
+			_ = cmd.Wait()
 			return extractErr
 		}
+		waitErr := cmd.Wait()
 		if waitErr != nil {
 			return fmt.Errorf("extract node.js xz: %w (%s)", waitErr, strings.TrimSpace(stderr.String()))
 		}
@@ -341,37 +364,53 @@ func extractNodeArchive(ctx context.Context, archivePath, ext, runtimeDir string
 	}
 }
 
-// atomicSwitchToolchainDir swaps stagingDir into activeDir atomically using a temporary backup
-// directory. If activating stagingDir fails, the previous activeDir is restored untouched (MA-14).
-func atomicSwitchToolchainDir(activeDir, stagingDir string) error {
-	parentDir := filepath.Dir(activeDir)
-	stackName := filepath.Base(activeDir)
-	backupDir := filepath.Join(parentDir, fmt.Sprintf(".backup-%s-%s", stackName, randHex(6)))
-
-	hasActive := false
-	if _, err := os.Lstat(activeDir); err == nil {
-		hasActive = true
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+// atomicActivateNodeRevision moves stagingDir into a versioned revision directory under
+// toolchains/nodejs-revisions/<rev-id> and performs a single atomic symlink rename to activeLink (MA-14).
+// The previous revision directory is kept intact until toolchains.json is atomically saved.
+func atomicActivateNodeRevision(toolchainsRoot, activeLink, stagingDir, targetVer string, profiles []string) (string, error) {
+	revisionsDir := filepath.Join(toolchainsRoot, "nodejs-revisions")
+	if err := os.MkdirAll(revisionsDir, 0o755); err != nil {
+		return "", fmt.Errorf("create nodejs revisions dir: %w", err)
+	}
+	revID := fmt.Sprintf("rev-%d-%s", time.Now().UnixNano(), randHex(4))
+	metaBytes, err := json.MarshalIndent(nodeRevisionMeta{
+		Version:  targetVer,
+		Profiles: profiles,
+		Revision: revID,
+	}, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(stagingDir, ".revision.json"), metaBytes, 0o644); err != nil {
+		return "", fmt.Errorf("write revision metadata: %w", err)
 	}
 
-	if hasActive {
-		if err := os.Rename(activeDir, backupDir); err != nil {
-			return fmt.Errorf("backup existing toolchain dir: %w", err)
+	revDir := filepath.Join(revisionsDir, revID)
+	if err := os.Rename(stagingDir, revDir); err != nil {
+		return "", fmt.Errorf("move staged toolchain into revision dir: %w", err)
+	}
+
+	// If upgrading from a legacy non-symlink directory, relocate it into revisionsDir so the symlink rename succeeds.
+	if linfo, lerr := os.Lstat(activeLink); lerr == nil && linfo.Mode()&os.ModeSymlink == 0 {
+		legacyDir := filepath.Join(revisionsDir, "legacy-"+randHex(6))
+		if err := os.Rename(activeLink, legacyDir); err != nil {
+			_ = os.RemoveAll(revDir)
+			return "", fmt.Errorf("relocate legacy toolchain dir: %w", err)
 		}
 	}
 
-	if err := os.Rename(stagingDir, activeDir); err != nil {
-		if hasActive {
-			_ = os.Rename(backupDir, activeDir)
-		}
-		return fmt.Errorf("activate staged toolchain dir: %w", err)
+	tmpLink := filepath.Join(toolchainsRoot, ".tmp-link-nodejs-"+randHex(6))
+	relTarget := filepath.Join("nodejs-revisions", revID)
+	if err := os.Symlink(relTarget, tmpLink); err != nil {
+		_ = os.RemoveAll(revDir)
+		return "", fmt.Errorf("create temp active symlink: %w", err)
 	}
-
-	if hasActive {
-		_ = os.RemoveAll(backupDir)
+	if err := os.Rename(tmpLink, activeLink); err != nil {
+		_ = os.Remove(tmpLink)
+		_ = os.RemoveAll(revDir)
+		return "", fmt.Errorf("atomic symlink switch: %w", err)
 	}
-	return nil
+	return revID, nil
 }
 
 func buildNodeToolchainPackageJSON(profiles []string) (string, []string, error) {
@@ -396,22 +435,29 @@ func buildNodeToolchainPackageJSON(profiles []string) (string, []string, error) 
 	return pkgJSON, allPkgs, nil
 }
 
-// installNodeDeps installs npm dependencies into stagingDir using frozen `npm ci` when a matching
-// package-lock.json exists in activeDir, or bootstrapping and preserving a new lockfile otherwise (MA-12, MA-13).
-func (s *ToolchainStore) installNodeDeps(ctx context.Context, runtimeDir, stagingDir, activeDir, npmCacheDir, pkgJSON string, installedPkgs []string) error {
+func (s *ToolchainStore) lookupLockfile(profiles []string) ([]byte, error) {
+	if s.lockfileLookupFunc != nil {
+		return s.lockfileLookupFunc(profiles)
+	}
+	return toolchain.LockfileForProfiles(profiles)
+}
+
+// installNodeDeps installs npm dependencies into stagingDir strictly using the shipped reviewed
+// package-lock.json and frozen `npm ci --ignore-scripts` from the very first clean install (MA-12, MA-13).
+func (s *ToolchainStore) installNodeDeps(ctx context.Context, runtimeDir, stagingDir, npmCacheDir, pkgJSON string, profiles, installedPkgs []string) error {
 	if err := os.WriteFile(filepath.Join(stagingDir, "package.json"), []byte(pkgJSON), 0o644); err != nil {
 		return err
 	}
 
-	useFrozenCI := false
-	activePkgBytes, pkgErr := os.ReadFile(filepath.Join(activeDir, "package.json"))
-	activeLockPath := filepath.Join(activeDir, "package-lock.json")
-	if pkgErr == nil && string(activePkgBytes) == pkgJSON {
-		if lockInfo, lockErr := os.Stat(activeLockPath); lockErr == nil && !lockInfo.IsDir() {
-			if err := copyFile(activeLockPath, filepath.Join(stagingDir, "package-lock.json"), 0o644); err == nil {
-				useFrozenCI = true
-			}
-		}
+	lockBytes, lockErr := s.lookupLockfile(profiles)
+	if lockErr != nil {
+		return fmt.Errorf("%w: %w", ErrToolchainLockfileMismatch, lockErr)
+	}
+	if err := toolchain.VerifyLockfileMatchesPackageJSON([]byte(pkgJSON), lockBytes); err != nil {
+		return fmt.Errorf("%w: %w", ErrToolchainLockfileMismatch, err)
+	}
+	if err := os.WriteFile(filepath.Join(stagingDir, "package-lock.json"), lockBytes, 0o644); err != nil {
+		return err
 	}
 
 	npmBin := filepath.Join(runtimeDir, "bin", "npm")
@@ -421,20 +467,17 @@ func (s *ToolchainStore) installNodeDeps(ctx context.Context, runtimeDir, stagin
 		return err
 	}
 
-	var args []string
-	if useFrozenCI {
-		args = []string{"ci", "--ignore-scripts", "--no-audit", "--no-fund"}
-	} else {
-		args = []string{"install", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock"}
-	}
-
+	args := []string{"ci", "--ignore-scripts", "--no-audit", "--no-fund"}
 	var npmOut bytes.Buffer
 	npmCmd := exec.CommandContext(ctx, npmBin, args...)
 	npmCmd.Dir = stagingDir
 	npmCmd.Env = buildNpmInstallEnv(runtimeBinDir, homeDir, npmCacheDir, true)
 	npmCmd.Stdout = &npmOut
 	npmCmd.Stderr = &npmOut
-	cleanup := applyNpmInstallIsolation(stagingDir, npmCacheDir, runtimeDir, npmCmd)
+	cleanup, isoErr := applyNpmInstallIsolation(stagingDir, npmCacheDir, runtimeDir, npmCmd)
+	if isoErr != nil {
+		return isoErr
+	}
 	runErr := npmCmd.Run()
 	cleanup()
 	if runErr != nil {
@@ -454,7 +497,10 @@ func (s *ToolchainStore) installNodeDeps(ctx context.Context, runtimeDir, stagin
 			rbCmd.Env = buildNpmInstallEnv(runtimeBinDir, homeDir, npmCacheDir, false)
 			rbCmd.Stdout = &rebuildOut
 			rbCmd.Stderr = &rebuildOut
-			rbCleanup := applyNpmInstallIsolation(stagingDir, npmCacheDir, runtimeDir, rbCmd)
+			rbCleanup, rbIsoErr := applyNpmInstallIsolation(stagingDir, npmCacheDir, runtimeDir, rbCmd)
+			if rbIsoErr != nil {
+				return rbIsoErr
+			}
 			rbErr := rbCmd.Run()
 			rbCleanup()
 			if rbErr != nil {
@@ -466,14 +512,14 @@ func (s *ToolchainStore) installNodeDeps(ctx context.Context, runtimeDir, stagin
 	return nil
 }
 
-func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string, profiles []string) error {
+func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string, profiles []string) (string, error) {
 	if targetVer == "" {
 		targetVer = nodeJSVersion
 	}
 	goos, goarch := s.currentPlatform()
 	supported, note := platformSupportFor("nodejs", goos, goarch)
 	if !supported {
-		return fmt.Errorf("%w: %s", ErrToolchainUnsupportedPlatform, note)
+		return "", fmt.Errorf("%w: %s", ErrToolchainUnsupportedPlatform, note)
 	}
 
 	arch := "x64"
@@ -489,16 +535,16 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string, pr
 		osName = "linux"
 		ext = "tar.xz"
 	default:
-		return fmt.Errorf("%w: unsupported OS %s for Node.js toolchain", ErrToolchainUnsupportedPlatform, goos)
+		return "", fmt.Errorf("%w: unsupported OS %s for Node.js toolchain", ErrToolchainUnsupportedPlatform, goos)
 	}
 
 	pkgJSON, installedPkgs, err := buildNodeToolchainPackageJSON(profiles)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	if err := s.checkFreeDiskSpace(s.dir); err != nil {
-		return err
+		return "", err
 	}
 
 	tarFileName := fmt.Sprintf("node-v%s-%s-%s.%s", targetVer, osName, arch, ext)
@@ -509,11 +555,11 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string, pr
 
 	scratchRoot := filepath.Join(s.dir, "tmp")
 	if err := os.MkdirAll(scratchRoot, 0o755); err != nil {
-		return err
+		return "", err
 	}
 	tmpFile, err := os.CreateTemp(scratchRoot, "node-*."+ext)
 	if err != nil {
-		return err
+		return "", err
 	}
 	tmpTarPath := tmpFile.Name()
 	defer func() { _ = os.Remove(tmpTarPath) }()
@@ -521,20 +567,20 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string, pr
 	dlClient := s.downloadHTTPClient()
 	if err := downloadBoundedFile(installCtx, dlClient, tarURL, tmpFile, s.maxTarballSize()); err != nil {
 		_ = tmpFile.Close()
-		return err
+		return "", err
 	}
 	if err := tmpFile.Close(); err != nil {
-		return err
+		return "", err
 	}
 	if err := verifyNodeTarballChecksum(installCtx, dlClient, targetVer, tarFileName, tmpTarPath); err != nil {
-		return err
+		return "", err
 	}
 
 	toolchainsRoot := filepath.Join(s.dir, "toolchains")
 	stagingDir := filepath.Join(toolchainsRoot, fmt.Sprintf(".staging-nodejs-%s", randHex(6)))
 	committed := false
 	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
-		return err
+		return "", err
 	}
 	defer func() {
 		if !committed {
@@ -544,30 +590,31 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string, pr
 
 	runtimeDir := filepath.Join(stagingDir, "runtime")
 	if err := extractNodeArchive(installCtx, tmpTarPath, ext, runtimeDir, s.maxExtractSize()); err != nil {
-		return err
+		return "", err
 	}
 	_ = os.Remove(tmpTarPath)
 
 	npmCacheDir, err := os.MkdirTemp(scratchRoot, "npm-cache-*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = os.RemoveAll(npmCacheDir) }()
 
-	activeDir := s.stackDir("nodejs")
-	if err := s.installNodeDeps(installCtx, runtimeDir, stagingDir, activeDir, npmCacheDir, pkgJSON, installedPkgs); err != nil {
-		return err
+	if err := s.installNodeDeps(installCtx, runtimeDir, stagingDir, npmCacheDir, pkgJSON, profiles, installedPkgs); err != nil {
+		return "", err
 	}
 
-	if err := s.verifyStaging(installCtx, "nodejs", stagingDir); err != nil {
-		return err
+	if err := s.verifyStaging(installCtx, "nodejs", stagingDir, targetVer); err != nil {
+		return "", err
 	}
 
-	if err := atomicSwitchToolchainDir(activeDir, stagingDir); err != nil {
-		return err
+	activeLink := s.stackDir("nodejs")
+	revID, err := atomicActivateNodeRevision(toolchainsRoot, activeLink, stagingDir, targetVer, profiles)
+	if err != nil {
+		return "", err
 	}
 	committed = true
-	return nil
+	return revID, nil
 }
 
 func (s *ToolchainStore) downloadHTTPClient() *http.Client {
@@ -577,12 +624,12 @@ func (s *ToolchainStore) downloadHTTPClient() *http.Client {
 	return newToolchainHTTPClient(2 * time.Minute)
 }
 
-func (s *ToolchainStore) verifyStaging(ctx context.Context, stack, stagingDir string) error {
+func (s *ToolchainStore) verifyStaging(ctx context.Context, stack, stagingDir, expectedVer string) error {
 	if s.verifyStagingFunc != nil {
 		return s.verifyStagingFunc(ctx, stack, stagingDir)
 	}
 	if stack == "nodejs" {
-		return verifyNodeJSStaging(ctx, stagingDir)
+		return verifyNodeJSStaging(ctx, stagingDir, expectedVer)
 	}
 	return nil
 }

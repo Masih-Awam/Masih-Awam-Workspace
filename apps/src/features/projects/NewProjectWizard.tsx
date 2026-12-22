@@ -95,10 +95,10 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
   };
 
   const nodeToolchain = toolchains.find((t) => t.stack === "nodejs");
-  const installToolchain = async (stack: string) => {
+  const installToolchain = async (stack: string, profiles?: string[]) => {
     setInstallingStack(stack);
     setToolchainError(null);
-    const res = await installToolchainApi(stack);
+    const res = await installToolchainApi(stack, profiles);
     setInstallingStack(null);
     if (!res.ok) {
       setToolchainError(res.message);
@@ -136,6 +136,20 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
   const current = steps[step];
 
   const needsNodeToolchain = stackId === "nodejs" || kind === "frontend" || kind === "fullstack";
+  const requiredNodeProfiles: string[] =
+    kind === "backend"
+      ? ["backend"]
+      : kind === "frontend"
+        ? ["frontend"]
+        : kind === "fullstack"
+          ? ["frontend", "fullstack"]
+          : [];
+  const installedNodeProfiles = nodeToolchain?.profiles ?? [];
+  const missingNodeProfiles = requiredNodeProfiles.filter((p) => !installedNodeProfiles.includes(p));
+  const needsProfileInstall = missingNodeProfiles.length > 0;
+  const needsNodeVersionUpdate = Boolean(
+    nodeToolchain?.installed && nodeToolchain.bundled && nodeToolchain.installed !== nodeToolchain.bundled,
+  );
 
   const canContinue =
     current === "Type"
@@ -144,7 +158,10 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
         ? stackId !== null &&
           isStackAvailable(stackId) &&
           (!needsNodeToolchain ||
-            (toolchainStatus === "ready" && Boolean(nodeToolchain?.installed) && installingStack === null))
+            (toolchainStatus === "ready" &&
+              Boolean(nodeToolchain?.installed) &&
+              !needsProfileInstall &&
+              installingStack === null))
         : current === "Database"
           ? Object.keys(validateConnection(database)).length === 0
           : name.trim() !== "";
@@ -365,7 +382,7 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
               <div className="flex items-center gap-2">
-                {nodeToolchain?.installed ? (
+                {nodeToolchain?.installed && !needsProfileInstall ? (
                   <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
                 ) : (
                   <Wrench className="size-4 shrink-0 text-muted-foreground" />
@@ -373,13 +390,15 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
                 <div className="grid gap-0.5">
                   <span className="font-medium">
                     {nodeToolchain?.installed
-                      ? nodeToolchain.bundled && nodeToolchain.installed !== nodeToolchain.bundled
+                      ? needsNodeVersionUpdate
                         ? `Node.js ${nodeToolchain.installed} (update ${nodeToolchain.bundled})`
-                        : `Node.js ${nodeToolchain.installed} ready`
+                        : needsProfileInstall
+                          ? `Node.js ${nodeToolchain.installed} (missing ${missingNodeProfiles.join(", ")} packages)`
+                          : `Node.js ${nodeToolchain.installed} ready`
                       : `Node.js ${nodeToolchain?.bundled ?? "26"} toolchain`}
                   </span>
                   <span className="text-muted-foreground">
-                    {nodeToolchain?.installed
+                    {nodeToolchain?.installed && !needsProfileInstall
                       ? "Biome · TypeScript · Vitest"
                       : "Required · Biome · TypeScript · Vitest"}
                   </span>
@@ -391,14 +410,13 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
                   {toolchainError && <span className="text-destructive">{toolchainError}</span>}
                 </div>
               </div>
-              {(!nodeToolchain?.installed ||
-                (nodeToolchain.bundled && nodeToolchain.installed !== nodeToolchain.bundled)) && (
+              {(!nodeToolchain?.installed || needsNodeVersionUpdate || needsProfileInstall) && (
                 <Button
                   type="button"
                   size="xs"
                   variant="outline"
                   disabled={installingStack !== null || nodeToolchain?.supported === false}
-                  onClick={() => void installToolchain("nodejs")}
+                  onClick={() => void installToolchain("nodejs", requiredNodeProfiles)}
                 >
                   {installingStack === "nodejs" && <Loader2 className="size-3.5 animate-spin" />}
                   {installingStack === "nodejs"

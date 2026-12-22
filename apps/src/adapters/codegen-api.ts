@@ -3,6 +3,7 @@ export interface ToolchainItem {
   name: string;
   bundled: string;
   installed?: string;
+  profiles?: string[];
   tools: string[];
   supported?: boolean;
   compatibilityNote?: string;
@@ -77,12 +78,17 @@ export async function listToolchainsApi(): Promise<ToolchainItem[]> {
 
 export async function installToolchainApi(
   stack: string,
+  profiles?: string[],
 ): Promise<{ ok: true; item: ToolchainItem } | { ok: false; message: string }> {
   try {
-    const res = await fetch(`/api/v1/toolchains/${encodeURIComponent(stack)}/install`, {
+    const init: RequestInit = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-    });
+    };
+    if (profiles && profiles.length > 0) {
+      init.body = JSON.stringify({ profiles });
+    }
+    const res = await fetch(`/api/v1/toolchains/${encodeURIComponent(stack)}/install`, init);
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as { message?: string; detail?: string; error?: string };
       return { ok: false, message: err.message || err.detail || err.error || "Failed to install toolchain." };
