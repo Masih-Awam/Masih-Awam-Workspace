@@ -104,8 +104,8 @@ export interface EntityElement extends Base {
   sampleRecords?: StaticRecord[];
 }
 
-/** Logic and Repository each have their own structures, and neither can use the other's. */
-export type StructureLayer = "logic" | "repository";
+/** Data, Logic, and Repository each have their own structures. Flow is strictly Data → Logic → Interface (never backwards). */
+export type StructureLayer = "data" | "logic" | "repository";
 
 /** A shape of data the user defines, such as an Address with a Street and a City. It is not a table. */
 export interface StructureElement extends Base {
@@ -303,6 +303,8 @@ export type WidgetType =
   | "list"
   | "if"
   | "image"
+  | "video"
+  | "svg"
   | "icon"
   | "dialog"
   | "blockInstance";
@@ -335,8 +337,12 @@ export interface BlockStyle {
   margin?: Partial<Record<Viewport, StyleSides>>;
   gap?: StyleValue;
   width?: StyleValue;
+  height?: StyleValue;
+  minWidth?: StyleValue;
+  minHeight?: StyleValue;
   maxWidth?: StyleValue;
   maxHeight?: StyleValue;
+  overflow?: StyleValue;
   /** A friendly layout preset for a visual container: vertical stack, horizontal row, or grid. */
   layout?: StyleValue;
   display?: StyleValue;
@@ -386,6 +392,7 @@ export interface ScreenElement extends UiBody {
   kind: "screen";
   route: string;
   access: "anyone" | "signedIn";
+  colorMode?: "light" | "dark";
   html?: string;
 }
 
@@ -450,6 +457,10 @@ export interface DesignTokensElement extends Base {
   backdropBlur?: string;
   /** A multiplier for control height and table row padding: 1 is as shadcn draws them, 0.8 is tighter, 1.2 is roomier. */
   density?: string;
+  /** Icon pack id (`lucide`, `tabler`, `phosphor`, `remix`, `hugeicons`, `heroicons`, `material-symbols`). */
+  iconLibrary?: string;
+  /** Icon weight / variant (`thin`, `light`, `regular`, `medium`, `bold`, `fill`, `duotone`). */
+  iconWeight?: string;
 }
 
 export type UiElement = ScreenElement | BlockElement;
@@ -635,6 +646,8 @@ export type AssertionKind =
   | "headerContains"
   | "bodyField"
   | "outputField"
+  | "variableField"
+  | "feedbackContains"
   | "succeeded"
   | "errorContains"
   | "nodeExecuted"
@@ -690,6 +703,7 @@ export interface TestCase {
   name: string;
   roleId?: string;
   inputs: Record<string, unknown>;
+  initialState?: Record<string, unknown>;
   authInputs?: Record<string, unknown>;
   stubs?: TestActionStub[];
   dbStub?: TestDbStub;

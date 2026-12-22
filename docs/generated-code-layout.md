@@ -2,26 +2,50 @@
 
 All generated apps group domain code by **Studio folder (feature-based)** while following each framework's idiomatic layout.
 
+```mermaid
+flowchart LR
+  S["Screens & Blocks"] --> P["src/pages/ · src/features/*/"]
+  A["Actions & Structures"] --> R["src/actions/ · src/shared/runtime/ui-*"]
+  M["Assets (Images · 3D · Scripts)"] --> Pub["public/assets/ · public/prototype.css"]
+  T["TestSuites (AAA)"] --> Ts["tests/ (runtime.test.tsx · frontend.test.ts)"]
+```
+
 ## Directory Trees
 
 ### Frontend (`React + Vite + Tailwind`)
 
 ```text
-src/
-├── features/
-│   └── <feature>/
-│       ├── pages/              # Route screens
-│       ├── components/         # Feature blocks
-│       ├── actions/            # Screen/block-owned client actions
-│       └── types/              # Feature structures
-├── shared/
-│   ├── pages/                  # Root-level screens
-│   ├── components/             # Shared blocks & UI kit
-│   ├── actions/                # Shared client actions
-│   ├── services/               # Backend API clients
-│   ├── types/                  # Shared structures
-│   └── lib/                    # Runtime helpers & auth
-└── test/                       # Vitest unit tests
+├── biome.json                      # Biome format & lint config
+├── public/
+│   ├── prototype.css               # Custom CSS keyframes & surface rules
+│   ├── theme-init.js               # FOUC-free light/dark theme bootstrap
+│   └── assets/                     # Bundled images, 3D .glb models, scripts & SVGs
+├── src/
+│   ├── features/<feature>/
+│   │   ├── pages/                  # Route screens
+│   │   ├── components/             # Feature blocks
+│   │   ├── actions/                # Screen/block-owned client actions
+│   │   └── types/                  # Feature structures
+│   ├── pages/                      # Root-level screens (e.g. Home.tsx)
+│   ├── actions/                    # Shared client actions
+│   └── shared/
+│       ├── services/               # Backend API clients
+│       ├── types/                  # Shared structures
+│       └── runtime/                # Design-system-agnostic UI & flow runtime
+│           ├── app.tsx             # Router, globals & theme provider
+│           ├── render.tsx          # Widget tree renderer (video, svg, dialog, if, in:<param>)
+│           ├── flow.ts             # Client action flow executor & expression engine
+│           ├── headless.ts         # Isolated AAA test runner (globals + owner locals)
+│           ├── ui-renderer.tsx     # Agnostic component dispatch
+│           ├── ui-display.tsx      # Display components (Card, Dialog, Tabs, Chart, etc.)
+│           ├── ui-display-parts.tsx# Carousel, Chart, Command, Pagination, Toast
+│           ├── ui-forms.tsx        # Form controls (Input, Checkbox, Select, Switch, etc.)
+│           ├── ui-form-parts.tsx   # Calendar, Combobox, DatePicker, InputOTP, Table
+│           ├── ui-layout-parts.tsx # Sidebar, AspectRatio, CodeBlock, Item, Empty
+│           └── ui-utils.ts         # Variant helpers, cn(), & sanitization
+└── tests/
+    ├── runtime.test.tsx            # Baseline runtime & SSR smoke checks
+    └── frontend.test.ts            # Generated AAA unit tests (shared + owned actions)
 ```
 
 ### Backend (`Node.js Express` vs `NestJS`)

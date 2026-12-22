@@ -55,10 +55,10 @@ const editorTheme = EditorView.theme({
   },
   ".cm-scroller": {
     overflow: "auto",
-    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+    fontFamily: "var(--font-mono)",
   },
   ".cm-gutters": {
-    backgroundColor: "var(--muted)",
+    backgroundColor: "var(--card)",
     color: "var(--muted-foreground)",
     borderRight: "1px solid var(--border)",
     userSelect: "none",
@@ -71,7 +71,7 @@ const editorTheme = EditorView.theme({
     backgroundColor: "color-mix(in oklab, var(--accent) 45%, transparent)",
   },
   ".cm-cursor": {
-    borderLeftColor: "var(--foreground)",
+    borderLeftColor: "var(--ring)",
   },
   "&.cm-focused": {
     outline: "none",

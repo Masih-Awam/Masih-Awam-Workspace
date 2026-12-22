@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, Trash2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -7,6 +8,8 @@ import { tabOfKind } from "@/domain/tree";
 import type { Issue } from "@/domain/validate";
 import { cn } from "@/lib/utils";
 import { useStudioStore, type BottomTab } from "@/store/studio-store";
+import { BottomResizeHandle } from "./BottomResizeHandle";
+import { clampBottomHeight, DEFAULT_BOTTOM_HEIGHT } from "./bottom-panel-height";
 import { CodegenPublishPanel, type ExternalPublishState } from "./CodegenPublishPanel";
 import { DebuggerPanel } from "./DebuggerPanel";
 import { MigrationsPanel } from "./MigrationsPanel";
@@ -61,6 +64,26 @@ export function BottomPanel({
   const warnings = issues.length - errors;
 
   const selectNode = useStudioStore((state) => state.selectNode);
+  const [panelHeight, setPanelHeight] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem("studio.bottomPanelHeight"));
+      return Number.isFinite(saved) && saved > 0 ? clampBottomHeight(saved) : DEFAULT_BOTTOM_HEIGHT;
+    } catch {
+      return DEFAULT_BOTTOM_HEIGHT;
+    }
+  });
+
+  const commitHeight = (next: number) => {
+    const clamped = clampBottomHeight(next);
+    setPanelHeight(clamped);
+    try {
+      localStorage.setItem("studio.bottomPanelHeight", String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const resetHeight = () => commitHeight(DEFAULT_BOTTOM_HEIGHT);
 
   const goTo = (issue: Issue) => {
     const element = project.elements.find((entry) => entry.id === issue.elementId);
@@ -76,7 +99,19 @@ export function BottomPanel({
   };
 
   return (
-    <section aria-label="Output" className="flex h-full min-h-0 flex-col">
+    <section
+      aria-label="Output"
+      style={embedded ? undefined : { height: panelHeight }}
+      className={cn("flex min-h-0 flex-col bg-card", embedded && "h-full")}
+    >
+      {!embedded && (
+        <BottomResizeHandle
+          height={panelHeight}
+          onResize={setPanelHeight}
+          onCommit={commitHeight}
+          onReset={resetHeight}
+        />
+      )}
       <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1">
         <Tabs value={bottomTab} onValueChange={(value) => showBottom(value as BottomTab)}>
           <TabsList className="h-7">
@@ -85,7 +120,7 @@ export function BottomPanel({
               {issues.length > 0 && (
                 <span
                   className={cn(
-                    "ml-1 rounded-full px-1.5 text-[10px] font-semibold",
+                    "ml-1 rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums",
                     errors > 0 ? "bg-destructive text-white" : "bg-warning text-background",
                   )}
                 >
@@ -101,11 +136,11 @@ export function BottomPanel({
               {testSuites.length > 0 && (
                 <span
                   className={cn(
-                    "ml-1 rounded-full px-1.5 text-[10px] font-semibold",
+                    "ml-1 rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums",
                     testRan
                       ? testFailed > 0
                         ? "bg-destructive text-white"
-                        : "bg-emerald-600 text-white"
+                        : "bg-success text-background"
                       : "bg-muted text-muted-foreground",
                   )}
                 >
@@ -145,40 +180,9 @@ export function BottomPanel({
         </div>
       </div>
 
-      {open && (
-        <ScrollArea className="min-h-0 flex-1">
-          <div className="p-2 text-sm">
-          {bottomTab === "truechange" &&
-            (issues.length === 0 ? (
-              <p className="flex items-center gap-2 p-1 text-muted-foreground">
-                <CircleCheck className="size-4 text-success" /> No errors or warnings.
-              </p>
-            ) : (
-              <ul>
-                {issues.map((issue) => (
-                  <li key={issue.id}>
-                    <button
-                      type="button"
-                      onClick={() => goTo(issue)}
-                      className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-                    >
-                      {issue.severity === "error" ? (
-                        <CircleAlert className="size-4 shrink-0 text-destructive" />
-                      ) : (
-                        <TriangleAlert className="size-4 shrink-0 text-warning" />
-                      )}
-                      {issue.message}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ))}
-
-          {bottomTab === "debugger" && <DebuggerPanel project={project} showRun={embedded} />}
-
-          {bottomTab === "tests" && <TestResultsPanel project={project} onGenerateCode={onGenerateCode} />}
-
-          {bottomTab === "publish" && (
+      {open &&
+        (bottomTab === "publish" ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2 text-sm">
             <CodegenPublishPanel
               project={project}
               publishLog={publishLog}
@@ -187,12 +191,44 @@ export function BottomPanel({
               onRetryAppPublish={onRetryAppPublish}
               onMigrateDb={onMigrateDb}
             />
-          )}
-
-          {bottomTab === "migrations" && project.database && <MigrationsPanel project={project} />}
           </div>
-        </ScrollArea>
-      )}
+        ) : (
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="p-2 text-sm">
+              {bottomTab === "truechange" &&
+                (issues.length === 0 ? (
+                  <p className="flex items-center gap-2 p-1 text-muted-foreground">
+                    <CircleCheck className="size-4 text-success" /> No errors or warnings.
+                  </p>
+                ) : (
+                  <ul>
+                    {issues.map((issue) => (
+                      <li key={issue.id}>
+                        <button
+                          type="button"
+                          onClick={() => goTo(issue)}
+                          className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                        >
+                          {issue.severity === "error" ? (
+                            <CircleAlert className="size-4 shrink-0 text-destructive" />
+                          ) : (
+                            <TriangleAlert className="size-4 shrink-0 text-warning" />
+                          )}
+                          {issue.message}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ))}
+
+              {bottomTab === "debugger" && <DebuggerPanel project={project} showRun={embedded} />}
+
+              {bottomTab === "tests" && <TestResultsPanel project={project} onGenerateCode={onGenerateCode} />}
+
+              {bottomTab === "migrations" && project.database && <MigrationsPanel project={project} />}
+            </div>
+          </ScrollArea>
+        ))}
     </section>
   );
 }

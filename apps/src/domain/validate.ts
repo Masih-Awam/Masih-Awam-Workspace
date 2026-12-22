@@ -6,10 +6,11 @@ import { addressProblem, authProblems, pathNames, protocolOf, protocolProblem, r
 import { routeParamProblems, routeParams, routesCollide } from "./route-path";
 import { lifecycleFor, screenRouteProblem } from "./ui";
 import { withDesignSystem } from "./design-system";
-import { widgetProblems } from "./widgets";
+import { walkWidgets, widgetProblems } from "./widgets";
 import { scheduleProblem } from "./timers";
 import {
   ELEMENT_LABELS,
+  isFlowElement,
   type Attribute,
   type EntityElement,
   type ModelElement,
@@ -17,6 +18,7 @@ import {
   type ExternalServiceElement,
   type ServiceOperation,
   isVariableKind,
+  type BlockElement,
   type ScreenElement,
   type VariableElement } from "./model";
 import type { Project } from "./project";
@@ -81,7 +83,7 @@ export function nameIssues(
   name: string,
   seen: Set<string>,
 ): Issue[] {
-  const trimmed = name.trim();
+  const trimmed = String(name ?? "").trim();
   if (trimmed === "") return [error(owner.id, `${id}:empty`, `${noun} name cannot be empty.`)];
   const issues: Issue[] = [];
   if (!IDENTIFIER.test(trimmed)) {
@@ -114,7 +116,7 @@ export function defaultIssue(
 function valueIssue(element: VariableElement, label: string): Issue[] {
   // A structure or a list may start with mock data, written as JSON, until a backend is connected.
   if (element.dataType === "structure" || element.dataType === "list") {
-    const text = element.value.trim();
+    const text = String(element.value ?? "").trim();
     if (!text) return [];
     try {
       const parsed: unknown = JSON.parse(text);
@@ -182,6 +184,14 @@ const attributeRule: Rule = (element, context) => {
 const structureRule: Rule = (element, context) => {
   if (element.kind !== "structure") return [];
   const issues: Issue[] = [];
+  const raw = element as unknown as { value?: unknown; records?: unknown[]; sampleRecords?: unknown[] };
+  if (
+    (typeof raw.value === "string" && raw.value.trim() !== "") ||
+    (Array.isArray(raw.records) && raw.records.length > 0) ||
+    (Array.isArray(raw.sampleRecords) && raw.sampleRecords.length > 0)
+  ) {
+    issues.push(error(element.id, "data", `${element.name} must define schema only (no data values). Store data in a Variable or Table instead.`));
+  }
   const seen = new Set<string>();
   for (const field of element.attributes) {
     issues.push(...nameIssues(element, `Field of ${element.name}`, field.id, field.name, seen));
@@ -206,7 +216,7 @@ const recordRule: Rule = (element) => {
     issues.push(...nameIssues(element, `Record of ${element.name}`, record.id, record.name, names));
     const where = `Record "${record.name}" of ${element.name}`;
     for (const column of element.attributes) {
-      const value = record.values[column.id] ?? "";
+      const value = String(record.values?.[column.id] ?? "");
       if (column.mandatory && value.trim() === "") {
         issues.push(error(element.id, `${record.id}:${column.id}:required`, `${where}: ${column.name} is required.`));
         continue;
@@ -220,13 +230,33 @@ const recordRule: Rule = (element) => {
   return issues;
 };
 
+const TRANSIENT_CLIENT_VAR_RE =
+  /(modal|dialog|drawer|menu|open|active|selected|tab|slide|step|form|input|draft|submitted|loading|error|contact|catalog)/i;
+
 const variableRule: Rule = (element, context) => {
   if (!isVariableKind(element.kind)) return [];
   const label = `${ELEMENT_LABELS[element.kind]} "${element.name}"`;
   const variable = element as VariableElement;
-  // A Server or Client Variable is a structure; an Environment is a basic value, so it has no structure to check.
-  const problem = element.kind === "siteProperty" ? null : typeProblem(variable, "logic", context, "variable");
+  const raw = element as unknown as { attributes?: unknown[] };
+  const inlineSchemaIssue =
+    Array.isArray(raw.attributes) && raw.attributes.length > 0
+      ? [error(element.id, "inline-schema", `${label} cannot define inline structure fields. Define fields in a Data Structure under Structures instead.`)]
+      : [];
+  const transientIssue =
+    element.kind === "clientVariable" && TRANSIENT_CLIENT_VAR_RE.test(element.name)
+      ? [
+          warning(
+            element.id,
+            "outsystems:transient-client-var",
+            `Client Variable "${element.name}" looks like transient UI/form state persisted in localStorage. Move it to a Screen/Block Local Variable unless it must persist globally across sessions.`,
+          ),
+        ]
+      : [];
+  // Server, Client, and Session Variables support primitives (like Environments) or Data structures/lists.
+  const problem = element.kind === "siteProperty" ? null : typeProblem(variable, "data", context, "field");
   return [
+    ...inlineSchemaIssue,
+    ...transientIssue,
     ...identifierIssue(element, "target", label, variable, context),
     ...(problem ? [error(element.id, "type", `${label} ${problem}`)] : []),
     ...valueIssue(variable, label),
@@ -257,15 +287,15 @@ function externalOperationIssues(service: ExternalServiceElement, operation: Ser
   const seen = new Set<string>();
   const params = operation.params ?? [];
   for (const param of params) {
-    const name = param.name.trim();
-    const where = `${label}: parameter "${param.name}"`;
+    const name = String(param?.name ?? "").trim();
+    const where = `${label}: parameter "${param?.name ?? ""}"`;
     if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(name)) {
       issues.push(error(service.id, `${param.id}:name`, `${where} needs a name made of letters, digits, "_", "-" or ".", starting with a letter.`));
     } else if (seen.has(`${param.in}:${name}`)) {
       issues.push(error(service.id, `${param.id}:dup`, `${where} is already used in the ${param.in}.`));
     }
     seen.add(`${param.in}:${name}`);
-    if ((param.required || param.in === "path") && !param.value?.trim()) {
+    if ((param.required || param.in === "path") && !String(param?.value ?? "").trim()) {
       issues.push(error(service.id, `${param.id}:value`, `${where} needs a value: an expression such as Key.id, from the service's inputs.`));
     }
     if (param.in === "path" && !pathNames(operation.route).includes(name)) {
@@ -274,7 +304,7 @@ function externalOperationIssues(service: ExternalServiceElement, operation: Ser
   }
   if (def.usesParams) {
     for (const name of pathNames(operation.route)) {
-      if (!params.some((param) => param.in === "path" && param.name.trim() === name)) {
+      if (!params.some((param) => param.in === "path" && String(param?.name ?? "").trim() === name)) {
         issues.push(error(service.id, `${operation.id}:path:${name}`, `${label}: the path has {${name}} but no path parameter by that name.`));
       }
     }
@@ -297,17 +327,18 @@ const serviceRule: Rule = (element, context) => {
   if (!exposed) for (const tlsIssue of tlsProblems(element.tls)) issues.push(error(element.id, `tls:${tlsIssue}`, `${label} ${tlsIssue}`));
   const names = new Set<string>();
   const routes = new Set<string>();
-  for (const authIssue of authProblems(element.auth, element.protocol, context.environmentIds, exposed, context.actionIds)) {
+  const auth = element.auth ?? { type: "none" as const, secrets: {}, keyName: "", keyIn: "header" as const, tokenUrl: "" };
+  for (const authIssue of authProblems(auth, element.protocol, context.environmentIds, exposed, context.actionIds)) {
     issues.push(error(element.id, `auth:${authIssue}`, `${label} ${authIssue}`));
   }
-  if (exposed && element.auth.type === "jwt") {
-    const secretId = element.auth.secrets.signingSecret;
+  if (exposed && auth.type === "jwt") {
+    const secretId = auth.secrets.signingSecret;
     const secretVar = secretId ? context.elements.find((el) => el.kind === "siteProperty" && el.id === secretId) : undefined;
     if (secretVar && "value" in secretVar && typeof secretVar.value === "string" && secretVar.value.length > 0 && secretVar.value.length < 32) {
       issues.push(warning(element.id, "owasp-jwt-secret", `[OWASP A02] ${label}: JWT signing secret "${secretVar.name}" is shorter than 32 characters (256 bits).`));
     }
   }
-  if (exposed && element.auth.type === "none") {
+  if (exposed && auth.type === "none") {
     const hasSecurityContext = context.elements.some(
       (el) =>
         (el.kind === "exposedService" && el.id !== element.id && el.auth.type !== "none") ||
@@ -382,7 +413,7 @@ const uiRule: Rule = (element, context) => {
     for (const event of element.events) {
       issues.push(...nameIssues(element, `Event of ${element.name}`, event.id, event.name, names));
       const params = new Set<string>();
-      for (const parameter of event.params) {
+      for (const parameter of event.params ?? []) {
         issues.push(...nameIssues(element, `Parameter of ${event.name}`, parameter.id, parameter.name, params));
         const problem = typeProblem(parameter, "logic", context, "parameter");
         if (problem) issues.push(error(element.id, `${parameter.id}:type`, `Parameter "${parameter.name}" of ${event.name} ${problem}`));
@@ -392,6 +423,91 @@ const uiRule: Rule = (element, context) => {
   for (const problem of widgetProblems(element, context.elements)) {
     issues.push({ ...error(element.id, `widget:${problem.widgetId}:${problem.key}`, problem.message), nodeId: problem.widgetId });
   }
+  const actionInputs = new Map(
+    context.elements
+      .filter((entry) => entry.kind === "clientAction" || entry.kind === "serverAction")
+      .map((entry) => [entry.id, entry as { id: string; name: string; inputs: readonly { id: string; name: string }[] }]),
+  );
+  const domIds = new Set<string>();
+  for (const el of context.elements) {
+    if (el.kind !== "screen" && el.kind !== "block") continue;
+    for (const { widget: w } of walkWidgets(el.widgets)) {
+      const domId = String(w.props.domId ?? "").trim();
+      if (domId) domIds.add(domId);
+    }
+  }
+  const kindLabel = element.kind === "screen" ? "Screen" : "Block";
+  const ownedActionsCount = context.elements.filter(
+    (entry) => entry.kind === "clientAction" && entry.ownerId === element.id,
+  ).length;
+  let isInteractive = false;
+  for (const { widget: w } of walkWidgets(element.widgets)) {
+    const onClick = String(w.props.onClick ?? "").trim();
+    const onSubmit = String(w.props.onSubmit ?? "").trim();
+    if (w.type === "input" || onClick !== "" || onSubmit !== "") {
+      isInteractive = true;
+    }
+    for (const eventProp of ["onClick", "onSubmit"] as const) {
+      const targetActionId = String(w.props[eventProp] ?? "").trim();
+      if (!targetActionId) continue;
+      const targetAct = actionInputs.get(targetActionId);
+      if (targetAct && context.clientActions.has(targetActionId) && !context.clientActions.get(targetActionId)) {
+        issues.push({
+          ...warning(
+            element.id,
+            `widget:${w.id}:${eventProp}:shared-action-direct`,
+            `Widget "${w.name}" ${eventProp} calls shared Client Action "${targetAct.name}" directly. Bind UI events to a ${kindLabel} Action (ownerId) that delegates to "${targetAct.name}" so parameters and handlers are tracked under ${element.name}.`,
+          ),
+          nodeId: w.id,
+        });
+      }
+    }
+    if (onClick) {
+      const act = actionInputs.get(onClick);
+      if (act && act.inputs.length > 0) {
+        const missing = act.inputs.filter((inp) => !String(w.props[`in:${inp.id}`] ?? w.props[`in:${inp.name}`] ?? "").trim());
+        if (missing.length > 0) {
+          issues.push({
+            ...warning(
+              element.id,
+              `widget:${w.id}:onclick-parameterized-action`,
+              `Widget "${w.name}" onClick calls "${act.name}" which expects ${act.inputs.length} input(s) (${missing.map((m) => `in:${m.name}`).join(", ")} missing).`,
+            ),
+            nodeId: w.id,
+          });
+        }
+      }
+    }
+    const href = String(w.props.href ?? "").trim();
+    if (href.startsWith("#") && href.length > 1 && !domIds.has(href.slice(1))) {
+      issues.push({
+        ...warning(
+          element.id,
+          `widget:${w.id}:anchor-missing-dom-id`,
+          `Widget "${w.name}" links to "${href}", but no widget declares props.domId = "${href.slice(1)}".`,
+        ),
+        nodeId: w.id,
+      });
+    }
+  }
+  if (isInteractive && element.inputs.length === 0 && element.locals.length === 0) {
+    issues.push(
+      warning(
+        element.id,
+        "outsystems:ui-no-parameters",
+        `${kindLabel} "${element.name}" has interactive widgets but declares no Input Parameters or Local Variables ("No parameters."). Declare ${kindLabel} Local Variables or Input Parameters so UI state is explicit and tracked.`,
+      ),
+    );
+  }
+  if (isInteractive && ownedActionsCount === 0) {
+    issues.push(
+      warning(
+        element.id,
+        "outsystems:empty-ui-scope",
+        `${kindLabel} "${element.name}" has interactive widgets but no ${kindLabel} Actions. Bind widget events to owned ${kindLabel} Actions (ownerId) so handlers are tracked under ${element.name}.`,
+      ),
+    );
+  }
   return issues;
 };
 
@@ -400,7 +516,7 @@ const BLACKBOX_FORBIDDEN_ASSERTIONS = new Set(["nodeExecuted", "nodeNotExecuted"
 const testSuiteRule: Rule = (element, context) => {
   if (element.kind !== "testSuite") return [];
   const issues: Issue[] = [];
-  if (!element.name.trim()) {
+  if (!String(element.name ?? "").trim()) {
     issues.push(error(element.id, "name", "Test suite needs a name."));
   }
   const target = context.elements.find((entry) => entry.id === element.targetId);
@@ -424,6 +540,52 @@ const testSuiteRule: Rule = (element, context) => {
       );
     }
   }
+
+  for (const tc of element.cases) {
+    const hasMeaningfulAssertion = tc.assertions.some((a) => a.kind !== "succeeded" || a.expected === "false");
+    const hasExpectStep =
+      element.layer === "interface" &&
+      (tc.steps ?? []).some((s) => s.action === "expectText" || s.action === "expectVisible" || s.action === "expectUrl");
+    if (!hasMeaningfulAssertion && !hasExpectStep) {
+      issues.push(
+        warning(
+          element.id,
+          "test-no-meaningful-assertion",
+          `${element.name} / "${tc.name}": no meaningful assertion (assertion-free or succeeded=true-only). Add variableField, outputField, feedbackContains, errorContains, or expectText/expectUrl.`,
+        ),
+      );
+    }
+  }
+
+  if (isFlowElement(target)) {
+    const branchCount = target.nodes.filter(
+      (n) => n.type === "if" || n.type === "switch" || n.type === "forEach" || n.type === "checkRole",
+    ).length;
+    if (branchCount > 0 && element.cases.length < branchCount + 1) {
+      issues.push(
+        warning(
+          element.id,
+          "test-insufficient-branch-cases",
+          `${element.name}: "${target.name}" has ${branchCount} branch node(s) but only ${element.cases.length} case(s) (need >= ${branchCount + 1} AAA cases).`,
+        ),
+      );
+    }
+    if ((branchCount > 0 || target.inputs.length > 0) && element.cases.length >= 2) {
+      const signatures = new Set(
+        element.cases.map((tc) => JSON.stringify({ inputs: tc.inputs ?? {}, initialState: tc.initialState ?? {} })),
+      );
+      if (signatures.size <= 1) {
+        issues.push(
+          warning(
+            element.id,
+            "test-duplicate-variation",
+            `${element.name}: all ${element.cases.length} cases share identical inputs and initialState; vary inputs/initialState to cover branches and edge cases.`,
+          ),
+        );
+      }
+    }
+  }
+
   return issues;
 };
 
@@ -440,12 +602,44 @@ const assetRule: Rule = (element) => {
   return [];
 };
 
+const clientActionParameterRule: Rule = (element, context) => {
+  if (element.kind !== "clientAction") return [];
+  if (element.inputs.length > 0 || element.outputs.length > 0 || element.locals.length > 0) return [];
+  const owner = element.ownerId
+    ? context.elements.find((entry): entry is ScreenElement | BlockElement => (entry.kind === "screen" || entry.kind === "block") && entry.id === element.ownerId)
+    : undefined;
+  const ownerParamIds = new Set([...(owner?.inputs ?? []), ...(owner?.locals ?? [])].map((p) => p.id));
+  const mutatesNonOwnerState = element.nodes.some(
+    (node) =>
+      node.type === "assign" &&
+      (node.assignments ?? []).some((a) => Boolean(a.variableId) && !ownerParamIds.has(a.variableId)),
+  );
+  const sharedStatefulOrBranching =
+    !element.ownerId &&
+    element.nodes.some((node) =>
+      node.type === "assign" ||
+      node.type === "if" ||
+      node.type === "switch" ||
+      node.type === "forEach" ||
+      node.type === "callServiceOperation",
+    );
+  if (!mutatesNonOwnerState && !sharedStatefulOrBranching) return [];
+  return [
+    warning(
+      element.id,
+      "outsystems:action-no-parameters",
+      `Client Action "${element.name}" bypasses parameters ("No parameters.") while mutating state or branching. Declare explicit Input, Output, or Local parameters so data flow is tracked.`,
+    ),
+  ];
+};
+
 const RULES: readonly Rule[] = [
   attributeRule,
   structureRule,
   recordRule,
   variableRule,
   flowRule,
+  clientActionParameterRule,
   uiRule,
   assetRule,
   timerRule,

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { cn } from "@/lib/utils";
 import { BrandLogo } from "./BrandLogo";
 import { ConnectorPanel } from "./ConnectorPanel";
 import { CertInput } from "./CertInput";
@@ -290,19 +291,26 @@ export function DatabaseForm({ value, password, onChange, onPasswordChange }: Pr
           </>
         )}
   
-        <div className="flex items-start gap-3">
-          <Button type="button" variant="outline" onClick={runTest} disabled={testing}>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" variant="outline" onClick={runTest} disabled={testing} className="shrink-0">
             {testing && <Loader2 className="size-4 animate-spin" />} Test connection
           </Button>
-          <div role="status" aria-live="polite" className="min-h-9 flex-1 text-sm">
+          <div role="status" aria-live="polite" className="flex min-h-9 min-w-0 flex-1 items-center">
             {result && (
-              <p className="flex items-start gap-2">
-                {result.ok ? (
-                  <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
-                ) : (
-                  <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+              <p
+                className={cn(
+                  "flex min-h-9 w-full items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium",
+                  result.ok
+                    ? "border-success/30 bg-success/10 text-foreground"
+                    : "border-destructive/35 bg-destructive/10 text-destructive",
                 )}
-                <span>{result.message}</span>
+              >
+                {result.ok ? (
+                  <CircleCheck className="size-3.5 shrink-0 text-success" aria-hidden="true" />
+                ) : (
+                  <CircleAlert className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+                )}
+                <span className="min-w-0 break-words">{result.message}</span>
               </p>
             )}
           </div>

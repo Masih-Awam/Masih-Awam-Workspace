@@ -24,10 +24,12 @@ export function ExpressionField({ label, value, scope, onChange }: Props) {
         aria-label={`Edit ${label}`}
         title={value || undefined}
         onClick={() => setOpen(true)}
-        className="group flex min-h-7 w-full min-w-0 items-start gap-2 rounded-md border border-input bg-transparent px-2 py-1 text-left shadow-xs transition-[color,box-shadow] outline-none hover:bg-accent/50 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
+        className="group flex h-8 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-secondary/60 px-2.5 text-left shadow-xs transition-[color,box-shadow,border-color] outline-none hover:border-ring/50 hover:bg-accent/50 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
       >
-        <span className={cn("line-clamp-3 min-w-0 flex-1 font-mono text-xs break-words", !value && "font-sans text-muted-foreground")}>{value || "Add an expression"}</span>
-        <SquareFunction className="mt-0.5 size-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
+        <span className={cn("min-w-0 flex-1 truncate font-mono text-[11px] text-foreground", !value && "font-sans text-xs text-muted-foreground/75")}>
+          {value || "Add an expression"}
+        </span>
+        <SquareFunction className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-ring" aria-hidden="true" />
       </button>
       {open && <ExpressionEditorDialog label={label} value={value} scope={scope} onApply={onChange} onClose={() => setOpen(false)} />}
     </>

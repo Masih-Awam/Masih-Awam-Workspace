@@ -25,6 +25,8 @@ import { structuresFor } from "./service-imports";
 export interface TestRunOutcome {
   ok: boolean;
   outputs: Record<string, unknown>;
+  state?: Record<string, unknown>;
+  feedbacks?: string[];
   response?: { status: number; body: unknown; headers: Record<string, string | string[]> };
   errorMessage?: string;
   executedNodes: string[];
@@ -46,6 +48,8 @@ export const ASSERTION_KIND_LABELS: Record<AssertionKind, string> = {
   headerContains: "Header Contains",
   bodyField: "Body Field",
   outputField: "Output Field",
+  variableField: "Variable / State Field",
+  feedbackContains: "Feedback Contains",
   succeeded: "Succeeded",
   errorContains: "Error Contains",
   nodeExecuted: "Node Executed",
@@ -107,6 +111,8 @@ export function allowedAssertionKinds(
   return [
     "succeeded",
     "outputField",
+    "variableField",
+    "feedbackContains",
     "httpStatus",
     "headerContains",
     "bodyField",
@@ -310,7 +316,13 @@ function nodeAssertion(assertion: TestAssertion, target: string): { nodeName: st
 }
 
 /** The assertion kinds the generated Node tests run: any other makes the generated test throw "Unsupported test assertion kind". */
-export const GENERATED_ASSERTION_KINDS: ReadonlySet<string> = new Set(["succeeded", "outputField", "errorContains"]);
+export const GENERATED_ASSERTION_KINDS: ReadonlySet<string> = new Set([
+  "succeeded",
+  "outputField",
+  "variableField",
+  "feedbackContains",
+  "errorContains",
+]);
 
 /** An expected value as the text every comparison works on: a model may give a boolean, a number or an object. */
 export function expectedText(value: unknown): string {
@@ -358,6 +370,16 @@ export function evaluateAssertion(given: TestAssertion, outcome: TestRunOutcome)
       actualVal = target ? getByDotPath(outcome.outputs, target) : outcome.outputs;
       passed = compareValues(actualVal, assertion.operator, assertion.expected);
       break;
+    case "variableField":
+      actualVal = target ? getByDotPath(outcome.state, target) : outcome.state;
+      passed = compareValues(actualVal, assertion.operator, assertion.expected);
+      break;
+    case "feedbackContains": {
+      const joined = (outcome.feedbacks ?? []).join(" | ");
+      actualVal = joined;
+      passed = joined.toLowerCase().includes(assertion.expected.toLowerCase());
+      break;
+    }
     case "errorContains":
       actualVal = outcome.errorMessage ?? "";
       passed = String(actualVal).toLowerCase().includes(assertion.expected.toLowerCase());

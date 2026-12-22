@@ -30,7 +30,7 @@ const VARIANT: Record<Viewport, string> = { desktop: "", tablet: "tablet:", mobi
 
 /** A thing a class sets. Padding and margin are one per side. */
 type Prop =
-  | "gap" | "width" | "maxWidth" | "maxHeight" | "aspectRatio" | "display" | "flexDirection" | "columns" | "wrap" | "alignItems" | "justifyContent"
+  | "gap" | "width" | "height" | "minWidth" | "minHeight" | "maxWidth" | "maxHeight" | "overflow" | "aspectRatio" | "display" | "flexDirection" | "columns" | "wrap" | "alignItems" | "justifyContent"
   | "color" | "background" | "fontFamily" | "fontSize" | "fontWeight" | "lineHeight" | "letterSpacing" | "textAlign"
   | "borderColor" | "borderWidth" | "borderStyle" | "borderRadius" | "objectFit"
   | `padding.${Side}` | `margin.${Side}`;
@@ -91,8 +91,12 @@ function settingsOf(utility: string, theme: TailwindTheme): Setting[] | null {
   let match: RegExpExecArray | null;
   if ((match = /^gap-(.+)$/.exec(utility))) return set("gap", lengthOf(match[1], theme));
   if ((match = /^w-(.+)$/.exec(utility))) return set("width", lengthOf(match[1], theme));
+  if ((match = /^h-(.+)$/.exec(utility))) return set("height", lengthOf(match[1], theme));
+  if ((match = /^min-w-(.+)$/.exec(utility))) return set("minWidth", lengthOf(match[1], theme));
+  if ((match = /^min-h-(.+)$/.exec(utility))) return set("minHeight", lengthOf(match[1], theme));
   if ((match = /^max-w-(.+)$/.exec(utility))) return set("maxWidth", lengthOf(match[1], theme));
   if ((match = /^max-h-(.+)$/.exec(utility))) return set("maxHeight", lengthOf(match[1], theme));
+  if ((match = /^overflow-(visible|hidden|scroll|auto)$/.exec(utility))) return set("overflow", match[1]);
   if (utility === "aspect-square") return set("aspectRatio", "1 / 1");
   if (utility === "aspect-video") return set("aspectRatio", "16 / 9");
   if ((match = /^aspect-(.+)$/.exec(utility))) return set("aspectRatio", arbitrary(match[1])?.replace(/\s*\/\s*/, " / "));
@@ -301,8 +305,12 @@ const GROUPS: Group[] = [
       return [value === "full" ? "w-full" : lengthToken("w", value, theme)];
     }) as Group["write"],
   },
+  single("height", ["height"], (value, theme) => lengthToken("h", value, theme)),
+  single("minWidth", ["minWidth"], (value, theme) => lengthToken("min-w", value, theme)),
+  single("minHeight", ["minHeight"], (value, theme) => lengthToken("min-h", value, theme)),
   single("maxWidth", ["maxWidth"], (value, theme) => lengthToken("max-w", value, theme)),
   single("maxHeight", ["maxHeight"], (value, theme) => lengthToken("max-h", value, theme)),
+  single("overflow", ["overflow"], (value) => `overflow-${value}`),
   single("aspectRatio", ["aspectRatio"], (value) => `aspect-[${quote(value.replace(/\s*\/\s*/, "/"))}]`),
   {
     props: ["display", "flexDirection"],

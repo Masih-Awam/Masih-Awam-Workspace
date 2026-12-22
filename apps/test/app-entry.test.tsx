@@ -41,10 +41,6 @@ vi.mock("@/features/projects/ProjectsPage", () => ({
   ProjectsPage: () => <div>MockProjectsPage</div>,
 }));
 
-vi.mock("@/features/documents/LibraryPage", () => ({
-  LibraryPage: () => <div>MockLibraryPage</div>,
-}));
-
 vi.mock("@/features/studio/StudioPage", () => ({
   StudioPage: () => <div>MockStudioPage</div>,
 }));
@@ -58,20 +54,15 @@ import { App } from "@/App";
 describe("App routes", () => {
   afterEach(cleanup);
 
-  it("renders login, projects, library, studio, preview, and wildcard routes", async () => {
+  it("renders login, projects, studio, preview, and wildcard routes", async () => {
     window.history.pushState({}, "", "/login");
     render(<App />);
-    expect(screen.getByText("MockLoginPage")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("MockLoginPage")).toBeTruthy());
     cleanup();
 
     window.history.pushState({}, "", "/projects");
     render(<App />);
     await waitFor(() => expect(screen.getByText("MockProjectsPage")).toBeTruthy());
-    cleanup();
-
-    window.history.pushState({}, "", "/library");
-    render(<App />);
-    await waitFor(() => expect(screen.getByText("MockLibraryPage")).toBeTruthy());
     cleanup();
 
     window.history.pushState({}, "", "/projects/p1");

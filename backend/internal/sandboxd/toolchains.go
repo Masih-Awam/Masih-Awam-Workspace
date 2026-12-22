@@ -513,7 +513,7 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string) er
 	_ = os.RemoveAll(filepath.Join(stackRoot, "node_modules"))
 
 	pkgJSON := "{\n  \"name\": \"masih-awam-toolchain-nodejs\",\n  \"private\": true,\n  \"dependencies\": {\n" +
-		toolchain.PackageJSONDeps(true, toolchain.NodeToolPackages, toolchain.NodeBackendPackages, toolchain.NodeFrontendPackages) +
+		toolchain.PackageJSONDeps(true, toolchain.NodeToolPackages, toolchain.NodeBackendPackages, toolchain.NodeFrontendPackages, toolchain.NodeFullstackPackages) +
 		"\n  }\n}\n"
 	if err := os.WriteFile(filepath.Join(stackRoot, "package.json"), []byte(pkgJSON), 0o644); err != nil {
 		return err
@@ -544,7 +544,7 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string) er
 
 // RuntimeDir returns the installed toolchain root directory, or ErrToolchainNotInstalled.
 func (s *ToolchainStore) RuntimeDir(stack string) (string, error) {
-	if stack == "react" || stack == "html" {
+	if stack == "react" || stack == "nextjs" || stack == "html" {
 		stack = "nodejs"
 	}
 	s.mu.Lock()
@@ -560,4 +560,31 @@ func (s *ToolchainStore) RuntimeDir(stack string) (string, error) {
 		return "", ErrToolchainNotInstalled
 	}
 	return s.stackDir(stack), nil
+}
+
+func (d *Daemon) auditToolchain(w http.ResponseWriter, r *http.Request) {
+	if d.toolchains == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "toolchains not configured"})
+		return
+	}
+	var req toolchain.DependencyAuditRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	stack := r.PathValue("stack")
+	if stack == "" {
+		stack = req.Stack
+	}
+	dir, err := d.toolchains.RuntimeDir(stack)
+	if err != nil {
+		code := http.StatusBadRequest
+		if errors.Is(err, ErrToolchainNotInstalled) {
+			code = http.StatusPreconditionFailed
+		}
+		writeJSON(w, code, map[string]string{"error": err.Error()})
+		return
+	}
+	rep := AuditNodeJS(r.Context(), dir, req.PackageJSON)
+	writeJSON(w, http.StatusOK, rep)
 }

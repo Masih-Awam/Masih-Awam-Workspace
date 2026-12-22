@@ -283,7 +283,7 @@ export function DiagramEditor({ project, element }: { project: Project; element:
 
   const edges = useMemo<Edge[]>(() => {
     if (isOverview) {
-      const strokeColor = dark ? "#71717a" : "#a1a1aa";
+      const strokeColor = dark ? "#84948d" : "#63756d";
       return overviewData.edges.map((edge) => {
         const isCyclic = cycleAnalysis.cyclicSchemaEdgeIds.has(edge.id);
         const color = isCyclic ? (dark ? "#f59e0b" : "#d97706") : strokeColor;
@@ -295,8 +295,8 @@ export function DiagramEditor({ project, element }: { project: Project; element:
           targetHandle: "in",
           type: "smoothstep",
           label: `${edge.relationCount} ref${edge.relationCount === 1 ? "" : "s"}${isCyclic ? " · cycle" : ""}`,
-          labelStyle: { fontSize: 11, fill: isCyclic ? color : (dark ? "#d4d4d8" : "#3f3f46"), fontWeight: isCyclic ? 600 : 400 },
-          labelBgStyle: { fill: dark ? "#18181b" : "#ffffff", fillOpacity: 0.9 },
+          labelStyle: { fontSize: 11, fill: isCyclic ? color : (dark ? "#a6b4ae" : "#4a5d55"), fontWeight: isCyclic ? 600 : 400 },
+          labelBgStyle: { fill: dark ? "#080d0b" : "#ffffff", fillOpacity: 0.94 },
           ariaLabel: `${edge.sourceSchema} references ${edge.targetSchema} (${edge.examples.join(", ")})${isCyclic ? "; part of cross-schema cyclic dependency" : ""}`,
           markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14 },
           style: { stroke: color, strokeWidth: isCyclic ? 2 : 1.5 },
@@ -340,8 +340,8 @@ export function DiagramEditor({ project, element }: { project: Project; element:
                 : isOccluded
                   ? (dark ? "#fb923c" : "#ea580c")
                   : highlighted
-                    ? (dark ? "#fbbf24" : "#d97706")
-                    : (dark ? "#71717a" : "#a1a1aa");
+                    ? (dark ? "#75e3b7" : "#0d7a56")
+                    : (dark ? "#84948d" : "#63756d");
           return {
             id: attribute.id,
             source: entity.id,
@@ -631,7 +631,11 @@ export function DiagramEditor({ project, element }: { project: Project; element:
             fitView
           >
             <FitViewOnScope scope={activeScope} showExternal={showExternal} />
-            <Background gap={gridSize} size={gridSize >= 24 ? 1.5 : 1.2} />
+            <Background
+              gap={gridSize}
+              size={gridSize >= 24 ? 1.5 : 1.2}
+              color={dark ? "rgba(117, 227, 183, 0.2)" : "rgba(13, 122, 86, 0.2)"}
+            />
             <CanvasControls effectiveMode={effectiveMode} />
           </ReactFlow>
         )}

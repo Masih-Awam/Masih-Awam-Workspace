@@ -111,3 +111,26 @@ func (s *Service) SetupAdmin(ctx context.Context, email, password string) (*doma
 	}
 	return u, nil
 }
+
+// ChangePassword verifies currentPassword, validates & hashes newPassword, updates the stored
+// password hash, and revokes all existing sessions for userID.
+func (s *Service) ChangePassword(ctx context.Context, userID, currentPassword, newPassword string) error {
+	user, err := s.repo.UserByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !security.VerifyPassword(user.PasswordHash, currentPassword) {
+		return domain.ErrInvalidCredentials
+	}
+	if err := security.ValidateAdminPassword(newPassword); err != nil {
+		return err
+	}
+	hash, err := security.HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.UpdateUserPasswordHash(ctx, user.Email, hash); err != nil {
+		return err
+	}
+	return s.repo.DeleteUserSessions(ctx, user.ID)
+}

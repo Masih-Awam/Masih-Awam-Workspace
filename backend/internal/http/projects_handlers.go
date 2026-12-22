@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
 const (
@@ -42,7 +45,7 @@ const maxUnreadBody = 1 << 20
 
 func limitBody(limit int) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		if isProjectDocumentPath(c.Path()) || isProjectAssetPath(c.Path()) || c.Path() == "/api/v1/ai/messages" || c.Path() == documentsPath {
+		if isProjectDocumentPath(c.Path()) || isProjectAssetPath(c.Path()) {
 			return c.Next()
 		}
 		// A body announced as large is refused before it is read: reading it to measure it would hold all of it in memory,
@@ -102,6 +105,11 @@ func parseProjectPayload(raw []byte, expectedID string, requireAvailable bool) (
 	now := time.Now().UTC()
 	doc["name"] = name
 	doc["updatedAt"] = now.UnixMilli()
+	if studio.VersionOf(doc) <= 1 {
+		if _, ok := doc["version"]; !ok {
+			doc["version"] = int64(1)
+		}
+	}
 
 	encoded, err := json.Marshal(doc)
 	if err != nil {
@@ -175,6 +183,9 @@ func (s *server) getProject(c *fiber.Ctx) error {
 	if err != nil {
 		return projectError(c, err)
 	}
+	if doc, err := studio.ParseDocument(p.Data); err == nil {
+		c.Set("ETag", formatProjectETag(studio.VersionOf(doc)))
+	}
 	return sendRawJSON(c, fiber.StatusOK, p.Data)
 }
 
@@ -189,6 +200,8 @@ func (s *server) createProject(c *fiber.Ctx) error {
 	if err := s.opt.Projects.CreateProject(c.UserContext(), p); err != nil {
 		return projectError(c, err)
 	}
+	s.events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: p.ID, Version: 1, Source: "http"})
+	c.Set("ETag", formatProjectETag(1))
 	return sendRawJSON(c, fiber.StatusCreated, p.Data)
 }
 
@@ -204,13 +217,65 @@ func (s *server) saveProject(c *fiber.Ctx) error {
 	if err != nil {
 		return projectError(c, err)
 	}
+	ifMatch := strings.TrimSpace(c.Get("If-Match"))
+	expectedVer, hasIfMatch, err := parseProjectETag(ifMatch)
+	if err != nil {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid If-Match ETag header.")
+	}
+
 	unlock := s.lockProjectRevision(id)
-	err = s.opt.Projects.SaveProject(c.UserContext(), p)
-	unlock()
+	defer unlock()
+
+	existing, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
 	if err != nil {
 		return projectError(c, err)
 	}
+	existingDoc, err := studio.ParseDocument(existing.Data)
+	if err != nil {
+		return projectError(c, domain.ErrInvalidProject)
+	}
+	currentVer := studio.VersionOf(existingDoc)
+	if hasIfMatch && expectedVer != currentVer {
+		return writeProblem(c, fiber.StatusConflict, "version_conflict", "Project was modified concurrently. Refresh and retry.")
+	}
+
+	doc, err := studio.ParseDocument(p.Data)
+	if err != nil {
+		return projectError(c, domain.ErrInvalidProject)
+	}
+	nextVer := currentVer + 1
+	doc["version"] = nextVer
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		return projectError(c, domain.ErrInvalidProject)
+	}
+	p.Data = string(encoded)
+
+	if err := s.opt.Projects.SaveProject(c.UserContext(), p); err != nil {
+		return projectError(c, err)
+	}
+	s.events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: p.ID, Version: nextVer, Source: "http"})
+	c.Set("ETag", formatProjectETag(nextVer))
 	return sendRawJSON(c, fiber.StatusOK, p.Data)
+}
+
+func formatProjectETag(version int64) string {
+	return fmt.Sprintf(`"v%d"`, version)
+}
+
+func parseProjectETag(raw string) (int64, bool, error) {
+	if raw == "" {
+		return 0, false, nil
+	}
+	trimmed := strings.TrimSpace(raw)
+	trimmed = strings.TrimPrefix(trimmed, "W/")
+	trimmed = strings.Trim(trimmed, `"`)
+	trimmed = strings.TrimPrefix(trimmed, "v")
+	v, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || v <= 0 {
+		return 0, false, domain.ErrInvalidProject
+	}
+	return v, true, nil
 }
 
 func (s *server) deleteProject(c *fiber.Ctx) error {
@@ -224,6 +289,7 @@ func (s *server) deleteProject(c *fiber.Ctx) error {
 	if err := s.opt.Projects.DeleteProject(c.UserContext(), id); err != nil {
 		return projectError(c, err)
 	}
+	s.events.Publish(studio.ProjectEvent{Type: "project.deleted", ProjectID: id, Source: "http"})
 	if s.opt.Migrations != nil {
 		if err := s.opt.Migrations.DeleteProjectMigrations(c.UserContext(), id); err != nil {
 			slog.Warn("failed to delete project migrations", "project", id, "err", err)

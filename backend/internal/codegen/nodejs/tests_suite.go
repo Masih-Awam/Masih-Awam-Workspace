@@ -328,6 +328,30 @@ func buildErrorAssertionsTS(tc ir.IRTestCase) string {
 	return b.String()
 }
 
+func dotPathExpr(root, path string) string {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return root
+	}
+	parts := strings.Split(trimmed, ".")
+	if len(parts) == 1 {
+		return fmt.Sprintf("(%s as unknown as Record<string, unknown>)[%q]", root, parts[0])
+	}
+	expr := root
+	for i, p := range parts {
+		seg := strings.TrimSpace(p)
+		if seg == "" {
+			continue
+		}
+		if i == 0 {
+			expr = fmt.Sprintf("(%s as unknown as Record<string, unknown>)[%q]", expr, seg)
+		} else {
+			expr = fmt.Sprintf("(%s as unknown as Record<string, unknown>)?.[%q]", expr, seg)
+		}
+	}
+	return expr
+}
+
 func buildSuccessAssertionsTS(tc ir.IRTestCase) string {
 	var b strings.Builder
 	for _, a := range tc.Assertions {
@@ -337,10 +361,7 @@ func buildSuccessAssertionsTS(tc ir.IRTestCase) string {
 				fmt.Fprintf(&b, "    expect((result as unknown as Record<string, unknown>)?.status).toBe(%d);\n", code)
 			}
 		case "equals", "outputEquals", "outputField":
-			targetExpr := "result"
-			if strings.TrimSpace(a.Target) != "" {
-				targetExpr = fmt.Sprintf("(result as unknown as Record<string, unknown>)[%q]", a.Target)
-			}
+			targetExpr := dotPathExpr("result", a.Target)
 			switch strings.ToLower(strings.TrimSpace(a.Operator)) {
 			case "contains":
 				fmt.Fprintf(&b, "    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected)
@@ -350,10 +371,7 @@ func buildSuccessAssertionsTS(tc ir.IRTestCase) string {
 				fmt.Fprintf(&b, "    expect(String(%s)).toBe(%q);\n", targetExpr, a.Expected)
 			}
 		case "contains":
-			targetExpr := "result"
-			if strings.TrimSpace(a.Target) != "" {
-				targetExpr = fmt.Sprintf("(result as unknown as Record<string, unknown>)[%q]", a.Target)
-			}
+			targetExpr := dotPathExpr("result", a.Target)
 			fmt.Fprintf(&b, "    expect(String(%s)).toContain(%q);\n", targetExpr, a.Expected)
 		}
 	}

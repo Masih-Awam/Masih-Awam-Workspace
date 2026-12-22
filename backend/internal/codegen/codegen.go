@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/nextjs"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/nodejs"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/react"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -29,6 +30,11 @@ func GenerateNodeJS(p IRProject) ([]toolchain.File, error) {
 // GenerateReact emits a feature-based React + Vite + Tailwind frontend project.
 func GenerateReact(p IRProject) ([]toolchain.File, error) {
 	return react.Generate(p)
+}
+
+// GenerateNextJS emits a full-stack Next.js App Router + TypeScript + Native SQL project.
+func GenerateNextJS(p IRProject) ([]toolchain.File, error) {
+	return nextjs.Generate(p)
 }
 
 // BundleReactFonts downloads external font stylesheets/woff2 files into public/assets/fonts/ and builds fonts.css.

@@ -141,6 +141,26 @@ export function compileFrontendModel(rawInput: ModelSpec, project: Project, extr
     keep(undefined, () => element);
   }
 
+  // Structures referenced by variables (and their nested structures) belong to the Data layer (Data => Logic => Interface).
+  const dataStructQueue: string[] = [];
+  for (const v of variables.all()) {
+    const sid = v.dataType === "list" ? v.item?.refStructureId : v.refStructureId;
+    if (sid) dataStructQueue.push(sid);
+  }
+  const promotedDataStructs = new Set<string>();
+  while (dataStructQueue.length > 0) {
+    const sid = dataStructQueue.pop()!;
+    if (promotedDataStructs.has(sid)) continue;
+    promotedDataStructs.add(sid);
+    const st = structures.all().find((entry) => entry.id === sid);
+    if (!st) continue;
+    st.layer = "data";
+    for (const attr of st.attributes) {
+      const nestedId = attr.dataType === "list" ? attr.item?.refStructureId : attr.refStructureId;
+      if (nestedId) dataStructQueue.push(nestedId);
+    }
+  }
+
   // Elements that can own actions and be pointed at are created before anything refers to them.
   const patchOnlyScreens = new Set<string>();
   for (const s of spec.screens ?? []) {

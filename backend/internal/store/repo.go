@@ -115,6 +115,10 @@ func (r *Repo) DeleteSession(ctx context.Context, hash string) error {
 	return r.q(ctx).Where("id_hash = ?", hash).Delete(&domain.Session{}).Error
 }
 
+func (r *Repo) DeleteUserSessions(ctx context.Context, userID string) error {
+	return r.q(ctx).Where("user_id = ?", userID).Delete(&domain.Session{}).Error
+}
+
 // Authorization codes
 
 func (r *Repo) CreateAuthCode(ctx context.Context, c *domain.AuthCode) error {

@@ -22,21 +22,20 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/webui"
 )
 
 type serveFlags struct {
-	port     string
-	bind     string
-	issuer   string
-	webDir   string
-	nexusURL string
-	openUI   bool
+	port   string
+	bind   string
+	issuer string
+	webDir string
+	openUI bool
 }
 
 func parseServeFlags(args []string) (serveFlags, error) {
@@ -46,7 +45,6 @@ func parseServeFlags(args []string) (serveFlags, error) {
 	fsFlags.StringVar(&f.bind, "bind", "", "Bind IP or localhost")
 	fsFlags.StringVar(&f.issuer, "issuer", "", "Public OIDC issuer URL")
 	fsFlags.StringVar(&f.webDir, "web-dir", "", "Built SPA directory override")
-	fsFlags.StringVar(&f.nexusURL, "nexus-url", "", "Masih Awam Nexus URL")
 	fsFlags.BoolVar(&f.openUI, "open", false, "Open browser once listening")
 	if err := fsFlags.Parse(args); err != nil {
 		return f, err
@@ -78,9 +76,6 @@ func applyCLIConfigDefaults(f serveFlags) (config.XDGPaths, error) {
 	if f.webDir != "" {
 		_ = os.Setenv("WEB_DIR", f.webDir)
 	}
-	if f.nexusURL != "" {
-		_ = os.Setenv("NEXUS_URL", f.nexusURL)
-	}
 
 	driver := strings.ToLower(os.Getenv("DB_DRIVER"))
 	if driver == "" || driver == "sqlite" {
@@ -89,7 +84,6 @@ func applyCLIConfigDefaults(f serveFlags) (config.XDGPaths, error) {
 	}
 	setIfUnset("PROJECTS_DIR", paths.ProjectsDir)
 	setIfUnset("ADMIN_BOOTSTRAP_FILE", paths.BootstrapFile)
-	setIfUnset("NEXUS_CONFIG_FILE", paths.NexusConfigFile)
 	if os.Getenv("ISSUER") == "" {
 		port := os.Getenv("PORT")
 		if port == "" {
@@ -152,9 +146,6 @@ func runServeWithContext(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if os.Getenv("NEXUS_TOKEN_KEY_FILE") == "" {
-		cfg.NexusTokenKeyFile = paths.SealingKeyFile
-	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -199,40 +190,9 @@ func runServeWithContext(ctx context.Context, args []string) error {
 	}
 
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
-	nexusURL := cfg.NexusURL
-	nexusClientID := cfg.NexusClientID
-	if nexusURL == "" {
-		if saved, err := nexus.LoadSavedConfig(cfg.NexusConfigFile); err != nil {
-			slog.Warn("ignoring invalid saved nexus config", "err", err)
-		} else if saved.URL != "" {
-			nexusURL = saved.URL
-			if saved.ClientID != "" {
-				nexusClientID = saved.ClientID
-			}
-		}
-	}
-	nexusSealingKey := cfg.NexusTokenKey
-	if nexusSealingKey == "" {
-		nexusSealingKey = cfg.NexusClientSecret
-	}
-	if nexusSealingKey == "" {
-		nexusSealingKey, err = nexus.LoadOrCreateSealingKey(cfg.NexusTokenKeyFile)
-		if err != nil {
-			return fmt.Errorf("nexus sealing key: %w", err)
-		}
-	}
-	nexusRedirectURI := cfg.Issuer + "/api/v1/ai/callback"
-	var assistant *nexus.Client
-	if nexusURL != "" {
-		assistant = nexus.New(nexus.Config{
-			PublicURL: nexusURL, InternalURL: cfg.NexusInternalURL,
-			ClientID: nexusClientID, ClientSecret: cfg.NexusClientSecret,
-			RedirectURI: nexusRedirectURI,
-		})
-		slog.Info("the Masih Awam assistant is on", "nexus", nexusURL)
-	}
 
 	webDir, webFS := resolveWebSource(explicitWebDir)
+	eventBus := studio.NewEventBus()
 	app := httpapi.New(svc, httpapi.Options{
 		SecureCookies:      cfg.SecureCookies(),
 		WebDir:             webDir,
@@ -240,19 +200,10 @@ func runServeWithContext(ctx context.Context, args []string) error {
 		FrameAncestors:     cfg.FrameAncestors,
 		Sandbox:            sbx,
 		Projects:           fileProjects,
+		Events:             eventBus,
 		Migrations:         repo,
 		QueryHistory:       repo,
-		Documents:          repo,
-		Candidates:         repo,
-		TraceEvents:        repo,
 		ProjectsDir:        cfg.ProjectsDir,
-		Nexus:              assistant,
-		NexusLinks:         repo,
-		NexusSecret:        nexusSealingKey,
-		NexusConfigFile:    cfg.NexusConfigFile,
-		NexusClientID:      nexusClientID,
-		NexusClientSecret:  cfg.NexusClientSecret,
-		NexusRedirectURI:   nexusRedirectURI,
 		AdminBootstrapFile: cfg.AdminBootstrapFile,
 	})
 

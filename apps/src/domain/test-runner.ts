@@ -7,16 +7,19 @@ import {
   type ScreenElement,
   type ServerActionElement,
   type ServerLogicElement,
+  type StructureElement,
   type TestActionStub,
   type TestCase,
   type TestDbStub,
   type TestSuiteElement,
+  type VariableElement,
   type Widget,
 } from "./model";
 import { TraceRecorder } from "./profiler";
 import type { Project } from "./project";
 import {
   runFlow,
+  startingValue,
   type EntityActionExecutor,
   type QueryExecutor,
   type RunCapture,
@@ -442,6 +445,33 @@ export async function runTestCase(
 
   const profiler = new TraceRecorder();
   const logs: RunLine[] = [];
+  const feedbacks: string[] = [];
+  const stateMap = new Map<string, unknown>();
+  const structures = project.elements.filter((el): el is StructureElement => el.kind === "structure");
+  const clientVars = project.elements.filter(
+    (el): el is VariableElement => el.kind === "clientVariable" || el.kind === "sessionVariable",
+  );
+  for (const v of clientVars) {
+    stateMap.set(v.id, structuredClone(startingValue(v, structures)));
+  }
+  if (testCase.initialState) {
+    for (const [key, val] of Object.entries(testCase.initialState)) {
+      const dotIdx = key.indexOf(".");
+      const varName = dotIdx >= 0 ? key.slice(0, dotIdx) : key;
+      const targetVar = clientVars.find((v) => v.name === varName);
+      if (!targetVar) continue;
+      if (dotIdx >= 0) {
+        const path = key.slice(dotIdx + 1).split(".").filter(Boolean);
+        const cur = (stateMap.get(targetVar.id) as Record<string, unknown> | undefined) ?? {};
+        stateMap.set(targetVar.id, setNestedValue(structuredClone(cur), path, structuredClone(val)));
+      } else if (val && typeof val === "object" && !Array.isArray(val) && stateMap.get(targetVar.id) && typeof stateMap.get(targetVar.id) === "object" && !Array.isArray(stateMap.get(targetVar.id))) {
+        stateMap.set(targetVar.id, { ...(stateMap.get(targetVar.id) as Record<string, unknown>), ...structuredClone(val as Record<string, unknown>) });
+      } else {
+        stateMap.set(targetVar.id, structuredClone(val));
+      }
+    }
+  }
+
   let capture: RunCapture = {
     ok: false,
     outputs: {},
@@ -452,6 +482,8 @@ export async function runTestCase(
 
   const baseOptions = {
     onLine: (line: RunLine) => logs.push(line),
+    onFeedback: (_kind: string, text: string) => feedbacks.push(text),
+    state: stateMap,
     projects,
     roleIds: testCase.roleId ? [testCase.roleId] : [],
     runEntityAction: effectiveExecutors.runEntityAction,
@@ -507,9 +539,15 @@ export async function runTestCase(
   }
 
   const trace = profiler.finish(testCase.name);
+  const stateSnapshot: Record<string, unknown> = {};
+  for (const v of clientVars) {
+    if (stateMap.has(v.id)) stateSnapshot[v.name] = stateMap.get(v.id);
+  }
   const outcome: TestRunOutcome = {
     ok: capture.ok,
     outputs: capture.outputs,
+    state: stateSnapshot,
+    feedbacks,
     response: capture.response,
     errorMessage: capture.errorMessage,
     executedNodes: capture.executedNodes,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkEmail, fetchMe, setupAdmin, signIn, signOut } from "../../src/adapters/auth-api";
+import { checkEmail, fetchAuthStatus, fetchMe, setupAdmin, signIn, signOut } from "../../src/adapters/auth-api";
 
 function respond(status: number, body?: unknown) {
   return vi.fn().mockResolvedValue({
@@ -12,6 +12,19 @@ function respond(status: number, body?: unknown) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("auth api", () => {
+  it("reads /api/v1/auth/status without caching and defaults to false on error", async () => {
+    const fetchMock = respond(200, { setupRequired: true });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await fetchAuthStatus()).toEqual({ setupRequired: true });
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[0]).toBe("/api/v1/auth/status");
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].cache).toBe("no-store");
+
+    vi.stubGlobal("fetch", respond(500));
+    expect(await fetchAuthStatus()).toEqual({ setupRequired: false });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network")));
+    expect(await fetchAuthStatus()).toEqual({ setupRequired: false });
+  });
+
   it("checks whether initial setup is needed via /api/v1/auth/check-email", async () => {
     const fetchMock = respond(200, { email: "owner@example.com", setupRequired: true });
     vi.stubGlobal("fetch", fetchMock);

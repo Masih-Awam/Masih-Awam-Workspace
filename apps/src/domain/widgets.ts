@@ -67,7 +67,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: { layout: "column" },
     classes: "flex flex-col gap-3",
     legacyClasses: (props) => `min-w-0 flex ${props.layout === "row" ? "flex-row flex-wrap items-start" : "flex-col"}`,
-    styleSupports: ["padding", "margin", "gap", "width", "maxWidth", "layout", "columns", "wrap", "alignItems", "justifyContent", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
+    styleSupports: ["padding", "margin", "gap", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "layout", "columns", "wrap", "alignItems", "justifyContent", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   folder: {
     type: "folder",
@@ -90,7 +90,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: {},
     classes: "grid gap-3 rounded-lg border border-gray-200 p-3",
     legacyClasses: () => "grid",
-    styleSupports: ["padding", "margin", "gap", "width", "maxWidth", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
+    styleSupports: ["padding", "margin", "gap", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   text: {
     type: "text",
@@ -105,7 +105,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: { text: '"Text"', style: "body" },
     classes: "text-base",
     legacyClasses: (props) => TEXT_LOOK[props.style] ?? TEXT_LOOK.body,
-    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign"],
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign"],
   },
   expression: {
     type: "expression",
@@ -120,7 +120,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: { style: "body" },
     classes: "text-base",
     legacyClasses: (props) => TEXT_LOOK[props.style] ?? TEXT_LOOK.body,
-    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign"],
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign"],
   },
   image: {
     type: "image",
@@ -136,7 +136,28 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: {},
     classes: "max-w-full rounded-md",
     legacyClasses: () => "max-h-full max-w-full",
-    styleSupports: ["padding", "margin", "width", "maxWidth", "maxHeight", "borderColor", "borderWidth", "borderStyle", "borderRadius", "objectFit", "aspectRatio"],
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "borderColor", "borderWidth", "borderStyle", "borderRadius", "objectFit", "aspectRatio"],
+  },
+  video: {
+    type: "video",
+    label: "Video",
+    group: "Content",
+    container: false,
+    fields: [
+      { key: "asset", label: "Asset", kind: "asset" },
+      { key: "src", label: "Source", kind: "expression", placeholder: '"https://…" or a variable' },
+      { key: "poster", label: "Poster URL", kind: "expression", placeholder: '"https://…/poster.webp"' },
+      { key: "autoPlay", label: "Autoplay", kind: "choice", options: [{ id: "false", label: "No" }, { id: "true", label: "Yes" }] },
+      { key: "muted", label: "Muted", kind: "choice", options: [{ id: "true", label: "Yes" }, { id: "false", label: "No" }] },
+      { key: "loop", label: "Loop", kind: "choice", options: [{ id: "true", label: "Yes" }, { id: "false", label: "No" }] },
+      { key: "controls", label: "Controls", kind: "choice", options: [{ id: "false", label: "No" }, { id: "true", label: "Yes" }] },
+      { key: "ariaLabel", label: "Aria label", kind: "expression" },
+      VISIBLE,
+    ],
+    defaults: { autoPlay: "true", muted: "true", loop: "true", controls: "false" },
+    classes: "w-full h-full object-cover",
+    legacyClasses: () => "w-full h-full object-cover",
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "borderColor", "borderWidth", "borderStyle", "borderRadius", "objectFit", "aspectRatio"],
   },
   icon: {
     type: "icon",
@@ -152,6 +173,23 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     legacyClasses: () => "size-4 shrink-0",
     styleSupports: ["padding", "margin", "width", "maxWidth", "maxHeight", "color"],
   },
+  svg: {
+    type: "svg",
+    label: "Svg",
+    group: "Content",
+    container: false,
+    fields: [
+      { key: "markup", label: "SVG markup", kind: "expression", placeholder: '<svg viewBox="0 0 24 24">...</svg>' },
+      { key: "ariaLabel", label: "Accessible label", kind: "expression", placeholder: '"Brand mark"' },
+      VISIBLE,
+    ],
+    defaults: {
+      markup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="size-full"><circle cx="12" cy="12" r="9"/></svg>',
+    },
+    classes: "inline-flex size-6 shrink-0 text-foreground",
+    legacyClasses: () => "inline-flex size-6 shrink-0 text-foreground",
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "color"],
+  },
   dialog: {
     type: "dialog",
     label: "Dialog",
@@ -160,13 +198,14 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     fields: [
       { key: "open", label: "Open", kind: "expression", placeholder: "Boolean expression (e.g. ShowModal)" },
       { key: "title", label: "Title", kind: "expression" },
+      { key: "domId", label: "Modal ID", kind: "expression", placeholder: 'e.g. "new-item-modal"' },
       { key: "onClose", label: "On Close", kind: "clientAction" },
       VISIBLE,
     ],
     defaults: { open: "False", title: "" },
     classes: "relative w-full max-w-lg rounded-xl border border-border bg-background p-6 text-foreground shadow-xl",
     legacyClasses: () => "relative w-full max-w-lg rounded-xl border border-border bg-background p-6 shadow-xl",
-    styleSupports: ["padding", "margin", "gap", "width", "maxWidth", "maxHeight", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
+    styleSupports: ["padding", "margin", "gap", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "background", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   button: {
     type: "button",
@@ -177,6 +216,8 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
       { key: "label", label: "Label", kind: "expression" },
       { key: "icon", label: "Icon", kind: "expression", placeholder: 'e.g. "layout-dashboard"' },
       { key: "screenId", label: "Screen", kind: "screen" },
+      { key: "href", label: "Section / URL", kind: "expression", placeholder: 'e.g. "#pricing" or https://...' },
+      { key: "openDialogId", label: "Open Modal ID", kind: "expression", placeholder: 'e.g. "new-item-modal"' },
       { key: "variant", label: "Look", kind: "choice", options: [{ id: "primary", label: "Primary" }, { id: "outline", label: "Outline" }], manualOnly: true },
       { key: "onClick", label: "On Click", kind: "clientAction" },
       { key: "enabled", label: "Enabled", kind: "expression", placeholder: "Always, unless an expression says no" },
@@ -184,20 +225,47 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
       VISIBLE,
     ],
     defaults: { label: '"Button"', variant: "primary" },
-    classes: "inline-flex items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700",
-    legacyClasses: (props) => `inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap ${props.variant === "outline" ? "border border-border bg-background shadow-xs hover:bg-accent" : "bg-primary text-primary-foreground hover:bg-primary/90"}`,
-    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
+    classes: "inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90",
+    legacyClasses: (props) => {
+      const variantMap: Record<string, string> = {
+        default: "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90",
+        primary: "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90",
+        destructive: "bg-destructive text-destructive-foreground shadow-xs hover:bg-destructive/90",
+        outline: "border border-input bg-background text-foreground shadow-xs hover:bg-accent hover:text-accent-foreground",
+        secondary: "bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80",
+        ghost: "text-foreground hover:bg-accent hover:text-accent-foreground",
+        link: "text-primary underline-offset-4 hover:underline",
+      };
+      const sizeMap: Record<string, string> = {
+        default: "h-9 px-4 py-2",
+        sm: "h-8 rounded-md gap-1.5 px-3 text-xs",
+        lg: "h-10 rounded-md px-6",
+        icon: "size-9",
+        "icon-sm": "size-8",
+        "icon-lg": "size-10",
+      };
+      const v = variantMap[props.variant ?? "primary"] ?? variantMap.primary;
+      const s = sizeMap[props.size ?? "default"] ?? sizeMap.default;
+      return `inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 ${v} ${s}`;
+    },
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   link: {
     type: "link",
     label: "Link",
     group: "Input",
     container: false,
-    fields: [{ key: "label", label: "Label", kind: "expression" }, { key: "screenId", label: "Screen", kind: "screen" }, VISIBLE],
+    fields: [
+      { key: "label", label: "Label", kind: "expression" },
+      { key: "screenId", label: "Screen", kind: "screen" },
+      { key: "href", label: "Section / URL", kind: "expression", placeholder: 'e.g. "#features" or https://...' },
+      { key: "openDialogId", label: "Open Modal ID", kind: "expression", placeholder: 'e.g. "forgot-password-modal"' },
+      VISIBLE,
+    ],
     defaults: { label: '"Link"' },
-    classes: "text-sm text-blue-600 underline underline-offset-4 hover:text-blue-700",
-    legacyClasses: () => "text-sm text-primary underline underline-offset-4",
-    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
+    classes: "text-sm font-medium hover:opacity-80 transition-opacity",
+    legacyClasses: () => "text-sm font-medium",
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   input: {
     type: "input",
@@ -220,7 +288,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: { label: '"Label"', inputType: "text", required: "false" },
     classes: "h-9 w-full rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-900 placeholder:text-gray-400",
     legacyClasses: () => "h-8 w-full rounded-md border border-input bg-transparent px-3 text-sm",
-    styleSupports: ["padding", "margin", "width", "maxWidth", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
+    styleSupports: ["padding", "margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius"],
   },
   list: {
     type: "list",
@@ -232,7 +300,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: { emptyText: '"Nothing to show."' },
     classes: "grid gap-2",
     legacyClasses: () => "grid",
-    styleSupports: ["margin", "width", "maxWidth"],
+    styleSupports: ["margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow"],
   },
   if: {
     type: "if",
@@ -243,7 +311,7 @@ export const WIDGET_DEFS: Record<WidgetType, WidgetDef> = {
     defaults: {},
     classes: "",
     legacyClasses: () => "",
-    styleSupports: ["margin", "width", "maxWidth"],
+    styleSupports: ["margin", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow"],
   },
   blockInstance: {
     type: "blockInstance",
@@ -331,7 +399,7 @@ export function propsOf(widget: Widget, elements: readonly ModelElement[]): Reco
 }
 
 /** The settings of a widget that a UI Component can start with: the plain ones, not an expression or an action. */
-export const componentFields = (type: WidgetType): WidgetField[] => WIDGET_DEFS[type].fields.filter((field) => (isExpressionTextKey(field.key, type) || field.kind === "choice") && !field.manualOnly);
+export const componentFields = (type: WidgetType): WidgetField[] => (WIDGET_DEFS[type] ?? WIDGET_DEFS.container).fields.filter((field) => (isExpressionTextKey(field.key, type) || field.kind === "choice") && !field.manualOnly);
 
 /** A new use of a component, at an exact place. It sets nothing itself, so it is the component until it is changed. */
 export function addComponentAt<T extends UiElement>(owner: T, component: UiComponentElement, parentId: string | null, index: number): { owner: T; widget: Widget } {
@@ -544,13 +612,16 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
     const shadcnSlug = resolvedComponent?.shadcn;
     const widget: Widget = { ...used, props: propsOf(used, elements) };
     if (used.componentId && !resolvedComponent) report(used, "component", "is a use of a UI Component that is gone.");
-    const def = WIDGET_DEFS[widget.type];
+    const def = WIDGET_DEFS[widget.type] ?? WIDGET_DEFS.container;
     const validatedKeys = new Set<string>();
     for (const field of def.fields) {
       const value = String(widget.props[field.key] ?? "").trim();
       if (field.kind === "expression" && value) {
         validatedKeys.add(field.key);
-        const bad = expressionProblem(value);
+        const bareUrl = (widget.type === "image" || widget.type === "video") && (field.key === "src" || field.key === "poster") && /^(https?:\/\/|data:|\/|assets\/)/i.test(value);
+        const bareHref = field.key === "href" && /^(#|https?:\/\/|mailto:|tel:|\/)/i.test(value);
+        const bareDialogId = (field.key === "openDialogId" || field.key === "closeDialogId") && /^[a-zA-Z0-9_-]+$/.test(value);
+        const bad = bareUrl || bareHref || bareDialogId ? null : expressionProblem(value);
         if (bad) report(widget, field.key, `${field.label} does not read right. ${bad}`);
       }
     }
@@ -577,7 +648,7 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
         break;
       case "link":
         if (widget.children.length === 0) need("label", "a label");
-        if (!widget.props.href?.trim().startsWith("#") && !screens.has(widget.props.screenId ?? "")) report(widget, "screenId", "needs a screen to go to.");
+        if (!widget.props.href?.trim().startsWith("#") && !widget.props.openDialogId?.trim() && !screens.has(widget.props.screenId ?? "")) report(widget, "screenId", "needs a screen to go to.");
         break;
       case "input":
         if (!shadcnSlug) need("variable", "a variable to put what is typed in");
@@ -591,7 +662,8 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
       case "expression":
         need("value", "a value");
         break;
-      case "image": {
+      case "image":
+      case "video": {
         const assetId = String(widget.props.asset ?? "").trim();
         const hasAsset = assetId !== "" && elements.some((e) => e.kind === "asset" && e.id === assetId);
         if (assetId !== "" && !hasAsset) {

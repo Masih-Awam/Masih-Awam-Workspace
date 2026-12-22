@@ -7,20 +7,31 @@ export type LayoutPatternIcon =
   | "cols3"
   | "cols4"
   | "appShell"
+  | "sidebar"
+  | "topbar"
+  | "userProfile"
   | "loginScreen"
   | "signupScreen"
+  | "resetPasswordScreen"
   | "pageHeader"
   | "statCards"
   | "dataTableCard"
   | "activityFeed"
+  | "notificationCenter"
   | "settingsCard"
   | "emptyState"
   | "siteHeader"
   | "heroSection"
+  | "logoCloud"
   | "featureGrid"
   | "pricingSection"
   | "ctaBanner"
   | "siteFooter";
+
+export interface PatternBuildContext {
+  defaultScreenId?: string;
+  screens?: readonly { id: string; name: string }[];
+}
 
 export interface LayoutPatternSpec {
   id: string;
@@ -28,7 +39,71 @@ export interface LayoutPatternSpec {
   description: string;
   group: "patterns" | "blocks";
   icon: LayoutPatternIcon;
-  build: (takenNames: readonly string[], defaultScreenId?: string) => Widget;
+  build: (takenNames: readonly string[], ctx?: PatternBuildContext) => Widget;
+}
+
+export function matchScreenId(
+  ctx: PatternBuildContext | undefined,
+  keywords: readonly string[],
+  fallbackToDefault = true,
+): string | undefined {
+  const screens = ctx?.screens ?? [];
+  for (const kw of keywords) {
+    const q = kw.toLowerCase();
+    const found = screens.find((s) => s.name.toLowerCase().includes(q));
+    if (found) return found.id;
+  }
+  return fallbackToDefault ? ctx?.defaultScreenId : undefined;
+}
+
+export function makeModalDialog(
+  baseName: string,
+  domId: string,
+  title: string,
+  taken: string[],
+  fields: readonly { baseName: string; label: string; placeholder: string; inputType?: string }[],
+  submitLabel: string,
+  feedbackMessage: string,
+): Widget {
+  const fieldNodes = fields.map((f) =>
+    makeNode("container", `${f.baseName}Field`, taken, { layout: "column" }, "flex flex-col gap-1.5", [
+      makeNode("text", `${f.baseName}Label`, taken, { text: f.label, style: "body" }, "text-xs font-medium text-foreground"),
+      makeNode(
+        "input",
+        `${f.baseName}Input`,
+        taken,
+        { inputType: f.inputType ?? "text", placeholder: f.placeholder, ariaLabel: f.label, variable: `${baseName}Draft.${f.baseName}` },
+        INPUT_CLS,
+      ),
+    ]),
+  );
+  const footer = makeNode("container", `${baseName}Footer`, taken, { layout: "row" }, "flex items-center justify-end gap-2 border-t border-border bg-muted/30 px-5 py-3.5", [
+    makeNode(
+      "button",
+      `${baseName}CancelBtn`,
+      taken,
+      { label: "Cancel", variant: "outline", closeDialogId: domId },
+      "inline-flex h-9 cursor-pointer items-center justify-center rounded-md border border-input bg-background px-4 text-xs font-medium text-foreground shadow-xs hover:bg-accent",
+    ),
+    makeNode(
+      "button",
+      `${baseName}SubmitBtn`,
+      taken,
+      { label: submitLabel, variant: "default", closeDialogId: domId, feedbackMessage },
+      "inline-flex h-9 cursor-pointer items-center justify-center rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground shadow-xs hover:bg-primary/90",
+    ),
+  ]);
+  return makeNode(
+    "dialog",
+    baseName,
+    taken,
+    { open: "False", title, domId, patternId: "modal-dialog" },
+    "relative w-full max-w-md overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xl",
+    [
+      makeNode("container", `${baseName}Content`, taken, { layout: "column" }, "flex flex-col gap-4 px-5 py-4", fieldNodes),
+      footer,
+    ],
+  );
 }
 
 export const DEFAULT_BRAND_LOGO_SRC =

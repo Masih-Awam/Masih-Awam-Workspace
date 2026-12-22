@@ -76,8 +76,10 @@ export function ModelApp({ model, pages }: { model: Model; pages?: Page[] }) {
       THREE?: unknown;
       gsap?: { registerPlugin?: (...plugins: unknown[]) => void; context?: (fn: () => void, scope?: Element) => { revert: () => void } };
       ScrollTrigger?: { defaults?: (vars: Record<string, unknown>) => void; refresh?: () => void };
+      Flip?: unknown;
+      SplitText?: unknown;
       /** Three.js and its add-ons, loaded as modules by `motion-libs.js`; empty when they could not be loaded. */
-      __motionLibs?: Promise<{ THREE?: unknown; GLTFLoader?: unknown; OrbitControls?: unknown }>;
+      __motionLibs?: Promise<{ THREE?: unknown; GLTFLoader?: unknown; DRACOLoader?: unknown; OrbitControls?: unknown; RoomEnvironment?: unknown; RoundedBoxGeometry?: unknown }>;
     };
     let cancelled = false;
     let cleanup: unknown;
@@ -86,8 +88,9 @@ export function ModelApp({ model, pages }: { model: Model; pages?: Page[] }) {
     void (async () => {
       const three = (await win.__motionLibs) ?? {};
       if (cancelled) return;
-      if (win.gsap && win.ScrollTrigger && typeof win.gsap.registerPlugin === "function") {
-        win.gsap.registerPlugin(win.ScrollTrigger);
+      if (win.gsap && typeof win.gsap.registerPlugin === "function") {
+        const plugins = [win.ScrollTrigger, win.Flip, win.SplitText].filter(Boolean);
+        if (plugins.length > 0) win.gsap.registerPlugin(...plugins);
       }
       const scroller = root.querySelector('[data-slot="scroll-area-viewport"]') ?? undefined;
       if (scroller && typeof win.ScrollTrigger?.defaults === "function") {
@@ -96,15 +99,51 @@ export function ModelApp({ model, pages }: { model: Model; pages?: Page[] }) {
       try {
         const run = new Function("root", "libs", script) as (
           root: HTMLElement,
-          libs: { THREE: unknown; gsap: unknown; ScrollTrigger: unknown; GLTFLoader: unknown; OrbitControls: unknown; scroller?: Element },
+          libs: {
+            THREE: unknown;
+            gsap: unknown;
+            ScrollTrigger: unknown;
+            Flip: unknown;
+            SplitText: unknown;
+            GLTFLoader: unknown;
+            DRACOLoader: unknown;
+            OrbitControls: unknown;
+            RoomEnvironment: unknown;
+            RoundedBoxGeometry: unknown;
+            reducedMotion?: boolean;
+            loadAsset?: (nameOrUrl: string) => string;
+            scroller?: Element;
+          },
         ) => unknown;
+        const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+        const loadAsset = (nameOrUrl: string): string => {
+          const key = String(nameOrUrl || "").trim();
+          if (!key) return "";
+          const found = (model.assets ?? []).find(
+            (a) =>
+              a.id === key ||
+              a.name === key ||
+              a.url === key ||
+              a.url.endsWith(`/${key}`) ||
+              key.includes(`/${a.id}.`),
+          );
+          if (found?.url) return found.url;
+          return key;
+        };
         const exec = () => {
           cleanup = run(root, {
             THREE: three.THREE ?? win.THREE,
             gsap: win.gsap,
             ScrollTrigger: win.ScrollTrigger,
+            Flip: win.Flip,
+            SplitText: win.SplitText,
             GLTFLoader: three.GLTFLoader,
+            DRACOLoader: three.DRACOLoader,
             OrbitControls: three.OrbitControls,
+            RoomEnvironment: three.RoomEnvironment,
+            RoundedBoxGeometry: three.RoundedBoxGeometry,
+            reducedMotion,
+            loadAsset,
             scroller,
           });
         };
@@ -132,6 +171,43 @@ export function ModelApp({ model, pages }: { model: Model; pages?: Page[] }) {
       ctx?.revert();
     };
   }, [model.motionScript, route, screen?.id]);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const nodes = Array.from(root.querySelectorAll<HTMLElement>("[data-motion]"));
+    if (nodes.length === 0) return;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    if (reduced || typeof IntersectionObserver !== "function") {
+      for (const el of nodes) el.dataset.motionState = "visible";
+      return;
+    }
+    const vh = window.innerHeight || 900;
+    const pending: HTMLElement[] = [];
+    for (const el of nodes) {
+      if (el.getBoundingClientRect().top < vh * 1.05) {
+        el.dataset.motionState = "visible";
+      } else {
+        el.dataset.motionState = "pending";
+        pending.push(el);
+      }
+    }
+    if (pending.length === 0) return;
+    const scroller = root.querySelector<HTMLElement>("[data-slot=\"scroll-area-viewport\"]");
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            (entry.target as HTMLElement).dataset.motionState = "visible";
+            observer.unobserve(entry.target);
+          }
+        }
+      },
+      { root: scroller ?? null, threshold: 0.08, rootMargin: "0px 0px -40px 0px" },
+    );
+    for (const el of pending) observer.observe(el);
+    return () => observer.disconnect();
+  }, [route, screen?.id]);
 
   return (
     <RuntimeProvider value={runtime}>
@@ -169,7 +245,7 @@ export function ModelApp({ model, pages }: { model: Model; pages?: Page[] }) {
       {notice ? (
         <output
           className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-lg px-4 py-3 text-sm shadow-lg ${
-            notice.kind === "error" ? "bg-red-600 text-white" : notice.kind === "warning" ? "bg-amber-500 text-black" : "bg-zinc-900 text-white"
+            notice.kind === "error" ? "bg-destructive text-destructive-foreground" : notice.kind === "warning" ? "bg-warning text-foreground" : "bg-foreground text-background"
           }`}
         >
           {notice.text}

@@ -1,8 +1,9 @@
 import { Fragment, useState } from "react";
-import { ChevronRight, Folder as FolderIcon, FolderOpen, PanelRightClose, Plus } from "lucide-react";
+import { ChevronRight, Folder as FolderIcon, FolderOpen, PanelRightClose, Plus, Search, X } from "lucide-react";
 import { InlineNameInput } from "@/components/inline-name-input";
 import { NoticeDialog } from "@/components/notice-dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -29,7 +30,6 @@ import {
 } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { supportsSchemas } from "@/domain/database";
-import { canImportService } from "@/domain/service-imports";
 import { canImport, importersOfTable } from "@/domain/sharing";
 import { foldersFor, tabsFor, TAB_LABELS, type FolderDef, type StudioTab } from "@/domain/tree";
 import type { Issue } from "@/domain/validate";
@@ -51,10 +51,12 @@ function Folder({
   project,
   folder,
   errorIds,
+  query = "",
 }: {
   project: Project;
   folder: FolderDef;
   errorIds: ReadonlySet<string>;
+  query?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -81,12 +83,38 @@ function Folder({
   // Actions whose parameters are shown under them.
   const [shownParameters, setShownParameters] = useState<ReadonlySet<string>>(new Set());
   const userFolders = project.folders ?? [];
+  const hasQuery = query.length > 0;
   // Logic and Repository each list their own structures, though both are structures.
-  const allItems = project.elements.filter(
+  const rawItems = project.elements.filter(
     (element) => element.kind === folder.kind && (!folder.layer || (element.kind === "structure" && element.layer === folder.layer)) && !(element.kind === "clientAction" && element.ownerId),
   );
+  const allItems = hasQuery
+    ? rawItems.filter(
+        (element) =>
+          (folder.list ? folder.label : element.name).toLowerCase().includes(query) ||
+          (folder.list && element.name.toLowerCase().includes(query)),
+      )
+    : rawItems;
   // A list folder (variables) has one entry that opens the editor listing them all.
   const items = folder.list ? allItems.slice(0, 1) : allItems;
+
+  const folderMatches = (folderId: string): boolean => {
+    const target = userFolders.find((f) => f.id === folderId);
+    if (target && target.name.toLowerCase().includes(query)) return true;
+    if (folder.nested && items.some((el) => folderOfElement(userFolders, el, folder.id) === folderId)) {
+      return true;
+    }
+    return childFolders(userFolders, folder.id, folderId).some((child) => folderMatches(child.id));
+  };
+
+  const hasMatchingFolder =
+    hasQuery && folder.nested === true && childFolders(userFolders, folder.id, undefined).some((uf) => folderMatches(uf.id));
+
+  if (hasQuery && items.length === 0 && !hasMatchingFolder) {
+    return null;
+  }
+
+  const isExpanded = hasQuery || expanded;
 
   // The same choices serve the + button and the folder's right-click menu.
   const addChoices = folder.fixed ? [] : [
@@ -142,12 +170,12 @@ function Folder({
     const row = (
       <>
               {renamingId === element.id ? (
-                <div className="flex items-center gap-1.5 px-2 py-0.5">
+                <div className="flex items-center gap-2 px-2 py-1">
                   <ElementIcon element={element} className="size-3.5 shrink-0 text-muted-foreground" />
                   <InlineNameInput
                     value={element.name}
                     label={`Rename ${element.name}`}
-                    className="h-6 px-1.5 text-sm"
+                    className="h-7 px-2 text-xs"
                     onCommit={(name) => {
                       renameElement(project.id, element.id, name);
                       setRenamingId(null);
@@ -174,17 +202,17 @@ function Folder({
                       if (event.key === "F2" && !folder.fixed) setRenamingId(element.id);
                     }}
                     className={cn(
-                      "flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
-                      selectedId === element.id && "bg-accent",
+                      "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+                      selectedId === element.id && "bg-accent font-medium text-foreground",
                     )}
                   >
                     <ElementIcon element={element} className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 break-words">{folder.list ? folder.label : element.name || "(unnamed)"}</span>
+                    <span className="min-w-0 flex-1 truncate">{folder.list ? folder.label : element.name || "(unnamed)"}</span>
                     {errorIds.has(element.id) && (
                       <span
                         role="img"
                         aria-label="Has errors"
-                        className="ml-auto size-2 shrink-0 rounded-full bg-destructive"
+                        className="ml-auto size-1.5 shrink-0 rounded-full bg-destructive"
                       />
                     )}
                   </button>
@@ -247,11 +275,11 @@ function Folder({
       });
     return (
       <li key={element.id}>
-        <div className="flex items-start">
+        <div className="flex items-center gap-0.5">
           <Button
             variant="ghost"
             size="icon-xs"
-            className="mt-0.5"
+            className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
             aria-label={`${shown ? "Hide" : "Show"} parameters of ${element.name}`}
             aria-expanded={shown}
             onClick={toggle}
@@ -267,8 +295,9 @@ function Folder({
     );
   };
 
-  const renderFolder = (userFolder: ProjectFolder, depth: number) => {
-    const open = expandedFolders.has(userFolder.id);
+  const renderFolder = (userFolder: ProjectFolder, depth: number): React.ReactNode => {
+    if (hasQuery && !folderMatches(userFolder.id)) return null;
+    const open = hasQuery || expandedFolders.has(userFolder.id);
     const toggle = () =>
       setExpandedFolders((current) => {
         const next = new Set(current);
@@ -280,12 +309,12 @@ function Folder({
     return (
       <li key={userFolder.id} {...dropOn(userFolder.id)} className={cn("rounded", dropTarget === userFolder.id && "bg-accent ring-1 ring-primary")}>
         {renamingId === userFolder.id ? (
-          <div className="flex items-center gap-1.5 px-2 py-0.5">
+          <div className="flex items-center gap-2 px-2 py-1">
             <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
             <InlineNameInput
               value={userFolder.name}
               label={`Rename folder ${userFolder.name}`}
-              className="h-6 px-1.5 text-sm"
+              className="h-7 px-2 text-xs"
               onCommit={(name) => {
                 renameFolder(project.id, userFolder.id, name);
                 setRenamingId(null);
@@ -301,11 +330,11 @@ function Folder({
                 aria-expanded={open}
                 onClick={toggle}
                 onKeyDown={(event) => event.key === "F2" && setRenamingId(userFolder.id)}
-                className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
                 {open ? <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" /> : <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />}
-                <span className="min-w-0 break-words">{userFolder.name}</span>
+                <span className="min-w-0 flex-1 truncate">{userFolder.name}</span>
               </button>
             </ContextMenuTrigger>
             <ContextMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>
@@ -324,11 +353,11 @@ function Folder({
           </ContextMenu>
         )}
         {open && (
-          <ul className="ml-3 border-l pl-1">
+          <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
             {renderLevel(userFolder.id, depth + 1)}
             {items.every((element) => folderOfElement(userFolders, element, folder.id) !== userFolder.id) &&
               childFolders(userFolders, folder.id, userFolder.id).length === 0 && (
-                <li className="px-2 py-1 text-xs text-muted-foreground">Empty folder.</li>
+                <li className="px-2 py-1.5 text-[11px] text-muted-foreground">Empty folder.</li>
               )}
           </ul>
         )}
@@ -348,17 +377,17 @@ function Folder({
 
   return (
     <li {...dropOn(undefined)} className={cn("rounded", dropTarget === "top" && "bg-accent/60 ring-1 ring-primary")}>
-      <div className="flex items-center">
+      <div className="flex items-center gap-1">
         <ContextMenu>
           <ContextMenuTrigger asChild>
             <button
               type="button"
-              aria-expanded={expanded}
+              aria-expanded={isExpanded}
               onClick={() => setExpanded(!expanded)}
-              className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+              className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
             >
-              <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")} />
-              <span className="min-w-0 break-words">{folder.label}</span>
+              <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", isExpanded && "rotate-90")} />
+              <span className="min-w-0 truncate">{folder.label}</span>
             </button>
           </ContextMenuTrigger>
           <ContextMenuContent>
@@ -379,14 +408,15 @@ function Folder({
             size="icon-xs"
             aria-label={choices[0].label}
             onClick={() => add(undefined)}
+            className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
           >
-            <Plus className="size-4" />
+            <Plus className="size-3.5" />
           </Button>
         ) : (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-xs" aria-label={`Add to ${folder.label}`}>
-                <Plus className="size-4" />
+              <Button variant="ghost" size="icon-xs" aria-label={`Add to ${folder.label}`} className="size-6 shrink-0 text-muted-foreground hover:text-foreground">
+                <Plus className="size-3.5" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
@@ -400,10 +430,10 @@ function Folder({
         )}
       </div>
 
-      {expanded && (
-        <ul className="ml-3 border-l pl-1">
+      {isExpanded && (
+        <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
           {items.length === 0 && childFolders(userFolders, folder.id).length === 0 && !folder.fixed && (
-            <li className="px-2 py-1 text-xs text-muted-foreground">
+            <li className="px-2 py-1.5 text-[11px] text-muted-foreground">
               Use + to add one.
             </li>
           )}
@@ -423,20 +453,21 @@ function Folder({
 }
 
 /** A collapsible heading that holds several folders, such as the three kinds of variables. */
-function FolderGroup({ label, children }: { label: string; children: React.ReactNode }) {
+function FolderGroup({ label, forceExpanded = false, children }: { label: string; forceExpanded?: boolean; children: React.ReactNode }) {
   const [expanded, setExpanded] = useState(false);
+  const isExpanded = forceExpanded || expanded;
   return (
     <li>
       <button
         type="button"
-        aria-expanded={expanded}
+        aria-expanded={isExpanded}
         onClick={() => setExpanded(!expanded)}
-        className="flex w-full items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+        className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
       >
-        <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")} />
+        <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", isExpanded && "rotate-90")} />
         {label}
       </button>
-      {expanded && <ul className="ml-3 border-l pl-1">{children}</ul>}
+      {isExpanded && <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">{children}</ul>}
     </li>
   );
 }
@@ -469,49 +500,79 @@ export function ElementTreeTabs({ project, onCollapse }: { project: Project; onC
 /** The folders and elements of the main tab that is open. */
 export function ElementTreeList({ project, issues }: { project: Project; issues: readonly Issue[] }) {
   const tab = useStudioStore((state) => state.tab) as StudioTab;
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
   const hasOwnDatabase = Boolean(project.database);
   const folders = foldersFor(tab, project.kind, hasOwnDatabase);
   const errorIds = new Set(
     issues.filter((issue) => issue.severity === "error").map((issue) => issue.elementId),
   );
   return (
-    <ScrollArea className="min-h-0 flex-1">
-      <ul className="px-2 pb-2">
-        {tab === "data" && !hasOwnDatabase && canImport("database", project.kind) && (
-          <ImportedTablesFolder project={project} />
-        )}
-        {folders.map((folder) => {
-          if (folder.group) {
-            // The folders of a group are drawn together, where the first of them appears.
-            if (folders.find((entry) => entry.group === folder.group) !== folder) return null;
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="border-b border-border px-3 py-2.5">
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
+          <Input
+            aria-label="Filter items by name"
+            placeholder="Filter by name..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setSearch("");
+            }}
+            className="h-8 bg-secondary/60 pr-7 pl-8 text-xs"
+          />
+          {search.length > 0 && (
+            <button
+              type="button"
+              aria-label="Clear filter"
+              onClick={() => setSearch("")}
+              className="absolute top-1.5 right-1.5 grid size-5 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-3" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <ScrollArea className="min-h-0 flex-1">
+        <ul className="grid gap-1 px-3 py-3">
+          {tab === "data" && !hasOwnDatabase && canImport("database", project.kind) && (
+            <ImportedTablesFolder project={project} />
+          )}
+          {folders.map((folder) => {
+            if (folder.group) {
+              // The folders of a group are drawn together, where the first of them appears.
+              if (folders.find((entry) => entry.group === folder.group) !== folder) return null;
+              return (
+                <FolderGroup key={folder.group} label={folder.group} forceExpanded={query.length > 0}>
+                  {folders
+                    .filter((entry) => entry.group === folder.group)
+                    .map((entry) => (
+                      <Folder key={entry.id} project={project} folder={entry} errorIds={errorIds} query={query} />
+                    ))}
+                </FolderGroup>
+              );
+            }
             return (
-              <FolderGroup key={folder.group} label={folder.group}>
-                {folders
-                  .filter((entry) => entry.group === folder.group)
-                  .map((entry) => (
-                    <Folder key={entry.id} project={project} folder={entry} errorIds={errorIds} />
-                  ))}
-              </FolderGroup>
+              <Fragment key={folder.id}>
+                {folder.id === "entities" && supportsSchemas(project) ? (
+                  <DatabaseSchemasTree project={project} errorIds={errorIds} />
+                ) : folder.id === "diagrams" && supportsSchemas(project) ? (
+                  <SchemaDiagramsFolder project={project} />
+                ) : (
+                  <Folder project={project} folder={folder} errorIds={errorIds} query={query} />
+                )}
+                {folder.id === "entities" && canImport("database", project.kind) && (
+                  <ImportedTablesFolder project={project} />
+                )}
+                {folder.id === "client-actions" && (project.kind === "frontend" || project.kind === "fullstack") && <ImportedServicesFolder project={project} />}
+              </Fragment>
             );
-          }
-          return (
-            <Fragment key={folder.id}>
-              {folder.id === "entities" && supportsSchemas(project) ? (
-                <DatabaseSchemasTree project={project} errorIds={errorIds} />
-              ) : folder.id === "diagrams" && supportsSchemas(project) ? (
-                <SchemaDiagramsFolder project={project} />
-              ) : (
-                <Folder project={project} folder={folder} errorIds={errorIds} />
-              )}
-              {folder.id === "entities" && canImport("database", project.kind) && (
-                <ImportedTablesFolder project={project} />
-              )}
-              {folder.id === "client-actions" && canImportService("backend", project.kind) && <ImportedServicesFolder project={project} />}
-            </Fragment>
-          );
-        })}
-      </ul>
-    </ScrollArea>
+          })}
+        </ul>
+      </ScrollArea>
+    </div>
   );
 }
 

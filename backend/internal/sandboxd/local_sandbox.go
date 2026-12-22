@@ -222,14 +222,14 @@ func (l *LocalSandbox) VerifyToolchain(ctx context.Context, stack string, files 
 	if l == nil || l.daemon == nil || l.daemon.toolchains == nil {
 		return toolchain.VerifyResult{}, sandbox.ErrUnknownToolchain
 	}
-	if stack != "nodejs" && stack != "react" {
+	if stack != "nodejs" && stack != "react" && stack != "nextjs" {
 		return toolchain.VerifyResult{}, sandbox.ErrUnknownToolchain
 	}
 	toolchainDir, err := l.daemon.toolchains.RuntimeDir(stack)
 	if err != nil {
 		return toolchain.VerifyResult{}, mapLocalError(err)
 	}
-	if stack == "react" {
+	if stack == "react" || stack == "nextjs" {
 		if ensureErr := l.daemon.toolchains.EnsureFrontendPackages(ctx); ensureErr != nil {
 			return toolchain.VerifyResult{}, fmt.Errorf("%w: %s", sandbox.ErrBadRequest, ensureErr.Error())
 		}
@@ -247,18 +247,32 @@ func (l *LocalSandbox) VerifyToolchain(ctx context.Context, stack string, files 
 	return res, nil
 }
 
+func (l *LocalSandbox) AuditToolchain(ctx context.Context, stack string, packageJSON string) (toolchain.DependencyAuditReport, error) {
+	if l == nil || l.daemon == nil || l.daemon.toolchains == nil {
+		return toolchain.DependencyAuditReport{}, sandbox.ErrUnknownToolchain
+	}
+	if stack != "nodejs" && stack != "react" && stack != "nextjs" {
+		return toolchain.DependencyAuditReport{}, sandbox.ErrUnknownToolchain
+	}
+	toolchainDir, err := l.daemon.toolchains.RuntimeDir(stack)
+	if err != nil {
+		return toolchain.DependencyAuditReport{}, mapLocalError(err)
+	}
+	return AuditNodeJS(ctx, toolchainDir, packageJSON), nil
+}
+
 func (l *LocalSandbox) RunToolchainTests(ctx context.Context, stack string, files []toolchain.File, nameRegex string) (toolchain.TestRunResult, error) {
 	if l == nil || l.daemon == nil || l.daemon.toolchains == nil {
 		return toolchain.TestRunResult{}, sandbox.ErrUnknownToolchain
 	}
-	if stack != "nodejs" && stack != "react" {
+	if stack != "nodejs" && stack != "react" && stack != "nextjs" {
 		return toolchain.TestRunResult{}, sandbox.ErrUnknownToolchain
 	}
 	toolchainDir, err := l.daemon.toolchains.RuntimeDir(stack)
 	if err != nil {
 		return toolchain.TestRunResult{}, mapLocalError(err)
 	}
-	if stack == "react" {
+	if stack == "react" || stack == "nextjs" {
 		if ensureErr := l.daemon.toolchains.EnsureFrontendPackages(ctx); ensureErr != nil {
 			return toolchain.TestRunResult{}, fmt.Errorf("%w: %s", sandbox.ErrBadRequest, ensureErr.Error())
 		}

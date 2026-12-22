@@ -64,6 +64,7 @@ interface ProjectsState {
   deleteSchema: (projectId: string, name: string) => string[];
   syncSchemas: (projectId: string, discovered: readonly string[]) => void;
   setEntitySchema: (projectId: string, elementId: string, schema: string) => void;
+  editProject: (projectId: string, next: (project: Project) => Project) => void;
   replaceProject: (project: Project) => void;
   /** Returns null when the folder would sit more than two levels deep. */
   addFolder: (projectId: string, scope: string, parentId?: string) => ProjectFolder | null;
@@ -420,6 +421,8 @@ export const useProjectsStore = create<ProjectsState>()(
             elements: p.elements.map((e) => (e.id === elementId && e.kind === "entity" ? { ...e, schema } : e)),
           })),
         ),
+      editProject: (projectId, next) =>
+        set((state) => edit(state, projectId, next)),
       replaceProject: (project) =>
         set((state) => ({
           projects: state.projects.map((p) => (p.id === project.id ? project : p)),

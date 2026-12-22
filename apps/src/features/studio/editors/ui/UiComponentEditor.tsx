@@ -1,10 +1,13 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { Moon, RotateCcw, Sun } from "lucide-react";
 import { SearchableSelect } from "@/components/searchable-select";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { BlockStyle, ScreenElement, UiComponentElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
+import { shadcnFieldsFor } from "@/domain/shadcn-props";
 import { WIDGET_DEFS, codeClasses, componentFields, walkWidgets } from "@/domain/widgets";
 import { buildShadcnChildren } from "@/domain/shadcn-templates";
 import { newScreen } from "@/domain/ui";
@@ -25,6 +28,7 @@ const CENTERED: BlockStyle = {
   layout: { desktop: "row" },
   alignItems: { desktop: "center" },
   justifyContent: { desktop: "center" },
+  minHeight: { desktop: "100%" },
   padding: { desktop: { top: "32px", right: "32px", bottom: "32px", left: "32px" } },
 };
 
@@ -50,6 +54,22 @@ export function UiComponentEditor({ project, element }: { project: Project; elem
   const update = (change: (current: UiComponentElement) => UiComponentElement) => updateElement<UiComponentElement>(project.id, element.id, change);
   useWidgetTailwind(codeClasses(project, tailwindTheme));
 
+  const [previewColorMode, setPreviewColorMode] = useState<"light" | "dark">("light");
+  const [overrideState, setOverrideState] = useState<{ elementId: string; values: Record<string, string> }>({
+    elementId: element.id,
+    values: {},
+  });
+  const previewOverrides = useMemo(
+    () => (overrideState.elementId === element.id ? overrideState.values : {}),
+    [overrideState, element.id],
+  );
+
+  const previewFields = useMemo(
+    () => shadcnFieldsFor(element.shadcn).filter((field) => field.kind === "choice" && (field.options?.length ?? 0) > 0),
+    [element.shadcn],
+  );
+  const hasOverrides = Object.keys(previewOverrides).length > 0;
+
   const def = WIDGET_DEFS[element.widget];
   // The component drawn on a page of its own, as a use of itself, so what is shown is what a screen would show.
   const stage = useMemo<ScreenElement>(
@@ -61,7 +81,7 @@ export function UiComponentEditor({ project, element }: { project: Project; elem
           id: "use",
           type: element.widget,
           name: element.name,
-          props: {},
+          props: previewOverrides,
           children: def.container
             ? element.shadcn
               ? buildShadcnChildren(element.shadcn, [element.name])
@@ -71,7 +91,7 @@ export function UiComponentEditor({ project, element }: { project: Project; elem
         },
       ],
     }),
-    [element.id, element.name, element.shadcn, element.widget, def.container],
+    [element.id, element.name, element.shadcn, element.widget, def.container, previewOverrides],
   );
   const uses = project.elements.reduce(
     (count, entry) => (entry.kind === "screen" || entry.kind === "block" ? count + walkWidgets(entry.widgets).filter(({ widget }) => widget.componentId === element.id).length : count),
@@ -93,30 +113,97 @@ export function UiComponentEditor({ project, element }: { project: Project; elem
         </header>
 
         <Tabs defaultValue="preview" className="gap-0 overflow-hidden rounded-lg border">
-          <div className="border-b px-2">
+          <div className="flex items-center justify-between border-b bg-muted/30 px-3">
             <TabsList variant="line" className="h-10">
               <TabsTrigger value="preview">Preview</TabsTrigger>
               <TabsTrigger value="code">Code</TabsTrigger>
             </TabsList>
+            <div className="flex items-center gap-2">
+              <div role="group" aria-label="Preview color mode" className="inline-flex items-center gap-0.5 rounded-md border border-border bg-background p-0.5">
+                <Button
+                  type="button"
+                  variant={previewColorMode === "light" ? "secondary" : "ghost"}
+                  size="icon-xs"
+                  aria-label="Light preview"
+                  aria-pressed={previewColorMode === "light"}
+                  onClick={() => setPreviewColorMode("light")}
+                  className="size-6"
+                >
+                  <Sun className="size-3.5" aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  variant={previewColorMode === "dark" ? "secondary" : "ghost"}
+                  size="icon-xs"
+                  aria-label="Dark preview"
+                  aria-pressed={previewColorMode === "dark"}
+                  onClick={() => setPreviewColorMode("dark")}
+                  className="size-6"
+                >
+                  <Moon className="size-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+              <span className="font-mono text-[11px] text-muted-foreground">{element.shadcn ?? def.label}</span>
+            </div>
           </div>
-          <TabsContent value="preview" className="flex h-96 flex-col">
-            <WidgetPreview
-              project={project}
-              owner={stage}
-              mode="preview"
-              viewport="desktop"
-              onSelectRoot={nothing}
-              onSelectParent={nothing}
-              onDuplicate={nothing}
-              onRemove={nothing}
-              onNudge={nothing}
-              editingTextId={null}
-              onStartEditingText={nothing}
-              onChangeText={nothing}
-              onFinishEditingText={nothing}
-              onInsertAt={nothing}
-              onPlace={nothing}
-            />
+          <TabsContent value="preview" className="flex min-h-72 w-full flex-col overflow-hidden">
+            {previewFields.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 border-b bg-muted/20 px-3 py-2" data-testid="preview-state-switcher">
+                {previewFields.map((field) => {
+                  const currentVal = previewOverrides[field.key] ?? element.props[field.key] ?? field.options?.[0]?.id ?? "";
+                  return (
+                    <label key={field.key} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <span>{field.label}</span>
+                      <select
+                        aria-label={`Preview ${field.label}`}
+                        value={currentVal}
+                        onChange={(event) => {
+                          const next = event.target.value;
+                          setOverrideState((prev) => ({
+                            elementId: element.id,
+                            values: { ...(prev.elementId === element.id ? prev.values : {}), [field.key]: next },
+                          }));
+                        }}
+                        className="h-7 rounded-md border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {(field.options ?? []).map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                })}
+                {hasOverrides && (
+                  <Button type="button" variant="ghost" size="sm" className="ml-auto h-7 gap-1 px-2 text-xs" onClick={() => setOverrideState({ elementId: element.id, values: {} })}>
+                    <RotateCcw className="size-3" />
+                    Reset
+                  </Button>
+                )}
+              </div>
+            )}
+            <div className="flex h-72 w-full flex-col overflow-hidden">
+              <WidgetPreview
+                project={project}
+                owner={stage}
+                mode="preview"
+                viewport="desktop"
+                fluid
+                colorMode={previewColorMode}
+                onSelectRoot={nothing}
+                onSelectParent={nothing}
+                onDuplicate={nothing}
+                onRemove={nothing}
+                onNudge={nothing}
+                editingTextId={null}
+                onStartEditingText={nothing}
+                onChangeText={nothing}
+                onFinishEditingText={nothing}
+                onInsertAt={nothing}
+                onPlace={nothing}
+              />
+            </div>
           </TabsContent>
           <TabsContent value="code" className="p-4">
             <ClassCodeEditor classes={element.classes} defaultClasses={def.classes} rows={8} onChange={(classes) => update((current) => ({ ...current, classes }))} />

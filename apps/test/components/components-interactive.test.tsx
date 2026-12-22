@@ -150,11 +150,7 @@ describe("ThemeToggle & UserMenu", () => {
     );
     const trigger = screen.getByRole("button", { name: "Account menu" });
     expect(trigger.textContent).toBe("f");
-    fireEvent.keyDown(trigger, { key: "ArrowDown" });
-    fireEvent.click(screen.getByRole("menuitem", { name: /Library/i }));
-    expect(mockNavigate).toHaveBeenCalledWith("/library");
 
-    // Reopen for logout
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
     fireEvent.click(screen.getByRole("menuitem", { name: /Log out/i }));
     expect(logout).toHaveBeenCalled();

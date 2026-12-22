@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"mime"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -20,9 +21,10 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
 //go:embed templates/*.html
@@ -54,30 +56,14 @@ type Options struct {
 	Sandbox Sandbox
 	// Projects holds the persisted workspace projects. Nil is treated as "not configured".
 	Projects ProjectStore
+	// Events broadcasts project changes to SSE subscribers. Nil creates an in-memory bus.
+	Events *studio.EventBus
 	// Migrations holds the persisted per-project migration journals. Nil is treated as "not configured".
 	Migrations MigrationStore
 	// QueryHistory holds the persisted per-project SQL console history. Nil is treated as "not configured".
 	QueryHistory QueryHistoryStore
-	// Candidates durably retains generated models that are not part of a saved project. Nil means not configured.
-	Candidates CandidateStore
-	// Documents keeps the research and plan documents the assistant wrote for each person, on this machine. Nil means not
-	// configured.
-	Documents DocumentStore
-	// TraceEvents durably retains the Workspace-side stages of an assistant operation. Nil means not configured.
-	TraceEvents TraceEventStore
 	// ProjectsDir is the directory on disk where per-project files and published artifacts live.
 	ProjectsDir string
-	// Nexus is the Masih Awam assistant (Nexus chat over OIDC). Nil leaves the assistant off.
-	Nexus *nexus.Client
-	// NexusLinks stores each user's link to Nexus. Needed with Nexus.
-	NexusLinks NexusLinkStore
-	// NexusSecret is used to seal stored OAuth tokens at rest (auto-generated locally if no secret is configured).
-	NexusSecret string
-	// NexusConfigFile persists runtime-configured Nexus URL/client ID across restarts.
-	NexusConfigFile   string
-	NexusClientID     string
-	NexusClientSecret string
-	NexusRedirectURI  string
 	// AdminBootstrapFile is deleted on the first successful sign-in so generated bootstrap
 	// credentials remain single-use.
 	AdminBootstrapFile string
@@ -89,30 +75,16 @@ type server struct {
 	tpl *template.Template
 	// origin is scheme://host of the issuer, which is what a browser sends as Origin.
 	origin string
-	// ai is the Masih Awam assistant, or nil when it is not configured.
-	aiMu sync.RWMutex
-	ai   *assistant
 	// publishLocks serializes concurrent 1-Click Publish / migration runs per project.
 	publishMu    sync.Mutex
 	publishLocks map[string]*sync.Mutex
 	// uploadLocks serializes the pieces of one chunked asset upload (see assets_uploads.go), keyed by upload id.
 	uploadLocks sync.Map
-	// revisionMu serializes a project save with the staging of a candidate against that project, so a candidate is
-	// bound to the revision it was checked against and a save cannot slip between the check and the write.
+	// revisionMu serializes a project save with lockProjectRevision.
 	revisionMu    sync.Mutex
 	revisionLocks map[string]*sync.Mutex
-}
-
-func (s *server) currentAI() *assistant {
-	s.aiMu.RLock()
-	defer s.aiMu.RUnlock()
-	return s.ai
-}
-
-func (s *server) setAI(ai *assistant) {
-	s.aiMu.Lock()
-	s.ai = ai
-	s.aiMu.Unlock()
+	events        *studio.EventBus
+	mcpHTTP       http.Handler
 }
 
 func (s *server) lockProjectRevision(projectID string) func() {
@@ -165,17 +137,31 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	if opt.Sandbox == nil {
 		opt.Sandbox = sandbox.New("", "", "")
 	}
-	s := &server{svc: svc, opt: opt, tpl: template.Must(template.ParseFS(templateFS, "templates/*.html"))}
+	events := opt.Events
+	if events == nil {
+		events = studio.NewEventBus()
+	}
+	s := &server{
+		svc:    svc,
+		opt:    opt,
+		tpl:    template.Must(template.ParseFS(templateFS, "templates/*.html")),
+		events: events,
+	}
+	if opt.Projects != nil {
+		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
+			Projects:            opt.Projects,
+			Events:              events,
+			ProjectsDir:         opt.ProjectsDir,
+			Version:             buildinfo.Revision,
+			Screenshot:          s.captureProjectScreenshot,
+			ReferenceScreenshot: s.captureReferenceScreenshot,
+			ReferenceInspect:    s.inspectReferenceURL,
+			Publish:             s.runMCPPublish,
+			AuditDependencies:   s.auditProjectDependencies,
+		})
+	}
 	if u, err := url.Parse(svc.Issuer()); err == nil {
 		s.origin = u.Scheme + "://" + u.Host
-	}
-	if opt.Nexus != nil && opt.NexusLinks != nil {
-		ai, err := newAssistant(opt.Nexus, opt.NexusLinks, opt.NexusSecret)
-		if err != nil {
-			slog.Error("the Masih Awam assistant is off", "err", err)
-		} else {
-			s.ai = ai
-		}
 	}
 
 	app := fiber.New(fiber.Config{
@@ -221,6 +207,14 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Get("/openapi.json", s.openapiSpec)
 	app.Get("/docs", s.scalarDocs)
 	app.Get("/.well-known/openid-configuration", s.discovery)
+	app.Get("/.well-known/oauth-protected-resource", s.oauthProtectedResource)
+	app.Get("/.well-known/oauth-protected-resource/mcp", s.oauthProtectedResource)
+	app.Get("/.well-known/oauth-authorization-server", s.oauthAuthorizationServer)
+	dcrLimit := opt.LoginLimit
+	if dcrLimit > 0 && dcrLimit < 30 {
+		dcrLimit = 30
+	}
+	app.Post("/oauth/register", byIP(dcrLimit), s.oauthRegisterClient)
 	app.Get("/oidc/jwks", s.jwks)
 	app.Get("/oidc/authorize", s.authorize)
 	app.Get("/oidc/logout", s.logout)
@@ -230,8 +224,10 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Post("/oidc/login", loginLimit, s.loginSubmit)
 	v1 := app.Group("/api/v1")
 	// The origin check runs first so a forged cross-site request cannot burn the victim's attempt counter.
+	v1.Get("/auth/status", s.apiAuthStatus)
 	v1.Post("/auth/check-email", s.sameOriginJSON, loginLimit, s.apiCheckEmail)
 	v1.Post("/auth/setup", s.sameOriginJSON, loginLimit, s.apiSetup)
+	v1.Post("/auth/change-password", s.sameOriginJSON, loginLimit, s.apiChangePassword)
 	v1.Post("/login", s.sameOriginJSON, loginLimit, s.apiLogin)
 	v1.Post("/logout", s.sameOriginJSON, s.apiLogout)
 	v1.Get("/me", s.apiMe)
@@ -248,6 +244,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/projects", s.listProjects)
 	v1.Post("/projects", s.sameOriginJSON, projectLimit, s.createProject)
 	v1.Get("/projects/:project", s.getProject)
+	v1.Get("/projects/:project/events", s.projectEvents)
 	v1.Put("/projects/:project", s.sameOriginJSON, projectLimit, s.saveProject)
 	v1.Delete("/projects/:project", s.sameOriginJSON, projectLimit, s.deleteProject)
 	v1.Post("/projects/:project/assets", s.sameOriginMultipart, projectLimit, s.uploadProjectAsset)
@@ -259,6 +256,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/projects/:project/assets/:file", s.getProjectAsset)
 	v1.Delete("/projects/:project/assets/:file", s.sameOriginMultipart, projectLimit, s.deleteProjectAsset)
 	v1.Get("/projects/:project/migrations", s.listMigrations)
+	v1.Get("/projects/:project/dependencies", s.getProjectDependencies)
+	v1.Put("/projects/:project/dependencies/overrides", s.sameOriginJSON, projectLimit, s.updateProjectDependencyOverrides)
 	v1.Post("/projects/:project/publish", s.sameOriginJSON, projectLimit, s.publishProject)
 	v1.Post("/projects/:project/codegen", s.sameOriginJSON, projectLimit, s.runCodegen)
 	v1.Get("/projects/:project/codegen/latest", s.getLatestCodegen)
@@ -278,47 +277,27 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/projects/:project/query", s.sameOriginJSON, byIP(opt.DataLimit), s.executeQuery)
 	v1.Get("/projects/:project/query/history", s.listQueryHistory)
 	v1.Delete("/projects/:project/query/history", s.sameOriginJSON, s.clearQueryHistory)
-	v1.Put("/projects/:project/assistant-candidate", s.sameOriginJSON, s.putCandidate)
-	v1.Get("/projects/:project/assistant-candidate", s.getCandidate)
-	v1.Get("/projects/:project/revision", s.projectRevisionHandler)
-	v1.Get("/documents", s.listDocuments)
-	v1.Put("/documents", s.sameOriginJSON, s.putDocument)
-	v1.Get("/documents/:id", s.getDocument)
-	v1.Delete("/documents/:id", s.sameOriginJSON, s.deleteDocument)
-	v1.Delete("/projects/:project/assistant-candidate/:id", s.sameOriginJSON, s.deleteCandidate)
-	// The Masih Awam assistant: each user links their own Masih Awam account; chat goes through this server.
-	v1.Post("/ai/trace-events", s.sameOriginJSON, s.postTraceEvents)
-	v1.Get("/ai/trace-events/:trace", s.getTraceEvents)
-	v1.Get("/ai/status", s.aiStatus)
-	v1.Put("/ai/config", s.sameOriginJSON, s.aiConfigure)
-	v1.Get("/ai/design-systems/:id/image", s.designSystemImage)
-	v1.Get("/ai/connect", s.aiConnect)
-	v1.Post("/ai/connect/device", s.sameOriginJSON, byIP(opt.DataLimit), s.aiDeviceStart)
-	v1.Post("/ai/connect/device/poll", s.sameOriginJSON, byIP(opt.DataLimit), s.aiDevicePoll)
-	v1.Get("/ai/callback", s.aiCallback)
-	v1.Post("/ai/disconnect", s.sameOriginJSON, s.aiDisconnect)
-	v1.Get("/ai/conversations", s.aiConversations)
-	v1.Get("/ai/conversations/:id", s.aiConversation)
-	v1.Get("/ai/conversations/:id/stream", s.aiConversationStream)
-	v1.Post("/ai/conversations/:id/stop", s.sameOriginJSON, s.aiConversationStop)
-	v1.Post("/ai/conversations/:id/verification", s.sameOriginJSON, s.aiSubmitVerification)
-	v1.Delete("/ai/conversations/:id", s.sameOriginJSON, s.aiConversation)
-	v1.Get("/ai/conversations/:id/spec", s.aiSpec)
-	v1.Put("/ai/conversations/:id/spec", s.sameOriginJSON, s.aiSpec)
-	v1.Post("/ai/conversations/:id/spec/approve", s.sameOriginJSON, s.aiSpec)
-	v1.Get("/ai/traces/:traceId", s.aiTrace)
-	v1.Post("/ai/messages", s.sameOriginJSON, byIP(opt.DataLimit), s.aiMessage)
+	v1.Get("/skills", s.listSkills)
+	v1.Get("/skills/bundle.tar.gz", s.downloadSkillsBundle)
+	v1.Get("/skills/*", s.getSkillFile)
 	app.Post("/oidc/token", byIP(opt.TokenLimit), s.token)
 	app.Get("/oidc/userinfo", s.userinfo)
 	app.Post("/oidc/userinfo", s.userinfo)
+	app.Post("/mcp", s.mcpHandler)
+	app.Get("/mcp", s.mcpHandler)
+	app.Delete("/mcp", s.mcpHandler)
 
 	// Last, so the API above always wins over a file or a client-side route of the same name.
 	mountSPA(app, opt.WebDir, opt.WebFS)
+	app.Hooks().OnShutdown(func() error {
+		events.Close()
+		return nil
+	})
 	return app
 }
 
 // apiPrefixes never fall back to the SPA: a wrong API path must be a JSON 404, not an HTML page.
-var apiPrefixes = []string{"/oidc", "/api", "/.well-known", "/healthz", "/openapi.json", "/docs"}
+var apiPrefixes = []string{"/oidc", "/oauth", "/api", "/.well-known", "/healthz", "/openapi.json", "/docs", "/mcp"}
 
 func isAPIPath(p string) bool {
 	p = strings.ToLower(p)

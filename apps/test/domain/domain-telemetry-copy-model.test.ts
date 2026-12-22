@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import { friendlyFailureCopy } from "@/domain/assistant-failure-copy";
 import {
   errorType,
   isLogSeverity,
@@ -10,19 +9,6 @@ import {
 } from "@/domain/flow-telemetry";
 import { hasParameters, isFlowElement, isUiElement, type ExternalServiceElement, type FlowNode } from "@/domain/model";
 import { executeCallServiceOperation, executeServiceCall } from "@/domain/run-service";
-
-describe("assistant-failure-copy", () => {
-  it("resolves known codes, legacy message prefixes, and null fallback", () => {
-    expect(friendlyFailureCopy("no_model_block_in_output")).toContain("explanation instead of changes");
-    expect(friendlyFailureCopy("no_model_changes")).toContain("nothing to change");
-    expect(friendlyFailureCopy("provider_empty_output")).toContain("empty answer");
-    expect(friendlyFailureCopy(null, "  Model output contained no <model> block here ")).toContain("explanation instead");
-    expect(friendlyFailureCopy(undefined, "Model returned an empty <model> block")).toContain("nothing to change");
-    expect(friendlyFailureCopy("", "Provider returned empty output")).toContain("empty answer");
-    expect(friendlyFailureCopy("unknown_code", "Unrecognized error")).toBeNull();
-    expect(friendlyFailureCopy(null, null)).toBeNull();
-  });
-});
 
 describe("flow-telemetry", () => {
   it("validates log severities, attributes, and errorType", () => {

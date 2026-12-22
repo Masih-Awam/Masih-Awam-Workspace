@@ -78,6 +78,7 @@ type IRProject struct {
 	Workflows              []IRFlow
 	Timers                 []IRTimer
 	Handlers               []IRHandler
+	DependencyOverrides    map[string]string
 	TestSuites             []IRTestSuite
 	Screens                []IRScreen
 	Blocks                 []IRBlock
@@ -151,21 +152,24 @@ type IRDesignTokens struct {
 	Radius        string            `json:"radius"`
 	ContentWidth  string            `json:"contentWidth"`
 	WideWidth     string            `json:"wideWidth"`
+	IconLibrary   string            `json:"iconLibrary,omitempty"`
+	IconWeight    string            `json:"iconWeight,omitempty"`
 }
 
 // IRScreen represents a frontend Screen page.
 type IRScreen struct {
-	ID       string
-	Name     string
-	FolderID string
-	Route    string
-	Access   string
-	HTML     string
-	Shell    string
-	Inputs   []IRParam
-	Locals   []IRParam
-	Handlers map[string]string
-	Widgets  []IRWidget
+	ID        string
+	Name      string
+	FolderID  string
+	Route     string
+	Access    string
+	ColorMode string
+	HTML      string
+	Shell     string
+	Inputs    []IRParam
+	Locals    []IRParam
+	Handlers  map[string]string
+	Widgets   []IRWidget
 }
 
 // IRBlock represents a reusable UI Block component.
@@ -375,14 +379,15 @@ type IRPlaywrightStep struct {
 }
 
 type IRTestCase struct {
-	ID         string
-	Name       string
-	TargetID   string
-	RoleID     string
-	Inputs     map[string]any
-	AuthInputs map[string]any
-	Stubs      []IRTestActionStub
-	DbStub     *IRTestDbStub
-	Steps      []IRPlaywrightStep
-	Assertions []IRTestAssertion
+	ID           string
+	Name         string
+	TargetID     string
+	RoleID       string
+	Inputs       map[string]any
+	InitialState map[string]any
+	AuthInputs   map[string]any
+	Stubs        []IRTestActionStub
+	DbStub       *IRTestDbStub
+	Steps        []IRPlaywrightStep
+	Assertions   []IRTestAssertion
 }

@@ -341,6 +341,8 @@ export const EXPRESSION_TEXT_KEYS: ReadonlySet<string> = new Set([
   "label",
   "title",
   "subtitle",
+  "coverTitle",
+  "coverSubtitle",
   "description",
   "placeholder",
   "confirmLabel",
@@ -354,6 +356,7 @@ export const EXPRESSION_TEXT_KEYS: ReadonlySet<string> = new Set([
   "triggerLabel",
   "name",
   "email",
+  "role",
   "ariaLabel",
   "icon",
   "min",
@@ -370,6 +373,18 @@ export const EXPRESSION_TEXT_KEYS: ReadonlySet<string> = new Set([
 export function isExpressionTextKey(key: string, widgetType: string): boolean {
   return EXPRESSION_TEXT_KEYS.has(key) || (widgetType !== "expression" && key === "value");
 }
+
+/** Choice/boolean widget props that stay literal by default, but evaluate when written as an expression (`If(...)`, comparisons, quotes). */
+export const DYNAMIC_CHOICE_KEYS: ReadonlySet<string> = new Set([
+  "variant",
+  "size",
+  "status",
+  "disabled",
+  "loading",
+  "invalid",
+  "pressed",
+  "checked",
+]);
 
 const NUMERIC_LITERAL = /^-?\d+(\.\d+)?$/;
 
@@ -388,19 +403,30 @@ export function quoteWidgetTextProps(props: Readonly<Record<string, string>>, wi
 /**
  * Evaluates all expression-text props of a widget strictly via `evaluate(raw, scope)`.
  * Empty or invalid/failed expressions resolve to `""` (no literal fallback).
+ * Choice/boolean props in `DYNAMIC_CHOICE_KEYS` evaluate when they look like expressions (`If(...)`, comparisons, quotes).
  */
 export function resolveWidgetExpressionProps(props: Readonly<Record<string, string>>, widgetType: string, scope: Scope): Record<string, string> {
   const out: Record<string, string> = { ...props };
   for (const [key, raw] of Object.entries(props)) {
-    if (!isExpressionTextKey(key, widgetType)) continue;
-    if (!raw.trim()) {
-      out[key] = "";
-      continue;
-    }
-    try {
-      out[key] = text(evaluate(raw, scope));
-    } catch {
-      out[key] = "";
+    if (isExpressionTextKey(key, widgetType)) {
+      if (!raw.trim()) {
+        out[key] = "";
+        continue;
+      }
+      try {
+        out[key] = text(evaluate(raw, scope));
+      } catch {
+        out[key] = "";
+      }
+    } else if (DYNAMIC_CHOICE_KEYS.has(key)) {
+      const trimmed = raw.trim();
+      if (!trimmed || (!/[()=<>]/.test(trimmed) && !/^["']/.test(trimmed))) continue;
+      try {
+        const val = evaluate(trimmed, scope);
+        out[key] = typeof val === "boolean" ? (val ? "true" : "false") : text(val);
+      } catch {
+        // Keep literal fallback for invalid dynamic choice expressions.
+      }
     }
   }
   return out;

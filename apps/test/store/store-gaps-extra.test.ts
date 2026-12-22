@@ -1,11 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockFetchConnection, mockCallData, mockApplyTables, mockGetCandidate, mockDeleteCandidate } = vi.hoisted(() => ({
+const { mockFetchConnection, mockCallData, mockApplyTables } = vi.hoisted(() => ({
   mockFetchConnection: vi.fn(),
   mockCallData: vi.fn(),
   mockApplyTables: vi.fn(),
-  mockGetCandidate: vi.fn(),
-  mockDeleteCandidate: vi.fn(),
 }));
 
 vi.mock("@/adapters/data-api", () => ({
@@ -14,20 +12,8 @@ vi.mock("@/adapters/data-api", () => ({
   applyTables: mockApplyTables,
 }));
 
-vi.mock("@/adapters/assistant-candidates-api", () => ({
-  getCandidate: mockGetCandidate,
-  deleteCandidate: mockDeleteCandidate,
-}));
-
 import { useDataStore } from "@/store/data-store";
-import { projectSyncActions } from "@/store/assistant-project-sync";
-import {
-  discardExactCandidate,
-  discardRetainedCandidate,
-  loadRetainedModel,
-} from "@/store/assistant-candidate";
 import { useProjectsStore } from "@/store/projects-store";
-import { saveActiveConversationId, saveActiveProject, type AssistantState } from "@/store/assistant-store-helpers";
 
 describe("data-store extra coverage", () => {
   beforeEach(() => {
@@ -109,94 +95,6 @@ describe("data-store extra coverage", () => {
     expect(
       await useDataStore.getState().createTables([{ name: "Users", schema: "other", attributes: [] }] as never, false),
     ).toMatchObject({ ok: true, applied: true });
-  });
-});
-
-describe("assistant-project-sync extra coverage", () => {
-  beforeEach(() => {
-    saveActiveProject(null);
-    saveActiveConversationId(null);
-  });
-
-  it("handles setProject, toggleReferenceProject, syncRouteProject, and clearDeletedProject", () => {
-    let state = {
-      project: null,
-      activeId: null,
-      mode: "chat",
-      referenceProjects: [{ id: "p2", name: "Two", kind: "backend" }],
-      messages: [],
-    } as unknown as AssistantState;
-    const set = (partial: Partial<AssistantState>) => {
-      state = { ...state, ...partial };
-    };
-    const get = () => state;
-    const actions = projectSyncActions(set, get);
-    state = { ...state, ...actions };
-
-    // setProject when activeId is null
-    actions.setProject({ id: "p2", name: "Two", kind: "backend" });
-    expect(state.project?.id).toBe("p2");
-    expect(state.referenceProjects).toEqual([]);
-
-    // setProject ignored when activeId !== null && project !== null
-    state.activeId = "c1";
-    actions.setProject({ id: "p3", name: "Three", kind: "frontend" });
-    expect(state.project?.id).toBe("p2");
-
-    // toggleReferenceProject ignores bound project, adds and removes other
-    actions.toggleReferenceProject({ id: "p2", name: "Two", kind: "backend" });
-    actions.toggleReferenceProject({ id: "p3", name: "Three", kind: "frontend" });
-    expect(state.referenceProjects).toHaveLength(1);
-    actions.toggleReferenceProject({ id: "p3", name: "Three", kind: "frontend" });
-    expect(state.referenceProjects).toHaveLength(0);
-
-    // syncRouteProject same id with name change, then different id, then null
-    actions.syncRouteProject({ id: "p2", name: "Two Renamed", kind: "backend" });
-    expect(state.project?.name).toBe("Two Renamed");
-    actions.syncRouteProject({ id: "p3", name: "Three", kind: "frontend" });
-    expect(state.project?.id).toBe("p3");
-
-    // clearDeletedProject on reference project and bound project
-    actions.toggleReferenceProject({ id: "p4", name: "Four", kind: "backend" });
-    actions.clearDeletedProject("p4");
-    expect(state.referenceProjects).toHaveLength(0);
-    actions.clearDeletedProject("p3");
-    expect(state.project).toBeNull();
-    // syncRouteProject(null) early return when already clean
-    actions.syncRouteProject(null);
-  });
-});
-
-describe("assistant-candidate extra coverage", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("handles loadRetainedModel and discard error/success paths", async () => {
-    mockGetCandidate.mockRejectedValueOnce(new Error("read fail"));
-    expect(await loadRetainedModel("p1")).toMatchObject({ kind: "unavailable" });
-
-    mockGetCandidate.mockResolvedValueOnce(null);
-    expect(await loadRetainedModel("p1")).toEqual({ kind: "none" });
-
-    mockGetCandidate.mockResolvedValueOnce({ id: "c1", digest: "d1", stale: true, payload: "{}" });
-    expect(await loadRetainedModel("p1")).toMatchObject({ kind: "stale" });
-
-    mockGetCandidate.mockResolvedValueOnce({
-      id: "c1",
-      digest: "d1",
-      stale: false,
-      scope: "other",
-      payload: "{bad json",
-    });
-    expect(await loadRetainedModel("p1")).toEqual({
-      kind: "unavailable",
-      reason: "The retained candidate payload is not valid JSON.",
-    });
-
-    mockDeleteCandidate.mockRejectedValueOnce(new Error("del fail"));
-    expect(await discardExactCandidate("p1", { id: "c1", digest: "d1" })).toContain("del fail");
-
-    mockGetCandidate.mockRejectedValueOnce(new Error("get fail"));
-    expect(await discardRetainedCandidate("p1")).toContain("get fail");
   });
 });
 

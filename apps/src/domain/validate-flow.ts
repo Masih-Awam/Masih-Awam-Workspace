@@ -182,9 +182,9 @@ export const flowRule: Rule = (element, context) => {
       issues.push(nodeError(action, node.id, "message", `${where} needs a message.`));
     }
     if (node.type === "switch") {
-      const cases = readCases(node.props);
+      const cases = readCases(node.props ?? {});
       if (cases.length === 0) issues.push(nodeError(action, node.id, "cases", `${where} needs at least one case.`));
-      else if (cases.some((entry) => !entry.condition.trim())) issues.push(nodeError(action, node.id, "case-condition", `${where} needs a condition for each case.`));
+      else if (cases.some((entry) => !String(entry?.condition ?? "").trim())) issues.push(nodeError(action, node.id, "case-condition", `${where} needs a condition for each case.`));
     }
     if (node.type === "callServiceOperation" && !operationTarget(context.project, context.projects, node.props.serviceId, node.props.operationId)) {
       issues.push(nodeError(action, node.id, "service-operation", `${where} needs a service and one of its operations.`));
@@ -279,45 +279,45 @@ export const flowRule: Rule = (element, context) => {
       if (node.props.alias?.trim() && !isValidIdent(node.props.alias)) {
         issues.push(nodeError(action, node.id, "agg-alias", `${where} needs a valid SQL alias (letters, numbers, underscores).`));
       }
-      for (const j of readAggregateJoins(node.props)) {
+      for (const j of readAggregateJoins(node.props ?? {})) {
         if (!j.entityId || !context.entityIds.has(j.entityId)) {
           issues.push(nodeError(action, node.id, `agg-join:${j.id}`, `${where}: join needs a valid table.`));
         }
-        if (!j.onLeft.trim() || !j.onRight.trim()) {
+        if (!String(j?.onLeft ?? "").trim() || !String(j?.onRight ?? "").trim()) {
           issues.push(nodeError(action, node.id, `agg-join-on:${j.id}`, `${where}: join needs both left and right ON columns.`));
         }
       }
-      for (const f of readAggregateFilters(node.props)) {
-        if (!f.column.trim()) {
+      for (const f of readAggregateFilters(node.props ?? {})) {
+        if (!String(f?.column ?? "").trim()) {
           issues.push(nodeError(action, node.id, `agg-filter-col:${f.id}`, `${where}: filter needs a column name.`));
         }
-        if (f.op !== "IS NULL" && f.op !== "IS NOT NULL" && !f.valueExpr.trim()) {
+        if (f.op !== "IS NULL" && f.op !== "IS NOT NULL" && !String(f?.valueExpr ?? "").trim()) {
           issues.push(nodeError(action, node.id, `agg-filter-val:${f.id}`, `${where}: filter on "${f.column || "?"}" needs a value expression.`));
         }
       }
-      for (const m of readAggregateMetrics(node.props)) {
-        if (!m.column.trim() || !m.alias.trim()) {
+      for (const m of readAggregateMetrics(node.props ?? {})) {
+        if (!String(m?.column ?? "").trim() || !String(m?.alias ?? "").trim()) {
           issues.push(nodeError(action, node.id, `agg-metric:${m.id}`, `${where}: aggregation needs a column and output alias.`));
         }
       }
-      for (const s of readAggregateSorts(node.props)) {
-        if (!s.column.trim()) {
+      for (const s of readAggregateSorts(node.props ?? {})) {
+        if (!String(s?.column ?? "").trim()) {
           issues.push(nodeError(action, node.id, `agg-sort:${s.id}`, `${where}: sort needs a column name.`));
         }
       }
     }
     if (node.type === "sql") {
-      const sqlText = node.props.sql?.trim() ?? "";
+      const sqlText = String(node.props?.sql ?? "").trim();
       if (!sqlText) {
         issues.push(nodeError(action, node.id, "sql-empty", `${where} needs a SQL query.`));
       } else {
-        const declared = readSqlParams(node.props);
+        const declared = readSqlParams(node.props ?? {});
         const compiled = compileRawSql(sqlText, declared, "postgres");
         if (compiled.missingParams.length > 0) {
           issues.push(nodeError(action, node.id, "sql-params", `${where} references @${compiled.missingParams.join(", @")} without parameter bindings.`));
         }
         for (const p of declared) {
-          if (p.name.trim() && !p.valueExpr.trim()) {
+          if (String(p?.name ?? "").trim() && !String(p?.valueExpr ?? "").trim()) {
             issues.push(nodeError(action, node.id, `sql-param-val:${p.id}`, `${where}: parameter "@${p.name}" needs a value expression.`));
           }
         }
@@ -407,9 +407,10 @@ export const flowRule: Rule = (element, context) => {
       if (status === 401 && !(node.props.challenge ?? "Bearer").trim()) issues.push(nodeError(action, node.id, "challenge", `${where} needs a WWW-Authenticate challenge.`));
     }
     if (node.type === "assign") {
+      const assignments = Array.isArray(node.assignments) ? node.assignments : [];
       const incomplete =
-        node.assignments.length === 0 ||
-        node.assignments.some((a) => !parameterIds.has(a.variableId) || !a.value.trim());
+        assignments.length === 0 ||
+        assignments.some((a) => !parameterIds.has(a.variableId) || !String(a?.value ?? "").trim());
       if (incomplete) {
         issues.push(nodeError(action, node.id, "assign", `${where} needs a variable and a value for each assignment.`));
       }

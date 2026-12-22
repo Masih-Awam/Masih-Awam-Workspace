@@ -9,7 +9,6 @@ flowchart LR
   CLI --> Sandbox["In-Process Sandbox Engine"]
   Sandbox -->|"Multicall _connector"| Conn["SQLite / Postgres / MySQL / MariaDB Drivers"]
   Sandbox -->|"Linux: bwrap / Landlock / prlimit\nmacOS: sandbox-exec / rlimit"| Runtimes["Isolated Builds, Tests & Previews"]
-  CLI -.->|"Optional OIDC PKCE + SSE"| Nexus["Masih Awam Nexus"]
 ```
 
 ## Installation
@@ -42,7 +41,8 @@ npm run build
 
 | Command | Purpose |
 | --- | --- |
-| `mawam serve` | Run web UI, API, OIDC, and OS sandbox in the foreground |
+| `mawam serve` | Run web UI, API, OIDC, MCP (`/mcp`), and OS sandbox in the foreground |
+| `mawam mcp` | Run the native Go MCP server over `stdio` for local CLI/IDE agents |
 | `mawam start [--open]` | Start background daemon and optionally open browser |
 | `mawam stop` | Stop background daemon cleanly (`SIGTERM`, preserving all data) |
 | `mawam restart` | Restart background daemon |
@@ -75,7 +75,6 @@ By default, state lives under standard XDG directories (`~/.local/share/mawam`, 
 | `SANDBOX_DRIVER` | `auto` | Force OS isolation driver (`auto`, `bwrap`, `landlock`, `seatbelt`, `basic`) |
 | `WORKLOAD_REQUIRE_OS_SANDBOX` | `false` | Require kernel/namespace sandbox (`bwrap`, Landlock, or `sandbox-exec`) |
 | `PROJECT_DB_HOSTS` / `PROJECT_DB_DIR` | unset / XDG project-dbs | Allowed project DB hosts and SQLite root |
-| `NEXUS_URL` / `NEXUS_TOKEN_KEY*` | unset / auto | Optional Cloud Nexus URL & `0600` AES-256-GCM sealing key |
 
 ## Exposing Behind a Reverse Proxy
 

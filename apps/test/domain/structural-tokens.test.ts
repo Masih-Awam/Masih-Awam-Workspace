@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildDesignTokens, pageVariables, safeStructuralValue, safeStylePreset, structuralCss, structuralVariables } from "../../src/domain/design-system";
+import { buildDesignTokens, DEFAULT_MICRO_INTERACTION_CSS, pageVariables, safeStructuralValue, safeStylePreset, scopedMicroInteractionCss, scopedStructuralCss, structuralCss, structuralVariables, stylePresetCss } from "../../src/domain/design-system";
 
 interface Case {
   name: string;
@@ -61,5 +61,62 @@ describe("structural tokens", () => {
   it("take a style name of lowercase letters, digits and dashes", () => {
     expect(safeStylePreset("editorial-warm")).toBe("editorial-warm");
     for (const bad of ["Editorial", "a b", "-x", "x".repeat(41), "", "a\"b", undefined]) expect(safeStylePreset(bad as string | undefined), String(bad)).toBeNull();
+  });
+
+  it("emit per-style CSS signatures only for the 5 signature styles", () => {
+    for (const style of ["fluent", "material", "apple", "linear", "brutalist", "avalonia"] as const) {
+      const css = stylePresetCss(style);
+      expect(css).toContain(`[data-style="${style}"]`);
+      expect(css).toContain("transition-duration:");
+      expect(css).toContain(":focus-visible");
+      expect(css).toContain('[data-slot="popover"]');
+      expect(css).toContain('[data-slot="dialog"]');
+      expect(css).toContain(":active");
+    }
+    for (const empty of ["shadcn", "", "unknown", "Bad Name", undefined]) {
+      expect(stylePresetCss(empty)).toBe("");
+    }
+  });
+
+  it("prefixes every structural rule with the scope selector in scopedStructuralCss", () => {
+    const tokens = {
+      ...buildDesignTokens("t", "Tokens"),
+      stylePreset: "fluent",
+      borderWidth: "1px",
+      shadowCard: "0 2px 4px rgb(0 0 0 / 0.08)",
+      shadowControl: "0 1px 2px rgb(0 0 0 / 0.06)",
+      backdropBlur: "16px",
+      density: "0.9",
+    };
+    const css = scopedStructuralCss(tokens, '[data-testid="design-system-preview"]');
+    expect(css).toContain('[data-testid="design-system-preview"] [data-slot="card"]');
+    expect(css).toContain('[data-testid="design-system-preview"] [data-slot="nav"]');
+    expect(css).toContain('[data-testid="design-system-preview"] [data-slot="table"] :is(th, td)');
+    expect(css).toContain("backdrop-filter: blur(var(--ds-backdrop-blur));");
+    expect(css).toContain('[data-style="fluent"] :is([data-slot="input"], [data-slot="select-trigger"]):focus-visible');
+  });
+
+  it("provides design-system-governed default micro-interactions and Radix open/close animations", () => {
+    expect(DEFAULT_MICRO_INTERACTION_CSS).toContain("@keyframes maOverlayIn");
+    expect(DEFAULT_MICRO_INTERACTION_CSS).toContain("@keyframes maAccordionIn");
+    expect(DEFAULT_MICRO_INTERACTION_CSS).toContain("@keyframes maCheckIn");
+    expect(DEFAULT_MICRO_INTERACTION_CSS).toContain('[data-slot="button"]:active:not(:disabled)');
+    expect(DEFAULT_MICRO_INTERACTION_CSS).toContain('[data-variant="default"]');
+    expect(DEFAULT_MICRO_INTERACTION_CSS).toContain('[data-variant="outline"]');
+    expect(DEFAULT_MICRO_INTERACTION_CSS).toContain('[data-variant="ghost"]');
+    expect(DEFAULT_MICRO_INTERACTION_CSS).toContain('[data-variant="link"]');
+    expect(DEFAULT_MICRO_INTERACTION_CSS).toContain('[data-variant="destructive"]');
+    expect(DEFAULT_MICRO_INTERACTION_CSS).toContain('[data-variant="secondary"]');
+    expect(DEFAULT_MICRO_INTERACTION_CSS).toContain('[data-slot="card"][data-interactive="true"]:hover');
+    expect(DEFAULT_MICRO_INTERACTION_CSS).toContain("prefers-reduced-motion: reduce");
+
+    const scoped = scopedMicroInteractionCss('[data-testid="design-system-preview"]');
+    expect(scoped).toContain('[data-testid="design-system-preview"] [data-slot="button"]');
+    const fluent = stylePresetCss("fluent");
+    expect(fluent).not.toContain("@layer components");
+    expect(fluent).toContain("border-bottom-width: 2px;");
+    expect(fluent).toContain("box-shadow: none;");
+    expect(stylePresetCss("linear")).toContain('[data-slot="button"][data-variant="outline"]');
+    expect(stylePresetCss("material")).toContain('[data-slot="button"]:not([data-variant="ghost"]):not([data-variant="link"]):hover');
   });
 });

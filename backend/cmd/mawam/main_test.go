@@ -28,7 +28,7 @@ func TestParseServeFlags(t *testing.T) {
 func TestApplyCLIConfigDefaultsWithMAWAMHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("MAWAM_HOME", home)
-	for _, k := range []string{"PORT", "BIND_HOST", "ISSUER", "WEB_DIR", "DB_DRIVER", "DB_DSN", "PROJECTS_DIR", "ADMIN_BOOTSTRAP_FILE", "NEXUS_TOKEN_KEY_FILE"} {
+	for _, k := range []string{"PORT", "BIND_HOST", "ISSUER", "WEB_DIR", "DB_DRIVER", "DB_DSN", "PROJECTS_DIR", "ADMIN_BOOTSTRAP_FILE"} {
 		t.Setenv(k, "")
 	}
 

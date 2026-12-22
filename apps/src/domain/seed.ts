@@ -84,7 +84,7 @@ function pagingElements(): ModelElement[] {
   const field = (name: string): Parameter => ({ ...createParameter([], "Field"), name, dataType: "integer" });
   const paging: StructureElement = {
     ...(buildElement("structure", "Paging") as StructureElement),
-    layer: "logic",
+    layer: "data",
     attributes: [field("PageSize"), field("PageNumber")],
   };
   return [paging, { ...(buildElement("clientVariable", "Paging") as VariableElement), dataType: "structure", refStructureId: paging.id }];

@@ -10,12 +10,22 @@ Agentic AI workspace: **prompt → low-code → production code**.
 
 ```mermaid
 flowchart LR
-  DB["Database (Tables & Schema)"] -- "shared tables" --> BE["Backend (Express / NestJS)"]
-  BE -- "exposed APIs & OpenAPI" --> FE["Frontend (React + Vite)"]
-  FS["Full-stack (FE + BE)"] --- DB
-  BE -- "1-Click Publish" --> SB["OS Sandbox (bwrap / Landlock / Seatbelt)"]
-  FE -- "1-Click Publish" --> SB
+  Agent["Prompt / MCP + Skills"] --> Model["Studio Model (Data => Logic => Interface)"]
+  Human["Visual Studio UI"] --> Model
+  Model --> Gate["1-Click Publish Gate (0 warn · >90% cov · 0 vuln)"]
+  Gate --> Runtime["OS Sandbox (bwrap / Landlock / Seatbelt)"]
+  DB["Database (Tables & Schema)"] -- "shared tables" --> Runtime
 ```
+
+## Key Capabilities
+
+| Capability | Summary |
+| --- | --- |
+| **Dual-Surface Studio & MCP** | Visual Studio + native Go MCP (`stdio` / `/mcp`) with OCC & SSE live sync. |
+| **Reactive Scoping & TrueChange** | Strict `Data => Logic => Interface` layering and TS ↔ Go validation parity. |
+| **Design Systems & Media** | 6 presets (`shadcn`, `fluent`, `material`, `apple`, `linear`, `brutalist`), `<video>`, 3D/GSAP, agnostic `ui-*` runtime. |
+| **Visual Reference & QA** | Pure-Go CDP DOM inspection and `fullPage` screenshot verification. |
+| **1-Click Publish Gate** | 0 errors/warnings, Biome + TS checks, >90% test coverage, 0 vulnerabilities. |
 
 ## Project Types
 
@@ -83,8 +93,9 @@ npm run build
 | Guide | Covers |
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | System topology, auth flow, CSP & OS sandbox isolation |
+| [docs/mcp-architecture.md](docs/mcp-architecture.md) | Go MCP server (`stdio` + Streamable HTTP), Studio parity, SSE live sync & Agent Skills |
 | [docs/projects-and-workflow.md](docs/projects-and-workflow.md) | Prompt → Frontend / Backend / Full-stack → 1-Click Publish workflow |
-| [docs/generated-code-layout.md](docs/generated-code-layout.md) | Feature-based output trees & infra standards |
+| [docs/generated-code-layout.md](docs/generated-code-layout.md) | Feature-based output trees, agnostic `ui-*` runtime & infra standards |
 | [docs/cli-and-env.md](docs/cli-and-env.md) | `mawam` CLI, XDG paths, OS sandbox drivers (`bwrap`/`landlock`/`seatbelt`) & env vars |
 | [backend/README.md](backend/README.md) | Go server, OIDC PKCE, OS sandbox internals & DB connectors |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Mandatory public issue -> branch -> PR workflow for humans & agents |

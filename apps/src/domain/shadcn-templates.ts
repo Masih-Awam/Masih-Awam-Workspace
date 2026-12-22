@@ -99,21 +99,25 @@ export function buildShadcnChildren(slug: string, takenNames: readonly string[])
     case "sheet":
     case "drawer":
       return [
-        text("BodyText", "Review your changes below before confirming.", "text-sm text-muted-foreground"),
+        box(
+          "DialogContent",
+          "flex flex-col gap-3 px-5 py-4",
+          [text("BodyText", "Review your changes below before confirming.", "text-sm text-muted-foreground")],
+        ),
         box(
           "DialogFooter",
-          "flex items-center justify-end gap-2 pt-2",
+          "flex items-center justify-end gap-2 border-t border-border bg-muted/30 px-5 py-3.5",
           [
             button(
               "CancelBtn",
               "Cancel",
-              "inline-flex h-9 items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground shadow-xs hover:bg-accent",
+              "inline-flex h-9 cursor-pointer items-center justify-center rounded-md border border-input bg-background px-4 text-xs font-medium text-foreground shadow-xs hover:bg-accent",
               "outline",
             ),
             button(
               "ConfirmBtn",
               "Continue",
-              "inline-flex h-9 items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-xs hover:bg-primary/90",
+              "inline-flex h-9 cursor-pointer items-center justify-center rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground shadow-xs hover:bg-primary/90",
             ),
           ],
           "row",

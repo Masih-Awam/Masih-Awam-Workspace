@@ -52,9 +52,9 @@ export function SchemaDiagramsFolder({ project }: Props) {
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((prev) => !prev)}
-          className="flex min-w-0 flex-1 items-center gap-1 rounded px-1 py-1 text-left text-xs font-medium tracking-wide text-muted-foreground hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
-          <ChevronRight className={cn("size-3.5 shrink-0 transition-transform duration-150", expanded && "rotate-90")} />
+          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", expanded && "rotate-90")} />
           <span className="truncate">Table Diagram</span>
         </button>
         {!diagram && (
@@ -76,9 +76,9 @@ export function SchemaDiagramsFolder({ project }: Props) {
       </div>
 
       {expanded && (
-        <ul className="ml-2 border-l pl-2">
+        <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
           {!diagram ? (
-            <li className="px-2 py-1 text-xs text-muted-foreground">No diagram</li>
+            <li className="px-2 py-1.5 text-[11px] text-muted-foreground">No diagram</li>
           ) : (
             <>
               <li>
@@ -86,11 +86,11 @@ export function SchemaDiagramsFolder({ project }: Props) {
                   type="button"
                   onClick={() => openSchemaDiagram(diagram.id, OVERVIEW_SCOPE)}
                   className={cn(
-                    "flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-sm transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                     activeId === diagram.id && activeScope === OVERVIEW_SCOPE && "bg-accent font-medium text-foreground",
                   )}
                 >
-                  <LayoutGrid className="size-4 shrink-0 text-muted-foreground" />
+                  <LayoutGrid className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate">Overview</span>
                   <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{schemas.length}</span>
                 </button>
@@ -104,11 +104,11 @@ export function SchemaDiagramsFolder({ project }: Props) {
                       type="button"
                       onClick={() => openSchemaDiagram(diagram.id, schema)}
                       className={cn(
-                        "flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-sm transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                        "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                         isActive && "bg-accent font-medium text-foreground",
                       )}
                     >
-                      <Network className="size-4 shrink-0 text-muted-foreground" />
+                      <Network className="size-3.5 shrink-0 text-muted-foreground" />
                       <span className="min-w-0 flex-1 truncate">{schema}</span>
                       <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{count}</span>
                     </button>

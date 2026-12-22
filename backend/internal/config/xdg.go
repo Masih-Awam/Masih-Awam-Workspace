@@ -18,8 +18,6 @@ type XDGPaths struct {
 	ProjectDBDir    string
 	SandboxStateDir string
 	BootstrapFile   string
-	SealingKeyFile  string
-	NexusConfigFile string
 	PIDFile         string
 	LogFile         string
 }
@@ -50,8 +48,6 @@ func ResolveXDGPaths() XDGPaths {
 		ProjectDBDir:    filepath.Join(dataDir, "project-dbs"),
 		SandboxStateDir: filepath.Join(stateDir, "sandbox"),
 		BootstrapFile:   filepath.Join(stateDir, ".admin-bootstrap-password"),
-		SealingKeyFile:  filepath.Join(stateDir, ".nexus-sealing-key"),
-		NexusConfigFile: filepath.Join(configDir, "nexus.json"),
 		PIDFile:         filepath.Join(stateDir, "mawam.pid"),
 		LogFile:         filepath.Join(stateDir, "mawam.log"),
 	}

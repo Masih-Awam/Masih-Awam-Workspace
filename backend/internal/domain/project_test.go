@@ -47,6 +47,7 @@ func TestValidateAvailableStack(t *testing.T) {
 		{"database", "mysql", "", false},
 		{"database", "mariadb", "", false},
 		{"database", "oracle", "", true},
+		{"fullstack", "nextjs", "", false},
 		{"fullstack", "react", "", true},
 	}
 	for _, tc := range cases {

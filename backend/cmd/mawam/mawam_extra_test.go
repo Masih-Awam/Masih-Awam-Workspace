@@ -21,7 +21,7 @@ import (
 func TestMawamHelpersAndLifecycleCommands(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("MAWAM_HOME", home)
-	for _, k := range []string{"PORT", "DEFAULT_APP_PORT", "BIND_HOST", "ISSUER", "WEB_DIR", "DB_DRIVER", "DB_DSN", "PROJECTS_DIR", "ADMIN_BOOTSTRAP_FILE", "NEXUS_TOKEN_KEY_FILE", "SANDBOX_URL", "SANDBOX_BUNDLE_DIR", "SANDBOX_STATE_DIR", "SANDBOX_TOOLCHAINS_DIR", "PROJECT_DB_DIR", "NEXUS_URL", "WORKLOAD_REQUIRE_OS_SANDBOX"} {
+	for _, k := range []string{"PORT", "DEFAULT_APP_PORT", "BIND_HOST", "ISSUER", "WEB_DIR", "DB_DRIVER", "DB_DSN", "PROJECTS_DIR", "ADMIN_BOOTSTRAP_FILE", "SANDBOX_URL", "SANDBOX_BUNDLE_DIR", "SANDBOX_STATE_DIR", "SANDBOX_TOOLCHAINS_DIR", "PROJECT_DB_DIR", "WORKLOAD_REQUIRE_OS_SANDBOX"} {
 		t.Setenv(k, "")
 	}
 
@@ -118,8 +118,8 @@ func TestMawamHelpersAndLifecycleCommands(t *testing.T) {
 	if err := runResetAdminPassword(nil); err == nil {
 		t.Fatal("reset-admin-password without password must fail")
 	}
-	if err := runResetAdminPassword([]string{"--password", "Secure" + "MasihAwam" + "Password99!"}); err == nil {
-		t.Fatal("reset-admin-password with retired default password must fail")
+	if err := runResetAdminPassword([]string{"--password", strings.Repeat("a", 1025)}); err == nil {
+		t.Fatal("reset-admin-password with overlong password must fail")
 	}
 	if _, err := applyCLIConfigDefaults(serveFlags{}); err != nil {
 		t.Fatal(err)
@@ -172,9 +172,7 @@ func TestRunServeWithContextAndBundle(t *testing.T) {
 
 	t.Setenv("MAWAM_HOME", home)
 	t.Setenv("SANDBOX_BUNDLE_DIR", bundleDir)
-	t.Setenv("NEXUS_URL", "https://nexus.example.com")
 	t.Setenv("ADMIN_PASSWORD", "")
-	t.Setenv("NEXUS_TOKEN_KEY_FILE", "")
 	t.Setenv("DB_DRIVER", "")
 	t.Setenv("DB_DSN", "")
 	t.Setenv("ISSUER", "")
@@ -189,7 +187,6 @@ func TestRunServeWithContextAndBundle(t *testing.T) {
 			"--bind", "127.0.0.1",
 			"--issuer", "http://127.0.0.1:" + port,
 			"--web-dir", webDir,
-			"--nexus-url", "https://nexus.example.com",
 		})
 	}()
 

@@ -145,11 +145,11 @@ export function ImportedTablesFolder({ project }: { project: Project }) {
               }}
               onDragEnd={() => setDropTarget(null)}
               onClick={() => setViewing(table)}
-              className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+              className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
             >
               <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 break-words">{table.entity.name}</span>
-              <span className="ml-auto min-w-0 text-right text-xs break-words text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate">{table.entity.name}</span>
+              <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
                 {table.source.name}
               </span>
             </button>
@@ -210,7 +210,7 @@ export function ImportedTablesFolder({ project }: { project: Project }) {
             <InlineNameInput
               value={userFolder.name}
               label={`Rename folder ${userFolder.name}`}
-              className="h-6 px-1.5 text-sm"
+              className="h-7 px-2 text-xs"
               onCommit={(name) => {
                 renameFolder(project.id, userFolder.id, name);
                 setRenamingId(null);
@@ -226,15 +226,15 @@ export function ImportedTablesFolder({ project }: { project: Project }) {
                 aria-expanded={open}
                 onClick={toggle}
                 onKeyDown={(event) => event.key === "F2" && setRenamingId(userFolder.id)}
-                className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
               >
-                <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+                <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
                 {open ? (
                   <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
                 ) : (
                   <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
                 )}
-                <span className="min-w-0 break-words">{userFolder.name}</span>
+                <span className="min-w-0 flex-1 truncate">{userFolder.name}</span>
               </button>
             </ContextMenuTrigger>
             <ContextMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>
@@ -248,10 +248,10 @@ export function ImportedTablesFolder({ project }: { project: Project }) {
           </ContextMenu>
         )}
         {open && (
-          <ul className="ml-3 border-l pl-1">
+          <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
             {renderLevel(userFolder.id)}
             {!hasNested && !hasTables && (
-              <li className="px-2 py-1 text-xs text-muted-foreground">Empty folder.</li>
+              <li className="px-2 py-1.5 text-[11px] text-muted-foreground">Empty folder.</li>
             )}
           </ul>
         )}
@@ -275,10 +275,10 @@ export function ImportedTablesFolder({ project }: { project: Project }) {
               type="button"
               aria-expanded={expanded}
               onClick={() => setExpanded(!expanded)}
-              className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+              className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
             >
-              <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")} />
-              <span className="min-w-0 break-words">Imported Tables</span>
+              <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />
+              <span className="min-w-0 flex-1 truncate">Imported Tables</span>
             </button>
           </ContextMenuTrigger>
           <ContextMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>
@@ -288,8 +288,13 @@ export function ImportedTablesFolder({ project }: { project: Project }) {
         </ContextMenu>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-xs" aria-label="Imported tables actions">
-              <Plus className="size-4" />
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+              aria-label="Imported tables actions"
+            >
+              <Plus className="size-3.5" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" onCloseAutoFocus={(event) => event.preventDefault()}>
@@ -300,9 +305,9 @@ export function ImportedTablesFolder({ project }: { project: Project }) {
       </div>
 
       {expanded && (
-        <ul className="ml-3 border-l pl-1">
+        <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
           {tables.length === 0 && topFolders.length === 0 && (
-            <li className="px-2 py-1 text-xs text-muted-foreground">Use + to import tables.</li>
+            <li className="px-2 py-1.5 text-[11px] text-muted-foreground">Use + to import tables.</li>
           )}
           {renderLevel(undefined)}
         </ul>

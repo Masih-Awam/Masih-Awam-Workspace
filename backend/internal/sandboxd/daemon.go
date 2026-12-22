@@ -74,6 +74,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/toolchains/{stack}/install", d.installToolchain)
 	mux.HandleFunc("POST /v1/toolchains/{stack}/verify", d.verifyToolchain)
 	mux.HandleFunc("POST /v1/toolchains/{stack}/test", d.testToolchain)
+	mux.HandleFunc("POST /v1/toolchains/{stack}/audit", d.auditToolchain)
 	mux.HandleFunc("POST /v1/video/render", d.handleRenderVideo)
 	mux.HandleFunc("POST /v1/runtime/{project}/start", d.handleStartRuntime)
 	mux.HandleFunc("POST /v1/runtime/{project}/stop", d.handleStopRuntime)
@@ -379,11 +380,11 @@ func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}
-	if stack != "nodejs" && stack != "react" {
+	if stack != "nodejs" && stack != "react" && stack != "nextjs" {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
 		return
 	}
-	if stack == "react" {
+	if stack == "react" || stack == "nextjs" {
 		if ensureErr := d.toolchains.EnsureFrontendPackages(r.Context()); ensureErr != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "verify_failed", "message": ensureErr.Error()})
 			return
@@ -430,11 +431,11 @@ func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}
-	if stack != "nodejs" && stack != "react" {
+	if stack != "nodejs" && stack != "react" && stack != "nextjs" {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
 		return
 	}
-	if stack == "react" {
+	if stack == "react" || stack == "nextjs" {
 		if ensureErr := d.toolchains.EnsureFrontendPackages(r.Context()); ensureErr != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "test_failed", "message": ensureErr.Error()})
 			return

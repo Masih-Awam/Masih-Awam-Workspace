@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronRight, Info, Lock, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Braces, ChevronRight, Info, Lock, Plus, RefreshCw, Table2, Trash2 } from "lucide-react";
 import { listRuntimeStatusesApi, type RuntimeStatus } from "@/adapters/runtime-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,21 +14,38 @@ import { VARIABLE_TITLES, type VariableElement, type VariableKind } from "@/doma
 import { backendUrlEnvName, importedBackendProjects, runtimeProxyUrl, syncBackendServiceEnvs } from "@/domain/service-env";
 import { entityChoices } from "@/domain/sharing";
 import { structuresFor } from "@/domain/service-imports";
-import { retype } from "@/domain/types";
+import { isStructureAllowedIn, retype } from "@/domain/types";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { DataTypeSelect } from "./DataTypeSelect";
-import { TypeSelect } from "./TypeSelect";
 import { DefaultValueInput } from "./DefaultValueInput";
+import { StructuredVariableValue } from "./StructuredVariableValue";
+import { TypeSelect } from "./TypeSelect";
 
 /**
  * The list of one kind of variable: Environments, Server Variables, or Client Variables. They share this
  * editor, so they look and behave the same. A variable is defined once here and used by id, so changing its
  * name or value changes it everywhere it is used.
  */
-export function VariablesEditor({ project, kind }: { project: Project; kind: VariableKind }) {
+export function VariablesEditor({
+  project,
+  kind,
+  searchQuery = "",
+  selectedId,
+  onSelect,
+  hideHeader = false,
+  masterDetail = false,
+}: {
+  project: Project;
+  kind: VariableKind;
+  searchQuery?: string;
+  selectedId?: string | null;
+  onSelect?: (id: string) => void;
+  hideHeader?: boolean;
+  masterDetail?: boolean;
+}) {
   const addElement = useProjectsStore((state) => state.addElement);
   const renameElement = useProjectsStore((state) => state.renameElement);
   const updateElement = useProjectsStore((state) => state.updateElement);
@@ -82,8 +99,31 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
     };
   }, [connectedBackends.length]);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
-  const structures = structuresFor(project, projects).filter((entry) => entry.layer === "logic").map(({ id, name }) => ({ id, name }));
-  const variables = project.elements.filter((entry): entry is VariableElement => entry.kind === kind);
+  const dataStructures = useMemo(
+    () => structuresFor(project, projects).filter((entry) => isStructureAllowedIn(entry.layer, "data")),
+    [project, projects],
+  );
+  const structures = useMemo(
+    () => dataStructures.map(({ id, name }) => ({ id, name })),
+    [dataStructures],
+  );
+  const structureById = useMemo(
+    () => new Map(dataStructures.map((entry) => [entry.id, entry])),
+    [dataStructures],
+  );
+  const allVariables = project.elements.filter((entry): entry is VariableElement => entry.kind === kind);
+  const q = searchQuery.trim().toLowerCase();
+  const variables = q
+    ? allVariables.filter((v) => {
+        const structId = v.dataType === "list" ? v.item?.refStructureId : v.refStructureId;
+        const structName = structId ? structureById.get(structId)?.name.toLowerCase() ?? "" : "";
+        return (
+          v.name.toLowerCase().includes(q) ||
+          v.value.toLowerCase().includes(q) ||
+          structName.includes(q)
+        );
+      })
+    : allVariables;
   const update = (variable: VariableElement, patch: Partial<VariableElement>) =>
     updateElement<VariableElement>(project.id, variable.id, (current) => ({
       ...current,
@@ -102,30 +142,217 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
     return () => clearTimeout(timer);
   }, [focusedId, focusVariable]);
 
+  const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
+  const activeVarId = selectedId ?? localSelectedId;
+  const activeVariable = useMemo(
+    () => variables.find((v) => v.id === activeVarId) ?? variables[0] ?? null,
+    [activeVarId, variables],
+  );
+
+  if (structured) {
+    const resolvedStructure = activeVariable
+      ? structureById.get((activeVariable.dataType === "list" ? activeVariable.item?.refStructureId : activeVariable.refStructureId) ?? "")
+      : undefined;
+
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-background">
+        {!masterDetail && (
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card/50 px-4 py-2">
+            {!hideHeader && (
+              <div className="mr-2 flex items-center gap-2">
+                <h1 className="text-sm font-semibold">{title}</h1>
+                {storageHint && (
+                  <Badge variant="outline" className="font-mono text-[10px] font-normal text-muted-foreground">
+                    {storageHint}
+                  </Badge>
+                )}
+              </div>
+            )}
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+              {variables.map((v) => {
+                const isSelected = activeVariable?.id === v.id;
+                const Icon = v.dataType === "list" ? Table2 : Braces;
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => {
+                      setLocalSelectedId(v.id);
+                      onSelect?.(v.id);
+                    }}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs transition-colors",
+                      isSelected
+                        ? "border-ring/50 bg-ring/12 font-medium text-foreground"
+                        : "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                    )}
+                  >
+                    <Icon className={cn("size-3", isSelected ? "text-ring" : "text-muted-foreground")} />
+                    <span>{v.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <Button
+              size="xs"
+              variant="outline"
+              className="h-7 px-2.5 text-xs"
+              onClick={() => {
+                const created = addElement(project.id, kind);
+                if (created) {
+                  setLocalSelectedId(created.id);
+                  onSelect?.(created.id);
+                }
+              }}
+            >
+              <Plus className="size-3.5" /> Add
+            </Button>
+          </div>
+        )}
+
+        {activeVariable ? (
+          (() => {
+            const isStructuredVar = activeVariable.dataType === "structure" || activeVariable.dataType === "list";
+            const expectsStructure =
+              activeVariable.dataType === "structure" ||
+              (activeVariable.dataType === "list" && activeVariable.item?.dataType === "structure");
+            const missingStructure = expectsStructure && !resolvedStructure;
+            return (
+              <div className="flex min-h-0 flex-1 flex-col">
+                {/* Unified Variable Header: Name + Data Type (picks from Data Structures) + Delete */}
+                <div className="flex flex-wrap items-center gap-3 border-b border-border bg-card/50 px-4 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Label htmlFor={`variable-name-${activeVariable.id}`} className="shrink-0 text-xs text-muted-foreground">
+                      Name
+                    </Label>
+                    <Input
+                      id={`variable-name-${activeVariable.id}`}
+                      className="h-8 w-44 font-mono text-xs font-semibold sm:w-52"
+                      value={activeVariable.name}
+                      onChange={(event) => renameElement(project.id, activeVariable.id, event.target.value)}
+                    />
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    <Label className="shrink-0 text-xs text-muted-foreground">Type</Label>
+                    <div className="min-w-[14rem] max-w-xl flex-1">
+                      <TypeSelect
+                        label={activeVariable.name}
+                        value={activeVariable}
+                        layer="data"
+                        mode="field"
+                        structures={structures}
+                        entities={entityChoices(project, projects)}
+                        onChange={(type) =>
+                          updateElement<VariableElement>(project.id, activeVariable.id, (current) => {
+                            const next = retype(current, type);
+                            return { ...next, value: resetIfInvalid(next.dataType, next.value, 0, "value") };
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="ml-auto shrink-0 text-muted-foreground hover:text-destructive"
+                    aria-label={`Delete ${activeVariable.name}`}
+                    title={`Delete ${activeVariable.name}`}
+                    onClick={() => deleteElement(project.id, activeVariable.id)}
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                </div>
+
+                {/* Variable Value / Data Workspace */}
+                <div className="min-h-0 flex-1">
+                  {isStructuredVar ? (
+                    missingStructure ? (
+                      <div className="flex h-full items-center justify-center p-8 text-center">
+                        <p className="max-w-sm text-xs text-muted-foreground">
+                          Select a Data Structure above (defined under Structures) to inspect and edit data.
+                        </p>
+                      </div>
+                    ) : (
+                      <StructuredVariableValue
+                        key={activeVariable.id}
+                        fullCanvas
+                        projectId={project.id}
+                        variable={activeVariable}
+                        structure={resolvedStructure}
+                        onChange={(value) =>
+                          updateElement<VariableElement>(project.id, activeVariable.id, (current) => ({ ...current, value }))
+                        }
+                      />
+                    )
+                  ) : (
+                    <div className="max-w-md p-4">
+                      <div className="grid gap-1.5">
+                        <Label>Value</Label>
+                        <DefaultValueInput
+                          dataType={activeVariable.dataType}
+                          value={activeVariable.value}
+                          label={`${activeVariable.name} value`}
+                          noun="value"
+                          onChange={(value) => update(activeVariable, { value })}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+            <p className="text-sm text-muted-foreground">
+              {q ? `No ${title.toLowerCase()} match "${searchQuery}".` : `No ${title.toLowerCase()} yet.`}
+            </p>
+            {!q && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  const created = addElement(project.id, kind);
+                  if (created) {
+                    setLocalSelectedId(created.id);
+                    onSelect?.(created.id);
+                  }
+                }}
+              >
+                <Plus className="size-4" /> Add {title.replace(/s$/, "")}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="@container h-full overflow-auto p-4">
-      <div className="mb-4 flex items-center gap-2">
-        <h1 className="text-base font-semibold">{title}</h1>
-        {storageHint && (
-          <Badge variant="outline" className="font-mono text-[10px] font-normal text-muted-foreground">
-            {storageHint}
-          </Badge>
-        )}
-        <Button
-          className="ml-auto"
-          size="sm"
-          onClick={() => {
-            const variable = addElement(project.id, kind);
-            if (variable) {
-              requestAnimationFrame(() => {
-                document.getElementById(`variable-name-${variable.id}`)?.focus();
-              });
-            }
-          }}
-        >
-          <Plus className="size-4" /> Add variable
-        </Button>
-      </div>
+      {!hideHeader && (
+        <div className="mb-4 flex items-center gap-2">
+          <h1 className="text-base font-semibold">{title}</h1>
+          {storageHint && (
+            <Badge variant="outline" className="font-mono text-[10px] font-normal text-muted-foreground">
+              {storageHint}
+            </Badge>
+          )}
+          <Button
+            className="ml-auto"
+            size="sm"
+            onClick={() => {
+              const variable = addElement(project.id, kind);
+              if (variable) {
+                requestAnimationFrame(() => {
+                  document.getElementById(`variable-name-${variable.id}`)?.focus();
+                });
+              }
+            }}
+          >
+            <Plus className="size-4" /> Add variable
+          </Button>
+        </div>
+      )}
       {connectedBackends.length > 0 && (
         <div className="mb-4 divide-y divide-border/60 overflow-hidden rounded-md border border-border/80">
           <div className="flex h-8 items-center justify-between bg-muted/25 px-3">
@@ -180,12 +407,14 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
               <section
                 key={variable.id}
                 id={`variable-${variable.id}`}
+                onClick={() => onSelect?.(variable.id)}
+                onFocus={() => onSelect?.(variable.id)}
                 className={cn(
                   structured
                     ? "@2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto] @2xl:items-end"
                     : "@3xl:grid-cols-[minmax(0,1fr)_minmax(0,10rem)_minmax(0,8.5rem)_minmax(0,1.2fr)_auto] @3xl:items-end",
-                  "grid gap-3 rounded-md border p-3 transition-shadow",
-                  focusedId === variable.id && "ring-2 ring-primary",
+                  "grid gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:border-ring/40",
+                  (focusedId === variable.id || selectedId === variable.id) && "border-ring/70 ring-1 ring-ring/50",
                 )}
               >
                 <div className="grid min-w-0 gap-1.5">
@@ -199,25 +428,13 @@ export function VariablesEditor({ project, kind }: { project: Project; kind: Var
                 </div>
                 <div className="grid min-w-0 gap-1.5">
                   <Label>Data Type</Label>
-                  {structured ? (
-                    <TypeSelect
-                      label={variable.name}
-                      value={variable}
-                      layer="logic"
-                      mode="structured"
-                      structures={structures}
-                      entities={[]}
-                      onChange={(type) => updateElement<VariableElement>(project.id, variable.id, (current) => retype(current, type))}
-                    />
-                  ) : (
-                    <DataTypeSelect
-                      label={variable.name}
-                      dataType={variable.dataType}
-                      refEntityId={variable.refEntityId}
-                      entities={entityChoices(project, projects)}
-                      onChange={(patch) => update(variable, patch)}
-                    />
-                  )}
+                  <DataTypeSelect
+                    label={variable.name}
+                    dataType={variable.dataType}
+                    refEntityId={variable.refEntityId}
+                    entities={entityChoices(project, projects)}
+                    onChange={(patch) => update(variable, patch)}
+                  />
                 </div>
                 {!structured && visibility && (
                   <div className="grid min-w-0 gap-1.5">

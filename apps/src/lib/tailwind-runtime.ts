@@ -18,11 +18,11 @@ const STYLESHEETS: Record<string, string> = {
 };
 
 const THEME_BLOCK = `@theme inline {
-  --radius-sm: calc(var(--ds-radius, 0.5rem) - 4px);
-  --radius-md: calc(var(--ds-radius, 0.5rem) - 2px);
+  --radius-sm: calc(var(--ds-radius, 0.5rem) * 0.5);
+  --radius-md: calc(var(--ds-radius, 0.5rem) * 0.75);
   --radius-lg: var(--ds-radius, 0.5rem);
-  --radius-xl: calc(var(--ds-radius, 0.5rem) + 4px);
-  --radius-2xl: calc(var(--ds-radius, 0.5rem) + 8px);
+  --radius-xl: calc(var(--ds-radius, 0.5rem) * 1.5);
+  --radius-2xl: calc(var(--ds-radius, 0.5rem) * 2);
   --font-sans: var(--ds-font-sans, ${tailwindTheme.fontFamily.sans});
   --font-serif: var(--ds-font-serif, ${tailwindTheme.fontFamily.serif});
   --font-mono: var(--ds-font-mono, ${tailwindTheme.fontFamily.mono});

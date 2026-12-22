@@ -8,7 +8,7 @@ import {
 } from "../../src/domain/expression";
 import { buildElement } from "../../src/domain/factories";
 import type { ScreenElement } from "../../src/domain/model";
-import { addWidget, patchWidget, widgetProblems } from "../../src/domain/widgets";
+import { addWidget, patchWidget, WIDGET_DEFS, widgetProblems } from "../../src/domain/widgets";
 
 describe("OutSystems-style widget text expressions", () => {
   const scope: Scope = new Map<string, unknown>([
@@ -83,5 +83,50 @@ describe("OutSystems-style widget text expressions", () => {
 
     const problems = widgetProblems(screen, [screen]);
     expect(problems.map((p) => p.key)).toEqual(["text", "label", "title", "badge"]);
+  });
+
+  it("preserves static choice props and evaluates dynamic choice/boolean expressions", () => {
+    const monthlyScope: Scope = new Map<string, unknown>([
+      ["BillingCycle", "monthly"],
+      ["Count", 0],
+    ]);
+    const yearlyScope: Scope = new Map<string, unknown>([
+      ["BillingCycle", "yearly"],
+      ["Count", 3],
+    ]);
+
+    const monthlyResolved = resolveWidgetExpressionProps(
+      {
+        variant: 'If(BillingCycle = "monthly", "secondary", "ghost")',
+        size: "sm",
+        disabled: "Count = 0",
+      },
+      "button",
+      monthlyScope,
+    );
+    expect(monthlyResolved.variant).toBe("secondary");
+    expect(monthlyResolved.size).toBe("sm");
+    expect(monthlyResolved.disabled).toBe("true");
+
+    const yearlyResolved = resolveWidgetExpressionProps(
+      {
+        variant: 'If(BillingCycle = "monthly", "secondary", "ghost")',
+        size: "sm",
+        disabled: "Count = 0",
+      },
+      "button",
+      yearlyScope,
+    );
+    expect(yearlyResolved.variant).toBe("ghost");
+    expect(yearlyResolved.size).toBe("sm");
+    expect(yearlyResolved.disabled).toBe("false");
+  });
+
+  it("keeps link default and legacy classes free of forced text-primary or underline", () => {
+    const legacy = WIDGET_DEFS.link.legacyClasses({});
+    expect(legacy).not.toContain("text-primary");
+    expect(legacy).not.toContain("underline");
+    expect(WIDGET_DEFS.link.classes).not.toContain("text-primary");
+    expect(WIDGET_DEFS.link.classes).not.toContain("underline");
   });
 });

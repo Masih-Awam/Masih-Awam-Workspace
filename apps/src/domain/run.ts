@@ -382,7 +382,7 @@ export async function runFlow(project: Project, action: FlowElement, options: Ru
             const block = owner?.kind === "block" ? owner : undefined;
             const event = block?.events.find((entry) => entry.id === node.props.eventId);
             if (!block || !event) throw new RunError(`${node.name} has no event to trigger.`);
-            const carried = event.params.flatMap((param) => {
+            const carried = (event.params ?? []).flatMap((param) => {
               const expression = node.props[`arg:${param.id}`] ?? "";
               return expression.trim() ? [[param.name, withContext(node, () => evaluate(expression, scope))] as const] : [];
             });

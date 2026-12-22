@@ -83,8 +83,6 @@ func TestRunWithContextServerAndResetAdmin(t *testing.T) {
 	t.Setenv("ADMIN_BOOTSTRAP_FILE", bootFile)
 	t.Setenv("ADMIN_PASSWORD", "")
 	t.Setenv("WEB_DIR", webDir)
-	t.Setenv("NEXUS_URL", "https://nexus.example.com")
-	t.Setenv("NEXUS_TOKEN_KEY_FILE", "")
 	t.Setenv("OIDC_CLIENTS", `[{"id":"extra-c","name":"Extra","redirect_uris":["https://app.example/cb"]}]`)
 
 	// Reset admin password without password set fails cleanly

@@ -20,9 +20,9 @@ func TestMotionPreviewFrameIsSandboxedAndHoldsNothing(t *testing.T) {
 		// An opaque origin: no cookies, no storage, no reach into the Studio.
 		"sandbox allow-scripts",
 		"default-src 'none'",
-		"script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net",
-		// It can fetch nothing from the network.
-		"connect-src blob: data:",
+		"script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net",
+		// Draco WASM decoder + blob/data model assets only.
+		"connect-src blob: data: https://cdn.jsdelivr.net",
 		"frame-ancestors 'self'",
 	} {
 		if !strings.Contains(csp, want) {
@@ -36,7 +36,7 @@ func TestMotionPreviewFrameIsSandboxedAndHoldsNothing(t *testing.T) {
 		t.Errorf("the Studio must be able to frame it, got %q", resp.Header.Get("X-Frame-Options"))
 	}
 	// The same contract as the published app, and only the parent can drive it.
-	for _, want := range []string{"event.source !== parent", "GLTFLoader", "OrbitControls", "prefers-reduced-motion", "gsap.context", "new Function(\"root\", \"libs\", script)", "three@0.149.0", "gsap@3.12.7"} {
+	for _, want := range []string{"event.source !== parent", "GLTFLoader", "DRACOLoader", "OrbitControls", "Flip", "SplitText", "prefers-reduced-motion", "gsap.context", "new Function(\"root\", \"libs\", script)", "three@0.187.0", "gsap@3.15.1"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the frame is missing %q", want)
 		}

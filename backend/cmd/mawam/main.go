@@ -31,6 +31,8 @@ func main() {
 	switch cmd {
 	case "serve":
 		err = runServe(args)
+	case "mcp":
+		err = runMCP(args)
 	case "start":
 		err = runStart(args)
 	case "stop":
@@ -75,6 +77,7 @@ Usage:
 
 Commands:
   serve                   Run the Workspace web UI, API, OIDC, and sandbox in the foreground
+  mcp                     Run the standalone stdio MCP server for local AI agents
   start                   Start Workspace as a background daemon
   stop                    Stop the background daemon
   restart                 Restart the background daemon
@@ -90,7 +93,6 @@ Options (serve / start):
   --bind <host>           Bind address (default: 127.0.0.1, or $BIND_HOST)
   --issuer <url>          Public OIDC issuer URL (default: http://localhost:<port>)
   --web-dir <path>        Override built SPA directory instead of embedded assets
-  --nexus-url <url>       Masih Awam Nexus URL (optional)
   --open                  Open Workspace in your default browser once ready
 `)
 }

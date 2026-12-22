@@ -19,26 +19,6 @@ func TestValidateAdditionalBranches(t *testing.T) {
 	}
 	t.Setenv("FRAME_ANCESTORS", "")
 
-	t.Setenv("NEXUS_URL", "not-a-url")
-	if _, err := Load(); err == nil {
-		t.Fatal("invalid NEXUS_URL must fail")
-	}
-	t.Setenv("NEXUS_URL", "https://nexus.example.com")
-	t.Setenv("NEXUS_INTERNAL_URL", "http://nexus.internal:9000")
-	t.Setenv("NEXUS_CLIENT_SECRET_FILE", filepath.Join(t.TempDir(), "missing"))
-	if _, err := Load(); err == nil {
-		t.Fatal("unreadable NEXUS_CLIENT_SECRET_FILE must fail")
-	}
-	t.Setenv("NEXUS_CLIENT_SECRET_FILE", "")
-	t.Setenv("NEXUS_TOKEN_KEY_FILE", filepath.Join(t.TempDir(), "missing"))
-	if _, err := Load(); err == nil {
-		t.Fatal("unreadable NEXUS_TOKEN_KEY_FILE must fail")
-	}
-	t.Setenv("NEXUS_TOKEN_KEY_FILE", "")
-
-	t.Setenv("NEXUS_URL", "")
-	t.Setenv("NEXUS_INTERNAL_URL", "")
-
 	t.Setenv("DB_DRIVER", "postgres")
 	t.Setenv("DB_DSN", "postgres://user:pass@localhost/db")
 	c, err := Load()

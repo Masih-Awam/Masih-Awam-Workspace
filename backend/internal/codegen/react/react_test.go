@@ -315,9 +315,9 @@ func TestReactShadcnComponentsAndTokensResolved(t *testing.T) {
 		t.Fatalf("expected radix-ui dependency in package.json")
 	}
 	for _, path := range []string{
-		"src/shared/runtime/shadcn-renderer.tsx",
-		"src/shared/runtime/shadcn-form-parts.tsx",
-		"src/shared/runtime/shadcn-display-parts.tsx",
+		"src/shared/runtime/ui-renderer.tsx",
+		"src/shared/runtime/ui-form-parts.tsx",
+		"src/shared/runtime/ui-display-parts.tsx",
 	} {
 		if _, ok := byPath[path]; !ok {
 			t.Fatalf("expected %s to be emitted", path)

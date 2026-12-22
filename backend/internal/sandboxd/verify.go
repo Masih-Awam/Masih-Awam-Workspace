@@ -179,7 +179,20 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 
 	allOK := biomeStep.OK && tscStep.OK && vitestStep.OK
 
-	// 4. Production build + headless-browser render of every route (only when unit checks passed).
+	// 4. Dependency Security Audit (must have 0 vulnerabilities to pass 1-Click Publish)
+	var auditPtr *toolchain.DependencyAuditReport
+	for _, f := range files {
+		if f.Path == "package.json" {
+			rep := AuditNodeJS(runCtx, toolchainDir, f.Content)
+			auditStep := buildAuditVerifyStep(rep)
+			steps = append(steps, auditStep)
+			allOK = allOK && auditStep.OK
+			auditPtr = &rep
+			break
+		}
+	}
+
+	// 5. Production build + headless-browser render of every route (only when unit & security checks passed).
 	var browser *toolchain.BrowserCheck
 	if allOK && opts.BrowserToolchainDir != "" && len(opts.Routes) > 0 {
 		browserSteps, check := runBrowserCheck(runCtx, tmpDir, toolchainDir, opts.BrowserToolchainDir, opts.Routes)
@@ -202,6 +215,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 		Cases:    cases,
 		Coverage: coverage,
 		Browser:  browser,
+		Audit:    auditPtr,
 	}, nil
 }
 

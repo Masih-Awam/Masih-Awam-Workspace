@@ -24,10 +24,12 @@ type Repository interface {
 	UserByID(ctx context.Context, id string) (*domain.User, error)
 	CountUsers(ctx context.Context) (int64, error)
 	CreateInitialUser(ctx context.Context, u *domain.User) error
+	UpdateUserPasswordHash(ctx context.Context, email, hash string) error
 	ClientByID(ctx context.Context, id string) (*domain.Client, error)
 	CreateSession(ctx context.Context, s *domain.Session) error
 	SessionByHash(ctx context.Context, hash string) (*domain.Session, error)
 	DeleteSession(ctx context.Context, hash string) error
+	DeleteUserSessions(ctx context.Context, userID string) error
 	CreateAuthCode(ctx context.Context, c *domain.AuthCode) error
 	ConsumeAuthCode(ctx context.Context, hash string) (*domain.AuthCode, error)
 	CreateRefreshToken(ctx context.Context, t *domain.RefreshToken) error

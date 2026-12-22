@@ -54,7 +54,14 @@ interface TypeContext {
   environmentIds?: ReadonlySet<string>;
 }
 
-const LAYER_NAMES: Record<StructureLayer, string> = { logic: "Logic", repository: "Repository" };
+const LAYER_NAMES: Record<StructureLayer, string> = { data: "Data", logic: "Logic", repository: "Repository" };
+
+/** Unidirectional flow: Data => Logic => Interface (never backwards). Repository stays isolated. */
+export function isStructureAllowedIn(structureLayer: StructureLayer, consumerLayer: StructureLayer): boolean {
+  if (consumerLayer === "data") return structureLayer === "data";
+  if (consumerLayer === "logic") return structureLayer === "data" || structureLayer === "logic";
+  return structureLayer === "repository";
+}
 
 /**
  * Where a type is used. Everything an action or the project holds (inputs, outputs, local variables, server
@@ -80,7 +87,10 @@ export function typeProblem(type: TypeRef & { item?: TypeRef }, layer: Structure
       const found = context.structures.find((structure) => structure.id === type.refStructureId);
       if (!type.refStructureId) return "has no structure selected.";
       if (!found) return "uses a structure that no longer exists.";
-      return found.layer === layer ? null : `uses ${found.name}, a ${LAYER_NAMES[found.layer]} structure. ${LAYER_NAMES[layer]} can only use its own structures.`;
+      if (isStructureAllowedIn(found.layer, layer)) return null;
+      return layer === "data"
+        ? `uses ${found.name}, a ${LAYER_NAMES[found.layer]} structure. Data can only use Data structures (flow: Data → Logic → Interface).`
+        : `uses ${found.name}, a ${LAYER_NAMES[found.layer]} structure. ${LAYER_NAMES[layer]} cannot use ${LAYER_NAMES[found.layer]} structures.`;
     }
     case "record":
       if (layer !== "repository") return "is a Record, which comes from a table. Only a Repository can work with table rows: use a Structure here.";

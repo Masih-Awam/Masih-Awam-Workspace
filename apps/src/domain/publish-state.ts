@@ -6,8 +6,8 @@ export type PublishButtonState =
   | { status: "checking" }
   | { status: "publishing" }
   | { status: "up_to_date" }
-  | { status: "changes"; changeCount?: number }
-  | { status: "errors"; errorCount: number };
+  | { status: "changes"; changeCount?: number; warningCount?: number }
+  | { status: "errors"; errorCount: number; warningCount?: number };
 
 export interface PublishSyncSnapshot {
   status: "idle" | "checking" | "ready" | "error";
@@ -102,16 +102,18 @@ function fnv1a(text: string, seed: number): string {
 export function resolvePublishButtonState({
   project,
   errorCount,
+  warningCount = 0,
   dbSync,
   lastSimulatedSignature,
 }: {
   project: Project;
   errorCount: number;
+  warningCount?: number;
   dbSync: PublishSyncSnapshot | null;
   lastSimulatedSignature: string | null;
 }): PublishButtonState {
   if (errorCount > 0) {
-    return { status: "errors", errorCount };
+    return { status: "errors", errorCount, ...(warningCount > 0 ? { warningCount } : {}) };
   }
 
   if (project.database) {
@@ -119,13 +121,13 @@ export function resolvePublishButtonState({
       return { status: "checking" };
     }
     if (dbSync.status === "error") {
-      return { status: "changes" };
+      return { status: "changes", ...(warningCount > 0 ? { warningCount } : {}) };
     }
     if (databaseSchemaSignature(project) !== dbSync.checkedSignature) {
-      return { status: "changes" };
+      return { status: "changes", ...(warningCount > 0 ? { warningCount } : {}) };
     }
     if (dbSync.serverHasChanges) {
-      return { status: "changes", changeCount: dbSync.serverChangeCount };
+      return { status: "changes", changeCount: dbSync.serverChangeCount, ...(warningCount > 0 ? { warningCount } : {}) };
     }
     return { status: "up_to_date" };
   }
@@ -133,5 +135,5 @@ export function resolvePublishButtonState({
   if (lastSimulatedSignature === projectPublishSignature(project)) {
     return { status: "up_to_date" };
   }
-  return { status: "changes" };
+  return { status: "changes", ...(warningCount > 0 ? { warningCount } : {}) };
 }

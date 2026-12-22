@@ -283,7 +283,11 @@ export function WorkflowCanvas({
       fitView
       fitViewOptions={{ maxZoom: 1, padding: 0.25 }}
     >
-      <Background gap={gridSize} size={gridSize >= 24 ? 1.5 : 1.2} />
+      <Background
+        gap={gridSize}
+        size={gridSize >= 24 ? 1.5 : 1.2}
+        color={dark ? "rgba(117, 227, 183, 0.2)" : "rgba(13, 122, 86, 0.2)"}
+      />
       <CanvasControls effectiveMode={effectiveMode} />
     </ReactFlow>
   );
