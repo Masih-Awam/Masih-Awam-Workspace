@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   test-frontend:
-    name: Frontend & CLI Fast Check
+    name: Frontend Fast Check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
