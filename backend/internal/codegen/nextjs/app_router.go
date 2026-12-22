@@ -158,9 +158,9 @@ func emitServerActionsTS(proj ir.IRProject) string {
 		if fnName == "" {
 			continue
 		}
-		b.WriteString(fmt.Sprintf("export async function %s(input: Record<string, unknown> = {}): Promise<{ ok: boolean; action: string; input: Record<string, unknown> }> {\n", fnName))
+		fmt.Fprintf(&b, "export async function %s(input: Record<string, unknown> = {}): Promise<{ ok: boolean; action: string; input: Record<string, unknown> }> {\n", fnName)
 		b.WriteString("  revalidatePath(\"/\");\n")
-		b.WriteString(fmt.Sprintf("  return { ok: true, action: %q, input };\n", act.Name))
+		fmt.Fprintf(&b, "  return { ok: true, action: %q, input };\n", act.Name)
 		b.WriteString("}\n\n")
 	}
 	return b.String()
