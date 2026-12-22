@@ -87,6 +87,8 @@ type ToolchainStore struct {
 	lockfileLookupFunc     func(profiles []string) ([]byte, error)
 	afterSymlinkSwitchHook func() error
 	saveStateFunc          func(m map[string]toolchainState) error
+	symlinkFunc            func(oldname, newname string) error
+	renameFunc             func(oldpath, newpath string) error
 }
 
 // NewToolchainStore creates a toolchain state store under stateDir and reconciles any
@@ -226,11 +228,16 @@ func (s *ToolchainStore) reconcileState() {
 	activeLink := s.stackDir("nodejs")
 	linfo, lerr := os.Lstat(activeLink)
 	if lerr != nil {
-		if m["nodejs"].Installed != "" {
-			delete(m, "nodejs")
-			_ = s.save(m)
+		if errors.Is(lerr, os.ErrNotExist) && s.recoverMissingNodeActiveLink(m, activeLink) {
+			linfo, lerr = os.Lstat(activeLink)
 		}
-		return
+		if lerr != nil {
+			if m["nodejs"].Installed != "" {
+				delete(m, "nodejs")
+				_ = s.save(m)
+			}
+			return
+		}
 	}
 
 	var activeRevID string
@@ -275,6 +282,59 @@ func (s *ToolchainStore) reconcileState() {
 	if activeRevID != "" {
 		s.cleanupSupersededNodeRevisions(activeRevID)
 	}
+}
+
+// recoverMissingNodeActiveLink attempts to restore a missing active nodejs path from
+// nodejs-revisions/ after an interrupted activation or legacy directory relocation (MA-14).
+func (s *ToolchainStore) recoverMissingNodeActiveLink(m map[string]toolchainState, activeLink string) bool {
+	revRoot := s.nodeRevisionsDir()
+	// (a) Prefer the revision recorded in toolchains.json if it is intact on disk.
+	if rev := m["nodejs"].Revision; rev != "" {
+		revDir := filepath.Join(revRoot, rev)
+		if hasAllNodeCoreBinaries(revDir) {
+			if err := os.Symlink(filepath.Join("nodejs-revisions", rev), activeLink); err == nil {
+				return true
+			}
+		}
+	}
+
+	entries, err := os.ReadDir(revRoot)
+	if err != nil {
+		return false
+	}
+
+	// (b.1) Prefer restoring a relocated legacy-* plain directory back to activeLink.
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "legacy-") {
+			continue
+		}
+		legacyPath := filepath.Join(revRoot, e.Name())
+		if !hasAllNodeCoreBinaries(legacyPath) {
+			continue
+		}
+		if err := os.Rename(legacyPath, activeLink); err == nil {
+			s.cleanupSupersededNodeRevisions("")
+			return true
+		}
+	}
+
+	// (b.2) Otherwise, pick the newest valid revision directory in nodejs-revisions/.
+	var candidates []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if hasAllNodeCoreBinaries(filepath.Join(revRoot, e.Name())) {
+			candidates = append(candidates, e.Name())
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(candidates)))
+	for _, name := range candidates {
+		if err := os.Symlink(filepath.Join("nodejs-revisions", name), activeLink); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *ToolchainStore) cleanupSupersededNodeRevisions(activeRevID string) {

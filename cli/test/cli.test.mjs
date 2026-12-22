@@ -767,3 +767,34 @@ test("isUsableBinary and resolveMawamBinary reject directories and non-executabl
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("downloadRelease verifies against bundled release-checksums.json default manifest path", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-cli-bundled-"));
+  const writeManifest = (dir, digest) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "release-checksums.json"), JSON.stringify({ [CLI_VERSION]: { mawam_linux_amd64: digest } }));
+  };
+  try {
+    const validPkg = path.join(tmp, "valid-pkg");
+    const validDest = path.join(tmp, "valid-out", "mawam");
+    writeManifest(validPkg, sha256Hex("valid-bin"));
+    assert.equal(await downloadRelease(validDest, CLI_VERSION, { platform: "linux", arch: "x64", packageRoot: validPkg, fetch: mockReleaseFetch({ mawam_linux_amd64: "valid-bin" }) }), true);
+    assert.equal(readFileSync(validDest, "utf8"), "valid-bin");
+
+    const badPkg = path.join(tmp, "bad-pkg");
+    const badDir = path.join(tmp, "bad-out");
+    const badDest = path.join(badDir, "mawam");
+    writeManifest(badPkg, sha256Hex("expected-bin"));
+    assert.equal(await downloadRelease(badDest, CLI_VERSION, { platform: "linux", arch: "x64", packageRoot: badPkg, fetch: mockReleaseFetch({ mawam_linux_amd64: "tampered-bin" }) }), false);
+    assert.equal(existsSync(badDest), false);
+    assert.deepEqual(readdirSync(badDir), []);
+
+    const shippedDir = path.join(tmp, "shipped-out");
+    const shippedDest = path.join(shippedDir, "mawam");
+    assert.equal(await downloadRelease(shippedDest, CLI_VERSION, { platform: "linux", arch: "x64", fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }) }), false);
+    assert.equal(existsSync(shippedDest), false);
+    assert.deepEqual(readdirSync(shippedDir), []);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

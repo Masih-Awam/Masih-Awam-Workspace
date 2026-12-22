@@ -597,3 +597,196 @@ func TestMA17_TarXzPromptDecompressorCancellation(t *testing.T) {
 		t.Fatalf("active toolchain state altered after rejected tar.xz: err=%v got=%q", rErr, string(b))
 	}
 }
+
+func seedLegacyPlainNodeDir(t *testing.T, stateDir, nodeVer string, profiles []string) string {
+	t.Helper()
+	activeDir := filepath.Join(stateDir, "toolchains", "nodejs")
+	for _, sub := range []string{"runtime/bin", "node_modules/.bin"} {
+		if err := os.MkdirAll(filepath.Join(activeDir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := defaultFakeToolVersions(nodeVer)
+	for rel, body := range map[string]string{
+		"runtime/bin/node":         "#!/bin/sh\necho " + v.node + "\n",
+		"runtime/bin/npm":          "#!/bin/sh\nexit 0\n",
+		"node_modules/.bin/tsc":    "#!/bin/sh\necho " + v.tsc + "\n",
+		"node_modules/.bin/biome":  "#!/bin/sh\necho " + v.biome + "\n",
+		"node_modules/.bin/vitest": "#!/bin/sh\necho " + v.vitest + "\n",
+	} {
+		if err := os.WriteFile(filepath.Join(activeDir, rel), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(activeDir, ".legacy-sentinel"), []byte("legacy-v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.MarshalIndent(map[string]toolchainState{"nodejs": {Installed: nodeVer, Profiles: profiles}}, "", "  ")
+	if err := os.WriteFile(filepath.Join(stateDir, "toolchains.json"), b, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	return activeDir
+}
+
+func assertLegacyPlainDirIntact(t *testing.T, store *ToolchainStore, activeDir, nodeVer string) {
+	t.Helper()
+	linfo, err := os.Lstat(activeDir)
+	if err != nil || linfo.Mode()&os.ModeSymlink != 0 || !linfo.IsDir() {
+		t.Fatalf("expected plain legacy dir intact, err=%v mode=%v", err, linfo.Mode())
+	}
+	if b, err := os.ReadFile(filepath.Join(activeDir, ".legacy-sentinel")); err != nil || string(b) != "legacy-v1" {
+		t.Fatalf("legacy sentinel damaged: err=%v got=%q", err, string(b))
+	}
+	if out, err := exec.Command(filepath.Join(activeDir, "runtime", "bin", "node"), "--version").Output(); err != nil || strings.TrimSpace(string(out)) != "v"+nodeVer {
+		t.Fatalf("legacy node not runnable: err=%v out=%q", err, string(out))
+	}
+	if !store.IsInstalled("nodejs") {
+		t.Fatal("expected store.IsInstalled(nodejs) true")
+	}
+}
+
+func TestMA14_LegacyPlainDirMigrationAndRecovery(t *testing.T) {
+	ctx := context.Background()
+	tarBytes, sumHex := buildFakeNodeTarGz(t, nodeJSVersion, defaultFakeToolVersions(nodeJSVersion), "")
+	assertUpgrade := func(t *testing.T, store *ToolchainStore) {
+		t.Helper()
+		item, err := store.InstallWithProfiles(ctx, "nodejs", []string{toolchain.ProfileFrontend})
+		if err != nil || strings.Join(item.Profiles, ",") != "backend,frontend" {
+			t.Fatalf("upgrade/retry failed: err=%v profiles=%v", err, item.Profiles)
+		}
+	}
+
+	t.Run("symlink_creation_failure", func(t *testing.T) {
+		stateDir := t.TempDir()
+		activeDir := seedLegacyPlainNodeDir(t, stateDir, nodeJSVersion, []string{toolchain.ProfileBackend})
+		store := newTestNodeToolchainStore(t, stateDir, nodeJSVersion, tarBytes, sumHex)
+		store.symlinkFunc = func(string, string) error { return errors.New("injected symlink failure") }
+		if _, err := store.InstallWithProfiles(ctx, "nodejs", []string{toolchain.ProfileFrontend}); err == nil {
+			t.Fatal("expected symlink creation error")
+		}
+		assertLegacyPlainDirIntact(t, store, activeDir, nodeJSVersion)
+		store.symlinkFunc = nil
+		assertUpgrade(t, store)
+	})
+
+	t.Run("rename_failure_restores_legacy_dir", func(t *testing.T) {
+		stateDir := t.TempDir()
+		activeDir := seedLegacyPlainNodeDir(t, stateDir, nodeJSVersion, []string{toolchain.ProfileBackend})
+		store := newTestNodeToolchainStore(t, stateDir, nodeJSVersion, tarBytes, sumHex)
+		store.renameFunc = func(string, string) error { return errors.New("injected rename failure") }
+		if _, err := store.InstallWithProfiles(ctx, "nodejs", []string{toolchain.ProfileFrontend}); err == nil {
+			t.Fatal("expected rename failure")
+		}
+		assertLegacyPlainDirIntact(t, store, activeDir, nodeJSVersion)
+		store.renameFunc = nil
+		assertUpgrade(t, store)
+	})
+
+	t.Run("interrupted_after_legacy_relocation_reconciles", func(t *testing.T) {
+		stateDir := t.TempDir()
+		activeDir := seedLegacyPlainNodeDir(t, stateDir, nodeJSVersion, []string{toolchain.ProfileBackend})
+		revRoot := filepath.Join(stateDir, "toolchains", "nodejs-revisions")
+		if err := os.MkdirAll(revRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(activeDir, filepath.Join(revRoot, "legacy-crash01")); err != nil {
+			t.Fatal(err)
+		}
+		restarted := newTestNodeToolchainStore(t, stateDir, nodeJSVersion, tarBytes, sumHex)
+		assertLegacyPlainDirIntact(t, restarted, activeDir, nodeJSVersion)
+		if m, err := restarted.load(); err != nil || m["nodejs"].Installed != nodeJSVersion || strings.Join(m["nodejs"].Profiles, ",") != "backend" {
+			t.Fatalf("reconciled state mismatch: err=%v state=%+v", err, m["nodejs"])
+		}
+		assertUpgrade(t, restarted)
+	})
+
+	t.Run("normal_upgrade_from_legacy_plain_dir", func(t *testing.T) {
+		stateDir := t.TempDir()
+		activeDir := seedLegacyPlainNodeDir(t, stateDir, nodeJSVersion, []string{toolchain.ProfileBackend})
+		store := newTestNodeToolchainStore(t, stateDir, nodeJSVersion, tarBytes, sumHex)
+		assertUpgrade(t, store)
+		if linfo, err := os.Lstat(activeDir); err != nil || linfo.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("expected symlink after upgrade, err=%v mode=%v", err, linfo.Mode())
+		}
+		if revs, _ := os.ReadDir(store.nodeRevisionsDir()); len(revs) != 1 {
+			t.Fatalf("expected 1 revision after legacy cleanup, got %d", len(revs))
+		}
+	})
+}
+
+func TestMA12_EnsureProfilePackagesFrozenStagedRepair(t *testing.T) {
+	ctx := context.Background()
+	var mkPkgs strings.Builder
+	for _, pkg := range toolchain.NodeFrontendPackages {
+		fmt.Fprintf(&mkPkgs, "if grep -q '\"%s\"' package.json; then mkdir -p node_modules/%s; fi\n", pkg, pkg)
+	}
+	tarBytes, sumHex := buildFakeNodeTarGz(t, nodeJSVersion, defaultFakeToolVersions(nodeJSVersion), mkPkgs.String())
+
+	t.Run("frozen_ci_repair_switches_revision_atomically", func(t *testing.T) {
+		stateDir := t.TempDir()
+		store := newTestNodeToolchainStore(t, stateDir, nodeJSVersion, tarBytes, sumHex)
+		if _, err := store.InstallWithProfiles(ctx, "nodejs", []string{toolchain.ProfileBackend}); err != nil {
+			t.Fatalf("initial backend install: %v", err)
+		}
+		oldTarget, _ := os.Readlink(store.stackDir("nodejs"))
+		if err := store.EnsureFrontendPackages(ctx); err != nil {
+			t.Fatalf("EnsureFrontendPackages repair failed: %v", err)
+		}
+		if newTarget, err := os.Readlink(store.stackDir("nodejs")); err != nil || newTarget == oldTarget {
+			t.Fatalf("expected atomic revision switch, old=%q new=%q err=%v", oldTarget, newTarget, err)
+		}
+		logBytes, err := os.ReadFile(filepath.Join(store.stackDir("nodejs"), ".npm-invocations.log"))
+		if err != nil || !strings.Contains(string(logBytes), "ci --ignore-scripts") || strings.Contains(string(logBytes), "install ") {
+			t.Fatalf("expected frozen npm ci invocation, err=%v log:\n%s", err, string(logBytes))
+		}
+		wantLock, _ := toolchain.LockfileForProfiles([]string{toolchain.ProfileBackend, toolchain.ProfileFrontend})
+		if gotLock, err := os.ReadFile(filepath.Join(store.stackDir("nodejs"), "package-lock.json")); err != nil || !bytes.Equal(gotLock, wantLock) {
+			t.Fatalf("repaired revision lockfile mismatch (err=%v)", err)
+		}
+		if m, _ := store.load(); strings.Join(m["nodejs"].Profiles, ",") != "backend,frontend" || m["nodejs"].Revision == "" {
+			t.Fatalf("unexpected toolchains.json after repair: %+v", m["nodejs"])
+		}
+		if revs, _ := os.ReadDir(store.nodeRevisionsDir()); len(revs) != 1 {
+			t.Fatalf("expected superseded revision pruned, got %d", len(revs))
+		}
+	})
+
+	t.Run("failed_repair_preserves_active_revision_and_retry_succeeds", func(t *testing.T) {
+		stateDir := t.TempDir()
+		store := newTestNodeToolchainStore(t, stateDir, nodeJSVersion, tarBytes, sumHex)
+		if _, err := store.InstallWithProfiles(ctx, "nodejs", []string{toolchain.ProfileBackend}); err != nil {
+			t.Fatalf("initial backend install: %v", err)
+		}
+		oldTarget, _ := os.Readlink(store.stackDir("nodejs"))
+		sentinel := filepath.Join(store.stackDir("nodejs"), ".active-sentinel-ma12")
+		if err := os.WriteFile(sentinel, []byte("intact"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		store.verifyStagingFunc = func(context.Context, string, string) error {
+			return fmt.Errorf("%w: injected repair failure", ErrToolchainVerify)
+		}
+		if err := store.EnsureFrontendPackages(ctx); !errors.Is(err, ErrToolchainVerify) {
+			t.Fatalf("expected ErrToolchainVerify, got %v", err)
+		}
+		if cur, _ := os.Readlink(store.stackDir("nodejs")); cur != oldTarget {
+			t.Fatalf("active revision mutated on failed repair: want %q got %q", oldTarget, cur)
+		}
+		if b, err := os.ReadFile(sentinel); err != nil || string(b) != "intact" {
+			t.Fatalf("active sentinel damaged: err=%v got=%q", err, string(b))
+		}
+		if entries, _ := os.ReadDir(filepath.Join(stateDir, "toolchains")); len(entries) > 0 {
+			for _, e := range entries {
+				if strings.HasPrefix(e.Name(), ".staging-") {
+					t.Fatalf("staging dir %s not cleaned up", e.Name())
+				}
+			}
+		}
+		store.verifyStagingFunc = nil
+		if err := store.EnsureFrontendPackages(ctx); err != nil {
+			t.Fatalf("retry EnsureFrontendPackages failed: %v", err)
+		}
+		if cur, _ := os.Readlink(store.stackDir("nodejs")); cur == oldTarget {
+			t.Fatalf("expected new revision after retry, still %q", cur)
+		}
+	})
+}

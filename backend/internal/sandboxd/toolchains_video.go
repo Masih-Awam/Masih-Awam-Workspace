@@ -213,61 +213,141 @@ func (s *ToolchainStore) ensureNodeProfilePackages(ctx context.Context, label st
 		return nil
 	}
 
-	npmBin := filepath.Join(stackRoot, "runtime", "bin", "npm")
-	if _, err := os.Stat(npmBin); err != nil {
+	activeRuntimeDir := filepath.Join(stackRoot, "runtime")
+	if _, err := os.Stat(filepath.Join(activeRuntimeDir, "bin", "npm")); err != nil {
 		return ErrToolchainNotInstalled
+	}
+
+	var requiredProfiles []string
+	switch label {
+	case "frontend":
+		requiredProfiles = []string{toolchain.ProfileFrontend}
+	case "fullstack":
+		requiredProfiles = []string{toolchain.ProfileFrontend, toolchain.ProfileFullstack}
+	default:
+		requiredProfiles = []string{label}
+	}
+
+	s.mu.Lock()
+	m, err := s.load()
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	existingState := m["nodejs"]
+	mergedProfiles, err := toolchain.MergeProfiles(existingState.Profiles, requiredProfiles)
+	if err != nil {
+		return err
+	}
+	installedVer := existingState.Installed
+	if installedVer == "" {
+		installedVer = nodeJSVersion
+	}
+
+	pkgJSON, installedPkgs, err := buildNodeToolchainPackageJSON(mergedProfiles)
+	if err != nil {
+		return err
 	}
 
 	installCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
-	// Install on the persistent state volume, not /tmp: /tmp is a memory-backed tmpfs and counts toward the
+	// Stage on the persistent state volume, not /tmp: /tmp is a memory-backed tmpfs and counts toward the
 	// sandbox memory limit, so a big npm install there gets the process OOM-killed.
+	toolchainsRoot := filepath.Join(s.dir, "toolchains")
+	stagingDir := filepath.Join(toolchainsRoot, fmt.Sprintf(".staging-nodejs-repair-%s", randHex(6)))
+	committed := false
+	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+		return err
+	}
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(stagingDir)
+		}
+	}()
+
+	stagingRuntimeDir := filepath.Join(stagingDir, "runtime")
+	if err := copyDirPreserveMode(activeRuntimeDir, stagingRuntimeDir); err != nil {
+		return fmt.Errorf("clone nodejs runtime for %s repair: %w", label, err)
+	}
+
 	scratchRoot := filepath.Join(s.dir, "tmp")
 	if err := os.MkdirAll(scratchRoot, 0o755); err != nil {
 		return err
 	}
-	tmpInstallDir, err := os.MkdirTemp(scratchRoot, label+"-deps-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.RemoveAll(tmpInstallDir) }()
-
-	pkgJSON := "{\n  \"name\": \"masih-awam-toolchain-" + label + "\",\n  \"private\": true,\n  \"dependencies\": {\n" +
-		toolchain.PackageJSONDeps(false, groups...) + "\n  }\n}\n"
-	if err := os.WriteFile(filepath.Join(tmpInstallDir, "package.json"), []byte(pkgJSON), 0o644); err != nil {
-		return err
-	}
-
 	npmCacheDir, err := os.MkdirTemp(scratchRoot, label+"-cache-*")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(npmCacheDir) }()
 
-	var npmOut bytes.Buffer
-	npmCmd := exec.CommandContext(installCtx, npmBin, "install", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock")
-	npmCmd.Dir = tmpInstallDir
-	npmCmd.Env = buildNpmInstallEnv(filepath.Join(stackRoot, "runtime", "bin"), tmpInstallDir, npmCacheDir, true)
-	npmCmd.Stdout = &npmOut
-	npmCmd.Stderr = &npmOut
-	cleanup, isoErr := applyNpmInstallIsolation(tmpInstallDir, npmCacheDir, filepath.Join(stackRoot, "runtime"), npmCmd)
-	if isoErr != nil {
-		return isoErr
-	}
-	runErr := npmCmd.Run()
-	cleanup()
-	if runErr != nil {
-		return fmt.Errorf("npm install %s packages: %w (%s)", label, runErr, npmOut.String())
+	if err := s.installNodeDeps(installCtx, stagingRuntimeDir, stagingDir, npmCacheDir, pkgJSON, mergedProfiles, installedPkgs); err != nil {
+		return fmt.Errorf("repair %s packages: %w", label, err)
 	}
 
-	srcNM := filepath.Join(tmpInstallDir, "node_modules")
-	dstNM := filepath.Join(stackRoot, "node_modules")
-	if err := os.MkdirAll(dstNM, 0o755); err != nil {
+	if err := s.verifyStaging(installCtx, "nodejs", stagingDir, installedVer); err != nil {
+		return fmt.Errorf("verify repaired %s staging: %w", label, err)
+	}
+
+	revID, err := s.activateNodeRevision(toolchainsRoot, stackRoot, stagingDir, installedVer, mergedProfiles)
+	if err != nil {
+		return fmt.Errorf("activate repaired %s revision: %w", label, err)
+	}
+	committed = true
+
+	s.mu.Lock()
+	m, loadErr := s.load()
+	if loadErr != nil {
+		s.mu.Unlock()
+		return loadErr
+	}
+	m["nodejs"] = toolchainState{Installed: installedVer, Profiles: mergedProfiles, Revision: revID}
+	saveErr := s.save(m)
+	s.mu.Unlock()
+	if saveErr != nil {
+		return saveErr
+	}
+	s.cleanupSupersededNodeRevisions(revID)
+	return nil
+}
+
+func copyDirPreserveMode(src, dst string) error {
+	srcInfo, err := os.Stat(src)
+	if err != nil {
 		return err
 	}
-	if err := mergeDirNoClobber(srcNM, dstNM); err != nil {
-		return fmt.Errorf("merge %s packages: %w", label, err)
+	if err := os.MkdirAll(dst, srcInfo.Mode().Perm()); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		srcPath := filepath.Join(src, entry.Name())
+		dstPath := filepath.Join(dst, entry.Name())
+		info, err := os.Lstat(srcPath)
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			target, err := os.Readlink(srcPath)
+			if err != nil {
+				return err
+			}
+			if err := os.Symlink(target, dstPath); err != nil {
+				return err
+			}
+		case info.IsDir():
+			if err := copyDirPreserveMode(srcPath, dstPath); err != nil {
+				return err
+			}
+		default:
+			if err := copyFile(srcPath, dstPath, info.Mode().Perm()); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

@@ -114,6 +114,17 @@ func buildNpmInstallEnv(runtimeBinDir, homeDir, cacheDir string, ignoreScripts b
 	return env
 }
 
+// toolchainInstallLimits gives npm ci enough file-size and memory headroom to extract large
+// native packages such as @next/swc (~135 MB) while keeping OS-level bounds in place.
+func toolchainInstallLimits() WorkloadLimits {
+	return loadWorkloadLimitsFromEnv(WorkloadLimits{
+		CPUSeconds: 300,
+		MemoryMB:   1024,
+		MaxFSizeMB: 256,
+		MaxNoFile:  2048,
+	})
+}
+
 // applyNpmInstallIsolation applies process-group containment and OS-level non-privileged sandbox
 // isolation (where available) while preserving registry egress for npm downloads (MA-13).
 // When strict OS sandbox isolation is required, driver/policy failures are propagated immediately.
@@ -128,7 +139,7 @@ func applyNpmInstallIsolation(workDir, cacheDir, runtimeDir string, cmd *exec.Cm
 		ToolchainDir: runtimeDir,
 		TmpDir:       cacheDir,
 		IsolateNet:   false,
-		Limits:       DefaultBuildLimits(),
+		Limits:       toolchainInstallLimits(),
 	})
 	if err != nil {
 		if strictRequired || !caps.StrictReady() {
@@ -364,10 +375,25 @@ func extractNodeArchive(ctx context.Context, archivePath, ext, runtimeDir string
 	}
 }
 
+func (s *ToolchainStore) activateNodeRevision(toolchainsRoot, activeLink, stagingDir, targetVer string, profiles []string) (string, error) {
+	return atomicActivateNodeRevision(toolchainsRoot, activeLink, stagingDir, targetVer, profiles, s.symlinkFunc, s.renameFunc)
+}
+
 // atomicActivateNodeRevision moves stagingDir into a versioned revision directory under
 // toolchains/nodejs-revisions/<rev-id> and performs a single atomic symlink rename to activeLink (MA-14).
 // The previous revision directory is kept intact until toolchains.json is atomically saved.
-func atomicActivateNodeRevision(toolchainsRoot, activeLink, stagingDir, targetVer string, profiles []string) (string, error) {
+func atomicActivateNodeRevision(
+	toolchainsRoot, activeLink, stagingDir, targetVer string,
+	profiles []string,
+	symlinkFn func(oldname, newname string) error,
+	renameFn func(oldpath, newpath string) error,
+) (string, error) {
+	if symlinkFn == nil {
+		symlinkFn = os.Symlink
+	}
+	if renameFn == nil {
+		renameFn = os.Rename
+	}
 	revisionsDir := filepath.Join(toolchainsRoot, "nodejs-revisions")
 	if err := os.MkdirAll(revisionsDir, 0o755); err != nil {
 		return "", fmt.Errorf("create nodejs revisions dir: %w", err)
@@ -390,22 +416,29 @@ func atomicActivateNodeRevision(toolchainsRoot, activeLink, stagingDir, targetVe
 		return "", fmt.Errorf("move staged toolchain into revision dir: %w", err)
 	}
 
-	// If upgrading from a legacy non-symlink directory, relocate it into revisionsDir so the symlink rename succeeds.
+	tmpLink := filepath.Join(toolchainsRoot, ".tmp-link-nodejs-"+randHex(6))
+	relTarget := filepath.Join("nodejs-revisions", revID)
+	if err := symlinkFn(relTarget, tmpLink); err != nil {
+		_ = os.RemoveAll(revDir)
+		return "", fmt.Errorf("create temp active symlink: %w", err)
+	}
+
+	// Only after tmpLink exists: if upgrading from a legacy non-symlink directory,
+	// relocate it into revisionsDir so the symlink rename succeeds.
+	var legacyDir string
 	if linfo, lerr := os.Lstat(activeLink); lerr == nil && linfo.Mode()&os.ModeSymlink == 0 {
-		legacyDir := filepath.Join(revisionsDir, "legacy-"+randHex(6))
+		legacyDir = filepath.Join(revisionsDir, "legacy-"+randHex(6))
 		if err := os.Rename(activeLink, legacyDir); err != nil {
+			_ = os.Remove(tmpLink)
 			_ = os.RemoveAll(revDir)
 			return "", fmt.Errorf("relocate legacy toolchain dir: %w", err)
 		}
 	}
 
-	tmpLink := filepath.Join(toolchainsRoot, ".tmp-link-nodejs-"+randHex(6))
-	relTarget := filepath.Join("nodejs-revisions", revID)
-	if err := os.Symlink(relTarget, tmpLink); err != nil {
-		_ = os.RemoveAll(revDir)
-		return "", fmt.Errorf("create temp active symlink: %w", err)
-	}
-	if err := os.Rename(tmpLink, activeLink); err != nil {
+	if err := renameFn(tmpLink, activeLink); err != nil {
+		if legacyDir != "" {
+			_ = os.Rename(legacyDir, activeLink)
+		}
 		_ = os.Remove(tmpLink)
 		_ = os.RemoveAll(revDir)
 		return "", fmt.Errorf("atomic symlink switch: %w", err)
@@ -609,7 +642,7 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string, pr
 	}
 
 	activeLink := s.stackDir("nodejs")
-	revID, err := atomicActivateNodeRevision(toolchainsRoot, activeLink, stagingDir, targetVer, profiles)
+	revID, err := s.activateNodeRevision(toolchainsRoot, activeLink, stagingDir, targetVer, profiles)
 	if err != nil {
 		return "", err
 	}
