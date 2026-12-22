@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Bell, Search } from "lucide-react";
+import { DesignSystemIcon } from "@/components/DesignSystemIcon";
 
 const TOPBAR_CSS = `
 [data-topbar] {
@@ -82,6 +82,9 @@ const TOPBAR_CSS = `
   order: 3;
   position: relative;
   flex-shrink: 0;
+}
+[data-topbar]:has([data-notif-trigger="1"]) [data-topbar-bell-wrap="1"] {
+  display: none !important;
 }
 [data-topbar-bell-wrap][data-push-left="1"] {
   margin-left: auto;
@@ -185,6 +188,7 @@ export function StudioTopBarView({
       <div
         {...domEditProps}
         id={domId}
+        data-slot="nav"
         data-topbar="1"
         data-topbar-style={style}
         className={className}
@@ -194,6 +198,7 @@ export function StudioTopBarView({
         {showSearch && (
           <button
             type="button"
+            data-slot="input"
             data-topbar-center="1"
             onClick={(event) => {
               if (isEdit) return;
@@ -201,14 +206,14 @@ export function StudioTopBarView({
               onSearchClick?.();
             }}
           >
-            <Search className="size-3.5 shrink-0" aria-hidden="true" />
+            <DesignSystemIcon name="search" className="size-3.5 shrink-0" />
             <span className="truncate">{searchLabel}</span>
             <span data-topbar-kbd="1">⌘K</span>
           </button>
         )}
 
         {showEnv && (
-          <span data-topbar-env="1">
+          <span data-slot="badge" data-topbar-env="1">
             <span data-topbar-env-dot="1" aria-hidden="true" />
             <span>{envLabel}</span>
           </span>
@@ -218,6 +223,8 @@ export function StudioTopBarView({
           <div data-topbar-bell-wrap="1" data-push-left={!showSearch && !showEnv ? "1" : undefined}>
             <button
               type="button"
+              data-slot="button"
+              data-variant="outline"
               data-topbar-bell="1"
               aria-label="Notifications"
               aria-expanded={notifOpen}
@@ -227,7 +234,7 @@ export function StudioTopBarView({
                 setNotifOpen((prev) => !prev);
               }}
             >
-              <Bell className="size-4" aria-hidden="true" />
+              <DesignSystemIcon name="bell" className="size-4" />
               <span data-topbar-bell-dot="1" aria-hidden="true" />
             </button>
             {notifOpen && (

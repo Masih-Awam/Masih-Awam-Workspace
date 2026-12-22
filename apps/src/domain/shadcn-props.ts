@@ -1,4 +1,5 @@
 import type { WidgetField } from "./widgets";
+import { TABLE_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/table-variant";
 
 const BUTTON_VARIANTS = [
   { id: "default", label: "Default" },
@@ -127,6 +128,7 @@ const AVATAR_STATUSES = [
 const TABLE_DENSITIES = [
   { id: "default", label: "Default" },
   { id: "compact", label: "Compact" },
+  { id: "comfortable", label: "Comfortable" },
 ] as const;
 
 const TOOLTIP_SIDES = [
@@ -406,14 +408,18 @@ export function shadcnFieldsFor(slug: string | undefined): readonly WidgetField[
       ];
     case "table":
       return [
+        { key: "tableStyle", label: "Table Style", kind: "choice", options: [...TABLE_STYLE_OPTIONS] },
         { key: "density", label: "Density", kind: "choice", options: TABLE_DENSITIES },
+        { key: "stickyHeader", label: "Sticky Header", kind: "choice", options: BOOLEAN_CHOICES },
         { key: "loading", label: "Loading", kind: "choice", options: BOOLEAN_CHOICES },
         { key: "emptyMessage", label: "Empty Message", kind: "expression" },
         { key: "columns", label: "Columns", kind: "listEditor", listSchema: "strings" },
       ];
     case "data-table":
       return [
+        { key: "tableStyle", label: "Table Style", kind: "choice", options: [...TABLE_STYLE_OPTIONS] },
         { key: "density", label: "Density", kind: "choice", options: TABLE_DENSITIES },
+        { key: "stickyHeader", label: "Sticky Header", kind: "choice", options: BOOLEAN_CHOICES },
         { key: "loading", label: "Loading", kind: "choice", options: BOOLEAN_CHOICES },
         { key: "emptyMessage", label: "Empty Message", kind: "expression" },
         { key: "placeholder", label: "Search hint", kind: "expression" },

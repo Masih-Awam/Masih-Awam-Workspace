@@ -83,7 +83,7 @@ export function nameIssues(
   name: string,
   seen: Set<string>,
 ): Issue[] {
-  const trimmed = name.trim();
+  const trimmed = String(name ?? "").trim();
   if (trimmed === "") return [error(owner.id, `${id}:empty`, `${noun} name cannot be empty.`)];
   const issues: Issue[] = [];
   if (!IDENTIFIER.test(trimmed)) {
@@ -116,7 +116,7 @@ export function defaultIssue(
 function valueIssue(element: VariableElement, label: string): Issue[] {
   // A structure or a list may start with mock data, written as JSON, until a backend is connected.
   if (element.dataType === "structure" || element.dataType === "list") {
-    const text = element.value.trim();
+    const text = String(element.value ?? "").trim();
     if (!text) return [];
     try {
       const parsed: unknown = JSON.parse(text);
@@ -216,7 +216,7 @@ const recordRule: Rule = (element) => {
     issues.push(...nameIssues(element, `Record of ${element.name}`, record.id, record.name, names));
     const where = `Record "${record.name}" of ${element.name}`;
     for (const column of element.attributes) {
-      const value = record.values[column.id] ?? "";
+      const value = String(record.values?.[column.id] ?? "");
       if (column.mandatory && value.trim() === "") {
         issues.push(error(element.id, `${record.id}:${column.id}:required`, `${where}: ${column.name} is required.`));
         continue;
@@ -287,15 +287,15 @@ function externalOperationIssues(service: ExternalServiceElement, operation: Ser
   const seen = new Set<string>();
   const params = operation.params ?? [];
   for (const param of params) {
-    const name = param.name.trim();
-    const where = `${label}: parameter "${param.name}"`;
+    const name = String(param?.name ?? "").trim();
+    const where = `${label}: parameter "${param?.name ?? ""}"`;
     if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(name)) {
       issues.push(error(service.id, `${param.id}:name`, `${where} needs a name made of letters, digits, "_", "-" or ".", starting with a letter.`));
     } else if (seen.has(`${param.in}:${name}`)) {
       issues.push(error(service.id, `${param.id}:dup`, `${where} is already used in the ${param.in}.`));
     }
     seen.add(`${param.in}:${name}`);
-    if ((param.required || param.in === "path") && !param.value?.trim()) {
+    if ((param.required || param.in === "path") && !String(param?.value ?? "").trim()) {
       issues.push(error(service.id, `${param.id}:value`, `${where} needs a value: an expression such as Key.id, from the service's inputs.`));
     }
     if (param.in === "path" && !pathNames(operation.route).includes(name)) {
@@ -304,7 +304,7 @@ function externalOperationIssues(service: ExternalServiceElement, operation: Ser
   }
   if (def.usesParams) {
     for (const name of pathNames(operation.route)) {
-      if (!params.some((param) => param.in === "path" && param.name.trim() === name)) {
+      if (!params.some((param) => param.in === "path" && String(param?.name ?? "").trim() === name)) {
         issues.push(error(service.id, `${operation.id}:path:${name}`, `${label}: the path has {${name}} but no path parameter by that name.`));
       }
     }
@@ -327,17 +327,18 @@ const serviceRule: Rule = (element, context) => {
   if (!exposed) for (const tlsIssue of tlsProblems(element.tls)) issues.push(error(element.id, `tls:${tlsIssue}`, `${label} ${tlsIssue}`));
   const names = new Set<string>();
   const routes = new Set<string>();
-  for (const authIssue of authProblems(element.auth, element.protocol, context.environmentIds, exposed, context.actionIds)) {
+  const auth = element.auth ?? { type: "none" as const, secrets: {}, keyName: "", keyIn: "header" as const, tokenUrl: "" };
+  for (const authIssue of authProblems(auth, element.protocol, context.environmentIds, exposed, context.actionIds)) {
     issues.push(error(element.id, `auth:${authIssue}`, `${label} ${authIssue}`));
   }
-  if (exposed && element.auth.type === "jwt") {
-    const secretId = element.auth.secrets.signingSecret;
+  if (exposed && auth.type === "jwt") {
+    const secretId = auth.secrets.signingSecret;
     const secretVar = secretId ? context.elements.find((el) => el.kind === "siteProperty" && el.id === secretId) : undefined;
     if (secretVar && "value" in secretVar && typeof secretVar.value === "string" && secretVar.value.length > 0 && secretVar.value.length < 32) {
       issues.push(warning(element.id, "owasp-jwt-secret", `[OWASP A02] ${label}: JWT signing secret "${secretVar.name}" is shorter than 32 characters (256 bits).`));
     }
   }
-  if (exposed && element.auth.type === "none") {
+  if (exposed && auth.type === "none") {
     const hasSecurityContext = context.elements.some(
       (el) =>
         (el.kind === "exposedService" && el.id !== element.id && el.auth.type !== "none") ||
@@ -412,7 +413,7 @@ const uiRule: Rule = (element, context) => {
     for (const event of element.events) {
       issues.push(...nameIssues(element, `Event of ${element.name}`, event.id, event.name, names));
       const params = new Set<string>();
-      for (const parameter of event.params) {
+      for (const parameter of event.params ?? []) {
         issues.push(...nameIssues(element, `Parameter of ${event.name}`, parameter.id, parameter.name, params));
         const problem = typeProblem(parameter, "logic", context, "parameter");
         if (problem) issues.push(error(element.id, `${parameter.id}:type`, `Parameter "${parameter.name}" of ${event.name} ${problem}`));
@@ -515,7 +516,7 @@ const BLACKBOX_FORBIDDEN_ASSERTIONS = new Set(["nodeExecuted", "nodeNotExecuted"
 const testSuiteRule: Rule = (element, context) => {
   if (element.kind !== "testSuite") return [];
   const issues: Issue[] = [];
-  if (!element.name.trim()) {
+  if (!String(element.name ?? "").trim()) {
     issues.push(error(element.id, "name", "Test suite needs a name."));
   }
   const target = context.elements.find((entry) => entry.id === element.targetId);

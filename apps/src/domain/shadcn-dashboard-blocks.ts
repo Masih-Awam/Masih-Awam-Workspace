@@ -63,7 +63,7 @@ export function buildDataTableCardPattern(taken: string[]): Widget {
     "Add Record",
     "Record added to table.",
   );
-  return makeNode("container", "DataTableCard", taken, { layout: "column", patternId: "data-table-card" }, "flex w-full flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-sm", [
+  return makeNode("container", "DataTableCard", taken, { layout: "column", tableStyle: "classic", patternId: "data-table-card" }, "flex w-full flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-sm", [
     toolbar,
     head,
     row("TableRow1", "Olivia Martin", "Active", true, "Product Lead", "2h ago"),
@@ -90,11 +90,30 @@ export function buildActivityFeedPattern(taken: string[], ctx?: PatternBuildCont
         makeNode("text", `${base}Time`, taken, { text: time, style: "muted" }, "text-xs text-muted-foreground"),
       ]),
     ]);
-  return makeNode("container", "ActivityFeed", taken, { layout: "column", patternId: "activity-feed" }, "flex w-full flex-col gap-3 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-sm", [
+  return makeNode("container", "ActivityFeed", taken, { layout: "column", patternId: "activity-feed", activityStyle: "classic" }, "flex w-full flex-col gap-3 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-sm", [
     header,
     item("ActivityItem1", "OM", "Olivia deployed v2.4.0 to production", "12 minutes ago"),
     item("ActivityItem2", "JL", "Jackson invited 3 new team members", "2 hours ago"),
     item("ActivityItem3", "SD", "Sofia updated Brand Design Tokens", "Yesterday"),
+  ]);
+}
+
+export function buildNotificationCenterPattern(taken: string[]): Widget {
+  const row = (base: string, iconName: string, title: string, desc: string, time: string) =>
+    makeNode("container", base, taken, { layout: "row" }, "flex items-start gap-3 px-4 py-3.5 transition-colors hover:bg-muted/40", [
+      makeNode("container", `${base}IconWrap`, taken, { layout: "row" }, "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary", [
+        makeNode("icon", `${base}Icon`, taken, { name: iconName }, "size-4"),
+      ]),
+      makeNode("container", `${base}Copy`, taken, { layout: "column" }, "flex min-w-0 flex-1 flex-col gap-0.5", [
+        makeNode("text", `${base}Title`, taken, { text: title, style: "body" }, "text-sm font-medium text-foreground"),
+        makeNode("text", `${base}Desc`, taken, { text: desc, style: "muted" }, "text-xs text-muted-foreground"),
+        makeNode("text", `${base}Time`, taken, { text: time, style: "muted" }, "mt-0.5 text-[11px] text-muted-foreground/80"),
+      ]),
+    ]);
+  return makeNode("container", "NotificationCenter", taken, { layout: "column", patternId: "notification-center", notificationStyle: "inbox" }, "inline-flex items-center", [
+    row("NotifItem1", "check-circle", "Production deployment succeeded", "v2.4.0 is live across all edge regions.", "2m ago"),
+    row("NotifItem2", "alert-triangle", "API rate limit approaching 85%", "Webhook worker is nearing its hourly quota.", "18m ago"),
+    row("NotifItem3", "message-square", "Sofia mentioned you in Design Tokens", "Requested review on updated icon weight rules.", "1h ago"),
   ]);
 }
 
@@ -156,7 +175,7 @@ export const DASHBOARD_BLOCKS: readonly LayoutPatternSpec[] = [
         makeNode("text", "HaveAccountPrompt", taken, { text: "Already have an account?", style: "muted" }, "text-sm text-muted-foreground"),
         makeNode("link", "SignInLink", taken, { label: "Sign in", ...(loginScreenId ? { screenId: loginScreenId } : {}) }, "text-sm font-medium text-foreground underline underline-offset-4 hover:text-primary"),
       ]);
-      const card = makeNode("container", "SignupCard", taken, { layout: "column" }, "flex w-full flex-col gap-6 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm", [
+      const card = makeNode("container", "SignupCard", taken, { layout: "column", dataSlot: "card" }, "flex w-full flex-col gap-6 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm", [
         header,
         form,
         footer,
@@ -219,7 +238,7 @@ export const DASHBOARD_BLOCKS: readonly LayoutPatternSpec[] = [
       const footer = makeNode("container", "ResetFooter", taken, { layout: "row" }, "flex items-center justify-center text-center text-sm text-muted-foreground", [
         makeNode("link", "BackToLoginLink", taken, { label: "Back to sign in", ...(loginScreenId ? { screenId: loginScreenId } : { href: "#" }) }, "text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"),
       ]);
-      const card = makeNode("container", "ResetCard", taken, { layout: "column" }, "flex w-full flex-col gap-6 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm", [
+      const card = makeNode("container", "ResetCard", taken, { layout: "column", dataSlot: "card" }, "flex w-full flex-col gap-6 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm", [
         header,
         form,
         footer,
@@ -255,6 +274,26 @@ export const DASHBOARD_BLOCKS: readonly LayoutPatternSpec[] = [
     build: (takenNames) => buildDataTableCardPattern([...takenNames]),
   },
   {
+    id: "modal-dialog",
+    name: "Modal Dialog",
+    description: "Reusable modal dialog template inheriting the Design System's active modal archetype.",
+    group: "blocks",
+    icon: "settingsCard",
+    build: (takenNames) =>
+      makeModalDialog(
+        "ModalDialog",
+        "modal-dialog",
+        "Create Item",
+        [...takenNames],
+        [
+          { baseName: "ItemName", label: "Name", placeholder: "e.g. New Record" },
+          { baseName: "ItemNotes", label: "Notes", placeholder: "Optional details..." },
+        ],
+        "Save",
+        "Saved successfully.",
+      ),
+  },
+  {
     id: "activity-feed",
     name: "Recent Activity",
     description: "Dashboard activity feed card with avatar badges, event summaries, and timestamps.",
@@ -263,9 +302,17 @@ export const DASHBOARD_BLOCKS: readonly LayoutPatternSpec[] = [
     build: (takenNames, ctx) => buildActivityFeedPattern([...takenNames], ctx),
   },
   {
+    id: "notification-center",
+    name: "Notification Center",
+    description: "Bell icon trigger with unread badge that opens an icon-based notification popover (All/Unread tabs & Mark all as read).",
+    group: "blocks",
+    icon: "notificationCenter",
+    build: (takenNames) => buildNotificationCenterPattern([...takenNames]),
+  },
+  {
     id: "settings-card",
-    name: "Settings Form Card",
-    description: "Profile/account settings card with display name, email, bio textarea, and save actions.",
+    name: "Settings",
+    description: "Full-width multi-section workspace settings with 3 layout styles (grouped sidebar + sub-tabs, horizontal tabs, split rows), notification toggles, and danger zone.",
     group: "blocks",
     icon: "settingsCard",
     build: (takenNames) => {
@@ -298,7 +345,7 @@ export const DASHBOARD_BLOCKS: readonly LayoutPatternSpec[] = [
         makeNode("button", "CancelSettingsBtn", taken, { label: "Cancel", variant: "outline", feedbackMessage: "Changes discarded." }, "inline-flex h-9 cursor-pointer items-center justify-center rounded-md border border-input bg-background px-4 text-sm font-medium text-foreground shadow-xs hover:bg-accent"),
         makeNode("button", "SaveSettingsBtn", taken, { label: "Save Changes", variant: "default", feedbackMessage: "Settings saved successfully." }, "inline-flex h-9 cursor-pointer items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs hover:bg-primary/90"),
       ]);
-      return makeNode("container", "SettingsCard", taken, { layout: "column" }, "flex w-full max-w-2xl flex-col gap-5 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm", [
+      return makeNode("container", "SettingsCard", taken, { layout: "column", patternId: "settings-card", settingsStyle: "nested-sidebar", tabs: "Profile, Notifications, Security" }, "w-full", [
         header,
         fields,
         footer,
@@ -325,7 +372,7 @@ export const DASHBOARD_BLOCKS: readonly LayoutPatternSpec[] = [
         "Create Item",
         "First item created!",
       );
-      return makeNode("container", "EmptyState", taken, { layout: "column" }, "flex w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-card/50 px-6 py-12 text-center text-card-foreground", [
+      return makeNode("container", "EmptyState", taken, { layout: "column", patternId: "empty-state", emptyStyle: "dashed-centered" }, "flex w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-card/50 px-6 py-12 text-center text-card-foreground", [
         iconWrap,
         makeNode("text", "EmptyTitle", taken, { text: "No records yet", style: "heading" }, "text-base font-semibold text-foreground"),
         makeNode("text", "EmptySubtitle", taken, { text: "Get started by creating your first item or importing existing data.", style: "muted" }, "max-w-sm text-sm text-muted-foreground"),

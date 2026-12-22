@@ -2,6 +2,7 @@ import { ArrowUpDown, Calendar as CalendarIcon, Check, ChevronLeft, ChevronRight
 import { Checkbox, Popover } from "radix-ui";
 import { useState, type ReactNode } from "react";
 import { buttonVariants, cn, parseStringList, parseTableRows } from "./ui-utils";
+import { TABLE_VARIANT_CSS } from "./table-variant";
 
 const DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
@@ -441,14 +442,21 @@ export function RuntimeTable({
   const safePage = Math.min(pageIdx, totalPages - 1);
   const pageRows = slug === "data-table" ? sorted.slice(safePage * pageSize, (safePage + 1) * pageSize) : sorted;
   const allSelected = pageRows.length > 0 && pageRows.every((_, idx) => selectedRows.has(safePage * pageSize + idx));
-  const compact = props.density === "compact";
+  const density = props.density === "compact" ? "compact" : props.density === "comfortable" ? "comfortable" : "default";
   const isLoading = props.loading === "true";
-  const cellPad = compact ? "px-3 py-1.5 text-xs" : "px-4 py-2.5";
-  const headPad = compact ? "h-8 px-3 text-xs" : "h-10 px-4";
+  const cellPad = density === "compact" ? "px-3 py-1.5 text-xs" : density === "comfortable" ? "px-5 py-3.5" : "px-4 py-2.5";
+  const headPad = density === "compact" ? "h-8 px-3 text-xs" : density === "comfortable" ? "h-12 px-5" : "h-10 px-4";
   const colSpan = cols.length + (slug === "data-table" ? 1 : 0);
 
   return (
-    <div data-slot="table-wrapper" data-density={compact ? "compact" : "default"} className={cn("w-full overflow-hidden rounded-lg border border-border bg-card text-sm text-card-foreground shadow-sm", className)}>
+    <div
+      data-slot="table-wrapper"
+      data-density={density}
+      data-table-style={props.tableStyle || "classic"}
+      data-sticky-header={props.stickyHeader === "true" ? "true" : undefined}
+      className={cn("w-full overflow-hidden rounded-lg border border-border bg-card text-sm text-card-foreground shadow-sm", className)}
+    >
+      <style data-ma-table-variant-css="1">{TABLE_VARIANT_CSS}</style>
       {slug === "data-table" && (
         <div className="flex items-center justify-between border-b border-border px-3 py-2">
           <input
@@ -583,7 +591,7 @@ export function RuntimeTable({
           </span>
           <div className="flex items-center gap-1">
             <button
-              type="button"
+              type="button" data-slot="button" data-variant="outline"
               disabled={safePage === 0}
               onClick={() => setPageIdx((p) => Math.max(0, p - 1))}
               className={buttonVariants({ variant: "outline", size: "sm" })}
@@ -591,7 +599,7 @@ export function RuntimeTable({
               Previous
             </button>
             <button
-              type="button"
+              type="button" data-slot="button" data-variant="outline"
               disabled={safePage >= totalPages - 1}
               onClick={() => setPageIdx((p) => Math.min(totalPages - 1, p + 1))}
               className={buttonVariants({ variant: "outline", size: "sm" })}

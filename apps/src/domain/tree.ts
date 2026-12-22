@@ -44,8 +44,8 @@ const WITH_SERVER: readonly ProjectKind[] = ["backend", "fullstack"];
 const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
   // What starts work in the project: a schedule, or a call from outside. Each leads into a Server Action.
   handlers: [
-    { id: "timers", label: "Timers", kind: "timer", projectKinds: WITH_SERVER },
-    { id: "exposed-services", label: "Exposed Services", kind: "exposedService", projectKinds: WITH_SERVER },
+    { id: "timers", label: "Timers", kind: "timer", projectKinds: ["backend"] },
+    { id: "exposed-services", label: "Exposed Services", kind: "exposedService", projectKinds: ["backend"] },
   ],
   interface: [
     { id: "screens", label: "Screens", kind: "screen", projectKinds: [...WITH_UI], nested: true },
@@ -67,17 +67,22 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
   ],
   logic: [
     { id: "client-actions", label: "Client Actions", kind: "clientAction", projectKinds: WITH_UI, nested: true },
+    { id: "exposed-services", label: "Exposed Services", kind: "exposedService", projectKinds: ["fullstack"], nested: true },
     { id: "server-actions", label: "Server Actions", kind: "serverAction", projectKinds: WITH_SERVER, nested: true },
     { id: "workflows", label: "Workflows", kind: "workflow", projectKinds: WITH_SERVER, nested: true },
+    { id: "timers", label: "Timers", kind: "timer", projectKinds: ["fullstack"] },
+    { id: "repository-actions", label: "Repository Actions", kind: "repositoryAction", projectKinds: ["fullstack"], nested: true },
+    { id: "external-services", label: "External Services", kind: "externalService", projectKinds: ["fullstack"], nested: true },
     // Who may do what is decided on the server, so roles are defined there. A frontend only reads the caller's roles from it.
     { id: "roles", label: "Roles", kind: "role", projectKinds: WITH_SERVER, nested: true },
-    { id: "logic-structures", label: "Structures", kind: "structure", layer: "logic", projectKinds: ALL, nested: true },
+    { id: "logic-structures", label: "Logic Structures", kind: "structure", layer: "logic", projectKinds: ALL, nested: true },
+    { id: "repository-structures", label: "Repository Structures", kind: "structure", layer: "repository", projectKinds: ["fullstack"], nested: true },
   ],
   repository: [
-    { id: "repository-actions", label: "Repository Actions", kind: "repositoryAction", projectKinds: WITH_SERVER, nested: true },
+    { id: "repository-actions", label: "Repository Actions", kind: "repositoryAction", projectKinds: ["backend"], nested: true },
     // The clients that Repository Actions call outside the project, defined beside the actions that use them.
-    { id: "external-services", label: "External Services", kind: "externalService", projectKinds: WITH_SERVER, nested: true },
-    { id: "repository-structures", label: "Structures", kind: "structure", layer: "repository", projectKinds: WITH_SERVER, nested: true },
+    { id: "external-services", label: "External Services", kind: "externalService", projectKinds: ["backend"], nested: true },
+    { id: "repository-structures", label: "Repository Structures", kind: "structure", layer: "repository", projectKinds: ["backend"], nested: true },
   ],
   data: [
     {
@@ -90,7 +95,7 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
     },
     { id: "diagrams", label: "Table Diagram", kind: "entityDiagram", projectKinds: WITH_TABLES, fixed: true, requiresDatabase: true },
     { id: "queries", label: "Queries", kind: "sqlQuery", projectKinds: WITH_TABLES, nested: true },
-    { id: "data-structures", label: "Structures", kind: "structure", layer: "data", projectKinds: ALL, nested: true },
+    { id: "data-structures", label: "Data Structures", kind: "structure", layer: "data", projectKinds: ALL, nested: true },
     { id: "environment", label: VARIABLE_TITLES.siteProperty, kind: "siteProperty", projectKinds: ["frontend", "backend", "fullstack"], group: "Variables", list: true },
     { id: "server-variables", label: VARIABLE_TITLES.serverVariable, kind: "serverVariable", projectKinds: WITH_SERVER, group: "Variables", list: true },
     { id: "client-variables", label: VARIABLE_TITLES.clientVariable, kind: "clientVariable", projectKinds: WITH_UI, group: "Variables", list: true },
@@ -101,7 +106,7 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
 const TABS_BY_PROJECT_KIND: Record<ProjectKind, readonly StudioTab[]> = {
   frontend: ["interface", "logic", "data"],
   backend: ["handlers", "logic", "repository", "data"],
-  fullstack: ["handlers", "interface", "logic", "repository", "data"],
+  fullstack: ["interface", "logic", "data"],
   database: ["data"],
   design: ["interface"],
 };

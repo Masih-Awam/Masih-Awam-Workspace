@@ -70,6 +70,8 @@ type UpdateDesignTokensInput struct {
 	Radius       *string           `json:"radius,omitempty"`
 	ContentWidth *string           `json:"contentWidth,omitempty"`
 	WideWidth    *string           `json:"wideWidth,omitempty"`
+	IconLibrary  *string           `json:"iconLibrary,omitempty"`
+	IconWeight   *string           `json:"iconWeight,omitempty"`
 }
 
 // UpsertScreenInput creates or replaces a screen element in the project document.
@@ -151,7 +153,7 @@ func UpdateDesignTokens(doc map[string]any, in UpdateDesignTokensInput) (map[str
 	if in.StylePreset != nil {
 		preset, ok := normalizeStylePreset(*in.StylePreset)
 		if !ok {
-			return nil, fmt.Errorf("invalid stylePreset %q: expected one of shadcn, fluent, material, apple, linear, brutalist", *in.StylePreset)
+			return nil, fmt.Errorf("invalid stylePreset %q: expected one of shadcn, fluent, material, apple, linear, brutalist, avalonia", *in.StylePreset)
 		}
 		if preset == "" {
 			delete(tokens, "stylePreset")
@@ -222,6 +224,22 @@ func UpdateDesignTokens(doc map[string]any, in UpdateDesignTokensInput) (map[str
 		}
 		tokens["wideWidth"] = strings.TrimSpace(*in.WideWidth)
 	}
+	if in.IconLibrary != nil {
+		v := strings.TrimSpace(strings.ToLower(*in.IconLibrary))
+		if v == "" {
+			delete(tokens, "iconLibrary")
+		} else {
+			tokens["iconLibrary"] = v
+		}
+	}
+	if in.IconWeight != nil {
+		v := strings.TrimSpace(strings.ToLower(*in.IconWeight))
+		if v == "" {
+			delete(tokens, "iconWeight")
+		} else {
+			tokens["iconWeight"] = v
+		}
+	}
 	doc["elements"] = toAnySlice(elements)
 	return tokens, nil
 }
@@ -254,6 +272,8 @@ func normalizeStylePreset(raw string) (string, bool) {
 		return "linear", true
 	case "brutalist":
 		return "brutalist", true
+	case "avalonia", "avaloniaui", "avalonia-ui":
+		return "avalonia", true
 	default:
 		return "", false
 	}
@@ -300,15 +320,13 @@ func UpsertScreen(doc map[string]any, in UpsertScreenInput) (map[string]any, err
 		return nil, domain.ErrInvalidProject
 	}
 
-	shadcnIdx := buildShadcnComponentIndex(doc)
-	widgets, err := normalizeWidgetSlice(in.Widgets, shadcnIdx)
-	if err != nil {
-		return nil, err
-	}
-
 	id := strings.TrimSpace(in.ID)
 	if id == "" {
 		id = uuid.NewString()
+	}
+	widgetSlice, err := resolveUpsertWidgets(doc, id, in.Widgets)
+	if err != nil {
+		return nil, err
 	}
 
 	screen := map[string]any{
@@ -321,7 +339,7 @@ func UpsertScreen(doc map[string]any, in UpsertScreenInput) (map[string]any, err
 		"outputs":  []any{},
 		"locals":   nonNilMaps(in.Locals),
 		"handlers": nonNilStringMap(in.Handlers),
-		"widgets":  toAnySlice(widgets),
+		"widgets":  widgetSlice,
 	}
 	if in.FolderID != "" {
 		screen["folderId"] = in.FolderID
@@ -346,15 +364,13 @@ func UpsertBlock(doc map[string]any, in UpsertBlockInput) (map[string]any, error
 	if name == "" {
 		return nil, domain.ErrInvalidProject
 	}
-	shadcnIdx := buildShadcnComponentIndex(doc)
-	widgets, err := normalizeWidgetSlice(in.Widgets, shadcnIdx)
-	if err != nil {
-		return nil, err
-	}
-
 	id := strings.TrimSpace(in.ID)
 	if id == "" {
 		id = uuid.NewString()
+	}
+	widgetSlice, err := resolveUpsertWidgets(doc, id, in.Widgets)
+	if err != nil {
+		return nil, err
 	}
 
 	block := map[string]any{
@@ -364,9 +380,9 @@ func UpsertBlock(doc map[string]any, in UpsertBlockInput) (map[string]any, error
 		"inputs":   nonNilMaps(in.Inputs),
 		"outputs":  []any{},
 		"locals":   nonNilMaps(in.Locals),
-		"events":   nonNilMaps(in.Events),
+		"events":   normalizeBlockEvents(in.Events),
 		"handlers": nonNilStringMap(in.Handlers),
-		"widgets":  toAnySlice(widgets),
+		"widgets":  widgetSlice,
 	}
 	if in.FolderID != "" {
 		block["folderId"] = in.FolderID
@@ -377,6 +393,23 @@ func UpsertBlock(doc map[string]any, in UpsertBlockInput) (map[string]any, error
 
 	upsertElement(doc, block)
 	return block, nil
+}
+
+func resolveUpsertWidgets(doc map[string]any, id string, inWidgets []WidgetInput) ([]any, error) {
+	if rawEls, _ := doc["elements"].([]any); inWidgets == nil {
+		for _, raw := range rawEls {
+			if el, ok := raw.(map[string]any); ok && el["id"] == id {
+				if prev, ok := el["widgets"].([]any); ok {
+					return prev, nil
+				}
+			}
+		}
+	}
+	widgets, err := normalizeWidgetSlice(inWidgets, buildShadcnComponentIndex(doc))
+	if err != nil {
+		return nil, err
+	}
+	return toAnySlice(widgets), nil
 }
 
 // MutateWidgetTree performs insert, update, move, or delete on a screen or block widget tree.
@@ -740,6 +773,27 @@ func nonNilMaps(items []map[string]any) []any {
 		return []any{}
 	}
 	return toAnySlice(items)
+}
+
+func normalizeBlockEvents(items []map[string]any) []any {
+	out := make([]any, 0, len(items))
+	for _, ev := range items {
+		cloned := make(map[string]any, len(ev)+1)
+		for k, v := range ev {
+			cloned[k] = v
+		}
+		if cloned["params"] == nil {
+			if inp, ok := cloned["inputs"].([]any); ok {
+				cloned["params"] = inp
+			} else if inpMaps, ok := cloned["inputs"].([]map[string]any); ok {
+				cloned["params"] = toAnySlice(inpMaps)
+			} else {
+				cloned["params"] = []any{}
+			}
+		}
+		out = append(out, cloned)
+	}
+	return out
 }
 
 func nonNilStringMap(m map[string]string) map[string]string {

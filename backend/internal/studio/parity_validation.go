@@ -129,6 +129,7 @@ func validateTrueChangeParity(elements []map[string]any, diags *[]Diagnostic) {
 			if kind == "block" {
 				kindLabel = "Block"
 			}
+			validateFlowParamTypes(el, ptr, name, diags)
 			widgets := sliceOfMaps(el["widgets"])
 			interactive := validateWidgetsParity(widgets, ptr+"/widgets", name, kindLabel, actionInputs, actionNames, sharedClientActions, domIDs, diags)
 			if interactive && len(sliceOfMaps(el["inputs"])) == 0 && len(sliceOfMaps(el["locals"])) == 0 {

@@ -151,7 +151,7 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
         status === "online" ? "bg-success" : status === "busy" ? "bg-destructive" : status === "offline" ? "bg-muted-foreground" : "";
       return (
         <div className="relative inline-flex shrink-0">
-          <Avatar.Root className={cn("relative flex shrink-0 overflow-hidden rounded-full border border-border bg-muted", sizeClass, className)}>
+          <Avatar.Root data-slot="avatar" className={cn("relative flex shrink-0 overflow-hidden rounded-full border border-border bg-muted", sizeClass, className)}>
             {props.src && <Avatar.Image src={props.src} alt={props.alt || "Avatar"} className="aspect-square size-full object-cover" />}
             <Avatar.Fallback className="flex size-full items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground">
               {props.fallback || "CN"}
@@ -226,7 +226,7 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
                 ? "bg-destructive/15 text-destructive"
                 : "bg-secondary text-secondary-foreground";
       return (
-        <span data-variant={variant} className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", markerColor, className)}>
+        <span data-slot="badge" data-variant={variant} className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", markerColor, className)}>
           {props.text || "1"}
         </span>
       );
@@ -246,11 +246,11 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
     case "skeleton": {
       const variant = props.variant || "card";
       if (variant === "avatar") {
-        return <div data-variant="avatar" className={cn("size-12 shrink-0 animate-pulse rounded-full bg-muted", className)} />;
+        return <div data-slot="skeleton" data-variant="avatar" className={cn("size-12 shrink-0 animate-pulse rounded-full bg-muted", className)} />;
       }
       if (variant === "text") {
         return (
-          <div data-variant="text" className={cn("grid w-full gap-2", className)}>
+          <div data-slot="skeleton" data-variant="text" className={cn("grid w-full gap-2", className)}>
             <div className="h-4 w-full animate-pulse rounded-md bg-muted" />
             <div className="h-4 w-4/5 animate-pulse rounded-md bg-muted" />
             <div className="h-4 w-2/3 animate-pulse rounded-md bg-muted" />
@@ -259,7 +259,7 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
       }
       if (variant === "list") {
         return (
-          <div data-variant="list" className={cn("grid w-full gap-3", className)}>
+          <div data-slot="skeleton" data-variant="list" className={cn("grid w-full gap-3", className)}>
             {[0, 1, 2].map((i) => (
               <div key={i} className="flex items-center gap-3">
                 <div className="size-8 shrink-0 animate-pulse rounded-full bg-muted" />
@@ -270,7 +270,7 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
         );
       }
       return (
-        <div data-variant="card" className={cn("flex items-center gap-4", className)}>
+        <div data-slot="skeleton" data-variant="card" className={cn("flex items-center gap-4", className)}>
           <div className="size-12 shrink-0 animate-pulse rounded-full bg-muted" />
           <div className="grid flex-1 gap-2">
             <div className="h-4 w-3/4 animate-pulse rounded-md bg-muted" />
@@ -451,7 +451,7 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
         <Tooltip.Provider>
           <Tooltip.Root>
             <Tooltip.Trigger asChild>
-              <button type="button" className={cn(buttonVariants({ variant: "outline" }), className)}>
+              <button type="button" data-slot="button" data-variant="outline" className={cn(buttonVariants({ variant: "outline" }), className)}>
                 {props.triggerLabel || "Hover"}
               </button>
             </Tooltip.Trigger>
@@ -473,7 +473,7 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
         return (
           <Popover.Root>
             <Popover.Trigger asChild>
-              <button type="button" className={buttonVariants({ variant: "outline" })}>
+              <button type="button" data-slot="button" data-variant="outline" className={buttonVariants({ variant: "outline" })}>
                 {props.triggerLabel || "Open Popover"}
               </button>
             </Popover.Trigger>
@@ -491,7 +491,7 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
       return (
         <HoverCard.Root>
           <HoverCard.Trigger asChild>
-            <button type="button" className={buttonVariants({ variant: "link" })}>
+            <button type="button" data-slot="button" data-variant="link" className={buttonVariants({ variant: "link" })}>
               {props.triggerLabel || "@nextjs"}
             </button>
           </HoverCard.Trigger>
@@ -514,7 +514,7 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
       return (
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <button type="button" className={buttonVariants({ variant: "outline" })}>
+            <button type="button" data-slot="button" data-variant="outline" className={buttonVariants({ variant: "outline" })}>
               {props.triggerLabel || "Open Menu"}
             </button>
           </DropdownMenu.Trigger>
@@ -567,7 +567,7 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
         return (
           <AlertDialog.Root>
             <AlertDialog.Trigger asChild>
-              <button type="button" className={buttonVariants({ variant: "outline" })}>
+              <button type="button" data-slot="button" data-variant="outline" className={buttonVariants({ variant: "outline" })}>
                 {props.triggerLabel || "Show Dialog"}
               </button>
             </AlertDialog.Trigger>
@@ -583,8 +583,8 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
                 <AlertDialog.Title className="text-base font-semibold">{props.title || "Are you absolutely sure?"}</AlertDialog.Title>
                 <AlertDialog.Description className="mt-2 text-sm text-muted-foreground">{props.description}</AlertDialog.Description>
                 <div className="mt-4 flex justify-end gap-2">
-                  <AlertDialog.Cancel className={buttonVariants({ variant: "outline" })}>Cancel</AlertDialog.Cancel>
-                  <AlertDialog.Action className={buttonVariants({ variant: confirmVariant })} onClick={onAction}>
+                  <AlertDialog.Cancel data-slot="button" data-variant="outline" className={buttonVariants({ variant: "outline" })}>Cancel</AlertDialog.Cancel>
+                  <AlertDialog.Action data-slot="button" data-variant={confirmVariant} className={buttonVariants({ variant: confirmVariant })} onClick={onAction}>
                     Continue
                   </AlertDialog.Action>
                 </div>
@@ -611,11 +611,11 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
                 : side === "bottom"
                   ? "fixed inset-x-0 bottom-0 z-50 border-t border-border bg-background p-6 text-foreground shadow-lg"
                   : cn("fixed inset-y-0 right-0 z-50 w-3/4 border-l border-border bg-background p-6 text-foreground shadow-lg", sidePanelWidth)
-            : cn("fixed top-1/2 left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-background p-6 text-foreground shadow-lg", sizeMaxWidth);
+            : cn("fixed top-1/2 left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-border bg-card p-0 text-left text-card-foreground shadow-xl", sizeMaxWidth);
       return (
         <Dialog.Root>
           <Dialog.Trigger asChild>
-            <button type="button" className={buttonVariants({ variant: "outline" })}>
+            <button type="button" data-slot="button" data-variant="outline" className={buttonVariants({ variant: "outline" })}>
               {props.triggerLabel || (slug === "sheet" ? "Open Sheet" : slug === "drawer" ? "Open Drawer" : "Open")}
             </button>
           </Dialog.Trigger>
@@ -623,14 +623,28 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
             <Dialog.Overlay data-slot="dialog-overlay" className="fixed inset-0 z-50 bg-black/50" />
             <Dialog.Content data-slot="dialog" className={contentPos}>
               {slug === "drawer" && <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-muted" />}
-              <div className="flex items-start justify-between gap-2">
-                <Dialog.Title className="text-base font-semibold">{props.title || "Edit profile"}</Dialog.Title>
-                <Dialog.Close aria-label="Close" className="rounded p-1 opacity-70 hover:opacity-100">
-                  <X className="size-4" />
-                </Dialog.Close>
-              </div>
-              {props.description && <Dialog.Description className="mt-1 text-sm text-muted-foreground">{props.description}</Dialog.Description>}
-              <div className="mt-4">{children}</div>
+              {slug === "dialog" ? (
+                <>
+                  <div className="flex items-center justify-between gap-2 border-b border-border px-5 py-3.5">
+                    <Dialog.Title className="text-base font-semibold text-foreground">{props.title || "Edit profile"}</Dialog.Title>
+                    <Dialog.Close aria-label="Close" className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+                      <X className="size-4" />
+                    </Dialog.Close>
+                  </div>
+                  {children}
+                </>
+              ) : (
+                <>
+                  <div className="flex items-start justify-between gap-2">
+                    <Dialog.Title className="text-base font-semibold">{props.title || "Edit profile"}</Dialog.Title>
+                    <Dialog.Close aria-label="Close" className="rounded p-1 opacity-70 hover:opacity-100">
+                      <X className="size-4" />
+                    </Dialog.Close>
+                  </div>
+                  {props.description && <Dialog.Description className="mt-1 text-sm text-muted-foreground">{props.description}</Dialog.Description>}
+                  <div className="mt-4">{children}</div>
+                </>
+              )}
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>
@@ -709,7 +723,7 @@ export function renderRuntimeUiDisplay(params: UiRuntimeParams): ReactNode | und
     case "message-scroller": {
       const compact = props.density === "compact";
       return (
-        <div data-density={compact ? "compact" : "default"} className={cn(className, compact && "gap-1.5 p-2 text-xs")}>
+        <div data-slot="bubble" data-density={compact ? "compact" : "default"} className={cn(className, compact && "gap-1.5 p-2 text-xs")}>
           {children}
         </div>
       );

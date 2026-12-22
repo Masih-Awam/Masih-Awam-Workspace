@@ -44,7 +44,7 @@ func emitReactPackageJSON(proj ir.IRProject) string {
   }%s
 }
 `, strconv.Quote(slug), e2eScript,
-		toolchain.PackageJSONDeps(false, []string{"react", "react-dom", "lucide-react", "radix-ui", "class-variance-authority", "clsx", "tailwind-merge"}),
+		toolchain.PackageJSONDeps(false, []string{"react", "react-dom", "lucide-react", "@iconify/react", "radix-ui", "class-variance-authority", "clsx", "tailwind-merge"}),
 		toolchain.PackageJSONDeps(true, devPkgs),
 		toolchain.FormatPackageOverrides(proj.DependencyOverrides))
 }

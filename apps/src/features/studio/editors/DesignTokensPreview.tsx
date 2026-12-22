@@ -1,5 +1,7 @@
 import { useState, type CSSProperties } from "react";
+import { IconThemeProvider } from "@/components/DesignSystemIcon";
 import { darkPalette, pageVariables, scopedMicroInteractionCss, scopedStructuralCss } from "@/domain/design-system";
+import { normalizeIconLibrary, normalizeIconWeight } from "@/domain/icon-libraries";
 import type { DesignTokensElement } from "@/domain/model";
 import type { StyleId } from "@/domain/theme-presets";
 import { cn } from "@/lib/utils";
@@ -33,6 +35,7 @@ interface DesignTokensPreviewProps {
   activeStyleLabel: string;
   activePrimaryLabel: string;
   activeFontLabel: string;
+  activeIconLibraryLabel: string;
 }
 
 /**
@@ -46,6 +49,7 @@ export function DesignTokensPreview({
   activeStyleLabel,
   activePrimaryLabel,
   activeFontLabel,
+  activeIconLibraryLabel,
 }: DesignTokensPreviewProps) {
   const [template, setTemplate] = useState<PreviewTemplate>("dashboard");
 
@@ -76,7 +80,7 @@ export function DesignTokensPreview({
           })}
         </div>
         <span className="truncate text-xs text-muted-foreground">
-          {activeStyleLabel} · {activePrimaryLabel} · {activeFontLabel} · {element.radius}
+          {activeStyleLabel} · {activePrimaryLabel} · {activeFontLabel} · {activeIconLibraryLabel} · {element.radius}
         </span>
       </div>
 
@@ -94,11 +98,13 @@ export function DesignTokensPreview({
         }}
       >
         <style>{`${PREVIEW_MOTION_CSS}\n${scopedMicroInteractionCss('[data-testid="design-system-preview"]')}\n${scopedCss}`}</style>
-        <div key={template} className="ma-preview-enter">
-          {template === "dashboard" && <DashboardPreviewView />}
-          {template === "landing" && <LandingPreviewView />}
-          {template === "components" && <ComponentsPreviewView activeStyleLabel={activeStyleLabel} />}
-        </div>
+        <IconThemeProvider library={normalizeIconLibrary(element.iconLibrary)} weight={normalizeIconWeight(element.iconWeight)}>
+          <div key={template} className="ma-preview-enter">
+            {template === "dashboard" && <DashboardPreviewView />}
+            {template === "landing" && <LandingPreviewView />}
+            {template === "components" && <ComponentsPreviewView activeStyleLabel={activeStyleLabel} />}
+          </div>
+        </IconThemeProvider>
       </div>
     </div>
   );

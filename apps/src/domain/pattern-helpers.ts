@@ -17,10 +17,12 @@ export type LayoutPatternIcon =
   | "statCards"
   | "dataTableCard"
   | "activityFeed"
+  | "notificationCenter"
   | "settingsCard"
   | "emptyState"
   | "siteHeader"
   | "heroSection"
+  | "logoCloud"
   | "featureGrid"
   | "pricingSection"
   | "ctaBanner"
@@ -75,7 +77,7 @@ export function makeModalDialog(
       ),
     ]),
   );
-  const actions = makeNode("container", `${baseName}Actions`, taken, { layout: "row" }, "mt-2 flex items-center justify-end gap-2", [
+  const footer = makeNode("container", `${baseName}Footer`, taken, { layout: "row" }, "flex items-center justify-end gap-2 border-t border-border bg-muted/30 px-5 py-3.5", [
     makeNode(
       "button",
       `${baseName}CancelBtn`,
@@ -95,10 +97,11 @@ export function makeModalDialog(
     "dialog",
     baseName,
     taken,
-    { open: "False", title, domId },
-    "relative w-full max-w-md rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl",
+    { open: "False", title, domId, patternId: "modal-dialog" },
+    "relative w-full max-w-md overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xl",
     [
-      makeNode("container", `${baseName}Body`, taken, { layout: "column" }, "flex flex-col gap-4", [...fieldNodes, actions]),
+      makeNode("container", `${baseName}Content`, taken, { layout: "column" }, "flex flex-col gap-4 px-5 py-4", fieldNodes),
+      footer,
     ],
   );
 }

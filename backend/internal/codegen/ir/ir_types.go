@@ -152,6 +152,8 @@ type IRDesignTokens struct {
 	Radius        string            `json:"radius"`
 	ContentWidth  string            `json:"contentWidth"`
 	WideWidth     string            `json:"wideWidth"`
+	IconLibrary   string            `json:"iconLibrary,omitempty"`
+	IconWeight    string            `json:"iconWeight,omitempty"`
 }
 
 // IRScreen represents a frontend Screen page.

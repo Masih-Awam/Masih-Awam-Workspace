@@ -168,6 +168,17 @@ export function WireframePreview({ kind, compact = false }: { kind: string; comp
             <rect x="38" y="14" width="13" height="8" rx="2" fill={ring} fillOpacity="0.85" />
           </>
         );
+      case "logoCloud":
+        return (
+          <>
+            <rect x="18" y="9" width="24" height="2.8" rx="1.2" fill="currentColor" fillOpacity="0.45" />
+            <rect x="5" y="17" width="9" height="6" rx="1.5" fill="currentColor" fillOpacity="0.24" />
+            <rect x="15.5" y="17" width="9" height="6" rx="1.5" fill={ring} fillOpacity="0.45" />
+            <rect x="26" y="17" width="9" height="6" rx="1.5" fill="currentColor" fillOpacity="0.24" />
+            <rect x="36.5" y="17" width="9" height="6" rx="1.5" fill="currentColor" fillOpacity="0.24" />
+            <rect x="47" y="17" width="8" height="6" rx="1.5" fill="currentColor" fillOpacity="0.24" />
+          </>
+        );
       case "dataTableCard":
       case "activityFeed":
         return (
@@ -176,6 +187,19 @@ export function WireframePreview({ kind, compact = false }: { kind: string; comp
             <rect x="10" y="9" width="40" height="3.5" rx="1" fill={ring} fillOpacity="0.55" />
             <rect x="10" y="16" width="40" height="3" rx="1" fill="currentColor" fillOpacity="0.28" />
             <rect x="10" y="22" width="32" height="3" rx="1" fill="currentColor" fillOpacity="0.28" />
+          </>
+        );
+      case "notificationCenter":
+        return (
+          <>
+            <rect x="6" y="5" width="48" height="26" rx="2.5" fill="currentColor" fillOpacity="0.1" stroke="currentColor" strokeOpacity="0.3" />
+            <circle cx="12" cy="12" r="2.2" fill={ring} fillOpacity="0.8" />
+            <rect x="17" y="10.5" width="27" height="3" rx="1" fill="currentColor" fillOpacity="0.45" />
+            <circle cx="48" cy="12" r="1.5" fill={ring} />
+            <circle cx="12" cy="20" r="2.2" fill={ring} fillOpacity="0.55" />
+            <rect x="17" y="18.5" width="25" height="3" rx="1" fill="currentColor" fillOpacity="0.32" />
+            <circle cx="12" cy="27" r="2.2" fill="currentColor" fillOpacity="0.35" />
+            <rect x="17" y="25.5" width="22" height="3" rx="1" fill="currentColor" fillOpacity="0.22" />
           </>
         );
       default:

@@ -95,8 +95,9 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 	}
 	isNodeBackend := proj.Kind == "backend" && proj.StackID == "nodejs"
 	isReactFrontend := proj.Kind == "frontend" && proj.StackID == "react"
-	if !isNodeBackend && !isReactFrontend {
-		msg := "Code generation currently supports Backend Node.js and Frontend React projects."
+	isNextFullstack := proj.Kind == "fullstack" && proj.StackID == "nextjs"
+	if !isNodeBackend && !isReactFrontend && !isNextFullstack {
+		msg := "Code generation currently supports Backend Node.js, Frontend React, and Full-stack Next.js projects."
 		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "unsupported_stack", msg, map[string]any{"message": msg})
 	}
 
@@ -181,6 +182,36 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 	var files []toolchain.File
 	verifyStack := "nodejs"
 	switch {
+	case isNextFullstack:
+		verifyStack = "nextjs"
+		if ir.DesignSystemID != "" {
+			if dsProj, dsErr := s.opt.Projects.ProjectByID(c.UserContext(), ir.DesignSystemID); dsErr == nil && dsProj != nil && dsProj.Kind == "design" {
+				if dsIR, parseErr := codegen.ParseProjectJSON(dsProj.ID, dsProj.Data); parseErr == nil {
+					ir.MergeDesignSystem(dsIR)
+					ir.ResolveComponentWidgets()
+				}
+			}
+		}
+		if assetsDir := s.projectAssetsDir(proj.ID); assetsDir != "" {
+			for i := range ir.Assets {
+				if len(ir.Assets[i].Data) == 0 && ir.Assets[i].StorageKey != "" {
+					if key, ok := safeAssetStorageKey(ir.Assets[i].StorageKey); ok {
+						if data, rErr := os.ReadFile(filepath.Join(assetsDir, key)); rErr == nil {
+							ir.Assets[i].Data = data
+						}
+					}
+				}
+			}
+		}
+		var fontCache string
+		if s.opt.ProjectsDir != "" {
+			fontCache = filepath.Join(s.opt.ProjectsDir, "_font-cache")
+		}
+		fontFiles := codegen.BundleReactFonts(c.UserContext(), fontCache, &ir, nil)
+		files, err = codegen.GenerateNextJS(ir)
+		if err == nil && len(fontFiles) > 0 {
+			files = append(files, fontFiles...)
+		}
 	case isReactFrontend:
 		verifyStack = "react"
 		if ir.DesignSystemID != "" {
@@ -382,12 +413,13 @@ func (s *server) runMCPPublish(ctx context.Context, projectID string) (mcpserver
 	}
 	isNodeBackend := proj.Kind == "backend" && proj.StackID == "nodejs"
 	isReactFrontend := proj.Kind == "frontend" && proj.StackID == "react"
-	if !isNodeBackend && !isReactFrontend {
+	isNextFullstack := proj.Kind == "fullstack" && proj.StackID == "nextjs"
+	if !isNodeBackend && !isReactFrontend && !isNextFullstack {
 		return mcpserver.PublishResult{
 			OK:                 false,
 			Verified:           false,
 			VerificationStatus: "unsupported_stack",
-			Message:            "1-Click Publish currently supports Backend Node.js and Frontend React projects.",
+			Message:            "1-Click Publish currently supports Backend Node.js, Frontend React, and Full-stack Next.js projects.",
 		}, nil
 	}
 
@@ -403,6 +435,36 @@ func (s *server) runMCPPublish(ctx context.Context, projectID string) (mcpserver
 	var files []toolchain.File
 	verifyStack := "nodejs"
 	switch {
+	case isNextFullstack:
+		verifyStack = "nextjs"
+		if ir.DesignSystemID != "" {
+			if dsProj, dsErr := s.opt.Projects.ProjectByID(ctx, ir.DesignSystemID); dsErr == nil && dsProj != nil && dsProj.Kind == "design" {
+				if dsIR, parseErr := codegen.ParseProjectJSON(dsProj.ID, dsProj.Data); parseErr == nil {
+					ir.MergeDesignSystem(dsIR)
+					ir.ResolveComponentWidgets()
+				}
+			}
+		}
+		if assetsDir := s.projectAssetsDir(proj.ID); assetsDir != "" {
+			for i := range ir.Assets {
+				if len(ir.Assets[i].Data) == 0 && ir.Assets[i].StorageKey != "" {
+					if key, ok := safeAssetStorageKey(ir.Assets[i].StorageKey); ok {
+						if data, rErr := os.ReadFile(filepath.Join(assetsDir, key)); rErr == nil {
+							ir.Assets[i].Data = data
+						}
+					}
+				}
+			}
+		}
+		var fontCache string
+		if s.opt.ProjectsDir != "" {
+			fontCache = filepath.Join(s.opt.ProjectsDir, "_font-cache")
+		}
+		fontFiles := codegen.BundleReactFonts(ctx, fontCache, &ir, nil)
+		files, err = codegen.GenerateNextJS(ir)
+		if err == nil && len(fontFiles) > 0 {
+			files = append(files, fontFiles...)
+		}
 	case isReactFrontend:
 		verifyStack = "react"
 		if ir.DesignSystemID != "" {
@@ -659,8 +721,8 @@ func (s *server) runGeneratedTests(c *fiber.Ctx) error {
 	if _, metaPath, _ := s.artifactPaths(projectID); metaPath != "" {
 		if rawMeta, mErr := os.ReadFile(metaPath); mErr == nil {
 			var meta codegenArtifact
-			if json.Unmarshal(rawMeta, &meta) == nil && meta.Stack == "react" {
-				testStack = "react"
+			if json.Unmarshal(rawMeta, &meta) == nil && (meta.Stack == "react" || meta.Stack == "nextjs") {
+				testStack = meta.Stack
 			}
 		}
 	}

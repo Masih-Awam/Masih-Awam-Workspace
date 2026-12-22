@@ -83,6 +83,9 @@ const TOPBAR_CSS = `
   position: relative;
   flex-shrink: 0;
 }
+[data-topbar]:has([data-notif-trigger="1"]) [data-topbar-bell-wrap="1"] {
+  display: none !important;
+}
 [data-topbar-bell-wrap][data-push-left="1"] {
   margin-left: auto;
 }
@@ -172,11 +175,11 @@ export function RuntimeTopBarView({
   return (
     <>
       <style data-ma-topbar-css="1">{TOPBAR_CSS}</style>
-      <div id={domId} data-topbar="1" data-topbar-style={style} className={className}>
+      <div id={domId} data-slot="nav" data-topbar="1" data-topbar-style={style} className={className}>
         {children}
 
         {showSearch && (
-          <button type="button" data-topbar-center="1" aria-label={searchLabel}>
+          <button type="button" data-slot="input" data-topbar-center="1" aria-label={searchLabel}>
             <Search className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">{searchLabel}</span>
             <span data-topbar-kbd="1">⌘K</span>
@@ -184,7 +187,7 @@ export function RuntimeTopBarView({
         )}
 
         {showEnv && (
-          <span data-topbar-env="1">
+          <span data-slot="badge" data-topbar-env="1">
             <span data-topbar-env-dot="1" aria-hidden="true" />
             <span>{envLabel}</span>
           </span>
@@ -194,6 +197,8 @@ export function RuntimeTopBarView({
           <div data-topbar-bell-wrap="1" data-push-left={!showSearch && !showEnv ? "1" : undefined}>
             <button
               type="button"
+              data-slot="button"
+              data-variant="outline"
               data-topbar-bell="1"
               aria-label="Notifications"
               aria-expanded={notifOpen}

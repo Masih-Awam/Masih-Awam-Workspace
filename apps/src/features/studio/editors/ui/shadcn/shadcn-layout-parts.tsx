@@ -221,7 +221,7 @@ export function CodeBlockWidget({
           <span className="font-mono">{props.language || "code"}</span>
           {copyable && (
             <button
-              type="button"
+              type="button" data-slot="button" data-variant="ghost"
               disabled={isEdit}
               aria-label="Copy code"
               onClick={() => {

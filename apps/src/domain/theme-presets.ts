@@ -1,4 +1,13 @@
 import { DEFAULT_COLORS, DEFAULT_DARK_COLORS } from "./design-system";
+import {
+  DEFAULT_ICON_LIBRARY,
+  DEFAULT_ICON_WEIGHT,
+  normalizeIconLibrary,
+  normalizeIconWeight,
+  STYLE_DEFAULT_ICONS,
+  type IconLibraryId,
+  type IconWeightId,
+} from "./icon-libraries";
 import type { DesignTokensElement } from "./model";
 
 export type PrimaryId =
@@ -30,7 +39,8 @@ export type NeutralId =
   | "taupe"
   | "mauve"
   | "mist"
-  | "olive";
+  | "olive"
+  | "midnight";
 
 export type RadiusId =
   | "0rem"
@@ -62,7 +72,7 @@ export type FontId =
   | "ibm-plex-mono"
   | "space-mono";
 
-export type StyleId = "shadcn" | "fluent" | "material" | "apple" | "linear" | "brutalist";
+export type StyleId = "shadcn" | "fluent" | "material" | "apple" | "linear" | "brutalist" | "avalonia";
 
 export interface StyleOption {
   id: StyleId;
@@ -73,6 +83,8 @@ export interface StyleOption {
     neutral: NeutralId;
     font: FontId;
     radius: RadiusId;
+    iconLibrary: IconLibraryId;
+    iconWeight: IconWeightId;
   };
   structural: {
     borderWidth?: string;
@@ -88,7 +100,7 @@ export const STYLE_OPTIONS: readonly StyleOption[] = [
     id: "shadcn",
     label: "shadcn/ui",
     description: "Minimal hairline borders & balanced spacing",
-    defaults: { primary: "black", neutral: "neutral", font: "plus-jakarta-sans", radius: "0.5rem" },
+    defaults: { primary: "black", neutral: "neutral", font: "plus-jakarta-sans", radius: "0.5rem", ...STYLE_DEFAULT_ICONS.shadcn },
     structural: {
       borderWidth: "1px",
       shadowCard: "0 1px 2px rgb(0 0 0 / 0.05)",
@@ -100,7 +112,7 @@ export const STYLE_OPTIONS: readonly StyleOption[] = [
     id: "fluent",
     label: "Fluent UI 2",
     description: "Microsoft layered elevation, acrylic blur & compact controls",
-    defaults: { primary: "blue", neutral: "slate", font: "public-sans", radius: "0.25rem" },
+    defaults: { primary: "blue", neutral: "slate", font: "public-sans", radius: "0.25rem", ...STYLE_DEFAULT_ICONS.fluent },
     structural: {
       borderWidth: "1px",
       shadowCard: "0 2px 4px rgb(0 0 0 / 0.08), 0 0 2px rgb(0 0 0 / 0.06)",
@@ -113,7 +125,7 @@ export const STYLE_OPTIONS: readonly StyleOption[] = [
     id: "material",
     label: "Material 3",
     description: "Google tonal surfaces, soft elevation & roomy radii",
-    defaults: { primary: "indigo", neutral: "mauve", font: "roboto", radius: "0.75rem" },
+    defaults: { primary: "indigo", neutral: "mauve", font: "roboto", radius: "0.75rem", ...STYLE_DEFAULT_ICONS.material },
     structural: {
       borderWidth: "0px",
       shadowCard: "0 4px 12px rgb(0 0 0 / 0.08)",
@@ -125,7 +137,7 @@ export const STYLE_OPTIONS: readonly StyleOption[] = [
     id: "apple",
     label: "Apple HIG",
     description: "Frosted glass vibrancy, diffused shadows & smooth corners",
-    defaults: { primary: "sky", neutral: "gray", font: "dm-sans", radius: "0.625rem" },
+    defaults: { primary: "sky", neutral: "gray", font: "dm-sans", radius: "0.625rem", ...STYLE_DEFAULT_ICONS.apple },
     structural: {
       borderWidth: "1px",
       shadowCard: "0 8px 24px rgb(0 0 0 / 0.08)",
@@ -138,7 +150,7 @@ export const STYLE_OPTIONS: readonly StyleOption[] = [
     id: "linear",
     label: "Linear",
     description: "High-density, flat crisp borders & zero drop shadows",
-    defaults: { primary: "violet", neutral: "zinc", font: "inter", radius: "0.375rem" },
+    defaults: { primary: "violet", neutral: "zinc", font: "inter", radius: "0.375rem", ...STYLE_DEFAULT_ICONS.linear },
     structural: {
       borderWidth: "1px",
       shadowCard: "none",
@@ -150,12 +162,25 @@ export const STYLE_OPTIONS: readonly StyleOption[] = [
     id: "brutalist",
     label: "Brutalist",
     description: "Sharp 0px corners, thick 2px borders & hard offset shadows",
-    defaults: { primary: "amber", neutral: "stone", font: "jetbrains-mono", radius: "0rem" },
+    defaults: { primary: "amber", neutral: "stone", font: "jetbrains-mono", radius: "0rem", ...STYLE_DEFAULT_ICONS.brutalist },
     structural: {
       borderWidth: "2px",
       shadowCard: "4px 4px 0px currentColor",
       shadowControl: "2px 2px 0px currentColor",
       density: "1",
+    },
+  },
+  {
+    id: "avalonia",
+    label: "Avalonia UI",
+    description: "Cross-platform desktop precision, electric azure glow & midnight depth",
+    defaults: { primary: "blue", neutral: "midnight", font: "inter", radius: "0.5rem", ...STYLE_DEFAULT_ICONS.avalonia },
+    structural: {
+      borderWidth: "1px",
+      shadowCard: "0 8px 24px -6px rgb(0 0 0 / 0.14), 0 0 1px rgb(0 0 0 / 0.08)",
+      shadowControl: "0 1px 2px rgb(0 0 0 / 0.06)",
+      backdropBlur: "18px",
+      density: "0.95",
     },
   },
 ];
@@ -166,6 +191,8 @@ export interface ThemePresetConfig {
   neutral: NeutralId;
   font: FontId;
   radius: RadiusId;
+  iconLibrary: IconLibraryId;
+  iconWeight: IconWeightId;
 }
 
 export const DEFAULT_THEME_PRESET: ThemePresetConfig = {
@@ -174,6 +201,8 @@ export const DEFAULT_THEME_PRESET: ThemePresetConfig = {
   neutral: "neutral",
   font: "plus-jakarta-sans",
   radius: "0.5rem",
+  iconLibrary: DEFAULT_ICON_LIBRARY,
+  iconWeight: DEFAULT_ICON_WEIGHT,
 };
 
 export interface PrimaryOption {
@@ -322,6 +351,13 @@ export const NEUTRAL_OPTIONS: readonly NeutralOption[] = [
     light: surface("#fcfdf9", "#1a1c14", "#ffffff", "#f3f5ec", "#72775b", "#e3e7d7"),
     dark: surface("#0b0c09", "#f8faef", "#141610", "#22251c", "#9ea487", "#25281e"),
   },
+  {
+    id: "midnight",
+    label: "Midnight",
+    swatch: "#22284a",
+    light: surface("#ffffff", "#05051e", "#ffffff", "#f3f1f0", "#5a607a", "#dbd5d2"),
+    dark: surface("#05051e", "#f8fafc", "#0f1330", "#22284a", "#9aa3c2", "#2b335c"),
+  },
 ];
 
 export const RADIUS_OPTIONS: readonly RadiusId[] = [
@@ -401,7 +437,10 @@ export function loadPresetFont(fontId: FontId, targetDoc?: Document | null): voi
 }
 
 /** Applies a Style preset + Primary/Neutral/Font/Radius onto a `DesignTokensElement`. */
-export function applyThemePreset(current: DesignTokensElement, next: ThemePresetConfig): DesignTokensElement {
+export function applyThemePreset(
+  current: DesignTokensElement,
+  next: Omit<ThemePresetConfig, "iconLibrary" | "iconWeight"> & Partial<Pick<ThemePresetConfig, "iconLibrary" | "iconWeight">>,
+): DesignTokensElement {
   const style = getStyleOption(next.style);
   const primary = getPrimaryOption(next.primary);
   const neutral = getNeutralOption(next.neutral);
@@ -443,6 +482,8 @@ export function applyThemePreset(current: DesignTokensElement, next: ThemePreset
     shadowControl: style.structural.shadowControl,
     backdropBlur: style.structural.backdropBlur,
     density: style.structural.density,
+    iconLibrary: normalizeIconLibrary(next.iconLibrary ?? current.iconLibrary),
+    iconWeight: normalizeIconWeight(next.iconWeight ?? current.iconWeight),
   };
 }
 
@@ -456,7 +497,7 @@ export function applyStylePreset(current: DesignTokensElement, styleId: StyleId)
 }
 
 /** Infers the closest `ThemePresetConfig` from an existing `DesignTokensElement`. */
-export function inferThemePreset(tokens: Pick<DesignTokensElement, "colors" | "fonts" | "radius" | "stylePreset">): ThemePresetConfig {
+export function inferThemePreset(tokens: Pick<DesignTokensElement, "colors" | "fonts" | "radius" | "stylePreset" | "iconLibrary" | "iconWeight">): ThemePresetConfig {
   const rawStyle = (tokens.stylePreset ?? "").trim().toLowerCase();
   const style = STYLE_MAP.get(rawStyle)?.id ?? DEFAULT_THEME_PRESET.style;
 
@@ -478,7 +519,10 @@ export function inferThemePreset(tokens: Pick<DesignTokensElement, "colors" | "f
   const rawRadius = (tokens.radius ?? "").trim() as RadiusId;
   const radius = RADIUS_SET.has(rawRadius) ? rawRadius : DEFAULT_THEME_PRESET.radius;
 
-  return { style, primary, neutral, font, radius };
+  const iconLibrary = normalizeIconLibrary(tokens.iconLibrary);
+  const iconWeight = normalizeIconWeight(tokens.iconWeight);
+
+  return { style, primary, neutral, font, radius, iconLibrary, iconWeight };
 }
 
 /** Returns true when all preset knobs match `DEFAULT_THEME_PRESET`. */
@@ -488,6 +532,8 @@ export function isDefaultThemePreset(preset: ThemePresetConfig): boolean {
     preset.primary === DEFAULT_THEME_PRESET.primary &&
     preset.neutral === DEFAULT_THEME_PRESET.neutral &&
     preset.font === DEFAULT_THEME_PRESET.font &&
-    preset.radius === DEFAULT_THEME_PRESET.radius
+    preset.radius === DEFAULT_THEME_PRESET.radius &&
+    preset.iconLibrary === DEFAULT_THEME_PRESET.iconLibrary &&
+    preset.iconWeight === DEFAULT_THEME_PRESET.iconWeight
   );
 }

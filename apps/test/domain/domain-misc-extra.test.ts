@@ -31,7 +31,7 @@ describe("frontend-screens, ids, project, projects-api, http-status, structure-j
 
   it("project helpers handle all kinds, colors, and tech labels", () => {
     expect(isProjectKindAvailable("frontend")).toBe(true);
-    expect(isProjectKindAvailable("fullstack")).toBe(false);
+    expect(isProjectKindAvailable("fullstack")).toBe(true);
     expect(projectColor("unknown")).toBe("#d97706");
     expect(kindLabel("design")).toBe("design");
     expect(techLabel({ kind: "design", stackId: "react" })).toBe("Tailwind");

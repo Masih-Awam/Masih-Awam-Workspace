@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronRight, Contrast, Layers, Moon, Paintbrush, RotateCcw, SquareRoundCorner, Sun, Type } from "lucide-react";
+import { Check, ChevronRight, Contrast, Layers, Moon, Paintbrush, RotateCcw, SlidersHorizontal, Sparkles, SquareRoundCorner, Sun, Type } from "lucide-react";
+import { DesignSystemIcon } from "@/components/DesignSystemIcon";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -8,6 +9,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  getIconLibraryOption,
+  getIconWeightOption,
+  ICON_LIBRARY_OPTIONS,
+  ICON_WEIGHT_OPTIONS,
+  type IconLibraryId,
+  type IconWeightId,
+} from "@/domain/icon-libraries";
 import type { DesignTokensElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { importersOfProject } from "@/domain/sharing";
@@ -58,6 +67,9 @@ export function DesignTokensEditor({ project, element }: { project: Project; ele
   const displayPrimaryLabel = rawPrimary && !matchedPrimary ? rawPrimary.toUpperCase() : activePrimary.label;
   const activeNeutral = getNeutralOption(active.neutral);
   const activeFont = getFontOption(active.font);
+  const activeIconLibrary = getIconLibraryOption(active.iconLibrary);
+  const activeIconWeight = getIconWeightOption(active.iconWeight);
+  const availableIconWeights = ICON_WEIGHT_OPTIONS.filter((w) => activeIconLibrary.supportedWeights.includes(w.id));
   const isDefault = isDefaultThemePreset(active);
 
   useEffect(() => {
@@ -71,6 +83,12 @@ export function DesignTokensEditor({ project, element }: { project: Project; ele
   const updatePreset = (patch: Partial<ThemePresetConfig>) => {
     const next: ThemePresetConfig = { ...active, ...patch };
     updateElement<DesignTokensElement>(project.id, element.id, (current) => applyThemePreset(current, next));
+  };
+
+  const updateIconLibrary = (iconLibrary: IconLibraryId) => {
+    const lib = getIconLibraryOption(iconLibrary);
+    const nextWeight: IconWeightId = lib.supportedWeights.includes(active.iconWeight) ? active.iconWeight : "regular";
+    updatePreset({ iconLibrary, iconWeight: nextWeight });
   };
 
   const resetTheme = () => {
@@ -227,6 +245,61 @@ export function DesignTokensEditor({ project, element }: { project: Project; ele
             </DropdownMenuContent>
           </DropdownMenu>
 
+          {/* Icons */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm transition-colors hover:bg-accent/50"
+              >
+                <Sparkles className="size-4 text-muted-foreground" aria-hidden="true" />
+                <span className="font-medium">Icons</span>
+                <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+                  <span>{activeIconLibrary.label}</span>
+                  <ChevronRight className="size-3.5" aria-hidden="true" />
+                </span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-64">
+              {ICON_LIBRARY_OPTIONS.map((opt) => (
+                <DropdownMenuItem key={opt.id} onSelect={() => updateIconLibrary(opt.id)} className="items-start gap-2.5 py-2">
+                  <DesignSystemIcon name="sparkles" library={opt.id} weight="regular" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <div className="grid flex-1 gap-0.5">
+                    <span className="font-medium">{opt.label}</span>
+                    <span className="text-[11px] text-muted-foreground">{opt.description}</span>
+                  </div>
+                  {active.iconLibrary === opt.id && <Check className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {/* Icon Weight */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm transition-colors hover:bg-accent/50"
+              >
+                <SlidersHorizontal className="size-4 text-muted-foreground" aria-hidden="true" />
+                <span className="font-medium">Icon Weight</span>
+                <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+                  <span>{activeIconWeight.label}</span>
+                  <ChevronRight className="size-3.5" aria-hidden="true" />
+                </span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              {availableIconWeights.map((opt) => (
+                <DropdownMenuItem key={opt.id} onSelect={() => updatePreset({ iconWeight: opt.id })}>
+                  <DesignSystemIcon name="star" library={active.iconLibrary} weight={opt.id} className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="flex-1">{opt.label}</span>
+                  {active.iconWeight === opt.id && <Check className="size-3.5" aria-hidden="true" />}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
           {/* Light / Dark preview mode */}
           <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
             <div className="flex items-center gap-3">
@@ -288,6 +361,7 @@ export function DesignTokensEditor({ project, element }: { project: Project; ele
           activeStyleLabel={activeStyle.label}
           activePrimaryLabel={displayPrimaryLabel}
           activeFontLabel={activeFont.label}
+          activeIconLibraryLabel={activeIconLibrary.label}
         />
       </div>
     </div>

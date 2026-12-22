@@ -51,6 +51,10 @@ func ValidateAvailableStack(kind, stackID, frameworkID string) error {
 		if stackID == "nodejs" && slices.Contains(nodeJSFrameworks, frameworkID) {
 			return nil
 		}
+	case "fullstack":
+		if stackID == "nextjs" {
+			return nil
+		}
 	case "database":
 		if stackID == "sqlite" || stackID == "postgres" || stackID == "mysql" || stackID == "mariadb" {
 			return nil

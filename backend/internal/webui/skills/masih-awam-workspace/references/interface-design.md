@@ -23,14 +23,13 @@ Before building screens, read:
 - In `prototypeCss`, ALWAYS use CSS variables (`var(--primary)`, `var(--background)`, `var(--card)`, `var(--border)`, `var(--foreground)`) and `color-mix(in srgb, var(--primary) 22%, transparent)` for glows, glass surfaces, and hover highlights so changing `Primary` in Design Tokens immediately re-themes the entire app.
 - **Hover Contrast Rule**: Never override `background` with `var(--card)` or `var(--muted)` on a generic `:hover` class applied to inverted surfaces (`bg-foreground text-background`, `bg-primary text-primary-foreground`). For universal card hover rules, animate `border-color`, `box-shadow`, or `transform`, or guard background changes with `:not(.bg-foreground):not(.bg-primary)`.
 
-## 4. Extract Repeated UI into `block` + `blockInstance` (OutSystems Block Isolation)
-- Navigation rails, top command bars, KPI cards, and reusable headers MUST be defined once with `ui_upsert_block` (declaring `inputs`, `locals`, and `events`) and mounted on screens via `type: "blockInstance"` with `props: { "blockId": "<block.id>", "in:<inputId>": "<expr>" }`.
-- Blocks receive data down via `block.inputs`, hold internal transient state in `block.locals`, handle their own UI events via Block Actions (`ownerId: block.id`), and notify parent screens up via `block.events` (`triggerEvent` -> parent Screen Action).
+## 4. Extract Repeated UI into `block` + `blockInstance`
+- Navigation rails, top command bars, KPI cards, and reusable headers MUST be defined once with `ui_upsert_block` (declaring `inputs` and `events`) and mounted on screens via `type: "blockInstance"` with `props: { "blockId": "<block.id>", "in:<inputId>": "<expr>" }`.
 
 ## 5. Screen State, Polarity & Event Binding (`ui_upsert_screen`)
 - **Per-screen `colorMode` (`"light"` | `"dark"`)**: When a site mixes dark marketing/pricing pages with light auth pages (or vice versa), pass `colorMode: "dark"` or `"light"` on `ui_upsert_screen` so the screen natively switches between `colors` and `darkColors` from `designTokens` without manual root color overrides.
-- **OutSystems Screen Scoping (MANDATORY)**: Never leave an interactive screen empty under `Screens -> <Name>`. Declare typed `locals` (for all transient UI/form state: modals, active tabs/slides, form inputs) and `inputs` (for route/query parameters) on `ui_upsert_screen`.
-- Wire `handlers` (`onInitialize`, `onReady`) and widget events (`onClick`, `onSubmit`) strictly to **Screen Actions** (`clientAction` with `ownerId: screen.id`), which in turn call shared `clientAction`s if reusable.
+- Declare typed `locals` (referencing `structure` IDs from the Data layer).
+- Wire `handlers` (`onInitialize`, `onReady`) and widget events (`onClick`, `onSubmit`) to `clientAction` IDs from the Logic layer.
 - Use `type: "list"` + `expression` widgets when rendering dynamic collections from `locals`.
 
 ## 6. Component Variants, Sizes & States (`props`)

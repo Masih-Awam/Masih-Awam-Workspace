@@ -96,8 +96,8 @@ describe("Unified Backend, Fullstack & Database Studio Shell", () => {
     expect(container.querySelector("main")?.className).toContain("overflow-hidden");
   });
 
-  it("exposes all 5 layers for Fullstack and Data-only for Database with Schema/Data switch", () => {
-    expect(tabsFor("fullstack")).toEqual(["handlers", "interface", "logic", "repository", "data"]);
+  it("exposes unified 3 tabs (Interface, Logic, Data) for Fullstack and Data-only for Database with Schema/Data switch", () => {
+    expect(tabsFor("fullstack")).toEqual(["interface", "logic", "data"]);
 
     const dbProject = createProject({
       name: "CoreDB",

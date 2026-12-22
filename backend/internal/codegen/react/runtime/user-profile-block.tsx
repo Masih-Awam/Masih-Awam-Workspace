@@ -344,6 +344,8 @@ export function RuntimeUserMenuView({
     <div ref={rootRef} id={domId} data-user-menu="1" data-profile-style={style} className={cn("relative", className)}>
       <button
         type="button"
+        data-slot="button"
+        data-variant="ghost"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={toggleOpen}

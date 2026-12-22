@@ -52,6 +52,7 @@ export function MobileBottomBar({
     <>
       <nav
         ref={navRef}
+        data-slot="nav"
         data-mobile-bottom-bar="1"
         aria-label="Mobile navigation"
       >
@@ -99,6 +100,7 @@ export function MobileBottomBar({
             role="dialog"
             aria-modal="true"
             aria-label="More navigation"
+            data-slot="dialog"
             data-mobile-sheet="1"
           >
             <div data-mobile-sheet-header="1">

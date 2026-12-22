@@ -15,13 +15,15 @@ type updateDesignTokensMCPInput struct {
 	ProjectID       string            `json:"projectId" jsonschema:"The unique project identifier"`
 	ExpectedVersion *int64            `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
 	Name            string            `json:"name,omitempty" jsonschema:"Optional design tokens element name"`
-	StylePreset     *string           `json:"stylePreset,omitempty" jsonschema:"Visual system preset: shadcn, fluent, material, apple, linear, or brutalist"`
+	StylePreset     *string           `json:"stylePreset,omitempty" jsonschema:"Visual system preset: shadcn, fluent, material, apple, linear, brutalist, or avalonia"`
 	Colors          map[string]string `json:"colors,omitempty" jsonschema:"Light-mode semantic color hex values using kebab-case keys (primary, primary-foreground, background, foreground, card, card-foreground, muted, muted-foreground, border, success, warning, destructive)"`
 	DarkColors      map[string]string `json:"darkColors,omitempty" jsonschema:"Dark-mode semantic color hex overrides using kebab-case keys (background, card, foreground, muted, muted-foreground, border, primary, primary-foreground)"`
 	Fonts           map[string]string `json:"fonts,omitempty" jsonschema:"Font stacks (sans, mono, serif)"`
 	Radius          *string           `json:"radius,omitempty" jsonschema:"Base corner radius (e.g. 0.25rem for Fluent 2, 0.5rem for SaaS, 0rem for Brutalist)"`
 	ContentWidth    *string           `json:"contentWidth,omitempty" jsonschema:"Standard content container width (e.g. 960px)"`
 	WideWidth       *string           `json:"wideWidth,omitempty" jsonschema:"Wide layout container width (e.g. 1360px)"`
+	IconLibrary     *string           `json:"iconLibrary,omitempty" jsonschema:"Icon pack: lucide, tabler, phosphor, remix, hugeicons, heroicons, or material-symbols"`
+	IconWeight      *string           `json:"iconWeight,omitempty" jsonschema:"Icon weight: thin, light, regular, medium, bold, fill, or duotone"`
 }
 
 type upsertScreenMCPInput struct {
@@ -37,7 +39,7 @@ type upsertScreenMCPInput struct {
 	Locals          []map[string]any  `json:"locals,omitempty" jsonschema:"Optional screen local variables"`
 	Handlers        map[string]string `json:"handlers,omitempty" jsonschema:"Lifecycle event to clientAction ID map"`
 	Style           map[string]any    `json:"style,omitempty" jsonschema:"Optional root screen BlockStyle"`
-	Widgets         []map[string]any  `json:"widgets" jsonschema:"Canonical Studio widget tree (recursive widget objects)"`
+	Widgets         []map[string]any  `json:"widgets,omitempty" jsonschema:"Canonical Studio widget tree (omit when updating an existing screen to preserve existing widgets)"`
 }
 
 type upsertBlockMCPInput struct {
@@ -51,7 +53,7 @@ type upsertBlockMCPInput struct {
 	Events          []map[string]any  `json:"events,omitempty" jsonschema:"Optional block event definitions"`
 	Handlers        map[string]string `json:"handlers,omitempty" jsonschema:"Lifecycle event to clientAction ID map"`
 	Style           map[string]any    `json:"style,omitempty" jsonschema:"Optional root block BlockStyle"`
-	Widgets         []map[string]any  `json:"widgets" jsonschema:"Canonical Studio widget tree (recursive widget objects)"`
+	Widgets         []map[string]any  `json:"widgets,omitempty" jsonschema:"Canonical Studio widget tree (omit when updating an existing block to preserve existing widgets)"`
 }
 
 type mutateWidgetTreeMCPInput struct {
@@ -74,13 +76,14 @@ type uiMutationOutput struct {
 	Version      int64             `json:"version"`
 	Status       string            `json:"status"`
 	NamedWidgets map[string]string `json:"namedWidgets,omitempty"`
+	PublishGate  string            `json:"publishGate,omitempty"`
 }
 
 func registerUITools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "ui_update_design_tokens",
 		Title:       "Update Design Tokens",
-		Description: "Update the project's Design System (stylePreset: shadcn|fluent|material|apple|linear|brutalist, domain-tailored colors & darkColors in kebab-case, fonts, radius, and container widths).",
+		Description: "Update the project's Design System (stylePreset: shadcn|fluent|material|apple|linear|brutalist|avalonia, domain-tailored colors & darkColors in kebab-case, fonts, radius, container widths, iconLibrary: lucide|tabler|phosphor|remix|hugeicons|heroicons|material-symbols, and iconWeight: thin|light|regular|medium|bold|fill|duotone).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateDesignTokensMCPInput) (*mcp.CallToolResult, uiMutationOutput, error) {
 		var elementID string
 		_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
@@ -93,6 +96,8 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 				Radius:       in.Radius,
 				ContentWidth: in.ContentWidth,
 				WideWidth:    in.WideWidth,
+				IconLibrary:  in.IconLibrary,
+				IconWeight:   in.IconWeight,
 			})
 			if err != nil {
 				return err
@@ -103,7 +108,7 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status, PublishGate: res.PublishGate}, nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -139,7 +144,7 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status, PublishGate: res.PublishGate}, nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -173,7 +178,7 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status, PublishGate: res.PublishGate}, nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -211,11 +216,14 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: widgetID, Version: res.Version, Status: res.Status, NamedWidgets: namedWidgets}, nil
+		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: widgetID, Version: res.Version, Status: res.Status, NamedWidgets: namedWidgets, PublishGate: res.PublishGate}, nil
 	})
 }
 
 func decodeWidgets(raw []map[string]any) ([]studio.WidgetInput, error) {
+	if raw == nil {
+		return nil, nil
+	}
 	if len(raw) == 0 {
 		return []studio.WidgetInput{}, nil
 	}

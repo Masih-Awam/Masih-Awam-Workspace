@@ -26,8 +26,11 @@ var (
 	NodeFrontendPackages = []string{
 		"react", "react-dom", "@types/react", "@types/react-dom",
 		"vite", "@vitejs/plugin-react", "tailwindcss", "@tailwindcss/vite",
-		"lucide-react", "radix-ui", "class-variance-authority", "clsx", "tailwind-merge",
+		"lucide-react", "@iconify/react", "radix-ui", "class-variance-authority", "clsx", "tailwind-merge",
 		"@playwright/test",
+	}
+	NodeFullstackPackages = []string{
+		"next", "@tailwindcss/postcss", "postcss", "zod",
 	}
 )
 

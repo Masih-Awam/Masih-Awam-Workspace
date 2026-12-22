@@ -26,7 +26,9 @@ func (s *server) auditProjectDependencies(ctx context.Context, projectID string)
 		return toolchain.DependencyAuditReport{}, err
 	}
 	var files []toolchain.File
-	if strings.EqualFold(parsedIR.Kind, "frontend") && parsedIR.StackID == "react" {
+	if strings.EqualFold(parsedIR.Kind, "fullstack") && parsedIR.StackID == "nextjs" {
+		files, err = codegen.GenerateNextJS(parsedIR)
+	} else if strings.EqualFold(parsedIR.Kind, "frontend") && parsedIR.StackID == "react" {
 		files, err = codegen.GenerateReact(parsedIR)
 	} else {
 		files, err = codegen.GenerateNodeJS(parsedIR)

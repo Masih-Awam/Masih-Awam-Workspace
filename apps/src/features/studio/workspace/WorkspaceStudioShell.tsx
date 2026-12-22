@@ -89,7 +89,14 @@ function isElementInTab(el: ModelElement | null | undefined, tab: StudioTab, pro
     case "logic":
       return (
         el.kind === "serverAction" ||
-        (projectKind === "fullstack" && el.kind === "clientAction") ||
+        (projectKind === "fullstack" &&
+          (el.kind === "clientAction" ||
+            el.kind === "repositoryAction" ||
+            el.kind === "exposedService" ||
+            el.kind === "externalService" ||
+            el.kind === "timer" ||
+            (el.kind === "structure" && el.layer === "repository") ||
+            (el.kind === "testSuite" && (el.layer === "handlers" || el.layer === "repository")))) ||
         el.kind === "workflow" ||
         el.kind === "role" ||
         (el.kind === "structure" && el.layer === "logic") ||

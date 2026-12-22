@@ -380,11 +380,11 @@ func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}
-	if stack != "nodejs" && stack != "react" {
+	if stack != "nodejs" && stack != "react" && stack != "nextjs" {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
 		return
 	}
-	if stack == "react" {
+	if stack == "react" || stack == "nextjs" {
 		if ensureErr := d.toolchains.EnsureFrontendPackages(r.Context()); ensureErr != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "verify_failed", "message": ensureErr.Error()})
 			return
@@ -431,11 +431,11 @@ func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
 		return
 	}
-	if stack != "nodejs" && stack != "react" {
+	if stack != "nodejs" && stack != "react" && stack != "nextjs" {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
 		return
 	}
-	if stack == "react" {
+	if stack == "react" || stack == "nextjs" {
 		if ensureErr := d.toolchains.EnsureFrontendPackages(r.Context()); ensureErr != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "test_failed", "message": ensureErr.Error()})
 			return

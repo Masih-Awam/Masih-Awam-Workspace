@@ -34,7 +34,7 @@ describe("shadcnFieldsFor", () => {
     expect(fieldKeys("spinner")).toEqual(["size", "text"]);
     expect(optionIds("skeleton", "variant")).toEqual(["card", "text", "avatar", "list"]);
     expect(fieldKeys("avatar")).toEqual(["size", "status", "fallback"]);
-    expect(fieldKeys("table")).toEqual(["density", "loading", "emptyMessage", "columns"]);
+    expect(fieldKeys("table")).toEqual(["tableStyle", "density", "stickyHeader", "loading", "emptyMessage", "columns"]);
     expect(fieldKeys("field")).toEqual(["orientation", "invalid", "disabled", "helperText", "errorText"]);
 
     expect(fieldKeys("sidebar")).toEqual(["variant", "collapsible", "side"]);

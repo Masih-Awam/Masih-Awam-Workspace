@@ -116,10 +116,21 @@ func UpsertEntity(doc map[string]any, in UpsertEntityInput) (map[string]any, err
 	if id == "" {
 		id = uuid.NewString()
 	}
-	attrs := nonNilMaps(in.Attributes)
-	for _, raw := range attrs {
-		if m, ok := raw.(map[string]any); ok && strField(m, "id") == "" {
-			m["id"] = uuid.NewString()
+	rawAttrs := nonNilMaps(in.Attributes)
+	attrs := make([]any, 0, len(rawAttrs))
+	for _, raw := range rawAttrs {
+		if m, ok := raw.(map[string]any); ok {
+			// "Id" primary key is added automatically by Studio & DB connectors.
+			if strings.EqualFold(strings.TrimSpace(strField(m, "name")), "id") {
+				continue
+			}
+			if strField(m, "id") == "" {
+				m["id"] = uuid.NewString()
+			}
+			if _, hasDefault := m["defaultValue"]; !hasDefault {
+				m["defaultValue"] = ""
+			}
+			attrs = append(attrs, m)
 		}
 	}
 	entity := map[string]any{
@@ -168,10 +179,21 @@ func UpsertStructure(doc map[string]any, in UpsertStructureInput) (map[string]an
 	if id == "" {
 		id = uuid.NewString()
 	}
-	attrs := nonNilMaps(in.Attributes)
-	for _, raw := range attrs {
-		if m, ok := raw.(map[string]any); ok && strField(m, "id") == "" {
-			m["id"] = uuid.NewString()
+	rawAttrs := nonNilMaps(in.Attributes)
+	attrs := make([]any, 0, len(rawAttrs))
+	for _, raw := range rawAttrs {
+		if m, ok := raw.(map[string]any); ok {
+			// "Id" primary key is added automatically by Studio & DB connectors.
+			if strings.EqualFold(strings.TrimSpace(strField(m, "name")), "id") {
+				continue
+			}
+			if strField(m, "id") == "" {
+				m["id"] = uuid.NewString()
+			}
+			if _, hasDefault := m["defaultValue"]; !hasDefault {
+				m["defaultValue"] = ""
+			}
+			attrs = append(attrs, m)
 		}
 	}
 	st := map[string]any{
@@ -392,15 +414,49 @@ func UpsertExposedService(doc map[string]any, in UpsertExposedServiceInput) (map
 	}
 	ops := nonNilMaps(in.Operations)
 	for _, raw := range ops {
-		if m, ok := raw.(map[string]any); ok && strField(m, "id") == "" {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if strField(m, "id") == "" {
 			m["id"] = uuid.NewString()
+		}
+		method := strings.ToUpper(strings.TrimSpace(strField(m, "httpMethod")))
+		if method == "" {
+			method = strings.ToUpper(strings.TrimSpace(strField(m, "method")))
+		}
+		if method == "" {
+			method = "GET"
+		}
+		m["httpMethod"] = method
+		m["method"] = method
+		route := strings.TrimSpace(strField(m, "route"))
+		if route == "" {
+			route = strings.TrimSpace(strField(m, "path"))
+		}
+		if route == "" {
+			route = "/"
+		}
+		m["route"] = route
+		m["path"] = route
+		if _, ok := m["actionId"]; !ok {
+			m["actionId"] = ""
+		}
+		if _, ok := m["name"]; !ok {
+			m["name"] = ""
+		}
+		if m["params"] == nil {
+			m["params"] = []any{}
 		}
 	}
 	svc := map[string]any{
 		"id":         id,
 		"kind":       "exposedService",
 		"name":       name,
+		"protocol":   "rest",
+		"address":    basePath,
 		"basePath":   basePath,
+		"auth":       map[string]any{"type": "none"},
 		"operations": ops,
 	}
 	if in.FolderID != "" {

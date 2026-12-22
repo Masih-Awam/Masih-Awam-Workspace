@@ -131,6 +131,7 @@ type updateSettingsInput struct {
 	Description         *string           `json:"description,omitempty" jsonschema:"Updated project description"`
 	ColorID             *string           `json:"colorId,omitempty" jsonschema:"Project badge color (amber, blue, green, rose, teal, slate)"`
 	Schemas             []string          `json:"schemas,omitempty" jsonschema:"PostgreSQL schema names"`
+	Database            map[string]any    `json:"database,omitempty" jsonschema:"Database connection configuration (engine, host, port, database, schema, username, ssl)"`
 	FontStylesheets     []string          `json:"fontStylesheets,omitempty" jsonschema:"Google Fonts stylesheet URLs"`
 	PrototypeCSS        *string           `json:"prototypeCss,omitempty" jsonschema:"Custom CSS rules"`
 	MotionScript        *string           `json:"motionScript,omitempty" jsonschema:"Optional motion choreography script"`
@@ -167,16 +168,22 @@ type deleteProjectInput struct {
 	Confirm   bool   `json:"confirm" jsonschema:"Must be true to permanently delete the project"`
 }
 
+const publishGateReminder = "MANDATORY BEFORE FINISHING: Run project_validate (0 errors, 0 warnings), project_verify_publish (publishReady=true, verified=true, coveragePercent>90, 0 vulnerabilities), and ui_preview_screenshot(fullPage=true) on desktop & mobile after your final edit."
+
 type mutationOutput struct {
-	ProjectID string `json:"projectId"`
-	Version   int64  `json:"version"`
-	Status    string `json:"status"`
+	ProjectID   string `json:"projectId"`
+	Version     int64  `json:"version"`
+	Status      string `json:"status"`
+	PublishGate string `json:"publishGate,omitempty"`
 }
 
 type validateOutput struct {
-	ProjectID   string              `json:"projectId"`
-	Valid       bool                `json:"valid"`
-	Diagnostics []studio.Diagnostic `json:"diagnostics"`
+	ProjectID        string              `json:"projectId"`
+	Valid            bool                `json:"valid"`
+	Errors           int                 `json:"errors"`
+	Warnings         int                 `json:"warnings"`
+	NextRequiredStep string              `json:"nextRequiredStep"`
+	Diagnostics      []studio.Diagnostic `json:"diagnostics"`
 }
 
 // New constructs a configured *mcp.Server with Phase 1 resources and semantic tools.
@@ -415,7 +422,7 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "project_create",
 		Title:       "Create Project",
-		Description: "Create a new Workspace project (frontend, backend, or database) with canonical initial state.",
+		Description: "Create a new Workspace project (frontend, backend, fullstack, or database) with canonical initial state. Backend/fullstack projects default to SQLite unless external database settings are supplied.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in studio.CreateProjectInput) (*mcp.CallToolResult, createProjectOutput, error) {
 		p, err := studio.CreateProjectDocument(in)
 		if err != nil {
@@ -476,6 +483,7 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 				Description:         in.Description,
 				ColorID:             in.ColorID,
 				Schemas:             in.Schemas,
+				Database:            in.Database,
 				FontStylesheets:     in.FontStylesheets,
 				PrototypeCSS:        in.PrototypeCSS,
 				MotionScript:        in.MotionScript,
@@ -550,7 +558,7 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "project_validate",
 		Title:       "Validate Project",
-		Description: "Run canonical domain validation on a project and return structured diagnostics.",
+		Description: "Run canonical domain validation on a project and return structured diagnostics. MANDATORY: fix ALL errors AND warnings, then run project_verify_publish before finishing.",
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectIDInput) (*mcp.CallToolResult, validateOutput, error) {
 		p, err := loadValidProject(ctx, deps.Projects, in.ProjectID)
@@ -558,17 +566,30 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 			return nil, validateOutput{}, actionableErr(err)
 		}
 		diags := studio.ValidateProject(*p)
-		valid := true
+		errCount, warnCount := 0, 0
 		for _, d := range diags {
-			if d.Severity == "error" {
-				valid = false
-				break
+			switch d.Severity {
+			case "error":
+				errCount++
+			case "warning":
+				warnCount++
 			}
 		}
 		if diags == nil {
 			diags = []studio.Diagnostic{}
 		}
-		return nil, validateOutput{ProjectID: p.ID, Valid: valid, Diagnostics: diags}, nil
+		nextStep := "Validation clean (0 errors, 0 warnings). MANDATORY NEXT STEP: Call project_verify_publish(projectId) and confirm publishReady=true, verified=true, coveragePercent>90, and 0 vulnerabilities before reporting completion."
+		if errCount > 0 || warnCount > 0 {
+			nextStep = "BLOCKED: Fix EVERY validation error AND warning in diagnostics before reporting completion. Re-run project_validate until 0 errors & 0 warnings, then run project_verify_publish."
+		}
+		return nil, validateOutput{
+			ProjectID:        p.ID,
+			Valid:            errCount == 0,
+			Errors:           errCount,
+			Warnings:         warnCount,
+			NextRequiredStep: nextStep,
+			Diagnostics:      diags,
+		}, nil
 	})
 
 	registerUITools(s, deps)
@@ -611,7 +632,7 @@ func mutateProject(ctx context.Context, deps Dependencies, projectID string, exp
 		Version:   nextVer,
 		Source:    "mcp",
 	})
-	return nil, mutationOutput{ProjectID: updated.ID, Version: nextVer, Status: "updated"}, nil
+	return nil, mutationOutput{ProjectID: updated.ID, Version: nextVer, Status: "updated", PublishGate: publishGateReminder}, nil
 }
 
 func loadValidProject(ctx context.Context, store ProjectStore, id string) (*domain.Project, error) {

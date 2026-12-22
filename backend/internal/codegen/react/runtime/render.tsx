@@ -10,6 +10,8 @@ import { DialogView, dispatchDialogToggle } from "./dialog-node";
 import { AuthCoverPanel } from "./auth-variant";
 import { RuntimePageHeaderView } from "./page-header-variant";
 import { RuntimeTopBarView } from "./topbar-variant";
+import { renderRuntimePatternVariant } from "./runtime-pattern-dispatch";
+import { RuntimeIcon } from "./icon-renderer";
 import { RuntimeBrandView } from "./brand-block";
 import { MobileBottomBar } from "./mobile-bottom-bar";
 import { RuntimeUserMenuView } from "./user-profile-block";
@@ -259,6 +261,8 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
           </RuntimePageHeaderView>
         );
       }
+      const patternNode = renderRuntimePatternVariant({ props, resolved, domId: props.domId || undefined, className, iconLibrary: host.runtime.model.iconLibrary, iconWeight: host.runtime.model.iconWeight, customImageUrl: (props.shellRole === "logo-item" || props.patternId === "feature-grid") ? (resolveImageSrc(props, scope, host.runtime.model.assets) || undefined) : undefined, renderChildren: kids });
+      if (patternNode !== undefined) return patternNode;
       const motionStyle = (props.motionDelay || props.motionDuration)
         ? ({
             ...(props.motionDelay ? { "--ma-motion-delay": props.motionDelay } : {}),
@@ -308,10 +312,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
                 else if (nw.props.href) navigateHref(document, nw.props.href);
                 else host.runtime.feedback("info", `Navigated to ${lbl}`);
               })}
-              renderIcon={(name, cls) => {
-                const Icon = lucideIcon(name || "circle");
-                return <Icon className={cls} aria-hidden={true} />;
-              }}
+              renderIcon={(name, cls) => <RuntimeIcon name={name || "circle"} library={host.runtime.model.iconLibrary} weight={host.runtime.model.iconWeight} className={cls} />}
             />
           )}
         </div>
@@ -417,7 +418,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         <button
           id={props.domId || undefined}
           type="button"
-          className={widget.children.length > 0 ? `${className} text-left` : className}
+          className={/\btext-(center|right)\b/.test(className) ? className : `${className} text-left`}
           onClick={(event) => {
             const openId = cleanProp(resolved.openDialogId);
             if (openId) {
@@ -608,7 +609,7 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
         <input
           id={props.domId || undefined}
           data-slot="input"
-          className={className}
+          className={[className, /\b(px-|p-)/.test(className) ? "" : "px-3", /\bborder\b/.test(className) ? "" : "border border-input"].filter(Boolean).join(" ")}
           aria-label={resolved.ariaLabel || fieldLabel || undefined}
           type={props.inputType || "text"}
           placeholder={resolved.placeholder}
@@ -649,14 +650,12 @@ function WidgetView({ widget, scope, host }: { widget: WidgetNode; scope: Readon
       return <>{kids()}</>;
     case "if":
       return holds(props.condition, scope) ? <div className="contents">{kids()}</div> : null;
-    case "icon": {
-      const Icon = lucideIcon(resolved.name);
-      return Icon ? (
+    case "icon":
+      return (
         <span id={props.domId || undefined} className="inline-flex contents">
-          <Icon className={className || "size-4 shrink-0"} aria-hidden={true} />
+          <RuntimeIcon name={resolved.name} library={host.runtime.model.iconLibrary} weight={host.runtime.model.iconWeight} className={className || "size-4 shrink-0"} />
         </span>
-      ) : null;
-    }
+      );
     case "dialog":
       return (
         <DialogView

@@ -16,6 +16,7 @@ import { StudioHeroView } from "./shadcn/hero-block";
 import { StudioBrandView, StudioPasswordGroupView, StudioUserMenuView } from "./shadcn/shell-blocks";
 import { StudioPageHeaderView } from "./shadcn/page-header-variant";
 import { StudioTopBarView } from "./shadcn/topbar-variant";
+import { renderStudioPatternVariant } from "./shadcn/studio-pattern-dispatch";
 import { StudioDialogNode } from "./shadcn/dialog-node";
 import { dispatchDialogToggle } from "./shadcn/dialog-events";
 import { AuthCoverPanel } from "./shadcn/auth-variant";
@@ -325,6 +326,8 @@ export function Node({
           </StudioPageHeaderView>
         );
       }
+      const patternNode = renderStudioPatternVariant({ props: p, resolved: r, domId: p.domId || undefined, className: fullCls, domEditProps, isEdit: ctx.mode !== "preview", portalContainer: ctx.portalContainer, customImageUrl: (p.shellRole === "logo-item" || p.patternId === "feature-grid") ? resolveCoverUrl(ctx.project, p.asset, r.src) : undefined, notify: ctx.notify, renderChildren: children });
+      if (patternNode !== undefined) return patternNode;
       const isInteractive = p.interactive === "true" || Boolean(p.onClick || p.screenId || p.href);
       const triggerContainer = (doc: Document) => {
         const label = r.label || widget.name || "Card";
@@ -555,7 +558,7 @@ export function Node({
           {...domEditProps}
           type="button"
           data-href={p.href || undefined}
-          className={widget.children.length > 0 ? `${fullCls} text-left` : fullCls}
+          className={/\btext-(center|right)\b/.test(fullCls) ? fullCls : `${fullCls} text-left`}
           onClick={(event) => {
             if (ctx.mode === "edit" && ctx.canEditContent) {
               if ("onClick" in domEditProps && typeof domEditProps.onClick === "function") domEditProps.onClick(event);
@@ -682,7 +685,7 @@ export function Node({
           onChange={(event) => {
             if (ctx.mode === "preview") ctx.changeInput(p.variable, event.target.value, p.inputType);
           }}
-          className={cls}
+          className={[cls, /\b(px-|p-)/.test(cls) ? "" : "px-3", /\bborder\b/.test(cls) ? "" : "border border-input"].filter(Boolean).join(" ")}
         />,
       );
     }

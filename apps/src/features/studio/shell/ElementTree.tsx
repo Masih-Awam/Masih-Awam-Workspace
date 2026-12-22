@@ -30,7 +30,6 @@ import {
 } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { supportsSchemas } from "@/domain/database";
-import { canImportService } from "@/domain/service-imports";
 import { canImport, importersOfTable } from "@/domain/sharing";
 import { foldersFor, tabsFor, TAB_LABELS, type FolderDef, type StudioTab } from "@/domain/tree";
 import type { Issue } from "@/domain/validate";
@@ -567,7 +566,7 @@ export function ElementTreeList({ project, issues }: { project: Project; issues:
                 {folder.id === "entities" && canImport("database", project.kind) && (
                   <ImportedTablesFolder project={project} />
                 )}
-                {folder.id === "client-actions" && canImportService("backend", project.kind) && <ImportedServicesFolder project={project} />}
+                {folder.id === "client-actions" && (project.kind === "frontend" || project.kind === "fullstack") && <ImportedServicesFolder project={project} />}
               </Fragment>
             );
           })}

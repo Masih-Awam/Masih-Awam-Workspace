@@ -264,7 +264,7 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 	if stack == "" {
 		stack = "nodejs"
 	}
-	if stack != "nodejs" && stack != "react" && stack != "html" {
+	if stack != "nodejs" && stack != "react" && stack != "nextjs" && stack != "html" {
 		return toolchain.RuntimeStatus{}, fmt.Errorf("runtime does not support stack %q", stack)
 	}
 
@@ -351,6 +351,48 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 			"BASE_PATH=/api/runtime/" + projectID,
 			"NODE_ENV=production",
 		}, nil, lim.MemoryMB)
+		return rm.launchProcessWithOptions(ctx, projectID, gen, stack, workDir, toolchainDir, port, cmd, lim)
+	}
+	if stack == "nextjs" {
+		nextBin := filepath.Join(workDir, "node_modules", ".bin", "next")
+		buildStep := runToolStepWithOptions(ctx, workDir, runtimeBinDir, "next build", []string{"NEXT_TELEMETRY_DISABLED=1"}, nil, DefaultBuildLimits(), nextBin, "build")
+		if !buildStep.OK {
+			st := toolchain.RuntimeStatus{
+				ProjectID: projectID,
+				Stack:     stack,
+				Running:   false,
+				Error:     "Next.js build failed: " + buildStep.Output,
+				Logs:      strings.Split(buildStep.Output, "\n"),
+			}
+			rm.mu.Lock()
+			rm.procs[projectID] = &managedProcess{projectID: projectID, stack: stack, dir: workDir, running: false, lastErr: st.Error, logs: st.Logs}
+			rm.mu.Unlock()
+			return st, nil
+		}
+		port, err := rm.allocateAppPort(projectID)
+		if err != nil {
+			return toolchain.RuntimeStatus{}, err
+		}
+		cmd = exec.Command(nextBin, "start", "-H", runtimeBindHost(), "-p", strconv.Itoa(port))
+		cmd.Dir = workDir
+		combinedEnv := map[string]string{}
+		for k, v := range req.Env {
+			combinedEnv[k] = v
+		}
+		for k, v := range req.PublicEnv {
+			combinedEnv[k] = v
+		}
+		cmd.Env = buildWorkloadEnv([]string{
+			"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
+			"HOME=" + homeDir,
+			"TMPDIR=" + tmpDir,
+			"TEMP=" + tmpDir,
+			"TMP=" + tmpDir,
+			"HOST=" + runtimeBindHost(),
+			"PORT=" + strconv.Itoa(port),
+			"NEXT_TELEMETRY_DISABLED=1",
+			"NODE_ENV=production",
+		}, combinedEnv, lim.MemoryMB)
 		return rm.launchProcessWithOptions(ctx, projectID, gen, stack, workDir, toolchainDir, port, cmd, lim)
 	}
 	if stack == "react" {
@@ -664,7 +706,7 @@ func (d *Daemon) handleStartRuntime(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusPreconditionFailed, map[string]string{"error": "toolchain_not_installed", "stack": stack})
 		return
 	}
-	if stack == "react" {
+	if stack == "react" || stack == "nextjs" {
 		if ensureErr := d.toolchains.EnsureFrontendPackages(r.Context()); ensureErr != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": ensureErr.Error()})
 			return

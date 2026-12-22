@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import { Check, Circle, Eye, EyeOff, X } from "lucide-react";
+import { DesignSystemIcon } from "@/components/DesignSystemIcon";
 import { assetPreviewUrl } from "@/adapters/assets-api";
 import type { Scope } from "@/domain/expression";
 import { showValue } from "@/domain/preview";
@@ -188,6 +188,7 @@ export function StudioPasswordGroupView({
         </label>
         <div className="relative">
           <input
+            data-slot="input"
             id={pwdId}
             readOnly={isEdit}
             tabIndex={isEdit ? -1 : 0}
@@ -211,7 +212,7 @@ export function StudioPasswordGroupView({
             }}
             className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none"
           >
-            {showPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+            {showPassword ? <DesignSystemIcon name="eye-off" className="size-4" /> : <DesignSystemIcon name="eye" className="size-4" />}
           </button>
         </div>
         <div data-password-strength="1" className="mt-1 flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/30 p-2.5">
@@ -231,9 +232,9 @@ export function StudioPasswordGroupView({
             {rules.map((rule) => (
               <li key={rule.id} className={cn("flex items-center gap-1.5", rule.met ? "font-medium text-foreground" : "text-muted-foreground")}>
                 {rule.met ? (
-                  <Check className="size-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                  <DesignSystemIcon name="check" className="size-3.5 shrink-0 text-emerald-600" />
                 ) : (
-                  <Circle className="size-3 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                  <DesignSystemIcon name="circle" className="size-3 shrink-0 text-muted-foreground/60" />
                 )}
                 <span>{rule.label}</span>
               </li>
@@ -248,6 +249,7 @@ export function StudioPasswordGroupView({
         </label>
         <div className="relative">
           <input
+            data-slot="input"
             id={confirmId}
             readOnly={isEdit}
             tabIndex={isEdit ? -1 : 0}
@@ -271,19 +273,19 @@ export function StudioPasswordGroupView({
             }}
             className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none"
           >
-            {showConfirm ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+            {showConfirm ? <DesignSystemIcon name="eye-off" className="size-4" /> : <DesignSystemIcon name="eye" className="size-4" />}
           </button>
         </div>
         <div aria-live="polite" data-password-match="1" className="min-h-4 text-xs">
           {confirm.length > 0 ? (
             isMatch ? (
               <span className="inline-flex items-center gap-1 font-medium text-emerald-600">
-                <Check className="size-3.5" aria-hidden="true" />
+                <DesignSystemIcon name="check" className="size-3.5" />
                 Passwords match
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 font-medium text-destructive">
-                <X className="size-3.5" aria-hidden="true" />
+                <DesignSystemIcon name="x" className="size-3.5" />
                 Passwords do not match
               </span>
             )

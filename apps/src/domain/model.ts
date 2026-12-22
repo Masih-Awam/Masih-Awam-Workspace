@@ -457,6 +457,10 @@ export interface DesignTokensElement extends Base {
   backdropBlur?: string;
   /** A multiplier for control height and table row padding: 1 is as shadcn draws them, 0.8 is tighter, 1.2 is roomier. */
   density?: string;
+  /** Icon pack id (`lucide`, `tabler`, `phosphor`, `remix`, `hugeicons`, `heroicons`, `material-symbols`). */
+  iconLibrary?: string;
+  /** Icon weight / variant (`thin`, `light`, `regular`, `medium`, `bold`, `fill`, `duotone`). */
+  iconWeight?: string;
 }
 
 export type UiElement = ScreenElement | BlockElement;

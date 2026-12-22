@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp, ChevronUp, Copy, EllipsisVertical, Plus, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { assetPreviewUrl } from "@/adapters/assets-api";
 import { Button } from "@/components/ui/button";
+import { IconThemeProvider } from "@/components/DesignSystemIcon";
+import { normalizeIconLibrary, normalizeIconWeight } from "@/domain/icon-libraries";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { AssetElement,  UiElement, Viewport, Widget } from "@/domain/model";
 import { DECLARATIVE_MOTION_CSS, DEFAULT_COLORS, DEFAULT_DARK_COLORS, DEFAULT_MICRO_INTERACTION_CSS, designSystemOf, pageVariables, safeStylePreset, structuralCss, tokensOf } from "@/domain/design-system";
@@ -675,7 +677,9 @@ export function WidgetPreview({
             )}
           </div>
         ) : (
-          <WidgetList widgets={owner.widgets} parentId={null} scope={scope} ctx={ctx} depth={0} bare />
+          <IconThemeProvider library={normalizeIconLibrary(tokens?.iconLibrary)} weight={normalizeIconWeight(tokens?.iconWeight)}>
+            <WidgetList widgets={owner.widgets} parentId={null} scope={scope} ctx={ctx} depth={0} bare />
+          </IconThemeProvider>
         )}
       </div>
       <div ref={setPortalContainer} data-theme={colorMode} style={page as CSSProperties} />

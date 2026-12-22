@@ -230,7 +230,7 @@ export function RuntimePageHeaderView({
   const coverSrc = imageUrl?.trim() || DEFAULT_HEADER_COVER;
 
   return (
-    <div id={domId} data-page-header="1" data-page-header-style={style} className={className}>
+    <div id={domId} data-slot={style === "banner-card" || style === "cover-banner" ? "card" : undefined} data-page-header="1" data-page-header-style={style} className={className}>
       <style data-ma-page-header-css="1">{PAGE_HEADER_CSS}</style>
 
       {style === "breadcrumb-badge" && (
@@ -243,7 +243,7 @@ export function RuntimePageHeaderView({
               </span>
             ))}
           </nav>
-          <span data-ph-status="1">
+          <span data-slot="badge" data-ph-status="1">
             <span data-ph-status-dot="1" aria-hidden="true" />
             <span>{badgeText}</span>
           </span>
@@ -265,7 +265,7 @@ export function RuntimePageHeaderView({
               ))}
             </nav>
           </div>
-          <span data-ph-status="1">
+          <span data-slot="badge" data-ph-status="1">
             <span data-ph-status-dot="1" aria-hidden="true" />
             <span>{badgeText}</span>
           </span>
@@ -292,13 +292,15 @@ export function RuntimePageHeaderView({
       )}
 
       {style === "tabbed" && (
-        <div data-ph-tabs="1" role="tablist" aria-label="Page sections">
+        <div data-slot="tabs-list" data-ph-tabs="1" role="tablist" aria-label="Page sections">
           {tabItems.map((tab, idx) => (
             <button
               key={`${tab}-${idx}`}
               type="button"
               role="tab"
               aria-selected={activeTab === idx}
+              data-slot="tabs-trigger"
+              data-state={activeTab === idx ? "active" : "inactive"}
               data-ph-tab="1"
               data-active={activeTab === idx ? "1" : undefined}
               onClick={() => setActiveTab(idx)}

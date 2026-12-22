@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { DesignSystemIcon } from "@/components/DesignSystemIcon";
 import dashboardArtwork from "@/assets/preview/dashboard-artwork.jpg";
 import heroArtwork from "@/assets/preview/hero-architecture.jpg";
 import { cn } from "@/lib/utils";
@@ -252,7 +252,7 @@ export function DashboardPreviewView() {
                           checked ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]" : "border-[var(--input)] bg-[var(--background)]",
                         )}
                       >
-                        {checked && <Check className="size-3" aria-hidden="true" />}
+                        {checked && <DesignSystemIcon name="check" className="size-3" />}
                       </button>
                     </td>
                     <td className="px-3 py-2 font-mono">{row.item}</td>
@@ -303,7 +303,7 @@ export function DashboardPreviewView() {
                 emailAlerts ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]" : "border-[var(--input)] bg-[var(--background)]",
               )}
             >
-              {emailAlerts && <Check className="size-3" aria-hidden="true" />}
+              {emailAlerts && <DesignSystemIcon name="check" className="size-3" />}
             </button>
             <span>Email alerts</span>
           </label>
@@ -503,7 +503,7 @@ export function ComponentsPreviewView({ activeStyleLabel }: { activeStyleLabel: 
           className="flex h-[calc(2.25rem*var(--ds-density,1))] w-full cursor-pointer items-center justify-between rounded-[max(0px,calc(var(--ds-radius)-2px))] border-[length:var(--ds-border-width,1px)] border-solid border-[var(--input)] bg-[var(--background)] px-3 text-xs text-[var(--foreground)] shadow-[var(--ds-shadow-control,none)]"
         >
           <span>Select option</span>
-          <ChevronDown className="size-3.5 opacity-60" aria-hidden="true" />
+          <DesignSystemIcon name="chevron-down" className="size-3.5 opacity-60" />
         </button>
         <div className="flex items-center gap-4 text-xs">
           <label className="inline-flex cursor-pointer items-center gap-2 select-none">
@@ -518,7 +518,7 @@ export function ComponentsPreviewView({ activeStyleLabel }: { activeStyleLabel: 
                 checked ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]" : "border-[var(--input)] bg-[var(--background)]",
               )}
             >
-              {checked && <Check className="size-3" aria-hidden="true" />}
+              {checked && <DesignSystemIcon name="check" className="size-3" />}
             </button>
             <span>Checkbox</span>
           </label>
@@ -579,6 +579,32 @@ export function ComponentsPreviewView({ activeStyleLabel }: { activeStyleLabel: 
           <p className="text-[11px] text-[var(--muted-foreground)]">Live blur, specular light, and border contrast over imagery.</p>
         </div>
       </InteractiveTiltShowcase>
+
+      <div data-slot="card" className="grid gap-3 rounded-[var(--ds-radius)] border-[length:var(--ds-border-width,1px)] border-solid border-[var(--border)] bg-[var(--card)] p-4 text-[var(--card-foreground)] shadow-[var(--ds-shadow-card,none)] md:col-span-2">
+        <span className="text-xs font-semibold text-[var(--muted-foreground)]">Iconography</span>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          {(
+            [
+              { icon: "home", label: "Home" },
+              { icon: "search", label: "Search" },
+              { icon: "bell", label: "Alerts" },
+              { icon: "settings", label: "Settings" },
+              { icon: "user", label: "Profile" },
+              { icon: "calendar", label: "Calendar" },
+              { icon: "bar-chart-3", label: "Analytics" },
+              { icon: "sparkles", label: "Sparkles" },
+            ] as const
+          ).map(({ icon, label }) => (
+            <div
+              key={icon}
+              className="flex items-center gap-2.5 rounded-[max(0px,calc(var(--ds-radius)-2px))] border border-[var(--border)] bg-[var(--background)] px-3 py-2.5 text-[var(--foreground)]"
+            >
+              <DesignSystemIcon name={icon} className="size-5 shrink-0" />
+              <span className="text-xs font-medium">{label}</span>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

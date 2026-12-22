@@ -26,6 +26,7 @@ type verifyPublishOutput struct {
 	Steps               []PublishStep       `json:"steps,omitempty"`
 	BrowserErrors       []string            `json:"browserErrors,omitempty"`
 	MissingAssets       []string            `json:"missingAssets,omitempty"`
+	NextRequiredStep    string              `json:"nextRequiredStep,omitempty"`
 	Diagnostics         []studio.Diagnostic `json:"diagnostics"`
 }
 
@@ -65,6 +66,7 @@ func registerPublishTools(s *mcp.Server, deps Dependencies) {
 					ValidationWarnings: warnCount,
 					PublishMessage:     "Fix all validation errors/warnings and missing assets before running 1-Click Publish build.",
 					MissingAssets:      missingAssets,
+					NextRequiredStep:   "BLOCKED: Do NOT report completion. Fix every error/warning in diagnostics and missingAssets, then re-run project_verify_publish until publishReady=true.",
 					Diagnostics:        diags,
 				}, nil
 			}
@@ -90,7 +92,18 @@ func registerPublishTools(s *mcp.Server, deps Dependencies) {
 					Output:     out,
 				})
 			}
-			ready := pubRes.OK && pubRes.Verified
+			hasStepWarn := false
+			for _, st := range steps {
+				if st.Warning {
+					hasStepWarn = true
+					break
+				}
+			}
+			ready := pubRes.OK && pubRes.Verified && errCount == 0 && warnCount == 0 && pubRes.CoverageWarning == "" && !hasStepWarn
+			nextStep := "Publish verification passed (publishReady=true, 0 errors, 0 warnings). Confirm ui_preview_screenshot(fullPage=true) on desktop & mobile was inspected AFTER your final edit before reporting to the user."
+			if !ready {
+				nextStep = "BLOCKED: Do NOT report completion. Fix every failure/warning in steps, coverageWarning, diagnostics, or browserErrors and re-run project_verify_publish until publishReady=true and verified=true."
+			}
 			return nil, verifyPublishOutput{
 				ProjectID:           p.ID,
 				PublishReady:        ready,
@@ -105,6 +118,7 @@ func registerPublishTools(s *mcp.Server, deps Dependencies) {
 				Steps:               steps,
 				BrowserErrors:       pubRes.BrowserErrors,
 				MissingAssets:       missingAssets,
+				NextRequiredStep:    nextStep,
 				Diagnostics:         diags,
 			}, nil
 		}
@@ -127,6 +141,10 @@ func registerPublishTools(s *mcp.Server, deps Dependencies) {
 		}
 
 		ready := errCount == 0 && warnCount == 0 && codegenErr == "" && len(missingAssets) == 0 && len(genFiles) > 0
+		nextStep := "Publish verification passed (publishReady=true, 0 errors, 0 warnings). Confirm ui_preview_screenshot(fullPage=true) on desktop & mobile was inspected AFTER your final edit before reporting to the user."
+		if !ready {
+			nextStep = "BLOCKED: Do NOT report completion. Fix every error/warning in diagnostics, codegenError, or missingAssets and re-run project_verify_publish until publishReady=true."
+		}
 		return nil, verifyPublishOutput{
 			ProjectID:           p.ID,
 			PublishReady:        ready,
@@ -137,6 +155,7 @@ func registerPublishTools(s *mcp.Server, deps Dependencies) {
 			GeneratedFilesCount: len(genFiles),
 			CodegenError:        codegenErr,
 			MissingAssets:       missingAssets,
+			NextRequiredStep:    nextStep,
 			Diagnostics:         diags,
 		}, nil
 	})

@@ -192,7 +192,7 @@ export function CodeBlockRuntime({
           <span className="font-mono">{props.language || "code"}</span>
           {copyable && (
             <button
-              type="button"
+              type="button" data-slot="button" data-variant="ghost"
               aria-label="Copy code"
               onClick={() => {
                 if (typeof navigator !== "undefined" && navigator.clipboard) {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { ChevronsUpDown, CreditCard, LogOut, Moon, Settings, ShieldCheck, Sun, User } from "lucide-react";
+import { DesignSystemIcon } from "@/components/DesignSystemIcon";
 import { assetPreviewUrl } from "@/adapters/assets-api";
 import type { Scope } from "@/domain/expression";
 import { showValue } from "@/domain/preview";
@@ -153,7 +153,7 @@ export function StudioUserMenuView({
             </div>
             <div className="flex shrink-0 items-center gap-1.5 pr-1">
               <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">{userRole}</span>
-              <ChevronsUpDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              <DesignSystemIcon name="chevrons-up-down" className="size-3.5 text-muted-foreground" />
             </div>
           </div>
         );
@@ -168,7 +168,7 @@ export function StudioUserMenuView({
               </div>
               {userEmail ? <span className="truncate text-[11px] text-muted-foreground">{userEmail}</span> : null}
             </div>
-            <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <DesignSystemIcon name="chevrons-up-down" className="size-4 shrink-0 text-muted-foreground" />
           </div>
         );
       case "minimal-inline":
@@ -176,7 +176,7 @@ export function StudioUserMenuView({
           <div className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-accent">
             {avatarEl("size-7", "rounded-md")}
             <span className="min-w-0 flex-1 truncate text-left text-xs font-medium text-foreground">{userName}</span>
-            <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <DesignSystemIcon name="chevrons-up-down" className="size-3.5 shrink-0 text-muted-foreground" />
           </div>
         );
       default:
@@ -187,7 +187,7 @@ export function StudioUserMenuView({
               <span className="truncate text-xs font-medium text-foreground">{userName}</span>
               {userEmail ? <span className="truncate text-[11px] text-muted-foreground">{userEmail}</span> : null}
             </div>
-            <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <DesignSystemIcon name="chevrons-up-down" className="size-4 shrink-0 text-muted-foreground" />
           </div>
         );
     }
@@ -211,20 +211,20 @@ export function StudioUserMenuView({
           </div>
           <div className="my-1.5 h-px bg-border" />
           <button type="button" role="menuitem" onClick={() => { setOpen(false); onNavigate?.(p.accountScreenId, "Account"); }} className={menuItemCls}>
-            <User className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <DesignSystemIcon name="user" className="size-3.5 text-muted-foreground" />
             Account
           </button>
           <button type="button" role="menuitem" onClick={() => { setOpen(false); onNavigate?.(p.settingsScreenId, "Billing & Plan"); }} className={menuItemCls}>
-            <CreditCard className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <DesignSystemIcon name="credit-card" className="size-3.5 text-muted-foreground" />
             Billing &amp; Plan
           </button>
           <button type="button" role="menuitem" onClick={() => { setOpen(false); onNavigate?.(p.settingsScreenId, "Settings"); }} className={menuItemCls}>
-            <Settings className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <DesignSystemIcon name="settings" className="size-3.5 text-muted-foreground" />
             Settings
           </button>
           <button type="button" role="menuitem" onClick={toggleTheme} className={cn(menuItemCls, "justify-between")}>
             <span className="flex items-center gap-2">
-              {isDark ? <Sun className="size-3.5 text-muted-foreground" /> : <Moon className="size-3.5 text-muted-foreground" />}
+              {isDark ? <DesignSystemIcon name="sun" className="size-3.5 text-muted-foreground" /> : <DesignSystemIcon name="moon" className="size-3.5 text-muted-foreground" />}
               Theme
             </span>
             <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">{isDark ? "Dark" : "Light"}</span>
@@ -239,7 +239,7 @@ export function StudioUserMenuView({
             }}
             className={cn(menuItemCls, "text-destructive hover:bg-destructive/10 hover:text-destructive")}
           >
-            <LogOut className="size-3.5" aria-hidden="true" />
+            <DesignSystemIcon name="log-out" className="size-3.5" />
             Log out
           </button>
         </div>
@@ -253,7 +253,7 @@ export function StudioUserMenuView({
             <div className="flex items-center justify-between gap-2">
               <p className="truncate text-xs font-semibold text-foreground">{userName}</p>
               <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                <ShieldCheck className="size-3" aria-hidden="true" />
+                <DesignSystemIcon name="shield-check" className="size-3" />
                 {userRole}
               </span>
             </div>
@@ -261,11 +261,11 @@ export function StudioUserMenuView({
           </div>
           <div className="my-1.5 h-px bg-border" />
           <button type="button" role="menuitem" onClick={() => { setOpen(false); onNavigate?.(p.accountScreenId, "Account Profile"); }} className={menuItemCls}>
-            <User className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <DesignSystemIcon name="user" className="size-3.5 text-muted-foreground" />
             Account Profile
           </button>
           <button type="button" role="menuitem" onClick={() => { setOpen(false); onNavigate?.(p.settingsScreenId, "Workspace Settings"); }} className={menuItemCls}>
-            <Settings className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <DesignSystemIcon name="settings" className="size-3.5 text-muted-foreground" />
             Workspace Settings
           </button>
           <div className="my-1.5 h-px bg-border" />
@@ -278,7 +278,7 @@ export function StudioUserMenuView({
             }}
             className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-destructive/10 px-2.5 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
           >
-            <LogOut className="size-3.5" aria-hidden="true" />
+            <DesignSystemIcon name="log-out" className="size-3.5" />
             Log out
           </button>
         </div>
@@ -295,14 +295,14 @@ export function StudioUserMenuView({
           <div className="my-1 h-px bg-border" />
           <button type="button" role="menuitem" onClick={() => { setOpen(false); onNavigate?.(p.accountScreenId, "Profile"); }} className={cn(menuItemCls, "justify-between")}>
             <span className="flex items-center gap-2">
-              <User className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              <DesignSystemIcon name="user" className="size-3.5 text-muted-foreground" />
               Profile
             </span>
             <kbd className="text-[10px] text-muted-foreground">⌘P</kbd>
           </button>
           <button type="button" role="menuitem" onClick={() => { setOpen(false); onNavigate?.(p.settingsScreenId, "Settings"); }} className={cn(menuItemCls, "justify-between")}>
             <span className="flex items-center gap-2">
-              <Settings className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              <DesignSystemIcon name="settings" className="size-3.5 text-muted-foreground" />
               Settings
             </span>
             <kbd className="text-[10px] text-muted-foreground">⌘,</kbd>
@@ -317,7 +317,7 @@ export function StudioUserMenuView({
             }}
             className={cn(menuItemCls, "text-destructive hover:bg-destructive/10 hover:text-destructive")}
           >
-            <LogOut className="size-3.5" aria-hidden="true" />
+            <DesignSystemIcon name="log-out" className="size-3.5" />
             Log out
           </button>
         </div>
@@ -332,11 +332,11 @@ export function StudioUserMenuView({
         </div>
         <div className="my-1 h-px bg-border" />
         <button type="button" role="menuitem" onClick={() => { setOpen(false); onNavigate?.(p.accountScreenId, "Account"); }} className={menuItemCls}>
-          <User className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          <DesignSystemIcon name="user" className="size-3.5 text-muted-foreground" />
           Account
         </button>
         <button type="button" role="menuitem" onClick={() => { setOpen(false); onNavigate?.(p.settingsScreenId, "Settings"); }} className={menuItemCls}>
-          <Settings className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          <DesignSystemIcon name="settings" className="size-3.5 text-muted-foreground" />
           Settings
         </button>
         <div className="my-1 h-px bg-border" />
@@ -349,7 +349,7 @@ export function StudioUserMenuView({
           }}
           className={cn(menuItemCls, "text-destructive hover:bg-destructive/10 hover:text-destructive")}
         >
-          <LogOut className="size-3.5" aria-hidden="true" />
+          <DesignSystemIcon name="log-out" className="size-3.5" />
           Log out
         </button>
       </div>
@@ -370,6 +370,8 @@ export function StudioUserMenuView({
     <div {...domEditProps} ref={rootRef} id={domId} data-user-menu="1" data-profile-style={style} className={cn("relative", className)}>
       <button
         type="button"
+        data-slot="button"
+        data-variant="ghost"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={toggleOpen}

@@ -1,4 +1,4 @@
-import { ArrowRight, Check, Sparkles } from "lucide-react";
+import { DesignSystemIcon } from "@/components/DesignSystemIcon";
 import { assetPreviewUrl } from "@/adapters/assets-api";
 import type { Scope } from "@/domain/expression";
 import { showValue } from "@/domain/preview";
@@ -77,14 +77,18 @@ export function StudioHeroView({
               <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
                 <button
                   type="button"
+                  data-slot="button"
+                  data-variant="default"
                   onClick={handlePrimaryClick}
                   className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 sm:h-10 sm:w-auto"
                 >
                   <span>{primaryLabel}</span>
-                  <ArrowRight className="size-4" aria-hidden="true" />
+                  <DesignSystemIcon name="arrow-right" className="size-4" />
                 </button>
                 <button
                   type="button"
+                  data-slot="button"
+                  data-variant="outline"
                   onClick={handleSecondaryClick}
                   className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md border border-input bg-background px-6 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-accent sm:h-10 sm:w-auto"
                 >
@@ -96,7 +100,7 @@ export function StudioHeroView({
               {highlights.map((item) => (
                 <li key={item} className="flex items-center gap-2.5 text-sm font-medium text-foreground">
                   <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-                    <Check className="size-3.5" aria-hidden="true" />
+                    <DesignSystemIcon name="check" className="size-3.5" />
                   </span>
                   <span>{item}</span>
                 </li>
@@ -115,7 +119,7 @@ export function StudioHeroView({
           <div className="flex flex-col items-start gap-4 text-left sm:gap-5 md:col-span-6">
             {badge ? (
               <div className="inline-flex items-center gap-2 rounded-full border border-border bg-muted/60 px-3.5 py-1 text-xs font-medium text-foreground">
-                <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
+                <DesignSystemIcon name="sparkles" className="size-3.5 text-primary" />
                 <span>{badge}</span>
               </div>
             ) : null}
@@ -123,15 +127,15 @@ export function StudioHeroView({
             <p className="max-w-xl text-[15px] leading-relaxed text-muted-foreground sm:text-lg">{subtitle}</p>
             <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
               <button
-                type="button"
+                type="button" data-slot="button" data-variant="default"
                 onClick={handlePrimaryClick}
                 className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 sm:h-10 sm:w-auto"
               >
                 <span>{primaryLabel}</span>
-                <ArrowRight className="size-4" aria-hidden="true" />
+                <DesignSystemIcon name="arrow-right" className="size-4" />
               </button>
               <button
-                type="button"
+                type="button" data-slot="button" data-variant="outline"
                 onClick={handleSecondaryClick}
                 className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md border border-input bg-background px-6 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-accent sm:h-10 sm:w-auto"
               >
@@ -158,7 +162,7 @@ export function StudioHeroView({
           <div className="order-1 flex flex-col items-start gap-4 text-left sm:gap-5 md:order-2 md:col-span-6">
             {badge ? (
               <div className="inline-flex items-center gap-2 rounded-full border border-border bg-muted/60 px-3.5 py-1 text-xs font-medium text-foreground">
-                <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
+                <DesignSystemIcon name="sparkles" className="size-3.5 text-primary" />
                 <span>{badge}</span>
               </div>
             ) : null}
@@ -166,15 +170,15 @@ export function StudioHeroView({
             <p className="max-w-xl text-[15px] leading-relaxed text-muted-foreground sm:text-lg">{subtitle}</p>
             <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
               <button
-                type="button"
+                type="button" data-slot="button" data-variant="default"
                 onClick={handlePrimaryClick}
                 className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 sm:h-10 sm:w-auto"
               >
                 <span>{primaryLabel}</span>
-                <ArrowRight className="size-4" aria-hidden="true" />
+                <DesignSystemIcon name="arrow-right" className="size-4" />
               </button>
               <button
-                type="button"
+                type="button" data-slot="button" data-variant="outline"
                 onClick={handleSecondaryClick}
                 className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md border border-input bg-background px-6 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-accent sm:h-10 sm:w-auto"
               >
@@ -200,7 +204,7 @@ export function StudioHeroView({
         <div className="relative z-10 mx-auto flex w-full max-w-3xl flex-col items-start gap-4 text-left sm:items-center sm:gap-6 sm:text-center">
           {badge ? (
             <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1 text-xs font-medium text-white backdrop-blur-xs">
-              <Sparkles className="size-3.5" aria-hidden="true" />
+              <DesignSystemIcon name="sparkles" className="size-3.5" />
               <span>{badge}</span>
             </div>
           ) : null}
@@ -209,14 +213,18 @@ export function StudioHeroView({
           <div className="flex w-full flex-col gap-3 pt-1 sm:w-auto sm:flex-row sm:items-center sm:justify-center sm:pt-2">
             <button
               type="button"
+              data-slot="button"
+              data-variant="default"
               onClick={handlePrimaryClick}
               className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-white px-6 text-sm font-medium text-zinc-950 shadow-xs transition-colors hover:bg-zinc-200 sm:h-10 sm:w-auto"
             >
               <span>{primaryLabel}</span>
-              <ArrowRight className="size-4" aria-hidden="true" />
+              <DesignSystemIcon name="arrow-right" className="size-4" />
             </button>
             <button
               type="button"
+              data-slot="button"
+              data-variant="outline"
               onClick={handleSecondaryClick}
               className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md border border-white/30 bg-white/10 px-6 text-sm font-medium text-white backdrop-blur-xs transition-colors hover:bg-white/20 sm:h-10 sm:w-auto"
             >
@@ -234,7 +242,7 @@ export function StudioHeroView({
         <div className="mx-auto flex w-full max-w-5xl flex-col items-start gap-5 text-left sm:items-center sm:gap-8 sm:text-center">
           {badge ? (
             <div className="inline-flex items-center gap-2 rounded-full border border-border bg-muted/60 px-3.5 py-1 text-xs font-medium text-foreground">
-              <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
+              <DesignSystemIcon name="sparkles" className="size-3.5 text-primary" />
               <span>{badge}</span>
             </div>
           ) : null}
@@ -245,14 +253,18 @@ export function StudioHeroView({
           <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center sm:justify-center">
             <button
               type="button"
+              data-slot="button"
+              data-variant="default"
               onClick={handlePrimaryClick}
               className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 sm:h-10 sm:w-auto"
             >
               <span>{primaryLabel}</span>
-              <ArrowRight className="size-4" aria-hidden="true" />
+              <DesignSystemIcon name="arrow-right" className="size-4" />
             </button>
             <button
               type="button"
+              data-slot="button"
+              data-variant="outline"
               onClick={handleSecondaryClick}
               className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md border border-input bg-background px-6 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-accent sm:h-10 sm:w-auto"
             >
@@ -278,7 +290,7 @@ export function StudioHeroView({
       <div className="mx-auto flex w-full max-w-4xl flex-col items-start gap-5 text-left sm:items-center sm:gap-8 sm:text-center">
         {badge ? (
           <div className="inline-flex items-center gap-2 rounded-full border border-border bg-muted/60 px-3.5 py-1 text-xs font-medium text-foreground">
-            <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
+            <DesignSystemIcon name="sparkles" className="size-3.5 text-primary" />
             <span>{badge}</span>
           </div>
         ) : null}
@@ -289,14 +301,18 @@ export function StudioHeroView({
         <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center sm:justify-center">
           <button
             type="button"
+            data-slot="button"
+            data-variant="default"
             onClick={handlePrimaryClick}
             className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 sm:h-10 sm:w-auto"
           >
             <span>{primaryLabel}</span>
-            <ArrowRight className="size-4" aria-hidden="true" />
+            <DesignSystemIcon name="arrow-right" className="size-4" />
           </button>
           <button
             type="button"
+            data-slot="button"
+            data-variant="outline"
             onClick={handleSecondaryClick}
             className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md border border-input bg-background px-6 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-accent sm:h-10 sm:w-auto"
           >

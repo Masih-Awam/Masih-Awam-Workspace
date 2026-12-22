@@ -4,6 +4,29 @@
  */
 
 export const SIDEBAR_VARIANT_CSS = `
+/* Keep dashboard shell scroll-independent: lock sidebar to viewport height while content scrolls */
+[data-app-shell] {
+  overflow-x: clip !important;
+  overflow-y: visible !important;
+}
+[data-app-shell] > [data-sidebar]:not([data-sidebar-style="top-pill"]) {
+  position: sticky !important;
+  top: 0 !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  align-self: flex-start !important;
+  overflow-y: auto !important;
+}
+[data-app-shell] > [data-sidebar-style="floating"] {
+  top: 0.875rem !important;
+  height: calc(100dvh - 1.75rem) !important;
+  max-height: calc(100dvh - 1.75rem) !important;
+}
+[data-app-shell] > [data-sidebar]:not([data-sidebar-style="top-pill"]) > div:has([data-nav-item]) {
+  min-height: 0 !important;
+  overflow-y: auto !important;
+}
+
 /* Shared clean nav-item reset inside styled sidebars */
 [data-sidebar-style] [data-nav-item] {
   border: none !important;

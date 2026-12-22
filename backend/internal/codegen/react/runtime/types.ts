@@ -100,6 +100,8 @@ export interface AssetDef {
 export interface Model {
   projectId: string;
   motionScript?: string;
+  iconLibrary?: string;
+  iconWeight?: string;
   assets?: AssetDef[];
   structures: StructureDef[];
   variables: VariableDef[];

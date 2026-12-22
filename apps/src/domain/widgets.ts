@@ -399,7 +399,7 @@ export function propsOf(widget: Widget, elements: readonly ModelElement[]): Reco
 }
 
 /** The settings of a widget that a UI Component can start with: the plain ones, not an expression or an action. */
-export const componentFields = (type: WidgetType): WidgetField[] => WIDGET_DEFS[type].fields.filter((field) => (isExpressionTextKey(field.key, type) || field.kind === "choice") && !field.manualOnly);
+export const componentFields = (type: WidgetType): WidgetField[] => (WIDGET_DEFS[type] ?? WIDGET_DEFS.container).fields.filter((field) => (isExpressionTextKey(field.key, type) || field.kind === "choice") && !field.manualOnly);
 
 /** A new use of a component, at an exact place. It sets nothing itself, so it is the component until it is changed. */
 export function addComponentAt<T extends UiElement>(owner: T, component: UiComponentElement, parentId: string | null, index: number): { owner: T; widget: Widget } {
@@ -612,7 +612,7 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
     const shadcnSlug = resolvedComponent?.shadcn;
     const widget: Widget = { ...used, props: propsOf(used, elements) };
     if (used.componentId && !resolvedComponent) report(used, "component", "is a use of a UI Component that is gone.");
-    const def = WIDGET_DEFS[widget.type];
+    const def = WIDGET_DEFS[widget.type] ?? WIDGET_DEFS.container;
     const validatedKeys = new Set<string>();
     for (const field of def.fields) {
       const value = String(widget.props[field.key] ?? "").trim();

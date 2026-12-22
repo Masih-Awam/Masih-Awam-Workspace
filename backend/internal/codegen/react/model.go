@@ -115,6 +115,8 @@ type modelService struct {
 type modelDoc struct {
 	ProjectID    string           `json:"projectId"`
 	MotionScript string           `json:"motionScript,omitempty"`
+	IconLibrary  string           `json:"iconLibrary,omitempty"`
+	IconWeight   string           `json:"iconWeight,omitempty"`
 	Structures   []modelStructure `json:"structures"`
 	Variables    []modelVariable  `json:"variables"`
 	Services     []modelService   `json:"services,omitempty"`
@@ -222,6 +224,10 @@ func emitReactModelTS(proj ir.IRProject) string {
 		Blocks:       []modelBlock{},
 		Screens:      []modelScreen{},
 		Assets:       []modelAsset{},
+	}
+	if proj.DesignTokens != nil {
+		doc.IconLibrary = strings.TrimSpace(proj.DesignTokens.IconLibrary)
+		doc.IconWeight = strings.TrimSpace(proj.DesignTokens.IconWeight)
 	}
 	for _, as := range proj.Assets {
 		doc.Assets = append(doc.Assets, modelAsset{ID: as.ID, Name: as.Name, Kind: as.Kind, URL: assetURL(as)})

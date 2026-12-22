@@ -1,5 +1,5 @@
 import { lockedLast } from "./attributes";
-import { redactConnection } from "./database";
+import { defaultConnection, redactConnection, type DbEngineId } from "./database";
 import { defaultAuth, defaultTls } from "./services";
 import { buildStaticEntity, withDefaultDesignSystem } from "./factories";
 import { newServerActionFlow, newServiceFlow, withDefaultExceptionHandler } from "./flow";
@@ -12,6 +12,7 @@ import { PROTOCOLS_DEMO_ACTION, createProtocolsDemo } from "./protocols-demo";
 import { RESTFUL_DEMO_NAMES, createRestfulDemo, withRestfulHandler } from "./restful-demo";
 import { isVariableKind, type Attribute, type EntityElement, type ModelElement, type ServerActionElement, type StaticRecord, type VariableElement } from "./model";
 import type { Project } from "./project";
+import type { Widget } from "./model";
 import { createDefaultDesign } from "./ui-styles";
 import { SHARED_POSTGRES } from "./seed";
 
@@ -22,6 +23,7 @@ function withDefaults(attribute: OldAttribute): Attribute {
   const { system, ...rest } = attribute;
   return {
     ...rest,
+    defaultValue: attribute.defaultValue ?? "",
     autoNumber: attribute.autoNumber ?? false,
     deleteRule: attribute.deleteRule ?? "protect",
     unique: attribute.unique ?? false,
@@ -45,13 +47,55 @@ function withValue(variable: VariableElement): VariableElement {
 
 type OldRecord = Omit<StaticRecord, "name"> & { name?: string };
 
+const KNOWN_WIDGET_TYPES: ReadonlySet<string> = new Set([
+  "container", "folder", "text", "expression", "button", "link", "form", "input", "list", "if", "image", "video", "svg", "icon", "dialog", "blockInstance",
+]);
+
+/** A widget of a type Studio does not know (from an older save or an outside tool) becomes a plain container, so opening the project never crashes. */
+function sanitizeWidgets(widgets: unknown): Widget[] {
+  if (!Array.isArray(widgets)) return [];
+  return (widgets as Widget[]).map((widget) => ({
+    ...widget,
+    type: KNOWN_WIDGET_TYPES.has(String(widget?.type)) ? widget.type : ("container" as const),
+    props: widget?.props ?? {},
+    children: sanitizeWidgets(widget?.children),
+  }));
+}
+
+function normalizeOperation(raw: Record<string, unknown>) {
+  const methodRaw = String(raw.httpMethod ?? raw.method ?? "GET").toUpperCase();
+  const routeRaw = String(raw.route ?? raw.path ?? "/");
+  return {
+    ...raw,
+    id: String(raw.id ?? ""),
+    name: String(raw.name ?? ""),
+    httpMethod: methodRaw,
+    route: routeRaw.startsWith("/") ? routeRaw : `/${routeRaw}`,
+    actionId: String(raw.actionId ?? ""),
+    params: Array.isArray(raw.params) ? raw.params : [],
+  };
+}
+
+function normalizeRecordValues(values: unknown): Record<string, string> {
+  if (!values || typeof values !== "object") return {};
+  return Object.fromEntries(
+    Object.entries(values as Record<string, unknown>).map(([k, v]) => [k, v === null || v === undefined ? "" : String(v)]),
+  );
+}
+
 /** Older saves had records without a name: take it from the first value, or number them. */
 function withRecordNames(entity: EntityElement): StaticRecord[] {
-  const labelId = entity.attributes[0]?.id;
-  return (entity.records as OldRecord[]).map((record, index) => ({
-    ...record,
-    name: record.name ?? toIdentifier(labelId ? (record.values[labelId] ?? "") : "", `Record${index + 1}`),
-  }));
+  const attrs = Array.isArray(entity.attributes) ? entity.attributes : [];
+  const labelId = attrs[0]?.id;
+  const recs = Array.isArray(entity.records) ? entity.records : [];
+  return (recs as OldRecord[]).map((record, index) => {
+    const safeValues = normalizeRecordValues(record?.values);
+    return {
+      ...record,
+      values: safeValues,
+      name: record.name ?? toIdentifier(labelId ? (safeValues[labelId] ?? "") : "", `Record${index + 1}`),
+    };
+  });
 }
 
 /**
@@ -161,37 +205,91 @@ export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceF
       elements.splice(0, elements.length, ...handled);
     }
 
+    const fallbackDatabase =
+      !project.database &&
+      (project.kind === "backend" || project.kind === "fullstack" || project.kind === "database") &&
+      !(project.imports && project.imports.length > 0)
+        ? defaultConnection(project.kind === "database" ? (project.stackId as DbEngineId) : "sqlite")
+        : undefined;
+
     const upgraded: Project = {
       ...project,
       design: project.design ?? createDefaultDesign(),
-      ...(project.database ? { database: redactConnection(project.database) } : {}),
+      ...(project.database
+        ? { database: redactConnection(project.database) }
+        : fallbackDatabase
+          ? { database: fallbackDatabase }
+          : {}),
       ...(project.folders ? { folders: project.folders.filter((folder) => folder.scope !== "exceptions") } : {}),
       elements: elements.map((element): ModelElement => {
-        if (element.kind === "serverAction") return inlineNamedExceptions(element, definitions);
+        if (element.kind === "serverAction" || element.kind === "repositoryAction") {
+          const base = element.kind === "serverAction" ? inlineNamedExceptions(element, definitions) : element;
+          return {
+            ...base,
+            inputs: Array.isArray(base.inputs) ? base.inputs : [],
+            outputs: Array.isArray(base.outputs) ? base.outputs : [],
+            locals: Array.isArray(base.locals) ? base.locals : [],
+            nodes: (Array.isArray(base.nodes) ? base.nodes : []).map((node) => ({
+              ...node,
+              props: node.props ?? {},
+              assignments: Array.isArray(node.assignments) ? node.assignments : [],
+            })),
+            edges: Array.isArray(base.edges) ? base.edges : [],
+          };
+        }
         // A screen or block saved when it was only a name gets what it has now: an address, parameters, handlers and widgets.
-        if (element.kind === "screen") return { ...newScreen(element.id, element.name), ...element, route: element.route ?? routeFor(element.name), access: element.access ?? "anyone", inputs: element.inputs ?? [], outputs: [], locals: element.locals ?? [], handlers: element.handlers ?? {}, widgets: element.widgets ?? [] };
-        if (element.kind === "block") return { ...newBlock(element.id, element.name), ...element, inputs: element.inputs ?? [], outputs: [], locals: element.locals ?? [], handlers: element.handlers ?? {}, widgets: element.widgets ?? [], events: element.events ?? [] };
+        if (element.kind === "screen") return { ...newScreen(element.id, element.name), ...element, route: element.route ?? routeFor(element.name), access: element.access ?? "anyone", inputs: element.inputs ?? [], outputs: [], locals: element.locals ?? [], handlers: element.handlers ?? {}, widgets: sanitizeWidgets(element.widgets) };
+        if (element.kind === "block") return { ...newBlock(element.id, element.name), ...element, inputs: element.inputs ?? [], outputs: [], locals: element.locals ?? [], handlers: element.handlers ?? {}, widgets: sanitizeWidgets(element.widgets), events: element.events ?? [] };
         // A client action saved when it was only a name becomes a flow, with Start and End and no parameters.
         if (element.kind === "clientAction") {
           const flow = element.nodes?.length ? { nodes: element.nodes, edges: element.edges ?? [] } : newServerActionFlow();
           return { ...element, inputs: element.inputs ?? [], outputs: element.outputs ?? [], locals: element.locals ?? [], ...flow };
         }
         if (element.kind === "entity") {
+          const attrs = Array.isArray(element.attributes) ? element.attributes : [];
           const upgraded: EntityElement = {
             ...element,
             deleteMode: element.deleteMode ?? "hard",
             trackTimes: element.trackTimes ?? false,
             // Columns added after DeletedAt used to land below it; keep locked columns last.
-            attributes: lockedLast(element.attributes.map(withDefaults)),
+            attributes: lockedLast(attrs.map(withDefaults)),
             records: withRecordNames(element),
           };
           return upgraded.isStatic ? normalizeStatic(upgraded) : upgraded;
         }
+        if (element.kind === "structure") {
+          return { ...element, attributes: Array.isArray(element.attributes) ? element.attributes : [] };
+        }
+        if (element.kind === "testSuite") {
+          return {
+            ...element,
+            cases: (Array.isArray(element.cases) ? element.cases : []).map((tc) => ({
+              ...tc,
+              assertions: Array.isArray(tc.assertions) ? tc.assertions : [],
+              steps: Array.isArray(tc.steps) ? tc.steps : [],
+            })),
+          };
+        }
         if (isVariableKind(element.kind)) return withValue(element as VariableElement);
         // Services saved before TLS settings existed start with plain TLS, which needs no certificate.
         if (element.kind === "externalService") {
-          const flow = element.nodes?.length ? { nodes: element.nodes, edges: element.edges ?? [] } : newServiceFlow(element.protocol);
-          return { ...element, tls: element.tls ?? defaultTls(), auth: element.auth ?? defaultAuth(), headers: element.headers ?? [], cookies: element.cookies ?? [], inputs: element.inputs ?? [], outputs: element.outputs ?? [], locals: element.locals ?? [], ...flow };
+          const protocol = element.protocol || "rest";
+          const flow = element.nodes?.length ? { nodes: element.nodes, edges: element.edges ?? [] } : newServiceFlow(protocol);
+          const rawOps = Array.isArray(element.operations) ? element.operations : [];
+          return {
+            ...element,
+            protocol,
+            address: String(element.address ?? ""),
+            tls: element.tls ?? defaultTls(),
+            auth: element.auth ?? defaultAuth(),
+            headers: Array.isArray(element.headers) ? element.headers : [],
+            cookies: Array.isArray(element.cookies) ? element.cookies : [],
+            inputs: element.inputs ?? [],
+            outputs: element.outputs ?? [],
+            locals: element.locals ?? [],
+            operations: rawOps.map((op) => normalizeOperation(op as unknown as Record<string, unknown>)) as unknown as typeof element.operations,
+            ...flow,
+          };
         }
         // A timer saved before repeating intervals existed gets the default, which it does not use.
         // A timer saved with a schedule that was taken out becomes the cron expression that does the same.
@@ -203,9 +301,16 @@ export function upgradeProjects(projects: readonly SavedProject[], alignInvoiceF
         }
         if (element.kind === "exposedService") {
           // TLS belongs to the reverse proxy in front of the app, so a service we offer no longer keeps any.
-          const { tls, ...rest } = element as typeof element & { tls?: unknown };
+          const { tls, basePath, ...rest } = element as typeof element & { tls?: unknown; basePath?: string };
           void tls;
-          return { ...rest, auth: element.auth ?? defaultAuth() };
+          const rawOps = Array.isArray(element.operations) ? element.operations : [];
+          return {
+            ...rest,
+            protocol: element.protocol || "rest",
+            address: String(element.address ?? basePath ?? "/"),
+            auth: element.auth ?? defaultAuth(),
+            operations: rawOps.map((op) => normalizeOperation(op as unknown as Record<string, unknown>)) as unknown as typeof element.operations,
+          };
         }
         return element;
       }),

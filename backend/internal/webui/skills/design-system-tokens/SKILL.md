@@ -1,6 +1,6 @@
 ---
 name: design-system-tokens
-description: Governs Masih Awam Workspace designTokens, authentic style preset selection (shadcn, fluent, material, apple, linear, brutalist), domain-tailored color palettes, font pairing, and WCAG/APCA contrast. Use when initializing or updating a project's design system.
+description: Governs Masih Awam Workspace designTokens, authentic style preset selection (shadcn, fluent, material, apple, linear, brutalist, avalonia), domain-tailored color palettes, font pairing, and WCAG/APCA contrast. Use when initializing or updating a project's design system.
 metadata:
   author: masih-awam
   version: "2.0.0"

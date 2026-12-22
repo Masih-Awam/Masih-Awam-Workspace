@@ -83,7 +83,9 @@ export function buildApplyTables(elements: readonly ModelElement[], defaultSchem
     return {
       ...(schema ? { schema } : {}),
       name: entity.name,
-      columns: entity.attributes.map((attribute) => toColumn(attribute, entities, defaultSchema)),
+      columns: entity.attributes
+        .filter((attribute) => attribute.name.trim().toLowerCase() !== "id")
+        .map((attribute) => toColumn(attribute, entities, defaultSchema)),
     };
   });
 }

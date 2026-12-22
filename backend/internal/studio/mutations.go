@@ -13,13 +13,14 @@ import (
 
 // CreateProjectInput holds parameters for creating a new workspace project.
 type CreateProjectInput struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Kind        string `json:"kind"`
-	StackID     string `json:"stackId"`
-	FrameworkID string `json:"frameworkId,omitempty"`
-	ColorID     string `json:"colorId,omitempty"`
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Kind        string         `json:"kind"`
+	StackID     string         `json:"stackId"`
+	FrameworkID string         `json:"frameworkId,omitempty"`
+	ColorID     string         `json:"colorId,omitempty"`
+	Database    map[string]any `json:"database,omitempty"`
 }
 
 // UpdateSettingsInput holds mutable top-level project settings.
@@ -29,6 +30,7 @@ type UpdateSettingsInput struct {
 	ColorID             *string           `json:"colorId,omitempty"`
 	Schemas             []string          `json:"schemas,omitempty"`
 	Redis               any               `json:"redis,omitempty"`
+	Database            map[string]any    `json:"database,omitempty"`
 	FontStylesheets     []string          `json:"fontStylesheets,omitempty"`
 	PrototypeCSS        *string           `json:"prototypeCss,omitempty"`
 	MotionScript        *string           `json:"motionScript,omitempty"`
@@ -164,6 +166,13 @@ func CreateProjectDocument(in CreateProjectInput) (*domain.Project, error) {
 	if frameworkID != "" {
 		doc["frameworkId"] = frameworkID
 	}
+	if kind == "backend" || kind == "fullstack" || kind == "database" {
+		if len(in.Database) > 0 {
+			doc["database"] = in.Database
+		} else if db := defaultDatabaseForKind(kind, stackID); db != nil {
+			doc["database"] = db
+		}
+	}
 	encoded, err := json.Marshal(doc)
 	if err != nil {
 		return nil, domain.ErrInvalidProject
@@ -177,6 +186,43 @@ func CreateProjectDocument(in CreateProjectInput) (*domain.Project, error) {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}, nil
+}
+
+func defaultDatabaseForKind(kind, stackID string) map[string]any {
+	if kind != "backend" && kind != "fullstack" && kind != "database" {
+		return nil
+	}
+	engine := "sqlite"
+	if kind == "database" && stackID != "" {
+		engine = stackID
+	}
+	host := ""
+	port := 0
+	database := "data/app.db"
+	schema := ""
+	switch engine {
+	case "postgres":
+		host = "localhost"
+		port = 5432
+		database = ""
+		schema = "public"
+	case "mysql", "mariadb":
+		host = "localhost"
+		port = 3306
+		database = ""
+	}
+	return map[string]any{
+		"engine":   engine,
+		"host":     host,
+		"port":     port,
+		"database": database,
+		"schema":   schema,
+		"username": "",
+		"ssl": map[string]any{
+			"mode":  "disable",
+			"files": map[string]any{},
+		},
+	}
 }
 
 // UpdateProjectSettings applies partial setting updates onto a parsed project document.
@@ -204,6 +250,9 @@ func UpdateProjectSettings(doc map[string]any, in UpdateSettingsInput) error {
 	}
 	if in.Redis != nil {
 		doc["redis"] = in.Redis
+	}
+	if in.Database != nil {
+		doc["database"] = in.Database
 	}
 	if in.FontStylesheets != nil {
 		cleaned := make([]string, 0, len(in.FontStylesheets))

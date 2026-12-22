@@ -2,6 +2,7 @@ package studio
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
@@ -163,5 +164,31 @@ func TestInsertPatternScaffoldsStructureAndLocals(t *testing.T) {
 		if d.Severity == "error" {
 			t.Fatalf("unexpected validation error: %+v", d)
 		}
+	}
+}
+
+// Every widget a built-in pattern emits must be a type Studio's frontend knows (WIDGET_DEFS), otherwise the
+// workspace crashes on open (e.g. the old "table" type: "Cannot read properties of undefined (reading 'fields')").
+func TestEveryPatternUsesKnownWidgetTypes(t *testing.T) {
+	var walk func(node map[string]any, pattern string)
+	walk = func(node map[string]any, pattern string) {
+		typ := strField(node, "type")
+		if !slices.Contains(KnownWidgetTypes, typ) {
+			t.Fatalf("pattern %q emits unknown widget type %q (widget %q)", pattern, typ, strField(node, "name"))
+		}
+		if kids, ok := node["children"].([]any); ok {
+			for _, k := range kids {
+				if m, ok := k.(map[string]any); ok {
+					walk(m, pattern)
+				}
+			}
+		}
+	}
+	for _, meta := range PatternCatalog() {
+		root, err := BuildPatternWidget(meta.ID, nil, "scr-home")
+		if err != nil {
+			t.Fatalf("BuildPatternWidget(%q) failed: %v", meta.ID, err)
+		}
+		walk(root, meta.ID)
 	}
 }

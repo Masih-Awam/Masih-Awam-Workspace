@@ -64,7 +64,7 @@ describe("structural tokens", () => {
   });
 
   it("emit per-style CSS signatures only for the 5 signature styles", () => {
-    for (const style of ["fluent", "material", "apple", "linear", "brutalist"] as const) {
+    for (const style of ["fluent", "material", "apple", "linear", "brutalist", "avalonia"] as const) {
       const css = stylePresetCss(style);
       expect(css).toContain(`[data-style="${style}"]`);
       expect(css).toContain("transition-duration:");
@@ -93,7 +93,7 @@ describe("structural tokens", () => {
     expect(css).toContain('[data-testid="design-system-preview"] [data-slot="nav"]');
     expect(css).toContain('[data-testid="design-system-preview"] [data-slot="table"] :is(th, td)');
     expect(css).toContain("backdrop-filter: blur(var(--ds-backdrop-blur));");
-    expect(css).toContain('[data-style="fluent"] [data-slot="input"]:focus-visible');
+    expect(css).toContain('[data-style="fluent"] :is([data-slot="input"], [data-slot="select-trigger"]):focus-visible');
   });
 
   it("provides design-system-governed default micro-interactions and Radix open/close animations", () => {
@@ -112,6 +112,10 @@ describe("structural tokens", () => {
 
     const scoped = scopedMicroInteractionCss('[data-testid="design-system-preview"]');
     expect(scoped).toContain('[data-testid="design-system-preview"] [data-slot="button"]');
+    const fluent = stylePresetCss("fluent");
+    expect(fluent).not.toContain("@layer components");
+    expect(fluent).toContain("border-bottom-width: 2px;");
+    expect(fluent).toContain("box-shadow: none;");
     expect(stylePresetCss("linear")).toContain('[data-slot="button"][data-variant="outline"]');
     expect(stylePresetCss("material")).toContain('[data-slot="button"]:not([data-variant="ghost"]):not([data-variant="link"]):hover');
   });

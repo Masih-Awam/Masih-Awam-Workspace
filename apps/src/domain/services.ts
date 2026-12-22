@@ -254,7 +254,7 @@ export function removeOperation<T extends Service>(service: T, id: string): T {
 
 /** What is wrong with a service's address, or null when it fits the protocol. */
 export function addressProblem(protocol: ServiceProtocol, exposed: boolean, address: string): string | null {
-  const value = address.trim();
+  const value = String(address ?? "").trim();
   if (exposed) {
     if (protocol === "grpc") return /^[A-Za-z][\w.]*$/.test(value) ? null : "needs a service name, such as invoices.InvoiceService.";
     return value.startsWith("/") ? null : `needs a ${protocolOf(protocol).addressLabel.exposed.toLowerCase()} starting with "/".`;
@@ -272,8 +272,9 @@ export function routeProblem(protocol: ServiceProtocol, route: string, exposed =
   const def = protocolOf(protocol);
   const label = def.routeLabel?.[exposed ? "exposed" : "external"];
   if (!def.routeKind || !label) return null;
-  if (def.routeKind === "path") return route.startsWith("/") ? null : 'needs a path starting with "/".';
-  return route.trim() === "" ? `needs a ${label.toLowerCase()}.` : null;
+  const safeRoute = String(route ?? "");
+  if (def.routeKind === "path") return safeRoute.startsWith("/") ? null : 'needs a path starting with "/".';
+  return safeRoute.trim() === "" ? `needs a ${label.toLowerCase()}.` : null;
 }
 
 /** Why a service cannot use its protocol, or null. A project cannot expose a broker protocol. */
@@ -404,11 +405,11 @@ export function authProblems(
     else if (actionIds && !actionIds.has(auth.authActionId)) problems.push("uses an Auth Action that no longer exists.");
   }
   if (auth.type === "apiKey") {
-    if (!/^[A-Za-z0-9_.-]+$/.test(auth.keyName.trim())) problems.push("needs a name for the API key, such as X-API-Key, with no spaces.");
+    if (!/^[A-Za-z0-9_.-]+$/.test(String(auth.keyName ?? "").trim())) problems.push("needs a name for the API key, such as X-API-Key, with no spaces.");
     if (!def.keyPlaces.some((place) => place.id === auth.keyIn)) problems.push(`cannot send an API key that way over ${def.label}.`);
   }
-  if (auth.type === "cookie" && !TOKEN_NAME.test(auth.keyName.trim())) problems.push("needs the name of the cookie, such as session, with no spaces.");
-  if (auth.type === "oauth2" && !/^https:\/\/\S+$/.test(auth.tokenUrl.trim())) problems.push("needs a token URL starting with https://.");
+  if (auth.type === "cookie" && !TOKEN_NAME.test(String(auth.keyName ?? "").trim())) problems.push("needs the name of the cookie, such as session, with no spaces.");
+  if (auth.type === "oauth2" && !/^https:\/\/\S+$/.test(String(auth.tokenUrl ?? "").trim())) problems.push("needs a token URL starting with https://.");
   return problems;
 }
 
@@ -452,7 +453,7 @@ export function serviceValueProblems(service: Pick<ExternalServiceElement, "prot
   const def = protocolOf(service.protocol);
   const problems: string[] = [];
   for (const group of ["headers", "cookies"] as const) {
-    const entries = service[group];
+    const entries = service[group] ?? [];
     const noun = group === "cookies" ? "cookie" : (def.headerLabel ?? "header").toLowerCase();
     if (entries.length > 0 && (group === "cookies" ? !def.cookies : !def.headerLabel)) {
       problems.push(`cannot send ${noun}s over ${def.label}.`);
@@ -460,7 +461,7 @@ export function serviceValueProblems(service: Pick<ExternalServiceElement, "prot
     }
     const seen = new Set<string>();
     for (const entry of entries) {
-      const name = entry.name.trim();
+      const name = String(entry?.name ?? "").trim();
       const where = name ? `The ${noun} "${name}"` : `A ${noun}`;
       const owned = group === "headers" ? OWNED_HEADERS[name.toLowerCase()] : undefined;
       if (!TOKEN_NAME.test(name)) problems.push(`${where} needs a name without spaces, quotes, ";", "=" or ",".`);
@@ -470,7 +471,7 @@ export function serviceValueProblems(service: Pick<ExternalServiceElement, "prot
       if (entry.fromEnvironment) {
         if (!entry.value) problems.push(`${where} needs an Environment variable for its value.`);
         else if (!environmentIds.has(entry.value)) problems.push(`${where} takes its value from an Environment variable that no longer exists.`);
-      } else if (entry.value.trim() === "") problems.push(`${where} needs a value.`);
+      } else if (String(entry?.value ?? "").trim() === "") problems.push(`${where} needs a value.`);
       else if (/[\r\n]/.test(entry.value)) problems.push(`${where} needs a value on one line.`);
     }
   }

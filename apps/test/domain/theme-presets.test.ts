@@ -34,7 +34,7 @@ describe("theme-presets", () => {
   });
 
   it("supports all 6 curated styles with valid structural tokens", () => {
-    expect(STYLE_OPTIONS.map((s) => s.id)).toEqual(["shadcn", "fluent", "material", "apple", "linear", "brutalist"]);
+    expect(STYLE_OPTIONS.map((s) => s.id)).toEqual(["shadcn", "fluent", "material", "apple", "linear", "brutalist", "avalonia"]);
     const base = buildDesignTokens("tok-s", "Tokens");
 
     for (const style of STYLE_OPTIONS) {
@@ -65,6 +65,8 @@ describe("theme-presets", () => {
       neutral: "stone",
       font: "jetbrains-mono",
       radius: "0.25rem",
+      iconLibrary: "lucide",
+      iconWeight: "regular",
     });
     expect(isDefaultThemePreset(inferThemePreset(custom))).toBe(false);
 

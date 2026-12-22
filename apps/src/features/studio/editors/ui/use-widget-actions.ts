@@ -28,7 +28,7 @@ export const isWidgetDrag = (data: DataTransfer): boolean =>
 /** What can be done to the widgets of a screen or block, each as one change the undo history keeps. */
 export function useWidgetActions(project: Project, owner: UiElement) {
   const updateElement = useProjectsStore((state) => state.updateElement);
-  const replaceProject = useProjectsStore((state) => state.replaceProject);
+  const editProject = useProjectsStore((state) => state.editProject);
   const selectedId = useStudioStore((state) => state.selectedNodeId);
   const select = useStudioStore((state) => state.selectNode);
   const change = (next: (current: UiElement) => UiElement) => updateElement<UiElement>(project.id, owner.id, next);
@@ -74,10 +74,10 @@ export function useWidgetActions(project: Project, owner: UiElement) {
       scaffolded.locals.length > 0
         ? { ...patchedOwner, locals: [...patchedOwner.locals, ...scaffolded.locals] }
         : patchedOwner;
-    replaceProject({
-      ...project,
+    editProject(project.id, (current) => ({
+      ...current,
       elements: [
-        ...project.elements.map((element) => {
+        ...current.elements.map((element) => {
           if (element.id === owner.id) return nextOwner;
           if (scaffolded.updatedStructure && element.id === scaffolded.updatedStructure.id) {
             return scaffolded.updatedStructure;
@@ -87,7 +87,7 @@ export function useWidgetActions(project: Project, owner: UiElement) {
         ...scaffolded.structures,
         ...scaffolded.actions,
       ],
-    });
+    }));
     select(built.widget.id);
     return built.widget.id;
   };
@@ -117,14 +117,14 @@ export function useWidgetActions(project: Project, owner: UiElement) {
     }
     const inserted = insertWidgetAt(owner, scaffolded.widget, parentId, index);
     const nextOwner = scaffolded.locals.length > 0 ? { ...inserted, locals: [...inserted.locals, ...scaffolded.locals] } : inserted;
-    replaceProject({
-      ...project,
+    editProject(project.id, (current) => ({
+      ...current,
       elements: [
-        ...project.elements.map((element) => (element.id === owner.id ? nextOwner : element)),
+        ...current.elements.map((element) => (element.id === owner.id ? nextOwner : element)),
         ...scaffolded.structures,
         ...scaffolded.actions,
       ],
-    });
+    }));
     select(scaffolded.widget.id);
   };
   const addPresetTo = (preset: WidgetPresetPayload, parentId: string | null, index: number) => {

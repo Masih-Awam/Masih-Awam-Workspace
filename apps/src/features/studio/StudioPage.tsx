@@ -318,7 +318,7 @@ export function StudioPage() {
       showBottom("truechange");
       return;
     }
-    if (project.kind === "frontend" && project.stackId === "react") {
+    if ((project.kind === "frontend" && project.stackId === "react") || (project.kind === "fullstack" && project.stackId === "nextjs")) {
       // The app is generated, built and started; the button then says "View app" until the model changes.
       void (async () => {
         setPublishingApp(true);

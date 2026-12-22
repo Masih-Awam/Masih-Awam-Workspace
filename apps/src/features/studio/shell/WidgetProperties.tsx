@@ -12,6 +12,14 @@ import { handlerChoices } from "@/domain/ui";
 import { WIDGET_DEFS, blockReaches, blockUses, classesOf, componentOf, instanceHandler, instanceInput, patchWidget, propsOf, resetToComponent, type WidgetField } from "@/domain/widgets";
 import { shadcnFieldsFor } from "@/domain/shadcn-props";
 import { ContainerLayoutControls } from "./ContainerLayoutControls";
+import { ContainerContentsEditor } from "./ContainerContentsEditor";
+import { TABLE_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/table-variant";
+import { ACTIVITY_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/activity-feed-variant";
+import { NAVBAR_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/navbar-styles";
+import { LOGO_CLOUD_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/logo-cloud-styles";
+import { FEATURE_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/feature-grid-styles";
+import { PRICING_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/pricing-styles";
+import { FOOTER_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/footer-styles";
 import { PhotoUploadField } from "./PhotoUploadField";
 import { withDesignSystem } from "@/domain/design-system";
 import { tailwindTheme } from "@/lib/tailwind-theme";
@@ -198,6 +206,153 @@ const PAGE_HEADER_COVER_FIELDS: readonly WidgetField[] = [
   { key: "alt", label: "Cover Alt", kind: "expression", placeholder: '"Workspace cover banner"' },
 ];
 
+const STAT_CARD_STYLE_FIELD: WidgetField = {
+  key: "statCardStyle",
+  label: "KPI Card Style",
+  kind: "choice",
+  options: [
+    { id: "classic", label: "Style 1 — Classic Cards (Default)" },
+    { id: "divided-strip", label: "Style 2 — Divided Strip (Linear)" },
+    { id: "sparkline", label: "Style 3 — Trend Sparkline (Stripe)" },
+    { id: "progress-bar", label: "Style 4 — Goal Progress Bar (Tremor)" },
+    { id: "icon-badge", label: "Style 5 — Icon Badge + Accent (ERP)" },
+    { id: "spotlight", label: "Style 6 — Primary Spotlight (Bento)" },
+  ],
+};
+
+const TABLE_CARD_STYLE_FIELD: WidgetField = {
+  key: "tableStyle",
+  label: "Table Style",
+  kind: "choice",
+  options: [...TABLE_STYLE_OPTIONS],
+};
+
+const ACTIVITY_FEED_STYLE_FIELD: WidgetField = {
+  key: "activityStyle",
+  label: "Activity Style",
+  kind: "choice",
+  options: [...ACTIVITY_STYLE_OPTIONS],
+};
+
+const NAVBAR_STYLE_FIELD: WidgetField = {
+  key: "navbarStyle",
+  label: "Navbar Style",
+  kind: "choice",
+  options: [...NAVBAR_STYLE_OPTIONS],
+};
+
+const NAVBAR_ANNOUNCEMENT_FIELD: WidgetField = {
+  key: "announcement",
+  label: "Utility Bar Text",
+  kind: "expression",
+  placeholder: '"New release v2.4 is live"',
+};
+
+const LOGO_CLOUD_STYLE_FIELD: WidgetField = {
+  key: "logoCloudStyle",
+  label: "Logo Cloud Style",
+  kind: "choice",
+  options: [...LOGO_CLOUD_STYLE_OPTIONS],
+};
+
+const FEATURE_STYLE_FIELD: WidgetField = {
+  key: "featureStyle",
+  label: "Feature Style",
+  kind: "choice",
+  options: [...FEATURE_STYLE_OPTIONS],
+};
+
+const FEATURE_PHOTO_STYLES = new Set(["split-spotlight", "centered-screenshot", "split-checklist", "interactive-tabs"]);
+
+const FEATURE_SPOTLIGHT_FIELDS: readonly WidgetField[] = [
+  { key: "eyebrow", label: "Eyebrow Text", kind: "expression", placeholder: '"Plus and Pro"' },
+  { key: "ctaLabel", label: "CTA Label", kind: "expression", placeholder: '"See pricing"' },
+  { key: "asset", label: "Photo Asset", kind: "asset" },
+  { key: "src", label: "Photo URL", kind: "expression", placeholder: '"https://..."' },
+  { key: "alt", label: "Photo Alt", kind: "expression", placeholder: '"Product showcase"' },
+];
+
+const FEATURE_PHOTO_FIELDS: readonly WidgetField[] = [
+  { key: "eyebrow", label: "Eyebrow Text", kind: "expression", placeholder: '"Platform"' },
+  { key: "asset", label: "Photo Asset", kind: "asset" },
+  { key: "src", label: "Photo URL", kind: "expression", placeholder: '"https://..."' },
+  { key: "alt", label: "Photo Alt", kind: "expression", placeholder: '"Product showcase"' },
+];
+
+const PRICING_STYLE_FIELD: WidgetField = {
+  key: "pricingStyle",
+  label: "Pricing Style",
+  kind: "choice",
+  options: [...PRICING_STYLE_OPTIONS],
+};
+
+const PRICING_DISCOUNT_FIELD: WidgetField = {
+  key: "billingDiscount",
+  label: "Annual Badge",
+  kind: "expression",
+  placeholder: '"Save 20%"',
+};
+
+const FOOTER_STYLE_FIELD: WidgetField = {
+  key: "footerStyle",
+  label: "Footer Style",
+  kind: "choice",
+  options: [...FOOTER_STYLE_OPTIONS],
+};
+
+const FOOTER_NEWSLETTER_FIELDS: readonly WidgetField[] = [
+  { key: "newsletterTitle", label: "Newsletter Heading", kind: "expression", placeholder: '"Stay in the loop"' },
+  { key: "newsletterCta", label: "Subscribe Button", kind: "expression", placeholder: '"Subscribe"' },
+];
+
+const NOTIFICATION_STYLE_FIELD: WidgetField = {
+  key: "notificationStyle",
+  label: "Notification Style",
+  kind: "choice",
+  options: [
+    { id: "inbox", label: "Style 1 — Inbox Panel (Linear)" },
+    { id: "cards", label: "Style 2 — Floating Alert Cards (Stripe)" },
+    { id: "compact-tray", label: "Style 3 — Compact Bell Tray (GitHub)" },
+  ],
+};
+
+const SETTINGS_STYLE_FIELD: WidgetField = {
+  key: "settingsStyle",
+  label: "Settings Style",
+  kind: "choice",
+  options: [
+    { id: "nested-sidebar", label: "Style 1 — Grouped Sidebar + Sub-Tabs (Enterprise)" },
+    { id: "top-tabs", label: "Style 2 — Full-Width Horizontal Tabs (SEGA / Stripe)" },
+    { id: "split-rows", label: "Style 3 — Full-Width Split Label–Form (Shopify)" },
+  ],
+};
+
+const SETTINGS_TABS_FIELD: WidgetField = {
+  key: "tabs",
+  label: "Settings Tabs (Comma-separated)",
+  kind: "expression",
+  placeholder: '"Profile, Notifications, Security"',
+};
+
+const EMPTY_STATE_STYLE_FIELD: WidgetField = {
+  key: "emptyStyle",
+  label: "Empty State Style",
+  kind: "choice",
+  options: [
+    { id: "dashed-centered", label: "Style 1 — Dashed Centered Card (Default)" },
+    { id: "left-banner", label: "Style 2 — Horizontal Banner (Stripe)" },
+    { id: "spotlight-grid", label: "Style 3 — Dot-Grid Spotlight (Linear / Vercel)" },
+    { id: "guide-cards", label: "Style 4 — Onboarding Starter Cards (Notion)" },
+  ],
+};
+
+function settingsFieldsFor(settingsStyle?: string): readonly WidgetField[] {
+  const style = settingsStyle || "nested-sidebar";
+  return style === "nested-sidebar" || style === "sidebar-nav" || style === "top-tabs"
+    ? [SETTINGS_STYLE_FIELD, SETTINGS_TABS_FIELD]
+    : [SETTINGS_STYLE_FIELD];
+}
+
 function pageHeaderFieldsFor(headerStyle?: string): readonly WidgetField[] {
   const style = headerStyle || "classic";
   if (style === "breadcrumb-badge" || style === "banner-card") {
@@ -336,7 +491,9 @@ export function WidgetProperties({ project: own, owner, widget, settingsOnly = f
         component?.shadcn === "avatar" ||
         (widget.type === "container" &&
           (props.shellRole === "brand" ||
+            props.shellRole === "logo-item" ||
             props.shellRole === "user-menu" ||
+            ((props.patternId === "feature-grid" || props.shellRole === "feature-grid") && FEATURE_PHOTO_STYLES.has(props.featureStyle || "cards-grid")) ||
             (props.shellRole === "hero" && HERO_PHOTO_STYLES.has(props.heroStyle || "style-1")) ||
             (props.shellRole === "auth-screen" && AUTH_PHOTO_STYLES.has(props.authStyle || "centered-card")) ||
             (props.shellRole === "page-header" && props.headerStyle === "cover-banner")))) && (() => {
@@ -349,15 +506,21 @@ export function WidgetProperties({ project: own, owner, widget, settingsOnly = f
           <PhotoUploadField
             projectId={own.id}
             previewUrl={previewUrl}
-            imageFit={props.shellRole === "brand" ? "contain" : "cover"}
+            imageFit={props.shellRole === "brand" || props.shellRole === "logo-item" ? "contain" : "cover"}
             hint={
               props.shellRole === "brand"
                 ? "Tip: Monochrome (black/white) logos can adapt to Light/Dark & Primary theme colors via Custom Logo Color below. Keep Original Colors for multi-color logos."
-                : undefined
+                : props.shellRole === "logo-item"
+                  ? "Upload a custom SVG/PNG logo to override the default icon, or remove to restore the default brand icon."
+                  : undefined
             }
             label={
               props.shellRole === "brand"
                 ? "Brand Logo"
+                : props.shellRole === "logo-item"
+                  ? "Custom Logo (SVG / PNG)"
+                : (props.patternId === "feature-grid" || props.shellRole === "feature-grid")
+                  ? "Showcase Photo / Screenshot"
                 : props.shellRole === "user-menu" || component?.shadcn === "avatar"
                   ? "Avatar Photo"
                   : props.shellRole === "hero"
@@ -419,6 +582,36 @@ export function WidgetProperties({ project: own, owner, widget, settingsOnly = f
                     ? topbarFieldsFor(props.topbarStyle)
                     : widget.type === "container" && props.shellRole === "page-header"
                     ? pageHeaderFieldsFor(props.headerStyle)
+                    : widget.type === "container" && (props.shellRole === "stat-cards" || props.patternId === "stat-cards")
+                    ? [STAT_CARD_STYLE_FIELD]
+                    : widget.type === "container" && (props.shellRole === "data-table-card" || props.patternId === "data-table-card")
+                    ? [TABLE_CARD_STYLE_FIELD]
+                    : widget.type === "container" && (props.shellRole === "activity-feed" || props.patternId === "activity-feed")
+                    ? [ACTIVITY_FEED_STYLE_FIELD]
+                    : widget.type === "container" && (props.shellRole === "notification-center" || props.patternId === "notification-center")
+                    ? [NOTIFICATION_STYLE_FIELD]
+                    : widget.type === "container" && (props.shellRole === "settings-card" || props.patternId === "settings-card")
+                    ? settingsFieldsFor(props.settingsStyle)
+                    : widget.type === "container" && (props.shellRole === "empty-state" || props.patternId === "empty-state")
+                    ? [EMPTY_STATE_STYLE_FIELD]
+                    : widget.type === "container" && (props.shellRole === "site-header" || props.patternId === "site-header")
+                    ? (props.navbarStyle === "stacked-utility" ? [NAVBAR_STYLE_FIELD, NAVBAR_ANNOUNCEMENT_FIELD] : [NAVBAR_STYLE_FIELD])
+                    : widget.type === "container" && (props.shellRole === "logo-cloud" || props.patternId === "logo-cloud")
+                    ? [LOGO_CLOUD_STYLE_FIELD]
+                    : widget.type === "container" && (props.shellRole === "feature-grid" || props.patternId === "feature-grid")
+                    ? (props.featureStyle === "split-spotlight"
+                        ? [FEATURE_STYLE_FIELD, ...FEATURE_SPOTLIGHT_FIELDS]
+                        : FEATURE_PHOTO_STYLES.has(props.featureStyle || "cards-grid")
+                          ? [FEATURE_STYLE_FIELD, ...FEATURE_PHOTO_FIELDS]
+                          : [FEATURE_STYLE_FIELD])
+                    : widget.type === "container" && (props.shellRole === "pricing-section" || props.patternId === "pricing-section")
+                    ? (props.pricingStyle === "billing-toggle"
+                        ? [PRICING_STYLE_FIELD, PRICING_DISCOUNT_FIELD]
+                        : [PRICING_STYLE_FIELD])
+                    : widget.type === "container" && (props.shellRole === "site-footer" || props.patternId === "site-footer")
+                    ? (props.footerStyle === "newsletter"
+                        ? [FOOTER_STYLE_FIELD, ...FOOTER_NEWSLETTER_FIELDS]
+                        : [FOOTER_STYLE_FIELD])
                     : widget.type === "container" && props.shellRole === "auth-screen"
                     ? [
                         AUTH_STYLE_FIELD,
@@ -439,6 +632,14 @@ export function WidgetProperties({ project: own, owner, widget, settingsOnly = f
             {control(field)}
           </Row>
         ))}
+      {widget.type === "container" && !component?.shadcn && widget.children.length > 0 && props.shellRole !== "brand" && props.shellRole !== "user-menu" && props.shellRole !== "password-group" && props.patternId !== "data-table-card" && props.shellRole !== "data-table-card" && props.patternId !== "activity-feed" && props.shellRole !== "activity-feed" && props.patternId !== "notification-center" && props.shellRole !== "notification-center" && (
+        <ContainerContentsEditor
+          projectId={project.id}
+          ownerId={owner.id}
+          widget={widget}
+          classes={classes}
+        />
+      )}
       {widget.type === "container" && !component?.shadcn && props.shellRole !== "brand" && props.shellRole !== "user-menu" && props.shellRole !== "password-group" && props.shellRole !== "hero" && props.shellRole !== "sidebar" && props.shellRole !== "auth-screen" && props.shellRole !== "page-header" && props.shellRole !== "topbar" && (
         <ContainerLayoutControls
           classes={classes}

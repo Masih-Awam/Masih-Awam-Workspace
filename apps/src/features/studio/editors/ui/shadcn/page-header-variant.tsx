@@ -239,6 +239,7 @@ export function StudioPageHeaderView({
     <div
       {...domEditProps}
       id={domId}
+      data-slot={style === "banner-card" || style === "cover-banner" ? "card" : undefined}
       data-page-header="1"
       data-page-header-style={style}
       className={className}
@@ -255,7 +256,7 @@ export function StudioPageHeaderView({
               </span>
             ))}
           </nav>
-          <span data-ph-status="1">
+          <span data-slot="badge" data-ph-status="1">
             <span data-ph-status-dot="1" aria-hidden="true" />
             <span>{badgeText}</span>
           </span>
@@ -277,7 +278,7 @@ export function StudioPageHeaderView({
               ))}
             </nav>
           </div>
-          <span data-ph-status="1">
+          <span data-slot="badge" data-ph-status="1">
             <span data-ph-status-dot="1" aria-hidden="true" />
             <span>{badgeText}</span>
           </span>
@@ -304,13 +305,15 @@ export function StudioPageHeaderView({
       )}
 
       {style === "tabbed" && (
-        <div data-ph-tabs="1" role="tablist" aria-label="Page sections">
+        <div data-slot="tabs-list" data-ph-tabs="1" role="tablist" aria-label="Page sections">
           {tabItems.map((tab, idx) => (
             <button
               key={`${tab}-${idx}`}
               type="button"
               role="tab"
               aria-selected={activeTab === idx}
+              data-slot="tabs-trigger"
+              data-state={activeTab === idx ? "active" : "inactive"}
               data-ph-tab="1"
               data-active={activeTab === idx ? "1" : undefined}
               onClick={(event) => {

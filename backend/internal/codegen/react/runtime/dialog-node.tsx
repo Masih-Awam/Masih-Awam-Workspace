@@ -76,13 +76,17 @@ export function DialogView({
       role="dialog"
       aria-modal="true"
       aria-label={title || undefined}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
       onClick={(event) => {
         if (event.target === event.currentTarget) close();
       }}
     >
-      <div data-slot="dialog" id={domId || undefined} className={className || "relative w-full max-w-lg rounded-xl border border-border bg-background p-6 text-foreground shadow-xl"}>
-        <div className="mb-3 flex items-center justify-between gap-2">
+      <div
+        data-slot="dialog"
+        id={domId || undefined}
+        className={className || "relative w-full max-w-md overflow-hidden rounded-xl border border-border bg-card text-left text-card-foreground shadow-xl"}
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-border px-5 py-3.5">
           {title ? <h2 className="text-base font-semibold text-foreground">{title}</h2> : <span />}
           <button
             type="button"

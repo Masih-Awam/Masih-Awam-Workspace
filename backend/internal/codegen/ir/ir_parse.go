@@ -593,6 +593,8 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 				Radius        string            `json:"radius"`
 				ContentWidth  string            `json:"contentWidth"`
 				WideWidth     string            `json:"wideWidth"`
+				IconLibrary   string            `json:"iconLibrary"`
+				IconWeight    string            `json:"iconWeight"`
 			}
 			if err := json.Unmarshal(rawEl, &dt); err == nil {
 				ir.DesignTokens = &IRDesignTokens{
@@ -608,6 +610,8 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 					Radius:        dt.Radius,
 					ContentWidth:  dt.ContentWidth,
 					WideWidth:     dt.WideWidth,
+					IconLibrary:   dt.IconLibrary,
+					IconWeight:    dt.IconWeight,
 				}
 			}
 		case "sessionVariable":

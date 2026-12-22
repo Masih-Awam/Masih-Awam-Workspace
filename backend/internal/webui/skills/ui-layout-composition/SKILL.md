@@ -37,3 +37,9 @@ Great UIs feel effortless because spatial rhythm, grouping, and focal hierarchy 
 - Put Tailwind layout classes (`mx-auto grid max-w-6xl ...`) **only on layout `container` and `image` widgets** (`no componentId`).
 - Keep `uiComponent` widgets (`Card`, `Button`, `Badge`, `DataTable`, `Tabs`, `Typography`) free of `classes` overrides so `designTokens` controls padding, borders, and radius consistently.
 - Extract repeated headers, sidebars, and footers into `block`s (`ui_upsert_block`) mounted via `blockInstance`.
+
+## 5. Footer & Link Column Craft (Mandatory)
+
+- **Left-Aligned Link Columns**: Always set `flex flex-col items-start text-left gap-2.5` on every footer link column container, and `text-left` on `link` widgets inside columns so `<button>` elements never center-align under left-aligned uppercase headings.
+- **Newsletter / Form Inputs**: Always pair `input` widgets in footers or inline bars with explicit horizontal padding (`px-3.5` or `px-4`), visible hairline border (`border border-input`), surface background (`bg-background`), and matched height (`h-10` or `h-11`) alongside their submit button (`shrink-0`).
+- **Grid Proportions & Separation**: Use asymmetric desktop splits (`grid-cols-1 md:grid-cols-12` with `md:col-span-4` newsletter/brand + `md:col-span-8` holding a `grid-cols-2 sm:grid-cols-4 gap-8` link grid), separated from the bottom copyright/legal bar by `border-t border-border pt-6 mt-10`.

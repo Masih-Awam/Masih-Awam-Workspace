@@ -115,6 +115,7 @@ func TestProjectValidationAndStackAvailability(t *testing.T) {
 		sampleProjectJSON("db-pg", "DB2", "database", "postgres", "", ""),
 		sampleProjectJSON("db-mysql", "DB3", "database", "mysql", "", ""),
 		sampleProjectJSON("db-mariadb", "DB4", "database", "mariadb", "", ""),
+		sampleProjectJSON("fs-next", "Next", "fullstack", "nextjs", "", ""),
 	}
 	for _, payload := range validCases {
 		if r := e.apiCall("POST", "/api/v1/projects", payload, map[string]string{"Origin": issuer}); r.StatusCode != 201 {
@@ -125,7 +126,7 @@ func TestProjectValidationAndStackAvailability(t *testing.T) {
 	unsupportedCases := []string{
 		sampleProjectJSON("fe-vue", "Vue", "frontend", "vue", "", ""),
 		sampleProjectJSON("be-go", "Go", "backend", "go", "fiber", ""),
-		sampleProjectJSON("fs-next", "Next", "fullstack", "nextjs", "", ""),
+		sampleProjectJSON("fs-nuxt", "Nuxt", "fullstack", "nuxt", "", ""),
 		sampleProjectJSON("ds-tw", "DS", "design", "tailwind", "", ""),
 		sampleProjectJSON("db-oracle", "Oracle", "database", "oracle", "", ""),
 	}

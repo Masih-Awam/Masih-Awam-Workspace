@@ -92,16 +92,16 @@ export function UiProperties({ project, element }: { project: Project; element: 
                 <Checkbox checked={event.mandatory} onCheckedChange={(checked) => update((current) => patchBlockEvent(current as BlockElement, event.id, { mandatory: checked === true }))} />
                 Mandatory: every use of the block must handle it
               </label>
-              {event.params.map((param) => (
+              {(event.params ?? []).map((param) => (
                 <div key={param.id} className="grid gap-1 rounded bg-muted/40 p-1.5">
                   <div className="flex items-center gap-1">
                     <Input
                       aria-label={`${event.name} parameter name`}
                       className="h-7"
                       value={param.name}
-                      onChange={(e) => update((current) => setEventParams(current as BlockElement, event.id, event.params.map((entry) => (entry.id === param.id ? { ...entry, name: e.target.value } : entry))))}
+                      onChange={(e) => update((current) => setEventParams(current as BlockElement, event.id, (event.params ?? []).map((entry) => (entry.id === param.id ? { ...entry, name: e.target.value } : entry))))}
                     />
-                    <Button variant="ghost" size="icon-sm" aria-label={`Remove ${param.name}`} onClick={() => update((current) => setEventParams(current as BlockElement, event.id, event.params.filter((entry) => entry.id !== param.id)))}>
+                    <Button variant="ghost" size="icon-sm" aria-label={`Remove ${param.name}`} onClick={() => update((current) => setEventParams(current as BlockElement, event.id, (event.params ?? []).filter((entry) => entry.id !== param.id)))}>
                       <Trash2 className="size-4" />
                     </Button>
                   </div>
@@ -112,7 +112,7 @@ export function UiProperties({ project, element }: { project: Project; element: 
                     mode="structured"
                     structures={structures}
                     entities={entityChoices(project, projects)}
-                    onChange={(type) => update((current) => setEventParams(current as BlockElement, event.id, event.params.map((entry) => (entry.id === param.id ? retype(entry, type) : entry))))}
+                    onChange={(type) => update((current) => setEventParams(current as BlockElement, event.id, (event.params ?? []).map((entry) => (entry.id === param.id ? retype(entry, type) : entry))))}
                   />
                 </div>
               ))}
@@ -121,8 +121,9 @@ export function UiProperties({ project, element }: { project: Project; element: 
                 size="xs"
                 className="justify-self-start"
                 onClick={() => {
-                  const parameter: Parameter = { id: createId(), name: `Param${event.params.length + 1}`, dataType: "structure" };
-                  update((current) => setEventParams(current as BlockElement, event.id, [...event.params, parameter]));
+                  const currentParams = event.params ?? [];
+                  const parameter: Parameter = { id: createId(), name: `Param${currentParams.length + 1}`, dataType: "structure" };
+                  update((current) => setEventParams(current as BlockElement, event.id, [...currentParams, parameter]));
                 }}
               >
                 <Plus className="size-3.5" /> Add what it carries

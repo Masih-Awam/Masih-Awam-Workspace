@@ -180,9 +180,12 @@ describe("Repository layer", () => {
   const backend = () => createProject({ name: "P", description: "", kind: "backend", stackId: "go", colorId: "amber" });
   const types = (kind: "serverAction" | "repositoryAction") => nodesFor(kind).map((def) => def.type);
 
-  it("has a Repository tab of its own for Backend and Full-stack only", () => {
+  it("has a Repository tab for Backend and folds server layers into Logic for Full-stack", () => {
     expect(foldersFor("repository", "backend").map((f) => f.kind)).toEqual(["repositoryAction", "externalService", "structure"]);
-    expect(foldersFor("repository", "fullstack").map((f) => f.kind)).toEqual(["repositoryAction", "externalService", "structure"]);
+    expect(tabsFor("fullstack")).toEqual(["interface", "logic", "data"]);
+    expect(foldersFor("logic", "fullstack").map((f) => f.kind)).toEqual(
+      expect.arrayContaining(["clientAction", "serverAction", "repositoryAction", "exposedService", "externalService", "timer", "workflow", "role", "structure"]),
+    );
     // The clients Repository Actions call sit beside them, not in Data.
     expect(tabOfKind("externalService", "backend")).toBe("repository");
     expect(foldersFor("data", "backend").some((f) => f.kind === "externalService")).toBe(false);
@@ -391,8 +394,17 @@ describe("folders in the Interface, Logic and Repository sections", () => {
   it("lets the tree sections for screens, logic, repository and queries group elements", () => {
     const nested = (tab: "interface" | "logic" | "repository" | "data", kind: "fullstack" | "database") => foldersFor(tab, kind).filter((f) => f.nested).map((f) => f.kind);
     expect(nested("interface", "fullstack")).toEqual(["screen", "block", "asset", "uiComponent"]);
-    expect(nested("logic", "fullstack")).toEqual(["clientAction", "serverAction", "workflow", "role", "structure"]);
-    expect(nested("repository", "fullstack")).toEqual(["repositoryAction", "externalService", "structure"]);
+    expect(nested("logic", "fullstack")).toEqual([
+      "clientAction",
+      "exposedService",
+      "serverAction",
+      "workflow",
+      "repositoryAction",
+      "externalService",
+      "role",
+      "structure",
+      "structure",
+    ]);
     expect(nested("data", "fullstack")).toEqual(["sqlQuery", "structure"]);
     expect(folderScope("repositoryAction")).toBe("repository-actions");
   });

@@ -159,6 +159,7 @@ export function renderShadcnFormWidget(params: ShadcnRenderParams): ReactNode | 
             </div>
           )}
           <Slider.Root
+            data-slot="slider"
             orientation={vertical ? "vertical" : "horizontal"}
             min={min}
             max={max}
@@ -169,10 +170,10 @@ export function renderShadcnFormWidget(params: ShadcnRenderParams): ReactNode | 
             onValueChange={(vals) => emitChange(String(vals[0] ?? val))}
             className={vertical ? "relative flex h-36 w-5 touch-none flex-col items-center select-none" : "relative flex w-full touch-none items-center select-none"}
           >
-            <Slider.Track className={vertical ? "relative h-full w-1.5 grow overflow-hidden rounded-full bg-primary/20" : "relative h-1.5 w-full grow overflow-hidden rounded-full bg-primary/20"}>
+            <Slider.Track data-slot="slider-track" className={vertical ? "relative h-full w-1.5 grow overflow-hidden rounded-full bg-primary/20" : "relative h-1.5 w-full grow overflow-hidden rounded-full bg-primary/20"}>
               <Slider.Range className={vertical ? "absolute w-full bg-primary" : "absolute h-full bg-primary"} />
             </Slider.Track>
-            <Slider.Thumb className="block size-4 rounded-full border border-primary/50 bg-background shadow-sm transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none" />
+            <Slider.Thumb data-slot="slider-thumb" className="block size-4 rounded-full border border-primary/50 bg-background shadow-sm transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none" />
           </Slider.Root>
         </div>
       );
@@ -564,6 +565,7 @@ export function renderShadcnFormWidget(params: ShadcnRenderParams): ReactNode | 
       return (
         <form
           {...domEditProps}
+          data-slot="card"
           data-disabled={isDisabled ? "true" : undefined}
           className={cn(className, isDisabled && "opacity-60")}
           onSubmit={(e) => {

@@ -361,6 +361,8 @@ func ValidateProject(p domain.Project) []Diagnostic {
 	structures := make(map[string]string)
 	screenIDs := make(map[string]bool)
 	actionIDs := make(map[string]bool)
+	serverActionIDs := make(map[string]bool)
+	repoActionIDs := make(map[string]bool)
 	blockHandlers := make(map[string]bool)
 	seenNames := make(map[string]map[string]bool)
 	dataCount := 0
@@ -489,6 +491,13 @@ func ValidateProject(p domain.Project) []Diagnostic {
 			if id != "" {
 				actionIDs[id] = true
 			}
+			if kind == "serverAction" && id != "" {
+				serverActionIDs[id] = true
+			}
+		case "repositoryAction":
+			if id != "" {
+				repoActionIDs[id] = true
+			}
 		case "block":
 			for _, h := range sliceOfMaps(el["handlers"]) {
 				if hn := strField(h, "name"); hn != "" {
@@ -536,7 +545,7 @@ func ValidateProject(p domain.Project) []Diagnostic {
 			Pointer:  "/elements",
 			Code:     "missing_style_preset",
 			Detail:   "Design tokens do not specify a stylePreset.",
-			Hint:     "Set stylePreset (shadcn, fluent, material, apple, linear, or brutalist) via ui_update_design_tokens.",
+			Hint:     "Set stylePreset (shadcn, fluent, material, apple, linear, brutalist, or avalonia) via ui_update_design_tokens.",
 		})
 	}
 	if hasDesignTokens && strings.EqualFold(p.Kind, "frontend") && !hasDarkColors {
@@ -821,6 +830,55 @@ func ValidateProject(p domain.Project) []Diagnostic {
 								Code:     "invalid_assignment",
 								Detail:   fmt.Sprintf("Assign node %q has an assignment missing variableId or value.", strField(n, "name")),
 								Hint:     "Each assignment in an assign node must set variableId (element/local ID, NOT 'target') and value (expression).",
+							})
+						}
+					}
+				}
+				if ntype == "sql" && strings.TrimSpace(strField(props, "sql")) == "" {
+					diags = append(diags, Diagnostic{
+						Severity: "error",
+						Pointer:  fmt.Sprintf("%s/nodes/%d/props/sql", ptr, ni),
+						Code:     "missing_sql_query",
+						Detail:   fmt.Sprintf("SQL node %q in %s %q is missing props.sql.", strField(n, "name"), kind, strField(el, "name")),
+						Hint:     "Set props.sql to a valid SQL query (NOT props.query).",
+					})
+				}
+				if ntype == "runServerAction" {
+					targetID := strings.TrimSpace(strField(props, "actionId"))
+					if targetID == "" || !serverActionIDs[targetID] {
+						diags = append(diags, Diagnostic{
+							Severity: "error",
+							Pointer:  fmt.Sprintf("%s/nodes/%d/props/actionId", ptr, ni),
+							Code:     "invalid_server_action_target",
+							Detail:   fmt.Sprintf("RunServerAction node %q in %s %q must reference a serverAction (got %q).", strField(n, "name"), kind, strField(el, "name"), targetID),
+							Hint:     "Set props.actionId to an existing serverAction ID, or use type \"runRepositoryAction\" when calling a repositoryAction.",
+						})
+					}
+				}
+				if ntype == "runRepositoryAction" {
+					targetID := strings.TrimSpace(strField(props, "actionId"))
+					if targetID == "" || !repoActionIDs[targetID] {
+						diags = append(diags, Diagnostic{
+							Severity: "error",
+							Pointer:  fmt.Sprintf("%s/nodes/%d/props/actionId", ptr, ni),
+							Code:     "invalid_repository_action_target",
+							Detail:   fmt.Sprintf("RunRepositoryAction node %q in %s %q must reference a repositoryAction (got %q).", strField(n, "name"), kind, strField(el, "name"), targetID),
+							Hint:     "Set props.actionId to an existing repositoryAction ID.",
+						})
+					}
+				}
+			}
+			if kind == "repositoryAction" {
+				for _, sec := range []string{"inputs", "outputs", "locals"} {
+					for pi, param := range sliceOfMaps(el[sec]) {
+						refID := strings.TrimSpace(strField(param, "refStructureId"))
+						if refID != "" && structures[refID] != "" && structures[refID] != "repository" {
+							diags = append(diags, Diagnostic{
+								Severity: "error",
+								Pointer:  fmt.Sprintf("%s/%s/%d/refStructureId", ptr, sec, pi),
+								Code:     "invalid_layer_structure",
+								Detail:   fmt.Sprintf("Parameter %q of repositoryAction %q uses a %s structure (%s). Repository can only use Repository structures.", strField(param, "name"), strField(el, "name"), structures[refID], refID),
+								Hint:     "Use a structure with layer: \"repository\".",
 							})
 						}
 					}

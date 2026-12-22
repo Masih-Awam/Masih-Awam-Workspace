@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Menu, X } from "lucide-react";
+import { DesignSystemIcon } from "@/components/DesignSystemIcon";
 
 export interface MobileNavItem {
   id: string;
@@ -52,6 +52,7 @@ export function MobileBottomBar({
     <>
       <nav
         ref={navRef}
+        data-slot="nav"
         data-mobile-bottom-bar="1"
         aria-label="Mobile navigation"
       >
@@ -82,7 +83,7 @@ export function MobileBottomBar({
             aria-expanded={open}
             aria-haspopup="dialog"
           >
-            <Menu className="size-5 shrink-0" aria-hidden={true} />
+            <DesignSystemIcon name="menu" className="size-5 shrink-0" />
             <span className="max-w-full truncate">Menu</span>
           </button>
         )}
@@ -99,6 +100,7 @@ export function MobileBottomBar({
             role="dialog"
             aria-modal="true"
             aria-label="More navigation"
+            data-slot="dialog"
             data-mobile-sheet="1"
           >
             <div data-mobile-sheet-header="1">
@@ -109,7 +111,7 @@ export function MobileBottomBar({
                 data-mobile-sheet-close="1"
                 onClick={() => setOpen(false)}
               >
-                <X className="size-4" aria-hidden={true} />
+                <DesignSystemIcon name="x" className="size-4" />
               </button>
             </div>
             <div data-mobile-sheet-list="1">

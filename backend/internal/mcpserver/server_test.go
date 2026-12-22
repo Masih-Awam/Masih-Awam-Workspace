@@ -280,8 +280,8 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 	if err != nil || valRes.IsError {
 		t.Fatalf("project_validate failed: %v", err)
 	}
-	if raw, _ := json.Marshal(valRes); !bytes.Contains(raw, []byte(`"valid":false`)) {
-		t.Fatalf("expected valid:false in validate output, got %s", raw)
+	if raw, _ := json.Marshal(valRes); !bytes.Contains(raw, []byte(`"valid":false`)) || !bytes.Contains(raw, []byte(`"nextRequiredStep":"BLOCKED:`)) {
+		t.Fatalf("expected valid:false and BLOCKED nextRequiredStep in validate output, got %s", raw)
 	}
 
 	for _, uri := range []string{
@@ -315,6 +315,9 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 	})
 	if err != nil || tokRes.IsError {
 		t.Fatalf("ui_update_design_tokens failed: res=%+v err=%v", tokRes, err)
+	}
+	if raw, _ := json.Marshal(tokRes); !bytes.Contains(raw, []byte(`"publishGate":"MANDATORY BEFORE FINISHING:`)) {
+		t.Fatalf("expected publishGate in mutation output, got %s", raw)
 	}
 	if storedProj, err := store.ProjectByID(ctx, "demo-api"); err != nil {
 		t.Fatalf("store.ProjectByID demo-api: %v", err)

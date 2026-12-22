@@ -1,18 +1,5 @@
-import { createElement, useState, type ComponentType, type CSSProperties } from "react";
-import * as LucideIcons from "lucide-react";
-
-type LucideComp = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
-const LUCIDE_REGISTRY = LucideIcons as unknown as Record<string, LucideComp | undefined>;
-
-function resolveLucideIcon(name: string | undefined): LucideComp {
-  const pascal = (name ?? "")
-    .trim()
-    .split(/[^a-zA-Z0-9]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join("");
-  return (pascal && LUCIDE_REGISTRY[pascal]) || LucideIcons.Circle;
-}
+import { useState, type CSSProperties } from "react";
+import { DesignSystemIcon } from "@/components/DesignSystemIcon";
 import { quoteLiteral, unquoteLiteral, type Scope } from "@/domain/expression";
 import { scopeForWidget } from "@/domain/expression-catalog";
 import type { UiElement, Widget } from "@/domain/model";
@@ -199,7 +186,7 @@ export function InlineTextEditor({
 }
 
 export function LucideIconView({ name, className, ...rest }: { name?: string; className?: string } & Record<string, unknown>) {
-  return createElement(resolveLucideIcon(name), { ...rest, className, "aria-hidden": true });
+  return <DesignSystemIcon {...rest} name={name} className={className} />;
 }
 
 export function Value({ expression, scope, className, style }: { expression: string; scope: Scope; className?: string; style?: CSSProperties }) {

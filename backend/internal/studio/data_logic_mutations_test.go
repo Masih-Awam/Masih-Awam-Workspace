@@ -146,4 +146,20 @@ func TestDataAndLogicMutations(t *testing.T) {
 	if _, err := UpsertExposedService(doc, UpsertExposedServiceInput{Name: "Bad", BasePath: "no-slash"}); !errors.Is(err, domain.ErrInvalidProject) {
 		t.Fatalf("expected ErrInvalidProject for bad basePath, got %v", err)
 	}
+
+	strippedEnt, err := UpsertEntity(doc, UpsertEntityInput{
+		ID:   "ent-strip-id",
+		Name: "Customer",
+		Attributes: []map[string]any{
+			{"name": "Id", "dataType": "text", "mandatory": true},
+			{"name": "Email", "dataType": "text", "mandatory": true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpsertEntity failed: %v", err)
+	}
+	entAttrs := strippedEnt["attributes"].([]any)
+	if len(entAttrs) != 1 || entAttrs[0].(map[string]any)["name"] != "Email" {
+		t.Fatalf("expected UpsertEntity to strip Id and keep Email, got %#v", entAttrs)
+	}
 }

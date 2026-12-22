@@ -7,7 +7,7 @@ import {
   type LayoutPatternSpec,
   type PatternBuildContext,
 } from "./pattern-helpers";
-import { DASHBOARD_BLOCKS, buildActivityFeedPattern, buildDataTableCardPattern } from "./shadcn-dashboard-blocks";
+import { DASHBOARD_BLOCKS, buildActivityFeedPattern, buildDataTableCardPattern, buildNotificationCenterPattern } from "./shadcn-dashboard-blocks";
 import { MARKETING_BLOCKS } from "./shadcn-marketing-blocks";
 import { insertWidgetAt, walkWidgets } from "./widgets";
 
@@ -123,7 +123,7 @@ function buildSidebarPattern(taken: string[], ctx?: PatternBuildContext, collaps
     { layout: "row", shellRole: "brand", title: "Masih Awam", subtitle: "Workspace" },
     "flex h-14 items-center gap-2.5 border-b border-border px-4",
   );
-  const nav = makeNode("container", "SidebarNav", taken, { layout: "column" }, "flex flex-1 flex-col gap-1 p-3", [
+  const nav = makeNode("container", "SidebarNav", taken, { layout: "column" }, "flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-3", [
     makeNode("text", "NavSectionLabel", taken, { text: "Platform", style: "muted" }, "px-2.5 pt-1 pb-1 text-[11px] font-medium tracking-wider text-muted-foreground uppercase"),
     navItem("NavOverview", "Overview", "layout-dashboard", overviewScreenId, true),
     navItem("NavAnalytics", "Analytics", "bar-chart-3", analyticsScreenId),
@@ -132,8 +132,8 @@ function buildSidebarPattern(taken: string[], ctx?: PatternBuildContext, collaps
   ]);
   const footer = buildUserProfilePattern(taken, true, ctx);
   const sidebarCls = collapseOnMobile
-    ? "hidden md:flex w-60 shrink-0 flex-col border-r border-border bg-card text-card-foreground"
-    : "flex min-h-screen w-60 shrink-0 flex-col border-r border-border bg-card text-card-foreground";
+    ? "hidden md:flex md:sticky md:top-0 md:h-dvh md:self-start w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-card text-card-foreground"
+    : "flex h-dvh sticky top-0 self-start w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-card text-card-foreground";
   return makeNode("container", "Sidebar", taken, { layout: "column", shellRole: "sidebar", sidebarStyle: "classic", patternId: "sidebar" }, sidebarCls, [
     brand,
     nav,
@@ -184,12 +184,12 @@ function buildPageHeaderPattern(
 
 function buildStatCardsPattern(taken: string[]): Widget {
   const stat = (base: string, label: string, val: string, delta: string) =>
-    makeNode("container", base, taken, { layout: "column" }, "flex flex-col gap-1.5 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-sm", [
+    makeNode("container", base, taken, { layout: "column", dataSlot: "card" }, "flex flex-col gap-1.5 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-sm", [
       makeNode("text", `${base}Label`, taken, { text: label, style: "muted" }, "text-xs font-medium text-muted-foreground"),
       makeNode("text", `${base}Value`, taken, { text: val, style: "heading" }, "text-2xl font-bold tracking-tight text-foreground"),
       makeNode("text", `${base}Delta`, taken, { text: delta, style: "muted" }, "text-xs text-muted-foreground"),
     ]);
-  return makeNode("container", "StatCardsRow", taken, { layout: "grid", patternId: "stat-cards" }, "grid w-full grid-cols-1 gap-4 md:grid-cols-3", [
+  return makeNode("container", "StatCardsRow", taken, { layout: "grid", shellRole: "stat-cards", statCardStyle: "classic", patternId: "stat-cards" }, "grid w-full grid-cols-1 gap-4 md:grid-cols-3", [
     stat("RevenueCard", "Total Revenue", "$45,231.89", "+20.1% from last month"),
     stat("UsersCard", "Active Users", "+2,350", "+180.1% from last month"),
     stat("ConversionCard", "Conversion Rate", "12.4%", "+2.4% from last month"),
@@ -209,6 +209,7 @@ function buildTopBarPattern(taken: string[]): Widget {
     makeNode("text", "PageTitle", taken, { text: "Dashboard", style: "heading", shellRole: "page-title" }, "text-sm font-semibold tracking-tight text-foreground"),
   ]);
   const topBarActions = makeNode("container", "TopBarActions", taken, { layout: "row" }, "flex items-center gap-2", [
+    buildNotificationCenterPattern(taken),
     makeNode(
       "button",
       "ThemeToggleBtn",
@@ -265,7 +266,7 @@ const CORE_APP_BLOCKS: readonly LayoutPatternSpec[] = [
         overviewSplit,
       ]);
       const body = makeNode("container", "ShellBody", taken, { layout: "column" }, "flex min-w-0 flex-1 flex-col bg-background", [header, main]);
-      return makeNode("container", "DashboardPage", taken, { layout: "row", shellRole: "shell" }, "flex min-h-screen w-full overflow-hidden bg-background text-foreground", [
+      return makeNode("container", "DashboardPage", taken, { layout: "row", shellRole: "shell" }, "flex min-h-screen w-full overflow-x-clip bg-background text-foreground", [
         sidebar,
         body,
       ]);
@@ -356,7 +357,7 @@ const CORE_APP_BLOCKS: readonly LayoutPatternSpec[] = [
         makeNode("text", "SignUpPrompt", taken, { text: "Don't have an account?", style: "muted" }, "text-sm text-muted-foreground"),
         makeNode("link", "SignUpLink", taken, { label: "Sign up", ...(signupScreenId ? { screenId: signupScreenId } : {}) }, "text-sm font-medium text-foreground underline underline-offset-4 hover:text-primary"),
       ]);
-      const card = makeNode("container", "LoginCard", taken, { layout: "column" }, "flex w-full flex-col gap-6 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm", [
+      const card = makeNode("container", "LoginCard", taken, { layout: "column", dataSlot: "card" }, "flex w-full flex-col gap-6 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm", [
         header,
         form,
         footer,

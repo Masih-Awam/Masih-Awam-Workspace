@@ -314,6 +314,19 @@ export async function runAction(
           next = target(node, "out");
           break;
         }
+        case "runServerAction": {
+          const payload: Record<string, unknown> = {};
+          for (const [k, expr] of Object.entries(node.props)) {
+            if (k.startsWith("in:") && expr.trim()) {
+              const rawKey = k.slice(3);
+              const fieldName = node.props[`inName:${rawKey}`] || rawKey;
+              payload[fieldName] = evaluate(expr.trim(), scope());
+            }
+          }
+          own.set(node.name, { ok: true, ...payload });
+          next = target(node, "out");
+          break;
+        }
         case "runClientAction": {
           const callee = ctx.model.actions.find((entry) => entry.id === node.props.actionId);
           if (!callee) throw new Error(`${node.name} has no action to run.`);

@@ -53,6 +53,36 @@ func TestCreateAndBumpVersion(t *testing.T) {
 	if VersionOf(doc) != 1 {
 		t.Fatalf("expected initial version 1, got %d", VersionOf(doc))
 	}
+	beDB, _ := doc["database"].(map[string]any)
+	if beDB == nil || beDB["engine"] != "sqlite" || beDB["database"] != "data/app.db" {
+		t.Fatalf("expected backend project to default to sqlite data/app.db, got %#v", doc["database"])
+	}
+
+	fsProj, err := CreateProjectDocument(CreateProjectInput{
+		ID:      "fs-seed",
+		Name:    "Fullstack Seeded",
+		Kind:    "fullstack",
+		StackID: "nextjs",
+	})
+	if err != nil {
+		t.Fatalf("CreateProjectDocument fullstack failed: %v", err)
+	}
+	fsDoc, err := ParseDocument(fsProj.Data)
+	if err != nil {
+		t.Fatalf("ParseDocument fullstack failed: %v", err)
+	}
+	fsDB, _ := fsDoc["database"].(map[string]any)
+	if fsDB == nil || fsDB["engine"] != "sqlite" || fsDB["database"] != "data/app.db" {
+		t.Fatalf("expected fullstack project to default to sqlite data/app.db, got %#v", fsDoc["database"])
+	}
+
+	feDoc, err := ParseDocument(feProj.Data)
+	if err != nil {
+		t.Fatalf("ParseDocument frontend failed: %v", err)
+	}
+	if _, hasDB := feDoc["database"]; hasDB {
+		t.Fatalf("expected frontend project to have no database, got %#v", feDoc["database"])
+	}
 
 	wrong := int64(99)
 	if _, err := BumpVersion(doc, &wrong); err != ErrVersionConflict {

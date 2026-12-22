@@ -241,10 +241,12 @@ export function CarouselWidget({
   const atStart = !loop && slide <= 0;
   const atEnd = !loop && slide >= slides.length - 1;
   return (
-    <div {...domEditProps} data-loop={loop ? "true" : "false"} className={cn("flex flex-col gap-2 rounded-lg border border-border bg-card p-4 text-card-foreground", className)}>
+    <div {...domEditProps} data-slot="card" data-loop={loop ? "true" : "false"} className={cn("flex flex-col gap-2 rounded-lg border border-border bg-card p-4 text-card-foreground", className)}>
       <div className={cn("flex items-center gap-2", vertical && "flex-col")}>
         <button
           type="button"
+          data-slot="button"
+          data-variant="outline"
           disabled={isEdit || atStart}
           onClick={() => setSlide((s) => (loop ? (s - 1 + slides.length) % slides.length : Math.max(0, s - 1)))}
           className={buttonVariants({ variant: "outline", size: "icon" })}
@@ -270,6 +272,8 @@ export function CarouselWidget({
         </div>
         <button
           type="button"
+          data-slot="button"
+          data-variant="outline"
           disabled={isEdit || atEnd}
           onClick={() => setSlide((s) => (loop ? (s + 1) % slides.length : Math.min(slides.length - 1, s + 1)))}
           className={buttonVariants({ variant: "outline", size: "icon" })}
@@ -334,12 +338,12 @@ export function PaginationWidget({
   })();
   return (
     <nav {...domEditProps} aria-label="Pagination" data-size={btnSize} className={cn("flex w-full items-center justify-center gap-1", className)}>
-      <button type="button" disabled={isEdit || active <= 1} onClick={() => go(active - 1)} className={buttonVariants({ variant: "ghost", size: btnSize })}>
+      <button type="button" data-slot="button" data-variant="ghost" disabled={isEdit || active <= 1} onClick={() => go(active - 1)} className={buttonVariants({ variant: "ghost", size: btnSize })}>
         <ChevronLeft className="size-4" /> Previous
       </button>
       {pages.map((entry) =>
         typeof entry === "number" ? (
-          <button key={entry} type="button" disabled={isEdit} onClick={() => go(entry)} className={buttonVariants({ variant: entry === active ? "outline" : "ghost", size: btnSize })}>
+          <button key={entry} type="button" data-slot="button" data-variant={entry === active ? "outline" : "ghost"} disabled={isEdit} onClick={() => go(entry)} className={buttonVariants({ variant: entry === active ? "outline" : "ghost", size: btnSize })}>
             {entry}
           </button>
         ) : (
@@ -348,7 +352,7 @@ export function PaginationWidget({
           </span>
         ),
       )}
-      <button type="button" disabled={isEdit || active >= total} onClick={() => go(active + 1)} className={buttonVariants({ variant: "ghost", size: btnSize })}>
+      <button type="button" data-slot="button" data-variant="ghost" disabled={isEdit || active >= total} onClick={() => go(active + 1)} className={buttonVariants({ variant: "ghost", size: btnSize })}>
         Next <ChevronRight className="size-4" />
       </button>
     </nav>
@@ -471,7 +475,7 @@ export function ToastWidget({
         </div>
       </div>
       <div className="flex items-center gap-1.5">
-        <button type="button" className={buttonVariants({ variant: "outline", size: "sm" })} onClick={() => !isEdit && onAction?.()}>
+        <button type="button" data-slot="button" data-variant="outline" className={buttonVariants({ variant: "outline", size: "sm" })} onClick={() => !isEdit && onAction?.()}>
           {props.triggerLabel || "Undo"}
         </button>
         {dismissible && !isEdit && (

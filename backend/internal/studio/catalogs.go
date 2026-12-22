@@ -235,6 +235,7 @@ func StackCatalog() []StackCatalogEntry {
 	return []StackCatalogEntry{
 		{Kind: "frontend", StackID: "react", Label: "React + Vite + Tailwind + shadcn/ui"},
 		{Kind: "backend", StackID: "nodejs", Frameworks: []string{"express", "fastify", "nestjs", "hapi"}, Label: "Node.js + OpenAPI 3.1.0"},
+		{Kind: "fullstack", StackID: "nextjs", Label: "Next.js (App Router + TypeScript + Tailwind + Native SQL)"},
 		{Kind: "database", StackID: "postgres", Label: "PostgreSQL"},
 		{Kind: "database", StackID: "mysql", Label: "MySQL"},
 		{Kind: "database", StackID: "mariadb", Label: "MariaDB"},

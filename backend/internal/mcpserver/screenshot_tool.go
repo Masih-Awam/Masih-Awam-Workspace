@@ -90,7 +90,7 @@ func registerScreenshotTool(s *mcp.Server, deps Dependencies) {
 			"bytes":              len(pngBytes),
 			"validationErrors":   valErrors,
 			"validationWarnings": valWarnings,
-			"qaGate":             "MANDATORY 1:1 VISUAL QA GATE: Inspect the returned PNG critically against your gathered web_reference_screenshot. Do NOT finish if ANY defect exists: missing nav icons/active indicator bar, missing top app header bar, double-border card-ception (e.g. Chart/Table wrapped in another bordered card), awkward multi-line wrapping on table IDs/dates, flat unstyled status text instead of semantic pills, dead empty whitespace, clipped text, low contrast, or mobile overflow. Fix EVERY defect and re-shoot ui_preview_screenshot(fullPage: true) on desktop AND mobile AFTER your final edit.",
+			"qaGate":             "MANDATORY 1:1 VISUAL QA GATE: Inspect the returned PNG critically against your gathered web_reference_screenshot. Do NOT finish if ANY defect exists: missing nav icons/active indicator bar, missing top app header bar, double-border card-ception (e.g. Chart/Table wrapped in another bordered card), awkward multi-line wrapping on table IDs/dates, flat unstyled status text instead of semantic pills, centered footer link columns (must be items-start text-left), inputs missing px-3+ padding/border, footer obscured by fixed overlays, dead empty whitespace, clipped text, low contrast, or mobile overflow. Fix EVERY defect, re-shoot ui_preview_screenshot(fullPage: true) on desktop AND mobile AFTER your final edit, AND run project_validate (0 errors, 0 warnings) + project_verify_publish (publishReady=true) before reporting completion.",
 		})
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{

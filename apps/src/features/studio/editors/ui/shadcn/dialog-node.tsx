@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { DesignSystemIcon } from "@/components/DesignSystemIcon";
 import { evaluate } from "@/domain/expression";
 import type { Scope } from "@/domain/expression";
 import { cn } from "@/lib/utils";
@@ -80,12 +80,17 @@ export function StudioDialogNode({
 
   if (mode === "edit") {
     return (
-      <div {...domEditProps} className={cn("rounded-lg border border-dashed border-primary/50 bg-background/80 p-3", fullCls)}>
-        <div className="mb-2 flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-          <span className="truncate">
-            Modal{title ? ` · ${title}` : ""}
-          </span>
-          <span className="shrink-0 font-mono text-[10px]">
+      <div
+        {...domEditProps}
+        data-slot="dialog"
+        data-dialog-preview="1"
+        className={cn("mt-2 w-full max-w-md overflow-hidden rounded-xl border border-border bg-card text-left text-card-foreground shadow-lg", fullCls)}
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-border px-5 py-3.5">
+          <h2 className="truncate text-sm font-semibold text-foreground">
+            {title || "Modal Dialog"}
+          </h2>
+          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
             {domId ? `#${domId}` : `open: ${openExpr || "False"}`}
           </span>
         </div>
@@ -116,45 +121,18 @@ export function StudioDialogNode({
       role="dialog"
       aria-modal="true"
       aria-label={title || "Dialog"}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 50,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: "rgba(0, 0, 0, 0.5)",
-        padding: "1rem",
-        backdropFilter: "blur(2px)",
-      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
       onClick={(event) => {
         if (event.target === event.currentTarget) close();
       }}
     >
       <div
         data-slot="dialog"
-        className={className || "relative w-full max-w-lg rounded-xl border border-border bg-background p-6 text-foreground shadow-xl"}
-        style={{
-          position: "relative",
-          width: "100%",
-          maxWidth: "32rem",
-          borderRadius: "var(--ds-radius, 0.75rem)",
-          border: "var(--ds-border-width, 1px) solid var(--border)",
-          backgroundColor: "var(--card)",
-          color: "var(--card-foreground)",
-          padding: "1.5rem",
-          boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.2)",
-        }}
+        className={cn("relative w-full max-w-md overflow-hidden rounded-xl border border-border bg-card text-left text-card-foreground shadow-xl", className)}
       >
-        <div
-          className="mb-3 flex items-center justify-between gap-2"
-          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", marginBottom: "0.75rem" }}
-        >
+        <div className="flex items-center justify-between gap-2 border-b border-border px-5 py-3.5">
           {title ? (
-            <h2 className="text-base font-semibold text-foreground" style={{ fontSize: "1rem", fontWeight: 600, margin: 0 }}>
-              {title}
-            </h2>
+            <h2 className="text-base font-semibold text-foreground">{title}</h2>
           ) : (
             <span />
           )}
@@ -163,20 +141,8 @@ export function StudioDialogNode({
             aria-label="Close dialog"
             onClick={close}
             className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            style={{
-              display: "inline-flex",
-              width: "1.75rem",
-              height: "1.75rem",
-              alignItems: "center",
-              justifyContent: "center",
-              borderRadius: "var(--ds-radius, 0.375rem)",
-              border: "none",
-              background: "transparent",
-              cursor: "pointer",
-              color: "var(--muted-foreground)",
-            }}
           >
-            <X className="size-4" aria-hidden={true} />
+            <DesignSystemIcon name="x" className="size-4" />
           </button>
         </div>
         {children}

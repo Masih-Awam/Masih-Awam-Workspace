@@ -9,7 +9,7 @@ import { ELEMENT_LABELS, type Attribute, type ElementKind, type EntityElement, t
 import { buildDesignTokens } from "./design-system";
 import { SHADCN_UI_COMPONENTS, buildShadcnUiComponent, shadcnSpecBySlug } from "./shadcn-catalog";
 import { COMPONENT_BASES, WIDGET_DEFS } from "./widgets";
-import { redactConnection, type DbConnection } from "./database";
+import { defaultConnection, redactConnection, type DbConnection, type DbEngineId } from "./database";
 import type { Project, ProjectKind, RedisConfig, TableImport } from "./project";
 import { createDefaultDesign } from "./ui-styles";
 
@@ -290,6 +290,10 @@ export function createProject(input: NewProjectInput): Project {
   if (input.kind === "design") elements.push(buildElement("designTokens", "Tokens"), ...defaultUiComponents());
   const usesSharedDbOnly = !input.database && (input.imports?.length ?? 0) > 0;
   if (input.kind !== "frontend" && input.kind !== "design" && !usesSharedDbOnly) elements.push(buildElement("entityDiagram", "MainDiagram"));
+  const defaultDb =
+    input.kind === "backend" || input.kind === "fullstack" || input.kind === "database"
+      ? defaultConnection(input.kind === "database" ? (input.stackId as DbEngineId) : "sqlite")
+      : undefined;
   return {
     id: createId(),
     name: input.name.trim(),
@@ -300,7 +304,14 @@ export function createProject(input: NewProjectInput): Project {
     colorId: input.colorId,
     logo: input.logo,
     design: createDefaultDesign(),
-    database: input.kind === "frontend" || !input.database ? undefined : redactConnection(input.database),
+    database:
+      input.kind === "frontend" || input.kind === "design"
+        ? undefined
+        : input.database
+          ? redactConnection(input.database)
+          : usesSharedDbOnly
+            ? undefined
+            : defaultDb,
     ...( (input.kind === "backend" || input.kind === "fullstack") && input.redis?.enabled
       ? { redis: { enabled: true, host: input.redis.host?.trim() || "redis", port: input.redis.port ?? 6379 } }
       : {}),
