@@ -55,7 +55,7 @@ func TestEmitReactModelAndRuntimeParity(t *testing.T) {
 	if len(testFiles) != 1 {
 		t.Fatalf("expected 1 test file, got %d", len(testFiles))
 	}
-	if !strings.Contains(testFiles[0].Content, `result?.["Sum"]`) {
+	if !strings.Contains(testFiles[0].Content, `readDotPath(result, "Sum")`) {
 		t.Fatalf("expected outputField assertion in generated frontend.test.ts")
 	}
 }
@@ -146,13 +146,13 @@ func TestOutputFieldReadsADotPathThroughAStructureOutput(t *testing.T) {
 	for _, f := range files {
 		content += f.Content
 	}
-	if !strings.Contains(content, `"Result.Category".split(".").reduce`) {
+	if !strings.Contains(content, `readDotPath(result, "Result.Category")`) {
 		t.Fatalf("a dot path should be walked through the output:\n%s", content)
 	}
 	if strings.Contains(content, `result?.["Result.Category"]`) {
 		t.Fatal("a dot path must not be read as one key")
 	}
-	if !strings.Contains(content, `result?.["Sum"]`) {
+	if !strings.Contains(content, `readDotPath(result, "Sum")`) {
 		t.Fatal("a plain name is still read as a key")
 	}
 }

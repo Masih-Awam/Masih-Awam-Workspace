@@ -118,7 +118,7 @@ export function dataProblem(status: number, code: string): DataProblem {
 export const PROBLEM_MESSAGES: Record<DataProblem, string> = {
   "no-connection": "This project has no saved database connection. Open Database in Properties, enter the password and save.",
   "not-installed": "The connector for this database is not installed. Open Database in Properties and install it.",
-  sandbox: "The sandbox is not running. Start it with docker compose.",
+  sandbox: "The sandbox is unavailable. Check `mawam doctor` or restart the Workspace CLI server.",
   session: "Your session has expired. Sign in again.",
   failed: "Cannot reach the backend. Check that it is running.",
 };

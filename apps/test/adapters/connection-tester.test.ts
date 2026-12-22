@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testConnection } from "../../src/adapters/connection-tester";
+import * as dbDomain from "../../src/domain/database";
 import { DB_ENGINES, defaultConnection, testFailureMessage, testPayload, type DbConnection } from "../../src/domain/database";
 
 const postgres: DbConnection = { ...defaultConnection("postgres"), host: "postgres", database: "app", username: "app" };
@@ -90,8 +91,67 @@ describe("testFailureMessage", () => {
     expect(testFailureMessage(429)).toMatch(/Too many/);
     expect(testFailureMessage(404)).toMatch(/not served by the Masih Awam backend/);
     expect(testFailureMessage(409)).toMatch(/Install the connector/);
-    expect(testFailureMessage(503)).toMatch(/sandbox is not running/);
+    expect(testFailureMessage(503)).toMatch(/sandbox is unavailable/);
     expect(testFailureMessage(403)).toMatch(/refused/);
     expect(testFailureMessage(500)).toMatch(/Cannot reach/);
+  });
+
+  it("asks to reselect missing encrypted SSL slots before calling fetch", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await testConnection(
+      {
+        ...postgres,
+        ssl: {
+          mode: "verify-full",
+          files: {
+            ca: { name: "ca.pem", content: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----" },
+            cert: { name: "client.crt", content: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----" },
+            key: { name: "client.key", content: "" },
+          },
+          trustServerCertificate: false,
+          hostNameInCertificate: "",
+          serverDn: "",
+        },
+      },
+      "pw",
+    );
+    expect(res.ok).toBe(false);
+    expect(res.message).toMatch(/Select the .* again to test it/);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Encrypted SSL with all slots filled proceeds to fetch; non-string message falls back
+    vi.stubGlobal("fetch", answer(200, { ok: false, message: 123 }));
+    const sslOk = await testConnection(
+      {
+        ...postgres,
+        ssl: {
+          mode: "verify-full",
+          files: {
+            ca: { name: "ca.pem", content: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----" },
+            cert: { name: "client.crt", content: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----" },
+            key: { name: "client.key", content: "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----" },
+          },
+          trustServerCertificate: false,
+          hostNameInCertificate: "",
+          serverDn: "",
+        },
+      },
+      "pw",
+    );
+    expect(sslOk).toEqual({ ok: false, message: "No answer from the backend." });
+
+    // Unavailable engine branch
+    vi.spyOn(dbDomain, "engineOf").mockReturnValueOnce({
+      id: "postgres",
+      label: "Oracle",
+      defaultPort: 1521,
+      databaseLabel: "DB",
+      server: true,
+      available: false,
+      defaultSchema: "",
+    } as unknown as ReturnType<typeof dbDomain.engineOf>);
+    expect(await testConnection(postgres, "pw")).toEqual({ ok: false, message: "Oracle support is coming soon." });
+    vi.restoreAllMocks();
   });
 });

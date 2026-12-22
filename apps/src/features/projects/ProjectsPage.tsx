@@ -1,16 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, Plus, Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { saveConnection } from "@/adapters/data-api";
 import { listRuntimeStatusesApi, stopRuntimeApi, type RuntimeStatus } from "@/adapters/runtime-api";
 import { useNavigate } from "react-router-dom";
 import { BrandMark } from "@/components/BrandMark";
+import { DialogOverlaySkeleton, ProjectsGridSkeleton } from "@/components/PageSkeletons";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Project, ProjectKind } from "@/domain/project";
-import { DatabaseDialog } from "@/features/studio/shell/DatabaseDialog";
 import { useMigrationsStore } from "@/store/migrations-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { NoticeDialog } from "@/components/notice-dialog";
@@ -22,6 +22,9 @@ import { ProjectCard } from "./ProjectCard";
 // Loaded on demand: it carries the stack logos.
 const NewProjectWizard = lazy(() =>
   import("./NewProjectWizard").then((module) => ({ default: module.NewProjectWizard })),
+);
+const DatabaseDialog = lazy(() =>
+  import("@/features/studio/shell/DatabaseDialog").then((module) => ({ default: module.DatabaseDialog })),
 );
 
 type Filter = "all" | "running" | ProjectKind;
@@ -127,21 +130,43 @@ export function ProjectsPage() {
   );
 
   return (
-    <div className="flex h-screen flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
-        <BrandMark className="size-7" />
-        <span className="font-semibold">Masih Awam Workspace</span>
-        <div className="ml-auto flex items-center gap-2">
-          <ThemeToggle />
-          <UserMenu />
+    <div className="flex h-dvh flex-col bg-background">
+      <header className="sticky top-0 z-30 h-14 shrink-0 border-b border-border bg-background/85 backdrop-blur-xl">
+        <div className="mx-auto flex h-full max-w-6xl items-center gap-3 px-4 sm:px-6 lg:px-8">
+          <BrandMark className="size-7 shrink-0 text-foreground" />
+          <span className="min-w-0 truncate font-medium tracking-[-0.02em]">Masih Awam Workspace</span>
+          <div className="ml-auto flex items-center gap-2">
+            <ThemeToggle />
+            <UserMenu />
+          </div>
         </div>
       </header>
 
       <main className="flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-5xl px-4 py-8">
-          <div className="mb-6 flex flex-wrap items-center gap-3">
-            <h1 className="mr-auto text-xl font-semibold sm:text-2xl">Projects</h1>
-            <Button onClick={() => setWizardOpen(true)}>
+        <div className="mx-auto min-h-full w-full max-w-6xl border-x border-border/60 px-4 py-6 sm:px-6 lg:px-8">
+          <div className="relative mb-6 flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-2xl border border-border bg-[#040807] px-6 py-7 text-white">
+            <img
+              src="/assets/projects-workspace-banner.jpg"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 size-full object-cover opacity-85"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#020202]/95 via-[#020202]/75 to-[#020202]/30"
+            />
+            <div className="relative z-10">
+              <h1 className="text-2xl font-medium tracking-[-0.03em] text-white sm:text-3xl">Projects</h1>
+              {status === "ready" && (
+                <p className="mt-1 font-mono text-xs text-[#A6B4AE] tabular-nums">
+                  {projects.length} total · {runningCount} running
+                </p>
+              )}
+            </div>
+            <Button
+              onClick={() => setWizardOpen(true)}
+              className="relative z-10 rounded-full bg-[#DDFCC5] px-5 font-medium text-[#020202] hover:bg-[#EAFFD8] dark:bg-[#DDFCC5] dark:text-[#020202]"
+            >
               <Plus className="size-4" /> New Project
             </Button>
           </div>
@@ -161,7 +186,7 @@ export function ProjectsPage() {
               <TabsList className="h-auto flex-wrap justify-start gap-1 p-1 group-data-[orientation=horizontal]/tabs:h-auto">
                 <TabsTrigger value="all" className="h-7 min-w-fit">All</TabsTrigger>
                 <TabsTrigger value="running" className="h-7 min-w-fit gap-1.5">
-                  {runningCount > 0 && <span className="size-1.5 rounded-full bg-emerald-500" />}
+                  {runningCount > 0 && <span className="size-1.5 rounded-full bg-success" />}
                   Running{runningCount > 0 ? ` (${runningCount})` : ""}
                 </TabsTrigger>
                 <TabsTrigger value="frontend" className="h-7 min-w-fit">Frontend</TabsTrigger>
@@ -173,18 +198,16 @@ export function ProjectsPage() {
           </div>
 
           {status === "unknown" || status === "loading" ? (
-            <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> Loading projects...
-            </div>
+            <ProjectsGridSkeleton />
           ) : status === "error" ? (
-            <div role="alert" className="flex flex-col items-center gap-3 py-16 text-center">
+            <div role="alert" className="flex flex-col items-center gap-3 rounded-2xl border border-destructive/30 bg-destructive/5 py-16 text-center">
               <p className="text-sm text-destructive">{error ?? "Failed to load projects."}</p>
               <Button variant="outline" size="sm" onClick={() => void load(true)}>
                 Retry
               </Button>
             </div>
           ) : visible.length === 0 ? (
-            <p className="py-16 text-center text-sm text-muted-foreground">
+            <p className="workspace-dot-grid rounded-2xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">
               {projects.length === 0
                 ? "No projects yet. Create your first one."
                 : filter === "running"
@@ -214,9 +237,8 @@ export function ProjectsPage() {
       </main>
 
       {wizardOpen && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<DialogOverlaySkeleton />}>
           <NewProjectWizard
-            databaseProjects={projects.filter((p) => p.kind === "database")}
             onClose={() => setWizardOpen(false)}
             onCreate={async (input, password) => {
               const result = await createProject(input);
@@ -266,23 +288,25 @@ export function ProjectsPage() {
         />
       )}
       {configuringDb && (
-        <DatabaseDialog
-          projectId={configuringDb.id}
-          initial={configuringDb.database}
-          onClose={() => setConfiguringDb(null)}
-          onSave={async (database) => {
-            const targetId = configuringDb.id;
-            setDatabase(targetId, database);
-            await saveProject(targetId);
-            setOpenErrors((prev) => {
-              if (!(targetId in prev)) return prev;
-              const next = { ...prev };
-              delete next[targetId];
-              return next;
-            });
-            setConfiguringDb(null);
-          }}
-        />
+        <Suspense fallback={<DialogOverlaySkeleton />}>
+          <DatabaseDialog
+            projectId={configuringDb.id}
+            initial={configuringDb.database}
+            onClose={() => setConfiguringDb(null)}
+            onSave={async (database) => {
+              const targetId = configuringDb.id;
+              setDatabase(targetId, database);
+              await saveProject(targetId);
+              setOpenErrors((prev) => {
+                if (!(targetId in prev)) return prev;
+                const next = { ...prev };
+                delete next[targetId];
+                return next;
+              });
+              setConfiguringDb(null);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

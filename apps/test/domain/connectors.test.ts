@@ -51,7 +51,7 @@ describe("parseConnectors", () => {
 describe("connectorFailureMessage", () => {
   it("explains each status", () => {
     expect(connectorFailureMessage(401)).toMatch(/Sign in/);
-    expect(connectorFailureMessage(503)).toMatch(/sandbox is not running/);
+    expect(connectorFailureMessage(503)).toMatch(/sandbox is unavailable/);
     expect(connectorFailureMessage(404)).toMatch(/does not exist/);
     expect(connectorFailureMessage(0)).toMatch(/backend/);
   });

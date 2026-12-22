@@ -4,16 +4,16 @@
 
 ```mermaid
 flowchart LR
-  Browser["Browser"] <--> App["app (:8787) · Go + Fiber + SPA"]
-  App <-- "X-Sandbox-Token (private network)" --> Sandbox["sandbox (:9000) · sandboxd"]
-  Sandbox --> Connectors["DB Connectors (Postgres / MySQL / MariaDB / SQLite)"]
-  Sandbox --> Runtimes["Generated Runtimes (HTML / Vite / Express / NestJS)"]
+  Browser["Browser"] <--> App["mawam CLI (:8787) · Go + Fiber + Embedded SPA"]
+  App --> Sandbox["In-Process Sandbox · sandboxd"]
+  Sandbox -->|"Multicall _connector"| Connectors["DB Connectors (Postgres / MySQL / MariaDB / SQLite)"]
+  Sandbox -->|"bwrap / Landlock / sandbox-exec + rlimit"| Runtimes["Generated Runtimes (HTML / Vite / Express / NestJS)"]
   App --> AppDB[("App SQLite (WAL) / Postgres")]
   Connectors --> ProjectDB[("Project Databases")]
 ```
 
-- **One Origin (`:8787`)**: Go serves both `apps/dist` (SPA) and `/api/*`, `/oidc/*`, `/api/runtime/*`.
-- **Zero Direct DB Access from `app`**: All project DB queries, migrations, codegen builds, tests, and live runtimes execute inside `sandbox`.
+- **One Origin (`:8787`)**: Go serves both the embedded SPA (`apps/dist` / `WEB_DIR`) and `/api/*`, `/oidc/*`, `/api/runtime/*`.
+- **Unprivileged OS Isolation**: Project builds, tests, and preview runtimes run directly under Bubblewrap namespaces (`bwrap`), Linux Landlock LSM (`go-landlock`), or macOS Seatbelt (`sandbox-exec`) with strict `prlimit`/`setrlimit` caps.
 
 ## Authentication & Session Flow
 
@@ -42,4 +42,4 @@ sequenceDiagram
 | `/api/runtime/*` | `SAMEORIGIN` | Unrestricted `https:`, `'unsafe-inline'`, `'unsafe-eval'`, custom fonts/CSS | Live app previews |
 | `/api/runtime/_preview-shell` | `SAMEORIGIN` | `sandbox allow-scripts allow-forms`, `connect-src 'none'` (opaque origin) | Isolated `srcdoc` host for Studio preview |
 
-- **Encrypted DB Credentials**: Project DB passwords are encrypted at rest (`AES-256-GCM`) inside `sandbox` and never returned to the browser.
+- **Encrypted DB Credentials**: Project DB passwords are encrypted at rest (`AES-256-GCM`) inside the XDG sandbox state directory and never returned to the browser.

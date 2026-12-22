@@ -74,7 +74,7 @@ export function validateDefaultValue(
   length = 0,
   noun: ValueNoun = "default value",
 ): string | null {
-  if (value === "") return null;
+  if (!value) return null;
   const label = dataTypeLabel(dataType, undefined, []);
   switch (defaultKind(dataType)) {
     case "none":

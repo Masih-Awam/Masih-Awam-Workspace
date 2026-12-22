@@ -5,7 +5,10 @@ package httpapi
 import (
 	"embed"
 	"html/template"
+	"io/fs"
 	"log/slog"
+	"mime"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -18,9 +21,10 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
 //go:embed templates/*.html
@@ -34,8 +38,12 @@ const (
 // Options configures the HTTP layer.
 type Options struct {
 	SecureCookies bool
-	// WebDir is the built SPA (apps/dist). Empty, or without an index.html, serves the API only.
+	// WebDir is the built SPA (apps/dist) on disk. When empty, WebFS is checked; if neither has index.html, serves API only.
 	WebDir string
+	// WebFS is an optional embedded filesystem containing the built SPA (index.html, assets/...).
+	WebFS fs.FS
+	// FrameAncestors optionally overrides the SPA CSP frame-ancestors directive (omits X-Frame-Options: DENY on SPA routes).
+	FrameAncestors string
 	// Requests per minute per client IP. Zero picks the default.
 	LoginLimit  int
 	TokenLimit  int
@@ -48,25 +56,14 @@ type Options struct {
 	Sandbox Sandbox
 	// Projects holds the persisted workspace projects. Nil is treated as "not configured".
 	Projects ProjectStore
+	// Events broadcasts project changes to SSE subscribers. Nil creates an in-memory bus.
+	Events *studio.EventBus
 	// Migrations holds the persisted per-project migration journals. Nil is treated as "not configured".
 	Migrations MigrationStore
 	// QueryHistory holds the persisted per-project SQL console history. Nil is treated as "not configured".
 	QueryHistory QueryHistoryStore
-	// Candidates durably retains generated models that are not part of a saved project. Nil means not configured.
-	Candidates CandidateStore
-	// Documents keeps the research and plan documents the assistant wrote for each person, on this machine. Nil means not
-	// configured.
-	Documents DocumentStore
-	// TraceEvents durably retains the Workspace-side stages of an assistant operation. Nil means not configured.
-	TraceEvents TraceEventStore
 	// ProjectsDir is the directory on disk where per-project files and published artifacts live.
 	ProjectsDir string
-	// Nexus is the Masih Awam assistant (Nexus chat over OIDC). Nil leaves the assistant off.
-	Nexus *nexus.Client
-	// NexusLinks stores each user's link to Nexus. Needed with Nexus.
-	NexusLinks NexusLinkStore
-	// NexusSecret is used to seal stored OAuth tokens at rest (auto-generated locally if no secret is configured).
-	NexusSecret string
 	// AdminBootstrapFile is deleted on the first successful sign-in so generated bootstrap
 	// credentials remain single-use.
 	AdminBootstrapFile string
@@ -78,17 +75,16 @@ type server struct {
 	tpl *template.Template
 	// origin is scheme://host of the issuer, which is what a browser sends as Origin.
 	origin string
-	// ai is the Masih Awam assistant, or nil when it is not configured.
-	ai *assistant
 	// publishLocks serializes concurrent 1-Click Publish / migration runs per project.
 	publishMu    sync.Mutex
 	publishLocks map[string]*sync.Mutex
 	// uploadLocks serializes the pieces of one chunked asset upload (see assets_uploads.go), keyed by upload id.
 	uploadLocks sync.Map
-	// revisionMu serializes a project save with the staging of a candidate against that project, so a candidate is
-	// bound to the revision it was checked against and a save cannot slip between the check and the write.
+	// revisionMu serializes a project save with lockProjectRevision.
 	revisionMu    sync.Mutex
 	revisionLocks map[string]*sync.Mutex
+	events        *studio.EventBus
+	mcpHTTP       http.Handler
 }
 
 func (s *server) lockProjectRevision(projectID string) func() {
@@ -141,17 +137,31 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	if opt.Sandbox == nil {
 		opt.Sandbox = sandbox.New("", "", "")
 	}
-	s := &server{svc: svc, opt: opt, tpl: template.Must(template.ParseFS(templateFS, "templates/*.html"))}
+	events := opt.Events
+	if events == nil {
+		events = studio.NewEventBus()
+	}
+	s := &server{
+		svc:    svc,
+		opt:    opt,
+		tpl:    template.Must(template.ParseFS(templateFS, "templates/*.html")),
+		events: events,
+	}
+	if opt.Projects != nil {
+		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
+			Projects:            opt.Projects,
+			Events:              events,
+			ProjectsDir:         opt.ProjectsDir,
+			Version:             buildinfo.Revision,
+			Screenshot:          s.captureProjectScreenshot,
+			ReferenceScreenshot: s.captureReferenceScreenshot,
+			ReferenceInspect:    s.inspectReferenceURL,
+			Publish:             s.runMCPPublish,
+			AuditDependencies:   s.auditProjectDependencies,
+		})
+	}
 	if u, err := url.Parse(svc.Issuer()); err == nil {
 		s.origin = u.Scheme + "://" + u.Host
-	}
-	if opt.Nexus != nil && opt.NexusLinks != nil {
-		ai, err := newAssistant(opt.Nexus, opt.NexusLinks, opt.NexusSecret)
-		if err != nil {
-			slog.Error("the Masih Awam assistant is off", "err", err)
-		} else {
-			s.ai = ai
-		}
 	}
 
 	app := fiber.New(fiber.Config{
@@ -175,7 +185,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 
 	app.Use(traceContext())
 	app.Use(panicRecover())
-	app.Use(securityHeaders(opt.SecureCookies))
+	app.Use(securityHeaders(opt.SecureCookies, opt.FrameAncestors))
 	app.Use(limitBody(defaultBodyLimit))
 
 	byIP := func(max int) fiber.Handler {
@@ -197,6 +207,14 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Get("/openapi.json", s.openapiSpec)
 	app.Get("/docs", s.scalarDocs)
 	app.Get("/.well-known/openid-configuration", s.discovery)
+	app.Get("/.well-known/oauth-protected-resource", s.oauthProtectedResource)
+	app.Get("/.well-known/oauth-protected-resource/mcp", s.oauthProtectedResource)
+	app.Get("/.well-known/oauth-authorization-server", s.oauthAuthorizationServer)
+	dcrLimit := opt.LoginLimit
+	if dcrLimit > 0 && dcrLimit < 30 {
+		dcrLimit = 30
+	}
+	app.Post("/oauth/register", byIP(dcrLimit), s.oauthRegisterClient)
 	app.Get("/oidc/jwks", s.jwks)
 	app.Get("/oidc/authorize", s.authorize)
 	app.Get("/oidc/logout", s.logout)
@@ -206,6 +224,10 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Post("/oidc/login", loginLimit, s.loginSubmit)
 	v1 := app.Group("/api/v1")
 	// The origin check runs first so a forged cross-site request cannot burn the victim's attempt counter.
+	v1.Get("/auth/status", s.apiAuthStatus)
+	v1.Post("/auth/check-email", s.sameOriginJSON, loginLimit, s.apiCheckEmail)
+	v1.Post("/auth/setup", s.sameOriginJSON, loginLimit, s.apiSetup)
+	v1.Post("/auth/change-password", s.sameOriginJSON, loginLimit, s.apiChangePassword)
 	v1.Post("/login", s.sameOriginJSON, loginLimit, s.apiLogin)
 	v1.Post("/logout", s.sameOriginJSON, s.apiLogout)
 	v1.Get("/me", s.apiMe)
@@ -222,6 +244,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/projects", s.listProjects)
 	v1.Post("/projects", s.sameOriginJSON, projectLimit, s.createProject)
 	v1.Get("/projects/:project", s.getProject)
+	v1.Get("/projects/:project/events", s.projectEvents)
 	v1.Put("/projects/:project", s.sameOriginJSON, projectLimit, s.saveProject)
 	v1.Delete("/projects/:project", s.sameOriginJSON, projectLimit, s.deleteProject)
 	v1.Post("/projects/:project/assets", s.sameOriginMultipart, projectLimit, s.uploadProjectAsset)
@@ -233,6 +256,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/projects/:project/assets/:file", s.getProjectAsset)
 	v1.Delete("/projects/:project/assets/:file", s.sameOriginMultipart, projectLimit, s.deleteProjectAsset)
 	v1.Get("/projects/:project/migrations", s.listMigrations)
+	v1.Get("/projects/:project/dependencies", s.getProjectDependencies)
+	v1.Put("/projects/:project/dependencies/overrides", s.sameOriginJSON, projectLimit, s.updateProjectDependencyOverrides)
 	v1.Post("/projects/:project/publish", s.sameOriginJSON, projectLimit, s.publishProject)
 	v1.Post("/projects/:project/codegen", s.sameOriginJSON, projectLimit, s.runCodegen)
 	v1.Get("/projects/:project/codegen/latest", s.getLatestCodegen)
@@ -252,46 +277,27 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/projects/:project/query", s.sameOriginJSON, byIP(opt.DataLimit), s.executeQuery)
 	v1.Get("/projects/:project/query/history", s.listQueryHistory)
 	v1.Delete("/projects/:project/query/history", s.sameOriginJSON, s.clearQueryHistory)
-	v1.Put("/projects/:project/assistant-candidate", s.sameOriginJSON, s.putCandidate)
-	v1.Get("/projects/:project/assistant-candidate", s.getCandidate)
-	v1.Get("/projects/:project/revision", s.projectRevisionHandler)
-	v1.Get("/documents", s.listDocuments)
-	v1.Put("/documents", s.sameOriginJSON, s.putDocument)
-	v1.Get("/documents/:id", s.getDocument)
-	v1.Delete("/documents/:id", s.sameOriginJSON, s.deleteDocument)
-	v1.Delete("/projects/:project/assistant-candidate/:id", s.sameOriginJSON, s.deleteCandidate)
-	// The Masih Awam assistant: each user links their own Masih Awam account; chat goes through this server.
-	v1.Post("/ai/trace-events", s.sameOriginJSON, s.postTraceEvents)
-	v1.Get("/ai/trace-events/:trace", s.getTraceEvents)
-	v1.Get("/ai/status", s.aiStatus)
-	v1.Get("/ai/design-systems/:id/image", s.designSystemImage)
-	v1.Get("/ai/connect", s.aiConnect)
-	v1.Post("/ai/connect/device", s.sameOriginJSON, byIP(opt.DataLimit), s.aiDeviceStart)
-	v1.Post("/ai/connect/device/poll", s.sameOriginJSON, byIP(opt.DataLimit), s.aiDevicePoll)
-	v1.Get("/ai/callback", s.aiCallback)
-	v1.Post("/ai/disconnect", s.sameOriginJSON, s.aiDisconnect)
-	v1.Get("/ai/conversations", s.aiConversations)
-	v1.Get("/ai/conversations/:id", s.aiConversation)
-	v1.Get("/ai/conversations/:id/stream", s.aiConversationStream)
-	v1.Post("/ai/conversations/:id/stop", s.sameOriginJSON, s.aiConversationStop)
-	v1.Post("/ai/conversations/:id/verification", s.sameOriginJSON, s.aiSubmitVerification)
-	v1.Delete("/ai/conversations/:id", s.sameOriginJSON, s.aiConversation)
-	v1.Get("/ai/conversations/:id/spec", s.aiSpec)
-	v1.Put("/ai/conversations/:id/spec", s.sameOriginJSON, s.aiSpec)
-	v1.Post("/ai/conversations/:id/spec/approve", s.sameOriginJSON, s.aiSpec)
-	v1.Get("/ai/traces/:traceId", s.aiTrace)
-	v1.Post("/ai/messages", s.sameOriginJSON, byIP(opt.DataLimit), s.aiMessage)
+	v1.Get("/skills", s.listSkills)
+	v1.Get("/skills/bundle.tar.gz", s.downloadSkillsBundle)
+	v1.Get("/skills/*", s.getSkillFile)
 	app.Post("/oidc/token", byIP(opt.TokenLimit), s.token)
 	app.Get("/oidc/userinfo", s.userinfo)
 	app.Post("/oidc/userinfo", s.userinfo)
+	app.Post("/mcp", s.mcpHandler)
+	app.Get("/mcp", s.mcpHandler)
+	app.Delete("/mcp", s.mcpHandler)
 
 	// Last, so the API above always wins over a file or a client-side route of the same name.
-	mountSPA(app, opt.WebDir)
+	mountSPA(app, opt.WebDir, opt.WebFS)
+	app.Hooks().OnShutdown(func() error {
+		events.Close()
+		return nil
+	})
 	return app
 }
 
 // apiPrefixes never fall back to the SPA: a wrong API path must be a JSON 404, not an HTML page.
-var apiPrefixes = []string{"/oidc", "/api", "/.well-known", "/healthz", "/openapi.json", "/docs"}
+var apiPrefixes = []string{"/oidc", "/oauth", "/api", "/.well-known", "/healthz", "/openapi.json", "/docs", "/mcp"}
 
 func isAPIPath(p string) bool {
 	p = strings.ToLower(p)
@@ -303,11 +309,14 @@ func isAPIPath(p string) bool {
 	return false
 }
 
-// mountSPA serves the built React app: real files as-is, and every other extension-less GET as index.html so
-// client-side routes (/projects/123) survive a reload. A missing file (/assets/gone.js) stays a 404 rather than
-// becoming an HTML page that the browser would choke on.
-func mountSPA(app *fiber.App, dir string) {
+// mountSPA serves the built React app from disk (WebDir) or an embedded filesystem (WebFS): real files as-is,
+// and every other extension-less GET as index.html so client-side routes (/projects/123) survive a reload.
+// A missing file (/assets/gone.js) stays a 404 rather than becoming an HTML page that the browser would choke on.
+func mountSPA(app *fiber.App, dir string, embedded fs.FS) {
 	if dir == "" {
+		if embedded != nil {
+			mountSPAFS(app, embedded)
+		}
 		return
 	}
 	root, err := filepath.Abs(dir)
@@ -323,8 +332,7 @@ func mountSPA(app *fiber.App, dir string) {
 
 	app.Static("/", root, fiber.Static{
 		Index: "index.html",
-		// No Compress: fasthttp would cache compressed copies next to the files, which fails (and answers 404 to every
-		// browser) on the container's read-only filesystem. Compression is left to the reverse proxy.
+		// No Compress: fasthttp caches compressed copies beside files; compression is left to the reverse proxy.
 		// Vite fingerprints everything under /assets, so it can be cached forever; the entry page must always be re-checked.
 		ModifyResponse: func(c *fiber.Ctx) error {
 			if strings.HasPrefix(c.Path(), "/assets/") {
@@ -342,6 +350,55 @@ func mountSPA(app *fiber.App, dir string) {
 		}
 		c.Set("Cache-Control", "no-cache")
 		return c.SendFile(index, false)
+	})
+}
+
+func mountSPAFS(app *fiber.App, webFS fs.FS) {
+	if f, err := webFS.Open("index.html"); err != nil {
+		slog.Warn("embedded web UI has no index.html; serving the API only")
+		return
+	} else {
+		_ = f.Close()
+	}
+
+	app.Use(func(c *fiber.Ctx) error {
+		if c.Method() != fiber.MethodGet && c.Method() != fiber.MethodHead {
+			return c.Next()
+		}
+		p := c.Path()
+		if isAPIPath(p) {
+			return c.Next()
+		}
+		rel := strings.TrimPrefix(path.Clean("/"+p), "/")
+		if rel == "" {
+			rel = "index.html"
+		}
+		if info, err := fs.Stat(webFS, rel); err == nil && !info.IsDir() {
+			data, readErr := fs.ReadFile(webFS, rel)
+			if readErr == nil {
+				ct := mime.TypeByExtension(path.Ext(rel))
+				if ct == "" {
+					ct = "application/octet-stream"
+				}
+				c.Set("Content-Type", ct)
+				if strings.HasPrefix(p, "/assets/") {
+					c.Set("Cache-Control", "public, max-age=31536000, immutable")
+				} else {
+					c.Set("Cache-Control", "no-cache")
+				}
+				return c.Status(fiber.StatusOK).Send(data)
+			}
+		}
+		if path.Ext(p) != "" {
+			return c.Next()
+		}
+		indexData, err := fs.ReadFile(webFS, "index.html")
+		if err != nil {
+			return c.Next()
+		}
+		c.Set("Content-Type", "text/html; charset=utf-8")
+		c.Set("Cache-Control", "no-cache")
+		return c.Status(fiber.StatusOK).Send(indexData)
 	})
 }
 
@@ -388,7 +445,11 @@ func runtimeIsolationMiddleware(c *fiber.Ctx) error {
 	return c.Next()
 }
 
-func securityHeaders(secure bool) fiber.Handler {
+func securityHeaders(secure bool, frameAncestors string) fiber.Handler {
+	customSpaCSP := ""
+	if fa := strings.TrimSpace(frameAncestors); fa != "" && !strings.ContainsAny(fa, ";\r\n") {
+		customSpaCSP = strings.Replace(spaCSP, "frame-ancestors 'none'", "frame-ancestors "+fa, 1)
+	}
 	return func(c *fiber.Ctx) error {
 		c.Set("X-Content-Type-Options", "nosniff")
 		c.Set("Referrer-Policy", "no-referrer")
@@ -410,6 +471,8 @@ func securityHeaders(secure bool) fiber.Handler {
 			c.Set("Content-Security-Policy", idpCSP)
 			c.Set("Cache-Control", "no-store")
 			c.Set("Pragma", "no-cache")
+		} else if customSpaCSP != "" {
+			c.Set("Content-Security-Policy", customSpaCSP)
 		} else {
 			c.Set("X-Frame-Options", "DENY")
 			c.Set("Content-Security-Policy", spaCSP)

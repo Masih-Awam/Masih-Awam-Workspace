@@ -9,9 +9,6 @@ import (
 // so application-level Authorization headers can pass through undisturbed.
 const SandboxTokenHeader = "X-Sandbox-Token"
 
-// RunnerTokenHeader carries the internal runner worker secret on delegated runtime proxy requests.
-const RunnerTokenHeader = "X-Runner-Token"
-
 var hopByHopHeaders = []string{
 	"Connection",
 	"Keep-Alive",
@@ -25,7 +22,6 @@ var hopByHopHeaders = []string{
 
 var internalProxyHeaders = []string{
 	SandboxTokenHeader,
-	RunnerTokenHeader,
 	"Forwarded",
 	"X-Forwarded-For",
 	"X-Forwarded-Host",

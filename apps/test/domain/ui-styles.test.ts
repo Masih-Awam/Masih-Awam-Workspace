@@ -42,6 +42,12 @@ describe("Screen and Block styles", () => {
     });
     expect(styleForViewport({ layout: { desktop: "row" } }, "desktop")).toMatchObject({ display: "flex", flexDirection: "row" });
     expect(styleForViewport({ layout: { mobile: "grid" }, columns: { mobile: "2" } }, "mobile")).toMatchObject({ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))" });
+    expect(styleForViewport({ height: { desktop: "400px" }, minWidth: { desktop: "120px" }, minHeight: { desktop: "80px" }, overflow: { desktop: "hidden" } }, "desktop")).toMatchObject({
+      height: "400px",
+      minWidth: "120px",
+      minHeight: "80px",
+      overflow: "hidden",
+    });
   });
 
   it("declares supported style controls in the widget registry", () => {

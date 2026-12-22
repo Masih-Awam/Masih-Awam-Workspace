@@ -63,12 +63,14 @@ export function SearchableSelect({
           aria-label={label}
           disabled={disabled}
           className={cn(
-            "flex min-h-8 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-1 text-left text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30",
+            "flex h-8 w-full min-w-0 max-w-full items-center justify-between gap-2 overflow-hidden rounded-md border border-input bg-secondary/60 px-2.5 text-left text-xs shadow-xs transition-colors outline-none hover:border-ring/50 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50",
             className,
           )}
         >
-          <span className={cn("min-w-0 break-words", !selected && "text-muted-foreground")}>{selected?.label ?? placeholder}</span>
-          <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+          <span title={selected?.label ?? placeholder} className={cn("block min-w-0 flex-1 truncate", !selected && "text-muted-foreground")}>
+            {selected?.label ?? placeholder}
+          </span>
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -81,7 +83,7 @@ export function SearchableSelect({
             autoFocus
             aria-label={`Search ${label}`}
             placeholder="Search"
-            className="mb-1 h-8"
+            className="mb-1 h-8 text-xs"
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -101,11 +103,11 @@ export function SearchableSelect({
             }}
           />
           <div ref={list} role="listbox" aria-label={label} className="max-h-64 overflow-y-auto">
-            {shown.length === 0 && <p className="px-2 py-3 text-center text-sm text-muted-foreground">No matches.</p>}
+            {shown.length === 0 && <p className="px-2 py-3 text-center text-xs text-muted-foreground">No matches.</p>}
             {shown.map((option, index) => (
               <div key={option.value}>
                 {option.group && option.group !== shown[index - 1]?.group && (
-                  <p className="px-2 pt-2 pb-1 text-xs text-muted-foreground">{option.group}</p>
+                  <p className="px-2 pt-2 pb-1 text-[11px] font-medium text-muted-foreground">{option.group}</p>
                 )}
                 <button
                   type="button"
@@ -117,13 +119,13 @@ export function SearchableSelect({
                   onClick={() => !option.disabled && choose(option)}
                   onMouseMove={() => setActive(index)}
                   className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none",
+                    "flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs outline-none",
                     index === active && "bg-accent text-accent-foreground",
                     option.disabled && "cursor-not-allowed opacity-50",
                   )}
                 >
                   <span className="min-w-0 break-words">{option.label}</span>
-                  {option.value === value && <Check className="size-4 shrink-0" />}
+                  {option.value === value && <Check className="size-3.5 shrink-0 text-ring" />}
                 </button>
               </div>
             ))}

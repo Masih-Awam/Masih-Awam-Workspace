@@ -1,12 +1,21 @@
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
+import {
+  EditorCanvasSkeleton,
+  LoginPageSkeleton,
+  PageShellSkeleton,
+  StudioShellSkeleton,
+} from "@/components/PageSkeletons";
 import { ThemeProvider } from "@/components/theme-provider";
-import { LoginPage } from "@/features/auth/LoginPage";
 import { RequireAuth } from "@/features/auth/RequireAuth";
 
 const Agentation = lazy(() =>
   import("agentation").then((module) => ({ default: module.Agentation })),
+);
+
+const LoginPage = lazy(() =>
+  import("@/features/auth/LoginPage").then((module) => ({ default: module.LoginPage })),
 );
 
 const ProjectsPage = lazy(() =>
@@ -17,13 +26,19 @@ const StudioPage = lazy(() =>
   import("@/features/studio/StudioPage").then((module) => ({ default: module.StudioPage })),
 );
 
-const LibraryPage = lazy(() =>
-  import("@/features/documents/LibraryPage").then((module) => ({ default: module.LibraryPage })),
-);
-
 const StandalonePreviewPage = lazy(() =>
   import("@/features/studio/editors/ui/StandalonePreviewPage").then((module) => ({ default: module.StandalonePreviewPage })),
 );
+
+function ConditionalAgentation() {
+  const { pathname } = useLocation();
+  if (/^\/projects\/[^/]+\/preview/.test(pathname)) return null;
+  return (
+    <Suspense fallback={null}>
+      <Agentation />
+    </Suspense>
+  );
+}
 
 export function App() {
   return (
@@ -31,28 +46,27 @@ export function App() {
       <AppErrorBoundary>
         <BrowserRouter>
           <Routes>
-            <Route path="/login" element={<LoginPage />} />
+            <Route
+              path="/login"
+              element={
+                <Suspense fallback={<LoginPageSkeleton />}>
+                  <LoginPage />
+                </Suspense>
+              }
+            />
             <Route element={<RequireAuth />}>
               <Route
                 path="/projects"
                 element={
-                  <Suspense fallback={null}>
+                  <Suspense fallback={<PageShellSkeleton />}>
                     <ProjectsPage />
-                  </Suspense>
-                }
-              />
-              <Route
-                path="/library"
-                element={
-                  <Suspense fallback={null}>
-                    <LibraryPage />
                   </Suspense>
                 }
               />
               <Route
                 path="/projects/:projectId"
                 element={
-                  <Suspense fallback={null}>
+                  <Suspense fallback={<StudioShellSkeleton />}>
                     <StudioPage />
                   </Suspense>
                 }
@@ -60,7 +74,7 @@ export function App() {
               <Route
                 path="/projects/:projectId/preview"
                 element={
-                  <Suspense fallback={null}>
+                  <Suspense fallback={<EditorCanvasSkeleton label="Loading preview..." />}>
                     <StandalonePreviewPage />
                   </Suspense>
                 }
@@ -68,11 +82,9 @@ export function App() {
             </Route>
             <Route path="*" element={<Navigate to="/projects" replace />} />
           </Routes>
+          <ConditionalAgentation />
         </BrowserRouter>
       </AppErrorBoundary>
-      <Suspense fallback={null}>
-        <Agentation />
-      </Suspense>
     </ThemeProvider>
   );
 }

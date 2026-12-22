@@ -1,4 +1,4 @@
-package sandbox
+package sandbox_test
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
@@ -49,14 +50,14 @@ func realSandbox(t *testing.T, version string) (*httptest.Server, string) {
 
 func TestClientAgainstARealSandbox(t *testing.T) {
 	srv, _ := realSandbox(t, "1.0.0")
-	c := New(srv.URL+"/", "", token)
+	c := sandbox.New(srv.URL+"/", "", token)
 	ctx := context.Background()
 
 	items, err := c.List(ctx)
 	if err != nil || len(items) != 1 || items[0].Installed != "" {
 		t.Fatalf("%+v %v", items, err)
 	}
-	if _, err := c.Test(ctx, projectdb.Request{Engine: "postgres"}); !errors.Is(err, ErrNotInstalled) {
+	if _, err := c.Test(ctx, projectdb.Request{Engine: "postgres"}); !errors.Is(err, sandbox.ErrNotInstalled) {
 		t.Fatalf("before install: %v", err)
 	}
 	if item, err := c.Install(ctx, "postgres"); err != nil || item.Installed != "1.0.0" {
@@ -67,7 +68,7 @@ func TestClientAgainstARealSandbox(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	// A project's connection is saved once and then used by every data call.
-	if _, err := c.Data(ctx, "p1", projectdb.DataRequest{Action: projectdb.ActionTable}); !errors.Is(err, ErrNoConnection) {
+	if _, err := c.Data(ctx, "p1", projectdb.DataRequest{Action: projectdb.ActionTable}); !errors.Is(err, sandbox.ErrNoConnection) {
 		t.Fatalf("before a connection is saved: %v", err)
 	}
 	saved, err := c.SaveConnection(ctx, "p1", projectdb.SaveConnection{Request: projectdb.Request{Engine: "postgres", Host: "db", Port: 5432, Database: "d", Username: "u", Password: "secret"}, Schema: "public"})
@@ -84,13 +85,13 @@ func TestClientAgainstARealSandbox(t *testing.T) {
 	if err := c.DeleteConnection(ctx, "p1"); err != nil {
 		t.Fatalf("%v", err)
 	}
-	if _, err := c.Connection(ctx, "p1"); !errors.Is(err, ErrNoConnection) {
+	if _, err := c.Connection(ctx, "p1"); !errors.Is(err, sandbox.ErrNoConnection) {
 		t.Fatalf("after delete: %v", err)
 	}
-	if _, err := c.Install(ctx, "mysql"); !errors.Is(err, ErrUnknownEngine) {
+	if _, err := c.Install(ctx, "mysql"); !errors.Is(err, sandbox.ErrUnknownEngine) {
 		t.Fatalf("unknown engine: %v", err)
 	}
-	if _, err := c.Skip(ctx, "postgres"); !errors.Is(err, ErrNothingToSkip) {
+	if _, err := c.Skip(ctx, "postgres"); !errors.Is(err, sandbox.ErrNothingToSkip) {
 		t.Fatalf("nothing to skip: %v", err)
 	}
 }
@@ -99,21 +100,21 @@ func TestClientErrors(t *testing.T) {
 	srv, _ := realSandbox(t, "1.0.0")
 	ctx := context.Background()
 
-	if _, err := New("", "", "").List(ctx); !errors.Is(err, ErrNotConfigured) {
+	if _, err := sandbox.New("", "", "").List(ctx); !errors.Is(err, sandbox.ErrNotConfigured) {
 		t.Errorf("no address: %v", err)
 	}
-	if _, err := New(srv.URL, "", "").List(ctx); !errors.Is(err, ErrNotConfigured) {
+	if _, err := sandbox.New(srv.URL, "", "").List(ctx); !errors.Is(err, sandbox.ErrNotConfigured) {
 		t.Errorf("no token: %v", err)
 	}
-	if _, err := New(srv.URL, "", "wrong-token-wrong-token-wrong-token").List(ctx); !errors.Is(err, ErrFailed) {
+	if _, err := sandbox.New(srv.URL, "", "wrong-token-wrong-token-wrong-token").List(ctx); !errors.Is(err, sandbox.ErrFailed) {
 		t.Errorf("a refused token must not look like success: %v", err)
 	}
 	dead := httptest.NewServer(http.NotFoundHandler())
 	dead.Close()
-	if _, err := New(dead.URL, "", token).List(ctx); !errors.Is(err, ErrUnavailable) {
+	if _, err := sandbox.New(dead.URL, "", token).List(ctx); !errors.Is(err, sandbox.ErrUnavailable) {
 		t.Errorf("a sandbox that is down: %v", err)
 	}
-	if _, err := New(srv.URL, filepath.Join(t.TempDir(), "missing"), "").List(ctx); !errors.Is(err, ErrUnavailable) {
+	if _, err := sandbox.New(srv.URL, filepath.Join(t.TempDir(), "missing"), "").List(ctx); !errors.Is(err, sandbox.ErrUnavailable) {
 		t.Errorf("a token file that does not exist yet: %v", err)
 	}
 }
@@ -121,8 +122,8 @@ func TestClientErrors(t *testing.T) {
 func TestTokenFileIsReadOnEveryCall(t *testing.T) {
 	srv, _ := realSandbox(t, "1.0.0")
 	file := filepath.Join(t.TempDir(), "token")
-	c := New(srv.URL, file, "")
-	if _, err := c.List(context.Background()); !errors.Is(err, ErrUnavailable) {
+	c := sandbox.New(srv.URL, file, "")
+	if _, err := c.List(context.Background()); !errors.Is(err, sandbox.ErrUnavailable) {
 		t.Fatalf("before the sandbox wrote the token: %v", err)
 	}
 	// The sandbox creates the file after the app started: the next call must pick it up, newline and all.
@@ -157,7 +158,7 @@ func TestProxyRuntimeSeparatesInternalTokenAndFiltersHeaders(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", token)
+	c := sandbox.New(srv.URL, "", token)
 	inHeaders := http.Header{
 		"Authorization":   {"Bearer app-token"},
 		"Cookie":          {"mawam_session=ws-secret; app_cookie=val1; mawam_ai_tx=tx-secret"},
@@ -224,9 +225,9 @@ func TestClientSurfacesBadRequestDetailAndPreconditionFailed(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", token)
+	c := sandbox.New(srv.URL, "", token)
 	_, err := c.StartRuntime(context.Background(), "proj-bad", toolchain.RuntimeStartRequest{})
-	if !errors.Is(err, ErrBadRequest) {
+	if !errors.Is(err, sandbox.ErrBadRequest) {
 		t.Fatalf("expected ErrBadRequest, got %v", err)
 	}
 	if !strings.Contains(err.Error(), "runtime failed readiness check on port 9100") {
@@ -234,7 +235,7 @@ func TestClientSurfacesBadRequestDetailAndPreconditionFailed(t *testing.T) {
 	}
 
 	_, err = c.StartRuntime(context.Background(), "proj-missing", toolchain.RuntimeStartRequest{})
-	if !errors.Is(err, ErrToolchainNotInstalled) {
+	if !errors.Is(err, sandbox.ErrToolchainNotInstalled) {
 		t.Fatalf("expected ErrToolchainNotInstalled on 412, got %v", err)
 	}
 }

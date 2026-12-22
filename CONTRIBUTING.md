@@ -46,7 +46,7 @@ Before modifying or pushing Workspace code:
 - **Hard prohibitions**:
   - Never create, use, or push Workspace contributions to private remote repositories.
   - Never automatically change repository visibility or publish private material.
-  - Never commit or expose secrets, credentials, or private Nexus harness/orchestration/routing logic.
+  - Never commit or expose secrets or credentials.
 - **License & Attribution**:
   - Preserve [LICENSE](LICENSE) and [NOTICE](NOTICE) unchanged.
   - Local working copies are permitted. This public-remote gate is a Workspace contribution policy; AGPL-3.0-only obligations remain governed by [LICENSE](LICENSE) (including Sections 5, 6, and 13) without extra licensing restrictions.
@@ -64,8 +64,7 @@ Before modifying or pushing Workspace code:
 | **Tests & File Size** | Application-root `test/` directories (`apps/test/`), discoverable & typechecked; max **800 physical lines** per source/test file |
 | **Frontend / Backend** | `apps/`: shadcn/ui (`new-york`) + Tailwind v4 + lucide + Zustand, English UI, single origin (`:8787`); `backend/`: Go + Fiber + GORM, SQLite WAL, `HttpOnly` session cookie + `sameOriginJSON`, sandbox connectors |
 | **Infrastructure / Security** | RFC 9457 (`application/problem+json`), W3C Trace Context (`traceparent`), ISO 8601 UTC logs, OWASP security headers, OpenAPI 3.1.0 + Scalar `/docs` |
-| **Assets & UI** | Molab-only asset generation, image-first approval before video, visual bans & strict UI scope discipline |
-| **AI Ownership Boundary** | Workspace remains a thin client; proprietary Nexus harness, prompts, routing, orchestration, credentials, and private code stay out of this public repo |
+| **Assets & UI** | Clean visual assets, visual bans & strict UI scope discipline |
 | **Pre-Push Quality Gates** | All `apps/`, `web/` (when modified), and `backend/` quality gates in [AGENTS.md](AGENTS.md) §3 and §6 |
 
 - **No unrelated refactors**: Keep changes strictly within the linked issue's scope.
@@ -228,7 +227,7 @@ flowchart TD
 - **Owner-authorized merge policy**: Owner-authored PRs do not require a second GitHub account for formal self-approval (using the narrow approval-only PR-only bypass after `REVIEWER — APPROVED` on the linked issue for the exact head SHA and passing CI/gates). External-contributor PRs still require formal GitHub PR approval in addition to `REVIEWER — APPROVED`.
 - Approval does not authorize bypassing non-bypassable branch protection or closing an unmerged issue; close the issue only after the approved PR is merged and required verification is complete.
 - Once `REVIEWER — APPROVED` is posted and the PR is merged, delete the merged head branch (`delete_branch_on_merge` + local `git branch -d <branch>` and `git fetch --prune`); never delete `main` or unmerged active branches.
-- Keep public comments safe for disclosure (no secrets, private Nexus details, or exploitable security details).
+- Keep public comments safe for disclosure (no secrets or exploitable security details).
 
 <details>
 <summary>Copy-paste REVIEWER comment template</summary>

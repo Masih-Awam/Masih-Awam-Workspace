@@ -30,15 +30,6 @@ func mustTestConns(t *testing.T) *Connections {
 	return c
 }
 
-func mustTestRunner(t *testing.T, url string) *RunnerClient {
-	t.Helper()
-	rc, err := NewRunnerClient(url, "rtok")
-	if err != nil {
-		t.Fatalf("NewRunnerClient: %v", err)
-	}
-	return rc
-}
-
 func mustTestToolchains(t *testing.T, dir string) *ToolchainStore {
 	t.Helper()
 	ts, err := NewToolchainStore(dir)
@@ -49,15 +40,11 @@ func mustTestToolchains(t *testing.T, dir string) *ToolchainStore {
 }
 
 func TestDaemonReadinessTruthfulStates(t *testing.T) {
-	t.Run("unhealthy runner fails readiness", func(t *testing.T) {
-		runnerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}))
-		defer runnerSrv.Close()
+	t.Run("strict OS sandbox requirement fails readiness when basic driver forced", func(t *testing.T) {
+		t.Setenv("WORKLOAD_REQUIRE_OS_SANDBOX", "true")
+		t.Setenv("SANDBOX_DRIVER", "basic")
 
 		d := New(Config{Token: "tok"}, mustTestStore(t), mustTestConns(t))
-		d.SetRunner(mustTestRunner(t, runnerSrv.URL))
-
 		req := httptest.NewRequest(http.MethodGet, "/v1/readiness", nil)
 		req.Header.Set("Authorization", "Bearer tok")
 		rec := httptest.NewRecorder()
@@ -70,21 +57,15 @@ func TestDaemonReadinessTruthfulStates(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if got.Ready || got.RunnerReady || got.ExecutionReady {
-			t.Fatalf("expected not ready with unhealthy runner, got %+v", got)
+		if got.Ready || got.RunnerReady || got.ExecutionReady || got.SandboxDriver != "basic" {
+			t.Fatalf("expected not ready with strict basic driver, got %+v", got)
 		}
 	})
 
-	t.Run("healthy runner with no installed toolchain is ready but not executionReady", func(t *testing.T) {
-		runnerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte("ok"))
-		}))
-		defer runnerSrv.Close()
-
+	t.Run("no installed toolchain is ready but not executionReady", func(t *testing.T) {
 		ts := mustTestToolchains(t, t.TempDir())
 		ts.lookupFunc = func(context.Context, string) (string, error) { return toolchain.NodeJSVersion, nil }
 		d := New(Config{Token: "tok"}, mustTestStore(t), mustTestConns(t))
-		d.SetRunner(mustTestRunner(t, runnerSrv.URL))
 		d.SetToolchains(ts)
 
 		req := httptest.NewRequest(http.MethodGet, "/v1/readiness", nil)
@@ -96,24 +77,18 @@ func TestDaemonReadinessTruthfulStates(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if !got.Ready || !got.RunnerReady || got.ExecutionReady {
+		if !got.Ready || !got.RunnerReady || got.ExecutionReady || got.SandboxDriver == "" {
 			t.Fatalf("expected ready=true, executionReady=false, got %+v", got)
 		}
 	})
 
 	t.Run("corrupt toolchain state marks ready=false and surfaces error", func(t *testing.T) {
-		runnerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte("ok"))
-		}))
-		defer runnerSrv.Close()
-
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "toolchains.json"), []byte("{not-json"), 0o600); err != nil {
 			t.Fatalf("write corrupt manifest: %v", err)
 		}
 		ts := mustTestToolchains(t, dir)
 		d := New(Config{Token: "tok"}, mustTestStore(t), mustTestConns(t))
-		d.SetRunner(mustTestRunner(t, runnerSrv.URL))
 		d.SetToolchains(ts)
 
 		req := httptest.NewRequest(http.MethodGet, "/v1/readiness", nil)
@@ -130,12 +105,7 @@ func TestDaemonReadinessTruthfulStates(t *testing.T) {
 		}
 	})
 
-	t.Run("healthy runner with installed toolchain is executionReady", func(t *testing.T) {
-		runnerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte("ok"))
-		}))
-		defer runnerSrv.Close()
-
+	t.Run("installed toolchain is executionReady", func(t *testing.T) {
 		dir := t.TempDir()
 		manifest := `{"nodejs":{"installed":"26.14.0"}}`
 		if err := os.WriteFile(filepath.Join(dir, "toolchains.json"), []byte(manifest), 0o600); err != nil {
@@ -156,7 +126,6 @@ func TestDaemonReadinessTruthfulStates(t *testing.T) {
 		ts := mustTestToolchains(t, dir)
 		ts.lookupFunc = func(context.Context, string) (string, error) { return toolchain.NodeJSVersion, nil }
 		d := New(Config{Token: "tok"}, mustTestStore(t), mustTestConns(t))
-		d.SetRunner(mustTestRunner(t, runnerSrv.URL))
 		d.SetToolchains(ts)
 
 		req := httptest.NewRequest(http.MethodGet, "/v1/readiness", nil)

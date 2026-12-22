@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react";
+import { EditorCanvasSkeleton } from "@/components/PageSkeletons";
 import { ELEMENT_LABELS, type ModelElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { AttributesEditor } from "./AttributesEditor";
@@ -67,61 +68,61 @@ export function EditorFor({ project, element }: { project: Project; element: Mod
     case "repositoryAction":
     case "clientAction":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<EditorCanvasSkeleton />}>
           <ServerActionEditor project={project} element={element} />
         </Suspense>
       );
     case "workflow":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<EditorCanvasSkeleton />}>
           <WorkflowEditor project={project} element={element} />
         </Suspense>
       );
     case "screen":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<EditorCanvasSkeleton />}>
           <UiEditor project={project} element={element} />
         </Suspense>
       );
     case "block":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<EditorCanvasSkeleton />}>
           <UiEditor project={project} element={element} />
         </Suspense>
       );
     case "designTokens":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<EditorCanvasSkeleton />}>
           <DesignTokensEditor project={project} element={element} />
         </Suspense>
       );
     case "asset":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<EditorCanvasSkeleton />}>
           <AssetEditor project={project} element={element} />
         </Suspense>
       );
     case "uiComponent":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<EditorCanvasSkeleton />}>
           <UiComponentEditor project={project} element={element} />
         </Suspense>
       );
     case "entityDiagram":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<EditorCanvasSkeleton />}>
           <DiagramEditor project={project} element={element} />
         </Suspense>
       );
     case "sqlQuery":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<EditorCanvasSkeleton />}>
           <SqlQueryEditor project={project} element={element} />
         </Suspense>
       );
     case "testSuite":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<EditorCanvasSkeleton />}>
           <TestSuiteEditor project={project} element={element} />
         </Suspense>
       );

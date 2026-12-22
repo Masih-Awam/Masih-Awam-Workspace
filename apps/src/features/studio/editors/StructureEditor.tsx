@@ -6,13 +6,13 @@ import type { StructureElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { entitiesFor, entityChoices } from "@/domain/sharing";
 import { structureJson } from "@/domain/structure-json";
-import { addField, blockedSources, blockedStructures, patchField, removeField, retypeField, structuresIn } from "@/domain/types";
+import { addField, blockedSources, blockedStructures, isStructureAllowedIn, patchField, removeField, retypeField, structuresIn } from "@/domain/types";
 import { useProjectsStore } from "@/store/projects-store";
 import { EditableTitle } from "./EditableTitle";
 import { StructureJsonDialog } from "./StructureJsonDialog";
 import { TypeSelect } from "./TypeSelect";
 
-const LAYER_LABELS = { logic: "Logic", repository: "Repository" } as const;
+const LAYER_LABELS = { data: "Data", logic: "Logic", repository: "Repository" } as const;
 
 /**
  * A structure is a shape of data made of named fields, such as an Address with a Street and a City. Logic
@@ -26,7 +26,7 @@ export function StructureEditor({ project, element }: { project: Project; elemen
   const [viewing, setViewing] = useState(false);
   const allStructures = structuresIn(project.elements);
   const environments = project.elements.filter((entry) => entry.kind === "siteProperty").map(({ id, name }) => ({ id, name }));
-  const structures = structuresIn(project.elements, element.layer).map(({ id, name }) => ({ id, name }));
+  const structures = allStructures.filter((s) => isStructureAllowedIn(s.layer, element.layer)).map(({ id, name }) => ({ id, name }));
 
   return (
     <div className="@container h-full overflow-y-auto p-4">
@@ -45,7 +45,7 @@ export function StructureEditor({ project, element }: { project: Project; elemen
       ) : (
         <ul className="grid gap-2">
           {element.attributes.map((field) => (
-            <li key={field.id} className="grid gap-2 rounded-md border p-2 @xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] @xl:items-center">
+            <li key={field.id} className="grid gap-2 rounded-lg border border-border bg-card p-2.5 transition-colors hover:border-ring/40 @xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] @xl:items-center">
               <Input
                 aria-label="Field name"
                 className="h-8 w-full min-w-0"

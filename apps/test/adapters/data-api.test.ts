@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyTables, callData, fetchConnection, forgetConnection, saveConnection } from "../../src/adapters/data-api";
+import { applyTables, callData, fetchConnection, fetchDatabaseSchemas, forgetConnection, saveConnection } from "../../src/adapters/data-api";
 import { defaultConnection, type DbConnection } from "../../src/domain/database";
 
 const connection: DbConnection = { ...defaultConnection("postgres"), host: "shared-postgres", database: "shared", username: "postgres", schema: "billing" };
@@ -32,7 +32,7 @@ describe("saveConnection", () => {
 
   it("explains why it failed", async () => {
     vi.stubGlobal("fetch", answer(503, { error: "sandbox_unavailable" }));
-    expect(await saveConnection("p", connection, "")).toEqual({ ok: false, problem: "sandbox", message: expect.stringMatching(/sandbox is not running/) });
+    expect(await saveConnection("p", connection, "")).toEqual({ ok: false, problem: "sandbox", message: expect.stringMatching(/sandbox is unavailable/) });
     vi.stubGlobal("fetch", answer(401, { error: "unauthenticated" }));
     expect(await saveConnection("p", connection, "")).toMatchObject({ ok: false, problem: "session" });
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network")));
@@ -98,5 +98,44 @@ describe("forgetConnection", () => {
     expect(fetchMock.mock.calls[0]).toMatchObject(["/api/v1/projects/p1/connection", { method: "DELETE" }]);
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network")));
     await expect(forgetConnection("p1")).resolves.toBeUndefined();
+  });
+});
+
+describe("fetchConnection/callData/fetchDatabaseSchemas edge branches", () => {
+  it("handles network failures and fetchDatabaseSchemas success/error branches", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("offline")));
+    expect(await fetchConnection("p1")).toMatchObject({ ok: false, problem: "failed" });
+
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("offline")));
+    expect(await callData("p1", { action: "list", table: "T" })).toMatchObject({ ok: false, problem: "failed" });
+
+    // fetchDatabaseSchemas: post error, !body.ok with custom message, !body.ok fallback, success with/without schemas array
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("offline")));
+    expect(await fetchDatabaseSchemas("p1")).toMatchObject({ ok: false, problem: "failed" });
+
+    vi.stubGlobal("fetch", answer(200, { ok: false, message: "denied" }));
+    expect(await fetchDatabaseSchemas("p1")).toEqual({ ok: false, problem: "failed", message: "denied" });
+
+    vi.stubGlobal("fetch", answer(200, null));
+    expect(await fetchDatabaseSchemas("p1")).toMatchObject({ ok: false, problem: "failed" });
+
+    vi.stubGlobal("fetch", answer(200, { ok: true, schemas: ["public", 123] }));
+    expect(await fetchDatabaseSchemas("p1")).toEqual({ ok: true, value: ["public"] });
+
+    vi.stubGlobal("fetch", answer(200, { ok: true }));
+    expect(await fetchDatabaseSchemas("p1")).toEqual({ ok: true, value: [] });
+
+    // Error JSON without 'error' field, invalid connection info, and applyTables with schema + failure
+    vi.stubGlobal("fetch", answer(500, {}));
+    expect(await fetchConnection("p1")).toMatchObject({ ok: false, problem: "failed" });
+    vi.stubGlobal("fetch", answer(200, "not-an-info-object"));
+    expect(await saveConnection("p1", { engine: "sqlite", host: "", port: 0, database: "a.db", username: "", ssl: { mode: "disable", files: {}, trustServerCertificate: false, hostNameInCertificate: "", serverDn: "" } }, "")).toMatchObject({ ok: false, problem: "failed" });
+    vi.stubGlobal("fetch", answer(200, "not-an-info-object"));
+    expect(await fetchConnection("p1")).toMatchObject({ ok: false, problem: "failed" });
+
+    vi.stubGlobal("fetch", answer(200, { ok: true, message: "ok", statements: [] }));
+    expect((await applyTables("p1", [], false, "analytics")).ok).toBe(true);
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("offline")));
+    expect((await applyTables("p1", [], false)).ok).toBe(false);
   });
 });

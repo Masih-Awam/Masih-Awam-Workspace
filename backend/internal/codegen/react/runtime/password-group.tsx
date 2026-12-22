@@ -53,6 +53,7 @@ export function RuntimePasswordGroupView({
         </label>
         <div className="relative">
           <input
+            data-slot="input"
             id={pwdId}
             type={showPassword ? "text" : "password"}
             placeholder={p.placeholder || "Create a password"}
@@ -106,6 +107,7 @@ export function RuntimePasswordGroupView({
         </label>
         <div className="relative">
           <input
+            data-slot="input"
             id={confirmId}
             type={showConfirm ? "text" : "password"}
             placeholder={p.confirmPlaceholder || "Re-enter your password"}

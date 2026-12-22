@@ -10,6 +10,7 @@ import type { BlockElement, Parameter, ScreenElement, UiElement } from "@/domain
 import type { Project } from "@/domain/project";
 import { entityChoices } from "@/domain/sharing";
 import { structuresFor } from "@/domain/service-imports";
+import { isStructureAllowedIn } from "@/domain/types";
 import { retype } from "@/domain/types";
 import { handlerChoices, lifecycleFor, newBlockEvent, patchBlockEvent, removeBlockEvent, setEventParams, setHandler } from "@/domain/ui";
 import { useProjectsStore } from "@/store/projects-store";
@@ -27,18 +28,18 @@ export function UiProperties({ project, element }: { project: Project; element: 
   const projects = useProjectsStore((state) => state.projects);
   const update = (change: (current: UiElement) => UiElement) => updateElement<UiElement>(project.id, element.id, change);
   const choices = handlerChoices(project.elements, element);
-  const structures = structuresFor(project, projects).filter((entry) => entry.layer === "logic").map(({ id, name }) => ({ id, name }));
+  const structures = structuresFor(project, projects).filter((entry) => isStructureAllowedIn(entry.layer, "logic")).map(({ id, name }) => ({ id, name }));
 
   return (
-    <>
+    <div className="pb-16">
       {element.kind === "screen" && (
         <>
           <Row label="Address">
-            <Input aria-label="Address" className="h-7 font-mono text-xs" value={element.route} onChange={(event) => update((current) => ({ ...(current as ScreenElement), route: event.target.value }))} />
+            <Input aria-label="Address" className="h-8 bg-secondary/60 px-2.5 font-mono text-[11px]" value={element.route} onChange={(event) => update((current) => ({ ...(current as ScreenElement), route: event.target.value }))} />
           </Row>
           <Row label="Who can open">
             <Select value={element.access} onValueChange={(access) => update((current) => ({ ...(current as ScreenElement), access: access as ScreenElement["access"] }))}>
-              <SelectTrigger size="sm" className="w-full" aria-label="Who can open the screen">
+              <SelectTrigger size="sm" className="h-8 w-full bg-secondary/60 text-xs" aria-label="Who can open the screen">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -50,15 +51,15 @@ export function UiProperties({ project, element }: { project: Project; element: 
         </>
       )}
 
-      <div className="border-b px-3 py-2">
-        <div className="flex items-center gap-1 pb-1 text-sm font-medium">
+      <div className="border-b border-border/70 px-4 py-3">
+        <div className="flex items-center gap-1 pb-2 text-xs font-semibold text-foreground">
           Lifecycle
           <InfoTip label="About the lifecycle">Pick the Client Action to run at each moment. Its own actions come first, then the shared ones. Run in the editor goes through them in order.</InfoTip>
         </div>
-        <div className="grid gap-1.5">
+        <div className="grid gap-2.5">
           {lifecycleFor(element.kind).map((event) => (
-            <div key={event.id} className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-2 text-sm">
-              <span className="flex items-center gap-1 text-muted-foreground" title={event.hint}>
+            <div key={event.id} className="grid gap-1.5 text-xs">
+              <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground" title={event.hint}>
                 {event.label}
               </span>
               <SearchableSelect
@@ -74,8 +75,8 @@ export function UiProperties({ project, element }: { project: Project; element: 
       </div>
 
       {element.kind === "block" && (
-        <div className="grid gap-2 border-b px-3 py-2">
-          <div className="flex items-center gap-1 text-sm font-medium">
+        <div className="grid gap-2.5 border-b border-border/70 px-4 py-3">
+          <div className="flex items-center gap-1 text-xs font-semibold text-foreground">
             Events
             <InfoTip label="About events">A block tells its parent what happened by triggering an event, with Trigger Event in one of its own actions. A mandatory event must be handled wherever the block is used.</InfoTip>
           </div>
@@ -91,16 +92,16 @@ export function UiProperties({ project, element }: { project: Project; element: 
                 <Checkbox checked={event.mandatory} onCheckedChange={(checked) => update((current) => patchBlockEvent(current as BlockElement, event.id, { mandatory: checked === true }))} />
                 Mandatory: every use of the block must handle it
               </label>
-              {event.params.map((param) => (
+              {(event.params ?? []).map((param) => (
                 <div key={param.id} className="grid gap-1 rounded bg-muted/40 p-1.5">
                   <div className="flex items-center gap-1">
                     <Input
                       aria-label={`${event.name} parameter name`}
                       className="h-7"
                       value={param.name}
-                      onChange={(e) => update((current) => setEventParams(current as BlockElement, event.id, event.params.map((entry) => (entry.id === param.id ? { ...entry, name: e.target.value } : entry))))}
+                      onChange={(e) => update((current) => setEventParams(current as BlockElement, event.id, (event.params ?? []).map((entry) => (entry.id === param.id ? { ...entry, name: e.target.value } : entry))))}
                     />
-                    <Button variant="ghost" size="icon-sm" aria-label={`Remove ${param.name}`} onClick={() => update((current) => setEventParams(current as BlockElement, event.id, event.params.filter((entry) => entry.id !== param.id)))}>
+                    <Button variant="ghost" size="icon-sm" aria-label={`Remove ${param.name}`} onClick={() => update((current) => setEventParams(current as BlockElement, event.id, (event.params ?? []).filter((entry) => entry.id !== param.id)))}>
                       <Trash2 className="size-4" />
                     </Button>
                   </div>
@@ -111,7 +112,7 @@ export function UiProperties({ project, element }: { project: Project; element: 
                     mode="structured"
                     structures={structures}
                     entities={entityChoices(project, projects)}
-                    onChange={(type) => update((current) => setEventParams(current as BlockElement, event.id, event.params.map((entry) => (entry.id === param.id ? retype(entry, type) : entry))))}
+                    onChange={(type) => update((current) => setEventParams(current as BlockElement, event.id, (event.params ?? []).map((entry) => (entry.id === param.id ? retype(entry, type) : entry))))}
                   />
                 </div>
               ))}
@@ -120,8 +121,9 @@ export function UiProperties({ project, element }: { project: Project; element: 
                 size="xs"
                 className="justify-self-start"
                 onClick={() => {
-                  const parameter: Parameter = { id: createId(), name: `Param${event.params.length + 1}`, dataType: "structure" };
-                  update((current) => setEventParams(current as BlockElement, event.id, [...event.params, parameter]));
+                  const currentParams = event.params ?? [];
+                  const parameter: Parameter = { id: createId(), name: `Param${currentParams.length + 1}`, dataType: "structure" };
+                  update((current) => setEventParams(current as BlockElement, event.id, [...currentParams, parameter]));
                 }}
               >
                 <Plus className="size-3.5" /> Add what it carries
@@ -133,6 +135,6 @@ export function UiProperties({ project, element }: { project: Project; element: 
           </Button>
         </div>
       )}
-    </>
+    </div>
   );
 }

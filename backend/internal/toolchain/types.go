@@ -3,6 +3,8 @@ package toolchain
 
 import (
 	"encoding/base64"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -24,8 +26,11 @@ var (
 	NodeFrontendPackages = []string{
 		"react", "react-dom", "@types/react", "@types/react-dom",
 		"vite", "@vitejs/plugin-react", "tailwindcss", "@tailwindcss/vite",
-		"lucide-react", "radix-ui", "class-variance-authority", "clsx", "tailwind-merge",
+		"lucide-react", "@iconify/react", "radix-ui", "class-variance-authority", "clsx", "tailwind-merge",
 		"@playwright/test",
+	}
+	NodeFullstackPackages = []string{
+		"next", "@tailwindcss/postcss", "postcss", "zod",
 	}
 )
 
@@ -42,6 +47,28 @@ func PackageJSONDeps(withNodeTypes bool, groups ...[]string) string {
 		}
 	}
 	return strings.Join(lines, ",\n")
+}
+
+// FormatPackageOverrides renders an optional `"overrides": { ... }` JSON section for package.json.
+func FormatPackageOverrides(overrides map[string]string) string {
+	if len(overrides) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(overrides))
+	for k, v := range overrides {
+		if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	sort.Strings(keys)
+	lines := make([]string, 0, len(keys))
+	for _, k := range keys {
+		lines = append(lines, "    "+strconv.Quote(strings.TrimSpace(k))+": "+strconv.Quote(strings.TrimSpace(overrides[k])))
+	}
+	return ",\n  \"overrides\": {\n" + strings.Join(lines, ",\n") + "\n  }"
 }
 
 // Item describes one bundled language toolchain and whether it has been installed in the sandbox.
@@ -87,6 +114,7 @@ type VerifyRequest struct {
 type VerifyStep struct {
 	Name       string `json:"name"`
 	OK         bool   `json:"ok"`
+	Warning    bool   `json:"warning,omitempty"`
 	DurationMs int64  `json:"durationMs"`
 	Output     string `json:"output,omitempty"`
 }
@@ -104,6 +132,8 @@ type VerifyResult struct {
 	Coverage *FlowCoverageRun `json:"coverage,omitempty"`
 	// Browser is the headless-browser render check of every route, when it ran.
 	Browser *BrowserCheck `json:"browser,omitempty"`
+	// Audit is the dependency graph and vulnerability audit report for the generated project.
+	Audit *DependencyAuditReport `json:"audit,omitempty"`
 }
 
 // FlowCoverageRun is what one generated test run executed, keyed by client action id.
@@ -150,10 +180,11 @@ type TestRunResult struct {
 	Output     string            `json:"output,omitempty"`
 }
 
-// ReadinessStatus distinguishes sandbox liveness, token authentication, runner reachability, and installed toolchains.
+// ReadinessStatus distinguishes sandbox liveness, token authentication, OS sandbox driver, and installed toolchains.
 type ReadinessStatus struct {
 	Live             bool   `json:"live"`
 	Authenticated    bool   `json:"authenticated"`
+	SandboxDriver    string `json:"sandboxDriver,omitempty"`
 	RunnerConfigured bool   `json:"runnerConfigured"`
 	RunnerReady      bool   `json:"runnerReady"`
 	Ready            bool   `json:"ready"`

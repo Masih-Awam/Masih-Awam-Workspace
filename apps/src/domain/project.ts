@@ -27,7 +27,7 @@ export const PROJECT_KINDS: readonly {
     id: "fullstack",
     label: "Full-stack",
     description: "Screens and server logic together in one project.",
-    available: false,
+    available: true,
   },
   {
     id: "database",

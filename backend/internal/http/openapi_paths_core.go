@@ -25,6 +25,35 @@ func openapiPathsCore() map[string]any {
 			"responses": oaMap{"200": oaMap{"description": "OpenID Provider metadata.", "content": oaJSON(oaRef("OIDCDiscovery"))}},
 		},
 	}
+	p["/.well-known/oauth-protected-resource"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"OIDC"},
+			"summary":   "OAuth 2.1 Protected Resource Metadata (RFC 9728)",
+			"responses": oaMap{"200": oaMap{"description": "Protected resource metadata for /mcp.", "content": oaJSON(oaMap{"type": "object"})}},
+		},
+	}
+	p["/.well-known/oauth-protected-resource/mcp"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"OIDC"},
+			"summary":   "OAuth 2.1 Protected Resource Metadata for /mcp",
+			"responses": oaMap{"200": oaMap{"description": "Protected resource metadata for /mcp.", "content": oaJSON(oaMap{"type": "object"})}},
+		},
+	}
+	p["/.well-known/oauth-authorization-server"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"OIDC"},
+			"summary":   "OAuth 2.1 Authorization Server Metadata (RFC 8414)",
+			"responses": oaMap{"200": oaMap{"description": "Authorization server metadata including loopback DCR.", "content": oaJSON(oaMap{"type": "object"})}},
+		},
+	}
+	p["/oauth/register"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"OIDC"},
+			"summary":     "Dynamic Client Registration (RFC 7591, loopback/native PKCE only)",
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaMap{"type": "object"})},
+			"responses":   oaMap{"201": oaMap{"description": "Registered public PKCE client.", "content": oaJSON(oaMap{"type": "object"})}, "400": oaProblem("Invalid redirect_uri or client metadata.")},
+		},
+	}
 	p["/oidc/jwks"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"OIDC"},
@@ -108,6 +137,64 @@ func openapiPathsCore() map[string]any {
 	}
 	p["/oidc/userinfo"] = oaMap{"get": userinfoOp, "post": userinfoOp}
 
+	p["/api/v1/auth/status"] = oaMap{
+		"get": oaMap{
+			"tags":    []string{"Session"},
+			"summary": "Check whether initial administrator setup is still pending",
+			"responses": oaMap{
+				"200": oaMap{
+					"description": "Setup status.",
+					"content": oaJSON(oaMap{
+						"type":     "object",
+						"required": []string{"setupRequired"},
+						"properties": oaMap{
+							"setupRequired": oaMap{"type": "boolean"},
+						},
+					}),
+				},
+			},
+		},
+	}
+
+	p["/api/v1/auth/check-email"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Session"},
+			"summary":     "Check whether initial setup or password sign-in is needed for email step",
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("CheckEmailRequest"))},
+			"responses": oaMap{
+				"200": oaMap{"description": "Email check result.", "content": oaJSON(oaRef("CheckEmailResponse"))},
+				"422": oaProblem("Invalid email address."),
+				"429": oaProblemRetry("Too many attempts."),
+			},
+		},
+	}
+	p["/api/v1/auth/setup"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Session"},
+			"summary":     "Create the initial administrator account and sign in",
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("SetupAdminRequest"))},
+			"responses": oaMap{
+				"204": oaMap{"description": "Administrator created; HttpOnly session cookie set."},
+				"409": oaProblem("Administrator account already exists."),
+				"422": oaProblem("Invalid email, weak password, or password mismatch."),
+				"429": oaProblemRetry("Too many setup attempts."),
+			},
+		},
+	}
+	p["/api/v1/auth/change-password"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Session"},
+			"summary":     "Change signed-in user password",
+			"security":    sec,
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("ChangePasswordRequest"))},
+			"responses": oaMap{
+				"204": oaMap{"description": "Password updated and existing sessions revoked."},
+				"401": oaProblem("Not signed in or current password is incorrect."),
+				"422": oaProblem("Validation failed."),
+				"429": oaProblemRetry("Too many attempts."),
+			},
+		},
+	}
 	p["/api/v1/login"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Session"},
@@ -130,6 +217,28 @@ func openapiPathsCore() map[string]any {
 			"summary":   "Current signed-in user",
 			"security":  sec,
 			"responses": oaMap{"200": oaMap{"description": "Account profile.", "content": oaJSON(oaRef("Me"))}, "401": oaProblem("Not signed in.")},
+		},
+	}
+	p["/api/v1/skills"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"Session"},
+			"summary":   "List built-in Agent Skills and their HTTP URLs",
+			"responses": oaMap{"200": oaMap{"description": "Agent Skills manifest.", "content": oaJSON(oaMap{"type": "object"})}},
+		},
+	}
+	p["/api/v1/skills/bundle.tar.gz"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"Session"},
+			"summary":   "Download tar.gz bundle of all built-in Agent Skills",
+			"responses": oaMap{"200": oaMap{"description": "Gzip-compressed tar archive of skills.", "content": oaMap{"application/gzip": oaMap{"schema": oaMap{"type": "string", "format": "binary"}}}}},
+		},
+	}
+	p["/api/v1/skills/{proxyPath}"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Session"},
+			"summary":    "Read an individual built-in Agent Skill file",
+			"parameters": []oaMap{oaPathParam("proxyPath", "Relative path inside the skills bundle.")},
+			"responses":  oaMap{"200": oaMap{"description": "Skill file content.", "content": oaMap{"text/markdown": oaMap{"schema": oaMap{"type": "string"}}}}, "400": oaProblem("Invalid skill path."), "404": oaProblem("Skill file not found.")},
 		},
 	}
 
@@ -244,13 +353,53 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"204": oaMap{"description": "Deleted."}, "404": oaProblem("Project not found.")},
 		},
 	}
-	p["/api/v1/projects/{project}/revision"] = oaMap{
+	p["/api/v1/projects/{project}/events"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Projects"},
-			"summary":    "Read project revision",
+			"summary":    "Subscribe to live project events (SSE)",
 			"security":   sec,
 			"parameters": []oaMap{projParam},
-			"responses":  oaMap{"200": oaMap{"description": "Current revision.", "content": oaJSON(oaRef("ProjectRevision"))}, "404": oaProblem("Project not found.")},
+			"responses": oaMap{
+				"200": oaMap{"description": "Server-Sent Events stream of project.updated and project.deleted events.", "content": oaMap{"text/event-stream": oaMap{"schema": oaMap{"type": "string"}}}},
+				"401": oaProblem("Not signed in."),
+				"404": oaProblem("Project not found."),
+				"500": oaProblem("Internal server error."),
+			},
+		},
+	}
+	p["/mcp"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"MCP"},
+			"summary":     "Model Context Protocol (Streamable HTTP)",
+			"security":    []oaMap{{"bearerAuth": []string{"openid"}}, {"sessionCookie": []string{}}},
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaMap{"type": "object"})},
+			"responses": oaMap{
+				"200": oaMap{"description": "JSON-RPC 2.0 response or SSE stream.", "content": oaJSON(oaMap{"type": "object"})},
+				"401": oaProblem("Authentication required."),
+				"500": oaProblem("Internal server error."),
+			},
+		},
+		"get": oaMap{
+			"tags":     []string{"MCP"},
+			"summary":  "Model Context Protocol SSE stream",
+			"security": []oaMap{{"bearerAuth": []string{"openid"}}, {"sessionCookie": []string{}}},
+			"responses": oaMap{
+				"200": oaMap{"description": "MCP SSE stream.", "content": oaMap{"text/event-stream": oaMap{"schema": oaMap{"type": "string"}}}},
+				"401": oaProblem("Authentication required."),
+				"405": oaProblem("Method not allowed in stateless mode."),
+				"500": oaProblem("Internal server error."),
+			},
+		},
+		"delete": oaMap{
+			"tags":     []string{"MCP"},
+			"summary":  "Terminate Model Context Protocol session",
+			"security": []oaMap{{"bearerAuth": []string{"openid"}}, {"sessionCookie": []string{}}},
+			"responses": oaMap{
+				"200": oaMap{"description": "MCP session terminated.", "content": oaJSON(oaMap{"type": "object"})},
+				"401": oaProblem("Authentication required."),
+				"405": oaProblem("Method not allowed in stateless mode."),
+				"500": oaProblem("Internal server error."),
+			},
 		},
 	}
 	p["/api/v1/projects/{project}/assets"] = oaMap{
@@ -426,55 +575,23 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"204": oaMap{"description": "Cleared."}},
 		},
 	}
-
-	docIDParam := oaPathParam("id", "Document ID.")
-	p["/api/v1/documents"] = oaMap{
+	p["/api/v1/projects/{project}/dependencies"] = oaMap{
 		"get": oaMap{
-			"tags":        []string{"Documents"},
-			"summary":     "List the documents in the library",
-			"description": "The research and plan documents the assistant wrote for the signed-in person, newest first, without their text. They are kept on this machine only.",
-			"security":    sec,
-			"parameters": []oaMap{
-				{"name": "project", "in": "query", "required": false, "description": "Only documents from this project.", "schema": oaMap{"type": "string"}},
-				{"name": "kind", "in": "query", "required": false, "description": "Only this kind.", "schema": oaMap{"type": "string", "enum": []string{"research", "plan"}}},
-				{"name": "conversation", "in": "query", "required": false, "description": "Only documents from this assistant conversation.", "schema": oaMap{"type": "string"}},
-			},
-			"responses": oaMap{"200": oaMap{"description": "The documents.", "content": oaJSON(oaArrayRef("DocumentSummary"))}},
-		},
-		"put": oaMap{
-			"tags":        []string{"Documents"},
-			"summary":     "Save a document",
-			"description": "Keeps a document the assistant delivered. The same conversation, message, kind and name replaces the earlier one; another message keeps its own. Refused with 409 once the library holds 200 documents.",
-			"security":    sec,
-			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("DocumentInput"))},
-			"responses": oaMap{
-				"200": oaMap{"description": "The saved document.", "content": oaJSON(oaRef("Document"))},
-				"409": oaProblem("The library is full."),
-				"422": oaProblem("The document is not valid."),
-			},
+			"tags":       []string{"Projects"},
+			"summary":    "Inspect project dependency graph and vulnerability audit",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"responses":  oaMap{"200": oaMap{"description": "Dependency graph and audit report.", "content": oaJSON(oaMap{"type": "object"})}},
 		},
 	}
-	p["/api/v1/documents/{id}"] = oaMap{
-		"get": oaMap{
-			"tags":       []string{"Documents"},
-			"summary":    "Read a document",
-			"security":   sec,
-			"parameters": []oaMap{docIDParam},
-			"responses": oaMap{
-				"200": oaMap{"description": "The document, with its text.", "content": oaJSON(oaRef("Document"))},
-				"404": oaProblem("There is no such document, or it is not yours."),
-			},
-		},
-		"delete": oaMap{
-			"tags":        []string{"Documents"},
-			"summary":     "Delete a document",
-			"description": "Removes it from this machine for good.",
+	p["/api/v1/projects/{project}/dependencies/overrides"] = oaMap{
+		"put": oaMap{
+			"tags":        []string{"Projects"},
+			"summary":     "Update project dependency version overrides",
 			"security":    sec,
-			"parameters":  []oaMap{docIDParam},
-			"responses": oaMap{
-				"204": oaMap{"description": "Deleted."},
-				"404": oaProblem("There is no such document, or it is not yours."),
-			},
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaMap{"type": "object"})},
+			"responses":   oaMap{"200": oaMap{"description": "Updated dependency overrides.", "content": oaJSON(oaMap{"type": "object"})}},
 		},
 	}
 

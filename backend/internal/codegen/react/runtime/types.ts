@@ -65,6 +65,7 @@ export interface ScreenDef {
   id: string;
   name: string;
   route: string;
+  colorMode?: "light" | "dark";
   inputs: Param[];
   locals: Param[];
   handlers: Record<string, string>;
@@ -99,6 +100,8 @@ export interface AssetDef {
 export interface Model {
   projectId: string;
   motionScript?: string;
+  iconLibrary?: string;
+  iconWeight?: string;
   assets?: AssetDef[];
   structures: StructureDef[];
   variables: VariableDef[];

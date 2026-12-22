@@ -31,6 +31,7 @@ type Sandbox interface {
 	InstallToolchain(ctx context.Context, stack string) (toolchain.Item, error)
 	VerifyToolchain(ctx context.Context, stack string, files []toolchain.File, routes []string) (toolchain.VerifyResult, error)
 	RunToolchainTests(ctx context.Context, stack string, files []toolchain.File, nameRegex string) (toolchain.TestRunResult, error)
+	AuditToolchain(ctx context.Context, stack string, packageJSON string) (toolchain.DependencyAuditReport, error)
 	StartRuntime(ctx context.Context, project string, req toolchain.RuntimeStartRequest) (toolchain.RuntimeStatus, error)
 	StopRuntime(ctx context.Context, project string) (toolchain.RuntimeStatus, error)
 	RuntimeStatus(ctx context.Context, project string) (toolchain.RuntimeStatus, error)

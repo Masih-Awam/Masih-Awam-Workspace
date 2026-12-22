@@ -16,7 +16,7 @@ const STACKS: readonly Stack[] = [
   { id: "python", label: "Python", kind: "backend", available: false },
   { id: "java", label: "Java", kind: "backend", available: false },
   { id: "dotnet", label: ".NET", kind: "backend", available: false },
-  { id: "nextjs", label: "Next.js", kind: "fullstack", available: false },
+  { id: "nextjs", label: "Next.js", kind: "fullstack", available: true },
   { id: "nuxt", label: "Nuxt", kind: "fullstack", available: false },
   { id: "sveltekit", label: "SvelteKit", kind: "fullstack", available: false },
 ];

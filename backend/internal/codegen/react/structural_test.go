@@ -88,7 +88,7 @@ func TestStructuralTokensReachTheGeneratedApp(t *testing.T) {
 func TestProjectsWithoutStructuralTokensAreUnchanged(t *testing.T) {
 	out := generateWithTokens(t, tokenJSON(``))
 	css := out["src/index.css"]
-	if strings.Contains(css, "--ds-") || strings.Contains(css, "data-slot") {
+	if strings.Contains(css, "--ds-") || strings.Contains(css, "[data-style=") {
 		t.Fatalf("index.css changed for a project with no structural tokens")
 	}
 	if strings.Contains(out["index.html"], "data-style") {
@@ -100,5 +100,41 @@ func TestAnUnsafeStyleNameIsNotWritten(t *testing.T) {
 	out := generateWithTokens(t, tokenJSON(`,"stylePreset":"x\" onload=\"alert(1)"`))
 	if strings.Contains(out["index.html"], "data-style") || strings.Contains(out["index.html"], "onload") {
 		t.Fatalf("an unsafe style name reached index.html")
+	}
+}
+
+func TestOneClickPublishIncludesStylePresetCSSAndGoogleFont(t *testing.T) {
+	out := generateWithTokens(
+		t,
+		`{"id":"dt","kind":"designTokens","name":"T","colors":{},"fonts":{"sans":"\"Public Sans\", sans-serif","serif":"Georgia","mono":"monospace"},"radius":"0.25rem","stylePreset":"fluent","borderWidth":"1px","backdropBlur":"16px","density":"0.9"}`,
+	)
+	html := out["index.html"]
+	if !strings.Contains(html, `data-style="fluent"`) {
+		t.Fatalf("1-click publish index.html missing data-style=fluent:\n%s", html)
+	}
+	if !strings.Contains(html, "fonts.googleapis.com/css2?family=Public+Sans") {
+		t.Fatalf("1-click publish index.html missing Public Sans Google Font stylesheet:\n%s", html)
+	}
+	css := out["src/index.css"]
+	for _, want := range []string{
+		`[data-style="fluent"]`,
+		`backdrop-filter: blur(20px) saturate(1.25);`,
+		`:is([data-variant="ghost"], [data-variant="link"])`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("1-click publish src/index.css missing %q", want)
+		}
+	}
+	forms := out["src/shared/runtime/ui-forms.tsx"]
+	display := out["src/shared/runtime/ui-display.tsx"]
+	for _, want := range []string{`data-slot="button"`, `data-variant={variant}`, `data-slot="input-group"`} {
+		if !strings.Contains(forms, want) {
+			t.Fatalf("1-click publish runtime ui-forms.tsx missing %q", want)
+		}
+	}
+	for _, want := range []string{`data-slot="card"`, `data-slot="popover"`, `data-slot="dialog"`} {
+		if !strings.Contains(display, want) {
+			t.Fatalf("1-click publish runtime ui-display.tsx missing %q", want)
+		}
 	}
 }

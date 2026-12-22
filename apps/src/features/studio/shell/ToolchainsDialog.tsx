@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Download, Loader2, RefreshCw, Wrench } from "lucide-react";
 import { installToolchainApi, listToolchainsApi, type ToolchainItem } from "@/adapters/codegen-api";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -87,9 +88,11 @@ export function ToolchainsDialog({ open, onClose }: { open: boolean; onClose: ()
 
         <div className="space-y-3">
           {loading && items.length === 0 ? (
-            <div className="flex items-center gap-2 py-4 text-xs text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" />
-              Loading sandbox toolchains...
+            <div role="status" className="grid gap-3 py-2">
+              <span className="sr-only">Loading sandbox toolchains...</span>
+              <Skeleton className="h-16 w-full rounded-lg" />
+              <Skeleton className="h-16 w-full rounded-lg" />
+              <Skeleton className="h-16 w-full rounded-lg" />
             </div>
           ) : items.length === 0 ? (
             <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">

@@ -37,23 +37,24 @@ describe("stacks and tree", () => {
     expect(stacksFor("fullstack").map((s) => s.id)).toEqual(["nextjs", "nuxt", "sveltekit"]);
     expect(stacksFor("frontend").map((s) => s.id)).toEqual(["react", "vue", "svelte"]);
   });
-  it("marks only React, Node.js (Express & NestJS), and active kinds as available", () => {
-    expect(PROJECT_KINDS.filter((k) => k.available).map((k) => k.id)).toEqual(["frontend", "backend", "database"]);
-    expect(isProjectKindAvailable("fullstack")).toBe(false);
+  it("marks React, Node.js, Next.js, and active kinds as available", () => {
+    expect(PROJECT_KINDS.filter((k) => k.available).map((k) => k.id)).toEqual(["frontend", "backend", "fullstack", "database"]);
+    expect(isProjectKindAvailable("fullstack")).toBe(true);
     expect(isProjectKindAvailable("design")).toBe(false);
     expect(stacksFor("frontend").filter((s) => s.available).map((s) => s.id)).toEqual(["react"]);
     expect(stacksFor("backend").filter((s) => s.available).map((s) => s.id)).toEqual(["nodejs"]);
-    expect(stacksFor("fullstack").filter((s) => s.available)).toEqual([]);
+    expect(stacksFor("fullstack").filter((s) => s.available).map((s) => s.id)).toEqual(["nextjs"]);
     expect(frameworksFor("nodejs").map((f) => f.id)).toEqual(["express", "nestjs"]);
   });
-  it("shows different tabs for frontend and backend", () => {
+  it("shows different tabs for frontend, backend, and fullstack", () => {
     expect(tabsFor("frontend")).toEqual(["interface", "logic", "data"]);
     expect(tabsFor("backend")).toEqual(["handlers", "logic", "repository", "data"]);
-    expect(tabsFor("fullstack")).toEqual(["handlers", "interface", "logic", "repository", "data"]);
+    expect(tabsFor("fullstack")).toEqual(["interface", "logic", "data"]);
   });
   it("hides local Tables and Diagram in Data tab when backend has no own database, while keeping Queries", () => {
     expect(foldersFor("data", "backend", false).map((f) => f.id)).toEqual([
       "queries",
+      "data-structures",
       "environment",
       "server-variables",
     ]);
@@ -61,6 +62,7 @@ describe("stacks and tree", () => {
       "entities",
       "diagrams",
       "queries",
+      "data-structures",
       "environment",
       "server-variables",
     ]);
@@ -70,9 +72,7 @@ describe("stacks and tree", () => {
     expect(kinds("backend")).toContain("serverAction");
     expect(kinds("frontend")).not.toContain("serverAction");
     expect(kinds("frontend")).toContain("clientAction");
-    expect(kinds("fullstack")).toEqual(expect.arrayContaining(["clientAction", "serverAction"]));
-    // Services are not Logic: what we expose is a Handler and what we call is Data.
-    expect(kinds("fullstack").some((kind) => /Service/.test(kind))).toBe(false);
+    expect(kinds("fullstack")).toEqual(expect.arrayContaining(["clientAction", "serverAction", "repositoryAction", "exposedService", "externalService", "timer"]));
   });
   it("maps an element kind to its tab", () => {
     expect(tabOfKind("screen", "frontend")).toBe("interface");
@@ -100,7 +100,7 @@ describe("factories", () => {
     expect(fe.elements.filter((e) => e.kind === "designTokens").map((e) => e.name)).toEqual(["Tokens"]);
     expect(fe.elements.filter((e) => e.kind === "uiComponent" && e.shadcn)).toHaveLength(68);
     const ds = createProject({ ...base, kind: "design", stackId: "tailwind" });
-    expect(ds.elements.filter((e) => e.kind === "uiComponent").map((e) => e.name)).toEqual(["Container", "Folder", "Form", "Dialog", "Text", "Expression", "Image", "Icon", "Button", "Link", "Input", "List", "If"]);
+    expect(ds.elements.filter((e) => e.kind === "uiComponent").map((e) => e.name)).toEqual(["Container", "Folder", "Form", "Dialog", "Text", "Expression", "Image", "Video", "Icon", "Svg", "Button", "Link", "Input", "List", "If"]);
     expect(be.elements.map((e) => e.kind)).toEqual(["entityDiagram"]);
   });
 });

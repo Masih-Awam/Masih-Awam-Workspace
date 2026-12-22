@@ -1,61 +1,43 @@
-import { createElement,     useState, type ComponentType, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from "react";
-import * as LucideIcons from "lucide-react";
-import {      Plus } from "lucide-react";
+import { type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { Plus } from "lucide-react";
 import { assetPreviewUrl } from "@/adapters/assets-api";
 import { Button } from "@/components/ui/button";
-import type {  BlockElement, UiElement, Viewport, Widget } from "@/domain/model";
+import type { BlockElement, UiElement, Viewport, Widget } from "@/domain/model";
 import type { Scope } from "@/domain/expression";
-import { evaluate, quoteLiteral, resolveWidgetExpressionProps, unquoteLiteral } from "@/domain/expression";
-import { scopeForWidget } from "@/domain/expression-catalog";
-import { ExpressionEditorDialog } from "../../expression/ExpressionEditorDialog";
+import { evaluate, resolveWidgetExpressionProps } from "@/domain/expression";
 import { WIDGET_DEFS, classesOf, componentOf, instanceHandler, instanceInput, propsOf } from "@/domain/widgets";
-import { isShown, listRows, previewScope, showValue, withItem } from "@/domain/preview";
+import { isShown, listRows, previewScope, resolveClickActionInputs, showValue, withItem } from "@/domain/preview";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
 import { tailwindTheme } from "@/lib/tailwind-theme";
 import { renderShadcnWidget } from "./shadcn/shadcn-renderer";
+import { buttonVariants } from "./shadcn/shadcn-utils";
 import { StudioHeroView } from "./shadcn/hero-block";
 import { StudioBrandView, StudioPasswordGroupView, StudioUserMenuView } from "./shadcn/shell-blocks";
+import { StudioPageHeaderView } from "./shadcn/page-header-variant";
+import { StudioTopBarView } from "./shadcn/topbar-variant";
+import { renderStudioPatternVariant } from "./shadcn/studio-pattern-dispatch";
+import { StudioDialogNode } from "./shadcn/dialog-node";
+import { dispatchDialogToggle } from "./shadcn/dialog-events";
+import { AuthCoverPanel } from "./shadcn/auth-variant";
+import { MobileBottomBar } from "./shadcn/mobile-bottom-bar";
+import { SIDEBAR_VARIANT_CSS, activateSidebarNavButton, collectSidebarNavWidgets, sidebarDataAttrs, toggleSidebarFromButton } from "./shadcn/sidebar-variant";
+import { attachDomPreviewAttrs, calculateDropPosition, motionVarsStyle, navigateHref, safeImage, toggleDocumentTheme, withDomPreviewProps } from "./motion-vars";
+import { VideoPreviewNode } from "./VideoPreviewNode";
+import { ImagePreviewNode, InlineTextEditor, LucideIconView, SvgPreviewNode, Value } from "./widget-media-nodes";
 import { WIDGET_MOVE_TYPE, isWidgetDrag } from "./use-widget-actions";
 
 /** A block inside a block inside a block, no deeper: a block that holds itself is a mistake flagged elsewhere, not a loop here. */
 const MAX_DEPTH = 6;
 
-function toggleDocumentTheme(): void {
-  const root = document.documentElement;
-  const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
-  root.setAttribute("data-theme", next);
-  try {
-    localStorage.setItem("theme", next);
-  } catch {
-    // Ignore storage errors in preview.
-  }
+function cleanProp(val: string | undefined): string {
+  return (val ?? "").trim().replace(/^["']|["']$/g, "");
 }
 
-const TEXT_STYLE: Record<string, string> = {
-  body: "text-sm",
-  heading: "text-lg font-semibold",
-  muted: "text-sm text-muted-foreground",
-};
-
-/** Only an address that is safe to put in an image: https, a data image, or one on this site. */
-const safeImage = (value: string): boolean => /^(https:\/\/|data:image\/|\/)/i.test(value.trim());
-
-type LucideComp = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
-const LUCIDE_REGISTRY = LucideIcons as unknown as Record<string, LucideComp | undefined>;
-
-function resolveLucideIcon(name: string | undefined): LucideComp {
-  const pascal = (name ?? "")
-    .trim()
-    .split(/[^a-zA-Z0-9]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join("");
-  return (pascal && LUCIDE_REGISTRY[pascal]) || LucideIcons.Circle;
-}
-
-function LucideIconView({ name, className, ...rest }: { name?: string; className?: string } & Record<string, unknown>) {
-  return createElement(resolveLucideIcon(name), { ...rest, className, "aria-hidden": true });
+function resolveCoverUrl(project: Project, assetId?: string, srcText?: string): string | undefined {
+  const asset = assetId ? project.elements.find((e) => e.kind === "asset" && e.id === assetId) : undefined;
+  const u = asset?.kind === "asset" ? assetPreviewUrl(project.id, asset) : (srcText ?? "");
+  return safeImage(u) ? u : undefined;
 }
 
 export interface RectBox {
@@ -98,24 +80,12 @@ export interface Context {
   place: (data: DataTransfer, parentId: string | null, index: number) => void;
   dropTarget: DropIndicator | null;
   setDropTarget: (target: DropIndicator | null) => void;
-  run: (actionId: string | undefined, blockHandlers?: Record<string, string>) => void;
+  run: (actionId: string | undefined, blockHandlers?: Record<string, string>, inputs?: Record<string, unknown>) => void;
   open: (elementId: string | undefined, inputs?: Record<string, unknown>) => void;
   changeInput: (variableExpr: string | undefined, value: string, inputType?: string) => void;
+  notify?: (message: string) => void;
+  toggleTheme?: () => void;
   blockHandlers?: Record<string, string>;
-}
-
-function calculateDropPosition(event: DragEvent, isContainer: boolean): DropPosition {
-  const target = event.currentTarget;
-  if (!(target instanceof HTMLElement)) return isContainer ? "inside" : "after";
-  const rect = target.getBoundingClientRect();
-  if (rect.height <= 0) return isContainer ? "inside" : "after";
-  const y = event.clientY - rect.top;
-  if (isContainer) {
-    if (y < rect.height * 0.25) return "before";
-    if (y > rect.height * 0.75) return "after";
-    return "inside";
-  }
-  return y < rect.height * 0.5 ? "before" : "after";
 }
 
 /**
@@ -176,56 +146,6 @@ function editAttrs(widget: Widget, parentId: string | null, index: number, ctx: 
       ctx.select(widget.id);
     },
   };
-}
-
-function Value({ expression, scope, className, style }: { expression: string; scope: Scope; className?: string; style?: CSSProperties }) {
-  const shown = showValue(expression, scope);
-  return <span className={cn(className, shown.failed && "text-destructive")} style={style}>{shown.text}</span>;
-}
-
-function InlineTextEditor({ widget, ctx }: { widget: Widget; ctx: Context }) {
-  const rawText = propsOf(widget, ctx.project.elements).text ?? "";
-  const unquoted = unquoteLiteral(rawText);
-  const [initialRaw] = useState(rawText);
-  const [text, setText] = useState(unquoted ?? "");
-  const style = TEXT_STYLE[propsOf(widget, ctx.project.elements).style] ?? TEXT_STYLE.body;
-  if (unquoted === null) {
-    return (
-      <ExpressionEditorDialog
-        label="Text"
-        value={rawText}
-        scope={scopeForWidget(ctx.project, ctx.owner, widget.id, ctx.projects)}
-        onApply={(next) => ctx.changeText(widget.id, next)}
-        onClose={ctx.finishEditingText}
-      />
-    );
-  }
-  return (
-    <textarea
-      autoFocus
-      aria-label={`Edit ${widget.name} text`}
-      rows={Math.max(2, text.split("\n").length)}
-      value={text}
-      onClick={(event) => event.stopPropagation()}
-      onChange={(event) => {
-        setText(event.target.value);
-        ctx.changeText(widget.id, quoteLiteral(event.target.value));
-      }}
-      onBlur={ctx.finishEditingText}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          ctx.changeText(widget.id, initialRaw);
-          ctx.finishEditingText();
-        } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-          event.preventDefault();
-          event.currentTarget.blur();
-        }
-      }}
-      className={cn("w-full resize-y rounded-sm border border-blue-500/60 bg-background px-1.5 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-blue-500", style)}
-    />
-  );
 }
 
 export function WidgetList({
@@ -300,7 +220,7 @@ export function Node({
   const p = propsOf(widget, ctx.project.elements);
   const r = resolveWidgetExpressionProps(p, widget.type, scope);
   const cls = classesOf(widget, ctx.project, tailwindTheme);
-  const domEditProps = editAttrs(widget, parentId, index, ctx, shown);
+  const domEditProps = withDomPreviewProps(editAttrs(widget, parentId, index, ctx, shown), p.domId || undefined, p.onClick, ctx.mode === "preview", widget.id);
   const fullCls = cls;
   const children = (inner: Scope = scope) => (
     <WidgetList widgets={widget.children} parentId={widget.id} scope={inner} ctx={ctx} depth={depth} bare />
@@ -330,42 +250,34 @@ export function Node({
         if (ctx.mode === "preview" && p.onChange) ctx.run(p.onChange, ctx.blockHandlers);
       },
       onAction: () => {
-        if (ctx.mode === "preview") ctx.run(p.onClick ?? p.onSubmit ?? p.onClose, ctx.blockHandlers);
+        if (ctx.mode !== "preview") return;
+        const actionId = p.onClick ?? p.onSubmit ?? p.onClose;
+        const label = r.label || widget.name || "Button";
+        if (actionId) ctx.run(actionId, ctx.blockHandlers, resolveClickActionInputs(ctx.project.elements, p, actionId, scope));
+        else if (p.screenId) ctx.open(p.screenId, {});
+        else if (p.href) {
+          if (!navigateHref(ctx.portalContainer?.ownerDocument ?? document, p.href)) {
+            ctx.notify?.(`"${label}" works — placeholder link (${p.href}), no target screen yet.`);
+          }
+        } else if (p.sidebarToggle !== "true" && p.themeToggle !== "true" && p.navItem !== "true") {
+          ctx.notify?.(`"${label}" works — no action or screen linked yet.`);
+        }
       },
     });
-    if (rendered !== undefined) return rendered;
+    if (rendered !== undefined) return attachDomPreviewAttrs(rendered, p.domId || undefined, p.onClick, ctx.mode === "preview", widget.id);
   }
 
   switch (widget.type) {
     case "container": {
       if (p.shellRole === "brand") {
-        return (
-          <StudioBrandView
-            props={r}
-            domId={p.domId || undefined}
-            className={fullCls}
-            domEditProps={domEditProps}
-            project={ctx.project}
-            scope={scope}
-            extraChildren={widget.children.length > 0 ? children() : null}
-          />
-        );
+        return <StudioBrandView props={r} domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} project={ctx.project} scope={scope} extraChildren={widget.children.length > 0 ? children() : null} />;
       }
       if (p.shellRole === "user-menu") {
         return (
           <StudioUserMenuView
-            props={r}
-            domId={p.domId || undefined}
-            className={fullCls}
-            domEditProps={domEditProps}
-            project={ctx.project}
-            scope={scope}
-            isEdit={ctx.mode === "edit"}
-            portalContainer={ctx.portalContainer}
-            onLogout={() => {
-              if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers);
-              else if (p.screenId) ctx.open(p.screenId, {});
-            }}
+            props={r} domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} project={ctx.project} scope={scope} isEdit={ctx.mode === "edit"} portalContainer={ctx.portalContainer}
+            onLogout={() => { if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers); else if (p.screenId) ctx.open(p.screenId, {}); else ctx.notify?.("Signed out."); }}
+            onNavigate={(screenId, label) => { if (screenId) ctx.open(screenId, {}); else ctx.notify?.(`"${label}" clicked — pick a target screen in Settings.`); }}
           />
         );
       }
@@ -374,51 +286,105 @@ export function Node({
         const hasConfirmVar = Boolean(p.confirmVariable?.trim());
         return (
           <StudioPasswordGroupView
-            props={r}
-            domId={p.domId || undefined}
-            className={fullCls}
-            domEditProps={domEditProps}
-            isEdit={ctx.mode !== "preview"}
+            props={r} domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} isEdit={ctx.mode !== "preview"}
             passwordValue={hasPwdVar ? showValue(p.variable ?? "", scope).text : undefined}
             confirmValue={hasConfirmVar ? showValue(p.confirmVariable ?? "", scope).text : undefined}
-            onPasswordChange={(val) => {
-              if (ctx.mode === "preview" && hasPwdVar) ctx.changeInput(p.variable, val, "password");
-            }}
-            onConfirmChange={(val) => {
-              if (ctx.mode === "preview" && hasConfirmVar) ctx.changeInput(p.confirmVariable, val, "password");
-            }}
+            onPasswordChange={(val) => { if (ctx.mode === "preview" && hasPwdVar) ctx.changeInput(p.variable, val, "password"); }}
+            onConfirmChange={(val) => { if (ctx.mode === "preview" && hasConfirmVar) ctx.changeInput(p.confirmVariable, val, "password"); }}
           />
         );
       }
       if (p.shellRole === "hero") {
         return (
           <StudioHeroView
-            props={r}
-            domId={p.domId || undefined}
-            className={fullCls}
-            domEditProps={domEditProps}
-            project={ctx.project}
-            scope={scope}
-            isEdit={ctx.mode !== "preview"}
-            onPrimary={() => {
-              if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers);
-              else if (p.screenId) ctx.open(p.screenId, {});
-            }}
-            onSecondary={() => {
-              if (p.secondaryScreenId) ctx.open(p.secondaryScreenId, {});
-            }}
+            props={r} domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} project={ctx.project} scope={scope} isEdit={ctx.mode !== "preview"}
+            onPrimary={() => { if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers); else if (p.screenId) ctx.open(p.screenId, {}); }}
+            onSecondary={() => { if (p.secondaryScreenId) ctx.open(p.secondaryScreenId, {}); }}
           />
         );
       }
+      if (p.shellRole === "topbar") {
+        return (
+          <StudioTopBarView
+            domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} topbarStyle={p.topbarStyle}
+            searchPlaceholder={r.searchPlaceholder} envBadge={r.envBadge} isEdit={ctx.mode !== "preview"}
+            onSearchClick={() => ctx.notify?.("Quick search opened (⌘K).")}
+          >
+            {children()}
+          </StudioTopBarView>
+        );
+      }
+      if (p.shellRole === "page-header") {
+        return (
+          <StudioPageHeaderView
+            domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} headerStyle={p.headerStyle}
+            breadcrumb={r.breadcrumb} statusBadge={r.statusBadge} tabs={r.tabs}
+            imageUrl={resolveCoverUrl(ctx.project, p.asset, r.src)} alt={r.alt} isEdit={ctx.mode !== "preview"}
+            onTabSelect={(tab) => ctx.notify?.(`Switched to "${tab}" view.`)}
+          >
+            {children()}
+          </StudioPageHeaderView>
+        );
+      }
+      const patternNode = renderStudioPatternVariant({ props: p, resolved: r, domId: p.domId || undefined, className: fullCls, domEditProps, isEdit: ctx.mode !== "preview", portalContainer: ctx.portalContainer, customImageUrl: (p.shellRole === "logo-item" || p.patternId === "feature-grid") ? resolveCoverUrl(ctx.project, p.asset, r.src) : undefined, notify: ctx.notify, renderChildren: children });
+      if (patternNode !== undefined) return patternNode;
+      const isInteractive = p.interactive === "true" || Boolean(p.onClick || p.screenId || p.href);
+      const triggerContainer = (doc: Document) => {
+        const label = r.label || widget.name || "Card";
+        if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers, resolveClickActionInputs(ctx.project.elements, p, p.onClick, scope));
+        else if (p.screenId) ctx.open(p.screenId, {});
+        else if (p.href) {
+          if (!navigateHref(doc, p.href)) {
+            ctx.notify?.(`"${label}" works — placeholder link (${p.href}), no target screen yet.`);
+          }
+        } else {
+          ctx.notify?.(`"${label}" works — no action or screen linked yet.`);
+        }
+      };
+      const isSidebar = p.shellRole === "sidebar";
       return (
         <div
           {...domEditProps}
           id={p.domId || undefined}
           data-app-shell={p.shellRole === "shell" ? "1" : undefined}
-          data-sidebar={p.shellRole === "sidebar" ? "1" : undefined}
-          className={fullCls}
+          data-auth-screen={p.shellRole === "auth-screen" ? "1" : undefined}
+          data-auth-style={p.shellRole === "auth-screen" ? (p.authStyle || "centered-card") : undefined}
+          {...(isSidebar ? sidebarDataAttrs(p) : {})}
+          data-motion={p.motion || undefined}
+          data-interactive={isInteractive ? "true" : undefined}
+          data-href={p.href || undefined}
+          role={isInteractive ? "button" : undefined}
+          tabIndex={isInteractive ? 0 : undefined}
+          style={motionVarsStyle(p)}
+          className={isInteractive ? cn(fullCls, "cursor-pointer") : fullCls}
+          onClick={(event) => {
+            if (ctx.mode === "edit" && ctx.canEditContent) {
+              if ("onClick" in domEditProps && typeof domEditProps.onClick === "function") domEditProps.onClick(event);
+              return;
+            }
+            if (!isInteractive) return;
+            event.stopPropagation();
+            triggerContainer(event.currentTarget.ownerDocument);
+          }}
+          onKeyDown={isInteractive ? (event) => {
+            if (ctx.mode !== "preview") return;
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+              triggerContainer(event.currentTarget.ownerDocument);
+            }
+          } : undefined}
         >
+          {isSidebar && <style data-ma-sidebar-css="1">{SIDEBAR_VARIANT_CSS}</style>}
+          {p.shellRole === "auth-screen" && <AuthCoverPanel authStyle={p.authStyle} coverTitle={r.coverTitle} coverSubtitle={r.coverSubtitle} imageUrl={resolveCoverUrl(ctx.project, p.asset, r.src)} alt={r.alt} />}
           {children()}
+          {p.shellRole === "shell" && (
+            <MobileBottomBar
+              items={collectSidebarNavWidgets(widget, (nw, lbl) => nw.props.onClick ? ctx.run(nw.props.onClick, ctx.blockHandlers) : nw.props.screenId ? ctx.open(nw.props.screenId, {}) : nw.props.href ? navigateHref(document, nw.props.href) : ctx.notify?.(`Navigated to ${lbl}`))}
+              renderIcon={(name, cls) => <LucideIconView name={name || "circle"} className={cls} />}
+              isEditMode={ctx.mode === "edit"}
+            />
+          )}
         </div>
       );
     }
@@ -437,7 +403,7 @@ export function Node({
       );
     case "text":
       if (ctx.mode === "edit" && ctx.canEditContent && ctx.editingTextId === widget.id) {
-        return <InlineTextEditor widget={widget} ctx={ctx} />;
+        return <InlineTextEditor widget={widget} project={ctx.project} owner={ctx.owner} projects={ctx.projects} changeText={ctx.changeText} finishEditingText={ctx.finishEditingText} />;
       }
       return (
         <p
@@ -467,80 +433,74 @@ export function Node({
     case "image": {
       const asset = p.asset ? ctx.project.elements.find((entry) => entry.kind === "asset" && entry.id === p.asset) : undefined;
       const assetUrl = asset?.kind === "asset" ? assetPreviewUrl(ctx.project.id, asset) : "";
-      if (assetUrl && safeImage(assetUrl)) {
-        return <img {...domEditProps} src={assetUrl} alt={r.alt ?? ""} className={fullCls} />;
-      }
       const src = showValue(p.src ?? "", scope);
-      return src.text && !src.failed && safeImage(src.text) ? (
-        <img {...domEditProps} src={src.text} alt={r.alt ?? ""} className={fullCls} />
-      ) : (
-        <div {...domEditProps} className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
-          {src.text && !src.failed ? "Image (only https and data images are drawn)" : "Image"}
-        </div>
+      return <ImagePreviewNode domEditProps={domEditProps} domId={p.domId || undefined} motion={p.motion} style={motionVarsStyle(p)} assetUrl={assetUrl} srcText={src.text} srcFailed={src.failed} safeSrc={assetUrl ? safeImage(assetUrl) : safeImage(src.text)} alt={r.alt ?? ""} className={fullCls} />;
+    }
+    case "video": {
+      const asset = p.asset ? ctx.project.elements.find((entry) => entry.kind === "asset" && entry.id === p.asset) : undefined;
+      const assetUrl = asset?.kind === "asset" ? assetPreviewUrl(ctx.project.id, asset) : "";
+      const src = showValue(p.src ?? "", scope);
+      const poster = showValue(p.poster ?? "", scope);
+      return (
+        <VideoPreviewNode
+          domEditProps={domEditProps}
+          domId={p.domId || undefined}
+          motion={p.motion}
+          style={motionVarsStyle(p)}
+          src={assetUrl || src.text}
+          poster={poster.text}
+          autoPlay={p.autoPlay === "true"}
+          muted={p.muted !== "false"}
+          loop={p.loop !== "false"}
+          controls={p.controls === "true"}
+          ariaLabel={r.ariaLabel}
+          isPreview={ctx.mode === "preview"}
+          className={fullCls}
+        />
       );
     }
+    case "svg":
+      return <SvgPreviewNode domEditProps={domEditProps} domId={p.domId} motion={p.motion} style={motionVarsStyle(p)} markup={p.markup} ariaLabel={r.ariaLabel} className={fullCls} />;
     case "icon":
       return <LucideIconView {...domEditProps} name={r.name} className={cls || "size-4 shrink-0"} />;
-    case "dialog": {
-      if (ctx.mode === "edit") {
-        return (
-          <div {...domEditProps} className={cn("rounded-lg border border-dashed border-blue-400/70 bg-background/80 p-3", fullCls)}>
-            <div className="mb-2 flex items-center justify-between text-xs font-medium text-muted-foreground">
-              <span>Dialog{r.title ? ` · ${r.title}` : ""}</span>
-              <span className="font-mono text-[10px]">open: {p.open || "False"}</span>
-            </div>
-            {children()}
-          </div>
-        );
-      }
-      let isOpen = false;
-      if (p.open?.trim()) {
-        try {
-          isOpen = Boolean(evaluate(p.open, scope));
-        } catch {
-          isOpen = false;
-        }
-      }
-      if (!isOpen) return null;
+    case "dialog":
       return (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          onClick={(event) => {
-            if (event.target === event.currentTarget && p.onClose) ctx.run(p.onClose, ctx.blockHandlers);
-          }}
+        <StudioDialogNode
+          mode={ctx.mode}
+          domId={p.domId}
+          title={r.title}
+          openExpr={p.open}
+          onCloseAction={p.onClose}
+          scope={scope}
+          className={cls}
+          fullCls={fullCls}
+          domEditProps={domEditProps}
+          onRunAction={(actionId) => ctx.run(actionId, ctx.blockHandlers)}
         >
-          <div className={cls || "relative w-full max-w-lg rounded-xl border bg-background p-6 shadow-xl"}>
-            {(r.title || p.onClose) && (
-              <div className="mb-3 flex items-center justify-between gap-2">
-                {r.title ? <h2 className="text-base font-semibold">{r.title}</h2> : <span />}
-                {p.onClose && (
-                  <button
-                    type="button"
-                    aria-label="Close dialog"
-                    onClick={() => ctx.run(p.onClose, ctx.blockHandlers)}
-                    className="rounded p-1 text-sm opacity-70 hover:opacity-100"
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            )}
-            {children()}
-          </div>
-        </div>
+          {children()}
+        </StudioDialogNode>
       );
-    }
-    case "button":
+    case "button": {
+      const inferredVariant =
+        !r.variant && /\bbg-(background|card|white|transparent|muted|secondary)\b/.test(fullCls)
+          ? /\bborder\b/.test(fullCls)
+            ? "outline"
+            : "ghost"
+          : "primary";
+      const btnVariant = (r.variant || inferredVariant) as "default" | "primary" | "destructive" | "outline" | "secondary" | "ghost" | "link";
+      const btnSize = (r.size || "default") as "default" | "sm" | "lg" | "icon" | "icon-sm" | "icon-lg";
       return (
         <button
           {...domEditProps}
           type="button"
           data-slot="button"
-          className={fullCls}
+          data-variant={btnVariant}
+          data-href={p.href || undefined}
+          className={cn(buttonVariants({ variant: btnVariant, size: btnSize }), p.navItem === "true" && "justify-start", fullCls)}
           aria-label={r.ariaLabel || undefined}
           data-nav-item={p.navItem === "true" ? "1" : undefined}
+          data-sidebar-toggle={p.sidebarToggle === "true" ? "1" : undefined}
+          data-active={p.navItem === "true" && (p.variant === "secondary" || fullCls.split(/\s+/).includes("bg-accent")) ? "1" : undefined}
           aria-pressed={p.pressed?.trim() ? isShown(p.pressed, scope) : undefined}
           disabled={ctx.mode === "preview" && !isShown(p.enabled, scope)}
           onClick={(event) => {
@@ -549,33 +509,34 @@ export function Node({
               return;
             }
             event.stopPropagation();
-            if (p.sidebarToggle === "true") {
-              const sidebar = event.currentTarget.closest("[data-app-shell]")?.querySelector("[data-sidebar]");
-              if (sidebar instanceof HTMLElement) {
-                const collapsed = sidebar.classList.toggle("hidden");
-                event.currentTarget.setAttribute("aria-expanded", String(!collapsed));
+            if (p.sidebarToggle === "true") toggleSidebarFromButton(event.currentTarget);
+            if (p.themeToggle === "true") ctx.toggleTheme?.();
+            if (p.navItem === "true") activateSidebarNavButton(event.currentTarget, r.label);
+            const openId = cleanProp(r.openDialogId);
+            const closeId = cleanProp(r.closeDialogId);
+            const feedbackMsg = cleanProp(r.feedbackMessage);
+            if (openId) {
+              dispatchDialogToggle(event.currentTarget.ownerDocument, openId, true);
+              if (!p.onClick) return;
+            }
+            if (closeId) {
+              dispatchDialogToggle(event.currentTarget.ownerDocument, closeId, false);
+              if (!p.onClick && !p.screenId) {
+                if (feedbackMsg) ctx.notify?.(feedbackMsg);
+                return;
               }
             }
-            if (p.themeToggle === "true") {
-              const root = event.currentTarget.ownerDocument.documentElement;
-              const next = root.dataset.theme === "dark" ? "light" : "dark";
-              root.dataset.theme = next;
-            }
-            if (p.navItem === "true") {
-              const shell = event.currentTarget.closest("[data-app-shell]");
-              const navButtons = shell?.querySelectorAll("[data-nav-item]") ?? [];
-              for (const btn of navButtons) {
-                const active = btn === event.currentTarget;
-                btn.classList.toggle("bg-accent", active);
-                btn.classList.toggle("font-medium", active);
-                btn.classList.toggle("text-accent-foreground", active);
-                btn.classList.toggle("text-muted-foreground", !active);
-              }
-              const titleEl = shell?.querySelector("[data-page-title]");
-              if (titleEl && r.label) titleEl.textContent = r.label;
-            }
-            if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers);
+            if (p.onClick) ctx.run(p.onClick, ctx.blockHandlers, resolveClickActionInputs(ctx.project.elements, p, p.onClick, scope));
             else if (p.screenId) ctx.open(p.screenId, {});
+            else if (p.href) {
+              if (!navigateHref(event.currentTarget.ownerDocument, p.href)) {
+                ctx.notify?.(`"${r.label || widget.name || "Button"}" works — placeholder link (${p.href}), no target screen yet.`);
+              }
+            } else if (feedbackMsg) {
+              ctx.notify?.(feedbackMsg);
+            } else if (p.sidebarToggle !== "true" && p.themeToggle !== "true" && p.navItem !== "true") {
+              ctx.notify?.(`"${r.label || widget.name || "Button"}" works — no action or screen linked yet.`);
+            }
           }}
         >
           {widget.children.length > 0 ? (
@@ -590,37 +551,49 @@ export function Node({
           )}
         </button>
       );
+    }
     case "link":
       return (
         <button
           {...domEditProps}
           type="button"
-          className={widget.children.length > 0 ? `${fullCls} text-left` : fullCls}
+          data-href={p.href || undefined}
+          className={/\btext-(center|right)\b/.test(fullCls) ? fullCls : `${fullCls} text-left`}
           onClick={(event) => {
             if (ctx.mode === "edit" && ctx.canEditContent) {
               if ("onClick" in domEditProps && typeof domEditProps.onClick === "function") domEditProps.onClick(event);
               return;
             }
             event.stopPropagation();
-            if (p.href?.trim().startsWith("#")) {
-              document.getElementById(p.href.trim().slice(1))?.scrollIntoView({ behavior: "smooth" });
+            if (p.themeToggle === "true") {
+              ctx.toggleTheme?.();
+              toggleDocumentTheme();
+              if (!p.screenId && !p.href) return;
+            }
+            const openId = cleanProp(r.openDialogId);
+            if (openId) {
+              dispatchDialogToggle(event.currentTarget.ownerDocument, openId, true);
               return;
             }
-            if (p.themeToggle === "true") {
-              toggleDocumentTheme();
-              if (!p.screenId) return;
+            if (p.href) {
+              if (!navigateHref(event.currentTarget.ownerDocument, p.href)) {
+                ctx.notify?.(`"${r.label || widget.name || "Link"}" works — placeholder link (${p.href}), no target screen yet.`);
+              }
+              return;
             }
             const targetScreen = ctx.project.elements.find((entry) => entry.kind === "screen" && entry.id === p.screenId);
+            if (targetScreen?.kind !== "screen") {
+              ctx.notify?.(`"${r.label || widget.name || "Link"}" works — no target screen linked yet.`);
+              return;
+            }
             const passedInputs: Record<string, unknown> = {};
-            if (targetScreen?.kind === "screen") {
-              for (const input of targetScreen.inputs) {
-                const expr = (p[instanceInput(input)] ?? "").trim();
-                if (!expr) continue;
-                try {
-                  passedInputs[input.name] = evaluate(expr, scope);
-                } catch {
-                  // Ignore unevaluated link param in preview.
-                }
+            for (const input of targetScreen.inputs) {
+              const expr = (p[instanceInput(input)] ?? "").trim();
+              if (!expr) continue;
+              try {
+                passedInputs[input.name] = evaluate(expr, scope);
+              } catch {
+                // Ignore unevaluated link param in preview.
               }
             }
             ctx.open(p.screenId, passedInputs);
@@ -632,8 +605,11 @@ export function Node({
     case "input": {
       const hasVar = Boolean(p.variable?.trim());
       const val = hasVar ? showValue(p.variable ?? "", scope).text : "";
+      const fieldLabel = r.label?.trim();
+      const wrapLabeled = (node: ReactNode) =>
+        fieldLabel ? <div className="w-full space-y-1.5"><label className="block text-xs font-medium text-foreground">{fieldLabel}</label>{node}</div> : node;
       if (p.inputType === "textarea") {
-        return (
+        return wrapLabeled(
           <textarea
             {...domEditProps}
             data-slot="input"
@@ -647,7 +623,7 @@ export function Node({
               if (ctx.mode === "preview") ctx.changeInput(p.variable, event.target.value, p.inputType);
             }}
             className={cls}
-          />
+          />,
         );
       }
       if (p.inputType === "select") {
@@ -660,7 +636,7 @@ export function Node({
             opts = [];
           }
         }
-        return (
+        return wrapLabeled(
           <select
             {...domEditProps}
             disabled={ctx.mode !== "preview"}
@@ -676,10 +652,27 @@ export function Node({
                 {opt.label}
               </option>
             ))}
-          </select>
+          </select>,
         );
       }
-      return (
+      if (p.inputType === "checkbox") {
+        const checked = hasVar ? isShown(p.variable, scope, false) : false;
+        return (
+          <input
+            {...domEditProps}
+            data-slot="input"
+            type="checkbox"
+            disabled={ctx.mode !== "preview"}
+            tabIndex={ctx.mode === "preview" ? 0 : -1}
+            checked={checked}
+            onChange={(event) => {
+              if (ctx.mode === "preview") ctx.changeInput(p.variable, String(event.target.checked), "checkbox");
+            }}
+            className={cls}
+          />
+        );
+      }
+      return wrapLabeled(
         <input
           {...domEditProps}
           data-slot="input"
@@ -692,8 +685,8 @@ export function Node({
           onChange={(event) => {
             if (ctx.mode === "preview") ctx.changeInput(p.variable, event.target.value, p.inputType);
           }}
-          className={cls}
-        />
+          className={[cls, /\b(px-|p-)/.test(cls) ? "" : "px-3", /\bborder\b/.test(cls) ? "" : "border border-input"].filter(Boolean).join(" ")}
+        />,
       );
     }
     case "list": {
@@ -753,7 +746,12 @@ export function Node({
         if (!expression && singleInFallback.length === 1) expression = String(singleInFallback[0]![1]).trim();
         if (!expression) continue;
         try {
-          own.set(input.name, evaluate(expression, scope));
+          let val = evaluate(expression, scope);
+          if (input.dataType === "structure" && (typeof val !== "object" || val === null) && input.refStructureId) {
+            const st = ctx.project.elements.find((e) => e.kind === "structure" && e.id === input.refStructureId);
+            if (st && st.kind === "structure" && st.attributes.length === 1) val = { [st.attributes[0].name]: val };
+          }
+          own.set(input.name, val);
         } catch {
           // An input that cannot be worked out keeps the block's own default.
         }

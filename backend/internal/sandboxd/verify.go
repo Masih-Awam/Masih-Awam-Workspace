@@ -30,11 +30,20 @@ func cleanRelativePath(p string) (string, error) {
 }
 
 func runToolStep(ctx context.Context, dir, runtimeBinDir, name, bin string, args ...string) toolchain.VerifyStep {
-	return runToolStepEnv(ctx, dir, runtimeBinDir, name, nil, DefaultBuildLimits(), bin, args...)
+	return runToolStepWithOptions(ctx, dir, runtimeBinDir, name, nil, nil, DefaultBuildLimits(), bin, args...)
 }
 
-// runToolStepEnv is runToolStep with extra environment variables for the workload.
-func runToolStepEnv(ctx context.Context, dir, runtimeBinDir, name string, extraEnv []string, lim WorkloadLimits, bin string, args ...string) toolchain.VerifyStep {
+func inferToolchainRoot(runtimeBinDir string) string {
+	if runtimeBinDir == "" {
+		return ""
+	}
+	if filepath.Base(runtimeBinDir) == "bin" && filepath.Base(filepath.Dir(runtimeBinDir)) == "runtime" {
+		return filepath.Dir(filepath.Dir(runtimeBinDir))
+	}
+	return runtimeBinDir
+}
+
+func runToolStepWithOptions(ctx context.Context, dir, runtimeBinDir, name string, extraEnv, extraRead []string, lim WorkloadLimits, bin string, args ...string) toolchain.VerifyStep {
 	start := time.Now()
 	homeDir, tmpDir, dirErr := prepareWorkloadDirs(dir)
 	if dirErr != nil {
@@ -49,11 +58,17 @@ func runToolStepEnv(ctx context.Context, dir, runtimeBinDir, name string, extraE
 		"TEMP=" + tmpDir,
 		"TMP=" + tmpDir,
 	}, extraEnv...), nil, lim.MemoryMB)
-	releaseUID, isoErr := prepareIsolatedWorkload("build:"+filepath.Base(dir), dir, cmd, lim, true)
+	cleanup, isoErr := prepareIsolatedWorkloadWithOptions("build:"+filepath.Base(dir), dir, cmd, SandboxOptions{
+		ToolchainDir:   inferToolchainRoot(runtimeBinDir),
+		ExtraReadPaths: extraRead,
+		TmpDir:         tmpDir,
+		IsolateNet:     true,
+		Limits:         lim,
+	})
 	if isoErr != nil {
 		return toolchain.VerifyStep{Name: name, OK: false, Output: isoErr.Error()}
 	}
-	defer releaseUID()
+	defer cleanup()
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -164,7 +179,20 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 
 	allOK := biomeStep.OK && tscStep.OK && vitestStep.OK
 
-	// 4. Production build + headless-browser render of every route (only when unit checks passed).
+	// 4. Dependency Security Audit (must have 0 vulnerabilities to pass 1-Click Publish)
+	var auditPtr *toolchain.DependencyAuditReport
+	for _, f := range files {
+		if f.Path == "package.json" {
+			rep := AuditNodeJS(runCtx, toolchainDir, f.Content)
+			auditStep := buildAuditVerifyStep(rep)
+			steps = append(steps, auditStep)
+			allOK = allOK && auditStep.OK
+			auditPtr = &rep
+			break
+		}
+	}
+
+	// 5. Production build + headless-browser render of every route (only when unit & security checks passed).
 	var browser *toolchain.BrowserCheck
 	if allOK && opts.BrowserToolchainDir != "" && len(opts.Routes) > 0 {
 		browserSteps, check := runBrowserCheck(runCtx, tmpDir, toolchainDir, opts.BrowserToolchainDir, opts.Routes)
@@ -187,6 +215,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 		Cases:    cases,
 		Coverage: coverage,
 		Browser:  browser,
+		Audit:    auditPtr,
 	}, nil
 }
 

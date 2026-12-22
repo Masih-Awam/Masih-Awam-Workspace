@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test-frontend:
+    name: Frontend Fast Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            apps/package-lock.json
+            web/package-lock.json
+      - name: Install apps dependencies
+        working-directory: apps
+        run: npm install --workspaces=false --no-audit --no-fund
+      - name: Test apps
+        working-directory: apps
+        run: npm test
+      - name: Lint apps
+        working-directory: apps
+        run: npm run lint
+      - name: Build apps
+        working-directory: apps
+        run: npm run build
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci --workspaces=false
+      - name: Lint web
+        working-directory: web
+        run: npm run lint
+      - name: Build web
+        working-directory: web
+        run: npm run build
+      - name: Test web
+        working-directory: web
+        run: npm test
+      - run: node scripts/sync-webui.mjs
+      - run: node --test cli/test/cli.test.mjs
+
+  test-backend:
+    name: Backend Fast Check
+    needs: [test-frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Install & build apps SPA
+        working-directory: apps
+        run: |
+          npm install --workspaces=false --no-audit --no-fund
+          npm run build
+      - run: node scripts/sync-webui.mjs
+      - name: Check formatting
+        working-directory: backend
+        run: test -z "$(gofmt -l .)"
+      - name: Go vet
+        working-directory: backend
+        run: go vet ./...
+      - name: GolangCI-Lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.16.0
+          working-directory: backend
+      - name: Go test
+        working-directory: backend
+        run: go test -race ./...
+      - name: Build unified CLI binary
+        working-directory: backend
+        run: go build -ldflags "-X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${{ github.sha }}" -o ../bin/mawam ./cmd/mawam
+      - name: Smoke check CLI
+        run: ./bin/mawam version && ./bin/mawam doctor --json

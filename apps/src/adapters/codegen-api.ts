@@ -9,6 +9,7 @@ export interface ToolchainItem {
 export interface CodegenStep {
   name: string;
   ok: boolean;
+  warning?: boolean;
   durationMs: number;
   output?: string;
 }

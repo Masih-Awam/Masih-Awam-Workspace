@@ -2,6 +2,7 @@
 package main
 
 import (
+	"io"
 	"os"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/connector/mysql"
@@ -9,12 +10,18 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 )
 
-func main() {
+func run(args []string, in io.Reader, out io.Writer) int {
 	info := protocol.Info{
 		Engine:  "mysql",
 		Name:    "MySQL",
 		Driver:  "go-sql-driver/mysql",
 		Version: protocol.ModuleVersion("github.com/go-sql-driver/mysql"),
 	}
-	os.Exit(protocol.Run(info, mysql.New(projectdb.ConfigFromEnv(os.Getenv), "mysql"), os.Args[1:], os.Stdin, os.Stdout))
+	return protocol.Run(info, mysql.New(projectdb.ConfigFromEnv(os.Getenv), "mysql"), args, in, out)
+}
+
+var exitFunc = os.Exit
+
+func main() {
+	exitFunc(run(os.Args[1:], os.Stdin, os.Stdout))
 }

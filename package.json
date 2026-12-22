@@ -1,0 +1,24 @@
+{
+  "name": "masih-awam-workspace",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "apps",
+    "web"
+  ],
+  "scripts": {
+    "dev": "node scripts/serve-go.mjs",
+    "build": "npm run build --workspace=masih-awam-workspace-app && node scripts/sync-webui.mjs && go -C backend build -o ../bin/mawam ./cmd/mawam",
+    "lint": "npm run lint --workspace=masih-awam-workspace-app",
+    "test": "npm test --workspace=masih-awam-workspace-app && node --test cli/test/cli.test.mjs",
+    "start": "node scripts/serve-go.mjs"
+  },
+  "devDependencies": {
+    "vite": "^8.4.4"
+  },
+  "overrides": {
+    "@babel/core": "7.29.19"
+  }
+}

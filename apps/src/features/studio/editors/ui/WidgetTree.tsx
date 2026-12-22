@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { WIDGET_MOVE_TYPE, isWidgetDrag, useWidgetActions } from "./use-widget-actions";
-import { WIDGET_ICONS } from "./widget-style";
+import { resolveWidgetTreeVisual } from "./widget-style";
 
 /** A hierarchical List View for choosing, moving, and removing widgets in a Screen or Block. */
 export function WidgetTree({ project, owner }: { project: Project; owner: UiElement }) {
@@ -58,7 +58,7 @@ export function WidgetTree({ project, owner }: { project: Project; owner: UiElem
   const renderRows = (widgets: Widget[], parentId: string | null): ReactNode => (
     <ul aria-label={parentId ? "Nested blocks" : "Widget list"} className="min-w-0">
       {widgets.map((widget, index) => {
-        const Icon = WIDGET_ICONS[widget.type];
+        const { icon: Icon, colorClass, kindLabel } = resolveWidgetTreeVisual(widget);
         const selected = selectedId === widget.id;
         const container = WIDGET_DEFS[widget.type].container;
         const collapsed = visibleCollapsedIds.has(widget.id);
@@ -98,7 +98,7 @@ export function WidgetTree({ project, owner }: { project: Project; owner: UiElem
               ) : <span className="size-6 shrink-0" />}
               {renamingId === widget.id ? (
                 <span className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5">
-                  <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <Icon className={cn("size-3.5 shrink-0", colorClass)} aria-hidden="true" />
                   <InlineNameInput
                     value={widget.name}
                     label={`Rename ${widget.name}`}
@@ -122,9 +122,9 @@ export function WidgetTree({ project, owner }: { project: Project; owner: UiElem
                   nudge(widget.id, event.key === "ArrowUp" ? -1 : 1);
                 }}
                 className="flex min-w-0 flex-1 items-center gap-1.5 rounded py-1 text-left focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-                title={`${widget.name} · ${WIDGET_DEFS[widget.type].label}`}
+                title={`${widget.name} · ${kindLabel}`}
               >
-                <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <Icon className={cn("size-3.5 shrink-0", colorClass)} aria-hidden="true" />
                 <span className="min-w-0 truncate">{widget.name}</span>
               </button>
               )}

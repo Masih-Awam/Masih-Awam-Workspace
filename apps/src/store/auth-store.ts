@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { fetchMe, signIn, signOut } from "@/adapters/auth-api";
+import { fetchMe, setupAdmin, signIn, signOut, type SetupResult } from "@/adapters/auth-api";
 import type { LoginOutcome, User } from "@/domain/auth";
 import { useMigrationsStore } from "./migrations-store";
 import { useProjectsStore } from "./projects-store";
@@ -11,6 +11,7 @@ interface AuthState {
   /** Asks the backend whether the cookie is a live session. */
   check: () => Promise<void>;
   login: (email: string, password: string) => Promise<LoginOutcome>;
+  setup: (email: string, password: string, confirmPassword: string) => Promise<SetupResult>;
   /** Ends the server session; the user is only cleared once the server confirmed it. */
   logout: () => Promise<void>;
 }
@@ -36,6 +37,13 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     await checking;
     await get().check();
     return get().user ? "ok" : "error";
+  },
+  setup: async (email, password, confirmPassword) => {
+    const result = await setupAdmin(email, password, confirmPassword);
+    if (result.outcome !== "ok") return result;
+    await checking;
+    await get().check();
+    return { outcome: get().user ? "ok" : "error" };
   },
   logout: async () => {
     if (await signOut()) {

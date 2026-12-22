@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"net/mail"
 	"net/url"
 	"os"
 	"strings"
@@ -13,7 +14,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/security"
 )
 
-const maxPasswordLen = 1024
+const maxPasswordLen = security.MaxPasswordLen
 
 type loginView struct {
 	CSRF       string
@@ -23,6 +24,9 @@ type loginView struct {
 }
 
 func (s *server) loginPage(c *fiber.Ctx) error {
+	if needsSetup, err := s.svc.NeedsSetup(c.UserContext()); err == nil && needsSetup {
+		return c.Redirect("/login", fiber.StatusSeeOther)
+	}
 	return s.renderLogin(c, fiber.StatusOK, safeNext(c.Query("next")), "")
 }
 
@@ -65,6 +69,13 @@ func (s *server) consumeBootstrapFile() {
 	}
 }
 
+func (s *server) sessionCookieSameSite() string {
+	if s.opt.FrameAncestors != "" && s.opt.SecureCookies {
+		return "None"
+	}
+	return "Lax"
+}
+
 // startSession signs the user in by setting the session cookie.
 func (s *server) startSession(c *fiber.Ctx, userID string) error {
 	raw, expires, err := s.svc.CreateSession(c.UserContext(), userID)
@@ -73,7 +84,7 @@ func (s *server) startSession(c *fiber.Ctx, userID string) error {
 	}
 	c.Cookie(&fiber.Cookie{
 		Name: sessionCookie, Value: raw, Path: "/", Expires: expires,
-		HTTPOnly: true, Secure: s.opt.SecureCookies, SameSite: "Lax",
+		HTTPOnly: true, Secure: s.opt.SecureCookies, SameSite: s.sessionCookieSameSite(),
 	})
 	return nil
 }
@@ -121,6 +132,145 @@ func (s *server) apiLogin(c *fiber.Ctx) error {
 		return err
 	}
 	s.consumeBootstrapFile()
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func validSetupEmail(raw string) (string, bool) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" || len(trimmed) > 255 || strings.ContainsAny(trimmed, " \t\r\n<>") {
+		return "", false
+	}
+	addr, err := mail.ParseAddress(trimmed)
+	if err != nil || addr.Address != trimmed {
+		return "", false
+	}
+	at := strings.IndexByte(trimmed, '@')
+	if at <= 0 || at == len(trimmed)-1 {
+		return "", false
+	}
+	domainPart := trimmed[at+1:]
+	if !strings.Contains(domainPart, ".") || strings.HasPrefix(domainPart, ".") || strings.HasSuffix(domainPart, ".") || strings.Contains(domainPart, "..") {
+		return "", false
+	}
+	return trimmed, true
+}
+
+// apiAuthStatus reports whether initial administrator setup is still pending (0 users in DB).
+func (s *server) apiAuthStatus(c *fiber.Ctx) error {
+	needsSetup, err := s.svc.NeedsSetup(c.UserContext())
+	if err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"setupRequired": needsSetup})
+}
+
+// apiCheckEmail reports whether initial administrator setup is required before asking for a password.
+// Once at least one user exists, it always returns setupRequired=false without revealing registered emails.
+func (s *server) apiCheckEmail(c *fiber.Ctx) error {
+	var body struct {
+		Email string `json:"email"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
+	}
+	email, ok := validSetupEmail(body.Email)
+	if !ok {
+		return writeValidationProblem(c, "validation_error", "Enter a valid email address.", []ValidationError{
+			{Pointer: "/email", Detail: "Enter a valid email address.", Code: "invalid_email"},
+		})
+	}
+	needsSetup, err := s.svc.NeedsSetup(c.UserContext())
+	if err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"email": email, "setupRequired": needsSetup})
+}
+
+// apiSetup completes first-install onboarding by creating the initial administrator account with
+// the user's chosen email and confirmed password, then opens an HttpOnly session cookie.
+func (s *server) apiSetup(c *fiber.Ctx) error {
+	var body struct {
+		Email           string `json:"email"`
+		Password        string `json:"password"`
+		ConfirmPassword string `json:"confirmPassword"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
+	}
+	var errs []ValidationError
+	email, ok := validSetupEmail(body.Email)
+	if !ok {
+		errs = append(errs, ValidationError{Pointer: "/email", Detail: "Enter a valid email address.", Code: "invalid_email"})
+	}
+	if err := security.ValidateAdminPassword(body.Password); err != nil {
+		errs = append(errs, ValidationError{Pointer: "/password", Detail: err.Error(), Code: "invalid_password"})
+	}
+	if body.ConfirmPassword == "" {
+		errs = append(errs, ValidationError{Pointer: "/confirmPassword", Detail: "Confirm your password.", Code: "confirm_password_required"})
+	} else if body.Password != body.ConfirmPassword {
+		errs = append(errs, ValidationError{Pointer: "/confirmPassword", Detail: "Passwords do not match.", Code: "password_mismatch"})
+	}
+	if len(errs) > 0 {
+		return writeValidationProblem(c, "validation_error", errs[0].Detail, errs)
+	}
+	user, err := s.svc.SetupAdmin(c.UserContext(), email, body.Password)
+	if errors.Is(err, domain.ErrConflict) {
+		return writeProblem(c, fiber.StatusConflict, "already_configured", "An administrator account has already been configured.")
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.startSession(c, user.ID); err != nil {
+		return err
+	}
+	s.consumeBootstrapFile()
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// apiChangePassword verifies the signed-in user's current password, updates the password hash,
+// revokes existing sessions, and rotates the current browser session cookie.
+func (s *server) apiChangePassword(c *fiber.Ctx) error {
+	user, err := s.currentUser(c)
+	if errors.Is(err, domain.ErrNotFound) {
+		return writeProblem(c, fiber.StatusUnauthorized, "unauthenticated", "Sign in to continue.")
+	}
+	if err != nil {
+		return err
+	}
+	var body struct {
+		CurrentPassword string `json:"currentPassword"`
+		NewPassword     string `json:"newPassword"`
+		ConfirmPassword string `json:"confirmPassword"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
+	}
+	var errs []ValidationError
+	if body.CurrentPassword == "" {
+		errs = append(errs, ValidationError{Pointer: "/currentPassword", Detail: "Enter your current password.", Code: "current_password_required"})
+	}
+	if err := security.ValidateAdminPassword(body.NewPassword); err != nil {
+		errs = append(errs, ValidationError{Pointer: "/newPassword", Detail: err.Error(), Code: "invalid_password"})
+	} else if body.CurrentPassword != "" && body.NewPassword == body.CurrentPassword {
+		errs = append(errs, ValidationError{Pointer: "/newPassword", Detail: "New password must be different from your current password.", Code: "password_unchanged"})
+	}
+	if body.ConfirmPassword == "" {
+		errs = append(errs, ValidationError{Pointer: "/confirmPassword", Detail: "Confirm your new password.", Code: "confirm_password_required"})
+	} else if body.NewPassword != body.ConfirmPassword {
+		errs = append(errs, ValidationError{Pointer: "/confirmPassword", Detail: "Passwords do not match.", Code: "password_mismatch"})
+	}
+	if len(errs) > 0 {
+		return writeValidationProblem(c, "validation_error", errs[0].Detail, errs)
+	}
+	if err := s.svc.ChangePassword(c.UserContext(), user.ID, body.CurrentPassword, body.NewPassword); err != nil {
+		if errors.Is(err, domain.ErrInvalidCredentials) {
+			return writeProblem(c, fiber.StatusUnauthorized, "invalid_credentials", "Current password is incorrect.")
+		}
+		return err
+	}
+	if err := s.startSession(c, user.ID); err != nil {
+		return err
+	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -183,9 +333,13 @@ func (s *server) render(c *fiber.Ctx, status int, name string, data any) error {
 }
 
 func (s *server) clearCookie(c *fiber.Ctx, name, path string) {
+	sameSite := "Lax"
+	if name == sessionCookie {
+		sameSite = s.sessionCookieSameSite()
+	}
 	c.Cookie(&fiber.Cookie{
 		Name: name, Value: "", Path: path, Expires: time.Unix(0, 0),
-		HTTPOnly: true, Secure: s.opt.SecureCookies, SameSite: "Lax",
+		HTTPOnly: true, Secure: s.opt.SecureCookies, SameSite: sameSite,
 	})
 }
 

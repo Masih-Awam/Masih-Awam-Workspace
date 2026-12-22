@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Database, Globe, Layers, Link2, Loader2, Palette, Server, Upload, Wrench, X } from "lucide-react";
+import { CheckCircle2, Database, Globe, Layers, Loader2, Palette, Server, Upload, Wrench, X } from "lucide-react";
 import { installToolchainApi, listToolchainsApi, type ToolchainItem } from "@/adapters/codegen-api";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -14,11 +13,10 @@ import {
 import { Input } from "@/components/ui/input";
 import { DialogBody, ScrollableDialogContent } from "@/components/scrollable-dialog";
 import { Label } from "@/components/ui/label";
-import { connectionSummary, defaultConnection, validateConnection, type DbConnection } from "@/domain/database";
+import { defaultConnection, validateConnection, type DbConnection } from "@/domain/database";
 import { validateLogoFile } from "@/domain/logo";
-import { entitiesOf } from "@/domain/model";
 import type { NewProjectInput } from "@/domain/factories";
-import { isProjectKindAvailable, PROJECT_COLORS, PROJECT_KINDS, techLabel, type Project, type ProjectKind } from "@/domain/project";
+import { isProjectKindAvailable, PROJECT_COLORS, PROJECT_KINDS, type ProjectKind } from "@/domain/project";
 import { defaultFrameworkId, frameworksFor, isStackAvailable, stacksFor } from "@/domain/stacks";
 import { cn } from "@/lib/utils";
 import { DatabaseForm } from "./DatabaseForm";
@@ -29,17 +27,13 @@ import { OptionCard } from "./OptionCard";
 const KIND_ICONS = { frontend: Globe, backend: Server, fullstack: Layers, database: Database, design: Palette } as const;
 
 interface Props {
-  /** Existing Database projects that Backend and Full-stack projects can link to. */
-  databaseProjects?: readonly Project[];
   /** The password is for the sandbox only: it is saved there, encrypted, and is not part of the project. */
   onCreate: (input: NewProjectInput, databasePassword: string) => Promise<string | null>;
   onClose: () => void;
 }
 
-export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: Props) {
+export function NewProjectWizard({ onCreate, onClose }: Props) {
   const [step, setStep] = useState(0);
-  const [dbMode, setDbMode] = useState<"existing" | "own">("own");
-  const [selectedDbProjectId, setSelectedDbProjectId] = useState<string | null>(null);
   const [database, setDatabase] = useState<DbConnection>(defaultConnection());
   const [dbPassword, setDbPassword] = useState("");
   const [redisEnabled, setRedisEnabled] = useState(false);
@@ -90,8 +84,6 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
   };
 
   const hasDatabase = kind !== null && kind !== "frontend" && kind !== "design";
-  const canUseExistingDb = kind === "backend" || kind === "fullstack";
-  const useExistingDb = canUseExistingDb && dbMode === "existing";
   // A Database project has no language or framework, so it skips the Stack step, and so does Design System.
   const steps =
     kind === "design"
@@ -113,9 +105,7 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
       : current === "Stack"
         ? stackId !== null && isStackAvailable(stackId) && (!needsNodeToolchain || Boolean(nodeToolchain?.installed))
         : current === "Database"
-          ? useExistingDb
-            ? selectedDbProjectId !== null && databaseProjects.some((p) => p.id === selectedDbProjectId)
-            : Object.keys(validateConnection(database)).length === 0
+          ? Object.keys(validateConnection(database)).length === 0
           : name.trim() !== "";
 
   const chooseKind = (next: ProjectKind) => {
@@ -123,18 +113,6 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
     if (next !== kind) {
       setStackId(null);
       setFrameworkId(undefined);
-    }
-    if (next === "backend" || next === "fullstack") {
-      if (databaseProjects.length > 0) {
-        setDbMode("existing");
-        setSelectedDbProjectId(databaseProjects.length === 1 ? databaseProjects[0].id : null);
-      } else {
-        setDbMode("own");
-        setSelectedDbProjectId(null);
-      }
-    } else {
-      setDbMode("own");
-      setSelectedDbProjectId(null);
     }
     setKind(next);
   };
@@ -145,15 +123,6 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
     } else if (kind && chosenStackId && !creating) {
       setCreating(true);
       setCreateError(null);
-      const selectedDbProject = useExistingDb
-        ? databaseProjects.find((p) => p.id === selectedDbProjectId)
-        : undefined;
-      const imports = selectedDbProject
-        ? entitiesOf(selectedDbProject.elements).map((entity) => ({
-            projectId: selectedDbProject.id,
-            entityId: entity.id,
-          }))
-        : undefined;
       try {
         const err = await onCreate(
           {
@@ -164,13 +133,12 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
             frameworkId,
             colorId,
             logo,
-            database: hasDatabase && !useExistingDb ? database : undefined,
+            database: hasDatabase ? database : undefined,
             redis: (kind === "backend" || kind === "fullstack") && redisEnabled
               ? { enabled: true, host: "redis", port: 6379 }
               : undefined,
-            imports,
           },
-          useExistingDb ? "" : dbPassword,
+          dbPassword,
         );
         if (err) setCreateError(err);
       } catch (error) {
@@ -409,91 +377,12 @@ export function NewProjectWizard({ databaseProjects = [], onCreate, onClose }: P
 
         {current === "Database" && (
           <div className="grid gap-4">
-            {canUseExistingDb && (
-              <div role="radiogroup" aria-label="Database source" className="grid gap-2 sm:grid-cols-2">
-                <OptionCard
-                  selected={dbMode === "existing"}
-                  disabled={databaseProjects.length === 0}
-                  onClick={() => {
-                    if (databaseProjects.length === 0) return;
-                    setDbMode("existing");
-                    if (!selectedDbProjectId && databaseProjects.length === 1) {
-                      setSelectedDbProjectId(databaseProjects[0].id);
-                    }
-                  }}
-                  className="p-3"
-                >
-                  <div className="mb-1.5 flex items-center gap-2">
-                    <Link2 className="size-4 text-primary" />
-                    <span className="text-sm font-medium">Use existing Database</span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    {databaseProjects.length === 0
-                      ? "No Database projects yet."
-                      : "Link tables from a separate Database project."}
-                  </p>
-                </OptionCard>
-                <OptionCard
-                  selected={dbMode === "own"}
-                  onClick={() => setDbMode("own")}
-                  className="p-3"
-                >
-                  <div className="mb-1.5 flex items-center gap-2">
-                    <Database className="size-4 text-primary" />
-                    <span className="text-sm font-medium">Configure own database</span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Set up a dedicated database connection for this project.
-                  </p>
-                </OptionCard>
-              </div>
-            )}
-
-            {useExistingDb ? (
-              <div role="radiogroup" aria-label="Database project" className="grid gap-2">
-                {databaseProjects.map((dbProject) => {
-                  const tableCount = entitiesOf(dbProject.elements).length;
-                  return (
-                    <OptionCard
-                      key={dbProject.id}
-                      selected={selectedDbProjectId === dbProject.id}
-                      onClick={() => setSelectedDbProjectId(dbProject.id)}
-                      className="p-3"
-                    >
-                      <div className="flex items-start gap-3">
-                        <ProjectIcon
-                          name={dbProject.name}
-                          colorId={dbProject.colorId}
-                          logo={dbProject.logo}
-                          className="size-8 shrink-0 text-xs"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium">{dbProject.name}</span>
-                            <Badge variant="outline" className="text-[10px]">
-                              {techLabel(dbProject)}
-                            </Badge>
-                            <span className="ml-auto text-xs text-muted-foreground">
-                              {tableCount} {tableCount === 1 ? "table" : "tables"}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                            {dbProject.database ? connectionSummary(dbProject.database) : "Not configured"}
-                          </p>
-                        </div>
-                      </div>
-                    </OptionCard>
-                  );
-                })}
-              </div>
-            ) : (
-              <DatabaseForm
-                value={database}
-                password={dbPassword}
-                onChange={setDatabase}
-                onPasswordChange={setDbPassword}
-              />
-            )}
+            <DatabaseForm
+              value={database}
+              password={dbPassword}
+              onChange={setDatabase}
+              onPasswordChange={setDbPassword}
+            />
 
             {(kind === "backend" || kind === "fullstack") && (
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">

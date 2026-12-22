@@ -14,7 +14,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 )
 
-func TestBootstrapAdminWritesMode0600FileAndNeverLogsPassword(t *testing.T) {
+func TestBootstrapAdminSkipsAutoCreateWithoutPasswordAndSeedsWhenExplicit(t *testing.T) {
 	dir := t.TempDir()
 	db, err := store.Open("sqlite", filepath.Join(dir, "test.db"))
 	if err != nil {
@@ -37,39 +37,31 @@ func TestBootstrapAdminWritesMode0600FileAndNeverLogsPassword(t *testing.T) {
 	defer slog.SetDefault(prev)
 
 	if err := bootstrapAdmin(context.Background(), repo, cfg); err != nil {
-		t.Fatalf("bootstrapAdmin failed: %v", err)
+		t.Fatalf("bootstrapAdmin without password failed: %v", err)
+	}
+	if _, err := os.Stat(bootstrapPath); !os.IsNotExist(err) {
+		t.Fatalf("expected no bootstrap password file to be created, got err=%v", err)
+	}
+	if n, err := repo.CountUsers(context.Background()); err != nil || n != 0 {
+		t.Fatalf("expected 0 users when ADMIN_PASSWORD is unset, got n=%d err=%v", n, err)
 	}
 
-	info, err := os.Stat(bootstrapPath)
-	if err != nil {
-		t.Fatalf("expected bootstrap file to exist: %v", err)
+	// Explicit ADMIN_PASSWORD provisions the admin account and never logs the password.
+	const explicitPass = "ExplicitAdminPass!2026"
+	cfg.AdminPassword = explicitPass
+	if err := bootstrapAdmin(context.Background(), repo, cfg); err != nil {
+		t.Fatalf("bootstrapAdmin with explicit password failed: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("expected bootstrap file mode 0600, got %o", perm)
-	}
-	rawPass, err := os.ReadFile(bootstrapPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pass := strings.TrimSpace(string(rawPass))
-	if len(pass) < 16 {
-		t.Fatalf("expected CSPRNG bootstrap password, got len=%d", len(pass))
-	}
-
-	logs := logBuf.String()
-	if strings.Contains(logs, pass) {
-		t.Fatalf("bootstrap password leaked into application logs: %s", logs)
-	}
-	if !strings.Contains(logs, bootstrapPath) {
-		t.Fatalf("expected log to reference bootstrap_file path %q, got: %s", bootstrapPath, logs)
+	if strings.Contains(logBuf.String(), explicitPass) {
+		t.Fatalf("admin password leaked into application logs: %s", logBuf.String())
 	}
 
 	u, err := repo.UserByEmail(context.Background(), cfg.AdminEmail)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !security.VerifyPassword(u.PasswordHash, pass) {
-		t.Fatalf("stored admin hash did not verify against bootstrap file password")
+	if !security.VerifyPassword(u.PasswordHash, explicitPass) {
+		t.Fatalf("stored admin hash did not verify against explicit password")
 	}
 
 	// Verify ResetAdminPassword rotates the existing admin account.
@@ -84,7 +76,7 @@ func TestBootstrapAdminWritesMode0600FileAndNeverLogsPassword(t *testing.T) {
 	if !security.VerifyPassword(uAfter.PasswordHash, newPass) {
 		t.Fatalf("rotated admin hash did not verify against new password")
 	}
-	if security.VerifyPassword(uAfter.PasswordHash, pass) {
-		t.Fatalf("old bootstrap password should no longer verify after rotation")
+	if security.VerifyPassword(uAfter.PasswordHash, explicitPass) {
+		t.Fatalf("old password should no longer verify after rotation")
 	}
 }

@@ -510,10 +510,11 @@ export function NodeFieldControl({
     }
     case "eventArgs": {
       const event = owningBlock(action, project.elements)?.events.find((entry) => entry.id === node.props.eventId);
-      if (!event || event.params.length === 0) return <p className="pt-1 text-xs text-muted-foreground">{event ? "This event carries nothing." : "Pick an event first."}</p>;
+      const eventParams = event?.params ?? [];
+      if (!event || eventParams.length === 0) return <p className="pt-1 text-xs text-muted-foreground">{event ? "This event carries nothing." : "Pick an event first."}</p>;
       return (
         <div className="grid gap-2">
-          {event.params.map((param) => (
+          {eventParams.map((param) => (
             <div key={param.id} className="grid gap-1">
               <span className="text-xs text-muted-foreground">{param.name}</span>
               <ExpressionField label={`${param.name} argument`} value={node.props[`arg:${param.id}`] ?? ""} scope={scope} onChange={(next) => patch({ props: { [`arg:${param.id}`]: next } })} />

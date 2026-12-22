@@ -19,7 +19,7 @@ describe("connectors api", () => {
 
   it("explains why the list failed", async () => {
     vi.stubGlobal("fetch", answer(503));
-    expect(await fetchConnectors()).toEqual({ ok: false, message: expect.stringMatching(/sandbox is not running/) });
+    expect(await fetchConnectors()).toEqual({ ok: false, message: expect.stringMatching(/sandbox is unavailable/) });
     vi.stubGlobal("fetch", answer(401));
     expect(await fetchConnectors()).toEqual({ ok: false, message: expect.stringMatching(/Sign in/) });
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network")));

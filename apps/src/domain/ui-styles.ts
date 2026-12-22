@@ -82,7 +82,7 @@ export function setResponsiveSides(
 export function styleForViewport(style: BlockStyle | undefined, viewport: Viewport): Record<string, string | number> {
   if (!style) return {};
   const css: Record<string, string | number> = {};
-  for (const key of ["gap", "width", "maxWidth", "maxHeight", "display", "flexDirection", "columns", "wrap", "alignItems", "justifyContent", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius", "objectFit", "aspectRatio"] as const) {
+  for (const key of ["gap", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow", "display", "flexDirection", "columns", "wrap", "alignItems", "justifyContent", "color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign", "borderColor", "borderWidth", "borderStyle", "borderRadius", "objectFit", "aspectRatio"] as const) {
     const value = responsiveValue(style[key], viewport);
     if (value === undefined) continue;
     const cssKey = key === "background" ? "backgroundColor" : key === "wrap" ? "flexWrap" : key === "columns" ? "gridTemplateColumns" : key;

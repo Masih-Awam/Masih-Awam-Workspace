@@ -8,25 +8,27 @@ import { tailwindTheme } from "@/lib/tailwind-theme";
 import { useStudioStore } from "@/store/studio-store";
 import { StyleInspector } from "./StyleInspector";
 
-/** The Tailwind classes of a widget, as text. */
+/** The Tailwind classes of a widget, displayed read-only so styling stays governed by Design Systems. */
 export function ClassCodeEditor({
   classes,
-  defaultClasses,
   rows = 6,
-  onChange,
 }: {
   classes: string;
-  /** What "Reset to default" goes back to. */
-  defaultClasses: string;
+  defaultClasses?: string;
   rows?: number;
-  onChange: (classes: string) => void;
+  onChange?: (classes: string) => void;
 }) {
   return (
     <div className="grid gap-2">
-      <Textarea aria-label="Tailwind classes" spellCheck={false} rows={rows} className="font-mono text-xs" value={classes} onChange={(event) => onChange(event.target.value)} />
-      <Button type="button" variant="ghost" size="xs" className="justify-self-start" disabled={classes === defaultClasses} onClick={() => onChange(defaultClasses)}>
-        Reset to default
-      </Button>
+      <Textarea
+        aria-label="Tailwind classes"
+        readOnly
+        spellCheck={false}
+        rows={rows}
+        className="cursor-default bg-muted/40 font-mono text-xs text-muted-foreground"
+        value={classes}
+      />
+      <p className="text-[11px] text-muted-foreground">Read-only. Edit styling via Design Systems.</p>
     </div>
   );
 }

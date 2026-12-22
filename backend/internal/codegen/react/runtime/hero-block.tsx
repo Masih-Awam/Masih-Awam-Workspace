@@ -41,6 +41,8 @@ export function RuntimeHeroView({
               <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
                 <button
                   type="button"
+                  data-slot="button"
+                  data-variant="default"
                   onClick={onPrimary}
                   className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 sm:h-10 sm:w-auto"
                 >
@@ -49,6 +51,8 @@ export function RuntimeHeroView({
                 </button>
                 <button
                   type="button"
+                  data-slot="button"
+                  data-variant="outline"
                   onClick={onSecondary}
                   className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md border border-input bg-background px-6 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-accent sm:h-10 sm:w-auto"
                 >
@@ -87,7 +91,7 @@ export function RuntimeHeroView({
             <p className="max-w-xl text-[15px] leading-relaxed text-muted-foreground sm:text-lg">{subtitle}</p>
             <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
               <button
-                type="button"
+                type="button" data-slot="button" data-variant="default"
                 onClick={onPrimary}
                 className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 sm:h-10 sm:w-auto"
               >
@@ -95,7 +99,7 @@ export function RuntimeHeroView({
                 <ArrowRight className="size-4" aria-hidden={true} />
               </button>
               <button
-                type="button"
+                type="button" data-slot="button" data-variant="outline"
                 onClick={onSecondary}
                 className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md border border-input bg-background px-6 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-accent sm:h-10 sm:w-auto"
               >
@@ -130,7 +134,7 @@ export function RuntimeHeroView({
             <p className="max-w-xl text-[15px] leading-relaxed text-muted-foreground sm:text-lg">{subtitle}</p>
             <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
               <button
-                type="button"
+                type="button" data-slot="button" data-variant="default"
                 onClick={onPrimary}
                 className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 sm:h-10 sm:w-auto"
               >
@@ -138,7 +142,7 @@ export function RuntimeHeroView({
                 <ArrowRight className="size-4" aria-hidden={true} />
               </button>
               <button
-                type="button"
+                type="button" data-slot="button" data-variant="outline"
                 onClick={onSecondary}
                 className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md border border-input bg-background px-6 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-accent sm:h-10 sm:w-auto"
               >
@@ -172,6 +176,8 @@ export function RuntimeHeroView({
           <div className="flex w-full flex-col gap-3 pt-1 sm:w-auto sm:flex-row sm:items-center sm:justify-center sm:pt-2">
             <button
               type="button"
+              data-slot="button"
+              data-variant="default"
               onClick={onPrimary}
               className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-white px-6 text-sm font-medium text-zinc-950 shadow-xs transition-colors hover:bg-zinc-200 sm:h-10 sm:w-auto"
             >
@@ -180,6 +186,8 @@ export function RuntimeHeroView({
             </button>
             <button
               type="button"
+              data-slot="button"
+              data-variant="outline"
               onClick={onSecondary}
               className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md border border-white/30 bg-white/10 px-6 text-sm font-medium text-white backdrop-blur-xs transition-colors hover:bg-white/20 sm:h-10 sm:w-auto"
             >
@@ -208,6 +216,8 @@ export function RuntimeHeroView({
           <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center sm:justify-center">
             <button
               type="button"
+              data-slot="button"
+              data-variant="default"
               onClick={onPrimary}
               className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 sm:h-10 sm:w-auto"
             >
@@ -216,6 +226,8 @@ export function RuntimeHeroView({
             </button>
             <button
               type="button"
+              data-slot="button"
+              data-variant="outline"
               onClick={onSecondary}
               className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md border border-input bg-background px-6 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-accent sm:h-10 sm:w-auto"
             >
@@ -252,6 +264,8 @@ export function RuntimeHeroView({
         <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center sm:justify-center">
           <button
             type="button"
+            data-slot="button"
+            data-variant="default"
             onClick={onPrimary}
             className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 sm:h-10 sm:w-auto"
           >
@@ -260,6 +274,8 @@ export function RuntimeHeroView({
           </button>
           <button
             type="button"
+            data-slot="button"
+            data-variant="outline"
             onClick={onSecondary}
             className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md border border-input bg-background px-6 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-accent sm:h-10 sm:w-auto"
           >

@@ -213,63 +213,40 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - name: Build server, sandbox, and all 4 connectors
+      - name: Build unified mawam binary
         working-directory: backend
         run: |
-          mkdir -p /tmp/e2e/bundle/postgres /tmp/e2e/bundle/sqlite /tmp/e2e/bundle/mysql /tmp/e2e/bundle/mariadb
-          mkdir -p /tmp/e2e/state /tmp/e2e/projects /tmp/e2e/web
-          go build -o /tmp/e2e/server ./cmd/server
-          go build -o /tmp/e2e/sandbox ./cmd/sandbox
-          go build -o /tmp/e2e/bundle/postgres/connector ./cmd/connector-postgres
-          go build -o /tmp/e2e/bundle/sqlite/connector ./cmd/connector-sqlite
-          go build -o /tmp/e2e/bundle/mysql/connector ./cmd/connector-mysql
-          go build -o /tmp/e2e/bundle/mariadb/connector ./cmd/connector-mariadb
+          mkdir -p internal/webui/dist /tmp/e2e/state /tmp/e2e/projects /tmp/e2e/web /tmp/e2e/home
+          touch internal/webui/dist/.keep
+          go build -o /tmp/e2e/mawam ./cmd/mawam
       - name: Run live E2E DB connectivity smoke test
         run: |
           set -euo pipefail
-          SANDBOX_PID=""
           SERVER_PID=""
           cleanup() {
             rc=$?
             if [ $rc -ne 0 ]; then
-              echo "=== SANDBOX LOG ==="
-              cat /tmp/e2e/sandbox.log || true
-              echo "=== SERVER LOG ==="
-              cat /tmp/e2e/server.log || true
+              echo "=== MAWAM LOG ==="
+              cat /tmp/e2e/mawam.log || true
             fi
             [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
-            [ -n "$SANDBOX_PID" ] && kill "$SANDBOX_PID" 2>/dev/null || true
           }
           trap cleanup EXIT
 
-          SANDBOX_ADDR=127.0.0.1:9000 \
-          SANDBOX_BUNDLE_DIR=/tmp/e2e/bundle \
-          SANDBOX_STATE_DIR=/tmp/e2e/state \
-          SANDBOX_TOKEN_FILE=/tmp/e2e/token \
-          PROJECT_DB_DIR=/tmp/e2e/projects \
-          PROJECT_DB_HOSTS=127.0.0.1 \
-            /tmp/e2e/sandbox > /tmp/e2e/sandbox.log 2>&1 &
-          SANDBOX_PID=$!
-
-          for i in $(seq 1 30); do
-            if [ -f /tmp/e2e/token ] && curl -sf http://127.0.0.1:9000/healthz >/dev/null; then
-              break
-            fi
-            sleep 1
-          done
-          curl -sf http://127.0.0.1:9000/healthz >/dev/null
-
           E2E_ADMIN_PASSWORD="$(openssl rand -base64 24)"
 
+          MAWAM_HOME=/tmp/e2e/home \
           PORT=8787 \
+          BIND_HOST=127.0.0.1 \
           ISSUER=http://127.0.0.1:8787 \
           DB_DRIVER=sqlite \
           DB_DSN=/tmp/e2e/app.db \
           WEB_DIR=/tmp/e2e/web \
+          SANDBOX_STATE_DIR=/tmp/e2e/state \
+          PROJECT_DB_DIR=/tmp/e2e/projects \
+          PROJECT_DB_HOSTS=127.0.0.1 \
           ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" \
-          SANDBOX_URL=http://127.0.0.1:9000 \
-          SANDBOX_TOKEN_FILE=/tmp/e2e/token \
-            /tmp/e2e/server > /tmp/e2e/server.log 2>&1 &
+            /tmp/e2e/mawam serve > /tmp/e2e/mawam.log 2>&1 &
           SERVER_PID=$!
 
           for i in $(seq 1 30); do

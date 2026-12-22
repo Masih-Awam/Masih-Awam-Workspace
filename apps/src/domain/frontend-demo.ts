@@ -62,7 +62,7 @@ export function withInvoiceClientActions(projects: Project[]): Project[] {
       }
       if (element.name === "ApproveInvoice") {
         filled = true;
-        return flow({ ...element, inputs: [asked] }, [
+        return flow({ ...element, locals: [asked] }, [
           { type: "callServiceOperation", patch: { name: "SendApproval", props: { serviceId: service.id, operationId: approve.id, [`in:${approving.inputs[0].id}`]: "Request" } } },
           { type: "feedbackMessage", patch: { props: { message: '"The approval was sent"', messageType: "success" } } },
         ]);

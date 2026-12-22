@@ -9,3 +9,10 @@ dist/
 skills-lock.json
 backend/data/
 secrets/
+/bin/
+cli/vendor/
+.mawam-data/
+backend/internal/webui/dist/*
+!backend/internal/webui/dist/.keep
+coverage/
+*.coverprofile

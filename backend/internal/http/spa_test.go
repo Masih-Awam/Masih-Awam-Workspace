@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 )
@@ -193,5 +194,48 @@ func TestServingTheSPANeverWritesBesideTheFiles(t *testing.T) {
 	}
 	if after := listing(); len(after) != len(before) {
 		t.Errorf("serving created files beside the app: before %v, after %v", before, after)
+	}
+}
+
+func TestEmbeddedWebFSServesSPAAndAssets(t *testing.T) {
+	memFS := fstest.MapFS{
+		"index.html":      &fstest.MapFile{Data: []byte(indexHTML)},
+		"assets/app-1.js": &fstest.MapFile{Data: []byte("console.log(1);")},
+		"favicon.svg":     &fstest.MapFile{Data: []byte("<svg/>")},
+	}
+	e := newEnv(t, httpapi.Options{WebFS: memFS})
+	if r := e.do("GET", "/projects/abc", nil, nil); r.StatusCode != 200 || readBody(r) != indexHTML || r.Header.Get("Cache-Control") != "no-cache" {
+		t.Fatalf("embedded SPA fallback failed: %d cc=%q", r.StatusCode, r.Header.Get("Cache-Control"))
+	}
+	if r := e.do("GET", "/assets/app-1.js", nil, nil); r.StatusCode != 200 || !strings.Contains(r.Header.Get("Cache-Control"), "immutable") {
+		t.Fatalf("embedded asset failed: %d cc=%q", r.StatusCode, r.Header.Get("Cache-Control"))
+	}
+	if r := e.do("GET", "/assets/missing.js", nil, nil); r.StatusCode != 404 {
+		t.Fatalf("missing embedded asset should 404, got %d", r.StatusCode)
+	}
+	if r := e.do("GET", "/api/nonexistent", nil, nil); r.StatusCode != 404 {
+		t.Fatalf("missing API path should 404, got %d", r.StatusCode)
+	}
+}
+
+func TestSPAConfigurableFrameAncestors(t *testing.T) {
+	memFS := fstest.MapFS{
+		"index.html": &fstest.MapFile{Data: []byte(indexHTML)},
+	}
+	e := newEnv(t, httpapi.Options{
+		WebFS:          memFS,
+		SecureCookies:  true,
+		FrameAncestors: "'self' https://aistudio.google.com",
+	})
+	spa := e.do("GET", "/projects", nil, nil)
+	if xfo := spa.Header.Get("X-Frame-Options"); xfo != "" {
+		t.Fatalf("SPA with FrameAncestors must omit X-Frame-Options, got %q", xfo)
+	}
+	if csp := spa.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self' https://aistudio.google.com") {
+		t.Fatalf("SPA CSP missing configured frame-ancestors: %q", csp)
+	}
+	api := e.do("GET", "/api/v1/me", nil, nil)
+	if xfo := api.Header.Get("X-Frame-Options"); xfo != "DENY" {
+		t.Fatalf("API route must still send X-Frame-Options DENY, got %q", xfo)
 	}
 }

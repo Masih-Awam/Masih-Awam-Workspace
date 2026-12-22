@@ -4,17 +4,19 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-50 cursor-pointer [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-medium transition-all duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 cursor-pointer [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        default: "bg-ink text-canvas font-semibold hover:bg-white",
+        default: "bg-lime text-canvas font-medium hover:bg-[#EAFFD8]",
         outline:
-          "border border-line text-ink hover:border-line-strong hover:bg-white/5",
+          "border border-white/15 bg-white/[0.02] text-ink hover:border-mint/45 hover:bg-white/[0.06]",
+        ghost: "text-muted hover:text-ink hover:bg-white/[0.04]",
       },
       size: {
-        default: "h-10 px-5",
-        sm: "h-8 px-3.5 text-xs",
+        default: "h-11 px-6 text-sm",
+        sm: "h-9 px-4 text-[13px]",
+        icon: "size-10",
       },
     },
     defaultVariants: { variant: "default", size: "default" },

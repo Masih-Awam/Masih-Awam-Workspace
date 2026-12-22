@@ -33,11 +33,12 @@ type rawProjectDoc struct {
 		EntityID  string `json:"entityId"`
 		FolderID  string `json:"folderId"`
 	} `json:"imports"`
-	ServiceImports  []IRServiceImport `json:"serviceImports"`
-	FontStylesheets []string          `json:"fontStylesheets"`
-	PrototypeCSS    string            `json:"prototypeCss"`
-	MotionScript    string            `json:"motionScript"`
-	Folders         []struct {
+	ServiceImports      []IRServiceImport `json:"serviceImports"`
+	FontStylesheets     []string          `json:"fontStylesheets"`
+	PrototypeCSS        string            `json:"prototypeCss"`
+	MotionScript        string            `json:"motionScript"`
+	DependencyOverrides map[string]string `json:"dependencyOverrides"`
+	Folders             []struct {
 		ID       string `json:"id"`
 		Name     string `json:"name"`
 		Scope    string `json:"scope"`
@@ -133,6 +134,7 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 		InternalDatabasePort:   internalPort,
 		InternalDatabaseName:   internalName,
 		InternalDatabaseUser:   internalUser,
+		DependencyOverrides:    doc.DependencyOverrides,
 		InternalDatabaseSchema: internalSchema,
 		RedisEnabled:           redisEnabled,
 		RedisHost:              redisHost,
@@ -285,7 +287,7 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 			}
 			if err := json.Unmarshal(rawEl, &st); err == nil {
 				layer := st.Layer
-				if layer != "repository" {
+				if layer != "repository" && layer != "data" {
 					layer = "logic"
 				}
 				s := IRStructure{ID: st.ID, Name: st.Name, Layer: layer, FolderID: hdr.FolderID}
@@ -493,28 +495,30 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 			}
 		case "screen":
 			var sc struct {
-				ID       string            `json:"id"`
-				Name     string            `json:"name"`
-				Route    string            `json:"route"`
-				Access   string            `json:"access"`
-				HTML     string            `json:"html"`
-				Shell    string            `json:"shell"`
-				Inputs   []rawParam        `json:"inputs"`
-				Locals   []rawParam        `json:"locals"`
-				Handlers map[string]string `json:"handlers"`
-				Widgets  []IRWidget        `json:"widgets"`
+				ID        string            `json:"id"`
+				Name      string            `json:"name"`
+				Route     string            `json:"route"`
+				Access    string            `json:"access"`
+				ColorMode string            `json:"colorMode"`
+				HTML      string            `json:"html"`
+				Shell     string            `json:"shell"`
+				Inputs    []rawParam        `json:"inputs"`
+				Locals    []rawParam        `json:"locals"`
+				Handlers  map[string]string `json:"handlers"`
+				Widgets   []IRWidget        `json:"widgets"`
 			}
 			if err := json.Unmarshal(rawEl, &sc); err == nil {
 				screen := IRScreen{
-					ID:       sc.ID,
-					Name:     sc.Name,
-					FolderID: hdr.FolderID,
-					Route:    sc.Route,
-					Access:   sc.Access,
-					HTML:     sc.HTML,
-					Shell:    sc.Shell,
-					Handlers: sc.Handlers,
-					Widgets:  sc.Widgets,
+					ID:        sc.ID,
+					Name:      sc.Name,
+					FolderID:  hdr.FolderID,
+					Route:     sc.Route,
+					Access:    sc.Access,
+					ColorMode: sc.ColorMode,
+					HTML:      sc.HTML,
+					Shell:     sc.Shell,
+					Handlers:  sc.Handlers,
+					Widgets:   sc.Widgets,
 				}
 				for _, p := range sc.Inputs {
 					screen.Inputs = append(screen.Inputs, p.toIRParam())
@@ -589,6 +593,8 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 				Radius        string            `json:"radius"`
 				ContentWidth  string            `json:"contentWidth"`
 				WideWidth     string            `json:"wideWidth"`
+				IconLibrary   string            `json:"iconLibrary"`
+				IconWeight    string            `json:"iconWeight"`
 			}
 			if err := json.Unmarshal(rawEl, &dt); err == nil {
 				ir.DesignTokens = &IRDesignTokens{
@@ -604,6 +610,8 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 					Radius:        dt.Radius,
 					ContentWidth:  dt.ContentWidth,
 					WideWidth:     dt.WideWidth,
+					IconLibrary:   dt.IconLibrary,
+					IconWeight:    dt.IconWeight,
 				}
 			}
 		case "sessionVariable":
@@ -619,15 +627,17 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 				TargetID    string `json:"targetId"`
 				OperationID string `json:"operationId"`
 				Cases       []struct {
-					ID         string             `json:"id"`
-					Name       string             `json:"name"`
-					TargetID   string             `json:"targetId"`
-					RoleID     string             `json:"roleId"`
-					Inputs     map[string]any     `json:"inputs"`
-					AuthInputs map[string]any     `json:"authInputs"`
-					Stubs      []IRTestActionStub `json:"stubs"`
-					DbStub     *IRTestDbStub      `json:"dbStub"`
-					Assertions []IRTestAssertion  `json:"assertions"`
+					ID           string             `json:"id"`
+					Name         string             `json:"name"`
+					TargetID     string             `json:"targetId"`
+					RoleID       string             `json:"roleId"`
+					Inputs       map[string]any     `json:"inputs"`
+					InitialState map[string]any     `json:"initialState"`
+					AuthInputs   map[string]any     `json:"authInputs"`
+					Stubs        []IRTestActionStub `json:"stubs"`
+					DbStub       *IRTestDbStub      `json:"dbStub"`
+					Steps        []IRPlaywrightStep `json:"steps"`
+					Assertions   []IRTestAssertion  `json:"assertions"`
 				} `json:"cases"`
 			}
 			if err := json.Unmarshal(rawEl, &ts); err == nil {
@@ -641,15 +651,17 @@ func ParseProjectJSON(projectID, rawJSON string) (IRProject, error) {
 				}
 				for _, c := range ts.Cases {
 					suite.Cases = append(suite.Cases, IRTestCase{
-						ID:         c.ID,
-						Name:       c.Name,
-						TargetID:   c.TargetID,
-						RoleID:     c.RoleID,
-						Inputs:     c.Inputs,
-						AuthInputs: c.AuthInputs,
-						Stubs:      c.Stubs,
-						DbStub:     c.DbStub,
-						Assertions: c.Assertions,
+						ID:           c.ID,
+						Name:         c.Name,
+						TargetID:     c.TargetID,
+						RoleID:       c.RoleID,
+						Inputs:       c.Inputs,
+						InitialState: c.InitialState,
+						AuthInputs:   c.AuthInputs,
+						Stubs:        c.Stubs,
+						DbStub:       c.DbStub,
+						Steps:        c.Steps,
+						Assertions:   c.Assertions,
 					})
 				}
 				ir.TestSuites = append(ir.TestSuites, suite)

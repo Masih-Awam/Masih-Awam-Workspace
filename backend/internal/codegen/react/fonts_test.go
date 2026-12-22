@@ -1,54 +1,84 @@
 package react
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 )
 
-func TestBundleFontsRewritesGoogleFontsAndUploadedFonts(t *testing.T) {
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/css2":
-			w.Header().Set("Content-Type", "text/css")
-			_, _ = w.Write([]byte(`@font-face { font-family: 'Sora'; src: url(` + srv.URL + `/sora.woff2) format('woff2'); }`))
-		case "/sora.woff2":
-			w.Header().Set("Content-Type", "font/woff2")
-			_, _ = w.Write([]byte("wOF2fakefontbytes"))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
+type roundTripFunc func(*http.Request) (*http.Response, error)
 
-	// Note: fontURLPattern matches https:// URLs; rewrite only triggers on https:// in production,
-	// so here we also verify uploaded font assets produce @font-face rules in public/assets/fonts.css.
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestBundleFonts(t *testing.T) {
+	ctx := context.Background()
+
+	if files := BundleFonts(ctx, "", nil, nil); files != nil {
+		t.Fatalf("expected nil for nil project, got %v", files)
+	}
+
+	calls := 0
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			u := r.URL.String()
+			switch {
+			case strings.Contains(u, "fail.css"):
+				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("missing"))}, nil
+			case strings.Contains(u, "badfont.css"):
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`@font-face { src: url(https://fonts.gstatic.com/broken.woff2); }`))}, nil
+			case strings.Contains(u, "broken.woff2"):
+				return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader("err"))}, nil
+			case strings.Contains(u, "big.css"):
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(bytes.Repeat([]byte("a"), maxCSSBytes+10)))}, nil
+			case strings.Contains(u, "ok.css"):
+				css := `@font-face { src: url(https://fonts.gstatic.com/a.woff2); } @font-face { src: url('https://fonts.gstatic.com/b.ttf?v=1'); } @font-face { src: url("https://fonts.gstatic.com/c.bin"); }`
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(css))}, nil
+			default:
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("FONTBYTES"))}, nil
+			}
+		}),
+	}
+
+	cacheDir := t.TempDir()
 	proj := ir.IRProject{
-		Name: "FontTest",
+		FontStylesheets: []string{
+			"https://fonts.googleapis.com/ok.css",
+			"https://fonts.googleapis.com/fail.css",
+			"https://fonts.googleapis.com/badfont.css",
+			"https://fonts.googleapis.com/big.css",
+		},
 		Assets: []ir.IRAsset{
-			{ID: "f1", Name: "CustomSans", Kind: "font", FileName: "custom.woff2", Data: []byte("wOF2custom")},
+			{Kind: "font", Name: "CustomWoff", FileName: "custom.woff", Data: []byte("WOFF")},
+			{Kind: "font", Name: "", FileName: "local.ttf", Data: []byte("TTF")},
+			{Kind: "font", Name: "OtfFont", FileName: "face.otf", Data: []byte("OTF")},
+			{Kind: "image", Name: "Skip", FileName: "img.png", Data: []byte("PNG")},
 		},
 	}
-	files := BundleFonts(context.Background(), t.TempDir(), &proj, srv.Client())
-	if !proj.BundledFontCSS {
-		t.Fatal("expected BundledFontCSS to be true")
+
+	files := BundleFonts(ctx, cacheDir, &proj, client)
+	if !proj.BundledFontCSS || len(files) < 4 {
+		t.Fatalf("expected bundled font CSS + binary assets, got len=%d bundled=%v", len(files), proj.BundledFontCSS)
 	}
-	var fontsCSS string
-	for _, f := range files {
-		if f.Path == "public/assets/fonts.css" {
-			fontsCSS = f.Content
-		}
+	if len(proj.FontStylesheets) != 3 {
+		t.Fatalf("expected 3 failed stylesheets kept, got %v", proj.FontStylesheets)
 	}
-	if !strings.Contains(fontsCSS, `font-family: "CustomSans"`) || !strings.Contains(fontsCSS, `./custom.woff2`) {
-		t.Fatalf("expected @font-face in fonts.css, got:\n%s", fontsCSS)
+
+	// Second call with only ok.css hits disk cache (0 additional HTTP calls for ok.css & its fonts)
+	before := calls
+	proj2 := ir.IRProject{FontStylesheets: []string{"https://fonts.googleapis.com/ok.css"}}
+	files2 := BundleFonts(ctx, cacheDir, &proj2, client)
+	if len(files2) == 0 || calls != before {
+		t.Fatalf("expected disk cache hit with 0 HTTP calls, delta=%d files=%d", calls-before, len(files2))
 	}
-	html := emitReactIndexHTML(proj)
-	if !strings.Contains(html, `href="assets/fonts.css"`) {
-		t.Fatalf("expected index.html to link assets/fonts.css:\n%s", html)
+
+	// Nil client + no fonts returns nil
+	if got := BundleFonts(ctx, "", &ir.IRProject{}, nil); got != nil {
+		t.Fatalf("expected nil when no CSS produced, got %+v", got)
 	}
 }

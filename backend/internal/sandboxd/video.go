@@ -241,14 +241,6 @@ func (d *Daemon) handleRenderVideo(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if d.runner != nil {
-		d.runner.ProxyVideoRender(w, r)
-		return
-	}
-	if !d.cfg.AllowLocalWorkloads {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runner_required"})
-		return
-	}
 	renderVideoHTTP(w, r, d.toolchains, d.slots)
 }
 
@@ -434,7 +426,13 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 		"VIDEO_FORMAT=" + format,
 		"AUDIO_PATH=" + audioPath,
 	}
-	releaseUID, isoErr := prepareIsolatedWorkload("video:"+filepath.Base(jobDir), jobDir, cmd, lim, true)
+	cleanup, isoErr := prepareIsolatedWorkloadWithOptions("video:"+filepath.Base(jobDir), jobDir, cmd, SandboxOptions{
+		ToolchainDir:   toolchains.stackDir("nodejs"),
+		ExtraReadPaths: []string{videoRoot},
+		TmpDir:         tmpDir,
+		IsolateNet:     true,
+		Limits:         lim,
+	})
 	if isoErr != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{
 			"error":  "video_render_failed",
@@ -442,7 +440,7 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 		})
 		return
 	}
-	defer releaseUID()
+	defer cleanup()
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf
 

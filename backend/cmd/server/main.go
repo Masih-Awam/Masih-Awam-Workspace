@@ -5,27 +5,32 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/nexus"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/webui"
 )
+
+var exitFunc = os.Exit
 
 func main() {
 	// The container image has no shell or curl, so its HEALTHCHECK runs the binary itself.
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
-		os.Exit(healthcheck())
+		exitFunc(healthcheck())
+		return
 	}
 	// Every log line carries the service identity and the exact source revision, so a trace can be tied to the deployed build.
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
@@ -40,17 +45,23 @@ func main() {
 	flag.Parse()
 	if err := run(*resetAdmin); err != nil {
 		slog.Error("fatal", "err", err)
-		os.Exit(1)
+		exitFunc(1)
 	}
 }
 
 func run(resetAdmin bool) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runWithContext(ctx, resetAdmin)
+}
+
+func runWithContext(ctx context.Context, resetAdmin bool) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	db, err := store.Open(cfg.DBDriver, cfg.DBDSN)
 	if err != nil {
@@ -103,40 +114,26 @@ func run(resetAdmin bool) error {
 		slog.Info("migrated projects from database to files", "count", migrated, "dir", cfg.ProjectsDir)
 	}
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
-	var assistant *nexus.Client
-	var nexusSealingKey string
-	if cfg.NexusURL != "" {
-		nexusSealingKey = cfg.NexusTokenKey
-		if nexusSealingKey == "" {
-			nexusSealingKey = cfg.NexusClientSecret
-		}
-		if nexusSealingKey == "" {
-			nexusSealingKey, err = nexus.LoadOrCreateSealingKey(cfg.NexusTokenKeyFile)
-			if err != nil {
-				return fmt.Errorf("nexus sealing key: %w", err)
+	webDir := cfg.WebDir
+	var webFS fs.FS
+	if os.Getenv("WEB_DIR") == "" {
+		if _, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil {
+			if dist, ok := webui.DistFS(); ok {
+				webDir = ""
+				webFS = dist
 			}
 		}
-		assistant = nexus.New(nexus.Config{
-			PublicURL: cfg.NexusURL, InternalURL: cfg.NexusInternalURL,
-			ClientID: cfg.NexusClientID, ClientSecret: cfg.NexusClientSecret,
-			RedirectURI: cfg.Issuer + "/api/v1/ai/callback",
-		})
-		slog.Info("the Masih Awam assistant is on", "nexus", cfg.NexusURL)
 	}
 	app := httpapi.New(svc, httpapi.Options{
 		SecureCookies:      cfg.SecureCookies(),
-		WebDir:             cfg.WebDir,
+		WebDir:             webDir,
+		WebFS:              webFS,
+		FrameAncestors:     cfg.FrameAncestors,
 		Sandbox:            sandbox.New(cfg.SandboxURL, cfg.SandboxTokenFile, cfg.SandboxToken),
 		Projects:           fileProjects,
 		Migrations:         repo,
 		QueryHistory:       repo,
-		Documents:          repo,
-		Candidates:         repo,
-		TraceEvents:        repo,
 		ProjectsDir:        cfg.ProjectsDir,
-		Nexus:              assistant,
-		NexusLinks:         repo,
-		NexusSecret:        nexusSealingKey,
 		AdminBootstrapFile: cfg.AdminBootstrapFile,
 	})
 
@@ -159,20 +156,24 @@ func run(resetAdmin bool) error {
 	}
 }
 
-// bootstrapAdmin creates the initial administrator account and writes any generated
-// one-time password to a mode-0600 file rather than logging plaintext credentials.
-// Ref: OWASP Logging Cheat Sheet — Data to Exclude.
+// bootstrapAdmin creates the initial administrator account only when ADMIN_PASSWORD / ADMIN_PASSWORD_FILE
+// is explicitly configured. Otherwise, the first user configures their email and password in the UI.
 func bootstrapAdmin(ctx context.Context, repo *store.Repo, cfg *config.Config) error {
-	created, generatedPassword, err := store.SeedAdmin(ctx, repo, cfg.AdminEmail, cfg.AdminPassword)
+	if cfg.AdminPassword == "" {
+		n, err := repo.CountUsers(ctx)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			slog.Info("initial administrator setup pending; open the web UI to enter email and create a password")
+		}
+		return nil
+	}
+	created, _, err := store.SeedAdmin(ctx, repo, cfg.AdminEmail, cfg.AdminPassword)
 	if err != nil {
 		return err
 	}
-	if created && generatedPassword != "" {
-		if err := store.WriteBootstrapPasswordFile(cfg.AdminBootstrapFile, generatedPassword); err != nil {
-			return err
-		}
-		slog.Warn("generated one-time bootstrap administrator password; written to mode-0600 file and removed on first sign-in (or configure ADMIN_PASSWORD_FILE)", "email", cfg.AdminEmail, "bootstrap_file", cfg.AdminBootstrapFile)
-	} else if created {
+	if created {
 		slog.Info("created administrator account", "email", cfg.AdminEmail)
 	}
 	return nil

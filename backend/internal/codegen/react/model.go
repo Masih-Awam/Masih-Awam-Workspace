@@ -82,13 +82,14 @@ type modelBlock struct {
 }
 
 type modelScreen struct {
-	ID       string            `json:"id"`
-	Name     string            `json:"name"`
-	Route    string            `json:"route"`
-	Inputs   []modelParam      `json:"inputs"`
-	Locals   []modelParam      `json:"locals"`
-	Handlers map[string]string `json:"handlers"`
-	Widgets  []modelWidget     `json:"widgets"`
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Route     string            `json:"route"`
+	ColorMode string            `json:"colorMode,omitempty"`
+	Inputs    []modelParam      `json:"inputs"`
+	Locals    []modelParam      `json:"locals"`
+	Handlers  map[string]string `json:"handlers"`
+	Widgets   []modelWidget     `json:"widgets"`
 }
 
 type modelStructure struct {
@@ -114,6 +115,8 @@ type modelService struct {
 type modelDoc struct {
 	ProjectID    string           `json:"projectId"`
 	MotionScript string           `json:"motionScript,omitempty"`
+	IconLibrary  string           `json:"iconLibrary,omitempty"`
+	IconWeight   string           `json:"iconWeight,omitempty"`
 	Structures   []modelStructure `json:"structures"`
 	Variables    []modelVariable  `json:"variables"`
 	Services     []modelService   `json:"services,omitempty"`
@@ -222,6 +225,10 @@ func emitReactModelTS(proj ir.IRProject) string {
 		Screens:      []modelScreen{},
 		Assets:       []modelAsset{},
 	}
+	if proj.DesignTokens != nil {
+		doc.IconLibrary = strings.TrimSpace(proj.DesignTokens.IconLibrary)
+		doc.IconWeight = strings.TrimSpace(proj.DesignTokens.IconWeight)
+	}
 	for _, as := range proj.Assets {
 		doc.Assets = append(doc.Assets, modelAsset{ID: as.ID, Name: as.Name, Kind: as.Kind, URL: assetURL(as)})
 	}
@@ -279,7 +286,7 @@ func emitReactModelTS(proj ir.IRProject) string {
 	}
 	for _, s := range proj.Screens {
 		doc.Screens = append(doc.Screens, modelScreen{
-			ID: s.ID, Name: s.Name, Route: s.Route, Inputs: toModelParams(s.Inputs), Locals: toModelParams(s.Locals),
+			ID: s.ID, Name: s.Name, Route: s.Route, ColorMode: s.ColorMode, Inputs: toModelParams(s.Inputs), Locals: toModelParams(s.Locals),
 			Handlers: nonNilMap(s.Handlers), Widgets: toModelWidgets(s.Widgets, replacer),
 		})
 	}

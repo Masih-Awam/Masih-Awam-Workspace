@@ -77,7 +77,7 @@ describe("dataProblem", () => {
   it("has a message for every reason", () => {
     expect(PROBLEM_MESSAGES["no-connection"]).toMatch(/Properties/);
     expect(PROBLEM_MESSAGES["not-installed"]).toMatch(/install/);
-    expect(PROBLEM_MESSAGES.sandbox).toMatch(/docker compose/);
+    expect(PROBLEM_MESSAGES.sandbox).toMatch(/Workspace CLI|mawam doctor/);
   });
 });
 

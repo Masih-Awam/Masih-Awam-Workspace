@@ -48,16 +48,16 @@ def must(cond: bool, msg: str):
 
 def main():
     # 1. Login
-    status, data = req("POST", "/api/login", {"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
+    status, data = req("POST", "/api/v1/login", {"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
     must(status == 204, f"login expected 204, got {status}: {data}")
     print("OK: login")
 
     # 2. Install all 4 connectors & verify list
     expected_engines = {"sqlite", "postgres", "mysql", "mariadb"}
     for engine in sorted(expected_engines):
-        status, data = req("POST", f"/api/connectors/{engine}/install", {})
+        status, data = req("POST", f"/api/v1/connectors/{engine}/install", {})
         must(status == 200 and data.get("installed"), f"install {engine} failed: {status} {data}")
-    status, items = req("GET", "/api/connectors")
+    status, items = req("GET", "/api/v1/connectors")
     must(status == 200 and isinstance(items, list), f"list connectors failed: {status} {items}")
     got_engines = {item.get("engine") for item in items}
     must(got_engines == expected_engines, f"expected engines {expected_engines}, got {got_engines}")
@@ -130,13 +130,13 @@ def main():
         pid = f"e2e-{eng}"
 
         # a) Test connection
-        status, res = req("POST", "/api/db/test", c["conn"])
+        status, res = req("POST", "/api/v1/db/test", c["conn"])
         must(status == 200 and res.get("ok") is True, f"{eng} db/test failed: {status} {res}")
         if c["expect_msg"]:
             must(c["expect_msg"] in res.get("message", ""), f"{eng} unexpected test msg: {res}")
         if eng == "postgres":
             must("public" in (res.get("schemas") or []), f"postgres schemas missing public: {res}")
-        print(f"OK: {eng} /api/db/test -> {res.get('message')}")
+        print(f"OK: {eng} /api/v1/db/test -> {res.get('message')}")
 
         # b) Create project
         proj_doc = {
@@ -169,27 +169,27 @@ def main():
                 }
             ],
         }
-        status, res = req("POST", "/api/projects", proj_doc)
+        status, res = req("POST", "/api/v1/projects", proj_doc)
         must(status == 201, f"{eng} create project failed: {status} {res}")
 
         # c) Save connection
-        status, res = req("PUT", f"/api/projects/{pid}/connection", c["conn"])
+        status, res = req("PUT", f"/api/v1/projects/{pid}/connection", c["conn"])
         must(status == 200, f"{eng} save connection failed: {status} {res}")
 
         # d) 1-Click Publish: dry-run to obtain planFingerprint, then apply with fingerprint
-        status, preview = req("POST", f"/api/projects/{pid}/publish", {"dryRun": True})
+        status, preview = req("POST", f"/api/v1/projects/{pid}/publish", {"dryRun": True})
         fp = preview.get("planFingerprint")
         must(status == 200 and preview.get("ok") is True and bool(fp), f"{eng} dryRun preview missing planFingerprint: {status} {preview}")
 
-        status, res = req("POST", f"/api/projects/{pid}/publish", {"dryRun": False, "planFingerprint": fp})
+        status, res = req("POST", f"/api/v1/projects/{pid}/publish", {"dryRun": False, "planFingerprint": fp})
         must(status == 200 and res.get("ok") is True and res.get("applied") is True, f"{eng} publish failed: {status} {res}")
 
         # e) 2nd Publish dry-run -> idempotent (hasChanges: false)
-        status, res = req("POST", f"/api/projects/{pid}/publish", {"dryRun": True})
+        status, res = req("POST", f"/api/v1/projects/{pid}/publish", {"dryRun": True})
         must(status == 200 and res.get("ok") is True and res.get("hasChanges") is False, f"{eng} dryRun not idempotent: {status} {res}")
 
         # f) Read-only SELECT passes
-        status, res = req("POST", f"/api/projects/{pid}/query", {
+        status, res = req("POST", f"/api/v1/projects/{pid}/query", {
             "sql": c["select_sql"],
             "schema": c["schema"],
             "readOnly": True,
@@ -198,7 +198,7 @@ def main():
         must(status == 200 and res.get("ok") is True, f"{eng} readOnly SELECT failed: {status} {res}")
 
         # g) Read-only INSERT blocked
-        status, res = req("POST", f"/api/projects/{pid}/query", {
+        status, res = req("POST", f"/api/v1/projects/{pid}/query", {
             "sql": c["insert_sql"],
             "schema": c["schema"],
             "readOnly": True,
@@ -207,7 +207,7 @@ def main():
         must(status == 200 and res.get("ok") is False, f"{eng} readOnly INSERT was not blocked: {status} {res}")
 
         # h) Delete project
-        status, res = req("DELETE", f"/api/projects/{pid}", {})
+        status, res = req("DELETE", f"/api/v1/projects/{pid}", {})
         must(status == 204, f"{eng} delete project failed: {status} {res}")
         print(f"OK: {eng} E2E publish + idempotent dry-run + read-only query + cleanup")
 

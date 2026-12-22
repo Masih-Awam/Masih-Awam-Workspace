@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, CircleAlert, Database, Loader2, Plus, RefreshCw, Search } from "lucide-react";
+import { TableRowsSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ConnectorPanel } from "@/features/projects/ConnectorPanel";
@@ -119,11 +120,7 @@ export function TableDataEditor({ entity, project }: { entity: EntityElement; pr
       {notice && <Notice role="alert">{notice}</Notice>}
 
       <div className="min-h-0 flex-1 overflow-auto">
-        {phase === "loading" && (
-          <div className="flex min-h-64 items-center justify-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" /> Loading rows...
-          </div>
-        )}
+        {phase === "loading" && <TableRowsSkeleton />}
         {(phase === "no-connection" || phase === "sandbox" || phase === "session" || phase === "failed" || phase === "not-installed") && (
           <Problem message={message} installable={phase === "not-installed"} engine={engine} onRetry={() => void open(project.id, entity.name, schema)} />
         )}

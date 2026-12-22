@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Deploys Workspace only from a clean, committed source tree and proves the running revision.
+# Builds Workspace from a clean, committed source tree, restarts the native Go daemon, and proves the running revision.
 #
-#   scripts/deploy-verified.sh            # build app, start, verify
+#   scripts/deploy-verified.sh
 #
-# Refuses to run with uncommitted changes, builds the app image with the exact HEAD SHA (OCI revision
-# label + linker-injected buildinfo.Revision), and fails unless /healthz reports that same SHA.
+# Refuses to run with uncommitted changes, builds the embedded SPA + mawam binary with linker-injected
+# buildinfo.Revision, restarts via `mawam restart`, and fails unless /healthz reports that exact SHA.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -16,15 +16,17 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 SOURCE_REVISION="$(git rev-parse HEAD)"
-export SOURCE_REVISION
 echo "deploying revision ${SOURCE_REVISION}"
 
-COMPOSE=(docker compose -f compose.yaml -f compose.nexus.yaml)
-"${COMPOSE[@]}" build app
-"${COMPOSE[@]}" up -d --no-build
+npm run build --workspace=masih-awam-workspace-app
+node scripts/sync-webui.mjs
+mkdir -p bin
+go -C backend build -ldflags "-X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${SOURCE_REVISION}" -o ../bin/mawam ./cmd/mawam
 
-HOST="${APP_BIND_HOST:-127.0.0.1}"
-PORT="${APP_PORT:-8787}"
+./bin/mawam restart
+
+HOST="${BIND_HOST:-127.0.0.1}"
+PORT="${PORT:-8787}"
 for _ in $(seq 1 30); do
   reported="$(curl -fsS -D - -o /dev/null "http://${HOST}:${PORT}/healthz" 2>/dev/null | tr -d '\r' | awk -F': ' 'tolower($1)=="x-source-revision"{print $2}')" || true
   if [ "${reported:-}" = "${SOURCE_REVISION}" ]; then

@@ -23,17 +23,20 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 )
 
-// Bundled is a connector shipped inside the sandbox image. It does nothing until it is installed.
+// Bundled is a connector shipped inside the sandbox or compiled into the mawam binary.
 type Bundled struct {
 	protocol.Info
 	Path   string
+	Args   []string
 	SHA256 string
 }
 
 // state is what the sandbox remembers about each engine. It lives in the state volume, so it survives restarts.
 type state struct {
-	Installed string `json:"installed,omitempty"`
-	SHA256    string `json:"sha256,omitempty"`
+	Installed string   `json:"installed,omitempty"`
+	SHA256    string   `json:"sha256,omitempty"`
+	Builtin   bool     `json:"builtin,omitempty"`
+	Args      []string `json:"args,omitempty"`
 	// Skipped is the bundled version the user chose not to update to. A newer one asks again.
 	Skipped string `json:"skipped,omitempty"`
 }
@@ -85,10 +88,36 @@ func Scan(ctx context.Context, bundleDir string) (map[string]Bundled, error) {
 	return found, nil
 }
 
+// ScanBuiltin registers multicall connectors compiled directly into exePath (invoked as `exePath _connector <engine>`).
+func ScanBuiltin(ctx context.Context, exePath string, engines []string) (map[string]Bundled, error) {
+	sum, err := fileSHA256(exePath)
+	if err != nil {
+		return nil, err
+	}
+	found := make(map[string]Bundled, len(engines))
+	for _, engine := range engines {
+		args := []string{"_connector", engine}
+		info, err := askArgs(ctx, exePath, args...)
+		if err != nil {
+			return nil, fmt.Errorf("builtin connector %s: %w", engine, err)
+		}
+		if info.Engine != engine || info.Version == "" || info.Driver == "" {
+			return nil, fmt.Errorf("builtin connector %s reports engine %q driver %q version %q", engine, info.Engine, info.Driver, info.Version)
+		}
+		found[info.Engine] = Bundled{Info: info, Path: exePath, Args: args, SHA256: sum}
+	}
+	return found, nil
+}
+
 func ask(ctx context.Context, path string) (protocol.Info, error) {
+	return askArgs(ctx, path)
+}
+
+func askArgs(ctx context.Context, path string, prefixArgs ...string) (protocol.Info, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "--info").Output()
+	args := append(append([]string(nil), prefixArgs...), "--info")
+	out, err := exec.CommandContext(ctx, path, args...).Output()
 	if err != nil {
 		return protocol.Info{}, err
 	}
@@ -144,6 +173,14 @@ func (s *Store) installedOK(engine string, st state) bool {
 	if st.Installed == "" {
 		return false
 	}
+	if st.Builtin {
+		b, ok := s.bundled[engine]
+		if !ok || len(b.Args) == 0 {
+			return false
+		}
+		sum, err := fileSHA256(b.Path)
+		return err == nil && sum == b.SHA256
+	}
 	sum, err := fileSHA256(s.binPath(engine))
 	return err == nil && sum == st.SHA256
 }
@@ -174,7 +211,7 @@ func (s *Store) List() ([]Item, error) {
 	return items, nil
 }
 
-// Install copies the bundled connector into the state volume and records it. It is also how an update is made.
+// Install copies the bundled connector into the state volume (or marks a builtin multicall connector ready) and records it.
 func (s *Store) Install(engine string) (Item, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -185,6 +222,13 @@ func (s *Store) Install(engine string) (Item, error) {
 	m, err := s.load()
 	if err != nil {
 		return Item{}, err
+	}
+	if len(b.Args) > 0 {
+		m[engine] = state{Installed: b.Version, SHA256: b.SHA256, Builtin: true, Args: b.Args}
+		if err := s.save(m); err != nil {
+			return Item{}, err
+		}
+		return s.item(engine, b, m[engine]), nil
 	}
 	dest := s.binPath(engine)
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
@@ -207,6 +251,18 @@ func (s *Store) Install(engine string) (Item, error) {
 		return Item{}, err
 	}
 	return s.item(engine, b, m[engine]), nil
+}
+
+// InstallAllBuiltin marks all multicall builtin connectors installed so local CLI deployments work out of the box.
+func (s *Store) InstallAllBuiltin() error {
+	for engine, b := range s.bundled {
+		if len(b.Args) > 0 {
+			if _, err := s.Install(engine); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Skip remembers that the user does not want the bundled update. A newer bundle asks again.
@@ -235,19 +291,30 @@ func (s *Store) Skip(engine string) (Item, error) {
 
 // Path returns the installed executable for an engine, after checking it has not changed since it was installed.
 func (s *Store) Path(engine string) (string, error) {
+	path, _, err := s.RunSpec(engine)
+	return path, err
+}
+
+// RunSpec returns the executable path and fixed prefix arguments for an installed engine connector.
+func (s *Store) RunSpec(engine string) (string, []string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.bundled[engine]; !ok {
-		return "", ErrUnknownEngine
+	b, ok := s.bundled[engine]
+	if !ok {
+		return "", nil, ErrUnknownEngine
 	}
 	m, err := s.load()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	if !s.installedOK(engine, m[engine]) {
-		return "", ErrNotInstalled
+	st := m[engine]
+	if !s.installedOK(engine, st) {
+		return "", nil, ErrNotInstalled
 	}
-	return s.binPath(engine), nil
+	if st.Builtin {
+		return b.Path, append([]string(nil), b.Args...), nil
+	}
+	return s.binPath(engine), nil, nil
 }
 
 func fileSHA256(path string) (string, error) {

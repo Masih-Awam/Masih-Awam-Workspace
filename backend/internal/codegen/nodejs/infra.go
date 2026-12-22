@@ -75,9 +75,9 @@ func emitPackageJSON(proj ir.IRProject) string {
   },
   "devDependencies": {
 %s
-  }
+  }%s
 }
-`, proj.Slug, deps, devDeps)
+`, proj.Slug, deps, devDeps, toolchain.FormatPackageOverrides(proj.DependencyOverrides))
 }
 
 func emitTSBuildConfig() string {

@@ -29,7 +29,7 @@ export function SideTreePanel({ project, issues, onCollapse }: { project: Projec
     const suiteCount = project.elements.filter((e) => e.kind === "testSuite" && e.layer === "interface").length;
     const activeSubTab = sideSubTab.interface === "tests" ? "tests" : treePanel;
     return (
-      <section aria-label="Element tree" className="flex h-full min-h-0 flex-col">
+      <section aria-label="Element tree" className="flex h-full min-h-0 flex-col bg-card">
         <ElementTreeTabs project={project} onCollapse={onCollapse} />
         <Tabs
           value={activeSubTab}
@@ -63,7 +63,7 @@ export function SideTreePanel({ project, issues, onCollapse }: { project: Projec
     const subTab = sideSubTab[layer];
     const suiteCount = project.elements.filter((e) => e.kind === "testSuite" && e.layer === layer).length;
     return (
-      <section aria-label="Element tree" className="flex h-full min-h-0 flex-col">
+      <section aria-label="Element tree" className="flex h-full min-h-0 flex-col bg-card">
         <ElementTreeTabs project={project} onCollapse={onCollapse} />
         <Tabs value={subTab} onValueChange={(next) => setSideSubTab(layer, next as "elements" | "tests")} className="min-h-0 flex-1 gap-0">
           <div className="px-2 pb-2">

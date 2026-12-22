@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Navigate, Outlet } from "react-router-dom";
-import { AssistantLauncher } from "@/features/assistant/AssistantLauncher";
+import { PageShellSkeleton } from "@/components/PageSkeletons";
 import { useAuthStore } from "@/store/auth-store";
 
 export function RequireAuth() {
@@ -13,13 +13,8 @@ export function RequireAuth() {
   }, [checked, check]);
 
   if (user) {
-    return (
-      <>
-        <Outlet />
-        <AssistantLauncher />
-      </>
-    );
+    return <Outlet />;
   }
-  if (!checked) return null;
+  if (!checked) return <PageShellSkeleton />;
   return <Navigate to="/login" replace />;
 }

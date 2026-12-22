@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,6 +15,27 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/argon2"
 )
+
+const (
+	// MaxPasswordLen caps password inputs before hashing to bound Argon2id CPU/memory work.
+	MaxPasswordLen = 1024
+)
+
+var (
+	ErrPasswordEmpty   = errors.New("password is required")
+	ErrPasswordTooLong = errors.New("password must be at most 1024 characters")
+)
+
+// ValidateAdminPassword enforces non-empty and maximum length bounds.
+func ValidateAdminPassword(password string) error {
+	if password == "" {
+		return ErrPasswordEmpty
+	}
+	if len(password) > MaxPasswordLen {
+		return ErrPasswordTooLong
+	}
+	return nil
+}
 
 type params struct {
 	time    uint32
@@ -23,8 +45,8 @@ type params struct {
 	saltLen uint32
 }
 
-// OWASP-recommended argon2id baseline.
-var defaultParams = params{time: 3, memory: 64 * 1024, threads: 2, keyLen: 32, saltLen: 16}
+// RFC 9106 §4 Argon2id (64 MiB memory, 3 iterations, 4 lanes, 32-byte tag).
+var defaultParams = params{time: 3, memory: 64 * 1024, threads: 4, keyLen: 32, saltLen: 16}
 
 // maxMemoryKiB bounds the cost a stored hash may ask for, so a corrupted row cannot exhaust memory.
 const maxMemoryKiB = 1 << 20

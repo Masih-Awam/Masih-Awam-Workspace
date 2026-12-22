@@ -48,24 +48,24 @@ export function ImportedServicesFolder({ project }: { project: Project }) {
 
   return (
     <li>
-      <div className="flex items-center">
+      <div className="flex items-center gap-1">
         <button
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
-          className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-sm font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-foreground/90 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
         >
-          <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")} />
-          <span className="min-w-0 break-words">Imported Services</span>
+          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />
+          <span className="min-w-0 truncate">Imported Services</span>
         </button>
-        <Button variant="ghost" size="icon-xs" aria-label="Import services" onClick={() => setImporting(true)}>
-          <Plus className="size-4" />
+        <Button variant="ghost" size="icon-xs" aria-label="Import services" onClick={() => setImporting(true)} className="size-6 shrink-0 text-muted-foreground hover:text-foreground">
+          <Plus className="size-3.5" />
         </Button>
       </div>
 
       {expanded && (
-        <ul className="ml-3 border-l pl-1">
-          {services.length === 0 && <li className="px-2 py-1 text-xs text-muted-foreground">Use + to import services.</li>}
+        <ul className="mt-0.5 ml-3.5 grid gap-0.5 border-l border-border/70 pl-2">
+          {services.length === 0 && <li className="px-2 py-1.5 text-[11px] text-muted-foreground">Use + to import services.</li>}
           {services.map((shared) => (
             <li key={`${shared.ref.projectId}:${shared.ref.serviceId}`}>
               <ContextMenu>
@@ -73,11 +73,11 @@ export function ImportedServicesFolder({ project }: { project: Project }) {
                   <button
                     type="button"
                     onClick={() => setViewing(shared)}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
                   >
                     <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 break-words">{shared.service.name}</span>
-                    <span className="ml-auto min-w-0 text-right text-xs break-words text-muted-foreground">{shared.source.name}</span>
+                    <span className="min-w-0 truncate">{shared.service.name}</span>
+                    <span className="ml-auto min-w-0 truncate text-right text-[11px] text-muted-foreground/80">{shared.source.name}</span>
                   </button>
                 </ContextMenuTrigger>
                 <ContextMenuContent>

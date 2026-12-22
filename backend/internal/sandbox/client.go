@@ -278,6 +278,16 @@ func (c *Client) RunToolchainTests(ctx context.Context, stack string, files []to
 	return res, err
 }
 
+// AuditToolchain returns the dependency graph and npm audit findings for a generated package.json.
+func (c *Client) AuditToolchain(ctx context.Context, stack string, packageJSON string) (toolchain.DependencyAuditReport, error) {
+	var rep toolchain.DependencyAuditReport
+	err := c.do(ctx, http.MethodPost, "/v1/toolchains/"+url.PathEscape(stack)+"/audit", toolchain.DependencyAuditRequest{
+		Stack:       stack,
+		PackageJSON: packageJSON,
+	}, &rep)
+	return rep, err
+}
+
 func (c *Client) StartRuntime(ctx context.Context, project string, req toolchain.RuntimeStartRequest) (toolchain.RuntimeStatus, error) {
 	var st toolchain.RuntimeStatus
 	err := c.do(ctx, http.MethodPost, "/v1/runtime/"+url.PathEscape(project)+"/start", req, &st)

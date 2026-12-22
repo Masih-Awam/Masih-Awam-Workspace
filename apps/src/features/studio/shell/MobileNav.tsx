@@ -17,7 +17,7 @@ export function MobileNav({ issueCount }: { issueCount: number }) {
   return (
     <nav
       aria-label="Studio panes"
-      className="grid shrink-0 grid-cols-5 border-t bg-background pb-[env(safe-area-inset-bottom)]"
+      className="grid shrink-0 grid-cols-5 border-t border-border bg-card pb-[env(safe-area-inset-bottom)]"
     >
       {PANES.map(({ id, label, icon: Icon }) => (
         <button
@@ -27,7 +27,7 @@ export function MobileNav({ issueCount }: { issueCount: number }) {
           onClick={() => setPane(id)}
           className={cn(
             "relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-            pane === id ? "font-medium text-primary" : "text-muted-foreground",
+            pane === id ? "font-medium text-ring shadow-[inset_0_2px_0_0_var(--ring)]" : "text-muted-foreground",
           )}
         >
           <Icon className="size-5" />

@@ -1,10 +1,21 @@
 # Masih Awam Workspace — Repository Rules
 
-## Test Organization
+## Scope Distinction: `Workspace app` vs `Workspace projects`
 
-- Put all automated tests, including unit, integration, and end-to-end tests, in a `test/` directory at the root of the application they cover. For an application at the repository root, use the repository's root `test/` directory. For applications in subdirectories, place `test/` inside that application directory.
-- Mirror the relevant source structure under `test/` where practical. Keep test files out of source directories.
-- Update test-runner and type-checker configuration when moving or adding tests so they remain discoverable and checked.
+- **`Workspace app`**: This repository's own application codebase (`backend/` Go server/CLI, `apps/` Studio SPA, `web/` landing & docs, `cli/` wrapper) — especially the Go backend and its unified runtime.
+- **`Workspace projects`**: User-authored low-code models, generated code, databases, and runtime workloads managed inside the Studio sandbox (`~/.local/share/mawam/workspace-projects`, codegen output, and sandboxed apps).
+- **Mandatory Disambiguation Gate (Fail-Closed)**: Whenever a user request is ambiguous about whether a change applies to **`Workspace app`** or **`Workspace projects`**, **STOP and ask** for clarification before modifying files so changes are never applied to the wrong target.
+
+## Mandatory Go Backend & Toolchain Policy
+
+- **Backend MUST be Go (`backend/`)**: All Workspace app backend logic and serving MUST run directly on Go (`cmd/mawam` / `scripts/serve-go.mjs`). **STRICTLY FORBIDDEN** to replace, proxy, or wrap the Go backend with Node.js/Express or any other language/runtime wrapper.
+- **Install & Update Required Toolchains**: If **Go** or **Node.js** is missing or outdated relative to project requirements (`backend/go.mod` toolchain and current Node.js LTS supporting required `node:crypto` APIs such as `argon2Sync`), install or update them immediately before running builds or tests.
+
+## Test Organization & Coverage
+
+- **Go (`backend/`)**: Keep unit tests (`*_test.go`) alongside their respective packages so white-box testing never requires exposing private symbols solely for tests. Place Go integration and end-to-end tests in `backend/test/`. Target **100% statement coverage** across Go packages.
+- **JavaScript / TypeScript (`apps/`, `web/`, `cli/`)**: Place all automated unit, integration, and end-to-end tests in each sub-application's `test/` directory (`apps/test/`, `web/test/`, `cli/test/`), mirroring the source structure where practical. Keep test files out of `src/` and `bin/`. Target **100% line, statement, function, and branch coverage** across all production source files.
+- **Integrity**: Never artificially inflate coverage through meaningless assertions, exclusions, skipped tests, or weakened production logic. Update test-runner and type-checker configurations when moving or adding tests so they remain discoverable and checked.
 
 Rules for all agents working in **Masih Awam Workspace** (the agentic AI coding workspace sub-app of **Masih Awam**, part of the ecosystem unified by `Masih Awam Hub`).
 
@@ -16,7 +27,7 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
    - Identify the canonical upstream (`https://github.com/Masih-Awam/Masih-Awam-Workspace`) and actual push destination (including any fork).
    - Verify public visibility via GitHub metadata (`gh repo view OWNER/REPO --json nameWithOwner,visibility` or the authenticated GitHub API). Local directory names or remote URLs alone are NOT proof.
    - Proceed ONLY when visibility is confirmed `PUBLIC`. If `PRIVATE`, `INTERNAL`, unexpected, or unverifiable, **STOP immediately** and report the exact repository and blocker to the owner.
-   - Never create, use, or push Workspace contributions to private remote repositories; never automatically change repository visibility; never publish private Nexus code, harness logic, credentials, or secrets.
+   - Never create, use, or push Workspace contributions to private remote repositories; never automatically change repository visibility; never publish credentials or secrets.
    - Preserve `LICENSE` and `NOTICE` unchanged. This public-remote gate is a Workspace contribution policy; AGPL-3.0-only obligations remain governed by `LICENSE` (including Sections 5, 6, and 13).
 2. **Two-Branch Workflow (`main` + `dev`)**:
    - **Owner**: works, commits, and pushes **directly on `dev`** (no per-task feature branch or PR required during owner development). When releasing, open a PR from `dev` → `main` so `main`'s required CI checks (`Frontend Fast Check`, `Backend Fast Check`) and non-bypassable rulesets are satisfied.
@@ -28,7 +39,7 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
    - Write in concise English, **general to details, diagram first**: `Overview` → `Execution order — read first` → `Diagram` → `Scope and technical details` → `Acceptance criteria` → `Progress and verification`.
    - Never dump raw agent reasoning, long logs, secrets, or exploitable security details into public issues. Use private security reporting for sensitive vulnerabilities.
 4. **Rule Compliance & Conflict Escalation**:
-   - Read and follow every applicable section of `AGENTS.md` (architecture, foldering, `test/` placement, coding conventions, security/infra standards, Molab asset rules, AI ownership boundary, pre-push gates, and the 800-line file limit).
+   - Read and follow every applicable section of `AGENTS.md` (architecture, foldering, `test/` placement, coding conventions, security/infra standards, asset rules, pre-push gates, and the 800-line file limit).
    - Never silently relax rules or perform unrelated refactors. If a rule conflicts with framework tooling or actual repository structure, stop and ask the maintainer.
    - See `CONTRIBUTING.md` for the human-facing workflow guide and copy-paste comment templates.
 5. **Mandatory Contributor Handoff Comment**:
@@ -39,23 +50,13 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
    - Every reviewer (human or agent) MUST independently verify the linked issue's scope and acceptance criteria, read changed code and affected paths/tests, check repository rules, recheck repository visibility/authorization, and compare against authoritative standards — never rely solely on the contributor's summary.
    - Post a review comment on the **same original GitHub issue** (in addition to formal PR review) using exact first-line headings without round numbers: `REVIEWER — APPROVED`, `REVIEWER — CHANGES REQUESTED`, or `REVIEWER — BLOCKED`.
    - Follow the same diagram-first, general-to-details 5-part structure: (1) Verdict & diagram, (2) Findings, (3) Verification (distinguishing contributor-reported vs independently verified), (4) Required action (exact blockers/order/fix for rejected/blocked; rationale for approved), (5) Standards & references + reviewed PR and exact commit SHA.
-   - Never invent test results, approve incomplete work, self-review a contribution as independent, add unrelated scope to block acceptance, bypass non-bypassable branch protection, or close an unmerged issue. Both owner-authored and external-contributor PRs require an independent `REVIEWER — APPROVED` issue comment for the exact head SHA (and external-contributor PRs also require formal GitHub approval) before merge. Once `REVIEWER — APPROVED` is posted and the PR is merged, ensure the merged head branch is deleted (`delete_branch_on_merge` + local `git branch -d <branch>`). Keep public comments free of secrets, private Nexus details, or exploitable security details.
+   - Never invent test results, approve incomplete work, self-review a contribution as independent, add unrelated scope to block acceptance, bypass non-bypassable branch protection, or close an unmerged issue. Both owner-authored and external-contributor PRs require an independent `REVIEWER — APPROVED` issue comment for the exact head SHA (and external-contributor PRs also require formal GitHub approval) before merge. Once `REVIEWER — APPROVED` is posted and the PR is merged, ensure the merged head branch is deleted (`delete_branch_on_merge` + local `git branch -d <branch>`). Keep public comments free of secrets or exploitable security details.
 
-## 1. Mandatory Asset Generation Engine (Molab Only)
+## 1. Asset Generation Guidelines
 
-- **ALL image and video asset generation MUST run on Molab** (`marimo-pair`).
-- **NEVER** fall back to the built-in `image-generator` subagent or skill.
-- **Two Dedicated Notebooks**: Always use the dedicated Molab notebook for each media type:
-  1. **Image Generation Notebook** — for all still images, illustrations, key visuals, thumbnails, and posters.
-  2. **Video Generation Notebook** — for all generated video clips and motion assets.
-  Never assume a single notebook handles both, and never run an image pipeline on the video notebook or vice versa.
-- **Image-First Gate Before Video Generation (Mandatory)**: NEVER generate a video directly on the Video Generation Notebook (MiniMax H3) without prior user confirmation. Because video generation is slow and regenerating mismatched clips wastes time, you MUST always follow this sequence:
-  1. Generate the still image / keyframe first using the Image Generation Notebook.
-  2. Mount it in the UI and/or show it to the user for visual review.
-  3. **Wait for explicit user approval** before running the Video Generation Notebook.
-- **Rotating URLs & Tokens**: Molab notebook URLs and tokens **rotate regularly** across sessions. Never assume a previously used URL or token is still valid, never guess or fabricate credentials, and never commit Molab URLs or tokens into the repository.
-- **Blocker Protocol**: If a Molab notebook cannot be reached or fails to generate an asset — including **expired/invalid token**, **dead/unreachable link or URL**, VRAM full, gated model `403`, missing pipeline, or server unavailable — **STOP immediately and report the exact blocker** to the user (clearly stating which notebook — Image or Video — failed and the exact error/symptom) so the user can supply a fresh URL/token or resolve the blocker. Never silently switch engines or substitute placeholder assets.
-- **Notebook Integrity**: Never edit `/marimo/notebook.py` on Molab unless explicitly instructed by the user.
+- Visual assets for the workspace or landing page may be generated using the agent's built-in image-generation tools (`image-generator`).
+- Save generated assets under the target app's `public/assets/` directory (e.g. `web/public/assets/`) and visually inspect every generated image before mounting it.
+- Never commit hardcoded credentials, API keys, or secrets into the repository.
 
 ## 2. Strict Scope & Visual Discipline
 
@@ -76,14 +77,14 @@ The full gates:
 1. **Zero Vulnerabilities (`npm audit`)**: Run `npm audit` and resolve every vulnerability or security warning before pushing.
 2. **Zero Linter & TypeScript Warnings/Errors (`npm run lint` & `npm run build`)**: Run `npm run lint` (`--max-warnings 0`) and `npm run build` (`tsc -b && vite build`, or the project's equivalent typecheck and build command). Fix every warning and error before pushing.
 3. **Zero Unused Code, Files, Assets, or Dependencies**: Audit and delete any unused code, exports, imports, files, `public/` assets, legacy folders, or npm packages before pushing.
-4. **Zero OWASP Security Violations**: Perform a security review of all changed and existing code against **OWASP Top 10** risks before every push — verify zero XSS/injection sinks (`dangerouslySetInnerHTML`, `innerHTML`, `document.write`, `eval`, `new Function`, unvalidated `javascript:` URLs), zero hardcoded secrets/tokens/Molab URLs/API keys/credentials, safe external link attributes (`rel="noopener noreferrer"` with `target="_blank"`), strict input validation, and no broken access control or insecure data exposure. Fix every security finding before pushing.
+4. **Zero OWASP Security Violations**: Perform a security review of all changed and existing code against **OWASP Top 10** risks before every push — verify zero XSS/injection sinks (`dangerouslySetInnerHTML`, `innerHTML`, `document.write`, `eval`, `new Function`, unvalidated `javascript:` URLs), zero hardcoded secrets/tokens/API keys/credentials, safe external link attributes (`rel="noopener noreferrer"` with `target="_blank"`), strict input validation, and no broken access control or insecure data exposure. Fix every security finding before pushing.
 5. **Max File Length (800 Lines)**: Every source and test file MUST be **at most 800 lines** (physical line count, excluding lockfiles and binary assets). If a file approaches or exceeds 800 lines, split it into cohesive modules by responsibility. Enforced via ESLint `max-lines` (`max: 800, skipBlankLines: false, skipComments: false`) in TS/TSX and line-count gate in Go.
 
 ## 4. Mandatory Code Architecture
 
 - **Clean Architecture**: dependencies point inward only: `components (UI) -> store/hooks -> domain`. `domain/` holds types and **pure functions** with no React or Zustand imports, so it can be tested without rendering and later ported to Go.
 - **SOLID**: one responsibility per component or function. Extend through **registries** (a new node, widget, or stack is one new entry, never a scattered `switch`). Keep props small and specific.
-- **YAGNI**: no abstraction, config, or feature for a need that does not exist yet. Do NOT build any AI feature until the user asks; the one that exists is the Masih Awam assistant, which runs on Masih Awam Nexus (the Workspace only links each user's account and relays chat; see `backend/README.md`). The backend is in scope only as far as the user has asked for it (currently: login, testing a project's database connection, creating its tables in PostgreSQL, and the assistant link).
+- **YAGNI**: no abstraction, config, or feature for a need that does not exist yet. Do NOT build any AI feature until the user asks. The backend is in scope only as far as the user has asked for it (currently: login, testing a project's database connection, and creating its tables in PostgreSQL).
 - **DRY**: one source of truth per concept (model types in one place, one registry file each for nodes, widgets, and stacks, theme tokens in one place).
 
 ## 5. Frontend Rules (`apps/`)
@@ -157,12 +158,3 @@ Both the Go backend (`backend/internal/http/`) and all generated backend code (`
 ## 11. UI Copy & Default Language
 
 - **Default app language is English (`en`)**: all Workspace UI copy in `apps/src/` and `backend/` (labels, buttons, placeholders, tooltips, empty states, status banners, and error messages) MUST be written in clear, natural English — never Indonesian — regardless of the language used in conversation with the user.
-
-## 12. Proprietary Harness Boundary (Public Repo Security)
-
-- **`Masih-Awam-Workspace` is a public repository** and MUST remain strictly a **thin client** for AI features.
-- **NEVER place proprietary AI harness logic in this repo**:
-  - No system prompts, persona instructions, handoff/continuation/fix prompt strings, or prompt templates.
-  - No agent routing heuristics, multi-batch continuation loops, or LLM orchestration logic.
-  - No internal Nexus protocol XML tags (`<continue>`, `<generate_image>`), image-generation pipelines, or model-runner code.
-- **What belongs here**: pure client UX and project mechanics (Floating Assistant UI, Full-UI Forensic Annotation, `_preview-shell`, `<model>`/`<questions>`/`<spec>` rendering, and raw validation diagnostics passed via opaque `action` signals to Nexus).

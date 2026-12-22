@@ -1,0 +1,73 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { BrandMark } from "@/components/BrandMark";
+import { Button } from "@/components/ui/button";
+import {
+  DOCS_URL,
+  FAQS,
+  GITHUB_URL,
+  HERO_ZOOM_LEVELS,
+  INSTALL_ANCHOR,
+  INSTALL_COMMAND,
+  INSTALL_READY,
+  NAV_LINKS,
+  TECHNICAL_DETAILS,
+  WALKTHROUGH_STEPS,
+} from "@/data/site";
+import { cn } from "@/lib/utils";
+
+describe("web utilities, data, BrandMark, SparkMark, and Button", () => {
+  it("merges Tailwind classes with cn", () => {
+    expect(cn("px-2 text-sm", "px-4 font-bold")).toBe("text-sm px-4 font-bold");
+  });
+
+  it("exports valid landing site metadata", () => {
+    expect(GITHUB_URL).toMatch(/^https:\/\/github\.com\//);
+    expect(DOCS_URL).toMatch(/^https:\/\/github\.com\//);
+    expect(typeof INSTALL_READY).toBe("boolean");
+    expect(INSTALL_COMMAND).toContain("curl ");
+    expect(INSTALL_ANCHOR).toBe("#install");
+    expect(NAV_LINKS.length).toBeGreaterThanOrEqual(3);
+    expect(HERO_ZOOM_LEVELS).toHaveLength(4);
+    expect(WALKTHROUGH_STEPS).toHaveLength(4);
+    expect(TECHNICAL_DETAILS).toHaveLength(4);
+    expect(FAQS.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("renders BrandMark with default and custom className", () => {
+    const { container, rerender } = render(<BrandMark />);
+    const svg = container.querySelector("svg");
+    expect(svg).toHaveClass("h-8 w-8");
+    expect(svg).toHaveAttribute("aria-hidden", "true");
+
+    rerender(<BrandMark className="size-10 text-mint" />);
+    expect(container.querySelector("svg")).toHaveClass("size-10 text-mint");
+  });
+
+  it("renders Button variants, sizes, and asChild slot", () => {
+    const { rerender } = render(<Button>Primary</Button>);
+    expect(screen.getByRole("button", { name: "Primary" })).toBeInTheDocument();
+
+    rerender(
+      <Button variant="outline" size="sm">
+        Secondary
+      </Button>,
+    );
+    expect(screen.getByRole("button", { name: "Secondary" })).toHaveClass("h-9");
+
+    rerender(
+      <Button variant="ghost" size="icon" aria-label="Ghost icon">
+        G
+      </Button>,
+    );
+    expect(screen.getByRole("button", { name: "Ghost icon" })).toHaveClass("size-10");
+
+    rerender(
+      <Button asChild size="default" variant="default">
+        <a href="#install">Slot Link</a>
+      </Button>,
+    );
+    const link = screen.getByRole("link", { name: "Slot Link" });
+    expect(link).toHaveAttribute("href", "#install");
+  });
+});

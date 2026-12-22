@@ -39,7 +39,7 @@ export function ProjectCard({
   onStop,
 }: Props) {
   return (
-    <Card className="group relative gap-3 p-4 transition-colors hover:border-ring/60">
+    <Card className="workspace-tile group relative gap-3.5 rounded-2xl p-4 transition-colors hover:border-ring/45">
       <div className="flex items-start gap-3">
         <ProjectIcon name={project.name} colorId={project.colorId} logo={project.logo} />
         <div className="min-w-0 flex-1">
@@ -47,7 +47,7 @@ export function ProjectCard({
             type="button"
             disabled={checking}
             onClick={onOpen}
-            className="block max-w-full text-left break-words font-medium after:absolute after:inset-0 focus-visible:outline-none disabled:cursor-wait"
+            className="block max-w-full text-left break-words font-medium tracking-[-0.015em] after:absolute after:inset-0 focus-visible:outline-none disabled:cursor-wait"
           >
             {project.name}
           </button>
@@ -89,7 +89,7 @@ export function ProjectCard({
       <div className="flex items-center gap-2">
         <Badge variant="secondary">{kindLabel(project.kind)}</Badge>
         <Badge variant="outline">{techLabel(project)}</Badge>
-        <span className="ml-auto text-xs text-muted-foreground">
+        <span className="ml-auto font-mono text-[11px] text-muted-foreground tabular-nums">
           {new Date(project.updatedAt).toLocaleDateString("en-US", {
             month: "short",
             day: "numeric",
@@ -97,17 +97,17 @@ export function ProjectCard({
         </span>
       </div>
       {runtime?.running && (
-        <div className="relative z-10 flex items-center justify-between gap-2 rounded-md border border-emerald-500/25 bg-emerald-500/5 px-2.5 py-1.5 text-xs">
-          <div className="flex min-w-0 items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
-            <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+        <div className="relative z-10 flex items-center justify-between gap-2 rounded-lg border border-ring/30 bg-success/10 px-2.5 py-1.5 text-xs">
+          <div className="flex min-w-0 items-center gap-1.5 text-success">
+            <span className="size-1.5 shrink-0 rounded-full bg-success" />
             <span className="font-medium">Running</span>
-            {runtime.port > 0 && <span className="text-muted-foreground">:{runtime.port}</span>}
+            {runtime.port > 0 && <span className="font-mono text-muted-foreground tabular-nums">:{runtime.port}</span>}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <a
               href={appAddress(runtime)}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-xs font-medium text-foreground hover:bg-muted"
             >
               <ExternalLink className="size-3" /> Open
