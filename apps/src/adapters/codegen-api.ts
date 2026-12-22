@@ -4,6 +4,8 @@ export interface ToolchainItem {
   bundled: string;
   installed?: string;
   tools: string[];
+  supported?: boolean;
+  compatibilityNote?: string;
 }
 
 export interface CodegenStep {
@@ -48,14 +50,29 @@ export type CodegenRunResult =
   | { ok: true; artifact: CodegenArtifact }
   | { ok: false; code: string; message: string };
 
-export async function listToolchainsApi(): Promise<ToolchainItem[]> {
+export type FetchToolchainsResult =
+  | { ok: true; items: ToolchainItem[] }
+  | { ok: false; message: string };
+
+export async function fetchToolchainsApi(): Promise<FetchToolchainsResult> {
   try {
     const res = await fetch("/api/v1/toolchains", { cache: "no-store" });
-    if (!res.ok) return [];
-    return (await res.json()) as ToolchainItem[];
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { message?: string; detail?: string; error?: string };
+      return {
+        ok: false,
+        message: err.message || err.detail || err.error || "Failed to load toolchains.",
+      };
+    }
+    return { ok: true, items: (await res.json()) as ToolchainItem[] };
   } catch {
-    return [];
+    return { ok: false, message: "Sandbox is unavailable." };
   }
+}
+
+export async function listToolchainsApi(): Promise<ToolchainItem[]> {
+  const res = await fetchToolchainsApi();
+  return res.ok ? res.items : [];
 }
 
 export async function installToolchainApi(

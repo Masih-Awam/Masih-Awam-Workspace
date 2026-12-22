@@ -135,3 +135,52 @@ func TestSandboxSettings(t *testing.T) {
 		t.Fatal("a sandbox address that is not an http(s) URL must be refused")
 	}
 }
+
+func TestResolveEffectivePortBindAndHealthcheckHost(t *testing.T) {
+	t.Setenv("PORT", "")
+	t.Setenv("DEFAULT_APP_PORT", "")
+	t.Setenv("BIND_HOST", "")
+
+	if got := ResolveEffectivePort(""); got != "8787" {
+		t.Fatalf("default ResolveEffectivePort = %q, want 8787", got)
+	}
+	t.Setenv("DEFAULT_APP_PORT", "9091")
+	if got := ResolveEffectivePort(""); got != "9091" {
+		t.Fatalf("DEFAULT_APP_PORT ResolveEffectivePort = %q, want 9091", got)
+	}
+	t.Setenv("PORT", "9092")
+	if got := ResolveEffectivePort(""); got != "9092" {
+		t.Fatalf("PORT ResolveEffectivePort = %q, want 9092", got)
+	}
+	if got := ResolveEffectivePort(" 9093 "); got != "9093" {
+		t.Fatalf("flag ResolveEffectivePort = %q, want 9093", got)
+	}
+
+	if got := ResolveEffectiveBindHost(""); got != "127.0.0.1" {
+		t.Fatalf("default ResolveEffectiveBindHost = %q, want 127.0.0.1", got)
+	}
+	t.Setenv("BIND_HOST", " 0.0.0.0 ")
+	if got := ResolveEffectiveBindHost(""); got != "0.0.0.0" {
+		t.Fatalf("env ResolveEffectiveBindHost = %q, want 0.0.0.0", got)
+	}
+	if got := ResolveEffectiveBindHost(" 192.168.1.50 "); got != "192.168.1.50" {
+		t.Fatalf("flag ResolveEffectiveBindHost = %q, want 192.168.1.50", got)
+	}
+
+	cases := map[string]string{
+		"":             "127.0.0.1",
+		"  ":           "127.0.0.1",
+		"0.0.0.0":      "127.0.0.1",
+		"::":           "::1",
+		"::1":          "::1",
+		"localhost":    "localhost",
+		"127.0.0.1":    "127.0.0.1",
+		"192.168.1.50": "192.168.1.50",
+		"10.0.0.5":     "10.0.0.5",
+	}
+	for in, want := range cases {
+		if got := ResolveHealthcheckHost(in); got != want {
+			t.Errorf("ResolveHealthcheckHost(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

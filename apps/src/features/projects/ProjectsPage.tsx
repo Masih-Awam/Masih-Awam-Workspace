@@ -240,15 +240,33 @@ export function ProjectsPage() {
         <Suspense fallback={<DialogOverlaySkeleton />}>
           <NewProjectWizard
             onClose={() => setWizardOpen(false)}
+            onOpenProject={(projectId) => {
+              setWizardOpen(false);
+              navigate(`/projects/${projectId}`);
+            }}
+            onRetryConnection={async (projectId, database, password) => {
+              const connResult = await saveConnection(projectId, database, password);
+              if (!connResult.ok) return { ok: false, message: connResult.message };
+              setWizardOpen(false);
+              navigate(`/projects/${projectId}`);
+              return { ok: true };
+            }}
             onCreate={async (input, password) => {
               const result = await createProject(input);
-              if (!result.ok) return result.message;
-              // The connection goes to the sandbox (the password is kept there, encrypted); if that fails the
-              // project still exists and its Data tab asks for the connection to be saved.
-              if (input.database) await saveConnection(result.project.id, input.database, password);
+              if (!result.ok) return { kind: "error", message: result.message };
+              if (input.database) {
+                const connResult = await saveConnection(result.project.id, input.database, password);
+                if (!connResult.ok) {
+                  return {
+                    kind: "partial",
+                    projectId: result.project.id,
+                    message: connResult.message,
+                  };
+                }
+              }
               setWizardOpen(false);
               navigate(`/projects/${result.project.id}`);
-              return null;
+              return { kind: "created" };
             }}
           />
         </Suspense>

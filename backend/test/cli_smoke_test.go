@@ -88,17 +88,26 @@ func TestMawamBinaryCLICommandsEndToEnd(t *testing.T) {
 		t.Fatalf("invalid doctor JSON: %v %s", err, out)
 	}
 
-	// reset-admin-password fails cleanly when no admin user exists yet
+	// reset-admin-password rejects retired plaintext --password flag
 	cmd = exec.Command(bin, "reset-admin-password", "--password", "NewStrongPassw0rd!")
 	cmd.Env = env
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "retired") {
+		t.Fatalf("expected retired --password error, got err=%v out=%q", err, out)
+	}
+
+	// reset-admin-password fails cleanly when no admin user exists yet
+	cmd = exec.Command(bin, "reset-admin-password", "--password-stdin")
+	cmd.Env = env
+	cmd.Stdin = strings.NewReader("NewStrongPassw0rd!\n")
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "not found") {
 		t.Fatalf("expected not found before admin seed, got err=%v out=%q", err, out)
 	}
 
 	// Seed admin via mawam DB store and reset password
 	seedAdminForCLI(t, report.Paths.DBPath)
-	cmd = exec.Command(bin, "reset-admin-password", "--password", "NewStrongPassw0rd!")
+	cmd = exec.Command(bin, "reset-admin-password", "--password-stdin")
 	cmd.Env = env
+	cmd.Stdin = strings.NewReader("NewStrongPassw0rd!\n")
 	out, err = cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "Administrator password updated") {
 		t.Fatalf("reset-admin-password failed: %v\n%s", err, out)

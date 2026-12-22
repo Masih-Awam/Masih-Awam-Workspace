@@ -7,9 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
-	"log/slog"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -19,13 +16,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/appserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/webui"
 )
@@ -85,13 +80,7 @@ func applyCLIConfigDefaults(f serveFlags) (config.XDGPaths, error) {
 	setIfUnset("PROJECTS_DIR", paths.ProjectsDir)
 	setIfUnset("ADMIN_BOOTSTRAP_FILE", paths.BootstrapFile)
 	if os.Getenv("ISSUER") == "" {
-		port := os.Getenv("PORT")
-		if port == "" {
-			port = os.Getenv("DEFAULT_APP_PORT")
-		}
-		if port == "" {
-			port = "8787"
-		}
+		port := config.ResolveEffectivePort(f.port)
 		_ = os.Setenv("ISSUER", "http://localhost:"+port)
 	}
 	return paths, nil
@@ -124,14 +113,7 @@ func runServeWithContext(ctx context.Context, args []string) error {
 		return err
 	}
 
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
-			if len(groups) == 0 && a.Key == slog.TimeKey {
-				return slog.String("timestamp", a.Value.Time().UTC().Format("2006-01-02T15:04:05.000Z"))
-			}
-			return a
-		},
-	})).With("service.name", buildinfo.Service, "service.version", buildinfo.Revision))
+	appserver.SetupLogger()
 
 	explicitWebDir := os.Getenv("WEB_DIR")
 	if f.webDir != "" {
@@ -147,99 +129,28 @@ func runServeWithContext(ctx context.Context, args []string) error {
 		return err
 	}
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	db, err := store.Open(cfg.DBDriver, cfg.DBDSN)
-	if err != nil {
-		return err
-	}
-	if err := store.Migrate(db); err != nil {
-		return err
-	}
-	repo := store.NewRepo(db)
-
-	if err := bootstrapAdmin(ctx, repo, cfg); err != nil {
-		return err
-	}
-	for _, c := range cfg.ExtraClients {
-		if err := store.SeedClient(ctx, repo, c.ID, c.Name, c.Secret, c.RedirectURIs, c.PostLogoutURIs); err != nil {
-			return err
-		}
-	}
-
-	keys, err := oidc.LoadKeys(ctx, repo)
-	if err != nil {
-		return err
-	}
-	fileProjects, err := store.NewFileProjectStore(cfg.ProjectsDir)
-	if err != nil {
-		return err
-	}
-	migrated, err := store.MigrateProjectsToFiles(ctx, repo, fileProjects)
-	if err != nil {
-		return err
-	}
-	if migrated > 0 {
-		slog.Info("migrated projects from database to files", "count", migrated, "dir", cfg.ProjectsDir)
-	}
-
-	sbx, err := buildSandbox(ctx, cfg, paths)
-	if err != nil {
-		return err
-	}
-
-	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
-
 	webDir, webFS := resolveWebSource(explicitWebDir)
-	eventBus := studio.NewEventBus()
-	app := httpapi.New(svc, httpapi.Options{
-		SecureCookies:      cfg.SecureCookies(),
-		WebDir:             webDir,
-		WebFS:              webFS,
-		FrameAncestors:     cfg.FrameAncestors,
-		Sandbox:            sbx,
-		Projects:           fileProjects,
-		Events:             eventBus,
-		Migrations:         repo,
-		QueryHistory:       repo,
-		ProjectsDir:        cfg.ProjectsDir,
-		AdminBootstrapFile: cfg.AdminBootstrapFile,
-	})
-
-	go purgeLoop(ctx, repo)
-
-	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.BindHost, cfg.Port))
-	if err != nil {
-		return err
-	}
-	errc := make(chan error, 1)
-	go func() { errc <- app.Listener(ln) }()
-
 	caps := sandboxd.DetectCapabilities()
-	slog.Info("service.start",
-		"event", "service.start",
-		"revision_known", buildinfo.Known(),
-		"addr", ln.Addr().String(),
-		"issuer", cfg.Issuer,
-		"db", cfg.DBDriver,
-		"sandbox_driver", caps.ActiveDriver,
-		"embedded_web", webFS != nil,
-		"web_dir", webDir,
-		"projectsDir", cfg.ProjectsDir,
-	)
-
+	var onStart func(string)
 	if f.openUI {
-		go openBrowser(cfg.Issuer)
+		onStart = func(string) { go openBrowser(cfg.Issuer) }
 	}
 
-	select {
-	case err := <-errc:
-		return err
-	case <-ctx.Done():
-		slog.Info("shutting down")
-		return app.ShutdownWithTimeout(10 * time.Second)
-	}
+	return appserver.Run(ctx, appserver.ServeOptions{
+		Config: cfg,
+		WebDir: webDir,
+		WebFS:  webFS,
+		BuildSandbox: func(ctx context.Context, cfg *config.Config) (httpapi.Sandbox, error) {
+			return buildSandbox(ctx, cfg, paths)
+		},
+		Events: studio.NewEventBus(),
+		ExtraLogAttrs: []any{
+			"sandbox_driver", caps.ActiveDriver,
+			"embedded_web", webFS != nil,
+			"web_dir", webDir,
+		},
+		OnStart: onStart,
+	})
 }
 
 func buildSandbox(ctx context.Context, cfg *config.Config, paths config.XDGPaths) (httpapi.Sandbox, error) {
@@ -300,107 +211,47 @@ func buildSandbox(ctx context.Context, cfg *config.Config, paths config.XDGPaths
 }
 
 func runResetAdminPassword(args []string) error {
-	var password string
+	var passwordFile string
+	var passwordStdin bool
+	var legacyPassword string
 	fsFlags := flag.NewFlagSet("reset-admin-password", flag.ContinueOnError)
-	fsFlags.StringVar(&password, "password", "", "New administrator password")
+	fsFlags.StringVar(&passwordFile, "password-file", "", "Path to file containing the new administrator password (mode 0600 on Unix)")
+	fsFlags.BoolVar(&passwordStdin, "password-stdin", false, "Read the new administrator password from stdin")
+	fsFlags.StringVar(&legacyPassword, "password", "", "Retired plaintext password flag (rejected for security)")
 	if err := fsFlags.Parse(args); err != nil {
 		return err
 	}
+	legacySet := false
+	fsFlags.Visit(func(f *flag.Flag) {
+		if f.Name == "password" {
+			legacySet = true
+		}
+	})
 	if _, err := applyCLIConfigDefaults(serveFlags{}); err != nil {
 		return err
 	}
-	if password != "" {
-		_ = os.Setenv("ADMIN_PASSWORD", password)
-	}
-	cfg, err := config.Load()
+	email, err := appserver.ResetAdminPassword(context.Background(), appserver.ResetOptions{
+		PasswordFile:      passwordFile,
+		PasswordStdin:     passwordStdin,
+		LegacyPasswordSet: legacySet,
+	})
 	if err != nil {
 		return err
 	}
-	if cfg.AdminPassword == "" {
-		return fmt.Errorf("provide --password, ADMIN_PASSWORD, or ADMIN_PASSWORD_FILE")
-	}
-	if err := config.ValidateAdminPassword(cfg.AdminPassword); err != nil {
-		return err
-	}
-	db, err := store.Open(cfg.DBDriver, cfg.DBDSN)
-	if err != nil {
-		return err
-	}
-	if err := store.Migrate(db); err != nil {
-		return err
-	}
-	repo := store.NewRepo(db)
-	if err := store.ResetAdminPassword(context.Background(), repo, cfg.AdminEmail, cfg.AdminPassword); err != nil {
-		return err
-	}
-	if cfg.AdminBootstrapFile != "" {
-		_ = os.Remove(cfg.AdminBootstrapFile)
-	}
-	fmt.Printf("Administrator password updated for %s\n", cfg.AdminEmail)
+	fmt.Printf("Administrator password updated for %s\n", email)
 	return nil
 }
 
 func healthcheckCmd(args []string) int {
 	var port string
+	var bind string
 	fsFlags := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
 	fsFlags.StringVar(&port, "port", "", "Port to check")
-	_ = fsFlags.Parse(args)
-	if port == "" {
-		port = os.Getenv("PORT")
-	}
-	if port == "" {
-		port = "8787"
-	}
-	host := "127.0.0.1"
-	if bh := os.Getenv("BIND_HOST"); bh == "::1" || bh == "localhost" {
-		host = bh
-	}
-	client := http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get("http://" + net.JoinHostPort(host, port) + "/healthz")
-	if err != nil {
+	fsFlags.StringVar(&bind, "bind", "", "Bind host to check")
+	if err := fsFlags.Parse(args); err != nil {
 		return 1
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return 1
-	}
-	return 0
-}
-
-func bootstrapAdmin(ctx context.Context, repo *store.Repo, cfg *config.Config) error {
-	if cfg.AdminPassword == "" {
-		n, err := repo.CountUsers(ctx)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			slog.Info("initial administrator setup pending; open the web UI to enter email and create a password")
-		}
-		return nil
-	}
-	created, _, err := store.SeedAdmin(ctx, repo, cfg.AdminEmail, cfg.AdminPassword)
-	if err != nil {
-		return err
-	}
-	if created {
-		slog.Info("created administrator account", "email", cfg.AdminEmail)
-	}
-	return nil
-}
-
-func purgeLoop(ctx context.Context, repo *store.Repo) {
-	t := time.NewTicker(time.Hour)
-	defer t.Stop()
-	for {
-		if err := repo.PurgeExpired(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
-			slog.Warn("purge failed", "err", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
+	return appserver.Healthcheck(port, bind)
 }
 
 func openBrowser(u string) {

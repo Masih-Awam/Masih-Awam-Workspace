@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -12,10 +23,35 @@ import {
   ensureNativeBinary,
   isInstallEntrypoint,
   managedBinDir,
+  parseChecksumForAsset,
+  platformCompatibilityMessage,
   releaseAssetName,
+  runInstall,
   vendorBinPath,
 } from "../bin/install.mjs";
 import { findOnPath, isMainEntrypoint, main, resolveMawamBinary, safeRealpath } from "../bin/mawam.mjs";
+
+function sha256Hex(content) {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+function mockReleaseFetch(payloadByAsset, checksumTextOverride) {
+  return async (url) => {
+    if (String(url).endsWith("checksums.txt") || String(url).includes("custom-checksums")) {
+      if (checksumTextOverride === null) return { ok: false, status: 404, text: async () => "" };
+      const body =
+        checksumTextOverride ??
+        Object.entries(payloadByAsset)
+          .map(([asset, buf]) => `${sha256Hex(buf)}  ${asset}`)
+          .join("\n");
+      return { ok: true, text: async () => body };
+    }
+    const assetName = String(url).split("/").pop();
+    const payload = payloadByAsset[assetName];
+    if (!payload) return { ok: false, body: null };
+    return { ok: true, body: Readable.toWeb(Readable.from([Buffer.from(payload)])) };
+  };
+}
 
 test("managedBinDir honors MAWAM_HOME, XDG_DATA_HOME, and default home dir", () => {
   assert.equal(
@@ -80,7 +116,7 @@ test("buildFromRepo handles missing main.go, missing go binary, failing build, n
   }
 });
 
-test("downloadRelease handles unsupported platforms, HTTP errors, and successful downloads", async () => {
+test("downloadRelease handles unsupported platforms, HTTP errors, checksum verification, and attestation hooks", async () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-cli-dl-"));
   try {
     assert.equal(await downloadRelease(path.join(tmp, "a"), "0.1.0", { platform: "aix", arch: "x64" }), false);
@@ -101,36 +137,172 @@ test("downloadRelease handles unsupported platforms, HTTP errors, and successful
       false,
     );
 
+    // Valid checksum via checksums.txt
     const destPosix = path.join(tmp, "bin", "mawam");
     const okPosix = await downloadRelease(destPosix, undefined, {
       platform: "linux",
       arch: "x64",
-      fetch: async () => ({ ok: true, body: Readable.toWeb(Readable.from([Buffer.from("bin")])) }),
+      fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }),
     });
     assert.equal(okPosix, true);
     assert.equal(readFileSync(destPosix, "utf8"), "bin");
 
+    // Valid checksum via custom checksumsUrl and Windows asset
     const destWin = path.join(tmp, "bin", "mawam.exe");
     const okWin = await downloadRelease(destWin, "0.1.0", {
       platform: "win32",
       arch: "x64",
-      fetch: async () => ({ ok: true, body: Readable.toWeb(Readable.from([Buffer.from("exe")])) }),
+      checksumsUrl: "https://example.test/custom-checksums.txt",
+      fetch: mockReleaseFetch({ "mawam_windows_amd64.exe": "exe" }),
     });
     assert.equal(okWin, true);
     assert.equal(readFileSync(destWin, "utf8"), "exe");
+
+    // Valid checksum via expectedSha256 + verifyArtifact pass
+    const destHook = path.join(tmp, "bin", "mawam-hook");
+    let hookCalled = false;
+    const okHook = await downloadRelease(destHook, "0.1.0", {
+      platform: "linux",
+      arch: "x64",
+      expectedSha256: sha256Hex("hook-bin").toUpperCase(),
+      verifyArtifact: async (tmpPath, asset) => {
+        hookCalled = true;
+        assert.equal(asset, "mawam_linux_amd64");
+        assert.equal(readFileSync(tmpPath, "utf8"), "hook-bin");
+        return true;
+      },
+      fetch: mockReleaseFetch({ mawam_linux_amd64: "hook-bin" }),
+    });
+    assert.equal(okHook, true);
+    assert.equal(hookCalled, true);
+
+    // Checksum mismatch rejection: tmp cleaned, dest not written
+    const mismatchDir = path.join(tmp, "mismatch");
+    const destMismatch = path.join(mismatchDir, "mawam");
+    const okMismatch = await downloadRelease(destMismatch, "0.1.0", {
+      platform: "linux",
+      arch: "x64",
+      expectedSha256: "0".repeat(64),
+      fetch: mockReleaseFetch({ mawam_linux_amd64: "tampered" }),
+    });
+    assert.equal(okMismatch, false);
+    assert.equal(existsSync(destMismatch), false);
+    assert.deepEqual(readdirSync(mismatchDir), []);
+
+    // Invalid expectedSha256 format rejection
+    const destBadFmt = path.join(mismatchDir, "mawam-badfmt");
+    assert.equal(
+      await downloadRelease(destBadFmt, "0.1.0", {
+        platform: "linux",
+        arch: "x64",
+        expectedSha256: "not-a-sha256",
+        fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }),
+      }),
+      false,
+    );
+    assert.equal(existsSync(destBadFmt), false);
+
+    // Missing checksum entry rejection
+    const destMissingEntry = path.join(mismatchDir, "mawam-missing-entry");
+    assert.equal(
+      await downloadRelease(destMissingEntry, "0.1.0", {
+        platform: "linux",
+        arch: "x64",
+        fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }, `${"a".repeat(64)}  mawam_darwin_arm64\n`),
+      }),
+      false,
+    );
+    assert.equal(existsSync(destMissingEntry), false);
+
+    // Missing checksums.txt HTTP 404 rejection
+    const destMissingFile = path.join(mismatchDir, "mawam-missing-file");
+    assert.equal(
+      await downloadRelease(destMissingFile, "0.1.0", {
+        platform: "linux",
+        arch: "x64",
+        fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }, null),
+      }),
+      false,
+    );
+    assert.equal(existsSync(destMissingFile), false);
+
+    // verifyArtifact rejection: tmp cleaned, dest not written
+    const destHookFail = path.join(mismatchDir, "mawam-hook-fail");
+    assert.equal(
+      await downloadRelease(destHookFail, "0.1.0", {
+        platform: "linux",
+        arch: "x64",
+        expectedSha256: sha256Hex("bin"),
+        verifyArtifact: async () => false,
+        fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }),
+      }),
+      false,
+    );
+    assert.equal(existsSync(destHookFail), false);
+    assert.deepEqual(readdirSync(mismatchDir), []);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test("ensureNativeBinary resolves existing, repo-built, downloaded, failing, and null paths", async () => {
+test("parseChecksumForAsset parses standard checksums.txt formats and ignores comments/blanks", () => {
+  const hashA = "a".repeat(64);
+  const hashB = "b".repeat(64);
+  const text = [
+    "# release checksums",
+    "",
+    "invalid line",
+    `${hashA}  dist/mawam_linux_amd64`,
+    `${hashB} *mawam_windows_amd64.exe`,
+  ].join("\n");
+  assert.equal(parseChecksumForAsset(text, "mawam_linux_amd64"), hashA);
+  assert.equal(parseChecksumForAsset(text, "mawam_windows_amd64.exe"), hashB);
+  assert.equal(parseChecksumForAsset(text, "mawam_darwin_arm64"), null);
+});
+
+test("ensureNativeBinary resolves alternative locations, repo-built, downloaded, failing, and null paths", async () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-cli-ensure-"));
   try {
+    // Respects MAWAM_BIN
+    const customBin = path.join(tmp, "custom-mawam");
+    writeFileSync(customBin, "custom");
+    assert.equal(
+      await ensureNativeBinary({
+        platform: "linux",
+        arch: "x64",
+        env: { MAWAM_BIN: customBin },
+        packageRoot: path.join(tmp, "pkg-empty"),
+        repoRoot: tmp,
+        homeDir: tmp,
+      }),
+      customBin,
+    );
+
+    // Respects managedBinDir
+    const managedHome = path.join(tmp, "managed-home");
+    const managedBin = path.join(managedBinDir({ MAWAM_HOME: managedHome }, tmp), "mawam");
+    mkdirSync(path.dirname(managedBin), { recursive: true });
+    writeFileSync(managedBin, "managed");
+    assert.equal(
+      await ensureNativeBinary({
+        platform: "linux",
+        arch: "x64",
+        env: { MAWAM_HOME: managedHome },
+        packageRoot: path.join(tmp, "pkg-empty"),
+        repoRoot: tmp,
+        homeDir: tmp,
+      }),
+      managedBin,
+    );
+
     const pkgExisting = path.join(tmp, "pkg-existing");
     const existingDest = vendorBinPath("linux", "x64", pkgExisting);
     mkdirSync(path.dirname(existingDest), { recursive: true });
     writeFileSync(existingDest, "ready");
-    assert.equal(await ensureNativeBinary({ platform: "linux", arch: "x64", packageRoot: pkgExisting }), existingDest);
+    assert.equal(
+      await ensureNativeBinary({ platform: "linux", arch: "x64", env: {}, homeDir: tmp, packageRoot: pkgExisting }),
+      existingDest,
+    );
 
     const pkgRepo = path.join(tmp, "pkg-repo");
     const repoRoot = path.join(tmp, "repo");
@@ -139,6 +311,8 @@ test("ensureNativeBinary resolves existing, repo-built, downloaded, failing, and
     const repoBuilt = await ensureNativeBinary({
       platform: "linux",
       arch: "x64",
+      env: {},
+      homeDir: tmp,
       packageRoot: pkgRepo,
       repoRoot,
       spawnSync: () => ({ status: 0 }),
@@ -149,9 +323,11 @@ test("ensureNativeBinary resolves existing, repo-built, downloaded, failing, and
     const dlBuilt = await ensureNativeBinary({
       platform: "linux",
       arch: "x64",
+      env: {},
+      homeDir: tmp,
       packageRoot: pkgDl,
       repoRoot: tmp,
-      fetch: async () => ({ ok: true, body: Readable.toWeb(Readable.from([Buffer.from("dl")])) }),
+      fetch: mockReleaseFetch({ mawam_linux_amd64: "dl" }),
     });
     assert.equal(dlBuilt, vendorBinPath("linux", "x64", pkgDl));
     assert.ok(existsSync(dlBuilt));
@@ -160,6 +336,8 @@ test("ensureNativeBinary resolves existing, repo-built, downloaded, failing, and
       await ensureNativeBinary({
         platform: "linux",
         arch: "x64",
+        env: {},
+        homeDir: tmp,
         packageRoot: path.join(tmp, "pkg-none"),
         repoRoot: tmp,
         fetch: async () => ({ ok: false, body: null }),
@@ -171,6 +349,8 @@ test("ensureNativeBinary resolves existing, repo-built, downloaded, failing, and
       await ensureNativeBinary({
         platform: "linux",
         arch: "x64",
+        env: {},
+        homeDir: tmp,
         packageRoot: path.join(tmp, "pkg-throw"),
         repoRoot: tmp,
         fetch: async () => {
@@ -184,6 +364,71 @@ test("ensureNativeBinary resolves existing, repo-built, downloaded, failing, and
   }
 });
 
+test("runInstall surfaces missing binary failure, recovery instructions, and MAWAM_ALLOW_MISSING_BIN override", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-cli-runinstall-"));
+  try {
+    const errs = [];
+    const code = await runInstall({
+      platform: "linux",
+      arch: "x64",
+      env: {},
+      homeDir: tmp,
+      packageRoot: tmp,
+      repoRoot: tmp,
+      fetch: async () => ({ ok: false, body: null }),
+      error: (m) => errs.push(m),
+    });
+    assert.equal(code, 1);
+    const combined = errs.join("\n");
+    assert.ok(combined.includes("go install"));
+    assert.ok(combined.includes("MAWAM_BIN"));
+    assert.ok(combined.includes("checksums"));
+
+    const allowedErrs = [];
+    const allowedCode = await runInstall({
+      platform: "linux",
+      arch: "x64",
+      env: { MAWAM_ALLOW_MISSING_BIN: "1" },
+      homeDir: tmp,
+      packageRoot: tmp,
+      repoRoot: tmp,
+      fetch: async () => ({ ok: false, body: null }),
+      error: (m) => allowedErrs.push(m),
+    });
+    assert.equal(allowedCode, 0);
+    assert.equal(allowedErrs.length, 0);
+
+    const winBin = path.join(tmp, "mawam.exe");
+    writeFileSync(winBin, "exe");
+    const winNotes = [];
+    const winCode = await runInstall({
+      platform: "win32",
+      arch: "x64",
+      env: { MAWAM_BIN: winBin },
+      homeDir: tmp,
+      packageRoot: tmp,
+      repoRoot: tmp,
+      error: (m) => winNotes.push(m),
+    });
+    assert.equal(winCode, 0);
+    assert.ok(winNotes.some((m) => m.includes("Windows") && m.includes("Linux or macOS")));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("platformCompatibilityMessage returns guidance for Windows and unsupported targets", () => {
+  assert.equal(platformCompatibilityMessage("linux", "x64"), null);
+  assert.equal(platformCompatibilityMessage("darwin", "arm64"), null);
+
+  const winMsg = platformCompatibilityMessage("win32", "x64");
+  assert.ok(winMsg && winMsg.includes("Windows") && winMsg.includes("Linux or macOS"));
+
+  const unsupMsg = platformCompatibilityMessage("freebsd", "x64");
+  assert.ok(unsupMsg && unsupMsg.includes("freebsd/x64") && unsupMsg.includes("Linux or macOS"));
+  assert.ok(platformCompatibilityMessage() === null || typeof platformCompatibilityMessage() === "string");
+});
+
 test("isInstallEntrypoint checks argv[1] and install.mjs runs cleanly as a script", async () => {
   assert.equal(isInstallEntrypoint(""), false);
   const installScript = path.resolve(import.meta.dirname, "..", "bin", "install.mjs");
@@ -194,6 +439,7 @@ test("isInstallEntrypoint checks argv[1] and install.mjs runs cleanly as a scrip
   try {
     execFileSync(process.execPath, [installScript], { stdio: "ignore" });
     assert.equal(typeof (await ensureNativeBinary()), "string");
+    assert.equal(await runInstall(), 0);
     assert.equal(buildFromRepo(path.join(os.tmpdir(), "mawam-unused-dest")), true);
   } finally {
     if (!hadVendor) rmSync(vendorDir, { recursive: true, force: true });
@@ -269,10 +515,18 @@ test("safeRealpath, findOnPath, resolveMawamBinary, main, and isMainEntrypoint c
     assert.equal(resolveMawamBinary({ env: {}, platform: "linux", arch: "x64", packageRoot: tmp, repoRoot: tmp, homeDir: tmp }), null);
     assert.ok(resolveMawamBinary() !== undefined);
 
-    // main(): missing binary, spawnSync error, null status, normal execution
+    // main(): missing binary (default + unsupported platform), spawnSync error, null status, normal execution
     const errs = [];
     assert.equal(main(["--help"], { resolve: () => null, error: (m) => errs.push(m) }), 1);
     assert.equal(errs.length, 2);
+
+    const unsupErrs = [];
+    assert.equal(
+      main(["--help"], { platform: "freebsd", arch: "x64", resolve: () => null, error: (m) => unsupErrs.push(m) }),
+      1,
+    );
+    assert.equal(unsupErrs.length, 3);
+    assert.ok(unsupErrs[0].includes("freebsd/x64"));
 
     const spawnErrs = [];
     assert.equal(

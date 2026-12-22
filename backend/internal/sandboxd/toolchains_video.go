@@ -14,14 +14,12 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
-func (s *ToolchainStore) installVideoToolchain(ctx context.Context, stateMap map[string]toolchainState, targetVer string) error {
-	// Ensure nodejs runtime is present first (without re-locking s.mu).
-	if !s.isInstalledOnDisk("nodejs", toolchainState{Installed: nodeJSVersion}) {
-		nodeVer := s.resolveTargetVersion(ctx, "nodejs", s.catalog["nodejs"])
-		if err := s.installNodeJS(ctx, nodeVer); err != nil {
+func (s *ToolchainStore) installVideoToolchain(ctx context.Context, targetVer string) error {
+	// Ensure nodejs runtime is present first (acquires nodejs stack lock cleanly without holding s.mu).
+	if !s.IsInstalled("nodejs") {
+		if _, err := s.Install(ctx, "nodejs"); err != nil {
 			return fmt.Errorf("ensure nodejs for video toolchain: %w", err)
 		}
-		stateMap["nodejs"] = toolchainState{Installed: nodeVer}
 	}
 
 	installCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
@@ -74,9 +72,9 @@ func (s *ToolchainStore) installVideoToolchain(ctx context.Context, stateMap map
 	}
 
 	var npmOut bytes.Buffer
-	npmCmd := exec.CommandContext(installCtx, npmBin, "install", "--no-audit", "--no-fund", "--no-package-lock")
+	npmCmd := exec.CommandContext(installCtx, npmBin, "install", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock")
 	npmCmd.Dir = videoRoot
-	npmCmd.Env = env
+	npmCmd.Env = append(env, "NPM_CONFIG_IGNORE_SCRIPTS=true")
 	npmCmd.Stdout = &npmOut
 	npmCmd.Stderr = &npmOut
 	if err := npmCmd.Run(); err != nil {
@@ -192,8 +190,9 @@ func allExist(paths ...string) bool {
 
 // EnsureFrontendPackages ensures React and Vite packages are installed into the nodejs toolchain directory.
 func (s *ToolchainStore) EnsureFrontendPackages(ctx context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	sl := s.stackLock("nodejs")
+	sl.Lock()
+	defer sl.Unlock()
 	stackRoot := s.stackDir("nodejs")
 	// A toolchain installed before a package joined the list is topped up with it.
 	requiredDirs := make([]string, 0, len(toolchain.NodeFrontendPackages))
@@ -237,17 +236,16 @@ func (s *ToolchainStore) EnsureFrontendPackages(ctx context.Context) error {
 	defer func() { _ = os.RemoveAll(npmCacheDir) }()
 
 	var npmOut bytes.Buffer
-	npmCmd := exec.CommandContext(installCtx, npmBin, "install", "--no-audit", "--no-fund", "--no-package-lock")
+	npmCmd := exec.CommandContext(installCtx, npmBin, "install", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock")
 	npmCmd.Dir = tmpInstallDir
-	npmCmd.Env = []string{
-		"PATH=" + filepath.Join(stackRoot, "runtime", "bin") + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME=" + tmpInstallDir,
-		"NPM_CONFIG_CACHE=" + npmCacheDir,
-	}
+	npmCmd.Env = buildNpmInstallEnv(filepath.Join(stackRoot, "runtime", "bin"), tmpInstallDir, npmCacheDir, true)
 	npmCmd.Stdout = &npmOut
 	npmCmd.Stderr = &npmOut
-	if err := npmCmd.Run(); err != nil {
-		return fmt.Errorf("npm install frontend packages: %w (%s)", err, npmOut.String())
+	cleanup := applyNpmInstallIsolation(tmpInstallDir, npmCacheDir, filepath.Join(stackRoot, "runtime"), npmCmd)
+	runErr := npmCmd.Run()
+	cleanup()
+	if runErr != nil {
+		return fmt.Errorf("npm install frontend packages: %w (%s)", runErr, npmOut.String())
 	}
 
 	srcNM := filepath.Join(tmpInstallDir, "node_modules")

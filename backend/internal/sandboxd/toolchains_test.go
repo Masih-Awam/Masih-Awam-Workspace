@@ -18,11 +18,13 @@ func createFakeNodeBinaries(t *testing.T, stateDir string) {
 	if err := os.MkdirAll(tscBinDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(nodeBinDir, "node"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(nodeBinDir, "node"), []byte("#!/bin/sh\necho v26.14.0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(tscBinDir, "tsc"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, bin := range []string{"tsc", "biome", "vitest"} {
+		if err := os.WriteFile(filepath.Join(tscBinDir, bin), []byte("#!/bin/sh\necho 1.0.0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

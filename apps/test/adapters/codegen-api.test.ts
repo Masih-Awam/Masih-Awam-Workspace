@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   codegenDownloadUrl,
+  fetchToolchainsApi,
   getLatestCodegenApi,
   installToolchainApi,
   listToolchainsApi,
@@ -13,7 +14,16 @@ describe("codegen-api", () => {
     vi.unstubAllGlobals();
   });
 
-  it("listToolchainsApi and installToolchainApi handle success, HTTP errors, and network errors", async () => {
+  it("fetchToolchainsApi, listToolchainsApi, and installToolchainApi handle success, HTTP errors, and network errors", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({ ok: true, json: async () => [{ stack: "nodejs" }] }));
+    expect(await fetchToolchainsApi()).toEqual({ ok: true, items: [{ stack: "nodejs" }] });
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({ ok: false, json: async () => ({ detail: "catalog down" }) }));
+    expect(await fetchToolchainsApi()).toEqual({ ok: false, message: "catalog down" });
+
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("offline")));
+    expect(await fetchToolchainsApi()).toEqual({ ok: false, message: "Sandbox is unavailable." });
+
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({ ok: true, json: async () => [{ stack: "nodejs" }] }));
     expect(await listToolchainsApi()).toEqual([{ stack: "nodejs" }]);
 

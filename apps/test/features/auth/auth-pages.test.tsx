@@ -28,6 +28,7 @@ import { RequireAuth } from "@/features/auth/RequireAuth";
 interface AuthState {
   user: { id: string; email: string } | null;
   checked: boolean;
+  sessionStatus?: "unknown" | "authenticated" | "anonymous" | "unreachable";
   check: () => Promise<void>;
   login: (email: string, password: string) => Promise<"ok" | "invalid" | "error">;
 }
@@ -82,8 +83,8 @@ describe("LoginPage", () => {
           resolveLogin = resolve;
         }),
     );
-    mockFetchAuthStatus.mockResolvedValue({ setupRequired: false });
-    setAuthState({ user: null, checked: true, check: vi.fn(), login });
+    mockFetchAuthStatus.mockResolvedValue({ status: "ok", setupRequired: false });
+    setAuthState({ user: null, checked: true, sessionStatus: "anonymous", check: vi.fn(), login });
 
     render(
       <MemoryRouter initialEntries={["/login"]}>
@@ -116,6 +117,31 @@ describe("LoginPage", () => {
       expect(login).toHaveBeenCalledTimes(2);
     });
   });
+
+  it("shows an error and Retry button when setup status is unreachable, then recovers", async () => {
+    const check = vi.fn().mockResolvedValue(undefined);
+    mockFetchAuthStatus
+      .mockResolvedValueOnce({ status: "unreachable" })
+      .mockResolvedValueOnce({ status: "ok", setupRequired: false });
+    setAuthState({ user: null, checked: true, sessionStatus: "unreachable", check, login: vi.fn() });
+
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain("Unable to check workspace setup status");
+    });
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(check).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+    });
+  });
 });
 
 describe("RequireAuth", () => {
@@ -143,7 +169,7 @@ describe("RequireAuth", () => {
   });
 
   it("redirects to /login when checked and signed out", () => {
-    setAuthState({ user: null, checked: true, check: vi.fn(), login: vi.fn() });
+    setAuthState({ user: null, checked: true, sessionStatus: "anonymous", check: vi.fn(), login: vi.fn() });
     render(
       <MemoryRouter initialEntries={["/projects"]}>
         <Routes>
@@ -155,6 +181,26 @@ describe("RequireAuth", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText("Login View")).toBeTruthy();
+  });
+
+  it("renders a service-unavailable alert with Retry when sessionStatus is unreachable", () => {
+    const check = vi.fn().mockResolvedValue(undefined);
+    setAuthState({ user: null, checked: true, sessionStatus: "unreachable", check, login: vi.fn() });
+    render(
+      <MemoryRouter initialEntries={["/projects"]}>
+        <Routes>
+          <Route path="/login" element={<div>Login View</div>} />
+          <Route element={<RequireAuth />}>
+            <Route path="/projects" element={<div>Protected</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText("Protected")).toBeNull();
+    expect(screen.queryByText("Login View")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Workspace service unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(check).toHaveBeenCalledTimes(1);
   });
 
   it("renders Outlet when signed in", () => {

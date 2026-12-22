@@ -174,8 +174,10 @@ func TestDaemonAndLocalSandboxRuntimeLifecycle(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(tcDir, "toolchains", "nodejs", "node_modules", ".bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(tcDir, "toolchains", "nodejs", "node_modules", ".bin", "tsc"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, bin := range []string{"tsc", "biome", "vitest"} {
+		if err := os.WriteFile(filepath.Join(tcDir, "toolchains", "nodejs", "node_modules", ".bin", bin), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	stubNode := fmt.Sprintf("#!/bin/sh\nexec %q -c 'import os,http.server,socketserver\nclass H(http.server.BaseHTTPRequestHandler):\n def do_GET(s): s.send_response(200); s.end_headers(); s.wfile.write(b\"hello-from-os-sandbox\")\n def log_message(s,*a): pass\nsocketserver.TCPServer((\"127.0.0.1\", int(os.environ[\"PORT\"])), H).serve_forever()'\n", pyPath)
 	if err := os.WriteFile(filepath.Join(binDir, "node"), []byte(stubNode), 0o755); err != nil {

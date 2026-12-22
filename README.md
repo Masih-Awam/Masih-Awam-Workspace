@@ -52,7 +52,10 @@ mawam start --open
 ```
 
 - Default URL: `http://localhost:8787` (bound to `127.0.0.1` by default; see [docs/cli-and-env.md](docs/cli-and-env.md))
-- Initial admin: `admin@masihawam.com` with a unique password written once to `~/.local/state/mawam/admin-bootstrap-password` (or `$MAWAM_HOME`)
+- First-run admin setup:
+  - **Default (interactive)**: when neither `ADMIN_PASSWORD` nor `ADMIN_PASSWORD_FILE` is set, open the Web UI to enter your administrator email and create a password.
+  - **Preconfigured (headless/automated)**: set `ADMIN_EMAIL` and `ADMIN_PASSWORD_FILE` (or `ADMIN_PASSWORD`) before first start to seed the administrator account automatically.
+- Platform support: the `mawam` CLI runs on **Linux, macOS, and Windows**; native sandbox Node.js provisioning and OS-level sandboxing (`bwrap` / Landlock / `sandbox-exec`) are supported on **Linux and macOS**.
 
 ### Option B — Build & Run From Source
 

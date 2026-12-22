@@ -7,15 +7,19 @@ import (
 )
 
 func TestNodeTypesVersionAndPackageJSONDeps(t *testing.T) {
-	if got := NodeTypesVersion(); got != "26" {
-		t.Fatalf("NodeTypesVersion() = %q, want 26", got)
+	if got := NodeTypesVersion(); !strings.HasPrefix(got, "26.") || !IsExactSemver(got) {
+		t.Fatalf("NodeTypesVersion() = %q, want exact 26.x.y", got)
 	}
 	withTypes := PackageJSONDeps(true, []string{"vitest"}, []string{"react"})
-	if !strings.Contains(withTypes, `"@types/node": "26"`) || !strings.Contains(withTypes, `"vitest": "latest"`) || !strings.Contains(withTypes, `"react": "latest"`) {
+	wantTypes := `"@types/node": "` + NodeTypesVersion() + `"`
+	wantVitest := `"vitest": "` + PinnedVersions["vitest"] + `"`
+	wantReact := `"react": "` + PinnedVersions["react"] + `"`
+	if !strings.Contains(withTypes, wantTypes) || !strings.Contains(withTypes, wantVitest) || !strings.Contains(withTypes, wantReact) {
 		t.Fatalf("unexpected PackageJSONDeps with types: %s", withTypes)
 	}
 	withoutTypes := PackageJSONDeps(false, []string{"typescript"})
-	if strings.Contains(withoutTypes, "@types/node") || !strings.Contains(withoutTypes, `"typescript": "latest"`) {
+	wantTS := `"typescript": "` + PinnedVersions["typescript"] + `"`
+	if strings.Contains(withoutTypes, "@types/node") || !strings.Contains(withoutTypes, wantTS) {
 		t.Fatalf("unexpected PackageJSONDeps without types: %s", withoutTypes)
 	}
 }

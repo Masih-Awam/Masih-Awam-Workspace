@@ -80,6 +80,18 @@ func openSQLite(path string, cfg *gorm.Config) (*gorm.DB, error) {
 	return db, nil
 }
 
+// Close closes the underlying SQL connection pool cleanly.
+func Close(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.Close()
+}
+
 // Migrate creates or updates every table.
 func Migrate(db *gorm.DB) error {
 	return db.AutoMigrate(

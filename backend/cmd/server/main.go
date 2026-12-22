@@ -4,27 +4,28 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
 	"io/fs"
 	"log/slog"
-	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
-	"time"
 
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/appserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
-	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/webui"
 )
 
 var exitFunc = os.Exit
+
+type serverRunOptions struct {
+	resetAdmin        bool
+	passwordFile      string
+	passwordStdin     bool
+	legacyPasswordSet bool
+}
 
 func main() {
 	// The container image has no shell or curl, so its HEALTHCHECK runs the binary itself.
@@ -33,17 +34,26 @@ func main() {
 		return
 	}
 	// Every log line carries the service identity and the exact source revision, so a trace can be tied to the deployed build.
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
-			if len(groups) == 0 && a.Key == slog.TimeKey {
-				return slog.String("timestamp", a.Value.Time().UTC().Format("2006-01-02T15:04:05.000Z"))
-			}
-			return a
-		},
-	})).With("service.name", buildinfo.Service, "service.version", buildinfo.Revision))
-	resetAdmin := flag.Bool("reset-admin-password", false, "reset the administrator password from ADMIN_PASSWORD_FILE or ADMIN_PASSWORD and exit")
+	appserver.SetupLogger()
+	resetAdmin := flag.Bool("reset-admin-password", false, "reset the administrator password (interactive prompt, -password-file, -password-stdin, or ADMIN_PASSWORD_FILE) and exit")
+	passwordFile := flag.String("password-file", "", "path to file containing the new administrator password (mode 0600 on Unix)")
+	passwordStdin := flag.Bool("password-stdin", false, "read the new administrator password from stdin")
+	_ = flag.String("password", "", "retired plaintext password flag (rejected for security)")
 	flag.Parse()
-	if err := run(*resetAdmin); err != nil {
+
+	legacySet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "password" {
+			legacySet = true
+		}
+	})
+
+	if err := runWithOptions(context.Background(), serverRunOptions{
+		resetAdmin:        *resetAdmin,
+		passwordFile:      *passwordFile,
+		passwordStdin:     *passwordStdin,
+		legacyPasswordSet: legacySet,
+	}); err != nil {
 		slog.Error("fatal", "err", err)
 		exitFunc(1)
 	}
@@ -56,64 +66,30 @@ func run(resetAdmin bool) error {
 }
 
 func runWithContext(ctx context.Context, resetAdmin bool) error {
+	return runWithOptions(ctx, serverRunOptions{resetAdmin: resetAdmin})
+}
+
+func runWithOptions(ctx context.Context, opts serverRunOptions) error {
+	if opts.resetAdmin {
+		email, err := appserver.ResetAdminPassword(ctx, appserver.ResetOptions{
+			PasswordFile:      opts.passwordFile,
+			PasswordStdin:     opts.passwordStdin,
+			LegacyPasswordSet: opts.legacyPasswordSet,
+		})
+		if err != nil {
+			return err
+		}
+		slog.Info("administrator password updated", "email", email)
+		return nil
+	}
+
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	db, err := store.Open(cfg.DBDriver, cfg.DBDSN)
-	if err != nil {
-		return err
-	}
-	if err := store.Migrate(db); err != nil {
-		return err
-	}
-	repo := store.NewRepo(db)
-
-	if resetAdmin {
-		if cfg.AdminPassword == "" {
-			return fmt.Errorf("-reset-admin-password requires ADMIN_PASSWORD_FILE or ADMIN_PASSWORD")
-		}
-		if err := config.ValidateAdminPassword(cfg.AdminPassword); err != nil {
-			return err
-		}
-		if err := store.ResetAdminPassword(ctx, repo, cfg.AdminEmail, cfg.AdminPassword); err != nil {
-			return fmt.Errorf("reset admin password: %w", err)
-		}
-		if cfg.AdminBootstrapFile != "" {
-			_ = os.Remove(cfg.AdminBootstrapFile)
-		}
-		slog.Info("administrator password updated", "email", cfg.AdminEmail)
-		return nil
-	}
-
-	if err := bootstrapAdmin(ctx, repo, cfg); err != nil {
-		return err
-	}
-	for _, c := range cfg.ExtraClients {
-		if err := store.SeedClient(ctx, repo, c.ID, c.Name, c.Secret, c.RedirectURIs, c.PostLogoutURIs); err != nil {
-			return err
-		}
-	}
-
-	keys, err := oidc.LoadKeys(ctx, repo)
-	if err != nil {
-		return err
-	}
-	fileProjects, err := store.NewFileProjectStore(cfg.ProjectsDir)
-	if err != nil {
-		return err
-	}
-	migrated, err := store.MigrateProjectsToFiles(ctx, repo, fileProjects)
-	if err != nil {
-		return err
-	}
-	if migrated > 0 {
-		slog.Info("migrated projects from database to files", "count", migrated, "dir", cfg.ProjectsDir)
-	}
-	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
 	webDir := cfg.WebDir
 	var webFS fs.FS
 	if os.Getenv("WEB_DIR") == "" {
@@ -124,94 +100,20 @@ func runWithContext(ctx context.Context, resetAdmin bool) error {
 			}
 		}
 	}
-	app := httpapi.New(svc, httpapi.Options{
-		SecureCookies:      cfg.SecureCookies(),
-		WebDir:             webDir,
-		WebFS:              webFS,
-		FrameAncestors:     cfg.FrameAncestors,
-		Sandbox:            sandbox.New(cfg.SandboxURL, cfg.SandboxTokenFile, cfg.SandboxToken),
-		Projects:           fileProjects,
-		Migrations:         repo,
-		QueryHistory:       repo,
-		ProjectsDir:        cfg.ProjectsDir,
-		AdminBootstrapFile: cfg.AdminBootstrapFile,
+	return appserver.Run(ctx, appserver.ServeOptions{
+		Config:  cfg,
+		WebDir:  webDir,
+		WebFS:   webFS,
+		Sandbox: sandbox.New(cfg.SandboxURL, cfg.SandboxTokenFile, cfg.SandboxToken),
 	})
-
-	go purgeLoop(ctx, repo)
-
-	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.BindHost, cfg.Port))
-	if err != nil {
-		return err
-	}
-	errc := make(chan error, 1)
-	go func() { errc <- app.Listener(ln) }()
-	slog.Info("service.start", "event", "service.start", "revision_known", buildinfo.Known(), "addr", ln.Addr().String(), "issuer", cfg.Issuer, "db", cfg.DBDriver, "projectsDir", cfg.ProjectsDir)
-
-	select {
-	case err := <-errc:
-		return err
-	case <-ctx.Done():
-		slog.Info("shutting down")
-		return app.ShutdownWithTimeout(10 * time.Second)
-	}
 }
 
-// bootstrapAdmin creates the initial administrator account only when ADMIN_PASSWORD / ADMIN_PASSWORD_FILE
-// is explicitly configured. Otherwise, the first user configures their email and password in the UI.
+// bootstrapAdmin delegates to the shared appserver admin bootstrap helper.
 func bootstrapAdmin(ctx context.Context, repo *store.Repo, cfg *config.Config) error {
-	if cfg.AdminPassword == "" {
-		n, err := repo.CountUsers(ctx)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			slog.Info("initial administrator setup pending; open the web UI to enter email and create a password")
-		}
-		return nil
-	}
-	created, _, err := store.SeedAdmin(ctx, repo, cfg.AdminEmail, cfg.AdminPassword)
-	if err != nil {
-		return err
-	}
-	if created {
-		slog.Info("created administrator account", "email", cfg.AdminEmail)
-	}
-	return nil
-}
-
-func purgeLoop(ctx context.Context, repo *store.Repo) {
-	t := time.NewTicker(time.Hour)
-	defer t.Stop()
-	for {
-		if err := repo.PurgeExpired(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
-			slog.Warn("purge failed", "err", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
+	return appserver.BootstrapAdmin(ctx, repo, cfg)
 }
 
 // healthcheck asks the local server for /healthz and returns the process exit code.
 func healthcheck() int {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8787"
-	}
-	host := "127.0.0.1"
-	if bh := os.Getenv("BIND_HOST"); bh == "::1" || bh == "localhost" {
-		host = bh
-	}
-	client := http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get("http://" + net.JoinHostPort(host, port) + "/healthz")
-	if err != nil {
-		return 1
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return 1
-	}
-	return 0
+	return appserver.Healthcheck("", "")
 }

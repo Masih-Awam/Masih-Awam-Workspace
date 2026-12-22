@@ -115,11 +115,13 @@ func TestMawamHelpersAndLifecycleCommands(t *testing.T) {
 	}
 
 	// Reset admin password error & success
+	t.Setenv("ADMIN_PASSWORD", "")
+	t.Setenv("ADMIN_PASSWORD_FILE", "")
 	if err := runResetAdminPassword(nil); err == nil {
 		t.Fatal("reset-admin-password without password must fail")
 	}
-	if err := runResetAdminPassword([]string{"--password", strings.Repeat("a", 1025)}); err == nil {
-		t.Fatal("reset-admin-password with overlong password must fail")
+	if err := runResetAdminPassword([]string{"--password", "UpdatedStrongPass!2026"}); err == nil || !strings.Contains(err.Error(), "process listings") {
+		t.Fatalf("reset-admin-password with retired --password must fail with process-listing error, got: %v", err)
 	}
 	if _, err := applyCLIConfigDefaults(serveFlags{}); err != nil {
 		t.Fatal(err)
@@ -134,11 +136,21 @@ func TestMawamHelpersAndLifecycleCommands(t *testing.T) {
 	if _, _, err := store.SeedAdmin(context.Background(), store.NewRepo(db), config.DefaultAdminEmail, "InitialStrongPass!2026"); err != nil {
 		t.Fatal(err)
 	}
-	if sqlDB, err := db.DB(); err == nil {
-		_ = sqlDB.Close()
+	if err := store.Close(db); err != nil {
+		t.Fatal(err)
 	}
-	if err := runResetAdminPassword([]string{"--password", "UpdatedStrongPass!2026"}); err != nil {
-		t.Fatalf("runResetAdminPassword failed: %v", err)
+	pwFile := filepath.Join(home, "new-admin.pw")
+	if err := os.WriteFile(pwFile, []byte("UpdatedStrongPass!2026\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Conflicting sources rejected before DB open
+	t.Setenv("ADMIN_PASSWORD", "env-conflict")
+	if err := runResetAdminPassword([]string{"--password-file", pwFile}); err == nil || !strings.Contains(err.Error(), "conflicting password sources") {
+		t.Fatalf("expected conflict error, got: %v", err)
+	}
+	t.Setenv("ADMIN_PASSWORD", "")
+	if err := runResetAdminPassword([]string{"--password-file", pwFile}); err != nil {
+		t.Fatalf("runResetAdminPassword --password-file failed: %v", err)
 	}
 }
 
