@@ -372,6 +372,56 @@ func TestMutateWidgetTree(t *testing.T) {
 	if !ok || gotStyle["padding"] == nil || gotStyle["fontWeight"] == nil {
 		t.Fatalf("expected structured style applied, got %+v", updated["style"])
 	}
+	responsivePatch := map[string]any{"padding": map[string]any{"mobile": map[string]any{"right": "8px"}}}
+	updated, err = MutateWidgetTree(doc, MutateWidgetTreeInput{
+		ContainerID: "scr-1",
+		Action:      "update",
+		WidgetID:    "txt-1",
+		Patch:       &WidgetPatchIn{Style: &responsivePatch},
+	})
+	if err != nil {
+		t.Fatalf("responsive style merge failed: %v", err)
+	}
+	firstStyle, ok := updated["style"].(map[string]any)
+	firstPadding, paddingOK := firstStyle["padding"].(map[string]any)
+	firstMobile, mobileOK := firstPadding["mobile"].(map[string]any)
+	if !ok || !paddingOK || !mobileOK || firstMobile["right"] != "8px" {
+		t.Fatalf("responsive style patch was not applied: %+v", updated["style"])
+	}
+	responsivePatch = map[string]any{"padding": map[string]any{"mobile": map[string]any{"left": "4px"}}}
+	updated, err = MutateWidgetTree(doc, MutateWidgetTreeInput{
+		ContainerID: "scr-1",
+		Action:      "update",
+		WidgetID:    "txt-1",
+		Patch:       &WidgetPatchIn{Style: &responsivePatch},
+	})
+	if err != nil {
+		t.Fatalf("responsive nested style merge failed: %v", err)
+	}
+	gotStyle = updated["style"].(map[string]any)
+	padding, ok := gotStyle["padding"].(map[string]any)
+	if !ok || padding["desktop"] != "12px" {
+		t.Fatalf("responsive patch lost desktop style: %+v", gotStyle["padding"])
+	}
+	mobile, ok := padding["mobile"].(map[string]any)
+	if !ok || mobile["left"] != "4px" || mobile["right"] != "8px" {
+		t.Fatalf("responsive patch did not merge mobile side: %+v", padding["mobile"])
+	}
+	nestedDelete := map[string]any{"padding": map[string]any{"tablet": nil}}
+	updated, err = MutateWidgetTree(doc, MutateWidgetTreeInput{
+		ContainerID: "scr-1",
+		Action:      "update",
+		WidgetID:    "txt-1",
+		Patch:       &WidgetPatchIn{Style: &nestedDelete},
+	})
+	if err != nil {
+		t.Fatalf("nested style delete failed: %v", err)
+	}
+	gotStyle = updated["style"].(map[string]any)
+	padding = gotStyle["padding"].(map[string]any)
+	if _, exists := padding["tablet"]; exists {
+		t.Fatalf("nested null patch retained deleted viewport: %+v", padding)
+	}
 
 	// Merge style patch adds key and deletes key set to nil
 	mergeStyle := map[string]any{"gap": map[string]any{"desktop": "8px"}, "fontWeight": nil}

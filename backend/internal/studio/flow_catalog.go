@@ -289,20 +289,17 @@ var canonicalFlowNodeDefs = []FlowNodeDef{
 		Ports:       []string{"out"},
 		InPalette:   true,
 		PropertySchema: map[string]string{
-			"entityId":       "Primary source entity ID",
-			"alias":          "Alias for the primary source table",
-			"sources":        "Logical source table list (primary entityId/alias plus joined sources)",
-			"joins":          "Array of { type: 'inner'|'left'|'right', entityId, alias, on } join specs",
-			"filters":        "Array of WHERE filter predicates (field, op, value/param)",
-			"groupBy":        "Comma-separated or structured list of grouping columns",
-			"metrics":        "Array of aggregations ({ fn: 'count'|'sum'|'avg'|'min'|'max', field, alias })",
-			"sorts":          "Array of ORDER BY specs ({ field, dir: 'asc'|'desc' })",
-			"output":         "Output projection/structure mapping returned by the aggregate",
-			"limit":          "Maximum rows to return (alias for maxRecords)",
-			"maxRecords":     "Maximum rows to return",
-			"offset":         "Number of rows to skip",
-			"distinct":       "Boolean ('true'|'false') for DISTINCT rows",
-			"includeDeleted": "Boolean ('true'|'false') to include soft-deleted rows",
+			"entityId":       "Primary source entity element ID",
+			"alias":          "SQL alias for the primary source table (defaults to the entity name)",
+			"joins":          "JSON-encoded array of {id, entityId, alias, joinType: 'INNER'|'LEFT'|'RIGHT', onLeft, onRight}",
+			"filters":        "JSON-encoded array of {id, column, op, valueExpr}; op is one of =, !=, <, <=, >, >=, LIKE, ILIKE, IN, IS NULL, IS NOT NULL",
+			"groupBy":        "Comma-separated grouping columns using Column or Alias.Column references",
+			"metrics":        "JSON-encoded array of {id, fn: 'COUNT'|'SUM'|'AVG'|'MIN'|'MAX', column, alias}",
+			"sorts":          "JSON-encoded array of {id, column, direction: 'ASC'|'DESC'}",
+			"maxRecords":     "Maximum number of rows, stored as a positive whole-number string",
+			"offset":         "Number of rows to skip, stored as a non-negative whole-number string",
+			"distinct":       "Boolean string ('true'|'false') for DISTINCT rows",
+			"includeDeleted": "Boolean string ('true'|'false') to include soft-deleted rows",
 		},
 	},
 	{
@@ -604,8 +601,8 @@ func LookupFlowNodeDef(nodeType string) (FlowNodeDef, bool) {
 	return cloneFlowNodeDef(def), true
 }
 
-// IsValidFlowNodePort reports whether port is a valid outgoing edge port for nodeType.
-// For "switch", both "otherwise" and any non-empty case port ID are accepted.
+// IsValidFlowNodePort reports whether port is a static outgoing edge port for nodeType.
+// Property-dependent ports are checked by FlowNodePorts.
 func IsValidFlowNodePort(nodeType, port string) bool {
 	def, ok := flowNodeDefIndex[strings.TrimSpace(nodeType)]
 	if !ok {
@@ -614,9 +611,6 @@ func IsValidFlowNodePort(nodeType, port string) bool {
 	p := strings.TrimSpace(port)
 	if p == "" {
 		return false
-	}
-	if def.ID == "switch" {
-		return true
 	}
 	return slices.Contains(def.Ports, p)
 }

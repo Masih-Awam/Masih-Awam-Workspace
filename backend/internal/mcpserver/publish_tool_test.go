@@ -204,6 +204,52 @@ func TestPublishVerifyHTTPCompleteVerifiedSuccess(t *testing.T) {
 	}
 }
 
+func TestPublishVerifyBlocksIncompleteExternalServiceFlowWarning(t *testing.T) {
+	proj := minimalValidProject("p-incomplete-service", "frontend", "react")
+	doc, err := studio.ParseDocument(proj.Data)
+	if err != nil {
+		t.Fatalf("parse project: %v", err)
+	}
+	if _, err := studio.UpsertFlow(doc, studio.UpsertFlowInput{
+		ID: "service-empty-flow", Kind: "externalService", Name: "Inventory API",
+	}); err != nil {
+		t.Fatalf("create incomplete external service flow: %v", err)
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("marshal project: %v", err)
+	}
+	proj.Data = string(data)
+	store := newMemStore()
+	if err := store.CreateProject(context.Background(), &proj); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	publishCalled := false
+	session := connectTestSession(t, Dependencies{
+		Projects: store,
+		Events:   studio.NewEventBus(),
+		Publish: func(_ context.Context, _ string) (PublishResult, error) {
+			publishCalled = true
+			return PublishResult{OK: true, Verified: true, VerificationStatus: "verified"}, nil
+		},
+	})
+
+	out := callVerifyPublish(t, session, proj.ID)
+	if out.PublishReady || out.Verified || out.VerificationStatus != "blocked_by_validation" {
+		t.Fatalf("incomplete external service was reported ready: ready=%v verified=%v status=%q", out.PublishReady, out.Verified, out.VerificationStatus)
+	}
+	if publishCalled {
+		t.Fatal("sandbox publish ran despite incomplete external-service flow warning")
+	}
+	if out.ValidationWarnings == 0 || !diagnosticHasCode(out.Diagnostics, "incomplete_external_service_flow") {
+		t.Fatalf("publish result omitted the incomplete-flow warning: warnings=%d diagnostics=%+v", out.ValidationWarnings, out.Diagnostics)
+	}
+	statuses := checkStatusMap(out.Checks)
+	if statuses["validation"] != "failed" || statuses["codegen"] != "skipped" {
+		t.Fatalf("expected validation failure and skipped codegen, got %+v", statuses)
+	}
+}
+
 func TestPublishVerifyHTTPMissingRequiredCheckCannotBeReady(t *testing.T) {
 	store := newMemStore()
 	proj := minimalValidProject("p-http-missing", "frontend", "react")
@@ -235,6 +281,45 @@ func TestPublishVerifyHTTPMissingRequiredCheckCannotBeReady(t *testing.T) {
 	statuses := checkStatusMap(out.Checks)
 	if statuses["tests"] != "unavailable" || statuses["coverage"] != "unavailable" || statuses["browser"] != "unavailable" {
 		t.Fatalf("expected missing required checks to be unavailable, got %+v", statuses)
+	}
+}
+
+func TestPublishVerifyHTTPTypecheckCannotStandInForFrontendBuild(t *testing.T) {
+	store := newMemStore()
+	proj := minimalValidProject("p-http-typecheck-only", "frontend", "react")
+	if err := store.CreateProject(context.Background(), &proj); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	session := connectTestSession(t, Dependencies{
+		Projects: store,
+		Events:   studio.NewEventBus(),
+		Publish: func(_ context.Context, _ string) (PublishResult, error) {
+			return PublishResult{
+				OK:                  true,
+				Verified:            true,
+				VerificationStatus:  "verified",
+				GeneratedFilesCount: 10,
+				CoverageWarning:     "Coverage was not reported.",
+				Steps: []PublishStep{
+					{Name: "Generate IR & Code", OK: true},
+					{Name: "Biome Format & Lint", OK: true},
+					{Name: "TypeScript Typecheck", OK: true},
+					{Name: "Vitest Unit Tests", OK: true},
+				},
+			}, nil
+		},
+	})
+
+	out := callVerifyPublish(t, session, proj.ID)
+	if out.Verified || out.PublishReady {
+		t.Fatalf("typecheck-only frontend verification must not be publish-ready: %+v", out)
+	}
+	statuses := checkStatusMap(out.Checks)
+	if statuses["build"] != "unavailable" {
+		t.Fatalf("TypeScript Typecheck must not count as a frontend production build, got %q (%+v)", statuses["build"], out.Checks)
+	}
+	if statuses["coverage"] != "failed" || statuses["browser"] != "unavailable" {
+		t.Fatalf("missing coverage/browser checks were not reported fail-closed: %+v", out.Checks)
 	}
 }
 

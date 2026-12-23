@@ -55,14 +55,14 @@ type upsertFlowMCPInput struct {
 	ExpectedVersion *int64                 `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
 	ID              string                 `json:"id,omitempty" jsonschema:"Flow ID (omit to generate; provide existing ID to update)"`
 	Kind            string                 `json:"kind" jsonschema:"Flow kind: serverAction, repositoryAction, clientAction, workflow, or externalService"`
-	Name            string                 `json:"name" jsonschema:"Action/workflow name"`
+	Name            string                 `json:"name,omitempty" jsonschema:"Action/workflow name (required on create; omitted on update to preserve)"`
 	OwnerID         string                 `json:"ownerId,omitempty" jsonschema:"Optional owner screen/block ID for clientAction"`
 	FolderID        string                 `json:"folderId,omitempty" jsonschema:"Optional folder ID"`
 	Inputs          []map[string]any       `json:"inputs,omitempty" jsonschema:"Input parameters"`
 	Outputs         []map[string]any       `json:"outputs,omitempty" jsonschema:"Output parameters"`
 	Locals          []map[string]any       `json:"locals,omitempty" jsonschema:"Local variables"`
-	Nodes           []studio.FlowNodeInput `json:"nodes" jsonschema:"Flow nodes (missing x/y auto-laid out via DAG)"`
-	Edges           []studio.FlowEdgeInput `json:"edges" jsonschema:"Directed edges connecting flow nodes"`
+	Nodes           []studio.FlowNodeInput `json:"nodes,omitempty" jsonschema:"Flow nodes (omit on update to preserve; pass [] to clear; missing x/y auto-laid out via DAG)"`
+	Edges           []studio.FlowEdgeInput `json:"edges,omitempty" jsonschema:"Directed edges (omit on update to preserve; pass [] to clear)"`
 }
 
 type mutateFlowMCPInput struct {
@@ -113,9 +113,9 @@ type upsertExternalServiceMCPInput struct {
 	ProjectID       string           `json:"projectId" jsonschema:"The unique project identifier"`
 	ExpectedVersion *int64           `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
 	ID              string           `json:"id,omitempty" jsonschema:"External service ID (omit to generate; provide existing ID to update)"`
-	Name            string           `json:"name" jsonschema:"External service display name"`
+	Name            string           `json:"name,omitempty" jsonschema:"External service display name (required on create; omitted on update to preserve)"`
 	Protocol        string           `json:"protocol,omitempty" jsonschema:"Protocol: rest, grpc, mcp, httpStream, websocket, mqtt, or amqp (default rest)"`
-	Address         string           `json:"address" jsonschema:"Base URL, gRPC host:port, WebSocket URL, or broker URL"`
+	Address         string           `json:"address,omitempty" jsonschema:"Base URL, gRPC host:port, WebSocket URL, or broker URL (required on create; omitted on update to preserve)"`
 	FolderID        string           `json:"folderId,omitempty" jsonschema:"Optional folder ID"`
 	TLS             map[string]any   `json:"tls,omitempty" jsonschema:"Optional TLS configuration"`
 	Auth            map[string]any   `json:"auth,omitempty" jsonschema:"Optional authentication configuration"`
@@ -176,7 +176,7 @@ func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, err
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -202,7 +202,7 @@ func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, err
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -234,7 +234,7 @@ func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, err
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -265,7 +265,7 @@ func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, err
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -291,7 +291,7 @@ func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, err
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -328,7 +328,7 @@ func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, err
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -357,7 +357,7 @@ func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, err
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -388,7 +388,7 @@ func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, err
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -415,7 +415,7 @@ func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, err
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -442,6 +442,6 @@ func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, err
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 }

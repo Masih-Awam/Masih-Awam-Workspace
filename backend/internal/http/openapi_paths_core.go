@@ -3,6 +3,8 @@ package httpapi
 func openapiPathsCore() map[string]any {
 	p := oaMap{}
 	sec := oaSession()
+	projectETag := oaMap{"ETag": oaMap{"description": "Strong project revision token, such as `\"v3\"`.", "schema": oaMap{"type": "string"}}}
+	ifMatch := oaMap{"name": "If-Match", "in": "header", "required": false, "description": "Optional strong ETag from a prior project response. A stale token rejects the save with 409.", "schema": oaMap{"type": "string"}}
 
 	p["/healthz"] = oaMap{
 		"get": oaMap{
@@ -326,7 +328,12 @@ func openapiPathsCore() map[string]any {
 			"summary":     "Create a project",
 			"security":    sec,
 			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("ProjectDocument"))},
-			"responses":   oaMap{"201": oaMap{"description": "Created project.", "content": oaJSON(oaRef("ProjectDocument"))}, "401": oaProblem("Not signed in."), "409": oaProblem("Project already exists.")},
+			"responses": oaMap{
+				"201": oaMap{"description": "Created project.", "headers": projectETag, "content": oaJSON(oaRef("ProjectDocument"))},
+				"401": oaProblem("Not signed in."),
+				"409": oaProblem("Project already exists."),
+				"422": oaProblem("Project contains hard structural validation errors."),
+			},
 		},
 	}
 	p["/api/v1/projects/{project}"] = oaMap{
@@ -335,15 +342,21 @@ func openapiPathsCore() map[string]any {
 			"summary":    "Get a project",
 			"security":   sec,
 			"parameters": []oaMap{projParam},
-			"responses":  oaMap{"200": oaMap{"description": "Full project document.", "content": oaJSON(oaRef("ProjectDocument"))}, "404": oaProblem("Project not found.")},
+			"responses":  oaMap{"200": oaMap{"description": "Full project document.", "headers": projectETag, "content": oaJSON(oaRef("ProjectDocument"))}, "404": oaProblem("Project not found.")},
 		},
 		"put": oaMap{
 			"tags":        []string{"Projects"},
 			"summary":     "Save a project",
 			"security":    sec,
-			"parameters":  []oaMap{projParam},
+			"parameters":  []oaMap{projParam, ifMatch},
 			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("ProjectDocument"))},
-			"responses":   oaMap{"200": oaMap{"description": "Saved project.", "content": oaJSON(oaRef("ProjectDocument"))}, "404": oaProblem("Project not found."), "409": oaProblem("Revision conflict.")},
+			"responses": oaMap{
+				"200": oaMap{"description": "Saved project.", "headers": projectETag, "content": oaJSON(oaRef("ProjectDocument"))},
+				"400": oaProblem("Malformed If-Match ETag."),
+				"404": oaProblem("Project not found."),
+				"409": oaProblem("Stale If-Match revision."),
+				"422": oaProblem("Project contains hard structural validation errors."),
+			},
 		},
 		"delete": oaMap{
 			"tags":       []string{"Projects"},

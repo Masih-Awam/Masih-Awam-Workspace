@@ -1,7 +1,6 @@
 package workspace_e2e_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -35,9 +34,14 @@ type parityEnv struct {
 	httpClient  *http.Client
 	httpMCP     *mcp.ClientSession
 	stdioMCP    *mcp.ClientSession
+	watcher     *store.ProjectWatcher
 }
 
 func startParityEnv(t *testing.T) *parityEnv {
+	return startParityEnvWithSandbox(t, nil)
+}
+
+func startParityEnvWithSandbox(t *testing.T, sandbox httpapi.Sandbox) *parityEnv {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -76,7 +80,7 @@ func startParityEnv(t *testing.T) *parityEnv {
 		t.Fatal(err)
 	}
 	bus := studio.NewEventBus()
-	watcher := store.NewProjectWatcher(projectsDir, bus, 40*time.Millisecond)
+	watcher := store.NewProjectWatcher(projectsDir, bus, time.Hour)
 	go watcher.Start(ctx)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -86,6 +90,7 @@ func startParityEnv(t *testing.T) *parityEnv {
 	baseURL := "http://" + ln.Addr().String()
 
 	app := httpapi.New(oidc.NewService(repo, keys, oidc.DefaultOptions(baseURL)), httpapi.Options{
+		Sandbox:      sandbox,
 		Projects:     fileProjects,
 		Events:       bus,
 		Migrations:   repo,
@@ -140,6 +145,7 @@ func startParityEnv(t *testing.T) *parityEnv {
 		httpClient:  httpClient,
 		httpMCP:     httpSession,
 		stdioMCP:    stdioSession,
+		watcher:     watcher,
 	}
 }
 
@@ -486,9 +492,28 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 	t.Run("LC-B04_ConcurrentCrossProcessRace", func(t *testing.T) {
 		outline := mustCallTool(t, env.httpMCP, "project_get_outline", map[string]any{"projectId": pid})
 		baseVer := versionOfOut(outline)
+		layoutPath := filepath.Join(env.projectsDir, pid, "layout.json")
+		beforeLayoutBytes, err := os.ReadFile(layoutPath)
+		if err != nil {
+			t.Fatalf("read pre-race layout.json: %v", err)
+		}
+		var beforeLayout map[string]any
+		if err := json.Unmarshal(beforeLayoutBytes, &beforeLayout); err != nil {
+			t.Fatalf("parse pre-race layout.json: %v", err)
+		}
+		beforeFlows, ok := beforeLayout["flows"].(map[string]any)
+		if !ok {
+			t.Fatalf("pre-race layout.json has no flow layouts: %+v", beforeLayout)
+		}
+		beforeSaveLayout, ok := beforeFlows["srv-save-item"].(map[string]any)
+		if !ok {
+			t.Fatalf("pre-race layout.json has no inventory action layout: %+v", beforeFlows)
+		}
+		beforeSaveLayoutJSON, _ := json.Marshal(beforeSaveLayout)
 		type result struct {
 			winner string
 			ok     bool
+			err    string
 		}
 		ch := make(chan result, 2)
 		var wg sync.WaitGroup
@@ -501,22 +526,34 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 					"projectId": pid, "expectedVersion": baseVer, "name": "RaceWinner_" + label,
 				},
 			})
-			ch <- result{winner: label, ok: err == nil && !res.IsError}
+			if err != nil {
+				ch <- result{winner: label, err: err.Error()}
+				return
+			}
+			if res.IsError {
+				ch <- result{winner: label, err: mcpResText(res)}
+				return
+			}
+			ch <- result{winner: label, ok: true}
 		}
 		go race("http", env.httpMCP)
 		go race("stdio", env.stdioMCP)
 		wg.Wait()
 		close(ch)
 
-		wins, winnerName := 0, ""
+		wins, conflicts, winnerName := 0, 0, ""
 		for r := range ch {
 			if r.ok {
 				wins++
 				winnerName = "RaceWinner_" + r.winner
+			} else if strings.Contains(r.err, "expected version") && strings.Contains(r.err, "current version") {
+				conflicts++
+			} else {
+				t.Fatalf("losing writer did not report a revision conflict: %q", r.err)
 			}
 		}
-		if wins != 1 {
-			t.Fatalf("expected exactly 1 winner in OCC race, got %d", wins)
+		if wins != 1 || conflicts != 1 {
+			t.Fatalf("expected exactly 1 commit and 1 revision conflict in OCC race, got commits=%d conflicts=%d", wins, conflicts)
 		}
 
 		// Verify model.yaml and layout.json on disk are readable and consistent with the winner.
@@ -534,13 +571,31 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 		if gotVer, err := strconv.ParseInt(fmt.Sprint(modelMap["version"]), 10, 64); err != nil || gotVer != baseVer+1 {
 			t.Fatalf("model.yaml version=%v, want %d", modelMap["version"], baseVer+1)
 		}
-		layoutBytes, err := os.ReadFile(filepath.Join(env.projectsDir, pid, "layout.json"))
+		layoutBytes, err := os.ReadFile(layoutPath)
 		if err != nil {
 			t.Fatalf("read layout.json: %v", err)
 		}
 		var layoutMap map[string]any
 		if err := json.Unmarshal(layoutBytes, &layoutMap); err != nil {
 			t.Fatalf("parse layout.json: %v", err)
+		}
+		flows, ok := layoutMap["flows"].(map[string]any)
+		if !ok {
+			t.Fatalf("layout.json has no flow layout after concurrent settings writes: %+v", layoutMap)
+		}
+		saveLayout, ok := flows["srv-save-item"].(map[string]any)
+		if !ok {
+			t.Fatalf("layout.json lost the inventory action layout: %+v", flows)
+		}
+		savedLayoutJSON, _ := json.Marshal(saveLayout)
+		if string(savedLayoutJSON) != string(beforeSaveLayoutJSON) {
+			t.Fatalf("concurrent settings writes changed the saved flow layout:\n before=%s\n after=%s", beforeSaveLayoutJSON, savedLayoutJSON)
+		}
+		for _, nodeID := range []string{"n-start", "n-repo", "n-if", "n-err", "n-end"} {
+			nodeLayout, ok := saveLayout[nodeID].(map[string]any)
+			if !ok || nodeLayout["x"] == nil || nodeLayout["y"] == nil {
+				t.Fatalf("layout.json lost position for %s: %+v", nodeID, saveLayout)
+			}
 		}
 	})
 
@@ -649,42 +704,54 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 		}
 	})
 
-	// LC-B11: Open HTTP SSE stream, mutate widget via standalone stdio `mawam mcp`, assert project.updated delivered.
+	// LC-B11: A new SSE subscriber catches up to a stdio write made while disconnected.
 	t.Run("LC-B11_CrossProcessSSELiveSync", func(t *testing.T) {
 		sseCtx, sseCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer sseCancel()
-		req, err := http.NewRequestWithContext(sseCtx, http.MethodGet, env.baseURL+"/api/v1/projects/"+pid+"/events", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, err := env.httpClient.Do(req)
-		if err != nil {
-			t.Fatalf("SSE connect failed: %v", err)
-		}
-		defer func() { _ = resp.Body.Close() }()
 
-		reader := bufio.NewReader(resp.Body)
-		if line, err := reader.ReadString('\n'); err != nil || !strings.Contains(line, "event: connected") {
-			t.Fatalf("expected connected event, got %q (err=%v)", line, err)
+		initialVersion := versionOfOut(mustCallTool(t, env.httpMCP, "project_get_outline", map[string]any{"projectId": pid}))
+		firstResp, firstReader := connectProjectSSE(t, sseCtx, env.httpClient, env.baseURL, pid)
+		initialEvent := readProjectSSEEvent(t, firstReader, "connected")
+		if initialEvent.ProjectID != pid || initialEvent.Version != initialVersion {
+			t.Fatalf("connected event did not report current project revision: %+v (want project=%s version=%d)", initialEvent, pid, initialVersion)
 		}
-		_, _ = reader.ReadString('\n')
-		_, _ = reader.ReadString('\n')
-		// Allow ProjectWatcher (40ms interval) to record the initial revision baseline.
-		time.Sleep(100 * time.Millisecond)
+		// A local HTTP write aligns the watcher baseline with EventBus before testing the cross-process write.
+		warmup := mustCallTool(t, env.httpMCP, "project_update_settings", map[string]any{"projectId": pid, "name": "Inventory SSE Baseline"})
+		warmupVersion := versionOfOut(warmup)
+		warmupEvent := readProjectSSEEvent(t, firstReader, "project.updated")
+		if warmupEvent.ProjectID != pid || warmupEvent.Version != warmupVersion {
+			t.Fatalf("local HTTP baseline event mismatch: %+v (want project=%s version=%d)", warmupEvent, pid, warmupVersion)
+		}
+
+		connectedUpdate := mustCallTool(t, env.stdioMCP, "ui_mutate_widget_tree", map[string]any{
+			"projectId": pid, "containerId": "scr-items", "action": "update", "widgetId": "w-save",
+			"patch": map[string]any{"props": map[string]any{"label": `"Save Connected"`}},
+		})
+		connectedVersion := versionOfOut(connectedUpdate)
+		env.watcher.PollOnce()
+		connectedChange := readProjectSSEEvent(t, firstReader, "project.updated")
+		if connectedChange.ProjectID != pid || connectedChange.Version != connectedVersion {
+			t.Fatalf("connected stdio write event mismatch: %+v (want project=%s version=%d)", connectedChange, pid, connectedVersion)
+		}
+
+		_ = firstResp.Body.Close()
+		env.watcher.PollOnce() // Drop the disconnected project from the watcher's active set.
 
 		upd := mustCallTool(t, env.stdioMCP, "ui_mutate_widget_tree", map[string]any{
 			"projectId": pid, "containerId": "scr-items", "action": "update", "widgetId": "w-save",
 			"patch": map[string]any{"props": map[string]any{"label": `"Save Item"`}},
 		})
 		wantVer := versionOfOut(upd)
-
-		evtLine, err := reader.ReadString('\n')
-		if err != nil || !strings.Contains(evtLine, "event: project.updated") {
-			t.Fatalf("expected event: project.updated from stdio MCP edit, got %q (err=%v)", evtLine, err)
+		resp, reader := connectProjectSSE(t, sseCtx, env.httpClient, env.baseURL, pid)
+		defer func() { _ = resp.Body.Close() }()
+		reconnectedEvent := readProjectSSEEvent(t, reader, "connected")
+		if reconnectedEvent.ProjectID != pid || reconnectedEvent.Version != wantVer {
+			t.Fatalf("reconnected event did not parse the latest stdio revision: %+v (want project=%s version=%d)", reconnectedEvent, pid, wantVer)
 		}
-		dataLine, err := reader.ReadString('\n')
-		if err != nil || !strings.Contains(dataLine, fmt.Sprintf(`"version":%d`, wantVer)) {
-			t.Fatalf("expected SSE data to contain version %d, got %q (err=%v)", wantVer, dataLine, err)
+		env.watcher.PollOnce() // Reconnection discovers the unseen stdio revision and publishes catch-up.
+		recoveredChange := readProjectSSEEvent(t, reader, "project.updated")
+		if recoveredChange.ProjectID != pid || recoveredChange.Version != wantVer {
+			t.Fatalf("recovered event did not match missed stdio write: %+v (want project=%s version=%d)", recoveredChange, pid, wantVer)
 		}
 	})
 }

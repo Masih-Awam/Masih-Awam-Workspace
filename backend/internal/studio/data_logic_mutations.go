@@ -284,15 +284,47 @@ func UpsertFlow(doc map[string]any, in UpsertFlowInput) (map[string]any, error) 
 	if doc == nil {
 		return nil, ErrInvalidDocument
 	}
-	if !slices.Contains(validFlowKinds, in.Kind) || strings.TrimSpace(in.Name) == "" {
+	if !slices.Contains(validFlowKinds, in.Kind) {
 		return nil, domain.ErrInvalidProject
+	}
+	id := strings.TrimSpace(in.ID)
+	var existing map[string]any
+	if id != "" {
+		existing = elementByID(doc, id)
+		if existing != nil && strField(existing, "kind") != in.Kind {
+			return nil, fmt.Errorf("%w: element id %q belongs to %s, not %s", domain.ErrInvalidProject, id, strField(existing, "kind"), in.Kind)
+		}
+	}
+	nodesOmitted := in.Nodes == nil
+	edgesOmitted := in.Edges == nil
+	name := strings.TrimSpace(in.Name)
+	if name == "" && existing != nil {
+		name = strField(existing, "name")
+	}
+	if name == "" {
+		return nil, fmt.Errorf("%w: flow name is required", domain.ErrInvalidProject)
+	}
+	if in.Nodes == nil && existing != nil {
+		in.Nodes, _ = flowMapsToInputs(sliceOfMaps(existing["nodes"]), nil)
+	}
+	if in.Edges == nil && existing != nil {
+		_, in.Edges = flowMapsToInputs(nil, sliceOfMaps(existing["edges"]))
+	}
+	if in.Inputs == nil && existing != nil {
+		in.Inputs = cloneMapSlice(sliceOfMaps(existing["inputs"]))
+	}
+	if in.Outputs == nil && existing != nil {
+		in.Outputs = cloneMapSlice(sliceOfMaps(existing["outputs"]))
+	}
+	if in.Locals == nil && existing != nil {
+		in.Locals = cloneMapSlice(sliceOfMaps(existing["locals"]))
 	}
 	if err := ValidateFlowGraph(in.Kind, in.Nodes, in.Edges); err != nil {
 		return nil, err
 	}
-	nodeTypeByID := make(map[string]string, len(in.Nodes))
+	nodesByID := make(map[string]FlowNodeInput, len(in.Nodes))
 	for _, n := range in.Nodes {
-		nodeTypeByID[n.ID] = n.Type
+		nodesByID[strings.TrimSpace(n.ID)] = n
 	}
 
 	if err := resolveFlowAssignments(doc, in); err != nil {
@@ -322,28 +354,60 @@ func UpsertFlow(doc map[string]any, in UpsertFlowInput) (map[string]any, error) 
 		if eid == "" {
 			eid = uuid.NewString()
 		}
-		port := defaultFlowPort(nodeTypeByID[e.From], e.Port)
+		from := strings.TrimSpace(e.From)
+		to := strings.TrimSpace(e.To)
+		port := defaultFlowPortForNode(nodesByID[from], e.Port)
 		edgesOut = append(edgesOut, map[string]any{
 			"id":   eid,
-			"from": e.From,
+			"from": from,
 			"port": port,
-			"to":   e.To,
+			"to":   to,
 		})
 	}
 
-	id := strings.TrimSpace(in.ID)
 	if id == "" {
 		id = uuid.NewString()
 	}
-	flow := map[string]any{
-		"id":      id,
-		"kind":    in.Kind,
-		"name":    strings.TrimSpace(in.Name),
-		"inputs":  nonNilMaps(in.Inputs),
-		"outputs": nonNilMaps(in.Outputs),
-		"locals":  nonNilMaps(in.Locals),
-		"nodes":   nodesOut,
-		"edges":   edgesOut,
+	flow := cloneMap(existing)
+	if existing == nil {
+		flow = map[string]any{}
+	}
+	flow["id"] = id
+	flow["kind"] = in.Kind
+	flow["name"] = name
+	flow["inputs"] = nonNilMaps(in.Inputs)
+	flow["outputs"] = nonNilMaps(in.Outputs)
+	flow["locals"] = nonNilMaps(in.Locals)
+	flow["nodes"] = nodesOut
+	flow["edges"] = edgesOut
+	if existing != nil && nodesOmitted {
+		flow["nodes"] = cloneAnySliceValue(existing["nodes"])
+	}
+	if existing != nil && edgesOmitted {
+		flow["edges"] = cloneAnySliceValue(existing["edges"])
+	}
+	if in.Kind == "externalService" {
+		if _, ok := flow["protocol"]; !ok {
+			flow["protocol"] = "rest"
+		}
+		if _, ok := flow["tls"]; !ok {
+			flow["tls"] = defaultServiceTLS()
+		}
+		if _, ok := flow["auth"]; !ok {
+			flow["auth"] = defaultServiceAuth()
+		}
+		if _, ok := flow["headers"]; !ok {
+			flow["headers"] = []any{}
+		}
+		if _, ok := flow["cookies"]; !ok {
+			flow["cookies"] = []any{}
+		}
+		if _, ok := flow["address"]; !ok {
+			flow["address"] = "https://"
+		}
+		if _, ok := flow["operations"]; !ok {
+			flow["operations"] = []any{}
+		}
 	}
 	if in.OwnerID != "" {
 		flow["ownerId"] = in.OwnerID
@@ -535,8 +599,22 @@ func UpsertExternalService(doc map[string]any, in UpsertExternalServiceInput) (m
 	if doc == nil {
 		return nil, ErrInvalidDocument
 	}
+	id := strings.TrimSpace(in.ID)
+	var existing map[string]any
+	if id != "" {
+		existing = elementByID(doc, id)
+		if existing != nil && strField(existing, "kind") != "externalService" {
+			return nil, fmt.Errorf("%w: element id %q belongs to %s, not externalService", domain.ErrInvalidProject, id, strField(existing, "kind"))
+		}
+	}
 	name := strings.TrimSpace(in.Name)
+	if name == "" && existing != nil {
+		name = strField(existing, "name")
+	}
 	address := strings.TrimSpace(in.Address)
+	if address == "" && existing != nil {
+		address = strField(existing, "address")
+	}
 	if name == "" {
 		return nil, fmt.Errorf("%w: externalService name is required", domain.ErrInvalidProject)
 	}
@@ -544,52 +622,136 @@ func UpsertExternalService(doc map[string]any, in UpsertExternalServiceInput) (m
 		return nil, fmt.Errorf("%w: externalService address is required", domain.ErrInvalidProject)
 	}
 	protocol := strings.TrimSpace(in.Protocol)
+	if protocol == "" && existing != nil {
+		protocol = strField(existing, "protocol")
+	}
 	if protocol == "" {
 		protocol = "rest"
 	}
 	if !slices.Contains(validServiceProtocols, protocol) {
 		return nil, fmt.Errorf("%w: invalid externalService protocol %q (expected one of: %s)", domain.ErrInvalidProject, protocol, strings.Join(validServiceProtocols, ", "))
 	}
-	id := strings.TrimSpace(in.ID)
 	if id == "" {
 		id = uuid.NewString()
 	}
-	ops := nonNilMaps(in.Operations)
-	for _, raw := range ops {
-		m, ok := raw.(map[string]any)
-		if !ok {
-			continue
+	var ops []any
+	if in.Operations != nil {
+		ops = nonNilMaps(in.Operations)
+		for _, raw := range ops {
+			m, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if strField(m, "id") == "" {
+				m["id"] = uuid.NewString()
+			}
+			if m["params"] == nil {
+				m["params"] = []any{}
+			}
 		}
-		if strField(m, "id") == "" {
-			m["id"] = uuid.NewString()
-		}
-		if m["params"] == nil {
-			m["params"] = []any{}
-		}
+	} else if existing != nil {
+		ops = cloneAnySliceValue(existing["operations"])
+	} else {
+		ops = []any{}
 	}
 	tlsCfg := in.TLS
+	if tlsCfg == nil && existing != nil {
+		tlsCfg, _ = existing["tls"].(map[string]any)
+	}
 	if tlsCfg == nil {
-		tlsCfg = map[string]any{}
+		tlsCfg = defaultServiceTLS()
+	} else {
+		tlsCfg = cloneMap(tlsCfg)
+		if existing == nil {
+			tlsCfg = mergeServiceDefaults(defaultServiceTLS(), tlsCfg)
+		}
 	}
 	authCfg := in.Auth
+	if authCfg == nil && existing != nil {
+		authCfg, _ = existing["auth"].(map[string]any)
+	}
 	if authCfg == nil {
-		authCfg = map[string]any{"type": "none"}
+		authCfg = defaultServiceAuth()
+	} else {
+		authCfg = cloneMap(authCfg)
+		if existing == nil {
+			authCfg = mergeServiceDefaults(defaultServiceAuth(), authCfg)
+		}
 	}
-	svc := map[string]any{
-		"id":         id,
-		"kind":       "externalService",
-		"name":       name,
-		"protocol":   protocol,
-		"address":    address,
-		"tls":        tlsCfg,
-		"auth":       authCfg,
-		"headers":    nonNilMaps(in.Headers),
-		"cookies":    nonNilMaps(in.Cookies),
-		"operations": ops,
+	svc := cloneMap(existing)
+	if existing == nil {
+		svc = map[string]any{}
 	}
+	svc["id"] = id
+	svc["kind"] = "externalService"
+	svc["name"] = name
+	svc["protocol"] = protocol
+	svc["address"] = address
+	svc["tls"] = tlsCfg
+	svc["auth"] = authCfg
+	if in.Headers != nil {
+		svc["headers"] = nonNilMaps(in.Headers)
+	} else if existing == nil {
+		svc["headers"] = []any{}
+	}
+	if in.Cookies != nil {
+		svc["cookies"] = nonNilMaps(in.Cookies)
+	} else if existing == nil {
+		svc["cookies"] = []any{}
+	}
+	svc["operations"] = ops
 	if in.FolderID != "" {
 		svc["folderId"] = in.FolderID
 	}
+	if existing == nil {
+		svc["inputs"] = []any{}
+		svc["outputs"] = []any{}
+		svc["locals"] = []any{}
+		svc["nodes"] = []any{}
+		svc["edges"] = []any{}
+	}
 	upsertElement(doc, svc)
 	return svc, nil
+}
+
+func elementByID(doc map[string]any, id string) map[string]any {
+	for _, el := range sliceOfMaps(doc["elements"]) {
+		if strField(el, "id") == id {
+			return el
+		}
+	}
+	return nil
+}
+
+func cloneAnySliceValue(value any) []any {
+	if items, ok := value.([]any); ok {
+		return cloneAnySlice(items)
+	}
+	if items, ok := value.([]map[string]any); ok {
+		return toAnySlice(cloneMapSlice(items))
+	}
+	return []any{}
+}
+
+func defaultServiceTLS() map[string]any {
+	return map[string]any{"mode": "tls", "files": map[string]any{}}
+}
+
+func defaultServiceAuth() map[string]any {
+	return map[string]any{
+		"type":     "none",
+		"secrets":  map[string]any{},
+		"keyName":  "",
+		"keyIn":    "header",
+		"tokenUrl": "",
+		"scope":    "",
+	}
+}
+
+func mergeServiceDefaults(defaults, supplied map[string]any) map[string]any {
+	merged := cloneMap(defaults)
+	for key, value := range supplied {
+		merged[key] = deepCloneValue(value)
+	}
+	return merged
 }

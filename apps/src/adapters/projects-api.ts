@@ -1,5 +1,5 @@
 import type { Project } from "@/domain/project";
-import { parseProject, parseProjects, projectFailureMessage } from "@/domain/projects-api";
+import { parseProject, parseProjects, projectFailureMessage, type ProjectValidationIssue } from "@/domain/projects-api";
 
 export type ProjectsResult = { ok: true; projects: Project[] } | { ok: false; message: string };
 export type ProjectResult =
@@ -41,13 +41,14 @@ function applyETagVersion(project: Project, response: Response): Project {
   return { ...project, version: etagVersion };
 }
 
-async function readErrorInfo(response: Response): Promise<{ code: string; currentVersion?: number }> {
+async function readErrorInfo(response: Response): Promise<{ code: string; currentVersion?: number; issues: ProjectValidationIssue[] }> {
   const etagVersion = parseETagVersion(response.headers.get("ETag"));
   try {
     const body = (await response.json()) as {
       code?: unknown;
       error?: unknown;
       currentVersion?: unknown;
+      errors?: unknown;
     };
     const code =
       typeof body.code === "string" && body.code
@@ -56,9 +57,18 @@ async function readErrorInfo(response: Response): Promise<{ code: string; curren
           ? body.error
           : "";
     const currentVersion = isPositiveInt(body.currentVersion) ? body.currentVersion : etagVersion;
-    return { code, currentVersion };
+    const issues = Array.isArray(body.errors)
+      ? body.errors.flatMap((issue): ProjectValidationIssue[] => {
+          if (typeof issue !== "object" || issue === null || Array.isArray(issue)) return [];
+          const record = issue as Record<string, unknown>;
+          return typeof record.pointer === "string" && typeof record.detail === "string"
+            ? [{ pointer: record.pointer.slice(0, 180), detail: record.detail.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 240) }]
+            : [];
+        }).slice(0, 20)
+      : [];
+    return { code, currentVersion, issues };
   } catch {
-    return { code: "", currentVersion: etagVersion };
+    return { code: "", currentVersion: etagVersion, issues: [] };
   }
 }
 
@@ -66,8 +76,8 @@ export async function fetchProjects(): Promise<ProjectsResult> {
   try {
     const response = await fetch("/api/v1/projects", { cache: "no-store" });
     if (!response.ok) {
-      const { code } = await readErrorInfo(response);
-      return { ok: false, message: projectFailureMessage(response.status, code) };
+      const { code, issues } = await readErrorInfo(response);
+      return { ok: false, message: projectFailureMessage(response.status, code, issues) };
     }
     return { ok: true, projects: parseProjects(await response.json()) };
   } catch {
@@ -79,10 +89,10 @@ export async function fetchProject(projectId: string): Promise<ProjectResult> {
   try {
     const response = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}`, { cache: "no-store" });
     if (!response.ok) {
-      const { code } = await readErrorInfo(response);
+      const { code, issues } = await readErrorInfo(response);
       return {
         ok: false,
-        message: projectFailureMessage(response.status, code),
+        message: projectFailureMessage(response.status, code, issues),
         status: response.status,
         ...(code ? { code } : {}),
       };
@@ -104,10 +114,10 @@ export async function createProjectRequest(project: Project): Promise<ProjectRes
       body: JSON.stringify(project),
     });
     if (!response.ok) {
-      const { code } = await readErrorInfo(response);
+      const { code, issues } = await readErrorInfo(response);
       return {
         ok: false,
-        message: projectFailureMessage(response.status, code),
+        message: projectFailureMessage(response.status, code, issues),
         status: response.status,
         ...(code ? { code } : {}),
       };
@@ -132,11 +142,11 @@ export async function saveProjectRequest(project: Project, expectedVersion?: num
       body: JSON.stringify(project),
     });
     if (!response.ok) {
-      const { code, currentVersion } = await readErrorInfo(response);
+      const { code, currentVersion, issues } = await readErrorInfo(response);
       const conflict = response.status === 409 && code === "version_conflict";
       return {
         ok: false,
-        message: projectFailureMessage(response.status, code),
+        message: projectFailureMessage(response.status, code, issues),
         status: response.status,
         ...(code ? { code } : {}),
         ...(conflict ? { conflict: true } : {}),
@@ -193,10 +203,12 @@ export function subscribeProjectEvents(projectId: string, handlers: ProjectEvent
     handlers.onError?.();
   };
   source.addEventListener("project.updated", onUpdatedEvent);
+  source.addEventListener("connected", onUpdatedEvent);
   source.addEventListener("project.deleted", onDeletedEvent);
   source.addEventListener("error", onErrorEvent);
   return () => {
     source.removeEventListener("project.updated", onUpdatedEvent);
+    source.removeEventListener("connected", onUpdatedEvent);
     source.removeEventListener("project.deleted", onDeletedEvent);
     source.removeEventListener("error", onErrorEvent);
     source.close();

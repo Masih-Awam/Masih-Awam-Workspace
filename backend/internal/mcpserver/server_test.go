@@ -499,3 +499,51 @@ func TestStreamableHTTPHandler(t *testing.T) {
 		t.Fatalf("expected 200 OK from StreamableHTTPHandler, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestMCPFlowGraphErrorsKeepTargetedPointer(t *testing.T) {
+	projects := newMemStore()
+	session := connectTestSession(t, Dependencies{Projects: projects, Events: studio.NewEventBus(), Version: "test"})
+	ctx := context.Background()
+
+	created, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "project_create",
+		Arguments: map[string]any{
+			"id": "graph-diag", "name": "Graph diagnostics", "kind": "backend", "stackId": "nodejs", "frameworkId": "express",
+		},
+	})
+	if err != nil || created.IsError {
+		t.Fatalf("project_create failed: %s (err=%v)", toolText(t, created), err)
+	}
+
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "logic_upsert_flow",
+		Arguments: map[string]any{
+			"projectId": "graph-diag", "id": "flow-switch", "kind": "serverAction", "name": "Switch action",
+			"nodes": []any{
+				map[string]any{"id": "start", "type": "start", "name": "Start"},
+				map[string]any{"id": "switch", "type": "switch", "name": "Switch", "props": map[string]any{"cases": `[{"id":"active","condition":"Active"}]`}},
+				map[string]any{"id": "end", "type": "end", "name": "End"},
+			},
+			"edges": []any{
+				map[string]any{"id": "e-start", "from": "start", "to": "switch"},
+				map[string]any{"id": "e-switch", "from": "switch", "port": "case:missing", "to": "end"},
+			},
+		},
+	})
+	if err != nil || !res.IsError {
+		t.Fatalf("expected invalid flow graph error, result=%+v err=%v", res, err)
+	}
+	msg := toolText(t, res)
+	if !strings.Contains(msg, "invalid_edge_port") || !strings.Contains(msg, "/edges/1/port") || !strings.Contains(msg, "case:active, otherwise") {
+		t.Fatalf("expected targeted switch-port diagnostic, got %q", msg)
+	}
+
+	stored, err := projects.ProjectByID(ctx, "graph-diag")
+	if err != nil {
+		t.Fatalf("ProjectByID: %v", err)
+	}
+	doc, err := studio.ParseDocument(stored.Data)
+	if err != nil || studio.VersionOf(doc) != 1 {
+		t.Fatalf("failed graph mutation should not change revision (version=%d err=%v)", studio.VersionOf(doc), err)
+	}
+}

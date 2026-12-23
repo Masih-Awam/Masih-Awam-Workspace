@@ -327,7 +327,13 @@ func buildHTTPPublishChecks(projKind string, pubRes PublishResult, steps []Publi
 	}
 
 	buildSteps := matchSteps(func(l string) bool {
-		return strings.Contains(l, "build") || strings.Contains(l, "tsc") || strings.Contains(l, "typecheck") || strings.Contains(l, "vite") || strings.Contains(l, "compile")
+		if strings.Contains(l, "build") || strings.Contains(l, "compile") {
+			return true
+		}
+		// Backend Node.js verification has no production bundler step. Its TypeScript
+		// typecheck is the compile check for that stack; for browser stacks it must not
+		// stand in for the production build that is required before publish readiness.
+		return projKind == "backend" && (strings.Contains(l, "tsc") || strings.Contains(l, "typecheck"))
 	})
 	lintSteps := matchSteps(func(l string) bool {
 		return strings.Contains(l, "lint") || strings.Contains(l, "biome") || strings.Contains(l, "eslint") || strings.Contains(l, "format")

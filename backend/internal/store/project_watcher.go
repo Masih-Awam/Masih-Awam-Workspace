@@ -89,10 +89,19 @@ func (w *ProjectWatcher) checkProject(id string) {
 			w.lastSeen[id] = -1
 			return
 		}
-		if busVer := w.bus.LastVersion(id); busVer > ver {
+		busVer := w.bus.LastVersion(id)
+		if busVer > ver {
 			ver = busVer
 		}
 		w.lastSeen[id] = ver
+		if busVer < ver {
+			w.bus.Publish(studio.ProjectEvent{
+				Type:      "project.updated",
+				ProjectID: id,
+				Version:   ver,
+				Source:    "external",
+			})
+		}
 		return
 	}
 

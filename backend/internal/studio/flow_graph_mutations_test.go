@@ -153,6 +153,39 @@ func TestMutateFlowGraphPreservesUntouchedState(t *testing.T) {
 	}
 }
 
+func TestMutateFlowGraphKeepsDynamicSwitchPortsAndRejectsRemovedCaseEdges(t *testing.T) {
+	doc := map[string]any{"elements": []any{map[string]any{
+		"id":   "sw-flow",
+		"kind": "serverAction",
+		"name": "Switch Flow",
+		"nodes": []any{
+			map[string]any{"id": "n-switch", "type": "switch", "name": "Switch", "x": 0.0, "y": 0.0, "props": map[string]any{"cases": `[{"id":"approved","condition":"Approved"}]`}},
+			map[string]any{"id": "n-end", "type": "end", "name": "End", "x": 0.0, "y": 100.0, "props": map[string]any{}},
+		},
+		"edges": []any{map[string]any{"id": "e-case", "from": "n-switch", "port": "case:approved", "to": "n-end"}},
+	}}}
+
+	x := 120.0
+	if _, err := MutateFlowGraph(doc, MutateFlowGraphInput{FlowID: "sw-flow", Action: "move_node", NodeID: "n-end", X: &x}); err != nil {
+		t.Fatalf("move_node should preserve dynamic switch ports: %v", err)
+	}
+
+	_, err := MutateFlowGraph(doc, MutateFlowGraphInput{
+		FlowID: "sw-flow",
+		Action: "patch_node",
+		NodeID: "n-switch",
+		Props:  map[string]string{"cases": `[{"id":"rejected","condition":"Rejected"}]`},
+	})
+	var graphErr *FlowGraphValidationError
+	if !errors.As(err, &graphErr) || graphErr.Code != "invalid_edge_port" || graphErr.Pointer != "/edges/0/port" {
+		t.Fatalf("expected targeted invalid switch edge port error, got %v", err)
+	}
+	flow := findFlowElementByID(doc, "sw-flow")
+	if strField(sliceOfMaps(flow["nodes"])[0]["props"].(map[string]any), "cases") != `[{"id":"approved","condition":"Approved"}]` {
+		t.Fatalf("rejected case patch mutated stored flow: %+v", flow["nodes"])
+	}
+}
+
 func TestUpsertTimerAndExternalService(t *testing.T) {
 	doc := map[string]any{"elements": []any{}}
 	timeout := 15
@@ -185,5 +218,124 @@ func TestUpsertTimerAndExternalService(t *testing.T) {
 	}
 	if _, err := UpsertExternalService(doc, UpsertExternalServiceInput{Name: "Bad", Protocol: "soap", Address: "https://x"}); !errors.Is(err, domain.ErrInvalidProject) {
 		t.Fatalf("expected ErrInvalidProject for invalid protocol, got %v", err)
+	}
+}
+
+func TestExternalServiceUpsertsPreserveNativeGraphAndMetadata(t *testing.T) {
+	doc := map[string]any{"elements": []any{}}
+	flow, err := UpsertFlow(doc, UpsertFlowInput{
+		ID:      "ext-lossless",
+		Kind:    "externalService",
+		Name:    "Payments",
+		Inputs:  []map[string]any{{"id": "in-1", "name": "amount"}},
+		Outputs: []map[string]any{{"id": "out-1", "name": "receipt"}},
+		Locals:  []map[string]any{{"id": "local-1", "name": "status"}},
+		Nodes:   []FlowNodeInput{{ID: "start", Type: "start", Name: "Start"}, {ID: "end", Type: "end", Name: "End"}},
+		Edges:   []FlowEdgeInput{{ID: "edge-1", From: "start", To: "end"}},
+	})
+	if err != nil {
+		t.Fatalf("create external-service graph: %v", err)
+	}
+	flowNodes := sliceOfMaps(flow["nodes"])
+	flowNodes[0]["flipped"] = true
+	flowEdges := sliceOfMaps(flow["edges"])
+	flowEdges[0]["waypoints"] = []any{map[string]any{"x": 42, "y": 84}}
+	service, err := UpsertExternalService(doc, UpsertExternalServiceInput{
+		ID:         "ext-lossless",
+		Name:       "Payments",
+		Protocol:   "mcp",
+		Address:    "https://payments.example",
+		TLS:        map[string]any{"verify": true, "ca": "root.pem"},
+		Auth:       map[string]any{"type": "bearer", "token": "secret-ref"},
+		Headers:    []map[string]any{{"name": "x-tenant", "value": "west"}},
+		Cookies:    []map[string]any{{"name": "session", "value": "cookie-ref"}},
+		Operations: []map[string]any{{"id": "op-1", "name": "Charge", "params": []any{map[string]any{"name": "amount"}}}},
+	})
+	if err != nil {
+		t.Fatalf("set external-service metadata: %v", err)
+	}
+	if len(sliceOfMaps(service["nodes"])) != 2 || len(sliceOfMaps(service["inputs"])) != 1 || len(sliceOfMaps(service["outputs"])) != 1 || len(sliceOfMaps(service["locals"])) != 1 {
+		t.Fatalf("metadata upsert lost native graph fields: %+v", service)
+	}
+	if _, ok := sliceOfMaps(service["nodes"])[0]["flipped"].(bool); !ok || sliceOfMaps(service["edges"])[0]["waypoints"] == nil {
+		t.Fatalf("metadata upsert lost Studio-only graph fields: %+v", service)
+	}
+
+	updated, err := UpsertExternalService(doc, UpsertExternalServiceInput{ID: "ext-lossless", Auth: map[string]any{"type": "none"}})
+	if err != nil {
+		t.Fatalf("partial metadata upsert: %v", err)
+	}
+	if updated["address"] != "https://payments.example" || updated["protocol"] != "mcp" || len(sliceOfMaps(updated["operations"])) != 1 || len(sliceOfMaps(updated["headers"])) != 1 || len(sliceOfMaps(updated["cookies"])) != 1 {
+		t.Fatalf("partial metadata upsert lost existing fields: %+v", updated)
+	}
+	if tls := updated["tls"].(map[string]any); tls["ca"] != "root.pem" {
+		t.Fatalf("partial metadata upsert lost TLS: %+v", tls)
+	}
+
+	graph, err := UpsertFlow(doc, UpsertFlowInput{
+		ID:   "ext-lossless",
+		Kind: "externalService",
+		Name: "Metadata Only",
+	})
+	if err != nil || sliceOfMaps(graph["nodes"])[0]["flipped"] != true || sliceOfMaps(graph["edges"])[0]["waypoints"] == nil {
+		t.Fatalf("metadata-only flow upsert lost Studio-only graph fields: %+v err=%v", graph, err)
+	}
+	graph, err = UpsertFlow(doc, UpsertFlowInput{
+		ID:   "ext-lossless",
+		Kind: "externalService",
+		Name: "Payments Updated",
+		Nodes: []FlowNodeInput{
+			{ID: "start-2", Type: "start", Name: "Start"},
+			{ID: "end-2", Type: "end", Name: "End"},
+		},
+		Edges: []FlowEdgeInput{{ID: "edge-2", From: "start-2", To: "end-2"}},
+	})
+	if err != nil {
+		t.Fatalf("update external-service graph: %v", err)
+	}
+	if graph["address"] != "https://payments.example" || graph["protocol"] != "mcp" || len(sliceOfMaps(graph["nodes"])) != 2 || len(sliceOfMaps(graph["inputs"])) != 1 || len(sliceOfMaps(graph["outputs"])) != 1 || len(sliceOfMaps(graph["locals"])) != 1 {
+		t.Fatalf("graph upsert lost metadata or parameter groups: %+v", graph)
+	}
+	if len(sliceOfMaps(graph["operations"])) != 1 || len(sliceOfMaps(graph["headers"])) != 1 || len(sliceOfMaps(graph["cookies"])) != 1 || graph["tls"].(map[string]any)["ca"] != "root.pem" {
+		t.Fatalf("graph upsert lost external-service metadata: %+v", graph)
+	}
+
+	newServiceDoc := map[string]any{"elements": []any{}}
+	newService, err := UpsertExternalService(newServiceDoc, UpsertExternalServiceInput{Name: "Native", Address: "https://native.example", Auth: map[string]any{"type": "none"}, TLS: map[string]any{"mode": "tls"}})
+	if err != nil {
+		t.Fatalf("create native external service: %v", err)
+	}
+	if newService["inputs"] == nil || newService["outputs"] == nil || newService["locals"] == nil || newService["nodes"] == nil || newService["edges"] == nil {
+		t.Fatalf("new external service lacks graph arrays: %+v", newService)
+	}
+	if tls := newService["tls"].(map[string]any); tls["files"] == nil {
+		t.Fatalf("new external service lacks native TLS fields: %+v", tls)
+	}
+	if auth := newService["auth"].(map[string]any); auth["secrets"] == nil || auth["keyName"] == nil || auth["keyIn"] == nil || auth["tokenUrl"] == nil || auth["scope"] == nil {
+		t.Fatalf("new external service lacks native auth fields: %+v", auth)
+	}
+	graphFirst, err := UpsertFlow(map[string]any{"elements": []any{}}, UpsertFlowInput{
+		ID:   "graph-first",
+		Kind: "externalService",
+		Name: "Graph First",
+		Nodes: []FlowNodeInput{
+			{ID: "start", Type: "start", Name: "Start"},
+			{ID: "end", Type: "end", Name: "End"},
+		},
+		Edges: []FlowEdgeInput{{From: "start", To: "end"}},
+	})
+	if err != nil {
+		t.Fatalf("create graph-first external service: %v", err)
+	}
+	if graphFirst["address"] != "https://" || len(sliceOfMaps(graphFirst["inputs"])) != 0 || len(sliceOfMaps(graphFirst["outputs"])) != 0 || len(sliceOfMaps(graphFirst["locals"])) != 0 || graphFirst["tls"].(map[string]any)["files"] == nil || graphFirst["auth"].(map[string]any)["keyIn"] != "header" {
+		t.Fatalf("graph-first external service lacks native defaults: %+v", graphFirst)
+	}
+
+	doc["elements"] = append(doc["elements"].([]any), map[string]any{"id": "entity-1", "kind": "entity", "name": "Payments"})
+	if _, err := UpsertExternalService(doc, UpsertExternalServiceInput{ID: "entity-1", Name: "Bad", Address: "https://x"}); !errors.Is(err, domain.ErrInvalidProject) {
+		t.Fatalf("expected service ID kind collision rejection, got %v", err)
+	}
+	if _, err := UpsertFlow(doc, UpsertFlowInput{ID: "entity-1", Kind: "externalService", Name: "Bad"}); !errors.Is(err, domain.ErrInvalidProject) {
+		t.Fatalf("expected flow ID kind collision rejection, got %v", err)
 	}
 }

@@ -71,12 +71,28 @@ type mutateWidgetTreeMCPInput struct {
 }
 
 type uiMutationOutput struct {
-	ProjectID    string            `json:"projectId"`
-	ElementID    string            `json:"elementId"`
-	Version      int64             `json:"version"`
-	Status       string            `json:"status"`
-	NamedWidgets map[string]string `json:"namedWidgets,omitempty"`
-	PublishGate  string            `json:"publishGate,omitempty"`
+	ProjectID       string              `json:"projectId"`
+	ElementID       string              `json:"elementId"`
+	Version         int64               `json:"version"`
+	Status          string              `json:"status"`
+	NamedWidgets    map[string]string   `json:"namedWidgets,omitempty"`
+	PublishGate     string              `json:"publishGate,omitempty"`
+	DiagnosticCount int                 `json:"diagnosticCount,omitempty"`
+	WarningCount    int                 `json:"warningCount,omitempty"`
+	Diagnostics     []studio.Diagnostic `json:"diagnostics,omitempty"`
+}
+
+func uiOutputFromMutation(res mutationOutput, elementID string) uiMutationOutput {
+	return uiMutationOutput{
+		ProjectID:       res.ProjectID,
+		ElementID:       elementID,
+		Version:         res.Version,
+		Status:          res.Status,
+		PublishGate:     res.PublishGate,
+		DiagnosticCount: res.DiagnosticCount,
+		WarningCount:    res.WarningCount,
+		Diagnostics:     res.Diagnostics,
+	}
 }
 
 type upsertComponentMCPInput struct {
@@ -120,7 +136,7 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status, PublishGate: res.PublishGate}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -156,7 +172,7 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status, PublishGate: res.PublishGate}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -190,7 +206,7 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status, PublishGate: res.PublishGate}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -228,7 +244,9 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: widgetID, Version: res.Version, Status: res.Status, NamedWidgets: namedWidgets, PublishGate: res.PublishGate}, nil
+		out := uiOutputFromMutation(res, widgetID)
+		out.NamedWidgets = namedWidgets
+		return nil, out, nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -256,7 +274,7 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status, PublishGate: res.PublishGate}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 }
 

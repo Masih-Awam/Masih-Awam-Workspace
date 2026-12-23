@@ -734,6 +734,9 @@ func actionableErr(err error) error {
 	}
 	switch {
 	case errors.Is(err, domain.ErrInvalidProject):
+		if err != domain.ErrInvalidProject {
+			return fmt.Errorf("invalid project input: %w", err)
+		}
 		return fmt.Errorf("invalid project input: check id format, non-empty name, and valid action/parameters")
 	case errors.Is(err, domain.ErrUnsupportedStack):
 		return fmt.Errorf("unsupported kind/stack/framework: read workspace://catalogs/stacks for valid combinations")

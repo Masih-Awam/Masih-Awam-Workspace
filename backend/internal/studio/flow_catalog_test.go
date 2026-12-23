@@ -2,6 +2,7 @@ package studio
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -84,21 +85,41 @@ func TestFlowNodeCatalogCompleteness(t *testing.T) {
 	if IsValidFlowNodePort("checkRole", "out") {
 		t.Fatalf("expected checkRole 'out' port invalid")
 	}
-	if !IsValidFlowNodePort("switch", "otherwise") || !IsValidFlowNodePort("switch", "case-vip") {
-		t.Fatalf("expected switch otherwise and dynamic case port valid")
+	if !IsValidFlowNodePort("switch", "otherwise") || IsValidFlowNodePort("switch", "case:vip") {
+		t.Fatalf("expected only the static switch otherwise port to be valid without node properties")
+	}
+	if ports := FlowNodePorts(FlowNodeInput{Type: "switch", Props: map[string]string{"cases": `[{"id":"vip","condition":"isVip"}]`}}); !slices.Equal(ports, []string{"case:vip", "otherwise"}) {
+		t.Fatalf("switch ports should follow its cases: %v", ports)
 	}
 	if IsValidFlowNodePort("unknownNode", "out") || IsValidFlowNodePort("if", "") {
 		t.Fatalf("expected unknown node and empty port invalid")
 	}
 
-	// Verify aggregate property schema covers sources/joins/filters/sorts/metrics/groupBy/output/limit
+	// Verify aggregate discovery uses the current Studio query property names and serialized shapes.
 	agg, ok := LookupFlowNodeDef("aggregate")
 	if !ok {
 		t.Fatalf("missing aggregate node")
 	}
-	for _, field := range []string{"sources", "joins", "filters", "sorts", "metrics", "groupBy", "output", "limit"} {
+	for _, field := range []string{"entityId", "alias", "joins", "filters", "sorts", "metrics", "groupBy", "maxRecords", "offset", "distinct", "includeDeleted"} {
 		if agg.PropertySchema[field] == "" {
 			t.Errorf("aggregate PropertySchema missing %q", field)
+		}
+	}
+	for _, field := range []string{"sources", "output", "limit"} {
+		if _, exists := agg.PropertySchema[field]; exists {
+			t.Errorf("aggregate PropertySchema advertises unsupported property %q", field)
+		}
+	}
+	for field, required := range map[string][]string{
+		"joins":   {"JSON-encoded", "joinType", "'INNER'|'LEFT'|'RIGHT'", "onLeft", "onRight"},
+		"filters": {"JSON-encoded", "column", "valueExpr"},
+		"metrics": {"JSON-encoded", "'COUNT'|'SUM'|'AVG'|'MIN'|'MAX'", "column"},
+		"sorts":   {"JSON-encoded", "column", "direction: 'ASC'|'DESC'"},
+	} {
+		for _, fragment := range required {
+			if !strings.Contains(agg.PropertySchema[field], fragment) {
+				t.Errorf("aggregate %s schema %q missing %q", field, agg.PropertySchema[field], fragment)
+			}
 		}
 	}
 }

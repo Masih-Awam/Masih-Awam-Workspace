@@ -222,6 +222,9 @@ func (s *server) createProject(c *fiber.Ctx) error {
 	if err != nil {
 		return projectError(c, err)
 	}
+	if rejected, err := rejectHardProjectDiagnostics(c, *p); rejected {
+		return err
+	}
 	if err := s.opt.Projects.CreateProject(c.UserContext(), p); err != nil {
 		return projectError(c, err)
 	}
@@ -254,16 +257,8 @@ func (s *server) saveProject(c *fiber.Ctx) error {
 		expectedPtr = &exp
 	}
 
-	if hard, _, _ := studio.PartitionSaveDiagnostics(studio.ValidateProject(*p)); len(hard) > 0 {
-		errs := make([]ValidationError, 0, len(hard))
-		for _, d := range hard {
-			errs = append(errs, ValidationError{
-				Pointer: d.Pointer,
-				Detail:  d.Detail,
-				Code:    d.Code,
-			})
-		}
-		return writeValidationProblem(c, "validation_error", studio.FormatHardValidationError(hard).Error(), errs)
+	if rejected, err := rejectHardProjectDiagnostics(c, *p); rejected {
+		return err
 	}
 
 	var savedData string
@@ -310,6 +305,22 @@ func (s *server) saveProject(c *fiber.Ctx) error {
 	s.events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: p.ID, Version: nextVer, Source: "http"})
 	c.Set("ETag", formatProjectETag(nextVer))
 	return sendRawJSON(c, fiber.StatusOK, savedData)
+}
+
+func rejectHardProjectDiagnostics(c *fiber.Ctx, p domain.Project) (bool, error) {
+	hard, _, _ := studio.PartitionSaveDiagnostics(studio.ValidateProject(p))
+	if len(hard) == 0 {
+		return false, nil
+	}
+	errs := make([]ValidationError, 0, len(hard))
+	for _, d := range hard {
+		errs = append(errs, ValidationError{
+			Pointer: d.Pointer,
+			Detail:  d.Detail,
+			Code:    d.Code,
+		})
+	}
+	return true, writeValidationProblem(c, "validation_error", studio.FormatHardValidationError(hard).Error(), errs)
 }
 
 func formatProjectETag(version int64) string {

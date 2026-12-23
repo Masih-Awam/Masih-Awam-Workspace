@@ -94,34 +94,84 @@ Tools are high-leverage semantic operations with strict `inputSchema`, determini
 
 ## 5. Transport-Separated Parity Matrix
 
-Status legend: **Yes** = supported | **Partial** = limited scope (see note) | **No** = not available on this surface.
+Status legend: **Yes** = the acceptance operation has repeatable evidence on that surface; **Partial** = the path exists but a required step is missing or not exercised; **No** = no capability is exposed; **Unverified** = no reliable evidence was collected. These are evidence statuses, not completion claims. Rows are kept separate for Studio, HTTP MCP, and stdio MCP because a tool appearing in a catalog does not prove its write path or a visual workflow.
 
-| Category | Capability | Studio UI | HTTP MCP (`/mcp`) | stdio MCP (`mawam mcp`) |
-| --- | --- | --- | --- | --- |
-| **Discovery** | List projects, outlines, elements, diagnostics | Yes | Yes | Yes |
-| **Discovery** | Browse catalogs (`widgets`, `patterns`, `flow-nodes`, `stacks`) | Yes | Yes | Yes |
-| **Discovery** | Inspect `components`, `blocks`, `contracts`, dependency graph | Yes | Yes | Yes |
-| **Mutation** | Create/update/delete projects, folders, imports, settings | Yes | Yes | Yes |
-| **Mutation** | Author entities, structures, variables, design tokens | Yes | Yes | Yes |
-| **Mutation** | Author/mutate flows, timers, exposed & external services | Yes | Yes | Yes |
-| **Mutation** | Author screens, blocks, widget trees, assets, test suites | Yes | Yes | Yes |
-| **Mutation** | Browse/edit live DB rows (`LC-10`) | Yes (Data tab) | **No** (gap) | **No** (gap) |
-| **Mutation** | Auto-scaffold CRUD from entity (`LC-47`) | **No** (gap) | **No** (gap) | **No** (gap) |
-| **Execution** | Capture preview & reference screenshots (CDP) | Yes | Partial (when wired) | **No** (no browser wired) |
-| **Execution** | Run action & inspect trace (`LC-41`) | Yes (client debugger) | **No** (gap) | **No** (gap) |
-| **Execution** | Breakpoints, step-over/into, paused vars (`LC-42`–`LC-44`) | **No** (gap) | **No** (gap) | **No** (gap) |
-| **Verification** | Model validation (`project_validate` / TrueChange) | Yes | Yes | Yes |
-| **Verification** | Code generation (`backend` / `frontend` / `fullstack`) | Yes | Yes | Yes |
-| **Verification** | Sandbox build, lint, tests, coverage, browser checks | Yes (1-Click Publish) | Yes (when sandbox configured) | **No** (`codegen_only`, checks=`unavailable`) |
+| ID | Capability | Studio UI | HTTP MCP | stdio MCP | Evidence or remaining gap |
+| --- | --- | --- | --- | --- | --- |
+| LC-01 | Entity and table creation | Yes | Yes | Unverified | Studio Data controls and the HTTP inventory fixture create `Item` and `StockMovement`; stdio creation was not repeated. |
+| LC-02 | Attributes and data types | Yes | Yes | Unverified | Studio and HTTP fixture cover text, decimal, integer, identifier, required, and entity-reference fields. |
+| LC-03 | Static entities and sample records | Partial | Yes | Unverified | Studio manually added one live row per table, but static-entity sample records are not confirmed; HTTP `sampleRecords` are exercised. |
+| LC-04 | Entity diagrams | Unverified | Yes | Yes | `LC-04_EntityDiagramRoundTrip` exercises create/partial-update via HTTP and stdio. |
+| LC-05 | Structures and DTOs | Unverified | Partial | Partial | `data_upsert_structure` is exercised in MCP tests and HTTP fixture setup; no stdio round trip. |
+| LC-06 | Client, server, and session variables | Unverified | Partial | Partial | Tool and draft diagnostics have SDK tests; no independent transport round trip. |
+| LC-07 | Visual Aggregate | Unverified | Partial | Partial | Flow catalog publishes Aggregate properties; guided configuration and result inspection remain untested. |
+| LC-08 | Join, filter, sort, and metrics | Unverified | Partial | Partial | The node accepts generic properties; guided controls and computed results are not verified. |
+| LC-09 | SQL editor | Unverified | Yes | Yes | `LC-09_SqlQueryRoundTrip` exercises saved query edits over both transports. |
+| LC-10 | Browse and edit live rows | Yes | No | No | Visual Data tab created one row per table; model/sample records are distinct from live rows and no MCP live-row tool exists. |
+| LC-11 | Flow canvas | Unverified | Yes | Yes | Inventory fixture creates a server action; cross-process graph edits run in `LC-B09_B10`. |
+| LC-12 | Connect and disconnect | Unverified | Yes | Yes | `LC-B09_B10_IncrementalFlowMutations` exercises edge disconnect/connect. |
+| LC-13 | If, Switch, and For Each | Unverified | Partial | Partial | E2E covers an `if` branch; switch/foreach behavior is not exercised. |
+| LC-14 | Assign | Unverified | Partial | Partial | Node type is catalogued; no transport round trip asserts assignment evaluation. |
+| LC-15 | Server Action | Unverified | Yes | Partial | HTTP fixture creates `SaveItem`; stdio edits its graph but does not author it. |
+| LC-16 | Client Action | Unverified | Yes | Partial | HTTP fixture creates screen actions; stdio action authoring is not separately exercised. |
+| LC-17 | Inputs, outputs, and locals | Unverified | Partial | Partial | MCP SDK regression checks omission preservation and explicit clearing; real-transport semantic round trip remains open. |
+| LC-18 | Exceptions | Unverified | Yes | Partial | HTTP fixture contains `raiseException`; stdio does not create that branch. |
+| LC-19 | Role check | Unverified | Partial | Partial | Node is in the catalog; no real-transport configured role-check flow is tested. |
+| LC-20 | Timers | Unverified | Partial | Partial | Timer mutation has MCP SDK coverage; separate transport verification is open. |
+| LC-21 | Workflow and human approval | Unverified | Partial | Partial | Workflow/approval nodes are catalogued; execution and approval lifecycle are not verified. |
+| LC-22 | Consume external API | Unverified | Partial | Partial | External-service upserts are tested through MCP ClientSession; the external call itself is not run. |
+| LC-23 | Expose REST API | Unverified | Partial | Partial | Exposed-service mutation is covered in MCP SDK tests; no transport-backed request execution is shown. |
+| LC-24 | JSON serialization and parsing | Unverified | Partial | Partial | Nodes are catalogued; no real-transport serialization flow is executed. |
+| LC-25 | Screens and routes | Unverified | Yes | Yes | `LC-B01_PartialScreenRename` checks route/access preservation across both MCP transports. |
+| LC-26 | Reusable blocks | Unverified | Yes | Yes | `LC-B02_BlockRenameAndSingleHandlerClear` checks two mounts and one explicit handler clear. |
+| LC-27 | Widget insertion and movement | Unverified | Yes | Yes | Real HTTP insert and stdio update operations run in the inventory E2E. |
+| LC-28 | Style inspector | Unverified | Partial | Partial | Structured style patch/clear has SDK regression coverage; no transport-backed inspector workflow. |
+| LC-29 | Responsive layouts | Unverified | Yes | Yes | `LC-29_ResponsiveViewportSchemaDiscovery` checks the discoverable schema on both transports. |
+| LC-30 | Data binding | Unverified | Partial | Partial | Generic expression/property bindings exist; guided binding discovery is incomplete. |
+| LC-31 | Button to Client Action | Unverified | Yes | Partial | HTTP fixture binds Save to a client action; no equivalent stdio authoring assertion. |
+| LC-32 | Screen lifecycle | Unverified | Yes | Partial | HTTP fixture saves lifecycle handlers; stdio does not exercise lifecycle edits. |
+| LC-33 | Block events and parameters | Unverified | Partial | Partial | Block contract is covered for preservation/clear; cross-transport authoring of event payloads is not. |
+| LC-34 | Forms, lists, and conditional rendering | Unverified | Yes | Partial | HTTP inventory fixture creates form/list widgets; stdio path does not create them. |
+| LC-35 | Reusable UI component definitions | Unverified | Yes | Yes | `LC-35_UIComponentRoundTrip` covers mutation and invalid input over both transports. |
+| LC-36 | Theme and design tokens | Unverified | Partial | Partial | Design-token mutation is registered; no transport-backed parity assertion is listed here. |
+| LC-37 | Screen templates | Unverified | Partial | Partial | Pattern insertion exists; template-to-reopened-screen parity is not exercised over both transports. |
+| LC-38 | Expression editor | Unverified | Yes | Yes | `LC-38_ExpressionCatalogDiscovery` checks function/operator discovery on both transports. |
+| LC-39 | Diagnostics | Unverified | Yes | Yes | `LC-B06_ValidationRejectionAndDraftBlock` checks invalid edits, draft warnings, and publish blocking. |
+| LC-40 | Dependency graph | Unverified | Partial | Partial | `project_dependency_graph` is registered; no cross-transport graph assertion is included. |
+| LC-41 | Run action and inspect trace | Unverified | No | No | Studio execution trace exists in the client debugger; MCP has no flow runner or trace tool. |
+| LC-42 | Pause and resume at breakpoints | No | No | No | No suspended flow execution or breakpoint control is implemented. |
+| LC-43 | Step into, over, and out | No | No | No | No execution stepping controls are implemented. |
+| LC-44 | Inspect paused variables | No | No | No | No suspended execution context is available. |
+| LC-45 | Author automated test suites | Unverified | Yes | Unverified | Publish E2E authors test suites via HTTP; stdio authoring and Studio review are not covered. |
+| LC-46 | Publish verification | Partial | Partial | Partial | HTTP transport is exercised with a stubbed sandbox result; no real fullstack browser proof. stdio is strictly `codegen_only`. |
+| LC-47 | Generate CRUD screens from an entity | No | No | No | No entity-to-list/form/action generator exists; manual wiring does not satisfy this capability. |
 
-### Intentional & Remaining Gaps
+### Engineering findings LC-B01–LC-B12
 
-| ID | Gap | Rationale |
+| ID | Result and repeatable evidence | Remaining limitation |
 | --- | --- | --- |
-| `LC-10` | Browse/edit live DB rows via MCP | Restricted to the sandbox-mediated Studio Data tab to prevent raw database mutations without interactive human confirmation. |
-| `LC-41` | Run action & inspect trace via MCP | Execution trace currently runs in the client-side Studio Debugger only; there is no backend flow runner. |
-| `LC-42`–`LC-44` | Interactive breakpoints, stepping, paused variables | Not yet implemented in either Studio or MCP. |
-| `LC-47` | Automatic entity-to-CRUD scaffolding | Not yet implemented in either Studio or MCP; only UI pattern/widget action scaffolding exists today. |
+| LC-B01 | Partial screen rename preservation: `TestStudioMCPInventoryParityE2E/LC-B01_PartialScreenRename`. | UI stale-tab reconciliation remains a separate visual check. |
+| LC-B02 | Block rename, two mounts, explicit single handler clear: `.../LC-B02_BlockRenameAndSingleHandlerClear`. | Interactive exercise of both mounts is not run in browser. |
+| LC-B03 | If-Match stale save returns 409 and leaves the winner persisted: `.../LC-B03_StaleHTTPPutConflict`. | Preserving dirty browser edits through a visible conflict banner still needs Studio UI evidence. |
+| LC-B04 | Two writers at revision N yield one commit and one expected/current-version conflict; saved layout is compared before/after: `.../LC-B04_ConcurrentCrossProcessRace`. | No known gap in the tested shared FileProjectStore path. |
+| LC-B05 | Codegen-only, failed build, missing checks, TypeScript-only build rejection, and complete sandbox-stub response have tests in `publish_tool_test.go` and `studio_mcp_publish_e2e_test.go`. | The callback is stubbed; a real fullstack browser run remains unverified. |
+| LC-B06 | Validation diagnostics propagate through UI/data/logic wrappers; HTTP/stdio parity and incomplete drafts block publish: `TestMCPUIMutationOutputsExposeDraftDiagnostics`, `TestMCPDataAndLogicMutationOutputsExposeDraftDiagnostics`, `LC-B06_ValidationRejectionAndDraftBlock`. | Full visual review of draft warning presentation is not included. |
+| LC-B07 | Go catalog IDs/layers/ports are checked against the shared TS registry manifest; `LC-B07_B08_CatalogDiscovery` discovers Aggregate schema. | Guided Aggregate configuration and execution are not yet end-to-end. |
+| LC-B08 | Primitive IDs and curated component aliases are checked against TS registries; widget discovery runs via stdio E2E. | Pattern coverage and invalid nesting across UI/HTTP/stdio are not all demonstrated. |
+| LC-B09 | Insert, patch, move, connect, disconnect, and remove/reconnect operations preserve untouched graph nodes: `LC-B09_B10_IncrementalFlowMutations`. | None in the tested graph path. |
+| LC-B10 | Invalid outgoing port is rejected without version bump; targeted graph diagnostic pointer is covered by `TestMCPFlowGraphErrorsKeepTargetedPointer`. | Additional negative cases are covered by package tests, not all duplicated on both transports. |
+| LC-B11 | Connected SSE events include project ID/version; a connected stdio write is delivered, then an offline stdio write is caught up after reconnect in `LC-B11_CrossProcessSSELiveSync`. | The E2E drives watcher polls deterministically; frontend adapter parses the connected payload in Vitest. |
+| LC-B12 | Shared fixture parity is checked against live Go catalogs and TypeScript exports. Repeat with Go `TestGoCatalogMatchesSharedTypeScriptRegistryManifest` / `TestGoCatalogParityCheckDetectsMissingManifestEntry` and Vitest `catalog-registry-parity.test.ts`. | The fixture is a curated contract; changes require updating it with both catalog owners. |
+
+Repeatable checks (from the repository root):
+
+```sh
+cd backend && go test -count=1 -run='TestStudioMCPInventoryParityE2E|TestStudioMCPCatalogAndValidationParityE2E|TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E' ./test
+cd backend && go test -count=1 ./internal/mcpserver
+npm test --prefix apps -- --run test/domain/catalog-registry-parity.test.ts
+```
+
+The HTTP/stdio integration tests launch a real HTTP MCP server and a separate `mawam mcp` child against the same temporary FileProjectStore. The publish E2E uses a thread-safe sandbox stub for callback results, so its complete-success assertion verifies the HTTP tool’s conversion/readiness logic, not an actual build or browser. Fullstack browser verification and most Studio interface workflows remain unverified until exercised against the real sandbox and browser.
 
 ## 6. Model Consistency & Safety Guarantees
 

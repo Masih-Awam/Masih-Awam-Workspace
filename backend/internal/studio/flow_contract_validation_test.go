@@ -183,3 +183,79 @@ func TestFlowPortsOfMatchesCanonicalCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateFlowGraphDynamicPortsAndDuplicateEdgeIDs(t *testing.T) {
+	tests := []struct {
+		name    string
+		kind    string
+		nodes   []FlowNodeInput
+		edges   []FlowEdgeInput
+		wantErr string
+	}{
+		{
+			name: "switch case port comes from properties",
+			kind: "serverAction",
+			nodes: []FlowNodeInput{
+				{ID: "start", Type: "start"},
+				{ID: "switch", Type: "switch", Props: map[string]string{"cases": `[{"id":"case-a","condition":"A"}]`}},
+				{ID: "end", Type: "end"},
+			},
+			edges: []FlowEdgeInput{{From: "start", To: "switch"}, {From: "switch", Port: "case:case-a", To: "end"}},
+		},
+		{
+			name: "unknown switch case port rejected",
+			kind: "serverAction",
+			nodes: []FlowNodeInput{
+				{ID: "switch", Type: "switch", Props: map[string]string{"cases": `[{"id":"case-a","condition":"A"}]`}},
+				{ID: "end", Type: "end"},
+			},
+			edges:   []FlowEdgeInput{{ID: "e1", From: "switch", Port: "case:missing", To: "end"}},
+			wantErr: "invalid_edge_port at /edges/0/port",
+		},
+		{
+			name: "event wait exposes received and timeout",
+			kind: "workflow",
+			nodes: []FlowNodeInput{
+				{ID: "wait", Type: "wait", Props: map[string]string{"mode": "event"}},
+				{ID: "end-a", Type: "end"},
+				{ID: "end-b", Type: "end"},
+			},
+			edges: []FlowEdgeInput{{From: "wait", Port: "received", To: "end-a"}, {From: "wait", Port: "timeout", To: "end-b"}},
+		},
+		{
+			name: "timed approval exposes timeout",
+			kind: "workflow",
+			nodes: []FlowNodeInput{
+				{ID: "approval", Type: "humanApproval", Props: map[string]string{"useTimeout": "true"}},
+				{ID: "end", Type: "end"},
+			},
+			edges: []FlowEdgeInput{{From: "approval", Port: "timeout", To: "end"}},
+		},
+		{
+			name: "duplicate edge IDs rejected",
+			kind: "serverAction",
+			nodes: []FlowNodeInput{
+				{ID: "if", Type: "if"},
+				{ID: "end-a", Type: "end"},
+				{ID: "end-b", Type: "end"},
+			},
+			edges:   []FlowEdgeInput{{ID: "dup", From: "if", Port: "true", To: "end-a"}, {ID: "dup", From: "if", Port: "false", To: "end-b"}},
+			wantErr: "duplicate_flow_edge_id at /edges/1/id",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateFlowGraph(tc.kind, tc.nodes, tc.edges)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("expected valid flow, got %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}

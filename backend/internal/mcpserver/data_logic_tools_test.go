@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -368,6 +369,251 @@ func TestMCPUpsertEntityDiagramAndSqlQuery(t *testing.T) {
 	}
 }
 
+func TestMCPDataAndLogicMutationOutputsExposeDraftDiagnostics(t *testing.T) {
+	store := newMemStore()
+	session := connectTestSession(t, Dependencies{Projects: store, Events: studio.NewEventBus(), Version: "test"})
+	project, isErr := callJSONTool[createProjectOutput](t, session, "project_create", map[string]any{
+		"id": "draft-mutations", "name": "Draft Mutations", "kind": "frontend", "stackId": "react", "frameworkId": "react",
+	})
+	if isErr {
+		t.Fatal("project_create failed")
+	}
+
+	variable, isErr := callJSONTool[uiMutationOutput](t, session, "data_upsert_variable", map[string]any{
+		"projectId": project.Project.ID,
+		"id":        "var-modal-open",
+		"kind":      "clientVariable",
+		"name":      "CatalogModalOpen",
+		"dataType":  "boolean",
+	})
+	if isErr {
+		t.Fatal("data_upsert_variable draft save failed")
+	}
+	assertDraftMutationSummary(t, variable.DiagnosticCount, variable.WarningCount, variable.Diagnostics)
+	if !diagnosticHasCode(variable.Diagnostics, "transient_state_in_client_variable") {
+		t.Fatalf("data mutation omitted expected draft warning: %+v", variable.Diagnostics)
+	}
+
+	flow, isErr := callJSONTool[uiMutationOutput](t, session, "logic_upsert_flow", map[string]any{
+		"projectId": project.Project.ID,
+		"id":        "act-overlap",
+		"kind":      "clientAction",
+		"name":      "Overlap",
+		"nodes": []any{
+			map[string]any{"id": "n-start", "type": "start", "name": "Start", "x": 100, "y": 100},
+			map[string]any{"id": "n-end", "type": "end", "name": "End", "x": 100, "y": 100},
+		},
+		"edges": []any{map[string]any{"id": "e-start-end", "from": "n-start", "port": "out", "to": "n-end"}},
+	})
+	if isErr {
+		t.Fatal("logic_upsert_flow draft save failed")
+	}
+	assertDraftMutationSummary(t, flow.DiagnosticCount, flow.WarningCount, flow.Diagnostics)
+	if !diagnosticHasCode(flow.Diagnostics, "flow_node_overlap") {
+		t.Fatalf("logic mutation omitted expected flow warning: %+v", flow.Diagnostics)
+	}
+}
+
+func TestMCPFlowAndExternalServiceUpsertsPreserveOmittedFields(t *testing.T) {
+	store := newMemStore()
+	session := connectTestSession(t, Dependencies{Projects: store, Events: studio.NewEventBus(), Version: "test"})
+	project, isErr := callJSONTool[createProjectOutput](t, session, "project_create", map[string]any{
+		"id": "upsert-preserve", "name": "Upsert Preserve", "kind": "frontend", "stackId": "react", "frameworkId": "react",
+	})
+	if isErr {
+		t.Fatal("project_create failed")
+	}
+	projectID := project.Project.ID
+	call := func(name string, args map[string]any) {
+		t.Helper()
+		res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("%s failed: %s (err=%v)", name, toolText(t, res), err)
+		}
+	}
+	call("data_upsert_structure", map[string]any{
+		"projectId": projectID, "id": "st-flow-param", "name": "FlowParam", "layer": "data", "attributes": []any{},
+	})
+	get := func(id string) map[string]any {
+		t.Helper()
+		el, isErr := callJSONTool[map[string]any](t, session, "project_get_element", map[string]any{"projectId": projectID, "elementId": id})
+		if isErr {
+			t.Fatalf("project_get_element(%s) failed", id)
+		}
+		return el
+	}
+
+	call("logic_upsert_flow", map[string]any{
+		"projectId": projectID, "id": "flow-preserve", "kind": "clientAction", "name": "Initial Flow",
+		"inputs":  []any{map[string]any{"id": "arg-old", "name": "oldInput", "dataType": "structure", "refStructureId": "st-flow-param"}},
+		"outputs": []any{map[string]any{"id": "out-kept", "name": "result", "dataType": "structure", "refStructureId": "st-flow-param"}},
+		"locals":  []any{map[string]any{"id": "local-kept", "name": "scratch", "dataType": "structure", "refStructureId": "st-flow-param"}},
+		"nodes": []any{
+			map[string]any{"id": "start", "type": "start", "name": "Start", "x": 100, "y": 100},
+			map[string]any{"id": "end", "type": "end", "name": "End", "x": 260, "y": 100},
+		},
+		"edges": []any{map[string]any{"id": "start-end", "from": "start", "port": "out", "to": "end"}},
+	})
+	initialFlow := get("flow-preserve")
+
+	// Metadata-only update: nodes/edges are omitted, so their existing graph must survive the SDK decode and mutation.
+	call("logic_upsert_flow", map[string]any{
+		"projectId": projectID, "id": "flow-preserve", "kind": "clientAction", "name": "Renamed Flow",
+		"inputs": []any{map[string]any{"id": "arg-new", "name": "newInput", "dataType": "structure", "refStructureId": "st-flow-param"}},
+	})
+	flow := get("flow-preserve")
+	assertJSONFieldEqual(t, "flow nodes after metadata-only patch", flow["nodes"], initialFlow["nodes"])
+	assertJSONFieldEqual(t, "flow edges after metadata-only patch", flow["edges"], initialFlow["edges"])
+	assertJSONFieldEqual(t, "flow outputs after metadata-only patch", flow["outputs"], initialFlow["outputs"])
+	assertJSONFieldEqual(t, "flow locals after metadata-only patch", flow["locals"], initialFlow["locals"])
+	if flow["name"] != "Renamed Flow" || !hasJSONElementID(flow["inputs"], "arg-new") {
+		t.Fatalf("metadata-only flow update was not applied: %+v", flow)
+	}
+	metadataFlow := flow
+
+	// Graph-only update: omitted metadata is preserved while the supplied graph replaces the old graph.
+	call("logic_upsert_flow", map[string]any{
+		"projectId": projectID, "id": "flow-preserve", "kind": "clientAction",
+		"nodes": []any{
+			map[string]any{"id": "start", "type": "start", "name": "New Start", "x": 100, "y": 100},
+			map[string]any{"id": "end", "type": "end", "name": "New End", "x": 260, "y": 100},
+		},
+		"edges": []any{map[string]any{"id": "end-start", "from": "start", "port": "out", "to": "end"}},
+	})
+	flow = get("flow-preserve")
+	if flow["name"] != "Renamed Flow" {
+		t.Fatalf("graph-only flow update erased metadata: %+v", flow)
+	}
+	assertJSONFieldEqual(t, "flow inputs after graph-only patch", flow["inputs"], metadataFlow["inputs"])
+	assertJSONFieldEqual(t, "flow outputs after graph-only patch", flow["outputs"], initialFlow["outputs"])
+	assertJSONFieldEqual(t, "flow locals after graph-only patch", flow["locals"], initialFlow["locals"])
+	if !hasJSONElementID(flow["edges"], "end-start") {
+		t.Fatalf("graph-only flow update did not replace edges: %+v", flow["edges"])
+	}
+	// An explicit empty list clears the corresponding field; omission above preserved it.
+	call("logic_upsert_flow", map[string]any{"projectId": projectID, "id": "flow-preserve", "kind": "clientAction", "inputs": []any{}})
+	flow = get("flow-preserve")
+	if values, ok := flow["inputs"].([]any); !ok || len(values) != 0 {
+		t.Fatalf("explicit empty flow inputs did not clear the field: %#v", flow["inputs"])
+	}
+
+	call("api_upsert_external_service", map[string]any{
+		"projectId": projectID, "id": "service-preserve", "name": "Inventory API", "protocol": "rest", "address": "https://inventory.example.test",
+		"tls": map[string]any{"verify": true}, "auth": map[string]any{"type": "bearer", "token": "placeholder"},
+		"headers":    []any{map[string]any{"name": "X-Tenant", "value": "inventory"}},
+		"cookies":    []any{map[string]any{"name": "session", "value": "sample"}},
+		"operations": []any{map[string]any{"id": "op-list", "name": "List", "method": "GET", "path": "/items", "params": []any{}}},
+	})
+	initialService := get("service-preserve")
+	call("api_upsert_external_service", map[string]any{
+		"projectId": projectID, "id": "service-preserve", "name": "Renamed Inventory API", "tls": map[string]any{"verify": false},
+	})
+	service := get("service-preserve")
+	for _, field := range []string{"protocol", "address", "auth", "headers", "cookies", "operations"} {
+		assertJSONFieldEqual(t, "service "+field+" after metadata-only patch", service[field], initialService[field])
+	}
+	if service["name"] != "Renamed Inventory API" || jsonFieldBool(service["tls"], "verify") {
+		t.Fatalf("external-service metadata update did not apply: %+v", service)
+	}
+	metadataService := service
+
+	// Operations-only update is the service equivalent of a graph-only flow update.
+	call("api_upsert_external_service", map[string]any{
+		"projectId": projectID, "id": "service-preserve",
+		"operations": []any{map[string]any{"id": "op-count", "name": "Count", "method": "GET", "path": "/count", "params": []any{}}},
+	})
+	service = get("service-preserve")
+	for _, field := range []string{"name", "protocol", "address", "tls", "auth", "headers", "cookies"} {
+		assertJSONFieldEqual(t, "service "+field+" after operations-only patch", service[field], metadataService[field])
+	}
+	if !hasJSONElementID(service["operations"], "op-count") {
+		t.Fatalf("operations-only service update did not replace operations: %+v", service["operations"])
+	}
+	call("api_upsert_external_service", map[string]any{
+		"projectId": projectID, "id": "service-preserve", "operations": []any{}, "headers": []any{}, "cookies": []any{},
+	})
+	service = get("service-preserve")
+	for _, field := range []string{"operations", "headers", "cookies"} {
+		if values, ok := service[field].([]any); !ok || len(values) != 0 {
+			t.Fatalf("explicit empty %s did not clear the field: %#v", field, service[field])
+		}
+	}
+
+	assertMCPInputFieldsOptional(t, session, "logic_upsert_flow", "name", "inputs", "outputs", "locals", "nodes", "edges")
+	assertMCPInputFieldsOptional(t, session, "api_upsert_external_service", "name", "address", "tls", "auth", "headers", "cookies", "operations")
+}
+
+func assertJSONFieldEqual(t *testing.T, label string, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s changed: got %#v, want %#v", label, got, want)
+	}
+}
+
+func hasJSONElementID(value any, id string) bool {
+	items, ok := value.([]any)
+	if !ok {
+		return false
+	}
+	for _, raw := range items {
+		item, ok := raw.(map[string]any)
+		if ok && item["id"] == id {
+			return true
+		}
+	}
+	return false
+}
+
+func jsonFieldBool(value any, key string) bool {
+	obj, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	got, _ := obj[key].(bool)
+	return got
+}
+
+func assertMCPInputFieldsOptional(t *testing.T, session *mcp.ClientSession, name string, fields ...string) {
+	t.Helper()
+	res, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools failed: %v", err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name != name {
+			continue
+		}
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatalf("marshal %s schema: %v", name, err)
+		}
+		var schema struct {
+			Required []string `json:"required"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatalf("decode %s schema: %v", name, err)
+		}
+		for _, field := range fields {
+			for _, required := range schema.Required {
+				if required == field {
+					t.Errorf("%s schema still requires %q, preventing preserve-on-omission updates", name, field)
+				}
+			}
+		}
+		return
+	}
+	t.Fatalf("tool %q missing from ListTools", name)
+}
+
+func diagnosticHasCode(diags []studio.Diagnostic, code string) bool {
+	for _, diag := range diags {
+		if diag.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
 func TestExpressionCatalogResource(t *testing.T) {
 	ctx := context.Background()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0.0.1"}, nil)
@@ -382,7 +628,11 @@ func TestExpressionCatalogResource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("client connect failed: %v", err)
 	}
-	defer session.Close()
+	defer func() {
+		if err := session.Close(); err != nil {
+			t.Errorf("close MCP session: %v", err)
+		}
+	}()
 
 	res, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "workspace://catalogs/expressions"})
 	if err != nil {

@@ -302,29 +302,43 @@ func TestProjectWatcherExternalUpdateAndDelete(t *testing.T) {
 	}
 
 	bus := studio.NewEventBus()
+	bus.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: "watch-proj", Version: 1, Source: "http"})
 	ch, unsub := bus.Subscribe("watch-proj")
 	defer unsub()
 
 	watcher := NewProjectWatcher(dir, bus, 20*time.Millisecond)
-	// First poll seeds lastSeen=1 and must NOT emit an event.
+	otherFS, err := NewFileProjectStore(dir)
+	if err != nil {
+		t.Fatalf("second NewFileProjectStore: %v", err)
+	}
+
+	// An external save between subscription and the first poll must be surfaced.
+	p2 := *p
+	p2.Name = "External Before First Poll"
+	if _, ver2, err := otherFS.SaveProjectWithRevision(ctx, p2, nil); err != nil || ver2 != 2 {
+		t.Fatalf("external save v2: ver=%d err=%v", ver2, err)
+	}
 	watcher.PollOnce()
 	select {
 	case evt := <-ch:
-		t.Fatalf("did not expect initial event, got %+v", evt)
-	default:
+		if evt.Type != "project.updated" || evt.Source != "external" || evt.Version != 2 {
+			t.Fatalf("unexpected first-poll catch-up event: %+v", evt)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for first-poll catch-up event")
 	}
 
-	// Simulate an in-process write already published on bus (v2): watcher must NOT double-emit.
-	p2 := *p
-	p2.Name = "In-Process v2"
-	_, ver2, err := fs.SaveProjectWithRevision(ctx, p2, nil)
-	if err != nil || ver2 != 2 {
-		t.Fatalf("SaveProjectWithRevision v2: ver=%d err=%v", ver2, err)
+	// Simulate an in-process write already published on bus (v3): watcher must NOT double-emit.
+	p3 := p2
+	p3.Name = "In-Process v3"
+	_, ver3, err := fs.SaveProjectWithRevision(ctx, p3, nil)
+	if err != nil || ver3 != 3 {
+		t.Fatalf("SaveProjectWithRevision v3: ver=%d err=%v", ver3, err)
 	}
-	bus.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: "watch-proj", Version: 2, Source: "http"})
+	bus.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: "watch-proj", Version: 3, Source: "http"})
 	select {
 	case evt := <-ch:
-		if evt.Source != "http" || evt.Version != 2 {
+		if evt.Source != "http" || evt.Version != 3 {
 			t.Fatalf("unexpected in-process event: %+v", evt)
 		}
 	case <-time.After(time.Second):
@@ -337,32 +351,28 @@ func TestProjectWatcherExternalUpdateAndDelete(t *testing.T) {
 	default:
 	}
 
-	// Start watcher loop and simulate an external write (v3) via a second store instance.
+	// Start watcher loop and simulate an external write (v4) via a second store instance.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		watcher.Start(ctx)
 	}()
 
-	otherFS, err := NewFileProjectStore(dir)
-	if err != nil {
-		t.Fatalf("second NewFileProjectStore: %v", err)
-	}
-	p3 := p2
-	p3.Name = "External v3"
-	if _, ver3, err := otherFS.SaveProjectWithRevision(ctx, p3, nil); err != nil || ver3 != 3 {
-		t.Fatalf("external save v3: ver=%d err=%v", ver3, err)
+	p4 := p3
+	p4.Name = "External v4"
+	if _, ver4, err := otherFS.SaveProjectWithRevision(ctx, p4, nil); err != nil || ver4 != 4 {
+		t.Fatalf("external save v4: ver=%d err=%v", ver4, err)
 	}
 	select {
 	case evt := <-ch:
-		if evt.Type != "project.updated" || evt.Version != 3 || evt.ProjectID != "watch-proj" {
+		if evt.Type != "project.updated" || evt.Version != 4 || evt.ProjectID != "watch-proj" {
 			t.Fatalf("unexpected external update event: %+v", evt)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for external project.updated event")
 	}
 
-	// Delete .revision.json and bump model.yaml directly to verify model.yaml fallback -> v4.
+	// Delete .revision.json and bump model.yaml directly to verify model.yaml fallback -> v5.
 	projDir := filepath.Join(dir, "watch-proj")
 	_ = os.Remove(filepath.Join(projDir, revisionFileName))
 	modelPath := filepath.Join(projDir, modelFileName)
@@ -370,17 +380,17 @@ func TestProjectWatcherExternalUpdateAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read model.yaml: %v", err)
 	}
-	bumped := strings.Replace(string(rawModel), "version: 3", "version: 4", 1)
+	bumped := strings.Replace(string(rawModel), "version: 4", "version: 5", 1)
 	if err := writeAtomic(modelPath, []byte(bumped)); err != nil {
 		t.Fatalf("write bumped model.yaml: %v", err)
 	}
 	select {
 	case evt := <-ch:
-		if evt.Type != "project.updated" || evt.Version != 4 {
-			t.Fatalf("expected fallback project.updated v4, got %+v", evt)
+		if evt.Type != "project.updated" || evt.Version != 5 {
+			t.Fatalf("expected fallback project.updated v5, got %+v", evt)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for fallback project.updated v4 event")
+		t.Fatal("timed out waiting for fallback project.updated v5 event")
 	}
 
 	// External delete -> project.deleted.

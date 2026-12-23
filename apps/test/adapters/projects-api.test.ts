@@ -157,12 +157,14 @@ describe("projects API adapter", () => {
 
     expect(capturedUrl).toBe("/api/v1/projects/proj%201/events");
     listeners.get("project.updated")?.({ data: JSON.stringify({ version: 7 }) } as MessageEvent<string>);
+    listeners.get("connected")?.({ data: JSON.stringify({ version: 8 }) } as MessageEvent<string>);
     listeners.get("project.updated")?.({ data: "not-json" } as MessageEvent<string>);
     listeners.get("project.deleted")?.(new Event("project.deleted"));
     listeners.get("error")?.(new Event("error"));
 
-    expect(onUpdated).toHaveBeenCalledTimes(1);
-    expect(onUpdated).toHaveBeenCalledWith(7);
+    expect(onUpdated).toHaveBeenCalledTimes(2);
+    expect(onUpdated).toHaveBeenNthCalledWith(1, 7);
+    expect(onUpdated).toHaveBeenNthCalledWith(2, 8);
     expect(onDeleted).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalledTimes(1);
 
@@ -218,5 +220,24 @@ describe("projects API adapter", () => {
     expect((await saveProjectRequest(sample)).ok).toBe(false);
     expect((await saveProjectRequest(sample)).ok).toBe(false);
     expect((await deleteProjectRequest("proj-1")).ok).toBe(false);
+  });
+
+  it("surfaces safe field details for project validation errors", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+      code: "validation_error",
+      errors: [
+        { pointer: "/elements/0/name", detail: "Name conflicts with an existing element.", code: "duplicate_name" },
+        { pointer: "/elements/1/edges/0/port", detail: "Unknown source port.", code: "invalid_edge_port" },
+      ],
+    }), { status: 422 })));
+
+    const result = await saveProjectRequest(sample, 3);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.status).toBe(422);
+    expect(result.code).toBe("validation_error");
+    expect(result.message).toContain("/elements/0/name — Name conflicts with an existing element.");
+    expect(result.message).toContain("/elements/1/edges/0/port — Unknown source port.");
+    expect(result.message).not.toContain("Cannot reach the backend");
   });
 });

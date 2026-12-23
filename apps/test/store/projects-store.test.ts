@@ -33,6 +33,14 @@ const sample: Project = {
   elements: [],
 };
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   useProjectsStore.getState().reset();
@@ -86,6 +94,24 @@ describe("projects store", () => {
     expect(ok.ok).toBe(true);
     expect(useProjectsStore.getState().pending[created.project.id]).toBeUndefined();
     expect(useProjectsStore.getState().saveError[created.project.id]).toBeUndefined();
+  });
+
+  it("keeps an edit made while Save is in flight and rebases the pending snapshot", async () => {
+    const v1: Project = { ...sample, version: 1 };
+    const request = deferred<ProjectResult>();
+    useProjectsStore.setState({ projects: [v1], status: "ready" });
+    useProjectsStore.getState().renameProject(v1.id, "First edit");
+    saveProjectRequest.mockReturnValueOnce(request.promise);
+
+    const saving = useProjectsStore.getState().saveProject(v1.id);
+    useProjectsStore.getState().renameProject(v1.id, "Edit made during save");
+    request.resolve({ ok: true, project: { ...v1, name: "First edit", version: 2 } });
+    await saving;
+
+    const state = useProjectsStore.getState();
+    expect(state.projects[0]).toMatchObject({ name: "Edit made during save", version: 2 });
+    expect(state.pending[v1.id]).toMatchObject({ name: "First edit", version: 2 });
+    expect(state.saving).toEqual([]);
   });
 
   it("cancels edits back to saved snapshot", () => {
@@ -201,6 +227,52 @@ describe("projects store", () => {
     expect(useProjectsStore.getState().projects[0].version).toBe(6);
   });
 
+  it("uses edits made during overwrite's GET and preserves edits made during its PUT", async () => {
+    const v1: Project = { ...sample, version: 2 };
+    const latestRequest = deferred<ProjectResult>();
+    const saveRequest = deferred<ProjectResult>();
+    useProjectsStore.setState({ projects: [v1], status: "ready" });
+    useProjectsStore.getState().renameProject(v1.id, "Before overwrite");
+    fetchProject.mockReturnValueOnce(latestRequest.promise);
+    saveProjectRequest.mockReturnValueOnce(saveRequest.promise);
+
+    const forcing = useProjectsStore.getState().forceSaveProject(v1.id);
+    useProjectsStore.getState().renameProject(v1.id, "Changed during latest GET");
+    latestRequest.resolve({ ok: true, project: { ...v1, version: 5, name: "Remote v5" } });
+    await Promise.resolve();
+    expect(saveProjectRequest).toHaveBeenCalledWith(expect.objectContaining({ name: "Changed during latest GET" }), 5);
+    useProjectsStore.getState().renameProject(v1.id, "Changed during overwrite PUT");
+    saveRequest.resolve({ ok: true, project: { ...v1, version: 6, name: "Changed during latest GET" } });
+    await forcing;
+
+    expect(useProjectsStore.getState().projects[0]).toMatchObject({ name: "Changed during overwrite PUT", version: 6 });
+    expect(useProjectsStore.getState().pending[v1.id]).toMatchObject({ name: "Changed during latest GET", version: 6 });
+  });
+
+  it("merges an immediate rename with concurrent edits and does not erase a newer rename", async () => {
+    const v1: Project = { ...sample, version: 1 };
+    const firstRequest = deferred<ProjectResult>();
+    useProjectsStore.setState({ projects: [v1], status: "ready" });
+    saveProjectRequest.mockReturnValueOnce(firstRequest.promise);
+
+    const renaming = useProjectsStore.getState().renameProjectImmediately(v1.id, "Saved name");
+    useProjectsStore.getState().editProject(v1.id, (project) => ({ ...project, description: "Concurrent note" }));
+    firstRequest.resolve({ ok: true, project: { ...v1, name: "Saved name", version: 2 } });
+    await renaming;
+
+    expect(useProjectsStore.getState().projects[0]).toMatchObject({ name: "Saved name", description: "Concurrent note", version: 2 });
+    expect(useProjectsStore.getState().pending[v1.id]).toMatchObject({ name: "Saved name", version: 2 });
+
+    const secondRequest = deferred<ProjectResult>();
+    saveProjectRequest.mockReturnValueOnce(secondRequest.promise);
+    const renamingAgain = useProjectsStore.getState().renameProjectImmediately(v1.id, "First rename");
+    useProjectsStore.getState().renameProject(v1.id, "User's newer rename");
+    secondRequest.resolve({ ok: true, project: { ...v1, name: "First rename", version: 3 } });
+    await renamingAgain;
+    expect(useProjectsStore.getState().projects[0]).toMatchObject({ name: "User's newer rename", version: 3 });
+    expect(useProjectsStore.getState().pending[v1.id]).toMatchObject({ name: "First rename", version: 3 });
+  });
+
   it("refreshes a clean project on remote update without clearing other projects pending state", async () => {
     const p1: Project = { ...sample, id: "proj-1", version: 1, name: "Clean" };
     const p2: Project = { ...sample, id: "proj-2", version: 1, name: "Other" };
@@ -245,5 +317,71 @@ describe("projects store", () => {
     expect(state.remoteVersion["proj-1"]).toBeUndefined();
     expect(state.remoteDeleted["proj-1"]).toBeUndefined();
     expect(state.pending["proj-2"]).toBeDefined();
+  });
+
+  it("ignores an out-of-order remote GET after a newer revision was already applied", async () => {
+    const v1: Project = { ...sample, version: 1, name: "Original" };
+    const older = deferred<ProjectResult>();
+    const newer = deferred<ProjectResult>();
+    useProjectsStore.setState({ projects: [v1], status: "ready" });
+    fetchProject.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+
+    const oldEvent = useProjectsStore.getState().handleRemoteProjectEvent(v1.id, { type: "updated", version: 2 });
+    const newEvent = useProjectsStore.getState().handleRemoteProjectEvent(v1.id, { type: "updated", version: 3 });
+    newer.resolve({ ok: true, project: { ...v1, version: 3, name: "Remote v3" } });
+    await newEvent;
+    older.resolve({ ok: true, project: { ...v1, version: 2, name: "Remote v2" } });
+    await oldEvent;
+
+    expect(useProjectsStore.getState().projects[0]).toMatchObject({ version: 3, name: "Remote v3" });
+  });
+
+  it("keeps the old If-Match base when a reload races a later local edit", async () => {
+    const v1: Project = { ...sample, version: 1 };
+    const reloadRequest = deferred<ProjectResult>();
+    useProjectsStore.setState({ projects: [v1], status: "ready" });
+    useProjectsStore.getState().renameProject(v1.id, "First draft");
+    fetchProject.mockReturnValueOnce(reloadRequest.promise);
+
+    const reloading = useProjectsStore.getState().reloadProject(v1.id);
+    useProjectsStore.getState().renameProject(v1.id, "Later local draft");
+    reloadRequest.resolve({ ok: true, project: { ...v1, version: 2, name: "Remote v2" } });
+    await reloading;
+
+    const afterReload = useProjectsStore.getState();
+    expect(afterReload.projects[0]).toMatchObject({ name: "Later local draft", version: 1 });
+    expect(afterReload.pending[v1.id]).toMatchObject({ version: 1, name: "Portal" });
+    expect(afterReload.remoteVersion[v1.id]).toBe(2);
+
+    saveProjectRequest.mockResolvedValueOnce({ ok: false, message: "Conflict." });
+    await useProjectsStore.getState().saveProject(v1.id);
+    expect(saveProjectRequest).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Later local draft" }), 1);
+  });
+
+  it("retries a stale remote snapshot when a connected version is newer", async () => {
+    const v1: Project = { ...sample, version: 1 };
+    useProjectsStore.setState({ projects: [v1], status: "ready" });
+    fetchProject
+      .mockResolvedValueOnce({ ok: true, project: { ...v1, version: 1, name: "Stale response" } })
+      .mockResolvedValueOnce({ ok: true, project: { ...v1, version: 2, name: "Fresh connected response" } });
+
+    await useProjectsStore.getState().handleRemoteProjectEvent(v1.id, { type: "updated", version: 2 });
+    expect(fetchProject).toHaveBeenCalledTimes(2);
+    expect(useProjectsStore.getState().projects[0]).toMatchObject({ version: 2, name: "Fresh connected response" });
+  });
+
+  it("does not restore a project deleted while an explicit reload was in flight", async () => {
+    const v1: Project = { ...sample, version: 1 };
+    const reloadRequest = deferred<ProjectResult>();
+    useProjectsStore.setState({ projects: [v1], status: "ready" });
+    fetchProject.mockReturnValueOnce(reloadRequest.promise);
+    deleteProjectRequest.mockResolvedValueOnce({ ok: true });
+
+    const reloading = useProjectsStore.getState().reloadProject(v1.id);
+    await useProjectsStore.getState().deleteProject(v1.id);
+    reloadRequest.resolve({ ok: true, project: { ...v1, version: 2 } });
+    await reloading;
+
+    expect(useProjectsStore.getState().projects).toEqual([]);
   });
 });

@@ -117,6 +117,52 @@ func TestCreatingTablesNeverHappensOnPreview(t *testing.T) {
 	}
 }
 
+func TestApplyCreatesOnlySafeMissingDatabaseParents(t *testing.T) {
+	r := newRig(t)
+	request := projectdb.DataRequest{
+		Connection: projectdb.Request{Engine: "sqlite", Database: "nested/data/app.db"},
+		Action:     projectdb.ActionApply,
+		Tables:     sampleTables(),
+	}
+	previewRequest := request
+	previewRequest.DryRun = true
+	preview := r.c.Data(context.Background(), previewRequest)
+	if !preview.OK || preview.Applied {
+		t.Fatalf("nested preview failed: %+v", preview)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "nested")); !os.IsNotExist(err) {
+		t.Fatalf("preview created a parent directory: %v", err)
+	}
+	created := r.c.Data(context.Background(), request)
+	if !created.OK || !created.Applied {
+		t.Fatalf("nested database apply failed: %+v", created)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "nested", "data", "app.db")); err != nil {
+		t.Fatalf("nested apply did not create database: %v", err)
+	}
+
+	if err := os.Mkdir(filepath.Join(r.dir, "existing"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	request.Connection.Database = "existing/app.db"
+	if existing := r.c.Data(context.Background(), request); !existing.OK || !existing.Applied {
+		t.Fatalf("apply with an existing parent failed: %+v", existing)
+	}
+
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(r.dir, "escape")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	request.Connection.Database = "escape/new/deep/app.db"
+	blocked := r.c.Data(context.Background(), request)
+	if blocked.OK || blocked.Applied {
+		t.Fatalf("database path through outside symlink was accepted: %+v", blocked)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "new")); !os.IsNotExist(err) {
+		t.Fatalf("outside directory was created through symlink: %v", err)
+	}
+}
+
 func TestPlanRefusesWhatSQLiteCannotDo(t *testing.T) {
 	number := col("Number", "integer")
 	number.AutoNumber = true

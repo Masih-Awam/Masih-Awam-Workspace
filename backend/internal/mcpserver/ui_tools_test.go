@@ -228,6 +228,66 @@ func TestMCPUpsertScreenBlockPartialUpdatesAndStylePatch(t *testing.T) {
 	}
 }
 
+func TestMCPUIMutationOutputsExposeDraftDiagnosticsAndNamedWidgets(t *testing.T) {
+	store := newMemStore()
+	session := connectTestSession(t, Dependencies{Projects: store, Events: studio.NewEventBus(), Version: "test"})
+
+	proj, isErr := callJSONTool[createProjectOutput](t, session, "project_create", map[string]any{
+		"id": "ui-draft-output", "name": "UI Draft Output", "kind": "frontend", "stackId": "react", "frameworkId": "react",
+	})
+	if isErr {
+		t.Fatal("project_create failed")
+	}
+
+	screen, isErr := callJSONTool[uiMutationOutput](t, session, "ui_upsert_screen", map[string]any{
+		"projectId": proj.Project.ID,
+		"id":        "scr-draft-output",
+		"name":      "Draft",
+		"route":     "/draft",
+		"widgets":   []any{map[string]any{"id": "w-filter", "type": "input", "name": "FilterInput"}},
+	})
+	if isErr {
+		t.Fatal("ui_upsert_screen draft save failed")
+	}
+	assertDraftMutationSummary(t, screen.DiagnosticCount, screen.WarningCount, screen.Diagnostics)
+	if screen.ElementID != "scr-draft-output" {
+		t.Fatalf("screen mutation lost elementId: %+v", screen)
+	}
+
+	pattern, isErr := callJSONTool[uiMutationOutput](t, session, "ui_mutate_widget_tree", map[string]any{
+		"projectId":   proj.Project.ID,
+		"containerId": "scr-draft-output",
+		"action":      "insert_pattern",
+		"patternId":   "data-table-card",
+	})
+	if isErr {
+		t.Fatal("ui_mutate_widget_tree insert_pattern failed")
+	}
+	assertDraftMutationSummary(t, pattern.DiagnosticCount, pattern.WarningCount, pattern.Diagnostics)
+	if pattern.ElementID == "" || pattern.NamedWidgets["TableSearchInput"] == "" {
+		t.Fatalf("insert_pattern lost elementId or namedWidgets while returning diagnostics: %+v", pattern)
+	}
+}
+
+func assertDraftMutationSummary(t *testing.T, diagnosticCount, warningCount int, diags []studio.Diagnostic) {
+	t.Helper()
+	if diagnosticCount == 0 || warningCount == 0 || len(diags) == 0 {
+		t.Fatalf("expected draft diagnostics and warnings, got diagnosticCount=%d warningCount=%d diagnostics=%+v", diagnosticCount, warningCount, diags)
+	}
+	if diagnosticCount != len(diags) {
+		t.Fatalf("diagnosticCount=%d but returned %d diagnostics", diagnosticCount, len(diags))
+	}
+	actualWarnings := 0
+	for _, diag := range diags {
+		if diag.Severity == "warning" {
+			actualWarnings++
+		}
+	}
+	if warningCount != actualWarnings {
+		t.Fatalf("warningCount=%d but diagnostics contain %d warnings: %+v", warningCount, actualWarnings, diags)
+	}
+}
+
 func TestMCPUpsertUIComponent(t *testing.T) {
 	store := newMemStore()
 	session := connectTestSession(t, Dependencies{

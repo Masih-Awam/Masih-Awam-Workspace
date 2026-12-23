@@ -10,6 +10,16 @@ func TestSaveProjectHardStructuralValidationAndDraftAllowance(t *testing.T) {
 	e, _ := newSandboxEnv(t)
 	e.signedIn()
 
+	badCreate := sampleProjectJSON("proj-bad-create", "Invalid Creation", "frontend", "react", "", `,"elements":[{"id":"dup","kind":"screen","name":"One"},{"id":"dup","kind":"screen","name":"Two"}]`)
+	createResp := e.apiCall("POST", "/api/v1/projects", badCreate, map[string]string{"Origin": issuer})
+	createBody := readBody(createResp)
+	if createResp.StatusCode != 422 || !strings.Contains(createBody, "duplicate_element_id") {
+		t.Fatalf("invalid structural POST: status = %d, want 422 with duplicate_element_id, body = %s", createResp.StatusCode, createBody)
+	}
+	if missing := e.apiCall("GET", "/api/v1/projects/proj-bad-create", "", nil); missing.StatusCode != 404 {
+		t.Fatalf("invalid project was persisted: GET status = %d, want 404", missing.StatusCode)
+	}
+
 	initial := sampleProjectJSON("proj-val", "Initial Portal", "frontend", "react", "", "")
 	created := e.apiCall("POST", "/api/v1/projects", initial, map[string]string{"Origin": issuer})
 	if created.StatusCode != 201 {
@@ -97,5 +107,32 @@ func TestSaveProjectHardStructuralValidationAndDraftAllowance(t *testing.T) {
 	}
 	if raw := readBody(draftResp); !strings.Contains(raw, `"Draft Portal"`) {
 		t.Fatalf("expected updated draft name, got %s", raw)
+	}
+}
+
+func TestProjectFlowGraphValidationAppliesToCreateAndSave(t *testing.T) {
+	e, _ := newSandboxEnv(t)
+	e.signedIn()
+	badElements := `,"elements":[{"id":"flow-1","kind":"serverAction","name":"Switch action","nodes":[{"id":"start","type":"start","name":"Start","props":{}},{"id":"switch","type":"switch","name":"Switch","props":{"cases":"[{\"id\":\"active\",\"condition\":\"Active\"}]"}},{"id":"end","type":"end","name":"End","props":{}}],"edges":[{"id":"e-start","from":"start","to":"switch"},{"id":"e-switch","from":"switch","port":"case:missing","to":"end"}]}]`
+	createdInvalid := e.apiCall("POST", "/api/v1/projects", sampleProjectJSON("bad-flow-create", "Bad flow", "backend", "nodejs", "express", badElements), map[string]string{"Origin": issuer})
+	createBody := readBody(createdInvalid)
+	if createdInvalid.StatusCode != 422 || !strings.Contains(createBody, "invalid_edge_port") || !strings.Contains(createBody, "/elements/0/edges/1/port") {
+		t.Fatalf("invalid graph POST: status = %d, expected targeted 422, body = %s", createdInvalid.StatusCode, createBody)
+	}
+
+	initial := e.apiCall("POST", "/api/v1/projects", sampleProjectJSON("flow-save", "Initial", "backend", "nodejs", "express", ""), map[string]string{"Origin": issuer})
+	if initial.StatusCode != 201 {
+		t.Fatalf("create initial project: %d %s", initial.StatusCode, readBody(initial))
+	}
+	updatedInvalid := e.apiCall("PUT", "/api/v1/projects/flow-save", sampleProjectJSON("flow-save", "Should Not Save", "backend", "nodejs", "express", badElements), map[string]string{
+		"Origin": issuer, "If-Match": `"v1"`,
+	})
+	updateBody := readBody(updatedInvalid)
+	if updatedInvalid.StatusCode != 422 || !strings.Contains(updateBody, "invalid_edge_port") || !strings.Contains(updateBody, "/elements/0/edges/1/port") {
+		t.Fatalf("invalid graph PUT: status = %d, expected targeted 422, body = %s", updatedInvalid.StatusCode, updateBody)
+	}
+	after := e.apiCall("GET", "/api/v1/projects/flow-save", "", nil)
+	if after.StatusCode != 200 || after.Header.Get("ETag") != `"v1"` || !strings.Contains(readBody(after), `"Initial"`) {
+		t.Fatalf("invalid graph save changed project: status=%d etag=%q body=%s", after.StatusCode, after.Header.Get("ETag"), readBody(after))
 	}
 }

@@ -128,7 +128,7 @@ func TestValidateProject(t *testing.T) {
 		"duplicate_element_id",
 		"dangling_folder_ref",
 		"dangling_entity_ref",
-		"dangling_flow_edge",
+		"missing_flow_node_type",
 	} {
 		if !codes[want] {
 			t.Fatalf("expected diagnostic %q in %+v", want, diags)
@@ -225,6 +225,29 @@ func TestValidateProject(t *testing.T) {
 		if !strictCodes[want] {
 			t.Fatalf("expected diagnostic %q in %+v", want, strictDiags)
 		}
+	}
+}
+
+func TestEmptyExternalServiceGraphIsEditableDraft(t *testing.T) {
+	project := domain.Project{
+		ID:   "p-service-draft",
+		Name: "Service Draft",
+		Kind: "backend",
+		Data: `{"elements":[{"id":"ext-1","kind":"externalService","name":"Payments","protocol":"rest","address":"https://","nodes":[],"edges":[]}]}`,
+	}
+	diagnostics := ValidateProject(project)
+	hard, drafts, _ := PartitionSaveDiagnostics(diagnostics)
+	if len(hard) != 0 {
+		t.Fatalf("empty external service flow must remain an editable draft: hard diagnostics = %+v", hard)
+	}
+	foundDraft := false
+	for _, diagnostic := range drafts {
+		if diagnostic.Code == "incomplete_external_service_flow" && diagnostic.Severity == "warning" {
+			foundDraft = true
+		}
+	}
+	if !foundDraft {
+		t.Fatalf("expected external-service draft warning, got %+v", diagnostics)
 	}
 }
 

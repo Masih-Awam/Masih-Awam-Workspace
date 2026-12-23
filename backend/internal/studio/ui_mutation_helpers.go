@@ -146,18 +146,35 @@ func applyStylePatch(w map[string]any, patch *map[string]any) {
 	} else {
 		merged = map[string]any{}
 	}
-	for k, v := range *patch {
-		if v == nil {
-			delete(merged, k)
-		} else {
-			merged[k] = deepCloneValue(v)
-		}
-	}
+	merged = mergeStylePatch(merged, *patch)
 	if len(merged) == 0 {
 		delete(w, "style")
 		return
 	}
 	w["style"] = merged
+}
+
+func mergeStylePatch(existing, patch map[string]any) map[string]any {
+	merged := cloneMap(existing)
+	for k, v := range patch {
+		if v == nil {
+			delete(merged, k)
+		} else if nestedPatch, ok := v.(map[string]any); ok {
+			var nested map[string]any
+			if current, ok := merged[k].(map[string]any); ok {
+				nested = current
+			}
+			patched := mergeStylePatch(nested, nestedPatch)
+			if len(patched) == 0 {
+				delete(merged, k)
+			} else {
+				merged[k] = patched
+			}
+		} else {
+			merged[k] = deepCloneValue(v)
+		}
+	}
+	return merged
 }
 
 func nonNilMaps(items []map[string]any) []any {

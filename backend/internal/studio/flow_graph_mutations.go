@@ -179,12 +179,15 @@ func mutateFlowInsertNode(doc, flowEl map[string]any, nodes, edges []map[string]
 		if afterIdx < 0 {
 			return nil, nil, "", fmt.Errorf("%w: afterId node %q not found", ErrElementNotFound, afterID)
 		}
-		afterPort := defaultFlowPort(strField(nodes[afterIdx], "type"), in.AfterPort)
+		afterPort := defaultFlowPortForNode(flowMapToInput(nodes[afterIdx]), in.AfterPort)
 		var oldTarget string
 		replaced := false
 		for _, e := range edges {
 			if strField(e, "from") == afterID && strField(e, "port") == afterPort {
 				oldTarget = strField(e, "to")
+				if ports := FlowNodePorts(node); len(ports) != 1 {
+					return nil, nil, "", fmt.Errorf("%w: afterId splice requires an inserted node with exactly one outgoing port; node %q has %d", domain.ErrInvalidProject, node.ID, len(ports))
+				}
 				e["to"] = node.ID
 				replaced = true
 				break
@@ -199,15 +202,13 @@ func mutateFlowInsertNode(doc, flowEl map[string]any, nodes, edges []map[string]
 			})
 		}
 		if oldTarget != "" {
-			outPort := defaultFlowPort(node.Type, "")
-			if outPort != "" {
-				edges = append(edges, map[string]any{
-					"id":   uuid.NewString(),
-					"from": node.ID,
-					"port": outPort,
-					"to":   oldTarget,
-				})
-			}
+			outPort := FlowNodePorts(node)[0]
+			edges = append(edges, map[string]any{
+				"id":   uuid.NewString(),
+				"from": node.ID,
+				"port": outPort,
+				"to":   oldTarget,
+			})
 		}
 	}
 
@@ -333,11 +334,11 @@ func mutateFlowConnectEdge(nodes, edges []map[string]any, in MutateFlowGraphInpu
 	}
 	from := strings.TrimSpace(e.From)
 	to := strings.TrimSpace(e.To)
-	fromType := ""
+	fromNode := FlowNodeInput{}
 	if idx := findNodeIndex(nodes, from); idx >= 0 {
-		fromType = strField(nodes[idx], "type")
+		fromNode = flowMapToInput(nodes[idx])
 	}
-	port := defaultFlowPort(fromType, e.Port)
+	port := defaultFlowPortForNode(fromNode, e.Port)
 	edges = append(edges, map[string]any{
 		"id":   eid,
 		"from": from,
@@ -417,13 +418,7 @@ func findNodeIndex(nodes []map[string]any, id string) int {
 func flowMapsToInputs(nodes, edges []map[string]any) ([]FlowNodeInput, []FlowEdgeInput) {
 	nodeInputs := make([]FlowNodeInput, len(nodes))
 	for i, n := range nodes {
-		nodeInputs[i] = FlowNodeInput{
-			ID:   strField(n, "id"),
-			Type: strField(n, "type"),
-			Name: strField(n, "name"),
-			X:    flowFloatField(n, "x"),
-			Y:    flowFloatField(n, "y"),
-		}
+		nodeInputs[i] = flowMapToInput(n)
 	}
 	edgeInputs := make([]FlowEdgeInput, len(edges))
 	for i, e := range edges {
@@ -435,4 +430,15 @@ func flowMapsToInputs(nodes, edges []map[string]any) ([]FlowNodeInput, []FlowEdg
 		}
 	}
 	return nodeInputs, edgeInputs
+}
+
+func flowMapToInput(node map[string]any) FlowNodeInput {
+	return FlowNodeInput{
+		ID:    strField(node, "id"),
+		Type:  strField(node, "type"),
+		Name:  strField(node, "name"),
+		X:     flowFloatField(node, "x"),
+		Y:     flowFloatField(node, "y"),
+		Props: extractStringMap(node["props"]),
+	}
 }

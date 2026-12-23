@@ -426,7 +426,10 @@ func (c *Connector) apply(ctx context.Context, path string, fileExists bool, req
 		return projectdb.DataResult{OK: true, Message: fmt.Sprintf("%d table%s will be created.", creates, plural(creates)), Statements: plan}
 	}
 	if !fileExists {
-		var err error
+		path, err = c.ensureDatabaseParent(path)
+		if err != nil {
+			return dataFail("The database folder could not be created safely.")
+		}
 		if db, err = sql.Open("sqlite", fileURI(path, "rwc")); err != nil {
 			return dataFail("The file cannot be created.")
 		}

@@ -1,7 +1,6 @@
 package studio
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -79,37 +78,7 @@ func flowNodeHeight(nodeType string) float64 {
 }
 
 func flowPortsOf(node parsedFlowNode) []string {
-	var ports []string
-	switch node.ntype {
-	case "if":
-		ports = []string{"true", "false"}
-	case "checkRole":
-		ports = []string{"denied", "granted"}
-	case "runLater":
-		ports = []string{"scheduled", "exhausted"}
-	case "humanApproval":
-		ports = []string{"approved", "rejected"}
-	case "forEach":
-		ports = []string{"each", "done"}
-	case "switch":
-		raw := strField(node.props, "cases")
-		var cases []struct {
-			ID string `json:"id"`
-		}
-		if raw != "" {
-			_ = json.Unmarshal([]byte(raw), &cases)
-		}
-		for _, c := range cases {
-			if c.ID != "" {
-				ports = append(ports, "case:"+c.ID)
-			}
-		}
-		ports = append(ports, "otherwise")
-	case "end", "raiseException", "comment":
-		ports = nil
-	default:
-		ports = []string{"out"}
-	}
+	ports := FlowNodePorts(FlowNodeInput{Type: node.ntype, Props: extractStringMap(node.props)})
 	if node.flipped && len(ports) > 1 {
 		rev := make([]string, len(ports))
 		for i := range ports {
