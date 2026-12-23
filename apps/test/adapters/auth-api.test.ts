@@ -12,17 +12,19 @@ function respond(status: number, body?: unknown) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("auth api", () => {
-  it("reads /api/v1/auth/status without caching and defaults to false on error", async () => {
+  it("reads /api/v1/auth/status without caching and reports unreachable on error", async () => {
     const fetchMock = respond(200, { setupRequired: true });
     vi.stubGlobal("fetch", fetchMock);
-    expect(await fetchAuthStatus()).toEqual({ setupRequired: true });
+    expect(await fetchAuthStatus()).toEqual({ status: "ok", setupRequired: true });
     expect((fetchMock.mock.calls[0] as [string, RequestInit])[0]).toBe("/api/v1/auth/status");
     expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].cache).toBe("no-store");
 
     vi.stubGlobal("fetch", respond(500));
-    expect(await fetchAuthStatus()).toEqual({ setupRequired: false });
+    expect(await fetchAuthStatus()).toEqual({ status: "unreachable" });
+    vi.stubGlobal("fetch", respond(200, { malformed: true }));
+    expect(await fetchAuthStatus()).toEqual({ status: "unreachable" });
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network")));
-    expect(await fetchAuthStatus()).toEqual({ setupRequired: false });
+    expect(await fetchAuthStatus()).toEqual({ status: "unreachable" });
   });
 
   it("checks whether initial setup is needed via /api/v1/auth/check-email", async () => {

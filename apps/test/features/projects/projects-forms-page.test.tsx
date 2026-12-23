@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 const {
   mockConnectorsStore,
   mockTestConnection,
-  mockListToolchains,
+  mockFetchToolchains,
   mockInstallToolchain,
   mockProjectsStore,
   mockMigrationsStore,
@@ -16,7 +16,7 @@ const {
 } = vi.hoisted(() => ({
   mockConnectorsStore: vi.fn(),
   mockTestConnection: vi.fn(),
-  mockListToolchains: vi.fn(),
+  mockFetchToolchains: vi.fn(),
   mockInstallToolchain: vi.fn(),
   mockProjectsStore: Object.assign(vi.fn(), { getState: vi.fn() }),
   mockMigrationsStore: { getState: vi.fn() },
@@ -32,7 +32,7 @@ vi.mock("@/adapters/connection-tester", () => ({
   testConnection: mockTestConnection,
 }));
 vi.mock("@/adapters/codegen-api", () => ({
-  listToolchainsApi: mockListToolchains,
+  fetchToolchainsApi: mockFetchToolchains,
   installToolchainApi: mockInstallToolchain,
 }));
 vi.mock("@/store/projects-store", () => ({
@@ -164,7 +164,10 @@ describe("NewProjectWizard & ProjectsPage", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockListToolchains.mockResolvedValue([{ stack: "nodejs", installed: true }]);
+    mockFetchToolchains.mockResolvedValue({
+      ok: true,
+      items: [{ stack: "nodejs", installed: "26.0.0", bundled: "26.0.0", profiles: ["frontend"], name: "Node.js", tools: [] }],
+    });
     mockRuntimeApi.listRuntimeStatusesApi.mockResolvedValue([
       { projectId: "p1", stack: "react", running: true, port: 4200, proxyUrl: "/api/v1/runtime/p1" },
     ]);
@@ -175,7 +178,7 @@ describe("NewProjectWizard & ProjectsPage", () => {
   afterEach(cleanup);
 
   it("NewProjectWizard walks through Frontend project creation", async () => {
-    const onCreate = vi.fn().mockResolvedValueOnce(null);
+    const onCreate = vi.fn().mockResolvedValueOnce({ kind: "created" });
     render(<NewProjectWizard onCreate={onCreate} onClose={vi.fn()} />);
 
     fireEvent.click(screen.getByText("Frontend"));
@@ -187,6 +190,172 @@ describe("NewProjectWizard & ProjectsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /Create/i }));
 
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
+  });
+
+  it("MA-21: handles toolchain catalog loading, unavailable + Retry, and empty catalog states", async () => {
+    let resolveFetch!: (v: unknown) => void;
+    mockFetchToolchains.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveFetch = resolve; }),
+    );
+    render(<NewProjectWizard onCreate={vi.fn()} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByText("Frontend"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByText("React"));
+
+    expect(screen.getByRole("status").textContent).toContain("Checking Node.js toolchain");
+
+    resolveFetch({ ok: false, message: "Sandbox unreachable" });
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Sandbox unreachable"));
+    expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
+
+    mockFetchToolchains.mockResolvedValueOnce({ ok: true, items: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByText("No toolchains are available in the catalog.")).toBeTruthy());
+    expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("MA-22 & MA-23: disables Install when unsupported and disables Continue during active install/update", async () => {
+    mockFetchToolchains.mockResolvedValueOnce({
+      ok: true,
+      items: [
+        {
+          stack: "nodejs",
+          name: "Node.js",
+          bundled: "26.0.0",
+          tools: [],
+          supported: false,
+          compatibilityNote: "Requires Linux x86_64 or arm64 sandbox.",
+        },
+      ],
+    });
+    const { unmount } = render(<NewProjectWizard onCreate={vi.fn()} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByText("Frontend"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByText("React"));
+
+    await waitFor(() => expect(screen.getByText("Requires Linux x86_64 or arm64 sandbox.")).toBeTruthy());
+    expect((screen.getByRole("button", { name: "Install Node.js" }) as HTMLButtonElement).disabled).toBe(true);
+    unmount();
+
+    // MA-23: Continue must be disabled while updating an already-installed toolchain
+    let resolveInstall!: (v: unknown) => void;
+    mockFetchToolchains.mockResolvedValueOnce({
+      ok: true,
+      items: [{ stack: "nodejs", name: "Node.js", bundled: "26.1.0", installed: "26.0.0", profiles: ["frontend"], tools: [], supported: true }],
+    });
+    mockInstallToolchain.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveInstall = resolve; }),
+    );
+    render(<NewProjectWizard onCreate={vi.fn()} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByText("Frontend"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByText("React"));
+
+    await waitFor(() => expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Update Node.js" }));
+    expect(mockInstallToolchain).toHaveBeenCalledWith("nodejs", ["frontend"]);
+    expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
+
+    resolveInstall({ ok: true, item: { stack: "nodejs", name: "Node.js", bundled: "26.1.0", installed: "26.1.0", profiles: ["frontend"], tools: [], supported: true } });
+    await waitFor(() => expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it("MA-18: re-enables Update when required profiles are missing and passes kind-derived profiles", async () => {
+    mockFetchToolchains.mockResolvedValueOnce({
+      ok: true,
+      items: [{ stack: "nodejs", name: "Node.js", bundled: "26.14.0", installed: "26.14.0", profiles: ["backend"], tools: [], supported: true }],
+    });
+    mockInstallToolchain.mockResolvedValueOnce({
+      ok: true,
+      item: { stack: "nodejs", name: "Node.js", bundled: "26.14.0", installed: "26.14.0", profiles: ["backend", "frontend", "fullstack"], tools: [], supported: true },
+    });
+    render(<NewProjectWizard onCreate={vi.fn()} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByText("Full-stack"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByText("Next.js"));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Update Node.js" })).toBeTruthy());
+    expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Update Node.js" }));
+    await waitFor(() => expect(mockInstallToolchain).toHaveBeenCalledWith("nodejs", ["frontend", "fullstack"]));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it("MA-19: shows partial-success UI on saveConnection failure, retries without duplicating, or opens Studio anyway", async () => {
+    const createProject = vi.fn().mockResolvedValue({
+      ok: true,
+      project: { id: "new-db-1", name: "DB App", kind: "database" },
+    });
+    const state = {
+      projects: [],
+      pending: {},
+      status: "ready",
+      error: null,
+      load: vi.fn().mockResolvedValue(undefined),
+      createProject,
+      renameProjectImmediately: vi.fn(),
+      deleteProject: vi.fn(),
+      setDatabase: vi.fn(),
+      saveProject: vi.fn(),
+    };
+    mockProjectsStore.mockImplementation((sel: (s: unknown) => unknown) => sel(state));
+    mockProjectsStore.getState.mockReturnValue(state);
+    mockSaveConnection
+      .mockResolvedValueOnce({ ok: false, problem: "failed", message: "Sandbox timeout" })
+      .mockResolvedValueOnce({ ok: true, value: {} });
+
+    render(
+      <MemoryRouter>
+        <ProjectsPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /New Project/i }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByText("Database"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "My DB" } });
+    fireEvent.click(screen.getByRole("button", { name: /Create/i }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain("Project created, but database connection could not be saved"),
+    );
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(createProject).toHaveBeenCalledTimes(1);
+
+    // Retry connection setup calls saveConnection without re-creating project
+    fireEvent.click(screen.getByRole("button", { name: "Retry connection setup" }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/projects/new-db-1"));
+    expect(createProject).toHaveBeenCalledTimes(1);
+    expect(mockSaveConnection).toHaveBeenCalledTimes(2);
+  });
+
+  it("MA-19: Open Studio anyway navigates to the created project", async () => {
+    const onCreate = vi.fn().mockResolvedValueOnce({
+      kind: "partial",
+      projectId: "p-partial",
+      message: "Connection refused",
+    });
+    const onOpenProject = vi.fn();
+    render(<NewProjectWizard onCreate={onCreate} onOpenProject={onOpenProject} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByText("Database"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "My DB" } });
+    fireEvent.click(screen.getByRole("button", { name: /Create/i }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain("Project created, but database connection could not be saved"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open Studio anyway" }));
+    expect(onOpenProject).toHaveBeenCalledWith("p-partial");
   });
 
   it("ProjectsPage handles loading, error, filtering, opening, stopping, renaming, and deleting", async () => {

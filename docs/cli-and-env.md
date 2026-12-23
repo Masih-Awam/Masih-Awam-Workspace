@@ -29,6 +29,8 @@ mawam doctor
 mawam start --open
 ```
 
+- **Release Checksum Trust Boundary**: `@masih-awam/workspace` verifies downloaded release binaries against its bundled `release-checksums.json` manifest shipped inside the npm package. Because the expected SHA-256 digests are pinned in the published package rather than fetched from the same remote download origin, a compromised or tampered download mirror cannot substitute a matching checksum file.
+
 ### Option 3 — Build From Source
 
 ```bash
@@ -49,14 +51,18 @@ npm run build
 | `mawam status` | Show daemon PID, health, XDG paths, and local URL |
 | `mawam logs [-f] [--tail N]` | Inspect or stream daemon logs |
 | `mawam doctor [--json]` | Probe OS sandbox drivers (`bwrap`, Landlock ABI, `sandbox-exec`), paths, Node.js, and health |
-| `mawam reset-admin-password` | Reset administrator password via `--password`, `ADMIN_PASSWORD`, or `ADMIN_PASSWORD_FILE` |
+| `mawam reset-admin-password` | Reset administrator password via hidden TTY prompt (`golang.org/x/term` cross-platform echo suppression with automatic terminal state restoration; aborts without plaintext fallback if echo suppression fails), `--password-file <path>` (`0600` on Unix), `--password-stdin`, `ADMIN_PASSWORD_FILE`, or `ADMIN_PASSWORD` (plaintext `--password` is retired; conflicting sources are rejected) |
 
-## OS Sandboxing Drivers
+## Platform Support & OS Sandboxing Drivers
+
+- **CLI (`mawam`)**: supported on **Linux, macOS, and Windows**.
+- **Native sandbox Node.js provisioning & OS isolation**: supported on **Linux and macOS**.
 
 | Platform | Driver (`SANDBOX_DRIVER`) | Mechanisms |
 | --- | --- | --- |
 | Linux | `auto` (prefers `bwrap`, falls back to `landlock` -> `basic`) | Unprivileged namespaces (`--unshare-pid/ipc/uts`, `--unshare-net` for builds/tests), Linux Landlock LSM (`V5` paths + `V4` network), `PR_SET_NO_NEW_PRIVS`, `SYS_PRLIMIT64`, `Setpgid`, `Pdeathsig` |
 | macOS | `seatbelt` | Apple `/usr/bin/sandbox-exec` profile (deny network for builds/tests, restrict filesystem writes to project workspace), `setrlimit`, `Setpgid` |
+| Windows | `basic` | CLI commands and local server; OS-level sandboxing and native sandbox Node.js provisioning require Linux or macOS |
 
 Set `WORKLOAD_REQUIRE_OS_SANDBOX=true` to fail closed unless `bwrap`, Landlock, or `sandbox-exec` is active.
 
@@ -71,7 +77,7 @@ By default, state lives under standard XDG directories (`~/.local/share/mawam`, 
 | `ISSUER` | `http://localhost:8787` | Public origin & OIDC issuer (`https://` enables `Secure` cookies) |
 | `WEB_DIR` | unset (uses embedded SPA) | Override built SPA directory on disk |
 | `DB_DRIVER` / `DB_DSN` | `sqlite` / XDG SQLite DB | Primary store (`sqlite`, `postgres`, `mysql`, `mariadb`) |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD*` | `admin@masihawam.com` / auto | First-boot admin (`*_FILE` overrides env var; random bootstrap password written `0600`) |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD*` | `admin@masihawam.com` / unset | **Default (unset)**: interactive first-run setup in the Web UI (enter email and create password). **Preconfigured**: set `ADMIN_EMAIL` and `ADMIN_PASSWORD_FILE` (or `ADMIN_PASSWORD`) before first start (`*_FILE` takes precedence in server startup; conflicting sources are rejected in `reset-admin-password`). |
 | `SANDBOX_DRIVER` | `auto` | Force OS isolation driver (`auto`, `bwrap`, `landlock`, `seatbelt`, `basic`) |
 | `WORKLOAD_REQUIRE_OS_SANDBOX` | `false` | Require kernel/namespace sandbox (`bwrap`, Landlock, or `sandbox-exec`) |
 | `PROJECT_DB_HOSTS` / `PROJECT_DB_DIR` | unset / XDG project-dbs | Allowed project DB hosts and SQLite root |

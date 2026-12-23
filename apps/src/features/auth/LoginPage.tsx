@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Navigate } from "react-router-dom";
-import { ArrowLeft, Check, Eye, EyeOff, X } from "lucide-react";
+import { ArrowLeft, Check, Eye, EyeOff, RotateCw, X } from "lucide-react";
 import { checkEmail, fetchAuthStatus } from "@/adapters/auth-api";
 import {
   CHECK_EMAIL_MESSAGES,
@@ -20,6 +20,7 @@ import { useAuthStore } from "@/store/auth-store";
 import { LoginShowcaseCarousel } from "./LoginShowcaseCarousel";
 
 type AuthStep = "signin" | "email" | "setup";
+type SetupStatus = "loading" | "ready" | "unreachable";
 
 interface PasswordInputFieldProps {
   id: string;
@@ -78,12 +79,14 @@ function PasswordInputField({
 export function LoginPage() {
   const signedIn = useAuthStore((state) => state.user !== null);
   const checked = useAuthStore((state) => state.checked);
+  const sessionStatus = useAuthStore((state) => state.sessionStatus);
   const check = useAuthStore((state) => state.check);
   const login = useAuthStore((state) => state.login);
   const setup = useAuthStore((state) => state.setup);
 
   const [step, setStep] = useState<AuthStep>("signin");
-  const [statusLoaded, setStatusLoaded] = useState(false);
+  const [setupStatus, setSetupStatus] = useState<SetupStatus>("loading");
+  const [statusCheckNonce, setStatusCheckNonce] = useState(0);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -99,18 +102,30 @@ export function LoginPage() {
   useEffect(() => {
     if (!checked || signedIn) return;
     let active = true;
-    void fetchAuthStatus().then(({ setupRequired }) => {
+    void fetchAuthStatus().then((result) => {
       if (!active) return;
-      setStep(setupRequired ? "email" : "signin");
-      setStatusLoaded(true);
+      if (result.status === "unreachable") {
+        setSetupStatus("unreachable");
+        return;
+      }
+      setStep(result.setupRequired ? "email" : "signin");
+      setSetupStatus("ready");
     });
     return () => {
       active = false;
     };
-  }, [checked, signedIn]);
+  }, [checked, signedIn, statusCheckNonce]);
 
   if (signedIn) return <Navigate to="/projects" replace />;
-  if (!checked || !statusLoaded) return <LoginPageSkeleton />;
+  if (!checked || setupStatus === "loading") return <LoginPageSkeleton />;
+
+  const retrySetupCheck = () => {
+    setSetupStatus("loading");
+    if (sessionStatus === "unreachable") {
+      void check();
+    }
+    setStatusCheckNonce((n) => n + 1);
+  };
 
   const returnToEmailStep = () => {
     setStep("email");
@@ -186,11 +201,13 @@ export function LoginPage() {
   const passwordsMatch = password.length > 0 && confirmPassword === password;
 
   const description =
-    step === "email"
-      ? "Enter your email address to continue."
-      : step === "setup"
-        ? "Create your administrator password to finish setup."
-        : "Enter your email and password to sign in.";
+    setupStatus === "unreachable"
+      ? "Check that the workspace server is reachable and try again."
+      : step === "email"
+        ? "Enter your email address to continue."
+        : step === "setup"
+          ? "Create your administrator password to finish setup."
+          : "Enter your email and password to sign in.";
 
   return (
     <div className="grid min-h-dvh bg-background lg:grid-cols-12">
@@ -207,7 +224,17 @@ export function LoginPage() {
             <CardDescription>{description}</CardDescription>
           </CardHeader>
           <CardContent>
-            {step === "email" && (
+            {setupStatus === "unreachable" && (
+              <div role="alert" className="grid gap-4 text-center">
+                <p className="text-sm text-destructive">Unable to check workspace setup status</p>
+                <Button type="button" variant="outline" onClick={retrySetupCheck} className="rounded-full">
+                  <RotateCw className="size-4" aria-hidden="true" />
+                  Retry
+                </Button>
+              </div>
+            )}
+
+            {setupStatus === "ready" && step === "email" && (
               <form onSubmit={(event) => void submitEmail(event)} className="grid gap-4" noValidate>
                 <div className="grid gap-2">
                   <Label htmlFor="email">Email</Label>
@@ -232,7 +259,7 @@ export function LoginPage() {
               </form>
             )}
 
-            {step === "setup" && (
+            {setupStatus === "ready" && step === "setup" && (
               <form onSubmit={(event) => void submitSetup(event)} className="grid gap-4" noValidate>
                 <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
                   <span className="truncate font-medium" title={email}>
@@ -299,7 +326,7 @@ export function LoginPage() {
               </form>
             )}
 
-            {step === "signin" && (
+            {setupStatus === "ready" && step === "signin" && (
               <form onSubmit={(event) => void submitLogin(event)} className="grid gap-4" noValidate>
                 <div className="grid gap-2">
                   <Label htmlFor="email">Email</Label>

@@ -24,25 +24,25 @@ const admin = { email: "admin@masihawam.com", name: "Administrator" };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useAuthStore.setState({ user: null, checked: false });
+  useAuthStore.setState({ user: null, checked: false, sessionStatus: "unknown" });
 });
 
 describe("auth store", () => {
   it("learns the user from the session cookie", async () => {
     fetchMe.mockResolvedValue({ kind: "user", user: admin });
     await useAuthStore.getState().check();
-    expect(useAuthStore.getState()).toMatchObject({ user: admin, checked: true });
+    expect(useAuthStore.getState()).toMatchObject({ user: admin, checked: true, sessionStatus: "authenticated" });
   });
 
-  it("is checked but signed out when there is no session or the backend is unreachable", async () => {
+  it("tracks anonymous and unreachable sessionStatus when there is no user", async () => {
     fetchMe.mockResolvedValue({ kind: "anonymous" });
     await useAuthStore.getState().check();
-    expect(useAuthStore.getState()).toMatchObject({ user: null, checked: true });
+    expect(useAuthStore.getState()).toMatchObject({ user: null, checked: true, sessionStatus: "anonymous" });
 
-    useAuthStore.setState({ checked: false });
+    useAuthStore.setState({ checked: false, sessionStatus: "unknown" });
     fetchMe.mockResolvedValue({ kind: "unreachable" });
     await useAuthStore.getState().check();
-    expect(useAuthStore.getState()).toMatchObject({ user: null, checked: true });
+    expect(useAuthStore.getState()).toMatchObject({ user: null, checked: true, sessionStatus: "unreachable" });
   });
 
   it("shares one request between concurrent checks", async () => {

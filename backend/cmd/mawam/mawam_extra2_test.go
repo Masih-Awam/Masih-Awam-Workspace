@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/appserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 )
@@ -75,8 +76,8 @@ func TestBootstrapAdminPendingSetupAndExplicitSeed(t *testing.T) {
 		AdminEmail:         "admin@example.com",
 		AdminBootstrapFile: bootFile,
 	}
-	if err := bootstrapAdmin(context.Background(), repo, cfg); err != nil {
-		t.Fatalf("bootstrapAdmin without password: %v", err)
+	if err := appserver.BootstrapAdmin(context.Background(), repo, cfg); err != nil {
+		t.Fatalf("BootstrapAdmin without password: %v", err)
 	}
 	if _, err := os.Stat(bootFile); !os.IsNotExist(err) {
 		t.Fatalf("expected no bootstrap file when AdminPassword is empty, got err=%v", err)
@@ -87,11 +88,11 @@ func TestBootstrapAdminPendingSetupAndExplicitSeed(t *testing.T) {
 
 	// Explicit password seeds the admin account and second call is a no-op.
 	cfg.AdminPassword = "ExplicitAdminPass!2026"
-	if err := bootstrapAdmin(context.Background(), repo, cfg); err != nil {
-		t.Fatalf("bootstrapAdmin explicit seed: %v", err)
+	if err := appserver.BootstrapAdmin(context.Background(), repo, cfg); err != nil {
+		t.Fatalf("BootstrapAdmin explicit seed: %v", err)
 	}
-	if err := bootstrapAdmin(context.Background(), repo, cfg); err != nil {
-		t.Fatalf("bootstrapAdmin idempotent: %v", err)
+	if err := appserver.BootstrapAdmin(context.Background(), repo, cfg); err != nil {
+		t.Fatalf("BootstrapAdmin idempotent: %v", err)
 	}
 	if n, err := repo.CountUsers(context.Background()); err != nil || n != 1 {
 		t.Fatalf("expected 1 user after explicit seed, got n=%d err=%v", n, err)

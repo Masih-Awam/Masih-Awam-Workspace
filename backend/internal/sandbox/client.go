@@ -252,9 +252,13 @@ func (c *Client) Readiness(ctx context.Context) (toolchain.ReadinessStatus, erro
 	return status, err
 }
 
-func (c *Client) InstallToolchain(ctx context.Context, stack string) (toolchain.Item, error) {
+func (c *Client) InstallToolchain(ctx context.Context, stack string, profiles ...string) (toolchain.Item, error) {
+	var in any
+	if len(profiles) > 0 {
+		in = toolchain.InstallToolchainRequest{Profiles: profiles}
+	}
 	var item toolchain.Item
-	err := c.do(ctx, http.MethodPost, "/v1/toolchains/"+url.PathEscape(stack)+"/install", nil, &item)
+	err := c.do(ctx, http.MethodPost, "/v1/toolchains/"+url.PathEscape(stack)+"/install", in, &item)
 	return item, err
 }
 

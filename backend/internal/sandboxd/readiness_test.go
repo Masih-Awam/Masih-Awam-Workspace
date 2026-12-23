@@ -114,6 +114,8 @@ func TestDaemonReadinessTruthfulStates(t *testing.T) {
 		for _, rel := range []string{
 			filepath.Join("toolchains", "nodejs", "runtime", "bin", "node"),
 			filepath.Join("toolchains", "nodejs", "node_modules", ".bin", "tsc"),
+			filepath.Join("toolchains", "nodejs", "node_modules", ".bin", "biome"),
+			filepath.Join("toolchains", "nodejs", "node_modules", ".bin", "vitest"),
 		} {
 			p := filepath.Join(dir, rel)
 			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

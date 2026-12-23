@@ -2,11 +2,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MeResult, SetupResult } from "@/adapters/auth-api";
+import type { AuthStatusResult, MeResult, SetupResult } from "@/adapters/auth-api";
 import type { CheckEmailResult, LoginOutcome } from "@/domain/auth";
 
 const fetchMe = vi.fn<() => Promise<MeResult>>();
-const fetchAuthStatus = vi.fn<() => Promise<{ setupRequired: boolean }>>();
+const fetchAuthStatus = vi.fn<() => Promise<AuthStatusResult>>();
 const checkEmail = vi.fn<(email: string) => Promise<CheckEmailResult>>();
 const setupAdmin = vi.fn<(email: string, password: string, confirmPassword: string) => Promise<SetupResult>>();
 const signIn = vi.fn<(email: string, password: string) => Promise<LoginOutcome>>();
@@ -61,7 +61,7 @@ afterEach(() => {
 
 describe("LoginPage email-first & password setup flow", () => {
   it("starts with email only, transitions to create password + confirm password with view toggles on fresh install", async () => {
-    fetchAuthStatus.mockResolvedValue({ setupRequired: true });
+    fetchAuthStatus.mockResolvedValue({ status: "ok", setupRequired: true });
     checkEmail.mockResolvedValue({ kind: "ok", email: "owner@example.com", setupRequired: true });
     setupAdmin.mockResolvedValue({ outcome: "ok" });
     fetchMe.mockResolvedValue({ kind: "user", user: { email: "owner@example.com", name: "Administrator" } });
@@ -117,7 +117,7 @@ describe("LoginPage email-first & password setup flow", () => {
   });
 
   it("shows email + password together with view toggle immediately when setup is already complete", async () => {
-    fetchAuthStatus.mockResolvedValue({ setupRequired: false });
+    fetchAuthStatus.mockResolvedValue({ status: "ok", setupRequired: false });
     signIn.mockResolvedValue("ok");
     fetchMe.mockResolvedValue({ kind: "user", user: { email: "admin@masihawam.com", name: "Administrator" } });
 
@@ -139,7 +139,7 @@ describe("LoginPage email-first & password setup flow", () => {
   });
 
   it("lets the user return to the email step via Change button during fresh setup", async () => {
-    fetchAuthStatus.mockResolvedValue({ setupRequired: true });
+    fetchAuthStatus.mockResolvedValue({ status: "ok", setupRequired: true });
     checkEmail.mockResolvedValue({ kind: "ok", email: "owner@example.com", setupRequired: true });
 
     renderLoginPage();

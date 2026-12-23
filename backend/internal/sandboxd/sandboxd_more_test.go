@@ -165,11 +165,13 @@ func TestToolchainStoreDiskAndMergeHelpers(t *testing.T) {
 
 	// installedVersionOnDisk & isInstalledOnDisk for video + nodejs
 	nodeBin := filepath.Join(st.stackDir("nodejs"), "runtime", "bin", "node")
-	tscBin := filepath.Join(st.stackDir("nodejs"), "node_modules", ".bin", "tsc")
+	binDir := filepath.Join(st.stackDir("nodejs"), "node_modules", ".bin")
 	_ = os.MkdirAll(filepath.Dir(nodeBin), 0o755)
-	_ = os.MkdirAll(filepath.Dir(tscBin), 0o755)
+	_ = os.MkdirAll(binDir, 0o755)
 	_ = os.WriteFile(nodeBin, []byte("#!/bin/sh\n"), 0o755)
-	_ = os.WriteFile(tscBin, []byte("#!/bin/sh\n"), 0o755)
+	for _, bin := range []string{"tsc", "biome", "vitest"} {
+		_ = os.WriteFile(filepath.Join(binDir, bin), []byte("#!/bin/sh\n"), 0o755)
+	}
 
 	videoDir := st.stackDir("video")
 	_ = os.MkdirAll(filepath.Join(videoDir, "node_modules", ".bin"), 0o755)

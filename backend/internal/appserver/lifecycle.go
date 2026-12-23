@@ -1,0 +1,215 @@
+package appserver
+
+import (
+	"context"
+	"io/fs"
+	"log/slog"
+	"net"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
+	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+)
+
+// ServeOptions configures the shared Workspace HTTP/OIDC server lifecycle.
+type ServeOptions struct {
+	Config          *config.Config
+	WebDir          string
+	WebFS           fs.FS
+	Sandbox         httpapi.Sandbox
+	BuildSandbox    func(ctx context.Context, cfg *config.Config) (httpapi.Sandbox, error)
+	Events          *studio.EventBus
+	ExtraLogAttrs   []any
+	OnStart         func(addr string)
+	ShutdownTimeout time.Duration
+	PurgeInterval   time.Duration
+}
+
+// SetupLogger configures the default structured JSON logger with ISO 8601 UTC timestamps
+// and build identity attributes.
+func SetupLogger() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if len(groups) == 0 && a.Key == slog.TimeKey {
+				return slog.String("timestamp", a.Value.Time().UTC().Format("2006-01-02T15:04:05.000Z"))
+			}
+			return a
+		},
+	})).With("service.name", buildinfo.Service, "service.version", buildinfo.Revision))
+}
+
+// Run opens and migrates the database, bootstraps admin/clients/projects, starts the HTTP server
+// and background purge loop, and performs ordered shutdown:
+// 1. Stop HTTP server
+// 2. Cancel purge loop and wait for it to finish
+// 3. Close the database connection pool (also on early startup errors)
+func Run(ctx context.Context, opts ServeOptions) error {
+	cfg := opts.Config
+	if cfg == nil {
+		var err error
+		cfg, err = config.Load()
+		if err != nil {
+			return err
+		}
+	}
+
+	db, err := store.Open(cfg.DBDriver, cfg.DBDSN)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := store.Close(db); closeErr != nil {
+			slog.Warn("close database failed", "err", closeErr)
+		}
+	}()
+
+	if err := store.Migrate(db); err != nil {
+		return err
+	}
+	repo := store.NewRepo(db)
+
+	if err := BootstrapAdmin(ctx, repo, cfg); err != nil {
+		return err
+	}
+	for _, c := range cfg.ExtraClients {
+		if err := store.SeedClient(ctx, repo, c.ID, c.Name, c.Secret, c.RedirectURIs, c.PostLogoutURIs); err != nil {
+			return err
+		}
+	}
+
+	keys, err := oidc.LoadKeys(ctx, repo)
+	if err != nil {
+		return err
+	}
+	fileProjects, err := store.NewFileProjectStore(cfg.ProjectsDir)
+	if err != nil {
+		return err
+	}
+	migrated, err := store.MigrateProjectsToFiles(ctx, repo, fileProjects)
+	if err != nil {
+		return err
+	}
+	if migrated > 0 {
+		slog.Info("migrated projects from database to files", "count", migrated, "dir", cfg.ProjectsDir)
+	}
+
+	sbx := opts.Sandbox
+	if opts.BuildSandbox != nil {
+		sbx, err = opts.BuildSandbox(ctx, cfg)
+		if err != nil {
+			return err
+		}
+	}
+
+	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
+	app := httpapi.New(svc, httpapi.Options{
+		SecureCookies:      cfg.SecureCookies(),
+		WebDir:             opts.WebDir,
+		WebFS:              opts.WebFS,
+		FrameAncestors:     cfg.FrameAncestors,
+		Sandbox:            sbx,
+		Projects:           fileProjects,
+		Events:             opts.Events,
+		Migrations:         repo,
+		QueryHistory:       repo,
+		ProjectsDir:        cfg.ProjectsDir,
+		AdminBootstrapFile: cfg.AdminBootstrapFile,
+	})
+
+	purgeInterval := opts.PurgeInterval
+	if purgeInterval <= 0 {
+		purgeInterval = time.Hour
+	}
+	purgeCtx, purgeCancel := context.WithCancel(context.Background())
+	var purgeWG sync.WaitGroup
+	purgeWG.Add(1)
+	go func() {
+		defer purgeWG.Done()
+		purgeLoop(purgeCtx, repo, purgeInterval)
+	}()
+	// Deferred AFTER store.Close so LIFO order guarantees purgeLoop exits before DB closes.
+	defer func() {
+		purgeCancel()
+		purgeWG.Wait()
+	}()
+
+	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.BindHost, cfg.Port))
+	if err != nil {
+		return err
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- app.Listener(ln) }()
+
+	logAttrs := []any{
+		"event", "service.start",
+		"revision_known", buildinfo.Known(),
+		"addr", ln.Addr().String(),
+		"issuer", cfg.Issuer,
+		"db", cfg.DBDriver,
+		"projectsDir", cfg.ProjectsDir,
+	}
+	logAttrs = append(logAttrs, opts.ExtraLogAttrs...)
+	slog.Info("service.start", logAttrs...)
+
+	if opts.OnStart != nil {
+		opts.OnStart(ln.Addr().String())
+	}
+
+	shutdownTimeout := opts.ShutdownTimeout
+	if shutdownTimeout <= 0 {
+		shutdownTimeout = 10 * time.Second
+	}
+
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+		slog.Info("shutting down")
+		return app.ShutdownWithTimeout(shutdownTimeout)
+	}
+}
+
+// BootstrapAdmin creates the initial administrator account only when ADMIN_PASSWORD /
+// ADMIN_PASSWORD_FILE is explicitly configured. Otherwise, the first user configures
+// their email and password interactively in the Web UI.
+func BootstrapAdmin(ctx context.Context, repo *store.Repo, cfg *config.Config) error {
+	if cfg.AdminPassword == "" {
+		n, err := repo.CountUsers(ctx)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			slog.Info("initial administrator setup pending; open the web UI to enter email and create a password")
+		}
+		return nil
+	}
+	created, _, err := store.SeedAdmin(ctx, repo, cfg.AdminEmail, cfg.AdminPassword)
+	if err != nil {
+		return err
+	}
+	if created {
+		slog.Info("created administrator account", "email", cfg.AdminEmail)
+	}
+	return nil
+}
+
+func purgeLoop(ctx context.Context, repo *store.Repo, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		if err := repo.PurgeExpired(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
+			slog.Warn("purge failed", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
