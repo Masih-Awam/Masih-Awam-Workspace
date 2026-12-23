@@ -279,11 +279,12 @@ func (l *LocalSandbox) RunToolchainTests(ctx context.Context, stack string, file
 	if err != nil {
 		return toolchain.TestRunResult{}, mapLocalError(err)
 	}
-	if stack == "react" {
+	switch stack {
+	case "react":
 		if ensureErr := l.daemon.toolchains.EnsureFrontendPackages(ctx); ensureErr != nil {
 			return toolchain.TestRunResult{}, fmt.Errorf("%w: %s", sandbox.ErrBadRequest, ensureErr.Error())
 		}
-	} else if stack == "nextjs" {
+	case "nextjs":
 		if ensureErr := l.daemon.toolchains.EnsureFullstackPackages(ctx); ensureErr != nil {
 			return toolchain.TestRunResult{}, fmt.Errorf("%w: %s", sandbox.ErrBadRequest, ensureErr.Error())
 		}
@@ -316,11 +317,12 @@ func (l *LocalSandbox) StartRuntime(ctx context.Context, project string, req too
 	if err != nil {
 		return toolchain.RuntimeStatus{}, mapLocalError(err)
 	}
-	if stack == "react" {
+	switch stack {
+	case "react":
 		if ensureErr := l.daemon.toolchains.EnsureFrontendPackages(ctx); ensureErr != nil {
 			return toolchain.RuntimeStatus{}, fmt.Errorf("%w: %s", sandbox.ErrBadRequest, ensureErr.Error())
 		}
-	} else if stack == "nextjs" {
+	case "nextjs":
 		if ensureErr := l.daemon.toolchains.EnsureFullstackPackages(ctx); ensureErr != nil {
 			return toolchain.RuntimeStatus{}, fmt.Errorf("%w: %s", sandbox.ErrBadRequest, ensureErr.Error())
 		}
