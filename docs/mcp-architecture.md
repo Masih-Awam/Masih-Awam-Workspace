@@ -143,7 +143,7 @@ Status legend: **Yes** = the acceptance operation has repeatable evidence on tha
 | LC-43 | Step into, over, and out | No | No | No | No execution stepping controls are implemented. |
 | LC-44 | Inspect paused variables | No | No | No | No suspended execution context is available. |
 | LC-45 | Author automated test suites | Unverified | Yes | Unverified | Publish E2E authors test suites via HTTP; stdio authoring and Studio review are not covered. |
-| LC-46 | Publish verification | Partial | Partial | Partial | HTTP transport is exercised with a stubbed sandbox result; no real fullstack browser proof. stdio is strictly `codegen_only`. |
+| LC-46 | Publish verification | Partial | Partial | Partial | HTTP adapter uses a sandbox stub; actual generated Next.js currently fails its production build on a route collision. A separate minimal Next fixture validates the local verifier path only. stdio is strictly `codegen_only`. |
 | LC-47 | Generate CRUD screens from an entity | No | No | No | No entity-to-list/form/action generator exists; manual wiring does not satisfy this capability. |
 
 ### Engineering findings LC-B01–LC-B12
@@ -171,7 +171,14 @@ cd backend && go test -count=1 ./internal/mcpserver
 npm test --prefix apps -- --run test/domain/catalog-registry-parity.test.ts
 ```
 
-The HTTP/stdio integration tests launch a real HTTP MCP server and a separate `mawam mcp` child against the same temporary FileProjectStore. The publish E2E uses a thread-safe sandbox stub for callback results, so its complete-success assertion verifies the HTTP tool’s conversion/readiness logic, not an actual build or browser. Fullstack browser verification and most Studio interface workflows remain unverified until exercised against the real sandbox and browser.
+The HTTP/stdio integration tests launch a real HTTP MCP server and a separate `mawam mcp` child against the same temporary FileProjectStore. The publish E2E uses a thread-safe sandbox stub for callback results, so its complete-success assertion verifies the HTTP tool’s conversion/readiness logic, not an actual build or browser. The Next.js verifier runs a production build, starts the preview on loopback, and checks each route at desktop and mobile sizes. Its route/HTTP failure behavior has focused tests, but the generated full-stack app is not currently verified end to end; see the diagnostic below.
+
+### Full-stack Next.js verifier diagnostic
+
+- The generated Next.js output was built with the pinned Next 15.3.3 toolchain. The build fails before browser verification because the generated `src/pages/index.ts` data module is interpreted as a Pages Router `/` route and conflicts with `src/app/[[...slug]]/page.tsx`. No browser success is claimed for that generated app.
+- A separate minimal App Router fixture passed `next build` and the isolated `next start` plus Playwright check for `/` at desktop and mobile viewports. This exercised the verifier path only: the fixture was not the generated app and the diagnostic used the host Chromium binary, so it is not publish-readiness evidence or proof of the installed browser toolchain.
+- The pinned full-stack toolchain audit reports 11 findings in aggregate (4 critical, 6 high, 1 moderate). The publish verifier keeps this audit gate fail-closed; a failed audit cannot be reported as a successful build or browser check. No package pins were changed for this diagnostic.
+- Repeat the maintained verifier regressions with `cd backend && go test -count=1 -run 'TestVerifyNodeJSUsesNextProductionBuildAndPreview|TestNextJSBrowserCheckRejectsHTTP404|TestPublishPreviewRoutesIncludesNextRootFallback|TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E' ./internal/sandboxd ./internal/http ./test`. These tests cover the supported command selection, route fallback, HTTP failure handling, and transport conversion; they do not resolve the generated route collision or pinned toolchain audit.
 
 ## 6. Model Consistency & Safety Guarantees
 

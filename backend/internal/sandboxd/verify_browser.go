@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -23,6 +24,7 @@ var routeParamSegment = regexp.MustCompile(`:[A-Za-z_][A-Za-z0-9_]*`)
 // console errors from the app, and routes that render nothing.
 const browserCheckScript = `import fs from "node:fs";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -57,7 +59,9 @@ function findExecutable(rootDir, names) {
 const distDir = path.resolve(process.env.DIST_DIR);
 const routes = JSON.parse(process.env.ROUTES || "[]");
 const viewports = JSON.parse(process.env.VIEWPORTS || "[]");
-const ORIGIN = "http://app.mawam.test";
+const NEXT_MODE = process.env.NEXT_MODE === "true";
+const NEXT_PORT = process.env.NEXT_PORT || "4173";
+const ORIGIN = NEXT_MODE ? "http://127.0.0.1:" + NEXT_PORT : "http://app.mawam.test";
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
   ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
@@ -76,17 +80,64 @@ if (!chromePath) {
   done(false);
 }
 
-const browser = await chromium.launch({
-  executablePath: chromePath,
-  headless: true,
-  args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
-});
+let nextServer = null;
+let browser = null;
+let serverOutput = "";
+let nextStartError = null;
+const appendServerOutput = (chunk) => {
+  serverOutput = (serverOutput + String(chunk)).slice(-8000);
+};
+async function startNextServer() {
+  const nextBin = process.env.NEXT_BIN;
+  if (!nextBin) throw new Error("Next.js preview binary was not configured.");
+  try {
+    nextServer = spawn(nextBin, ["start", "--hostname", "127.0.0.1", "--port", NEXT_PORT], {
+      cwd: process.cwd(),
+      env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1", NODE_ENV: "production" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    throw new Error("Could not start Next.js preview: " + String(err));
+  }
+  nextServer.on("error", (err) => { nextStartError = err; });
+  nextServer.stdout.on("data", appendServerOutput);
+  nextServer.stderr.on("data", appendServerOutput);
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    if (nextStartError) throw new Error("Could not start Next.js preview: " + String(nextStartError));
+    if (nextServer.exitCode !== null) {
+      throw new Error("Next.js preview exited before becoming ready: " + serverOutput);
+    }
+    try {
+      const response = await fetch(ORIGIN + "/api/health", { signal: AbortSignal.timeout(500) });
+      if (response.ok) return;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error("Next.js preview did not become ready: " + serverOutput);
+}
+async function stopNextServer() {
+  if (!nextServer || nextServer.exitCode !== null) return;
+  nextServer.kill("SIGTERM");
+  await Promise.race([
+    new Promise((resolve) => nextServer.once("exit", resolve)),
+    new Promise((resolve) => setTimeout(resolve, 1000)),
+  ]);
+  if (nextServer.exitCode === null) nextServer.kill("SIGKILL");
+}
 try {
+  if (NEXT_MODE) await startNextServer();
+  browser = await chromium.launch({
+    executablePath: chromePath,
+    headless: true,
+    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+  });
   for (const vp of viewports) {
     const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
     await context.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== ORIGIN) return route.abort();
+      if (NEXT_MODE) return route.continue();
       const rel = decodeURIComponent(url.pathname) === "/" ? "/index.html" : decodeURIComponent(url.pathname);
       let file = path.resolve(distDir, "." + rel);
       if (!file.startsWith(distDir + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
@@ -105,12 +156,19 @@ try {
         errors.push(label + ": console error: " + text.slice(0, 300));
       });
       try {
-        await page.goto(ORIGIN + "/index.html#" + appRoute, { waitUntil: "load", timeout: 20000 });
+        const target = NEXT_MODE ? ORIGIN + appRoute : ORIGIN + "/index.html#" + appRoute;
+        const response = await page.goto(target, { waitUntil: "load", timeout: 20000 });
+        if (!response || !response.ok()) {
+          const status = response ? response.status() : "missing response";
+          errors.push(label + ": HTTP " + status + " while rendering " + appRoute + ".");
+          await page.close();
+          continue;
+        }
         await page.waitForTimeout(400);
-        const rendered = await page.evaluate(() => {
-          const root = document.getElementById("root");
+        const rendered = await page.evaluate((nextMode) => {
+          const root = nextMode ? document.querySelector("main") : document.getElementById("root");
           return Boolean(root && root.children.length > 0 && (root.textContent || "").trim().length > 0);
-        });
+        }, NEXT_MODE);
         if (!rendered) errors.push(label + ": the route rendered nothing.");
       } catch (err) {
         errors.push(label + ": " + String(err && err.message ? err.message : err).slice(0, 300));
@@ -120,7 +178,8 @@ try {
     await context.close();
   }
 } finally {
-  await browser.close();
+  if (browser) await browser.close();
+  await stopNextServer();
 }
 done(errors.length === 0);
 `
@@ -136,9 +195,16 @@ func concreteRoute(route string) string {
 
 // runBrowserCheck builds the app for production and renders every route at every viewport in headless Chromium,
 // inside the same isolated build workload (own UID, cgroup limits, loopback-only network namespace).
-func runBrowserCheck(ctx context.Context, dir, toolchainDir, videoDir string, routes []string) ([]toolchain.VerifyStep, *toolchain.BrowserCheck) {
+func runBrowserCheck(ctx context.Context, dir, toolchainDir, videoDir string, routes []string, nextJS bool) ([]toolchain.VerifyStep, *toolchain.BrowserCheck) {
 	runtimeBinDir := filepath.Join(toolchainDir, "runtime", "bin")
-	buildStep := runToolStep(ctx, dir, runtimeBinDir, "Vite Production Build", filepath.Join(toolchainDir, "node_modules", ".bin", "vite"), "build")
+	buildName := "Vite Production Build"
+	buildBin := filepath.Join(toolchainDir, "node_modules", ".bin", "vite")
+	buildArgs := []string{"build"}
+	if nextJS {
+		buildName = "Next.js Production Build"
+		buildBin = filepath.Join(toolchainDir, "node_modules", ".bin", "next")
+	}
+	buildStep := runToolStepWithOptions(ctx, dir, runtimeBinDir, buildName, []string{"NEXT_TELEMETRY_DISABLED=1"}, nil, DefaultBuildLimits(), buildBin, buildArgs...)
 	if !buildStep.OK {
 		return []toolchain.VerifyStep{buildStep}, nil
 	}
@@ -175,6 +241,9 @@ func runBrowserCheck(ctx context.Context, dir, toolchainDir, videoDir string, ro
 		"LD_LIBRARY_PATH=" + videoSysrootLDLibraryPath(sysrootDir),
 		"VIDEO_TOOLCHAIN_DIR=" + videoDir,
 		"DIST_DIR=" + filepath.Join(dir, "dist"),
+		"NEXT_MODE=" + strconv.FormatBool(nextJS),
+		"NEXT_BIN=" + filepath.Join(toolchainDir, "node_modules", ".bin", "next"),
+		"NEXT_PORT=4173",
 		"ROUTES=" + string(routesJSON),
 		"VIEWPORTS=" + string(vpJSON),
 	}, videoSysrootFontEnv(sysrootDir)...), []string{videoDir}, lim, filepath.Join(runtimeBinDir, "node"), scriptPath)

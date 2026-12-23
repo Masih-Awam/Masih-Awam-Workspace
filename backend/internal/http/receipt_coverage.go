@@ -104,6 +104,14 @@ func screenRoutes(proj codegen.IRProject) []string {
 	return routes
 }
 
+func publishPreviewRoutes(proj codegen.IRProject, includeDefaultNextRoute bool) []string {
+	routes := screenRoutes(proj)
+	if includeDefaultNextRoute && len(routes) == 0 {
+		return []string{"/"}
+	}
+	return routes
+}
+
 func buildCoverageVerifyStep(proj codegen.IRProject, res toolchain.VerifyResult) (toolchain.VerifyStep, float64, string) {
 	ev, assertions := measuredExactCoverage(proj, res)
 	targetPct := 100.0

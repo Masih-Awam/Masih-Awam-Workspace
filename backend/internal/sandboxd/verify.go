@@ -94,6 +94,9 @@ func runToolStepWithOptions(ctx context.Context, dir, runtimeBinDir, name string
 type VerifyOptions struct {
 	// Routes are the app's screen routes for the headless-browser check.
 	Routes []string
+	// Stack selects the production build and browser preview command. It is "nextjs"
+	// for generated full-stack projects and uses Vite for the React SPA otherwise.
+	Stack string
 	// BrowserToolchainDir is the installed Chromium (video) toolchain; empty skips the browser check.
 	BrowserToolchainDir string
 }
@@ -195,7 +198,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 	// 5. Production build + headless-browser render of every route (only when unit & security checks passed).
 	var browser *toolchain.BrowserCheck
 	if allOK && opts.BrowserToolchainDir != "" && len(opts.Routes) > 0 {
-		browserSteps, check := runBrowserCheck(runCtx, tmpDir, toolchainDir, opts.BrowserToolchainDir, opts.Routes)
+		browserSteps, check := runBrowserCheck(runCtx, tmpDir, toolchainDir, opts.BrowserToolchainDir, opts.Routes, opts.Stack == "nextjs")
 		steps = append(steps, browserSteps...)
 		browser = check
 		for _, st := range browserSteps {

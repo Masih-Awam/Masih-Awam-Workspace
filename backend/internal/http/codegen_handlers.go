@@ -268,8 +268,8 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 	{
 		var verifyErr error
 		var routes []string
-		if isReactFrontend {
-			routes = screenRoutes(ir)
+		if isReactFrontend || isNextFullstack {
+			routes = publishPreviewRoutes(ir, isNextFullstack)
 		}
 		verifyRes, verifyErr = s.opt.Sandbox.VerifyToolchain(c.UserContext(), verifyStack, files, routes)
 		if errors.Is(verifyErr, sandbox.ErrToolchainNotInstalled) {
@@ -517,8 +517,8 @@ func (s *server) runMCPPublish(ctx context.Context, projectID string) (mcpserver
 	}
 
 	var routes []string
-	if isReactFrontend {
-		routes = screenRoutes(ir)
+	if isReactFrontend || isNextFullstack {
+		routes = publishPreviewRoutes(ir, isNextFullstack)
 	}
 	verifyRes, verifyErr := s.opt.Sandbox.VerifyToolchain(ctx, verifyStack, files, routes)
 	if errors.Is(verifyErr, sandbox.ErrToolchainNotInstalled) {

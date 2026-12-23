@@ -230,7 +230,7 @@ func TestVerifyAndBrowserHelpers(t *testing.T) {
 	res, err := VerifyNodeJS(context.Background(), ts.stackDir("nodejs"), []toolchain.File{
 		{Path: "src/App.tsx", Content: "export const App = () => null;\n"},
 		{Path: "logo.png", Content: base64.StdEncoding.EncodeToString([]byte("png")), Encoding: "base64"},
-	}, ts.verifyOptions([]string{"/", "/items/:id", "/"}))
+	}, ts.verifyOptions("react", []string{"/", "/items/:id", "/"}))
 	if err != nil || !res.OK || res.Browser == nil || !res.Browser.OK || res.Coverage == nil {
 		t.Fatalf("VerifyNodeJS with browser check: %+v, err=%v", res, err)
 	}
@@ -239,7 +239,7 @@ func TestVerifyAndBrowserHelpers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ts.stackDir("nodejs"), "node_modules", ".bin", "vite"), []byte("#!/bin/sh\necho 'vite err'\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	steps, check := runBrowserCheck(context.Background(), t.TempDir(), ts.stackDir("nodejs"), ts.stackDir("video"), []string{"/"})
+	steps, check := runBrowserCheck(context.Background(), t.TempDir(), ts.stackDir("nodejs"), ts.stackDir("video"), []string{"/"}, false)
 	if len(steps) != 1 || steps[0].OK || check != nil {
 		t.Fatalf("expected failed vite step, got %+v, %+v", steps, check)
 	}

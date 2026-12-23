@@ -171,6 +171,40 @@ func TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E(t *testing.T) {
 	if verifyCalls != 3 || lastStack != "react" || len(lastRoutes) != 1 || lastRoutes[0] != "/" {
 		t.Fatalf("HTTP publish did not invoke the sandbox verifier for the screen route: calls=%d stack=%q routes=%v", verifyCalls, lastStack, lastRoutes)
 	}
+
+	mustCallTool(t, env.httpMCP, "project_create", map[string]any{
+		"id": "publish-fullstack", "name": "Publish Full-stack", "kind": "fullstack", "stackId": "nextjs", "frameworkId": "nextjs",
+	})
+	mustCallTool(t, env.httpMCP, "ui_upsert_screen", map[string]any{
+		"projectId": "publish-fullstack", "id": "fullstack-home", "name": "Home", "route": "/",
+		"widgets": []any{map[string]any{"id": "fullstack-title", "type": "text", "name": "Title", "props": map[string]any{"text": `"Inventory"`}}},
+	})
+	mustCallTool(t, env.httpMCP, "tests_upsert_suite", map[string]any{
+		"projectId": "publish-fullstack", "id": "fullstack-suite", "name": "Full-stack Home", "layer": "interface", "targetId": "fullstack-home",
+		"cases": []any{map[string]any{"id": "fullstack-case", "name": "shows inventory", "steps": []any{map[string]any{"action": "expectText", "target": "Inventory"}}}},
+	})
+	sandbox.setResult(toolchain.VerifyResult{
+		OK:      true,
+		Message: "Next.js verification passed.",
+		Steps: []toolchain.VerifyStep{
+			{Name: "Biome Format & Lint", OK: true},
+			{Name: "TypeScript Typecheck", OK: true},
+			{Name: "Vitest Unit Tests", OK: true},
+			{Name: "Next.js Production Build", OK: true},
+			{Name: "Playwright Browser Check", OK: true},
+		},
+		Cases:    []toolchain.TestCaseOutcome{{SuiteID: "fullstack-suite", CaseID: "fullstack-case", Status: "passed"}},
+		Coverage: &toolchain.FlowCoverageRun{Assertions: 1},
+		Browser:  &toolchain.BrowserCheck{OK: true},
+	})
+	fullstack := mustCallTool(t, env.httpMCP, "project_verify_publish", map[string]any{"projectId": "publish-fullstack"})
+	if fullstack["verified"] != true || fullstack["publishReady"] != true {
+		t.Fatalf("Next.js full-stack publish should pass when every real check is reported: %+v", fullstack)
+	}
+	verifyCalls, lastStack, lastRoutes = sandbox.snapshot()
+	if verifyCalls != 4 || lastStack != "nextjs" || len(lastRoutes) != 1 || lastRoutes[0] != "/" {
+		t.Fatalf("HTTP full-stack publish did not use Next.js verification with the generated root route: calls=%d stack=%q routes=%v", verifyCalls, lastStack, lastRoutes)
+	}
 }
 
 func publishStatuses(t *testing.T, out map[string]any) map[string]string {
