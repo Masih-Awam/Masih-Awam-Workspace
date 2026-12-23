@@ -284,6 +284,8 @@ func registerResources(s *mcp.Server, deps Dependencies) {
 		return jsonResource(req.Params.URI, studio.StackCatalog())
 	})
 
+	registerExpressionCatalogResource(s)
+
 	s.AddResourceTemplate(&mcp.ResourceTemplate{
 		URITemplate: "workspace://projects/{id}/outline",
 		Name:        "Project Outline",
@@ -613,48 +615,6 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 	registerSkillsTools(s)
 }
 
-func isHardStructuralError(code string) bool {
-	switch code {
-	case "invalid_document", "invalid_project_id", "missing_name",
-		"missing_element_id", "duplicate_element_id", "unknown_element_kind",
-		"dangling_folder_ref", "duplicate_element_name", "dangling_entity_ref",
-		"dangling_flow_edge", "invalid_edge_port", "invalid_action_ref",
-		"invalid_link_target", "invalid_server_action_target",
-		"invalid_repository_action_target", "invalid_navigate_target",
-		"invalid_assignment", "invalid_variable_type", "invalid_variable_value",
-		"reverse_layer_dependency", "invalid_layer_structure", "invalid_parameter_type":
-		return true
-	default:
-		return false
-	}
-}
-
-func partitionSaveDiagnostics(diags []studio.Diagnostic) (hard, draft []studio.Diagnostic, warnCount int) {
-	for _, d := range diags {
-		if d.Severity == "error" && isHardStructuralError(d.Code) {
-			hard = append(hard, d)
-			continue
-		}
-		draft = append(draft, d)
-		if d.Severity == "warning" {
-			warnCount++
-		}
-	}
-	return hard, draft, warnCount
-}
-
-func formatHardValidationError(hard []studio.Diagnostic) error {
-	const maxShown = 3
-	parts := make([]string, 0, min(len(hard), maxShown))
-	for i := 0; i < len(hard) && i < maxShown; i++ {
-		parts = append(parts, fmt.Sprintf("[%s] %s: %s", hard[i].Code, hard[i].Pointer, hard[i].Detail))
-	}
-	if len(hard) > maxShown {
-		parts = append(parts, fmt.Sprintf("(+%d more)", len(hard)-maxShown))
-	}
-	return fmt.Errorf("validation rejected (%d hard error(s)): %s", len(hard), strings.Join(parts, "; "))
-}
-
 func mutateProject(ctx context.Context, deps Dependencies, projectID string, expected *int64, fn func(doc map[string]any) error) (*mcp.CallToolResult, mutationOutput, error) {
 	if !domain.ValidProjectID(projectID) {
 		return nil, mutationOutput{}, actionableErr(domain.ErrInvalidProject)
@@ -676,9 +636,9 @@ func mutateProject(ctx context.Context, deps Dependencies, projectID string, exp
 		if err != nil {
 			return nil, nil, err
 		}
-		hard, draft, warns := partitionSaveDiagnostics(studio.ValidateProject(*encoded))
+		hard, draft, warns := studio.PartitionSaveDiagnostics(studio.ValidateProject(*encoded))
 		if len(hard) > 0 {
-			return nil, nil, formatHardValidationError(hard)
+			return nil, nil, studio.FormatHardValidationError(hard)
 		}
 		draftDiags, warnCount = draft, warns
 		return doc, encoded, nil

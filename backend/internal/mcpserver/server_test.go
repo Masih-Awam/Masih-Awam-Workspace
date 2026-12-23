@@ -110,13 +110,13 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools failed: %v", err)
 	}
-	if len(toolsRes.Tools) != 33 {
-		t.Fatalf("expected 33 tools, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 36 {
+		t.Fatalf("expected 36 tools, got %d", len(toolsRes.Tools))
 	}
 
 	resList, err := session.ListResources(ctx, nil)
-	if err != nil || len(resList.Resources) != 5 {
-		t.Fatalf("expected 5 static resources, got %v (err=%v)", len(resList.Resources), err)
+	if err != nil || len(resList.Resources) != 6 {
+		t.Fatalf("expected 6 static resources, got %v (err=%v)", len(resList.Resources), err)
 	}
 
 	tplList, err := session.ListResourceTemplates(ctx, nil)
@@ -131,6 +131,7 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 		"workspace://catalogs/patterns",
 		"workspace://catalogs/flow-nodes",
 		"workspace://catalogs/stacks",
+		"workspace://catalogs/expressions",
 	} {
 		rr, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri})
 		if err != nil || len(rr.Contents) == 0 {

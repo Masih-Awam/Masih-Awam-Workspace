@@ -25,7 +25,7 @@ flowchart TB
   subgraph Mawam["Single Go Binary: mawam (Standalone, No Nexus)"]
     Stdio["mawam mcp (stdio transport)\nValidation & codegen only"]
     HTTP["POST/GET /mcp (Streamable HTTP + OAuth 2.1)\nFull sandbox publish verifier"]
-    MCPCore["MCP Server Layer (modelcontextprotocol/go-sdk)\n11 Resources + 33 Semantic Tools"]
+    MCPCore["MCP Server Layer (modelcontextprotocol/go-sdk)\n12 Resources + 36 Semantic Tools"]
     Studio["Studio Domain Engine (backend/internal/studio/)\nIR Mutators + Validators + Auto-Layout + OCC"]
     Existing["Go Backend Services (server.go)\nCodegen | Sandbox Verifier | Assets | Dependency Audit"]
     Store[("Project Store (SQLite / Postgres / MySQL / File)\ndomain.Project.Data + Version")]
@@ -59,19 +59,20 @@ flowchart TB
 | **Sandbox Verifier** | None (`project_verify_publish` returns `codegen_only`, never `verified=true`) | Wired to `server.runMCPPublish` (build, lint, tests, coverage, browser checks) |
 | **Cancellation** | `notifications/cancelled` | HTTP response stream close |
 
-## 4. Registered MCP Surface (11 Resources & 33 Tools)
+## 4. Registered MCP Surface (12 Resources & 36 Tools)
 
-### A. MCP Resources (11 Total: 5 Static + 6 Templates)
+### A. MCP Resources (12 Total: 6 Static + 6 Templates)
 
 Agents inspect project structure incrementally instead of pulling raw project JSON blobs:
 
 | Type | URI / Template | Purpose |
 | --- | --- | --- |
 | Static | `workspace://projects` | List all projects (`id`, `name`, `kind`, `stackId`, `version`, `updatedAt`) |
-| Static | `workspace://catalogs/widgets` | Valid shadcn/ui widget types, allowed children, and property schemas |
+| Static | `workspace://catalogs/widgets` | Valid shadcn/ui widget types, allowed children, property schemas, and responsive viewport schema (`desktop`, `tablet`, `mobile`) |
 | Static | `workspace://catalogs/patterns` | Reusable UI pattern templates and scaffold blueprints |
 | Static | `workspace://catalogs/flow-nodes` | Valid backend/client flow node types, ports, and config schemas |
 | Static | `workspace://catalogs/stacks` | Available project kinds, stacks, frameworks, and DB engines |
+| Static | `workspace://catalogs/expressions` | Built-in expression functions (Text, Math, Date and Time, Conversion, Logic) and operators |
 | Template | `workspace://projects/{id}/outline` | Folder tree + compact index of project elements |
 | Template | `workspace://projects/{id}/elements/{elementId}` | Full definition of a single element (entity, flow, screen, widget tree, test suite) |
 | Template | `workspace://projects/{id}/diagnostics` | Current validation errors and warnings for the project |
@@ -79,16 +80,16 @@ Agents inspect project structure incrementally instead of pulling raw project JS
 | Template | `workspace://projects/{id}/blocks` | Reusable layout block definitions in the project |
 | Template | `workspace://projects/{id}/contracts` | Exposed/external API contracts and schema summaries |
 
-### B. Semantic MCP Tools (33 Total)
+### B. Semantic MCP Tools (36 Total)
 
 Tools are high-leverage semantic operations with strict `inputSchema`, deterministic `outputSchema`, `ToolAnnotations`, and actionable errors (`pointer`, `detail`, `hint`).
 
 | Domain | Count | Registered Tools | Notes & Safety Annotations |
 | --- | --- | --- | --- |
 | **1. Project & Validation** | 13 | `project_list`, `project_create`, `project_get_outline`, `project_get_element`, `project_update_settings`, `project_manage_folders`, `project_manage_imports`, `project_delete_element`, `project_delete`, `project_validate`, `project_dependency_graph`, `project_verify_publish`, `skills_route` | Read-only tools set `readOnlyHint: true`; `project_delete` sets `destructiveHint: true`; `project_verify_publish` returns structured `checks[]` (`validation`, `codegen`, `build`, `lint`, `tests`, `coverage`, `browser`). |
-| **2. Data Layer** | 3 | `data_upsert_entity`, `data_upsert_structure`, `data_upsert_variable` | Schema/model authoring only (regular & static entities, structures, site/server/client/session variables). |
+| **2. Data Layer** | 5 | `data_upsert_entity`, `data_upsert_entity_diagram`, `data_upsert_sql_query`, `data_upsert_structure`, `data_upsert_variable` | Schema/model authoring only (regular & static entities, ERD diagram layouts, standalone SQL queries, structures, site/server/client/session variables). |
 | **3. Logic & APIs** | 5 | `logic_upsert_flow`, `logic_mutate_flow`, `logic_upsert_timer`, `api_upsert_exposed_service`, `api_upsert_external_service` | Shared & Screen/Block-owned flows (`ownerId`), incremental flow graph mutations, timers, exposed APIs, and external service definitions. |
-| **4. Interface & Visual QA** | 7 | `ui_update_design_tokens`, `ui_upsert_screen`, `ui_upsert_block`, `ui_mutate_widget_tree`, `ui_preview_screenshot`, `web_reference_screenshot`, `web_reference_inspect` | Pure-Go CDP engine (`mcp_screenshot_cdp.go`) for `fullPage`, `scrollY`, and preloader bypass. |
+| **4. Interface & Visual QA** | 8 | `ui_update_design_tokens`, `ui_upsert_screen`, `ui_upsert_block`, `ui_upsert_component`, `ui_mutate_widget_tree`, `ui_preview_screenshot`, `web_reference_screenshot`, `web_reference_inspect` | Screens, blocks, reusable UI component definitions, widget trees, and pure-Go CDP engine (`mcp_screenshot_cdp.go`) for `fullPage`, `scrollY`, and preloader bypass. |
 | **5. Assets & Testing** | 5 | `asset_list`, `asset_upsert_image`, `asset_upsert_model`, `asset_upsert_file`, `tests_upsert_suite` | Organized asset folders and AAA `testSuite` definitions. |
 
 ## 5. Transport-Separated Parity Matrix

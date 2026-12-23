@@ -28,7 +28,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
-type issue48Env struct {
+type parityEnv struct {
 	baseURL     string
 	projectsDir string
 	binPath     string
@@ -37,7 +37,7 @@ type issue48Env struct {
 	stdioMCP    *mcp.ClientSession
 }
 
-func startIssue48Env(t *testing.T) *issue48Env {
+func startParityEnv(t *testing.T) *parityEnv {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -113,7 +113,7 @@ func startIssue48Env(t *testing.T) *issue48Env {
 	}
 
 	// Connect Streamable HTTP MCP client using the authenticated session cookie.
-	httpMCPClient := mcp.NewClient(&mcp.Implementation{Name: "issue48-http", Version: "1.0.0"}, nil)
+	httpMCPClient := mcp.NewClient(&mcp.Implementation{Name: "studio-parity-http", Version: "1.0.0"}, nil)
 	httpSession, err := httpMCPClient.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint:   baseURL + "/mcp",
 		HTTPClient: httpClient,
@@ -124,7 +124,7 @@ func startIssue48Env(t *testing.T) *issue48Env {
 	t.Cleanup(func() { _ = httpSession.Close() })
 
 	// Connect real standalone `mawam mcp` stdio subprocess pointing at the same PROJECTS_DIR.
-	stdioMCPClient := mcp.NewClient(&mcp.Implementation{Name: "issue48-stdio", Version: "1.0.0"}, nil)
+	stdioMCPClient := mcp.NewClient(&mcp.Implementation{Name: "studio-parity-stdio", Version: "1.0.0"}, nil)
 	cmd := exec.Command(binPath, "mcp", "--projects-dir", projectsDir)
 	cmd.Stderr = os.Stderr
 	stdioSession, err := stdioMCPClient.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
@@ -133,7 +133,7 @@ func startIssue48Env(t *testing.T) *issue48Env {
 	}
 	t.Cleanup(func() { _ = stdioSession.Close() })
 
-	return &issue48Env{
+	return &parityEnv{
 		baseURL:     baseURL,
 		projectsDir: projectsDir,
 		binPath:     binPath,
@@ -243,7 +243,7 @@ func doPutWithIfMatch(t *testing.T, client *http.Client, url, origin, ifMatch st
 	return resp.StatusCode, resp.Header, buf.Bytes()
 }
 
-func seedInventoryProject(t *testing.T, env *issue48Env) string {
+func seedInventoryProject(t *testing.T, env *parityEnv) string {
 	t.Helper()
 	const pid = "inventory-app"
 	mustCallTool(t, env.httpMCP, "project_create", map[string]any{
@@ -366,8 +366,8 @@ func seedInventoryProject(t *testing.T, env *issue48Env) string {
 	return pid
 }
 
-func TestIssue48InventoryParityE2E(t *testing.T) {
-	env := startIssue48Env(t)
+func TestStudioMCPInventoryParityE2E(t *testing.T) {
+	env := startParityEnv(t)
 	pid := seedInventoryProject(t, env)
 
 	// LC-B07 & LC-B08: Discover aggregate schema and widget primitives via MCP resources.

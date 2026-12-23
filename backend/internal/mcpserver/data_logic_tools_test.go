@@ -272,3 +272,130 @@ func TestMCPLogicMutateFlowTimerAndExternalService(t *testing.T) {
 		t.Fatalf("api_upsert_external_service failed: %s (err=%v)", toolText(t, extRes), err)
 	}
 }
+
+func TestMCPUpsertEntityDiagramAndSqlQuery(t *testing.T) {
+	dir := t.TempDir()
+	fs, err := store.NewFileProjectStore(dir)
+	if err != nil {
+		t.Fatalf("NewFileProjectStore failed: %v", err)
+	}
+	session := connectTestSession(t, Dependencies{Projects: fs, Events: studio.NewEventBus(), Version: "test"})
+	ctx := context.Background()
+
+	if res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "project_create",
+		Arguments: map[string]any{
+			"id":          "db-parity",
+			"name":        "DB Parity",
+			"kind":        "backend",
+			"stackId":     "nodejs",
+			"frameworkId": "express",
+		},
+	}); err != nil || res.IsError {
+		t.Fatalf("project_create failed: %s (err=%v)", toolText(t, res), err)
+	}
+
+	// LC-04: create then partially update entityDiagram
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "data_upsert_entity_diagram",
+		Arguments: map[string]any{
+			"projectId": "db-parity",
+			"id":        "diag-main",
+			"name":      "Main Diagram",
+			"positions": map[string]any{"ent-1": map[string]any{"x": 120, "y": 80}},
+			"schemaPositions": map[string]any{
+				"__overview__": map[string]any{"ent-1": map[string]any{"x": 10, "y": 20}},
+			},
+			"relationshipRoutes": map[string]any{
+				"rel-1": map[string]any{"axis": "y", "offset": 32},
+			},
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("data_upsert_entity_diagram create failed: %s (err=%v)", toolText(t, res), err)
+	}
+	res, err = session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "data_upsert_entity_diagram",
+		Arguments: map[string]any{
+			"projectId": "db-parity",
+			"id":        "diag-main",
+			"name":      "Renamed Diagram",
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("data_upsert_entity_diagram partial update failed: %s (err=%v)", toolText(t, res), err)
+	}
+	diag, isErr := callJSONTool[map[string]any](t, session, "project_get_element", map[string]any{
+		"projectId": "db-parity",
+		"elementId": "diag-main",
+	})
+	if isErr || diag["name"] != "Renamed Diagram" || diag["positions"] == nil || diag["relationshipRoutes"] == nil {
+		t.Fatalf("unexpected diagram after partial update: %+v", diag)
+	}
+
+	// LC-09: create then partially update sqlQuery
+	res, err = session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "data_upsert_sql_query",
+		Arguments: map[string]any{
+			"projectId": "db-parity",
+			"id":        "sql-report",
+			"name":      "Active Users",
+			"sql":       "SELECT id FROM users WHERE active = true",
+			"schema":    "public",
+			"readOnly":  true,
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("data_upsert_sql_query create failed: %s (err=%v)", toolText(t, res), err)
+	}
+	res, err = session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "data_upsert_sql_query",
+		Arguments: map[string]any{
+			"projectId": "db-parity",
+			"id":        "sql-report",
+			"readOnly":  false,
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("data_upsert_sql_query partial update failed: %s (err=%v)", toolText(t, res), err)
+	}
+	q, isErr := callJSONTool[map[string]any](t, session, "project_get_element", map[string]any{
+		"projectId": "db-parity",
+		"elementId": "sql-report",
+	})
+	if isErr || q["name"] != "Active Users" || q["schema"] != "public" || q["readOnly"] != false {
+		t.Fatalf("unexpected sqlQuery after partial update: %+v", q)
+	}
+}
+
+func TestExpressionCatalogResource(t *testing.T) {
+	ctx := context.Background()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0.0.1"}, nil)
+	registerExpressionCatalogResource(srv)
+
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, serverTransport, nil); err != nil {
+		t.Fatalf("server connect failed: %v", err)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0.0.1"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client connect failed: %v", err)
+	}
+	defer session.Close()
+
+	res, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "workspace://catalogs/expressions"})
+	if err != nil {
+		t.Fatalf("ReadResource expressions failed: %v", err)
+	}
+	if len(res.Contents) != 1 || res.Contents[0].MIMEType != "application/json" {
+		t.Fatalf("unexpected resource contents: %+v", res.Contents)
+	}
+	var parsed studio.ExpressionCatalogData
+	if err := json.Unmarshal([]byte(res.Contents[0].Text), &parsed); err != nil {
+		t.Fatalf("invalid JSON from expression catalog resource: %v", err)
+	}
+	if len(parsed.Groups) != 5 || len(parsed.Operators) != 13 {
+		t.Fatalf("unexpected catalog counts: groups=%d operators=%d", len(parsed.Groups), len(parsed.Operators))
+	}
+}

@@ -1,28 +1,56 @@
 package studio
 
+// ResponsiveViewportSchema describes the discoverable responsive viewport variants and style keys
+// supported by Studio widgets (mirrored from apps/src/domain/tailwind-style.ts and BlockStyle).
+type ResponsiveViewportSchema struct {
+	Viewports []string          `json:"viewports"`
+	Variants  map[string]string `json:"variants"`
+	StyleKeys []string          `json:"styleKeys"`
+}
+
+// DefaultResponsiveSchema returns the canonical responsive viewport schema for Studio widgets (LC-29).
+func DefaultResponsiveSchema() *ResponsiveViewportSchema {
+	return &ResponsiveViewportSchema{
+		Viewports: []string{"desktop", "tablet", "mobile"},
+		Variants: map[string]string{
+			"desktop": "",
+			"tablet":  "tablet:",
+			"mobile":  "mobile:",
+		},
+		StyleKeys: []string{
+			"padding", "margin", "gap",
+			"width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "overflow",
+			"layout", "display", "flexDirection", "columns", "wrap", "alignItems", "justifyContent",
+			"color", "background", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign",
+			"borderColor", "borderWidth", "borderStyle", "borderRadius", "objectFit", "aspectRatio",
+		},
+	}
+}
+
 // CatalogEntry describes a canonical widget, flow node, or stack entry exposed to MCP clients.
 type CatalogEntry struct {
-	ID              string            `json:"id"`
-	Label           string            `json:"label"`
-	Category        string            `json:"category"`
-	Description     string            `json:"description"`
-	Kind            string            `json:"kind,omitempty"`            // "primitive" | "component_alias" | "flow_node"
-	IsContainer     *bool             `json:"isContainer,omitempty"`     // true/false for widget primitives
-	AllowedChildren string            `json:"allowedChildren,omitempty"` // "any" | "none" for widget primitives
-	PrimitiveType   string            `json:"primitiveType,omitempty"`   // backing primitive widget type for component_alias
-	ChildrenOK      bool              `json:"childrenOk,omitempty"`
-	Tags            []string          `json:"tags,omitempty"`
-	Variants        []string          `json:"variants,omitempty"`
-	Sizes           []string          `json:"sizes,omitempty"`
-	States          []string          `json:"states,omitempty"`
-	Layers          []string          `json:"layers,omitempty"`
-	HasInput        *bool             `json:"hasInput,omitempty"`
-	Ports           []string          `json:"ports,omitempty"`
-	InPalette       *bool             `json:"inPalette,omitempty"`
-	BlockOnly       bool              `json:"blockOnly,omitempty"`
-	NeedsServer     bool              `json:"needsServerLogic,omitempty"`
-	Protocol        string            `json:"protocol,omitempty"`
-	PropertySchema  map[string]string `json:"propertySchema,omitempty"`
+	ID               string                    `json:"id"`
+	Label            string                    `json:"label"`
+	Category         string                    `json:"category"`
+	Description      string                    `json:"description"`
+	Kind             string                    `json:"kind,omitempty"`            // "primitive" | "component_alias" | "flow_node"
+	IsContainer      *bool                     `json:"isContainer,omitempty"`     // true/false for widget primitives
+	AllowedChildren  string                    `json:"allowedChildren,omitempty"` // "any" | "none" for widget primitives
+	PrimitiveType    string                    `json:"primitiveType,omitempty"`   // backing primitive widget type for component_alias
+	ChildrenOK       bool                      `json:"childrenOk,omitempty"`
+	Tags             []string                  `json:"tags,omitempty"`
+	Variants         []string                  `json:"variants,omitempty"`
+	Sizes            []string                  `json:"sizes,omitempty"`
+	States           []string                  `json:"states,omitempty"`
+	Layers           []string                  `json:"layers,omitempty"`
+	HasInput         *bool                     `json:"hasInput,omitempty"`
+	Ports            []string                  `json:"ports,omitempty"`
+	InPalette        *bool                     `json:"inPalette,omitempty"`
+	BlockOnly        bool                      `json:"blockOnly,omitempty"`
+	NeedsServer      bool                      `json:"needsServerLogic,omitempty"`
+	Protocol         string                    `json:"protocol,omitempty"`
+	PropertySchema   map[string]string         `json:"propertySchema,omitempty"`
+	ResponsiveSchema *ResponsiveViewportSchema `json:"responsiveSchema,omitempty"`
 }
 
 // StackCatalogEntry describes a supported project kind/stack/framework combination.
@@ -37,7 +65,7 @@ func boolPtr(v bool) *bool { return &v }
 
 // WidgetCatalog returns the 16 canonical Studio widget primitives followed by shadcn/ui component aliases.
 func WidgetCatalog() []CatalogEntry {
-	return []CatalogEntry{
+	entries := []CatalogEntry{
 		// --- 16 canonical widget primitives (aligned with apps/src/domain/widgets.ts) ---
 		{
 			ID: "container", Label: "Container", Category: "layout", Kind: "primitive",
@@ -302,6 +330,11 @@ func WidgetCatalog() []CatalogEntry {
 			States:      []string{"collapsible", "disabled"},
 		},
 	}
+	schema := DefaultResponsiveSchema()
+	for i := range entries {
+		entries[i].ResponsiveSchema = schema
+	}
+	return entries
 }
 
 // FlowNodeCatalog returns all canonical Studio flow node types (31 core + 7 service protocol nodes).

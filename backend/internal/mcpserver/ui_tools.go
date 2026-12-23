@@ -79,6 +79,18 @@ type uiMutationOutput struct {
 	PublishGate  string            `json:"publishGate,omitempty"`
 }
 
+type upsertComponentMCPInput struct {
+	ProjectID       string            `json:"projectId" jsonschema:"The unique project identifier"`
+	ExpectedVersion *int64            `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
+	ID              string            `json:"id,omitempty" jsonschema:"Component ID (omit to generate; provide existing ID to partially update)"`
+	Name            string            `json:"name,omitempty" jsonschema:"Reusable component display name (required on create; omit on update to preserve)"`
+	FolderID        *string           `json:"folderId,omitempty" jsonschema:"Optional interface folder ID (empty string clears; omit to preserve)"`
+	Widget          string            `json:"widget,omitempty" jsonschema:"Backing canonical widget primitive (required on create; omit on update to preserve)"`
+	Shadcn          *string           `json:"shadcn,omitempty" jsonschema:"Optional shadcn/ui registry slug (empty string clears; omit to preserve)"`
+	Props           map[string]string `json:"props,omitempty" jsonschema:"Default widget props (omit on update to preserve)"`
+	Classes         *string           `json:"classes,omitempty" jsonschema:"Default Tailwind utility classes using semantic tokens (omit on update to preserve)"`
+}
+
 func registerUITools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "ui_update_design_tokens",
@@ -217,6 +229,34 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
 		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: widgetID, Version: res.Version, Status: res.Status, NamedWidgets: namedWidgets, PublishGate: res.PublishGate}, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "ui_upsert_component",
+		Title:       "Upsert Reusable UI Component",
+		Description: "Create or partially update a reusable uiComponent definition (widget primitive, shadcn slug, props, and semantic Tailwind classes).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in upsertComponentMCPInput) (*mcp.CallToolResult, uiMutationOutput, error) {
+		var elementID string
+		_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
+			el, err := studio.UpsertUIComponent(doc, studio.UIComponentInput{
+				ID:       in.ID,
+				Name:     in.Name,
+				FolderID: in.FolderID,
+				Widget:   in.Widget,
+				Shadcn:   in.Shadcn,
+				Props:    in.Props,
+				Classes:  in.Classes,
+			})
+			if err != nil {
+				return err
+			}
+			elementID, _ = el["id"].(string)
+			return nil
+		})
+		if err != nil {
+			return nil, uiMutationOutput{}, uiActionableErr(err)
+		}
+		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status, PublishGate: res.PublishGate}, nil
 	})
 }
 

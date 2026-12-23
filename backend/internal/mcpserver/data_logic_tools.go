@@ -124,6 +124,28 @@ type upsertExternalServiceMCPInput struct {
 	Operations      []map[string]any `json:"operations,omitempty" jsonschema:"Service operations (id, name, params, etc.)"`
 }
 
+type upsertEntityDiagramMCPInput struct {
+	ProjectID          string                                    `json:"projectId" jsonschema:"The unique project identifier"`
+	ExpectedVersion    *int64                                    `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
+	ID                 string                                    `json:"id,omitempty" jsonschema:"Diagram ID (omit to generate; provide existing ID to partially update)"`
+	Name               string                                    `json:"name,omitempty" jsonschema:"Diagram display name (required on create; omit on update to preserve)"`
+	FolderID           *string                                   `json:"folderId,omitempty" jsonschema:"Optional repository folder ID (empty string clears; omit to preserve)"`
+	Positions          map[string]studio.DiagramPoint            `json:"positions,omitempty" jsonschema:"Entity node positions keyed by entity ID ({x, y})"`
+	SchemaPositions    map[string]map[string]studio.DiagramPoint `json:"schemaPositions,omitempty" jsonschema:"Per-scope node positions (__overview__ or schema name) keyed by entity ID"`
+	RelationshipRoutes map[string]studio.RelationshipRoute       `json:"relationshipRoutes,omitempty" jsonschema:"Visual-only relationship routing keyed by relationship ID ({axis: x|y, offset})"`
+}
+
+type upsertSqlQueryMCPInput struct {
+	ProjectID       string  `json:"projectId" jsonschema:"The unique project identifier"`
+	ExpectedVersion *int64  `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
+	ID              string  `json:"id,omitempty" jsonschema:"SQL query ID (omit to generate; provide existing ID to partially update)"`
+	Name            string  `json:"name,omitempty" jsonschema:"SQL query display name (required on create; omit on update to preserve)"`
+	FolderID        *string `json:"folderId,omitempty" jsonschema:"Optional repository folder ID (empty string clears; omit to preserve)"`
+	SQL             *string `json:"sql,omitempty" jsonschema:"SQL query text (omit on update to preserve)"`
+	Schema          *string `json:"schema,omitempty" jsonschema:"Optional target database schema (empty string clears; omit to preserve)"`
+	ReadOnly        *bool   `json:"readOnly,omitempty" jsonschema:"Whether the query is read-only (omit on update to preserve)"`
+}
+
 func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "data_upsert_entity",
@@ -356,6 +378,60 @@ func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 				Headers:    in.Headers,
 				Cookies:    in.Cookies,
 				Operations: in.Operations,
+			})
+			if err != nil {
+				return err
+			}
+			elementID, _ = el["id"].(string)
+			return nil
+		})
+		if err != nil {
+			return nil, uiMutationOutput{}, err
+		}
+		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "data_upsert_entity_diagram",
+		Title:       "Upsert Entity Diagram",
+		Description: "Create or partially update an entity relationship diagram (positions, schemaPositions, relationshipRoutes).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in upsertEntityDiagramMCPInput) (*mcp.CallToolResult, uiMutationOutput, error) {
+		var elementID string
+		_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
+			el, err := studio.UpsertEntityDiagram(doc, studio.EntityDiagramInput{
+				ID:                 in.ID,
+				Name:               in.Name,
+				FolderID:           in.FolderID,
+				Positions:          in.Positions,
+				SchemaPositions:    in.SchemaPositions,
+				RelationshipRoutes: in.RelationshipRoutes,
+			})
+			if err != nil {
+				return err
+			}
+			elementID, _ = el["id"].(string)
+			return nil
+		})
+		if err != nil {
+			return nil, uiMutationOutput{}, err
+		}
+		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "data_upsert_sql_query",
+		Title:       "Upsert SQL Query",
+		Description: "Create or partially update a standalone SQL query element (sql, schema, readOnly).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in upsertSqlQueryMCPInput) (*mcp.CallToolResult, uiMutationOutput, error) {
+		var elementID string
+		_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
+			el, err := studio.UpsertSqlQuery(doc, studio.SqlQueryInput{
+				ID:       in.ID,
+				Name:     in.Name,
+				FolderID: in.FolderID,
+				SQL:      in.SQL,
+				Schema:   in.Schema,
+				ReadOnly: in.ReadOnly,
 			})
 			if err != nil {
 				return err

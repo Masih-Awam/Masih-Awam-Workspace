@@ -27,8 +27,10 @@ var expectedMCPTools = []string{
 	"project_dependency_graph",
 	"project_verify_publish",
 	"skills_route",
-	// 2. Data Layer (3)
+	// 2. Data Layer (5)
 	"data_upsert_entity",
+	"data_upsert_entity_diagram",
+	"data_upsert_sql_query",
 	"data_upsert_structure",
 	"data_upsert_variable",
 	// 3. Logic & APIs (5)
@@ -37,10 +39,11 @@ var expectedMCPTools = []string{
 	"logic_upsert_timer",
 	"api_upsert_exposed_service",
 	"api_upsert_external_service",
-	// 4. Interface & Visual QA (7)
+	// 4. Interface & Visual QA (8)
 	"ui_update_design_tokens",
 	"ui_upsert_screen",
 	"ui_upsert_block",
+	"ui_upsert_component",
 	"ui_mutate_widget_tree",
 	"ui_preview_screenshot",
 	"web_reference_screenshot",
@@ -59,6 +62,7 @@ var expectedStaticResources = []string{
 	"workspace://catalogs/patterns",
 	"workspace://catalogs/flow-nodes",
 	"workspace://catalogs/stacks",
+	"workspace://catalogs/expressions",
 }
 
 var expectedResourceTemplates = []string{
@@ -159,14 +163,14 @@ func TestLCB12ParityMatrixToolsResourcesCatalogsAndDocs(t *testing.T) {
 
 	wantTools := slices.Clone(expectedMCPTools)
 	sort.Strings(wantTools)
-	if len(gotTools) != 33 {
-		t.Fatalf("expected 33 registered MCP tools, got %d: %v", len(gotTools), gotTools)
+	if len(gotTools) != 36 {
+		t.Fatalf("expected 36 registered MCP tools, got %d: %v", len(gotTools), gotTools)
 	}
 	if !slices.Equal(gotTools, wantTools) {
 		t.Fatalf("MCP tool parity mismatch:\n  got:  %v\n  want: %v", gotTools, wantTools)
 	}
 
-	// 2. Static resources parity (5).
+	// 2. Static resources parity (6).
 	resList, err := session.ListResources(ctx, nil)
 	if err != nil {
 		t.Fatalf("ListResources failed: %v", err)
@@ -178,8 +182,8 @@ func TestLCB12ParityMatrixToolsResourcesCatalogsAndDocs(t *testing.T) {
 	sort.Strings(gotResources)
 	wantResources := slices.Clone(expectedStaticResources)
 	sort.Strings(wantResources)
-	if len(gotResources) != 5 {
-		t.Fatalf("expected 5 static MCP resources, got %d: %v", len(gotResources), gotResources)
+	if len(gotResources) != 6 {
+		t.Fatalf("expected 6 static MCP resources, got %d: %v", len(gotResources), gotResources)
 	}
 	if !slices.Equal(gotResources, wantResources) {
 		t.Fatalf("static resource parity mismatch:\n  got:  %v\n  want: %v", gotResources, wantResources)
@@ -262,6 +266,15 @@ func TestLCB12ParityMatrixToolsResourcesCatalogsAndDocs(t *testing.T) {
 	sort.Strings(wantPrimitives)
 	if !slices.Equal(primitiveIDs, wantPrimitives) {
 		t.Fatalf("widget primitive parity mismatch:\n  got:  %v\n  want: %v", primitiveIDs, wantPrimitives)
+	}
+	for _, entry := range widgetCatalog {
+		if entry.ResponsiveSchema == nil || len(entry.ResponsiveSchema.Viewports) != 3 {
+			t.Fatalf("widget catalog entry %q missing responsive viewport schema", entry.ID)
+		}
+	}
+	exprCatalog := studio.ExpressionCatalog()
+	if len(exprCatalog.Groups) != 5 || len(exprCatalog.Operators) != 13 {
+		t.Fatalf("expression catalog mismatch: groups=%d operators=%d (want 5, 13)", len(exprCatalog.Groups), len(exprCatalog.Operators))
 	}
 
 	// 6. docs/mcp-architecture.md cross-check.

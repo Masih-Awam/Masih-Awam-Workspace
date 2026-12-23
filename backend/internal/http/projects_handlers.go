@@ -254,6 +254,18 @@ func (s *server) saveProject(c *fiber.Ctx) error {
 		expectedPtr = &exp
 	}
 
+	if hard, _, _ := studio.PartitionSaveDiagnostics(studio.ValidateProject(*p)); len(hard) > 0 {
+		errs := make([]ValidationError, 0, len(hard))
+		for _, d := range hard {
+			errs = append(errs, ValidationError{
+				Pointer: d.Pointer,
+				Detail:  d.Detail,
+				Code:    d.Code,
+			})
+		}
+		return writeValidationProblem(c, "validation_error", studio.FormatHardValidationError(hard).Error(), errs)
+	}
+
 	var savedData string
 	var nextVer int64
 	if atomic, ok := s.opt.Projects.(AtomicProjectStore); ok {

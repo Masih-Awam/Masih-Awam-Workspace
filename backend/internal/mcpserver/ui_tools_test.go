@@ -227,3 +227,74 @@ func TestMCPUpsertScreenBlockPartialUpdatesAndStylePatch(t *testing.T) {
 		t.Fatalf("expected style removed after empty patch, got %+v", w0["style"])
 	}
 }
+
+func TestMCPUpsertUIComponent(t *testing.T) {
+	store := newMemStore()
+	session := connectTestSession(t, Dependencies{
+		Projects:    store,
+		Events:      studio.NewEventBus(),
+		ProjectsDir: t.TempDir(),
+		Version:     "test",
+	})
+
+	projRes, isErr := callJSONTool[createProjectOutput](t, session, "project_create", map[string]any{
+		"id":          "comp-app",
+		"name":        "Comp App",
+		"kind":        "frontend",
+		"stackId":     "react",
+		"frameworkId": "react",
+	})
+	if isErr {
+		t.Fatal("project_create failed")
+	}
+	pid := projRes.Project.ID
+
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "ui_upsert_component",
+		Arguments: map[string]any{
+			"projectId": pid,
+			"id":        "cmp-cta",
+			"name":      "CTA Button",
+			"widget":    "button",
+			"shadcn":    "button",
+			"props":     map[string]any{"label": "\"Get Started\""},
+			"classes":   "bg-primary text-primary-foreground rounded-md px-4 py-2",
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("ui_upsert_component create failed: %s (err=%v)", toolText(t, res), err)
+	}
+
+	// Partial update: rename only -> preserves widget, shadcn, props, classes
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "ui_upsert_component",
+		Arguments: map[string]any{
+			"projectId": pid,
+			"id":        "cmp-cta",
+			"name":      "Primary CTA",
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("ui_upsert_component partial update failed: %s (err=%v)", toolText(t, res), err)
+	}
+	comp, isErr := callJSONTool[map[string]any](t, session, "project_get_element", map[string]any{
+		"projectId": pid,
+		"elementId": "cmp-cta",
+	})
+	if isErr || comp["name"] != "Primary CTA" || comp["widget"] != "button" || comp["shadcn"] != "button" {
+		t.Fatalf("unexpected uiComponent after partial update: %+v", comp)
+	}
+
+	// Hardcoded color rejected
+	badRes, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "ui_upsert_component",
+		Arguments: map[string]any{
+			"projectId": pid,
+			"id":        "cmp-cta",
+			"classes":   "bg-blue-600 text-white",
+		},
+	})
+	if err != nil || !badRes.IsError {
+		t.Fatalf("expected error for hardcoded color classes, got res=%+v err=%v", badRes, err)
+	}
+}
