@@ -91,9 +91,37 @@ type UpsertExposedServiceInput struct {
 	Operations []map[string]any `json:"operations"`
 }
 
+// UpsertTimerInput creates or updates a scheduled timer element (LC-20).
+type UpsertTimerInput struct {
+	ID             string `json:"id,omitempty"`
+	Name           string `json:"name"`
+	FolderID       string `json:"folderId,omitempty"`
+	ActionID       string `json:"actionId,omitempty"`
+	Schedule       string `json:"schedule,omitempty"` // "whenPublished" | "daily" | "cron"
+	Time           string `json:"time,omitempty"`
+	Cron           string `json:"cron,omitempty"`
+	TimeoutMinutes *int   `json:"timeoutMinutes,omitempty"`
+}
+
+// UpsertExternalServiceInput creates or updates an external service integration element (LC-22).
+type UpsertExternalServiceInput struct {
+	ID         string           `json:"id,omitempty"`
+	Name       string           `json:"name"`
+	Protocol   string           `json:"protocol,omitempty"` // rest | grpc | mcp | httpStream | websocket | mqtt | amqp
+	Address    string           `json:"address"`
+	FolderID   string           `json:"folderId,omitempty"`
+	TLS        map[string]any   `json:"tls,omitempty"`
+	Auth       map[string]any   `json:"auth,omitempty"`
+	Headers    []map[string]any `json:"headers,omitempty"`
+	Cookies    []map[string]any `json:"cookies,omitempty"`
+	Operations []map[string]any `json:"operations,omitempty"`
+}
+
 var (
-	validVariableKinds = []string{"siteProperty", "serverVariable", "clientVariable", "sessionVariable"}
-	validFlowKinds     = []string{"serverAction", "repositoryAction", "clientAction", "workflow"}
+	validVariableKinds    = []string{"siteProperty", "serverVariable", "clientVariable", "sessionVariable"}
+	validFlowKinds        = []string{"serverAction", "repositoryAction", "clientAction", "workflow", "externalService"}
+	validTimerSchedules   = []string{"whenPublished", "daily", "cron"}
+	validServiceProtocols = []string{"rest", "grpc", "mcp", "httpStream", "websocket", "mqtt", "amqp"}
 )
 
 // UpsertEntity creates or replaces a database entity element.
@@ -259,17 +287,12 @@ func UpsertFlow(doc map[string]any, in UpsertFlowInput) (map[string]any, error) 
 	if !slices.Contains(validFlowKinds, in.Kind) || strings.TrimSpace(in.Name) == "" {
 		return nil, domain.ErrInvalidProject
 	}
-	nodeIDs := make(map[string]bool, len(in.Nodes))
-	for _, n := range in.Nodes {
-		if strings.TrimSpace(n.ID) == "" || strings.TrimSpace(n.Type) == "" {
-			return nil, domain.ErrInvalidProject
-		}
-		nodeIDs[n.ID] = true
+	if err := ValidateFlowGraph(in.Kind, in.Nodes, in.Edges); err != nil {
+		return nil, err
 	}
-	for _, e := range in.Edges {
-		if !nodeIDs[e.From] || !nodeIDs[e.To] {
-			return nil, fmt.Errorf("%w: flow edge %q -> %q references missing node", domain.ErrInvalidProject, e.From, e.To)
-		}
+	nodeTypeByID := make(map[string]string, len(in.Nodes))
+	for _, n := range in.Nodes {
+		nodeTypeByID[n.ID] = n.Type
 	}
 
 	if err := resolveFlowAssignments(doc, in); err != nil {
@@ -299,10 +322,7 @@ func UpsertFlow(doc map[string]any, in UpsertFlowInput) (map[string]any, error) 
 		if eid == "" {
 			eid = uuid.NewString()
 		}
-		port := strings.TrimSpace(e.Port)
-		if port == "" {
-			port = "out"
-		}
+		port := defaultFlowPort(nodeTypeByID[e.From], e.Port)
 		edgesOut = append(edgesOut, map[string]any{
 			"id":   eid,
 			"from": e.From,
@@ -457,6 +477,114 @@ func UpsertExposedService(doc map[string]any, in UpsertExposedServiceInput) (map
 		"address":    basePath,
 		"basePath":   basePath,
 		"auth":       map[string]any{"type": "none"},
+		"operations": ops,
+	}
+	if in.FolderID != "" {
+		svc["folderId"] = in.FolderID
+	}
+	upsertElement(doc, svc)
+	return svc, nil
+}
+
+// UpsertTimer creates or replaces a scheduled timer element (LC-20).
+func UpsertTimer(doc map[string]any, in UpsertTimerInput) (map[string]any, error) {
+	if doc == nil {
+		return nil, ErrInvalidDocument
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return nil, fmt.Errorf("%w: timer name is required", domain.ErrInvalidProject)
+	}
+	schedule := strings.TrimSpace(in.Schedule)
+	if schedule == "" {
+		schedule = "daily"
+	}
+	if !slices.Contains(validTimerSchedules, schedule) {
+		return nil, fmt.Errorf("%w: invalid timer schedule %q (expected one of: %s)", domain.ErrInvalidProject, schedule, strings.Join(validTimerSchedules, ", "))
+	}
+	timeout := 5
+	if in.TimeoutMinutes != nil {
+		if *in.TimeoutMinutes <= 0 {
+			return nil, fmt.Errorf("%w: timer timeoutMinutes must be > 0", domain.ErrInvalidProject)
+		}
+		timeout = *in.TimeoutMinutes
+	}
+	id := strings.TrimSpace(in.ID)
+	if id == "" {
+		id = uuid.NewString()
+	}
+	timer := map[string]any{
+		"id":             id,
+		"kind":           "timer",
+		"name":           name,
+		"actionId":       strings.TrimSpace(in.ActionID),
+		"schedule":       schedule,
+		"time":           strings.TrimSpace(in.Time),
+		"cron":           strings.TrimSpace(in.Cron),
+		"timeoutMinutes": timeout,
+	}
+	if in.FolderID != "" {
+		timer["folderId"] = in.FolderID
+	}
+	upsertElement(doc, timer)
+	return timer, nil
+}
+
+// UpsertExternalService creates or replaces an external service element (LC-22).
+func UpsertExternalService(doc map[string]any, in UpsertExternalServiceInput) (map[string]any, error) {
+	if doc == nil {
+		return nil, ErrInvalidDocument
+	}
+	name := strings.TrimSpace(in.Name)
+	address := strings.TrimSpace(in.Address)
+	if name == "" {
+		return nil, fmt.Errorf("%w: externalService name is required", domain.ErrInvalidProject)
+	}
+	if address == "" {
+		return nil, fmt.Errorf("%w: externalService address is required", domain.ErrInvalidProject)
+	}
+	protocol := strings.TrimSpace(in.Protocol)
+	if protocol == "" {
+		protocol = "rest"
+	}
+	if !slices.Contains(validServiceProtocols, protocol) {
+		return nil, fmt.Errorf("%w: invalid externalService protocol %q (expected one of: %s)", domain.ErrInvalidProject, protocol, strings.Join(validServiceProtocols, ", "))
+	}
+	id := strings.TrimSpace(in.ID)
+	if id == "" {
+		id = uuid.NewString()
+	}
+	ops := nonNilMaps(in.Operations)
+	for _, raw := range ops {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if strField(m, "id") == "" {
+			m["id"] = uuid.NewString()
+		}
+		if m["params"] == nil {
+			m["params"] = []any{}
+		}
+	}
+	tlsCfg := in.TLS
+	if tlsCfg == nil {
+		tlsCfg = map[string]any{}
+	}
+	authCfg := in.Auth
+	if authCfg == nil {
+		authCfg = map[string]any{"type": "none"}
+	}
+	svc := map[string]any{
+		"id":         id,
+		"kind":       "externalService",
+		"name":       name,
+		"protocol":   protocol,
+		"address":    address,
+		"tls":        tlsCfg,
+		"auth":       authCfg,
+		"headers":    nonNilMaps(in.Headers),
+		"cookies":    nonNilMaps(in.Cookies),
 		"operations": ops,
 	}
 	if in.FolderID != "" {

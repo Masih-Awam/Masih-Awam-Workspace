@@ -110,8 +110,8 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools failed: %v", err)
 	}
-	if len(toolsRes.Tools) != 30 {
-		t.Fatalf("expected 30 tools, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 33 {
+		t.Fatalf("expected 33 tools, got %d", len(toolsRes.Tools))
 	}
 
 	resList, err := session.ListResources(ctx, nil)
@@ -301,6 +301,15 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 	if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "workspace://projects/missing/outline"}); err == nil {
 		t.Fatal("expected error for missing project outline resource")
 	}
+
+	// Remove intentionally broken act-bad fixture so save-time validation (LC-B06) allows subsequent edits.
+	_ = store.SaveProject(ctx, &domain.Project{
+		ID:      "demo-api",
+		Name:    "Demo API v2",
+		Kind:    "backend",
+		StackID: "nodejs",
+		Data:    `{"id":"demo-api","name":"Demo API v2","kind":"backend","stackId":"nodejs","version":4,"elements":[{"id":"ent-1","kind":"entity","name":"Order","attributes":[]}]}`,
+	})
 
 	// 7b. UI Canvas Tools (ui_update_design_tokens, ui_upsert_screen, ui_upsert_block, ui_mutate_widget_tree)
 	tokRes, err := session.CallTool(ctx, &mcp.CallToolParams{

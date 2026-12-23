@@ -890,7 +890,7 @@ func ValidateProject(p domain.Project) []Diagnostic {
 					Pointer:  ptr + "/nodes",
 					Code:     "empty_logic_flow",
 					Detail:   fmt.Sprintf("Logic flow %q has no action nodes between start and end.", strField(el, "name")),
-					Hint:     "Add at least one real node (assign, feedbackMessage, navigate, if, httpRequest) between start and end.",
+					Hint:     "Add at least one real node (assign, feedbackMessage, navigate, if, callExternalService, callServiceOperation) between start and end.",
 				})
 			}
 			for ei, edge := range sliceOfMaps(el["edges"]) {

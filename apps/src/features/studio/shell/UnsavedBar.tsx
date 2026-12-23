@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { changesSince } from "@/domain/pending";
@@ -14,13 +14,26 @@ export function UnsavedBar({ project }: { project: Project }) {
   const saved = useProjectsStore((state) => state.pending[project.id]);
   const saving = useProjectsStore((state) => state.saving.includes(project.id));
   const saveError = useProjectsStore((state) => state.saveError[project.id]);
+  const conflict = useProjectsStore((state) => state.conflicts[project.id]);
+  const remoteVersion = useProjectsStore((state) => state.remoteVersion[project.id]);
+  const remoteDeleted = useProjectsStore((state) => state.remoteDeleted[project.id]);
   const saveProject = useProjectsStore((state) => state.saveProject);
+  const reloadProject = useProjectsStore((state) => state.reloadProject);
+  const forceSaveProject = useProjectsStore((state) => state.forceSaveProject);
   const cancelProject = useProjectsStore((state) => state.cancelProject);
   const [confirming, setConfirming] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const names = useMemo(() => (saved ? changesSince(saved, project) : []), [saved, project]);
   const save = useCallback(() => void saveProject(project.id), [saveProject, project.id]);
+  const reload = useCallback(() => {
+    setReloading(true);
+    void reloadProject(project.id).finally(() => setReloading(false));
+  }, [reloadProject, project.id]);
+  const overwrite = useCallback(() => void forceSaveProject(project.id), [forceSaveProject, project.id]);
   const discard = () => cancelProject(project.id);
   const has = names.length > 0;
+  const hasBanner = Boolean(conflict || remoteVersion !== undefined || remoteDeleted);
+  const busy = saving || reloading;
 
   useEffect(() => {
     if (!has) return;
@@ -41,31 +54,75 @@ export function UnsavedBar({ project }: { project: Project }) {
     };
   }, [has, save]);
 
-  if (!has) return null;
+  if (!has && !hasBanner) return null;
   const count = `${names.length} ${names.length === 1 ? "change" : "changes"}`;
+  const bannerMessage = conflict
+    ? conflict.currentVersion
+      ? `${conflict.message} (Server version: v${conflict.currentVersion})`
+      : conflict.message
+    : remoteDeleted
+      ? "This project was deleted elsewhere. Your local edits are still preserved."
+      : remoteVersion !== undefined
+        ? `A newer version (v${remoteVersion}) is available. Reload the latest version or overwrite to keep your edits.`
+        : "";
+
   return (
     <>
-      <div
-        role="status"
-        title={names.join(", ")}
-        className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-3 py-2 text-sm min-[400px]:gap-3"
-      >
-        <span aria-hidden className="size-2 rounded-full bg-warning" />
-        <span className="mr-auto min-w-0 truncate font-medium min-[400px]:mr-0">Unsaved changes</span>
-        <span className="mr-auto hidden font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums min-[400px]:inline md:mr-0">{count}</span>
-        {saveError && (
-          <span role="alert" className="max-w-xs truncate text-xs text-destructive" title={saveError}>
-            {saveError}
+      {hasBanner && (
+        <div
+          role={conflict || remoteDeleted ? "alert" : "status"}
+          className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-3 py-2 text-xs min-[400px]:gap-3"
+        >
+          <AlertTriangle
+            aria-hidden
+            className={conflict || remoteDeleted ? "size-4 shrink-0 text-destructive" : "size-4 shrink-0 text-warning"}
+          />
+          <span
+            className={
+              conflict || remoteDeleted
+                ? "mr-auto min-w-0 font-medium text-destructive"
+                : "mr-auto min-w-0 font-medium text-foreground"
+            }
+          >
+            {bannerMessage}
           </span>
-        )}
-        <Button variant="ghost" size="sm" disabled={saving} onClick={() => setConfirming(true)}>
-          Discard
-        </Button>
-        <Button size="sm" disabled={saving} onClick={save} className="rounded-full">
-          {saving && <Loader2 className="size-4 animate-spin" />}
-          Save
-        </Button>
-      </div>
+          {!remoteDeleted && (
+            <>
+              <Button variant="outline" size="sm" disabled={busy} onClick={reload}>
+                {reloading ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+                Reload latest
+              </Button>
+              <Button variant="destructive" size="sm" disabled={busy} onClick={overwrite}>
+                {saving && <Loader2 className="size-3.5 animate-spin" />}
+                Overwrite
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {has && (
+        <div
+          role="status"
+          title={names.join(", ")}
+          className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-3 py-2 text-sm min-[400px]:gap-3"
+        >
+          <span aria-hidden className="size-2 rounded-full bg-warning" />
+          <span className="mr-auto min-w-0 truncate font-medium min-[400px]:mr-0">Unsaved changes</span>
+          <span className="mr-auto hidden font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums min-[400px]:inline md:mr-0">{count}</span>
+          {saveError && (
+            <span role="alert" className="max-w-xs truncate text-xs text-destructive" title={saveError}>
+              {saveError}
+            </span>
+          )}
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirming(true)}>
+            Discard
+          </Button>
+          <Button size="sm" disabled={busy} onClick={save} className="rounded-full">
+            {saving && <Loader2 className="size-4 animate-spin" />}
+            Save
+          </Button>
+        </div>
+      )}
       {confirming && (
         <Dialog open onOpenChange={(open) => !open && setConfirming(false)}>
           <DialogContent>

@@ -26,8 +26,13 @@ export function withoutPending(pending: PendingEdits, ids: readonly string[]): P
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** The project's own settings: everything but its elements and the time it was touched. */
-const withoutElements = (project: Project): Project => ({ ...project, elements: [], updatedAt: 0 });
+/** The project's own settings: everything but its elements, revision version, and the time it was touched. */
+const withoutElements = (project: Project): Project => ({
+  ...project,
+  elements: [],
+  updatedAt: 0,
+  version: undefined,
+});
 
 /**
  * What differs from the saved project, for the unsaved bar: names of added, changed, and removed

@@ -2,15 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeleteProjectResult, ProjectResult, ProjectsResult } from "../../src/adapters/projects-api";
 import type { Project } from "../../src/domain/project";
 
+const fetchProject = vi.fn<(id: string) => Promise<ProjectResult>>();
 const fetchProjects = vi.fn<() => Promise<ProjectsResult>>();
 const createProjectRequest = vi.fn<(project: Project) => Promise<ProjectResult>>();
-const saveProjectRequest = vi.fn<(project: Project) => Promise<ProjectResult>>();
+const saveProjectRequest = vi.fn<(project: Project, expectedVersion?: number) => Promise<ProjectResult>>();
 const deleteProjectRequest = vi.fn<(id: string) => Promise<DeleteProjectResult>>();
 
 vi.mock("@/adapters/projects-api", () => ({
+  fetchProject: (id: string) => fetchProject(id),
   fetchProjects: () => fetchProjects(),
   createProjectRequest: (project: Project) => createProjectRequest(project),
-  saveProjectRequest: (project: Project) => saveProjectRequest(project),
+  saveProjectRequest: (project: Project, expectedVersion?: number) => saveProjectRequest(project, expectedVersion),
   deleteProjectRequest: (id: string) => deleteProjectRequest(id),
 }));
 
@@ -160,5 +162,88 @@ describe("projects store", () => {
 
     expect(useProjectsStore.getState().deleteSchema("pg-1", "public")).toEqual([]);
     expect(useProjectsStore.getState().projects[0].schemas).toEqual(["analytics"]);
+  });
+
+  it("preserves local edits and pending snapshot on 409 version_conflict", async () => {
+    const v1: Project = { ...sample, id: "proj-1", version: 2, name: "Portal" };
+    useProjectsStore.setState({ projects: [v1], status: "ready" });
+    useProjectsStore.getState().renameProject("proj-1", "Local Draft");
+
+    const conflictMessage = "This project was updated elsewhere. Reload the latest version or overwrite to resolve the conflict.";
+    saveProjectRequest.mockResolvedValueOnce({
+      ok: false,
+      message: conflictMessage,
+      status: 409,
+      code: "version_conflict",
+      conflict: true,
+      currentVersion: 5,
+    });
+
+    const res = await useProjectsStore.getState().saveProject("proj-1");
+    expect(res.ok).toBe(false);
+    expect(saveProjectRequest).toHaveBeenCalledWith(expect.objectContaining({ id: "proj-1", name: "Local Draft" }), 2);
+
+    const state = useProjectsStore.getState();
+    expect(state.projects[0].name).toBe("Local Draft");
+    expect(state.pending["proj-1"]).toBeDefined();
+    expect(state.conflicts["proj-1"]).toEqual({ message: conflictMessage, currentVersion: 5 });
+    expect(state.saveError["proj-1"]).toBeUndefined();
+    expect(state.saving).toEqual([]);
+
+    // Force save fetches latest version and saves local draft on top of it
+    fetchProject.mockResolvedValueOnce({ ok: true, project: { ...v1, version: 5, name: "Remote v5" } });
+    saveProjectRequest.mockResolvedValueOnce({ ok: true, project: { ...v1, version: 6, name: "Local Draft" } });
+    const forced = await useProjectsStore.getState().forceSaveProject("proj-1");
+    expect(forced.ok).toBe(true);
+    expect(saveProjectRequest).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Local Draft" }), 5);
+    expect(useProjectsStore.getState().conflicts["proj-1"]).toBeUndefined();
+    expect(useProjectsStore.getState().pending["proj-1"]).toBeUndefined();
+    expect(useProjectsStore.getState().projects[0].version).toBe(6);
+  });
+
+  it("refreshes a clean project on remote update without clearing other projects pending state", async () => {
+    const p1: Project = { ...sample, id: "proj-1", version: 1, name: "Clean" };
+    const p2: Project = { ...sample, id: "proj-2", version: 1, name: "Other" };
+    useProjectsStore.setState({ projects: [p1, p2], status: "ready" });
+    useProjectsStore.getState().renameProject("proj-2", "Other Dirty");
+
+    // Stale or equal version is ignored
+    await useProjectsStore.getState().handleRemoteProjectEvent("proj-1", { type: "updated", version: 1 });
+    expect(fetchProject).not.toHaveBeenCalled();
+
+    fetchProject.mockResolvedValueOnce({ ok: true, project: { ...p1, version: 2, name: "Clean v2" } });
+    await useProjectsStore.getState().handleRemoteProjectEvent("proj-1", { type: "updated", version: 2 });
+
+    const state = useProjectsStore.getState();
+    expect(state.projects.find((p) => p.id === "proj-1")).toMatchObject({ name: "Clean v2", version: 2 });
+    expect(state.pending["proj-2"]).toBeDefined();
+    expect(state.projects.find((p) => p.id === "proj-2")?.name).toBe("Other Dirty");
+  });
+
+  it("preserves dirty edits on remote update and remote delete events", async () => {
+    const p1: Project = { ...sample, id: "proj-1", version: 1, name: "Original" };
+    const p2: Project = { ...sample, id: "proj-2", version: 1, name: "Other" };
+    useProjectsStore.setState({ projects: [p1, p2], status: "ready" });
+    useProjectsStore.getState().renameProject("proj-1", "My Dirty Edit");
+    useProjectsStore.getState().renameProject("proj-2", "Other Dirty");
+
+    await useProjectsStore.getState().handleRemoteProjectEvent("proj-1", { type: "updated", version: 3 });
+    expect(fetchProject).not.toHaveBeenCalled();
+    expect(useProjectsStore.getState().projects.find((p) => p.id === "proj-1")?.name).toBe("My Dirty Edit");
+    expect(useProjectsStore.getState().remoteVersion["proj-1"]).toBe(3);
+
+    await useProjectsStore.getState().handleRemoteProjectEvent("proj-1", { type: "deleted" });
+    expect(useProjectsStore.getState().remoteDeleted["proj-1"]).toBe(true);
+    expect(useProjectsStore.getState().projects.find((p) => p.id === "proj-1")?.name).toBe("My Dirty Edit");
+
+    fetchProject.mockResolvedValueOnce({ ok: true, project: { ...p1, version: 3, name: "Server v3" } });
+    const reloaded = await useProjectsStore.getState().reloadProject("proj-1");
+    expect(reloaded.ok).toBe(true);
+    const state = useProjectsStore.getState();
+    expect(state.projects.find((p) => p.id === "proj-1")).toMatchObject({ name: "Server v3", version: 3 });
+    expect(state.pending["proj-1"]).toBeUndefined();
+    expect(state.remoteVersion["proj-1"]).toBeUndefined();
+    expect(state.remoteDeleted["proj-1"]).toBeUndefined();
+    expect(state.pending["proj-2"]).toBeDefined();
   });
 });

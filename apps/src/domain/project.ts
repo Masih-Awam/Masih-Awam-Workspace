@@ -102,6 +102,8 @@ export interface Project {
   designSystemId?: string;
   /** Folders the user made in the Interface, Logic and Repository sections. */
   folders?: ProjectFolder[];
+  /** Server revision number for optimistic concurrency control (If-Match). */
+  version?: number;
   updatedAt: number;
   elements: ModelElement[];
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
@@ -29,6 +30,13 @@ type ProjectStore interface {
 	CreateProject(ctx context.Context, p *domain.Project) error
 	SaveProject(ctx context.Context, p *domain.Project) error
 	DeleteProject(ctx context.Context, id string) error
+}
+
+// AtomicProjectStore is optionally implemented by stores supporting atomic
+// cross-process revision checks and locked read-modify-write mutations.
+type AtomicProjectStore interface {
+	MutateProject(ctx context.Context, id string, expectedVersion *int64, fn func(current domain.Project) (domain.Project, error)) (domain.Project, int64, error)
+	SaveProjectWithRevision(ctx context.Context, p domain.Project, expectedVersion *int64) (domain.Project, int64, error)
 }
 
 // isProjectDocumentPath matches /api/v1/projects and /api/v1/projects/<id> (excluding nested routes like /connection or /data).
@@ -137,8 +145,25 @@ func (s *server) requireProjects(c *fiber.Ctx) (bool, error) {
 	return true, nil
 }
 
+func writeVersionConflict(c *fiber.Ctx, expected *int64, current int64) error {
+	ext := map[string]any{
+		"currentVersion": current,
+	}
+	if expected != nil {
+		ext["expectedVersion"] = *expected
+	}
+	return writeProblemWithExtensions(c, fiber.StatusConflict, "version_conflict", "Project was modified concurrently. Refresh and retry.", ext)
+}
+
 func projectError(c *fiber.Ctx, err error) error {
+	var vc *store.VersionConflictError
+	if errors.As(err, &vc) {
+		exp := vc.Expected
+		return writeVersionConflict(c, &exp, vc.Current)
+	}
 	switch {
+	case errors.Is(err, studio.ErrVersionConflict):
+		return writeProblem(c, fiber.StatusConflict, "version_conflict", "Project was modified concurrently. Refresh and retry.")
 	case errors.Is(err, domain.ErrInvalidProject):
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project payload.")
 	case errors.Is(err, domain.ErrUnsupportedStack):
@@ -223,40 +248,56 @@ func (s *server) saveProject(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid If-Match ETag header.")
 	}
 
-	unlock := s.lockProjectRevision(id)
-	defer unlock()
-
-	existing, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
-	if err != nil {
-		return projectError(c, err)
-	}
-	existingDoc, err := studio.ParseDocument(existing.Data)
-	if err != nil {
-		return projectError(c, domain.ErrInvalidProject)
-	}
-	currentVer := studio.VersionOf(existingDoc)
-	if hasIfMatch && expectedVer != currentVer {
-		return writeProblem(c, fiber.StatusConflict, "version_conflict", "Project was modified concurrently. Refresh and retry.")
+	var expectedPtr *int64
+	if hasIfMatch {
+		exp := expectedVer
+		expectedPtr = &exp
 	}
 
-	doc, err := studio.ParseDocument(p.Data)
-	if err != nil {
-		return projectError(c, domain.ErrInvalidProject)
-	}
-	nextVer := currentVer + 1
-	doc["version"] = nextVer
-	encoded, err := json.Marshal(doc)
-	if err != nil {
-		return projectError(c, domain.ErrInvalidProject)
-	}
-	p.Data = string(encoded)
+	var savedData string
+	var nextVer int64
+	if atomic, ok := s.opt.Projects.(AtomicProjectStore); ok {
+		updated, ver, err := atomic.SaveProjectWithRevision(c.UserContext(), *p, expectedPtr)
+		if err != nil {
+			return projectError(c, err)
+		}
+		savedData = updated.Data
+		nextVer = ver
+	} else {
+		existing, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
+		if err != nil {
+			return projectError(c, err)
+		}
+		existingDoc, err := studio.ParseDocument(existing.Data)
+		if err != nil {
+			return projectError(c, domain.ErrInvalidProject)
+		}
+		currentVer := studio.VersionOf(existingDoc)
+		if hasIfMatch && expectedVer != currentVer {
+			return writeVersionConflict(c, expectedPtr, currentVer)
+		}
 
-	if err := s.opt.Projects.SaveProject(c.UserContext(), p); err != nil {
-		return projectError(c, err)
+		doc, err := studio.ParseDocument(p.Data)
+		if err != nil {
+			return projectError(c, domain.ErrInvalidProject)
+		}
+		nextVer = currentVer + 1
+		doc["version"] = nextVer
+		encoded, err := json.Marshal(doc)
+		if err != nil {
+			return projectError(c, domain.ErrInvalidProject)
+		}
+		p.Data = string(encoded)
+
+		if err := s.opt.Projects.SaveProject(c.UserContext(), p); err != nil {
+			return projectError(c, err)
+		}
+		savedData = p.Data
 	}
+
 	s.events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: p.ID, Version: nextVer, Source: "http"})
 	c.Set("ETag", formatProjectETag(nextVer))
-	return sendRawJSON(c, fiber.StatusOK, p.Data)
+	return sendRawJSON(c, fiber.StatusOK, savedData)
 }
 
 func formatProjectETag(version int64) string {

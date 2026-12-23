@@ -54,7 +54,7 @@ type upsertFlowMCPInput struct {
 	ProjectID       string                 `json:"projectId" jsonschema:"The unique project identifier"`
 	ExpectedVersion *int64                 `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
 	ID              string                 `json:"id,omitempty" jsonschema:"Flow ID (omit to generate; provide existing ID to update)"`
-	Kind            string                 `json:"kind" jsonschema:"Flow kind: serverAction, repositoryAction, clientAction, or workflow"`
+	Kind            string                 `json:"kind" jsonschema:"Flow kind: serverAction, repositoryAction, clientAction, workflow, or externalService"`
 	Name            string                 `json:"name" jsonschema:"Action/workflow name"`
 	OwnerID         string                 `json:"ownerId,omitempty" jsonschema:"Optional owner screen/block ID for clientAction"`
 	FolderID        string                 `json:"folderId,omitempty" jsonschema:"Optional folder ID"`
@@ -65,6 +65,40 @@ type upsertFlowMCPInput struct {
 	Edges           []studio.FlowEdgeInput `json:"edges" jsonschema:"Directed edges connecting flow nodes"`
 }
 
+type mutateFlowMCPInput struct {
+	ProjectID       string                `json:"projectId" jsonschema:"The unique project identifier"`
+	ExpectedVersion *int64                `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
+	FlowID          string                `json:"flowId" jsonschema:"Target flow element ID"`
+	Action          string                `json:"action" jsonschema:"Mutation action: insert_node, patch_node, move_node, remove_node, connect_edge, disconnect_edge, or auto_layout"`
+	Node            *studio.FlowNodeInput `json:"node,omitempty" jsonschema:"Node definition (insert_node) or patch fields (patch_node)"`
+	NodeID          string                `json:"nodeId,omitempty" jsonschema:"Target node ID (patch_node, move_node, remove_node)"`
+	Name            *string               `json:"name,omitempty" jsonschema:"Updated node name (patch_node)"`
+	Props           map[string]string     `json:"props,omitempty" jsonschema:"Node props to merge (patch_node)"`
+	X               *float64              `json:"x,omitempty" jsonschema:"X coordinate (move_node, insert_node, patch_node)"`
+	Y               *float64              `json:"y,omitempty" jsonschema:"Y coordinate (move_node, insert_node, patch_node)"`
+	Reconnect       bool                  `json:"reconnect,omitempty" jsonschema:"When true on remove_node, stitch single incoming edge to single outgoing target"`
+	Edge            *studio.FlowEdgeInput `json:"edge,omitempty" jsonschema:"Edge definition (connect_edge, disconnect_edge)"`
+	EdgeID          string                `json:"edgeId,omitempty" jsonschema:"Edge ID (connect_edge, disconnect_edge)"`
+	From            string                `json:"from,omitempty" jsonschema:"Source node ID (connect_edge, disconnect_edge)"`
+	Port            string                `json:"port,omitempty" jsonschema:"Source outgoing port (connect_edge, disconnect_edge)"`
+	To              string                `json:"to,omitempty" jsonschema:"Target node ID (connect_edge, disconnect_edge)"`
+	AfterID         string                `json:"afterId,omitempty" jsonschema:"Optional node ID to splice the inserted node after (insert_node)"`
+	AfterPort       string                `json:"afterPort,omitempty" jsonschema:"Optional outgoing port on afterId (insert_node)"`
+}
+
+type upsertTimerMCPInput struct {
+	ProjectID       string `json:"projectId" jsonschema:"The unique project identifier"`
+	ExpectedVersion *int64 `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
+	ID              string `json:"id,omitempty" jsonschema:"Timer ID (omit to generate; provide existing ID to update)"`
+	Name            string `json:"name" jsonschema:"Timer display name"`
+	FolderID        string `json:"folderId,omitempty" jsonschema:"Optional folder ID"`
+	ActionID        string `json:"actionId,omitempty" jsonschema:"Target serverAction ID to execute"`
+	Schedule        string `json:"schedule,omitempty" jsonschema:"Schedule mode: whenPublished, daily, or cron (default daily)"`
+	Time            string `json:"time,omitempty" jsonschema:"Daily execution time (e.g. 02:00)"`
+	Cron            string `json:"cron,omitempty" jsonschema:"Cron expression when schedule=cron"`
+	TimeoutMinutes  *int   `json:"timeoutMinutes,omitempty" jsonschema:"Execution timeout in minutes (default 5)"`
+}
+
 type upsertExposedServiceMCPInput struct {
 	ProjectID       string           `json:"projectId" jsonschema:"The unique project identifier"`
 	ExpectedVersion *int64           `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
@@ -73,6 +107,21 @@ type upsertExposedServiceMCPInput struct {
 	BasePath        string           `json:"basePath" jsonschema:"Base URL path starting with / (e.g. /api/opname)"`
 	FolderID        string           `json:"folderId,omitempty" jsonschema:"Optional folder ID"`
 	Operations      []map[string]any `json:"operations" jsonschema:"REST operations (id, name, method, path, actionId, auth)"`
+}
+
+type upsertExternalServiceMCPInput struct {
+	ProjectID       string           `json:"projectId" jsonschema:"The unique project identifier"`
+	ExpectedVersion *int64           `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
+	ID              string           `json:"id,omitempty" jsonschema:"External service ID (omit to generate; provide existing ID to update)"`
+	Name            string           `json:"name" jsonschema:"External service display name"`
+	Protocol        string           `json:"protocol,omitempty" jsonschema:"Protocol: rest, grpc, mcp, httpStream, websocket, mqtt, or amqp (default rest)"`
+	Address         string           `json:"address" jsonschema:"Base URL, gRPC host:port, WebSocket URL, or broker URL"`
+	FolderID        string           `json:"folderId,omitempty" jsonschema:"Optional folder ID"`
+	TLS             map[string]any   `json:"tls,omitempty" jsonschema:"Optional TLS configuration"`
+	Auth            map[string]any   `json:"auth,omitempty" jsonschema:"Optional authentication configuration"`
+	Headers         []map[string]any `json:"headers,omitempty" jsonschema:"Default headers sent with every call"`
+	Cookies         []map[string]any `json:"cookies,omitempty" jsonschema:"Default cookies sent with every call"`
+	Operations      []map[string]any `json:"operations,omitempty" jsonschema:"Service operations (id, name, params, etc.)"`
 }
 
 func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
@@ -209,6 +258,103 @@ func registerDataLogicTools(s *mcp.Server, deps Dependencies) {
 				Name:       in.Name,
 				BasePath:   in.BasePath,
 				FolderID:   in.FolderID,
+				Operations: in.Operations,
+			})
+			if err != nil {
+				return err
+			}
+			elementID, _ = el["id"].(string)
+			return nil
+		})
+		if err != nil {
+			return nil, uiMutationOutput{}, err
+		}
+		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "logic_mutate_flow",
+		Title:       "Mutate Logic Flow Graph",
+		Description: "Apply an incremental graph mutation (insert_node, patch_node, move_node, remove_node, connect_edge, disconnect_edge, auto_layout) to an existing flow while preserving untouched node IDs, coordinates, props, edges, and metadata.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in mutateFlowMCPInput) (*mcp.CallToolResult, uiMutationOutput, error) {
+		var elementID string
+		_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
+			id, err := studio.MutateFlowGraph(doc, studio.MutateFlowGraphInput{
+				FlowID:    in.FlowID,
+				Action:    in.Action,
+				Node:      in.Node,
+				NodeID:    in.NodeID,
+				Name:      in.Name,
+				Props:     in.Props,
+				X:         in.X,
+				Y:         in.Y,
+				Reconnect: in.Reconnect,
+				Edge:      in.Edge,
+				EdgeID:    in.EdgeID,
+				From:      in.From,
+				Port:      in.Port,
+				To:        in.To,
+				AfterID:   in.AfterID,
+				AfterPort: in.AfterPort,
+			})
+			if err != nil {
+				return err
+			}
+			elementID = id
+			return nil
+		})
+		if err != nil {
+			return nil, uiMutationOutput{}, err
+		}
+		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "logic_upsert_timer",
+		Title:       "Upsert Scheduled Timer",
+		Description: "Create or update a scheduled timer element (whenPublished, daily, or cron) bound to a serverAction.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in upsertTimerMCPInput) (*mcp.CallToolResult, uiMutationOutput, error) {
+		var elementID string
+		_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
+			el, err := studio.UpsertTimer(doc, studio.UpsertTimerInput{
+				ID:             in.ID,
+				Name:           in.Name,
+				FolderID:       in.FolderID,
+				ActionID:       in.ActionID,
+				Schedule:       in.Schedule,
+				Time:           in.Time,
+				Cron:           in.Cron,
+				TimeoutMinutes: in.TimeoutMinutes,
+			})
+			if err != nil {
+				return err
+			}
+			elementID, _ = el["id"].(string)
+			return nil
+		})
+		if err != nil {
+			return nil, uiMutationOutput{}, err
+		}
+		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status}, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "api_upsert_external_service",
+		Title:       "Upsert External Service",
+		Description: "Create or update an external service integration element (REST, gRPC, MCP, HTTP Stream, WebSocket, MQTT, or AMQP).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in upsertExternalServiceMCPInput) (*mcp.CallToolResult, uiMutationOutput, error) {
+		var elementID string
+		_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
+			el, err := studio.UpsertExternalService(doc, studio.UpsertExternalServiceInput{
+				ID:         in.ID,
+				Name:       in.Name,
+				Protocol:   in.Protocol,
+				Address:    in.Address,
+				FolderID:   in.FolderID,
+				TLS:        in.TLS,
+				Auth:       in.Auth,
+				Headers:    in.Headers,
+				Cookies:    in.Cookies,
 				Operations: in.Operations,
 			})
 			if err != nil {

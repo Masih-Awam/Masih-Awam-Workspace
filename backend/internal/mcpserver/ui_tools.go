@@ -27,33 +27,33 @@ type updateDesignTokensMCPInput struct {
 }
 
 type upsertScreenMCPInput struct {
-	ProjectID       string            `json:"projectId" jsonschema:"The unique project identifier"`
-	ExpectedVersion *int64            `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
-	ID              string            `json:"id,omitempty" jsonschema:"Screen ID (omit to generate; provide existing ID to update)"`
-	Name            string            `json:"name" jsonschema:"Screen display name (e.g. Home, OpnameSessions)"`
-	Route           string            `json:"route" jsonschema:"URL route starting with / (e.g. /, /sessions)"`
-	Access          string            `json:"access,omitempty" jsonschema:"Access policy: anyone or signedIn"`
-	ColorMode       string            `json:"colorMode,omitempty" jsonschema:"Optional per-screen theme polarity override: light or dark"`
-	FolderID        string            `json:"folderId,omitempty" jsonschema:"Optional interface folder ID"`
-	Inputs          []map[string]any  `json:"inputs,omitempty" jsonschema:"Optional screen input parameters"`
-	Locals          []map[string]any  `json:"locals,omitempty" jsonschema:"Optional screen local variables"`
-	Handlers        map[string]string `json:"handlers,omitempty" jsonschema:"Lifecycle event to clientAction ID map"`
-	Style           map[string]any    `json:"style,omitempty" jsonschema:"Optional root screen BlockStyle"`
-	Widgets         []map[string]any  `json:"widgets,omitempty" jsonschema:"Canonical Studio widget tree (omit when updating an existing screen to preserve existing widgets)"`
+	ProjectID       string             `json:"projectId" jsonschema:"The unique project identifier"`
+	ExpectedVersion *int64             `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
+	ID              string             `json:"id,omitempty" jsonschema:"Screen ID (omit to generate; provide existing ID to partially update)"`
+	Name            *string            `json:"name,omitempty" jsonschema:"Screen display name (required on create; omit on update to preserve)"`
+	Route           *string            `json:"route,omitempty" jsonschema:"URL route starting with / (required on create; omit on update to preserve)"`
+	Access          *string            `json:"access,omitempty" jsonschema:"Access policy: anyone or signedIn (omit on update to preserve)"`
+	ColorMode       *string            `json:"colorMode,omitempty" jsonschema:"Optional per-screen theme polarity override: light or dark (empty string clears; omit to preserve)"`
+	FolderID        *string            `json:"folderId,omitempty" jsonschema:"Optional interface folder ID (empty string clears; omit to preserve)"`
+	Inputs          *[]map[string]any  `json:"inputs,omitempty" jsonschema:"Optional screen input parameters (empty array clears; omit to preserve)"`
+	Locals          *[]map[string]any  `json:"locals,omitempty" jsonschema:"Optional screen local variables (empty array clears; omit to preserve)"`
+	Handlers        *map[string]string `json:"handlers,omitempty" jsonschema:"Lifecycle event to clientAction ID patch map (empty map clears all; empty string value deletes that key; omit to preserve)"`
+	Style           *map[string]any    `json:"style,omitempty" jsonschema:"Optional root screen BlockStyle (empty object clears; omit to preserve)"`
+	Widgets         []map[string]any   `json:"widgets,omitempty" jsonschema:"Canonical Studio widget tree (omit when updating an existing screen to preserve existing widgets)"`
 }
 
 type upsertBlockMCPInput struct {
-	ProjectID       string            `json:"projectId" jsonschema:"The unique project identifier"`
-	ExpectedVersion *int64            `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
-	ID              string            `json:"id,omitempty" jsonschema:"Block ID (omit to generate; provide existing ID to update)"`
-	Name            string            `json:"name" jsonschema:"Reusable block display name"`
-	FolderID        string            `json:"folderId,omitempty" jsonschema:"Optional interface folder ID"`
-	Inputs          []map[string]any  `json:"inputs,omitempty" jsonschema:"Optional block input parameters"`
-	Locals          []map[string]any  `json:"locals,omitempty" jsonschema:"Optional block local variables"`
-	Events          []map[string]any  `json:"events,omitempty" jsonschema:"Optional block event definitions"`
-	Handlers        map[string]string `json:"handlers,omitempty" jsonschema:"Lifecycle event to clientAction ID map"`
-	Style           map[string]any    `json:"style,omitempty" jsonschema:"Optional root block BlockStyle"`
-	Widgets         []map[string]any  `json:"widgets,omitempty" jsonschema:"Canonical Studio widget tree (omit when updating an existing block to preserve existing widgets)"`
+	ProjectID       string             `json:"projectId" jsonschema:"The unique project identifier"`
+	ExpectedVersion *int64             `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
+	ID              string             `json:"id,omitempty" jsonschema:"Block ID (omit to generate; provide existing ID to partially update)"`
+	Name            *string            `json:"name,omitempty" jsonschema:"Reusable block display name (required on create; omit on update to preserve)"`
+	FolderID        *string            `json:"folderId,omitempty" jsonschema:"Optional interface folder ID (empty string clears; omit to preserve)"`
+	Inputs          *[]map[string]any  `json:"inputs,omitempty" jsonschema:"Optional block input parameters (empty array clears; omit to preserve)"`
+	Locals          *[]map[string]any  `json:"locals,omitempty" jsonschema:"Optional block local variables (empty array clears; omit to preserve)"`
+	Events          *[]map[string]any  `json:"events,omitempty" jsonschema:"Optional block event definitions (empty array clears; omit to preserve)"`
+	Handlers        *map[string]string `json:"handlers,omitempty" jsonschema:"Lifecycle event to clientAction ID patch map (empty map clears all; empty string value deletes that key; omit to preserve)"`
+	Style           *map[string]any    `json:"style,omitempty" jsonschema:"Optional root block BlockStyle (empty object clears; omit to preserve)"`
+	Widgets         []map[string]any   `json:"widgets,omitempty" jsonschema:"Canonical Studio widget tree (omit when updating an existing block to preserve existing widgets)"`
 }
 
 type mutateWidgetTreeMCPInput struct {
@@ -67,7 +67,7 @@ type mutateWidgetTreeMCPInput struct {
 	WidgetID        string                `json:"widgetId,omitempty" jsonschema:"Target widget ID for update, move, or delete"`
 	PatternID       string                `json:"patternId,omitempty" jsonschema:"Built-in Studio template ID for action=insert_pattern (e.g. dashboard-page, login-screen, stat-cards, page-header, data-table-card)"`
 	Widget          map[string]any        `json:"widget,omitempty" jsonschema:"Widget definition for insert"`
-	Patch           *studio.WidgetPatchIn `json:"patch,omitempty" jsonschema:"Partial widget updates for update"`
+	Patch           *studio.WidgetPatchIn `json:"patch,omitempty" jsonschema:"Partial widget updates for update (supports name, props, classes, componentId, and structured style patch)"`
 }
 
 type uiMutationOutput struct {
@@ -258,11 +258,11 @@ func uiActionableErr(err error) error {
 	case errors.Is(err, studio.ErrInvalidWidgetType):
 		return fmt.Errorf("%v: read workspace://catalogs/widgets for valid Studio widget types", err)
 	case errors.Is(err, studio.ErrNonContainerParent):
-		return fmt.Errorf("%v: only container, folder, form, dialog, list, and if widgets accept children", err)
+		return err
 	case errors.Is(err, studio.ErrWidgetNotFound):
 		return fmt.Errorf("widget not found: inspect the screen/block via project_get_element first")
 	case errors.Is(err, studio.ErrInvalidWidgetAction):
-		return fmt.Errorf("invalid widget tree action: use insert, update, move, or delete")
+		return fmt.Errorf("invalid widget tree action: use insert, insert_pattern, update, move, or delete")
 	default:
 		return err
 	}

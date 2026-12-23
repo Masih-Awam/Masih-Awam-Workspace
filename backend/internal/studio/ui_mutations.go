@@ -3,7 +3,6 @@ package studio
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -18,7 +17,7 @@ var (
 	ErrInvalidWidgetAction = errors.New("invalid widget tree action")
 )
 
-// KnownWidgetTypes lists the 15 canonical Studio widget types from apps/src/domain/widgets.ts.
+// KnownWidgetTypes lists the 16 canonical Studio widget types from apps/src/domain/widgets.ts.
 var KnownWidgetTypes = []string{
 	"container",
 	"folder",
@@ -74,32 +73,34 @@ type UpdateDesignTokensInput struct {
 	IconWeight   *string           `json:"iconWeight,omitempty"`
 }
 
-// UpsertScreenInput creates or replaces a screen element in the project document.
+// UpsertScreenInput creates or partially updates a screen element in the project document.
+// Nil optional fields preserve existing values on update; non-nil empty values clear them where allowed.
 type UpsertScreenInput struct {
-	ID        string            `json:"id,omitempty"`
-	Name      string            `json:"name"`
-	Route     string            `json:"route"`
-	Access    string            `json:"access,omitempty"`    // "anyone" | "signedIn"
-	ColorMode string            `json:"colorMode,omitempty"` // "light" | "dark"
-	FolderID  string            `json:"folderId,omitempty"`
-	Inputs    []map[string]any  `json:"inputs,omitempty"`
-	Locals    []map[string]any  `json:"locals,omitempty"`
-	Handlers  map[string]string `json:"handlers,omitempty"`
-	Style     map[string]any    `json:"style,omitempty"`
-	Widgets   []WidgetInput     `json:"widgets"`
+	ID        string             `json:"id,omitempty"`
+	Name      *string            `json:"name,omitempty"`
+	Route     *string            `json:"route,omitempty"`
+	Access    *string            `json:"access,omitempty"`    // "anyone" | "signedIn"
+	ColorMode *string            `json:"colorMode,omitempty"` // "light" | "dark"
+	FolderID  *string            `json:"folderId,omitempty"`
+	Inputs    *[]map[string]any  `json:"inputs,omitempty"`
+	Locals    *[]map[string]any  `json:"locals,omitempty"`
+	Handlers  *map[string]string `json:"handlers,omitempty"`
+	Style     *map[string]any    `json:"style,omitempty"`
+	Widgets   []WidgetInput      `json:"widgets,omitempty"`
 }
 
-// UpsertBlockInput creates or replaces a reusable block element in the project document.
+// UpsertBlockInput creates or partially updates a reusable block element in the project document.
+// Nil optional fields preserve existing values on update; non-nil empty values clear them where allowed.
 type UpsertBlockInput struct {
-	ID       string            `json:"id,omitempty"`
-	Name     string            `json:"name"`
-	FolderID string            `json:"folderId,omitempty"`
-	Inputs   []map[string]any  `json:"inputs,omitempty"`
-	Locals   []map[string]any  `json:"locals,omitempty"`
-	Events   []map[string]any  `json:"events,omitempty"`
-	Handlers map[string]string `json:"handlers,omitempty"`
-	Style    map[string]any    `json:"style,omitempty"`
-	Widgets  []WidgetInput     `json:"widgets"`
+	ID       string             `json:"id,omitempty"`
+	Name     *string            `json:"name,omitempty"`
+	FolderID *string            `json:"folderId,omitempty"`
+	Inputs   *[]map[string]any  `json:"inputs,omitempty"`
+	Locals   *[]map[string]any  `json:"locals,omitempty"`
+	Events   *[]map[string]any  `json:"events,omitempty"`
+	Handlers *map[string]string `json:"handlers,omitempty"`
+	Style    *map[string]any    `json:"style,omitempty"`
+	Widgets  []WidgetInput      `json:"widgets,omitempty"`
 }
 
 // MutateWidgetTreeInput describes a granular widget tree mutation inside a screen or block.
@@ -121,6 +122,7 @@ type WidgetPatchIn struct {
 	Props       map[string]string `json:"props,omitempty"`
 	Classes     *string           `json:"classes,omitempty"`
 	ComponentID *string           `json:"componentId,omitempty"`
+	Style       *map[string]any   `json:"style,omitempty"`
 }
 
 // UpdateDesignTokens merges token updates onto the project's designTokens element (creating one if absent).
@@ -244,172 +246,237 @@ func UpdateDesignTokens(doc map[string]any, in UpdateDesignTokensInput) (map[str
 	return tokens, nil
 }
 
-func isSafeCSSTokenValue(raw string) bool {
-	v := strings.TrimSpace(raw)
-	if v == "" || len(v) > 256 {
-		return false
-	}
-	if strings.ContainsAny(v, ";{}<>\r\n") {
-		return false
-	}
-	lower := strings.ToLower(v)
-	return !strings.Contains(lower, "url(") && !strings.Contains(lower, "expression(")
-}
-
-func normalizeStylePreset(raw string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "":
-		return "", true
-	case "shadcn":
-		return "shadcn", true
-	case "fluent", "fluent2", "fluent-2":
-		return "fluent", true
-	case "material", "material3", "material-3":
-		return "material", true
-	case "apple", "apple-hig", "hig":
-		return "apple", true
-	case "linear":
-		return "linear", true
-	case "brutalist":
-		return "brutalist", true
-	case "avalonia", "avaloniaui", "avalonia-ui":
-		return "avalonia", true
-	default:
-		return "", false
-	}
-}
-
-func normalizeColorTokenKey(key string) string {
-	trimmed := strings.TrimSpace(key)
-	if trimmed == "" {
-		return ""
-	}
-	var b strings.Builder
-	for i, r := range trimmed {
-		if r >= 'A' && r <= 'Z' {
-			if i > 0 && trimmed[i-1] != '-' {
-				b.WriteByte('-')
-			}
-			b.WriteRune(r + ('a' - 'A'))
-		} else {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-// UpsertScreen creates or updates a canonical Studio screen element.
+// UpsertScreen creates or partially updates a canonical Studio screen element.
+// When updating an existing screen (matched by ID), only non-nil input fields are modified;
+// omitted fields and extra/legacy keys are preserved.
 func UpsertScreen(doc map[string]any, in UpsertScreenInput) (map[string]any, error) {
 	if doc == nil {
 		return nil, ErrInvalidDocument
 	}
-	name := strings.TrimSpace(in.Name)
-	route := strings.TrimSpace(in.Route)
-	if name == "" || route == "" || !strings.HasPrefix(route, "/") {
-		return nil, domain.ErrInvalidProject
-	}
-	access := strings.TrimSpace(in.Access)
-	if access == "" {
-		access = "anyone"
-	}
-	if access != "anyone" && access != "signedIn" {
-		return nil, domain.ErrInvalidProject
-	}
-	colorMode := strings.TrimSpace(in.ColorMode)
-	if colorMode != "" && colorMode != "light" && colorMode != "dark" {
-		return nil, domain.ErrInvalidProject
-	}
-
 	id := strings.TrimSpace(in.ID)
-	if id == "" {
-		id = uuid.NewString()
-	}
-	widgetSlice, err := resolveUpsertWidgets(doc, id, in.Widgets)
-	if err != nil {
-		return nil, err
+	existing := findElementByIDAndKind(doc, id, "screen")
+	if existing == nil {
+		if in.Name == nil || in.Route == nil {
+			return nil, domain.ErrInvalidProject
+		}
+		name := strings.TrimSpace(*in.Name)
+		route := strings.TrimSpace(*in.Route)
+		if name == "" || route == "" || !strings.HasPrefix(route, "/") {
+			return nil, domain.ErrInvalidProject
+		}
+		access := "anyone"
+		if in.Access != nil {
+			a := strings.TrimSpace(*in.Access)
+			if a != "" {
+				access = a
+			}
+		}
+		if access != "anyone" && access != "signedIn" {
+			return nil, domain.ErrInvalidProject
+		}
+		colorMode := ""
+		if in.ColorMode != nil {
+			colorMode = strings.TrimSpace(*in.ColorMode)
+			if colorMode != "" && colorMode != "light" && colorMode != "dark" {
+				return nil, domain.ErrInvalidProject
+			}
+		}
+		if id == "" {
+			id = uuid.NewString()
+		}
+		widgets, err := normalizeWidgetSlice(in.Widgets, buildShadcnComponentIndex(doc))
+		if err != nil {
+			return nil, err
+		}
+		screen := map[string]any{
+			"id":       id,
+			"kind":     "screen",
+			"name":     name,
+			"route":    route,
+			"access":   access,
+			"inputs":   []any{},
+			"outputs":  []any{},
+			"locals":   []any{},
+			"handlers": map[string]string{},
+			"widgets":  toAnySlice(widgets),
+		}
+		if in.Inputs != nil {
+			screen["inputs"] = nonNilMaps(*in.Inputs)
+		}
+		if in.Locals != nil {
+			screen["locals"] = nonNilMaps(*in.Locals)
+		}
+		applyHandlerPatch(screen, in.Handlers)
+		if in.FolderID != nil {
+			if f := strings.TrimSpace(*in.FolderID); f != "" {
+				screen["folderId"] = f
+			}
+		}
+		if colorMode != "" {
+			screen["colorMode"] = colorMode
+		}
+		applyStyleReplace(screen, in.Style)
+
+		upsertElement(doc, screen)
+		return screen, nil
 	}
 
-	screen := map[string]any{
-		"id":       id,
-		"kind":     "screen",
-		"name":     name,
-		"route":    route,
-		"access":   access,
-		"inputs":   nonNilMaps(in.Inputs),
-		"outputs":  []any{},
-		"locals":   nonNilMaps(in.Locals),
-		"handlers": nonNilStringMap(in.Handlers),
-		"widgets":  widgetSlice,
+	screen := cloneMap(existing)
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
+		if name == "" {
+			return nil, domain.ErrInvalidProject
+		}
+		screen["name"] = name
 	}
-	if in.FolderID != "" {
-		screen["folderId"] = in.FolderID
+	if in.Route != nil {
+		route := strings.TrimSpace(*in.Route)
+		if route == "" || !strings.HasPrefix(route, "/") {
+			return nil, domain.ErrInvalidProject
+		}
+		screen["route"] = route
 	}
-	if colorMode != "" {
-		screen["colorMode"] = colorMode
+	if in.Access != nil {
+		access := strings.TrimSpace(*in.Access)
+		if access == "" {
+			access = "anyone"
+		}
+		if access != "anyone" && access != "signedIn" {
+			return nil, domain.ErrInvalidProject
+		}
+		screen["access"] = access
 	}
-	if len(in.Style) > 0 {
-		screen["style"] = in.Style
+	if in.ColorMode != nil {
+		colorMode := strings.TrimSpace(*in.ColorMode)
+		if colorMode == "" {
+			delete(screen, "colorMode")
+		} else if colorMode != "light" && colorMode != "dark" {
+			return nil, domain.ErrInvalidProject
+		} else {
+			screen["colorMode"] = colorMode
+		}
+	}
+	if in.FolderID != nil {
+		folderID := strings.TrimSpace(*in.FolderID)
+		if folderID == "" {
+			delete(screen, "folderId")
+		} else {
+			screen["folderId"] = folderID
+		}
+	}
+	if in.Inputs != nil {
+		screen["inputs"] = nonNilMaps(*in.Inputs)
+	}
+	if in.Locals != nil {
+		screen["locals"] = nonNilMaps(*in.Locals)
+	}
+	applyHandlerPatch(screen, in.Handlers)
+	applyStyleReplace(screen, in.Style)
+	if in.Widgets != nil {
+		widgets, err := normalizeWidgetSlice(in.Widgets, buildShadcnComponentIndex(doc))
+		if err != nil {
+			return nil, err
+		}
+		screen["widgets"] = toAnySlice(widgets)
 	}
 
 	upsertElement(doc, screen)
 	return screen, nil
 }
 
-// UpsertBlock creates or updates a reusable Studio block element.
+// UpsertBlock creates or partially updates a reusable Studio block element.
+// When updating an existing block (matched by ID), only non-nil input fields are modified;
+// omitted fields (including events, inputs, locals, handlers, style, folderId, widgets, outputs, extra keys) are preserved.
 func UpsertBlock(doc map[string]any, in UpsertBlockInput) (map[string]any, error) {
 	if doc == nil {
 		return nil, ErrInvalidDocument
 	}
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		return nil, domain.ErrInvalidProject
-	}
 	id := strings.TrimSpace(in.ID)
-	if id == "" {
-		id = uuid.NewString()
-	}
-	widgetSlice, err := resolveUpsertWidgets(doc, id, in.Widgets)
-	if err != nil {
-		return nil, err
+	existing := findElementByIDAndKind(doc, id, "block")
+	if existing == nil {
+		if in.Name == nil {
+			return nil, domain.ErrInvalidProject
+		}
+		name := strings.TrimSpace(*in.Name)
+		if name == "" {
+			return nil, domain.ErrInvalidProject
+		}
+		if id == "" {
+			id = uuid.NewString()
+		}
+		widgets, err := normalizeWidgetSlice(in.Widgets, buildShadcnComponentIndex(doc))
+		if err != nil {
+			return nil, err
+		}
+		block := map[string]any{
+			"id":       id,
+			"kind":     "block",
+			"name":     name,
+			"inputs":   []any{},
+			"outputs":  []any{},
+			"locals":   []any{},
+			"events":   []any{},
+			"handlers": map[string]string{},
+			"widgets":  toAnySlice(widgets),
+		}
+		if in.Inputs != nil {
+			block["inputs"] = nonNilMaps(*in.Inputs)
+		}
+		if in.Locals != nil {
+			block["locals"] = nonNilMaps(*in.Locals)
+		}
+		if in.Events != nil {
+			block["events"] = normalizeBlockEvents(*in.Events)
+		}
+		applyHandlerPatch(block, in.Handlers)
+		if in.FolderID != nil {
+			if f := strings.TrimSpace(*in.FolderID); f != "" {
+				block["folderId"] = f
+			}
+		}
+		applyStyleReplace(block, in.Style)
+
+		upsertElement(doc, block)
+		return block, nil
 	}
 
-	block := map[string]any{
-		"id":       id,
-		"kind":     "block",
-		"name":     name,
-		"inputs":   nonNilMaps(in.Inputs),
-		"outputs":  []any{},
-		"locals":   nonNilMaps(in.Locals),
-		"events":   normalizeBlockEvents(in.Events),
-		"handlers": nonNilStringMap(in.Handlers),
-		"widgets":  widgetSlice,
+	block := cloneMap(existing)
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
+		if name == "" {
+			return nil, domain.ErrInvalidProject
+		}
+		block["name"] = name
 	}
-	if in.FolderID != "" {
-		block["folderId"] = in.FolderID
+	if in.FolderID != nil {
+		folderID := strings.TrimSpace(*in.FolderID)
+		if folderID == "" {
+			delete(block, "folderId")
+		} else {
+			block["folderId"] = folderID
+		}
 	}
-	if len(in.Style) > 0 {
-		block["style"] = in.Style
+	if in.Inputs != nil {
+		block["inputs"] = nonNilMaps(*in.Inputs)
+	}
+	if in.Locals != nil {
+		block["locals"] = nonNilMaps(*in.Locals)
+	}
+	if in.Events != nil {
+		block["events"] = normalizeBlockEvents(*in.Events)
+	}
+	applyHandlerPatch(block, in.Handlers)
+	applyStyleReplace(block, in.Style)
+	if in.Widgets != nil {
+		widgets, err := normalizeWidgetSlice(in.Widgets, buildShadcnComponentIndex(doc))
+		if err != nil {
+			return nil, err
+		}
+		block["widgets"] = toAnySlice(widgets)
 	}
 
 	upsertElement(doc, block)
 	return block, nil
-}
-
-func resolveUpsertWidgets(doc map[string]any, id string, inWidgets []WidgetInput) ([]any, error) {
-	if rawEls, _ := doc["elements"].([]any); inWidgets == nil {
-		for _, raw := range rawEls {
-			if el, ok := raw.(map[string]any); ok && el["id"] == id {
-				if prev, ok := el["widgets"].([]any); ok {
-					return prev, nil
-				}
-			}
-		}
-	}
-	widgets, err := normalizeWidgetSlice(inWidgets, buildShadcnComponentIndex(doc))
-	if err != nil {
-		return nil, err
-	}
-	return toAnySlice(widgets), nil
 }
 
 // MutateWidgetTree performs insert, update, move, or delete on a screen or block widget tree.
@@ -487,6 +554,9 @@ func MutateWidgetTree(doc map[string]any, in MutateWidgetTreeInput) (map[string]
 		if in.Patch.Classes != nil && hardcodedColorClassPattern.MatchString(*in.Patch.Classes) {
 			return nil, fmt.Errorf("%w: classes %q uses hardcoded color; use semantic token classes (bg-primary, text-primary-foreground, bg-background, bg-card, border-border)", ErrHardcodedColor, *in.Patch.Classes)
 		}
+		if in.Patch.Style != nil && len(*in.Patch.Style) > 0 && hasHardcodedStyleColor(*in.Patch.Style) {
+			return nil, fmt.Errorf("%w: widget %q style patch contains hardcoded color; use designTokens and semantic token classes instead", ErrHardcodedColor, in.WidgetID)
+		}
 		target, found := findAndUpdateWidget(rootWidgets, in.WidgetID, *in.Patch)
 		if !found {
 			return nil, ErrWidgetNotFound
@@ -530,275 +600,4 @@ func MutateWidgetTree(doc map[string]any, in MutateWidgetTreeInput) (map[string]
 	default:
 		return nil, ErrInvalidWidgetAction
 	}
-}
-
-type shadcnCompRef struct {
-	ID     string
-	Widget string
-}
-
-func buildShadcnComponentIndex(doc map[string]any) map[string]shadcnCompRef {
-	idx := map[string]shadcnCompRef{}
-	for _, el := range sliceOfMaps(doc["elements"]) {
-		if strField(el, "kind") != "uiComponent" {
-			continue
-		}
-		slug := strings.ToLower(strings.TrimSpace(strField(el, "shadcn")))
-		id := strings.TrimSpace(strField(el, "id"))
-		widget := strings.TrimSpace(strField(el, "widget"))
-		if slug == "" || id == "" || !slices.Contains(KnownWidgetTypes, widget) {
-			continue
-		}
-		idx[slug] = shadcnCompRef{ID: id, Widget: widget}
-	}
-	return idx
-}
-
-func normalizeShadcnSlug(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	var b strings.Builder
-	for i, r := range trimmed {
-		if r >= 'A' && r <= 'Z' {
-			if i > 0 && trimmed[i-1] != '-' && trimmed[i-1] != '_' {
-				b.WriteByte('-')
-			}
-			b.WriteRune(r + ('a' - 'A'))
-		} else if r == '_' {
-			b.WriteByte('-')
-		} else {
-			b.WriteRune(r)
-		}
-	}
-	return strings.ToLower(b.String())
-}
-
-func normalizeWidgetSlice(items []WidgetInput, idx map[string]shadcnCompRef) ([]map[string]any, error) {
-	out := make([]map[string]any, 0, len(items))
-	for _, w := range items {
-		m, err := normalizeWidget(w, idx)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, nil
-}
-
-func normalizeWidget(w WidgetInput, idx map[string]shadcnCompRef) (map[string]any, error) {
-	if !slices.Contains(KnownWidgetTypes, w.Type) {
-		if ref, ok := idx[strings.ToLower(strings.TrimSpace(w.Type))]; ok {
-			w.Type = ref.Widget
-			if strings.TrimSpace(w.ComponentID) == "" {
-				w.ComponentID = ref.ID
-			}
-		} else if ref, ok := idx[normalizeShadcnSlug(w.Type)]; ok {
-			w.Type = ref.Widget
-			if strings.TrimSpace(w.ComponentID) == "" {
-				w.ComponentID = ref.ID
-			}
-		}
-	}
-	if !slices.Contains(KnownWidgetTypes, w.Type) {
-		return nil, fmt.Errorf("%w: %q (valid primitives: %s; shadcn IDs like card, badge, tabs, dropdown-menu auto-resolve when present in project uiComponents)", ErrInvalidWidgetType, w.Type, strings.Join(KnownWidgetTypes, ", "))
-	}
-	if w.Classes != "" && hardcodedColorClassPattern.MatchString(w.Classes) {
-		return nil, fmt.Errorf("%w: widget %q classes %q uses hardcoded color; use semantic token classes (bg-primary, text-primary-foreground, bg-background, bg-card, border-border, text-foreground, text-muted-foreground)", ErrHardcodedColor, w.Name, w.Classes)
-	}
-	if len(w.Style) > 0 && hasHardcodedStyleColor(w.Style) {
-		return nil, fmt.Errorf("%w: widget %q style contains hardcoded color; use designTokens and semantic token classes instead", ErrHardcodedColor, w.Name)
-	}
-	name := strings.TrimSpace(w.Name)
-	if name == "" {
-		name = w.Type
-	}
-	if len(w.Children) > 0 && !slices.Contains(ContainerWidgetTypes, w.Type) {
-		return nil, fmt.Errorf("%w: %q cannot have children", ErrNonContainerParent, w.Type)
-	}
-	children, err := normalizeWidgetSlice(w.Children, idx)
-	if err != nil {
-		return nil, err
-	}
-	id := strings.TrimSpace(w.ID)
-	if id == "" {
-		id = uuid.NewString()
-	}
-	props := make(map[string]string, len(w.Props))
-	for k, v := range w.Props {
-		props[k] = v
-	}
-	m := map[string]any{
-		"id":       id,
-		"type":     w.Type,
-		"name":     name,
-		"props":    props,
-		"children": toAnySlice(children),
-	}
-	if w.Classes != "" {
-		m["classes"] = w.Classes
-	}
-	if w.ComponentID != "" {
-		m["componentId"] = w.ComponentID
-	}
-	if len(w.Style) > 0 {
-		m["style"] = w.Style
-	}
-	return m, nil
-}
-
-func upsertElement(doc map[string]any, element map[string]any) {
-	elements := sliceOfMaps(doc["elements"])
-	id := strField(element, "id")
-	for i, el := range elements {
-		if strField(el, "id") == id {
-			elements[i] = element
-			doc["elements"] = toAnySlice(elements)
-			return
-		}
-	}
-	elements = append(elements, element)
-	doc["elements"] = toAnySlice(elements)
-}
-
-func insertWidget(list []map[string]any, parentID string, index int, node map[string]any) ([]map[string]any, error) {
-	if parentID == "" {
-		return insertAt(list, index, node), nil
-	}
-	for _, w := range list {
-		if strField(w, "id") == parentID {
-			if !slices.Contains(ContainerWidgetTypes, strField(w, "type")) {
-				return nil, ErrNonContainerParent
-			}
-			children := sliceOfMaps(w["children"])
-			w["children"] = toAnySlice(insertAt(children, index, node))
-			return list, nil
-		}
-		children := sliceOfMaps(w["children"])
-		if len(children) > 0 {
-			updated, err := insertWidget(children, parentID, index, node)
-			if err == nil {
-				w["children"] = toAnySlice(updated)
-				return list, nil
-			}
-			if !errors.Is(err, ErrWidgetNotFound) {
-				return nil, err
-			}
-		}
-	}
-	return nil, ErrWidgetNotFound
-}
-
-func insertAt(list []map[string]any, index int, node map[string]any) []map[string]any {
-	if index < 0 || index >= len(list) {
-		return append(list, node)
-	}
-	out := make([]map[string]any, 0, len(list)+1)
-	out = append(out, list[:index]...)
-	out = append(out, node)
-	out = append(out, list[index:]...)
-	return out
-}
-
-func findAndUpdateWidget(list []map[string]any, widgetID string, patch WidgetPatchIn) (map[string]any, bool) {
-	for _, w := range list {
-		if strField(w, "id") == widgetID {
-			if patch.Name != nil && strings.TrimSpace(*patch.Name) != "" {
-				w["name"] = strings.TrimSpace(*patch.Name)
-			}
-			if patch.Classes != nil {
-				w["classes"] = *patch.Classes
-			}
-			if patch.ComponentID != nil {
-				if *patch.ComponentID == "" {
-					delete(w, "componentId")
-				} else {
-					w["componentId"] = *patch.ComponentID
-				}
-			}
-			if len(patch.Props) > 0 {
-				props, _ := w["props"].(map[string]string)
-				if props == nil {
-					props = map[string]string{}
-					if raw, ok := w["props"].(map[string]any); ok {
-						for k, v := range raw {
-							if s, ok := v.(string); ok {
-								props[k] = s
-							}
-						}
-					}
-				}
-				for k, v := range patch.Props {
-					props[k] = v
-				}
-				w["props"] = props
-			}
-			return w, true
-		}
-		children := sliceOfMaps(w["children"])
-		if len(children) > 0 {
-			if target, ok := findAndUpdateWidget(children, widgetID, patch); ok {
-				w["children"] = toAnySlice(children)
-				return target, true
-			}
-		}
-	}
-	return nil, false
-}
-
-func removeWidget(list []map[string]any, widgetID string) ([]map[string]any, map[string]any) {
-	kept := make([]map[string]any, 0, len(list))
-	var removed map[string]any
-	for _, w := range list {
-		if strField(w, "id") == widgetID {
-			removed = w
-			continue
-		}
-		children := sliceOfMaps(w["children"])
-		if len(children) > 0 && removed == nil {
-			nextChildren, rem := removeWidget(children, widgetID)
-			if rem != nil {
-				removed = rem
-				w["children"] = toAnySlice(nextChildren)
-			}
-		}
-		kept = append(kept, w)
-	}
-	return kept, removed
-}
-
-func nonNilMaps(items []map[string]any) []any {
-	if items == nil {
-		return []any{}
-	}
-	return toAnySlice(items)
-}
-
-func normalizeBlockEvents(items []map[string]any) []any {
-	out := make([]any, 0, len(items))
-	for _, ev := range items {
-		cloned := make(map[string]any, len(ev)+1)
-		for k, v := range ev {
-			cloned[k] = v
-		}
-		if cloned["params"] == nil {
-			if inp, ok := cloned["inputs"].([]any); ok {
-				cloned["params"] = inp
-			} else if inpMaps, ok := cloned["inputs"].([]map[string]any); ok {
-				cloned["params"] = toAnySlice(inpMaps)
-			} else {
-				cloned["params"] = []any{}
-			}
-		}
-		out = append(out, cloned)
-	}
-	return out
-}
-
-func nonNilStringMap(m map[string]string) map[string]string {
-	if m == nil {
-		return map[string]string{}
-	}
-	return m
 }

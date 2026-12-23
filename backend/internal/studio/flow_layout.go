@@ -81,8 +81,14 @@ func flowNodeHeight(nodeType string) float64 {
 func flowPortsOf(node parsedFlowNode) []string {
 	var ports []string
 	switch node.ntype {
-	case "if", "checkRole":
+	case "if":
 		ports = []string{"true", "false"}
+	case "checkRole":
+		ports = []string{"denied", "granted"}
+	case "runLater":
+		ports = []string{"scheduled", "exhausted"}
+	case "humanApproval":
+		ports = []string{"approved", "rejected"}
 	case "forEach":
 		ports = []string{"each", "done"}
 	case "switch":

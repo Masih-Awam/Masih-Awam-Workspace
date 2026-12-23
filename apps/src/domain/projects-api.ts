@@ -18,10 +18,16 @@ export function parseProject(raw: unknown): Project | null {
   ) {
     return null;
   }
-  return {
+  const parsed: Project = {
     ...(raw as unknown as Project),
     description: typeof raw.description === "string" ? raw.description : "",
   };
+  if (typeof raw.version === "number" && Number.isInteger(raw.version) && raw.version > 0) {
+    parsed.version = raw.version;
+  } else {
+    delete parsed.version;
+  }
+  return parsed;
 }
 
 export function parseProjects(raw: unknown): Project[] {
@@ -34,6 +40,9 @@ export function projectFailureMessage(status: number, code?: string): string {
   if (status === 429) return "Too many requests. Wait a minute and try again.";
   if (status === 404 && code === "not_found") return "This project no longer exists on the server.";
   if (status === 404 || status === 405) return "This page is not served by the Masih Awam backend.";
+  if (status === 409 && code === "version_conflict") {
+    return "This project was updated elsewhere. Reload the latest version or overwrite to resolve the conflict.";
+  }
   if (status === 409) return "A project with this ID already exists.";
   if (status === 400 && code === "unsupported_stack") return "This project type or stack is not available yet.";
   if (status === 400) return "The server rejected the project data.";

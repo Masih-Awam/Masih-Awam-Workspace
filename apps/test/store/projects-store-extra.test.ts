@@ -3,6 +3,7 @@ import type { Project } from "@/domain/project";
 import { defaultConnection } from "@/domain/database";
 
 const mocks = vi.hoisted(() => ({
+  fetchProject: vi.fn(),
   fetchProjects: vi.fn(),
   createProjectRequest: vi.fn(),
   saveProjectRequest: vi.fn(),
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/adapters/projects-api", () => ({
+  fetchProject: mocks.fetchProject,
   fetchProjects: mocks.fetchProjects,
   createProjectRequest: mocks.createProjectRequest,
   saveProjectRequest: mocks.saveProjectRequest,

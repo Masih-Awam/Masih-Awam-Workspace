@@ -80,26 +80,8 @@ type server struct {
 	publishLocks map[string]*sync.Mutex
 	// uploadLocks serializes the pieces of one chunked asset upload (see assets_uploads.go), keyed by upload id.
 	uploadLocks sync.Map
-	// revisionMu serializes a project save with lockProjectRevision.
-	revisionMu    sync.Mutex
-	revisionLocks map[string]*sync.Mutex
-	events        *studio.EventBus
-	mcpHTTP       http.Handler
-}
-
-func (s *server) lockProjectRevision(projectID string) func() {
-	s.revisionMu.Lock()
-	if s.revisionLocks == nil {
-		s.revisionLocks = make(map[string]*sync.Mutex)
-	}
-	l, ok := s.revisionLocks[projectID]
-	if !ok {
-		l = &sync.Mutex{}
-		s.revisionLocks[projectID] = l
-	}
-	s.revisionMu.Unlock()
-	l.Lock()
-	return l.Unlock
+	events      *studio.EventBus
+	mcpHTTP     http.Handler
 }
 
 func (s *server) lockProjectPublish(projectID string) func() {
