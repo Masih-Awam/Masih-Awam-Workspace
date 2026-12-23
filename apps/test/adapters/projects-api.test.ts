@@ -157,7 +157,7 @@ describe("projects API adapter", () => {
 
     expect(capturedUrl).toBe("/api/v1/projects/proj%201/events");
     listeners.get("project.updated")?.({ data: JSON.stringify({ version: 7 }) } as MessageEvent<string>);
-    listeners.get("connected")?.({ data: JSON.stringify({ version: 8 }) } as MessageEvent<string>);
+    listeners.get("connected")?.({ data: JSON.stringify({ projectId: "proj-1", version: 8 }) } as MessageEvent<string>);
     listeners.get("project.updated")?.({ data: "not-json" } as MessageEvent<string>);
     listeners.get("project.deleted")?.(new Event("project.deleted"));
     listeners.get("error")?.(new Event("error"));

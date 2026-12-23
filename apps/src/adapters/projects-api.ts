@@ -41,6 +41,15 @@ function applyETagVersion(project: Project, response: Response): Project {
   return { ...project, version: etagVersion };
 }
 
+function sanitizeValidationDetail(value: string): string {
+  return Array.from(value, (character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return codePoint <= 0x1f || codePoint === 0x7f ? " " : character;
+  })
+    .join("")
+    .slice(0, 240);
+}
+
 async function readErrorInfo(response: Response): Promise<{ code: string; currentVersion?: number; issues: ProjectValidationIssue[] }> {
   const etagVersion = parseETagVersion(response.headers.get("ETag"));
   try {
@@ -62,7 +71,7 @@ async function readErrorInfo(response: Response): Promise<{ code: string; curren
           if (typeof issue !== "object" || issue === null || Array.isArray(issue)) return [];
           const record = issue as Record<string, unknown>;
           return typeof record.pointer === "string" && typeof record.detail === "string"
-            ? [{ pointer: record.pointer.slice(0, 180), detail: record.detail.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 240) }]
+            ? [{ pointer: record.pointer.slice(0, 180), detail: sanitizeValidationDetail(record.detail) }]
             : [];
         }).slice(0, 20)
       : [];
