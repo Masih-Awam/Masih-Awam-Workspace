@@ -28,7 +28,7 @@ type Sandbox interface {
 	Data(ctx context.Context, project string, req projectdb.DataRequest) (projectdb.DataResult, error)
 	ListToolchains(ctx context.Context) ([]toolchain.Item, error)
 	Readiness(ctx context.Context) (toolchain.ReadinessStatus, error)
-	InstallToolchain(ctx context.Context, stack string) (toolchain.Item, error)
+	InstallToolchain(ctx context.Context, stack string, profiles ...string) (toolchain.Item, error)
 	VerifyToolchain(ctx context.Context, stack string, files []toolchain.File, routes []string) (toolchain.VerifyResult, error)
 	RunToolchainTests(ctx context.Context, stack string, files []toolchain.File, nameRegex string) (toolchain.TestRunResult, error)
 	AuditToolchain(ctx context.Context, stack string, packageJSON string) (toolchain.DependencyAuditReport, error)

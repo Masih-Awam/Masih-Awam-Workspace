@@ -50,13 +50,55 @@ type Config struct {
 	ExtraClients       []ExtraClient
 }
 
+// ResolveEffectivePort resolves the HTTP listen port using the standard precedence:
+// explicit flag -> PORT -> DEFAULT_APP_PORT -> "8787".
+func ResolveEffectivePort(portFlag string) string {
+	if v := strings.TrimSpace(portFlag); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("PORT")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("DEFAULT_APP_PORT")); v != "" {
+		return v
+	}
+	return "8787"
+}
+
+// ResolveEffectiveBindHost resolves the bind address using the standard precedence:
+// explicit flag -> BIND_HOST -> "127.0.0.1".
+func ResolveEffectiveBindHost(bindFlag string) string {
+	if v := strings.TrimSpace(bindFlag); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("BIND_HOST")); v != "" {
+		return v
+	}
+	return "127.0.0.1"
+}
+
+// ResolveHealthcheckHost maps a bind address to the concrete host that local
+// healthchecks should dial. Wildcard listeners map to loopback; explicit IPs
+// and hostnames (including localhost and custom bind IPs) are dialed directly.
+func ResolveHealthcheckHost(bindHost string) string {
+	host := strings.TrimSpace(bindHost)
+	switch host {
+	case "", "0.0.0.0":
+		return "127.0.0.1"
+	case "::":
+		return "::1"
+	default:
+		return host
+	}
+}
+
 // Load reads and validates the environment.
 func Load() (*Config, error) {
 	driver := strings.ToLower(get("DB_DRIVER", "sqlite"))
 	dsn := get("DB_DSN", "data/masihawam.db")
 	c := &Config{
-		BindHost:           strings.TrimSpace(get("BIND_HOST", "127.0.0.1")),
-		Port:               get("PORT", get("DEFAULT_APP_PORT", "8787")),
+		BindHost:           ResolveEffectiveBindHost(""),
+		Port:               ResolveEffectivePort(""),
 		Issuer:             strings.TrimRight(get("ISSUER", "http://localhost:8787"), "/"),
 		DBDriver:           driver,
 		DBDSN:              dsn,

@@ -141,6 +141,7 @@ func TestRunWithContextServerAndResetAdmin(t *testing.T) {
 	}
 
 	// Reset admin password now succeeds and deletes bootstrap file
+	t.Setenv("ADMIN_PASSWORD_FILE", "")
 	t.Setenv("ADMIN_PASSWORD", "NewStrongPassword!2026")
 	if err := runWithContext(context.Background(), true); err != nil {
 		t.Fatalf("resetAdmin failed: %v", err)
@@ -148,6 +149,17 @@ func TestRunWithContextServerAndResetAdmin(t *testing.T) {
 	if _, err := os.Stat(bootFile); !os.IsNotExist(err) {
 		t.Fatalf("expected bootstrap file removed after reset-admin-password")
 	}
+
+	// Conflicting ADMIN_PASSWORD + ADMIN_PASSWORD_FILE fails before DB open
+	pwFile := filepath.Join(dir, "admin.pw")
+	if err := os.WriteFile(pwFile, []byte("FileStrongPassword!2026\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ADMIN_PASSWORD_FILE", pwFile)
+	if err := runWithContext(context.Background(), true); err == nil || !strings.Contains(err.Error(), "conflicting password sources") {
+		t.Fatalf("expected conflict error when both ADMIN_PASSWORD and ADMIN_PASSWORD_FILE are set, got: %v", err)
+	}
+	t.Setenv("ADMIN_PASSWORD_FILE", "")
 }
 
 func TestMainAndErrorBranches(t *testing.T) {

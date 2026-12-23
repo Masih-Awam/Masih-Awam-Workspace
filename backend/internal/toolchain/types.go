@@ -8,17 +8,21 @@ import (
 	"strings"
 )
 
-// NodeJSVersion is the one pinned version: the language runtime. Every npm package is resolved to "latest" instead.
+// NodeJSVersion is the pinned Node.js language runtime version.
 const NodeJSVersion = "26.14.0"
 
-// NodeTypesVersion keeps @types/node on the same major as the pinned Node.js runtime (types must match the runtime).
+// NodeTypesVersion returns the exact pinned @types/node version matching the pinned Node.js major.
 func NodeTypesVersion() string {
-	return strings.SplitN(NodeJSVersion, ".", 2)[0]
+	if v, ok := PinnedVersions["@types/node"]; ok && IsExactSemver(v) {
+		return v
+	}
+	return strings.SplitN(NodeJSVersion, ".", 2)[0] + ".0.0"
 }
 
-// Package lists installed into the sandbox toolchain. Versions are never written here: npm resolves "latest".
+// Package lists installed into the sandbox toolchain. All versions are exact pins in PinnedVersions (pins.go).
 var (
-	NodeToolPackages    = []string{"@biomejs/biome", "typescript", "vitest"}
+	// NodeToolPackages are the core shared verification tools installed by default for the nodejs toolchain.
+	NodeToolPackages    = []string{"@biomejs/biome", "typescript", "vitest", "@types/node"}
 	NodeBackendPackages = []string{
 		"express", "@types/express", "fastify", "@nestjs/common", "@nestjs/core", "reflect-metadata",
 		"@hapi/hapi", "bullmq", "ioredis", "jose", "pg", "@types/pg", "mysql2",
@@ -34,16 +38,32 @@ var (
 	}
 )
 
-// PackageJSONDeps renders a JSON object body ("name": "latest", ...) for the given packages, plus @types/node pinned to
-// the Node.js major.
+// PackageJSONDeps renders a JSON object body ("name": "x.y.z", ...) with exact pinned versions from PinnedVersions
+// for the given packages, optionally including @types/node pinned to the Node.js major.
 func PackageJSONDeps(withNodeTypes bool, groups ...[]string) string {
 	var lines []string
+	seen := make(map[string]bool)
+	addPkg := func(name, version string) {
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		lines = append(lines, `    "`+name+`": "`+version+`"`)
+	}
 	if withNodeTypes {
-		lines = append(lines, `    "@types/node": "`+NodeTypesVersion()+`"`)
+		addPkg("@types/node", NodeTypesVersion())
 	}
 	for _, g := range groups {
 		for _, name := range g {
-			lines = append(lines, `    "`+name+`": "latest"`)
+			if name == "@types/node" {
+				addPkg(name, NodeTypesVersion())
+				continue
+			}
+			ver, ok := PinnedVersion(name)
+			if !ok {
+				ver = "0.0.0-unpinned"
+			}
+			addPkg(name, ver)
 		}
 	}
 	return strings.Join(lines, ",\n")
@@ -73,11 +93,19 @@ func FormatPackageOverrides(overrides map[string]string) string {
 
 // Item describes one bundled language toolchain and whether it has been installed in the sandbox.
 type Item struct {
-	Stack     string   `json:"stack"`
-	Name      string   `json:"name"`
-	Bundled   string   `json:"bundled"`
-	Installed string   `json:"installed,omitempty"`
-	Tools     []string `json:"tools"`
+	Stack             string   `json:"stack"`
+	Name              string   `json:"name"`
+	Bundled           string   `json:"bundled"`
+	Installed         string   `json:"installed,omitempty"`
+	Profiles          []string `json:"profiles,omitempty"`
+	Tools             []string `json:"tools"`
+	Supported         bool     `json:"supported"`
+	CompatibilityNote string   `json:"compatibilityNote,omitempty"`
+}
+
+// InstallToolchainRequest carries optional dependency profiles for POST /toolchains/:stack/install.
+type InstallToolchainRequest struct {
+	Profiles []string `json:"profiles,omitempty"`
 }
 
 // File represents one generated source or config file to verify/format or return.

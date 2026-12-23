@@ -19,15 +19,20 @@ export interface SetupResult {
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
+export type AuthStatusResult =
+  | { status: "ok"; setupRequired: boolean }
+  | { status: "unreachable" };
+
 /** Reports whether the server still requires initial administrator setup (0 users in DB). */
-export async function fetchAuthStatus(): Promise<{ setupRequired: boolean }> {
+export async function fetchAuthStatus(): Promise<AuthStatusResult> {
   try {
     const response = await fetch("/api/v1/auth/status", { cache: "no-store" });
-    if (!response.ok) return { setupRequired: false };
+    if (!response.ok) return { status: "unreachable" };
     const body = (await response.json()) as { setupRequired?: unknown };
-    return { setupRequired: body?.setupRequired === true };
+    if (typeof body?.setupRequired !== "boolean") return { status: "unreachable" };
+    return { status: "ok", setupRequired: body.setupRequired };
   } catch {
-    return { setupRequired: false };
+    return { status: "unreachable" };
   }
 }
 

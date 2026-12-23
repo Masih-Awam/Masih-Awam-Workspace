@@ -8,7 +8,8 @@
     "mawam": "./bin/mawam.mjs"
   },
   "files": [
-    "bin/"
+    "bin/",
+    "release-checksums.json"
   ],
   "os": [
     "linux",

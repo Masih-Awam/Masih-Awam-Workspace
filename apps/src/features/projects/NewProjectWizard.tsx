@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Database, Globe, Layers, Loader2, Palette, Server, Upload, Wrench, X } from "lucide-react";
-import { installToolchainApi, listToolchainsApi, type ToolchainItem } from "@/adapters/codegen-api";
+import { AlertTriangle, CheckCircle2, Database, Globe, Layers, Loader2, Palette, RotateCw, Server, Upload, Wrench, X } from "lucide-react";
+import { fetchToolchainsApi, installToolchainApi, type FetchToolchainsResult, type ToolchainItem } from "@/adapters/codegen-api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -26,13 +26,24 @@ import { OptionCard } from "./OptionCard";
 
 const KIND_ICONS = { frontend: Globe, backend: Server, fullstack: Layers, database: Database, design: Palette } as const;
 
+export type CreateProjectOutcome =
+  | { kind: "created" }
+  | { kind: "error"; message: string }
+  | { kind: "partial"; projectId: string; message: string };
+
 interface Props {
   /** The password is for the sandbox only: it is saved there, encrypted, and is not part of the project. */
-  onCreate: (input: NewProjectInput, databasePassword: string) => Promise<string | null>;
+  onCreate: (input: NewProjectInput, databasePassword: string) => Promise<CreateProjectOutcome>;
+  onRetryConnection?: (
+    projectId: string,
+    database: DbConnection,
+    databasePassword: string,
+  ) => Promise<{ ok: true } | { ok: false; message: string }>;
+  onOpenProject?: (projectId: string) => void;
   onClose: () => void;
 }
 
-export function NewProjectWizard({ onCreate, onClose }: Props) {
+export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, onClose }: Props) {
   const [step, setStep] = useState(0);
   const [database, setDatabase] = useState<DbConnection>(defaultConnection());
   const [dbPassword, setDbPassword] = useState("");
@@ -47,20 +58,47 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
   const [logoError, setLogoError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [partialCreated, setPartialCreated] = useState<{ projectId: string; message: string } | null>(null);
+  const [retryingConnection, setRetryingConnection] = useState(false);
   const [toolchains, setToolchains] = useState<ToolchainItem[]>([]);
+  const [toolchainStatus, setToolchainStatus] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [toolchainCatalogError, setToolchainCatalogError] = useState<string | null>(null);
   const [installingStack, setInstallingStack] = useState<string | null>(null);
   const [toolchainError, setToolchainError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
+  const applyToolchainsResult = (res: FetchToolchainsResult) => {
+    if (!res.ok) {
+      setToolchains([]);
+      setToolchainStatus("unavailable");
+      setToolchainCatalogError(res.message);
+      return;
+    }
+    setToolchains(res.items);
+    setToolchainStatus("ready");
+  };
+
   useEffect(() => {
-    void listToolchainsApi().then(setToolchains);
+    let active = true;
+    void fetchToolchainsApi().then((res) => {
+      if (active) applyToolchainsResult(res);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
+  const retryToolchains = async () => {
+    setToolchainStatus("loading");
+    setToolchainCatalogError(null);
+    applyToolchainsResult(await fetchToolchainsApi());
+  };
+
   const nodeToolchain = toolchains.find((t) => t.stack === "nodejs");
-  const installToolchain = async (stack: string) => {
+  const installToolchain = async (stack: string, profiles?: string[]) => {
     setInstallingStack(stack);
     setToolchainError(null);
-    const res = await installToolchainApi(stack);
+    const res = await installToolchainApi(stack, profiles);
     setInstallingStack(null);
     if (!res.ok) {
       setToolchainError(res.message);
@@ -98,12 +136,32 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
   const current = steps[step];
 
   const needsNodeToolchain = stackId === "nodejs" || kind === "frontend" || kind === "fullstack";
+  const requiredNodeProfiles: string[] =
+    kind === "backend"
+      ? ["backend"]
+      : kind === "frontend"
+        ? ["frontend"]
+        : kind === "fullstack"
+          ? ["frontend", "fullstack"]
+          : [];
+  const installedNodeProfiles = nodeToolchain?.profiles ?? [];
+  const missingNodeProfiles = requiredNodeProfiles.filter((p) => !installedNodeProfiles.includes(p));
+  const needsProfileInstall = missingNodeProfiles.length > 0;
+  const needsNodeVersionUpdate = Boolean(
+    nodeToolchain?.installed && nodeToolchain.bundled && nodeToolchain.installed !== nodeToolchain.bundled,
+  );
 
   const canContinue =
     current === "Type"
       ? kind !== null && isProjectKindAvailable(kind)
       : current === "Stack"
-        ? stackId !== null && isStackAvailable(stackId) && (!needsNodeToolchain || Boolean(nodeToolchain?.installed))
+        ? stackId !== null &&
+          isStackAvailable(stackId) &&
+          (!needsNodeToolchain ||
+            (toolchainStatus === "ready" &&
+              Boolean(nodeToolchain?.installed) &&
+              !needsProfileInstall &&
+              installingStack === null))
         : current === "Database"
           ? Object.keys(validateConnection(database)).length === 0
           : name.trim() !== "";
@@ -124,7 +182,7 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
       setCreating(true);
       setCreateError(null);
       try {
-        const err = await onCreate(
+        const outcome = await onCreate(
           {
             name,
             description,
@@ -140,12 +198,34 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
           },
           dbPassword,
         );
-        if (err) setCreateError(err);
+        if (outcome.kind === "error") {
+          setCreateError(outcome.message);
+        } else if (outcome.kind === "partial") {
+          setPartialCreated({ projectId: outcome.projectId, message: outcome.message });
+        }
       } catch (error) {
         setCreateError(error instanceof Error ? error.message : "Failed to create project.");
       } finally {
         setCreating(false);
       }
+    }
+  };
+
+  const retryConnection = async () => {
+    if (!partialCreated || !onRetryConnection || retryingConnection) return;
+    setRetryingConnection(true);
+    try {
+      const res = await onRetryConnection(partialCreated.projectId, database, dbPassword);
+      if (!res.ok) {
+        setPartialCreated({ projectId: partialCreated.projectId, message: res.message });
+      }
+    } catch (error) {
+      setPartialCreated({
+        projectId: partialCreated.projectId,
+        message: error instanceof Error ? error.message : "Failed to save database connection.",
+      });
+    } finally {
+      setRetryingConnection(false);
     }
   };
 
@@ -160,6 +240,47 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
         </DialogHeader>
 
         <DialogBody>
+
+        {partialCreated ? (
+          <div role="alert" className="grid gap-4 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-500" aria-hidden="true" />
+              <div className="grid gap-1">
+                <p className="font-medium text-foreground">
+                  Project created, but database connection could not be saved
+                </p>
+                <p className="text-xs text-muted-foreground">{partialCreated.message}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {onRetryConnection && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={retryingConnection}
+                  onClick={() => void retryConnection()}
+                >
+                  {retryingConnection ? (
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <RotateCw className="size-3.5" aria-hidden="true" />
+                  )}
+                  Retry connection setup
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                disabled={retryingConnection}
+                onClick={() => (onOpenProject ? onOpenProject(partialCreated.projectId) : onClose())}
+              >
+                Open Studio anyway
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <>
 
         {current === "Type" && (
           <div role="radiogroup" aria-label="Project type" className="grid gap-3 sm:grid-cols-2">
@@ -239,43 +360,76 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
         )}
 
         {current === "Stack" && needsNodeToolchain && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
-            <div className="flex items-center gap-2">
-              {nodeToolchain?.installed ? (
-                <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
-              ) : (
-                <Wrench className="size-4 shrink-0 text-muted-foreground" />
-              )}
-              <div className="grid gap-0.5">
-                <span className="font-medium">
-                  {nodeToolchain?.installed
-                    ? nodeToolchain.bundled && nodeToolchain.installed !== nodeToolchain.bundled
-                      ? `Node.js ${nodeToolchain.installed} (update ${nodeToolchain.bundled})`
-                      : `Node.js ${nodeToolchain.installed} ready`
-                    : `Node.js ${nodeToolchain?.bundled ?? "26"} toolchain`}
-                </span>
-                <span className="text-muted-foreground">
-                  {nodeToolchain?.installed
-                    ? "Biome · TypeScript · Vitest"
-                    : "Required · Biome · TypeScript · Vitest"}
-                </span>
-                {toolchainError && <span className="text-destructive">{toolchainError}</span>}
-              </div>
+          toolchainStatus === "loading" ? (
+            <div role="status" className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+              <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+              <span>Checking Node.js toolchain...</span>
             </div>
-            {(!nodeToolchain?.installed ||
-              (nodeToolchain.bundled && nodeToolchain.installed !== nodeToolchain.bundled)) && (
-              <Button type="button" size="xs" variant="outline" disabled={installingStack !== null} onClick={() => void installToolchain("nodejs")}>
-                {installingStack === "nodejs" && <Loader2 className="size-3.5 animate-spin" />}
-                {installingStack === "nodejs"
-                  ? nodeToolchain?.installed
-                    ? "Updating..."
-                    : "Installing..."
-                  : nodeToolchain?.installed
-                    ? "Update Node.js"
-                    : "Install Node.js"}
+          ) : toolchainStatus === "unavailable" ? (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs">
+              <span className="text-destructive">
+                {toolchainCatalogError ?? "Toolchain catalog is unavailable."}
+              </span>
+              <Button type="button" size="xs" variant="outline" onClick={() => void retryToolchains()}>
+                <RotateCw className="size-3.5" aria-hidden="true" />
+                Retry
               </Button>
-            )}
-          </div>
+            </div>
+          ) : toolchains.length === 0 ? (
+            <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+              No toolchains are available in the catalog.
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
+              <div className="flex items-center gap-2">
+                {nodeToolchain?.installed && !needsProfileInstall ? (
+                  <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
+                ) : (
+                  <Wrench className="size-4 shrink-0 text-muted-foreground" />
+                )}
+                <div className="grid gap-0.5">
+                  <span className="font-medium">
+                    {nodeToolchain?.installed
+                      ? needsNodeVersionUpdate
+                        ? `Node.js ${nodeToolchain.installed} (update ${nodeToolchain.bundled})`
+                        : needsProfileInstall
+                          ? `Node.js ${nodeToolchain.installed} (missing ${missingNodeProfiles.join(", ")} packages)`
+                          : `Node.js ${nodeToolchain.installed} ready`
+                      : `Node.js ${nodeToolchain?.bundled ?? "26"} toolchain`}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {nodeToolchain?.installed && !needsProfileInstall
+                      ? "Biome · TypeScript · Vitest"
+                      : "Required · Biome · TypeScript · Vitest"}
+                  </span>
+                  {nodeToolchain?.supported === false && (
+                    <span className="text-amber-600 dark:text-amber-400">
+                      {nodeToolchain.compatibilityNote ?? "This toolchain is not supported in the current environment."}
+                    </span>
+                  )}
+                  {toolchainError && <span className="text-destructive">{toolchainError}</span>}
+                </div>
+              </div>
+              {(!nodeToolchain?.installed || needsNodeVersionUpdate || needsProfileInstall) && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={installingStack !== null || nodeToolchain?.supported === false}
+                  onClick={() => void installToolchain("nodejs", requiredNodeProfiles)}
+                >
+                  {installingStack === "nodejs" && <Loader2 className="size-3.5 animate-spin" />}
+                  {installingStack === "nodejs"
+                    ? nodeToolchain?.installed
+                      ? "Updating..."
+                      : "Installing..."
+                    : nodeToolchain?.installed
+                      ? "Update Node.js"
+                      : "Install Node.js"}
+                </Button>
+              )}
+            </div>
+          )
         )}
 
         {current === "Details" && (
@@ -402,24 +556,29 @@ export function NewProjectWizard({ onCreate, onClose }: Props) {
           </div>
         )}
 
+          </>
+        )}
+
         </DialogBody>
 
-        <DialogFooter className="items-center border-t px-6 py-4">
-          {createError && (
-            <p role="alert" className="mr-auto text-sm text-destructive">
-              {createError}
-            </p>
-          )}
-          {step > 0 && (
-            <Button variant="outline" disabled={creating} onClick={() => setStep(step - 1)}>
-              Back
+        {!partialCreated && (
+          <DialogFooter className="items-center border-t px-6 py-4">
+            {createError && (
+              <p role="alert" className="mr-auto text-sm text-destructive">
+                {createError}
+              </p>
+            )}
+            {step > 0 && (
+              <Button variant="outline" disabled={creating} onClick={() => setStep(step - 1)}>
+                Back
+              </Button>
+            )}
+            <Button onClick={() => void next()} disabled={!canContinue || creating}>
+              {creating && <Loader2 className="size-4 animate-spin" />}
+              {step === steps.length - 1 ? "Create & Open" : "Continue"}
             </Button>
-          )}
-          <Button onClick={() => void next()} disabled={!canContinue || creating}>
-            {creating && <Loader2 className="size-4 animate-spin" />}
-            {step === steps.length - 1 ? "Create & Open" : "Continue"}
-          </Button>
-        </DialogFooter>
+          </DialogFooter>
+        )}
       </ScrollableDialogContent>
     </Dialog>
   );
