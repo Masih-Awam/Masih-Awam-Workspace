@@ -59,12 +59,6 @@ func main() {
 	}
 }
 
-func run(resetAdmin bool) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return runWithContext(ctx, resetAdmin)
-}
-
 func runWithContext(ctx context.Context, resetAdmin bool) error {
 	return runWithOptions(ctx, serverRunOptions{resetAdmin: resetAdmin})
 }

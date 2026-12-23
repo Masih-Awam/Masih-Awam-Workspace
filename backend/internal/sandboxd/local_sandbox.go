@@ -231,11 +231,12 @@ func (l *LocalSandbox) VerifyToolchain(ctx context.Context, stack string, files 
 	if err != nil {
 		return toolchain.VerifyResult{}, mapLocalError(err)
 	}
-	if stack == "react" {
+	switch stack {
+	case "react":
 		if ensureErr := l.daemon.toolchains.EnsureFrontendPackages(ctx); ensureErr != nil {
 			return toolchain.VerifyResult{}, fmt.Errorf("%w: %s", sandbox.ErrBadRequest, ensureErr.Error())
 		}
-	} else if stack == "nextjs" {
+	case "nextjs":
 		if ensureErr := l.daemon.toolchains.EnsureFullstackPackages(ctx); ensureErr != nil {
 			return toolchain.VerifyResult{}, fmt.Errorf("%w: %s", sandbox.ErrBadRequest, ensureErr.Error())
 		}
