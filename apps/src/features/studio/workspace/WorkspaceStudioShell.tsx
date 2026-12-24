@@ -117,7 +117,8 @@ function isElementInTab(el: ModelElement | null | undefined, tab: StudioTab, pro
         el.kind === "siteProperty" ||
         el.kind === "serverVariable" ||
         el.kind === "clientVariable" ||
-        el.kind === "sessionVariable"
+        el.kind === "sessionVariable" ||
+        (el.kind === "structure" && el.layer === "data")
       );
     case "interface":
       return false;

@@ -174,8 +174,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 
 	// 3. Vitest Unit Tests (the JSON report gives per-case outcomes; the generated tests write flow coverage)
 	reportPath := filepath.Join(tmpDir, ".vitest-report.json")
-	vitestStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "Vitest Unit Tests", vitestBin, "run", "--pool=threads", "--no-isolate",
-		"--fsModuleCache=false", "--reporter=default", "--reporter=json", "--outputFile.json="+reportPath)
+	vitestStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "Vitest Unit Tests", vitestBin, vitestVerifyArgs(reportPath)...)
 	steps = append(steps, vitestStep)
 	cases, _ := readVitestCases(reportPath)
 	coverage := readCoverageRun(filepath.Join(tmpDir, coverageReportFile))
@@ -335,7 +334,7 @@ func RunNodeJSTests(ctx context.Context, toolchainDir string, files []toolchain.
 	vitestBin := filepath.Join(toolchainDir, "node_modules", ".bin", "vitest")
 	reportPath := filepath.Join(tmpDir, ".vitest-report.json")
 
-	args := []string{"run", "--pool=threads", "--no-isolate", "--fsModuleCache=false", "--reporter=json", "--outputFile=" + reportPath}
+	args := vitestTestArgs(reportPath)
 	if strings.TrimSpace(nameRegex) != "" {
 		args = append(args, "-t", nameRegex)
 	}
@@ -358,4 +357,12 @@ func RunNodeJSTests(ctx context.Context, toolchainDir string, files []toolchain.
 	res.OK = parsed.Success && step.OK
 	res.Cases = cases
 	return res, nil
+}
+
+func vitestVerifyArgs(reportPath string) []string {
+	return []string{"run", "--pool=threads", "--no-isolate", "--reporter=default", "--reporter=json", "--outputFile.json=" + reportPath}
+}
+
+func vitestTestArgs(reportPath string) []string {
+	return []string{"run", "--pool=threads", "--no-isolate", "--reporter=json", "--outputFile=" + reportPath}
 }

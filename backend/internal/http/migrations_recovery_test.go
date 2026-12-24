@@ -22,6 +22,64 @@ type migrationRecoverySandbox struct {
 	applyCallCount int
 }
 
+type migrationFailureSandbox struct {
+	fakeSandbox
+	message string
+}
+
+func (m *migrationFailureSandbox) Data(_ context.Context, _ string, req projectdb.DataRequest) (projectdb.DataResult, error) {
+	stmt := []projectdb.Statement{{Schema: "main", Action: "create table", SQL: `CREATE TABLE "orders" ("id" TEXT PRIMARY KEY)`}}
+	if req.DryRun {
+		return projectdb.DataResult{OK: true, Message: "1 statement ready.", Statements: stmt}, nil
+	}
+	return projectdb.DataResult{Message: m.message, Statements: stmt}, nil
+}
+
+func TestPublishStoresSanitizedSQLiteBeginFailureMessage(t *testing.T) {
+	repo, _ := openMigrationTestRepo(t)
+	const safeMessage = "The database did not start a transaction (SQLite error code 5: the database is busy)."
+	e := newEnv(t, httpapi.Options{
+		Sandbox:    &migrationFailureSandbox{message: safeMessage},
+		Migrations: repo,
+	})
+	e.signedIn()
+	seedProject(t, e, "mig-begin-failure", "backend", `{"kind":"backend","stackId":"nodejs","elements":[{"id":"e1","kind":"entity","name":"Orders","attributes":[{"id":"a1","name":"Title","dataType":"text"}]}]}`)
+
+	dry := e.apiCall("POST", "/api/v1/projects/mig-begin-failure/publish", `{"dryRun":true}`, map[string]string{"Origin": issuer})
+	if dry.StatusCode != http.StatusOK {
+		t.Fatalf("dry run failed: %d %s", dry.StatusCode, readBody(dry))
+	}
+	var dryBody struct {
+		PlanFingerprint string `json:"planFingerprint"`
+	}
+	if err := json.Unmarshal([]byte(readBody(dry)), &dryBody); err != nil || dryBody.PlanFingerprint == "" {
+		t.Fatalf("missing dry-run fingerprint: %+v err=%v", dryBody, err)
+	}
+
+	response := e.apiCall("POST", "/api/v1/projects/mig-begin-failure/publish", `{"planFingerprint":"`+dryBody.PlanFingerprint+`"}`, map[string]string{"Origin": issuer})
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("failed migration should return its result: %d %s", response.StatusCode, readBody(response))
+	}
+	var body struct {
+		OK      bool   `json:"ok"`
+		Message string `json:"message"`
+		Journal struct {
+			ErrorMessage string `json:"errorMessage"`
+		} `json:"migration"`
+	}
+	if err := json.Unmarshal([]byte(readBody(response)), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.OK || body.Message != safeMessage || body.Journal.ErrorMessage != safeMessage {
+		t.Fatalf("safe BeginTx cause did not reach response and journal: %+v", body)
+	}
+
+	rows, err := repo.ListMigrations(context.Background(), "mig-begin-failure")
+	if err != nil || len(rows) != 1 || rows[0].ErrorMessage != safeMessage || rows[0].Status != "failed" {
+		t.Fatalf("safe BeginTx cause not persisted to migration journal: rows=%+v err=%v", rows, err)
+	}
+}
+
 func (m *migrationRecoverySandbox) Data(_ context.Context, _ string, req projectdb.DataRequest) (projectdb.DataResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

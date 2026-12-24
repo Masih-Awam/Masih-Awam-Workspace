@@ -6,7 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { defaultConnection } from "@/domain/database";
 import { createAttribute } from "@/domain/attributes";
 import { createProject } from "@/domain/factories";
-import type { EntityElement, ServerActionElement } from "@/domain/model";
+import type { EntityElement, ServerActionElement, StructureElement } from "@/domain/model";
 import { tabsFor } from "@/domain/tree";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
@@ -144,6 +144,45 @@ describe("Unified Backend, Fullstack & Database Studio Shell", () => {
     const dataTab = screen.getByRole("tab", { name: /Data$/i, selected: false });
     fireEvent.click(dataTab);
     expect(useStudioStore.getState().activeId).toBe(`data:${entity.id}`);
+  });
+
+  it("opens data-layer structures in the Workspace Data tab", () => {
+    const project = createProject({
+      name: "Inventory",
+      description: "",
+      kind: "fullstack",
+      stackId: "nodejs",
+      colorId: "emerald",
+    });
+    const structure: StructureElement = {
+      id: "structure-item-row",
+      kind: "structure",
+      layer: "data",
+      name: "ItemRow",
+      attributes: [],
+    };
+    project.elements.push(structure);
+    useProjectsStore.setState({ projects: [project] });
+    useStudioStore.setState({ tab: "data", activeId: structure.id, openIds: [structure.id] });
+
+    render(
+      <MemoryRouter>
+        <TooltipProvider>
+          <WorkspaceStudioShell
+            project={project}
+            tab="data"
+            issues={[]}
+            publishLog={[]}
+            publishState={{ status: "up_to_date" }}
+            onPublish={vi.fn()}
+          />
+        </TooltipProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole("button", { name: "Switch element" }).textContent).toContain("ItemRow");
+    expect(screen.getByText("Data Structure")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add field" })).toBeTruthy();
   });
 
   it("shows Project settings (Database & Redis) inside WorkspaceInspector", () => {

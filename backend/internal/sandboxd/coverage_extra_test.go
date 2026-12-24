@@ -389,6 +389,39 @@ func TestLocalSandboxEndToEndOperations(t *testing.T) {
 	}
 }
 
+func TestLocalSandboxPreservesSanitizedSQLiteFailureMessage(t *testing.T) {
+	ctx := context.Background()
+	bundle := t.TempDir()
+	state := t.TempDir()
+	const safeMessage = "The database did not start a transaction (SQLite error code 5: the database is busy)."
+	writeConnector(t, bundle, "sqlite", "1.0.0", "", `{"data":{"ok":false,"message":"`+safeMessage+`","statements":[]}}`)
+
+	bundled, err := Scan(ctx, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(state, bundled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conns, err := NewConnections(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := New(Config{Token: token, TestTimeout: time.Second, ApplyTimeout: time.Second}, store, conns)
+	local := NewLocalSandbox(d)
+	if _, err := local.Install(ctx, "sqlite"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.SaveConnection(ctx, "project", projectdb.SaveConnection{Request: projectdb.Request{Engine: "sqlite", Database: "app.db"}}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := local.Data(ctx, "project", projectdb.DataRequest{Action: projectdb.ActionSync})
+	if err != nil || result.Message != safeMessage {
+		t.Fatalf("safe SQLite error did not cross the sandbox protocol: result=%+v err=%v", result, err)
+	}
+}
+
 func TestDaemonToolchainAndRuntimeEndpoints(t *testing.T) {
 	state := t.TempDir()
 	bundle := t.TempDir()
