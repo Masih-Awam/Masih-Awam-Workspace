@@ -121,7 +121,11 @@ func TestPinnedProxyRoundTripUsesPinnedConnectAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() {
+		if err := listener.Close(); err != nil {
+			t.Errorf("close listener: %v", err)
+		}
+	}()
 	t.Setenv("HTTPS_PROXY", "http://"+listener.Addr().String())
 	t.Setenv("https_proxy", "")
 	t.Setenv("HTTP_PROXY", "")
@@ -133,7 +137,11 @@ func TestPinnedProxyRoundTripUsesPinnedConnectAuthority(t *testing.T) {
 		if e != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() {
+			if err := conn.Close(); err != nil {
+				t.Errorf("close connection: %v", err)
+			}
+		}()
 		line, e := bufio.NewReader(conn).ReadString('\n')
 		if e == nil {
 			connectSeen <- strings.TrimSpace(line)

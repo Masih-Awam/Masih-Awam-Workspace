@@ -229,7 +229,7 @@ func toolchainBindSource(toolchainDir string) (string, error) {
 		return "", fmt.Errorf("toolchain target escapes managed toolchain root")
 	}
 	if filepath.Base(toolchainDir) == "nodejs" && filepath.Dir(rel) != "nodejs-revisions" {
-		return "", fmt.Errorf("Node.js toolchain target is outside nodejs-revisions")
+		return "", fmt.Errorf("node.js toolchain target is outside nodejs-revisions")
 	}
 	return source, nil
 }

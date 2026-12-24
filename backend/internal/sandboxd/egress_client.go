@@ -261,9 +261,10 @@ func noProxyMatches(target *url.URL, list string) bool {
 	host := strings.ToLower(target.Hostname())
 	port := target.Port()
 	if port == "" {
-		if target.Scheme == "https" {
+		switch target.Scheme {
+		case "https":
 			port = "443"
-		} else if target.Scheme == "http" {
+		case "http":
 			port = "80"
 		}
 	}
