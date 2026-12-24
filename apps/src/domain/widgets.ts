@@ -338,24 +338,27 @@ export const COMPONENT_BASES: readonly WidgetType[] = WIDGET_GROUPS.flatMap((gro
 
 /** Every widget under these, depth first, with where it sits. */
 export function walkWidgets(widgets: readonly Widget[], parent: Widget | null = null, depth = 0): { widget: Widget; parent: Widget | null; depth: number }[] {
-  return widgets.flatMap((widget) => [{ widget, parent, depth }, ...walkWidgets(widget.children, widget, depth + 1)]);
+  if (!Array.isArray(widgets)) return [];
+  return widgets.flatMap((widget) => [{ widget, parent, depth }, ...walkWidgets(widget.children ?? [], widget, depth + 1)]);
 }
 
 export const findWidget = (widgets: readonly Widget[], id: string): Widget | undefined => walkWidgets(widgets).find((entry) => entry.widget.id === id)?.widget;
 
 /** The widgets from the top down to this one, so what it can read from the lists it is in can be worked out. */
 export function widgetPath(widgets: readonly Widget[], id: string): Widget[] {
+  if (!Array.isArray(widgets)) return [];
   for (const widget of widgets) {
     if (widget.id === id) return [widget];
-    const below = widgetPath(widget.children, id);
+    const below = widgetPath(widget.children ?? [], id);
     if (below.length > 0) return [widget, ...below];
   }
   return [];
 }
 
 function mapWidgets(widgets: readonly Widget[], change: (widget: Widget) => Widget | null): Widget[] {
+  if (!Array.isArray(widgets)) return [];
   return widgets.flatMap((widget) => {
-    const next = change({ ...widget, children: mapWidgets(widget.children, change) });
+    const next = change({ ...widget, children: mapWidgets(widget.children ?? [], change) });
     return next ? [next] : [];
   });
 }
@@ -480,7 +483,7 @@ export function duplicateWidget<T extends UiElement>(owner: T, id: string): { ow
   const clone = (widget: Widget): Widget => {
     const name = uniqueName(widget.name, names);
     names.push(name);
-    return { ...widget, id: createId(), name, children: widget.children.map(clone) };
+    return { ...widget, id: createId(), name, children: (widget.children ?? []).map(clone) };
   };
   const widget = clone(source);
   return { owner: { ...owner, widgets: insertAfter(owner.widgets, id, widget) }, widget };
@@ -644,10 +647,10 @@ export function widgetProblems(owner: UiElement, elements: readonly ModelElement
     };
     switch (widget.type) {
       case "button":
-        if (widget.children.length === 0 && !String(widget.props.icon ?? "").trim()) need("label", "a label");
+        if ((widget.children?.length ?? 0) === 0 && !String(widget.props.icon ?? "").trim()) need("label", "a label");
         break;
       case "link":
-        if (widget.children.length === 0) need("label", "a label");
+        if ((widget.children?.length ?? 0) === 0) need("label", "a label");
         if (!widget.props.href?.trim().startsWith("#") && !widget.props.openDialogId?.trim() && !screens.has(widget.props.screenId ?? "")) report(widget, "screenId", "needs a screen to go to.");
         break;
       case "input":

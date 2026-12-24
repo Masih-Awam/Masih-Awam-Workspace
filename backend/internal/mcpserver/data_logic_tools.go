@@ -19,7 +19,7 @@ type upsertEntityMCPInput struct {
 	Access          string           `json:"access,omitempty" jsonschema:"read-only or read-write"`
 	DeleteMode      string           `json:"deleteMode,omitempty" jsonschema:"hard or soft"`
 	TrackTimes      bool             `json:"trackTimes,omitempty" jsonschema:"Track CreatedAt and UpdatedAt"`
-	Attributes      []map[string]any `json:"attributes" jsonschema:"Entity columns/attributes"`
+	Attributes      []map[string]any `json:"attributes" jsonschema:"Entity columns/attributes. For a table reference use dataType identifier and refEntityId set to the target entity ID."`
 	Records         []map[string]any `json:"records,omitempty" jsonschema:"Static enum records"`
 	SampleRecords   []map[string]any `json:"sampleRecords,omitempty" jsonschema:"Sample preview rows"`
 }

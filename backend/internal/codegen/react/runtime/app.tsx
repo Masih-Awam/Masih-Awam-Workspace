@@ -22,17 +22,18 @@ export interface Page {
   component: ComponentType<{ inputs?: Record<string, unknown> }>;
 }
 
-export function ModelApp({ model, pages }: { model: Model; pages?: Page[] }) {
+export function ModelApp({ model, pages, initialPath }: { model: Model; pages?: Page[]; initialPath?: string }) {
   const globals = useMemo(() => new Globals(model, typeof window === "undefined" ? null : window.localStorage), [model]);
-  const [path, setPath] = useState(() => pathOf());
+  const [path, setPath] = useState(() => initialPath ?? pathOf());
   const [nav, setNav] = useState<{ path: string; inputs: Record<string, unknown> }>({ path: "", inputs: {} });
   const [notice, setNotice] = useState<Notice | null>(null);
 
   useEffect(() => {
-    const onHash = () => setPath(pathOf());
+    const onHash = () => setPath(pathOf() || initialPath || "");
+    onHash();
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [model]);
+  }, [initialPath, model]);
 
   useEffect(() => {
     if (!notice) return;

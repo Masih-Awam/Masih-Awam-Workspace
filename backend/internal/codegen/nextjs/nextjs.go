@@ -44,6 +44,7 @@ func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 
 	// 2. Reuse React UI runtime/model/features/assets (drop Vite-only root files & entrypoints).
 	reactProj := proj
+	reactProj.StackID = "nextjs"
 	reactProj.TestSuites = frontendSuites
 	reactFiles, err := react.Generate(reactProj)
 	if err != nil {
@@ -91,7 +92,7 @@ func skipNodeFile(p string) bool {
 func skipReactFile(p string) bool {
 	switch p {
 	case "package.json", "tsconfig.json", "biome.json", "vitest.config.ts",
-		"index.html", "vite.config.ts", "src/main.tsx", "src/index.css",
+		"index.html", "src/vite-env.d.ts", "vite.config.ts", "src/main.tsx", "src/index.css",
 		"src/App.tsx", "src/app.tsx", "playwright.config.ts",
 		"tests/frontend.e2e.spec.ts", "tests/runtime.test.tsx":
 		return true

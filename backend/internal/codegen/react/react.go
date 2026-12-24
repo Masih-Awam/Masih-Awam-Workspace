@@ -170,7 +170,15 @@ func resolveReactStructureLocations(proj ir.IRProject, actionLocs map[string]rea
 	return locs
 }
 
-// GenerateReact emits a complete Vite + React 19 + TypeScript project using feature-based foldering
+// Next.js reserves src/pages for file-based routing, including index.ts.
+func screenDirectory(proj ir.IRProject) string {
+	if proj.StackID == "nextjs" {
+		return "screens"
+	}
+	return "pages"
+}
+
+// Generate emits a complete Vite + React 19 + TypeScript project using feature-based foldering
 // (`src/features/<feature>/{pages,components,actions,types}/` + `src/shared/`).
 func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 	actionLocs := resolveReactActionLocations(proj)
@@ -229,7 +237,7 @@ func Generate(proj ir.IRProject) ([]toolchain.File, error) {
 
 	files = append(files, emitReactFeatureBarrels(barrelItems)...)
 	files = append(files,
-		toolchain.File{Path: "src/pages/index.ts", Content: emitReactPagesIndex(screenMeta)},
+		toolchain.File{Path: "src/" + screenDirectory(proj) + "/index.ts", Content: emitReactPagesIndex(proj, screenMeta)},
 		toolchain.File{Path: "src/App.tsx", Content: emitReactAppTSX(proj, screenMeta)},
 		toolchain.File{Path: "src/main.tsx", Content: emitReactMainTSX()},
 		toolchain.File{Path: "src/vite-env.d.ts", Content: ir.GeneratedHeader + "/// <reference types=\"vite/client\" />\n"},

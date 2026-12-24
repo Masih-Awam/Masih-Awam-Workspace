@@ -301,6 +301,14 @@ func ValidateProject(p domain.Project) []Diagnostic {
 
 		if kind == "entity" {
 			for ai, attr := range sliceOfMaps(el["attributes"]) {
+				if strField(attr, "dataType") == "entityRef" {
+					diags = append(diags, Diagnostic{
+						Severity: "error", Pointer: fmt.Sprintf("%s/attributes/%d/dataType", ptr, ai),
+						Code:   "invalid_entity_reference_type",
+						Detail: fmt.Sprintf("Attribute %q uses entityRef, which cannot be stored as a table column.", strField(attr, "name")),
+						Hint:   "Use dataType identifier with refEntityId pointing to the target entity.",
+					})
+				}
 				if strField(attr, "dataType") == "identifier" {
 					ref := strField(attr, "refEntityId")
 					if ref != "" && !entityIDs[ref] {

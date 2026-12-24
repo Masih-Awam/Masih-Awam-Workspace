@@ -46,34 +46,16 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 
 	workspaceClient := `"use client";
 
-import { useEffect, useState } from "react";
+import { MODEL } from "@/model";
+import { SCREENS } from "@/screens";
+import { ModelApp } from "@/shared/runtime/app";
 
 export function WorkspaceApp({ slug }: { slug: string[] }) {
-  const [route, setRoute] = useState(() => (slug.length > 0 ? ` + "`/${slug.join(\"/\")}`" + ` : "/"));
-
-  useEffect(() => {
-    setRoute(slug.length > 0 ? ` + "`/${slug.join(\"/\")}`" + ` : "/");
-  }, [slug]);
-
-  return (
-    <main className="min-h-screen bg-background text-foreground" data-next-route={route}>
-      <div className="mx-auto flex max-w-5xl flex-col gap-6 px-6 py-12">
-        <div className="rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm">
-          <h1 className="text-2xl font-bold tracking-tight">%s</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Next.js App Router full-stack workspace active on route{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{route}</code>.
-          </p>
-        </div>
-      </div>
-    </main>
-  );
+  const route = slug.map(encodeURIComponent).join("/");
+  return <ModelApp model={MODEL} pages={SCREENS} initialPath={route ? "/" + route : ""} />;
 }
 `
-	files = append(files, toolchain.File{
-		Path:    "src/components/WorkspaceApp.tsx",
-		Content: fmt.Sprintf(workspaceClient, escapeJSXText(appTitle)),
-	})
+	files = append(files, toolchain.File{Path: "src/components/WorkspaceApp.tsx", Content: workspaceClient})
 
 	catchAllPage := `import { WorkspaceApp } from "@/components/WorkspaceApp";
 
@@ -228,10 +210,6 @@ func sanitizeRoutePath(raw string) string {
 		return "index"
 	}
 	return strings.Join(out, "/")
-}
-
-func escapeJSXText(s string) string {
-	return strings.NewReplacer("{", "", "}", "", "<", "", ">", "").Replace(s)
 }
 
 func escapeJSString(s string) string {

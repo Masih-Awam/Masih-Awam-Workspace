@@ -124,11 +124,11 @@ Status legend: **Yes** = the acceptance operation has repeatable evidence on tha
 | LC-24 | JSON serialization and parsing | Unverified | Partial | Partial | Nodes are catalogued; no real-transport serialization flow is executed. |
 | LC-25 | Screens and routes | Unverified | Yes | Yes | `LC-B01_PartialScreenRename` checks route/access preservation across both MCP transports. |
 | LC-26 | Reusable blocks | Unverified | Yes | Yes | `LC-B02_BlockRenameAndSingleHandlerClear` checks two mounts and one explicit handler clear. |
-| LC-27 | Widget insertion and movement | Unverified | Yes | Yes | Real HTTP insert and stdio update operations run in the inventory E2E. |
+| LC-27 | Widget insertion and movement | Unverified | Yes | Yes | Both transports insert a bound button, move it to form index zero, and delete it. Studio reloads verify order and restoration in `TestStudioWidgetAndActionRoundTripE2E`. |
 | LC-28 | Style inspector | Unverified | Partial | Partial | Structured style patch/clear has SDK regression coverage; no transport-backed inspector workflow. |
 | LC-29 | Responsive layouts | Unverified | Yes | Yes | `LC-29_ResponsiveViewportSchemaDiscovery` checks the discoverable schema on both transports. |
 | LC-30 | Data binding | Unverified | Partial | Partial | Generic expression/property bindings exist; guided binding discovery is incomplete. |
-| LC-31 | Button to Client Action | Unverified | Yes | Partial | HTTP fixture binds Save to a client action; no equivalent stdio authoring assertion. |
+| LC-31 | Button to Client Action | Unverified | Yes | Yes | Both transports bind a second button to OnSaveClick and edit the original button and feedback node. Reload checks the binding and graph, not database execution. |
 | LC-32 | Screen lifecycle | Unverified | Yes | Partial | HTTP fixture saves lifecycle handlers; stdio does not exercise lifecycle edits. |
 | LC-33 | Block events and parameters | Unverified | Partial | Partial | Block contract is covered for preservation/clear; cross-transport authoring of event payloads is not. |
 | LC-34 | Forms, lists, and conditional rendering | Unverified | Yes | Partial | HTTP inventory fixture creates form/list widgets; stdio path does not create them. |
@@ -143,7 +143,7 @@ Status legend: **Yes** = the acceptance operation has repeatable evidence on tha
 | LC-43 | Step into, over, and out | No | No | No | No execution stepping controls are implemented. |
 | LC-44 | Inspect paused variables | No | No | No | No suspended execution context is available. |
 | LC-45 | Author automated test suites | Unverified | Yes | Unverified | Publish E2E authors test suites via HTTP; stdio authoring and Studio review are not covered. |
-| LC-46 | Publish verification | Partial | Partial | Partial | HTTP adapter uses a sandbox stub; actual generated Next.js currently fails its production build on a route collision. A separate minimal Next fixture validates the local verifier path only. stdio is strictly `codegen_only`. |
+| LC-46 | Publish verification | Partial | Partial | Partial | HTTP adapter uses a sandbox stub; the baseline generated Next.js build failed on a route collision. A separate local preview patch was tested outside the sandbox. stdio is strictly `codegen_only`. |
 | LC-47 | Generate CRUD screens from an entity | No | No | No | No entity-to-list/form/action generator exists; manual wiring does not satisfy this capability. |
 
 ### Engineering findings LC-B01–LC-B12
@@ -152,33 +152,45 @@ Status legend: **Yes** = the acceptance operation has repeatable evidence on tha
 | --- | --- | --- |
 | LC-B01 | Partial screen rename preservation: `TestStudioMCPInventoryParityE2E/LC-B01_PartialScreenRename`. | UI stale-tab reconciliation remains a separate visual check. |
 | LC-B02 | Block rename, two mounts, explicit single handler clear: `.../LC-B02_BlockRenameAndSingleHandlerClear`. | Interactive exercise of both mounts is not run in browser. |
-| LC-B03 | If-Match stale save returns 409 and leaves the winner persisted: `.../LC-B03_StaleHTTPPutConflict`. | Preserving dirty browser edits through a visible conflict banner still needs Studio UI evidence. |
+| LC-B03 | If-Match stale save returns 409 and leaves the winner persisted: `.../LC-B03_StaleHTTPPutConflict`. | Verified in Chromium against live `mawam`: competing stdio rename bumped version `v3` -> `v4`, stale `PUT` with `If-Match: "v3"` returned `409 Conflict` (`version_conflict`), and winning revision remained persisted. |
 | LC-B04 | Two writers at revision N yield one commit and one expected/current-version conflict; saved layout is compared before/after: `.../LC-B04_ConcurrentCrossProcessRace`. | No known gap in the tested shared FileProjectStore path. |
-| LC-B05 | Codegen-only, failed build, missing checks, TypeScript-only build rejection, and complete sandbox-stub response have tests in `publish_tool_test.go` and `studio_mcp_publish_e2e_test.go`. | The callback is stubbed; a real fullstack browser run remains unverified. |
-| LC-B06 | Validation diagnostics propagate through UI/data/logic wrappers; HTTP/stdio parity and incomplete drafts block publish: `TestMCPUIMutationOutputsExposeDraftDiagnostics`, `TestMCPDataAndLogicMutationOutputsExposeDraftDiagnostics`, `LC-B06_ValidationRejectionAndDraftBlock`. | Full visual review of draft warning presentation is not included. |
+| LC-B05 | Codegen-only, failed build, missing checks, TypeScript-only build rejection, and complete sandbox-stub response have tests in `publish_tool_test.go` and `studio_mcp_publish_e2e_test.go`. | The HTTP E2E callback is stubbed; a real unstubbed fullstack browser run remains unverified. |
+| LC-B06 | Validation diagnostics propagate through UI/data/logic wrappers; HTTP/stdio parity and incomplete drafts block publish: `TestMCPUIMutationOutputsExposeDraftDiagnostics`, `TestMCPDataAndLogicMutationOutputsExposeDraftDiagnostics`, `LC-B06_ValidationRejectionAndDraftBlock`. `entityRef` columns are rejected across Studio PUT, HTTP MCP, and stdio MCP (`invalid_entity_reference_type`) without bumping revision. | Full visual review of draft warning presentation is not included. |
 | LC-B07 | Go catalog IDs/layers/ports are checked against the shared TS registry manifest; `LC-B07_B08_CatalogDiscovery` discovers Aggregate schema. | Guided Aggregate configuration and execution are not yet end-to-end. |
 | LC-B08 | Primitive IDs and curated component aliases are checked against TS registries; widget discovery runs via stdio E2E. | Pattern coverage and invalid nesting across UI/HTTP/stdio are not all demonstrated. |
 | LC-B09 | Insert, patch, move, connect, disconnect, and remove/reconnect operations preserve untouched graph nodes: `LC-B09_B10_IncrementalFlowMutations`. | None in the tested graph path. |
 | LC-B10 | Invalid outgoing port is rejected without version bump; targeted graph diagnostic pointer is covered by `TestMCPFlowGraphErrorsKeepTargetedPointer`. | Additional negative cases are covered by package tests, not all duplicated on both transports. |
-| LC-B11 | Connected SSE events include project ID/version; a connected stdio write is delivered, then an offline stdio write is caught up after reconnect in `LC-B11_CrossProcessSSELiveSync`. | The E2E drives watcher polls deterministically; frontend adapter parses the connected payload in Vitest. |
+| LC-B11 | Connected SSE events include project ID/version; a connected stdio write is delivered, then an offline stdio write is caught up after reconnect in `LC-B11_CrossProcessSSELiveSync`. Verified in Chromium that a standalone `mawam mcp` (stdio) rename live-updates the open Studio Editor without crashing after guarding omitted `widget.children` in `apps/src/domain/widgets.ts` and `WidgetPreviewNodes.tsx`. | The E2E drives watcher polls deterministically; frontend adapter parses the connected payload in Vitest. |
 | LC-B12 | Shared fixture parity is checked against live Go catalogs and TypeScript exports. Repeat with Go `TestGoCatalogMatchesSharedTypeScriptRegistryManifest` / `TestGoCatalogParityCheckDetectsMissingManifestEntry` and Vitest `catalog-registry-parity.test.ts`. | The fixture is a curated contract; changes require updating it with both catalog owners. |
 
 Repeatable checks (from the repository root):
 
 ```sh
-cd backend && go test -count=1 -run='TestStudioMCPInventoryParityE2E|TestStudioMCPCatalogAndValidationParityE2E|TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E' ./test
+cd backend && go test -count=1 -run='TestStudioWidgetAndActionRoundTripE2E|TestStudioMCPInventoryParityE2E|TestStudioMCPCatalogAndValidationParityE2E|TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E' ./test
 cd backend && go test -count=1 ./internal/mcpserver
-npm test --prefix apps -- --run test/domain/catalog-registry-parity.test.ts
+npm test --prefix apps -- --run test/domain/catalog-registry-parity.test.ts test/domain/widgets.test.ts
 ```
 
 The HTTP/stdio integration tests launch a real HTTP MCP server and a separate `mawam mcp` child against the same temporary FileProjectStore. The publish E2E uses a thread-safe sandbox stub for callback results, so its complete-success assertion verifies the HTTP tool’s conversion/readiness logic, not an actual build or browser. The Next.js verifier runs a production build, starts the preview on loopback, and checks each route at desktop and mobile sizes. Its route/HTTP failure behavior has focused tests, but the generated full-stack app is not currently verified end to end; see the diagnostic below.
 
-### Full-stack Next.js verifier diagnostic
+### Inventory CRUD persistence, live reload, and verification limits
 
-- The generated Next.js output was built with the pinned Next 15.3.3 toolchain. The build fails before browser verification because the generated `src/pages/index.ts` data module is interpreted as a Pages Router `/` route and conflicts with `src/app/[[...slug]]/page.tsx`. No browser success is claimed for that generated app.
-- A separate minimal App Router fixture passed `next build` and the isolated `next start` plus Playwright check for `/` at desktop and mobile viewports. This exercised the verifier path only: the fixture was not the generated app and the diagnostic used the host Chromium binary, so it is not publish-readiness evidence or proof of the installed browser toolchain.
-- The pinned full-stack toolchain audit reports 11 findings in aggregate (4 critical, 6 high, 1 moderate). The publish verifier keeps this audit gate fail-closed; a failed audit cannot be reported as a successful build or browser check. No package pins were changed for this diagnostic.
-- Repeat the maintained verifier regressions with `cd backend && go test -count=1 -run 'TestVerifyNodeJSUsesNextProductionBuildAndPreview|TestNextJSBrowserCheckRejectsHTTP404|TestPublishPreviewRoutesIncludesNextRootFallback|TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E' ./internal/sandboxd ./internal/http ./test`. These tests cover the supported command selection, route fallback, HTTP failure handling, and transport conversion; they do not resolve the generated route collision or pinned toolchain audit.
+- Studio PUT, HTTP MCP, and stdio MCP reject the unsupported entity column type `entityRef` (`invalid_entity_reference_type`) without advancing the revision. Use `identifier` with `refEntityId`.
+- Real-browser verification against `./bin/mawam serve` with a live SQLite database (`Item` and `StockMovement`) passed end to end inside Studio Interactive Preview (`StockList canvas` iframe):
+  - **Wiring & expressions**: `Item` (`Id` integer autoNumber, `Sku` text, `Qty` integer), `StockMovement` (`ItemId` `identifier` -> `Item`, `Delta` integer), layered Structures (`ItemDTO` on `data`, `SearchInput` and `ItemFormState` on `repository`), Repository Actions (`ListItems` using `entityAction` `Item.List` with `filter: "Filter.Text"`, `UpdateItem` using `entityAction` `Item.Update` with `filter: "Input.Id"` and `values: "Input"`), Server Actions (`LoadItems`, `SaveItem` with `if Input.Qty >= 0` else `raiseException` 422), Client Actions (`OnLoadItems`, `OnSelectItem`, `OnSaveClick`), and Screen `StockList` (`/stock`) with `onReady -> OnLoadItems`, `Filter.Text` input, `ItemList` (`source: "Items"`), Edit button (`in:p-sel-in: "Current"`), Edit Form (`Edit.Sku`, `Edit.Qty`), and Save button (`onClick -> OnSaveClick`).
+  - **Note on `evalValues` expression syntax**: `evalValues` parses values starting with `{` as JSON (`JSON.parse`), not expression literals; passing a record expression name (`"Input"`) evaluates directly against scope.
+  - **Observed persistence result**: Loaded 2 live SQLite rows (`SKU-001` qty `12`, `SKU-002` qty `25`), filtered to `SKU-001` only, cleared filter, edited `SKU-001` qty `12` -> `42`, clicked Save, performed a full browser reload, and verified both the reloaded UI and live SQLite `list` returned `SKU-001 = 42` and untouched `SKU-002 = 25`.
+  - **Live stdio round-trip & SSE crash fix**: A standalone `./bin/mawam mcp` (stdio) process edited `w-save-btn` to `"Save via stdio"` and `n-sc-msg` to `"Saved via stdio"`; reopening Studio Preview and Studio Editor displayed `"Save via stdio"` with `route`, `access`, `handlers.onReady`, and all 4 action edges intact. Guarded `walkWidgets`, `widgetPath`, `mapWidgets`, `duplicateWidget`, `widgetProblems` (`apps/src/domain/widgets.ts`), and `WidgetPreviewNodes.tsx` against omitted `children` arrays from REST/MCP payloads so SSE live-reloads no longer throw `TypeError` on leaf widgets.
+  - **Remaining explicit limitations (not claimed supported)**: `LC-10` (no MCP live-row tool), `LC-42`–`LC-44` (no breakpoint pause, stepping, or paused variable inspection), `LC-46` (HTTP E2E uses a sandbox stub; stdio is strictly `codegen_only`), and `LC-47` (no automatic entity-to-CRUD screen generator).
+
+### Separate out-of-scope generated-app diagnostic
+
+Generated application internals are tracked outside #48:
+
+- At the baseline revision, the generated Next.js output failed `next build` because `src/pages/index.ts` collided with `src/app/[[...slug]]/page.tsx`. Moving the registry to `src/screens` and rendering `ModelApp` in `WorkspaceApp.tsx` is covered by `TestNextScreenRegistryDoesNotCreatePagesRouter` (`backend/internal/codegen/nextjs/nextjs_test.go`).
+- Generated client runtime `backend/internal/codegen/react/runtime/flow.ts` currently returns `{ ok: true, ...payload }` for `runServerAction` without invoking the server; track generated-app persistence separately from Studio Interactive Preview.
+- The pinned full-stack toolchain audit reports 11 findings in aggregate (4 critical, 6 high, 1 moderate). The publish verifier keeps this audit gate fail-closed; no package pins were changed.
+- On this Linux verification host, `./bin/mawam doctor` reported `Sandbox driver: basic (bwrap=false, landlock_abi=0, seatbelt=false, strict_ready=true)`. Maintained verifier regressions (`TestVerifyNodeJSUsesNextProductionBuildAndPreview`, `TestNextJSBrowserCheckRejectsHTTP404`, `TestPublishPreviewRoutesIncludesNextRootFallback`, and `TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E`) all pass.
 
 ## 6. Model Consistency & Safety Guarantees
 

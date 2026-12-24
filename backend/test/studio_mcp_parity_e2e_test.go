@@ -265,20 +265,20 @@ func seedInventoryProject(t *testing.T, env *parityEnv) string {
 	mustCallTool(t, env.httpMCP, "data_upsert_entity", map[string]any{
 		"projectId": pid, "id": "ent-item", "name": "Item",
 		"attributes": []any{
-			map[string]any{"id": "ai-id", "name": "id", "dataType": "uuid", "primaryKey": true},
+			map[string]any{"id": "ai-id", "name": "id", "dataType": "integer", "primaryKey": true},
 			map[string]any{"id": "ai-sku", "name": "sku", "dataType": "text"},
 			map[string]any{"id": "ai-qty", "name": "qty", "dataType": "integer"},
 		},
-		"sampleRecords": []any{map[string]any{"id": "11111111-1111-1111-1111-111111111111", "sku": "SKU-001", "qty": 12}},
+		"sampleRecords": []any{map[string]any{"id": 1, "sku": "SKU-001", "qty": 12}},
 	})
 	mustCallTool(t, env.httpMCP, "data_upsert_entity", map[string]any{
 		"projectId": pid, "id": "ent-movement", "name": "StockMovement",
 		"attributes": []any{
-			map[string]any{"id": "am-id", "name": "id", "dataType": "uuid", "primaryKey": true},
-			map[string]any{"id": "am-item", "name": "itemId", "dataType": "entityRef", "refEntityId": "ent-item"},
+			map[string]any{"id": "am-id", "name": "id", "dataType": "integer", "primaryKey": true},
+			map[string]any{"id": "am-item", "name": "itemId", "dataType": "identifier", "refEntityId": "ent-item"},
 			map[string]any{"id": "am-delta", "name": "delta", "dataType": "integer"},
 		},
-		"sampleRecords": []any{map[string]any{"id": "22222222-2222-2222-2222-222222222222", "itemId": "11111111-1111-1111-1111-111111111111", "delta": 5}},
+		"sampleRecords": []any{map[string]any{"id": 2, "itemId": 1, "delta": 5}},
 	})
 	mustCallTool(t, env.httpMCP, "logic_upsert_flow", map[string]any{
 		"projectId": pid, "id": "repo-count-items", "kind": "repositoryAction", "name": "CountItems",

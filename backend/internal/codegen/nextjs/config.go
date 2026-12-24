@@ -53,6 +53,7 @@ func emitNextConfig(proj ir.IRProject) []toolchain.File {
   },
   "devDependencies": {
     "@biomejs/biome": "latest",
+    "@vitejs/plugin-react": "latest",
     "@tailwindcss/postcss": "latest",
     "@types/node": "%s",
     "@types/pg": "latest",
@@ -70,6 +71,10 @@ func emitNextConfig(proj ir.IRProject) []toolchain.File {
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  webpack(config) {
+    config.resolve.extensionAlias = { ...config.resolve.extensionAlias, ".js": [".js", ".ts", ".tsx"] };
+    return config;
+  },
   images: {
     unoptimized: true,
   },

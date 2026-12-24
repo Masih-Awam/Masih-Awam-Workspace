@@ -11,7 +11,7 @@ func IsHardStructuralError(code string) bool {
 	switch code {
 	case "invalid_document", "invalid_project_id", "missing_name",
 		"missing_element_id", "duplicate_element_id", "unknown_element_kind",
-		"dangling_folder_ref", "duplicate_element_name", "dangling_entity_ref",
+		"dangling_folder_ref", "duplicate_element_name", "dangling_entity_ref", "invalid_entity_reference_type",
 		"dangling_flow_edge", "invalid_edge_port", "invalid_action_ref",
 		"invalid_flow_kind", "missing_flow_node_id", "duplicate_flow_node_id",
 		"missing_flow_node_type", "unknown_flow_node_type", "invalid_flow_layer",
