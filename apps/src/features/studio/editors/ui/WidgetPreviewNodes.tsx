@@ -212,7 +212,7 @@ export function Node({
   // A folder is only for the List View: it draws what it holds, with nothing of its own around it.
   if (widget.type === "folder") {
     if ((widget.children?.length ?? 0) === 0 && ctx.mode === "preview") return null;
-    return <WidgetList widgets={widget.children} parentId={widget.id} scope={scope} ctx={ctx} depth={depth} bare />;
+    return <WidgetList widgets={widget.children ?? []} parentId={widget.id} scope={scope} ctx={ctx} depth={depth} bare />;
   }
   const shown = isShown(widget.props.visible, scope);
   if (!shown && ctx.mode === "preview") return null;
@@ -223,7 +223,7 @@ export function Node({
   const domEditProps = withDomPreviewProps(editAttrs(widget, parentId, index, ctx, shown), p.domId || undefined, p.onClick, ctx.mode === "preview", widget.id);
   const fullCls = cls;
   const children = (inner: Scope = scope) => (
-    <WidgetList widgets={widget.children} parentId={widget.id} scope={inner} ctx={ctx} depth={depth} bare />
+    <WidgetList widgets={widget.children ?? []} parentId={widget.id} scope={inner} ctx={ctx} depth={depth} bare />
   );
 
   const shadcnSlug = componentOf(widget, ctx.project.elements)?.shadcn ?? p.shadcn;

@@ -52,7 +52,7 @@ const KNOWN_WIDGET_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /** A widget of a type Studio does not know (from an older save or an outside tool) becomes a plain container, so opening the project never crashes. */
-function sanitizeWidgets(widgets: unknown): Widget[] {
+export function sanitizeWidgets(widgets: unknown): Widget[] {
   if (!Array.isArray(widgets)) return [];
   return (widgets as Widget[]).map((widget) => ({
     ...widget,

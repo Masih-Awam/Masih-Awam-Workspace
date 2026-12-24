@@ -310,14 +310,20 @@ func ValidateProject(p domain.Project) []Diagnostic {
 					})
 				}
 				if strField(attr, "dataType") == "identifier" {
-					ref := strField(attr, "refEntityId")
-					if ref != "" && !entityIDs[ref] {
+					ref := strings.TrimSpace(strField(attr, "refEntityId"))
+					if ref == "" {
 						diags = append(diags, Diagnostic{
-							Severity: "error",
-							Pointer:  fmt.Sprintf("%s/attributes/%d/refEntityId", ptr, ai),
-							Code:     "dangling_entity_ref",
-							Detail:   fmt.Sprintf("Attribute %q references missing entity %q.", strField(attr, "name"), ref),
-							Hint:     "Create the target entity or update refEntityId to a valid entity id.",
+							Severity: "error", Pointer: fmt.Sprintf("%s/attributes/%d/refEntityId", ptr, ai),
+							Code:   "missing_entity_ref",
+							Detail: fmt.Sprintf("Attribute %q is an identifier without a target entity.", strField(attr, "name")),
+							Hint:   "Set refEntityId to a valid target entity id.",
+						})
+					} else if !entityIDs[ref] {
+						diags = append(diags, Diagnostic{
+							Severity: "error", Pointer: fmt.Sprintf("%s/attributes/%d/refEntityId", ptr, ai),
+							Code:   "dangling_entity_ref",
+							Detail: fmt.Sprintf("Attribute %q references missing entity %q.", strField(attr, "name"), ref),
+							Hint:   "Create the target entity or update refEntityId to a valid entity id.",
 						})
 					}
 				}

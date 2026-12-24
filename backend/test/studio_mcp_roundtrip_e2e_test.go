@@ -136,3 +136,83 @@ func inventoryElement(t *testing.T, tree any, id string) map[string]any {
 	}
 	return found
 }
+
+// Verify missing/empty identifier refEntityId surfaces missing_entity_ref and blocks publish before codegen on both transports.
+func TestIdentifierRefValidationParityAndPublishBlockE2E(t *testing.T) {
+	env := startParityEnv(t)
+	pid := seedInventoryProject(t, env)
+	reload := func() map[string]any {
+		t.Helper()
+		code, _, body := doJSON(t, env.httpClient, http.MethodGet, env.baseURL+"/api/v1/projects/"+pid, "", nil)
+		if code != http.StatusOK {
+			t.Fatalf("reload failed: %d %s", code, body)
+		}
+		var project map[string]any
+		if err := json.Unmarshal(body, &project); err != nil {
+			t.Fatal(err)
+		}
+		return project
+	}
+	checkBlocked := func(label string, client *mcp.ClientSession) {
+		t.Helper()
+		out := mustCallTool(t, client, "project_verify_publish", map[string]any{"projectId": pid})
+		if out["verificationStatus"] != "blocked_by_validation" {
+			t.Fatalf("%s: expected blocked_by_validation, got %v", label, out["verificationStatus"])
+		}
+		if out["publishReady"] != false || out["verified"] != false {
+			t.Fatalf("%s: expected publishReady=false verified=false, got %v", label, out)
+		}
+		rawDiags, _ := json.Marshal(out["diagnostics"])
+		if !strings.Contains(string(rawDiags), "missing_entity_ref") || !strings.Contains(string(rawDiags), "/refEntityId") {
+			t.Fatalf("%s: expected missing_entity_ref pointer in diagnostics, got %s", label, rawDiags)
+		}
+		checks, _ := out["checks"].([]any)
+		var valStatus, codegenStatus string
+		for _, c := range checks {
+			cm, _ := c.(map[string]any)
+			switch cm["name"] {
+			case "validation":
+				valStatus, _ = cm["status"].(string)
+			case "codegen":
+				codegenStatus, _ = cm["status"].(string)
+			}
+		}
+		if valStatus != "failed" || codegenStatus != "skipped" {
+			t.Fatalf("%s: expected validation=failed codegen=skipped, got checks=%v", label, checks)
+		}
+	}
+
+	// Case 1: missing refEntityId on StockMovement.itemId
+	proj := reload()
+	delete(inventoryElement(t, proj, "am-item"), "refEntityId")
+	code, _, body := doPutWithIfMatch(t, env.httpClient, env.baseURL+"/api/v1/projects/"+pid, env.baseURL, fmt.Sprintf(`"v%.0f"`, proj["version"]), proj)
+	if code != http.StatusOK {
+		t.Fatalf("draft PUT with missing refEntityId should succeed, got %d %s", code, body)
+	}
+	checkBlocked("HTTP missing", env.httpMCP)
+	checkBlocked("stdio missing", env.stdioMCP)
+
+	// Case 2: empty refEntityId on StockMovement.itemId
+	proj = reload()
+	inventoryElement(t, proj, "am-item")["refEntityId"] = ""
+	code, _, body = doPutWithIfMatch(t, env.httpClient, env.baseURL+"/api/v1/projects/"+pid, env.baseURL, fmt.Sprintf(`"v%.0f"`, proj["version"]), proj)
+	if code != http.StatusOK {
+		t.Fatalf("draft PUT with empty refEntityId should succeed, got %d %s", code, body)
+	}
+	checkBlocked("HTTP empty", env.httpMCP)
+	checkBlocked("stdio empty", env.stdioMCP)
+
+	// Case 3: restore valid refEntityId -> validation passes (not blocked_by_validation)
+	proj = reload()
+	inventoryElement(t, proj, "am-item")["refEntityId"] = "ent-item"
+	code, _, body = doPutWithIfMatch(t, env.httpClient, env.baseURL+"/api/v1/projects/"+pid, env.baseURL, fmt.Sprintf(`"v%.0f"`, proj["version"]), proj)
+	if code != http.StatusOK {
+		t.Fatalf("restore PUT failed: %d %s", code, body)
+	}
+	for label, client := range map[string]*mcp.ClientSession{"HTTP valid": env.httpMCP, "stdio valid": env.stdioMCP} {
+		out := mustCallTool(t, client, "project_verify_publish", map[string]any{"projectId": pid})
+		if out["verificationStatus"] == "blocked_by_validation" {
+			t.Fatalf("%s: valid target should not be blocked_by_validation: %v", label, out)
+		}
+	}
+}

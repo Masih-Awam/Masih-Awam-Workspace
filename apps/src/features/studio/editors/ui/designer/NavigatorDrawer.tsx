@@ -158,8 +158,8 @@ export function NavigatorDrawer({
                 </Button>
               </span>
             </div>
-            {container && !collapsed && widget.children.length > 0 && (
-              <div className="ml-2.5 border-l border-border/50 pl-1">{renderRows(widget.children, widget.id)}</div>
+            {container && !collapsed && (widget.children?.length ?? 0) > 0 && (
+              <div className="ml-2.5 border-l border-border/50 pl-1">{renderRows(widget.children ?? [], widget.id)}</div>
             )}
             {marker(widget.id, "after", parentId, index + 1)}
           </li>

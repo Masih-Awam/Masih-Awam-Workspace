@@ -1,3 +1,4 @@
+import { sanitizeWidgets } from "./migrate";
 import type { Project } from "./project";
 
 export interface ProjectValidationIssue {
@@ -23,9 +24,16 @@ export function parseProject(raw: unknown): Project | null {
   ) {
     return null;
   }
+  const elements = raw.elements.map((el) => {
+    if (isRecord(el) && (el.kind === "screen" || el.kind === "block")) {
+      return { ...el, widgets: sanitizeWidgets(el.widgets) };
+    }
+    return el;
+  });
   const parsed: Project = {
     ...(raw as unknown as Project),
     description: typeof raw.description === "string" ? raw.description : "",
+    elements: elements as Project["elements"],
   };
   if (typeof raw.version === "number" && Number.isInteger(raw.version) && raw.version > 0) {
     parsed.version = raw.version;
