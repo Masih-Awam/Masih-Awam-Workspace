@@ -310,8 +310,8 @@ func ValidateProject(p domain.Project) []Diagnostic {
 					})
 				}
 				if strField(attr, "dataType") == "identifier" {
-					ref := strings.TrimSpace(strField(attr, "refEntityId"))
-					if ref == "" {
+					ref := strField(attr, "refEntityId")
+					if strings.TrimSpace(ref) == "" {
 						diags = append(diags, Diagnostic{
 							Severity: "error", Pointer: fmt.Sprintf("%s/attributes/%d/refEntityId", ptr, ai),
 							Code:   "missing_entity_ref",

@@ -215,4 +215,32 @@ func TestIdentifierRefValidationParityAndPublishBlockE2E(t *testing.T) {
 			t.Fatalf("%s: valid target should not be blocked_by_validation: %v", label, out)
 		}
 	}
+
+	// Case 4: padded refEntityId (" ent-item ") must be rejected with dangling_entity_ref without bumping revision
+	before := reload()
+	padded := reload()
+	inventoryElement(t, padded, "am-item")["refEntityId"] = " ent-item "
+	code, _, body = doPutWithIfMatch(t, env.httpClient, env.baseURL+"/api/v1/projects/"+pid, env.baseURL, fmt.Sprintf(`"v%.0f"`, padded["version"]), padded)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "dangling_entity_ref") {
+		t.Fatalf("Studio PUT padded refEntityId: expected 422 dangling_entity_ref, got %d %s", code, body)
+	}
+	if reload()["version"] != before["version"] {
+		t.Fatal("rejected Studio PUT with padded refEntityId changed revision")
+	}
+	for label, client := range map[string]*mcp.ClientSession{"HTTP padded": env.httpMCP, "stdio padded": env.stdioMCP} {
+		msg := expectToolError(t, client, "data_upsert_entity", map[string]any{
+			"projectId": pid, "id": "ent-movement", "name": "StockMovement",
+			"attributes": []any{
+				map[string]any{"id": "am-id", "name": "id", "dataType": "integer", "primaryKey": true},
+				map[string]any{"id": "am-item", "name": "itemId", "dataType": "identifier", "refEntityId": " ent-item "},
+				map[string]any{"id": "am-delta", "name": "delta", "dataType": "integer"},
+			},
+		})
+		if !strings.Contains(msg, "dangling_entity_ref") {
+			t.Fatalf("%s: expected dangling_entity_ref, got %s", label, msg)
+		}
+		if reload()["version"] != before["version"] {
+			t.Fatalf("%s: rejected padded refEntityId changed revision", label)
+		}
+	}
 }

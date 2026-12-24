@@ -55,6 +55,13 @@ func TestValidateProjectIdentifierRefCases(t *testing.T) {
 			wantPointer:   "/elements/1/attributes/1/refEntityId",
 		},
 		{
+			name:          "padded refEntityId",
+			attr:          map[string]any{"id": "am-item", "name": "itemId", "dataType": "identifier", "refEntityId": " ent-item "},
+			includeTarget: true,
+			wantCode:      "dangling_entity_ref",
+			wantPointer:   "/elements/1/attributes/1/refEntityId",
+		},
+		{
 			name:          "dangling deleted target",
 			attr:          map[string]any{"id": "am-item", "name": "itemId", "dataType": "identifier", "refEntityId": "ent-item"},
 			includeTarget: false,
