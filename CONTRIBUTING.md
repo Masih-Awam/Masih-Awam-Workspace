@@ -12,8 +12,12 @@ flowchart TD
     B -- No or unverifiable --> X["STOP: report exact blocker to owner"]
     B -- Yes --> C["Create or select GitHub issue"]
     C --> D{"Owner?"}
-    D -- Yes --> E1["Work & push directly on dev"]
-    E1 --> F1["Run quality gates, then PR dev -> main for release"]
+    D -- Yes --> E1["Implement on dev (focused tests only; keep release PR closed)"]
+    E1 --> R1["CONTRIBUTOR handoff -> Independent implementation review"]
+    R1 -- Changes requested --> E1
+    R1 -- Approved --> F1["Run all mandatory final quality gates"]
+    F1 --> PR1["Open/reopen PR dev -> main + verify CI + final REVIEWER — APPROVED"]
+    PR1 --> L["Merge dev -> main (CI + rulesets)"]
     D -- No --> E2["Fork/branch from dev & implement"]
     E2 --> F2{"All mandatory quality gates & CI pass?"}
     F2 -- No --> H["Fix findings or report blocker"]
@@ -22,7 +26,6 @@ flowchart TD
     I --> Q["CONTRIBUTOR handoff comment on linked issue"]
     Q --> R["Independent REVIEWER — APPROVED + formal approval"]
     R --> P["Merge into dev & delete merged branch"]
-    F1 --> L["Merge dev -> main (CI + rulesets)"]
     L --> M["Update/close linked issue with verification evidence"]
     P --> M
 ```
@@ -76,7 +79,7 @@ Before modifying or pushing Workspace code:
 
 1. **Issue first**: Record meaningful features, changes, and bugs in a GitHub issue (one primary issue per coherent change).
 2. **Owner vs External Contributor**:
-   - **Owner**: works, commits, and pushes **directly on `dev`** (no per-task feature branch or PR required). Release `dev` → `main` via a PR targeting `main` so CI and `main` rulesets run cleanly.
+   - **Owner**: works, commits, and pushes **directly on `dev`** (no per-task feature branch or PR required) using **focused tests only**, keeping release PRs closed and **never triggering CI, dispatching Actions, or running full quality gates** until independent implementation review approval is obtained. Only after explicit implementation approval, run all mandatory final quality gates, open/reopen the `dev` → `main` release PR, verify CI on the exact SHA, and obtain final independent merge approval (`REVIEWER — APPROVED`).
    - **External / non-owner contributors**: MUST use a **public fork** and a dedicated branch from `dev` (`feat/<issue>-short-description`, `fix/<issue>-short-description`, `docs/<issue>-short-description`) and open a PR targeting **`dev`**.
 3. **Protected `main` rules**:
    - NEVER commit directly on `main`, push/force-push `main`, or bypass non-bypassable `main` rulesets (`id: 29077342`).

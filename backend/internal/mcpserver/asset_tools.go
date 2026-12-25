@@ -314,6 +314,7 @@ func upsertImageAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 		el["folderId"] = fid
 	}
 
+	wroteFile := false
 	_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
 		if storageKey != "" {
 			assetsDir := filepath.Join(deps.ProjectsDir, in.ProjectID, "assets")
@@ -323,12 +324,13 @@ func upsertImageAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 			if err := os.WriteFile(filepath.Join(assetsDir, storageKey), data, 0o640); err != nil {
 				return err
 			}
+			wroteFile = true
 		}
 		upsertAssetElement(doc, el)
 		return nil
 	})
 	if err != nil {
-		if storageKey != "" {
+		if wroteFile && storageKey != "" {
 			_ = os.Remove(filepath.Join(deps.ProjectsDir, in.ProjectID, "assets", storageKey))
 		}
 		return upsertImageAssetOutput{}, err
@@ -605,6 +607,7 @@ func upsertModelAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 	if fid := strings.TrimSpace(in.FolderID); fid != "" {
 		el["folderId"] = fid
 	}
+	wroteFile := false
 	_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
 		if storageKey != "" {
 			assetsDir := filepath.Join(deps.ProjectsDir, in.ProjectID, "assets")
@@ -614,12 +617,13 @@ func upsertModelAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 			if err := os.WriteFile(filepath.Join(assetsDir, storageKey), data, 0o640); err != nil {
 				return err
 			}
+			wroteFile = true
 		}
 		upsertAssetElement(doc, el)
 		return nil
 	})
 	if err != nil {
-		if storageKey != "" {
+		if wroteFile && storageKey != "" {
 			_ = os.Remove(filepath.Join(deps.ProjectsDir, in.ProjectID, "assets", storageKey))
 		}
 		return upsertImageAssetOutput{}, err
