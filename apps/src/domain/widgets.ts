@@ -561,6 +561,11 @@ export function nudgeWidget<T extends UiElement>(owner: T, id: string, by: -1 | 
 
 /** The inputs of a block an instance can be given a value for, and the events it can be given a handler for. */
 export const instanceInput = (parameter: Pick<Parameter, "id">): string => `in:${parameter.id}`;
+/** Stable widget binding key plus support for projects saved with the legacy name key. */
+export const widgetActionInput = (parameter: Pick<Parameter, "id" | "name">, props: Record<string, string>): { key: string; value: string } => {
+  const key = `in:${parameter.id}`;
+  return { key, value: props[key] ?? props[`in:${parameter.name}`] ?? "" };
+};
 export const instanceHandler = (eventId: string): string => `on:${eventId}`;
 
 /** The blocks each element puts in its widgets, so one that holds itself, directly or through others, can be refused. */
