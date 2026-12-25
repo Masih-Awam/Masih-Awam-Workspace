@@ -7,6 +7,11 @@ import (
 	"strings"
 )
 
+// PrepareWorkloadDirs creates private (0700) .home and .tmp directories scoped to workDir.
+func PrepareWorkloadDirs(workDir string) (homeDir, tmpDir string, err error) {
+	return prepareWorkloadDirs(workDir)
+}
+
 // prepareWorkloadDirs creates private (0700) .home and .tmp directories scoped to workDir.
 func prepareWorkloadDirs(workDir string) (homeDir, tmpDir string, err error) {
 	if err := os.Chmod(workDir, 0o700); err != nil {
@@ -51,6 +56,11 @@ func isBlockedWorkloadEnvKey(k string) bool {
 		}
 	}
 	return false
+}
+
+// BuildWorkloadEnv constructs a sanitized environment for a generated workload process.
+func BuildWorkloadEnv(base []string, userEnv map[string]string, memMB int) []string {
+	return buildWorkloadEnv(base, userEnv, memMB)
 }
 
 // buildWorkloadEnv constructs a sanitized environment for a generated workload process,

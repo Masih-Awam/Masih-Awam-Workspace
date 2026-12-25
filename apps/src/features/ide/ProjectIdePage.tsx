@@ -13,9 +13,22 @@ import {
   Save,
   Search,
   Sparkles,
+  Terminal,
   X,
 } from "lucide-react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import {
+  cancelIdeJobApi,
+  evictIdeCacheApi,
+  getIdeCapabilitiesApi,
+  getIdeJobApi,
+  getIdeLspCompletionApi,
+  getIdeLspDiagnosticsApi,
+  getIdeLspHoverApi,
+  getIdeLspStatusApi,
+  listIdeJobsApi,
+  startIdeJobApi,
+} from "@/adapters/ide-api";
 import { subscribeProjectEvents } from "@/adapters/projects-api";
 import { StudioShellSkeleton } from "@/components/PageSkeletons";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -29,7 +42,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { detectLanguage, formatBytes, hasUnsavedChanges, isTabDirty } from "@/domain/ide";
+import {
+  detectLanguage,
+  formatBytes,
+  hasUnsavedChanges,
+  isTabDirty,
+  type IdeCapabilityReport,
+  type IdeJobDetail,
+  type IdeJobRecord,
+  type IdeLSPDiagnostic,
+  type IdeLSPServerStatus,
+} from "@/domain/ide";
 import { authoringModeOf, kindLabel, techLabel } from "@/domain/project";
 import { PanelResizeHandle } from "@/features/studio/frontend/PanelResizeHandle";
 import { useIdeStore } from "@/store/ide-store";
@@ -37,6 +60,7 @@ import { useProjectsStore } from "@/store/projects-store";
 import { IdeCodeEditor } from "./IdeCodeEditor";
 import { IdeDiffView } from "./IdeDiffView";
 import { IdeFileExplorer } from "./IdeFileExplorer";
+import { IdeJobsPanel } from "./IdeJobsPanel";
 import { IdeHistoryPanel, IdeSearchPanel } from "./IdeSidePanels";
 import { QuickOpenDialog } from "./QuickOpenDialog";
 
@@ -98,6 +122,13 @@ export function ProjectIdePage() {
 
   const [sidebarWidth, setSidebarWidth] = useState(260);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [showBottomPanel, setShowBottomPanel] = useState(false);
+  const [capabilities, setCapabilities] = useState<IdeCapabilityReport | null>(null);
+  const [lspServers, setLspServers] = useState<IdeLSPServerStatus[]>([]);
+  const [jobs, setJobs] = useState<IdeJobRecord[]>([]);
+  const [activeJob, setActiveJob] = useState<IdeJobDetail | null>(null);
+  const [startingJob, setStartingJob] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<IdeLSPDiagnostic[]>([]);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [revealLine, setRevealLine] = useState<{ path: string; line: number } | null>(null);
@@ -141,6 +172,60 @@ export function ProjectIdePage() {
     });
     return () => unsub();
   }, [project?.id, setSseStatus, handleSourceUpdated, reconcileRemote, navigate]);
+
+  useEffect(() => {
+    if (!project || mode !== "highcode") return;
+    const ac = new AbortController();
+    void getIdeCapabilitiesApi(project.id, ac.signal).then((res) => {
+      if (res.ok) setCapabilities(res.data.capabilities);
+    });
+    void getIdeLspStatusApi(project.id, ac.signal).then((res) => {
+      if (res.ok) setLspServers(res.data);
+    });
+    void listIdeJobsApi(project.id, ac.signal).then((res) => {
+      if (res.ok) setJobs(res.data);
+    });
+    return () => ac.abort();
+  }, [project?.id, mode]);
+
+  useEffect(() => {
+    if (!project || !activeJob || activeJob.done) return;
+    const timer = window.setInterval(() => {
+      void getIdeJobApi(project.id, activeJob.job.id, 0).then((res) => {
+        if (res.ok) {
+          setActiveJob(res.data);
+          setJobs((prev) => prev.map((j) => (j.id === res.data.job.id ? res.data.job : j)));
+        }
+      });
+    }, 600);
+    return () => window.clearInterval(timer);
+  }, [project?.id, activeJob]);
+
+  const activeTabPathForLsp = activeTab?.path ?? "";
+  const activeTabContentForLsp = activeTab?.content ?? "";
+  const activeTabBinaryForLsp = activeTab?.binary ?? true;
+
+  useEffect(() => {
+    if (!project || mode !== "highcode" || !activeTabPathForLsp || activeTabBinaryForLsp) {
+      setDiagnostics([]);
+      return;
+    }
+    const lang = detectLanguage(activeTabPathForLsp);
+    if (lang !== "go" && lang !== "rust" && lang !== "typescript") {
+      setDiagnostics([]);
+      return;
+    }
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => {
+      void getIdeLspDiagnosticsApi(project.id, lang, activeTabPathForLsp, activeTabContentForLsp, ac.signal).then((res) => {
+        if (res.ok) setDiagnostics(res.data);
+      });
+    }, 500);
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
+  }, [project?.id, mode, activeTabPathForLsp, activeTabContentForLsp, activeTabBinaryForLsp]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -266,6 +351,18 @@ export function ProjectIdePage() {
         ) : null}
 
         <div className="ml-auto flex items-center gap-1.5">
+          {mode === "highcode" && (
+            <Button
+              type="button"
+              variant={showBottomPanel ? "secondary" : "outline"}
+              size="sm"
+              onClick={() => setShowBottomPanel((v) => !v)}
+              className="h-7 gap-1 px-2 text-xs"
+            >
+              <Terminal className="size-3.5" />
+              <span className="hidden sm:inline">Run &amp; Diagnostics</span>
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -551,6 +648,27 @@ export function ProjectIdePage() {
                     onChange={(next) => updateDraft(activeTab.path, next)}
                     onSave={() => void saveTab(activeTab.path)}
                     onCursorChange={(line, col) => setCursorPos({ line, col })}
+                    diagnostics={diagnostics.filter((d) => d.path === activeTab.path)}
+                    onHover={
+                      mode === "highcode" && !activeTab.binary
+                        ? async (line, col) => {
+                            const lang = detectLanguage(activeTab.path);
+                            if (lang !== "go" && lang !== "rust" && lang !== "typescript") return null;
+                            const res = await getIdeLspHoverApi(project.id, lang, activeTab.path, activeTab.content, line, col);
+                            return res.ok && res.data.found ? (res.data.contents ?? null) : null;
+                          }
+                        : undefined
+                    }
+                    onComplete={
+                      mode === "highcode" && !activeTab.binary
+                        ? async (line, col) => {
+                            const lang = detectLanguage(activeTab.path);
+                            if (lang !== "go" && lang !== "rust" && lang !== "typescript") return [];
+                            const res = await getIdeLspCompletionApi(project.id, lang, activeTab.path, activeTab.content, line, col);
+                            return res.ok ? res.data : [];
+                          }
+                        : undefined
+                    }
                     revealLine={revealLine?.path === activeTab.path ? revealLine.line : undefined}
                   />
                 </div>
@@ -581,11 +699,58 @@ export function ProjectIdePage() {
         </main>
       </div>
 
+      {mode === "highcode" && showBottomPanel && (
+        <IdeJobsPanel
+          capabilities={capabilities}
+          lspServers={lspServers}
+          jobs={jobs}
+          activeJob={activeJob}
+          diagnostics={diagnostics}
+          startingJob={startingJob}
+          onStartTask={(taskId) => {
+            setStartingJob(true);
+            void startIdeJobApi(project.id, taskId).then((res) => {
+              setStartingJob(false);
+              if (res.ok) {
+                setJobs((prev) => [res.data, ...prev.filter((j) => j.id !== res.data.id)]);
+                setActiveJob({ job: res.data, output: "", nextOffset: 0, done: false });
+              }
+            });
+          }}
+          onSelectJob={(jobId) => {
+            void getIdeJobApi(project.id, jobId, 0).then((res) => {
+              if (res.ok) setActiveJob(res.data);
+            });
+          }}
+          onCancelJob={(jobId) => {
+            void cancelIdeJobApi(project.id, jobId).then((res) => {
+              if (res.ok) {
+                void getIdeJobApi(project.id, jobId, 0).then((det) => {
+                  if (det.ok) setActiveJob(det.data);
+                });
+              }
+            });
+          }}
+          onEvictCache={() => void evictIdeCacheApi(project.id)}
+          onSelectDiagnostic={(p, line) => {
+            void openFile(p);
+            setRevealLine({ path: p, line });
+          }}
+          onClose={() => setShowBottomPanel(false)}
+        />
+      )}
+
       <footer className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-card px-3 text-[11px] text-muted-foreground">
         <div className="flex items-center gap-3">
           <span>{mode === "highcode" ? `High-Code · r${revision}` : "Low-Code · Read-Only Inspection"}</span>
           <span className="hidden sm:inline">SSE: {sseStatus}</span>
-          <span className="hidden md:inline">LSP &amp; Sandbox Execution: Deferred to Milestones 3–4</span>
+          <span className="hidden md:inline">
+            {mode === "highcode"
+              ? `Sandbox: ${capabilities?.strictReady ? capabilities.sandbox.activeDriver : "blocked"} · LSP: ${
+                  lspServers.filter((s) => s.status === "supported").map((s) => s.server).join(", ") || "unavailable"
+                }`
+              : "Read-only artifact browser"}
+          </span>
         </div>
         {activeTab && !activeTab.binary && (
           <span className="font-mono">

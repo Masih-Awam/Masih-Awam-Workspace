@@ -120,5 +120,109 @@ func openapiPathsIDE() map[string]any {
 			"responses":   oaMap{"200": oaMap{"description": "New revision metadata.", "content": oaJSON(obj)}, "409": oaProblem("Revision conflict.")},
 		},
 	}
+	p["/api/v1/projects/{project}/ide/capabilities"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Codegen & Runtime"},
+			"summary":    "Discover real host sandbox, toolchain, and LSP capabilities",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"responses":  oaMap{"200": oaMap{"description": "Capability matrix.", "content": oaJSON(obj)}},
+		},
+	}
+	p["/api/v1/projects/{project}/ide/jobs"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Codegen & Runtime"},
+			"summary":    "List High-Code sandboxed execution jobs",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"responses":  oaMap{"200": oaMap{"description": "Job history.", "content": oaJSON(obj)}},
+		},
+		"post": oaMap{
+			"tags":        []string{"Codegen & Runtime"},
+			"summary":     "Start an explicit opt-in High-Code sandboxed job",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{"required": true, "content": oaJSON(obj)},
+			"responses":   oaMap{"202": oaMap{"description": "Started job record.", "content": oaJSON(obj)}, "403": oaProblem("Denied by policy or mode.")},
+		},
+	}
+	jobParam := oaPathParam("jobId", "Job ID.")
+	p["/api/v1/projects/{project}/ide/jobs/{jobId}"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Codegen & Runtime"},
+			"summary":    "Get High-Code sandbox job status and bounded output",
+			"security":   sec,
+			"parameters": []oaMap{projParam, jobParam, oaQueryParam("offset", "Output byte offset.", false, intType)},
+			"responses":  oaMap{"200": oaMap{"description": "Job detail.", "content": oaJSON(obj)}, "404": oaProblem("Job not found.")},
+		},
+	}
+	p["/api/v1/projects/{project}/ide/jobs/{jobId}/stream"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Codegen & Runtime"},
+			"summary":    "Stream bounded sandbox job output via SSE",
+			"security":   sec,
+			"parameters": []oaMap{projParam, jobParam},
+			"responses":  oaMap{"200": oaMap{"description": "SSE job output stream.", "content": oaJSON(obj)}},
+		},
+	}
+	p["/api/v1/projects/{project}/ide/jobs/{jobId}/cancel"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Codegen & Runtime"},
+			"summary":     "Cancel a running High-Code sandbox job",
+			"security":    sec,
+			"parameters":  []oaMap{projParam, jobParam},
+			"requestBody": oaMap{"required": false, "content": oaJSON(obj)},
+			"responses":   oaMap{"200": oaMap{"description": "Job record.", "content": oaJSON(obj)}},
+		},
+	}
+	p["/api/v1/projects/{project}/ide/cache/evict"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Codegen & Runtime"},
+			"summary":     "Evict disposable per-project dependency/build caches",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{"required": false, "content": oaJSON(obj)},
+			"responses":   oaMap{"200": oaMap{"description": "Evicted status.", "content": oaJSON(obj)}},
+		},
+	}
+	p["/api/v1/projects/{project}/ide/lsp/status"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Codegen & Runtime"},
+			"summary":    "List supervised language server status for High-Code project",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"responses":  oaMap{"200": oaMap{"description": "LSP status.", "content": oaJSON(obj)}},
+		},
+	}
+	p["/api/v1/projects/{project}/ide/lsp/diagnostics"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Codegen & Runtime"},
+			"summary":     "Get sanitized LSP diagnostics for a High-Code file",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{"required": true, "content": oaJSON(obj)},
+			"responses":   oaMap{"200": oaMap{"description": "LSP diagnostics.", "content": oaJSON(obj)}},
+		},
+	}
+	p["/api/v1/projects/{project}/ide/lsp/hover"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Codegen & Runtime"},
+			"summary":     "Get LSP hover information for a High-Code file position",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{"required": true, "content": oaJSON(obj)},
+			"responses":   oaMap{"200": oaMap{"description": "LSP hover result.", "content": oaJSON(obj)}},
+		},
+	}
+	p["/api/v1/projects/{project}/ide/lsp/completion"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Codegen & Runtime"},
+			"summary":     "Get bounded LSP completions for a High-Code file position",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{"required": true, "content": oaJSON(obj)},
+			"responses":   oaMap{"200": oaMap{"description": "LSP completions.", "content": oaJSON(obj)}},
+		},
+	}
 	return p
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
@@ -86,6 +87,8 @@ type server struct {
 	uploadLocks sync.Map
 	events      *studio.EventBus
 	sourceFiles *sourcefiles.Service
+	execBroker  *execbroker.Broker
+	lspManager  *execbroker.LSPManager
 	mcpHTTP     http.Handler
 }
 
@@ -133,8 +136,13 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		oidcRP, _ = oidcclient.NewClient(oidcclient.LoadConfigFromEnv(svc.Issuer()), nil)
 	}
 	var srcSvc *sourcefiles.Service
+	var execBroker *execbroker.Broker
+	var lspManager *execbroker.LSPManager
 	if strings.TrimSpace(opt.ProjectsDir) != "" {
 		srcSvc = sourcefiles.NewService(opt.ProjectsDir, events)
+		execRoot := filepath.Join(opt.ProjectsDir, ".execbroker")
+		execBroker = execbroker.NewBroker(srcSvc, execRoot)
+		lspManager = execbroker.NewLSPManager(srcSvc, execRoot)
 	}
 	s := &server{
 		svc:         svc,
@@ -143,6 +151,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		tpl:         template.Must(template.ParseFS(templateFS, "templates/*.html")),
 		events:      events,
 		sourceFiles: srcSvc,
+		execBroker:  execBroker,
+		lspManager:  lspManager,
 	}
 	if opt.Projects != nil {
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
@@ -150,6 +160,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 			Events:              events,
 			ProjectsDir:         opt.ProjectsDir,
 			SourceFiles:         srcSvc,
+			ExecBroker:          execBroker,
+			LSPManager:          lspManager,
 			Version:             buildinfo.Revision,
 			Screenshot:          s.captureProjectScreenshot,
 			ReferenceScreenshot: s.captureReferenceScreenshot,
@@ -259,6 +271,17 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/projects/:project/files/history", s.getSourceHistory)
 	v1.Get("/projects/:project/files/diff", s.getSourceDiff)
 	v1.Post("/projects/:project/files/revert", s.sameOriginJSON, projectLimit, s.revertSourceRevision)
+	v1.Get("/projects/:project/ide/capabilities", s.getIDECapabilities)
+	v1.Get("/projects/:project/ide/jobs", s.listIDEJobs)
+	v1.Post("/projects/:project/ide/jobs", s.sameOriginJSON, projectLimit, s.startIDEJob)
+	v1.Get("/projects/:project/ide/jobs/:jobId", s.getIDEJob)
+	v1.Get("/projects/:project/ide/jobs/:jobId/stream", s.streamIDEJob)
+	v1.Post("/projects/:project/ide/jobs/:jobId/cancel", s.sameOriginJSON, projectLimit, s.cancelIDEJob)
+	v1.Post("/projects/:project/ide/cache/evict", s.sameOriginJSON, projectLimit, s.evictIDECache)
+	v1.Get("/projects/:project/ide/lsp/status", s.getIDELSPStatus)
+	v1.Post("/projects/:project/ide/lsp/diagnostics", s.sameOriginJSON, projectLimit, s.postIDELSPDiagnostics)
+	v1.Post("/projects/:project/ide/lsp/hover", s.sameOriginJSON, projectLimit, s.postIDELSPHover)
+	v1.Post("/projects/:project/ide/lsp/completion", s.sameOriginJSON, projectLimit, s.postIDELSPCompletion)
 	v1.Post("/projects/:project/runtime/start", s.sameOriginJSON, projectLimit, s.startRuntime)
 	v1.Post("/projects/:project/runtime/stop", s.sameOriginJSON, projectLimit, s.stopRuntime)
 	v1.Get("/projects/:project/runtime/status", s.getRuntimeStatus)
@@ -290,6 +313,12 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	// Last, so the API above always wins over a file or a client-side route of the same name.
 	mountSPA(app, opt.WebDir, opt.WebFS)
 	app.Hooks().OnShutdown(func() error {
+		if execBroker != nil {
+			execBroker.Shutdown()
+		}
+		if lspManager != nil {
+			lspManager.Shutdown()
+		}
 		events.Close()
 		return nil
 	})

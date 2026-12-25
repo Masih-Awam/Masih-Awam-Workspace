@@ -195,3 +195,110 @@ export function isTabDirty(tab: Pick<IdeTabState, "content" | "savedContent">): 
 export function hasUnsavedChanges(tabs: readonly IdeTabState[]): boolean {
   return tabs.some(isTabDirty);
 }
+
+export type IdeCapabilityStatus = "supported" | "unavailable" | "blocked";
+
+export interface IdeToolProbe {
+  name: string;
+  language: string;
+  role: "toolchain" | "lsp";
+  status: IdeCapabilityStatus;
+  version?: string;
+  reason?: string;
+}
+
+export interface IdeTaskProfile {
+  id: string;
+  language: string;
+  title: string;
+  category: string;
+  tool: string;
+  args: string[];
+  requiredFiles?: string[];
+  requiresLockfile?: boolean;
+  offlineOnly: boolean;
+  status: IdeCapabilityStatus;
+  reason?: string;
+}
+
+export interface IdeCapabilityReport {
+  os: string;
+  arch: string;
+  discoveredAt: string;
+  strictReady: boolean;
+  sandbox: {
+    activeDriver: string;
+    bwrapAvailable: boolean;
+    landlockAbi: number;
+    networkIsolation: boolean;
+    degradedMode: boolean;
+    blockedReason?: string;
+  };
+  toolchains: Record<string, IdeToolProbe>;
+  lsps: Record<string, IdeToolProbe>;
+  tasks: IdeTaskProfile[];
+  policy: {
+    defaultExecutionMode: string;
+    workspaceJobsOptIn: boolean;
+    networkDefault: string;
+    reservedOwnerPolicies: Record<string, string>;
+  };
+}
+
+export interface IdeJobRecord {
+  id: string;
+  projectId: string;
+  revision: number;
+  treeDigest: string;
+  taskId: string;
+  language: string;
+  tool: string;
+  args: string[];
+  executionMode: string;
+  executionLocation: string;
+  provenance: string;
+  trustedForPublish: boolean;
+  sandboxDriver: string;
+  actor: string;
+  status: "running" | "succeeded" | "failed" | "canceled" | "timed_out";
+  exitCode: number;
+  error?: string;
+  startedAt: string;
+  finishedAt?: string;
+  durationMs: number;
+  outputBytes: number;
+  outputTruncated: boolean;
+}
+
+export interface IdeJobDetail {
+  job: IdeJobRecord;
+  output: string;
+  nextOffset: number;
+  done: boolean;
+}
+
+export interface IdeLSPServerStatus {
+  language: string;
+  server: string;
+  status: IdeCapabilityStatus;
+  version?: string;
+  active: boolean;
+  reason?: string;
+}
+
+export interface IdeLSPDiagnostic {
+  path: string;
+  line: number;
+  col: number;
+  endLine: number;
+  endCol: number;
+  severity: "error" | "warning" | "info" | "hint";
+  message: string;
+  source?: string;
+}
+
+export interface IdeLSPCompletionItem {
+  label: string;
+  kind?: string;
+  detail?: string;
+}

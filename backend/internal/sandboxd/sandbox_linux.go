@@ -109,7 +109,7 @@ func detectOSCapabilities(requested SandboxDriver) SandboxCapabilities {
 }
 
 func applyOSSandbox(workDir string, cmd *exec.Cmd, opts SandboxOptions, driver SandboxDriver) (func(), error) {
-	useLandlock := driver == DriverLandlock || (driver == DriverBwrap && cachedLLABI > 0)
+	useLandlock := driver == DriverLandlock
 	spec, err := buildShimSpec(workDir, cmd, opts, useLandlock)
 	if err != nil {
 		return nil, err

@@ -1,7 +1,13 @@
 import type {
+  IdeCapabilityReport,
   IdeDiffResponse,
   IdeFileContent,
   IdeFileEntry,
+  IdeJobDetail,
+  IdeJobRecord,
+  IdeLSPCompletionItem,
+  IdeLSPDiagnostic,
+  IdeLSPServerStatus,
   IdeRevisionMeta,
   IdeSearchMatch,
   IdeSnapshotSummary,
@@ -225,4 +231,137 @@ export async function revertSourceRevisionApi(
       body: JSON.stringify({ targetRevision, expectedRevision, message }),
     },
   );
+}
+
+export async function getIdeCapabilitiesApi(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<{ projectId: string; authoringMode: string; capabilities: IdeCapabilityReport }>> {
+  return fetchJSON(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/capabilities`,
+    { signal },
+  );
+}
+
+export async function listIdeJobsApi(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<IdeJobRecord[]>> {
+  const res = await fetchJSON<{ jobs: IdeJobRecord[] }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/jobs`,
+    { signal },
+  );
+  if (!res.ok) return res;
+  return { ok: true, data: res.data.jobs ?? [] };
+}
+
+export async function startIdeJobApi(
+  projectId: string,
+  taskId: string,
+): Promise<ApiResult<IdeJobRecord>> {
+  return fetchJSON<IdeJobRecord>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/jobs`,
+    {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ taskId, executionMode: "workspace_sandbox" }),
+    },
+  );
+}
+
+export async function getIdeJobApi(
+  projectId: string,
+  jobId: string,
+  offset = 0,
+): Promise<ApiResult<IdeJobDetail>> {
+  return fetchJSON<IdeJobDetail>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/jobs/${encodeURIComponent(jobId)}?offset=${offset}`,
+  );
+}
+
+export async function cancelIdeJobApi(
+  projectId: string,
+  jobId: string,
+): Promise<ApiResult<IdeJobRecord>> {
+  return fetchJSON<IdeJobRecord>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/jobs/${encodeURIComponent(jobId)}/cancel`,
+    { method: "POST", headers: JSON_HEADERS, body: "{}" },
+  );
+}
+
+export async function evictIdeCacheApi(projectId: string): Promise<ApiResult<{ evicted: boolean }>> {
+  return fetchJSON<{ evicted: boolean }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/cache/evict`,
+    { method: "POST", headers: JSON_HEADERS, body: "{}" },
+  );
+}
+
+export async function getIdeLspStatusApi(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<IdeLSPServerStatus[]>> {
+  const res = await fetchJSON<{ servers: IdeLSPServerStatus[] }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/lsp/status`,
+    { signal },
+  );
+  if (!res.ok) return res;
+  return { ok: true, data: res.data.servers ?? [] };
+}
+
+export async function getIdeLspDiagnosticsApi(
+  projectId: string,
+  language: string,
+  path: string,
+  content: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<IdeLSPDiagnostic[]>> {
+  const res = await fetchJSON<{ diagnostics: IdeLSPDiagnostic[] }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/lsp/diagnostics`,
+    {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ language, path, content }),
+      signal,
+    },
+  );
+  if (!res.ok) return res;
+  return { ok: true, data: res.data.diagnostics ?? [] };
+}
+
+export async function getIdeLspHoverApi(
+  projectId: string,
+  language: string,
+  path: string,
+  content: string,
+  line: number,
+  col: number,
+): Promise<ApiResult<{ found: boolean; contents?: string }>> {
+  return fetchJSON<{ found: boolean; contents?: string }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/lsp/hover`,
+    {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ language, path, content, line, col }),
+    },
+  );
+}
+
+export async function getIdeLspCompletionApi(
+  projectId: string,
+  language: string,
+  path: string,
+  content: string,
+  line: number,
+  col: number,
+): Promise<ApiResult<IdeLSPCompletionItem[]>> {
+  const res = await fetchJSON<{ items: IdeLSPCompletionItem[] }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/lsp/completion`,
+    {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ language, path, content, line, col }),
+    },
+  );
+  if (!res.ok) return res;
+  return { ok: true, data: res.data.items ?? [] };
 }

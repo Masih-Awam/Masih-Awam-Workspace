@@ -90,6 +90,11 @@ func requestedDriverFromEnv() SandboxDriver {
 	}
 }
 
+// PrepareIsolatedWorkload applies the strict OS-level isolation boundary for an untrusted workload command.
+func PrepareIsolatedWorkload(workloadKey, workDir string, cmd *exec.Cmd, opts SandboxOptions) (func(), error) {
+	return prepareIsolatedWorkloadWithOptions(workloadKey, workDir, cmd, opts)
+}
+
 // prepareIsolatedWorkload is the unified OS isolation boundary for all untrusted workloads
 // (build/lint, unit tests, browser checks, video renders, and preview runtimes).
 func prepareIsolatedWorkload(workloadKey, workDir string, cmd *exec.Cmd, lim WorkloadLimits, isolateNet bool) (func(), error) {

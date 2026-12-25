@@ -69,6 +69,12 @@ var expectedMCPTools = []string{
 	"source_resume",
 	"source_report_submit",
 	"source_reports_list",
+	// 7. High-Code Toolchain Capabilities, Sandbox Execution & LSP (5)
+	"source_capabilities",
+	"source_job_start",
+	"source_job_get",
+	"source_job_cancel",
+	"source_lsp_diagnostics",
 }
 
 var expectedStaticResources = []string{

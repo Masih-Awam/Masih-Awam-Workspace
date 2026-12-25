@@ -2,9 +2,12 @@ package mcpserver
 
 import (
 	"context"
+	"sort"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
 
@@ -200,6 +203,22 @@ func registerHandoffTools(s *mcp.Server, deps Dependencies) {
 			}
 			reports = list
 		}
+		caps := execbroker.DiscoverCapabilities()
+		sbStatus := "unavailable (" + caps.Sandbox.BlockedReason + ")"
+		if caps.StrictReady {
+			sbStatus = "available (" + string(caps.Sandbox.ActiveDriver) + ", explicit opt-in workspace_sandbox)"
+		}
+		lspAvail := "unavailable (no supported LSP binary found)"
+		var supportedLSPs []string
+		for name, probe := range caps.LSPs {
+			if probe.Status == execbroker.StatusSupported {
+				supportedLSPs = append(supportedLSPs, name)
+			}
+		}
+		if len(supportedLSPs) > 0 && caps.StrictReady {
+			sort.Strings(supportedLSPs)
+			lspAvail = "available (" + strings.Join(supportedLSPs, ", ") + ")"
+		}
 		return nil, sourceResumeOutput{
 			Project:       summarizeProject(*p),
 			Revision:      tree.Revision,
@@ -216,10 +235,10 @@ func registerHandoffTools(s *mcp.Server, deps Dependencies) {
 				"idempotentCheckpoint":"available",
 				"handoffResume":       "available",
 				"agentReports":        "available (untrusted AGENT_REPORTED only)",
-				"sandboxExecution":    "unavailable (deferred to Milestone 4+)",
-				"lsp":                 "unavailable (deferred to Milestone 4+)",
-				"runtimePreview":      "unavailable (deferred to Milestone 4+)",
-				"trustedVerification": "unavailable (deferred to Milestone 4+)",
+				"sandboxExecution":    sbStatus,
+				"lsp":                 lspAvail,
+				"runtimePreview":      "unavailable (deferred to Milestone 5+)",
+				"trustedVerification": "unavailable (deferred to Milestone 7+)",
 			},
 		}, nil
 	})

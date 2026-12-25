@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -101,6 +102,8 @@ type Dependencies struct {
 	Events              *studio.EventBus
 	ProjectsDir         string
 	SourceFiles         *sourcefiles.Service
+	ExecBroker          *execbroker.Broker
+	LSPManager          *execbroker.LSPManager
 	Version             string
 	Screenshot          ScreenshotFunc
 	ReferenceScreenshot ReferenceScreenshotFunc
@@ -647,6 +650,7 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 	registerSkillsTools(s, deps)
 	registerSourceTools(s, deps)
 	registerHandoffTools(s, deps)
+	registerExecTools(s, deps)
 }
 
 func mutateProject(ctx context.Context, deps Dependencies, projectID string, expected *int64, fn func(doc map[string]any) error) (*mcp.CallToolResult, mutationOutput, error) {
