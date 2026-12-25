@@ -222,7 +222,8 @@ func TestFileProjectStoreEdgeCases(t *testing.T) {
 		t.Fatalf("normalizeJSONNumbers string fallback = %v", got)
 	}
 
-	// Corrupt layout.json and corrupt model.yaml error paths
+	// Corrupt layout.json and corrupt model.yaml error paths (remove .revision.json so top-level files are authoritative)
+	_ = os.Remove(filepath.Join(base, "proj-a", revisionFileName))
 	_ = os.WriteFile(filepath.Join(base, "proj-a", layoutFileName), []byte("{corrupt"), 0o600)
 	if _, err := fps.ProjectByID(ctx, "proj-a"); err == nil {
 		t.Fatal("expected corrupt layout error")

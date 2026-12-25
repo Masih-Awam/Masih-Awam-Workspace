@@ -33,6 +33,22 @@ func TestDetectCapabilitiesAndStrictMode(t *testing.T) {
 	if basicCaps.StrictReady() {
 		t.Fatal("expected StrictReady()=false when driver=basic and WORKLOAD_REQUIRE_OS_SANDBOX=true")
 	}
+	if !basicCaps.DegradedMode || basicCaps.FilesystemIsolation || basicCaps.NetworkIsolation {
+		t.Fatalf("expected basic driver capability flags degraded without FS/net isolation, got %+v", basicCaps)
+	}
+	if runtime.GOOS == "linux" {
+		t.Setenv("SANDBOX_DRIVER", "landlock")
+		llCaps := DetectCapabilities()
+		if llCaps.ActiveDriver == DriverLandlock {
+			if !llCaps.FilesystemIsolation || llCaps.NetworkIsolation || llCaps.ProcessIsolation {
+				t.Fatalf("unexpected landlock capability flags: %+v", llCaps)
+			}
+			cmd := exec.Command("true")
+			if _, err := prepareIsolatedWorkloadWithOptions("net-test", t.TempDir(), cmd, SandboxOptions{IsolateNet: true, Driver: DriverLandlock}); err == nil {
+				t.Fatal("expected IsolateNet=true to fail closed under Landlock when WORKLOAD_REQUIRE_OS_SANDBOX=true")
+			}
+		}
+	}
 }
 
 func TestBuildWorkloadEnvBlocksDangerousKeysAndSetsHeapLimit(t *testing.T) {

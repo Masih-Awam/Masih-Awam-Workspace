@@ -21,9 +21,15 @@ func detectOSCapabilities(requested SandboxDriver) SandboxCapabilities {
 	}
 	if requested == DriverBasic || !hasSeatbelt {
 		caps.ActiveDriver = DriverBasic
+		caps.ResourceLimits = true
+		caps.DegradedMode = true
+		caps.BlockedReason = "macOS sandbox-exec unavailable or basic driver forced; running in degraded mode."
 		return caps
 	}
 	caps.ActiveDriver = DriverSeatbelt
+	caps.FilesystemIsolation = true
+	caps.NetworkIsolation = true
+	caps.ResourceLimits = true
 	return caps
 }
 

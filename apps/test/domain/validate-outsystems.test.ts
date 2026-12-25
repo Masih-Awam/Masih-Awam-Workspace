@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildElement } from "./factories";
-import type { ClientActionElement, ScreenElement, StructureElement, VariableElement } from "./model";
-import type { Project } from "./project";
-import { validateProject } from "./validate";
+import { buildElement } from "../../src/domain/factories";
+import type { ClientActionElement, ScreenElement, StructureElement, VariableElement } from "../../src/domain/model";
+import type { Project } from "../../src/domain/project";
+import { validateProject } from "../../src/domain/validate";
 
 describe("OutSystems scoping validation rules", () => {
   it("warns on transient clientVariable, screens/blocks with no parameters or owned actions, direct shared clientAction calls, and stateful parameterless actions", () => {

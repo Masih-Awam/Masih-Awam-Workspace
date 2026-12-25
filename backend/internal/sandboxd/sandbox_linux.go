@@ -90,6 +90,21 @@ func detectOSCapabilities(requested SandboxDriver) SandboxCapabilities {
 			caps.ActiveDriver = DriverBasic
 		}
 	}
+	switch caps.ActiveDriver {
+	case DriverBwrap:
+		caps.FilesystemIsolation = true
+		caps.ProcessIsolation = true
+		caps.NetworkIsolation = true
+		caps.ResourceLimits = true
+	case DriverLandlock:
+		caps.FilesystemIsolation = true
+		caps.ResourceLimits = true
+		caps.BlockedReason = "Landlock provides filesystem isolation only; bwrap is required for PID/network namespace isolation."
+	default:
+		caps.ResourceLimits = true
+		caps.DegradedMode = true
+		caps.BlockedReason = "OS sandbox unavailable (bwrap and Landlock disabled); running in degraded basic mode."
+	}
 	return caps
 }
 

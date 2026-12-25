@@ -23,6 +23,8 @@ const (
 	modelFileName    = "model.yaml"
 	layoutFileName   = "layout.json"
 	revisionFileName = ".revision.json"
+	revisionsDirName = ".revisions"
+	maxRetainedRevs  = 5
 )
 
 // ErrVersionConflict is returned when an optimistic concurrency revision check fails.
@@ -45,10 +47,13 @@ func (e *VersionConflictError) Unwrap() error {
 }
 
 type revisionMarker struct {
-	Type      string `json:"type"`
-	ProjectID string `json:"projectId"`
-	Version   int64  `json:"version"`
-	Timestamp string `json:"timestamp"`
+	Type         string `json:"type"`
+	ProjectID    string `json:"projectId"`
+	Version      int64  `json:"version"`
+	RevisionDir  string `json:"revisionDir,omitempty"`
+	ModelDigest  string `json:"modelDigest,omitempty"`
+	LayoutDigest string `json:"layoutDigest,omitempty"`
+	Timestamp    string `json:"timestamp"`
 }
 
 // ProjectLayout stores pure UI canvas coordinates and diagram routing metadata separately from semantic model.yaml.
@@ -215,13 +220,7 @@ func (s *FileProjectStore) CreateProject(ctx context.Context, p *domain.Project)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := writeAtomic(filepath.Join(projDir, layoutFileName), layoutJSON); err != nil {
-			return err
-		}
-		if err := writeAtomic(modelPath, modelYAML); err != nil {
-			return err
-		}
-		return writeRevisionMarker(projDir, p.ID, initialVer)
+		return commitRevision(projDir, p.ID, initialVer, modelYAML, layoutJSON)
 	})
 }
 
@@ -332,13 +331,7 @@ func (s *FileProjectStore) MutateProject(
 		if err != nil {
 			return err
 		}
-		if err := writeAtomic(filepath.Join(projDir, layoutFileName), layoutJSON); err != nil {
-			return err
-		}
-		if err := writeAtomic(filepath.Join(projDir, modelFileName), modelYAML); err != nil {
-			return err
-		}
-		if err := writeRevisionMarker(projDir, id, nextVer); err != nil {
+		if err := commitRevision(projDir, id, nextVer, modelYAML, layoutJSON); err != nil {
 			return err
 		}
 		result = next
@@ -406,6 +399,17 @@ func (s *FileProjectStore) readProjectLocked(id string) (*domain.Project, error)
 
 func (s *FileProjectStore) readProjectUnlocked(id string) (*domain.Project, error) {
 	projDir := filepath.Join(s.dir, id)
+	if marker, err := readRevisionMarker(projDir); err == nil && isSafeRevisionDir(marker.RevisionDir) {
+		revDir := filepath.Join(projDir, revisionsDirName, marker.RevisionDir)
+		modelBytes, mErr := os.ReadFile(filepath.Join(revDir, modelFileName))
+		layoutBytes, lErr := os.ReadFile(filepath.Join(revDir, layoutFileName))
+		if mErr == nil && (lErr == nil || errors.Is(lErr, os.ErrNotExist)) {
+			if (marker.ModelDigest == "" || sha256HexBytes(modelBytes) == marker.ModelDigest) &&
+				(marker.LayoutDigest == "" || len(layoutBytes) == 0 || sha256HexBytes(layoutBytes) == marker.LayoutDigest) {
+				return mergeProjectDocument(modelBytes, layoutBytes)
+			}
+		}
+	}
 	modelBytes, err := os.ReadFile(filepath.Join(projDir, modelFileName))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -418,47 +422,6 @@ func (s *FileProjectStore) readProjectUnlocked(id string) (*domain.Project, erro
 		return nil, err
 	}
 	return mergeProjectDocument(modelBytes, layoutBytes)
-}
-
-func writeRevisionMarker(projDir, projectID string, version int64) error {
-	marker := revisionMarker{
-		Type:      "project.updated",
-		ProjectID: projectID,
-		Version:   version,
-		Timestamp: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
-	}
-	data, err := json.Marshal(marker)
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	return writeAtomic(filepath.Join(projDir, revisionFileName), data)
-}
-
-func writeAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Chmod(0o640); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return os.Rename(tmpName, path)
 }
 
 func normalizeJSONNumbers(v any) any {
