@@ -47,6 +47,12 @@ func execBrokerError(c *fiber.Ctx, err error) error {
 		return writeProblem(c, fiber.StatusTooManyRequests, "concurrency_limit", err.Error())
 	case errors.Is(err, execbroker.ErrCacheInUse):
 		return writeProblem(c, fiber.StatusConflict, "cache_in_use", err.Error())
+	case errors.Is(err, execbroker.ErrStorageQuotaExceeded):
+		return writeProblem(c, fiber.StatusRequestEntityTooLarge, "storage_quota_exceeded", err.Error())
+	case errors.Is(err, execbroker.ErrDiagnosticsTimeout):
+		return writeProblem(c, fiber.StatusGatewayTimeout, "lsp_timeout", err.Error())
+	case errors.Is(err, execbroker.ErrGrantDenied):
+		return writeProblem(c, fiber.StatusNotFound, "grant_not_found", err.Error())
 	case errors.Is(err, execbroker.ErrJobNotFound):
 		return writeProblem(c, fiber.StatusNotFound, "job_not_found", err.Error())
 	case errors.Is(err, sourcefiles.ErrInvalidPath), errors.Is(err, sourcefiles.ErrPathEscape):
@@ -175,14 +181,14 @@ func (s *server) streamIDEJob(c *fiber.Ctx) error {
 }
 
 func (s *server) cancelIDEJob(c *fiber.Ctx) error {
-	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
 	if !ok {
 		return err
 	}
 	if s.execBroker == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "broker_unavailable", "Execution broker is not configured.")
 	}
-	rec, err := s.execBroker.CancelJob(p.ID, c.Params("jobId"))
+	rec, err := s.execBroker.CancelJob(p.ID, c.Params("jobId"), user.ID, true)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -296,4 +302,64 @@ func (s *server) postIDELSPDefinition(c *fiber.Ctx) error {
 		return execBrokerError(c, err)
 	}
 	return c.JSON(fiber.Map{"locations": locs})
+}
+
+func (s *server) listIDEGrants(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.grants == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "grants_unavailable", "Grant store is not configured.")
+	}
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	return c.JSON(fiber.Map{
+		"projectId": p.ID,
+		"grants":    s.grants.List(p.ID),
+		"audit":     s.grants.ListAudit(p.ID, limit),
+	})
+}
+
+func (s *server) issueIDEGrant(c *fiber.Ctx) error {
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.grants == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "grants_unavailable", "Grant store is not configured.")
+	}
+	var req execbroker.IssueGrantRequest
+	if err := json.Unmarshal(c.Body(), &req); err != nil {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid execution grant payload.")
+	}
+	req.ProjectID = p.ID
+	if strings.TrimSpace(req.ActorID) == "" {
+		req.ActorID = user.ID
+	}
+	grant, err := s.grants.Issue(c.UserContext(), user.ID, req)
+	if err != nil {
+		return execBrokerError(c, err)
+	}
+	return c.Status(fiber.StatusCreated).JSON(grant)
+}
+
+func (s *server) revokeIDEGrant(c *fiber.Ctx) error {
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.grants == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "grants_unavailable", "Grant store is not configured.")
+	}
+	var body struct {
+		Reason string `json:"reason,omitempty"`
+	}
+	if len(c.Body()) > 0 {
+		_ = json.Unmarshal(c.Body(), &body)
+	}
+	grant, err := s.grants.Revoke(c.UserContext(), user.ID, p.ID, c.Params("grantId"), body.Reason)
+	if err != nil {
+		return execBrokerError(c, err)
+	}
+	return c.JSON(grant)
 }

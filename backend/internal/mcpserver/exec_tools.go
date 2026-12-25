@@ -14,6 +14,7 @@ type sourceJobStartInput struct {
 	ProjectID      string `json:"projectId" jsonschema:"The unique project identifier"`
 	TaskID         string `json:"taskId" jsonschema:"Allowlisted task profile ID (e.g. go_test, go_vet, cargo_test, node_test)"`
 	ExecutionMode  string `json:"executionMode" jsonschema:"Must be workspace_sandbox (explicit opt-in)"`
+	GrantID        string `json:"grantId,omitempty" jsonschema:"Optional explicit scoped grant ID (if omitted, requires an active reusable dev_session)"`
 	TimeoutSeconds int    `json:"timeoutSeconds,omitempty" jsonschema:"Optional timeout in seconds (max 120)"`
 }
 
@@ -33,9 +34,8 @@ type sourceLSPDiagnosticsInput struct {
 	Language  string `json:"language" jsonschema:"Language identifier: go, rust, or typescript"`
 	Path      string `json:"path" jsonschema:"Project-relative source file path"`
 	Content   string `json:"content" jsonschema:"Current file buffer contents"`
+	GrantID   string `json:"grantId,omitempty" jsonschema:"Optional explicit scoped grant ID (if omitted, requires an active reusable dev_session)"`
 }
-
-var errAgentGrantPending = fmt.Errorf("%w: agent-initiated sandbox execution and LSP require an owner-approved scoped grant, which is pending owner approval", execbroker.ErrPolicyDenied)
 
 func registerExecTools(s *mcp.Server, deps Dependencies) {
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
@@ -55,12 +55,51 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "source_job_start",
 		Title:       "Start Scoped Sandbox Job",
-		Description: "Denied by default for MCP agents until an owner-approved scoped execution grant is activated.",
+		Description: "Run an allowlisted, non-shell task profile inside the project's strict OS sandbox when authorized by a scoped grant or reusable dev_session.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceJobStartInput) (*mcp.CallToolResult, execbroker.JobRecord, error) {
-		if _, err := loadHighCodeProject(ctx, deps, in.ProjectID); err != nil {
+		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
+		if err != nil {
 			return nil, execbroker.JobRecord{}, err
 		}
-		return nil, execbroker.JobRecord{}, errAgentGrantPending
+		if deps.ExecBroker == nil || deps.Grants == nil {
+			return nil, execbroker.JobRecord{}, errors.New("execution broker or grant store is not configured")
+		}
+		profile, err := execbroker.LookupTaskProfile(in.TaskID)
+		if err != nil {
+			return nil, execbroker.JobRecord{}, err
+		}
+		capability := execbroker.CapabilitySandboxDev
+		if profile.Category == "restore" {
+			capability = execbroker.CapabilityDependencyRestore
+		}
+		tree, err := deps.SourceFiles.Tree(ctx, p.ID)
+		if err != nil {
+			return nil, execbroker.JobRecord{}, err
+		}
+		actorID := scopeAuthor(ctx)
+		grant, err := deps.Grants.Authorize(ctx, execbroker.AuthorizeGrantRequest{
+			GrantID:           in.GrantID,
+			ActorID:           actorID,
+			ProjectID:         p.ID,
+			Capability:        capability,
+			TaskID:            in.TaskID,
+			ExecutionLocation: in.ExecutionMode,
+			Revision:          tree.Revision,
+			TreeDigest:        tree.TreeDigest,
+		})
+		if err != nil {
+			return nil, execbroker.JobRecord{}, fmt.Errorf("%w", err)
+		}
+		rec, err := deps.ExecBroker.StartJob(ctx, p.ID, actorID, execbroker.StartJobRequest{
+			TaskID:         in.TaskID,
+			ExecutionMode:  in.ExecutionMode,
+			GrantID:        grant.ID,
+			TimeoutSeconds: in.TimeoutSeconds,
+		})
+		if err != nil {
+			return nil, execbroker.JobRecord{}, err
+		}
+		return nil, rec, nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -85,24 +124,58 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "source_job_cancel",
-		Title:       "Cancel Running Sandbox Job",
-		Description: "Denied by default for MCP agents until an owner-approved scoped execution grant is activated.",
+		Title:       "Cancel Owned Sandbox Job",
+		Description: "Cancel an active High-Code sandbox job owned by the caller and terminate its process tree.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceJobCancelInput) (*mcp.CallToolResult, execbroker.JobRecord, error) {
-		if _, err := loadHighCodeProject(ctx, deps, in.ProjectID); err != nil {
+		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
+		if err != nil {
 			return nil, execbroker.JobRecord{}, err
 		}
-		return nil, execbroker.JobRecord{}, errAgentGrantPending
+		if deps.ExecBroker == nil {
+			return nil, execbroker.JobRecord{}, errors.New("execution broker is not configured")
+		}
+		rec, err := deps.ExecBroker.CancelJob(p.ID, in.JobID, scopeAuthor(ctx), false)
+		if err != nil {
+			return nil, execbroker.JobRecord{}, err
+		}
+		return nil, rec, nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "source_lsp_diagnostics",
 		Title:       "Get Sandboxed LSP Diagnostics",
-		Description: "Denied by default for MCP agents until an owner-approved scoped execution grant is activated.",
+		Description: "Query a supervised sandboxed language server for sanitized diagnostics when authorized by a scoped grant or reusable dev_session.",
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceLSPDiagnosticsInput) (*mcp.CallToolResult, map[string]any, error) {
-		if _, err := loadHighCodeProject(ctx, deps, in.ProjectID); err != nil {
+		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
+		if err != nil {
 			return nil, nil, err
 		}
-		return nil, nil, errAgentGrantPending
+		if deps.LSPManager == nil || deps.Grants == nil {
+			return nil, nil, errors.New("LSP manager or grant store is not configured")
+		}
+		tree, err := deps.SourceFiles.Tree(ctx, p.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		actorID := scopeAuthor(ctx)
+		grant, err := deps.Grants.Authorize(ctx, execbroker.AuthorizeGrantRequest{
+			GrantID:           in.GrantID,
+			ActorID:           actorID,
+			ProjectID:         p.ID,
+			Capability:        execbroker.CapabilitySandboxDev,
+			TaskID:            "lsp",
+			ExecutionLocation: execbroker.ExecutionModeWorkspaceSandbox,
+			Revision:          tree.Revision,
+			TreeDigest:        tree.TreeDigest,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		diags, err := deps.LSPManager.Diagnostics(ctx, actorID, p.ID, in.Language, in.Path, in.Content, grant.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, map[string]any{"projectId": p.ID, "path": in.Path, "diagnostics": diags}, nil
 	})
 }

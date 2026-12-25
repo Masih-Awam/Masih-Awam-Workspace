@@ -47,6 +47,7 @@ type ToolProbe struct {
 	Status          string   `json:"status"`
 	Version         string   `json:"version,omitempty"`
 	BinarySHA256    string   `json:"binarySha256,omitempty"`
+	Trusted         bool     `json:"trusted"`
 	ProvisionSource string   `json:"provisionSource,omitempty"` // "owner_pinned" | "host_discovered"
 	BinaryPath      string   `json:"-"`
 	ReadOnlyPaths   []string `json:"-"`
@@ -416,17 +417,17 @@ func resolveRustSysroot() string {
 	return ""
 }
 
-// collectReadOnlyPaths returns ONLY minimal runtime/toolchain read-only roots.
-// Host credential/config directories (~/.cargo, ~/.npmrc, ~/.ssh, ~/.config) are NEVER mounted.
+// collectReadOnlyPaths returns ONLY minimal canonical runtime/toolchain read-only roots
+// validated by validateApprovedRoot (host credential/config/home directories are NEVER mounted).
 func collectReadOnlyPaths(binPath, name, rustSysroot string) []string {
 	seen := map[string]bool{}
 	add := func(p string) {
-		p = filepath.Clean(p)
-		if p == "" || p == "/" || p == "." || seen[p] {
+		valid, err := validateApprovedRoot(p)
+		if err != nil || seen[valid] {
 			return
 		}
-		if _, err := os.Stat(p); err == nil {
-			seen[p] = true
+		if _, sErr := os.Stat(valid); sErr == nil {
+			seen[valid] = true
 		}
 	}
 	add(filepath.Dir(binPath))
@@ -453,6 +454,78 @@ func collectReadOnlyPaths(binPath, name, rustSysroot string) []string {
 	return paths
 }
 
+func probeWithPins(name, language, role string, extraCandidates []string, rustSysroot string, pins map[string]TrustedToolchainPin, pinsActive bool, pinErr error, args ...string) ToolProbe {
+	if pinErr != nil {
+		return ToolProbe{
+			Name:     name,
+			Language: language,
+			Role:     role,
+			Status:   StatusBlocked,
+			Reason:   pinErr.Error(),
+		}
+	}
+	if pinsActive {
+		pin, ok := pins[name]
+		if !ok {
+			return ToolProbe{
+				Name:     name,
+				Language: language,
+				Role:     role,
+				Status:   StatusBlocked,
+				Reason:   name + " not configured in trusted toolchain pins",
+			}
+		}
+		out, runErr := runBoundedProbe(pin.BinaryPath, probeSanitizedEnv(rustSysroot), args...)
+		if runErr != nil {
+			return ToolProbe{
+				Name:            name,
+				Language:        language,
+				Role:            role,
+				Status:          StatusBlocked,
+				ProvisionSource: "owner_pinned",
+				Reason:          name + " pinned binary failed probe: " + runErr.Error(),
+			}
+		}
+		if idx := strings.IndexByte(out, '\n'); idx >= 0 {
+			out = strings.TrimSpace(out[:idx])
+		}
+		actualSHA := fileSHA256Hex(pin.BinaryPath)
+		if !strings.EqualFold(actualSHA, strings.TrimSpace(pin.ExpectedSHA256)) {
+			return ToolProbe{
+				Name:            name,
+				Language:        language,
+				Role:            role,
+				Status:          StatusBlocked,
+				ProvisionSource: "owner_pinned",
+				Reason:          fmt.Sprintf("%s pinned SHA-256 mismatch", name),
+			}
+		}
+		if pin.ExpectedVersion != "" && !strings.HasPrefix(out, pin.ExpectedVersion) {
+			return ToolProbe{
+				Name:            name,
+				Language:        language,
+				Role:            role,
+				Status:          StatusBlocked,
+				ProvisionSource: "owner_pinned",
+				Reason:          fmt.Sprintf("%s pinned version mismatch (got %q)", name, out),
+			}
+		}
+		return ToolProbe{
+			Name:            name,
+			Language:        language,
+			Role:            role,
+			Status:          StatusSupported,
+			Version:         out,
+			BinarySHA256:    actualSHA,
+			Trusted:         true,
+			ProvisionSource: "owner_pinned",
+			BinaryPath:      pin.BinaryPath,
+			ReadOnlyPaths:   append([]string(nil), pin.ApprovedRoots...),
+		}
+	}
+	return probeBinary(name, language, role, extraCandidates, rustSysroot, args...)
+}
+
 func goplsCandidates(goProbe ToolProbe) []string {
 	var cands []string
 	if goProbe.Status == StatusSupported && goProbe.BinaryPath != "" {
@@ -470,17 +543,21 @@ func goplsCandidates(goProbe ToolProbe) []string {
 func DiscoverCapabilities() CapabilityReport {
 	sb := sandboxd.DetectCapabilities()
 	strict, strictReason := StrictExecutionReady(sb)
-	rustSysroot := resolveRustSysroot()
+	pins, pinsActive, pinErr := LoadTrustedPins()
+	rustSysroot := ""
+	if !pinsActive {
+		rustSysroot = resolveRustSysroot()
+	}
 
-	goProbe := probeBinary("go", "go", "toolchain", nil, "", "version")
-	goplsProbe := probeBinary("gopls", "go", "lsp", goplsCandidates(goProbe), "", "version")
-	rustcProbe := probeBinary("rustc", "rust", "toolchain", nil, rustSysroot, "--version")
-	cargoProbe := probeBinary("cargo", "rust", "toolchain", nil, rustSysroot, "--version")
-	raProbe := probeBinary("rust-analyzer", "rust", "lsp", nil, rustSysroot, "--version")
-	nodeProbe := probeBinary("node", "node", "toolchain", nil, "", "--version")
-	npmProbe := probeBinary("npm", "node", "toolchain", nil, "", "--version")
-	tscProbe := probeBinary("tsc", "typescript", "toolchain", nil, "", "--version")
-	tsLSPProbe := probeBinary("typescript-language-server", "typescript", "lsp", nil, "", "--version")
+	goProbe := probeWithPins("go", "go", "toolchain", nil, "", pins, pinsActive, pinErr, "version")
+	goplsProbe := probeWithPins("gopls", "go", "lsp", goplsCandidates(goProbe), "", pins, pinsActive, pinErr, "version")
+	rustcProbe := probeWithPins("rustc", "rust", "toolchain", nil, rustSysroot, pins, pinsActive, pinErr, "--version")
+	cargoProbe := probeWithPins("cargo", "rust", "toolchain", nil, rustSysroot, pins, pinsActive, pinErr, "--version")
+	raProbe := probeWithPins("rust-analyzer", "rust", "lsp", nil, rustSysroot, pins, pinsActive, pinErr, "--version")
+	nodeProbe := probeWithPins("node", "node", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
+	npmProbe := probeWithPins("npm", "node", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
+	tscProbe := probeWithPins("tsc", "typescript", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
+	tsLSPProbe := probeWithPins("typescript-language-server", "typescript", "lsp", nil, "", pins, pinsActive, pinErr, "--version")
 
 	toolchains := map[string]ToolProbe{
 		"go":    goProbe,
@@ -533,18 +610,18 @@ func DiscoverCapabilities() CapabilityReport {
 				"dependencyMutation": "DENIED (requires owner-approved dependency-change grant & lockfile diff review)",
 				"lifecycleScripts":   "DENIED (npm --ignore-scripts enforced; Rust build.rs/proc-macros/build-dependencies blocked)",
 				"rawShellOrPTY":      "DENIED (disabled by default; allowlisted non-shell task profiles only)",
-				"registryEgress":     "DENIED (offline/cache-only by default; cold restore blocked pending owner egress grant)",
-				"agentExecution":     "DENIED (MCP-initiated jobs & auto-LSP blocked pending owner-approved scoped grant)",
+				"registryEgress":     "DENIED (offline/cache-only by default; cold restore requires separate dependency.restore grant + egress proxy)",
+				"agentExecution":     "ENFORCED (requires owner-issued scoped grant or active dev_session; default-deny)",
 				"trustedPublish":     "DEFERRED (dev execution produces WORKSPACE_SANDBOX_DEV only; trustedForPublish=false)",
 			},
 			ProposedGrantContract: ProposedGrantContract{
-				Status:              "proposed_inactive",
-				ScopeFields:         []string{"actorId", "projectId", "capability", "taskId", "revision", "expiresAt"},
+				Status:              "active_enforced",
+				ScopeFields:         []string{"actorId", "credentialId", "projectId", "capability", "tasks", "revision", "treeDigest", "expiresAt"},
 				MaxTTLSeconds:       900,
 				RequiresUserConfirm: true,
 				Auditable:           true,
 				Revocable:           true,
-				Note:                "Proposed minimal backend-enforced grant contract for agent execution, dependency changes, or registry egress; inactive until owner approval.",
+				Note:                "OWASP/RFC-9700-aligned scoped grant & reusable dev_session enforcement active across HTTP, MCP, and broker.",
 			},
 		},
 	}

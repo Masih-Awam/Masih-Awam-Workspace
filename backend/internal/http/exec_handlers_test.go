@@ -189,11 +189,46 @@ func TestExecBrokerHTTPAndMCP(t *testing.T) {
 	if code, body := callMCP("source_capabilities", map[string]any{"projectId": "lc-exec"}); code == http.StatusOK && !strings.Contains(body, "isError") {
 		t.Fatalf("expected MCP out-of-scope project denial, got code=%d body=%s", code, body)
 	}
-	// Agent-initiated execution and LSP remain denied pending owner-approved scoped grant
-	if _, body := callMCP("source_job_start", map[string]any{"projectId": "hc-exec", "taskId": "go_test", "executionMode": "workspace_sandbox"}); !strings.Contains(body, "owner-approved scoped grant") {
-		t.Fatalf("expected MCP source_job_start denied pending grant, got body=%s", body)
+	// Agent-initiated execution and LSP are denied by default without a grant
+	if _, body := callMCP("source_job_start", map[string]any{"projectId": "hc-exec", "taskId": "go_test", "executionMode": "workspace_sandbox"}); !strings.Contains(body, "no active scoped grant") {
+		t.Fatalf("expected MCP source_job_start denied without grant, got body=%s", body)
 	}
-	if _, body := callMCP("source_lsp_diagnostics", map[string]any{"projectId": "hc-exec", "language": "go", "path": "main.go", "content": "package main"}); !strings.Contains(body, "owner-approved scoped grant") {
-		t.Fatalf("expected MCP source_lsp_diagnostics denied pending grant, got body=%s", body)
+	if _, body := callMCP("source_lsp_diagnostics", map[string]any{"projectId": "hc-exec", "language": "go", "path": "main.go", "content": "package main"}); !strings.Contains(body, "no active scoped grant") {
+		t.Fatalf("expected MCP source_lsp_diagnostics denied without grant, got body=%s", body)
+	}
+
+	// Owner issues a reusable dev_session grant via HTTP
+	grantRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-exec/ide/grants", `{"kind":"dev_session","capability":"sandbox.dev","tasks":["go_test","lsp"],"ttlSeconds":300}`, sameOrigin)
+	grantBody := readBody(grantRes)
+	if grantRes.StatusCode != http.StatusCreated {
+		t.Fatalf("issue dev_session grant: %d body=%s", grantRes.StatusCode, grantBody)
+	}
+	var issuedGrant execbroker.ExecutionGrant
+	_ = json.Unmarshal([]byte(grantBody), &issuedGrant)
+
+	// Now MCP source_job_start & source_lsp_diagnostics are authorized by the dev_session
+	if capPayload.Capabilities.StrictReady && capPayload.Capabilities.Toolchains["go"].Status == execbroker.StatusSupported {
+		code, body := callMCP("source_job_start", map[string]any{"projectId": "hc-exec", "taskId": "go_test", "executionMode": "workspace_sandbox"})
+		if code != http.StatusOK || strings.Contains(body, `"isError":true`) {
+			t.Fatalf("expected authorized MCP source_job_start to succeed, got code=%d body=%s", code, body)
+		}
+	}
+	if capPayload.Capabilities.StrictReady && capPayload.Capabilities.LSPs["gopls"].Status == execbroker.StatusSupported {
+		code, body := callMCP("source_lsp_diagnostics", map[string]any{"projectId": "hc-exec", "language": "go", "path": "main.go", "content": "package main\nfunc main() { _ = missingSym }\n"})
+		if code != http.StatusOK || strings.Contains(body, `"isError":true`) || !strings.Contains(body, "missingSym") {
+			t.Fatalf("expected authorized MCP source_lsp_diagnostics to return diagnostic, got code=%d body=%s", code, body)
+		}
+	}
+
+	// Owner revokes dev_session -> subsequent MCP calls denied again and audit trail recorded
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-exec/ide/grants/"+issuedGrant.ID+"/revoke", `{"reason":"done"}`, sameOrigin); r.StatusCode != http.StatusOK {
+		t.Fatalf("revoke grant: %d body=%s", r.StatusCode, readBody(r))
+	}
+	if _, body := callMCP("source_job_start", map[string]any{"projectId": "hc-exec", "taskId": "go_test", "executionMode": "workspace_sandbox"}); !strings.Contains(body, "no active scoped grant") {
+		t.Fatalf("expected MCP source_job_start denied after revoke, got body=%s", body)
+	}
+	listGrantsRes := e.apiCall(http.MethodGet, "/api/v1/projects/hc-exec/ide/grants", "", nil)
+	if listGrantsRes.StatusCode != http.StatusOK || !strings.Contains(readBody(listGrantsRes), `"revoked"`) {
+		t.Fatalf("expected audit trail with revoked event, got %d body=%s", listGrantsRes.StatusCode, readBody(listGrantsRes))
 	}
 }

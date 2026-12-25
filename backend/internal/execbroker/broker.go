@@ -36,6 +36,8 @@ const (
 	maxJobTimeout                 = 120 * time.Second
 )
 
+var ErrStorageQuotaExceeded = errors.New("project writable cache/workload storage quota exceeded")
+
 // CacheCoordinator protects active job/LSP caches from eviction and enforces bounded cache storage.
 type CacheCoordinator struct {
 	workRoot string
@@ -112,10 +114,40 @@ func (c *CacheCoordinator) EnforceLimit(projectID string) {
 	}
 }
 
+// CheckQuota enforces active bounded storage across project caches and active job workdirs without evicting active data.
+func (c *CacheCoordinator) CheckQuota(projectID string) error {
+	c.mu.Lock()
+	maxB := c.maxBytes
+	c.mu.Unlock()
+	if maxB <= 0 {
+		return nil
+	}
+	var total int64
+	for _, dir := range []string{
+		filepath.Join(c.workRoot, "caches", projectID),
+		filepath.Join(c.workRoot, "jobs", projectID),
+	} {
+		_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			if info, iErr := d.Info(); iErr == nil {
+				total += info.Size()
+			}
+			return nil
+		})
+	}
+	if total > maxB {
+		return fmt.Errorf("%w: used %d bytes (limit %d)", ErrStorageQuotaExceeded, total, maxB)
+	}
+	return nil
+}
+
 // StartJobRequest requests an explicit opt-in sandboxed execution job.
 type StartJobRequest struct {
 	TaskID         string `json:"taskId"`
 	ExecutionMode  string `json:"executionMode"`
+	GrantID        string `json:"grantId,omitempty"`
 	TimeoutSeconds int    `json:"timeoutSeconds,omitempty"`
 }
 
@@ -131,6 +163,7 @@ type JobRecord struct {
 	Args              []string   `json:"args"`
 	ExecutionMode     string     `json:"executionMode"`
 	ExecutionLocation string     `json:"executionLocation"`
+	GrantID           string     `json:"grantId,omitempty"`
 	Provenance        string     `json:"provenance"`
 	TrustedForPublish bool       `json:"trustedForPublish"`
 	SandboxDriver     string     `json:"sandboxDriver"`
@@ -263,7 +296,13 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		return JobRecord{}, err
 	}
 	if profile.Category == "restore" && profile.RequiresLockfile {
-		return JobRecord{}, fmt.Errorf("%w: cold registry dependency restore requires an owner-approved registry egress grant", ErrPolicyDenied)
+		if strings.TrimSpace(req.GrantID) == "" {
+			return JobRecord{}, fmt.Errorf("%w: cold registry dependency restore requires an owner-approved dependency.restore grant", ErrPolicyDenied)
+		}
+		return JobRecord{}, fmt.Errorf("%w: controlled registry egress proxy not provisioned; offline-only", ErrSandboxBlocked)
+	}
+	if err := b.caches.CheckQuota(projectID); err != nil {
+		return JobRecord{}, err
 	}
 
 	caps := DiscoverCapabilities()
@@ -390,6 +429,7 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		Args:              append([]string(nil), profile.Args...),
 		ExecutionMode:     ExecutionModeWorkspaceSandbox,
 		ExecutionLocation: ExecutionModeWorkspaceSandbox,
+		GrantID:           strings.TrimSpace(req.GrantID),
 		Provenance:        ProvenanceWorkspaceSandboxDev,
 		TrustedForPublish: false,
 		SandboxDriver:     string(caps.Sandbox.ActiveDriver),
@@ -540,8 +580,8 @@ func (b *Broker) ListJobs(projectID string, limit int) []JobRecord {
 	return out
 }
 
-// CancelJob cancels a running job in projectID.
-func (b *Broker) CancelJob(projectID, jobID string) (JobRecord, error) {
+// CancelJob cancels a running job in projectID if caller is owner or the job's actor.
+func (b *Broker) CancelJob(projectID, jobID, callerActorID string, isOwner bool) (JobRecord, error) {
 	b.mu.Lock()
 	entry, ok := b.jobs[jobID]
 	b.mu.Unlock()
@@ -553,6 +593,10 @@ func (b *Broker) CancelJob(projectID, jobID string) (JobRecord, error) {
 		entry.mu.Unlock()
 		return JobRecord{}, ErrJobNotFound
 	}
+	if !isOwner && entry.record.Actor != callerActorID {
+		entry.mu.Unlock()
+		return JobRecord{}, fmt.Errorf("%w: cannot cancel job owned by another actor", ErrPolicyDenied)
+	}
 	cancel := entry.cancel
 	rec := entry.record
 	entry.mu.Unlock()
@@ -560,6 +604,30 @@ func (b *Broker) CancelJob(projectID, jobID string) (JobRecord, error) {
 		cancel()
 	}
 	return rec, nil
+}
+
+// CancelByGrant cancels all active jobs launched under grantID.
+func (b *Broker) CancelByGrant(grantID string) {
+	if strings.TrimSpace(grantID) == "" {
+		return
+	}
+	b.mu.Lock()
+	var toCancel []*jobEntry
+	for _, e := range b.jobs {
+		e.mu.Lock()
+		if e.record.GrantID == grantID && e.record.Status == "running" {
+			toCancel = append(toCancel, e)
+		}
+		e.mu.Unlock()
+	}
+	b.mu.Unlock()
+	for _, e := range toCancel {
+		e.mu.Lock()
+		if e.cancel != nil {
+			e.cancel()
+		}
+		e.mu.Unlock()
+	}
 }
 
 // SubscribeJobOutput registers a channel notified whenever new output or completion arrives.
@@ -602,37 +670,6 @@ func (b *Broker) Shutdown() {
 	}
 	b.mu.Unlock()
 	b.wg.Wait()
-}
-
-func enforceLanguagePolicy(profile TaskProfile, workDir string) error {
-	if profile.Language != "rust" {
-		return nil
-	}
-	return filepath.WalkDir(workDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		if strings.EqualFold(d.Name(), "build.rs") {
-			return fmt.Errorf("%w: Rust build.rs scripts are denied without owner-approved native-build grant", ErrPolicyDenied)
-		}
-		if strings.EqualFold(d.Name(), "Cargo.toml") {
-			raw, rErr := os.ReadFile(path)
-			if rErr != nil {
-				return rErr
-			}
-			lower := strings.ToLower(string(raw))
-			if strings.Contains(lower, "proc-macro = true") ||
-				strings.Contains(lower, "proc-macro=true") ||
-				strings.Contains(lower, "[build-dependencies]") ||
-				strings.Contains(lower, "build =") {
-				return fmt.Errorf("%w: Rust proc-macro / build-script / build-dependencies are denied without owner-approved native-build grant", ErrPolicyDenied)
-			}
-		}
-		return nil
-	})
 }
 
 func checkoutToWorkDir(ctx context.Context, src *sourcefiles.Service, projectID, workDir string) (int64, string, error) {

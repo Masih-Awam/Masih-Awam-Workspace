@@ -1,0 +1,504 @@
+package execbroker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+const (
+	CapabilitySandboxDev        = "sandbox.dev"
+	CapabilityDependencyRestore = "dependency.restore"
+
+	GrantKindSingleShot = "single_shot"
+	GrantKindDevSession = "dev_session"
+
+	DefaultGrantTTLSeconds     = 900
+	MaxDevSessionTTLSeconds    = 3600
+	maxStoredGrantsPerProject  = 100
+	maxAuditEventsReturned     = 100
+)
+
+var (
+	ErrGrantDenied  = errors.New("execution grant denied")
+	ErrGrantExpired = errors.New("execution grant expired")
+	ErrGrantRevoked = errors.New("execution grant revoked")
+)
+
+var approvedRestoreRegistries = map[string]bool{
+	"proxy.golang.org":  true,
+	"sum.golang.org":    true,
+	"index.crates.io":   true,
+	"static.crates.io":  true,
+	"registry.npmjs.org": true,
+}
+
+var lowRiskDevSessionTasks = map[string]bool{
+	"go_test":     true,
+	"go_build":    true,
+	"go_vet":      true,
+	"cargo_check": true,
+	"cargo_test":  true,
+	"cargo_build": true,
+	"node_test":   true,
+	"tsc_check":   true,
+	"lsp":         true,
+}
+
+// ExecutionGrant represents a server-enforced, time- and scope-bound execution permission.
+type ExecutionGrant struct {
+	ID                string     `json:"id"`
+	Kind              string     `json:"kind"` // "single_shot" | "dev_session"
+	ActorID           string     `json:"actorId"`
+	CredentialID      string     `json:"credentialId,omitempty"`
+	IssuedBy          string     `json:"issuedBy"`
+	ProjectID         string     `json:"projectId"`
+	Capability        string     `json:"capability"` // "sandbox.dev" | "dependency.restore"
+	Tasks             []string   `json:"tasks"`
+	ExecutionLocation string     `json:"executionLocation"`
+	Revision          int64      `json:"revision,omitempty"`
+	TreeDigest        string     `json:"treeDigest,omitempty"`
+	Registries        []string   `json:"registries,omitempty"`
+	IssuedAt          time.Time  `json:"issuedAt"`
+	ExpiresAt         time.Time  `json:"expiresAt"`
+	RevokedAt         *time.Time `json:"revokedAt,omitempty"`
+	RevokedBy         string     `json:"revokedBy,omitempty"`
+	RevokeReason      string     `json:"revokeReason,omitempty"`
+}
+
+// IssueGrantRequest requests creation of a scoped grant or reusable development session.
+type IssueGrantRequest struct {
+	Kind         string   `json:"kind,omitempty"` // defaults to "single_shot"
+	ActorID      string   `json:"actorId"`
+	CredentialID string   `json:"credentialId,omitempty"`
+	ProjectID    string   `json:"projectId"`
+	Capability   string   `json:"capability"`
+	Tasks        []string `json:"tasks"`
+	Revision     int64    `json:"revision,omitempty"`
+	TreeDigest   string   `json:"treeDigest,omitempty"`
+	Registries   []string `json:"registries,omitempty"`
+	TTLSeconds   int      `json:"ttlSeconds,omitempty"`
+}
+
+// AuthorizeGrantRequest validates an execution attempt against persisted grants.
+type AuthorizeGrantRequest struct {
+	GrantID           string
+	ActorID           string
+	CredentialID      string
+	ProjectID         string
+	Capability        string
+	TaskID            string
+	ExecutionLocation string
+	Revision          int64
+	TreeDigest        string
+}
+
+// GrantAuditEvent records grant issuance, use, denial, expiry, and revocation without secrets.
+type GrantAuditEvent struct {
+	Timestamp  time.Time `json:"timestamp"`
+	Action     string    `json:"action"` // "issued" | "used" | "denied" | "expired" | "revoked"
+	GrantID    string    `json:"grantId,omitempty"`
+	ActorID    string    `json:"actorId"`
+	ProjectID  string    `json:"projectId"`
+	Capability string    `json:"capability,omitempty"`
+	TaskID     string    `json:"taskId,omitempty"`
+	Revision   int64     `json:"revision,omitempty"`
+	Reason     string    `json:"reason,omitempty"`
+}
+
+// GrantStore persists and enforces OWASP/RFC-9700-aligned scoped execution grants.
+type GrantStore struct {
+	workRoot string
+	onRevoke func(grantID string)
+
+	mu     sync.Mutex
+	grants map[string]*ExecutionGrant
+}
+
+// NewGrantStore initializes a GrantStore and loads persisted grants from disk.
+func NewGrantStore(workRoot string, onRevoke func(grantID string)) *GrantStore {
+	gs := &GrantStore{
+		workRoot: workRoot,
+		onRevoke: onRevoke,
+		grants:   make(map[string]*ExecutionGrant),
+	}
+	gs.loadLocked()
+	return gs
+}
+
+func (gs *GrantStore) grantsFile() string {
+	return filepath.Join(gs.workRoot, "grants", "grants.json")
+}
+
+func (gs *GrantStore) auditFile() string {
+	return filepath.Join(gs.workRoot, "grants", "audit.jsonl")
+}
+
+func (gs *GrantStore) loadLocked() {
+	raw, err := os.ReadFile(gs.grantsFile())
+	if err != nil {
+		return
+	}
+	var list []ExecutionGrant
+	if json.Unmarshal(raw, &list) != nil {
+		return
+	}
+	for i := range list {
+		g := list[i]
+		gs.grants[g.ID] = &g
+	}
+}
+
+func (gs *GrantStore) persistLocked() error {
+	if err := os.MkdirAll(filepath.Dir(gs.grantsFile()), 0o750); err != nil {
+		return err
+	}
+	list := make([]ExecutionGrant, 0, len(gs.grants))
+	for _, g := range gs.grants {
+		list = append(list, *g)
+	}
+	slices.SortFunc(list, func(a, b ExecutionGrant) int {
+		return a.IssuedAt.Compare(b.IssuedAt)
+	})
+	raw, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := gs.grantsFile() + ".tmp"
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, gs.grantsFile())
+}
+
+func (gs *GrantStore) appendAuditLocked(ev GrantAuditEvent) {
+	if err := os.MkdirAll(filepath.Dir(gs.auditFile()), 0o750); err != nil {
+		return
+	}
+	line, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	f, err := os.OpenFile(gs.auditFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(append(line, '\n'))
+}
+
+// Issue creates a least-privilege execution grant or reusable development session.
+func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrantRequest) (ExecutionGrant, error) {
+	if err := ctx.Err(); err != nil {
+		return ExecutionGrant{}, err
+	}
+	kind := strings.TrimSpace(req.Kind)
+	if kind == "" {
+		kind = GrantKindSingleShot
+	}
+	if kind != GrantKindSingleShot && kind != GrantKindDevSession {
+		return ExecutionGrant{}, fmt.Errorf("%w: invalid grant kind %q", ErrPolicyDenied, kind)
+	}
+	actorID := strings.TrimSpace(req.ActorID)
+	projectID := strings.TrimSpace(req.ProjectID)
+	capName := strings.TrimSpace(req.Capability)
+	if actorID == "" || projectID == "" {
+		return ExecutionGrant{}, fmt.Errorf("%w: actorId and projectId are required", ErrPolicyDenied)
+	}
+	if capName != CapabilitySandboxDev && capName != CapabilityDependencyRestore {
+		return ExecutionGrant{}, fmt.Errorf("%w: unsupported capability %q", ErrPolicyDenied, capName)
+	}
+	if kind == GrantKindDevSession && capName != CapabilitySandboxDev {
+		return ExecutionGrant{}, fmt.Errorf("%w: reusable dev_session is limited to %s", ErrPolicyDenied, CapabilitySandboxDev)
+	}
+	if len(req.Tasks) == 0 {
+		return ExecutionGrant{}, fmt.Errorf("%w: at least one explicit task is required", ErrPolicyDenied)
+	}
+	cleanTasks := make([]string, 0, len(req.Tasks))
+	for _, rawTask := range req.Tasks {
+		t := strings.ToLower(strings.TrimSpace(rawTask))
+		if t == "lsp" {
+			if capName != CapabilitySandboxDev {
+				return ExecutionGrant{}, fmt.Errorf("%w: lsp task requires %s", ErrPolicyDenied, CapabilitySandboxDev)
+			}
+			cleanTasks = append(cleanTasks, t)
+			continue
+		}
+		profile, err := LookupTaskProfile(t)
+		if err != nil {
+			return ExecutionGrant{}, err
+		}
+		if capName == CapabilitySandboxDev && profile.Category == "restore" {
+			return ExecutionGrant{}, fmt.Errorf("%w: restore task %q requires %s capability", ErrPolicyDenied, t, CapabilityDependencyRestore)
+		}
+		if capName == CapabilityDependencyRestore && profile.Category != "restore" {
+			return ExecutionGrant{}, fmt.Errorf("%w: %s only permits lockfile restore tasks", ErrPolicyDenied, CapabilityDependencyRestore)
+		}
+		if kind == GrantKindDevSession && !lowRiskDevSessionTasks[t] {
+			return ExecutionGrant{}, fmt.Errorf("%w: task %q is not permitted in reusable dev_session", ErrPolicyDenied, t)
+		}
+		cleanTasks = append(cleanTasks, t)
+	}
+
+	var cleanRegs []string
+	if capName == CapabilityDependencyRestore {
+		if len(req.Registries) == 0 {
+			return ExecutionGrant{}, fmt.Errorf("%w: dependency.restore requires explicit approved registries", ErrPolicyDenied)
+		}
+		for _, r := range req.Registries {
+			host := strings.ToLower(strings.TrimSpace(r))
+			if !approvedRestoreRegistries[host] {
+				return ExecutionGrant{}, fmt.Errorf("%w: unapproved registry destination %q", ErrPolicyDenied, r)
+			}
+			cleanRegs = append(cleanRegs, host)
+		}
+	}
+
+	if kind == GrantKindSingleShot || capName == CapabilityDependencyRestore {
+		if req.Revision <= 0 || strings.TrimSpace(req.TreeDigest) == "" {
+			return ExecutionGrant{}, fmt.Errorf("%w: single_shot and dependency.restore grants require exact revision and treeDigest", ErrPolicyDenied)
+		}
+	}
+
+	ttl := req.TTLSeconds
+	if ttl <= 0 {
+		ttl = DefaultGrantTTLSeconds
+	}
+	maxTTL := DefaultGrantTTLSeconds
+	if kind == GrantKindDevSession {
+		maxTTL = MaxDevSessionTTLSeconds
+	}
+	if ttl > maxTTL {
+		return ExecutionGrant{}, fmt.Errorf("%w: ttlSeconds %d exceeds maximum %d", ErrPolicyDenied, ttl, maxTTL)
+	}
+
+	now := time.Now().UTC()
+	grant := ExecutionGrant{
+		ID:                "grant-" + uuid.NewString()[:12],
+		Kind:              kind,
+		ActorID:           actorID,
+		CredentialID:      strings.TrimSpace(req.CredentialID),
+		IssuedBy:          issuerID,
+		ProjectID:         projectID,
+		Capability:        capName,
+		Tasks:             cleanTasks,
+		ExecutionLocation: ExecutionModeWorkspaceSandbox,
+		Revision:          req.Revision,
+		TreeDigest:        strings.TrimSpace(req.TreeDigest),
+		Registries:        cleanRegs,
+		IssuedAt:          now,
+		ExpiresAt:         now.Add(time.Duration(ttl) * time.Second),
+	}
+
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	gs.grants[grant.ID] = &grant
+	if err := gs.persistLocked(); err != nil {
+		delete(gs.grants, grant.ID)
+		return ExecutionGrant{}, err
+	}
+	gs.appendAuditLocked(GrantAuditEvent{
+		Timestamp:  now,
+		Action:     "issued",
+		GrantID:    grant.ID,
+		ActorID:    grant.ActorID,
+		ProjectID:  grant.ProjectID,
+		Capability: grant.Capability,
+		Revision:   grant.Revision,
+		Reason:     grant.Kind,
+	})
+	return grant, nil
+}
+
+// Authorize verifies an active grant (or matching dev_session) and logs used/denied/expired audit events.
+func (gs *GrantStore) Authorize(ctx context.Context, req AuthorizeGrantRequest) (ExecutionGrant, error) {
+	if err := ctx.Err(); err != nil {
+		return ExecutionGrant{}, err
+	}
+	now := time.Now().UTC()
+	taskID := strings.ToLower(strings.TrimSpace(req.TaskID))
+
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+
+	deny := func(err error, grantID, action, reason string) (ExecutionGrant, error) {
+		gs.appendAuditLocked(GrantAuditEvent{
+			Timestamp:  now,
+			Action:     action,
+			GrantID:    grantID,
+			ActorID:    req.ActorID,
+			ProjectID:  req.ProjectID,
+			Capability: req.Capability,
+			TaskID:     taskID,
+			Revision:   req.Revision,
+			Reason:     reason,
+		})
+		return ExecutionGrant{}, fmt.Errorf("%w: %s", err, reason)
+	}
+
+	var candidate *ExecutionGrant
+	if strings.TrimSpace(req.GrantID) != "" {
+		g, ok := gs.grants[strings.TrimSpace(req.GrantID)]
+		if !ok {
+			return deny(ErrPolicyDenied, req.GrantID, "denied", "unknown grantId")
+		}
+		candidate = g
+	} else {
+		// Look for an active reusable dev_session matching actor, credential, project, capability, and task.
+		for _, g := range gs.grants {
+			if g.Kind != GrantKindDevSession || g.ProjectID != req.ProjectID || g.ActorID != req.ActorID || g.Capability != req.Capability {
+				continue
+			}
+			if g.CredentialID != "" && g.CredentialID != req.CredentialID {
+				continue
+			}
+			if g.RevokedAt != nil || !now.Before(g.ExpiresAt) {
+				continue
+			}
+			if slices.Contains(g.Tasks, taskID) {
+				candidate = g
+				break
+			}
+		}
+		if candidate == nil {
+			return deny(ErrPolicyDenied, "", "denied", "no active scoped grant or dev_session authorizes this operation")
+		}
+	}
+
+	if candidate.RevokedAt != nil {
+		return deny(ErrPolicyDenied, candidate.ID, "denied", "grant revoked")
+	}
+	if !now.Before(candidate.ExpiresAt) {
+		return deny(ErrPolicyDenied, candidate.ID, "expired", "grant expired")
+	}
+	if candidate.ActorID != req.ActorID {
+		return deny(ErrPolicyDenied, candidate.ID, "denied", "actor mismatch")
+	}
+	if candidate.CredentialID != "" && candidate.CredentialID != req.CredentialID {
+		return deny(ErrPolicyDenied, candidate.ID, "denied", "credential mismatch")
+	}
+	if candidate.ProjectID != req.ProjectID {
+		return deny(ErrPolicyDenied, candidate.ID, "denied", "project mismatch")
+	}
+	if candidate.Capability != req.Capability {
+		return deny(ErrPolicyDenied, candidate.ID, "denied", "capability mismatch")
+	}
+	if req.ExecutionLocation != "" && candidate.ExecutionLocation != req.ExecutionLocation {
+		return deny(ErrPolicyDenied, candidate.ID, "denied", "execution location mismatch")
+	}
+	if !slices.Contains(candidate.Tasks, taskID) {
+		return deny(ErrPolicyDenied, candidate.ID, "denied", "task not in grant scope")
+	}
+	if candidate.Kind == GrantKindSingleShot || candidate.Capability == CapabilityDependencyRestore {
+		if candidate.Revision != req.Revision || candidate.TreeDigest != req.TreeDigest {
+			return deny(ErrPolicyDenied, candidate.ID, "denied", "grant revision/treeDigest mismatch")
+		}
+	}
+
+	gs.appendAuditLocked(GrantAuditEvent{
+		Timestamp:  now,
+		Action:     "used",
+		GrantID:    candidate.ID,
+		ActorID:    req.ActorID,
+		ProjectID:  req.ProjectID,
+		Capability: req.Capability,
+		TaskID:     taskID,
+		Revision:   req.Revision,
+		Reason:     candidate.Kind,
+	})
+	return *candidate, nil
+}
+
+// Revoke immediately revokes a grant, records audit trail, and notifies active workload cleanup.
+func (gs *GrantStore) Revoke(ctx context.Context, actorID, projectID, grantID, reason string) (ExecutionGrant, error) {
+	if err := ctx.Err(); err != nil {
+		return ExecutionGrant{}, err
+	}
+	now := time.Now().UTC()
+	gs.mu.Lock()
+	g, ok := gs.grants[grantID]
+	if !ok || g.ProjectID != projectID {
+		gs.mu.Unlock()
+		return ExecutionGrant{}, fmt.Errorf("%w: grant not found", ErrGrantDenied)
+	}
+	if g.RevokedAt == nil {
+		g.RevokedAt = &now
+		g.RevokedBy = actorID
+		g.RevokeReason = strings.TrimSpace(reason)
+		if err := gs.persistLocked(); err != nil {
+			gs.mu.Unlock()
+			return ExecutionGrant{}, err
+		}
+		gs.appendAuditLocked(GrantAuditEvent{
+			Timestamp:  now,
+			Action:     "revoked",
+			GrantID:    g.ID,
+			ActorID:    actorID,
+			ProjectID:  projectID,
+			Capability: g.Capability,
+			Revision:   g.Revision,
+			Reason:     g.RevokeReason,
+		})
+	}
+	out := *g
+	cb := gs.onRevoke
+	gs.mu.Unlock()
+
+	if cb != nil {
+		cb(grantID)
+	}
+	return out, nil
+}
+
+// List returns persisted grants for projectID, newest first.
+func (gs *GrantStore) List(projectID string) []ExecutionGrant {
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	out := make([]ExecutionGrant, 0)
+	for _, g := range gs.grants {
+		if g.ProjectID == projectID {
+			out = append(out, *g)
+		}
+	}
+	slices.SortFunc(out, func(a, b ExecutionGrant) int {
+		return b.IssuedAt.Compare(a.IssuedAt)
+	})
+	if len(out) > maxStoredGrantsPerProject {
+		out = out[:maxStoredGrantsPerProject]
+	}
+	return out
+}
+
+// ListAudit returns recent grant audit events for projectID, newest first.
+func (gs *GrantStore) ListAudit(projectID string, limit int) []GrantAuditEvent {
+	if limit <= 0 || limit > maxAuditEventsReturned {
+		limit = 50
+	}
+	gs.mu.Lock()
+	raw, err := os.ReadFile(gs.auditFile())
+	gs.mu.Unlock()
+	if err != nil {
+		return []GrantAuditEvent{}
+	}
+	var out []GrantAuditEvent
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	for i := len(lines) - 1; i >= 0 && len(out) < limit; i-- {
+		var ev GrantAuditEvent
+		if json.Unmarshal([]byte(lines[i]), &ev) == nil && ev.ProjectID == projectID {
+			out = append(out, ev)
+		}
+	}
+	if out == nil {
+		return []GrantAuditEvent{}
+	}
+	return out
+}

@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
@@ -25,7 +27,11 @@ const (
 	maxLSPCompletions        = 50
 	maxConcurrentLSPStartups = 2
 	maxActiveLSPSessions     = 6
+	maxOpenDocsPerSession    = 32
+	maxPendingRPCs           = 32
 )
+
+var ErrDiagnosticsTimeout = errors.New("LSP diagnostics timed out before fresh buffer results arrived")
 
 // LSPServerStatus describes availability and runtime state for one language server.
 type LSPServerStatus struct {
@@ -88,6 +94,7 @@ type lspSession struct {
 	projectID    string
 	language     string
 	serverName   string
+	grantID      string
 	revision     int64
 	treeDigest   string
 	workDir      string
@@ -107,14 +114,18 @@ type lspSession struct {
 	closed       bool
 	lastUsed     time.Time
 	docs         map[string]int
+	docOrder     []string
+	docSeq       map[string]int
 	pending      map[int64]chan rpcResponse
 	diags        map[string][]LSPDiagnostic
 	diagVersions map[string]int
+	diagSeqs     map[string]int
 	diagWait     map[string][]diagWaiter
 }
 
 type diagWaiter struct {
 	minVersion int
+	minSeq     int
 	ch         chan error
 }
 
@@ -127,6 +138,8 @@ type LSPManager struct {
 	mu            sync.Mutex
 	sessions      map[string]*lspSession
 	startingCount int
+	startingKeys  map[string]bool
+	shuttingDown  bool
 	stopCh        chan struct{}
 	wg            sync.WaitGroup
 }
@@ -137,11 +150,12 @@ func NewLSPManager(src *sourcefiles.Service, workRoot string, caches *CacheCoord
 		caches = NewCacheCoordinator(workRoot)
 	}
 	m := &LSPManager{
-		src:      src,
-		workRoot: workRoot,
-		caches:   caches,
-		sessions: make(map[string]*lspSession),
-		stopCh:   make(chan struct{}),
+		src:          src,
+		workRoot:     workRoot,
+		caches:       caches,
+		sessions:     make(map[string]*lspSession),
+		startingKeys: make(map[string]bool),
+		stopCh:       make(chan struct{}),
 	}
 	m.wg.Add(1)
 	go m.reapIdleLoop()
@@ -227,8 +241,31 @@ func (m *LSPManager) CloseProject(projectID string) {
 	}
 }
 
+// CloseByGrant terminates all active LSP sessions bound to grantID.
+func (m *LSPManager) CloseByGrant(grantID string) {
+	if strings.TrimSpace(grantID) == "" {
+		return
+	}
+	var toClose []*lspSession
+	m.mu.Lock()
+	for k, s := range m.sessions {
+		if s.grantID == grantID {
+			toClose = append(toClose, s)
+			delete(m.sessions, k)
+		}
+	}
+	m.mu.Unlock()
+	for _, s := range toClose {
+		s.close()
+	}
+}
+
 // Shutdown terminates all LSP sessions and stops the idle reaper.
 func (m *LSPManager) Shutdown() {
+	m.mu.Lock()
+	m.shuttingDown = true
+	m.mu.Unlock()
+
 	select {
 	case <-m.stopCh:
 	default:
@@ -247,7 +284,7 @@ func (m *LSPManager) Shutdown() {
 	}
 }
 
-func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, projectID, language string) (*lspSession, error) {
+func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, projectID, language, grantID string) (*lspSession, error) {
 	spec, ok := lspSpecs[strings.ToLower(strings.TrimSpace(language))]
 	if !ok {
 		return nil, fmt.Errorf("%w: unsupported language %q", ErrLSPUnavailable, language)
@@ -266,6 +303,10 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, projectID, 
 
 	key := actorID + ":" + projectID + ":" + spec.language
 	m.mu.Lock()
+	if m.shuttingDown {
+		m.mu.Unlock()
+		return nil, errors.New("LSP manager is shutting down")
+	}
 	existing := m.sessions[key]
 	if existing != nil {
 		existing.mu.Lock()
@@ -283,10 +324,15 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, projectID, 
 		existing.close()
 		m.mu.Lock()
 	}
-	if m.startingCount >= maxConcurrentLSPStartups || len(m.sessions)+m.startingCount >= maxActiveLSPSessions {
+	if m.shuttingDown {
+		m.mu.Unlock()
+		return nil, errors.New("LSP manager is shutting down")
+	}
+	if m.startingKeys[key] || m.startingCount >= maxConcurrentLSPStartups || len(m.sessions)+m.startingCount >= maxActiveLSPSessions {
 		m.mu.Unlock()
 		return nil, ErrConcurrencyLimit
 	}
+	m.startingKeys[key] = true
 	m.startingCount++
 	m.mu.Unlock()
 
@@ -294,6 +340,7 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, projectID, 
 	releaseStartup := func() {
 		startOnce.Do(func() {
 			m.mu.Lock()
+			delete(m.startingKeys, key)
 			if m.startingCount > 0 {
 				m.startingCount--
 			}
@@ -314,11 +361,12 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, projectID, 
 		}
 		return nil, fmt.Errorf("%w: %s (%s)", ErrLSPUnavailable, spec.serverName, reason)
 	}
+	if err := m.caches.CheckQuota(projectID); err != nil {
+		return nil, err
+	}
 
 	cacheRelease := m.caches.Acquire(projectID)
-	safeActor := strings.NewReplacer("/", "_", "\\", "_", ":", "_").Replace(actorID)
-	workDir := filepath.Join(m.workRoot, "lsp", safeActor+"-"+projectID+"-"+spec.language)
-	_ = os.RemoveAll(workDir)
+	workDir := filepath.Join(m.workRoot, "lsp", uuid.NewString()[:12])
 	failCleanup := func() {
 		cacheRelease()
 		_ = os.RemoveAll(workDir)
@@ -402,6 +450,7 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, projectID, 
 		projectID:    projectID,
 		language:     spec.language,
 		serverName:   spec.serverName,
+		grantID:      strings.TrimSpace(grantID),
 		revision:     rev,
 		treeDigest:   digest,
 		workDir:      workDir,
@@ -416,9 +465,11 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, projectID, 
 		cleanup:      cleanup,
 		lastUsed:     time.Now(),
 		docs:         make(map[string]int),
+		docSeq:       make(map[string]int),
 		pending:      make(map[int64]chan rpcResponse),
 		diags:        make(map[string][]LSPDiagnostic),
 		diagVersions: make(map[string]int),
+		diagSeqs:     make(map[string]int),
 		diagWait:     make(map[string][]diagWaiter),
 	}
 	go sess.readLoop(stdout)
@@ -448,36 +499,48 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, projectID, 
 	}
 
 	m.mu.Lock()
+	if m.shuttingDown {
+		m.mu.Unlock()
+		sess.close()
+		return nil, errors.New("LSP manager shut down during startup")
+	}
 	m.sessions[key] = sess
 	m.mu.Unlock()
 	return sess, nil
 }
 
-// Diagnostics synchronizes a document buffer and returns sanitized diagnostics for relPath.
-func (m *LSPManager) Diagnostics(ctx context.Context, actorID, projectID, language, relPath, content string) ([]LSPDiagnostic, error) {
+// Diagnostics synchronizes a document buffer and returns fresh, sanitized diagnostics for relPath.
+func (m *LSPManager) Diagnostics(ctx context.Context, actorID, projectID, language, relPath, content string, grantID ...string) ([]LSPDiagnostic, error) {
 	clean, err := sourcefiles.CleanRelativePath(relPath)
 	if err != nil {
 		return nil, err
 	}
-	sess, err := m.getOrStartSession(ctx, actorID, projectID, language)
+	gid := ""
+	if len(grantID) > 0 {
+		gid = grantID[0]
+	}
+	sess, err := m.getOrStartSession(ctx, actorID, projectID, language, gid)
 	if err != nil {
 		return nil, err
 	}
-	ver, err := sess.syncDocument(clean, content)
+	ver, seq, err := sess.syncDocument(clean, content)
 	if err != nil {
 		return nil, err
 	}
-	waitCh := sess.registerDiagWaiter(clean, ver)
+	waitCh := sess.registerDiagWaiter(clean, ver, seq)
 	select {
 	case waitErr := <-waitCh:
 		if waitErr != nil {
 			return nil, waitErr
 		}
+		return sess.getDiagnostics(clean), nil
 	case <-time.After(1800 * time.Millisecond):
+		sess.removeDiagWaiter(clean, waitCh)
+		return nil, ErrDiagnosticsTimeout
 	case <-ctx.Done():
+		sess.removeDiagWaiter(clean, waitCh)
 		return nil, ctx.Err()
 	}
-	return sess.getDiagnostics(clean), nil
 }
 
 // Hover returns hover documentation for (line, col) in relPath.
@@ -486,11 +549,11 @@ func (m *LSPManager) Hover(ctx context.Context, actorID, projectID, language, re
 	if err != nil {
 		return LSPHoverResult{}, err
 	}
-	sess, err := m.getOrStartSession(ctx, actorID, projectID, language)
+	sess, err := m.getOrStartSession(ctx, actorID, projectID, language, "")
 	if err != nil {
 		return LSPHoverResult{}, err
 	}
-	if _, err := sess.syncDocument(clean, content); err != nil {
+	if _, _, err := sess.syncDocument(clean, content); err != nil {
 		return LSPHoverResult{}, err
 	}
 	raw, err := sess.call(ctx, "textDocument/hover", map[string]any{
@@ -516,11 +579,11 @@ func (m *LSPManager) Completion(ctx context.Context, actorID, projectID, languag
 	if err != nil {
 		return nil, err
 	}
-	sess, err := m.getOrStartSession(ctx, actorID, projectID, language)
+	sess, err := m.getOrStartSession(ctx, actorID, projectID, language, "")
 	if err != nil {
 		return nil, err
 	}
-	if _, err := sess.syncDocument(clean, content); err != nil {
+	if _, _, err := sess.syncDocument(clean, content); err != nil {
 		return nil, err
 	}
 	raw, err := sess.call(ctx, "textDocument/completion", map[string]any{
@@ -567,11 +630,11 @@ func (m *LSPManager) Definition(ctx context.Context, actorID, projectID, languag
 	if err != nil {
 		return nil, err
 	}
-	sess, err := m.getOrStartSession(ctx, actorID, projectID, language)
+	sess, err := m.getOrStartSession(ctx, actorID, projectID, language, "")
 	if err != nil {
 		return nil, err
 	}
-	if _, err := sess.syncDocument(clean, content); err != nil {
+	if _, _, err := sess.syncDocument(clean, content); err != nil {
 		return nil, err
 	}
 	raw, err := sess.call(ctx, "textDocument/definition", map[string]any{
@@ -582,63 +645,6 @@ func (m *LSPManager) Definition(ctx context.Context, actorID, projectID, languag
 		return []LSPLocation{}, err
 	}
 	return sess.parseLocations(raw), nil
-}
-
-func (s *lspSession) docURI(cleanRel string) string {
-	return "file://" + filepath.ToSlash(filepath.Join(s.workDir, filepath.FromSlash(cleanRel)))
-}
-
-func (s *lspSession) sanitizeText(in string) string {
-	out := strings.ReplaceAll(in, s.workDir, "/workspace")
-	out = strings.ReplaceAll(out, s.cacheDir, "/cache")
-	return out
-}
-
-func (s *lspSession) syncDocument(cleanRel, content string) (int, error) {
-	s.mu.Lock()
-	s.lastUsed = time.Now()
-	ver, opened := s.docs[cleanRel]
-	ver++
-	s.docs[cleanRel] = ver
-	s.mu.Unlock()
-
-	if !opened {
-		err := s.notify("textDocument/didOpen", map[string]any{
-			"textDocument": map[string]any{
-				"uri":        s.docURI(cleanRel),
-				"languageId": s.language,
-				"version":    ver,
-				"text":       content,
-			},
-		})
-		return ver, err
-	}
-	err := s.notify("textDocument/didChange", map[string]any{
-		"textDocument": map[string]any{
-			"uri":     s.docURI(cleanRel),
-			"version": ver,
-		},
-		"contentChanges": []map[string]any{{"text": content}},
-	})
-	return ver, err
-}
-
-func (s *lspSession) registerDiagWaiter(cleanRel string, minVer int) chan error {
-	ch := make(chan error, 1)
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		ch <- errors.New("LSP session closed")
-		return ch
-	}
-	if curVer, ok := s.diagVersions[cleanRel]; ok && curVer >= minVer {
-		s.mu.Unlock()
-		ch <- nil
-		return ch
-	}
-	s.diagWait[cleanRel] = append(s.diagWait[cleanRel], diagWaiter{minVersion: minVer, ch: ch})
-	s.mu.Unlock()
-	return ch
 }
 
 func (s *lspSession) getDiagnostics(cleanRel string) []LSPDiagnostic {
@@ -740,12 +746,13 @@ func enforceLSPWorkspacePolicy(language, workDir string) error {
 	if language == "typescript" {
 		raw, err := os.ReadFile(filepath.Join(workDir, "tsconfig.json"))
 		if err == nil {
+			clean := stripJSONCComments(string(raw))
 			var cfg struct {
 				CompilerOptions struct {
 					Plugins []any `json:"plugins"`
 				} `json:"compilerOptions"`
 			}
-			if json.Unmarshal(raw, &cfg) == nil && len(cfg.CompilerOptions.Plugins) > 0 {
+			if json.Unmarshal([]byte(clean), &cfg) == nil && len(cfg.CompilerOptions.Plugins) > 0 {
 				return fmt.Errorf("%w: TypeScript compilerOptions.plugins are denied in supervised LSP", ErrPolicyDenied)
 			}
 		}

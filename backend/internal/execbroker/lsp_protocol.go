@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
@@ -57,6 +58,10 @@ func (s *lspSession) call(ctx context.Context, method string, params any) (json.
 	if s.closed {
 		s.mu.Unlock()
 		return nil, errors.New("LSP session closed")
+	}
+	if len(s.pending) >= maxPendingRPCs {
+		s.mu.Unlock()
+		return nil, ErrConcurrencyLimit
 	}
 	s.pending[id] = ch
 	s.mu.Unlock()
@@ -200,16 +205,18 @@ func (s *lspSession) handlePublishDiagnostics(raw json.RawMessage) {
 	s.mu.Lock()
 	s.diags[relPath] = diags
 	ver := 0
+	seq := s.docSeq[relPath]
 	if params.Version != nil {
 		ver = *params.Version
 	} else if cur, ok := s.docs[relPath]; ok {
 		ver = cur
 	}
 	s.diagVersions[relPath] = ver
+	s.diagSeqs[relPath] = seq
 	var remaining []diagWaiter
 	var notify []chan error
 	for _, w := range s.diagWait[relPath] {
-		if ver >= w.minVersion {
+		if ver >= w.minVersion && seq >= w.minSeq {
 			notify = append(notify, w.ch)
 		} else {
 			remaining = append(remaining, w)
@@ -315,5 +322,100 @@ func lspCompletionKindName(kind int) string {
 		return "keyword"
 	default:
 		return "text"
+	}
+}
+
+func (s *lspSession) docURI(cleanRel string) string {
+	return "file://" + filepath.ToSlash(filepath.Join(s.workDir, filepath.FromSlash(cleanRel)))
+}
+
+func (s *lspSession) sanitizeText(in string) string {
+	out := strings.ReplaceAll(in, s.workDir, "/workspace")
+	out = strings.ReplaceAll(out, s.cacheDir, "/cache")
+	return out
+}
+
+func (s *lspSession) syncDocument(cleanRel, content string) (int, int, error) {
+	var evictPath string
+	s.mu.Lock()
+	s.lastUsed = time.Now()
+	ver, opened := s.docs[cleanRel]
+	ver++
+	s.docs[cleanRel] = ver
+	seq := s.docSeq[cleanRel] + 1
+	s.docSeq[cleanRel] = seq
+	if !opened {
+		s.docOrder = append(s.docOrder, cleanRel)
+		if len(s.docOrder) > maxOpenDocsPerSession {
+			evictPath = s.docOrder[0]
+			s.docOrder = s.docOrder[1:]
+			delete(s.docs, evictPath)
+			delete(s.diags, evictPath)
+			delete(s.diagVersions, evictPath)
+			delete(s.diagSeqs, evictPath)
+		}
+	}
+	s.mu.Unlock()
+
+	if evictPath != "" {
+		_ = s.notify("textDocument/didClose", map[string]any{
+			"textDocument": map[string]any{"uri": s.docURI(evictPath)},
+		})
+	}
+	if !opened {
+		err := s.notify("textDocument/didOpen", map[string]any{
+			"textDocument": map[string]any{
+				"uri":        s.docURI(cleanRel),
+				"languageId": s.language,
+				"version":    ver,
+				"text":       content,
+			},
+		})
+		return ver, seq, err
+	}
+	err := s.notify("textDocument/didChange", map[string]any{
+		"textDocument": map[string]any{
+			"uri":     s.docURI(cleanRel),
+			"version": ver,
+		},
+		"contentChanges": []map[string]any{{"text": content}},
+	})
+	return ver, seq, err
+}
+
+func (s *lspSession) registerDiagWaiter(cleanRel string, minVer, minSeq int) chan error {
+	ch := make(chan error, 1)
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		ch <- errors.New("LSP session closed")
+		return ch
+	}
+	curVer, hasVer := s.diagVersions[cleanRel]
+	curSeq := s.diagSeqs[cleanRel]
+	if hasVer && curVer >= minVer && curSeq >= minSeq {
+		s.mu.Unlock()
+		ch <- nil
+		return ch
+	}
+	s.diagWait[cleanRel] = append(s.diagWait[cleanRel], diagWaiter{minVersion: minVer, minSeq: minSeq, ch: ch})
+	s.mu.Unlock()
+	return ch
+}
+
+func (s *lspSession) removeDiagWaiter(cleanRel string, ch chan error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	waiters := s.diagWait[cleanRel]
+	var kept []diagWaiter
+	for _, w := range waiters {
+		if w.ch != ch {
+			kept = append(kept, w)
+		}
+	}
+	if len(kept) == 0 {
+		delete(s.diagWait, cleanRel)
+	} else {
+		s.diagWait[cleanRel] = kept
 	}
 }

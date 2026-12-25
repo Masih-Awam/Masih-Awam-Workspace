@@ -104,6 +104,7 @@ type Dependencies struct {
 	SourceFiles         *sourcefiles.Service
 	ExecBroker          *execbroker.Broker
 	LSPManager          *execbroker.LSPManager
+	Grants              *execbroker.GrantStore
 	Version             string
 	Screenshot          ScreenshotFunc
 	ReferenceScreenshot ReferenceScreenshotFunc

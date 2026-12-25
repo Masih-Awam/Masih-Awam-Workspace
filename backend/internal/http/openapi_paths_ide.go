@@ -234,5 +234,33 @@ func openapiPathsIDE() map[string]any {
 			"responses":   oaMap{"200": oaMap{"description": "LSP definition locations.", "content": oaJSON(obj)}},
 		},
 	}
+	grantParam := oaPathParam("grantId", "Execution grant ID.")
+	p["/api/v1/projects/{project}/ide/grants"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Codegen & Runtime"},
+			"summary":    "List scoped execution grants, dev sessions, and audit events",
+			"security":   sec,
+			"parameters": []oaMap{projParam},
+			"responses":  oaMap{"200": oaMap{"description": "Grants and audit log.", "content": oaJSON(obj)}},
+		},
+		"post": oaMap{
+			"tags":        []string{"Codegen & Runtime"},
+			"summary":     "Issue a scoped execution grant or reusable dev session",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{"required": true, "content": oaJSON(obj)},
+			"responses":   oaMap{"201": oaMap{"description": "Issued grant.", "content": oaJSON(obj)}, "403": oaProblem("Policy denied.")},
+		},
+	}
+	p["/api/v1/projects/{project}/ide/grants/{grantId}/revoke"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Codegen & Runtime"},
+			"summary":     "Revoke an active execution grant or dev session",
+			"security":    sec,
+			"parameters":  []oaMap{projParam, grantParam},
+			"requestBody": oaMap{"required": false, "content": oaJSON(obj)},
+			"responses":   oaMap{"200": oaMap{"description": "Revoked grant.", "content": oaJSON(obj)}},
+		},
+	}
 	return p
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -96,10 +95,29 @@ func TestLSPManagerGoplsDiagnosticsHoverCompletion(t *testing.T) {
 		t.Fatalf("expected definition at main.go line 4, got locs=%+v err=%v", locs, err)
 	}
 
-	// 3. Shutdown cleans up disposable LSP workspace and releases cache lease.
+	// 3. Concurrent same-key startup is rejected cleanly with ErrConcurrencyLimit
+	m.mu.Lock()
+	m.startingKeys["actor-2:proj-gopls:go"] = true
+	m.mu.Unlock()
+	if _, err := m.getOrStartSession(ctx, "actor-2", "proj-gopls", "go", ""); !errors.Is(err, ErrConcurrencyLimit) {
+		t.Fatalf("expected ErrConcurrencyLimit on concurrent same-key startup, got %v", err)
+	}
+	m.mu.Lock()
+	delete(m.startingKeys, "actor-2:proj-gopls:go")
+	m.mu.Unlock()
+
+	// 4. Shutdown cleans up disposable LSP workspace and releases cache lease.
+	var workDirs []string
+	m.mu.Lock()
+	for _, s := range m.sessions {
+		workDirs = append(workDirs, s.workDir)
+	}
+	m.mu.Unlock()
 	m.Shutdown()
-	if _, statErr := os.Stat(filepath.Join(workRoot, "lsp", "actor-1-proj-gopls-go")); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("expected LSP workDir cleaned up on Shutdown, got %v", statErr)
+	for _, wd := range workDirs {
+		if _, statErr := os.Stat(wd); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("expected LSP workDir %s cleaned up on Shutdown, got %v", wd, statErr)
+		}
 	}
 	if err := caches.Evict("proj-gopls"); err != nil {
 		t.Fatalf("expected cache eviction to succeed after LSP Shutdown: %v", err)

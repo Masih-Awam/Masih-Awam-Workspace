@@ -37,8 +37,8 @@ func TestDiscoverCapabilitiesTruthful(t *testing.T) {
 	if !caps.Policy.WorkspaceJobsOptIn || caps.Policy.NetworkDefault != "deny" {
 		t.Fatalf("unexpected execution policy: %+v", caps.Policy)
 	}
-	if caps.Policy.ProposedGrantContract.Status != "proposed_inactive" {
-		t.Fatalf("expected proposed_inactive grant contract, got %+v", caps.Policy.ProposedGrantContract)
+	if caps.Policy.ProposedGrantContract.Status != "active_enforced" {
+		t.Fatalf("expected active_enforced grant contract, got %+v", caps.Policy.ProposedGrantContract)
 	}
 	for name, probe := range caps.Toolchains {
 		if probe.Status == StatusSupported && probe.Version == "" {
@@ -272,7 +272,10 @@ func TestBrokerCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.CancelJob("proj-cancel", job.ID); err != nil {
+	if _, err := b.CancelJob("proj-cancel", job.ID, "other-user", false); !errors.Is(err, ErrPolicyDenied) {
+		t.Fatalf("expected ErrPolicyDenied for cross-actor cancel, got %v", err)
+	}
+	if _, err := b.CancelJob("proj-cancel", job.ID, "u", false); err != nil {
 		t.Fatalf("CancelJob: %v", err)
 	}
 	detail := waitForJobDone(t, b, "proj-cancel", job.ID)
@@ -387,7 +390,6 @@ func TestAtomicConcurrencyAndActiveCacheProtection(t *testing.T) {
 	workRoot := t.TempDir()
 	b := NewBroker(src, workRoot)
 	defer b.Shutdown()
-	b.CacheCoordinator().SetMaxBytesForTest(1)
 
 	j1, err := b.StartJob(ctx, "proj-conc", "u", StartJobRequest{TaskID: "go_test", ExecutionMode: ExecutionModeWorkspaceSandbox})
 	if err != nil {
@@ -404,12 +406,53 @@ func TestAtomicConcurrencyAndActiveCacheProtection(t *testing.T) {
 		t.Fatalf("expected ErrCacheInUse while jobs active, got %v", err)
 	}
 
-	_, _ = b.CancelJob("proj-conc", j1.ID)
-	_, _ = b.CancelJob("proj-conc", j2.ID)
+	_, _ = b.CancelJob("proj-conc", j1.ID, "u", true)
+	_, _ = b.CancelJob("proj-conc", j2.ID, "u", true)
 	_ = waitForJobDone(t, b, "proj-conc", j1.ID)
 	_ = waitForJobDone(t, b, "proj-conc", j2.ID)
 
 	if err := b.EvictProjectCache("proj-conc"); err != nil {
 		t.Fatalf("expected EvictProjectCache to succeed after completion: %v", err)
+	}
+}
+
+func TestTrustedToolchainPinsAndSemanticPolicyAndQuota(t *testing.T) {
+	// 1. Invalid pin config (forbidden $HOME root) fails closed without PATH fallback
+	home, _ := os.UserHomeDir()
+	t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", `{"go":{"binaryPath":"/usr/bin/go","expectedSha256":"`+strings.Repeat("a", 64)+`","approvedRoots":["`+home+`"]}}`)
+	capsBad := DiscoverCapabilities()
+	if capsBad.Toolchains["go"].Status != StatusBlocked {
+		t.Fatalf("expected go blocked for invalid pin root $HOME, got %+v", capsBad.Toolchains["go"])
+	}
+
+	// 2. SHA-256 mismatch fails closed without PATH fallback
+	t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", `{"go":{"binaryPath":"/bin/true","expectedSha256":"`+strings.Repeat("0", 64)+`","approvedRoots":["/bin"]}}`)
+	capsMismatch := DiscoverCapabilities()
+	if capsMismatch.Toolchains["go"].Status != StatusBlocked {
+		t.Fatalf("expected go blocked on SHA-256 mismatch, got %+v", capsMismatch.Toolchains["go"])
+	}
+	t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", "")
+
+	// 3. Semantic Rust policy: .cargo/config.toml and external Cargo.lock source denied
+	work := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(work, ".cargo"), 0o750)
+	_ = os.WriteFile(filepath.Join(work, ".cargo", "config.toml"), []byte("[build]\nrustflags = []\n"), 0o600)
+	if err := enforceLanguagePolicy(TaskProfile{Language: "rust"}, work); !errors.Is(err, ErrPolicyDenied) {
+		t.Fatalf("expected ErrPolicyDenied for .cargo/config.toml, got %v", err)
+	}
+	_ = os.RemoveAll(filepath.Join(work, ".cargo"))
+	_ = os.WriteFile(filepath.Join(work, "Cargo.lock"), []byte("[[package]]\nname=\"ext\"\nsource=\"registry+https://github.com/rust-lang/crates.io-index\"\n"), 0o600)
+	if err := enforceLanguagePolicy(TaskProfile{Language: "rust"}, work); !errors.Is(err, ErrPolicyDenied) {
+		t.Fatalf("expected ErrPolicyDenied for external Cargo.lock source, got %v", err)
+	}
+
+	// 4. Active storage quota fails closed without evicting active data
+	cc := NewCacheCoordinator(t.TempDir())
+	cc.SetMaxBytesForTest(10)
+	cacheDir := filepath.Join(cc.workRoot, "caches", "p-quota")
+	_ = os.MkdirAll(cacheDir, 0o750)
+	_ = os.WriteFile(filepath.Join(cacheDir, "blob.bin"), []byte("0123456789abcdef"), 0o600)
+	if err := cc.CheckQuota("p-quota"); !errors.Is(err, ErrStorageQuotaExceeded) {
+		t.Fatalf("expected ErrStorageQuotaExceeded, got %v", err)
 	}
 }

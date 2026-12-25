@@ -89,6 +89,7 @@ type server struct {
 	sourceFiles *sourcefiles.Service
 	execBroker  *execbroker.Broker
 	lspManager  *execbroker.LSPManager
+	grants      *execbroker.GrantStore
 	mcpHTTP     http.Handler
 }
 
@@ -138,11 +139,16 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	var srcSvc *sourcefiles.Service
 	var execBroker *execbroker.Broker
 	var lspManager *execbroker.LSPManager
+	var grants *execbroker.GrantStore
 	if strings.TrimSpace(opt.ProjectsDir) != "" {
 		srcSvc = sourcefiles.NewService(opt.ProjectsDir, events)
 		execRoot := filepath.Join(opt.ProjectsDir, ".execbroker")
 		execBroker = execbroker.NewBroker(srcSvc, execRoot)
 		lspManager = execbroker.NewLSPManager(srcSvc, execRoot, execBroker.CacheCoordinator())
+		grants = execbroker.NewGrantStore(execRoot, func(grantID string) {
+			execBroker.CancelByGrant(grantID)
+			lspManager.CloseByGrant(grantID)
+		})
 	}
 	s := &server{
 		svc:         svc,
@@ -153,6 +159,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		sourceFiles: srcSvc,
 		execBroker:  execBroker,
 		lspManager:  lspManager,
+		grants:      grants,
 	}
 	if opt.Projects != nil {
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
@@ -162,6 +169,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 			SourceFiles:         srcSvc,
 			ExecBroker:          execBroker,
 			LSPManager:          lspManager,
+			Grants:              grants,
 			Version:             buildinfo.Revision,
 			Screenshot:          s.captureProjectScreenshot,
 			ReferenceScreenshot: s.captureReferenceScreenshot,
@@ -283,6 +291,9 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/projects/:project/ide/lsp/hover", s.sameOriginJSON, projectLimit, s.postIDELSPHover)
 	v1.Post("/projects/:project/ide/lsp/completion", s.sameOriginJSON, projectLimit, s.postIDELSPCompletion)
 	v1.Post("/projects/:project/ide/lsp/definition", s.sameOriginJSON, projectLimit, s.postIDELSPDefinition)
+	v1.Get("/projects/:project/ide/grants", s.listIDEGrants)
+	v1.Post("/projects/:project/ide/grants", s.sameOriginJSON, projectLimit, s.issueIDEGrant)
+	v1.Post("/projects/:project/ide/grants/:grantId/revoke", s.sameOriginJSON, projectLimit, s.revokeIDEGrant)
 	v1.Post("/projects/:project/runtime/start", s.sameOriginJSON, projectLimit, s.startRuntime)
 	v1.Post("/projects/:project/runtime/stop", s.sameOriginJSON, projectLimit, s.stopRuntime)
 	v1.Get("/projects/:project/runtime/status", s.getRuntimeStatus)
