@@ -90,6 +90,9 @@ type server struct {
 	execBroker  *execbroker.Broker
 	lspManager  *execbroker.LSPManager
 	grants      *execbroker.GrantStore
+	previewMgr  *execbroker.PreviewManager
+	annotations *execbroker.AnnotationStore
+	mediaMgr    *execbroker.MediaManager
 	mcpHTTP     http.Handler
 }
 
@@ -140,17 +143,27 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	var execBroker *execbroker.Broker
 	var lspManager *execbroker.LSPManager
 	var grants *execbroker.GrantStore
+	var previewMgr *execbroker.PreviewManager
+	var annotations *execbroker.AnnotationStore
+	var mediaMgr *execbroker.MediaManager
 	if strings.TrimSpace(opt.ProjectsDir) != "" {
 		srcSvc = sourcefiles.NewService(opt.ProjectsDir, events)
 		execRoot := filepath.Join(opt.ProjectsDir, ".execbroker")
 		execBroker = execbroker.NewBroker(srcSvc, execRoot)
 		lspManager = execbroker.NewLSPManager(srcSvc, execRoot, execBroker.CacheCoordinator())
+		previewMgr = execbroker.NewPreviewManager(srcSvc, execRoot, execBroker.CacheCoordinator())
+		annotations = execbroker.NewAnnotationStore(execRoot)
+		mediaMgr = execbroker.NewMediaManager(srcSvc, execRoot, execBroker.CacheCoordinator())
 		grants = execbroker.NewGrantStore(execRoot, func(grantID string) {
 			execBroker.CancelByGrant(grantID)
 			lspManager.CloseByGrant(grantID)
+			previewMgr.CloseByGrant(grantID)
+			mediaMgr.CloseByGrant(grantID)
 		})
 		execBroker.SetGrants(grants)
 		lspManager.SetGrants(grants)
+		previewMgr.SetGrants(grants)
+		mediaMgr.SetGrants(grants)
 	}
 	s := &server{
 		svc:         svc,
@@ -162,6 +175,9 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		execBroker:  execBroker,
 		lspManager:  lspManager,
 		grants:      grants,
+		previewMgr:  previewMgr,
+		annotations: annotations,
+		mediaMgr:    mediaMgr,
 	}
 	if opt.Projects != nil {
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
@@ -172,6 +188,9 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 			ExecBroker:          execBroker,
 			LSPManager:          lspManager,
 			Grants:              grants,
+			PreviewManager:      previewMgr,
+			Annotations:         annotations,
+			MediaManager:        mediaMgr,
 			Version:             buildinfo.Revision,
 			Screenshot:          s.captureProjectScreenshot,
 			ReferenceScreenshot: s.captureReferenceScreenshot,
@@ -296,6 +315,26 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/projects/:project/ide/grants", s.listIDEGrants)
 	v1.Post("/projects/:project/ide/grants", s.sameOriginJSON, projectLimit, s.issueIDEGrant)
 	v1.Post("/projects/:project/ide/grants/:grantId/revoke", s.sameOriginJSON, projectLimit, s.revokeIDEGrant)
+	v1.Get("/projects/:project/ide/workload", s.getIDEWorkload)
+	v1.Post("/projects/:project/ide/preview/start", s.sameOriginJSON, projectLimit, s.startIDEPreview)
+	v1.Post("/projects/:project/ide/preview/stop", s.sameOriginJSON, projectLimit, s.stopIDEPreview)
+	v1.Get("/projects/:project/ide/preview/status", s.getIDEPreviewStatus)
+	v1.Get("/projects/:project/ide/preview/logs", s.getIDEPreviewLogs)
+	v1.Get("/projects/:project/ide/preview/proxy", s.proxyIDEPreview)
+	v1.Get("/projects/:project/ide/preview/proxy/*", s.proxyIDEPreview)
+	v1.Post("/projects/:project/ide/preview/request", s.sameOriginJSON, projectLimit, s.requestIDEPreviewAPI)
+	v1.Get("/projects/:project/ide/annotations", s.listIDEAnnotations)
+	v1.Post("/projects/:project/ide/annotations", s.sameOriginJSON, projectLimit, s.createIDEAnnotation)
+	v1.Patch("/projects/:project/ide/annotations/:annotationId", s.sameOriginJSON, projectLimit, s.updateIDEAnnotation)
+	v1.Get("/projects/:project/ide/openapi", s.getIDEOpenAPI)
+	v1.Get("/projects/:project/ide/openapi/spec", s.getIDEOpenAPISpec)
+	v1.Get("/projects/:project/ide/openapi/docs", s.getIDEOpenAPIDocs)
+	v1.Get("/projects/:project/ide/sql/inspect", s.inspectIDESQL)
+	v1.Post("/projects/:project/ide/sql/migrate", s.sameOriginJSON, projectLimit, s.migrateIDESQL)
+	v1.Get("/projects/:project/ide/media", s.getIDEMedia)
+	v1.Post("/projects/:project/ide/media/render", s.sameOriginJSON, projectLimit, s.renderIDEMedia)
+	v1.Post("/projects/:project/ide/media/cancel", s.sameOriginJSON, projectLimit, s.cancelIDEMedia)
+	v1.Get("/projects/:project/ide/media/artifact/:renderId", s.getIDEMediaArtifact)
 	v1.Post("/projects/:project/runtime/start", s.sameOriginJSON, projectLimit, s.startRuntime)
 	v1.Post("/projects/:project/runtime/stop", s.sameOriginJSON, projectLimit, s.stopRuntime)
 	v1.Get("/projects/:project/runtime/status", s.getRuntimeStatus)
@@ -332,6 +371,9 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		}
 		if lspManager != nil {
 			lspManager.Shutdown()
+		}
+		if previewMgr != nil {
+			previewMgr.Shutdown()
 		}
 		events.Close()
 		return nil

@@ -308,6 +308,46 @@ try {
   await screenshot("05-m4-jobs-lsp.png");
   console.log("STEP 7 PASS: M4 capabilities, sandboxed go_test job, gopls diagnostics, and owner Grants UI verified in Chromium");
 
+  // 8. M5 Preview, Viewport Switcher, Agentation Feedback, and OpenAPI tab on a curated starter
+  await cdp("Page.navigate", { url: `${baseUrl}/projects` });
+  await waitFor(`document.body?.innerText?.includes("New Project")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("New Project")).click()`);
+  await waitFor(`document.body?.innerText?.includes("High-Code Workspace")`);
+  await evalJS(`Array.from(document.querySelectorAll("[role='radio']")).find(el => el.textContent.includes("High-Code Workspace")).click()`);
+  await evalJS(`Array.from(document.querySelectorAll("[role='radio'] [role='radio'], [aria-label='High-Code starter'] button, [aria-label='High-Code starter'] [role='radio']")).find(el => el.textContent.includes("React + API")).click()`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Continue").click()`);
+  await waitFor(`document.getElementById("project-name") !== null`);
+  await evalJS(`(() => {
+    const input = document.getElementById("project-name");
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+    setter.call(input, "Browser M5 FullStack");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Create & Open")).click()`);
+  await waitFor(`document.body?.innerText?.includes("PREVIEW") && document.body?.innerText?.includes("API")`, 15000);
+
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "PREVIEW").click()`);
+  await waitFor(`document.body?.innerText?.includes("Start Preview")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Start Preview")).click()`);
+  await waitFor(`document.querySelector("iframe[title='Isolated project preview']") !== null`, 15000);
+  const sandboxAttr = await evalJS(`document.querySelector("iframe[title='Isolated project preview']")?.getAttribute("sandbox")`);
+  if (sandboxAttr !== "allow-scripts allow-forms") {
+    throw new Error(`Unexpected preview iframe sandbox attribute: ${sandboxAttr}`);
+  }
+  await evalJS(`document.querySelector("button[aria-label='Mobile viewport']").click()`);
+  await evalJS(`(() => {
+    const inp = document.querySelector("input[aria-label='Annotation comment']");
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+    setter.call(inp, "Browser Agentation check");
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Add Annotation")).click()`);
+  await waitFor(`document.body?.innerText?.includes("Browser Agentation check")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "API").click()`);
+  await waitFor(`document.body?.innerText?.includes("OpenAPI 3.1.0") && document.body?.innerText?.includes("RFC 9457")`);
+  await screenshot("06-m5-preview-agentation-api.png");
+  console.log("STEP 8 PASS: M5 isolated Preview iframe, mobile viewport, Agentation feedback, and OpenAPI tab verified in Chromium");
+
   if (consoleErrors.length > 0 || pageErrors.length > 0) {
     throw new Error(`Browser errors detected: console=${JSON.stringify(consoleErrors)} page=${JSON.stringify(pageErrors)}`);
   }

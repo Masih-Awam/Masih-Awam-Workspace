@@ -262,5 +262,37 @@ func openapiPathsIDE() map[string]any {
 			"responses":   oaMap{"200": oaMap{"description": "Revoked grant.", "content": oaJSON(obj)}},
 		},
 	}
+	annParam := oaPathParam("annotationId", "Annotation ID.")
+	rndParam := oaPathParam("renderId", "Media render ID.")
+	for _, r := range []struct{ path, method, summary string }{
+		{"/api/v1/projects/{project}/ide/workload", "get", "Describe High-Code workload profile and applicable tabs"},
+		{"/api/v1/projects/{project}/ide/preview/start", "post", "Start isolated High-Code preview server"},
+		{"/api/v1/projects/{project}/ide/preview/stop", "post", "Stop isolated High-Code preview server"},
+		{"/api/v1/projects/{project}/ide/preview/status", "get", "Get isolated preview status"},
+		{"/api/v1/projects/{project}/ide/preview/logs", "get", "Get bounded preview server logs"},
+		{"/api/v1/projects/{project}/ide/preview/request", "post", "Run bounded preview-only API request"},
+		{"/api/v1/projects/{project}/ide/openapi", "get", "Inspect project OpenAPI 3.1.0 specification"},
+		{"/api/v1/projects/{project}/ide/openapi/spec", "get", "Download project OpenAPI JSON specification"},
+		{"/api/v1/projects/{project}/ide/openapi/docs", "get", "Render Scalar API Reference for project OpenAPI"},
+		{"/api/v1/projects/{project}/ide/sql/inspect", "get", "Inspect derived SQL schema, ERD, and migration plan"},
+		{"/api/v1/projects/{project}/ide/sql/migrate", "post", "Verify AGENTS.md §6 raw SQL migration gate"},
+		{"/api/v1/projects/{project}/ide/media", "get", "Inspect media specification and render history"},
+		{"/api/v1/projects/{project}/ide/media/render", "post", "Run bounded sandboxed media render"},
+		{"/api/v1/projects/{project}/ide/media/cancel", "post", "Cancel active media render"},
+	} {
+		op := oaMap{"tags": []string{"Codegen & Runtime"}, "summary": r.summary, "security": sec, "parameters": []oaMap{projParam}, "responses": oaMap{"200": oaMap{"description": "OK.", "content": oaJSON(obj)}}}
+		if r.method == "post" {
+			op["requestBody"] = oaMap{"required": false, "content": oaJSON(obj)}
+		}
+		p[r.path] = oaMap{r.method: op}
+	}
+	p["/api/v1/projects/{project}/ide/preview/proxy"] = oaMap{"get": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Proxy isolated preview root", "security": sec, "parameters": []oaMap{projParam}, "responses": oaMap{"200": oaMap{"description": "Proxied response.", "content": oaJSON(obj)}}}}
+	p["/api/v1/projects/{project}/ide/preview/proxy/{proxyPath}"] = oaMap{"get": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Proxy isolated preview subpath", "security": sec, "parameters": []oaMap{projParam, oaPathParam("proxyPath", "Subpath.")}, "responses": oaMap{"200": oaMap{"description": "Proxied response.", "content": oaJSON(obj)}}}}
+	p["/api/v1/projects/{project}/ide/annotations"] = oaMap{
+		"get":  oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "List dev-only Agentation annotations", "security": sec, "parameters": []oaMap{projParam}, "responses": oaMap{"200": oaMap{"description": "Annotations.", "content": oaJSON(obj)}}},
+		"post": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Create dev-only Agentation annotation", "security": sec, "parameters": []oaMap{projParam}, "requestBody": oaMap{"required": true, "content": oaJSON(obj)}, "responses": oaMap{"201": oaMap{"description": "Created.", "content": oaJSON(obj)}}},
+	}
+	p["/api/v1/projects/{project}/ide/annotations/{annotationId}"] = oaMap{"patch": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Update or resolve Agentation annotation", "security": sec, "parameters": []oaMap{projParam, annParam}, "requestBody": oaMap{"required": true, "content": oaJSON(obj)}, "responses": oaMap{"200": oaMap{"description": "Updated.", "content": oaJSON(obj)}}}}
+	p["/api/v1/projects/{project}/ide/media/artifact/{renderId}"] = oaMap{"get": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Download rendered media artifact", "security": sec, "parameters": []oaMap{projParam, rndParam}, "responses": oaMap{"200": oaMap{"description": "Media artifact.", "content": oaJSON(obj)}}}}
 	return p
 }

@@ -69,6 +69,8 @@ type SandboxOptions struct {
 	ToolchainDir     string
 	ExtraReadPaths   []string
 	TmpDir           string
+	SocketBindDir    string
+	OutputBindDir    string
 	ReadOnlyWorkDir  bool
 	TmpfsSizeBytes   int64
 	QuotaScratchDirs []string

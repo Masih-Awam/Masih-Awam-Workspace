@@ -44,15 +44,19 @@ var approvedRestoreRegistries = map[string]bool{
 }
 
 var lowRiskDevSessionTasks = map[string]bool{
-	"go_test":     true,
-	"go_build":    true,
-	"go_vet":      true,
-	"cargo_check": true,
-	"cargo_test":  true,
-	"cargo_build": true,
-	"node_test":   true,
-	"tsc_check":   true,
-	"lsp":         true,
+	"go_test":      true,
+	"go_build":     true,
+	"go_vet":       true,
+	"go_run_cli":   true,
+	"cargo_check":  true,
+	"cargo_test":   true,
+	"cargo_build":  true,
+	"node_test":    true,
+	"node_run_cli": true,
+	"tsc_check":    true,
+	"lsp":          true,
+	"preview":      true,
+	"media_render": true,
 }
 
 // ExecutionGrant represents a server-enforced, time- and scope-bound execution permission.
@@ -283,9 +287,9 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 	cleanTasks := make([]string, 0, len(req.Tasks))
 	for _, rawTask := range req.Tasks {
 		t := strings.ToLower(strings.TrimSpace(rawTask))
-		if t == "lsp" {
+		if t == "lsp" || t == "preview" || t == "media_render" {
 			if capName != CapabilitySandboxDev {
-				return ExecutionGrant{}, fmt.Errorf("%w: lsp task requires %s", ErrPolicyDenied, CapabilitySandboxDev)
+				return ExecutionGrant{}, fmt.Errorf("%w: %s task requires %s", ErrPolicyDenied, t, CapabilitySandboxDev)
 			}
 			cleanTasks = append(cleanTasks, t)
 			continue
@@ -563,6 +567,9 @@ func (gs *GrantStore) Revoke(ctx context.Context, actorID, projectID, grantID, r
 			Reason:     g.RevokeReason,
 		}); aErr != nil && persistErr == nil {
 			persistErr = aErr
+		}
+		if persistErr != nil {
+			gs.loadErr = fmt.Errorf("%w: revocation persistence failed: %v", ErrCorruptGrantStore, persistErr)
 		}
 	}
 	var cancels []context.CancelFunc

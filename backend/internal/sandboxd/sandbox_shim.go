@@ -20,6 +20,8 @@ type shimSpec struct {
 	Args             []string       `json:"args"`
 	WorkDir          string         `json:"workDir,omitempty"`
 	TmpDir           string         `json:"tmpDir,omitempty"`
+	SocketBindDir    string         `json:"socketBindDir,omitempty"`
+	OutputBindDir    string         `json:"outputBindDir,omitempty"`
 	ReadOnlyWorkDir  bool           `json:"readOnlyWorkDir,omitempty"`
 	TmpfsSizeBytes   int64          `json:"tmpfsSizeBytes,omitempty"`
 	QuotaScratchDirs []string       `json:"quotaScratchDirs,omitempty"`
@@ -99,6 +101,8 @@ func buildShimSpec(workDir string, cmd *exec.Cmd, opts SandboxOptions, applyLand
 		Args:             args,
 		WorkDir:          absOrEmpty(workDir),
 		TmpDir:           absOrEmpty(opts.TmpDir),
+		SocketBindDir:    absOrEmpty(opts.SocketBindDir),
+		OutputBindDir:    absOrEmpty(opts.OutputBindDir),
 		ReadOnlyWorkDir:  opts.ReadOnlyWorkDir,
 		TmpfsSizeBytes:   opts.TmpfsSizeBytes,
 		QuotaScratchDirs: append([]string(nil), opts.QuotaScratchDirs...),

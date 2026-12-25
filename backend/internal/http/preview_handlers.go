@@ -1,0 +1,359 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/gofiber/fiber/v2"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
+)
+
+func previewBrokerError(c *fiber.Ctx, err error) error {
+	switch {
+	case errors.Is(err, execbroker.ErrPreviewNotRunning):
+		return writeProblem(c, fiber.StatusNotFound, "preview_not_running", err.Error())
+	case errors.Is(err, execbroker.ErrPreviewBlocked):
+		return writeProblem(c, fiber.StatusForbidden, "preview_blocked", err.Error())
+	case errors.Is(err, execbroker.ErrAnnotationNotFound):
+		return writeProblem(c, fiber.StatusNotFound, "annotation_not_found", err.Error())
+	case errors.Is(err, execbroker.ErrNoOpenAPISpec):
+		return writeProblem(c, fiber.StatusNotFound, "openapi_not_applicable", err.Error())
+	case errors.Is(err, execbroker.ErrMediaNotFound):
+		return writeProblem(c, fiber.StatusNotFound, "media_not_found", err.Error())
+	default:
+		return execBrokerError(c, err)
+	}
+}
+
+func (s *server) getIDEWorkload(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	desc, err := execbroker.DescribeWorkload(c.UserContext(), s.sourceFiles, p.ID)
+	if err != nil {
+		return sourceFilesError(c, err)
+	}
+	return c.JSON(desc)
+}
+
+func (s *server) startIDEPreview(c *fiber.Ctx) error {
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.previewMgr == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "preview_unavailable", "Preview manager is not configured.")
+	}
+	var body struct {
+		GrantID string `json:"grantId,omitempty"`
+	}
+	if len(c.Body()) > 0 {
+		_ = json.Unmarshal(c.Body(), &body)
+	}
+	st, err := s.previewMgr.Start(c.UserContext(), p.ID, user.ID, "session:"+user.ID, body.GrantID, true)
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	return c.JSON(st)
+}
+
+func (s *server) stopIDEPreview(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.previewMgr == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "preview_unavailable", "Preview manager is not configured.")
+	}
+	if err := s.previewMgr.Stop(p.ID); err != nil {
+		return previewBrokerError(c, err)
+	}
+	return c.JSON(fiber.Map{"projectId": p.ID, "stopped": true})
+}
+
+func (s *server) getIDEPreviewStatus(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.previewMgr == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "preview_unavailable", "Preview manager is not configured.")
+	}
+	st, err := s.previewMgr.Status(c.UserContext(), p.ID)
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	return c.JSON(st)
+}
+
+func (s *server) getIDEPreviewLogs(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.previewMgr == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "preview_unavailable", "Preview manager is not configured.")
+	}
+	offset, _ := strconv.Atoi(c.Query("offset"))
+	logs, nextOffset, truncated, err := s.previewMgr.Logs(p.ID, offset)
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	return c.JSON(fiber.Map{
+		"projectId":  p.ID,
+		"logs":       logs,
+		"nextOffset": nextOffset,
+		"truncated":  truncated,
+	})
+}
+
+func (s *server) proxyIDEPreview(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.previewMgr == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "preview_unavailable", "Preview manager is not configured.")
+	}
+	relPath := "/" + strings.TrimPrefix(c.Params("*"), "/")
+	rawQuery := string(c.Request().URI().QueryString())
+	resp, err := s.previewMgr.ProxyHTTP(c.UserContext(), p.ID, c.Method(), relPath, rawQuery, c.Body(), c.Get("Content-Type"))
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	if resp.ContentType != "" {
+		c.Set("Content-Type", resp.ContentType)
+	}
+	c.Set("Content-Security-Policy", execbroker.PreviewCSPHeader)
+	c.Set("X-Content-Type-Options", "nosniff")
+	c.Set("Cache-Control", "no-store")
+	return c.Status(resp.StatusCode).Send(resp.Body)
+}
+
+func (s *server) requestIDEPreviewAPI(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.previewMgr == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "preview_unavailable", "Preview manager is not configured.")
+	}
+	var body struct {
+		Method string `json:"method"`
+		Path   string `json:"path"`
+		Body   string `json:"body,omitempty"`
+	}
+	if err := json.Unmarshal(c.Body(), &body); err != nil {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid preview API request payload.")
+	}
+	method := strings.ToUpper(strings.TrimSpace(body.Method))
+	if method == "" {
+		method = http.MethodGet
+	}
+	if method != http.MethodGet && method != http.MethodHead && method != http.MethodPost {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Only GET, HEAD, and POST preview requests are allowed.")
+	}
+	relPath := strings.TrimSpace(body.Path)
+	if relPath == "" {
+		relPath = "/"
+	}
+	resp, err := s.previewMgr.ProxyHTTP(c.UserContext(), p.ID, method, relPath, "", []byte(body.Body), "application/json")
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	return c.JSON(fiber.Map{
+		"statusCode":  resp.StatusCode,
+		"contentType": resp.ContentType,
+		"body":        string(resp.Body),
+	})
+}
+
+func (s *server) listIDEAnnotations(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.annotations == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "annotations_unavailable", "Annotation store is not configured.")
+	}
+	items, err := s.annotations.List(c.UserContext(), p.ID, c.Query("status"))
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	return c.JSON(fiber.Map{"projectId": p.ID, "annotations": items})
+}
+
+func (s *server) createIDEAnnotation(c *fiber.Ctx) error {
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.annotations == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "annotations_unavailable", "Annotation store is not configured.")
+	}
+	var req execbroker.CreateAnnotationRequest
+	if err := json.Unmarshal(c.Body(), &req); err != nil {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid annotation payload.")
+	}
+	req.ProjectID = p.ID
+	item, err := s.annotations.Create(c.UserContext(), user.ID, req)
+	if err != nil {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", err.Error())
+	}
+	return c.Status(fiber.StatusCreated).JSON(item)
+}
+
+func (s *server) updateIDEAnnotation(c *fiber.Ctx) error {
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.annotations == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "annotations_unavailable", "Annotation store is not configured.")
+	}
+	var req execbroker.UpdateAnnotationRequest
+	if err := json.Unmarshal(c.Body(), &req); err != nil {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid annotation update payload.")
+	}
+	item, err := s.annotations.Update(c.UserContext(), p.ID, c.Params("annotationId"), user.ID, req)
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	return c.JSON(item)
+}
+
+func (s *server) getIDEOpenAPI(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	info, _, err := execbroker.InspectOpenAPI(c.UserContext(), s.sourceFiles, p.ID)
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	return c.JSON(info)
+}
+
+func (s *server) getIDEOpenAPISpec(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	_, raw, err := execbroker.InspectOpenAPI(c.UserContext(), s.sourceFiles, p.ID)
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	c.Set("Content-Type", "application/json; charset=utf-8")
+	return c.SendString(raw)
+}
+
+func (s *server) getIDEOpenAPIDocs(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	info, _, err := execbroker.InspectOpenAPI(c.UserContext(), s.sourceFiles, p.ID)
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	c.Set("Content-Type", "text/html; charset=utf-8")
+	return c.SendString(execbroker.RenderProjectScalarHTML(p.ID, info.Title))
+}
+
+func (s *server) inspectIDESQL(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	res, err := execbroker.InspectSQLWorkspace(c.UserContext(), s.sourceFiles, p.ID)
+	if err != nil {
+		return sourceFilesError(c, err)
+	}
+	return c.JSON(res)
+}
+
+func (s *server) migrateIDESQL(c *fiber.Ctx) error {
+	_, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	return execBrokerError(c, execbroker.BlockRawSQLMigration())
+}
+
+func (s *server) getIDEMedia(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.mediaMgr == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "media_unavailable", "Media manager is not configured.")
+	}
+	spec, renders, err := s.mediaMgr.Describe(c.UserContext(), p.ID)
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	return c.JSON(fiber.Map{
+		"projectId": p.ID,
+		"spec":      spec,
+		"renders":   renders,
+	})
+}
+
+func (s *server) renderIDEMedia(c *fiber.Ctx) error {
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.mediaMgr == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "media_unavailable", "Media manager is not configured.")
+	}
+	var body struct {
+		GrantID string `json:"grantId,omitempty"`
+	}
+	if len(c.Body()) > 0 {
+		_ = json.Unmarshal(c.Body(), &body)
+	}
+	rec, err := s.mediaMgr.Render(c.UserContext(), p.ID, user.ID, "session:"+user.ID, body.GrantID, true)
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	return c.JSON(rec)
+}
+
+func (s *server) cancelIDEMedia(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.mediaMgr == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "media_unavailable", "Media manager is not configured.")
+	}
+	var body struct {
+		RenderID string `json:"renderId"`
+	}
+	_ = json.Unmarshal(c.Body(), &body)
+	canceled := s.mediaMgr.Cancel(p.ID, body.RenderID)
+	return c.JSON(fiber.Map{"projectId": p.ID, "renderId": body.RenderID, "canceled": canceled})
+}
+
+func (s *server) getIDEMediaArtifact(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.mediaMgr == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "media_unavailable", "Media manager is not configured.")
+	}
+	filePath, _, err := s.mediaMgr.ArtifactPath(p.ID, c.Params("renderId"))
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	c.Set("Content-Type", "video/mp4")
+	c.Set("X-Content-Type-Options", "nosniff")
+	return c.SendFile(filePath, false)
+}

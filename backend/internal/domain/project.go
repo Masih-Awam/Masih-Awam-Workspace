@@ -24,7 +24,11 @@ var validProjectKinds = []string{"frontend", "backend", "fullstack", "database",
 
 var validHighCodeKinds = []string{"general", "frontend", "backend", "fullstack", "database"}
 
-var validHighCodeStacks = []string{"blank", "go", "rust", "nodejs", "react", "nextjs", "sqlite", "postgres", "mysql", "mariadb"}
+var validHighCodeStacks = []string{
+	"blank", "go", "rust", "nodejs", "react", "nextjs", "sqlite", "postgres", "mysql", "mariadb",
+	"go_fiber", "rust_axum", "node_express", "node_nestjs", "react_vite", "fullstack_react_api",
+	"cli", "library", "worker", "sql", "media",
+}
 
 var nodeJSFrameworks = []string{"", "express", "fastify", "nestjs", "hapi"}
 

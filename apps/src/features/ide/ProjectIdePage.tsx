@@ -7,16 +7,11 @@ import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
   cancelIdeJobApi,
   evictIdeCacheApi,
-  getIdeCapabilitiesApi,
-  getIdeJobApi,
-  getIdeLspCompletionApi,
-  getIdeLspDefinitionApi,
-  getIdeLspDiagnosticsApi,
-  getIdeLspHoverApi,
-  getIdeLspStatusApi,
-  listIdeJobsApi,
-  startIdeJobApi,
+  getIdeCapabilitiesApi, getIdeJobApi, getIdeLspCompletionApi,
+  getIdeLspDefinitionApi, getIdeLspDiagnosticsApi, getIdeLspHoverApi,
+  getIdeLspStatusApi, listIdeJobsApi, startIdeJobApi,
 } from "@/adapters/ide-api";
+import { getIdeWorkloadApi } from "@/adapters/ide-workloads-api";
 import { subscribeProjectEvents } from "@/adapters/projects-api";
 import { StudioShellSkeleton } from "@/components/PageSkeletons";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -40,6 +35,7 @@ import {
   type IdeJobRecord,
   type IdeLSPDiagnostic,
   type IdeLSPServerStatus,
+  type IdeWorkloadDescriptor,
 } from "@/domain/ide";
 import { authoringModeOf, kindLabel, techLabel } from "@/domain/project";
 import { PanelResizeHandle } from "@/features/studio/frontend/PanelResizeHandle";
@@ -49,7 +45,9 @@ import { IdeCodeEditor } from "./IdeCodeEditor";
 import { IdeDiffView } from "./IdeDiffView";
 import { IdeFileExplorer } from "./IdeFileExplorer";
 import { IdeJobsPanel } from "./IdeJobsPanel";
+import { IdePreviewPanel } from "./IdePreviewPanel";
 import { IdeHistoryPanel, IdeSearchPanel } from "./IdeSidePanels";
+import { IdeApiTab, IdeMediaTab, IdeSqlTab } from "./IdeWorkloadTabs";
 import { useIdeGrants } from "./useIdeGrants";
 import { QuickOpenDialog } from "./QuickOpenDialog";
 
@@ -123,6 +121,8 @@ export function ProjectIdePage() {
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [revealLine, setRevealLine] = useState<{ path: string; line: number } | null>(null);
   const [diffLayout, setDiffLayout] = useState<"split" | "unified">("split");
+  const [workload, setWorkload] = useState<IdeWorkloadDescriptor | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<"code" | "preview" | "api" | "sql" | "media">("code");
   const {
     grants, audit, credentials, selectedCredentialId, setSelectedCredentialId,
     grantBusy, startDevSession, revokeGrant,
@@ -178,6 +178,9 @@ export function ProjectIdePage() {
     });
     void listIdeJobsApi(project.id, ac.signal).then((res) => {
       if (res.ok) setJobs(res.data);
+    });
+    void getIdeWorkloadApi(project.id, ac.signal).then((res) => {
+      if (res.ok) setWorkload(res.data);
     });
     return () => ac.abort();
   }, [project?.id, mode]);
@@ -508,7 +511,22 @@ export function ProjectIdePage() {
         />
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {openTabs.length > 0 && (
+          {mode === "highcode" && (workload?.applicableTabs?.length ?? 0) > 1 && (
+            <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border bg-card/70 px-2">
+              {(workload?.applicableTabs ?? ["code"]).map((t) => (
+                <Button key={t} type="button" size="xs" variant={workspaceTab === t ? "secondary" : "ghost"} onClick={() => setWorkspaceTab(t as typeof workspaceTab)}>
+                  {t.toUpperCase()}
+                </Button>
+              ))}
+            </div>
+          )}
+          {workspaceTab === "preview" && mode === "highcode" && (
+            <IdePreviewPanel projectId={project.id} revision={revision} previewSupported={Boolean(workload?.preview.supported)} blockedReason={workload?.preview.reason} />
+          )}
+          {workspaceTab === "api" && mode === "highcode" && <IdeApiTab projectId={project.id} />}
+          {workspaceTab === "sql" && mode === "highcode" && <IdeSqlTab projectId={project.id} />}
+          {workspaceTab === "media" && mode === "highcode" && <IdeMediaTab projectId={project.id} />}
+          {workspaceTab === "code" && openTabs.length > 0 && (
             <div className="flex h-9 shrink-0 items-center overflow-x-auto border-b border-border bg-card/60">
               {openTabs.map((tab) => {
                 const selected = tab.path === activeTabPath && !diffView;
@@ -539,7 +557,7 @@ export function ProjectIdePage() {
             </div>
           )}
 
-          {diffView ? (
+          {workspaceTab === "code" && diffView ? (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex items-center justify-between gap-2 border-b border-border bg-card/40 px-3 py-1.5 text-xs">
                 <span className="flex items-center gap-1.5 font-medium">
@@ -571,7 +589,7 @@ export function ProjectIdePage() {
                 <IdeDiffView original={diffView.original} modified={diffView.modified} layout={diffLayout} />
               </div>
             </div>
-          ) : activeTab ? (
+          ) : workspaceTab === "code" && activeTab ? (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card/30 px-3 py-1 text-xs text-muted-foreground">
                 <div className="flex min-w-0 items-center gap-1.5 font-mono">
@@ -692,7 +710,7 @@ export function ProjectIdePage() {
                 </div>
               )}
             </div>
-          ) : (
+          ) : workspaceTab === "code" ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
               {loading ? (
                 <p className="text-xs text-muted-foreground">Loading project files...</p>
@@ -713,22 +731,14 @@ export function ProjectIdePage() {
                 <p className="text-xs text-muted-foreground">Select a file from the explorer or press Ctrl+P to quick open.</p>
               )}
             </div>
-          )}
+          ) : null}
         </main>
       </div>
 
       {mode === "highcode" && showBottomPanel && (
         <IdeJobsPanel
-          capabilities={capabilities}
-          lspServers={lspServers}
-          jobs={jobs}
-          activeJob={activeJob}
-          diagnostics={diagnostics}
-          grants={grants}
-          grantAudit={audit}
-          credentials={credentials}
-          selectedCredentialId={selectedCredentialId}
-          grantBusy={grantBusy}
+          capabilities={capabilities} lspServers={lspServers} jobs={jobs} activeJob={activeJob} diagnostics={diagnostics}
+          grants={grants} grantAudit={audit} credentials={credentials} selectedCredentialId={selectedCredentialId} grantBusy={grantBusy}
           startingJob={startingJob}
           onStartTask={(taskId) => {
             setStartingJob(true);
@@ -740,28 +750,11 @@ export function ProjectIdePage() {
               }
             });
           }}
-          onSelectJob={(jobId) => {
-            void getIdeJobApi(project.id, jobId, 0).then((res) => {
-              if (res.ok) setActiveJob(res.data);
-            });
-          }}
-          onCancelJob={(jobId) => {
-            void cancelIdeJobApi(project.id, jobId).then((res) => {
-              if (res.ok) {
-                void getIdeJobApi(project.id, jobId, 0).then((det) => {
-                  if (det.ok) setActiveJob(det.data);
-                });
-              }
-            });
-          }}
+          onSelectJob={(jobId) => void getIdeJobApi(project.id, jobId, 0).then((res) => { if (res.ok) setActiveJob(res.data); })}
+          onCancelJob={(jobId) => void cancelIdeJobApi(project.id, jobId).then((res) => { if (res.ok) void getIdeJobApi(project.id, jobId, 0).then((det) => { if (det.ok) setActiveJob(det.data); }); })}
           onEvictCache={() => void evictIdeCacheApi(project.id)}
-          onSelectCredential={setSelectedCredentialId}
-          onStartDevSession={startDevSession}
-          onRevokeGrant={revokeGrant}
-          onSelectDiagnostic={(p, line) => {
-            void openFile(p);
-            setRevealLine({ path: p, line });
-          }}
+          onSelectCredential={setSelectedCredentialId} onStartDevSession={startDevSession} onRevokeGrant={revokeGrant}
+          onSelectDiagnostic={(p, line) => { void openFile(p); setRevealLine({ path: p, line }); }}
           onClose={() => setShowBottomPanel(false)}
         />
       )}

@@ -64,7 +64,7 @@ async function readProblem<T>(response: Response): Promise<ApiResult<T>> {
   return { ok: false, message: detail, status: response.status, code, currentRevision };
 }
 
-async function fetchJSON<T>(url: string, init?: RequestInit): Promise<ApiResult<T>> {
+export async function fetchJSON<T>(url: string, init?: RequestInit): Promise<ApiResult<T>> {
   try {
     const response = await fetch(url, { cache: "no-store", ...init });
     if (!response.ok) return await readProblem<T>(response);

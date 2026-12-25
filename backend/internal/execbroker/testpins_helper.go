@@ -75,6 +75,8 @@ func BuildHostTrustedPinsJSON(tools ...string) (string, error) {
 			if prefix != "/" && prefix != "." {
 				candidates = append(candidates, prefix)
 			}
+		case "ffmpeg", "ffprobe":
+			candidates = append(candidates, "/usr/lib", "/usr/share")
 		}
 
 		var roots []string

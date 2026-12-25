@@ -352,3 +352,115 @@ export interface IdeMCPCredential {
   expiresAt: string;
   lastUsedAt?: string;
 }
+
+export interface IdeWorkloadDescriptor {
+  projectId: string;
+  revision: number;
+  treeDigest: string;
+  profile: string;
+  workloadKind: string;
+  language: string;
+  applicableTabs: string[];
+  preview: { supported: boolean; tool?: string; args?: string[]; reason?: string };
+  cli: { supported: boolean; tool?: string; args?: string[] };
+  openapiPath?: string;
+  sqlDir?: string;
+  mediaSpecPath?: string;
+  blockedCapabilities?: Record<string, string>;
+}
+
+export interface IdePreviewStatus {
+  projectId: string;
+  running: boolean;
+  stale: boolean;
+  revision: number;
+  latestRevision: number;
+  treeDigest?: string;
+  profile?: string;
+  workloadKind?: string;
+  grantId?: string;
+  sandboxDriver?: string;
+  provenance?: string;
+  proxyBaseUrl?: string;
+  startedAt?: string;
+  error?: string;
+}
+
+export interface IdePreviewAnnotation {
+  id: string;
+  projectId: string;
+  revision: number;
+  treeDigest?: string;
+  route: string;
+  viewport: "desktop" | "tablet" | "mobile";
+  selector: string;
+  elementText?: string;
+  timecodeSec?: number;
+  comment: string;
+  status: "open" | "resolved";
+  createdBy: string;
+  createdAt: string;
+  resolvedBy?: string;
+  resolvedRevision?: number;
+  resolutionNote?: string;
+  resolvedAt?: string;
+}
+
+export interface IdeOpenAPIInspection {
+  projectId: string;
+  specPath: string;
+  openapi: string;
+  title: string;
+  version: string;
+  operations: Array<{ path: string; method: string; summary?: string; hasRfc9457: boolean }>;
+  hasRfc9457: boolean;
+  docsUrl: string;
+  specUrl: string;
+}
+
+export interface IdeSQLInspection {
+  projectId: string;
+  revision: number;
+  tables: Array<{
+    name: string;
+    source: string;
+    columns: Array<{ name: string; type: string; primaryKey?: boolean; references?: string }>;
+  }>;
+  edges: Array<{ fromTable: string; fromColumn: string; toTable: string; toColumn: string }>;
+  migrations: Array<{ path: string; sha256: string; statements: string[] }>;
+  mutationStatus: string;
+  mutationPolicy: string;
+}
+
+export interface IdeMediaSpec {
+  engine: string;
+  title: string;
+  width: number;
+  height: number;
+  fps: number;
+  durationSec: number;
+  pattern?: string;
+  optionalEngines?: string[];
+}
+
+export interface IdeMediaRenderRecord {
+  id: string;
+  projectId: string;
+  revision: number;
+  treeDigest: string;
+  engine: string;
+  status: "running" | "succeeded" | "failed" | "canceled" | "quarantined";
+  provenance: string;
+  quarantined: boolean;
+  sha256?: string;
+  sizeBytes?: number;
+  codec?: string;
+  width?: number;
+  height?: number;
+  fps?: string;
+  durationSec?: string;
+  artifactUrl?: string;
+  error?: string;
+  startedAt: string;
+  finishedAt?: string;
+}

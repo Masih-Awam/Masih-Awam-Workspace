@@ -210,6 +210,12 @@ func wrapCmdWithBwrap(cmd *exec.Cmd, spec shimSpec) error {
 	if spec.TmpDir != "" && !(spec.ReadOnlyWorkDir && spec.TmpfsSizeBytes > 0) && !strings.HasPrefix(spec.TmpDir, spec.WorkDir+string(os.PathSeparator)) && spec.TmpDir != spec.WorkDir {
 		args = append(args, "--bind", spec.TmpDir, spec.TmpDir)
 	}
+	if spec.SocketBindDir != "" {
+		args = append(args, "--bind", spec.SocketBindDir, "/sandbox-sock")
+	}
+	if spec.OutputBindDir != "" {
+		args = append(args, "--bind", spec.OutputBindDir, "/sandbox-out")
+	}
 
 	shimArgs := cmd.Args
 	args = append(args, "--")
@@ -331,6 +337,14 @@ func applyLandlockSelf(spec shimSpec) error {
 	}
 	if spec.TmpDir != "" {
 		addRWDir(spec.TmpDir)
+	}
+	if spec.SocketBindDir != "" {
+		addRWDir(spec.SocketBindDir)
+		addRWDir("/sandbox-sock")
+	}
+	if spec.OutputBindDir != "" {
+		addRWDir(spec.OutputBindDir)
+		addRWDir("/sandbox-out")
 	}
 	if len(rwDirs) == 0 {
 		// Fallback for tests without explicit WorkDir: still protect sensitive home/system roots while allowing OS temp.

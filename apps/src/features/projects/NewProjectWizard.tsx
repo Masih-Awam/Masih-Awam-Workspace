@@ -351,9 +351,18 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
                   <div role="radiogroup" aria-label="High-Code starter" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     {[
                       { id: "blank", label: "Blank / Custom" },
-                      { id: "go", label: "Go" },
-                      { id: "rust", label: "Rust" },
-                      { id: "nodejs", label: "Node.js" },
+                      { id: "go_fiber", label: "Go API" },
+                      { id: "rust_axum", label: "Rust Axum" },
+                      { id: "node_express", label: "Node Express" },
+                      { id: "node_nestjs", label: "Node NestJS" },
+                      { id: "react_vite", label: "React + Vite" },
+                      { id: "nextjs", label: "Next.js" },
+                      { id: "fullstack_react_api", label: "React + API" },
+                      { id: "cli", label: "CLI" },
+                      { id: "library", label: "Library" },
+                      { id: "worker", label: "Worker" },
+                      { id: "sql", label: "SQL" },
+                      { id: "media", label: "Media" },
                     ].map((opt) => (
                       <OptionCard
                         key={opt.id}

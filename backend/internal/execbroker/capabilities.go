@@ -135,6 +135,16 @@ var baseTaskProfiles = []TaskProfile{
 		OfflineOnly:   true,
 	},
 	{
+		ID:            "go_run_cli",
+		Language:      "go",
+		Title:         "Run Go CLI (.)",
+		Category:      "check",
+		Tool:          "go",
+		Args:          []string{"run", "."},
+		RequiredFiles: []string{"go.mod"},
+		OfflineOnly:   true,
+	},
+	{
 		ID:               "go_mod_download",
 		Language:         "go",
 		Title:            "Go Module Cold Restore",
@@ -219,6 +229,16 @@ var baseTaskProfiles = []TaskProfile{
 		RequiredFiles:    []string{"package.json", "package-lock.json"},
 		RequiresLockfile: true,
 		OfflineOnly:      true,
+	},
+	{
+		ID:            "node_run_cli",
+		Language:      "node",
+		Title:         "Run Node.js Entrypoint (index.mjs)",
+		Category:      "check",
+		Tool:          "node",
+		Args:          []string{"index.mjs"},
+		RequiredFiles: []string{"package.json", "index.mjs"},
+		OfflineOnly:   true,
 	},
 }
 
@@ -643,14 +663,18 @@ func DiscoverCapabilities() CapabilityReport {
 	npmProbe := probeWithPins("npm", "node", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
 	tscProbe := probeWithPins("tsc", "typescript", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
 	tsLSPProbe := probeWithPins("typescript-language-server", "typescript", "lsp", nil, "", pins, pinsActive, pinErr, "--version")
+	ffmpegProbe := probeWithPins("ffmpeg", "media", "toolchain", nil, "", pins, pinsActive, pinErr, "-version")
+	ffprobeProbe := probeWithPins("ffprobe", "media", "toolchain", nil, "", pins, pinsActive, pinErr, "-version")
 
 	toolchains := map[string]ToolProbe{
-		"go":    goProbe,
-		"rustc": rustcProbe,
-		"cargo": cargoProbe,
-		"node":  nodeProbe,
-		"npm":   npmProbe,
-		"tsc":   tscProbe,
+		"go":      goProbe,
+		"rustc":   rustcProbe,
+		"cargo":   cargoProbe,
+		"node":    nodeProbe,
+		"npm":     npmProbe,
+		"tsc":     tscProbe,
+		"ffmpeg":  ffmpegProbe,
+		"ffprobe": ffprobeProbe,
 	}
 	lsps := map[string]ToolProbe{
 		"gopls":                      goplsProbe,

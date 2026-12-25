@@ -289,8 +289,8 @@ func (s *server) createProject(c *fiber.Ctx) error {
 		return projectError(c, err)
 	}
 	if p.AuthoringMode == domain.AuthoringModeHighCode && s.sourceFiles != nil {
-		if _, initErr := s.sourceFiles.InitBlank(c.UserContext(), p.ID, p.Name, user.Email); initErr != nil {
-			slog.Warn("failed to initialize blank high-code source tree", "project", p.ID, "err", initErr)
+		if _, initErr := s.sourceFiles.InitWithTemplate(c.UserContext(), p.ID, p.Name, p.StackID, user.Email); initErr != nil {
+			slog.Warn("failed to initialize high-code source tree", "project", p.ID, "template", p.StackID, "err", initErr)
 		}
 	}
 	s.events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: p.ID, Version: 1, Source: "http"})
