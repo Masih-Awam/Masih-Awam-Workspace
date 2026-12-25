@@ -21,7 +21,7 @@ func TestBrowserIDEFlows(t *testing.T) {
 	}
 	scriptPath := os.Getenv("MAWAM_BROWSER_SCRIPT")
 	if scriptPath == "" {
-		t.Fatal("MAWAM_BROWSER_SCRIPT is required when MAWAM_BROWSER_VERIFY=1")
+		scriptPath = filepath.Join("testdata", "verify_ide_browser.mjs")
 	}
 	webDir, err := filepath.Abs("../../../apps/dist")
 	if err != nil {

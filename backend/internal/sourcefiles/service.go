@@ -26,6 +26,8 @@ type Service struct {
 	locks       map[string]*sync.RWMutex
 }
 
+var commitFailHook func(stage string) error
+
 // NewService creates a project-scoped canonical source service rooted at projectsDir.
 func NewService(projectsDir string, events *studio.EventBus) *Service {
 	return &Service{
@@ -85,12 +87,17 @@ func (s *Service) InitBlank(ctx context.Context, projectID, projectName, author 
 	}
 	var out RevisionMeta
 	err = withFileLock(srcRoot, true, func() error {
-		if marker, mErr := readRevisionMarker(srcRoot); mErr == nil {
-			meta, rErr := readRevisionMeta(filepath.Join(srcRoot, revisionsDirName, revDirName(marker.Revision)))
-			if rErr == nil {
+		marker, exists, rErr := resolveCommittedMarker(srcRoot)
+		if rErr != nil {
+			return rErr
+		}
+		if exists {
+			meta, mErr := readRevisionMeta(filepath.Join(srcRoot, revisionsDirName, revDirName(marker.Revision)))
+			if mErr == nil {
 				out = meta
 				return nil
 			}
+			return ErrCorruptState
 		}
 		name := strings.TrimSpace(projectName)
 		if name == "" {
@@ -133,19 +140,18 @@ func (s *Service) Tree(ctx context.Context, projectID string) (TreeResponse, err
 
 	var resp TreeResponse
 	err = withFileLock(srcRoot, false, func() error {
-		marker, mErr := readRevisionMarker(srcRoot)
-		if mErr != nil {
+		marker, exists, rErr := resolveCommittedMarker(srcRoot)
+		if rErr != nil {
+			return rErr
+		}
+		if !exists {
+			resp = TreeResponse{ProjectID: projectID, Revision: 0, Files: []FileEntry{}}
 			return nil
 		}
-		treeDir := filepath.Join(srcRoot, treeDirName)
-		entries, totalBytes, scanErr := scanTreeEntries(treeDir)
+		revTree := filepath.Join(srcRoot, revisionsDirName, revDirName(marker.Revision), treeDirName)
+		entries, totalBytes, scanErr := scanTreeEntries(revTree)
 		if scanErr != nil {
-			// Fall back to committed revision snapshot if working tree was damaged
-			revTree := filepath.Join(srcRoot, revisionsDirName, revDirName(marker.Revision), treeDirName)
-			entries, totalBytes, scanErr = scanTreeEntries(revTree)
-			if scanErr != nil {
-				return scanErr
-			}
+			return scanErr
 		}
 		resp = TreeResponse{
 			ProjectID:  projectID,
@@ -182,18 +188,26 @@ func (s *Service) ReadFile(ctx context.Context, projectID, relPath string, revis
 
 	var out FileContent
 	err = withFileLock(srcRoot, false, func() error {
-		marker, mErr := readRevisionMarker(srcRoot)
-		if mErr != nil {
+		marker, exists, rErr := resolveCommittedMarker(srcRoot)
+		if rErr != nil {
+			return rErr
+		}
+		if !exists {
 			return ErrNotFound
 		}
 		targetRev := marker.Revision
-		baseDir := filepath.Join(srcRoot, treeDirName)
 		if revision > 0 {
-			targetRev = revision
-			baseDir = filepath.Join(srcRoot, revisionsDirName, revDirName(revision), treeDirName)
-			if _, rStat := os.Stat(baseDir); errors.Is(rStat, os.ErrNotExist) {
+			if revision > marker.Revision {
 				return ErrNotFound
 			}
+			if _, ok := verifyCommittedRevision(srcRoot, revision, ""); !ok {
+				return ErrNotFound
+			}
+			targetRev = revision
+		}
+		baseDir := filepath.Join(srcRoot, revisionsDirName, revDirName(targetRev), treeDirName)
+		if _, rStat := os.Stat(baseDir); errors.Is(rStat, os.ErrNotExist) {
+			return ErrNotFound
 		}
 		diskPath, jErr := SafeJoin(baseDir, clean)
 		if jErr != nil {
@@ -341,7 +355,11 @@ func (s *Service) ApplyChangeset(ctx context.Context, projectID string, req Chan
 func (s *Service) commitChangesetLocked(srcRoot, projectID string, req ChangesetRequest, allowZeroInit bool) (RevisionMeta, error) {
 	var currentRev int64
 	var currentDigest string
-	if marker, err := readRevisionMarker(srcRoot); err == nil {
+	marker, exists, rErr := resolveCommittedMarker(srcRoot)
+	if rErr != nil {
+		return RevisionMeta{}, rErr
+	}
+	if exists {
 		currentRev = marker.Revision
 		currentDigest = marker.TreeDigest
 	}
@@ -366,14 +384,18 @@ func (s *Service) commitChangesetLocked(srcRoot, projectID string, req Changeset
 	_ = os.RemoveAll(tmpRevDir)
 	tmpTreeDir := filepath.Join(tmpRevDir, treeDirName)
 
-	// Stage from current canonical tree (or current revision snapshot)
-	curTreeDir := filepath.Join(srcRoot, treeDirName)
-	if _, err := os.Stat(curTreeDir); errors.Is(err, os.ErrNotExist) && currentRev > 0 {
-		curTreeDir = filepath.Join(revsDir, revDirName(currentRev), treeDirName)
-	}
-	if err := copyTree(curTreeDir, tmpTreeDir); err != nil {
-		_ = os.RemoveAll(tmpRevDir)
-		return RevisionMeta{}, err
+	// Stage exclusively from the current committed immutable revision snapshot.
+	if currentRev > 0 {
+		curRevTree := filepath.Join(revsDir, revDirName(currentRev), treeDirName)
+		if err := copyTree(curRevTree, tmpTreeDir); err != nil {
+			_ = os.RemoveAll(tmpRevDir)
+			return RevisionMeta{}, err
+		}
+	} else {
+		if err := os.MkdirAll(tmpTreeDir, 0o750); err != nil {
+			_ = os.RemoveAll(tmpRevDir)
+			return RevisionMeta{}, err
+		}
 	}
 
 	changedSet := make(map[string]bool)
@@ -497,6 +519,28 @@ func (s *Service) commitChangesetLocked(srcRoot, projectID string, req Changeset
 		_ = os.RemoveAll(tmpRevDir)
 		return RevisionMeta{}, err
 	}
+	committed := committedManifest{
+		ProjectID:   projectID,
+		Revision:    nextRev,
+		TreeDigest:  treeDigest,
+		CommittedAt: now,
+	}
+	committedBytes, err := json.MarshalIndent(committed, "", "  ")
+	if err != nil {
+		_ = os.RemoveAll(tmpRevDir)
+		return RevisionMeta{}, err
+	}
+	if err := writeAtomic(filepath.Join(tmpRevDir, committedFileName), append(committedBytes, '\n'), 0o600); err != nil {
+		_ = os.RemoveAll(tmpRevDir)
+		return RevisionMeta{}, err
+	}
+
+	if commitFailHook != nil {
+		if err := commitFailHook("before_rename"); err != nil {
+			_ = os.RemoveAll(tmpRevDir)
+			return RevisionMeta{}, err
+		}
+	}
 
 	_ = os.RemoveAll(finalRevDir)
 	if err := os.Rename(tmpRevDir, finalRevDir); err != nil {
@@ -507,21 +551,13 @@ func (s *Service) commitChangesetLocked(srcRoot, projectID string, req Changeset
 		return RevisionMeta{}, err
 	}
 
-	// Sync canonical working tree/ from finalRevDir/tree/ before advancing .revision.json
-	stageWork := filepath.Join(srcRoot, ".tmp-tree")
-	_ = os.RemoveAll(stageWork)
-	if err := copyTree(filepath.Join(finalRevDir, treeDirName), stageWork); err != nil {
-		_ = os.RemoveAll(stageWork)
-		return RevisionMeta{}, err
-	}
-	workTree := filepath.Join(srcRoot, treeDirName)
-	_ = os.RemoveAll(workTree)
-	if err := os.Rename(stageWork, workTree); err != nil {
-		_ = os.RemoveAll(stageWork)
-		return RevisionMeta{}, err
+	if commitFailHook != nil {
+		if err := commitFailHook("after_rename_before_marker"); err != nil {
+			return RevisionMeta{}, err
+		}
 	}
 
-	marker := revisionMarker{
+	marker = revisionMarker{
 		ProjectID:   projectID,
 		Revision:    nextRev,
 		TreeDigest:  treeDigest,
@@ -533,6 +569,21 @@ func (s *Service) commitChangesetLocked(srcRoot, projectID string, req Changeset
 	}
 	if err := writeAtomic(filepath.Join(srcRoot, revisionFileName), append(markerBytes, '\n'), 0o600); err != nil {
 		return RevisionMeta{}, err
+	}
+
+	// Best-effort sync of top-level compatibility tree/ after .revision.json is committed.
+	if commitFailHook == nil || commitFailHook("after_marker_before_mirror") == nil {
+		stageWork := filepath.Join(srcRoot, ".tmp-tree")
+		_ = os.RemoveAll(stageWork)
+		if copyErr := copyTree(filepath.Join(finalRevDir, treeDirName), stageWork); copyErr == nil {
+			workTree := filepath.Join(srcRoot, treeDirName)
+			_ = os.RemoveAll(workTree)
+			if renErr := os.Rename(stageWork, workTree); renErr != nil {
+				_ = os.RemoveAll(stageWork)
+			}
+		} else {
+			_ = os.RemoveAll(stageWork)
+		}
 	}
 
 	pruneOldRevisions(revsDir, MaxRetainedRevisions)

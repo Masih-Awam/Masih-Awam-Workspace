@@ -47,6 +47,13 @@ func (s *Service) History(ctx context.Context, projectID string, limit int) ([]R
 
 	var out []RevisionMeta
 	err = withFileLock(srcRoot, false, func() error {
+		marker, exists, rErr := resolveCommittedMarker(srcRoot)
+		if rErr != nil {
+			return rErr
+		}
+		if !exists {
+			return nil
+		}
 		entries, err := os.ReadDir(revsDir)
 		if err != nil {
 			return err
@@ -55,10 +62,15 @@ func (s *Service) History(ctx context.Context, projectID string, limit int) ([]R
 			if !entry.IsDir() {
 				continue
 			}
-			if _, ok := parseRevDirName(entry.Name()); !ok {
+			revNum, ok := parseRevDirName(entry.Name())
+			if !ok || revNum > marker.Revision {
 				continue
 			}
-			if meta, mErr := readRevisionMeta(filepath.Join(revsDir, entry.Name())); mErr == nil {
+			revDir := filepath.Join(revsDir, entry.Name())
+			if _, cErr := readCommittedManifest(revDir); cErr != nil {
+				continue
+			}
+			if meta, mErr := readRevisionMeta(revDir); mErr == nil {
 				out = append(out, meta)
 			}
 		}
@@ -94,18 +106,35 @@ func (s *Service) Diff(ctx context.Context, projectID string, fromRev, toRev int
 
 	var resp DiffResponse
 	err = withFileLock(srcRoot, false, func() error {
-		marker, mErr := readRevisionMarker(srcRoot)
-		if mErr != nil {
+		marker, exists, rErr := resolveCommittedMarker(srcRoot)
+		if rErr != nil {
+			return rErr
+		}
+		if !exists {
 			return ErrNotFound
 		}
 		if toRev <= 0 {
 			toRev = marker.Revision
+		}
+		if toRev > marker.Revision {
+			return ErrNotFound
+		}
+		if _, ok := verifyCommittedRevision(srcRoot, toRev, ""); !ok {
+			return ErrNotFound
 		}
 		if fromRev <= 0 {
 			if toRev > 1 {
 				fromRev = toRev - 1
 			} else {
 				fromRev = 0
+			}
+		}
+		if fromRev > 0 {
+			if fromRev > marker.Revision {
+				return ErrNotFound
+			}
+			if _, ok := verifyCommittedRevision(srcRoot, fromRev, ""); !ok {
+				return ErrNotFound
 			}
 		}
 
@@ -224,8 +253,11 @@ func (s *Service) Revert(ctx context.Context, projectID string, targetRev, expec
 
 	var out RevisionMeta
 	err = withFileLock(srcRoot, true, func() error {
-		marker, mErr := readRevisionMarker(srcRoot)
-		if mErr != nil {
+		marker, exists, rErr := resolveCommittedMarker(srcRoot)
+		if rErr != nil {
+			return rErr
+		}
+		if !exists {
 			return ErrNotFound
 		}
 		if expectedRev != marker.Revision {
@@ -236,6 +268,12 @@ func (s *Service) Revert(ctx context.Context, projectID string, targetRev, expec
 				CurrentTreeDigest: marker.TreeDigest,
 			}
 		}
+		if targetRev > marker.Revision {
+			return ErrNotFound
+		}
+		if _, ok := verifyCommittedRevision(srcRoot, targetRev, ""); !ok {
+			return ErrNotFound
+		}
 
 		targetTreeDir := filepath.Join(srcRoot, revisionsDirName, revDirName(targetRev), treeDirName)
 		if _, sErr := os.Stat(targetTreeDir); errors.Is(sErr, os.ErrNotExist) {
@@ -245,7 +283,7 @@ func (s *Service) Revert(ctx context.Context, projectID string, targetRev, expec
 		if err != nil {
 			return err
 		}
-		curEntries, _, err := scanTreeEntries(filepath.Join(srcRoot, treeDirName))
+		curEntries, _, err := scanTreeEntries(filepath.Join(srcRoot, revisionsDirName, revDirName(marker.Revision), treeDirName))
 		if err != nil {
 			return err
 		}

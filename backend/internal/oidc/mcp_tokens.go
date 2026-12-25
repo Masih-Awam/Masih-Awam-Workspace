@@ -25,11 +25,12 @@ const (
 
 // ActiveMCPToken represents an unsealed, active MCP Bearer token for display in Workspace Settings.
 type ActiveMCPToken struct {
-	ID         string     `json:"id"`
-	Token      string     `json:"token"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	ExpiresAt  time.Time  `json:"expiresAt"`
-	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
+	ID              string     `json:"id"`
+	Token           string     `json:"token"`
+	AllowedProjects []string   `json:"allowedProjects,omitempty"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	ExpiresAt       time.Time  `json:"expiresAt"`
+	LastUsedAt      *time.Time `json:"lastUsedAt,omitempty"`
 }
 
 func sealMCPToken(key [32]byte, plaintext string) (string, error) {
@@ -88,11 +89,56 @@ func (s *Service) GetActiveMCPToken(ctx context.Context, userID string) (*Active
 		return nil, domain.ErrNotFound
 	}
 	return &ActiveMCPToken{
-		ID:         row.ID,
-		Token:      token,
-		CreatedAt:  row.CreatedAt,
-		ExpiresAt:  row.ExpiresAt,
-		LastUsedAt: row.LastUsedAt,
+		ID:              row.ID,
+		Token:           token,
+		AllowedProjects: row.AllowedProjects,
+		CreatedAt:       row.CreatedAt,
+		ExpiresAt:       row.ExpiresAt,
+		LastUsedAt:      row.LastUsedAt,
+	}, nil
+}
+
+// CreateScopedMCPToken mints a new 24h MCP Bearer token restricted to allowedProjects (or owner-wide if empty).
+func (s *Service) CreateScopedMCPToken(ctx context.Context, userID string, allowedProjects []string) (*ActiveMCPToken, error) {
+	if strings.TrimSpace(userID) == "" {
+		return nil, errors.New("user id is required")
+	}
+	var cleanAllowed []string
+	for _, pid := range allowedProjects {
+		trimmed := strings.TrimSpace(pid)
+		if !domain.ValidProjectID(trimmed) {
+			return nil, domain.ErrInvalidProject
+		}
+		cleanAllowed = append(cleanAllowed, trimmed)
+	}
+	rnd := make([]byte, 32)
+	if _, err := io.ReadFull(rand.Reader, rnd); err != nil {
+		return nil, err
+	}
+	rawToken := MCPTokenPrefix + base64.RawURLEncoding.EncodeToString(rnd)
+	sealed, err := sealMCPToken(s.keys.SealKey(), rawToken)
+	if err != nil {
+		return nil, err
+	}
+	now := s.opt.Now()
+	row := &domain.MCPToken{
+		ID:              uuid.NewString(),
+		UserID:          userID,
+		TokenHash:       security.HashToken(rawToken),
+		EncryptedToken:  sealed,
+		AllowedProjects: cleanAllowed,
+		CreatedAt:       now,
+		ExpiresAt:       now.Add(MCPTokenTTL),
+	}
+	if err := s.repo.CreateMCPToken(ctx, row); err != nil {
+		return nil, err
+	}
+	return &ActiveMCPToken{
+		ID:              row.ID,
+		Token:           rawToken,
+		AllowedProjects: cleanAllowed,
+		CreatedAt:       row.CreatedAt,
+		ExpiresAt:       row.ExpiresAt,
 	}, nil
 }
 

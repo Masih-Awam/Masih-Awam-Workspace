@@ -1,7 +1,11 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -152,4 +156,97 @@ func TestMCPSourceToolsAndLowCodeDenial(t *testing.T) {
 		t.Fatal("expected path traversal to be rejected")
 	}
 	_ = strings.TrimSpace
+}
+
+func TestMCPSourceScopeAuthorization(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	projStore, err := store.NewFileProjectStore(dir)
+	if err != nil {
+		t.Fatalf("NewFileProjectStore: %v", err)
+	}
+	bus := studio.NewEventBus()
+	defer bus.Close()
+	srcSvc := sourcefiles.NewService(dir, bus)
+
+	session := connectTestSession(t, Dependencies{
+		Projects:    projStore,
+		Events:      bus,
+		ProjectsDir: dir,
+		SourceFiles: srcSvc,
+		Version:     "test",
+	})
+
+	for _, id := range []string{"hc-1", "hc-2"} {
+		if _, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name: "project_create",
+			Arguments: map[string]any{
+				"id":            id,
+				"name":          id,
+				"kind":          "general",
+				"stackId":       "blank",
+				"authoringMode": "highcode",
+			},
+		}); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+	}
+
+	// Restricted scope allowing only hc-1 via HTTP handler context
+	handler := NewStreamableHTTPHandler(Dependencies{
+		Projects:    projStore,
+		Events:      bus,
+		ProjectsDir: dir,
+		SourceFiles: srcSvc,
+		Version:     "test",
+	})
+	callScoped := func(tool string, args map[string]any) bool {
+		body, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": tool, "arguments": args},
+		})
+		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req = req.WithContext(WithAuthScope(req.Context(), AuthScope{
+			AllowedProjects: []string{"hc-1"},
+			Restricted:      true,
+		}))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		var parsed map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+			return false
+		}
+		if _, hasErr := parsed["error"]; hasErr {
+			return false
+		}
+		if res, ok := parsed["result"].(map[string]any); ok {
+			if isErr, _ := res["isError"].(bool); isErr {
+				return false
+			}
+		}
+		return rec.Code == http.StatusOK
+	}
+
+	if !callScoped("source_list", map[string]any{"projectId": "hc-1"}) {
+		t.Fatal("expected hc-1 allowed under scoped grant")
+	}
+	for _, tool := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"source_list", map[string]any{"projectId": "hc-2"}},
+		{"source_read", map[string]any{"projectId": "hc-2", "path": "README.md"}},
+		{"source_search", map[string]any{"projectId": "hc-2", "query": "High"}},
+		{"source_apply_changeset", map[string]any{"projectId": "hc-2", "expectedRevision": 1, "message": "x", "ops": []map[string]any{{"op": "upsert", "path": "a.txt", "content": "1"}}}},
+		{"source_history", map[string]any{"projectId": "hc-2"}},
+		{"source_revert", map[string]any{"projectId": "hc-2", "targetRevision": 1, "expectedRevision": 1}},
+	} {
+		if callScoped(tool.name, tool.args) {
+			t.Fatalf("expected %s on hc-2 to be denied under scoped grant", tool.name)
+		}
+	}
 }

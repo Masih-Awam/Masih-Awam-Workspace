@@ -1,10 +1,12 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 )
@@ -104,4 +106,123 @@ func TestIDEAndHighCodeHTTPRoutes(t *testing.T) {
 	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-ide-1/files/revert", `{"targetRevision":1,"expectedRevision":2}`, sameOrigin); r.StatusCode != http.StatusOK {
 		t.Fatalf("revert: status %d", r.StatusCode)
 	}
+}
+
+func TestIDEScopeAuthorization(t *testing.T) {
+	dir := t.TempDir()
+	projStore, err := store.NewFileProjectStore(dir)
+	if err != nil {
+		t.Fatalf("NewFileProjectStore: %v", err)
+	}
+	e := newEnv(t, httpapi.Options{
+		Projects:    projStore,
+		ProjectsDir: dir,
+	})
+	e.signedIn()
+	sameOrigin := map[string]string{"Origin": issuer}
+
+	// Owner A creates two High-Code projects: hc-a and hc-b
+	for _, id := range []string{"hc-a", "hc-b"} {
+		body := `{"id":"` + id + `","name":"` + id + `","kind":"general","stackId":"blank","authoringMode":"highcode","colorId":"green","elements":[]}`
+		if r := e.apiCall(http.MethodPost, "/api/v1/projects", body, sameOrigin); r.StatusCode != http.StatusCreated {
+			t.Fatalf("create %s: status %d", id, r.StatusCode)
+		}
+	}
+
+	// Seed User B and sign in as User B
+	ctx := context.Background()
+	userB := &domain.User{
+		ID:           "user-b",
+		Email:        "userb@example.com",
+		Name:         "User B",
+		PasswordHash: "hash",
+	}
+	if err := e.repo.CreateUser(ctx, userB); err != nil {
+		t.Fatalf("create userB: %v", err)
+	}
+	tokB, _, err := e.svc.CreateSession(ctx, userB.ID)
+	if err != nil {
+		t.Fatalf("session userB: %v", err)
+	}
+	e.jar["mawam_session"] = tokB
+
+	// User B is denied 403 across HTTP IDE, source, and SSE routes for User A's project hc-a
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/v1/projects/hc-a/files/tree", ""},
+		{http.MethodGet, "/api/v1/projects/hc-a/files/content?path=README.md", ""},
+		{http.MethodGet, "/api/v1/projects/hc-a/files/search?q=High", ""},
+		{http.MethodGet, "/api/v1/projects/hc-a/files/history", ""},
+		{http.MethodGet, "/api/v1/projects/hc-a/files/diff?from=0&to=1", ""},
+		{http.MethodPost, "/api/v1/projects/hc-a/files/changeset", `{"expectedRevision":1,"message":"x","ops":[{"op":"upsert","path":"a.txt","content":"1"}]}`},
+		{http.MethodPost, "/api/v1/projects/hc-a/files/revert", `{"targetRevision":1,"expectedRevision":1}`},
+		{http.MethodGet, "/api/v1/projects/hc-a/ide/snapshots", ""},
+		{http.MethodGet, "/api/v1/projects/hc-a/events", ""},
+	} {
+		r := e.apiCall(tc.method, tc.path, tc.body, sameOrigin)
+		if r.StatusCode != http.StatusForbidden {
+			t.Fatalf("User B %s %s: got %d, want 403", tc.method, tc.path, r.StatusCode)
+		}
+	}
+
+	// Owner A mints a restricted MCP token scoped ONLY to ["hc-a"]
+	userA, err := e.svc.Authenticate(ctx, configEmail, configPassword)
+	if err != nil {
+		t.Fatalf("auth userA: %v", err)
+	}
+	scopedTok, err := e.svc.CreateScopedMCPToken(ctx, userA.ID, []string{"hc-a"})
+	if err != nil {
+		t.Fatalf("CreateScopedMCPToken: %v", err)
+	}
+
+	callMCP := func(token, tool string, args map[string]any) (int, string) {
+		payload, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": tool, "arguments": args},
+		})
+		r := e.apiCall(http.MethodPost, "/mcp", string(payload), map[string]string{
+			"Accept":        "application/json, text/event-stream",
+			"Authorization": "Bearer " + token,
+		})
+		return r.StatusCode, readBody(r)
+	}
+
+	// Scoped token succeeds on hc-a and is denied on hc-b
+	if code, body := callMCP(scopedTok.Token, "source_list", map[string]any{"projectId": "hc-a"}); code != http.StatusOK || json.Valid([]byte(body)) && containsError(body) {
+		t.Fatalf("scoped token on hc-a failed: code=%d body=%s", code, body)
+	}
+	if _, body := callMCP(scopedTok.Token, "source_list", map[string]any{"projectId": "hc-b"}); !containsError(body) {
+		t.Fatalf("expected scoped token denial on hc-b, got body=%s", body)
+	}
+
+	// User B's owner-wide MCP token is denied on User A's hc-a
+	tokBMCP, err := e.svc.EnsureActiveMCPToken(ctx, userB.ID)
+	if err != nil {
+		t.Fatalf("EnsureActiveMCPToken userB: %v", err)
+	}
+	if _, body := callMCP(tokBMCP.Token, "source_read", map[string]any{"projectId": "hc-a", "path": "README.md"}); !containsError(body) {
+		t.Fatalf("expected User B MCP token denial on User A project, got body=%s", body)
+	}
+	_ = domain.ValidProjectID
+}
+
+func containsError(body string) bool {
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+		return false
+	}
+	if _, hasErr := parsed["error"]; hasErr {
+		return true
+	}
+	if res, ok := parsed["result"].(map[string]any); ok {
+		if isErr, _ := res["isError"].(bool); isErr {
+			return true
+		}
+	}
+	return false
 }

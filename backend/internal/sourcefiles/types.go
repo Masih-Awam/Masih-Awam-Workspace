@@ -24,6 +24,7 @@ var (
 	ErrFileTooLarge     = errors.New("file exceeds maximum size limit")
 	ErrEmptyChangeset   = errors.New("changeset has no operations")
 	ErrInvalidOp        = errors.New("invalid changeset operation")
+	ErrCorruptState     = errors.New("corrupt source revision state")
 )
 
 // RevisionConflictError reports expected vs current revision when OCC fails.

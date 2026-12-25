@@ -84,12 +84,14 @@ export interface IdeTabConflict {
   remoteRevision: number;
   remoteContent: string;
   remoteSha256?: string;
+  remoteDeleted?: boolean;
 }
 
 export interface IdeTabState {
   path: string;
   content: string;
   savedContent: string;
+  baseRevision?: number;
   binary: boolean;
   truncated: boolean;
   size: number;

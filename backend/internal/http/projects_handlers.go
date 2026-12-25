@@ -152,6 +152,7 @@ func parseProjectPayload(raw []byte, expectedID string, requireAvailable bool) (
 		Kind:          kind,
 		StackID:       stackID,
 		AuthoringMode: mode,
+		OwnerID:       str("ownerId"),
 		Data:          string(encoded),
 		CreatedAt:     now,
 		UpdatedAt:     now,
@@ -241,10 +242,20 @@ func (s *server) createProject(c *fiber.Ctx) error {
 	if ok, err := s.requireProjects(c); !ok {
 		return err
 	}
-	user, _, _ := s.requireUser(c)
+	user, ok, err := s.requireUser(c)
+	if !ok {
+		return err
+	}
 	p, err := parseProjectPayload(c.Body(), "", true)
 	if err != nil {
 		return projectError(c, err)
+	}
+	if doc, dErr := studio.ParseDocument(p.Data); dErr == nil {
+		doc["ownerId"] = user.ID
+		if encoded, mErr := json.Marshal(doc); mErr == nil {
+			p.Data = string(encoded)
+			p.OwnerID = user.ID
+		}
 	}
 	if p.AuthoringMode != domain.AuthoringModeHighCode {
 		if rejected, err := rejectHardProjectDiagnostics(c, *p); rejected {

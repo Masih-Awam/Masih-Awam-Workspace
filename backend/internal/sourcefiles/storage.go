@@ -17,15 +17,23 @@ import (
 )
 
 const (
-	sourceDirName    = "source"
-	treeDirName      = "tree"
-	revisionsDirName = ".revisions"
-	revisionFileName = ".revision.json"
-	manifestFileName = "manifest.json"
-	metaFileName     = "meta.json"
+	sourceDirName     = "source"
+	treeDirName       = "tree"
+	revisionsDirName  = ".revisions"
+	revisionFileName  = ".revision.json"
+	manifestFileName  = "manifest.json"
+	metaFileName      = "meta.json"
+	committedFileName = "committed.json"
 )
 
 type revisionMarker struct {
+	ProjectID   string    `json:"projectId"`
+	Revision    int64     `json:"revision"`
+	TreeDigest  string    `json:"treeDigest"`
+	CommittedAt time.Time `json:"committedAt"`
+}
+
+type committedManifest struct {
 	ProjectID   string    `json:"projectId"`
 	Revision    int64     `json:"revision"`
 	TreeDigest  string    `json:"treeDigest"`
@@ -137,6 +145,90 @@ func readRevisionMarker(srcRoot string) (revisionMarker, error) {
 		return m, errors.New("invalid revision marker")
 	}
 	return m, nil
+}
+
+func readCommittedManifest(revDir string) (committedManifest, error) {
+	var cm committedManifest
+	raw, err := os.ReadFile(filepath.Join(revDir, committedFileName))
+	if err != nil {
+		return cm, err
+	}
+	if err := json.Unmarshal(raw, &cm); err != nil {
+		return cm, err
+	}
+	if cm.Revision <= 0 || cm.TreeDigest == "" {
+		return cm, errors.New("invalid committed manifest")
+	}
+	return cm, nil
+}
+
+func verifyCommittedRevision(srcRoot string, rev int64, expectedDigest string) (committedManifest, bool) {
+	revDir := filepath.Join(srcRoot, revisionsDirName, revDirName(rev))
+	cm, err := readCommittedManifest(revDir)
+	if err != nil || cm.Revision != rev {
+		return committedManifest{}, false
+	}
+	if expectedDigest != "" && cm.TreeDigest != expectedDigest {
+		return committedManifest{}, false
+	}
+	entries, _, err := scanTreeEntries(filepath.Join(revDir, treeDirName))
+	if err != nil {
+		return committedManifest{}, false
+	}
+	if computeTreeDigest(entries) != cm.TreeDigest {
+		return committedManifest{}, false
+	}
+	return cm, true
+}
+
+// resolveCommittedMarker returns the authoritative committed revision marker.
+// If .revision.json is missing or damaged, it recovers the highest verified committed
+// revision in .revisions/ or fails closed with ErrCorruptState if existing state is corrupt.
+func resolveCommittedMarker(srcRoot string) (revisionMarker, bool, error) {
+	markerPath := filepath.Join(srcRoot, revisionFileName)
+	revsDir := filepath.Join(srcRoot, revisionsDirName)
+
+	if m, err := readRevisionMarker(srcRoot); err == nil {
+		if cm, ok := verifyCommittedRevision(srcRoot, m.Revision, m.TreeDigest); ok {
+			return revisionMarker{
+				ProjectID:   cm.ProjectID,
+				Revision:    cm.Revision,
+				TreeDigest:  cm.TreeDigest,
+				CommittedAt: cm.CommittedAt,
+			}, true, nil
+		}
+	}
+
+	_, markerStatErr := os.Stat(markerPath)
+	revsEntries, revsErr := os.ReadDir(revsDir)
+	if errors.Is(markerStatErr, os.ErrNotExist) && errors.Is(revsErr, os.ErrNotExist) {
+		return revisionMarker{}, false, nil
+	}
+
+	if revsErr == nil {
+		var revs []int64
+		for _, entry := range revsEntries {
+			if !entry.IsDir() {
+				continue
+			}
+			if v, ok := parseRevDirName(entry.Name()); ok {
+				revs = append(revs, v)
+			}
+		}
+		sort.Slice(revs, func(i, j int) bool { return revs[i] > revs[j] })
+		for _, v := range revs {
+			if cm, ok := verifyCommittedRevision(srcRoot, v, ""); ok {
+				return revisionMarker{
+					ProjectID:   cm.ProjectID,
+					Revision:    cm.Revision,
+					TreeDigest:  cm.TreeDigest,
+					CommittedAt: cm.CommittedAt,
+				}, true, nil
+			}
+		}
+	}
+
+	return revisionMarker{}, false, ErrCorruptState
 }
 
 func copyTree(srcDir, dstDir string) error {

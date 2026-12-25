@@ -3,42 +3,55 @@ package httpapi
 import (
 	"errors"
 	"log/slog"
+	"net/http"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/adaptor"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 )
 
 func (s *server) mcpHandler(c *fiber.Ctx) error {
-	if !s.authenticateMCP(c) {
+	scope, ok := s.authenticateMCP(c)
+	if !ok {
 		c.Set("WWW-Authenticate", `Bearer realm="mawam-mcp"`)
 		return writeProblem(c, fiber.StatusUnauthorized, "unauthenticated", "Valid Bearer token authentication is required to access the MCP endpoint.")
 	}
 	if s.mcpHTTP == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
-	return adaptor.HTTPHandler(s.mcpHTTP)(c)
+	scopeCtx := mcpserver.WithAuthScope(c.UserContext(), scope)
+	return adaptor.HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mcpHTTP.ServeHTTP(w, r.WithContext(scopeCtx))
+	}))(c)
 }
 
-func (s *server) authenticateMCP(c *fiber.Ctx) bool {
+func (s *server) authenticateMCP(c *fiber.Ctx) (mcpserver.AuthScope, bool) {
 	if auth := c.Get("Authorization"); auth != "" {
 		const prefix = "Bearer "
 		if len(auth) > len(prefix) && strings.EqualFold(auth[:len(prefix)], prefix) {
-			if _, err := s.svc.AuthenticateMCPToken(c.UserContext(), strings.TrimSpace(auth[len(prefix):])); err == nil {
-				return true
+			if tok, err := s.svc.AuthenticateMCPToken(c.UserContext(), strings.TrimSpace(auth[len(prefix):])); err == nil {
+				return mcpserver.AuthScope{
+					UserID:          tok.UserID,
+					AllowedProjects: tok.AllowedProjects,
+					Restricted:      len(tok.AllowedProjects) > 0,
+				}, true
 			} else {
 				slog.Warn("mcp.auth.failed", "reason", err.Error(), "host", c.Hostname())
-				return false
+				return mcpserver.AuthScope{}, false
 			}
 		}
 		slog.Warn("mcp.auth.failed", "reason", "malformed_authorization_header", "host", c.Hostname())
-		return false
+		return mcpserver.AuthScope{}, false
 	}
-	_, err := s.currentUser(c)
-	return err == nil
+	user, err := s.currentUser(c)
+	if err != nil {
+		return mcpserver.AuthScope{}, false
+	}
+	return mcpserver.AuthScope{UserID: user.ID}, true
 }
 
 func mcpTokenPayload(tok *oidc.ActiveMCPToken) fiber.Map {

@@ -93,6 +93,7 @@ export function ProjectIdePage() {
     closeDiffView,
     runSearch,
     handleSourceUpdated,
+    reconcileRemote,
   } = useIdeStore();
 
   const [sidebarWidth, setSidebarWidth] = useState(260);
@@ -118,9 +119,19 @@ export function ProjectIdePage() {
 
   useEffect(() => {
     if (!project) return;
+    let sawError = false;
     const unsub = subscribeProjectEvents(project.id, {
-      onConnected: () => setSseStatus("connected"),
-      onError: () => setSseStatus("error"),
+      onConnected: () => {
+        setSseStatus("connected");
+        if (sawError) {
+          sawError = false;
+          void reconcileRemote();
+        }
+      },
+      onError: () => {
+        sawError = true;
+        setSseStatus("error");
+      },
       onSourceUpdated: (payload) => {
         void handleSourceUpdated(payload.revision, payload.changedPaths);
       },
@@ -129,7 +140,7 @@ export function ProjectIdePage() {
       },
     });
     return () => unsub();
-  }, [project?.id, setSseStatus, handleSourceUpdated, navigate]);
+  }, [project?.id, setSseStatus, handleSourceUpdated, reconcileRemote, navigate]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -271,7 +282,7 @@ export function ProjectIdePage() {
             <Button
               type="button"
               size="sm"
-              disabled={!dirty || saving}
+              disabled={!dirty || saving || Boolean(activeTab?.conflict)}
               onClick={() => void saveAllDirty()}
               className="h-7 gap-1 px-2.5 text-xs"
               data-testid="ide-save-all"
@@ -468,7 +479,7 @@ export function ProjectIdePage() {
                   <span className="text-[11px]">({formatBytes(activeTab.size)})</span>
                 </div>
                 <div className="flex items-center gap-1">
-                  {mode === "highcode" && isTabDirty(activeTab) && (
+                  {mode === "highcode" && isTabDirty(activeTab) && !activeTab.conflict && (
                     <Button
                       type="button"
                       size="xs"
@@ -496,7 +507,9 @@ export function ProjectIdePage() {
                   className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs"
                 >
                   <span className="font-medium text-destructive">
-                    Conflict: remote updated to r{activeTab.conflict.remoteRevision}. Your unsaved buffer is preserved.
+                    {activeTab.conflict.remoteDeleted
+                      ? `Conflict: file deleted remotely at r${activeTab.conflict.remoteRevision}. Your unsaved buffer is preserved.`
+                      : `Conflict: remote updated to r${activeTab.conflict.remoteRevision}. Your unsaved buffer is preserved.`}
                   </span>
                   <div className="flex items-center gap-1.5">
                     <Button type="button" size="xs" variant="outline" onClick={() => openConflictDiff(activeTab.path)}>

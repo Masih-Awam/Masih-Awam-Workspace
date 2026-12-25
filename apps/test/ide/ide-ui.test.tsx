@@ -18,7 +18,7 @@ describe("ProjectIdePage and High-Code NewProjectWizard", () => {
   });
 
   it("creates a High-Code blank project without DB/toolchain steps", async () => {
-    const onCreate = vi.fn(async () => ({ kind: "created" as const }));
+    const onCreate = vi.fn(async (_input: unknown) => ({ kind: "created" as const }));
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(JSON.stringify([]), { status: 200 })),

@@ -14,8 +14,15 @@ import {
   searchSourceFilesApi,
 } from "@/adapters/ide-api";
 import {
+  fetchRemoteConflictTabState,
+  fetchTreeAndHistory,
+  INITIAL_IDE_DATA,
+  type IdeDiffViewState,
+  type IdeSidebarTab,
+  type IdeSseStatus,
+} from "./ide-store-helpers";
+import {
   isTabDirty,
-  type IdeDiffResponse,
   type IdeFileEntry,
   type IdeRevisionMeta,
   type IdeSearchMatch,
@@ -24,18 +31,7 @@ import {
 } from "@/domain/ide";
 import type { AuthoringMode } from "@/domain/project";
 
-export type IdeSidebarTab = "explorer" | "search" | "history";
-export type IdeSseStatus = "disconnected" | "connected" | "error";
-
-export interface IdeDiffViewState {
-  title: string;
-  path: string;
-  original: string;
-  modified: string;
-  fromRevision?: number;
-  toRevision?: number;
-  serverDiff?: IdeDiffResponse;
-}
+export type { IdeDiffViewState, IdeSidebarTab, IdeSseStatus };
 
 interface IdeState {
   projectId: string | null;
@@ -99,10 +95,12 @@ interface IdeState {
   // Search & SSE
   runSearch: (query: string) => Promise<void>;
   handleSourceUpdated: (revision: number, changedPaths?: string[]) => Promise<void>;
+  reconcileRemote: () => Promise<void>;
 }
 
 let activeController: AbortController | null = null;
 const fileControllers = new Map<string, AbortController>();
+let syncSeq = 0;
 
 function cancelAllRequests() {
   activeController?.abort();
@@ -113,36 +111,13 @@ function cancelAllRequests() {
   fileControllers.clear();
 }
 
-const INITIAL_DATA = {
-  projectId: null as string | null,
-  mode: "lowcode" as AuthoringMode,
-  loading: false,
-  error: null as string | null,
-  snapshots: [] as IdeSnapshotSummary[],
-  selectedGenerationId: null as string | null,
-  generatingDraft: false,
-  revision: 0,
-  treeDigest: "",
-  history: [] as IdeRevisionMeta[],
-  saving: false,
-  tree: [] as IdeFileEntry[],
-  openTabs: [] as IdeTabState[],
-  activeTabPath: null as string | null,
-  sidebarTab: "explorer" as IdeSidebarTab,
-  searchQuery: "",
-  searchResults: [] as IdeSearchMatch[],
-  searching: false,
-  diffView: null as IdeDiffViewState | null,
-  sseStatus: "disconnected" as IdeSseStatus,
-  bannerMessage: null as string | null,
-};
-
 export const useIdeStore = create<IdeState>((set, get) => ({
-  ...INITIAL_DATA,
+  ...INITIAL_IDE_DATA,
 
   disposeProject: () => {
+    syncSeq++;
     cancelAllRequests();
-    set({ ...INITIAL_DATA });
+    set({ ...INITIAL_IDE_DATA });
   },
 
   setSidebarTab: (sidebarTab) => set({ sidebarTab }),
@@ -150,12 +125,13 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   clearBanner: () => set({ bannerMessage: null }),
 
   enterProject: async (projectId, mode) => {
+    syncSeq++;
     cancelAllRequests();
     activeController = new AbortController();
     const signal = activeController.signal;
 
     set({
-      ...INITIAL_DATA,
+      ...INITIAL_IDE_DATA,
       projectId,
       mode,
       loading: true,
@@ -306,6 +282,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
               ...t,
               content: res.data.content,
               savedContent: res.data.content,
+              baseRevision: res.data.revision ?? state.revision,
               binary: res.data.binary,
               truncated: res.data.truncated,
               size: res.data.size,
@@ -348,11 +325,18 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     if (!projectId || mode !== "highcode") return false;
     const tab = openTabs.find((t) => t.path === filePath);
     if (!tab || tab.binary || tab.truncated) return false;
+    if (tab.conflict) {
+      set({
+        bannerMessage: `Resolve the conflict on ${filePath} before saving.`,
+      });
+      return false;
+    }
 
+    const expectedRev = tab.baseRevision ?? revision;
     set({ saving: true, bannerMessage: null });
     const res = await applySourceChangesetApi(
       projectId,
-      revision,
+      expectedRev,
       message?.trim() || `Update ${filePath}`,
       [{ op: "upsert", path: filePath, content: tab.content }],
     );
@@ -361,24 +345,19 @@ export const useIdeStore = create<IdeState>((set, get) => ({
 
     if (!res.ok) {
       if (res.status === 409) {
-        const latestRes = await getSourceFileApi(projectId, filePath);
-        const remoteRev = res.currentRevision ?? revision;
+        const remoteRev = res.currentRevision ?? Math.max(get().revision, expectedRev);
+        const liveTab = get().openTabs.find((t) => t.path === filePath);
+        if (!liveTab) {
+          set({ saving: false });
+          return false;
+        }
+        const conflictedTab = await fetchRemoteConflictTabState(projectId, liveTab, remoteRev);
+        if (get().projectId !== projectId) return false;
         set((state) => ({
           saving: false,
-          revision: remoteRev,
+          revision: Math.max(state.revision, remoteRev),
           bannerMessage: `Revision conflict on ${filePath}: server is at r${remoteRev}. Your unsaved edits are preserved.`,
-          openTabs: state.openTabs.map((t) =>
-            t.path === filePath
-              ? {
-                  ...t,
-                  conflict: {
-                    remoteRevision: remoteRev,
-                    remoteContent: latestRes.ok ? latestRes.data.content : t.savedContent,
-                    remoteSha256: latestRes.ok ? latestRes.data.sha256 : undefined,
-                  },
-                }
-              : t,
-          ),
+          openTabs: state.openTabs.map((t) => (t.path === filePath ? { ...t, conflict: conflictedTab.conflict } : t)),
         }));
         return false;
       }
@@ -386,19 +365,23 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       return false;
     }
 
-    const [treeRes, histRes] = await Promise.all([
-      getSourceTreeApi(projectId),
-      getSourceHistoryApi(projectId),
-    ]);
+    const synced = await fetchTreeAndHistory(projectId);
+    if (get().projectId !== projectId) return false;
     set((state) => ({
       saving: false,
-      revision: res.data.revision,
-      treeDigest: res.data.treeDigest,
-      tree: treeRes.ok ? treeRes.data.files : state.tree,
-      history: histRes.ok ? histRes.data : state.history,
+      revision: Math.max(state.revision, res.data.revision),
+      treeDigest: synced.treeDigest ?? res.data.treeDigest,
+      tree: synced.tree ?? state.tree,
+      history: synced.history ?? state.history,
       openTabs: state.openTabs.map((t) =>
         t.path === filePath
-          ? { ...t, savedContent: tab.content, conflict: null, size: new Blob([tab.content]).size }
+          ? {
+              ...t,
+              savedContent: tab.content,
+              baseRevision: res.data.revision,
+              conflict: null,
+              size: new Blob([tab.content]).size,
+            }
           : t,
       ),
     }));
@@ -411,33 +394,66 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     const dirty = openTabs.filter((t) => !t.binary && !t.truncated && isTabDirty(t));
     if (dirty.length === 0) return true;
 
+    const conflicted = dirty.find((t) => Boolean(t.conflict));
+    if (conflicted) {
+      set({
+        bannerMessage: `Resolve the conflict on ${conflicted.path} before saving.`,
+      });
+      return false;
+    }
+
+    const expectedRev = dirty.reduce(
+      (min, t) => Math.min(min, t.baseRevision ?? revision),
+      revision,
+    );
     set({ saving: true, bannerMessage: null });
     const res = await applySourceChangesetApi(
       projectId,
-      revision,
+      expectedRev,
       message?.trim() || `Save ${dirty.length} file(s)`,
       dirty.map((t) => ({ op: "upsert" as const, path: t.path, content: t.content })),
     );
     if (get().projectId !== projectId) return false;
 
     if (!res.ok) {
+      if (res.status === 409) {
+        const remoteRev = res.currentRevision ?? Math.max(get().revision, expectedRev);
+        for (const d of dirty) {
+          const conflictedTab = await fetchRemoteConflictTabState(projectId, d, remoteRev);
+          if (get().projectId !== projectId) return false;
+          set((state) => ({
+            openTabs: state.openTabs.map((t) => (t.path === d.path ? { ...t, conflict: conflictedTab.conflict } : t)),
+          }));
+        }
+        set((state) => ({
+          saving: false,
+          revision: Math.max(state.revision, remoteRev),
+          bannerMessage: `Revision conflict: server is at r${remoteRev}. Your unsaved edits are preserved.`,
+        }));
+        return false;
+      }
       set({ saving: false, bannerMessage: res.message });
       return false;
     }
 
     const dirtyMap = new Map(dirty.map((t) => [t.path, t.content]));
-    const [treeRes, histRes] = await Promise.all([
-      getSourceTreeApi(projectId),
-      getSourceHistoryApi(projectId),
-    ]);
+    const synced = await fetchTreeAndHistory(projectId);
+    if (get().projectId !== projectId) return false;
     set((state) => ({
       saving: false,
-      revision: res.data.revision,
-      treeDigest: res.data.treeDigest,
-      tree: treeRes.ok ? treeRes.data.files : state.tree,
-      history: histRes.ok ? histRes.data : state.history,
+      revision: Math.max(state.revision, res.data.revision),
+      treeDigest: synced.treeDigest ?? res.data.treeDigest,
+      tree: synced.tree ?? state.tree,
+      history: synced.history ?? state.history,
       openTabs: state.openTabs.map((t) =>
-        dirtyMap.has(t.path) ? { ...t, savedContent: dirtyMap.get(t.path)!, conflict: null } : t,
+        dirtyMap.has(t.path)
+          ? {
+              ...t,
+              savedContent: dirtyMap.get(t.path)!,
+              baseRevision: res.data.revision,
+              conflict: null,
+            }
+          : t,
       ),
     }));
     return true;
@@ -565,6 +581,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
             ...t,
             content: t.conflict.remoteContent,
             savedContent: t.conflict.remoteContent,
+            baseRevision: t.conflict.remoteRevision,
             sha256: t.conflict.remoteSha256 ?? t.sha256,
             conflict: null,
           };
@@ -572,6 +589,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
         return {
           ...t,
           savedContent: t.conflict.remoteContent,
+          baseRevision: t.conflict.remoteRevision,
           conflict: null,
         };
       }),
@@ -649,54 +667,89 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   },
 
   handleSourceUpdated: async (remoteRevision, changedPaths) => {
-    const { projectId, mode, revision, openTabs } = get();
+    const { projectId, mode, revision } = get();
     if (!projectId || mode !== "highcode" || remoteRevision <= revision) return;
 
+    const mySeq = ++syncSeq;
     const [treeRes, histRes] = await Promise.all([
       getSourceTreeApi(projectId),
       getSourceHistoryApi(projectId),
     ]);
-    if (get().projectId !== projectId) return;
+    if (get().projectId !== projectId || syncSeq !== mySeq) return;
 
     set((state) => ({
-      revision: remoteRevision,
+      revision: Math.max(state.revision, remoteRevision),
       treeDigest: treeRes.ok ? treeRes.data.treeDigest : state.treeDigest,
       tree: treeRes.ok ? treeRes.data.files : state.tree,
       history: histRes.ok ? histRes.data : state.history,
     }));
 
     const changedSet = changedPaths && changedPaths.length > 0 ? new Set(changedPaths) : null;
-    for (const tab of openTabs) {
-      if (changedSet && !changedSet.has(tab.path)) continue;
-      const fRes = await getSourceFileApi(projectId, tab.path);
-      if (get().projectId !== projectId) return;
+    const pathsToCheck = get()
+      .openTabs.filter((t) => !changedSet || changedSet.has(t.path))
+      .map((t) => t.path);
 
-      const latestContent = fRes.ok ? fRes.data.content : "";
-      if (isTabDirty(tab)) {
-        // Preserve unsaved local buffer and attach conflict metadata
+    for (const filePath of pathsToCheck) {
+      const fRes = await getSourceFileApi(projectId, filePath);
+      if (get().projectId !== projectId || syncSeq !== mySeq) return;
+
+      // Re-read live tab state AFTER await so edits typed during the fetch are never overwritten.
+      const liveTab = get().openTabs.find((t) => t.path === filePath);
+      if (!liveTab) continue;
+
+      if (!fRes.ok && fRes.status === 404) {
+        if (isTabDirty(liveTab)) {
+          set((state) => ({
+            bannerMessage: `External update (r${remoteRevision}) deleted ${filePath}. Your unsaved edits were preserved.`,
+            openTabs: state.openTabs.map((t) =>
+              t.path === filePath
+                ? {
+                    ...t,
+                    conflict: {
+                      remoteRevision,
+                      remoteContent: "",
+                      remoteDeleted: true,
+                    },
+                  }
+                : t,
+            ),
+          }));
+        } else {
+          set({
+            bannerMessage: `File ${filePath} was deleted in r${remoteRevision}.`,
+          });
+          get().closeTab(filePath);
+        }
+        continue;
+      }
+
+      if (!fRes.ok) continue;
+      const latestContent = fRes.data.content;
+      if (isTabDirty(liveTab)) {
         set((state) => ({
-          bannerMessage: `External update (r${remoteRevision}) modified ${tab.path}. Your unsaved edits were preserved.`,
+          bannerMessage: `External update (r${remoteRevision}) modified ${filePath}. Your unsaved edits were preserved.`,
           openTabs: state.openTabs.map((t) =>
-            t.path === tab.path
+            t.path === filePath
               ? {
                   ...t,
                   conflict: {
                     remoteRevision,
                     remoteContent: latestContent,
-                    remoteSha256: fRes.ok ? fRes.data.sha256 : undefined,
+                    remoteSha256: fRes.data.sha256,
                   },
                 }
               : t,
           ),
         }));
-      } else if (fRes.ok) {
+      } else {
         set((state) => ({
           openTabs: state.openTabs.map((t) =>
-            t.path === tab.path
+            t.path === filePath
               ? {
                   ...t,
-                  content: fRes.data.content,
-                  savedContent: fRes.data.content,
+                  content: latestContent,
+                  savedContent: latestContent,
+                  baseRevision: fRes.data.revision ?? remoteRevision,
                   binary: fRes.data.binary,
                   truncated: fRes.data.truncated,
                   size: fRes.data.size,
@@ -707,6 +760,16 @@ export const useIdeStore = create<IdeState>((set, get) => ({
           ),
         }));
       }
+    }
+  },
+
+  reconcileRemote: async () => {
+    const { projectId, mode } = get();
+    if (!projectId || mode !== "highcode") return;
+    const treeRes = await getSourceTreeApi(projectId);
+    if (!treeRes.ok || get().projectId !== projectId) return;
+    if (treeRes.data.revision > get().revision) {
+      await get().handleSourceUpdated(treeRes.data.revision);
     }
   },
 }));

@@ -1,0 +1,250 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
+
+const baseUrl = process.env.MAWAM_BASE_URL;
+const sessionCookie = process.env.MAWAM_SESSION_COOKIE;
+const mcpToken = process.env.MAWAM_MCP_TOKEN;
+const outDir = process.env.SCREENSHOT_DIR || "/tmp/mawam-ide-screenshots";
+const chromeBin = "/home/farismnrr/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome";
+
+if (!baseUrl || !sessionCookie || !mcpToken) {
+  console.error("Missing MAWAM_BASE_URL, MAWAM_SESSION_COOKIE, or MAWAM_MCP_TOKEN");
+  process.exit(1);
+}
+
+fs.mkdirSync(outDir, { recursive: true });
+const userDataDir = fs.mkdtempSync("/tmp/mawam-chrome-");
+
+const chrome = spawn(
+  chromeBin,
+  [
+    "--headless=new",
+    "--no-sandbox",
+    "--disable-gpu",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${userDataDir}`,
+    "--window-size=1440,900",
+    "about:blank",
+  ],
+  { stdio: ["ignore", "pipe", "pipe"] },
+);
+
+let wsUrl = "";
+await new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error("Timed out waiting for Chrome DevTools WS")), 10000);
+  const onData = (chunk) => {
+    const text = chunk.toString();
+    const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(text);
+    if (match) {
+      wsUrl = match[1];
+      clearTimeout(timer);
+      resolve();
+    }
+  };
+  chrome.stderr.on("data", onData);
+  chrome.stdout.on("data", onData);
+  chrome.on("exit", (code) => {
+    clearTimeout(timer);
+    reject(new Error(`Chrome exited early with code ${code}`));
+  });
+});
+
+const targetsRes = await fetch(wsUrl.replace("ws://", "http://").replace(/\/devtools\/browser\/.*/, "/json/list"));
+const targets = await targetsRes.json();
+const pageTarget = targets.find((t) => t.type === "page") || targets[0];
+const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+
+let msgId = 0;
+const pending = new Map();
+const consoleErrors = [];
+const pageErrors = [];
+
+ws.addEventListener("message", (ev) => {
+  const data = JSON.parse(ev.data);
+  if (data.id && pending.has(data.id)) {
+    const { resolve, reject } = pending.get(data.id);
+    pending.delete(data.id);
+    if (data.error) reject(new Error(data.error.message));
+    else resolve(data.result);
+  } else if (data.method === "Runtime.consoleAPICalled" && data.params?.type === "error") {
+    consoleErrors.push(JSON.stringify(data.params.args));
+  } else if (data.method === "Runtime.exceptionThrown") {
+    pageErrors.push(JSON.stringify(data.params.exceptionDetails));
+  }
+});
+
+await new Promise((resolve) => ws.addEventListener("open", resolve));
+
+function cdp(method, params = {}) {
+  const id = ++msgId;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+
+async function evalJS(expression) {
+  const res = await cdp("Runtime.evaluate", {
+    expression,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  if (res.exceptionDetails) {
+    throw new Error(`JS exception: ${JSON.stringify(res.exceptionDetails)}`);
+  }
+  return res.result?.value;
+}
+
+async function waitFor(fnExpr, timeoutMs = 10000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const ok = await evalJS(fnExpr);
+    if (ok) return ok;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out waiting for: ${fnExpr}`);
+}
+
+async function screenshot(name) {
+  const { data } = await cdp("Page.captureScreenshot", { format: "png" });
+  const filePath = path.join(outDir, name);
+  fs.writeFileSync(filePath, Buffer.from(data, "base64"));
+  console.log(`SCREENSHOT: ${filePath}`);
+}
+
+try {
+  await cdp("Page.enable");
+  await cdp("Runtime.enable");
+  await cdp("Network.enable");
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+
+  const u = new URL(baseUrl);
+  await cdp("Network.setCookie", {
+    name: "mawam_session",
+    value: sessionCookie,
+    domain: u.hostname,
+    path: "/",
+    httpOnly: true,
+  });
+
+  // 1. Projects page
+  await cdp("Page.navigate", { url: `${baseUrl}/projects` });
+  await waitFor(`document.body.innerText.includes("Projects") && document.body.innerText.includes("New Project")`);
+  console.log("STEP 1 PASS: Projects page loaded");
+
+  // 2. Low-Code read-only IDE + draft snapshot generation
+  await cdp("Page.navigate", { url: `${baseUrl}/projects/lc-browser-1/code` });
+  await waitFor(`document.body.innerText.includes("Low-Code (Read-Only)") && document.body.innerText.includes("Generate Draft Snapshot")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Generate Draft Snapshot")).click()`);
+  await waitFor(`document.body.innerText.includes("package.json")`);
+  await screenshot("01-lowcode-ide-readonly.png");
+  console.log("STEP 2 PASS: Low-Code draft snapshot generated and inspected read-only");
+
+  // 3. Create blank High-Code project via Wizard
+  await cdp("Page.navigate", { url: `${baseUrl}/projects` });
+  await waitFor(`document.body.innerText.includes("New Project")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("New Project")).click()`);
+  await waitFor(`document.body.innerText.includes("High-Code Workspace")`);
+  await evalJS(`Array.from(document.querySelectorAll("[role='radio']")).find(el => el.textContent.includes("High-Code Workspace")).click()`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Continue").click()`);
+  await waitFor(`document.getElementById("project-name") !== null`);
+  await evalJS(`(() => {
+    const input = document.getElementById("project-name");
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+    setter.call(input, "Browser HighCode Demo");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Create & Open")).click()`);
+  await waitFor(`document.body.innerText.includes("High-Code") && document.body.innerText.includes("README.md")`);
+  console.log("STEP 3 PASS: Created blank High-Code project via Wizard and opened Shared IDE");
+
+  const hcUrl = await evalJS(`window.location.href`);
+  const hcProjectId = hcUrl.split("/projects/")[1].split("/")[0];
+
+  // 4. Edit README.md, save (r2), reload, verify persistence
+  await waitFor(`document.querySelector("[data-testid='ide-code-editor'] .cm-content") !== null`);
+  await evalJS(`(() => {
+    const cm = document.querySelector("[data-testid='ide-code-editor'] .cm-content");
+    cm.focus();
+    document.execCommand("insertText", false, "\\nEdited in browser.");
+  })()`);
+  await waitFor(`!document.querySelector("[data-testid='ide-save-all']").disabled`);
+  await evalJS(`document.querySelector("[data-testid='ide-save-all']").click()`);
+  await waitFor(`document.querySelector("[data-testid='ide-revision-badge']")?.textContent?.includes("r2")`);
+  await cdp("Page.reload", { ignoreCache: true });
+  await waitFor(`document.body.innerText.includes("Edited in browser.")`);
+  await screenshot("02-highcode-saved-reloaded.png");
+  console.log("STEP 4 PASS: High-Code edit saved (r2) and persisted across reload");
+
+  // 5. Dirty-buffer preservation + Save blocked while conflict unresolved
+  await evalJS(`(() => {
+    const cm = document.querySelector("[data-testid='ide-code-editor'] .cm-content");
+    cm.focus();
+    document.execCommand("insertText", false, "\\nUNSAVED_LOCAL_LINE");
+  })()`);
+
+  const mcpRes = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Authorization: `Bearer ${mcpToken}`,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "source_apply_changeset",
+        arguments: {
+          projectId: hcProjectId,
+          expectedRevision: 2,
+          message: "MCP concurrent edit",
+          ops: [{ op: "upsert", path: "README.md", content: "# Concurrent MCP Update\\nFrom MCP r3\\n" }],
+        },
+      },
+    }),
+  });
+  if (!mcpRes.ok) {
+    throw new Error(`MCP call failed: ${mcpRes.status} ${await mcpRes.text()}`);
+  }
+
+  await waitFor(`document.body.innerText.includes("Conflict: remote updated to r3") && document.body.innerText.includes("UNSAVED_LOCAL_LINE")`);
+  const saveDisabledDuringConflict = await evalJS(`document.querySelector("[data-testid='ide-save-all']").disabled`);
+  if (!saveDisabledDuringConflict) {
+    throw new Error("Expected Save button to be disabled while conflict is unresolved");
+  }
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("View Diff")).click()`);
+  await waitFor(`document.querySelector("[data-testid='ide-diff-view']") !== null`);
+  await screenshot("03-highcode-conflict-diff.png");
+  console.log("STEP 5 PASS: Concurrent MCP edit preserved dirty buffer, blocked Save, and rendered Diff view");
+
+  // 6. Close diff, resolve conflict, verify History & Revert to r4
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Close Diff")).click()`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Reload Remote")).click()`);
+  await waitFor(`document.body.innerText.includes("From MCP r3")`);
+
+  await evalJS(`document.querySelector("button[aria-label='Revision History']").click()`);
+  await waitFor(`document.body.innerText.includes("MCP concurrent edit")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Revert")).click()`);
+  await waitFor(`document.body.innerText.includes("Confirm Revert")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Confirm Revert")).click()`);
+  await waitFor(`document.querySelector("[data-testid='ide-revision-badge']")?.textContent?.includes("r4")`);
+  await screenshot("04-highcode-reverted.png");
+  console.log("STEP 6 PASS: History and Revert to r4 verified");
+
+  if (consoleErrors.length > 0 || pageErrors.length > 0) {
+    throw new Error(`Browser errors detected: console=${JSON.stringify(consoleErrors)} page=${JSON.stringify(pageErrors)}`);
+  }
+} finally {
+  ws.close();
+  chrome.kill("SIGKILL");
+  fs.rmSync(userDataDir, { recursive: true, force: true });
+}

@@ -41,6 +41,7 @@ func (r *Repo) SaveProject(ctx context.Context, p *domain.Project) error {
 		"kind":           p.Kind,
 		"stack_id":       p.StackID,
 		"authoring_mode": domain.NormalizeAuthoringMode(p.AuthoringMode),
+		"owner_id":       p.OwnerID,
 		"data":           p.Data,
 		"updated_at":     p.UpdatedAt,
 	})

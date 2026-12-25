@@ -706,6 +706,7 @@ func mergeProjectDocument(modelYAML, layoutJSON []byte) (*domain.Project, error)
 		Kind:          str("kind"),
 		StackID:       str("stackId"),
 		AuthoringMode: domain.NormalizeAuthoringMode(str("authoringMode")),
+		OwnerID:       str("ownerId"),
 		Data:          string(encoded),
 		UpdatedAt:     updatedAt,
 	}, nil

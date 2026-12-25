@@ -14,8 +14,12 @@ import (
 )
 
 func (s *server) projectEvents(c *fiber.Ctx) error {
-	if ok, err := s.requireProjects(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
+	}
+	if s.opt.Projects == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
@@ -24,6 +28,9 @@ func (s *server) projectEvents(c *fiber.Ctx) error {
 	p, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
 	if err != nil {
 		return projectError(c, err)
+	}
+	if p.OwnerID != "" && p.OwnerID != user.ID {
+		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
 	}
 
 	var version int64 = 1

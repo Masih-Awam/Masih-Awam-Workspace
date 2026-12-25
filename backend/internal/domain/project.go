@@ -35,6 +35,7 @@ type Project struct {
 	Kind          string `gorm:"size:32;not null"`
 	StackID       string `gorm:"size:64;not null"`
 	AuthoringMode string `gorm:"size:16;default:lowcode"`
+	OwnerID       string `gorm:"size:128;index"`
 	Data          string `gorm:"type:text;not null"`
 	CreatedAt     time.Time
 	UpdatedAt     time.Time

@@ -31,6 +31,9 @@ func (s *server) loadAuthorizedProject(c *fiber.Ctx) (*domain.Project, *domain.U
 	if err != nil {
 		return nil, nil, false, projectError(c, err)
 	}
+	if p.OwnerID != "" && p.OwnerID != user.ID {
+		return nil, nil, false, writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
+	}
 	return p, user, true, nil
 }
 

@@ -50,6 +50,9 @@ func loadHighCodeProject(ctx context.Context, deps Dependencies, projectID strin
 	if err != nil {
 		return nil, actionableErr(err)
 	}
+	if err := AuthorizeProject(ctx, p); err != nil {
+		return nil, err
+	}
 	if domain.NormalizeAuthoringMode(p.AuthoringMode) != domain.AuthoringModeHighCode {
 		return nil, errors.New("lowcode_read_only: canonical source operations are only allowed on High-Code projects; Low-Code projects are model-driven")
 	}
