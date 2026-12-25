@@ -8,6 +8,7 @@ import {
   migrateIdeSqlApi,
   renderIdeMediaApi,
   requestIdePreviewApi,
+  verifyIdeOpenApiApi,
 } from "@/adapters/ide-workloads-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,6 +24,7 @@ export function IdeApiTab({ projectId }: { projectId: string }) {
   const [info, setInfo] = useState<IdeOpenAPIInspection | null>(null);
   const [path, setPath] = useState("/health");
   const [respText, setRespText] = useState("");
+  const [contractResults, setContractResults] = useState<Array<{ path: string; method: string; statusCode: number; passed: boolean; detail?: string }>>([]);
   const [errMsg, setErrMsg] = useState("");
 
   useEffect(() => {
@@ -53,16 +55,41 @@ export function IdeApiTab({ projectId }: { projectId: string }) {
           </p>
         </div>
         {info && (
-          <a
-            href={info.docsUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs hover:bg-accent"
-          >
-            Open Scalar /docs <ExternalLink className="size-3" />
-          </a>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              onClick={() =>
+                void verifyIdeOpenApiApi(projectId).then((r) => {
+                  if (r.ok) setContractResults(r.data.results);
+                  else setErrMsg(r.message);
+                })
+              }
+            >
+              Verify OpenAPI Contract
+            </Button>
+            <a
+              href={info.docsUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs hover:bg-accent"
+            >
+              Open Scalar /docs <ExternalLink className="size-3" />
+            </a>
+          </div>
         )}
       </div>
+      {contractResults.length > 0 && (
+        <div className="space-y-1 rounded border border-border bg-muted/20 p-2">
+          {contractResults.map((r) => (
+            <div key={`${r.method}-${r.path}`} className="flex items-center justify-between font-mono text-[11px]">
+              <span>{r.method} {r.path}</span>
+              <Badge variant={r.passed ? "secondary" : "destructive"}>{r.passed ? "PASS" : "FAIL"} · {r.detail}</Badge>
+            </div>
+          ))}
+        </div>
+      )}
       {info && (
         <div className="space-y-1">
           {info.operations.map((op) => (
@@ -125,7 +152,8 @@ export function IdeSqlTab({ projectId }: { projectId: string }) {
       {migrateMsg && <p className="text-destructive">{migrateMsg}</p>}
 
       <div>
-        <h3 className="mb-1.5 font-semibold">Derived Tables &amp; ERD ({data?.tables.length ?? 0})</h3>
+        <h3 className="mb-1 font-semibold">Static Schema Hints &amp; ERD ({data?.tables.length ?? 0})</h3>
+        {data?.sourceHintNote && <p className="mb-1.5 text-[11px] text-muted-foreground">{data.sourceHintNote}</p>}
         <div className="grid gap-2 md:grid-cols-2">
           {data?.tables.map((t) => (
             <div key={t.name} className="rounded border border-border p-2.5">

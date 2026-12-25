@@ -18,12 +18,18 @@ func previewBrokerError(c *fiber.Ctx, err error) error {
 		return writeProblem(c, fiber.StatusNotFound, "preview_not_running", err.Error())
 	case errors.Is(err, execbroker.ErrPreviewBlocked):
 		return writeProblem(c, fiber.StatusForbidden, "preview_blocked", err.Error())
+	case errors.Is(err, execbroker.ErrPreviewRedirectBlocked):
+		return writeProblem(c, fiber.StatusBadGateway, "preview_redirect_blocked", err.Error())
 	case errors.Is(err, execbroker.ErrAnnotationNotFound):
 		return writeProblem(c, fiber.StatusNotFound, "annotation_not_found", err.Error())
 	case errors.Is(err, execbroker.ErrNoOpenAPISpec):
 		return writeProblem(c, fiber.StatusNotFound, "openapi_not_applicable", err.Error())
+	case errors.Is(err, execbroker.ErrInvalidOpenAPISpec), errors.Is(err, execbroker.ErrInvalidWorkloadDescriptor):
+		return writeProblem(c, fiber.StatusUnprocessableEntity, "invalid_workload_spec", err.Error())
 	case errors.Is(err, execbroker.ErrMediaNotFound):
 		return writeProblem(c, fiber.StatusNotFound, "media_not_found", err.Error())
+	case errors.Is(err, execbroker.ErrMediaEngineBlocked):
+		return writeProblem(c, fiber.StatusForbidden, "media_engine_blocked", err.Error())
 	default:
 		return execBrokerError(c, err)
 	}
@@ -36,6 +42,9 @@ func (s *server) getIDEWorkload(c *fiber.Ctx) error {
 	}
 	desc, err := execbroker.DescribeWorkload(c.UserContext(), s.sourceFiles, p.ID)
 	if err != nil {
+		if errors.Is(err, execbroker.ErrInvalidWorkloadDescriptor) {
+			return previewBrokerError(c, err)
+		}
 		return sourceFilesError(c, err)
 	}
 	return c.JSON(desc)
@@ -63,14 +72,14 @@ func (s *server) startIDEPreview(c *fiber.Ctx) error {
 }
 
 func (s *server) stopIDEPreview(c *fiber.Ctx) error {
-	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
 	if !ok {
 		return err
 	}
 	if s.previewMgr == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "preview_unavailable", "Preview manager is not configured.")
 	}
-	if err := s.previewMgr.Stop(p.ID); err != nil {
+	if err := s.previewMgr.Stop(p.ID, user.ID, "session:"+user.ID, true); err != nil {
 		return previewBrokerError(c, err)
 	}
 	return c.JSON(fiber.Map{"projectId": p.ID, "stopped": true})
@@ -130,6 +139,9 @@ func (s *server) proxyIDEPreview(c *fiber.Ctx) error {
 		c.Set("Content-Type", resp.ContentType)
 	}
 	c.Set("Content-Security-Policy", execbroker.PreviewCSPHeader)
+	c.Set("Cross-Origin-Opener-Policy", "same-origin")
+	c.Set("Cross-Origin-Resource-Policy", "same-origin")
+	c.Set("Referrer-Policy", "no-referrer")
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Set("Cache-Control", "no-store")
 	return c.Status(resp.StatusCode).Send(resp.Body)
@@ -201,6 +213,26 @@ func (s *server) createIDEAnnotation(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid annotation payload.")
 	}
 	req.ProjectID = p.ID
+	// Bind revision and digest server-side from the running preview (if active) or canonical source tree.
+	var boundRev int64
+	var boundDigest string
+	if s.previewMgr != nil {
+		if st, sErr := s.previewMgr.Status(c.UserContext(), p.ID); sErr == nil && st.Running && st.Revision > 0 {
+			boundRev = st.Revision
+			boundDigest = st.TreeDigest
+		}
+	}
+	if boundRev <= 0 {
+		tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID)
+		if tErr != nil {
+			return sourceFilesError(c, tErr)
+		}
+		boundRev = tree.Revision
+		boundDigest = tree.TreeDigest
+	}
+	req.Revision = boundRev
+	req.TreeDigest = boundDigest
+
 	item, err := s.annotations.Create(c.UserContext(), user.ID, req)
 	if err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", err.Error())
@@ -222,6 +254,9 @@ func (s *server) updateIDEAnnotation(c *fiber.Ctx) error {
 	}
 	item, err := s.annotations.Update(c.UserContext(), p.ID, c.Params("annotationId"), user.ID, req)
 	if err != nil {
+		if strings.Contains(err.Error(), "resolutionNote") || strings.Contains(err.Error(), "resolvedRevision") {
+			return writeProblem(c, fiber.StatusBadRequest, "bad_request", err.Error())
+		}
 		return previewBrokerError(c, err)
 	}
 	return c.JSON(item)
@@ -257,12 +292,26 @@ func (s *server) getIDEOpenAPIDocs(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	info, _, err := execbroker.InspectOpenAPI(c.UserContext(), s.sourceFiles, p.ID)
+	info, raw, err := execbroker.InspectOpenAPI(c.UserContext(), s.sourceFiles, p.ID)
 	if err != nil {
 		return previewBrokerError(c, err)
 	}
 	c.Set("Content-Type", "text/html; charset=utf-8")
-	return c.SendString(execbroker.RenderProjectScalarHTML(p.ID, info.Title))
+	c.Set("Content-Security-Policy", execbroker.ScalarDocsCSPHeader)
+	c.Set("X-Content-Type-Options", "nosniff")
+	return c.SendString(execbroker.RenderProjectScalarHTML(info.Title, raw))
+}
+
+func (s *server) verifyIDEOpenAPI(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	results, err := execbroker.RunOpenAPIContractCheck(c.UserContext(), s.sourceFiles, s.previewMgr, p.ID)
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	return c.JSON(fiber.Map{"projectId": p.ID, "results": results})
 }
 
 func (s *server) inspectIDESQL(c *fiber.Ctx) error {
@@ -273,6 +322,25 @@ func (s *server) inspectIDESQL(c *fiber.Ctx) error {
 	res, err := execbroker.InspectSQLWorkspace(c.UserContext(), s.sourceFiles, p.ID)
 	if err != nil {
 		return sourceFilesError(c, err)
+	}
+	return c.JSON(res)
+}
+
+func (s *server) queryIDESQL(c *fiber.Ctx) error {
+	_, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	var body struct {
+		Database string `json:"database"`
+		SQL      string `json:"sql"`
+	}
+	if err := json.Unmarshal(c.Body(), &body); err != nil {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid SQL inspection query.")
+	}
+	res := execbroker.InspectSQLiteReadOnly(c.UserContext(), s.opt.ProjectsDir, body.Database, body.SQL)
+	if !res.OK {
+		return writeProblem(c, fiber.StatusBadRequest, "sql_query_rejected", res.Message)
 	}
 	return c.JSON(res)
 }
@@ -326,7 +394,7 @@ func (s *server) renderIDEMedia(c *fiber.Ctx) error {
 }
 
 func (s *server) cancelIDEMedia(c *fiber.Ctx) error {
-	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
 	if !ok {
 		return err
 	}
@@ -337,7 +405,10 @@ func (s *server) cancelIDEMedia(c *fiber.Ctx) error {
 		RenderID string `json:"renderId"`
 	}
 	_ = json.Unmarshal(c.Body(), &body)
-	canceled := s.mediaMgr.Cancel(p.ID, body.RenderID)
+	canceled, cErr := s.mediaMgr.Cancel(p.ID, body.RenderID, user.ID, "session:"+user.ID, true)
+	if cErr != nil {
+		return previewBrokerError(c, cErr)
+	}
 	return c.JSON(fiber.Map{"projectId": p.ID, "renderId": body.RenderID, "canceled": canceled})
 }
 

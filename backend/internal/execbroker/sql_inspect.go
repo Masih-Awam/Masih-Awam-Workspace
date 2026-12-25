@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/connector/sqlite"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
 
@@ -44,13 +46,15 @@ type SQLMigrationFile struct {
 
 // SQLWorkspaceInspection holds derived schema, ERD edges, migration plan metadata, and mutation policy status.
 type SQLWorkspaceInspection struct {
-	ProjectID        string             `json:"projectId"`
-	Revision         int64              `json:"revision"`
-	Tables           []SQLTableMeta     `json:"tables"`
-	Edges            []SQLErdEdge       `json:"edges"`
-	Migrations       []SQLMigrationFile `json:"migrations"`
-	MutationStatus   string             `json:"mutationStatus"`
-	MutationPolicy   string             `json:"mutationPolicy"`
+	ProjectID      string             `json:"projectId"`
+	Revision       int64              `json:"revision"`
+	TreeDigest     string             `json:"treeDigest"`
+	SourceHintNote string             `json:"sourceHintNote"`
+	Tables         []SQLTableMeta     `json:"tables"`
+	Edges          []SQLErdEdge       `json:"edges"`
+	Migrations     []SQLMigrationFile `json:"migrations"`
+	MutationStatus string             `json:"mutationStatus"`
+	MutationPolicy string             `json:"mutationPolicy"`
 }
 
 var (
@@ -58,7 +62,7 @@ var (
 	referencesRe  = regexp.MustCompile(`(?is)\bREFERENCES\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\)`)
 )
 
-// InspectSQLWorkspace parses committed .sql files into derived schema/ERD metadata and migration plans (read-only).
+// InspectSQLWorkspace parses committed .sql files at the same revision into static schema/ERD hints and migration plan metadata.
 func InspectSQLWorkspace(ctx context.Context, src *sourcefiles.Service, projectID string) (SQLWorkspaceInspection, error) {
 	tree, err := src.Tree(ctx, projectID)
 	if err != nil {
@@ -75,6 +79,8 @@ func InspectSQLWorkspace(ctx context.Context, src *sourcefiles.Service, projectI
 	out := SQLWorkspaceInspection{
 		ProjectID:      projectID,
 		Revision:       tree.Revision,
+		TreeDigest:     tree.TreeDigest,
+		SourceHintNote: "Static .sql heuristic hint only (not engine-authoritative); use connector-native read-only inspection for live database schemas.",
 		Tables:         []SQLTableMeta{},
 		Edges:          []SQLErdEdge{},
 		Migrations:     []SQLMigrationFile{},
@@ -82,7 +88,7 @@ func InspectSQLWorkspace(ctx context.Context, src *sourcefiles.Service, projectI
 		MutationPolicy: "Raw SQL migration execution is BLOCKED by AGENTS.md §6 pending explicit owner SQL-execution authorization.",
 	}
 	for _, p := range sqlPaths {
-		f, rErr := src.ReadFile(ctx, projectID, p, 0)
+		f, rErr := src.ReadFile(ctx, projectID, p, tree.Revision)
 		if rErr != nil {
 			continue
 		}
@@ -141,6 +147,17 @@ func InspectSQLWorkspace(ctx context.Context, src *sourcefiles.Service, projectI
 		}
 	}
 	return out, nil
+}
+
+// InspectSQLiteReadOnly executes a read-only SQLite query using the existing sqlite connector.
+func InspectSQLiteReadOnly(ctx context.Context, dbDir, dbFile, sqlQuery string) projectdb.DataResult {
+	conn := sqlite.New(projectdb.Config{Dir: dbDir})
+	return conn.Data(ctx, projectdb.DataRequest{
+		Action:     "query",
+		Connection: projectdb.Request{Engine: "sqlite", Database: dbFile},
+		SQL:        sqlQuery,
+		ReadOnly:   true,
+	})
 }
 
 // BlockRawSQLMigration enforces AGENTS.md §6 by denying raw SQL migration execution.

@@ -23,15 +23,19 @@ import (
 
 const (
 	previewIdleTimeout       = 10 * time.Minute
+	maxActivePreviewsGlobal  = 2
 	maxPreviewLogBytes       = 128 * 1024
 	maxPreviewProxyBodyBytes = 2 * 1024 * 1024
-	PreviewCSPHeader         = "default-src 'self' 'unsafe-inline' data: blob:; connect-src 'self'; frame-ancestors 'self'; object-src 'none'"
+	PreviewCSPHeader         = "sandbox allow-scripts allow-forms; default-src 'self' 'unsafe-inline' data: blob:; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
 )
 
 var (
-	ErrPreviewNotRunning = errors.New("preview server is not running for this project")
-	ErrPreviewBlocked    = errors.New("preview is not supported or blocked for this project")
+	ErrPreviewNotRunning      = errors.New("preview server is not running for this project")
+	ErrPreviewBlocked         = errors.New("preview is not supported or blocked for this project")
+	ErrPreviewRedirectBlocked = errors.New("preview HTTP redirects are blocked by strict isolation policy")
 )
+
+const agentationBridgeScript = `<script>(function(){var active=false;window.addEventListener("message",function(e){if(e.data&&e.data.type==="mawam:agentation-toggle"){active=!!e.data.active;document.documentElement.style.outline=active?"2px dashed #38bdf8":"";}});document.addEventListener("click",function(e){if(!active)return;e.preventDefault();e.stopPropagation();var el=e.target;var sel=el.id?"#"+el.id:(el.tagName?el.tagName.toLowerCase():"body");if(!el.id&&el.className&&typeof el.className==="string"){var cls=el.className.trim().split(/\s+/).filter(Boolean).slice(0,2);if(cls.length)sel+="."+cls.join(".");}window.parent.postMessage({type:"mawam:agentation-pick",selector:sel.slice(0,256),tagName:(el.tagName||"").toLowerCase(),elementText:(el.innerText||"").trim().slice(0,256),route:window.location.pathname||"/"},"*");},true);})();</script>`
 
 // PreviewStatus captures the live/stale state of a project's sandboxed preview server.
 type PreviewStatus struct {
@@ -139,7 +143,7 @@ func (e *previewEntry) close() {
 		_ = os.RemoveAll(e.sockDir)
 	}
 	if e.workDir != "" {
-		_ = os.RemoveAll(e.workDir)
+		_ = os.RemoveAll(filepath.Dir(e.workDir))
 	}
 }
 
@@ -153,6 +157,7 @@ type PreviewManager struct {
 
 	mu       sync.Mutex
 	entries  map[string]*previewEntry
+	starting map[string]bool
 	stopping bool
 	stopCh   chan struct{}
 }
@@ -168,6 +173,7 @@ func NewPreviewManager(src *sourcefiles.Service, workRoot string, caches *CacheC
 		caches:           caches,
 		activeQuotaBytes: defaultActiveQuotaBytes,
 		entries:          make(map[string]*previewEntry),
+		starting:         make(map[string]bool),
 		stopCh:           make(chan struct{}),
 	}
 	go m.reapIdleLoop()
@@ -209,37 +215,51 @@ func (m *PreviewManager) reapIdleLoop() {
 	}
 }
 
-// Start stops any existing preview for projectID and launches a fresh isolated preview bound to the committed tree.
+// Start validates authorization & immutable checked-out workload config, then starts an isolated preview.
 func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, grantID string, isOwner bool) (PreviewStatus, error) {
 	if m.src == nil {
 		return PreviewStatus{}, errors.New("canonical source service is not configured")
 	}
-	desc, err := DescribeWorkload(ctx, m.src, projectID)
-	if err != nil {
-		return PreviewStatus{}, err
+	m.mu.Lock()
+	if m.stopping {
+		m.mu.Unlock()
+		return PreviewStatus{}, errors.New("preview manager is shutting down")
 	}
-	if !desc.Preview.Supported {
-		reason := desc.Preview.Reason
-		if reason == "" {
-			reason = "workload profile has no HTTP/web preview server"
+	if m.starting[projectID] {
+		m.mu.Unlock()
+		return PreviewStatus{}, ErrConcurrencyLimit
+	}
+	activeOther := 0
+	for pid, e := range m.entries {
+		if pid != projectID {
+			e.mu.Lock()
+			if !e.closed {
+				activeOther++
+			}
+			e.mu.Unlock()
 		}
-		return PreviewStatus{}, fmt.Errorf("%w: %s", ErrPreviewBlocked, reason)
 	}
+	if activeOther+len(m.starting) >= maxActivePreviewsGlobal {
+		m.mu.Unlock()
+		return PreviewStatus{}, ErrConcurrencyLimit
+	}
+	m.starting[projectID] = true
+	gs := m.grants
+	m.mu.Unlock()
+
+	defer func() {
+		m.mu.Lock()
+		delete(m.starting, projectID)
+		m.mu.Unlock()
+	}()
 
 	caps := DiscoverCapabilities()
 	if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
 		return PreviewStatus{}, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
 	}
-	probe, err := VerifyTrustedAdmission(caps, desc.Preview.Tool, false)
-	if err != nil {
-		return PreviewStatus{}, err
-	}
 	if err := m.caches.CheckQuota(projectID); err != nil {
 		return PreviewStatus{}, err
 	}
-
-	// Stop previous preview cleanly before starting replacement.
-	_ = m.Stop(projectID)
 
 	cacheRelease := m.caches.Acquire(projectID)
 	runID := uuid.NewString()[:12]
@@ -264,22 +284,23 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 		failClean()
 		return PreviewStatus{}, err
 	}
-	if desc.Preview.Tool == "cargo" {
-		if rawToml, tErr := os.ReadFile(filepath.Join(workDir, "Cargo.toml")); tErr == nil {
-			if reason := validateCargoTomlSemantic(string(rawToml)); reason != "" {
-				failClean()
-				return PreviewStatus{}, fmt.Errorf("%w: %s", ErrPolicyDenied, reason)
-			}
-		}
-	}
-
-	m.mu.Lock()
-	gs := m.grants
-	shuttingDown := m.stopping
-	m.mu.Unlock()
-	if shuttingDown {
+	desc, err := DescribeWorkloadFromDir(workDir, projectID, rev, digest)
+	if err != nil {
 		failClean()
-		return PreviewStatus{}, errors.New("preview manager is shutting down")
+		return PreviewStatus{}, err
+	}
+	if !desc.Preview.Supported {
+		failClean()
+		reason := desc.Preview.Reason
+		if reason == "" {
+			reason = "workload profile has no HTTP/web preview server"
+		}
+		return PreviewStatus{}, fmt.Errorf("%w: %s", ErrPreviewBlocked, reason)
+	}
+	probe, err := VerifyTrustedAdmission(caps, desc.Preview.Tool, false)
+	if err != nil {
+		failClean()
+		return PreviewStatus{}, err
 	}
 
 	var lease *AdmissionLease
@@ -305,6 +326,15 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 			return PreviewStatus{}, err
 		}
 		gid = lease.Grant.ID
+	}
+
+	// Only stop an existing preview AFTER authorization and admission succeed.
+	m.mu.Lock()
+	prev := m.entries[projectID]
+	delete(m.entries, projectID)
+	m.mu.Unlock()
+	if prev != nil {
+		prev.close()
 	}
 
 	cacheDir := filepath.Join(m.workRoot, "caches", projectID)
@@ -384,7 +414,7 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 	if lease != nil {
 		if d := time.Until(lease.Deadline); d > 0 {
 			entry.expiryTimer = time.AfterFunc(d, func() {
-				_ = m.Stop(projectID)
+				entry.close()
 			})
 		}
 	}
@@ -399,19 +429,15 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 		if waitErr != nil && entry.exitErr == "" {
 			entry.exitErr = waitErr.Error()
 		}
-		entry.closed = true
 		entry.mu.Unlock()
-		if entry.leaseRelease != nil {
-			entry.leaseRelease()
-		}
+		entry.close()
 	}()
 
-	// Wait briefly for Unix socket readiness (up to 6s).
+	// Wait for actual HTTP readiness (HTTP status < 500) over the Unix socket.
 	readyDeadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(readyDeadline) {
 		if _, statErr := os.Stat(entry.sockPath); statErr == nil {
-			if conn, dErr := net.DialTimeout("unix", entry.sockPath, 200*time.Millisecond); dErr == nil {
-				_ = conn.Close()
+			if resp, pErr := m.proxyDirect(ctx, entry.sockPath, http.MethodGet, "/health", "", nil, ""); pErr == nil && resp.StatusCode < 500 {
 				return m.Status(ctx, projectID)
 			}
 		}
@@ -420,12 +446,22 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 		errMsg := entry.exitErr
 		entry.mu.Unlock()
 		if closed {
-			_ = m.Stop(projectID)
-			return PreviewStatus{}, fmt.Errorf("preview process exited before socket ready: %s", errMsg)
+			m.removeEntryIfSame(projectID, entry)
+			return PreviewStatus{}, fmt.Errorf("preview process exited before HTTP ready: %s", errMsg)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return m.Status(ctx, projectID)
+	m.removeEntryIfSame(projectID, entry)
+	entry.close()
+	return PreviewStatus{}, errors.New("preview server timed out waiting for HTTP readiness")
+}
+
+func (m *PreviewManager) removeEntryIfSame(projectID string, entry *previewEntry) {
+	m.mu.Lock()
+	if m.entries[projectID] == entry {
+		delete(m.entries, projectID)
+	}
+	m.mu.Unlock()
 }
 
 // Status reports current preview state and whether committed source has moved past the running revision.
@@ -482,7 +518,7 @@ func (m *PreviewManager) Logs(projectID string, offset int) (string, int, bool, 
 	return string(e.logBuf[offset:]), len(e.logBuf), e.truncated, nil
 }
 
-// ProxyHTTP forwards a single bounded HTTP request over the isolated Unix socket without Studio cookies or headers.
+// ProxyHTTP forwards a single bounded HTTP request over the isolated Unix socket, blocking redirects and injecting the dev picker on HTML.
 func (m *PreviewManager) ProxyHTTP(ctx context.Context, projectID, method, relPath, rawQuery string, body []byte, contentType string) (PreviewProxyResponse, error) {
 	m.mu.Lock()
 	e := m.entries[projectID]
@@ -497,7 +533,22 @@ func (m *PreviewManager) ProxyHTTP(ctx context.Context, projectID, method, relPa
 	if closed {
 		return PreviewProxyResponse{}, ErrPreviewNotRunning
 	}
+	resp, err := m.proxyDirect(ctx, e.sockPath, method, relPath, rawQuery, body, contentType)
+	if err != nil {
+		return PreviewProxyResponse{}, err
+	}
+	if strings.Contains(strings.ToLower(resp.ContentType), "text/html") && bytes.Contains(bytes.ToLower(resp.Body), []byte("</body>")) {
+		idx := bytes.LastIndex(bytes.ToLower(resp.Body), []byte("</body>"))
+		var out bytes.Buffer
+		out.Write(resp.Body[:idx])
+		out.WriteString(agentationBridgeScript)
+		out.Write(resp.Body[idx:])
+		resp.Body = out.Bytes()
+	}
+	return resp, nil
+}
 
+func (m *PreviewManager) proxyDirect(ctx context.Context, sockPath, method, relPath, rawQuery string, body []byte, contentType string) (PreviewProxyResponse, error) {
 	if !strings.HasPrefix(relPath, "/") {
 		relPath = "/" + relPath
 	}
@@ -522,9 +573,12 @@ func (m *PreviewManager) ProxyHTTP(ctx context.Context, projectID, method, relPa
 		req.Header.Set("Content-Type", contentType)
 	}
 	client := &http.Client{
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 		Transport: &http.Transport{
 			DialContext: func(dCtx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(dCtx, "unix", e.sockPath)
+				return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(dCtx, "unix", sockPath)
 			},
 		},
 	}
@@ -533,6 +587,9 @@ func (m *PreviewManager) ProxyHTTP(ctx context.Context, projectID, method, relPa
 		return PreviewProxyResponse{}, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return PreviewProxyResponse{}, ErrPreviewRedirectBlocked
+	}
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxPreviewProxyBodyBytes))
 	if err != nil {
 		return PreviewProxyResponse{}, err
@@ -544,15 +601,21 @@ func (m *PreviewManager) ProxyHTTP(ctx context.Context, projectID, method, relPa
 	}, nil
 }
 
-// Stop stops and cleans up the preview server for projectID.
-func (m *PreviewManager) Stop(projectID string) error {
+// Stop authorizes the caller and stops the preview server for projectID.
+func (m *PreviewManager) Stop(projectID, callerActorID, callerCredID string, isOwner bool) error {
 	m.mu.Lock()
 	e := m.entries[projectID]
+	if e == nil {
+		m.mu.Unlock()
+		return nil
+	}
+	if !isOwner && (e.actorID != callerActorID || e.credentialID != callerCredID) {
+		m.mu.Unlock()
+		return fmt.Errorf("%w: cross-credential preview stop denied", ErrPolicyDenied)
+	}
 	delete(m.entries, projectID)
 	m.mu.Unlock()
-	if e != nil {
-		e.close()
-	}
+	e.close()
 	return nil
 }
 

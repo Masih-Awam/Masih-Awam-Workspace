@@ -92,11 +92,17 @@ func TestWorkloadDescriptorsAndCuratedStarters(t *testing.T) {
 		preview  bool
 	}{
 		{"blank", "blank", []string{"code"}, false},
-		{"go_fiber", "api", []string{"code", "preview", "api"}, true},
+		{"go_stdlib_api", "api", []string{"code", "preview", "api"}, true},
+		{"node_stdlib_api", "api", []string{"code", "preview", "api"}, true},
+		{"web_static_preview", "web", []string{"code", "preview"}, true},
+		{"fullstack_offline", "fullstack", []string{"code", "preview", "api"}, true},
+		{"go_fiber", "api", []string{"code", "api"}, false},
 		{"rust_axum", "api", []string{"code", "api"}, false},
-		{"node_express", "api", []string{"code", "preview", "api"}, true},
-		{"react_vite", "web", []string{"code", "preview"}, true},
-		{"fullstack_react_api", "fullstack", []string{"code", "preview", "api"}, true},
+		{"node_express", "api", []string{"code", "api"}, false},
+		{"node_nestjs", "api", []string{"code", "api"}, false},
+		{"react_vite", "web", []string{"code"}, false},
+		{"nextjs", "web", []string{"code"}, false},
+		{"fullstack_react_api", "fullstack", []string{"code", "api"}, false},
 		{"cli", "cli", []string{"code"}, false},
 		{"library", "library", []string{"code"}, false},
 		{"worker", "worker", []string{"code"}, false},
@@ -119,6 +125,12 @@ func TestWorkloadDescriptorsAndCuratedStarters(t *testing.T) {
 			t.Fatalf("tpl %s: got tabs=%v, want %v", tc.tpl, desc.ApplicableTabs, tc.wantTabs)
 		}
 	}
+	// Invalid schemaVersion / non-allowlisted launch args rejected
+	badDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(badDir, "mawam.workspace.json"), []byte(`{"schemaVersion":99,"preview":{"tool":"sh","args":["-c","id"]}}`), 0o600)
+	if _, err := DescribeWorkloadFromDir(badDir, "bad", 1, "d"); !errors.Is(err, ErrInvalidWorkloadDescriptor) {
+		t.Fatalf("expected ErrInvalidWorkloadDescriptor, got %v", err)
+	}
 }
 
 func TestIsolatedPreviewStartProxyStaleRevoke(t *testing.T) {
@@ -136,7 +148,7 @@ func TestIsolatedPreviewStartProxyStaleRevoke(t *testing.T) {
 	ctx := context.Background()
 	workRoot := t.TempDir()
 	src := sourcefiles.NewService(t.TempDir(), nil)
-	if _, err := src.InitWithTemplate(ctx, "proj-prev", "PreviewApp", "react_vite", "u"); err != nil {
+	if _, err := src.InitWithTemplate(ctx, "proj-prev", "PreviewApp", "web_static_preview", "u"); err != nil {
 		t.Fatal(err)
 	}
 	gs := NewGrantStore(workRoot, nil)
@@ -175,6 +187,11 @@ func TestIsolatedPreviewStartProxyStaleRevoke(t *testing.T) {
 		t.Fatalf("ProxyHTTP /health failed: err=%v resp=%+v", err, resp)
 	}
 
+	// Cross-credential unauthorized Stop is denied
+	if err := pm.Stop("proj-prev", "u", "mcp:tok-OTHER", false); !errors.Is(err, ErrPolicyDenied) {
+		t.Fatalf("expected ErrPolicyDenied for cross-credential Stop, got %v", err)
+	}
+
 	// Commit r2 -> preview reports stale
 	if _, err := src.ApplyChangeset(ctx, "proj-prev", sourcefiles.ChangesetRequest{
 		ExpectedRevision: 1,
@@ -203,18 +220,25 @@ func TestAnnotationsOpenAPISQLAndMediaRender(t *testing.T) {
 	workRoot := t.TempDir()
 	src := sourcefiles.NewService(t.TempDir(), nil)
 
-	// 1. Agentation annotations
+	// 1. Agentation annotations: resolution requires non-empty note and resolvedRevision >= item.Revision
 	annStore := NewAnnotationStore(workRoot)
 	ann, err := annStore.Create(ctx, "owner", CreateAnnotationRequest{
-		ProjectID: "p-ann",
-		Revision:  2,
-		Route:     "/items",
-		Viewport:  "mobile",
-		Selector:  "#cta",
-		Comment:   "Button overlaps header on mobile",
+		ProjectID:     "p-ann",
+		Revision:      2,
+		Route:         "/items",
+		Viewport:      "mobile",
+		Selector:      "#cta",
+		CaptureSource: "dom_pick",
+		Comment:       "Button overlaps header on mobile",
 	})
-	if err != nil || ann.Status != "open" || ann.Viewport != "mobile" {
+	if err != nil || ann.Status != "open" || ann.Viewport != "mobile" || ann.CaptureSource != "dom_pick" {
 		t.Fatalf("Create annotation: %+v err=%v", ann, err)
+	}
+	if _, err := annStore.Update(ctx, "p-ann", ann.ID, "agent", UpdateAnnotationRequest{Status: "resolved", ResolvedRevision: 2}); err == nil {
+		t.Fatal("expected Update to reject resolved annotation without resolutionNote")
+	}
+	if _, err := annStore.Update(ctx, "p-ann", ann.ID, "agent", UpdateAnnotationRequest{Status: "resolved", ResolvedRevision: 1, ResolutionNote: "stale"}); err == nil {
+		t.Fatal("expected Update to reject resolvedRevision < item.Revision")
 	}
 	resolved, err := annStore.Update(ctx, "p-ann", ann.ID, "agent", UpdateAnnotationRequest{
 		Status:           "resolved",
@@ -226,15 +250,15 @@ func TestAnnotationsOpenAPISQLAndMediaRender(t *testing.T) {
 	}
 
 	// 2. OpenAPI 3.1 + RFC 9457 + Scalar HTML; CLI rejected
-	if _, err := src.InitWithTemplate(ctx, "p-api", "API", "go_fiber", "u"); err != nil {
+	if _, err := src.InitWithTemplate(ctx, "p-api", "API", "go_stdlib_api", "u"); err != nil {
 		t.Fatal(err)
 	}
-	oai, _, err := InspectOpenAPI(ctx, src, "p-api")
+	oai, rawSpec, err := InspectOpenAPI(ctx, src, "p-api")
 	if err != nil || oai.OpenAPI != "3.1.0" || !oai.HasRFC9457 || len(oai.Operations) < 3 {
 		t.Fatalf("InspectOpenAPI: %+v err=%v", oai, err)
 	}
-	if !strings.Contains(RenderProjectScalarHTML("p-api", oai.Title), "/api/v1/projects/p-api/ide/openapi/spec") {
-		t.Fatal("expected Scalar HTML to reference project spec URL")
+	if !strings.Contains(RenderProjectScalarHTML(oai.Title, rawSpec), "content:") {
+		t.Fatal("expected Scalar HTML to embed inline spec content")
 	}
 	if _, err := src.InitWithTemplate(ctx, "p-cli", "CLI", "cli", "u"); err != nil {
 		t.Fatal(err)
@@ -278,7 +302,22 @@ func TestAnnotationsOpenAPISQLAndMediaRender(t *testing.T) {
 		t.Skip("strict sandbox or ffmpeg/ffprobe unavailable")
 	}
 	rec, err := mm.Render(ctx, "p-media", "u", "session:u", "", true)
-	if err != nil || rec.Status != "succeeded" || rec.Width != 640 || rec.Height != 360 || rec.Codec == "" || rec.SHA256 == "" {
+	if err != nil || rec.Status != "succeeded" || !rec.DecodeVerified || rec.Width != 640 || rec.Height != 360 || rec.Codec == "" || rec.SHA256 == "" {
 		t.Fatalf("Media Render: rec=%+v err=%v", rec, err)
+	}
+
+	// Non-FFmpeg engine (e.g. threejs) MUST fail closed with ErrMediaEngineBlocked (no silent FFmpeg substitution)
+	if _, err := src.InitWithTemplate(ctx, "p-three", "Three", "blank", "u"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.ApplyChangeset(ctx, "p-three", sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1,
+		Message:          "threejs spec",
+		Ops:              []sourcefiles.ChangeOp{{Op: "upsert", Path: "media.spec.json", Content: `{"engine":"threejs","title":"3D"}`}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mm.Render(ctx, "p-three", "u", "session:u", "", true); !errors.Is(err, ErrMediaEngineBlocked) {
+		t.Fatalf("expected ErrMediaEngineBlocked for threejs engine, got %v", err)
 	}
 }

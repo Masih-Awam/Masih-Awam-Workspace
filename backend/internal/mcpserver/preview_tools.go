@@ -84,7 +84,8 @@ func registerPreviewTools(s *mcp.Server, deps Dependencies) {
 		if deps.PreviewManager == nil {
 			return nil, nil, errors.New("preview manager is not configured")
 		}
-		if err := deps.PreviewManager.Stop(p.ID); err != nil {
+		actorID, credID, isOwner := scopeIdentity(ctx)
+		if err := deps.PreviewManager.Stop(p.ID, actorID, credID, isOwner); err != nil {
 			return nil, nil, err
 		}
 		return nil, map[string]any{"projectId": p.ID, "stopped": true}, nil

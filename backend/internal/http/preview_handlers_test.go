@@ -30,7 +30,8 @@ func TestPreviewAndWorkloadsHTTPAndMCP(t *testing.T) {
 		id, kind, mode, stack string
 	}{
 		{"lc-m5", "frontend", "lowcode", "react"},
-		{"hc-fs", "general", "highcode", "fullstack_react_api"},
+		{"hc-fs", "general", "highcode", "fullstack_offline"},
+		{"hc-fiber", "general", "highcode", "go_fiber"},
 		{"hc-sql", "general", "highcode", "sql"},
 		{"hc-media", "general", "highcode", "media"},
 		{"hc-cli", "general", "highcode", "cli"},
@@ -56,12 +57,20 @@ func TestPreviewAndWorkloadsHTTPAndMCP(t *testing.T) {
 		t.Fatalf("expected 404 for cli openapi, got %d", r.StatusCode)
 	}
 
-	// SQL ERD + AGENTS.md §6 blocked migration
+	// Curated Fiber starter with dependenciesInstalled=false honestly blocks preview
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-fiber/ide/preview/start", `{}`, sameOrigin); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 preview_blocked for uninstalled go_fiber starter, got %d", r.StatusCode)
+	}
+
+	// SQL ERD + AGENTS.md §6 blocked migration + connector-native read-only SQLite inspection
 	if r := e.apiCall(http.MethodGet, "/api/v1/projects/hc-sql/ide/sql/inspect", "", nil); r.StatusCode != http.StatusOK || !strings.Contains(readBody(r), `"users"`) {
 		t.Fatalf("sql inspect failed: %d body=%s", r.StatusCode, readBody(r))
 	}
 	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-sql/ide/sql/migrate", `{}`, sameOrigin); r.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 blocked sql migrate, got %d", r.StatusCode)
+	}
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-sql/ide/sql/query", `{"database":"missing.db","sql":"CREATE TABLE x(id INT)"}`, sameOrigin); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on SQL mutation/missing db in read-only query, got %d", r.StatusCode)
 	}
 
 	// Full-stack preview + CSP proxy + OpenAPI Scalar + Agentation MCP workflow
@@ -72,8 +81,14 @@ func TestPreviewAndWorkloadsHTTPAndMCP(t *testing.T) {
 			t.Fatalf("preview start: %d body=%s", stRes.StatusCode, readBody(stRes))
 		}
 		pxRes := e.apiCall(http.MethodGet, "/api/v1/projects/hc-fs/ide/preview/proxy/", "", nil)
-		if pxRes.StatusCode != http.StatusOK || pxRes.Header.Get("Content-Security-Policy") == "" {
-			t.Fatalf("preview proxy: %d csp=%q body=%s", pxRes.StatusCode, pxRes.Header.Get("Content-Security-Policy"), readBody(pxRes))
+		csp := pxRes.Header.Get("Content-Security-Policy")
+		if pxRes.StatusCode != http.StatusOK || !strings.Contains(csp, "sandbox") || pxRes.Header.Get("Cross-Origin-Opener-Policy") != "same-origin" {
+			t.Fatalf("preview proxy isolation headers: %d csp=%q coop=%q", pxRes.StatusCode, csp, pxRes.Header.Get("Cross-Origin-Opener-Policy"))
+		}
+		vRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-fs/ide/openapi/verify", `{}`, sameOrigin)
+		vBody := readBody(vRes)
+		if vRes.StatusCode != http.StatusOK || !strings.Contains(vBody, `"passed":true`) || strings.Contains(vBody, `"passed":false`) {
+			t.Fatalf("openapi contract verify failed: %d body=%s", vRes.StatusCode, vBody)
 		}
 		apiReq := e.apiCall(http.MethodPost, "/api/v1/projects/hc-fs/ide/preview/request", `{"method":"GET","path":"/health"}`, sameOrigin)
 		apiBody := readBody(apiReq)

@@ -308,13 +308,13 @@ try {
   await screenshot("05-m4-jobs-lsp.png");
   console.log("STEP 7 PASS: M4 capabilities, sandboxed go_test job, gopls diagnostics, and owner Grants UI verified in Chromium");
 
-  // 8. M5 Preview, Viewport Switcher, Agentation Feedback, and OpenAPI tab on a curated starter
+  // 8. M5 Preview, Viewport Switcher, Agentation Pick Bridge, Opaque Origin Check, and OpenAPI Contract Verify
   await cdp("Page.navigate", { url: `${baseUrl}/projects` });
   await waitFor(`document.body?.innerText?.includes("New Project")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("New Project")).click()`);
   await waitFor(`document.body?.innerText?.includes("High-Code Workspace")`);
   await evalJS(`Array.from(document.querySelectorAll("[role='radio']")).find(el => el.textContent.includes("High-Code Workspace")).click()`);
-  await evalJS(`Array.from(document.querySelectorAll("[role='radio'] [role='radio'], [aria-label='High-Code starter'] button, [aria-label='High-Code starter'] [role='radio']")).find(el => el.textContent.includes("React + API")).click()`);
+  await evalJS(`Array.from(document.querySelectorAll("[role='radio'] [role='radio'], [aria-label='High-Code starter'] button, [aria-label='High-Code starter'] [role='radio']")).find(el => el.textContent.includes("Offline Full-Stack")).click()`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Continue").click()`);
   await waitFor(`document.getElementById("project-name") !== null`);
   await evalJS(`(() => {
@@ -330,9 +330,12 @@ try {
   await waitFor(`document.body?.innerText?.includes("Start Preview")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Start Preview")).click()`);
   await waitFor(`document.querySelector("iframe[title='Isolated project preview']") !== null`, 15000);
-  const sandboxAttr = await evalJS(`document.querySelector("iframe[title='Isolated project preview']")?.getAttribute("sandbox")`);
-  if (sandboxAttr !== "allow-scripts allow-forms") {
-    throw new Error(`Unexpected preview iframe sandbox attribute: ${sandboxAttr}`);
+  const iframeInfo = await evalJS(`(() => {
+    const f = document.querySelector("iframe[title='Isolated project preview']");
+    return { sandbox: f?.getAttribute("sandbox"), src: f?.getAttribute("src") };
+  })()`);
+  if (iframeInfo.sandbox !== "allow-scripts allow-forms") {
+    throw new Error(`Unexpected preview iframe sandbox attribute: ${iframeInfo.sandbox}`);
   }
   await evalJS(`document.querySelector("button[aria-label='Mobile viewport']").click()`);
   await evalJS(`(() => {
@@ -344,9 +347,20 @@ try {
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Add Annotation")).click()`);
   await waitFor(`document.body?.innerText?.includes("Browser Agentation check")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "API").click()`);
-  await waitFor(`document.body?.innerText?.includes("OpenAPI 3.1.0") && document.body?.innerText?.includes("RFC 9457")`);
+  await waitFor(`document.body?.innerText?.includes("OpenAPI 3.1.0") && document.body?.innerText?.includes("Verify OpenAPI Contract")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Verify OpenAPI Contract")).click()`);
+  await waitFor(`document.body?.innerText?.includes("PASS")`, 10000);
   await screenshot("06-m5-preview-agentation-api.png");
-  console.log("STEP 8 PASS: M5 isolated Preview iframe, mobile viewport, Agentation feedback, and OpenAPI tab verified in Chromium");
+
+  // Direct top-level navigation to preview proxy URL MUST be forced into opaque origin ("null") by response CSP sandbox
+  const previewPath = iframeInfo.src.split("?")[0];
+  await cdp("Page.navigate", { url: `${baseUrl}${previewPath}` });
+  await waitFor(`document.body?.innerText?.includes("Preview Action")`);
+  const directOrigin = await evalJS(`window.origin`);
+  if (directOrigin !== "null") {
+    throw new Error(`Expected direct preview URL to have opaque origin 'null', got ${directOrigin}`);
+  }
+  console.log("STEP 8 PASS: M5 isolated Preview iframe, opaque direct origin, mobile viewport, Agentation feedback, and OpenAPI contract verify passed in Chromium");
 
   if (consoleErrors.length > 0 || pageErrors.length > 0) {
     throw new Error(`Browser errors detected: console=${JSON.stringify(consoleErrors)} page=${JSON.stringify(pageErrors)}`);

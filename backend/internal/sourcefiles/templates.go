@@ -8,33 +8,38 @@ import (
 	"strings"
 )
 
-// StarterProfile describes a curated High-Code project starter template.
+// StarterProfile describes a curated High-Code project starter template or offline smoke fixture.
 type StarterProfile struct {
-	ID           string   `json:"id"`
-	Title        string   `json:"title"`
-	WorkloadKind string   `json:"workloadKind"` // "blank" | "web" | "api" | "fullstack" | "cli" | "library" | "worker" | "sql" | "media"
-	Language     string   `json:"language"`
-	Summary      string   `json:"summary"`
-	Tabs         []string `json:"tabs"`
+	ID             string   `json:"id"`
+	Title          string   `json:"title"`
+	WorkloadKind   string   `json:"workloadKind"` // "blank" | "web" | "api" | "fullstack" | "cli" | "library" | "worker" | "sql" | "media"
+	Language       string   `json:"language"`
+	OfflineReady   bool     `json:"offlineReady"`
+	Summary        string   `json:"summary"`
+	Tabs           []string `json:"tabs"`
 }
 
 var starterCatalog = []StarterProfile{
-	{ID: "blank", Title: "Blank / Custom", WorkloadKind: "blank", Language: "multi", Summary: "Minimal source tree with README.md", Tabs: []string{"code"}},
-	{ID: "go_fiber", Title: "Go API (Fiber-style)", WorkloadKind: "api", Language: "go", Summary: "Go HTTP API with OpenAPI 3.1, RFC 9457 errors, and contract tests", Tabs: []string{"code", "preview", "api"}},
-	{ID: "rust_axum", Title: "Rust API (Axum + Tokio)", WorkloadKind: "api", Language: "rust", Summary: "Rust API starter (crate restore blocked pending egress proxy)", Tabs: []string{"code", "api"}},
-	{ID: "node_express", Title: "Node.js Express API", WorkloadKind: "api", Language: "javascript", Summary: "Node HTTP API with OpenAPI 3.1, RFC 9457 errors, and contract tests", Tabs: []string{"code", "preview", "api"}},
-	{ID: "node_nestjs", Title: "Node.js NestJS-style API", WorkloadKind: "api", Language: "javascript", Summary: "Modular Node API with OpenAPI 3.1 and contract tests", Tabs: []string{"code", "preview", "api"}},
-	{ID: "react_vite", Title: "React + Vite App", WorkloadKind: "web", Language: "javascript", Summary: "Interactive web app with isolated sandbox preview and responsive UI", Tabs: []string{"code", "preview"}},
-	{ID: "nextjs", Title: "Next.js App", WorkloadKind: "web", Language: "javascript", Summary: "Multi-route web app with isolated sandbox preview", Tabs: []string{"code", "preview"}},
-	{ID: "fullstack_react_api", Title: "React + API Full-Stack", WorkloadKind: "fullstack", Language: "javascript", Summary: "Full-stack web UI + /api endpoints + OpenAPI 3.1 contract", Tabs: []string{"code", "preview", "api"}},
-	{ID: "cli", Title: "CLI Tool", WorkloadKind: "cli", Language: "javascript", Summary: "Command-line workload with structured stdout/stderr runs", Tabs: []string{"code"}},
-	{ID: "library", Title: "Go Library", WorkloadKind: "library", Language: "go", Summary: "Reusable Go package with unit tests", Tabs: []string{"code"}},
-	{ID: "worker", Title: "Background Worker", WorkloadKind: "worker", Language: "javascript", Summary: "Headless worker job with deterministic queue tests", Tabs: []string{"code"}},
-	{ID: "sql", Title: "SQL Schema & Migrations", WorkloadKind: "sql", Language: "sql", Summary: "SQL-first migrations, derived ERD, and read-only inspection", Tabs: []string{"code", "sql"}},
-	{ID: "media", Title: "Engine-Neutral Media", WorkloadKind: "media", Language: "media", Summary: "Declarative media pipeline with sandboxed FFmpeg render & inspection", Tabs: []string{"code", "media"}},
+	{ID: "blank", Title: "Blank / Custom", WorkloadKind: "blank", Language: "multi", OfflineReady: true, Summary: "Minimal source tree with README.md", Tabs: []string{"code"}},
+	{ID: "go_stdlib_api", Title: "Go Stdlib HTTP Fixture (Offline)", WorkloadKind: "api", Language: "go", OfflineReady: true, Summary: "Zero-dependency Go net/http preview fixture with OpenAPI 3.1, RFC 9457, and httptest contracts", Tabs: []string{"code", "preview", "api"}},
+	{ID: "node_stdlib_api", Title: "Node.js Stdlib HTTP Fixture (Offline)", WorkloadKind: "api", Language: "javascript", OfflineReady: true, Summary: "Zero-dependency node:http preview fixture with OpenAPI 3.1, RFC 9457, and HTTP contract tests", Tabs: []string{"code", "preview", "api"}},
+	{ID: "web_static_preview", Title: "Node.js Static Web Fixture (Offline)", WorkloadKind: "web", Language: "javascript", OfflineReady: true, Summary: "Zero-dependency static HTML/CSS/JS preview fixture with HTTP response tests", Tabs: []string{"code", "preview"}},
+	{ID: "fullstack_offline", Title: "Offline Full-Stack Fixture", WorkloadKind: "fullstack", Language: "javascript", OfflineReady: true, Summary: "Zero-dependency multi-route web + /api/items + OpenAPI 3.1 smoke fixture", Tabs: []string{"code", "preview", "api"}},
+	{ID: "go_fiber", Title: "Go Fiber v2 Starter", WorkloadKind: "api", Language: "go", OfflineReady: false, Summary: "Curated Go Fiber v2 API (go.mod + fiber.New + app.Test); dependencies require agent or registry.restore", Tabs: []string{"code", "api"}},
+	{ID: "rust_axum", Title: "Rust Axum + Tokio Starter", WorkloadKind: "api", Language: "rust", OfflineReady: false, Summary: "Curated Rust Axum/Tokio API; dependencies require agent or registry.restore", Tabs: []string{"code", "api"}},
+	{ID: "node_express", Title: "Node.js Express Starter", WorkloadKind: "api", Language: "javascript", OfflineReady: false, Summary: "Curated Express v4 API; dependencies require agent or registry.restore", Tabs: []string{"code", "api"}},
+	{ID: "node_nestjs", Title: "Node.js NestJS Starter", WorkloadKind: "api", Language: "typescript", OfflineReady: false, Summary: "Curated NestJS modular API; dependencies require agent or registry.restore", Tabs: []string{"code", "api"}},
+	{ID: "react_vite", Title: "React + Vite Starter", WorkloadKind: "web", Language: "typescript", OfflineReady: false, Summary: "Curated React 19 + Vite app; dependencies require agent or registry.restore", Tabs: []string{"code"}},
+	{ID: "nextjs", Title: "Next.js App Router Starter", WorkloadKind: "web", Language: "typescript", OfflineReady: false, Summary: "Curated Next.js app; dependencies require agent or registry.restore", Tabs: []string{"code"}},
+	{ID: "fullstack_react_api", Title: "React + Go Fiber Full-Stack Starter", WorkloadKind: "fullstack", Language: "multi", OfflineReady: false, Summary: "Multi-component frontend (React/Vite) + backend (Go Fiber) starter; dependencies require restore", Tabs: []string{"code", "api"}},
+	{ID: "cli", Title: "CLI Tool (Offline)", WorkloadKind: "cli", Language: "javascript", OfflineReady: true, Summary: "Command-line workload with stdout JSON verification", Tabs: []string{"code"}},
+	{ID: "library", Title: "Go Library (Offline)", WorkloadKind: "library", Language: "go", OfflineReady: true, Summary: "Reusable Go package with unit tests", Tabs: []string{"code"}},
+	{ID: "worker", Title: "Background Worker (Offline)", WorkloadKind: "worker", Language: "javascript", OfflineReady: true, Summary: "Headless worker job with deterministic queue tests", Tabs: []string{"code"}},
+	{ID: "sql", Title: "SQL Schema & Migrations", WorkloadKind: "sql", Language: "sql", OfflineReady: true, Summary: "SQL-first migrations, static ERD hints, and read-only inspection", Tabs: []string{"code", "sql"}},
+	{ID: "media", Title: "Engine-Neutral Media", WorkloadKind: "media", Language: "media", OfflineReady: true, Summary: "Declarative media pipeline with sandboxed FFmpeg render & inspection", Tabs: []string{"code", "media"}},
 }
 
-// ListStarterProfiles returns all curated High-Code starter templates.
+// ListStarterProfiles returns all curated High-Code starter templates and offline smoke fixtures.
 func ListStarterProfiles() []StarterProfile {
 	out := make([]StarterProfile, len(starterCatalog))
 	copy(out, starterCatalog)
@@ -44,15 +49,8 @@ func ListStarterProfiles() []StarterProfile {
 // InitWithTemplate idempotently initializes revision 1 for a High-Code project using templateID.
 func (s *Service) InitWithTemplate(ctx context.Context, projectID, projectName, templateID, author string) (RevisionMeta, error) {
 	tpl := strings.ToLower(strings.TrimSpace(templateID))
-	if tpl == "" || tpl == "blank" || tpl == "nodejs" || tpl == "react" {
-		if tpl == "" || tpl == "blank" {
-			return s.InitBlank(ctx, projectID, projectName, author)
-		}
-		if tpl == "nodejs" {
-			tpl = "node_express"
-		} else if tpl == "react" {
-			tpl = "react_vite"
-		}
+	if tpl == "" || tpl == "blank" {
+		return s.InitBlank(ctx, projectID, projectName, author)
 	}
 	ops := templateOps(projectName, tpl)
 	if len(ops) == 0 {
@@ -107,44 +105,56 @@ func templateOps(projectName, tpl string) []ChangeOp {
 		name = "HighCode Project"
 	}
 	switch tpl {
+	case "go_stdlib_api":
+		return goStdlibAPIOps(name)
+	case "node_stdlib_api":
+		return nodeStdlibAPIOps(name, tpl)
+	case "web_static_preview", "fullstack_offline":
+		return offlineWebFixtureOps(name, tpl)
 	case "go_fiber":
-		return goAPITemplateOps(name)
-	case "rust_axum", "rust":
-		return rustAPITemplateOps(name)
-	case "node_express", "node_nestjs":
-		return nodeAPITemplateOps(name, tpl)
-	case "react_vite", "nextjs", "fullstack_react_api":
-		return webTemplateOps(name, tpl)
+		return goFiberStarterOps(name)
+	case "rust_axum":
+		return rustAxumStarterOps(name)
+	case "node_express":
+		return nodeExpressStarterOps(name)
+	case "node_nestjs":
+		return nodeNestJSStarterOps(name)
+	case "react_vite":
+		return reactViteStarterOps(name)
+	case "nextjs":
+		return nextjsStarterOps(name)
+	case "fullstack_react_api":
+		return fullstackReactFiberOps(name)
 	case "cli":
 		return []ChangeOp{
-			{Op: "upsert", Path: "mawam.workspace.json", Content: `{"profile":"cli","workloadKind":"cli","language":"javascript","cli":{"tool":"node","args":["index.mjs","--version"]}}` + "\n"},
+			{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"cli","workloadKind":"cli","language":"javascript","dependenciesInstalled":true,"cli":{"tool":"node","args":["index.mjs","--version"]}}` + "\n"},
 			{Op: "upsert", Path: "package.json", Content: `{"name":"cli-tool","type":"module","version":"0.1.0"}` + "\n"},
-			{Op: "upsert", Path: "index.mjs", Content: "const args = process.argv.slice(2);\nconsole.log(JSON.stringify({ ok: true, tool: \"cli-tool\", args }));\n"},
-			{Op: "upsert", Path: "cli.test.mjs", Content: "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('cli outputs json', () => { assert.equal(typeof process.version, 'string'); });\n"},
+			{Op: "upsert", Path: "index.mjs", Content: "export function formatVersion(args) { return JSON.stringify({ ok: true, tool: 'cli-tool', args }); }\nif (import.meta.url === `file://${process.argv[1]}`) { console.log(formatVersion(process.argv.slice(2))); }\n"},
+			{Op: "upsert", Path: "cli.test.mjs", Content: "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { formatVersion } from './index.mjs';\ntest('cli outputs expected json', () => { const parsed = JSON.parse(formatVersion(['--version'])); assert.equal(parsed.ok, true); assert.deepEqual(parsed.args, ['--version']); });\n"},
 		}
 	case "library":
 		return []ChangeOp{
-			{Op: "upsert", Path: "mawam.workspace.json", Content: `{"profile":"library","workloadKind":"library","language":"go"}` + "\n"},
+			{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"library","workloadKind":"library","language":"go","dependenciesInstalled":true}` + "\n"},
 			{Op: "upsert", Path: "go.mod", Content: "module example.com/library\n\ngo 1.22\n"},
 			{Op: "upsert", Path: "lib.go", Content: "package library\n\nfunc Add(a, b int) int { return a + b }\n"},
 			{Op: "upsert", Path: "lib_test.go", Content: "package library\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(2, 3) != 5 { t.Fatal(\"bad sum\") }\n}\n"},
 		}
 	case "worker":
 		return []ChangeOp{
-			{Op: "upsert", Path: "mawam.workspace.json", Content: `{"profile":"worker","workloadKind":"worker","language":"javascript","cli":{"tool":"node","args":["index.mjs"]}}` + "\n"},
+			{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"worker","workloadKind":"worker","language":"javascript","dependenciesInstalled":true,"cli":{"tool":"node","args":["index.mjs"]}}` + "\n"},
 			{Op: "upsert", Path: "package.json", Content: `{"name":"bg-worker","type":"module","version":"0.1.0"}` + "\n"},
-			{Op: "upsert", Path: "index.mjs", Content: "export function processBatch(items) { return items.map((x) => ({ id: x, processed: true })); }\nconsole.log(JSON.stringify(processBatch(['job-1', 'job-2'])));\n"},
+			{Op: "upsert", Path: "index.mjs", Content: "export function processBatch(items) { return items.map((x) => ({ id: x, processed: true })); }\nif (import.meta.url === `file://${process.argv[1]}`) { console.log(JSON.stringify(processBatch(['job-1', 'job-2']))); }\n"},
 			{Op: "upsert", Path: "worker.test.mjs", Content: "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { processBatch } from './index.mjs';\ntest('worker processes batch', () => { assert.equal(processBatch(['a'])[0].processed, true); });\n"},
 		}
 	case "sql":
 		return []ChangeOp{
-			{Op: "upsert", Path: "mawam.workspace.json", Content: `{"profile":"sql","workloadKind":"sql","language":"sql","sqlDir":"migrations"}` + "\n"},
+			{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"sql","workloadKind":"sql","language":"sql","sqlDir":"migrations","dependenciesInstalled":true}` + "\n"},
 			{Op: "upsert", Path: "README.md", Content: fmt.Sprintf("# %s (SQL Workspace)\n\nAuthor versioned SQL migrations under `migrations/`.\n", name)},
 			{Op: "upsert", Path: "migrations/0001_init.sql", Content: "CREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  email TEXT NOT NULL UNIQUE,\n  created_at TEXT NOT NULL\n);\n\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  user_id INTEGER NOT NULL REFERENCES users(id),\n  total_cents INTEGER NOT NULL,\n  status TEXT NOT NULL\n);\n"},
 		}
 	case "media":
 		return []ChangeOp{
-			{Op: "upsert", Path: "mawam.workspace.json", Content: `{"profile":"media","workloadKind":"media","language":"media","mediaSpec":"media.spec.json"}` + "\n"},
+			{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"media","workloadKind":"media","language":"media","mediaSpec":"media.spec.json","dependenciesInstalled":true}` + "\n"},
 			{Op: "upsert", Path: "media.spec.json", Content: "{\n  \"engine\": \"ffmpeg\",\n  \"title\": \"" + name + "\",\n  \"width\": 640,\n  \"height\": 360,\n  \"fps\": 24,\n  \"durationSec\": 2,\n  \"pattern\": \"testsrc2\",\n  \"optionalEngines\": [\"threejs\", \"svg\", \"remotion\", \"native_cpp\"]\n}\n"},
 			{Op: "upsert", Path: "scene.svg", Content: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 360\"><rect width=\"640\" height=\"360\" fill=\"#0f172a\"/><text x=\"32\" y=\"64\" fill=\"#e2e8f0\" font-size=\"28\">Media Scene</text></svg>\n"},
 		}
@@ -153,7 +163,7 @@ func templateOps(projectName, tpl string) []ChangeOp {
 	}
 }
 
-func goAPITemplateOps(name string) []ChangeOp {
+func goStdlibAPIOps(name string) []ChangeOp {
 	spec := openapiSpecJSON(name)
 	mainGo := `package main
 
@@ -172,7 +182,7 @@ func newMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "service": "go_fiber"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "service": "go_stdlib_api"})
 	})
 	mux.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -189,7 +199,7 @@ func newMux() *http.ServeMux {
 	})
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte("<!doctype html><html><body><h1>Go API Preview</h1><p>Status: ok</p></body></html>"))
+		_, _ = w.Write([]byte("<!doctype html><html><body><h1>Go Stdlib API Fixture</h1><p>Status: ok</p></body></html>"))
 	})
 	return mux
 }
@@ -233,7 +243,7 @@ func TestAPIContract(t *testing.T) {
 }
 `
 	return []ChangeOp{
-		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"profile":"go_fiber","workloadKind":"api","language":"go","openapiPath":"openapi.json","preview":{"tool":"go","args":["run","."]}}` + "\n"},
+		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"go_stdlib_api","workloadKind":"api","language":"go","openapiPath":"openapi.json","dependenciesInstalled":true,"preview":{"tool":"go","args":["run","."]}}` + "\n"},
 		{Op: "upsert", Path: "go.mod", Content: "module example.com/apiservice\n\ngo 1.22\n"},
 		{Op: "upsert", Path: "openapi.json", Content: spec},
 		{Op: "upsert", Path: "main.go", Content: mainGo},
@@ -241,66 +251,61 @@ func TestAPIContract(t *testing.T) {
 	}
 }
 
-func rustAPITemplateOps(name string) []ChangeOp {
-	return []ChangeOp{
-		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"profile":"rust_axum","workloadKind":"api","language":"rust","openapiPath":"openapi.json"}` + "\n"},
-		{Op: "upsert", Path: "Cargo.toml", Content: "[package]\nname = \"axum_starter\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"},
-		{Op: "upsert", Path: "Cargo.lock", Content: "# This file is automatically @generated by Cargo.\nversion = 3\n\n[[package]]\nname = \"axum_starter\"\nversion = \"0.1.0\"\n"},
-		{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)},
-		{Op: "upsert", Path: "src/lib.rs", Content: "pub fn health_status() -> &'static str { \"ok\" }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn it_works() { assert_eq!(super::health_status(), \"ok\"); }\n}\n"},
-	}
-}
-
-func nodeAPITemplateOps(name, tpl string) []ChangeOp {
+func nodeStdlibAPIOps(name, tpl string) []ChangeOp {
 	server := `import http from 'node:http';
 import fs from 'node:fs';
 
 const spec = fs.readFileSync(new URL('./openapi.json', import.meta.url), 'utf8');
 
-export function createHandler() {
-  return (req, res) => {
-    const url = new URL(req.url || '/', 'http://localhost');
-    if (url.pathname === '/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ status: 'ok', profile: '` + tpl + `' }));
-      return;
-    }
-    if (url.pathname === '/openapi.json') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(spec);
-      return;
-    }
-    if (url.pathname === '/api/items') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ items: [{ id: '1', title: 'Item One' }] }));
-      return;
-    }
-    if (url.pathname === '/api/error-demo') {
-      res.writeHead(400, { 'Content-Type': 'application/problem+json' });
-      res.end(JSON.stringify({ type: 'about:blank', title: 'Bad Request', status: 400, detail: 'Example RFC 9457 error' }));
-      return;
-    }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end('<!doctype html><html><body><h1>` + name + `</h1><p>API ready</p></body></html>');
-  };
+export function handleRequest(req, res) {
+  const url = new URL(req.url || '/', 'http://localhost');
+  if (url.pathname === '/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ status: 'ok', profile: '` + tpl + `' }));
+    return;
+  }
+  if (url.pathname === '/openapi.json') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(spec);
+    return;
+  }
+  if (url.pathname === '/api/items') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ items: [{ id: '1', title: 'Item One' }] }));
+    return;
+  }
+  if (url.pathname === '/api/error-demo') {
+    res.writeHead(400, { 'Content-Type': 'application/problem+json' });
+    res.end(JSON.stringify({ type: 'about:blank', title: 'Bad Request', status: 400, detail: 'Example RFC 9457 error' }));
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end('<!doctype html><html><body><h1>` + name + `</h1><p>API ready</p></body></html>');
 }
 
 const sock = process.env.MAWAM_PREVIEW_SOCKET;
 if (sock) {
   try { fs.unlinkSync(sock); } catch {}
-  http.createServer(createHandler()).listen(sock);
+  http.createServer(handleRequest).listen(sock);
 }
 `
 	testJS := `import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHandler } from './server.mjs';
+import { handleRequest } from './server.mjs';
 
-test('health and openapi handlers respond', () => {
-  assert.equal(typeof createHandler(), 'function');
+test('health endpoint returns ok json', () => {
+  let status = 0;
+  let body = '';
+  handleRequest({ url: '/health' }, {
+    writeHead(s) { status = s; },
+    end(b) { body = b; },
+  });
+  assert.equal(status, 200);
+  assert.equal(JSON.parse(body).status, 'ok');
 });
 `
 	return []ChangeOp{
-		{Op: "upsert", Path: "mawam.workspace.json", Content: fmt.Sprintf(`{"profile":%q,"workloadKind":"api","language":"javascript","openapiPath":"openapi.json","preview":{"tool":"node","args":["server.mjs"]}}`+"\n", tpl)},
+		{Op: "upsert", Path: "mawam.workspace.json", Content: fmt.Sprintf(`{"schemaVersion":1,"profile":%q,"workloadKind":"api","language":"javascript","openapiPath":"openapi.json","dependenciesInstalled":true,"preview":{"tool":"node","args":["server.mjs"]}}`+"\n", tpl)},
 		{Op: "upsert", Path: "package.json", Content: fmt.Sprintf(`{"name":%q,"type":"module","version":"0.1.0"}`+"\n", tpl)},
 		{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)},
 		{Op: "upsert", Path: "server.mjs", Content: server},
@@ -308,47 +313,121 @@ test('health and openapi handlers respond', () => {
 	}
 }
 
-func webTemplateOps(name, tpl string) []ChangeOp {
+func offlineWebFixtureOps(name, tpl string) []ChangeOp {
 	kind := "web"
 	openapiField := ""
 	ops := []ChangeOp{
 		{Op: "upsert", Path: "package.json", Content: fmt.Sprintf(`{"name":%q,"type":"module","version":"0.1.0"}`+"\n", tpl)},
 	}
-	if tpl == "fullstack_react_api" {
+	if tpl == "fullstack_offline" {
 		kind = "fullstack"
 		openapiField = `,"openapiPath":"openapi.json"`
 		ops = append(ops, ChangeOp{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)})
 	}
 	ops = append(ops,
-		ChangeOp{Op: "upsert", Path: "mawam.workspace.json", Content: fmt.Sprintf(`{"profile":%q,"workloadKind":%q,"language":"javascript"%s,"preview":{"tool":"node","args":["server.mjs"]}}`+"\n", tpl, kind, openapiField)},
+		ChangeOp{Op: "upsert", Path: "mawam.workspace.json", Content: fmt.Sprintf(`{"schemaVersion":1,"profile":%q,"workloadKind":%q,"language":"javascript"%s,"dependenciesInstalled":true,"preview":{"tool":"node","args":["server.mjs"]}}`+"\n", tpl, kind, openapiField)},
 		ChangeOp{Op: "upsert", Path: "server.mjs", Content: `import http from 'node:http';
 import fs from 'node:fs';
 
-const html = (route) => '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:system-ui,sans-serif;margin:2rem;background:#0f172a;color:#f8fafc}button{padding:.5rem 1rem;border-radius:6px;border:0;background:#38bdf8;color:#0f172a;font-weight:600}</style></head><body><main><h1>` + name + `</h1><p data-testid="preview-route">Route: ' + route + '</p><button id="cta">Preview Action</button></main></body></html>';
+export function renderHTML(route) {
+  return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:system-ui,sans-serif;margin:2rem;background:#0f172a;color:#f8fafc}button{padding:.5rem 1rem;border-radius:6px;border:0;background:#38bdf8;color:#0f172a;font-weight:600}</style></head><body><main><h1>` + name + `</h1><p data-testid="preview-route">Route: ' + route + '</p><button id="cta">Preview Action</button></main></body></html>';
+}
+
+export function handleRequest(req, res) {
+  const u = new URL(req.url || '/', 'http://localhost');
+  if (u.pathname === '/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ status: 'ok', profile: '` + tpl + `' }));
+    return;
+  }
+  if (u.pathname === '/api/items') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ items: [{ id: '1', name: 'Workspace Item' }] }));
+    return;
+  }
+  if (u.pathname === '/api/error-demo') {
+    res.writeHead(400, { 'Content-Type': 'application/problem+json' });
+    res.end(JSON.stringify({ type: 'about:blank', title: 'Bad Request', status: 400, detail: 'Example RFC 9457 error' }));
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(renderHTML(u.pathname));
+}
 
 const sock = process.env.MAWAM_PREVIEW_SOCKET;
 if (sock) {
   try { fs.unlinkSync(sock); } catch {}
-  http.createServer((req, res) => {
-    const u = new URL(req.url || '/', 'http://localhost');
-    if (u.pathname === '/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ status: 'ok', profile: '` + tpl + `' }));
-      return;
-    }
-    if (u.pathname === '/api/items') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ items: [{ id: '1', name: 'Workspace Item' }] }));
-      return;
-    }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(html(u.pathname));
-  }).listen(sock);
+  http.createServer(handleRequest).listen(sock);
 }
 `},
-		ChangeOp{Op: "upsert", Path: "app.test.mjs", Content: "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('web preview starter ok', () => { assert.ok(true); });\n"},
+		ChangeOp{Op: "upsert", Path: "app.test.mjs", Content: "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { handleRequest } from './server.mjs';\ntest('health and html routes respond', () => {\n  let status = 0; let body = '';\n  handleRequest({ url: '/health' }, { writeHead(s) { status = s; }, end(b) { body = b; } });\n  assert.equal(status, 200);\n  assert.equal(JSON.parse(body).status, 'ok');\n});\n"},
 	)
 	return ops
+}
+
+func goFiberStarterOps(name string) []ChangeOp {
+	return []ChangeOp{
+		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"go_fiber","workloadKind":"api","language":"go","openapiPath":"openapi.json","dependenciesInstalled":false}` + "\n"},
+		{Op: "upsert", Path: "go.mod", Content: "module example.com/fiberapp\n\ngo 1.22\n\nrequire github.com/gofiber/fiber/v2 v2.52.5\n"},
+		{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)},
+		{Op: "upsert", Path: "main.go", Content: "package main\n\nimport (\n\t\"log\"\n\t\"github.com/gofiber/fiber/v2\"\n)\n\nfunc setupApp() *fiber.App {\n\tapp := fiber.New()\n\tapp.Get(\"/health\", func(c *fiber.Ctx) error {\n\t\treturn c.JSON(fiber.Map{\"status\": \"ok\", \"framework\": \"fiber\"})\n\t})\n\treturn app\n}\n\nfunc main() {\n\tlog.Fatal(setupApp().Listen(\":3000\"))\n}\n"},
+		{Op: "upsert", Path: "main_test.go", Content: "package main\n\nimport (\n\t\"net/http/httptest\"\n\t\"testing\"\n)\n\nfunc TestFiberHealth(t *testing.T) {\n\tresp, err := setupApp().Test(httptest.NewRequest(\"GET\", \"/health\", nil))\n\tif err != nil || resp.StatusCode != 200 {\n\t\tt.Fatalf(\"unexpected response: %v %v\", resp, err)\n\t}\n}\n"},
+	}
+}
+
+func rustAxumStarterOps(name string) []ChangeOp {
+	return []ChangeOp{
+		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"rust_axum","workloadKind":"api","language":"rust","openapiPath":"openapi.json","dependenciesInstalled":false}` + "\n"},
+		{Op: "upsert", Path: "Cargo.toml", Content: "[package]\nname = \"axum_starter\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\naxum = \"0.7\"\ntokio = { version = \"1\", features = [\"full\"] }\n"},
+		{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)},
+		{Op: "upsert", Path: "src/main.rs", Content: "use axum::{routing::get, Json, Router};\n\nasync fn health() -> Json<serde_json::Value> {\n    Json(serde_json::json!({\"status\": \"ok\", \"framework\": \"axum\"}))\n}\n\n#[tokio::main]\nasync fn main() {\n    let app = Router::new().route(\"/health\", get(health));\n    let listener = tokio::net::TcpListener::bind(\"127.0.0.1:3000\").await.unwrap();\n    axum::serve(listener, app).await.unwrap();\n}\n"},
+	}
+}
+
+func nodeExpressStarterOps(name string) []ChangeOp {
+	return []ChangeOp{
+		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"node_express","workloadKind":"api","language":"javascript","openapiPath":"openapi.json","dependenciesInstalled":false}` + "\n"},
+		{Op: "upsert", Path: "package.json", Content: `{"name":"express-starter","type":"module","dependencies":{"express":"^4.21.0"}}` + "\n"},
+		{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)},
+		{Op: "upsert", Path: "src/app.mjs", Content: "import express from 'express';\n\nexport function createApp() {\n  const app = express();\n  app.get('/health', (_req, res) => res.json({ status: 'ok', framework: 'express' }));\n  return app;\n}\n"},
+	}
+}
+
+func nodeNestJSStarterOps(name string) []ChangeOp {
+	return []ChangeOp{
+		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"node_nestjs","workloadKind":"api","language":"typescript","openapiPath":"openapi.json","dependenciesInstalled":false}` + "\n"},
+		{Op: "upsert", Path: "package.json", Content: `{"name":"nestjs-starter","dependencies":{"@nestjs/common":"^10.4.0","@nestjs/core":"^10.4.0","@nestjs/platform-express":"^10.4.0","reflect-metadata":"^0.2.2"}}` + "\n"},
+		{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)},
+		{Op: "upsert", Path: "src/app.controller.ts", Content: "import { Controller, Get } from '@nestjs/common';\n\n@Controller()\nexport class AppController {\n  @Get('health')\n  getHealth() { return { status: 'ok', framework: 'nestjs' }; }\n}\n"},
+	}
+}
+
+func reactViteStarterOps(name string) []ChangeOp {
+	return []ChangeOp{
+		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"react_vite","workloadKind":"web","language":"typescript","dependenciesInstalled":false}` + "\n"},
+		{Op: "upsert", Path: "package.json", Content: `{"name":"react-vite-starter","type":"module","dependencies":{"react":"^19.0.0","react-dom":"^19.0.0"},"devDependencies":{"vite":"^6.0.0","@vitejs/plugin-react":"^4.3.0"}}` + "\n"},
+		{Op: "upsert", Path: "index.html", Content: fmt.Sprintf("<!doctype html><html><head><title>%s</title></head><body><div id=\"root\"></div><script type=\"module\" src=\"/src/main.tsx\"></script></body></html>\n", name)},
+		{Op: "upsert", Path: "src/App.tsx", Content: fmt.Sprintf("export function App() { return <main><h1>%s</h1><p>React + Vite Starter</p></main>; }\n", name)},
+	}
+}
+
+func nextjsStarterOps(name string) []ChangeOp {
+	return []ChangeOp{
+		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"nextjs","workloadKind":"web","language":"typescript","dependenciesInstalled":false}` + "\n"},
+		{Op: "upsert", Path: "package.json", Content: `{"name":"nextjs-starter","dependencies":{"next":"^15.1.0","react":"^19.0.0","react-dom":"^19.0.0"}}` + "\n"},
+		{Op: "upsert", Path: "app/page.tsx", Content: fmt.Sprintf("export default function Page() { return <main><h1>%s</h1><p>Next.js App Router</p></main>; }\n", name)},
+	}
+}
+
+func fullstackReactFiberOps(name string) []ChangeOp {
+	return []ChangeOp{
+		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"fullstack_react_api","workloadKind":"fullstack","language":"multi","openapiPath":"openapi.json","dependenciesInstalled":false}` + "\n"},
+		{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)},
+		{Op: "upsert", Path: "frontend/package.json", Content: `{"name":"fullstack-frontend","type":"module","dependencies":{"react":"^19.0.0","react-dom":"^19.0.0"},"devDependencies":{"vite":"^6.0.0"}}` + "\n"},
+		{Op: "upsert", Path: "frontend/src/App.tsx", Content: fmt.Sprintf("export function App() { return <main><h1>%s</h1></main>; }\n", name)},
+		{Op: "upsert", Path: "backend/go.mod", Content: "module example.com/fullstack/backend\n\ngo 1.22\n\nrequire github.com/gofiber/fiber/v2 v2.52.5\n"},
+		{Op: "upsert", Path: "backend/main.go", Content: "package main\n\nimport \"github.com/gofiber/fiber/v2\"\n\nfunc main() {\n\tapp := fiber.New()\n\tapp.Get(\"/api/items\", func(c *fiber.Ctx) error { return c.JSON(fiber.Map{\"items\": []string{}}) })\n\t_ = app.Listen(\":3000\")\n}\n"},
+	}
 }
 
 func openapiSpecJSON(name string) string {

@@ -79,7 +79,9 @@ export function createIdeAnnotationApi(
     route: string;
     viewport: "desktop" | "tablet" | "mobile";
     selector: string;
+    tagName?: string;
     elementText?: string;
+    captureSource?: "dom_pick" | "manual";
     timecodeSec?: number;
     comment: string;
   },
@@ -108,6 +110,15 @@ export function updateIdeAnnotationApi(
 
 export function getIdeOpenApiApi(projectId: string, signal?: AbortSignal): Promise<ApiResult<IdeOpenAPIInspection>> {
   return fetchJSON<IdeOpenAPIInspection>(`/api/v1/projects/${encodeURIComponent(projectId)}/ide/openapi`, { signal });
+}
+
+export function verifyIdeOpenApiApi(
+  projectId: string,
+): Promise<ApiResult<{ results: Array<{ path: string; method: string; statusCode: number; passed: boolean; detail?: string }> }>> {
+  return fetchJSON<{ results: Array<{ path: string; method: string; statusCode: number; passed: boolean; detail?: string }> }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/openapi/verify`,
+    { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({}) },
+  );
 }
 
 export function inspectIdeSqlApi(projectId: string, signal?: AbortSignal): Promise<ApiResult<IdeSQLInspection>> {

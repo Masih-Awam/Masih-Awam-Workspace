@@ -26,6 +26,7 @@ var validHighCodeKinds = []string{"general", "frontend", "backend", "fullstack",
 
 var validHighCodeStacks = []string{
 	"blank", "go", "rust", "nodejs", "react", "nextjs", "sqlite", "postgres", "mysql", "mariadb",
+	"go_stdlib_api", "node_stdlib_api", "web_static_preview", "fullstack_offline",
 	"go_fiber", "rust_axum", "node_express", "node_nestjs", "react_vite", "fullstack_react_api",
 	"cli", "library", "worker", "sql", "media",
 }

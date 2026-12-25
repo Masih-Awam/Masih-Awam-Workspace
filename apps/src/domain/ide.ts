@@ -394,7 +394,9 @@ export interface IdePreviewAnnotation {
   route: string;
   viewport: "desktop" | "tablet" | "mobile";
   selector: string;
+  tagName?: string;
   elementText?: string;
+  captureSource?: "dom_pick" | "manual";
   timecodeSec?: number;
   comment: string;
   status: "open" | "resolved";
@@ -421,6 +423,8 @@ export interface IdeOpenAPIInspection {
 export interface IdeSQLInspection {
   projectId: string;
   revision: number;
+  treeDigest?: string;
+  sourceHintNote?: string;
   tables: Array<{
     name: string;
     source: string;
@@ -449,9 +453,11 @@ export interface IdeMediaRenderRecord {
   revision: number;
   treeDigest: string;
   engine: string;
+  sourceType?: string;
   status: "running" | "succeeded" | "failed" | "canceled" | "quarantined";
   provenance: string;
   quarantined: boolean;
+  decodeVerified?: boolean;
   sha256?: string;
   sizeBytes?: number;
   codec?: string;

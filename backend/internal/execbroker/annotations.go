@@ -15,6 +15,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const maxAnnotationsPerProject = 100
+
 var ErrAnnotationNotFound = errors.New("annotation not found")
 
 // PreviewAnnotation represents a development-only Agentation UI/media feedback record tied to a source revision.
@@ -26,7 +28,9 @@ type PreviewAnnotation struct {
 	Route            string     `json:"route"`
 	Viewport         string     `json:"viewport"` // "desktop" | "tablet" | "mobile"
 	Selector         string     `json:"selector"`
+	TagName          string     `json:"tagName,omitempty"`
 	ElementText      string     `json:"elementText,omitempty"`
+	CaptureSource    string     `json:"captureSource"` // "dom_pick" | "manual"
 	TimecodeSec      *float64   `json:"timecodeSec,omitempty"`
 	Comment          string     `json:"comment"`
 	Status           string     `json:"status"` // "open" | "resolved"
@@ -40,15 +44,17 @@ type PreviewAnnotation struct {
 
 // CreateAnnotationRequest creates a revision-bound Agentation annotation.
 type CreateAnnotationRequest struct {
-	ProjectID   string   `json:"projectId"`
-	Revision    int64    `json:"revision"`
-	TreeDigest  string   `json:"treeDigest,omitempty"`
-	Route       string   `json:"route"`
-	Viewport    string   `json:"viewport"`
-	Selector    string   `json:"selector"`
-	ElementText string   `json:"elementText,omitempty"`
-	TimecodeSec *float64 `json:"timecodeSec,omitempty"`
-	Comment     string   `json:"comment"`
+	ProjectID     string   `json:"projectId"`
+	Revision      int64    `json:"revision"`
+	TreeDigest    string   `json:"treeDigest,omitempty"`
+	Route         string   `json:"route"`
+	Viewport      string   `json:"viewport"`
+	Selector      string   `json:"selector"`
+	TagName       string   `json:"tagName,omitempty"`
+	ElementText   string   `json:"elementText,omitempty"`
+	CaptureSource string   `json:"captureSource,omitempty"`
+	TimecodeSec   *float64 `json:"timecodeSec,omitempty"`
+	Comment       string   `json:"comment"`
 }
 
 // UpdateAnnotationRequest resolves or updates an existing annotation.
@@ -131,10 +137,13 @@ func (s *AnnotationStore) List(ctx context.Context, projectID, status string) ([
 	return out, nil
 }
 
-// Create stores a new open annotation bound to Revision and context.
+// Create stores a new open annotation bound to server-verified Revision and context.
 func (s *AnnotationStore) Create(ctx context.Context, actorID string, req CreateAnnotationRequest) (PreviewAnnotation, error) {
 	if err := ctx.Err(); err != nil {
 		return PreviewAnnotation{}, err
+	}
+	if req.Revision <= 0 {
+		return PreviewAnnotation{}, errors.New("server-verified revision is required")
 	}
 	comment := strings.TrimSpace(req.Comment)
 	if comment == "" {
@@ -147,6 +156,9 @@ func (s *AnnotationStore) Create(ctx context.Context, actorID string, req Create
 	if route == "" {
 		route = "/"
 	}
+	if len(route) > 256 {
+		route = route[:256]
+	}
 	vp := strings.ToLower(strings.TrimSpace(req.Viewport))
 	if vp != "desktop" && vp != "tablet" && vp != "mobile" {
 		vp = "desktop"
@@ -155,20 +167,33 @@ func (s *AnnotationStore) Create(ctx context.Context, actorID string, req Create
 	if sel == "" {
 		sel = "body"
 	}
+	if len(sel) > 256 {
+		sel = sel[:256]
+	}
+	elText := strings.TrimSpace(req.ElementText)
+	if len(elText) > 256 {
+		elText = elText[:256]
+	}
+	capSrc := strings.ToLower(strings.TrimSpace(req.CaptureSource))
+	if capSrc != "dom_pick" {
+		capSrc = "manual"
+	}
 	item := PreviewAnnotation{
-		ID:          "ann-" + uuid.NewString()[:10],
-		ProjectID:   req.ProjectID,
-		Revision:    req.Revision,
-		TreeDigest:  strings.TrimSpace(req.TreeDigest),
-		Route:       route,
-		Viewport:    vp,
-		Selector:    sel,
-		ElementText: strings.TrimSpace(req.ElementText),
-		TimecodeSec: req.TimecodeSec,
-		Comment:     comment,
-		Status:      "open",
-		CreatedBy:   actorID,
-		CreatedAt:   time.Now().UTC(),
+		ID:            "ann-" + uuid.NewString()[:10],
+		ProjectID:     req.ProjectID,
+		Revision:      req.Revision,
+		TreeDigest:    strings.TrimSpace(req.TreeDigest),
+		Route:         route,
+		Viewport:      vp,
+		Selector:      sel,
+		TagName:       strings.TrimSpace(req.TagName),
+		ElementText:   elText,
+		CaptureSource: capSrc,
+		TimecodeSec:   req.TimecodeSec,
+		Comment:       comment,
+		Status:        "open",
+		CreatedBy:     actorID,
+		CreatedAt:     time.Now().UTC(),
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -177,13 +202,16 @@ func (s *AnnotationStore) Create(ctx context.Context, actorID string, req Create
 		return PreviewAnnotation{}, err
 	}
 	items = append(items, item)
+	if len(items) > maxAnnotationsPerProject {
+		items = items[len(items)-maxAnnotationsPerProject:]
+	}
 	if err := s.saveLocked(req.ProjectID, items); err != nil {
 		return PreviewAnnotation{}, err
 	}
 	return item, nil
 }
 
-// Update transitions an annotation's status (e.g., to "resolved" with resolution revision and note).
+// Update transitions an annotation's status; resolving requires non-empty resolutionNote and resolvedRevision >= item.Revision.
 func (s *AnnotationStore) Update(ctx context.Context, projectID, annotationID, actorID string, req UpdateAnnotationRequest) (PreviewAnnotation, error) {
 	if err := ctx.Err(); err != nil {
 		return PreviewAnnotation{}, err
@@ -201,11 +229,17 @@ func (s *AnnotationStore) Update(ctx context.Context, projectID, annotationID, a
 	now := time.Now().UTC()
 	for i := range items {
 		if items[i].ID == annotationID {
-			items[i].Status = status
 			if status == "resolved" {
+				note := strings.TrimSpace(req.ResolutionNote)
+				if note == "" {
+					return PreviewAnnotation{}, errors.New("resolutionNote is required when resolving an annotation")
+				}
+				if req.ResolvedRevision < items[i].Revision || req.ResolvedRevision <= 0 {
+					return PreviewAnnotation{}, fmt.Errorf("resolvedRevision (%d) must be >= annotation revision (%d)", req.ResolvedRevision, items[i].Revision)
+				}
 				items[i].ResolvedBy = actorID
 				items[i].ResolvedRevision = req.ResolvedRevision
-				items[i].ResolutionNote = strings.TrimSpace(req.ResolutionNote)
+				items[i].ResolutionNote = note
 				items[i].ResolvedAt = &now
 			} else {
 				items[i].ResolvedBy = ""
@@ -213,6 +247,7 @@ func (s *AnnotationStore) Update(ctx context.Context, projectID, annotationID, a
 				items[i].ResolutionNote = ""
 				items[i].ResolvedAt = nil
 			}
+			items[i].Status = status
 			if err := s.saveLocked(projectID, items); err != nil {
 				return PreviewAnnotation{}, err
 			}

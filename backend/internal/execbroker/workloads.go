@@ -3,10 +3,16 @@ package execbroker
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
+
+var ErrInvalidWorkloadDescriptor = errors.New("invalid mawam.workspace.json descriptor")
 
 // PreviewSpec describes how an HTTP/Web/API High-Code project launches its isolated preview server.
 type PreviewSpec struct {
@@ -41,13 +47,15 @@ type WorkloadDescriptor struct {
 }
 
 type workspaceManifest struct {
-	Profile      string   `json:"profile"`
-	WorkloadKind string   `json:"workloadKind"`
-	Language     string   `json:"language"`
-	OpenAPIPath  string   `json:"openapiPath"`
-	SQLDir       string   `json:"sqlDir"`
-	MediaSpec    string   `json:"mediaSpec"`
-	Preview      *struct {
+	SchemaVersion         int      `json:"schemaVersion"`
+	Profile               string   `json:"profile"`
+	WorkloadKind          string   `json:"workloadKind"`
+	Language              string   `json:"language"`
+	DependenciesInstalled *bool    `json:"dependenciesInstalled"`
+	OpenAPIPath           string   `json:"openapiPath"`
+	SQLDir                string   `json:"sqlDir"`
+	MediaSpec             string   `json:"mediaSpec"`
+	Preview               *struct {
 		Tool string   `json:"tool"`
 		Args []string `json:"args"`
 	} `json:"preview"`
@@ -64,18 +72,57 @@ func DescribeWorkload(ctx context.Context, src *sourcefiles.Service, projectID s
 		return WorkloadDescriptor{}, err
 	}
 	has := make(map[string]bool, len(tree.Files))
-	var hasSQL bool
 	for _, e := range tree.Files {
 		has[e.Path] = true
-		if strings.HasSuffix(strings.ToLower(e.Path), ".sql") {
+	}
+	readOpt := func(rel string) ([]byte, bool) {
+		if !has[rel] {
+			return nil, false
+		}
+		f, rErr := src.ReadFile(ctx, projectID, rel, 0)
+		if rErr != nil {
+			return nil, false
+		}
+		return []byte(f.Content), true
+	}
+	return buildWorkloadDescriptor(projectID, tree.Revision, tree.TreeDigest, has, readOpt)
+}
+
+// DescribeWorkloadFromDir derives and validates WorkloadDescriptor from an immutable checked-out workDir.
+func DescribeWorkloadFromDir(workDir, projectID string, rev int64, digest string) (WorkloadDescriptor, error) {
+	has := map[string]bool{}
+	_ = filepath.WalkDir(workDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if rel, rErr := filepath.Rel(workDir, path); rErr == nil {
+			has[filepath.ToSlash(rel)] = true
+		}
+		return nil
+	})
+	readOpt := func(rel string) ([]byte, bool) {
+		b, err := os.ReadFile(filepath.Join(workDir, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, false
+		}
+		return b, true
+	}
+	return buildWorkloadDescriptor(projectID, rev, digest, has, readOpt)
+}
+
+func buildWorkloadDescriptor(projectID string, rev int64, digest string, has map[string]bool, readFile func(string) ([]byte, bool)) (WorkloadDescriptor, error) {
+	var hasSQL bool
+	for p := range has {
+		if strings.HasSuffix(strings.ToLower(p), ".sql") {
 			hasSQL = true
+			break
 		}
 	}
 
 	desc := WorkloadDescriptor{
 		ProjectID:           projectID,
-		Revision:            tree.Revision,
-		TreeDigest:          tree.TreeDigest,
+		Revision:            rev,
+		TreeDigest:          digest,
 		Profile:             "blank",
 		WorkloadKind:        "blank",
 		Language:            "multi",
@@ -83,29 +130,41 @@ func DescribeWorkload(ctx context.Context, src *sourcefiles.Service, projectID s
 		BlockedCapabilities: map[string]string{},
 	}
 
-	if has["mawam.workspace.json"] {
-		if f, rErr := src.ReadFile(ctx, projectID, "mawam.workspace.json", 0); rErr == nil {
-			var mf workspaceManifest
-			if json.Unmarshal([]byte(f.Content), &mf) == nil {
-				if mf.Profile != "" {
-					desc.Profile = mf.Profile
-				}
-				if mf.WorkloadKind != "" {
-					desc.WorkloadKind = mf.WorkloadKind
-				}
-				if mf.Language != "" {
-					desc.Language = mf.Language
-				}
-				desc.OpenAPIPath = mf.OpenAPIPath
-				desc.SQLDir = mf.SQLDir
-				desc.MediaSpecPath = mf.MediaSpec
-				if mf.Preview != nil && mf.Preview.Tool != "" {
-					desc.Preview = PreviewSpec{Supported: true, Tool: mf.Preview.Tool, Args: mf.Preview.Args}
-				}
-				if mf.CLI != nil && mf.CLI.Tool != "" {
-					desc.CLI = CLISpec{Supported: true, Tool: mf.CLI.Tool, Args: mf.CLI.Args}
-				}
+	var depsUninstalled bool
+	if raw, ok := readFile("mawam.workspace.json"); ok {
+		var mf workspaceManifest
+		if err := json.Unmarshal(raw, &mf); err != nil {
+			return WorkloadDescriptor{}, fmt.Errorf("%w: %v", ErrInvalidWorkloadDescriptor, err)
+		}
+		if mf.SchemaVersion != 0 && mf.SchemaVersion != 1 {
+			return WorkloadDescriptor{}, fmt.Errorf("%w: unsupported schemaVersion %d", ErrInvalidWorkloadDescriptor, mf.SchemaVersion)
+		}
+		if mf.Profile != "" {
+			desc.Profile = mf.Profile
+		}
+		if mf.WorkloadKind != "" {
+			desc.WorkloadKind = mf.WorkloadKind
+		}
+		if mf.Language != "" {
+			desc.Language = mf.Language
+		}
+		desc.OpenAPIPath = mf.OpenAPIPath
+		desc.SQLDir = mf.SQLDir
+		desc.MediaSpecPath = mf.MediaSpec
+		if mf.DependenciesInstalled != nil && !*mf.DependenciesInstalled {
+			depsUninstalled = true
+		}
+		if mf.Preview != nil && mf.Preview.Tool != "" {
+			if err := validateAllowlistedPreviewLaunch(mf.Preview.Tool, mf.Preview.Args); err != nil {
+				return WorkloadDescriptor{}, err
 			}
+			desc.Preview = PreviewSpec{Supported: true, Tool: mf.Preview.Tool, Args: mf.Preview.Args}
+		}
+		if mf.CLI != nil && mf.CLI.Tool != "" {
+			if err := validateAllowlistedPreviewLaunch(mf.CLI.Tool, mf.CLI.Args); err != nil {
+				return WorkloadDescriptor{}, err
+			}
+			desc.CLI = CLISpec{Supported: true, Tool: mf.CLI.Tool, Args: mf.CLI.Args}
 		}
 	}
 
@@ -124,7 +183,12 @@ func DescribeWorkload(ctx context.Context, src *sourcefiles.Service, projectID s
 			desc.WorkloadKind = "sql"
 		}
 	}
-	if !desc.Preview.Supported {
+
+	if depsUninstalled {
+		reason := fmt.Sprintf("curated starter %q dependencies are not installed; use agent-side compute or BLOCKED registry.restore", desc.Profile)
+		desc.Preview = PreviewSpec{Supported: false, Reason: reason}
+		desc.BlockedCapabilities["preview"] = reason
+	} else if !desc.Preview.Supported {
 		switch {
 		case has["server.mjs"]:
 			desc.Preview = PreviewSpec{Supported: true, Tool: "node", Args: []string{"server.mjs"}}
@@ -132,7 +196,7 @@ func DescribeWorkload(ctx context.Context, src *sourcefiles.Service, projectID s
 				desc.WorkloadKind = "web"
 			}
 		case has["go.mod"] && has["main.go"]:
-			if f, rErr := src.ReadFile(ctx, projectID, "main.go", 0); rErr == nil && strings.Contains(f.Content, "MAWAM_PREVIEW_SOCKET") {
+			if mainRaw, ok := readFile("main.go"); ok && strings.Contains(string(mainRaw), "MAWAM_PREVIEW_SOCKET") {
 				desc.Preview = PreviewSpec{Supported: true, Tool: "go", Args: []string{"run", "."}}
 				if desc.WorkloadKind == "blank" {
 					desc.WorkloadKind = "api"
@@ -162,6 +226,28 @@ func DescribeWorkload(ctx context.Context, src *sourcefiles.Service, projectID s
 	desc.BlockedCapabilities["registry.restore"] = "controlled dependency egress is BLOCKED pending isolated egress proxy"
 	desc.ApplicableTabs = tabs
 	return desc, nil
+}
+
+func validateAllowlistedPreviewLaunch(tool string, args []string) error {
+	if len(args) > 4 {
+		return fmt.Errorf("%w: too many launch args", ErrInvalidWorkloadDescriptor)
+	}
+	for _, a := range args {
+		if strings.ContainsAny(a, ";|&$`><") || strings.Contains(a, "..") {
+			return fmt.Errorf("%w: unsafe launch arg %q", ErrInvalidWorkloadDescriptor, a)
+		}
+	}
+	switch tool {
+	case "node":
+		if len(args) >= 1 && (args[0] == "server.mjs" || args[0] == "index.mjs") {
+			return nil
+		}
+	case "go":
+		if len(args) == 2 && args[0] == "run" && args[1] == "." {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: launch profile %s %v is not allowlisted", ErrInvalidWorkloadDescriptor, tool, args)
 }
 
 func sanitizeWorkDirText(raw, workDir string) string {

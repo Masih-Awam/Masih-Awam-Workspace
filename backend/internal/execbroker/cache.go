@@ -108,6 +108,8 @@ func (c *CacheCoordinator) CheckQuota(projectID string) error {
 	for _, dir := range []string{
 		filepath.Join(c.workRoot, "caches", projectID),
 		filepath.Join(c.workRoot, "jobs", projectID),
+		filepath.Join(c.workRoot, "previews", projectID),
+		filepath.Join(c.workRoot, "media", projectID),
 		filepath.Join(c.workRoot, "lsp"),
 	} {
 		_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {

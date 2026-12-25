@@ -23,14 +23,19 @@ import (
 )
 
 const (
-	maxMediaDurationSec = 15
-	maxMediaWidth       = 1280
-	maxMediaHeight      = 720
-	maxMediaFPS         = 30
-	maxMediaArtifactB   = 16 * 1024 * 1024
+	maxMediaDurationSec       = 15
+	maxMediaWidth             = 1280
+	maxMediaHeight            = 720
+	maxMediaFPS               = 30
+	maxMediaArtifactB         = 16 * 1024 * 1024
+	maxConcurrentMediaRenders = 2
+	maxMediaRendersPerProject = 10
 )
 
-var ErrMediaNotFound = errors.New("media render artifact not found")
+var (
+	ErrMediaNotFound      = errors.New("media render artifact not found")
+	ErrMediaEngineBlocked = errors.New("media render engine is BLOCKED or unsupported on this host")
+)
 
 // MediaSpec declares an engine-neutral media render specification from committed media.spec.json.
 type MediaSpec struct {
@@ -44,31 +49,36 @@ type MediaSpec struct {
 	OptionalEngines []string `json:"optionalEngines,omitempty"`
 }
 
-// MediaRenderRecord captures bounded sandboxed media render output, ffprobe metadata, and provenance.
+// MediaRenderRecord captures bounded sandboxed media render output, ffprobe metadata, decode verification, and provenance.
 type MediaRenderRecord struct {
-	ID          string     `json:"id"`
-	ProjectID   string     `json:"projectId"`
-	Revision    int64      `json:"revision"`
-	TreeDigest  string     `json:"treeDigest"`
-	Engine      string     `json:"engine"`
-	Status      string     `json:"status"` // "running" | "succeeded" | "failed" | "canceled" | "quarantined"
-	Provenance  string     `json:"provenance"`
-	Quarantined bool       `json:"quarantined"`
-	SHA256      string     `json:"sha256,omitempty"`
-	SizeBytes   int64      `json:"sizeBytes,omitempty"`
-	Codec       string     `json:"codec,omitempty"`
-	Width       int        `json:"width,omitempty"`
-	Height      int        `json:"height,omitempty"`
-	FPS         string     `json:"fps,omitempty"`
-	DurationSec string     `json:"durationSec,omitempty"`
-	ArtifactURL string     `json:"artifactUrl,omitempty"`
-	Error       string     `json:"error,omitempty"`
-	StartedAt   time.Time  `json:"startedAt"`
-	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
+	ID             string     `json:"id"`
+	ProjectID      string     `json:"projectId"`
+	Revision       int64      `json:"revision"`
+	TreeDigest     string     `json:"treeDigest"`
+	Engine         string     `json:"engine"`
+	SourceType     string     `json:"sourceType"` // "synthetic_fixture"
+	Status         string     `json:"status"`     // "running" | "succeeded" | "failed" | "canceled" | "quarantined"
+	Provenance     string     `json:"provenance"`
+	Quarantined    bool       `json:"quarantined"`
+	DecodeVerified bool       `json:"decodeVerified"`
+	SHA256         string     `json:"sha256,omitempty"`
+	SizeBytes      int64      `json:"sizeBytes,omitempty"`
+	Codec          string     `json:"codec,omitempty"`
+	Width          int        `json:"width,omitempty"`
+	Height         int        `json:"height,omitempty"`
+	FPS            string     `json:"fps,omitempty"`
+	DurationSec    string     `json:"durationSec,omitempty"`
+	ArtifactURL    string     `json:"artifactUrl,omitempty"`
+	Error          string     `json:"error,omitempty"`
+	StartedAt      time.Time  `json:"startedAt"`
+	FinishedAt     *time.Time `json:"finishedAt,omitempty"`
 }
 
 type activeMediaRender struct {
 	rec      MediaRenderRecord
+	actorID  string
+	credID   string
+	runDir   string
 	outPath  string
 	grantID  string
 	cancel   context.CancelFunc
@@ -82,9 +92,10 @@ type MediaManager struct {
 	caches   *CacheCoordinator
 	grants   *GrantStore
 
-	mu      sync.Mutex
-	renders map[string]*activeMediaRender // keyed by renderID
-	byProj  map[string][]string           // projectID -> renderIDs newest-last
+	mu          sync.Mutex
+	renders     map[string]*activeMediaRender
+	byProj      map[string][]string
+	activeCount int
 }
 
 // NewMediaManager constructs a MediaManager rooted at workRoot.
@@ -129,27 +140,8 @@ func (m *MediaManager) Describe(ctx context.Context, projectID string) (*MediaSp
 	return spec, out, nil
 }
 
-// Render executes a bounded sandboxed FFmpeg render from media.spec.json and inspects the resulting MP4 with ffprobe.
+// Render executes a bounded sandboxed FFmpeg render from the checked-out media.spec.json and verifies decode + ffprobe metadata.
 func (m *MediaManager) Render(ctx context.Context, projectID, actorID, credID, grantID string, isOwner bool) (MediaRenderRecord, error) {
-	spec, _, err := m.Describe(ctx, projectID)
-	if err != nil {
-		return MediaRenderRecord{}, err
-	}
-	if spec == nil {
-		return MediaRenderRecord{}, errors.New("media.spec.json is required for media rendering")
-	}
-	if strings.ToLower(strings.TrimSpace(spec.Engine)) == "native_cpp" {
-		return MediaRenderRecord{}, fmt.Errorf("%w: native_cpp media SDK rendering is BLOCKED pending host SDK provisioning and license sign-off", ErrPolicyDenied)
-	}
-	w := clampInt(spec.Width, 64, maxMediaWidth, 640)
-	h := clampInt(spec.Height, 64, maxMediaHeight, 360)
-	fps := clampInt(spec.FPS, 1, maxMediaFPS, 24)
-	dur := clampInt(spec.DurationSec, 1, maxMediaDurationSec, 2)
-	pattern := "testsrc2"
-	if spec.Pattern == "smptebars" || spec.Pattern == "color" {
-		pattern = spec.Pattern
-	}
-
 	caps := DiscoverCapabilities()
 	if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
 		return MediaRenderRecord{}, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
@@ -166,6 +158,22 @@ func (m *MediaManager) Render(ctx context.Context, projectID, actorID, credID, g
 		return MediaRenderRecord{}, err
 	}
 
+	m.mu.Lock()
+	if m.activeCount >= maxConcurrentMediaRenders {
+		m.mu.Unlock()
+		return MediaRenderRecord{}, ErrConcurrencyLimit
+	}
+	m.activeCount++
+	gs := m.grants
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		if m.activeCount > 0 {
+			m.activeCount--
+		}
+		m.mu.Unlock()
+	}()
+
 	cacheRel := m.caches.Acquire(projectID)
 	defer cacheRel()
 
@@ -177,20 +185,46 @@ func (m *MediaManager) Render(ctx context.Context, projectID, actorID, credID, g
 		return MediaRenderRecord{}, err
 	}
 	if err := os.MkdirAll(outDir, 0o750); err != nil {
+		_ = os.RemoveAll(runDir)
 		return MediaRenderRecord{}, err
 	}
+	cleanRunDir := func() { _ = os.RemoveAll(runDir) }
+
 	rev, digest, err := checkoutToWorkDir(ctx, m.src, projectID, workDir)
 	if err != nil {
+		cleanRunDir()
 		return MediaRenderRecord{}, err
 	}
+	rawSpec, err := os.ReadFile(filepath.Join(workDir, "media.spec.json"))
+	if err != nil {
+		cleanRunDir()
+		return MediaRenderRecord{}, errors.New("media.spec.json is required in committed source")
+	}
+	var spec MediaSpec
+	if err := json.Unmarshal(rawSpec, &spec); err != nil {
+		cleanRunDir()
+		return MediaRenderRecord{}, fmt.Errorf("invalid media.spec.json: %w", err)
+	}
+	engine := strings.ToLower(strings.TrimSpace(spec.Engine))
+	if engine != "ffmpeg" {
+		cleanRunDir()
+		return MediaRenderRecord{}, fmt.Errorf("%w: engine %q is not supported for sandboxed Workspace rendering", ErrMediaEngineBlocked, spec.Engine)
+	}
 
-	m.mu.Lock()
-	gs := m.grants
-	m.mu.Unlock()
+	w := clampInt(spec.Width, 64, maxMediaWidth, 640)
+	h := clampInt(spec.Height, 64, maxMediaHeight, 360)
+	fps := clampInt(spec.FPS, 1, maxMediaFPS, 24)
+	dur := clampInt(spec.DurationSec, 1, maxMediaDurationSec, 2)
+	pattern := "testsrc2"
+	if spec.Pattern == "smptebars" || spec.Pattern == "color" {
+		pattern = spec.Pattern
+	}
+
 	var lease *AdmissionLease
 	gid := strings.TrimSpace(grantID)
 	if !isOwner || gid != "" {
 		if gs == nil {
+			cleanRunDir()
 			return MediaRenderRecord{}, fmt.Errorf("%w: grant store is not configured", ErrPolicyDenied)
 		}
 		lease, err = gs.AcquireAdmission(ctx, AuthorizeGrantRequest{
@@ -205,18 +239,24 @@ func (m *MediaManager) Render(ctx context.Context, projectID, actorID, credID, g
 			TreeDigest:        digest,
 		})
 		if err != nil {
+			cleanRunDir()
 			return MediaRenderRecord{}, err
 		}
 		gid = lease.Grant.ID
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	deadline := time.Now().Add(30 * time.Second)
+	if lease != nil && lease.Deadline.Before(deadline) {
+		deadline = lease.Deadline
+	}
+	runCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	var leaseRel func()
 	if lease != nil {
 		var bErr error
 		leaseRel, bErr = lease.BindCancel(cancel)
 		if bErr != nil {
+			cleanRunDir()
 			return MediaRenderRecord{}, bErr
 		}
 		defer leaseRel()
@@ -229,15 +269,13 @@ func (m *MediaManager) Render(ctx context.Context, projectID, actorID, credID, g
 		Revision:   rev,
 		TreeDigest: digest,
 		Engine:     "ffmpeg",
+		SourceType: "synthetic_fixture",
 		Status:     "running",
 		Provenance: ProvenanceWorkspaceSandboxDev,
 		StartedAt:  time.Now().UTC(),
 	}
-	active := &activeMediaRender{rec: rec, outPath: outFile, grantID: gid, cancel: cancel, leaseRel: leaseRel}
-	m.mu.Lock()
-	m.renders[renderID] = active
-	m.byProj[projectID] = append(m.byProj[projectID], renderID)
-	m.mu.Unlock()
+	active := &activeMediaRender{rec: rec, actorID: actorID, credID: credID, runDir: runDir, outPath: outFile, grantID: gid, cancel: cancel, leaseRel: leaseRel}
+	m.recordAndPruneLocked(projectID, active)
 
 	srcExpr := fmt.Sprintf("%s=size=%dx%d:rate=%d:duration=%d", pattern, w, h, fps, dur)
 	cmd := exec.CommandContext(runCtx, ffProbe.BinaryPath,
@@ -276,31 +314,72 @@ func (m *MediaManager) Render(ctx context.Context, projectID, actorID, credID, g
 			rec.Status = "failed"
 		}
 		rec.Error = sanitizeWorkDirText(err.Error()+": "+errBuf.String(), workDir)
+		active.outPath = ""
 		m.saveRecord(active, rec)
+		cleanRunDir()
 		return rec, err
 	}
 
+	info, sErr := os.Stat(outFile)
+	if sErr != nil {
+		rec.Status = "failed"
+		rec.Error = sErr.Error()
+		active.outPath = ""
+		m.saveRecord(active, rec)
+		cleanRunDir()
+		return rec, sErr
+	}
+	if info.Size() > maxMediaArtifactB {
+		rec.Status = "failed"
+		rec.Error = "rendered artifact exceeded 16 MiB cap"
+		active.outPath = ""
+		m.saveRecord(active, rec)
+		cleanRunDir()
+		return rec, errors.New(rec.Error)
+	}
 	raw, rErr := os.ReadFile(outFile)
 	if rErr != nil {
 		rec.Status = "failed"
 		rec.Error = rErr.Error()
+		active.outPath = ""
 		m.saveRecord(active, rec)
+		cleanRunDir()
 		return rec, rErr
 	}
-	if int64(len(raw)) > maxMediaArtifactB {
+	if err := verifyMediaMetadataAndDecode(runCtx, ffProbe, fpProbe, outDir, w, h, &rec); err != nil {
 		rec.Status = "failed"
-		rec.Error = "rendered artifact exceeded 16 MiB cap"
+		rec.Error = err.Error()
+		active.outPath = ""
 		m.saveRecord(active, rec)
-		return rec, errors.New(rec.Error)
+		cleanRunDir()
+		return rec, err
 	}
+
 	sum := sha256.Sum256(raw)
 	rec.SHA256 = hex.EncodeToString(sum[:])
-	rec.SizeBytes = int64(len(raw))
+	rec.SizeBytes = info.Size()
 	rec.ArtifactURL = "/api/v1/projects/" + projectID + "/ide/media/artifact/" + renderID
-	probeMediaFile(ctx, fpProbe, outDir, outFile, &rec)
+	rec.DecodeVerified = true
 	rec.Status = "succeeded"
 	m.saveRecord(active, rec)
 	return rec, nil
+}
+
+func (m *MediaManager) recordAndPruneLocked(projectID string, active *activeMediaRender) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.renders[active.rec.ID] = active
+	m.byProj[projectID] = append(m.byProj[projectID], active.rec.ID)
+	for len(m.byProj[projectID]) > maxMediaRendersPerProject {
+		oldID := m.byProj[projectID][0]
+		m.byProj[projectID] = m.byProj[projectID][1:]
+		if old, ok := m.renders[oldID]; ok {
+			if old.runDir != "" {
+				_ = os.RemoveAll(old.runDir)
+			}
+			delete(m.renders, oldID)
+		}
+	}
 }
 
 func (m *MediaManager) saveRecord(active *activeMediaRender, rec MediaRenderRecord) {
@@ -319,31 +398,36 @@ func (m *MediaManager) QuarantineExternalArtifact(projectID string, revision int
 		Revision:    revision,
 		TreeDigest:  treeDigest,
 		Engine:      "external_untrusted",
+		SourceType:  "untrusted_external",
 		Status:      "quarantined",
 		Provenance:  "UNTRUSTED_QUARANTINED",
 		Quarantined: true,
 		SHA256:      hex.EncodeToString(sum[:]),
 		SizeBytes:   int64(len(data)),
-		Error:       fmt.Sprintf("external artifact %q quarantined; never executed or promoted", filepath.Base(name)),
+		Error:       fmt.Sprintf("external artifact %q quarantined; upload ingestion is not enabled and untrusted media is never executed/promoted", filepath.Base(name)),
 		StartedAt:   now,
 		FinishedAt:  &now,
 	}
-	m.mu.Lock()
-	m.renders[rec.ID] = &activeMediaRender{rec: rec}
-	m.byProj[projectID] = append(m.byProj[projectID], rec.ID)
-	m.mu.Unlock()
+	m.recordAndPruneLocked(projectID, &activeMediaRender{rec: rec})
 	return rec
 }
 
-// Cancel cancels an in-flight render for projectID.
-func (m *MediaManager) Cancel(projectID, renderID string) bool {
+// Cancel authorizes the caller and cancels an in-flight render for projectID.
+func (m *MediaManager) Cancel(projectID, renderID, callerActorID, callerCredID string, isOwner bool) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if r, ok := m.renders[renderID]; ok && r.rec.ProjectID == projectID && r.cancel != nil {
-		r.cancel()
-		return true
+	r, ok := m.renders[renderID]
+	if !ok || r.rec.ProjectID != projectID {
+		return false, ErrMediaNotFound
 	}
-	return false
+	if !isOwner && (r.actorID != callerActorID || r.credID != callerCredID) {
+		return false, fmt.Errorf("%w: cross-credential media cancel denied", ErrPolicyDenied)
+	}
+	if r.cancel != nil {
+		r.cancel()
+		return true, nil
+	}
+	return false, nil
 }
 
 // CloseByGrant cancels any active media render bound to grantID.
@@ -360,18 +444,18 @@ func (m *MediaManager) CloseByGrant(grantID string) {
 	}
 }
 
-// ArtifactPath returns the rendered file path if it belongs to projectID and is not quarantined.
+// ArtifactPath returns the finalized, decode-verified artifact path if not quarantined.
 func (m *MediaManager) ArtifactPath(projectID, renderID string) (string, MediaRenderRecord, error) {
 	m.mu.Lock()
 	r, ok := m.renders[renderID]
 	m.mu.Unlock()
-	if !ok || r.rec.ProjectID != projectID || r.rec.Quarantined || r.outPath == "" {
+	if !ok || r.rec.ProjectID != projectID || r.rec.Quarantined || r.rec.Status != "succeeded" || !r.rec.DecodeVerified || r.outPath == "" {
 		return "", MediaRenderRecord{}, ErrMediaNotFound
 	}
 	return r.outPath, r.rec, nil
 }
 
-func probeMediaFile(ctx context.Context, fpProbe ToolProbe, outDir, _ string, rec *MediaRenderRecord) {
+func verifyMediaMetadataAndDecode(ctx context.Context, ffProbe, fpProbe ToolProbe, outDir string, wantW, wantH int, rec *MediaRenderRecord) error {
 	pCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(pCtx, fpProbe.BinaryPath,
@@ -397,7 +481,7 @@ func probeMediaFile(ctx context.Context, fpProbe ToolProbe, outDir, _ string, re
 		defer cleanup()
 	}
 	if err != nil || cmd.Run() != nil {
-		return
+		return errors.New("ffprobe metadata verification failed")
 	}
 	var parsed struct {
 		Streams []struct {
@@ -410,17 +494,41 @@ func probeMediaFile(ctx context.Context, fpProbe ToolProbe, outDir, _ string, re
 			Duration string `json:"duration"`
 		} `json:"format"`
 	}
-	if json.Unmarshal(out.Bytes(), &parsed) == nil {
-		if len(parsed.Streams) > 0 {
-			rec.Codec = parsed.Streams[0].CodecName
-			rec.Width = parsed.Streams[0].Width
-			rec.Height = parsed.Streams[0].Height
-			rec.FPS = parsed.Streams[0].FPS
-		}
-		if d, dErr := strconv.ParseFloat(strings.TrimSpace(parsed.Format.Duration), 64); dErr == nil {
-			rec.DurationSec = fmt.Sprintf("%.2fs", d)
-		}
+	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil || len(parsed.Streams) == 0 {
+		return errors.New("ffprobe returned no valid video stream")
 	}
+	st := parsed.Streams[0]
+	if st.CodecName == "" || st.Width != wantW || st.Height != wantH {
+		return fmt.Errorf("ffprobe stream mismatch: got %s %dx%d, want %dx%d", st.CodecName, st.Width, st.Height, wantW, wantH)
+	}
+	rec.Codec = st.CodecName
+	rec.Width = st.Width
+	rec.Height = st.Height
+	rec.FPS = st.FPS
+	if d, dErr := strconv.ParseFloat(strings.TrimSpace(parsed.Format.Duration), 64); dErr == nil {
+		rec.DurationSec = fmt.Sprintf("%.2fs", d)
+	}
+
+	dCmd := exec.CommandContext(pCtx, ffProbe.BinaryPath, "-v", "error", "-i", "/sandbox-out/render.mp4", "-f", "null", "-")
+	dCmd.Env = buildSanitizedToolEnv(ffProbe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
+	dClean, dErr := sandboxd.PrepareIsolatedWorkload("ffdec-"+rec.ID, outDir, dCmd, sandboxd.SandboxOptions{
+		ToolchainDir:     filepath.Dir(ffProbe.BinaryPath),
+		ExtraReadPaths:   ffProbe.ReadOnlyPaths,
+		TmpDir:           "/sandbox-rw/tmp",
+		OutputBindDir:    outDir,
+		ReadOnlyWorkDir:  true,
+		TmpfsSizeBytes:   defaultActiveQuotaBytes,
+		QuotaScratchDirs: sandboxQuotaDirs,
+		IsolateNet:       true,
+		Limits:           limits,
+	})
+	if dClean != nil {
+		defer dClean()
+	}
+	if dErr != nil || dCmd.Run() != nil {
+		return errors.New("ffmpeg decode verification failed")
+	}
+	return nil
 }
 
 func clampInt(val, minV, maxV, def int) int {
