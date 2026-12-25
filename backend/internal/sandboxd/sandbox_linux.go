@@ -207,7 +207,7 @@ func wrapCmdWithBwrap(cmd *exec.Cmd, spec shimSpec) error {
 			args = append(args, "--bind", spec.WorkDir, spec.WorkDir, "--chdir", spec.WorkDir)
 		}
 	}
-	if spec.TmpDir != "" && !(spec.ReadOnlyWorkDir && spec.TmpfsSizeBytes > 0) && !strings.HasPrefix(spec.TmpDir, spec.WorkDir+string(os.PathSeparator)) && spec.TmpDir != spec.WorkDir {
+	if spec.TmpDir != "" && (!spec.ReadOnlyWorkDir || spec.TmpfsSizeBytes <= 0) && !strings.HasPrefix(spec.TmpDir, spec.WorkDir+string(os.PathSeparator)) && spec.TmpDir != spec.WorkDir {
 		args = append(args, "--bind", spec.TmpDir, spec.TmpDir)
 	}
 	if spec.SocketBindDir != "" {
