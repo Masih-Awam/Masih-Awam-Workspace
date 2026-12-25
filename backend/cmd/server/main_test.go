@@ -102,12 +102,16 @@ func TestRunWithContextServerAndResetAdmin(t *testing.T) {
 			t.Fatalf("runWithContext exited early: %v", err)
 		default:
 		}
-		resp, err := http.Get("http://127.0.0.1:" + port + "/healthz")
+		healthReq, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+port+"/healthz", nil)
 		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				ok = true
-				break
+			healthReq.Close = true
+			resp, err := http.DefaultClient.Do(healthReq)
+			if err == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					ok = true
+					break
+				}
 			}
 		}
 		time.Sleep(30 * time.Millisecond)
@@ -131,6 +135,7 @@ func TestRunWithContextServerAndResetAdmin(t *testing.T) {
 	if statusResp.StatusCode != http.StatusOK {
 		t.Fatalf("auth status = %d, want 200", statusResp.StatusCode)
 	}
+	http.DefaultClient.CloseIdleConnections()
 	cancel()
 	if err := <-errc; err != nil {
 		t.Fatalf("runWithContext server returned error: %v", err)
