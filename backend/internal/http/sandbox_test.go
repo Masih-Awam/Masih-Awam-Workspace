@@ -86,8 +86,32 @@ func (f *fakeSandbox) Readiness(context.Context) (toolchain.ReadinessStatus, err
 func (f *fakeSandbox) InstallToolchain(_ context.Context, stack string, profiles ...string) (toolchain.Item, error) {
 	return toolchain.Item{Stack: stack, Name: "Node.js 26", Bundled: "26.14.0", Installed: "26.14.0", Profiles: profiles, Tools: []string{"node", "biome", "tsc", "vitest"}}, f.err
 }
-func (f *fakeSandbox) VerifyToolchain(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
-	return toolchain.VerifyResult{OK: true, Files: files}, f.err
+func (f *fakeSandbox) VerifyToolchain(_ context.Context, _ string, files []toolchain.File, routes []string) (toolchain.VerifyResult, error) {
+	var browser *toolchain.BrowserCheck
+	steps := []toolchain.VerifyStep{
+		{Name: "Biome Format & Lint", OK: true},
+		{Name: "TypeScript Typecheck", OK: true},
+		{Name: "Vitest Unit Tests", OK: true},
+		{Name: "Production Build", OK: true},
+	}
+	if len(routes) > 0 {
+		browser = &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: routes}
+		steps = append(steps, toolchain.VerifyStep{Name: "Playwright Browser Check", OK: true})
+	}
+	return toolchain.VerifyResult{
+		OK:      true,
+		Files:   files,
+		Steps:   steps,
+		Browser: browser,
+		Cases: []toolchain.TestCaseOutcome{
+			{SuiteID: "su-home", CaseID: "c-1", Status: "passed"},
+			{SuiteID: "su-act", CaseID: "c-2", Status: "passed"},
+		},
+		Coverage: &toolchain.FlowCoverageRun{
+			Nodes:      map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}},
+			Assertions: 2,
+		},
+	}, f.err
 }
 func (f *fakeSandbox) RunToolchainTests(_ context.Context, _ string, _ []toolchain.File, _ string) (toolchain.TestRunResult, error) {
 	return toolchain.TestRunResult{OK: true, Cases: []toolchain.TestCaseOutcome{}}, f.err

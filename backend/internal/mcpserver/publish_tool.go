@@ -22,7 +22,10 @@ type verifyPublishOutput struct {
 	ProjectID           string               `json:"projectId"`
 	PublishReady        bool                 `json:"publishReady"`
 	Verified            bool                 `json:"verified"`
+	Stale               bool                 `json:"stale,omitempty"`
 	VerificationStatus  string               `json:"verificationStatus,omitempty"`
+	SnapshotDigest      string               `json:"snapshotDigest,omitempty"`
+	ArtifactDigest      string               `json:"artifactDigest,omitempty"`
 	ValidationErrors    int                  `json:"validationErrors"`
 	ValidationWarnings  int                  `json:"validationWarnings"`
 	GeneratedFilesCount int                  `json:"generatedFilesCount"`
@@ -109,10 +112,28 @@ func registerPublishTools(s *mcp.Server, deps Dependencies) {
 					break
 				}
 			}
-			checks := buildHTTPPublishChecks(p.Kind, pubRes, steps)
+			if len(pubRes.Diagnostics) > 0 {
+				diags = pubRes.Diagnostics
+				errCount, warnCount = 0, 0
+				for _, d := range diags {
+					switch d.Severity {
+					case "error":
+						errCount++
+					case "warning":
+						warnCount++
+					}
+				}
+			}
+			if len(pubRes.MissingAssets) > 0 {
+				missingAssets = pubRes.MissingAssets
+			}
+			checks := pubRes.Checks
+			if len(checks) == 0 {
+				checks = buildHTTPPublishChecks(p.Kind, pubRes, steps)
+			}
 			allRequiredPassed := requiredChecksPassed(p.Kind, checks)
-			verified := pubRes.OK && pubRes.Verified && pubRes.VerificationStatus == "verified" && allRequiredPassed && len(pubRes.BrowserErrors) == 0 && pubRes.CoverageWarning == "" && !hasStepWarn
-			ready := verified && errCount == 0 && warnCount == 0 && len(missingAssets) == 0
+			verified := pubRes.OK && pubRes.Verified && !pubRes.Stale && pubRes.VerificationStatus == "verified" && allRequiredPassed && len(pubRes.BrowserErrors) == 0 && pubRes.CoverageWarning == "" && !hasStepWarn
+			ready := verified && errCount == 0 && warnCount == 0 && len(missingAssets) == 0 && (len(pubRes.Checks) == 0 || pubRes.PublishReady)
 			status := pubRes.VerificationStatus
 			if status == "" {
 				if verified {
@@ -131,7 +152,10 @@ func registerPublishTools(s *mcp.Server, deps Dependencies) {
 				ProjectID:           p.ID,
 				PublishReady:        ready,
 				Verified:            verified,
+				Stale:               pubRes.Stale,
 				VerificationStatus:  status,
+				SnapshotDigest:      pubRes.SnapshotDigest,
+				ArtifactDigest:      pubRes.ArtifactDigest,
 				ValidationErrors:    errCount,
 				ValidationWarnings:  warnCount,
 				GeneratedFilesCount: pubRes.GeneratedFilesCount,
@@ -374,7 +398,11 @@ func requiredChecksPassed(projKind string, checks []PublishCheckResult) bool {
 		required = append(required, "browser")
 	}
 	for _, name := range required {
-		if byName[name] != "passed" {
+		st := byName[name]
+		if name == "coverage" && st == "not_applicable" {
+			continue
+		}
+		if st != "passed" {
 			return false
 		}
 	}

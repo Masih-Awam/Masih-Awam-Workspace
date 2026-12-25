@@ -72,15 +72,22 @@ type PublishStep struct {
 
 // PublishResult holds the outcome of running the real 1-Click Publish pipeline for a project.
 type PublishResult struct {
-	OK                  bool          `json:"ok"`
-	Verified            bool          `json:"verified"`
-	VerificationStatus  string        `json:"verificationStatus"`
-	GeneratedFilesCount int           `json:"generatedFilesCount"`
-	CoveragePercent     float64       `json:"coveragePercent"`
-	CoverageWarning     string        `json:"coverageWarning,omitempty"`
-	Steps               []PublishStep `json:"steps,omitempty"`
-	BrowserErrors       []string      `json:"browserErrors,omitempty"`
-	Message             string        `json:"message,omitempty"`
+	OK                  bool                 `json:"ok"`
+	Verified            bool                 `json:"verified"`
+	PublishReady        bool                 `json:"publishReady"`
+	Stale               bool                 `json:"stale,omitempty"`
+	VerificationStatus  string               `json:"verificationStatus"`
+	SnapshotDigest      string               `json:"snapshotDigest,omitempty"`
+	ArtifactDigest      string               `json:"artifactDigest,omitempty"`
+	GeneratedFilesCount int                  `json:"generatedFilesCount"`
+	CoveragePercent     float64              `json:"coveragePercent"`
+	CoverageWarning     string               `json:"coverageWarning,omitempty"`
+	Checks              []PublishCheckResult `json:"checks,omitempty"`
+	Steps               []PublishStep        `json:"steps,omitempty"`
+	BrowserErrors       []string             `json:"browserErrors,omitempty"`
+	Diagnostics         []studio.Diagnostic  `json:"diagnostics,omitempty"`
+	MissingAssets       []string             `json:"missingAssets,omitempty"`
+	Message             string               `json:"message,omitempty"`
 }
 
 // PublishFunc runs codegen, sandbox verification, and artifact packaging for 1-Click Publish.

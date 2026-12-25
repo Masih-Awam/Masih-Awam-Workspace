@@ -94,10 +94,10 @@ func TestMeasuredExactCoveragePassAndFail(t *testing.T) {
 
 func TestBuildCoverageVerifyStep(t *testing.T) {
 	proj := sampleCoverageProject()
-	// 0% coverage -> Warning: true
+	// 0% coverage -> OK: false, Warning: true (fail-closed)
 	stepLow, pctLow, warnLow := buildCoverageVerifyStep(proj, toolchain.VerifyResult{})
-	if !stepLow.OK || !stepLow.Warning || pctLow != 0 || warnLow == "" {
-		t.Fatalf("expected warning step at 0%% coverage, got step=%+v pct=%.1f warn=%q", stepLow, pctLow, warnLow)
+	if stepLow.OK || !stepLow.Warning || pctLow != 0 || warnLow == "" {
+		t.Fatalf("expected failing warning step at 0%% coverage, got step=%+v pct=%.1f warn=%q", stepLow, pctLow, warnLow)
 	}
 	// 100% coverage -> Warning: false
 	passRes := toolchain.VerifyResult{

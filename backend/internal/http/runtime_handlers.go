@@ -70,12 +70,12 @@ func (s *server) startRuntime(c *fiber.Ctx) error {
 		return err
 	}
 
-	_, metaPath, _ := s.artifactPaths(projectID)
-	if metaPath == "" {
+	store := s.publishService().Store()
+	if store.BaseDir(projectID) == "" {
 		msg := "Publish the backend first with 1-Click Publish."
 		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "no_published_artifact", msg, map[string]any{"message": msg})
 	}
-	rawMeta, err := os.ReadFile(metaPath)
+	art, _, err := store.LoadLatest(c.UserContext(), projectID)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			msg := "Publish the backend first with 1-Click Publish."
@@ -83,10 +83,13 @@ func (s *server) startRuntime(c *fiber.Ctx) error {
 		}
 		return err
 	}
-	var art codegenArtifact
-	if err := json.Unmarshal(rawMeta, &art); err != nil || len(art.Files) == 0 {
+	if len(art.Files) == 0 {
 		msg := "Published artifact has no files."
 		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "no_published_artifact", msg, map[string]any{"message": msg})
+	}
+	if !art.Verified {
+		msg := "Latest artifact is not verified. Fix verification failures and run 1-Click Publish before starting runtime."
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "artifact_not_verified", msg, map[string]any{"message": msg, "verificationStatus": art.VerificationStatus})
 	}
 
 	allEnv, publicEnv := extractRuntimeEnvs(proj.Data)

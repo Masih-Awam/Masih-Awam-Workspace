@@ -279,5 +279,19 @@ describe("runtime-api", () => {
       artifact,
       message: "Could not reach workspace server.",
     });
+
+    const staleArtifact = { ...sampleArtifact(true), stale: true };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(200, staleArtifact)));
+    expect(await runAppApi("fe-1", async () => ({ ok: true }))).toMatchObject({
+      ok: false,
+      artifact: staleArtifact,
+    });
+
+    const unverifiedArtifact = { ...sampleArtifact(true), verified: false, publishReady: false };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(200, unverifiedArtifact)));
+    expect(await runAppApi("fe-1", async () => ({ ok: true }))).toMatchObject({
+      ok: false,
+      artifact: unverifiedArtifact,
+    });
   });
 });

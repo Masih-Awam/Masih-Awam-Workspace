@@ -1,0 +1,250 @@
+package publish
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
+)
+
+type memProjectStore struct {
+	mu       sync.Mutex
+	projects map[string]domain.Project
+}
+
+func (m *memProjectStore) ProjectByID(_ context.Context, id string) (*domain.Project, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.projects[id]
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	cp := p
+	return &cp, nil
+}
+
+func (m *memProjectStore) set(p domain.Project) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.projects[p.ID] = p
+}
+
+type stubSandbox struct {
+	fn func(ctx context.Context, stack string, files []toolchain.File, routes []string) (toolchain.VerifyResult, error)
+}
+
+func (s *stubSandbox) VerifyToolchain(ctx context.Context, stack string, files []toolchain.File, routes []string) (toolchain.VerifyResult, error) {
+	return s.fn(ctx, stack, files, routes)
+}
+
+func validFrontendProjectJSON(id, title string) string {
+	return `{
+		"id":"` + id + `","name":"App","kind":"frontend","stackId":"react","frameworkId":"react",
+		"elements":[
+			{"id":"ent-item","kind":"entity","name":"Item","attributes":[{"id":"a-id","name":"id","dataType":"uuid","primaryKey":true}]},
+			{"id":"act-init","kind":"clientAction","name":"Init","nodes":[{"id":"n-1","type":"start","name":"Start"},{"id":"n-msg","type":"feedbackMessage","name":"Msg","props":{"message":"\"Ready\"","severity":"info"}},{"id":"n-2","type":"end","name":"End"}],"edges":[{"id":"e-1","from":"n-1","port":"out","to":"n-msg"},{"id":"e-2","from":"n-msg","port":"out","to":"n-2"}]},
+			{"id":"scr-home","kind":"screen","name":"Home","route":"/","widgets":[{"id":"w-1","type":"text","name":"Title","props":{"text":"\"` + title + `\""}}]},
+			{"id":"su-home","kind":"testSuite","name":"Home","layer":"interface","targetId":"scr-home","cases":[{"id":"c-1","name":"renders","steps":[{"action":"expectText","target":"` + title + `"}]}]},
+			{"id":"su-act","kind":"testSuite","name":"Init","layer":"logic","targetId":"act-init","cases":[{"id":"c-2","name":"runs","assertions":[{"kind":"feedbackContains","target":"message","expected":"Ready"}]}]}
+		]
+	}`
+}
+
+func TestPublishGateRejectsSecurityVulnAndMissingBrowser(t *testing.T) {
+	store := &memProjectStore{projects: map[string]domain.Project{
+		"p1": {ID: "p1", Name: "P1", Kind: "frontend", StackID: "react", Data: validFrontendProjectJSON("p1", "Hello")},
+	}}
+
+	// 1. Missing browser check on frontend -> unavailable -> blocked
+	svcNoBrowser := NewService(Dependencies{
+		Projects:    store,
+		ProjectsDir: t.TempDir(),
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			return toolchain.VerifyResult{
+				OK:       true,
+				Files:    files,
+				Steps:    []toolchain.VerifyStep{{Name: "Biome Lint", OK: true}, {Name: "Vite Build", OK: true}, {Name: "Vitest", OK: true}},
+				Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
+				Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2},
+				Browser:  nil,
+			}, nil
+		}},
+	})
+	art, err := svcNoBrowser.Publish(context.Background(), Request{ProjectID: "p1", AccountID: "u1", Trigger: "studio"})
+	if err != nil {
+		t.Fatalf("publish err: %v", err)
+	}
+	if art.Verified || art.PublishReady || art.OK {
+		t.Fatalf("expected missing browser to block publish, got %+v", art)
+	}
+
+	// 2. Vulnerability in Audit -> security check failed -> blocked
+	svcVuln := NewService(Dependencies{
+		Projects:    store,
+		ProjectsDir: t.TempDir(),
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			return toolchain.VerifyResult{
+				OK:    true,
+				Files: files,
+				Steps: []toolchain.VerifyStep{
+					{Name: "Biome Lint", OK: true},
+					{Name: "Vite Build", OK: true},
+					{Name: "Vitest", OK: true},
+					{Name: "Playwright Browser", OK: true},
+				},
+				Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
+				Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2},
+				Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}},
+				Audit:    &toolchain.DependencyAuditReport{OK: false, Vulnerabilities: []toolchain.DependencyVulnerability{{Package: "lodash", Severity: "high"}}},
+			}, nil
+		}},
+	})
+	artVuln, err := svcVuln.Publish(context.Background(), Request{ProjectID: "p1", AccountID: "u1", Trigger: "mcp"})
+	if err != nil {
+		t.Fatalf("publish vuln err: %v", err)
+	}
+	if artVuln.Verified || artVuln.PublishReady {
+		t.Fatalf("expected vulnerability to block publish, got %+v", artVuln)
+	}
+
+	// 3. Audit OK=false with 0 vulns (audit error) -> security check failed -> blocked
+	svcAuditErr := NewService(Dependencies{
+		Projects:    store,
+		ProjectsDir: t.TempDir(),
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			return toolchain.VerifyResult{
+				OK:    true,
+				Files: files,
+				Steps: []toolchain.VerifyStep{
+					{Name: "Biome Lint", OK: true},
+					{Name: "Vite Build", OK: true},
+					{Name: "Vitest", OK: true},
+					{Name: "Playwright Browser", OK: true},
+				},
+				Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
+				Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2},
+				Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}},
+				Audit:    &toolchain.DependencyAuditReport{OK: false},
+			}, nil
+		}},
+	})
+	artAuditErr, err := svcAuditErr.Publish(context.Background(), Request{ProjectID: "p1", AccountID: "u1", Trigger: "studio"})
+	if err != nil || artAuditErr.Verified || artAuditErr.PublishReady {
+		t.Fatalf("expected audit OK=false to block publish, got err=%v art=%+v", err, artAuditErr)
+	}
+
+	// 4. Browser OK=false with empty errors -> browser check failed -> blocked
+	svcBrowserErr := NewService(Dependencies{
+		Projects:    store,
+		ProjectsDir: t.TempDir(),
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			return toolchain.VerifyResult{
+				OK:    true,
+				Files: files,
+				Steps: []toolchain.VerifyStep{
+					{Name: "Biome Lint", OK: true},
+					{Name: "Vite Build", OK: true},
+					{Name: "Vitest", OK: true},
+					{Name: "Playwright Browser", OK: true},
+				},
+				Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
+				Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2},
+				Browser:  &toolchain.BrowserCheck{OK: false},
+			}, nil
+		}},
+	})
+	artBrowserErr, err := svcBrowserErr.Publish(context.Background(), Request{ProjectID: "p1", AccountID: "u1", Trigger: "studio"})
+	if err != nil || artBrowserErr.Verified || artBrowserErr.PublishReady {
+		t.Fatalf("expected browser OK=false to block publish, got err=%v art=%+v", err, artBrowserErr)
+	}
+}
+
+func TestPublishConcurrentEditMarksStaleAndPreservesLastValid(t *testing.T) {
+	projectsDir := t.TempDir()
+	store := &memProjectStore{projects: map[string]domain.Project{
+		"p-conc": {ID: "p-conc", Name: "Conc", Kind: "frontend", StackID: "react", Data: validFrontendProjectJSON("p-conc", "V1")},
+	}}
+
+	passingRes := func(files []toolchain.File) toolchain.VerifyResult {
+		return toolchain.VerifyResult{
+			OK:    true,
+			Files: files,
+			Steps: []toolchain.VerifyStep{
+				{Name: "Biome Lint", OK: true},
+				{Name: "Vite Build", OK: true},
+				{Name: "Vitest", OK: true},
+				{Name: "Playwright Browser", OK: true},
+			},
+			Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
+			Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2},
+			Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}},
+		}
+	}
+
+	// First publish succeeds and promotes V1.
+	svc1 := NewService(Dependencies{
+		Projects:    store,
+		ProjectsDir: projectsDir,
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			return passingRes(files), nil
+		}},
+	})
+	v1Art, err := svc1.Publish(context.Background(), Request{ProjectID: "p-conc", AccountID: "u1", Trigger: "studio"})
+	if err != nil || !v1Art.Verified || !v1Art.PublishReady || v1Art.Stale {
+		t.Fatalf("v1 publish failed: err=%v art=%+v", err, v1Art)
+	}
+
+	// Second publish: model mutates to V3 WHILE sandbox verification is running -> must be marked stale & NOT overwrite V1 current.json!
+	svc2 := NewService(Dependencies{
+		Projects:    store,
+		ProjectsDir: projectsDir,
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			store.set(domain.Project{ID: "p-conc", Name: "Conc", Kind: "frontend", StackID: "react", Data: validFrontendProjectJSON("p-conc", "V3")})
+			return passingRes(files), nil
+		}},
+	})
+	v2Art, err := svc2.Publish(context.Background(), Request{ProjectID: "p-conc", AccountID: "u1", Trigger: "mcp"})
+	if err != nil {
+		t.Fatalf("v2 publish err: %v", err)
+	}
+	if !v2Art.Stale || v2Art.PublishReady || v2Art.VerificationStatus != "stale" || v2Art.VerificationReceipt.Applied {
+		t.Fatalf("expected stale historical artifact when model edited mid-build, got %+v", v2Art)
+	}
+
+	// Verify current.json still points to V1 generation!
+	rawPtr, err := os.ReadFile(filepath.Join(projectsDir, "p-conc", "published", "current.json"))
+	if err != nil {
+		t.Fatalf("read current.json: %v", err)
+	}
+	var ptr CurrentPointer
+	if err := json.Unmarshal(rawPtr, &ptr); err != nil {
+		t.Fatalf("unmarshal current.json: %v", err)
+	}
+	if ptr.GenerationID != v1Art.GenerationID {
+		t.Fatalf("expected current.json to remain at v1 generation %q, got %q", v1Art.GenerationID, ptr.GenerationID)
+	}
+
+	// Failed build must also preserve V1 current.json.
+	svcFail := NewService(Dependencies{
+		Projects:    store,
+		ProjectsDir: projectsDir,
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			return toolchain.VerifyResult{OK: false, Files: files, Steps: []toolchain.VerifyStep{{Name: "Vite Build", OK: false}}}, nil
+		}},
+	})
+	failArt, err := svcFail.Publish(context.Background(), Request{ProjectID: "p-conc", AccountID: "u1", Trigger: "studio"})
+	if err != nil || failArt.Verified || failArt.PublishReady {
+		t.Fatalf("expected failed build, got err=%v art=%+v", err, failArt)
+	}
+	rawPtr2, _ := os.ReadFile(filepath.Join(projectsDir, "p-conc", "published", "current.json"))
+	var ptr2 CurrentPointer
+	_ = json.Unmarshal(rawPtr2, &ptr2)
+	if ptr2.GenerationID != v1Art.GenerationID {
+		t.Fatalf("failed build overwrote current.json: got %q, want %q", ptr2.GenerationID, v1Art.GenerationID)
+	}
+}

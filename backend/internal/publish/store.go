@@ -1,0 +1,346 @@
+package publish
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
+)
+
+// CurrentPointer records the active verified generation for a project.
+type CurrentPointer struct {
+	GenerationID   string    `json:"generationId"`
+	SnapshotDigest string    `json:"snapshotDigest"`
+	ModelDigest    string    `json:"modelDigest"`
+	ArtifactDigest string    `json:"artifactDigest"`
+	PromotedAt     time.Time `json:"promotedAt"`
+}
+
+// Store manages crash-consistent staged artifact persistence and optimistic promotion.
+type Store struct {
+	projectsDir string
+	projects    ProjectStore
+	mu          sync.Mutex
+	locks       map[string]*sync.Mutex
+}
+
+// NewStore creates an artifact store rooted at projectsDir.
+func NewStore(projectsDir string, projects ProjectStore) *Store {
+	return &Store{
+		projectsDir: projectsDir,
+		projects:    projects,
+		locks:       make(map[string]*sync.Mutex),
+	}
+}
+
+func (s *Store) lockProject(projectID string) func() {
+	s.mu.Lock()
+	mu := s.locks[projectID]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		s.locks[projectID] = mu
+	}
+	s.mu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
+// BaseDir returns the published directory for a project, or "" if unconfigured.
+func (s *Store) BaseDir(projectID string) string {
+	if s.projectsDir == "" || projectID == "" {
+		return ""
+	}
+	return filepath.Join(s.projectsDir, projectID, "published")
+}
+
+// CurrentSourcePaths returns the active manifest.json and source/ directory for test execution.
+func (s *Store) CurrentSourcePaths(projectID string) (manifestPath, sourceDir string) {
+	base := s.BaseDir(projectID)
+	if base == "" {
+		return "", ""
+	}
+	if ptr, err := s.readPointer(base); err == nil && ptr.GenerationID != "" {
+		genDir := filepath.Join(base, "generations", ptr.GenerationID)
+		mPath := filepath.Join(genDir, "manifest.json")
+		if _, statErr := os.Stat(mPath); statErr == nil {
+			return mPath, filepath.Join(genDir, "source")
+		}
+	}
+	return filepath.Join(base, "manifest.json"), filepath.Join(base, "source")
+}
+
+// PersistAndPromote stages the build artifact and promotes it atomically only if verified
+// and the current project model digest still matches the build's snapshot.
+func (s *Store) PersistAndPromote(
+	ctx context.Context,
+	projectID string,
+	snap Snapshot,
+	art Artifact,
+	files []toolchain.File,
+	zipBytes []byte,
+) (Artifact, error) {
+	base := s.BaseDir(projectID)
+	if base == "" {
+		return art, nil
+	}
+	unlock := s.lockProject(projectID)
+	defer unlock()
+
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		return art, err
+	}
+	cleanupStaleTemps(filepath.Join(base, "generations"))
+
+	genID := art.GenerationID
+	if genID == "" {
+		genID = time.Now().UTC().Format("20060102T150405.000000000Z")
+		art.GenerationID = genID
+	}
+
+	if !art.Verified || !art.PublishReady {
+		draftsDir := filepath.Join(base, "drafts", genID)
+		if err := os.MkdirAll(draftsDir, 0o755); err != nil {
+			return art, err
+		}
+		if art.VerificationReceipt != nil {
+			art.VerificationReceipt.Applied = false
+		}
+		rawMeta, err := json.MarshalIndent(art, "", "  ")
+		if err != nil {
+			return art, err
+		}
+		if err := writeFileAtomic(filepath.Join(draftsDir, "artifact.json"), rawMeta, 0o600); err != nil {
+			return art, err
+		}
+		return art, nil
+	}
+
+	// Stage complete verified generation in generations/.tmp-<genID> before atomic rename.
+	gensDir := filepath.Join(base, "generations")
+	if err := os.MkdirAll(gensDir, 0o755); err != nil {
+		return art, err
+	}
+	tmpDir := filepath.Join(gensDir, ".tmp-"+genID)
+	finalGenDir := filepath.Join(gensDir, genID)
+	_ = os.RemoveAll(tmpDir)
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		return art, err
+	}
+
+	srcDir := filepath.Join(tmpDir, "source")
+	manifestPath := filepath.Join(tmpDir, "manifest.json")
+	if sr, syncErr := codegen.SyncDirectory(srcDir, manifestPath, files); syncErr == nil {
+		art.Sync = &sr
+	} else {
+		_ = os.RemoveAll(tmpDir)
+		return art, syncErr
+	}
+
+	if err := writeFileAtomic(filepath.Join(tmpDir, "source.zip"), zipBytes, 0o600); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return art, err
+	}
+
+	// Optimistic compare-and-promote: verify current model still matches snapshot.
+	stale := false
+	if s.projects != nil && snap.ModelDigest != "" {
+		curProj, pErr := s.projects.ProjectByID(ctx, projectID)
+		if pErr != nil {
+			_ = os.RemoveAll(tmpDir)
+			return art, pErr
+		}
+		if curProj != nil && sha256Hex([]byte(curProj.Data)) != snap.ModelDigest {
+			stale = true
+		}
+	}
+
+	if stale {
+		art.Stale = true
+		art.PublishReady = false
+		art.VerificationStatus = string(StateStale)
+		art.ArtifactState = StateStale
+		if art.VerificationReceipt != nil {
+			art.VerificationReceipt.Applied = false
+		}
+		rawMeta, err := json.MarshalIndent(art, "", "  ")
+		if err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return art, err
+		}
+		if err := writeFileAtomic(filepath.Join(tmpDir, "artifact.json"), rawMeta, 0o600); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return art, err
+		}
+		if err := os.Rename(tmpDir, finalGenDir); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return art, err
+		}
+		_ = syncDir(gensDir)
+		return art, nil
+	}
+
+	if art.VerificationReceipt != nil {
+		art.VerificationReceipt.Applied = true
+	}
+	rawMeta, err := json.MarshalIndent(art, "", "  ")
+	if err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return art, err
+	}
+	if err := writeFileAtomic(filepath.Join(tmpDir, "artifact.json"), rawMeta, 0o600); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return art, err
+	}
+	if err := os.Rename(tmpDir, finalGenDir); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return art, err
+	}
+	_ = syncDir(gensDir)
+
+	ptr := CurrentPointer{
+		GenerationID:   genID,
+		SnapshotDigest: snap.SnapshotDigest,
+		ModelDigest:    snap.ModelDigest,
+		ArtifactDigest: art.ArtifactDigest,
+		PromotedAt:     time.Now().UTC(),
+	}
+	rawPtr, err := json.MarshalIndent(ptr, "", "  ")
+	if err != nil {
+		return art, err
+	}
+	if err := writeFileAtomic(filepath.Join(base, "current.json"), rawPtr, 0o600); err != nil {
+		return art, err
+	}
+
+	// Keep top-level compatibility files in sync atomically.
+	_ = writeFileAtomic(filepath.Join(base, "artifact.json"), rawMeta, 0o600)
+	_ = writeFileAtomic(filepath.Join(base, "source.zip"), zipBytes, 0o600)
+	_, _ = codegen.SyncDirectory(filepath.Join(base, "source"), filepath.Join(base, "manifest.json"), files)
+
+	return art, nil
+}
+
+// LoadLatest returns the latest promoted verified artifact (or legacy artifact, without upgrading unverified ones).
+func (s *Store) LoadLatest(ctx context.Context, projectID string) (Artifact, []byte, error) {
+	base := s.BaseDir(projectID)
+	if base == "" {
+		return Artifact{}, nil, os.ErrNotExist
+	}
+	var raw []byte
+	if ptr, err := s.readPointer(base); err == nil && ptr.GenerationID != "" {
+		raw, err = os.ReadFile(filepath.Join(base, "generations", ptr.GenerationID, "artifact.json"))
+		if err != nil {
+			return Artifact{}, nil, err
+		}
+	} else {
+		raw, err = os.ReadFile(filepath.Join(base, "artifact.json"))
+		if err != nil {
+			return Artifact{}, nil, err
+		}
+	}
+	var art Artifact
+	if err := json.Unmarshal(raw, &art); err != nil {
+		return Artifact{}, nil, err
+	}
+	if s.projects != nil && art.Snapshot != nil && art.Snapshot.ModelDigest != "" {
+		if curProj, pErr := s.projects.ProjectByID(ctx, projectID); pErr == nil && curProj != nil {
+			if sha256Hex([]byte(curProj.Data)) != art.Snapshot.ModelDigest {
+				art.Stale = true
+				art.PublishReady = false
+			}
+		}
+	}
+	return art, raw, nil
+}
+
+// LoadZip returns the current promoted source.zip bytes.
+func (s *Store) LoadZip(projectID string) ([]byte, error) {
+	base := s.BaseDir(projectID)
+	if base == "" {
+		return nil, os.ErrNotExist
+	}
+	if ptr, err := s.readPointer(base); err == nil && ptr.GenerationID != "" {
+		if b, rErr := os.ReadFile(filepath.Join(base, "generations", ptr.GenerationID, "source.zip")); rErr == nil {
+			return b, nil
+		}
+	}
+	return os.ReadFile(filepath.Join(base, "source.zip"))
+}
+
+func (s *Store) readPointer(base string) (CurrentPointer, error) {
+	var ptr CurrentPointer
+	raw, err := os.ReadFile(filepath.Join(base, "current.json"))
+	if err != nil {
+		return ptr, err
+	}
+	if err := json.Unmarshal(raw, &ptr); err != nil {
+		return ptr, err
+	}
+	if ptr.GenerationID == "" || strings.Contains(ptr.GenerationID, "/") || strings.Contains(ptr.GenerationID, "..") {
+		return ptr, errors.New("invalid current generation pointer")
+	}
+	return ptr, nil
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	_ = syncDir(dir)
+	return nil
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.Sync()
+}
+
+func cleanupStaleTemps(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".tmp-") {
+			_ = os.RemoveAll(filepath.Join(dir, entry.Name()))
+		}
+	}
+}

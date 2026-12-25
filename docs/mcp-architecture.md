@@ -143,7 +143,7 @@ Status legend: **Yes** = the acceptance operation has repeatable evidence on tha
 | LC-43 | Step into, over, and out | No | No | No | No execution stepping controls are implemented. |
 | LC-44 | Inspect paused variables | No | No | No | No suspended execution context is available. |
 | LC-45 | Author automated test suites | Unverified | Yes | Unverified | Publish E2E authors test suites via HTTP; stdio authoring and Studio review are not covered. |
-| LC-46 | Publish verification | Partial | Partial | Partial | HTTP adapter uses a sandbox stub; the baseline generated Next.js build failed on a route collision. A separate local preview patch was tested outside the sandbox. stdio is strictly `codegen_only`. |
+| LC-46 | Publish verification | Yes | Yes | Partial | Studio REST and HTTP MCP share `internal/publish.Service` with immutable snapshots, >90% target/node/branch coverage, security/browser gates, and atomic promotion (`TestStudioAndHTTPMCPPublishParityE2E`). stdio remains strictly `codegen_only`. |
 | LC-47 | Generate CRUD screens from an entity | No | No | No | No entity-to-list/form/action generator exists; manual wiring does not satisfy this capability. |
 
 ### Engineering findings LC-B01–LC-B12

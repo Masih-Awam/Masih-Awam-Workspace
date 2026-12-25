@@ -349,9 +349,12 @@ export function StudioPage() {
         const result = await runAppApi(project.id, () => saved.saveProject(project.id));
         setPublishingApp(false);
         if (result.ok) {
-          const signature = projectPublishSignature(useProjectsStore.getState().projects.find((p) => p.id === project.id) ?? project);
-          markSimulatedPublished(project.id, signature);
-          rememberPublishedSignature(project.id, signature);
+          const currentProj = useProjectsStore.getState().projects.find((p) => p.id === project.id) ?? project;
+          const signature = projectPublishSignature(currentProj);
+          if (!result.artifact.stale && result.artifact.verified !== false && result.artifact.publishReady !== false) {
+            markSimulatedPublished(project.id, signature);
+            rememberPublishedSignature(project.id, signature);
+          }
           setAppRuntime({ projectId: project.id, running: true });
           setExternalPublish((prev) => ({
             running: false,

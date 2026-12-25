@@ -167,9 +167,10 @@ type VerifyResult struct {
 
 // FlowCoverageRun is what one generated test run executed, keyed by client action id.
 type FlowCoverageRun struct {
-	Nodes      map[string][]string `json:"nodes"`
-	Edges      map[string][]string `json:"edges"`
-	Assertions int                 `json:"assertions"`
+	Nodes          map[string][]string `json:"nodes"`
+	Edges          map[string][]string `json:"edges"`
+	Assertions     int                 `json:"assertions"`
+	CaseAssertions map[string]int      `json:"caseAssertions,omitempty"`
 }
 
 // BrowserCheck is the outcome of rendering each route at each viewport in headless Chromium.
