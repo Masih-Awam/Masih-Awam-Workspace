@@ -16,6 +16,12 @@ import (
 // ArtifactState represents the authoritative server-evaluated state of a publish run or artifact.
 type ArtifactState string
 
+// ProjectLockCoordinator executes fn under the project store's exclusive mutation lock,
+// ensuring snapshot validation and artifact promotion cannot interleave with concurrent saves.
+type ProjectLockCoordinator interface {
+	WithProjectCommitLock(ctx context.Context, projectID string, fn func(current *domain.Project) error) error
+}
+
 const (
 	StateVerified              ArtifactState = "verified"
 	StatePublishReady          ArtifactState = "publish_ready"

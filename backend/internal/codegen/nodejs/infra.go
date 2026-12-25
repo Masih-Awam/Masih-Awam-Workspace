@@ -32,7 +32,7 @@ func emitPackageJSON(proj ir.IRProject) string {
 	case "fastify":
 		pkgs = append(pkgs, "fastify")
 	case "nestjs":
-		pkgs = append(pkgs, "@nestjs/common", "@nestjs/core", "reflect-metadata")
+		pkgs = append(pkgs, "@nestjs/common", "@nestjs/core", "@nestjs/platform-express", "reflect-metadata")
 	case "hapi":
 		pkgs = append(pkgs, "@hapi/hapi")
 	default:

@@ -256,6 +256,35 @@ func (s *FileProjectStore) SaveProjectWithRevision(ctx context.Context, p domain
 	})
 }
 
+// WithProjectCommitLock executes fn while holding the exclusive per-project mutation lock
+// (in-process RWMutex + cross-process advisory flock) so external committers such as publish
+// promotion cannot interleave with SaveProjectWithRevision or MutateProject.
+func (s *FileProjectStore) WithProjectCommitLock(ctx context.Context, id string, fn func(current *domain.Project) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !domain.ValidProjectID(id) {
+		return domain.ErrInvalidProject
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	unlock := s.lockProjectWrite(id)
+	defer unlock()
+
+	projDir := filepath.Join(s.dir, id)
+	return withFileLock(projDir, false, func() error {
+		p, err := s.readProjectUnlocked(id)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return domain.ErrNotFound
+			}
+			return err
+		}
+		return fn(p)
+	})
+}
+
 // MutateProject reads the latest project document under an exclusive per-project lock
 // (in-process RWMutex + cross-process advisory flock), verifies expectedVersion when non-nil,
 // runs fn, increments the version, and commits layout.json, model.yaml, and .revision.json.

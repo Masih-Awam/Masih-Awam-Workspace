@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
@@ -47,7 +48,7 @@ func validFrontendProjectJSON(id, title string) string {
 		"id":"` + id + `","name":"App","kind":"frontend","stackId":"react","frameworkId":"react",
 		"elements":[
 			{"id":"ent-item","kind":"entity","name":"Item","attributes":[{"id":"a-id","name":"id","dataType":"uuid","primaryKey":true}]},
-			{"id":"act-init","kind":"clientAction","name":"Init","nodes":[{"id":"n-1","type":"start","name":"Start"},{"id":"n-msg","type":"feedbackMessage","name":"Msg","props":{"message":"\"Ready\"","severity":"info"}},{"id":"n-2","type":"end","name":"End"}],"edges":[{"id":"e-1","from":"n-1","port":"out","to":"n-msg"},{"id":"e-2","from":"n-msg","port":"out","to":"n-2"}]},
+			{"id":"act-init","kind":"clientAction","name":"Init","nodes":[{"id":"n-1","type":"start","name":"Start","x":0,"y":100},{"id":"n-msg","type":"feedbackMessage","name":"Msg","x":260,"y":100,"props":{"message":"\"Ready\"","severity":"info"}},{"id":"n-2","type":"end","name":"End","x":520,"y":100}],"edges":[{"id":"e-1","from":"n-1","port":"out","to":"n-msg"},{"id":"e-2","from":"n-msg","port":"out","to":"n-2"}]},
 			{"id":"scr-home","kind":"screen","name":"Home","route":"/","widgets":[{"id":"w-1","type":"text","name":"Title","props":{"text":"\"` + title + `\""}}]},
 			{"id":"su-home","kind":"testSuite","name":"Home","layer":"interface","targetId":"scr-home","cases":[{"id":"c-1","name":"renders","steps":[{"action":"expectText","target":"` + title + `"}]}]},
 			{"id":"su-act","kind":"testSuite","name":"Init","layer":"logic","targetId":"act-init","cases":[{"id":"c-2","name":"runs","assertions":[{"kind":"feedbackContains","target":"message","expected":"Ready"}]}]}
@@ -390,5 +391,81 @@ func TestPublishPromotionWindowAndGateCompleteness(t *testing.T) {
 	_ = json.Unmarshal(rawPtr, &ptr)
 	if ptr.GenerationID != v1Art.GenerationID {
 		t.Fatalf("expected current.json to remain at v1 %q, got %q", v1Art.GenerationID, ptr.GenerationID)
+	}
+}
+
+func TestPublishCoordinatesWithFileProjectStoreMutationLock(t *testing.T) {
+	projectsDir := t.TempDir()
+	fps, err := store.NewFileProjectStore(projectsDir)
+	if err != nil {
+		t.Fatalf("NewFileProjectStore: %v", err)
+	}
+	ctx := context.Background()
+	if err := fps.CreateProject(ctx, &domain.Project{
+		ID:      "p-lock",
+		Name:    "LockApp",
+		Kind:    "frontend",
+		StackID: "react",
+		Data:    validFrontendProjectJSON("p-lock", "V1"),
+	}); err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+
+	svc := NewService(Dependencies{
+		Projects:    fps,
+		ProjectsDir: projectsDir,
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			return toolchain.VerifyResult{
+				OK:    true,
+				Files: files,
+				Steps: []toolchain.VerifyStep{
+					{Name: "Biome Lint", OK: true},
+					{Name: "Vite Build", OK: true},
+					{Name: "Vitest", OK: true},
+					{Name: "Playwright Browser", OK: true},
+				},
+				Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
+				Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2, CaseAssertions: map[string]int{"c-1": 1, "c-2": 1}},
+				Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"1440x900", "390x844"}, Routes: []string{"/"}},
+				Audit:    &toolchain.DependencyAuditReport{OK: true},
+			}, nil
+		}},
+	})
+
+	// Launch a concurrent SaveProjectWithRevision AFTER the digest check and BEFORE current.json is written.
+	// Because PersistAndPromote holds FileProjectStore's exclusive mutation lock across both, the save
+	// must block until current.json is written, and v1 promotion completes cleanly without interleaving.
+	t.Cleanup(func() { promoteAfterCheckHook = nil })
+	saveDone := make(chan error, 1)
+	saveStarted := make(chan struct{})
+	promoteAfterCheckHook = func() {
+		close(saveStarted)
+		go func() {
+			v1 := int64(1)
+			_, _, sErr := fps.SaveProjectWithRevision(ctx, domain.Project{
+				ID:      "p-lock",
+				Name:    "LockApp",
+				Kind:    "frontend",
+				StackID: "react",
+				Data:    validFrontendProjectJSON("p-lock", "V2-concurrent"),
+			}, &v1)
+			saveDone <- sErr
+		}()
+	}
+
+	v1Art, err := svc.Publish(ctx, Request{ProjectID: "p-lock", AccountID: "u1", Trigger: "studio"})
+	promoteAfterCheckHook = nil
+	if err != nil || !v1Art.Verified || !v1Art.PublishReady {
+		t.Fatalf("expected v1 publish to succeed atomically under lock, got err=%v art=%+v", err, v1Art)
+	}
+	<-saveStarted
+	if sErr := <-saveDone; sErr != nil {
+		t.Fatalf("concurrent save after lock release failed: %v", sErr)
+	}
+
+	// Once the concurrent save completes, LoadLatest must report the v1 artifact as stale.
+	latest, _, err := svc.Store().LoadLatest(ctx, "p-lock", svc.RevalidateFunc("p-lock"))
+	if err != nil || !latest.Stale || latest.PublishReady {
+		t.Fatalf("expected v1 artifact to be marked stale after concurrent v2 save, got err=%v art=%+v", err, latest)
 	}
 }

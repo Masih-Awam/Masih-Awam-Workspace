@@ -24,7 +24,7 @@ var (
 	// NodeToolPackages are the core shared verification tools installed by default for the nodejs toolchain.
 	NodeToolPackages    = []string{"@biomejs/biome", "typescript", "vitest", "@types/node"}
 	NodeBackendPackages = []string{
-		"express", "@types/express", "fastify", "@nestjs/common", "@nestjs/core", "reflect-metadata",
+		"express", "@types/express", "fastify", "@nestjs/common", "@nestjs/core", "@nestjs/platform-express", "reflect-metadata",
 		"@hapi/hapi", "bullmq", "ioredis", "jose", "pg", "@types/pg", "mysql2",
 	}
 	NodeFrontendPackages = []string{

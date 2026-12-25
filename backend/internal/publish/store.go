@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
@@ -31,7 +32,10 @@ type Store struct {
 	locks       map[string]*sync.Mutex
 }
 
-var promoteRevalidateHook func()
+var (
+	promoteRevalidateHook func()
+	promoteAfterCheckHook func()
+)
 
 // NewStore creates an artifact store rooted at projectsDir.
 func NewStore(projectsDir string, projects ProjectStore) *Store {
@@ -178,7 +182,9 @@ func (s *Store) PersistAndPromote(
 		return art, err
 	}
 
-	// Authoritative compare-and-promote right before advancing current.json (no intervening writes).
+	// Authoritative compare-and-promote right before advancing current.json.
+	// When the project store implements ProjectLockCoordinator, hold the project's exclusive
+	// mutation lock across both the model digest check and the atomic current.json write.
 	if promoteRevalidateHook != nil {
 		promoteRevalidateHook()
 	}
@@ -191,13 +197,52 @@ func (s *Store) PersistAndPromote(
 		if curDigest == "" || curDigest != snap.SnapshotDigest {
 			stale = true
 		}
-	} else if s.projects != nil && snap.ModelDigest != "" {
-		curProj, pErr := s.projects.ProjectByID(ctx, projectID)
-		if pErr != nil {
-			return art, pErr
-		}
-		if curProj == nil || sha256Hex([]byte(curProj.Data)) != snap.ModelDigest {
-			stale = true
+	}
+
+	ptr := CurrentPointer{
+		GenerationID:   genID,
+		SnapshotDigest: snap.SnapshotDigest,
+		ModelDigest:    snap.ModelDigest,
+		ArtifactDigest: art.ArtifactDigest,
+		PromotedAt:     time.Now().UTC(),
+	}
+	rawPtr, err := json.MarshalIndent(ptr, "", "  ")
+	if err != nil {
+		return art, err
+	}
+
+	if !stale {
+		if coord, ok := s.projects.(ProjectLockCoordinator); ok {
+			if lockErr := coord.WithProjectCommitLock(ctx, projectID, func(current *domain.Project) error {
+				if current == nil || (snap.ModelDigest != "" && sha256Hex([]byte(current.Data)) != snap.ModelDigest) {
+					stale = true
+					return nil
+				}
+				if promoteAfterCheckHook != nil {
+					promoteAfterCheckHook()
+				}
+				return writeFileAtomic(filepath.Join(base, "current.json"), rawPtr, 0o600)
+			}); lockErr != nil {
+				return art, lockErr
+			}
+		} else {
+			if s.projects != nil && snap.ModelDigest != "" {
+				curProj, pErr := s.projects.ProjectByID(ctx, projectID)
+				if pErr != nil {
+					return art, pErr
+				}
+				if curProj == nil || sha256Hex([]byte(curProj.Data)) != snap.ModelDigest {
+					stale = true
+				}
+			}
+			if !stale {
+				if promoteAfterCheckHook != nil {
+					promoteAfterCheckHook()
+				}
+				if err := writeFileAtomic(filepath.Join(base, "current.json"), rawPtr, 0o600); err != nil {
+					return art, err
+				}
+			}
 		}
 	}
 
@@ -215,21 +260,6 @@ func (s *Store) PersistAndPromote(
 		return art, nil
 	}
 
-	ptr := CurrentPointer{
-		GenerationID:   genID,
-		SnapshotDigest: snap.SnapshotDigest,
-		ModelDigest:    snap.ModelDigest,
-		ArtifactDigest: art.ArtifactDigest,
-		PromotedAt:     time.Now().UTC(),
-	}
-	rawPtr, err := json.MarshalIndent(ptr, "", "  ")
-	if err != nil {
-		return art, err
-	}
-	// Advance current.json atomically as the single authoritative promotion point.
-	if err := writeFileAtomic(filepath.Join(base, "current.json"), rawPtr, 0o600); err != nil {
-		return art, err
-	}
 	// Best-effort sync of top-level compatibility files after current.json is committed.
 	_ = writeFileAtomic(filepath.Join(base, "artifact.json"), rawMeta, 0o600)
 	_ = writeFileAtomic(filepath.Join(base, "source.zip"), zipBytes, 0o600)

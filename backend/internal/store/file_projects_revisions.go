@@ -96,6 +96,27 @@ func commitRevision(projDir, projectID string, version int64, modelYAML, layoutJ
 	modelDigest := sha256HexBytes(modelYAML)
 	layoutDigest := sha256HexBytes(layoutJSON)
 	committedAt := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+
+	// Write committed.json into finalRevDir BEFORE advancing .revision.json so every acknowledged commit
+	// is self-describing and recoverable even if .revision.json is later damaged.
+	committed := committedManifest{
+		ProjectID:    projectID,
+		Version:      version,
+		ModelDigest:  modelDigest,
+		LayoutDigest: layoutDigest,
+		CommittedAt:  committedAt,
+	}
+	committedBytes, err := json.Marshal(committed)
+	if err != nil {
+		_ = os.RemoveAll(finalRevDir)
+		return err
+	}
+	committedBytes = append(committedBytes, '\n')
+	if err := writeAtomic(filepath.Join(finalRevDir, committedFileName), committedBytes); err != nil {
+		_ = os.RemoveAll(finalRevDir)
+		return err
+	}
+
 	marker := revisionMarker{
 		Type:         "project.updated",
 		ProjectID:    projectID,
@@ -117,26 +138,14 @@ func commitRevision(projDir, projectID string, version int64, modelYAML, layoutJ
 			return err
 		}
 	}
-	if err := writeAtomic(filepath.Join(projDir, revisionFileName), data); err != nil {
-		_ = os.RemoveAll(finalRevDir)
+	renamed, err := writeAtomicWithRenameState(filepath.Join(projDir, revisionFileName), data, "after_revision_rename_sync")
+	if err != nil {
+		if !renamed {
+			_ = os.RemoveAll(finalRevDir)
+		}
 		return err
 	}
 
-	// Post-commit bookkeeping: .revision.json is already durably committed, so failures here must NOT report a save error.
-	if commitFailHook != nil && commitFailHook("after_revision_marker") != nil {
-		return nil
-	}
-	committed := committedManifest{
-		ProjectID:    projectID,
-		Version:      version,
-		ModelDigest:  modelDigest,
-		LayoutDigest: layoutDigest,
-		CommittedAt:  committedAt,
-	}
-	if committedBytes, mErr := json.Marshal(committed); mErr == nil {
-		committedBytes = append(committedBytes, '\n')
-		_ = writeAtomic(filepath.Join(finalRevDir, committedFileName), committedBytes)
-	}
 	pruneOldRevisionDirs(revsDir, maxRetainedRevs)
 	return nil
 }
@@ -181,10 +190,15 @@ func pruneOldRevisionDirs(revsDir string, keep int) {
 }
 
 func writeAtomic(path string, data []byte) error {
+	_, err := writeAtomicWithRenameState(path, data, "")
+	return err
+}
+
+func writeAtomicWithRenameState(path string, data []byte, postRenameHook string) (bool, error) {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
-		return err
+		return false, err
 	}
 	tmpName := tmp.Name()
 	cleanup := func() {
@@ -193,25 +207,30 @@ func writeAtomic(path string, data []byte) error {
 	}
 	if _, err := tmp.Write(data); err != nil {
 		cleanup()
-		return err
+		return false, err
 	}
 	if err := tmp.Chmod(0o640); err != nil {
 		cleanup()
-		return err
+		return false, err
 	}
 	if err := tmp.Sync(); err != nil {
 		cleanup()
-		return err
+		return false, err
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpName)
-		return err
+		return false, err
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		_ = os.Remove(tmpName)
-		return err
+		return false, err
 	}
-	return syncDir(dir)
+	if postRenameHook != "" && commitFailHook != nil {
+		if err := commitFailHook(postRenameHook); err != nil {
+			return true, err
+		}
+	}
+	return true, syncDir(dir)
 }
 
 func syncDir(dir string) error {

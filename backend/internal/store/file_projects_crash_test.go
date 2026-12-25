@@ -189,32 +189,32 @@ func TestFileProjectStoreFailedCommitNotRecovered(t *testing.T) {
 		}
 	}
 
-	// 2. Failure AFTER .revision.json (post-commit bookkeeping) must still return success v2, reload v2, advance OCC to v2, and emit SSE v2.
+	// 2. Post-rename syncDir failure: save returns error, and v2 directory referenced by .revision.json is NOT deleted.
 	commitFailHook = func(got string) error {
-		if got == "after_revision_marker" {
+		if got == "after_revision_rename_sync" {
 			return os.ErrPermission
 		}
 		return nil
 	}
 	v1 := int64(1)
-	saved, newVer, err := st.SaveProjectWithRevision(ctx, domain.Project{
+	_, _, syncErr := st.SaveProjectWithRevision(ctx, domain.Project{
 		ID:      "p-fail",
-		Name:    "ValidV2",
+		Name:    "SyncErrV2",
 		Kind:    "frontend",
 		StackID: "react",
-		Data:    `{"id":"p-fail","name":"ValidV2","kind":"frontend","stackId":"react","version":1,"elements":[]}`,
+		Data:    `{"id":"p-fail","name":"SyncErrV2","kind":"frontend","stackId":"react","version":1,"elements":[]}`,
 	}, &v1)
 	commitFailHook = nil
-	if err != nil || newVer != 2 || saved.Name != "ValidV2" {
-		t.Fatalf("expected save to succeed when only post-commit bookkeeping fails, got ver=%d err=%v proj=%+v", newVer, err, saved)
+	if syncErr == nil {
+		t.Fatal("expected error when syncDir fails after .revision.json rename")
 	}
-	reloadedV2, err := st.ProjectByID(ctx, "p-fail")
-	if err != nil || reloadedV2.Name != "ValidV2" {
-		t.Fatalf("expected ValidV2 on reload, got proj=%+v err=%v", reloadedV2, err)
+	if _, err := os.Stat(filepath.Join(dir, "p-fail", revisionsDirName, "v2", committedFileName)); err != nil {
+		t.Fatalf("post-rename failure must NOT delete v2 already referenced by .revision.json: %v", err)
 	}
-	// Stale OCC with v1 must now fail; v2 must succeed.
-	if _, _, staleErr := st.SaveProjectWithRevision(ctx, *reloadedV2, &v1); staleErr == nil || !strings.Contains(staleErr.Error(), "version conflict") {
-		t.Fatalf("expected OCC version conflict for stale v1 after v2 commit, got %v", staleErr)
+	// Reloading after post-rename marker swap preserves coherent v2 (now at version 2).
+	afterSyncReload, err := st.ProjectByID(ctx, "p-fail")
+	if err != nil || afterSyncReload.Name != "SyncErrV2" {
+		t.Fatalf("expected SyncErrV2 after post-rename .revision.json, got proj=%+v err=%v", afterSyncReload, err)
 	}
 	w.PollOnce()
 	select {
@@ -223,10 +223,39 @@ func TestFileProjectStoreFailedCommitNotRecovered(t *testing.T) {
 			t.Fatalf("expected SSE event version 2, got %+v", ev)
 		}
 	default:
-		t.Fatal("expected SSE event for committed v2")
+		t.Fatal("expected SSE event for v2")
 	}
 
-	// 3. Corrupted .revision.json with .revisions/ present must recover coherent committed v1 and NEVER fall through to torn top-level model.yaml.
+	// 3. Cleanly acknowledged save to v3 (reload=v3, OCC=v3, SSE=v3) MUST be preserved on marker corruption (never rolled back to v2/v1 or torn top-level).
+	v2 := int64(2)
+	saved, newVer, err := st.SaveProjectWithRevision(ctx, domain.Project{
+		ID:      "p-fail",
+		Name:    "ValidV3",
+		Kind:    "frontend",
+		StackID: "react",
+		Data:    `{"id":"p-fail","name":"ValidV3","kind":"frontend","stackId":"react","version":2,"elements":[]}`,
+	}, &v2)
+	if err != nil || newVer != 3 || saved.Name != "ValidV3" {
+		t.Fatalf("expected clean save to v3, got ver=%d err=%v proj=%+v", newVer, err, saved)
+	}
+	reloadedV3, err := st.ProjectByID(ctx, "p-fail")
+	if err != nil || reloadedV3.Name != "ValidV3" {
+		t.Fatalf("expected ValidV3 on reload, got proj=%+v err=%v", reloadedV3, err)
+	}
+	if _, _, staleErr := st.SaveProjectWithRevision(ctx, *reloadedV3, &v2); staleErr == nil || !strings.Contains(staleErr.Error(), "version conflict") {
+		t.Fatalf("expected OCC version conflict for stale v2 after v3 commit, got %v", staleErr)
+	}
+	w.PollOnce()
+	select {
+	case ev := <-ch:
+		if ev.Version != 3 {
+			t.Fatalf("expected SSE event version 3, got %+v", ev)
+		}
+	default:
+		t.Fatal("expected SSE event for committed v3")
+	}
+
+	// Corrupt .revision.json AND write torn top-level model.yaml: recovery MUST return last acknowledged revision v3 (ValidV3).
 	projDir := filepath.Join(dir, "p-fail")
 	if err := os.WriteFile(filepath.Join(projDir, revisionFileName), []byte("{corrupt-json"), 0o600); err != nil {
 		t.Fatalf("corrupt .revision.json: %v", err)
@@ -235,7 +264,16 @@ func TestFileProjectStoreFailedCommitNotRecovered(t *testing.T) {
 		t.Fatalf("write torn top-level model.yaml: %v", err)
 	}
 	recovered, err := st.ProjectByID(ctx, "p-fail")
-	if err != nil || recovered.Name != "V1App" {
-		t.Fatalf("expected recovery to coherent committed V1App (never TornTopLevel), got proj=%+v err=%v", recovered, err)
+	if err != nil || recovered.Name != "ValidV3" {
+		t.Fatalf("expected recovery to last acknowledged ValidV3 (never v2/v1 or TornTopLevel), got proj=%+v err=%v", recovered, err)
+	}
+
+	// Only if v3's own files are damaged does recovery fall back to the preceding coherent committed revision (v2).
+	if err := os.WriteFile(filepath.Join(projDir, revisionsDirName, "v3", modelFileName), []byte(":::\n\t["), 0o600); err != nil {
+		t.Fatalf("corrupt v3 model: %v", err)
+	}
+	recoveredV2, err := st.ProjectByID(ctx, "p-fail")
+	if err != nil || recoveredV2.Name != "SyncErrV2" {
+		t.Fatalf("expected fallback to coherent v2 when v3 itself is damaged, got proj=%+v err=%v", recoveredV2, err)
 	}
 }
