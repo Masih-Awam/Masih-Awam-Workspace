@@ -158,28 +158,24 @@ func TestPreMarkerCrashPlusCorruptMarkerDoesNotPromotePrepared(t *testing.T) {
 	}
 	commitFailHook = nil
 
-	// Now ALSO corrupt .revision.json: recovery must pick r1 (provably committed), NEVER prepared-only r2.
+	// Now ALSO corrupt .revision.json: with prepared-only r2 above r1, recovery must fail closed
+	// with ErrCorruptState and never promote or overwrite potentially committed bytes.
 	srcRoot := filepath.Join(dir, "proj-prep", sourceDirName)
 	if err := os.WriteFile(filepath.Join(srcRoot, revisionFileName), []byte("{corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tree, err := svc.Tree(ctx, "proj-prep")
-	if err != nil || tree.Revision != 1 {
-		t.Fatalf("expected recovery to r1 (not prepared r2), got %+v (err=%v)", tree, err)
+	if _, err := svc.Tree(ctx, "proj-prep"); !errors.Is(err, ErrCorruptState) {
+		t.Fatalf("expected ErrCorruptState on uncertain prepared-only r2 with corrupt marker, got %v", err)
 	}
-	fc, err := svc.ReadFile(ctx, "proj-prep", "README.md", 0)
-	if err != nil || fc.Content == "prepared-only-r2" {
-		t.Fatalf("ReadFile promoted prepared-only r2: %+v (err=%v)", fc, err)
+	if _, err := svc.ReadFile(ctx, "proj-prep", "README.md", 0); !errors.Is(err, ErrCorruptState) {
+		t.Fatalf("expected ReadFile ErrCorruptState, got %v", err)
 	}
-
-	// Subsequent commit at expectedRevision=1 cleanly commits r2
-	rev2, err := svc.ApplyChangeset(ctx, "proj-prep", ChangesetRequest{
+	if _, err := svc.ApplyChangeset(ctx, "proj-prep", ChangesetRequest{
 		ExpectedRevision: 1,
-		Message:          "clean r2",
-		Ops:              []ChangeOp{{Op: "upsert", Path: "README.md", Content: "clean-r2"}},
-	})
-	if err != nil || rev2.Revision != 2 {
-		t.Fatalf("expected clean r2, got %+v (err=%v)", rev2, err)
+		Message:          "should refuse overwrite",
+		Ops:              []ChangeOp{{Op: "upsert", Path: "README.md", Content: "overwrite"}},
+	}); !errors.Is(err, ErrCorruptState) {
+		t.Fatalf("expected ApplyChangeset ErrCorruptState, got %v", err)
 	}
 }
 
@@ -219,7 +215,7 @@ func TestAmbiguousPostCommitBeforeReceipt(t *testing.T) {
 		t.Fatalf("expected committed-r2, got %+v (err=%v)", fc, err)
 	}
 
-	// Next commit at expectedRevision=2 advances cleanly to r3.
+	// Next commit at expectedRevision=2 finalizes r2/committed.json and advances cleanly to r3.
 	rev3, err := svc.ApplyChangeset(ctx, "proj-ambig", ChangesetRequest{
 		ExpectedRevision: 2,
 		Message:          "r3",
@@ -227,5 +223,27 @@ func TestAmbiguousPostCommitBeforeReceipt(t *testing.T) {
 	})
 	if err != nil || rev3.Revision != 3 {
 		t.Fatalf("expected r3, got %+v (err=%v)", rev3, err)
+	}
+
+	// Verify r2 remains in History, readable historically, diffable, and revertible after r3!
+	hist, err := svc.History(ctx, "proj-ambig", 10)
+	if err != nil || len(hist) != 3 || hist[0].Revision != 3 || hist[1].Revision != 2 || hist[2].Revision != 1 {
+		t.Fatalf("expected history [3,2,1] with r2 preserved, got %+v (err=%v)", hist, err)
+	}
+	fc2, err := svc.ReadFile(ctx, "proj-ambig", "README.md", 2)
+	if err != nil || fc2.Revision != 2 || fc2.Content != "committed-r2" {
+		t.Fatalf("expected historical read of r2='committed-r2', got %+v (err=%v)", fc2, err)
+	}
+	diff, err := svc.Diff(ctx, "proj-ambig", 1, 2, "")
+	if err != nil || len(diff.Files) != 1 {
+		t.Fatalf("expected diff 1->2 for r2, got %+v (err=%v)", diff, err)
+	}
+	rev4, err := svc.Revert(ctx, "proj-ambig", 2, 3, "u", "http", "revert to r2")
+	if err != nil || rev4.Revision != 4 {
+		t.Fatalf("expected revert to r2 creating r4, got %+v (err=%v)", rev4, err)
+	}
+	fc4, err := svc.ReadFile(ctx, "proj-ambig", "README.md", 0)
+	if err != nil || fc4.Content != "committed-r2" {
+		t.Fatalf("expected reverted content 'committed-r2', got %+v (err=%v)", fc4, err)
 	}
 }

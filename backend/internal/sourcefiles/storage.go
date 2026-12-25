@@ -237,15 +237,33 @@ func resolveCommittedMarker(srcRoot string) (revisionMarker, bool, error) {
 			}
 		}
 		sort.Slice(revs, func(i, j int) bool { return revs[i] > revs[j] })
+		var highestCommitted revisionMarker
+		var foundCommitted bool
 		for _, v := range revs {
 			if cm, ok := verifyProvablyCommitted(srcRoot, v); ok {
-				return revisionMarker{
+				highestCommitted = revisionMarker{
 					ProjectID:   cm.ProjectID,
 					Revision:    cm.Revision,
 					TreeDigest:  cm.TreeDigest,
 					CommittedAt: cm.CommittedAt,
-				}, true, nil
+				}
+				foundCommitted = true
+				break
 			}
+		}
+		// If any prepared-only revision exists above the highest provably committed revision while the marker
+		// is damaged/missing, commit status is uncertain: fail closed rather than promoting or overwriting it.
+		for _, v := range revs {
+			if foundCommitted && v <= highestCommitted.Revision {
+				continue
+			}
+			revDir := filepath.Join(revsDir, revDirName(v))
+			if _, pErr := readRevisionManifest(revDir, preparedFileName); pErr == nil {
+				return revisionMarker{}, false, ErrCorruptState
+			}
+		}
+		if foundCommitted {
+			return highestCommitted, true, nil
 		}
 	}
 

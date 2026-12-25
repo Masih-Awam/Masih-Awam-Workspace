@@ -366,6 +366,21 @@ func (s *Service) commitChangesetLocked(srcRoot, projectID string, req Changeset
 	if exists {
 		currentRev = marker.Revision
 		currentDigest = marker.TreeDigest
+		// Durably finalize the marker-proven committed receipt before advancing to another revision.
+		curCommittedPath := filepath.Join(srcRoot, revisionsDirName, revDirName(currentRev), committedFileName)
+		if _, statErr := os.Stat(curCommittedPath); errors.Is(statErr, os.ErrNotExist) {
+			receipt := committedManifest{
+				ProjectID:   projectID,
+				Revision:    marker.Revision,
+				TreeDigest:  marker.TreeDigest,
+				CommittedAt: marker.CommittedAt,
+			}
+			if receiptBytes, mErr := json.MarshalIndent(receipt, "", "  "); mErr == nil {
+				if wErr := writeAtomic(curCommittedPath, append(receiptBytes, '\n'), 0o600); wErr != nil {
+					return RevisionMeta{}, wErr
+				}
+			}
+		}
 	}
 	if !allowZeroInit && req.ExpectedRevision != currentRev {
 		return RevisionMeta{}, &RevisionConflictError{
