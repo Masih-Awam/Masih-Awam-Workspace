@@ -93,6 +93,7 @@ type server struct {
 	previewMgr  *execbroker.PreviewManager
 	annotations *execbroker.AnnotationStore
 	mediaMgr    *execbroker.MediaManager
+	verifySvc   *execbroker.VerifyService
 	mcpHTTP     http.Handler
 }
 
@@ -146,6 +147,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	var previewMgr *execbroker.PreviewManager
 	var annotations *execbroker.AnnotationStore
 	var mediaMgr *execbroker.MediaManager
+	var verifySvc *execbroker.VerifyService
 	if strings.TrimSpace(opt.ProjectsDir) != "" {
 		srcSvc = sourcefiles.NewService(opt.ProjectsDir, events)
 		execRoot := filepath.Join(opt.ProjectsDir, ".execbroker")
@@ -154,6 +156,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		previewMgr = execbroker.NewPreviewManager(srcSvc, execRoot, execBroker.CacheCoordinator())
 		annotations = execbroker.NewAnnotationStore(execRoot)
 		mediaMgr = execbroker.NewMediaManager(srcSvc, execRoot, execBroker.CacheCoordinator())
+		verifySvc = execbroker.NewVerifyService(srcSvc, opt.ProjectsDir, execRoot, execBroker.CacheCoordinator())
 		grants = execbroker.NewGrantStore(execRoot, func(grantID string) {
 			execBroker.CancelByGrant(grantID)
 			lspManager.CloseByGrant(grantID)
@@ -178,6 +181,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		previewMgr:  previewMgr,
 		annotations: annotations,
 		mediaMgr:    mediaMgr,
+		verifySvc:   verifySvc,
 	}
 	if opt.Projects != nil {
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
@@ -191,6 +195,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 			PreviewManager:      previewMgr,
 			Annotations:         annotations,
 			MediaManager:        mediaMgr,
+			VerifyService:       verifySvc,
 			Version:             buildinfo.Revision,
 			Screenshot:          s.captureProjectScreenshot,
 			ReferenceScreenshot: s.captureReferenceScreenshot,
@@ -337,6 +342,11 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/projects/:project/ide/media/render", s.sameOriginJSON, projectLimit, s.renderIDEMedia)
 	v1.Post("/projects/:project/ide/media/cancel", s.sameOriginJSON, projectLimit, s.cancelIDEMedia)
 	v1.Get("/projects/:project/ide/media/artifact/:renderId", s.getIDEMediaArtifact)
+	v1.Post("/projects/:project/ide/verify", s.sameOriginJSON, projectLimit, s.verifyIDESource)
+	v1.Get("/projects/:project/ide/verify/receipts", s.listIDEVerifyReceipts)
+	v1.Post("/projects/:project/ide/publish", s.sameOriginJSON, projectLimit, s.publishIDESource)
+	v1.Get("/projects/:project/ide/publish/current", s.getIDECurrentPublished)
+	v1.Get("/projects/:project/ide/export.zip", s.exportIDESourceZip)
 	v1.Post("/projects/:project/runtime/start", s.sameOriginJSON, projectLimit, s.startRuntime)
 	v1.Post("/projects/:project/runtime/stop", s.sameOriginJSON, projectLimit, s.stopRuntime)
 	v1.Get("/projects/:project/runtime/status", s.getRuntimeStatus)

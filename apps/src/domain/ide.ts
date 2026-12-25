@@ -470,3 +470,44 @@ export interface IdeMediaRenderRecord {
   startedAt: string;
   finishedAt?: string;
 }
+
+export interface IdeVerifyCheckResult {
+  id: string;
+  name: string;
+  status: "passed" | "failed" | "blocked" | "not_applicable";
+  required: boolean;
+  detail?: string;
+}
+
+export interface IdeVerificationReceipt {
+  schemaVersion: number;
+  id: string;
+  projectId: string;
+  revision: number;
+  treeDigest: string;
+  manifestDigest: string;
+  workloadKind: string;
+  profile: string;
+  provenance: string;
+  status: "passed" | "failed" | "blocked" | "stale";
+  publishReady: boolean;
+  coveragePercent?: number;
+  coverageApplicable: boolean;
+  coverageThreshold: number;
+  checks: IdeVerifyCheckResult[];
+  issuedBy: string;
+  issuedAt: string;
+}
+
+export interface IdePublishedArtifact {
+  generationId: string;
+  projectId: string;
+  revision: number;
+  treeDigest: string;
+  artifactDigest: string;
+  receiptId: string;
+  provenance: string;
+  publishedBy: string;
+  publishedAt: string;
+  fileCount: number;
+}

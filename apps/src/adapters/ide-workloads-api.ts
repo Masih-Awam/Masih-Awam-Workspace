@@ -5,7 +5,9 @@ import type {
   IdeOpenAPIInspection,
   IdePreviewAnnotation,
   IdePreviewStatus,
+  IdePublishedArtifact,
   IdeSQLInspection,
+  IdeVerificationReceipt,
   IdeWorkloadDescriptor,
 } from "@/domain/ide";
 
@@ -157,4 +159,43 @@ export function cancelIdeMediaApi(projectId: string, renderId: string): Promise<
     headers: JSON_HEADERS,
     body: JSON.stringify({ renderId }),
   });
+}
+
+export function verifyIdeSourceApi(
+  projectId: string,
+  expectedRevision?: number,
+): Promise<ApiResult<IdeVerificationReceipt>> {
+  return fetchJSON<IdeVerificationReceipt>(`/api/v1/projects/${encodeURIComponent(projectId)}/ide/verify`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify(expectedRevision ? { expectedRevision } : {}),
+  });
+}
+
+export function listIdeReceiptsApi(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<{ projectId: string; receipts: IdeVerificationReceipt[] }>> {
+  return fetchJSON<{ projectId: string; receipts: IdeVerificationReceipt[] }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/verify/receipts`,
+    { signal },
+  );
+}
+
+export function publishIdeSourceApi(projectId: string, receiptId: string): Promise<ApiResult<IdePublishedArtifact>> {
+  return fetchJSON<IdePublishedArtifact>(`/api/v1/projects/${encodeURIComponent(projectId)}/ide/publish`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ receiptId }),
+  });
+}
+
+export function getIdeCurrentPublishedApi(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<{ projectId: string; published: IdePublishedArtifact | null }>> {
+  return fetchJSON<{ projectId: string; published: IdePublishedArtifact | null }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/publish/current`,
+    { signal },
+  );
 }

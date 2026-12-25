@@ -379,39 +379,69 @@ try {
   if (!annMatch) {
     throw new Error(`Expected open annotation from MCP list, got: ${annListText}`);
   }
+  // MCP reads annotation, edits actual rendered server.mjs at r2, restarts preview, verifies rendered UI change, THEN resolves annotation
+  const readSrvRes = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${mcpToken}` },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 101, method: "tools/call", params: { name: "source_read", arguments: { projectId: m5ProjectId, path: "server.mjs" } } }),
+  });
+  const readSrvText = await readSrvRes.text();
+  const srvJsonMatch = readSrvText.match(/"content"\s*:\s*"((?:\\.|[^"\\])*)"/);
+  if (!srvJsonMatch) {
+    throw new Error(`Could not read server.mjs via MCP: ${readSrvText}`);
+  }
+  const origSrv = JSON.parse(`"${srvJsonMatch[1]}"`);
+  const fixedSrv = origSrv.replace("Preview Action", "Fixed Preview Action");
   await fetch(`${baseUrl}/mcp`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${mcpToken}` },
     body: JSON.stringify({
       jsonrpc: "2.0", id: 11, method: "tools/call",
-      params: { name: "source_apply_changeset", arguments: { projectId: m5ProjectId, expectedRevision: 1, message: "Fix annotation", ops: [{ op: "upsert", path: "NOTES.md", content: "Fixed at r2\n" }] } },
-    }),
-  });
-  await fetch(`${baseUrl}/mcp`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${mcpToken}` },
-    body: JSON.stringify({
-      jsonrpc: "2.0", id: 12, method: "tools/call",
-      params: { name: "source_annotation_update", arguments: { projectId: m5ProjectId, annotationId: annMatch[0], status: "resolved", resolvedRevision: 2, resolutionNote: "Verified at r2" } },
+      params: { name: "source_apply_changeset", arguments: { projectId: m5ProjectId, expectedRevision: 1, message: "Fix rendered UI button", ops: [{ op: "upsert", path: "server.mjs", content: fixedSrv }] } },
     }),
   });
 
-  // Restart preview at r2 so OpenAPI contract verify passes on current non-stale snapshot
+  // Restart preview at r2 BEFORE resolving annotation
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Stop Preview")).click()`);
   await waitFor(`document.body?.innerText?.includes("Start Preview")`, 10000);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Start Preview")).click()`);
   await waitFor(`document.body?.innerText?.includes("running · r2")`, 15000);
 
+  // Verify the rendered fix in preview proxy BEFORE resolving annotation
+  const r2PreviewPath = iframeInfo.src.split("?")[0];
+  const verifyHtml = await evalJS(`fetch(${JSON.stringify(r2PreviewPath)}).then(r => r.text())`);
+  if (!verifyHtml.includes("Fixed Preview Action")) {
+    throw new Error(`Expected r2 preview proxy to render 'Fixed Preview Action', got: ${verifyHtml.slice(0, 300)}`);
+  }
+
+  // NOW resolve the dom_pick annotation with r2 evidence
+  await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${mcpToken}` },
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: 12, method: "tools/call",
+      params: { name: "source_annotation_update", arguments: { projectId: m5ProjectId, annotationId: annMatch[0], status: "resolved", resolvedRevision: 2, resolutionNote: "Verified Fixed Preview Action at r2" } },
+    }),
+  });
+
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "API").click()`);
   await waitFor(`document.body?.innerText?.includes("OpenAPI 3.1.0") && document.body?.innerText?.includes("Verify OpenAPI Contract")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Verify OpenAPI Contract")).click()`);
   await waitFor(`document.body?.innerText?.includes("PASS")`, 10000);
+
+  // Verify & Publish tab check (M6)
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Run & Diagnostics")).click()`);
+  await waitFor(`document.body?.innerText?.includes("Verify & Publish")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Verify & Publish")).click()`);
+  await waitFor(`document.body?.innerText?.includes("Run Trusted Verify")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Run Trusted Verify")).click()`);
+  await waitFor(`document.body?.innerText?.includes("TRUSTED_VERIFIED")`, 20000);
   await screenshot("06-m5-preview-agentation-api.png");
 
   // Direct top-level navigation to preview proxy URL MUST be forced into opaque origin ("null") by response CSP sandbox
   const previewPath = iframeInfo.src.split("?")[0];
   await cdp("Page.navigate", { url: `${baseUrl}${previewPath}` });
-  await waitFor(`document.body?.innerText?.includes("Preview Action")`);
+  await waitFor(`document.body?.innerText?.includes("Fixed Preview Action")`);
   const directOrigin = await evalJS(`window.origin`);
   if (directOrigin !== "null") {
     throw new Error(`Expected direct preview URL to have opaque origin 'null', got ${directOrigin}`);

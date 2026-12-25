@@ -2,15 +2,10 @@ package httpapi_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-
-	_ "github.com/glebarez/go-sqlite"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
@@ -74,35 +69,10 @@ func TestPreviewAndWorkloadsHTTPAndMCP(t *testing.T) {
 	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-sql/ide/sql/migrate", `{}`, sameOrigin); r.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 blocked sql migrate, got %d", r.StatusCode)
 	}
-	// Two-project SQLite isolation: seed hc-sql and hc-sql-b with separate data/project.db files.
-	for _, pair := range []struct{ id, val string }{{"hc-sql", "secret-proj-a"}, {"hc-sql-b", "secret-proj-b"}} {
-		if pair.id == "hc-sql-b" {
-			bBody, _ := json.Marshal(map[string]any{"id": pair.id, "name": pair.id, "kind": "general", "stackId": "sql", "authoringMode": "highcode", "colorId": "blue", "elements": []any{}})
-			if r := e.apiCall(http.MethodPost, "/api/v1/projects", string(bBody), sameOrigin); r.StatusCode != http.StatusCreated {
-				t.Fatalf("create %s: %d", pair.id, r.StatusCode)
-			}
-		}
-		dbDir := filepath.Join(dir, pair.id, "data")
-		_ = os.MkdirAll(dbDir, 0o750)
-		dbConn, dErr := sql.Open("sqlite", filepath.Join(dbDir, "project.db"))
-		if dErr != nil {
-			t.Fatal(dErr)
-		}
-		if _, eErr := dbConn.Exec("PRAGMA journal_mode=WAL; CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes (id, body) VALUES (1, ?)", pair.val); eErr != nil {
-			t.Fatal(eErr)
-		}
-		_ = dbConn.Close()
-	}
+	// Without a configured sandbox connector, SQL query fails closed with 503 sandbox_connector_unavailable (AGENTS.md §§5-6)
 	qA := e.apiCall(http.MethodPost, "/api/v1/projects/hc-sql/ide/sql/query", `{"sql":"SELECT body FROM notes"}`, sameOrigin)
-	qABody := readBody(qA)
-	if qA.StatusCode != http.StatusOK || !strings.Contains(qABody, "secret-proj-a") || strings.Contains(qABody, "secret-proj-b") {
-		t.Fatalf("expected hc-sql to read only its own db, got %d body=%s", qA.StatusCode, qABody)
-	}
-	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-sql/ide/sql/query", `{"sql":"INSERT INTO notes VALUES (2, 'x')"}`, sameOrigin); r.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected 400 on SQL write in read-only query, got %d", r.StatusCode)
-	}
-	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-sql/ide/sql/query", `{"sql":"CREATE TABLE x(id INT)"}`, sameOrigin); r.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected 400 on DDL in read-only query, got %d", r.StatusCode)
+	if qA.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 sandbox_connector_unavailable when sandbox disabled, got %d body=%s", qA.StatusCode, readBody(qA))
 	}
 
 	// Full-stack preview + CSP proxy + OpenAPI Scalar + Agentation MCP workflow

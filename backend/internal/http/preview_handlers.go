@@ -8,10 +8,10 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
-	"os"
-	"path/filepath"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 )
 
 func previewBrokerError(c *fiber.Ctx, err error) error {
@@ -349,6 +349,9 @@ func (s *server) queryIDESQL(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
+	if s.opt.Sandbox == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "sandbox_connector_unavailable", "Read-only database inspection requires the sandboxed connector service per AGENTS.md §§5–6.")
+	}
 	var body struct {
 		SQL     string `json:"sql"`
 		MaxRows int    `json:"maxRows,omitempty"`
@@ -356,11 +359,21 @@ func (s *server) queryIDESQL(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &body); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid SQL inspection query.")
 	}
-	dbPath := filepath.Join(s.opt.ProjectsDir, p.ID, "data", "project.db")
-	if _, statErr := os.Stat(dbPath); errors.Is(statErr, os.ErrNotExist) {
-		return writeProblem(c, fiber.StatusNotFound, "database_not_found", "This project has no local SQLite inspection database.")
+	if strings.TrimSpace(body.SQL) == "" {
+		return writeProblem(c, fiber.StatusBadRequest, "empty_sql", "SQL query text is required.")
 	}
-	res := execbroker.InspectSQLiteReadOnly(c.UserContext(), s.opt.ProjectsDir, p.ID, body.SQL, body.MaxRows)
+	res, err := s.opt.Sandbox.Data(c.UserContext(), p.ID, projectdb.DataRequest{
+		Action:   projectdb.ActionQuery,
+		SQL:      body.SQL,
+		ReadOnly: true,
+		MaxRows:  body.MaxRows,
+	})
+	if err != nil {
+		if errors.Is(err, sandbox.ErrNotConfigured) {
+			return writeProblem(c, fiber.StatusServiceUnavailable, "sandbox_connector_unavailable", "Read-only database inspection requires the sandboxed connector service per AGENTS.md §§5–6.")
+		}
+		return sandboxProblem(c, err)
+	}
 	if !res.OK {
 		return writeProblem(c, fiber.StatusBadRequest, "sql_query_rejected", res.Message)
 	}

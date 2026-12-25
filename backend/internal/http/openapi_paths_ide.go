@@ -281,6 +281,11 @@ func openapiPathsIDE() map[string]any {
 		{"/api/v1/projects/{project}/ide/media", "get", "Inspect media specification and render history"},
 		{"/api/v1/projects/{project}/ide/media/render", "post", "Run bounded sandboxed media render"},
 		{"/api/v1/projects/{project}/ide/media/cancel", "post", "Cancel active media render"},
+		{"/api/v1/projects/{project}/ide/verify", "post", "Run trusted source-first verification"},
+		{"/api/v1/projects/{project}/ide/verify/receipts", "get", "List source verification receipts"},
+		{"/api/v1/projects/{project}/ide/publish", "post", "Publish a verified source revision atomically"},
+		{"/api/v1/projects/{project}/ide/publish/current", "get", "Get current published source artifact"},
+		{"/api/v1/projects/{project}/ide/export.zip", "get", "Export safe editable source archive"},
 	} {
 		op := oaMap{"tags": []string{"Codegen & Runtime"}, "summary": r.summary, "security": sec, "parameters": []oaMap{projParam}, "responses": oaMap{"200": oaMap{"description": "OK.", "content": oaJSON(obj)}}}
 		if r.method == "post" {

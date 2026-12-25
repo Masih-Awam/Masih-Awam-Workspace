@@ -75,7 +75,7 @@ export function IdeApiTab({ projectId }: { projectId: string }) {
               rel="noreferrer"
               className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs hover:bg-accent"
             >
-              Open Scalar /docs <ExternalLink className="size-3" />
+              Open Offline API Fallback <ExternalLink className="size-3" />
             </a>
           </div>
         )}

@@ -737,6 +737,7 @@ export function ProjectIdePage() {
 
       {mode === "highcode" && showBottomPanel && (
         <IdeJobsPanel
+          projectId={project.id} revision={revision}
           capabilities={capabilities} lspServers={lspServers} jobs={jobs} activeJob={activeJob} diagnostics={diagnostics}
           grants={grants} grantAudit={audit} credentials={credentials} selectedCredentialId={selectedCredentialId} grantBusy={grantBusy}
           startingJob={startingJob}

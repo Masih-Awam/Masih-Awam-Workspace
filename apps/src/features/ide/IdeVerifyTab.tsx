@@ -1,0 +1,115 @@
+import { useCallback, useEffect, useState } from "react";
+import { CheckCircle2, Download, Rocket, ShieldCheck } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  getIdeCurrentPublishedApi,
+  listIdeReceiptsApi,
+  publishIdeSourceApi,
+  verifyIdeSourceApi,
+} from "@/adapters/ide-workloads-api";
+import type { IdePublishedArtifact, IdeVerificationReceipt } from "@/domain/ide";
+
+export function IdeVerifyTab({ projectId, revision }: { projectId: string; revision: number }) {
+  const [receipts, setReceipts] = useState<IdeVerificationReceipt[]>([]);
+  const [published, setPublished] = useState<IdePublishedArtifact | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const [recRes, pubRes] = await Promise.all([
+      listIdeReceiptsApi(projectId),
+      getIdeCurrentPublishedApi(projectId),
+    ]);
+    if (recRes.ok) setReceipts(recRes.data.receipts);
+    if (pubRes.ok) setPublished(pubRes.data.published);
+  }, [projectId]);
+
+  useEffect(() => {
+    void load();
+  }, [load, revision]);
+
+  const handleVerify = async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    const res = await verifyIdeSourceApi(projectId, revision);
+    setBusy(false);
+    if (!res.ok) {
+      setStatusMsg(res.message);
+      return;
+    }
+    setReceipts((prev) => [res.data, ...prev]);
+    setStatusMsg(`Receipt ${res.data.id} (${res.data.status})`);
+  };
+
+  const handlePublish = async (receiptId: string) => {
+    setBusy(true);
+    setStatusMsg(null);
+    const res = await publishIdeSourceApi(projectId, receiptId);
+    setBusy(false);
+    if (!res.ok) {
+      setStatusMsg(res.message);
+      return;
+    }
+    setPublished(res.data);
+    setStatusMsg(`Published r${res.data.revision} (${res.data.generationId})`);
+  };
+
+  const latestPass = receipts.find((r) => r.publishReady && r.status === "passed" && r.revision === revision);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="xs" disabled={busy} onClick={() => void handleVerify()}>
+            <ShieldCheck className="size-3" /> Run Trusted Verify
+          </Button>
+          {latestPass && (
+            <Button type="button" size="xs" variant="secondary" disabled={busy} onClick={() => void handlePublish(latestPass.id)}>
+              <Rocket className="size-3" /> Publish Verified r{latestPass.revision}
+            </Button>
+          )}
+          <a
+            className="inline-flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] font-medium hover:bg-muted"
+            href={`/api/v1/projects/${encodeURIComponent(projectId)}/ide/export.zip`}
+          >
+            <Download className="size-3" /> Export Source ZIP
+          </a>
+        </div>
+        {published && (
+          <Badge variant="secondary" className="gap-1">
+            <CheckCircle2 className="size-3" /> Published r{published.revision} ({published.provenance})
+          </Badge>
+        )}
+      </div>
+      {statusMsg && <p className="text-[11px] text-muted-foreground">{statusMsg}</p>}
+      {receipts.length === 0 ? (
+        <p className="text-muted-foreground">No trusted verification receipts yet for r{revision}.</p>
+      ) : (
+        <div className="space-y-1">
+          {receipts.slice(0, 8).map((r) => {
+            const issueDetail = r.checks.find((c) => c.status === "blocked" || c.status === "failed")?.detail;
+            return (
+              <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border px-2 py-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant={r.status === "passed" ? "secondary" : "outline"}>{r.status}</Badge>
+                  <span className="font-mono text-[11px]">r{r.revision}</span>
+                  <span className="font-mono text-[11px] text-muted-foreground">{r.provenance}</span>
+                  {typeof r.coveragePercent === "number" && (
+                    <span className="text-[11px] text-muted-foreground">cov {r.coveragePercent.toFixed(1)}%</span>
+                  )}
+                  {issueDetail && <span className="text-[11px] text-destructive">{issueDetail}</span>}
+                </div>
+                {r.publishReady && r.status === "passed" && r.revision === revision && (
+                  <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void handlePublish(r.id)}>
+                    Promote
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { AlertCircle, CheckCircle2, Play, ShieldCheck, Square, Terminal, Trash2, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Play, Rocket, ShieldCheck, Square, Terminal, Trash2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { IdeVerifyTab } from "@/features/ide/IdeVerifyTab";
 import type {
   IdeCapabilityReport,
   IdeExecutionGrant,
@@ -14,6 +15,8 @@ import type {
 } from "@/domain/ide";
 
 interface IdeJobsPanelProps {
+  projectId?: string;
+  revision?: number;
   capabilities: IdeCapabilityReport | null;
   lspServers: IdeLSPServerStatus[];
   jobs: IdeJobRecord[];
@@ -37,6 +40,8 @@ interface IdeJobsPanelProps {
 }
 
 export function IdeJobsPanel({
+  projectId = "",
+  revision = 0,
   capabilities,
   lspServers,
   jobs,
@@ -58,7 +63,7 @@ export function IdeJobsPanel({
   onSelectDiagnostic,
   onClose,
 }: IdeJobsPanelProps) {
-  const [tab, setTab] = useState<"jobs" | "problems" | "capabilities" | "grants">("jobs");
+  const [tab, setTab] = useState<"jobs" | "problems" | "capabilities" | "grants" | "verify">("jobs");
   const supportedTasks = (capabilities?.tasks ?? []).filter((t) => t.status === "supported");
 
   return (
@@ -100,6 +105,16 @@ export function IdeJobsPanel({
           >
             <ShieldCheck className="size-3" /> Grants ({grants.length})
           </Button>
+          {projectId && (
+            <Button
+              type="button"
+              size="xs"
+              variant={tab === "verify" ? "secondary" : "ghost"}
+              onClick={() => setTab("verify")}
+            >
+              <Rocket className="size-3" /> Verify &amp; Publish
+            </Button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -351,6 +366,8 @@ export function IdeJobsPanel({
           )}
         </div>
       )}
+
+      {tab === "verify" && projectId && <IdeVerifyTab projectId={projectId} revision={revision} />}
     </section>
   );
 }

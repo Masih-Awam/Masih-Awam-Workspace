@@ -193,7 +193,46 @@ func (gs *GrantStore) auditFile() string {
 	return filepath.Join(gs.workRoot, "grants", "audit.jsonl")
 }
 
+func (gs *GrantStore) revocationsFile() string {
+	return filepath.Join(gs.workRoot, "grants", "revocations.jsonl")
+}
+
+func (gs *GrantStore) dirtySentinelFile() string {
+	return filepath.Join(gs.workRoot, "grants", ".revoke-dirty")
+}
+
+type revocationTombstone struct {
+	GrantID   string    `json:"grantId"`
+	ProjectID string    `json:"projectId"`
+	RevokedAt time.Time `json:"revokedAt"`
+	RevokedBy string    `json:"revokedBy"`
+	Reason    string    `json:"reason,omitempty"`
+}
+
+func (gs *GrantStore) appendTombstoneLocked(tb revocationTombstone) error {
+	if err := os.MkdirAll(filepath.Dir(gs.revocationsFile()), 0o750); err != nil {
+		return err
+	}
+	line, err := json.Marshal(tb)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(gs.revocationsFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		return err
+	}
+	return f.Sync()
+}
+
 func (gs *GrantStore) loadLocked() {
+	if _, err := os.Stat(gs.dirtySentinelFile()); err == nil {
+		gs.loadErr = fmt.Errorf("%w: unresolved failed-revocation sentinel present", ErrCorruptGrantStore)
+		return
+	}
 	raw, err := os.ReadFile(gs.grantsFile())
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -209,6 +248,53 @@ func (gs *GrantStore) loadLocked() {
 	for i := range list {
 		g := list[i]
 		gs.grants[g.ID] = &g
+	}
+
+	// Reconcile durable revocation tombstones & audit revocations so revoked grants can never resurrect on restart.
+	reconciled := false
+	if tbRaw, tbErr := os.ReadFile(gs.revocationsFile()); tbErr == nil {
+		for _, ln := range strings.Split(strings.TrimSpace(string(tbRaw)), "\n") {
+			if strings.TrimSpace(ln) == "" {
+				continue
+			}
+			var tb revocationTombstone
+			if json.Unmarshal([]byte(ln), &tb) != nil {
+				gs.loadErr = fmt.Errorf("%w: corrupt revocation tombstone log", ErrCorruptGrantStore)
+				return
+			}
+			if g, ok := gs.grants[tb.GrantID]; ok && g.RevokedAt == nil {
+				ts := tb.RevokedAt
+				g.RevokedAt = &ts
+				g.RevokedBy = tb.RevokedBy
+				g.RevokeReason = tb.Reason
+				reconciled = true
+			}
+		}
+	} else if !errors.Is(tbErr, os.ErrNotExist) {
+		gs.loadErr = fmt.Errorf("%w: %v", ErrCorruptGrantStore, tbErr)
+		return
+	}
+	if aRaw, aErr := os.ReadFile(gs.auditFile()); aErr == nil {
+		for _, ln := range strings.Split(strings.TrimSpace(string(aRaw)), "\n") {
+			if strings.TrimSpace(ln) == "" {
+				continue
+			}
+			var ev GrantAuditEvent
+			if json.Unmarshal([]byte(ln), &ev) == nil && ev.Action == "revoked" && ev.GrantID != "" {
+				if g, ok := gs.grants[ev.GrantID]; ok && g.RevokedAt == nil {
+					ts := ev.Timestamp
+					g.RevokedAt = &ts
+					g.RevokedBy = ev.ActorID
+					g.RevokeReason = ev.Reason
+					reconciled = true
+				}
+			}
+		}
+	}
+	if reconciled {
+		if err := gs.persistLocked(); err != nil {
+			gs.loadErr = fmt.Errorf("%w: failed to reconcile revoked grants: %v", ErrCorruptGrantStore, err)
+		}
 	}
 }
 
@@ -553,7 +639,16 @@ func (gs *GrantStore) Revoke(ctx context.Context, actorID, projectID, grantID, r
 		g.RevokedAt = &now
 		g.RevokedBy = actorID
 		g.RevokeReason = strings.TrimSpace(reason)
-		if err := gs.persistLocked(); err != nil {
+		if tbErr := gs.appendTombstoneLocked(revocationTombstone{
+			GrantID:   g.ID,
+			ProjectID: projectID,
+			RevokedAt: now,
+			RevokedBy: actorID,
+			Reason:    g.RevokeReason,
+		}); tbErr != nil {
+			persistErr = tbErr
+		}
+		if err := gs.persistLocked(); err != nil && persistErr == nil {
 			persistErr = err
 		}
 		if aErr := gs.appendAuditLocked(GrantAuditEvent{
@@ -569,6 +664,7 @@ func (gs *GrantStore) Revoke(ctx context.Context, actorID, projectID, grantID, r
 			persistErr = aErr
 		}
 		if persistErr != nil {
+			_ = os.WriteFile(gs.dirtySentinelFile(), []byte(g.ID+"\n"), 0o600)
 			gs.loadErr = fmt.Errorf("%w: revocation persistence failed: %v", ErrCorruptGrantStore, persistErr)
 		}
 	}

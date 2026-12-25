@@ -202,16 +202,21 @@ func RunOpenAPIContractCheck(ctx context.Context, src *sourcefiles.Service, pm *
 			Path: op.Path, Method: op.Method, StatusCode: resp.StatusCode, Passed: passed, Detail: detail,
 		})
 	}
+	// Re-verify the same running preview revision/digest remained active throughout contract verification.
+	stAfter, afterErr := pm.Status(ctx, projectID)
+	if afterErr != nil || !stAfter.Running || stAfter.Stale || stAfter.Revision != st.Revision || stAfter.TreeDigest != st.TreeDigest {
+		return OpenAPIContractReport{}, fmt.Errorf("%w: preview changed or became stale during contract verification", ErrPreviewStale)
+	}
 	return report, nil
 }
 
-// RenderProjectScalarHTML renders a self-contained offline OpenAPI 3.1.0 reference HTML under opaque-origin CSP (no third-party CDN).
+// RenderProjectScalarHTML renders a self-contained offline OpenAPI 3.1.0 fallback reference HTML (not Scalar CDN).
 func RenderProjectScalarHTML(title, specJSON string) string {
 	safeInline := strings.ReplaceAll(specJSON, "</", "<\\/")
 	return fmt.Sprintf(`<!doctype html>
 <html lang="en">
   <head>
-    <title>%s — OpenAPI 3.1 Reference</title>
+    <title>%s — Offline OpenAPI 3.1 Fallback Reference (not Scalar)</title>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;background:#0f172a;color:#e2e8f0}code{background:#1e293b;padding:2px 6px;border-radius:4px}.op{border:1px solid #334155;border-radius:8px;padding:.75rem;margin:.5rem 0}</style>

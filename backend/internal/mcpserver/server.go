@@ -108,6 +108,7 @@ type Dependencies struct {
 	PreviewManager      *execbroker.PreviewManager
 	Annotations         *execbroker.AnnotationStore
 	MediaManager        *execbroker.MediaManager
+	VerifyService       *execbroker.VerifyService
 	Version             string
 	Screenshot          ScreenshotFunc
 	ReferenceScreenshot ReferenceScreenshotFunc
@@ -656,6 +657,7 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 	registerHandoffTools(s, deps)
 	registerExecTools(s, deps)
 	registerPreviewTools(s, deps)
+	registerSourceVerifyTools(s, deps)
 }
 
 func mutateProject(ctx context.Context, deps Dependencies, projectID string, expected *int64, fn func(doc map[string]any) error) (*mcp.CallToolResult, mutationOutput, error) {
