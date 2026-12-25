@@ -80,7 +80,7 @@ jobs:
         working-directory: backend
         run: go vet ./...
       - name: GolangCI-Lint
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16.0
           working-directory: backend
