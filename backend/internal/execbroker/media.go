@@ -370,10 +370,15 @@ func (m *MediaManager) recordAndPruneLocked(projectID string, active *activeMedi
 	defer m.mu.Unlock()
 	m.renders[active.rec.ID] = active
 	m.byProj[projectID] = append(m.byProj[projectID], active.rec.ID)
-	for len(m.byProj[projectID]) > maxMediaRendersPerProject {
-		oldID := m.byProj[projectID][0]
-		m.byProj[projectID] = m.byProj[projectID][1:]
-		if old, ok := m.renders[oldID]; ok {
+	for i := 0; i < len(m.byProj[projectID]) && len(m.byProj[projectID]) > maxMediaRendersPerProject; {
+		oldID := m.byProj[projectID][i]
+		old := m.renders[oldID]
+		if old != nil && old.rec.Status == "running" {
+			i++
+			continue
+		}
+		m.byProj[projectID] = append(m.byProj[projectID][:i], m.byProj[projectID][i+1:]...)
+		if old != nil {
 			if old.runDir != "" {
 				_ = os.RemoveAll(old.runDir)
 			}
@@ -444,15 +449,29 @@ func (m *MediaManager) CloseByGrant(grantID string) {
 	}
 }
 
-// ArtifactPath returns the finalized, decode-verified artifact path if not quarantined.
+// ArtifactPath returns the finalized, decode- and digest-verified artifact path if not quarantined.
 func (m *MediaManager) ArtifactPath(projectID, renderID string) (string, MediaRenderRecord, error) {
 	m.mu.Lock()
 	r, ok := m.renders[renderID]
+	var outPath string
+	var rec MediaRenderRecord
+	if ok {
+		outPath = r.outPath
+		rec = r.rec
+	}
 	m.mu.Unlock()
-	if !ok || r.rec.ProjectID != projectID || r.rec.Quarantined || r.rec.Status != "succeeded" || !r.rec.DecodeVerified || r.outPath == "" {
+	if !ok || rec.ProjectID != projectID || rec.Quarantined || rec.Status != "succeeded" || !rec.DecodeVerified || outPath == "" || rec.SHA256 == "" {
 		return "", MediaRenderRecord{}, ErrMediaNotFound
 	}
-	return r.outPath, r.rec, nil
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		return "", MediaRenderRecord{}, ErrMediaNotFound
+	}
+	sum := sha256.Sum256(raw)
+	if hex.EncodeToString(sum[:]) != rec.SHA256 {
+		return "", MediaRenderRecord{}, ErrMediaNotFound
+	}
+	return outPath, rec, nil
 }
 
 func verifyMediaMetadataAndDecode(ctx context.Context, ffProbe, fpProbe ToolProbe, outDir string, wantW, wantH int, rec *MediaRenderRecord) error {

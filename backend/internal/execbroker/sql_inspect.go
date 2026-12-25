@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -149,14 +150,16 @@ func InspectSQLWorkspace(ctx context.Context, src *sourcefiles.Service, projectI
 	return out, nil
 }
 
-// InspectSQLiteReadOnly executes a read-only SQLite query using the existing sqlite connector.
-func InspectSQLiteReadOnly(ctx context.Context, dbDir, dbFile, sqlQuery string) projectdb.DataResult {
-	conn := sqlite.New(projectdb.Config{Dir: dbDir})
+// InspectSQLiteReadOnly executes a read-only SQLite query strictly scoped to the authorized project's private data/project.db.
+func InspectSQLiteReadOnly(ctx context.Context, projectsDir, projectID, sqlQuery string, maxRows int) projectdb.DataResult {
+	projDataDir := filepath.Join(projectsDir, projectID, "data")
+	conn := sqlite.New(projectdb.Config{Dir: projDataDir})
 	return conn.Data(ctx, projectdb.DataRequest{
 		Action:     "query",
-		Connection: projectdb.Request{Engine: "sqlite", Database: dbFile},
+		Connection: projectdb.Request{Engine: "sqlite", Database: "project.db"},
 		SQL:        sqlQuery,
 		ReadOnly:   true,
+		MaxRows:    maxRows,
 	})
 }
 

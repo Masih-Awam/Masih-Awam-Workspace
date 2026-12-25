@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
+	"os"
+	"path/filepath"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 )
@@ -16,6 +18,8 @@ func previewBrokerError(c *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, execbroker.ErrPreviewNotRunning):
 		return writeProblem(c, fiber.StatusNotFound, "preview_not_running", err.Error())
+	case errors.Is(err, execbroker.ErrPreviewStale):
+		return writeProblem(c, fiber.StatusConflict, "preview_stale", err.Error())
 	case errors.Is(err, execbroker.ErrPreviewBlocked):
 		return writeProblem(c, fiber.StatusForbidden, "preview_blocked", err.Error())
 	case errors.Is(err, execbroker.ErrPreviewRedirectBlocked):
@@ -213,14 +217,19 @@ func (s *server) createIDEAnnotation(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid annotation payload.")
 	}
 	req.ProjectID = p.ID
-	// Bind revision and digest server-side from the running preview (if active) or canonical source tree.
+	// Bind revision and digest server-side; dom_pick requires an active running preview.
 	var boundRev int64
 	var boundDigest string
+	var previewRunning bool
 	if s.previewMgr != nil {
 		if st, sErr := s.previewMgr.Status(c.UserContext(), p.ID); sErr == nil && st.Running && st.Revision > 0 {
+			previewRunning = true
 			boundRev = st.Revision
 			boundDigest = st.TreeDigest
 		}
+	}
+	if strings.EqualFold(strings.TrimSpace(req.CaptureSource), "dom_pick") && !previewRunning {
+		return writeProblem(c, fiber.StatusBadRequest, "preview_not_running", "DOM element capture requires an active running preview.")
 	}
 	if boundRev <= 0 {
 		tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID)
@@ -251,6 +260,15 @@ func (s *server) updateIDEAnnotation(c *fiber.Ctx) error {
 	var req execbroker.UpdateAnnotationRequest
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid annotation update payload.")
+	}
+	if strings.EqualFold(strings.TrimSpace(req.Status), "resolved") {
+		tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID)
+		if tErr != nil {
+			return sourceFilesError(c, tErr)
+		}
+		if req.ResolvedRevision > tree.Revision {
+			return writeProblem(c, fiber.StatusBadRequest, "bad_request", "resolvedRevision exceeds latest committed revision.")
+		}
 	}
 	item, err := s.annotations.Update(c.UserContext(), p.ID, c.Params("annotationId"), user.ID, req)
 	if err != nil {
@@ -307,11 +325,11 @@ func (s *server) verifyIDEOpenAPI(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	results, err := execbroker.RunOpenAPIContractCheck(c.UserContext(), s.sourceFiles, s.previewMgr, p.ID)
+	report, err := execbroker.RunOpenAPIContractCheck(c.UserContext(), s.sourceFiles, s.previewMgr, p.ID)
 	if err != nil {
 		return previewBrokerError(c, err)
 	}
-	return c.JSON(fiber.Map{"projectId": p.ID, "results": results})
+	return c.JSON(report)
 }
 
 func (s *server) inspectIDESQL(c *fiber.Ctx) error {
@@ -327,18 +345,22 @@ func (s *server) inspectIDESQL(c *fiber.Ctx) error {
 }
 
 func (s *server) queryIDESQL(c *fiber.Ctx) error {
-	_, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
 	if !ok {
 		return err
 	}
 	var body struct {
-		Database string `json:"database"`
-		SQL      string `json:"sql"`
+		SQL     string `json:"sql"`
+		MaxRows int    `json:"maxRows,omitempty"`
 	}
 	if err := json.Unmarshal(c.Body(), &body); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid SQL inspection query.")
 	}
-	res := execbroker.InspectSQLiteReadOnly(c.UserContext(), s.opt.ProjectsDir, body.Database, body.SQL)
+	dbPath := filepath.Join(s.opt.ProjectsDir, p.ID, "data", "project.db")
+	if _, statErr := os.Stat(dbPath); errors.Is(statErr, os.ErrNotExist) {
+		return writeProblem(c, fiber.StatusNotFound, "database_not_found", "This project has no local SQLite inspection database.")
+	}
+	res := execbroker.InspectSQLiteReadOnly(c.UserContext(), s.opt.ProjectsDir, p.ID, body.SQL, body.MaxRows)
 	if !res.OK {
 		return writeProblem(c, fiber.StatusBadRequest, "sql_query_rejected", res.Message)
 	}

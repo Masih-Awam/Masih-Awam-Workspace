@@ -370,43 +370,51 @@ func goFiberStarterOps(name string) []ChangeOp {
 		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"go_fiber","workloadKind":"api","language":"go","openapiPath":"openapi.json","dependenciesInstalled":false}` + "\n"},
 		{Op: "upsert", Path: "go.mod", Content: "module example.com/fiberapp\n\ngo 1.22\n\nrequire github.com/gofiber/fiber/v2 v2.52.5\n"},
 		{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)},
-		{Op: "upsert", Path: "main.go", Content: "package main\n\nimport (\n\t\"log\"\n\t\"github.com/gofiber/fiber/v2\"\n)\n\nfunc setupApp() *fiber.App {\n\tapp := fiber.New()\n\tapp.Get(\"/health\", func(c *fiber.Ctx) error {\n\t\treturn c.JSON(fiber.Map{\"status\": \"ok\", \"framework\": \"fiber\"})\n\t})\n\treturn app\n}\n\nfunc main() {\n\tlog.Fatal(setupApp().Listen(\":3000\"))\n}\n"},
-		{Op: "upsert", Path: "main_test.go", Content: "package main\n\nimport (\n\t\"net/http/httptest\"\n\t\"testing\"\n)\n\nfunc TestFiberHealth(t *testing.T) {\n\tresp, err := setupApp().Test(httptest.NewRequest(\"GET\", \"/health\", nil))\n\tif err != nil || resp.StatusCode != 200 {\n\t\tt.Fatalf(\"unexpected response: %v %v\", resp, err)\n\t}\n}\n"},
+		{Op: "upsert", Path: "main.go", Content: "package main\n\nimport (\n\t\"log\"\n\t\"github.com/gofiber/fiber/v2\"\n)\n\nfunc setupApp() *fiber.App {\n\tapp := fiber.New()\n\tapp.Get(\"/health\", func(c *fiber.Ctx) error {\n\t\treturn c.JSON(fiber.Map{\"status\": \"ok\", \"framework\": \"fiber\"})\n\t})\n\tapp.Get(\"/api/items\", func(c *fiber.Ctx) error {\n\t\treturn c.JSON(fiber.Map{\"items\": []fiber.Map{{\"id\": \"1\", \"name\": \"Sample\"}}})\n\t})\n\tapp.Get(\"/api/error-demo\", func(c *fiber.Ctx) error {\n\t\tc.Set(\"Content-Type\", \"application/problem+json\")\n\t\treturn c.Status(fiber.StatusBadRequest).JSON(fiber.Map{\"type\": \"about:blank\", \"title\": \"Bad Request\", \"status\": 400, \"detail\": \"Example RFC 9457 error\"})\n\t})\n\treturn app\n}\n\nfunc main() {\n\tlog.Fatal(setupApp().Listen(\":3000\"))\n}\n"},
+		{Op: "upsert", Path: "main_test.go", Content: "package main\n\nimport (\n\t\"net/http/httptest\"\n\t\"testing\"\n)\n\nfunc TestFiberRoutes(t *testing.T) {\n\tapp := setupApp()\n\tfor _, tc := range []struct{ path string; code int }{{\"/health\", 200}, {\"/api/items\", 200}, {\"/api/error-demo\", 400}} {\n\t\tresp, err := app.Test(httptest.NewRequest(\"GET\", tc.path, nil))\n\t\tif err != nil || resp.StatusCode != tc.code {\n\t\t\tt.Fatalf(\"%s: got %v err=%v, want %d\", tc.path, resp, err, tc.code)\n\t\t}\n\t}\n}\n"},
 	}
 }
 
 func rustAxumStarterOps(name string) []ChangeOp {
 	return []ChangeOp{
 		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"rust_axum","workloadKind":"api","language":"rust","openapiPath":"openapi.json","dependenciesInstalled":false}` + "\n"},
-		{Op: "upsert", Path: "Cargo.toml", Content: "[package]\nname = \"axum_starter\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\naxum = \"0.7\"\ntokio = { version = \"1\", features = [\"full\"] }\n"},
+		{Op: "upsert", Path: "Cargo.toml", Content: "[package]\nname = \"axum_starter\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\naxum = \"0.7\"\ntokio = { version = \"1\", features = [\"full\"] }\nserde_json = \"1\"\n"},
 		{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)},
-		{Op: "upsert", Path: "src/main.rs", Content: "use axum::{routing::get, Json, Router};\n\nasync fn health() -> Json<serde_json::Value> {\n    Json(serde_json::json!({\"status\": \"ok\", \"framework\": \"axum\"}))\n}\n\n#[tokio::main]\nasync fn main() {\n    let app = Router::new().route(\"/health\", get(health));\n    let listener = tokio::net::TcpListener::bind(\"127.0.0.1:3000\").await.unwrap();\n    axum::serve(listener, app).await.unwrap();\n}\n"},
+		{Op: "upsert", Path: "src/main.rs", Content: "use axum::{http::{header, StatusCode}, response::IntoResponse, routing::get, Json, Router};\n\nasync fn health() -> Json<serde_json::Value> {\n    Json(serde_json::json!({\"status\": \"ok\", \"framework\": \"axum\"}))\n}\n\nasync fn items() -> Json<serde_json::Value> {\n    Json(serde_json::json!({\"items\": [{\"id\": \"1\", \"name\": \"Sample\"}]}))\n}\n\nasync fn error_demo() -> impl IntoResponse {\n    (StatusCode::BAD_REQUEST, [(header::CONTENT_TYPE, \"application/problem+json\")], serde_json::json!({\"type\":\"about:blank\",\"title\":\"Bad Request\",\"status\":400}).to_string())\n}\n\nfn app() -> Router {\n    Router::new()\n        .route(\"/health\", get(health))\n        .route(\"/api/items\", get(items))\n        .route(\"/api/error-demo\", get(error_demo))\n}\n\n#[tokio::main]\nasync fn main() {\n    let listener = tokio::net::TcpListener::bind(\"127.0.0.1:3000\").await.unwrap();\n    axum::serve(listener, app()).await.unwrap();\n}\n"},
 	}
 }
 
 func nodeExpressStarterOps(name string) []ChangeOp {
 	return []ChangeOp{
 		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"node_express","workloadKind":"api","language":"javascript","openapiPath":"openapi.json","dependenciesInstalled":false}` + "\n"},
-		{Op: "upsert", Path: "package.json", Content: `{"name":"express-starter","type":"module","dependencies":{"express":"^4.21.0"}}` + "\n"},
+		{Op: "upsert", Path: "package.json", Content: `{"name":"express-starter","type":"module","main":"src/server.mjs","scripts":{"start":"node src/server.mjs","test":"node --test src/app.test.mjs"},"dependencies":{"express":"^4.21.0"}}` + "\n"},
 		{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)},
-		{Op: "upsert", Path: "src/app.mjs", Content: "import express from 'express';\n\nexport function createApp() {\n  const app = express();\n  app.get('/health', (_req, res) => res.json({ status: 'ok', framework: 'express' }));\n  return app;\n}\n"},
+		{Op: "upsert", Path: "src/app.mjs", Content: "import express from 'express';\n\nexport function createApp() {\n  const app = express();\n  app.get('/health', (_req, res) => res.json({ status: 'ok', framework: 'express' }));\n  app.get('/api/items', (_req, res) => res.json({ items: [{ id: '1', name: 'Sample' }] }));\n  app.get('/api/error-demo', (_req, res) => res.status(400).type('application/problem+json').json({ type: 'about:blank', title: 'Bad Request', status: 400 }));\n  return app;\n}\n"},
+		{Op: "upsert", Path: "src/server.mjs", Content: "import { createApp } from './app.mjs';\nconst port = Number(process.env.PORT || 3000);\ncreateApp().listen(port, () => console.log(`Express listening on ${port}`));\n"},
+		{Op: "upsert", Path: "src/app.test.mjs", Content: "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { createApp } from './app.mjs';\ntest('express app factory returns handler', () => { assert.equal(typeof createApp(), 'function'); });\n"},
 	}
 }
 
 func nodeNestJSStarterOps(name string) []ChangeOp {
 	return []ChangeOp{
 		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"node_nestjs","workloadKind":"api","language":"typescript","openapiPath":"openapi.json","dependenciesInstalled":false}` + "\n"},
-		{Op: "upsert", Path: "package.json", Content: `{"name":"nestjs-starter","dependencies":{"@nestjs/common":"^10.4.0","@nestjs/core":"^10.4.0","@nestjs/platform-express":"^10.4.0","reflect-metadata":"^0.2.2"}}` + "\n"},
+		{Op: "upsert", Path: "package.json", Content: `{"name":"nestjs-starter","scripts":{"build":"tsc","start":"node dist/main.js"},"dependencies":{"@nestjs/common":"^10.4.0","@nestjs/core":"^10.4.0","@nestjs/platform-express":"^10.4.0","reflect-metadata":"^0.2.2","rxjs":"^7.8.1"},"devDependencies":{"typescript":"^5.6.0"}}` + "\n"},
+		{Op: "upsert", Path: "tsconfig.json", Content: `{"compilerOptions":{"module":"commonjs","target":"ES2022","experimentalDecorators":true,"emitDecoratorMetadata":true,"outDir":"./dist","strict":true}}` + "\n"},
 		{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)},
-		{Op: "upsert", Path: "src/app.controller.ts", Content: "import { Controller, Get } from '@nestjs/common';\n\n@Controller()\nexport class AppController {\n  @Get('health')\n  getHealth() { return { status: 'ok', framework: 'nestjs' }; }\n}\n"},
+		{Op: "upsert", Path: "src/app.controller.ts", Content: "import { Controller, Get, HttpCode, Header } from '@nestjs/common';\n\n@Controller()\nexport class AppController {\n  @Get('health')\n  getHealth() { return { status: 'ok', framework: 'nestjs' }; }\n\n  @Get('api/items')\n  getItems() { return { items: [{ id: '1', name: 'Sample' }] }; }\n\n  @Get('api/error-demo')\n  @HttpCode(400)\n  @Header('Content-Type', 'application/problem+json')\n  getErrorDemo() { return { type: 'about:blank', title: 'Bad Request', status: 400 }; }\n}\n"},
+		{Op: "upsert", Path: "src/app.module.ts", Content: "import { Module } from '@nestjs/common';\nimport { AppController } from './app.controller';\n\n@Module({ controllers: [AppController] })\nexport class AppModule {}\n"},
+		{Op: "upsert", Path: "src/main.ts", Content: "import 'reflect-metadata';\nimport { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\n\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  await app.listen(process.env.PORT ?? 3000);\n}\nvoid bootstrap();\n"},
 	}
 }
 
 func reactViteStarterOps(name string) []ChangeOp {
 	return []ChangeOp{
 		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"react_vite","workloadKind":"web","language":"typescript","dependenciesInstalled":false}` + "\n"},
-		{Op: "upsert", Path: "package.json", Content: `{"name":"react-vite-starter","type":"module","dependencies":{"react":"^19.0.0","react-dom":"^19.0.0"},"devDependencies":{"vite":"^6.0.0","@vitejs/plugin-react":"^4.3.0"}}` + "\n"},
-		{Op: "upsert", Path: "index.html", Content: fmt.Sprintf("<!doctype html><html><head><title>%s</title></head><body><div id=\"root\"></div><script type=\"module\" src=\"/src/main.tsx\"></script></body></html>\n", name)},
+		{Op: "upsert", Path: "package.json", Content: `{"name":"react-vite-starter","type":"module","scripts":{"dev":"vite","build":"vite build"},"dependencies":{"react":"^19.0.0","react-dom":"^19.0.0"},"devDependencies":{"vite":"^6.0.0","@vitejs/plugin-react":"^4.3.0","typescript":"^5.6.0"}}` + "\n"},
+		{Op: "upsert", Path: "tsconfig.json", Content: `{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","jsx":"react-jsx","strict":true,"noEmit":true}}` + "\n"},
+		{Op: "upsert", Path: "vite.config.ts", Content: "import { defineConfig } from 'vite';\nimport react from '@vitejs/plugin-react';\nexport default defineConfig({ plugins: [react()] });\n"},
+		{Op: "upsert", Path: "index.html", Content: fmt.Sprintf("<!doctype html><html><head><meta charset=\"utf-8\"/><title>%s</title></head><body><div id=\"root\"></div><script type=\"module\" src=\"/src/main.tsx\"></script></body></html>\n", name)},
+		{Op: "upsert", Path: "src/main.tsx", Content: "import { StrictMode } from 'react';\nimport { createRoot } from 'react-dom/client';\nimport { App } from './App';\ncreateRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);\n"},
 		{Op: "upsert", Path: "src/App.tsx", Content: fmt.Sprintf("export function App() { return <main><h1>%s</h1><p>React + Vite Starter</p></main>; }\n", name)},
 	}
 }
@@ -414,7 +422,10 @@ func reactViteStarterOps(name string) []ChangeOp {
 func nextjsStarterOps(name string) []ChangeOp {
 	return []ChangeOp{
 		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"nextjs","workloadKind":"web","language":"typescript","dependenciesInstalled":false}` + "\n"},
-		{Op: "upsert", Path: "package.json", Content: `{"name":"nextjs-starter","dependencies":{"next":"^15.1.0","react":"^19.0.0","react-dom":"^19.0.0"}}` + "\n"},
+		{Op: "upsert", Path: "package.json", Content: `{"name":"nextjs-starter","scripts":{"dev":"next dev","build":"next build","start":"next start"},"dependencies":{"next":"^15.1.0","react":"^19.0.0","react-dom":"^19.0.0"},"devDependencies":{"typescript":"^5.6.0","@types/react":"^19.0.0"}}` + "\n"},
+		{Op: "upsert", Path: "tsconfig.json", Content: `{"compilerOptions":{"target":"ES2022","lib":["dom","dom.iterable","esnext"],"jsx":"preserve","module":"esnext","moduleResolution":"bundler","strict":true,"noEmit":true}}` + "\n"},
+		{Op: "upsert", Path: "next.config.mjs", Content: "/** @type {import('next').NextConfig} */\nconst nextConfig = {};\nexport default nextConfig;\n"},
+		{Op: "upsert", Path: "app/layout.tsx", Content: fmt.Sprintf("import type { ReactNode } from 'react';\nexport default function RootLayout({ children }: { children: ReactNode }) {\n  return <html lang=\"en\"><head><title>%s</title></head><body>{children}</body></html>;\n}\n", name)},
 		{Op: "upsert", Path: "app/page.tsx", Content: fmt.Sprintf("export default function Page() { return <main><h1>%s</h1><p>Next.js App Router</p></main>; }\n", name)},
 	}
 }
@@ -422,11 +433,15 @@ func nextjsStarterOps(name string) []ChangeOp {
 func fullstackReactFiberOps(name string) []ChangeOp {
 	return []ChangeOp{
 		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"fullstack_react_api","workloadKind":"fullstack","language":"multi","openapiPath":"openapi.json","dependenciesInstalled":false}` + "\n"},
+		{Op: "upsert", Path: "README.md", Content: fmt.Sprintf("# %s (React + Vite + Go Fiber)\n\nRun `backend` on `:3000` and `frontend` Vite dev server with `/api` proxy.\n", name)},
 		{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)},
-		{Op: "upsert", Path: "frontend/package.json", Content: `{"name":"fullstack-frontend","type":"module","dependencies":{"react":"^19.0.0","react-dom":"^19.0.0"},"devDependencies":{"vite":"^6.0.0"}}` + "\n"},
-		{Op: "upsert", Path: "frontend/src/App.tsx", Content: fmt.Sprintf("export function App() { return <main><h1>%s</h1></main>; }\n", name)},
+		{Op: "upsert", Path: "frontend/package.json", Content: `{"name":"fullstack-frontend","type":"module","scripts":{"dev":"vite","build":"vite build"},"dependencies":{"react":"^19.0.0","react-dom":"^19.0.0"},"devDependencies":{"vite":"^6.0.0","@vitejs/plugin-react":"^4.3.0"}}` + "\n"},
+		{Op: "upsert", Path: "frontend/vite.config.ts", Content: "import { defineConfig } from 'vite';\nimport react from '@vitejs/plugin-react';\nexport default defineConfig({ plugins: [react()], server: { proxy: { '/api': 'http://127.0.0.1:3000', '/health': 'http://127.0.0.1:3000' } } });\n"},
+		{Op: "upsert", Path: "frontend/index.html", Content: fmt.Sprintf("<!doctype html><html><head><title>%s</title></head><body><div id=\"root\"></div><script type=\"module\" src=\"/src/main.tsx\"></script></body></html>\n", name)},
+		{Op: "upsert", Path: "frontend/src/main.tsx", Content: "import { createRoot } from 'react-dom/client';\nimport { App } from './App';\ncreateRoot(document.getElementById('root')!).render(<App />);\n"},
+		{Op: "upsert", Path: "frontend/src/App.tsx", Content: fmt.Sprintf("export function App() { return <main><h1>%s</h1><p>Full-Stack Frontend</p></main>; }\n", name)},
 		{Op: "upsert", Path: "backend/go.mod", Content: "module example.com/fullstack/backend\n\ngo 1.22\n\nrequire github.com/gofiber/fiber/v2 v2.52.5\n"},
-		{Op: "upsert", Path: "backend/main.go", Content: "package main\n\nimport \"github.com/gofiber/fiber/v2\"\n\nfunc main() {\n\tapp := fiber.New()\n\tapp.Get(\"/api/items\", func(c *fiber.Ctx) error { return c.JSON(fiber.Map{\"items\": []string{}}) })\n\t_ = app.Listen(\":3000\")\n}\n"},
+		{Op: "upsert", Path: "backend/main.go", Content: "package main\n\nimport \"github.com/gofiber/fiber/v2\"\n\nfunc main() {\n\tapp := fiber.New()\n\tapp.Get(\"/health\", func(c *fiber.Ctx) error { return c.JSON(fiber.Map{\"status\": \"ok\"}) })\n\tapp.Get(\"/api/items\", func(c *fiber.Ctx) error { return c.JSON(fiber.Map{\"items\": []string{}}) })\n\tapp.Get(\"/api/error-demo\", func(c *fiber.Ctx) error { c.Set(\"Content-Type\", \"application/problem+json\"); return c.Status(400).JSON(fiber.Map{\"type\":\"about:blank\",\"title\":\"Bad Request\",\"status\":400}) })\n\t_ = app.Listen(\":3000\")\n}\n"},
 	}
 }
 

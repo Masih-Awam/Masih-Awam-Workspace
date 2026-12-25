@@ -17,9 +17,10 @@ import (
 var (
 	ErrNoOpenAPISpec      = errors.New("project has no OpenAPI specification for this workload")
 	ErrInvalidOpenAPISpec = errors.New("invalid OpenAPI 3.1.0 specification")
+	ErrPreviewStale       = errors.New("running preview revision is stale compared to latest committed source")
 )
 
-const ScalarDocsCSPHeader = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/@scalar/api-reference; style-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/@scalar/api-reference; connect-src 'none'; frame-ancestors 'self'"
+const ScalarDocsCSPHeader = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'"
 
 // OpenAPIOperation summarizes one path+method from an OpenAPI 3.1.0 specification.
 type OpenAPIOperation struct {
@@ -54,8 +55,21 @@ type OpenAPIContractCheckResult struct {
 	Detail     string `json:"detail,omitempty"`
 }
 
-// InspectOpenAPI reads and validates the project's committed OpenAPI 3.1.0 JSON document at the same revision.
-func InspectOpenAPI(ctx context.Context, src *sourcefiles.Service, projectID string) (OpenAPIInspection, string, error) {
+// OpenAPIContractReport captures revision-bound verification results and honestly skipped operations.
+type OpenAPIContractReport struct {
+	ProjectID  string                       `json:"projectId"`
+	Revision   int64                        `json:"revision"`
+	TreeDigest string                       `json:"treeDigest"`
+	Results    []OpenAPIContractCheckResult `json:"results"`
+	Skipped    []string                     `json:"skipped,omitempty"`
+}
+
+// InspectOpenAPI reads and validates the project's committed OpenAPI 3.1.0 JSON document at revision (or latest when 0).
+func InspectOpenAPI(ctx context.Context, src *sourcefiles.Service, projectID string, revOpt ...int64) (OpenAPIInspection, string, error) {
+	var targetRev int64
+	if len(revOpt) > 0 && revOpt[0] > 0 {
+		targetRev = revOpt[0]
+	}
 	desc, err := DescribeWorkload(ctx, src, projectID)
 	if err != nil {
 		return OpenAPIInspection{}, "", err
@@ -63,7 +77,10 @@ func InspectOpenAPI(ctx context.Context, src *sourcefiles.Service, projectID str
 	if desc.OpenAPIPath == "" || (desc.WorkloadKind != "api" && desc.WorkloadKind != "fullstack") {
 		return OpenAPIInspection{}, "", ErrNoOpenAPISpec
 	}
-	file, err := src.ReadFile(ctx, projectID, desc.OpenAPIPath, desc.Revision)
+	if targetRev <= 0 {
+		targetRev = desc.Revision
+	}
+	file, err := src.ReadFile(ctx, projectID, desc.OpenAPIPath, targetRev)
 	if err != nil {
 		return OpenAPIInspection{}, "", err
 	}
@@ -121,7 +138,7 @@ func InspectOpenAPI(ctx context.Context, src *sourcefiles.Service, projectID str
 	})
 	return OpenAPIInspection{
 		ProjectID:  projectID,
-		Revision:   desc.Revision,
+		Revision:   targetRev,
 		TreeDigest: desc.TreeDigest,
 		SpecPath:   desc.OpenAPIPath,
 		OpenAPI:    doc.OpenAPI,
@@ -134,23 +151,38 @@ func InspectOpenAPI(ctx context.Context, src *sourcefiles.Service, projectID str
 	}, file.Content, nil
 }
 
-// RunOpenAPIContractCheck executes bounded GET requests against declared GET operations on the running preview.
-func RunOpenAPIContractCheck(ctx context.Context, src *sourcefiles.Service, pm *PreviewManager, projectID string) ([]OpenAPIContractCheckResult, error) {
+// RunOpenAPIContractCheck verifies declared GET operations against a non-stale running preview at its exact revision.
+func RunOpenAPIContractCheck(ctx context.Context, src *sourcefiles.Service, pm *PreviewManager, projectID string) (OpenAPIContractReport, error) {
 	if pm == nil {
-		return nil, ErrPreviewNotRunning
+		return OpenAPIContractReport{}, ErrPreviewNotRunning
 	}
-	info, _, err := InspectOpenAPI(ctx, src, projectID)
+	st, err := pm.Status(ctx, projectID)
 	if err != nil {
-		return nil, err
+		return OpenAPIContractReport{}, err
 	}
-	var results []OpenAPIContractCheckResult
+	if !st.Running {
+		return OpenAPIContractReport{}, ErrPreviewNotRunning
+	}
+	if st.Stale {
+		return OpenAPIContractReport{}, fmt.Errorf("%w: running preview r%d is behind committed r%d", ErrPreviewStale, st.Revision, st.LatestRevision)
+	}
+	info, _, err := InspectOpenAPI(ctx, src, projectID, st.Revision)
+	if err != nil {
+		return OpenAPIContractReport{}, err
+	}
+	report := OpenAPIContractReport{
+		ProjectID:  projectID,
+		Revision:   st.Revision,
+		TreeDigest: st.TreeDigest,
+	}
 	for _, op := range info.Operations {
 		if op.Method != http.MethodGet || strings.Contains(op.Path, "{") {
+			report.Skipped = append(report.Skipped, op.Method+" "+op.Path+" (non-GET or parameterized)")
 			continue
 		}
 		resp, pErr := pm.ProxyHTTP(ctx, projectID, http.MethodGet, op.Path, "", nil, "")
 		if pErr != nil {
-			results = append(results, OpenAPIContractCheckResult{
+			report.Results = append(report.Results, OpenAPIContractCheckResult{
 				Path: op.Path, Method: op.Method, Passed: false, Detail: pErr.Error(),
 			})
 			continue
@@ -166,32 +198,42 @@ func RunOpenAPIContractCheck(ctx context.Context, src *sourcefiles.Service, pm *
 		probOK := !op.HasRFC9457 || strings.Contains(strings.ToLower(resp.ContentType), "application/problem+json")
 		passed := statusMatch && probOK
 		detail := fmt.Sprintf("HTTP %d (%s)", resp.StatusCode, resp.ContentType)
-		results = append(results, OpenAPIContractCheckResult{
+		report.Results = append(report.Results, OpenAPIContractCheckResult{
 			Path: op.Path, Method: op.Method, StatusCode: resp.StatusCode, Passed: passed, Detail: detail,
 		})
 	}
-	return results, nil
+	return report, nil
 }
 
-// RenderProjectScalarHTML renders Scalar API Reference HTML with inline OpenAPI 3.1.0 content for opaque-origin sandboxing.
+// RenderProjectScalarHTML renders a self-contained offline OpenAPI 3.1.0 reference HTML under opaque-origin CSP (no third-party CDN).
 func RenderProjectScalarHTML(title, specJSON string) string {
 	safeInline := strings.ReplaceAll(specJSON, "</", "<\\/")
 	return fmt.Sprintf(`<!doctype html>
 <html lang="en">
   <head>
-    <title>%s — OpenAPI Reference</title>
+    <title>%s — OpenAPI 3.1 Reference</title>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;background:#0f172a;color:#e2e8f0}code{background:#1e293b;padding:2px 6px;border-radius:4px}.op{border:1px solid #334155;border-radius:8px;padding:.75rem;margin:.5rem 0}</style>
   </head>
   <body>
     <div id="app"></div>
-    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
     <script>
-      Scalar.createApiReference('#app', {
-        content: %s,
-        showDeveloperTools: 'never',
-        theme: 'default',
-      })
+      (function(){
+        var spec = %s;
+        var root = document.getElementById('app');
+        var h = document.createElement('h1');
+        h.textContent = (spec.info && spec.info.title ? spec.info.title : 'OpenAPI') + ' (' + (spec.openapi || '3.1.0') + ')';
+        root.appendChild(h);
+        Object.entries(spec.paths || {}).forEach(function(pair){
+          var p = pair[0], methods = pair[1] || {};
+          Object.entries(methods).forEach(function(mp){
+            var d = document.createElement('div'); d.className = 'op';
+            d.innerHTML = '<strong>' + mp[0].toUpperCase() + '</strong> <code>' + p + '</code> — ' + ((mp[1] && mp[1].summary) || '');
+            root.appendChild(d);
+          });
+        });
+      })();
     </script>
   </body>
 </html>`, html.EscapeString(title), safeInline)

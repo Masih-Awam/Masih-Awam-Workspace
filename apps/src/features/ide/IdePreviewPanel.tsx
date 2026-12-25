@@ -37,6 +37,7 @@ export function IdePreviewPanel({ projectId, revision, previewSupported, blocked
   const [errorMsg, setErrorMsg] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
   const [annotations, setAnnotations] = useState<IdePreviewAnnotation[]>([]);
+  const [iframeLoaded, setIframeLoaded] = useState(false);
   const [picking, setPicking] = useState(false);
   const [selector, setSelector] = useState("#cta");
   const [tagName, setTagName] = useState("");
@@ -204,6 +205,8 @@ export function IdePreviewPanel({ projectId, revision, previewSupported, blocked
               ref={iframeRef}
               title="Isolated project preview"
               sandbox="allow-scripts allow-forms"
+              data-loaded={iframeLoaded ? "true" : "false"}
+              onLoad={() => setIframeLoaded(true)}
               src={iframeSrc}
               style={{ width: VIEWPORT_WIDTHS[viewport], maxWidth: "100%" }}
               className="h-full min-h-[280px] rounded border border-border bg-white shadow-sm"

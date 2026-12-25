@@ -192,7 +192,24 @@ func TestIsolatedPreviewStartProxyStaleRevoke(t *testing.T) {
 		t.Fatalf("expected ErrPolicyDenied for cross-credential Stop, got %v", err)
 	}
 
-	// Commit r2 -> preview reports stale
+	// Cross-credential unauthorized replacement is denied BEFORE stopping existing preview
+	gOther, err := gs.Issue(ctx, "u", IssueGrantRequest{
+		Kind:         GrantKindDevSession,
+		ActorID:      "u",
+		CredentialID: "mcp:tok-OTHER",
+		ProjectID:    "proj-prev",
+		Capability:   CapabilitySandboxDev,
+		Tasks:        []string{"preview"},
+		TTLSeconds:   120,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pm.Start(ctx, "proj-prev", "u", "mcp:tok-OTHER", gOther.ID, false); !errors.Is(err, ErrPolicyDenied) {
+		t.Fatalf("expected ErrPolicyDenied for cross-credential preview replacement, got %v", err)
+	}
+
+	// Commit r2 -> preview reports stale, and RunOpenAPIContractCheck rejects stale preview
 	if _, err := src.ApplyChangeset(ctx, "proj-prev", sourcefiles.ChangesetRequest{
 		ExpectedRevision: 1,
 		Message:          "bump rev",
@@ -203,6 +220,9 @@ func TestIsolatedPreviewStartProxyStaleRevoke(t *testing.T) {
 	st2, err := pm.Status(ctx, "proj-prev")
 	if err != nil || !st2.Stale || st2.LatestRevision != 2 {
 		t.Fatalf("expected stale preview after r2 commit, got %+v err=%v", st2, err)
+	}
+	if _, err := RunOpenAPIContractCheck(ctx, src, pm, "proj-prev"); !errors.Is(err, ErrPreviewStale) {
+		t.Fatalf("expected ErrPreviewStale on stale preview contract check, got %v", err)
 	}
 
 	// Revoking grant stops running preview immediately
@@ -257,8 +277,11 @@ func TestAnnotationsOpenAPISQLAndMediaRender(t *testing.T) {
 	if err != nil || oai.OpenAPI != "3.1.0" || !oai.HasRFC9457 || len(oai.Operations) < 3 {
 		t.Fatalf("InspectOpenAPI: %+v err=%v", oai, err)
 	}
-	if !strings.Contains(RenderProjectScalarHTML(oai.Title, rawSpec), "content:") {
-		t.Fatal("expected Scalar HTML to embed inline spec content")
+	if !strings.Contains(RenderProjectScalarHTML(oai.Title, rawSpec), `"openapi": "3.1.0"`) {
+		t.Fatal("expected self-contained API reference HTML to embed inline OpenAPI 3.1.0 spec")
+	}
+	if strings.Contains(RenderProjectScalarHTML(oai.Title, rawSpec), "cdn.jsdelivr.net") {
+		t.Fatal("expected no unversioned third-party CDN script in self-contained docs HTML")
 	}
 	if _, err := src.InitWithTemplate(ctx, "p-cli", "CLI", "cli", "u"); err != nil {
 		t.Fatal(err)

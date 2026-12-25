@@ -329,7 +329,7 @@ try {
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "PREVIEW").click()`);
   await waitFor(`document.body?.innerText?.includes("Start Preview")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Start Preview")).click()`);
-  await waitFor(`document.querySelector("iframe[title='Isolated project preview']") !== null`, 15000);
+  await waitFor(`document.querySelector("iframe[title='Isolated project preview']")?.dataset?.loaded === "true"`, 15000);
   const iframeInfo = await evalJS(`(() => {
     const f = document.querySelector("iframe[title='Isolated project preview']");
     return { sandbox: f?.getAttribute("sandbox"), src: f?.getAttribute("src") };
@@ -338,14 +338,70 @@ try {
     throw new Error(`Unexpected preview iframe sandbox attribute: ${iframeInfo.sandbox}`);
   }
   await evalJS(`document.querySelector("button[aria-label='Mobile viewport']").click()`);
+
+  // Exercise real Pick Element inside the opaque-origin preview iframe via CDP mouse click
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Pick Element")).click()`);
+  await new Promise((r) => setTimeout(r, 150));
+  const box = await evalJS(`(() => {
+    const r = document.querySelector("iframe[title='Isolated project preview']").getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + 120) };
+  })()`);
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.x, y: box.y });
+  await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: box.x, y: box.y, button: "left", buttons: 1, clickCount: 1 });
+  await new Promise((r) => setTimeout(r, 50));
+  await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x, y: box.y, button: "left", buttons: 0, clickCount: 1 });
+  try {
+    await waitFor(`document.body?.innerText?.includes("dom_pick")`, 5000);
+  } catch (e) {
+    const dbg = await evalJS(`JSON.stringify({ box: ${JSON.stringify(box)}, hasBtn: !!document.querySelector("button")?.innerText, body: document.body?.innerText?.slice(0, 500) })`);
+    throw new Error(`${e.message}\nDEBUG: ${dbg}\nCONSOLE: ${JSON.stringify(consoleErrors)}`);
+  }
+
   await evalJS(`(() => {
     const inp = document.querySelector("input[aria-label='Annotation comment']");
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-    setter.call(inp, "Browser Agentation check");
+    setter.call(inp, "Browser DOM pick check");
     inp.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Add Annotation")).click()`);
-  await waitFor(`document.body?.innerText?.includes("Browser Agentation check")`);
+  await waitFor(`document.body?.innerText?.includes("Browser DOM pick check")`);
+
+  // MCP agent reads annotation, commits r2 edit, restarts preview, and resolves with evidence
+  const m5Url = await evalJS(`window.location.href`);
+  const m5ProjectId = m5Url.split("/projects/")[1].split("/")[0];
+  const annListRes = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${mcpToken}` },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "source_annotations_list", arguments: { projectId: m5ProjectId, status: "open" } } }),
+  });
+  const annListText = await annListRes.text();
+  const annMatch = annListText.match(/ann-[a-f0-9-]+/);
+  if (!annMatch) {
+    throw new Error(`Expected open annotation from MCP list, got: ${annListText}`);
+  }
+  await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${mcpToken}` },
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: 11, method: "tools/call",
+      params: { name: "source_apply_changeset", arguments: { projectId: m5ProjectId, expectedRevision: 1, message: "Fix annotation", ops: [{ op: "upsert", path: "NOTES.md", content: "Fixed at r2\n" }] } },
+    }),
+  });
+  await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${mcpToken}` },
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: 12, method: "tools/call",
+      params: { name: "source_annotation_update", arguments: { projectId: m5ProjectId, annotationId: annMatch[0], status: "resolved", resolvedRevision: 2, resolutionNote: "Verified at r2" } },
+    }),
+  });
+
+  // Restart preview at r2 so OpenAPI contract verify passes on current non-stale snapshot
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Stop Preview")).click()`);
+  await waitFor(`document.body?.innerText?.includes("Start Preview")`, 10000);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Start Preview")).click()`);
+  await waitFor(`document.body?.innerText?.includes("running · r2")`, 15000);
+
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "API").click()`);
   await waitFor(`document.body?.innerText?.includes("OpenAPI 3.1.0") && document.body?.innerText?.includes("Verify OpenAPI Contract")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Verify OpenAPI Contract")).click()`);

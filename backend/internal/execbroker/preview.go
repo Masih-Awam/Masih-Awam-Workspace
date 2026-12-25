@@ -328,9 +328,19 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 		gid = lease.Grant.ID
 	}
 
-	// Only stop an existing preview AFTER authorization and admission succeed.
+	// Authorize replacement of any existing running preview BEFORE stopping it.
 	m.mu.Lock()
 	prev := m.entries[projectID]
+	if prev != nil {
+		prev.mu.Lock()
+		prevClosed := prev.closed
+		prev.mu.Unlock()
+		if !prevClosed && !isOwner && (prev.actorID != actorID || prev.credentialID != credID) {
+			m.mu.Unlock()
+			failClean()
+			return PreviewStatus{}, fmt.Errorf("%w: cross-credential preview replacement denied", ErrPolicyDenied)
+		}
+	}
 	delete(m.entries, projectID)
 	m.mu.Unlock()
 	if prev != nil {

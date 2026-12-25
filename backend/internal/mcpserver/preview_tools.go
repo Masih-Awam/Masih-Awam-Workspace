@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -142,6 +144,15 @@ func registerPreviewTools(s *mcp.Server, deps Dependencies) {
 		}
 		if deps.Annotations == nil {
 			return nil, execbroker.PreviewAnnotation{}, errors.New("annotation store is not configured")
+		}
+		if strings.EqualFold(strings.TrimSpace(in.Status), "resolved") && deps.SourceFiles != nil {
+			tree, tErr := deps.SourceFiles.Tree(ctx, p.ID)
+			if tErr != nil {
+				return nil, execbroker.PreviewAnnotation{}, tErr
+			}
+			if in.ResolvedRevision > tree.Revision {
+				return nil, execbroker.PreviewAnnotation{}, fmt.Errorf("resolvedRevision (%d) exceeds latest committed revision (%d)", in.ResolvedRevision, tree.Revision)
+			}
 		}
 		actorID, _, _ := scopeIdentity(ctx)
 		item, err := deps.Annotations.Update(ctx, p.ID, in.AnnotationID, actorID, execbroker.UpdateAnnotationRequest{
