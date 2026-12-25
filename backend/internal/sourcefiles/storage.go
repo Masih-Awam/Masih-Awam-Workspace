@@ -211,12 +211,7 @@ func resolveCommittedMarker(srcRoot string) (revisionMarker, bool, error) {
 
 	if m, err := readRevisionMarker(srcRoot); err == nil {
 		if cm, ok := verifyPreparedOrCommitted(srcRoot, m.Revision, m.TreeDigest); ok {
-			return revisionMarker{
-				ProjectID:   cm.ProjectID,
-				Revision:    cm.Revision,
-				TreeDigest:  cm.TreeDigest,
-				CommittedAt: cm.CommittedAt,
-			}, true, nil
+			return revisionMarker(cm), true, nil
 		}
 	}
 
@@ -241,12 +236,7 @@ func resolveCommittedMarker(srcRoot string) (revisionMarker, bool, error) {
 		var foundCommitted bool
 		for _, v := range revs {
 			if cm, ok := verifyProvablyCommitted(srcRoot, v); ok {
-				highestCommitted = revisionMarker{
-					ProjectID:   cm.ProjectID,
-					Revision:    cm.Revision,
-					TreeDigest:  cm.TreeDigest,
-					CommittedAt: cm.CommittedAt,
-				}
+				highestCommitted = revisionMarker(cm)
 				foundCommitted = true
 				break
 			}
@@ -376,32 +366,5 @@ func cleanupTempRevs(revsDir string) {
 		if strings.HasPrefix(entry.Name(), ".tmp-") {
 			_ = os.RemoveAll(filepath.Join(revsDir, entry.Name()))
 		}
-	}
-}
-
-func pruneOldRevisions(revsDir string, keep int) {
-	if keep <= 0 {
-		return
-	}
-	entries, err := os.ReadDir(revsDir)
-	if err != nil {
-		return
-	}
-	var revs []int64
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		if v, ok := parseRevDirName(entry.Name()); ok {
-			revs = append(revs, v)
-		}
-	}
-	if len(revs) <= keep {
-		return
-	}
-	sort.Slice(revs, func(i, j int) bool { return revs[i] < revs[j] })
-	toDelete := len(revs) - keep
-	for i := 0; i < toDelete; i++ {
-		_ = os.RemoveAll(filepath.Join(revsDir, revDirName(revs[i])))
 	}
 }

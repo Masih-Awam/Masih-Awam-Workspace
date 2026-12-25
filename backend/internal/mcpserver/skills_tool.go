@@ -197,7 +197,7 @@ func routeSkillNames(task string, topics []string) []string {
 func tokenizeKeywords(text string) map[string]bool {
 	words := make(map[string]bool)
 	for _, w := range strings.FieldsFunc(text, func(r rune) bool {
-		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
 	}) {
 		words[w] = true
 	}

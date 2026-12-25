@@ -618,7 +618,7 @@ func (m *PreviewManager) proxyDirect(ctx context.Context, sockPath, method, relP
 	if err != nil {
 		return PreviewProxyResponse{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return PreviewProxyResponse{}, ErrPreviewRedirectBlocked
 	}
