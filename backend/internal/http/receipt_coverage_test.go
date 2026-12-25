@@ -111,7 +111,17 @@ func TestBuildCoverageVerifyStep(t *testing.T) {
 			Assertions: 4,
 		},
 	}
-	stepHigh, pctHigh, warnHigh := buildCoverageVerifyStep(proj, passRes)
+	projWithCases := proj
+	projWithCases.TestSuites[0].Cases = []ir.IRTestCase{{ID: "c1", Name: "Home"}}
+	projWithCases.TestSuites[1].Cases = []ir.IRTestCase{{ID: "c2", Name: "Save"}}
+	passWithCases := passRes
+	passWithCases.Coverage = &toolchain.FlowCoverageRun{
+		Nodes:          passRes.Coverage.Nodes,
+		Edges:          passRes.Coverage.Edges,
+		Assertions:     4,
+		CaseAssertions: map[string]int{"c1": 2, "c2": 2},
+	}
+	stepHigh, pctHigh, warnHigh := buildCoverageVerifyStep(projWithCases, passWithCases)
 	if !stepHigh.OK || stepHigh.Warning || pctHigh != 100 || warnHigh != "" {
 		t.Fatalf("expected clean step at 100%% coverage, got step=%+v pct=%.1f warn=%q", stepHigh, pctHigh, warnHigh)
 	}
@@ -131,9 +141,6 @@ func TestBuildCoverageVerifyStep(t *testing.T) {
 	}
 
 	// 100% targets/nodes/branches but 0 meaningful assertions (tautology succeeded=true only) -> Warning: true!
-	projWithCases := proj
-	projWithCases.TestSuites[0].Cases = []ir.IRTestCase{{ID: "c1", Name: "Home"}}
-	projWithCases.TestSuites[1].Cases = []ir.IRTestCase{{ID: "c2", Name: "Save"}}
 	tautologyRes := toolchain.VerifyResult{
 		Cases: passRes.Cases,
 		Coverage: &toolchain.FlowCoverageRun{

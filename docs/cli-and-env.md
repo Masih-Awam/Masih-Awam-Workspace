@@ -64,7 +64,7 @@ npm run build
 | macOS | `seatbelt` | Yes / No / Yes / Yes | Apple `/usr/bin/sandbox-exec` profile (deny network for builds/tests, restrict filesystem writes to project workspace), `setrlimit`, `Setpgid` |
 | Windows / `basic` | `basic` (`degradedMode: true`) | No / No / No / Basic | CLI commands and local server; OS-level sandboxing and native sandbox Node.js provisioning require Linux or macOS |
 
-Set `WORKLOAD_REQUIRE_OS_SANDBOX=true` to fail closed unless `bwrap`, Landlock, or `sandbox-exec` is active (and fail closed on `IsolateNet` workloads if the active driver lacks `networkIsolation`). Set `WORKLOAD_ALLOW_UNSAFE_BASIC=true` only for explicit local development opt-in.
+Set `WORKLOAD_REQUIRE_OS_SANDBOX` (defaults to `true`) to fail closed unless `bwrap`, Landlock, or `sandbox-exec` is active (and fail closed on `IsolateNet` workloads when `WORKLOAD_REQUIRE_OS_SANDBOX=true` if the active driver lacks `networkIsolation`). Set `WORKLOAD_ALLOW_UNSAFE_BASIC=true` only for explicit local development opt-in.
 
 ## XDG Directories & Environment Variables
 

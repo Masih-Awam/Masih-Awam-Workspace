@@ -89,27 +89,30 @@ func (f *fakeSandbox) InstallToolchain(_ context.Context, stack string, profiles
 func (f *fakeSandbox) VerifyToolchain(_ context.Context, _ string, files []toolchain.File, routes []string) (toolchain.VerifyResult, error) {
 	var browser *toolchain.BrowserCheck
 	steps := []toolchain.VerifyStep{
-		{Name: "Biome Format & Lint", OK: true},
-		{Name: "TypeScript Typecheck", OK: true},
-		{Name: "Vitest Unit Tests", OK: true},
-		{Name: "Production Build", OK: true},
+		{ID: "lint", Name: "Biome Format & Lint", OK: true},
+		{ID: "typecheck", Name: "TypeScript Typecheck", OK: true},
+		{ID: "tests", Name: "Vitest Unit Tests", OK: true},
+		{ID: "build", Name: "Production Build", OK: true},
+		{ID: "audit", Name: "Dependency Security Audit", OK: true},
 	}
 	if len(routes) > 0 {
 		browser = &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: routes}
-		steps = append(steps, toolchain.VerifyStep{Name: "Playwright Browser Check", OK: true})
+		steps = append(steps, toolchain.VerifyStep{ID: "browser", Name: "Playwright Browser Check", OK: true})
 	}
 	return toolchain.VerifyResult{
 		OK:      true,
 		Files:   files,
 		Steps:   steps,
 		Browser: browser,
+		Audit:   &toolchain.DependencyAuditReport{OK: true},
 		Cases: []toolchain.TestCaseOutcome{
 			{SuiteID: "su-home", CaseID: "c-1", Status: "passed"},
 			{SuiteID: "su-act", CaseID: "c-2", Status: "passed"},
 		},
 		Coverage: &toolchain.FlowCoverageRun{
-			Nodes:      map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}},
-			Assertions: 2,
+			Nodes:          map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}},
+			Assertions:     2,
+			CaseAssertions: map[string]int{"c-1": 1, "c-2": 1},
 		},
 	}, f.err
 }

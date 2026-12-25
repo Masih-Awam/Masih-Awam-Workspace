@@ -117,6 +117,10 @@ jobs:
       - name: Audit web dependencies
         working-directory: web
         run: npm ci --workspaces=false --ignore-scripts && npm audit --workspaces=false
+      - name: Build embedded Studio SPA for Go tests
+        working-directory: apps
+        run: npm run build
+      - run: node scripts/sync-webui.mjs
       - name: Run govulncheck
         working-directory: backend
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

@@ -60,9 +60,6 @@ func MeasuredExactCoverage(proj ir.IRProject, res toolchain.VerifyResult) (*Exac
 			key += ":" + suite.OperationID
 		}
 		passingTargets[key] = true
-		if suite.OperationID != "" {
-			passingTargets[suite.Layer+":"+suite.TargetID] = true
-		}
 	}
 
 	ev := &ExactCoverageEvidence{}
@@ -128,7 +125,7 @@ func MeasuredExactCoverage(proj ir.IRProject, res toolchain.VerifyResult) (*Exac
 			}
 			for _, op := range h.Ops {
 				ev.TargetsTotal++
-				if passingTargets["handlers:"+h.ID+":"+op.ID] || passingTargets["handlers:"+h.ID] {
+				if passingTargets["handlers:"+h.ID+":"+op.ID] {
 					ev.TargetsCovered++
 				}
 			}
@@ -208,12 +205,24 @@ func EvaluateCoverage(proj ir.IRProject, res toolchain.VerifyResult) (*ExactCove
 	for _, suite := range proj.TestSuites {
 		totalCases += len(suite.Cases)
 	}
-	weakAssertions := totalCases > 0 && assertions < totalCases
-	if !weakAssertions && res.Coverage != nil && len(res.Coverage.CaseAssertions) > 0 {
-		for _, c := range res.Cases {
-			if c.CaseID != "" && res.Coverage.CaseAssertions[c.CaseID] < 1 {
-				weakAssertions = true
-				break
+	weakAssertions := false
+	if totalCases > 0 {
+		if res.Coverage == nil || len(res.Coverage.CaseAssertions) == 0 {
+			weakAssertions = true
+		} else {
+			for _, suite := range proj.TestSuites {
+				for _, dc := range suite.Cases {
+					if dc.ID == "" {
+						continue
+					}
+					if res.Coverage.CaseAssertions[dc.ID] < 1 {
+						weakAssertions = true
+						break
+					}
+				}
+				if weakAssertions {
+					break
+				}
 			}
 		}
 	}

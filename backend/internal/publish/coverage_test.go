@@ -78,6 +78,29 @@ func TestEvaluateCoverageBackendAndFullstackTargets(t *testing.T) {
 		t.Fatalf("expected 100%% pass, got ev=%+v pct=%.1f warn=%q step=%+v check=%+v", ev, pct, warn, step, check)
 	}
 
+	// Aggregate-only Assertions without CaseAssertions must be rejected.
+	aggOnly := full
+	aggOnly.Coverage = &toolchain.FlowCoverageRun{
+		Nodes:      full.Coverage.Nodes,
+		Edges:      full.Coverage.Edges,
+		Assertions: 3,
+	}
+	_, _, _, stepAgg, checkAgg := EvaluateCoverage(backendProj, aggOnly)
+	if stepAgg.OK || checkAgg.Status != CheckFailed {
+		t.Fatalf("expected aggregate-only assertions without CaseAssertions to fail, got step=%+v check=%+v", stepAgg, checkAgg)
+	}
+
+	// Sibling operation must NOT be credited when only op-create has a passing suite.
+	untestedSiblingProj := backendProj
+	untestedSiblingProj.TestSuites = []ir.IRTestSuite{
+		{ID: "s-op1", Layer: "handlers", TargetID: "h-orders", OperationID: "op-create", Cases: []ir.IRTestCase{{ID: "c1"}}},
+		{ID: "s-sa", Layer: "logic", TargetID: "sa-create", Cases: []ir.IRTestCase{{ID: "c3"}}},
+	}
+	evSib, pctSib, _, stepSib, checkSib := EvaluateCoverage(untestedSiblingProj, full)
+	if evSib.TargetsCovered != 2 || evSib.TargetsTotal != 3 || pctSib >= 90 || stepSib.OK || checkSib.Status != CheckFailed {
+		t.Fatalf("sibling operation was falsely credited: ev=%+v pct=%.1f step=%+v", evSib, pctSib, stepSib)
+	}
+
 	// Weak per-case assertion (c2 has 0 assertions despite total >= 3) -> fail.
 	weakPerCase := full
 	weakPerCase.Coverage = &toolchain.FlowCoverageRun{
@@ -108,7 +131,7 @@ func TestEvaluateCoverageThresholdBoundary90Percent(t *testing.T) {
 	proj := ir.IRProject{Kind: "frontend", Screens: screens, TestSuites: suites}
 	res := toolchain.VerifyResult{
 		Cases:    cases,
-		Coverage: &toolchain.FlowCoverageRun{Assertions: 9},
+		Coverage: &toolchain.FlowCoverageRun{Assertions: 9, CaseAssertions: map[string]int{"c-a": 1, "c-b": 1, "c-c": 1, "c-d": 1, "c-e": 1, "c-f": 1, "c-g": 1, "c-h": 1, "c-i": 1}},
 	}
 	_, pct, _, step, check := EvaluateCoverage(proj, res)
 	if pct != 90.0 || step.OK || check.Status != CheckFailed {

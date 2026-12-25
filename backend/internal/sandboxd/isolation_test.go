@@ -325,3 +325,32 @@ func TestRunToolStepRespectsStrictOSSandbox(t *testing.T) {
 		t.Fatalf("expected WORKLOAD_REQUIRE_OS_SANDBOX error in output, got %q", step.Output)
 	}
 }
+
+func TestBwrapCanaryEnforcesFilesystemIsolation(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("bwrap canary test only runs on linux")
+	}
+	caps := detectOSCapabilities(DriverBwrap)
+	if caps.ActiveDriver != DriverBwrap {
+		t.Skip("bwrap not available in this test environment")
+	}
+	workDir := t.TempDir()
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "canary-escape.txt")
+	cmd := exec.Command("sh", "-c", fmt.Sprintf("touch %q", outsideFile))
+	cleanup, err := prepareIsolatedWorkloadWithOptions("canary", workDir, cmd, SandboxOptions{
+		Driver:     DriverBwrap,
+		IsolateNet: true,
+		Limits:     DefaultBuildLimits(),
+	})
+	if err != nil {
+		t.Fatalf("prepareIsolatedWorkloadWithOptions(bwrap): %v", err)
+	}
+	defer cleanup()
+	if err := cmd.Run(); err == nil {
+		t.Fatalf("expected bwrap to block write to %s outside workDir", outsideFile)
+	}
+	if _, statErr := os.Stat(outsideFile); !os.IsNotExist(statErr) {
+		t.Fatalf("canary file %s should not exist outside sandbox", outsideFile)
+	}
+}

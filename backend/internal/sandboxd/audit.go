@@ -307,6 +307,7 @@ func buildAuditVerifyStep(report toolchain.DependencyAuditReport) toolchain.Veri
 			out += " Note: " + report.Error
 		}
 		return toolchain.VerifyStep{
+			ID:     "audit",
 			Name:   "Dependency Security Audit",
 			OK:     true,
 			Output: out,
@@ -328,6 +329,7 @@ func buildAuditVerifyStep(report toolchain.DependencyAuditReport) toolchain.Veri
 		lines = append(lines, fmt.Sprintf("- %s [%s]%s%s", v.Package, v.Severity, via, fix))
 	}
 	return toolchain.VerifyStep{
+		ID:     "audit",
 		Name:   "Dependency Security Audit",
 		OK:     false,
 		Output: strings.Join(lines, "\n"),

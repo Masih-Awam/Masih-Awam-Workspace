@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
 func TestFileProjectStoreCrashRecoveryAndLegacyMigration(t *testing.T) {
@@ -77,5 +79,34 @@ func TestFileProjectStoreCrashRecoveryAndLegacyMigration(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(legacyDir, revisionsDirName, "v2", modelFileName)); err != nil {
 		t.Fatalf("expected legacy project to upgrade to .revisions/v2: %v", err)
+	}
+
+	// Watcher does not emit SSE events for staged .tmp-v* dirs; only committed .revision.json triggers update
+	bus := studio.NewEventBus()
+	ch, cancelSub := bus.Subscribe("p-crash")
+	defer cancelSub()
+	w := NewProjectWatcher(dir, bus, 10*time.Millisecond)
+	w.PollOnce() // initializes lastSeen=2 (may emit catch-up event for v2)
+	select {
+	case <-ch:
+	default:
+	}
+	if err := os.MkdirAll(filepath.Join(projDir, revisionsDirName, ".tmp-v3"), 0o750); err != nil {
+		t.Fatalf("mkdir .tmp-v3: %v", err)
+	}
+	w.PollOnce()
+	select {
+	case ev := <-ch:
+		t.Fatalf("unexpected watcher event for staged .tmp-v3: %+v", ev)
+	default:
+	}
+
+	// Corrupt v2 revision falls back to coherent v1 rather than torn top-level files
+	if err := os.WriteFile(filepath.Join(projDir, revisionsDirName, "v2", modelFileName), []byte(":::\n\t["), 0o600); err != nil {
+		t.Fatalf("corrupt v2 model: %v", err)
+	}
+	recovered, err := st.ProjectByID(ctx, "p-crash")
+	if err != nil || recovered.Name != "CrashApp" {
+		t.Fatalf("expected recovery to coherent v1, got proj=%+v err=%v", recovered, err)
 	}
 }

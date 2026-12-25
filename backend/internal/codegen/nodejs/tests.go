@@ -86,6 +86,12 @@ func emitVitestTests(proj ir.IRProject) []toolchain.File {
 	}
 
 	// 4. Studio TestSuites mapped 1:1 by target element sub-layer + folder
+	if len(proj.TestSuites) > 0 {
+		files = append(files, toolchain.File{
+			Path:    "tests/coverage-probe.ts",
+			Content: emitNodeCoverageProbeTS(),
+		})
+	}
 	for _, suite := range proj.TestSuites {
 		baseDir, folderID := resolveSuiteTestLocation(suite, repoActionsByID, serverActionsByID, workflowsByID, handlersByID)
 		testPath := ir.JoinFilePath(baseDir, proj.FolderPath(folderID), ir.ToKebab(suite.Name)+".test.ts")
@@ -526,4 +532,43 @@ describe("Workflow :: %s", () => {
   });
 });
 `, engineImport, startFn, wfImport, wf.Name, wf.Name, startFn, wf.Name, startFn, wf.Name, startFn)
+}
+
+func emitNodeCoverageProbeTS() string {
+	return ir.GeneratedHeader + `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+
+const COVERAGE_FILE = ".mawam-coverage.json";
+const localCaseAssertions = new Map<string, number>();
+
+export function recordCaseAssertion(caseId: string): void {
+  if (!caseId) return;
+  localCaseAssertions.set(caseId, (localCaseAssertions.get(caseId) ?? 0) + 1);
+  flushCoverageReport();
+}
+
+export function flushCoverageReport(): void {
+  let existing: { nodes?: Record<string, string[]>; edges?: Record<string, string[]>; assertions?: number; caseAssertions?: Record<string, number> } = {};
+  if (existsSync(COVERAGE_FILE)) {
+    try {
+      existing = JSON.parse(readFileSync(COVERAGE_FILE, "utf8")) as typeof existing;
+    } catch {
+      existing = {};
+    }
+  }
+  const mergedCases: Record<string, number> = { ...(existing.caseAssertions ?? {}) };
+  for (const [id, count] of localCaseAssertions) {
+    mergedCases[id] = (mergedCases[id] ?? 0) + count;
+  }
+  const totalAssertions = Object.values(mergedCases).reduce((sum, n) => sum + n, 0);
+  writeFileSync(
+    COVERAGE_FILE,
+    JSON.stringify({
+      nodes: existing.nodes ?? {},
+      edges: existing.edges ?? {},
+      assertions: totalAssertions,
+      caseAssertions: mergedCases,
+    }),
+  );
+}
+`
 }

@@ -182,7 +182,8 @@ func (s *server) getLatestCodegen(c *fiber.Ctx) error {
 	if !domain.ValidProjectID(projectID) {
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
 	}
-	art, _, err := s.publishService().Store().LoadLatest(c.UserContext(), projectID)
+	svc := s.publishService()
+	art, _, err := svc.Store().LoadLatest(c.UserContext(), projectID, svc.RevalidateFunc(projectID))
 	if err != nil {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Codegen artifact not found.")
 	}
@@ -272,7 +273,8 @@ func (s *server) runGeneratedTests(c *fiber.Ctx) error {
 	}
 
 	testStack := "nodejs"
-	if meta, _, mErr := store.LoadLatest(c.UserContext(), projectID); mErr == nil && (meta.Stack == "react" || meta.Stack == "nextjs") {
+	svc := s.publishService()
+	if meta, _, mErr := store.LoadLatest(c.UserContext(), projectID, svc.RevalidateFunc(projectID)); mErr == nil && (meta.Stack == "react" || meta.Stack == "nextjs") {
 		testStack = meta.Stack
 	}
 

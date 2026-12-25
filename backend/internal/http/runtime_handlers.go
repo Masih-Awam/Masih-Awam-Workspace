@@ -70,12 +70,19 @@ func (s *server) startRuntime(c *fiber.Ctx) error {
 		return err
 	}
 
-	store := s.publishService().Store()
+	svc := s.publishService()
+	store := svc.Store()
 	if store.BaseDir(projectID) == "" {
 		msg := "Publish the backend first with 1-Click Publish."
 		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "no_published_artifact", msg, map[string]any{"message": msg})
 	}
-	art, _, err := store.LoadLatest(c.UserContext(), projectID)
+	var startReq struct {
+		AllowHistorical bool `json:"allowHistorical"`
+	}
+	if len(c.Body()) > 0 {
+		_ = json.Unmarshal(c.Body(), &startReq)
+	}
+	art, _, err := store.LoadLatest(c.UserContext(), projectID, svc.RevalidateFunc(projectID))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			msg := "Publish the backend first with 1-Click Publish."
@@ -90,6 +97,10 @@ func (s *server) startRuntime(c *fiber.Ctx) error {
 	if !art.Verified {
 		msg := "Latest artifact is not verified. Fix verification failures and run 1-Click Publish before starting runtime."
 		return writeProblemWithExtensions(c, fiber.StatusConflict, "artifact_not_verified", msg, map[string]any{"message": msg, "verificationStatus": art.VerificationStatus})
+	}
+	if art.Stale && !startReq.AllowHistorical {
+		msg := "Published artifact is stale relative to the current model or dependencies. Re-run 1-Click Publish or pass allowHistorical=true to run the previous verified generation."
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "artifact_stale", msg, map[string]any{"message": msg, "verificationStatus": "stale"})
 	}
 
 	allEnv, publicEnv := extractRuntimeEnvs(proj.Data)

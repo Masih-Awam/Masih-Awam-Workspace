@@ -77,7 +77,7 @@ func (s *Store) CurrentSourcePaths(projectID string) (manifestPath, sourceDir st
 }
 
 // PersistAndPromote stages the build artifact and promotes it atomically only if verified
-// and the current project model digest still matches the build's snapshot.
+// and the current full project+dependency snapshot digest still matches the build's snapshot.
 func (s *Store) PersistAndPromote(
 	ctx context.Context,
 	projectID string,
@@ -85,6 +85,7 @@ func (s *Store) PersistAndPromote(
 	art Artifact,
 	files []toolchain.File,
 	zipBytes []byte,
+	revalidate func(context.Context) (string, error),
 ) (Artifact, error) {
 	base := s.BaseDir(projectID)
 	if base == "" {
@@ -148,9 +149,18 @@ func (s *Store) PersistAndPromote(
 		return art, err
 	}
 
-	// Optimistic compare-and-promote: verify current model still matches snapshot.
+	// Optimistic compare-and-promote: verify current model & dependencies still match snapshot.
 	stale := false
-	if s.projects != nil && snap.ModelDigest != "" {
+	if revalidate != nil && snap.SnapshotDigest != "" {
+		curDigest, rErr := revalidate(ctx)
+		if rErr != nil {
+			_ = os.RemoveAll(tmpDir)
+			return art, rErr
+		}
+		if curDigest != "" && curDigest != snap.SnapshotDigest {
+			stale = true
+		}
+	} else if s.projects != nil && snap.ModelDigest != "" {
 		curProj, pErr := s.projects.ProjectByID(ctx, projectID)
 		if pErr != nil {
 			_ = os.RemoveAll(tmpDir)
@@ -182,7 +192,9 @@ func (s *Store) PersistAndPromote(
 			_ = os.RemoveAll(tmpDir)
 			return art, err
 		}
-		_ = syncDir(gensDir)
+		if err := syncDir(gensDir); err != nil {
+			return art, err
+		}
 		return art, nil
 	}
 
@@ -202,7 +214,9 @@ func (s *Store) PersistAndPromote(
 		_ = os.RemoveAll(tmpDir)
 		return art, err
 	}
-	_ = syncDir(gensDir)
+	if err := syncDir(gensDir); err != nil {
+		return art, err
+	}
 
 	ptr := CurrentPointer{
 		GenerationID:   genID,
@@ -215,30 +229,37 @@ func (s *Store) PersistAndPromote(
 	if err != nil {
 		return art, err
 	}
+	// Keep top-level compatibility files in sync atomically before advancing current.json.
+	if err := writeFileAtomic(filepath.Join(base, "artifact.json"), rawMeta, 0o600); err != nil {
+		return art, err
+	}
+	if err := writeFileAtomic(filepath.Join(base, "source.zip"), zipBytes, 0o600); err != nil {
+		return art, err
+	}
+	if _, err := codegen.SyncDirectory(filepath.Join(base, "source"), filepath.Join(base, "manifest.json"), files); err != nil {
+		return art, err
+	}
 	if err := writeFileAtomic(filepath.Join(base, "current.json"), rawPtr, 0o600); err != nil {
 		return art, err
 	}
-
-	// Keep top-level compatibility files in sync atomically.
-	_ = writeFileAtomic(filepath.Join(base, "artifact.json"), rawMeta, 0o600)
-	_ = writeFileAtomic(filepath.Join(base, "source.zip"), zipBytes, 0o600)
-	_, _ = codegen.SyncDirectory(filepath.Join(base, "source"), filepath.Join(base, "manifest.json"), files)
 
 	return art, nil
 }
 
 // LoadLatest returns the latest promoted verified artifact (or legacy artifact, without upgrading unverified ones).
-func (s *Store) LoadLatest(ctx context.Context, projectID string) (Artifact, []byte, error) {
+func (s *Store) LoadLatest(ctx context.Context, projectID string, revalidate func(context.Context) (string, error)) (Artifact, []byte, error) {
 	base := s.BaseDir(projectID)
 	if base == "" {
 		return Artifact{}, nil, os.ErrNotExist
 	}
 	var raw []byte
+	fromPointer := false
 	if ptr, err := s.readPointer(base); err == nil && ptr.GenerationID != "" {
 		raw, err = os.ReadFile(filepath.Join(base, "generations", ptr.GenerationID, "artifact.json"))
 		if err != nil {
 			return Artifact{}, nil, err
 		}
+		fromPointer = true
 	} else {
 		raw, err = os.ReadFile(filepath.Join(base, "artifact.json"))
 		if err != nil {
@@ -249,7 +270,17 @@ func (s *Store) LoadLatest(ctx context.Context, projectID string) (Artifact, []b
 	if err := json.Unmarshal(raw, &art); err != nil {
 		return Artifact{}, nil, err
 	}
-	if s.projects != nil && art.Snapshot != nil && art.Snapshot.ModelDigest != "" {
+	if !fromPointer && art.Snapshot == nil {
+		// Never upgrade unvalidated legacy artifacts to verified/publishReady.
+		art.Verified = false
+		art.PublishReady = false
+	}
+	if revalidate != nil && art.Snapshot != nil && art.Snapshot.SnapshotDigest != "" {
+		if curDigest, rErr := revalidate(ctx); rErr == nil && curDigest != "" && curDigest != art.Snapshot.SnapshotDigest {
+			art.Stale = true
+			art.PublishReady = false
+		}
+	} else if s.projects != nil && art.Snapshot != nil && art.Snapshot.ModelDigest != "" {
 		if curProj, pErr := s.projects.ProjectByID(ctx, projectID); pErr == nil && curProj != nil {
 			if sha256Hex([]byte(curProj.Data)) != art.Snapshot.ModelDigest {
 				art.Stale = true
@@ -320,8 +351,7 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	_ = syncDir(dir)
-	return nil
+	return syncDir(dir)
 }
 
 func syncDir(dir string) error {

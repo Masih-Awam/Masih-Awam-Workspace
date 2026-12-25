@@ -85,7 +85,7 @@ func TestCodegenEmitsServerVerifiedReceiptFromActualSandboxVerification(t *testi
 		t.Fatalf("unexpected blocked receipt: %+v", blockedReceipt)
 	}
 
-	// 2. Sandbox passes without Playwright step -> server emits passed receipt with browser_verified=false and req-1="skipped"
+	// 2. Sandbox passes without Playwright step -> server emits passed receipt with browser_verified=false and req-1="unverified" (no per-requirement evidence)
 	fake.err = nil
 	code, res = e.post("/api/v1/projects/p-cg-rcpt/codegen", `{"requirement_ids":["req-1"]}`, nil)
 	if code != 200 {
@@ -96,7 +96,7 @@ func TestCodegenEmitsServerVerifiedReceiptFromActualSandboxVerification(t *testi
 	if err := json.Unmarshal(rawPass, &passReceipt); err != nil {
 		t.Fatalf("unmarshal pass receipt: %v", err)
 	}
-	if passReceipt.Status != "passed" || passReceipt.BrowserVerified || !passReceipt.TestsPassed || passReceipt.RequirementResults["req-1"] != "skipped" {
+	if passReceipt.Status != "passed" || passReceipt.BrowserVerified || !passReceipt.TestsPassed || passReceipt.RequirementResults["req-1"] != "unverified" {
 		t.Fatalf("unexpected passed receipt: %+v", passReceipt)
 	}
 }

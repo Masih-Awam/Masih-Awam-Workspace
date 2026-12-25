@@ -33,12 +33,19 @@ type SandboxCapabilities struct {
 	BlockedReason       string        `json:"blockedReason,omitempty"`
 }
 
+func requireOSSandbox() bool {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_ALLOW_UNSAFE_BASIC")), "true") {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_OS_SANDBOX")), "false") {
+		return false
+	}
+	return true
+}
+
 // StrictReady reports whether a kernel-enforced or namespace OS sandbox is active when required.
 func (c SandboxCapabilities) StrictReady() bool {
-	if !strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_OS_SANDBOX")), "true") {
-		return true
-	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_ALLOW_UNSAFE_BASIC")), "true") {
+	if !requireOSSandbox() {
 		return true
 	}
 	return c.ActiveDriver == DriverBwrap || c.ActiveDriver == DriverLandlock || c.ActiveDriver == DriverSeatbelt
@@ -90,7 +97,7 @@ func prepareIsolatedWorkloadWithOptions(workloadKey, workDir string, cmd *exec.C
 	}
 	caps := detectOSCapabilities(opts.Driver)
 	if !caps.StrictReady() {
-		msg := "WORKLOAD_REQUIRE_OS_SANDBOX=true requires bwrap, Linux Landlock, or macOS sandbox-exec"
+		msg := "OS sandbox required (WORKLOAD_REQUIRE_OS_SANDBOX=true by default; requires bwrap, Linux Landlock, or macOS sandbox-exec)"
 		if caps.BlockedReason != "" {
 			msg += ": " + caps.BlockedReason
 		}

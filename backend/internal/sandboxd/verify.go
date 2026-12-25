@@ -155,6 +155,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 
 	// 1. Format & Lint with Biome (safe fixes + formatting only)
 	biomeStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "Biome Format & Lint", biomeBin, "check", "--write", ".")
+	biomeStep.ID = "lint"
 	steps = append(steps, biomeStep)
 
 	// Read back formatted file contents
@@ -170,11 +171,13 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 
 	// 2. TypeScript Typecheck
 	tscStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "TypeScript Typecheck", tscBin, "--noEmit")
+	tscStep.ID = "typecheck"
 	steps = append(steps, tscStep)
 
 	// 3. Vitest Unit Tests (the JSON report gives per-case outcomes; the generated tests write flow coverage)
 	reportPath := filepath.Join(tmpDir, ".vitest-report.json")
 	vitestStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "Vitest Unit Tests", vitestBin, vitestVerifyArgs(reportPath)...)
+	vitestStep.ID = "tests"
 	steps = append(steps, vitestStep)
 	cases, _ := readVitestCases(reportPath)
 	coverage := readCoverageRun(filepath.Join(tmpDir, coverageReportFile))

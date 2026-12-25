@@ -34,6 +34,7 @@ type ServerReceiptInput struct {
 	BrowserErrors           []string
 	Viewports               []string
 	RequirementIDs          []string
+	RequirementEvidence     map[string]string
 }
 
 func sanitizeReceiptMessages(items []string, maxItems, maxLen int) []string {
@@ -74,12 +75,12 @@ func BuildServerVerifiedReceipt(in ServerReceiptInput) VerificationReceipt {
 		switch {
 		case !in.ToolchainAvailable:
 			reqResults[trimmed] = "blocked"
-		case status == "passed" && in.BrowserVerified:
-			reqResults[trimmed] = "passed"
+		case in.RequirementEvidence != nil && in.RequirementEvidence[trimmed] != "":
+			reqResults[trimmed] = in.RequirementEvidence[trimmed]
 		case status == "failed":
 			reqResults[trimmed] = "failed"
 		default:
-			reqResults[trimmed] = "skipped"
+			reqResults[trimmed] = "unverified"
 		}
 	}
 	covPct := 0.0
@@ -157,10 +158,16 @@ func EvaluateGates(
 	toolchainStatus ArtifactState,
 	toolchainMsg string,
 ) GateEvaluation {
-	matchSteps := func(match func(lower string) bool) []toolchain.VerifyStep {
+	matchSteps := func(id string, fallback func(lower string) bool) []toolchain.VerifyStep {
 		var out []toolchain.VerifyStep
 		for _, st := range verifyRes.Steps {
-			if match(strings.ToLower(st.Name)) {
+			if st.ID != "" {
+				if st.ID == id {
+					out = append(out, st)
+				}
+				continue
+			}
+			if fallback(strings.ToLower(st.Name)) {
 				out = append(out, st)
 			}
 		}
@@ -204,27 +211,35 @@ func EvaluateGates(
 		return CheckResult{ID: id, Name: name, Status: CheckPassed, Required: required}
 	}
 
-	buildSteps := matchSteps(func(l string) bool {
+	buildSteps := matchSteps("build", func(l string) bool {
 		if strings.Contains(l, "build") || strings.Contains(l, "compile") {
 			return true
 		}
 		return prep.IsBackend && (strings.Contains(l, "tsc") || strings.Contains(l, "typecheck"))
 	})
-	lintSteps := matchSteps(func(l string) bool {
+	lintSteps := matchSteps("lint", func(l string) bool {
 		return strings.Contains(l, "lint") || strings.Contains(l, "biome") || strings.Contains(l, "eslint") || strings.Contains(l, "format")
 	})
-	testSteps := matchSteps(func(l string) bool {
+	testSteps := matchSteps("tests", func(l string) bool {
 		return (strings.Contains(l, "test") || strings.Contains(l, "vitest") || strings.Contains(l, "jest")) && !strings.Contains(l, "coverage")
 	})
-	auditSteps := matchSteps(func(l string) bool {
+	auditSteps := matchSteps("audit", func(l string) bool {
 		return strings.Contains(l, "audit") || strings.Contains(l, "vuln") || strings.Contains(l, "security")
 	})
-	browserSteps := matchSteps(func(l string) bool {
+	browserSteps := matchSteps("browser", func(l string) bool {
 		return strings.Contains(l, "browser") || strings.Contains(l, "playwright") || strings.Contains(l, "e2e") || strings.Contains(l, "render")
 	})
 
-	securityCheck := CheckResult{ID: "security", Name: "security", Status: CheckNotApplicable, Required: false, Detail: "Dependency vulnerability audit not reported."}
-	if verifyRes.Audit != nil {
+	securityCheck := CheckResult{
+		ID:       "security",
+		Name:     "security",
+		Status:   CheckUnavailable,
+		Required: true,
+		Detail:   "Dependency vulnerability audit evidence is missing.",
+	}
+	if toolchainStatus == StateToolchainNotInstalled || toolchainStatus == StateUnverified {
+		securityCheck.Detail = toolchainMsg
+	} else if verifyRes.Audit != nil {
 		if len(verifyRes.Audit.Vulnerabilities) > 0 {
 			securityCheck = CheckResult{
 				ID:       "security",
@@ -253,7 +268,10 @@ func EvaluateGates(
 	if verifyRes.Browser != nil {
 		viewports = verifyRes.Browser.Viewports
 		browserErrors = append(browserErrors, verifyRes.Browser.Errors...)
-		browserVerified = verifyRes.Browser.OK && len(verifyRes.Browser.Errors) == 0
+		browserVerified = verifyRes.Browser.OK &&
+			len(verifyRes.Browser.Viewports) > 0 &&
+			len(verifyRes.Browser.Routes) > 0 &&
+			len(verifyRes.Browser.Errors) == 0
 	}
 	for _, st := range browserSteps {
 		if !st.OK {
@@ -264,8 +282,8 @@ func EvaluateGates(
 	browserFail := ""
 	if len(browserErrors) > 0 {
 		browserFail = strings.Join(browserErrors, "; ")
-	} else if verifyRes.Browser != nil && !verifyRes.Browser.OK {
-		browserFail = "Headless browser verification failed."
+	} else if verifyRes.Browser != nil && (!verifyRes.Browser.OK || len(verifyRes.Browser.Viewports) == 0 || len(verifyRes.Browser.Routes) == 0) {
+		browserFail = "Headless browser verification requires non-empty viewports, routes, and passing render."
 	}
 	browserRequired := !prep.IsBackend
 	browserCheck := classifyStep("browser", "browser", browserRequired, browserSteps, browserFail)

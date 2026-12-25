@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +35,17 @@ func (s *Service) Store() *Store {
 	return s.store
 }
 
+// RevalidateFunc returns a callback that captures the current full snapshot digest for a project.
+func (s *Service) RevalidateFunc(projectID string) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		prep, _, _, err := CaptureSnapshot(ctx, s.deps, projectID)
+		if err != nil {
+			return "", err
+		}
+		return prep.Snapshot.SnapshotDigest, nil
+	}
+}
+
 // Publish executes snapshot capture, validation, codegen, sandbox verification,
 // coverage evaluation, gate evaluation, and atomic revision-bound promotion.
 func (s *Service) Publish(ctx context.Context, req Request) (Artifact, error) {
@@ -55,7 +67,8 @@ func (s *Service) Publish(ctx context.Context, req Request) (Artifact, error) {
 		}, nil
 	}
 
-	if req.Bind.ExpectedDigest != "" && req.Bind.ExpectedDigest != prep.Snapshot.ModelDigest {
+	if (req.Bind.ExpectedDigest != "" && req.Bind.ExpectedDigest != prep.Snapshot.ModelDigest && req.Bind.ExpectedDigest != prep.Snapshot.SnapshotDigest) ||
+		(req.Bind.ExpectedRevision != "" && req.Bind.ExpectedRevision != prep.Snapshot.SnapshotDigest && req.Bind.ExpectedRevision != strconv.FormatInt(prep.Snapshot.ProjectVersion, 10)) {
 		return Artifact{
 			OK:                 false,
 			Generated:          false,
@@ -67,7 +80,7 @@ func (s *Service) Publish(ctx context.Context, req Request) (Artifact, error) {
 			Snapshot:           &prep.Snapshot,
 			Stack:              prep.IR.StackID,
 			Framework:          prep.IR.FrameworkID,
-			Message:            "Project model changed before publish started (expected digest mismatch).",
+			Message:            "Project model or dependencies changed before publish started (expected revision/digest mismatch).",
 		}, nil
 	}
 
@@ -161,6 +174,38 @@ func (s *Service) Publish(ctx context.Context, req Request) (Artifact, error) {
 	runID := uuid.NewString()
 	genID := time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + runID[:8]
 
+	reqEvidence := make(map[string]string, len(req.Bind.RequirementIDs))
+	caseStatusByID := make(map[string]string, len(verifyRes.Cases))
+	for _, c := range verifyRes.Cases {
+		if c.CaseID != "" {
+			caseStatusByID[c.CaseID] = c.Status
+		}
+		if c.SuiteID != "" {
+			if prev, ok := caseStatusByID[c.SuiteID]; !ok || prev == "passed" {
+				caseStatusByID[c.SuiteID] = c.Status
+			}
+		}
+	}
+	checkStatusByID := make(map[string]CheckStatus, len(gates.Checks))
+	for _, ch := range gates.Checks {
+		checkStatusByID[ch.ID] = ch.Status
+	}
+	for _, rid := range req.Bind.RequirementIDs {
+		trimmed := strings.TrimSpace(rid)
+		if trimmed == "" {
+			continue
+		}
+		if st, ok := caseStatusByID[trimmed]; ok {
+			if st == "passed" {
+				reqEvidence[trimmed] = "passed"
+			} else {
+				reqEvidence[trimmed] = "failed"
+			}
+		} else if chSt, ok := checkStatusByID[trimmed]; ok {
+			reqEvidence[trimmed] = string(chSt)
+		}
+	}
+
 	receipt := BuildServerVerifiedReceipt(ServerReceiptInput{
 		AccountID:               req.AccountID,
 		ProjectID:               prep.Project.ID,
@@ -187,6 +232,7 @@ func (s *Service) Publish(ctx context.Context, req Request) (Artifact, error) {
 		BrowserErrors:           gates.BrowserErrors,
 		Viewports:               gates.Viewports,
 		RequirementIDs:          req.Bind.RequirementIDs,
+		RequirementEvidence:     reqEvidence,
 	})
 	if verifyRes.Coverage != nil {
 		receipt.MeaningfulAssertions = verifyRes.Coverage.Assertions
@@ -223,7 +269,7 @@ func (s *Service) Publish(ctx context.Context, req Request) (Artifact, error) {
 		VerificationReceipt: &receipt,
 	}
 
-	art, persistErr := s.store.PersistAndPromote(ctx, prep.Project.ID, prep.Snapshot, art, finalFiles, zipBytes)
+	art, persistErr := s.store.PersistAndPromote(ctx, prep.Project.ID, prep.Snapshot, art, finalFiles, zipBytes, s.RevalidateFunc(prep.Project.ID))
 	if persistErr != nil {
 		return art, persistErr
 	}

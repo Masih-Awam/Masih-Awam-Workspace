@@ -91,4 +91,23 @@ func TestSQLiteQueryExecutionAndGuardrails(t *testing.T) {
 	if !paramInj.OK || len(paramInj.Rows) != 0 {
 		t.Fatalf("expected 0 rows for injection payload, got: %+v", paramInj)
 	}
+
+	// 4. ReadOnly enforces engine-native blocks on DML, DDL, and sqlite_schema mutations
+	for _, blocked := range []string{
+		`INSERT INTO "Items" ("Name") VALUES ('Evil')`,
+		`CREATE TABLE "Evil" ("Id" INTEGER)`,
+		`DROP TABLE "Items"`,
+		`UPDATE "Items" SET "Name" = 'Hacked'`,
+		`DELETE FROM "Items"`,
+	} {
+		res := c.Data(ctx, projectdb.DataRequest{
+			Action:     projectdb.ActionQuery,
+			Connection: conn,
+			SQL:        blocked,
+			ReadOnly:   true,
+		})
+		if res.OK {
+			t.Fatalf("expected ReadOnly to block %q, got OK: %+v", blocked, res)
+		}
+	}
 }

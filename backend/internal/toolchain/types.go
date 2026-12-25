@@ -141,6 +141,7 @@ type VerifyRequest struct {
 
 // VerifyStep records the outcome of one pipeline stage (format/lint, typecheck, unit tests).
 type VerifyStep struct {
+	ID         string `json:"id,omitempty"`
 	Name       string `json:"name"`
 	OK         bool   `json:"ok"`
 	Warning    bool   `json:"warning,omitempty"`

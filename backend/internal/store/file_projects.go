@@ -403,12 +403,16 @@ func (s *FileProjectStore) readProjectUnlocked(id string) (*domain.Project, erro
 		revDir := filepath.Join(projDir, revisionsDirName, marker.RevisionDir)
 		modelBytes, mErr := os.ReadFile(filepath.Join(revDir, modelFileName))
 		layoutBytes, lErr := os.ReadFile(filepath.Join(revDir, layoutFileName))
-		if mErr == nil && (lErr == nil || errors.Is(lErr, os.ErrNotExist)) {
-			if (marker.ModelDigest == "" || sha256HexBytes(modelBytes) == marker.ModelDigest) &&
-				(marker.LayoutDigest == "" || len(layoutBytes) == 0 || sha256HexBytes(layoutBytes) == marker.LayoutDigest) {
-				return mergeProjectDocument(modelBytes, layoutBytes)
-			}
+		if mErr == nil && lErr == nil &&
+			(marker.ModelDigest == "" || sha256HexBytes(modelBytes) == marker.ModelDigest) &&
+			(marker.LayoutDigest == "" || sha256HexBytes(layoutBytes) == marker.LayoutDigest) {
+			return mergeProjectDocument(modelBytes, layoutBytes)
 		}
+		// Active revision pointer was damaged: scan .revisions/v* descending for the latest valid coherent revision.
+		if recovered, rErr := recoverLatestCoherentRevision(projDir); rErr == nil {
+			return recovered, nil
+		}
+		return nil, domain.ErrInvalidProject
 	}
 	modelBytes, err := os.ReadFile(filepath.Join(projDir, modelFileName))
 	if err != nil {

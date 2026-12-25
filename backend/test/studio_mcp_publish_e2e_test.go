@@ -142,22 +142,25 @@ func TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E(t *testing.T) {
 		OK:      true,
 		Message: "All checks passed.",
 		Steps: []toolchain.VerifyStep{
-			{Name: "Biome Format & Lint", OK: true},
-			{Name: "TypeScript Typecheck", OK: true},
-			{Name: "Vitest Unit Tests", OK: true},
-			{Name: "Vite Production Build", OK: true},
-			{Name: "Playwright Browser Check", OK: true},
+			{ID: "lint", Name: "Biome Format & Lint", OK: true},
+			{ID: "typecheck", Name: "TypeScript Typecheck", OK: true},
+			{ID: "tests", Name: "Vitest Unit Tests", OK: true},
+			{ID: "build", Name: "Vite Production Build", OK: true},
+			{ID: "audit", Name: "Dependency Security Audit", OK: true},
+			{ID: "browser", Name: "Playwright Browser Check", OK: true},
 		},
 		Cases: []toolchain.TestCaseOutcome{
 			{SuiteID: "suite-publish-screen", CaseID: "case-screen", Status: "passed"},
 			{SuiteID: "suite-publish-flow", CaseID: "case-flow", Status: "passed"},
 		},
 		Coverage: &toolchain.FlowCoverageRun{
-			Nodes:      map[string][]string{"act-publish-init": {"n-start", "n-ready", "n-end"}},
-			Edges:      map[string][]string{},
-			Assertions: 2,
+			Nodes:          map[string][]string{"act-publish-init": {"n-start", "n-ready", "n-end"}},
+			Edges:          map[string][]string{},
+			Assertions:     2,
+			CaseAssertions: map[string]int{"case-screen": 1, "case-flow": 1},
 		},
-		Browser: &toolchain.BrowserCheck{OK: true},
+		Audit:   &toolchain.DependencyAuditReport{OK: true},
+		Browser: &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: []string{"/"}},
 	})
 	complete := mustCallTool(t, env.httpMCP, "project_verify_publish", map[string]any{"projectId": pid})
 	completeStatuses := publishStatuses(t, complete)
@@ -189,15 +192,17 @@ func TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E(t *testing.T) {
 		OK:      true,
 		Message: "Next.js verification passed.",
 		Steps: []toolchain.VerifyStep{
-			{Name: "Biome Format & Lint", OK: true},
-			{Name: "TypeScript Typecheck", OK: true},
-			{Name: "Vitest Unit Tests", OK: true},
-			{Name: "Next.js Production Build", OK: true},
-			{Name: "Playwright Browser Check", OK: true},
+			{ID: "lint", Name: "Biome Format & Lint", OK: true},
+			{ID: "typecheck", Name: "TypeScript Typecheck", OK: true},
+			{ID: "tests", Name: "Vitest Unit Tests", OK: true},
+			{ID: "build", Name: "Next.js Production Build", OK: true},
+			{ID: "audit", Name: "Dependency Security Audit", OK: true},
+			{ID: "browser", Name: "Playwright Browser Check", OK: true},
 		},
 		Cases:    []toolchain.TestCaseOutcome{{SuiteID: "fullstack-suite", CaseID: "fullstack-case", Status: "passed"}},
-		Coverage: &toolchain.FlowCoverageRun{Assertions: 1},
-		Browser:  &toolchain.BrowserCheck{OK: true},
+		Coverage: &toolchain.FlowCoverageRun{Assertions: 1, CaseAssertions: map[string]int{"fullstack-case": 1}},
+		Audit:    &toolchain.DependencyAuditReport{OK: true},
+		Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: []string{"/"}},
 	})
 	fullstack := mustCallTool(t, env.httpMCP, "project_verify_publish", map[string]any{"projectId": "publish-fullstack"})
 	if fullstack["verified"] != true || fullstack["publishReady"] != true {
@@ -238,10 +243,12 @@ func TestStudioAndHTTPMCPPublishParityE2E(t *testing.T) {
 		OK:      true,
 		Message: "Backend verification passed.",
 		Steps: []toolchain.VerifyStep{
-			{Name: "Biome Format & Lint", OK: true},
-			{Name: "TypeScript Typecheck", OK: true},
-			{Name: "Vitest Unit Tests", OK: true},
+			{ID: "lint", Name: "Biome Format & Lint", OK: true},
+			{ID: "build", Name: "TypeScript Typecheck", OK: true},
+			{ID: "tests", Name: "Vitest Unit Tests", OK: true},
+			{ID: "audit", Name: "Dependency Security Audit", OK: true},
 		},
+		Audit: &toolchain.DependencyAuditReport{OK: true},
 	})
 
 	mcpOut := mustCallTool(t, env.httpMCP, "project_verify_publish", map[string]any{"projectId": pid})

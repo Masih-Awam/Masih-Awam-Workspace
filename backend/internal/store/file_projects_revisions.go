@@ -4,12 +4,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
 
 func sha256HexBytes(b []byte) string {
@@ -57,7 +60,17 @@ func commitRevision(projDir, projectID string, version int64, modelYAML, layoutJ
 		_ = os.RemoveAll(tmpRevDir)
 		return err
 	}
-	_ = syncDir(revsDir)
+	if err := syncDir(revsDir); err != nil {
+		return err
+	}
+
+	// Update top-level compatibility files BEFORE advancing .revision.json so .revision.json is the single atomic commit point.
+	if err := writeAtomic(filepath.Join(projDir, layoutFileName), layoutJSON); err != nil {
+		return err
+	}
+	if err := writeAtomic(filepath.Join(projDir, modelFileName), modelYAML); err != nil {
+		return err
+	}
 
 	marker := revisionMarker{
 		Type:         "project.updated",
@@ -74,14 +87,6 @@ func commitRevision(projDir, projectID string, version int64, modelYAML, layoutJ
 	}
 	data = append(data, '\n')
 	if err := writeAtomic(filepath.Join(projDir, revisionFileName), data); err != nil {
-		return err
-	}
-
-	// Keep top-level model.yaml and layout.json updated for backward compatibility.
-	if err := writeAtomic(filepath.Join(projDir, layoutFileName), layoutJSON); err != nil {
-		return err
-	}
-	if err := writeAtomic(filepath.Join(projDir, modelFileName), modelYAML); err != nil {
 		return err
 	}
 	pruneOldRevisionDirs(revsDir, maxRetainedRevs)
@@ -169,4 +174,38 @@ func syncDir(dir string) error {
 	}
 	defer func() { _ = d.Close() }()
 	return d.Sync()
+}
+
+func recoverLatestCoherentRevision(projDir string) (*domain.Project, error) {
+	revsDir := filepath.Join(projDir, revisionsDirName)
+	entries, err := os.ReadDir(revsDir)
+	if err != nil {
+		return nil, err
+	}
+	type revEntry struct {
+		name string
+		ver  int64
+	}
+	var revs []revEntry
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "v") {
+			continue
+		}
+		if v, err := strconv.ParseInt(strings.TrimPrefix(entry.Name(), "v"), 10, 64); err == nil {
+			revs = append(revs, revEntry{name: entry.Name(), ver: v})
+		}
+	}
+	sort.Slice(revs, func(i, j int) bool { return revs[i].ver > revs[j].ver })
+	for _, rev := range revs {
+		revDir := filepath.Join(revsDir, rev.name)
+		modelBytes, mErr := os.ReadFile(filepath.Join(revDir, modelFileName))
+		layoutBytes, lErr := os.ReadFile(filepath.Join(revDir, layoutFileName))
+		if mErr != nil || lErr != nil {
+			continue
+		}
+		if p, pErr := mergeProjectDocument(modelBytes, layoutBytes); pErr == nil {
+			return p, nil
+		}
+	}
+	return nil, errors.New("no coherent committed revision found")
 }

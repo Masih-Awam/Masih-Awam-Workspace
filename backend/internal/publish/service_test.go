@@ -98,8 +98,8 @@ func TestPublishGateRejectsSecurityVulnAndMissingBrowser(t *testing.T) {
 					{Name: "Playwright Browser", OK: true},
 				},
 				Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
-				Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2},
-				Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}},
+				Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2, CaseAssertions: map[string]int{"c-1": 1, "c-2": 1}},
+				Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: []string{"/"}},
 				Audit:    &toolchain.DependencyAuditReport{OK: false, Vulnerabilities: []toolchain.DependencyVulnerability{{Package: "lodash", Severity: "high"}}},
 			}, nil
 		}},
@@ -127,8 +127,8 @@ func TestPublishGateRejectsSecurityVulnAndMissingBrowser(t *testing.T) {
 					{Name: "Playwright Browser", OK: true},
 				},
 				Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
-				Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2},
-				Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}},
+				Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2, CaseAssertions: map[string]int{"c-1": 1, "c-2": 1}},
+				Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: []string{"/"}},
 				Audit:    &toolchain.DependencyAuditReport{OK: false},
 			}, nil
 		}},
@@ -181,8 +181,9 @@ func TestPublishConcurrentEditMarksStaleAndPreservesLastValid(t *testing.T) {
 				{Name: "Playwright Browser", OK: true},
 			},
 			Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
-			Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2},
-			Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}},
+			Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2, CaseAssertions: map[string]int{"c-1": 1, "c-2": 1}},
+			Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: []string{"/"}},
+			Audit:    &toolchain.DependencyAuditReport{OK: true},
 		}
 	}
 
