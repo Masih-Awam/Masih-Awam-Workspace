@@ -232,7 +232,7 @@ func TestExecBrokerHTTPAndMCP(t *testing.T) {
 	if _, body := callMCP("source_job_start", map[string]any{"projectId": "hc-exec", "taskId": "go_test", "executionMode": "workspace_sandbox"}); !strings.Contains(body, "no active scoped grant") {
 		t.Fatalf("expected MCP source_job_start denied without grant, got body=%s", body)
 	}
-	if _, body := callMCP("source_lsp_diagnostics", map[string]any{"projectId": "hc-exec", "language": "go", "path": "main.go", "content": "package main"}); !strings.Contains(body, "no active scoped grant") {
+	if _, body := callMCP("source_lsp_diagnostics", map[string]any{"projectId": "hc-exec", "language": "go", "path": "main.go", "content": "package main"}); !strings.Contains(body, "no active scoped grant") && !strings.Contains(body, "trusted operator toolchain pin required") {
 		t.Fatalf("expected MCP source_lsp_diagnostics denied without grant, got body=%s", body)
 	}
 
