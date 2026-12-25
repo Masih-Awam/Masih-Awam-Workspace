@@ -357,6 +357,15 @@ func (s *Service) ApplyChangeset(ctx context.Context, projectID string, req Chan
 }
 
 func (s *Service) commitChangesetLocked(srcRoot, projectID string, req ChangesetRequest, allowZeroInit bool) (RevisionMeta, error) {
+	return s.commitChangesetWithExtraLocked(srcRoot, projectID, req, allowZeroInit, nil)
+}
+
+func (s *Service) commitChangesetWithExtraLocked(
+	srcRoot, projectID string,
+	req ChangesetRequest,
+	allowZeroInit bool,
+	prepareExtra func(nextRev int64, treeDigest string, committedAt time.Time, changedPaths []string) (map[string][]byte, error),
+) (RevisionMeta, error) {
 	var currentRev int64
 	var currentDigest string
 	marker, exists, rErr := resolveCommittedMarker(srcRoot)
@@ -550,6 +559,19 @@ func (s *Service) commitChangesetLocked(srcRoot, projectID string, req Changeset
 		return RevisionMeta{}, err
 	}
 	preparedBytes := append(committedBytes, '\n')
+	if prepareExtra != nil {
+		extraFiles, err := prepareExtra(nextRev, treeDigest, now, changedPaths)
+		if err != nil {
+			_ = os.RemoveAll(tmpRevDir)
+			return RevisionMeta{}, err
+		}
+		for name, data := range extraFiles {
+			if err := writeAtomic(filepath.Join(tmpRevDir, filepath.Base(name)), data, 0o600); err != nil {
+				_ = os.RemoveAll(tmpRevDir)
+				return RevisionMeta{}, err
+			}
+		}
+	}
 	if err := writeAtomic(filepath.Join(tmpRevDir, preparedFileName), preparedBytes, 0o600); err != nil {
 		_ = os.RemoveAll(tmpRevDir)
 		return RevisionMeta{}, err

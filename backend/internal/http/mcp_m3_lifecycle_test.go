@@ -2,11 +2,15 @@ package httpapi_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
@@ -156,12 +160,13 @@ func TestMCPTwoAgentLifecycleM3(t *testing.T) {
 	}
 
 	// 6. Agent A submits revision-bound AGENT_REPORTED report for r2
+	envStr := fmt.Sprintf("%s/%s %s", runtime.GOOS, runtime.GOARCH, runtime.Version())
 	repA, isErr := callMCPTool(tokA.Token, "source_report_submit", map[string]any{
 		"projectId":   "hc-collab",
 		"revision":    2,
 		"treeDigest":  ackA["treeDigest"],
 		"sessionId":   "agent-a-session",
-		"environment": "agent-a-local-go",
+		"environment": envStr,
 		"taskName":    "go-test",
 		"command":     "go test ./...",
 		"status":      "passed",
@@ -206,6 +211,9 @@ func TestMCPTwoAgentLifecycleM3(t *testing.T) {
 	if isErr || int(resB["revision"].(float64)) != 2 {
 		t.Fatalf("Agent B resume failed: isErr=%v res=%+v", isErr, resB)
 	}
+	if resB["handoffStatus"] != "current" || resB["handoffStale"].(bool) {
+		t.Fatalf("expected coherent current handoff on resume, got status=%v stale=%v", resB["handoffStatus"], resB["handoffStale"])
+	}
 	handoffB := resB["handoff"].(map[string]any)
 	if handoffB["progress"] != "Implemented Greet and TestGreet; go test passed locally" {
 		t.Fatalf("unexpected handoff on resume: %+v", handoffB)
@@ -215,20 +223,39 @@ func TestMCPTwoAgentLifecycleM3(t *testing.T) {
 		t.Fatalf("sandboxExecution must not be advertised as available in M3: %+v", capsB)
 	}
 
-	// 8. Agent B checks out into fresh workB, adds Farewell, runs `go test ./...`, and checkpoints r3
+	// 8. Agent B checks out into fresh workB, verifies SHA-256 digests, reads/edits actual checked-out files, runs `go test ./...`, and checkpoints r3
 	coB, isErr := callMCPTool(tokB.Token, "source_checkout", map[string]any{"projectId": "hc-collab"})
 	if isErr || int(coB["revision"].(float64)) != 2 {
 		t.Fatalf("Agent B checkout failed: isErr=%v res=%+v", isErr, coB)
 	}
 	workB := t.TempDir()
+	baseDigestsB := make(map[string]string)
 	for _, f := range coB["files"].([]any) {
 		fm := f.(map[string]any)
-		p := filepath.Join(workB, filepath.FromSlash(fm["path"].(string)))
+		relPath := fm["path"].(string)
+		rawBytes := []byte(fm["content"].(string))
+		sum := sha256.Sum256(rawBytes)
+		gotSHA := hex.EncodeToString(sum[:])
+		if gotSHA != fm["sha256"].(string) {
+			t.Fatalf("checkout SHA-256 mismatch for %s: got %s want %s", relPath, gotSHA, fm["sha256"])
+		}
+		baseDigestsB[relPath] = gotSHA
+		p := filepath.Join(workB, filepath.FromSlash(relPath))
 		_ = os.MkdirAll(filepath.Dir(p), 0o750)
-		_ = os.WriteFile(p, []byte(fm["content"].(string)), 0o600)
+		_ = os.WriteFile(p, rawBytes, 0o600)
 	}
-	updatedGo := mainGo + "\nfunc Farewell(name string) string { return \"bye \" + name }\n"
-	updatedTest := testGo + "\nfunc TestFarewell(t *testing.T) {\n\tif Farewell(\"world\") != \"bye world\" {\n\t\tt.Fatal(\"mismatch\")\n\t}\n}\n"
+
+	// Read actual checked-out files from workB (not from Agent A's in-memory strings).
+	checkedOutGo, err := os.ReadFile(filepath.Join(workB, "collab.go"))
+	if err != nil {
+		t.Fatalf("read checked-out collab.go: %v", err)
+	}
+	checkedOutTest, err := os.ReadFile(filepath.Join(workB, "collab_test.go"))
+	if err != nil {
+		t.Fatalf("read checked-out collab_test.go: %v", err)
+	}
+	updatedGo := string(checkedOutGo) + "\nfunc Farewell(name string) string { return \"bye \" + name }\n"
+	updatedTest := string(checkedOutTest) + "\nfunc TestFarewell(t *testing.T) {\n\tif Farewell(\"world\") != \"bye world\" {\n\t\tt.Fatal(\"mismatch\")\n\t}\n}\n"
 	_ = os.WriteFile(filepath.Join(workB, "collab.go"), []byte(updatedGo), 0o600)
 	_ = os.WriteFile(filepath.Join(workB, "collab_test.go"), []byte(updatedTest), 0o600)
 
@@ -238,18 +265,59 @@ func TestMCPTwoAgentLifecycleM3(t *testing.T) {
 		t.Fatalf("Agent B local go test failed: %v\n%s", err, string(outB))
 	}
 
+	editedGoBytes, err := os.ReadFile(filepath.Join(workB, "collab.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	editedTestBytes, err := os.ReadFile(filepath.Join(workB, "collab_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	ackB, isErr := callMCPTool(tokB.Token, "source_checkpoint", map[string]any{
 		"projectId":        "hc-collab",
 		"idempotencyKey":   "agent-b-cp-1",
 		"expectedRevision": 2,
-		"message":          "Agent B: add Farewell and test",
+		"expectedBaseDigests": map[string]string{
+			"collab.go":      baseDigestsB["collab.go"],
+			"collab_test.go": baseDigestsB["collab_test.go"],
+		},
+		"message": "Agent B: add Farewell and test",
 		"ops": []map[string]any{
-			{"op": "upsert", "path": "collab.go", "content": updatedGo},
-			{"op": "upsert", "path": "collab_test.go", "content": updatedTest},
+			{"op": "upsert", "path": "collab.go", "content": string(editedGoBytes)},
+			{"op": "upsert", "path": "collab_test.go", "content": string(editedTestBytes)},
 		},
 	})
 	if isErr || int(ackB["committedRevision"].(float64)) != 3 {
 		t.Fatalf("Agent B checkpoint failed: isErr=%v res=%+v", isErr, ackB)
+	}
+
+	// Resume before updating handoff must flag stale handoff (r2 vs r3).
+	resStale, isErr := callMCPTool(tokB.Token, "source_resume", map[string]any{"projectId": "hc-collab"})
+	if isErr || resStale["handoffStatus"] != "stale" || !resStale["handoffStale"].(bool) {
+		t.Fatalf("expected stale handoff after r3 commit without handoff update, got %+v", resStale)
+	}
+
+	// Update handoff bound to r3 treeDigest; stale digest must fail, exact digest must succeed.
+	if _, isErr := callMCPTool(tokB.Token, "source_handoff_update", map[string]any{
+		"projectId":          "hc-collab",
+		"expectedRevision":   2,
+		"expectedTreeDigest": ackA["treeDigest"],
+		"progress":           "stale update",
+	}); !isErr {
+		t.Fatal("expected stale source_handoff_update to be rejected")
+	}
+	if _, isErr := callMCPTool(tokB.Token, "source_handoff_update", map[string]any{
+		"projectId":          "hc-collab",
+		"expectedRevision":   3,
+		"expectedTreeDigest": ackB["treeDigest"],
+		"sessionId":          "agent-b-session",
+		"progress":           "Added Farewell and TestFarewell at r3",
+	}); isErr {
+		t.Fatal("expected exact revision-bound source_handoff_update to succeed")
+	}
+	resCurrent, isErr := callMCPTool(tokB.Token, "source_resume", map[string]any{"projectId": "hc-collab"})
+	if isErr || resCurrent["handoffStatus"] != "current" || resCurrent["handoffStale"].(bool) {
+		t.Fatalf("expected current handoff after r3 handoff update, got %+v", resCurrent)
 	}
 	if _, isErr := callMCPTool(tokB.Token, "source_resume", map[string]any{"projectId": "hc-other"}); !isErr {
 		t.Fatal("expected Agent B resume on hc-other to be denied")

@@ -3,6 +3,7 @@ package sourcefiles
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -21,6 +22,38 @@ var excludedCheckoutPatterns = []string{
 	".git/", ".mawam/", ".revisions/", ".checkpoints/", ".reports/",
 	".revision.json", ".handoff.json", ".lock", ".env", ".env.*",
 	"node_modules/", "target/", "dist/", "build/", ".cache/", "__pycache__/",
+}
+
+var (
+	ErrInvalidCursor          = errors.New("invalid or mismatched checkout cursor")
+	ErrCheckoutBudgetExceeded = errors.New("checkout file exceeds maxBytes budget")
+)
+
+type checkoutCursor struct {
+	ProjectID  string `json:"projectId"`
+	Revision   int64  `json:"revision"`
+	TreeDigest string `json:"treeDigest"`
+	LastPath   string `json:"lastPath"`
+}
+
+func encodeCheckoutCursor(c checkoutCursor) (string, error) {
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+func decodeCheckoutCursor(token string) (checkoutCursor, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(token))
+	if err != nil {
+		return checkoutCursor{}, ErrInvalidCursor
+	}
+	var c checkoutCursor
+	if err := json.Unmarshal(raw, &c); err != nil || c.ProjectID == "" || c.Revision <= 0 || c.TreeDigest == "" || c.LastPath == "" {
+		return checkoutCursor{}, ErrInvalidCursor
+	}
+	return c, nil
 }
 
 // CheckoutRequest configures a bounded, paginated immutable-revision checkout.
@@ -97,7 +130,32 @@ func (s *Service) Checkout(ctx context.Context, projectID string, req CheckoutRe
 
 		targetRev := marker.Revision
 		targetDigest := marker.TreeDigest
-		if req.Revision > 0 {
+		var cursorLastPath string
+		if rawCursor := strings.TrimSpace(req.Cursor); rawCursor != "" {
+			cur, cErr := decodeCheckoutCursor(rawCursor)
+			if cErr != nil || cur.ProjectID != projectID {
+				return ErrInvalidCursor
+			}
+			if req.Revision > 0 && req.Revision != cur.Revision {
+				return ErrInvalidCursor
+			}
+			targetRev = cur.Revision
+			if targetRev > marker.Revision {
+				return ErrInvalidCursor
+			}
+			if targetRev == marker.Revision {
+				if _, ok := verifyPreparedOrCommitted(srcRoot, targetRev, cur.TreeDigest); !ok {
+					return ErrInvalidCursor
+				}
+			} else {
+				cm, ok := verifyProvablyCommitted(srcRoot, targetRev)
+				if !ok || cm.TreeDigest != cur.TreeDigest {
+					return ErrInvalidCursor
+				}
+			}
+			targetDigest = cur.TreeDigest
+			cursorLastPath = cur.LastPath
+		} else if req.Revision > 0 {
 			if req.Revision > marker.Revision {
 				return ErrNotFound
 			}
@@ -125,13 +183,13 @@ func (s *Service) Checkout(ctx context.Context, projectID string, req CheckoutRe
 		})
 
 		startIdx := 0
-		if cursor := strings.TrimSpace(req.Cursor); cursor != "" {
+		if cursorLastPath != "" {
+			startIdx = len(entries)
 			for i, e := range entries {
-				if e.Path > cursor {
+				if e.Path > cursorLastPath {
 					startIdx = i
 					break
 				}
-				startIdx = len(entries)
 			}
 		}
 
@@ -155,7 +213,7 @@ func (s *Service) Checkout(ctx context.Context, projectID string, req CheckoutRe
 
 			var content, encoding string
 			if int64(len(raw)) > MaxFileBytes {
-				encoding = "omitted"
+				return ErrCheckoutBudgetExceeded
 			} else if isBinaryBytes(raw) {
 				content = base64.StdEncoding.EncodeToString(raw)
 				encoding = "base64"
@@ -164,7 +222,10 @@ func (s *Service) Checkout(ctx context.Context, projectID string, req CheckoutRe
 				encoding = "utf-8"
 			}
 
-			if len(outFiles) > 0 && usedBytes+len(content) > maxBytes {
+			if usedBytes+len(content) > maxBytes {
+				if len(outFiles) == 0 {
+					return ErrCheckoutBudgetExceeded
+				}
 				hasMore = true
 				break
 			}
@@ -181,7 +242,16 @@ func (s *Service) Checkout(ctx context.Context, projectID string, req CheckoutRe
 
 		var nextCursor string
 		if hasMore && len(outFiles) > 0 {
-			nextCursor = outFiles[len(outFiles)-1].Path
+			var encErr error
+			nextCursor, encErr = encodeCheckoutCursor(checkoutCursor{
+				ProjectID:  projectID,
+				Revision:   targetRev,
+				TreeDigest: targetDigest,
+				LastPath:   outFiles[len(outFiles)-1].Path,
+			})
+			if encErr != nil {
+				return encErr
+			}
 		}
 		if outFiles == nil {
 			outFiles = []CheckoutFile{}

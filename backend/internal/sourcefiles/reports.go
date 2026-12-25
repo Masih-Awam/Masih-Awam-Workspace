@@ -88,7 +88,18 @@ func (s *Service) SubmitReport(ctx context.Context, projectID, author string, in
 	taskName := strings.TrimSpace(in.TaskName)
 	status := strings.ToLower(strings.TrimSpace(in.Status))
 	summary := strings.TrimSpace(in.Summary)
-	if taskName == "" || !isValidReportStatus(status) || summary == "" {
+	command := strings.TrimSpace(in.Command)
+	environment := strings.TrimSpace(in.Environment)
+	sessionID := strings.TrimSpace(in.SessionID)
+	if taskName == "" || len(taskName) > 128 ||
+		!isValidReportStatus(status) ||
+		summary == "" || len(summary) > 1024 ||
+		len(command) > 512 ||
+		len(environment) > 256 ||
+		len(sessionID) > 128 {
+		return AgentReport{}, ErrInvalidReport
+	}
+	if status == "passed" && in.ExitCode != 0 {
 		return AgentReport{}, ErrInvalidReport
 	}
 	srcRoot, err := s.sourceRoot(projectID)
@@ -138,7 +149,7 @@ func (s *Service) SubmitReport(ctx context.Context, projectID, author string, in
 		if in.Revision != marker.Revision {
 			return ErrStaleReport
 		}
-		if trimmedDigest := strings.TrimSpace(in.TreeDigest); trimmedDigest != "" && trimmedDigest != marker.TreeDigest {
+		if trimmedDigest := strings.TrimSpace(in.TreeDigest); trimmedDigest == "" || trimmedDigest != marker.TreeDigest {
 			return ErrStaleReport
 		}
 

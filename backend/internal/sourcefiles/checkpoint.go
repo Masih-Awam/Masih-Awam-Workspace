@@ -15,6 +15,8 @@ import (
 const (
 	checkpointsDirName = ".checkpoints"
 	handoffFileName    = ".handoff.json"
+	checkpointFileName = "checkpoint.json"
+	revHandoffFileName = "handoff.json"
 	maxHandoffBytes    = 64 * 1024
 	maxHandoffItems    = 50
 )
@@ -24,6 +26,9 @@ var (
 	ErrInvalidIdempotencyKey = errors.New("invalid idempotency key")
 	ErrDigestMismatch        = errors.New("base file digest mismatch")
 	ErrHandoffTooLarge       = errors.New("handoff payload exceeds maximum size")
+	ErrStaleHandoff          = errors.New("stale handoff revision or tree digest")
+
+	checkpointFailHook func(stage string) error
 )
 
 // HandoffTask tracks a concrete work item across agent sessions.
@@ -35,13 +40,15 @@ type HandoffTask struct {
 
 // HandoffUpdate supplies persistent cross-agent handoff fields.
 type HandoffUpdate struct {
-	SessionID  string        `json:"sessionId,omitempty"`
-	Goals      []string      `json:"goals,omitempty"`
-	Progress   string        `json:"progress,omitempty"`
-	Tasks      []HandoffTask `json:"tasks,omitempty"`
-	Blockers   []string      `json:"blockers,omitempty"`
-	NextSteps  []string      `json:"nextSteps,omitempty"`
-	ReportRefs []string      `json:"reportRefs,omitempty"`
+	ExpectedRevision   int64         `json:"expectedRevision,omitempty"`
+	ExpectedTreeDigest string        `json:"expectedTreeDigest,omitempty"`
+	SessionID          string        `json:"sessionId,omitempty"`
+	Goals              []string      `json:"goals,omitempty"`
+	Progress           string        `json:"progress,omitempty"`
+	Tasks              []HandoffTask `json:"tasks,omitempty"`
+	Blockers           []string      `json:"blockers,omitempty"`
+	NextSteps          []string      `json:"nextSteps,omitempty"`
+	ReportRefs         []string      `json:"reportRefs,omitempty"`
 }
 
 // HandoffState is the persisted revision-linked project handoff record.
@@ -130,7 +137,7 @@ func boundSlice(items []string) []string {
 	return items
 }
 
-func writeHandoffLocked(srcRoot, projectID string, rev int64, treeDigest, author string, upd HandoffUpdate) (HandoffState, error) {
+func buildHandoffBytes(projectID string, rev int64, treeDigest, author string, updatedAt time.Time, upd HandoffUpdate) (HandoffState, []byte, error) {
 	tasks := upd.Tasks
 	if len(tasks) > maxHandoffItems {
 		tasks = tasks[:maxHandoffItems]
@@ -141,7 +148,7 @@ func writeHandoffLocked(srcRoot, projectID string, rev int64, treeDigest, author
 		TreeDigest: treeDigest,
 		SessionID:  strings.TrimSpace(upd.SessionID),
 		UpdatedBy:  author,
-		UpdatedAt:  time.Now().UTC(),
+		UpdatedAt:  updatedAt,
 		Goals:      boundSlice(upd.Goals),
 		Progress:   strings.TrimSpace(upd.Progress),
 		Tasks:      tasks,
@@ -151,15 +158,166 @@ func writeHandoffLocked(srcRoot, projectID string, rev int64, treeDigest, author
 	}
 	raw, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
-		return HandoffState{}, err
+		return HandoffState{}, nil, err
 	}
 	if len(raw) > maxHandoffBytes {
-		return HandoffState{}, ErrHandoffTooLarge
+		return HandoffState{}, nil, ErrHandoffTooLarge
 	}
-	if err := writeAtomic(filepath.Join(srcRoot, handoffFileName), append(raw, '\n'), 0o600); err != nil {
+	return state, append(raw, '\n'), nil
+}
+
+func writeHandoffLocked(srcRoot, projectID string, rev int64, treeDigest, author string, upd HandoffUpdate) (HandoffState, error) {
+	state, raw, err := buildHandoffBytes(projectID, rev, treeDigest, author, time.Now().UTC(), upd)
+	if err != nil {
+		return HandoffState{}, err
+	}
+	if err := writeAtomic(filepath.Join(srcRoot, handoffFileName), raw, 0o600); err != nil {
 		return HandoffState{}, err
 	}
 	return state, nil
+}
+
+func findCommittedCheckpointLocked(srcRoot, projectID, key, payloadDigest string, expectedRev int64, marker revisionMarker, hasMarker bool) (CheckpointAck, *HandoffState, bool, error) {
+	revsDir := filepath.Join(srcRoot, revisionsDirName)
+	dirEntries, err := os.ReadDir(revsDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return CheckpointAck{}, nil, false, nil
+		}
+		return CheckpointAck{}, nil, false, err
+	}
+	for _, de := range dirEntries {
+		if !de.IsDir() || !strings.HasPrefix(de.Name(), "r") {
+			continue
+		}
+		revDir := filepath.Join(revsDir, de.Name())
+		rawCP, rErr := os.ReadFile(filepath.Join(revDir, checkpointFileName))
+		if rErr != nil {
+			continue
+		}
+		var rec checkpointRecord
+		if json.Unmarshal(rawCP, &rec) != nil || rec.Ack.IdempotencyKey != key {
+			continue
+		}
+		// Ensure this revision dir is actually committed (not an orphaned prepared dir).
+		rev := rec.Ack.CommittedRevision
+		if rev <= 0 {
+			continue
+		}
+		if hasMarker && rev == marker.Revision {
+			if _, ok := verifyPreparedOrCommitted(srcRoot, rev, marker.TreeDigest); !ok {
+				continue
+			}
+		} else {
+			if _, ok := verifyProvablyCommitted(srcRoot, rev); !ok {
+				continue
+			}
+		}
+		if rec.Ack.ProjectID != projectID || rec.Ack.BaseRevision != expectedRev || rec.PayloadDigest != payloadDigest {
+			return CheckpointAck{}, nil, false, ErrIdempotencyConflict
+		}
+		var handoffPtr *HandoffState
+		if rawHO, hErr := os.ReadFile(filepath.Join(revDir, revHandoffFileName)); hErr == nil {
+			var hs HandoffState
+			if json.Unmarshal(rawHO, &hs) == nil {
+				handoffPtr = &hs
+			}
+		}
+		return rec.Ack, handoffPtr, true, nil
+	}
+	return CheckpointAck{}, nil, false, nil
+}
+
+func validateBaseDigestsLocked(revTree string, currentRev int64, ops []ChangeOp, rawExpected map[string]string) error {
+	expected := make(map[string]string, len(rawExpected))
+	for rawPath, wantSHA := range rawExpected {
+		clean, err := CleanRelativePath(rawPath)
+		if err != nil {
+			return err
+		}
+		expected[clean] = wantSHA
+	}
+
+	readRevFile := func(clean string) (string, bool, error) {
+		if currentRev == 0 {
+			return "", false, nil
+		}
+		diskPath, err := SafeJoin(revTree, clean)
+		if err != nil {
+			return "", false, err
+		}
+		raw, err := os.ReadFile(diskPath)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		return sha256Hex(raw), true, nil
+	}
+
+	checkExistingRequired := func(clean string) error {
+		actualSHA, exists, err := readRevFile(clean)
+		if err != nil {
+			return err
+		}
+		wantSHA, hasExpected := expected[clean]
+		if !exists {
+			if hasExpected && wantSHA != "" {
+				return ErrDigestMismatch
+			}
+			return nil
+		}
+		if !hasExpected || wantSHA == "" || actualSHA != wantSHA {
+			return ErrDigestMismatch
+		}
+		return nil
+	}
+
+	for _, op := range ops {
+		clean, err := CleanRelativePath(op.Path)
+		if err != nil {
+			return err
+		}
+		switch op.Op {
+		case "upsert":
+			if err := checkExistingRequired(clean); err != nil {
+				return err
+			}
+		case "delete":
+			if err := checkExistingRequired(clean); err != nil {
+				return err
+			}
+		case "rename":
+			oldClean, err := CleanRelativePath(op.OldPath)
+			if err != nil {
+				return err
+			}
+			if err := checkExistingRequired(oldClean); err != nil {
+				return err
+			}
+			if err := checkExistingRequired(clean); err != nil {
+				return err
+			}
+		}
+	}
+
+	for clean, wantSHA := range expected {
+		actualSHA, exists, err := readRevFile(clean)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			if wantSHA != "" {
+				return ErrDigestMismatch
+			}
+			continue
+		}
+		if wantSHA == "" || actualSHA != wantSHA {
+			return ErrDigestMismatch
+		}
+	}
+	return nil
 }
 
 // ApplyCheckpoint commits ops atomically with base digest validation, idempotent replay, and optional handoff persistence.
@@ -176,6 +334,11 @@ func (s *Service) ApplyCheckpoint(ctx context.Context, projectID string, req Che
 	}
 	if len(req.Ops) > MaxOpsPerChangeset {
 		return CheckpointAck{}, ErrStorageLimit
+	}
+	if req.Handoff != nil {
+		if _, _, hErr := buildHandoffBytes(projectID, req.ExpectedRevision+1, strings.Repeat("0", 64), req.Author, time.Now().UTC(), *req.Handoff); hErr != nil {
+			return CheckpointAck{}, hErr
+		}
 	}
 	srcRoot, err := s.sourceRoot(projectID)
 	if err != nil {
@@ -217,6 +380,39 @@ func (s *Service) ApplyCheckpoint(ctx context.Context, projectID string, req Che
 		if mErr != nil {
 			return mErr
 		}
+
+		// Recover from an interrupted post-commit checkpoint before sidecar files were written.
+		if recAck, revHandoff, foundRev, fErr := findCommittedCheckpointLocked(srcRoot, projectID, key, payloadDigest, req.ExpectedRevision, marker, exists); fErr != nil {
+			return fErr
+		} else if foundRev {
+			recBytes, mErr := json.MarshalIndent(checkpointRecord{
+				PayloadDigest: payloadDigest,
+				Ack:           recAck,
+			}, "", "  ")
+			if mErr == nil && os.MkdirAll(cpDir, 0o750) == nil {
+				_ = writeAtomic(cpPath, append(recBytes, '\n'), 0o600)
+			}
+			if revHandoff != nil {
+				handoffPath := filepath.Join(srcRoot, handoffFileName)
+				shouldHealHandoff := true
+				if rawCur, curErr := os.ReadFile(handoffPath); curErr == nil {
+					var curHS HandoffState
+					if json.Unmarshal(rawCur, &curHS) == nil && curHS.Revision >= revHandoff.Revision {
+						shouldHealHandoff = false
+					}
+				}
+				if shouldHealHandoff {
+					if rawHO, mErr := json.MarshalIndent(revHandoff, "", "  "); mErr == nil {
+						_ = writeAtomic(handoffPath, append(rawHO, '\n'), 0o600)
+					}
+				}
+			}
+			out = recAck
+			out.Replayed = true
+			replayed = true
+			return nil
+		}
+
 		var currentRev int64
 		var currentDigest string
 		if exists {
@@ -232,82 +428,76 @@ func (s *Service) ApplyCheckpoint(ctx context.Context, projectID string, req Che
 			}
 		}
 
-		if len(req.ExpectedBaseDigests) > 0 {
-			revTree := filepath.Join(srcRoot, revisionsDirName, revDirName(currentRev), treeDirName)
-			for rawPath, wantSHA := range req.ExpectedBaseDigests {
-				clean, pErr := CleanRelativePath(rawPath)
-				if pErr != nil {
-					return pErr
-				}
-				if currentRev == 0 {
-					if wantSHA != "" {
-						return ErrDigestMismatch
-					}
-					continue
-				}
-				diskPath, jErr := SafeJoin(revTree, clean)
-				if jErr != nil {
-					return jErr
-				}
-				rawFile, fErr := os.ReadFile(diskPath)
-				if errors.Is(fErr, os.ErrNotExist) {
-					if wantSHA != "" {
-						return ErrDigestMismatch
-					}
-					continue
-				}
-				if fErr != nil {
-					return fErr
-				}
-				if wantSHA == "" || sha256Hex(rawFile) != wantSHA {
-					return ErrDigestMismatch
-				}
-			}
+		revTree := filepath.Join(srcRoot, revisionsDirName, revDirName(currentRev), treeDirName)
+		if err := validateBaseDigestsLocked(revTree, currentRev, req.Ops, req.ExpectedBaseDigests); err != nil {
+			return err
 		}
 
 		src := req.Source
 		if src == "" {
 			src = "mcp"
 		}
-		meta, cErr := s.commitChangesetLocked(srcRoot, projectID, ChangesetRequest{
+		var ack CheckpointAck
+		var recBytes []byte
+		var handoffBytes []byte
+		_, cErr := s.commitChangesetWithExtraLocked(srcRoot, projectID, ChangesetRequest{
 			ExpectedRevision: req.ExpectedRevision,
 			Message:          req.Message,
 			Author:           req.Author,
 			Source:           src,
 			Ops:              req.Ops,
-		}, false)
+		}, false, func(nextRev int64, treeDigest string, committedAt time.Time, changedPaths []string) (map[string][]byte, error) {
+			ack = CheckpointAck{
+				ProjectID:         projectID,
+				IdempotencyKey:    key,
+				BaseRevision:      req.ExpectedRevision,
+				CommittedRevision: nextRev,
+				TreeDigest:        treeDigest,
+				ChangedPaths:      changedPaths,
+				Replayed:          false,
+				CommittedAt:       committedAt,
+			}
+			var mErr error
+			recBytes, mErr = json.MarshalIndent(checkpointRecord{
+				PayloadDigest: payloadDigest,
+				Ack:           ack,
+			}, "", "  ")
+			if mErr != nil {
+				return nil, mErr
+			}
+			recBytes = append(recBytes, '\n')
+			extra := map[string][]byte{
+				checkpointFileName: recBytes,
+			}
+			if req.Handoff != nil {
+				_, hb, hErr := buildHandoffBytes(projectID, nextRev, treeDigest, req.Author, committedAt, *req.Handoff)
+				if hErr != nil {
+					return nil, hErr
+				}
+				handoffBytes = hb
+				extra[revHandoffFileName] = hb
+			}
+			return extra, nil
+		})
 		if cErr != nil {
 			return cErr
 		}
 
-		if req.Handoff != nil {
-			if _, hErr := writeHandoffLocked(srcRoot, projectID, meta.Revision, meta.TreeDigest, req.Author, *req.Handoff); hErr != nil {
-				return hErr
+		if checkpointFailHook != nil {
+			if err := checkpointFailHook("after_commit_before_sidecars"); err != nil {
+				return err
 			}
 		}
 
-		ack := CheckpointAck{
-			ProjectID:         projectID,
-			IdempotencyKey:    key,
-			BaseRevision:      req.ExpectedRevision,
-			CommittedRevision: meta.Revision,
-			TreeDigest:        meta.TreeDigest,
-			ChangedPaths:      meta.ChangedPaths,
-			Replayed:          false,
-			CommittedAt:       meta.CommittedAt,
-		}
-		rec := checkpointRecord{
-			PayloadDigest: payloadDigest,
-			Ack:           ack,
-		}
-		recBytes, mErr := json.MarshalIndent(rec, "", "  ")
-		if mErr != nil {
-			return mErr
+		if len(handoffBytes) > 0 {
+			if err := writeAtomic(filepath.Join(srcRoot, handoffFileName), handoffBytes, 0o600); err != nil {
+				return err
+			}
 		}
 		if err := os.MkdirAll(cpDir, 0o750); err != nil {
 			return err
 		}
-		if err := writeAtomic(cpPath, append(recBytes, '\n'), 0o600); err != nil {
+		if err := writeAtomic(cpPath, recBytes, 0o600); err != nil {
 			return err
 		}
 		out = ack
@@ -353,6 +543,10 @@ func (s *Service) UpdateHandoff(ctx context.Context, projectID, author string, u
 		if !exists {
 			return ErrNotFound
 		}
+		wantDigest := strings.TrimSpace(upd.ExpectedTreeDigest)
+		if upd.ExpectedRevision != marker.Revision || wantDigest == "" || wantDigest != marker.TreeDigest {
+			return ErrStaleHandoff
+		}
 		state, wErr := writeHandoffLocked(srcRoot, projectID, marker.Revision, marker.TreeDigest, author, upd)
 		if wErr != nil {
 			return wErr
@@ -382,16 +576,31 @@ func (s *Service) GetHandoff(ctx context.Context, projectID string) (HandoffStat
 	var found bool
 	err = withFileLock(srcRoot, false, func() error {
 		raw, rErr := os.ReadFile(filepath.Join(srcRoot, handoffFileName))
-		if errors.Is(rErr, os.ErrNotExist) {
-			return nil
-		}
-		if rErr != nil {
+		if rErr == nil {
+			if uErr := json.Unmarshal(raw, &out); uErr != nil {
+				return uErr
+			}
+			found = true
+		} else if !errors.Is(rErr, os.ErrNotExist) {
 			return rErr
 		}
-		if uErr := json.Unmarshal(raw, &out); uErr != nil {
-			return uErr
+
+		marker, exists, mErr := resolveCommittedMarker(srcRoot)
+		if mErr != nil {
+			return mErr
 		}
-		found = true
+		if exists {
+			revHandoffPath := filepath.Join(srcRoot, revisionsDirName, revDirName(marker.Revision), revHandoffFileName)
+			if revRaw, revErr := os.ReadFile(revHandoffPath); revErr == nil {
+				var revState HandoffState
+				if uErr := json.Unmarshal(revRaw, &revState); uErr == nil {
+					if !found || revState.Revision > out.Revision {
+						out = revState
+						found = true
+					}
+				}
+			}
+		}
 		return nil
 	})
 	return out, found, err

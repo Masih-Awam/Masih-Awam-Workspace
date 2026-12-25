@@ -64,6 +64,20 @@ func sourceToolErr(err error) error {
 	if errors.As(err, &rc) {
 		return fmt.Errorf("revision_conflict: expected revision %d, current revision is %d (treeDigest=%s); refresh and retry", rc.Expected, rc.Current, rc.CurrentTreeDigest)
 	}
+	switch {
+	case errors.Is(err, sourcefiles.ErrInvalidCursor):
+		return fmt.Errorf("invalid_cursor: %w", err)
+	case errors.Is(err, sourcefiles.ErrCheckoutBudgetExceeded):
+		return fmt.Errorf("checkout_budget_exceeded: %w", err)
+	case errors.Is(err, sourcefiles.ErrIdempotencyConflict):
+		return fmt.Errorf("idempotency_conflict: %w", err)
+	case errors.Is(err, sourcefiles.ErrDigestMismatch):
+		return fmt.Errorf("digest_mismatch: %w", err)
+	case errors.Is(err, sourcefiles.ErrStaleReport):
+		return fmt.Errorf("stale_report: %w", err)
+	case errors.Is(err, sourcefiles.ErrStaleHandoff):
+		return fmt.Errorf("stale_handoff: %w", err)
+	}
 	return err
 }
 

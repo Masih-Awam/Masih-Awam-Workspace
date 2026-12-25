@@ -27,14 +27,16 @@ type sourceCheckpointInput struct {
 }
 
 type sourceHandoffUpdateInput struct {
-	ProjectID  string                    `json:"projectId" jsonschema:"The unique project identifier"`
-	SessionID  string                    `json:"sessionId,omitempty" jsonschema:"Caller session identifier"`
-	Goals      []string                  `json:"goals,omitempty" jsonschema:"Project goals"`
-	Progress   string                    `json:"progress,omitempty" jsonschema:"Current progress summary"`
-	Tasks      []sourcefiles.HandoffTask `json:"tasks,omitempty" jsonschema:"Tracked tasks with status"`
-	Blockers   []string                  `json:"blockers,omitempty" jsonschema:"Active blockers"`
-	NextSteps  []string                  `json:"nextSteps,omitempty" jsonschema:"Recommended next steps for resuming agent"`
-	ReportRefs []string                  `json:"reportRefs,omitempty" jsonschema:"IDs of revision-bound agent reports"`
+	ProjectID          string                    `json:"projectId" jsonschema:"The unique project identifier"`
+	ExpectedRevision   int64                     `json:"expectedRevision" jsonschema:"Expected current source revision for OCC"`
+	ExpectedTreeDigest string                    `json:"expectedTreeDigest" jsonschema:"Expected current tree digest for exact revision binding"`
+	SessionID          string                    `json:"sessionId,omitempty" jsonschema:"Caller session identifier"`
+	Goals              []string                  `json:"goals,omitempty" jsonschema:"Project goals"`
+	Progress           string                    `json:"progress,omitempty" jsonschema:"Current progress summary"`
+	Tasks              []sourcefiles.HandoffTask `json:"tasks,omitempty" jsonschema:"Tracked tasks with status"`
+	Blockers           []string                  `json:"blockers,omitempty" jsonschema:"Active blockers"`
+	NextSteps          []string                  `json:"nextSteps,omitempty" jsonschema:"Recommended next steps for resuming agent"`
+	ReportRefs         []string                  `json:"reportRefs,omitempty" jsonschema:"IDs of revision-bound agent reports"`
 }
 
 type sourceResumeInput struct {
@@ -43,20 +45,22 @@ type sourceResumeInput struct {
 }
 
 type sourceResumeOutput struct {
-	Project      projectSummary            `json:"project"`
-	Revision     int64                     `json:"revision"`
-	TreeDigest   string                    `json:"treeDigest"`
-	FileCount    int                       `json:"fileCount"`
-	TotalBytes   int64                     `json:"totalBytes"`
-	Handoff      *sourcefiles.HandoffState `json:"handoff,omitempty"`
-	Reports      []sourcefiles.AgentReport `json:"reports,omitempty"`
-	Capabilities map[string]string         `json:"capabilities"`
+	Project       projectSummary            `json:"project"`
+	Revision      int64                     `json:"revision"`
+	TreeDigest    string                    `json:"treeDigest"`
+	FileCount     int                       `json:"fileCount"`
+	TotalBytes    int64                     `json:"totalBytes"`
+	HandoffStatus string                    `json:"handoffStatus"`
+	HandoffStale  bool                      `json:"handoffStale"`
+	Handoff       *sourcefiles.HandoffState `json:"handoff,omitempty"`
+	Reports       []sourcefiles.AgentReport `json:"reports,omitempty"`
+	Capabilities  map[string]string         `json:"capabilities"`
 }
 
 type sourceReportSubmitInput struct {
 	ProjectID   string                               `json:"projectId" jsonschema:"The unique project identifier"`
 	Revision    int64                                `json:"revision" jsonschema:"Committed revision this report was executed against"`
-	TreeDigest  string                               `json:"treeDigest,omitempty" jsonschema:"Optional tree digest for exact revision verification"`
+	TreeDigest  string                               `json:"treeDigest" jsonschema:"Exact tree digest of the committed revision"`
 	SessionID   string                               `json:"sessionId,omitempty" jsonschema:"External agent session identifier"`
 	Environment string                               `json:"environment,omitempty" jsonschema:"Actual external execution environment (OS/arch/toolchain)"`
 	TaskName    string                               `json:"taskName" jsonschema:"Task name (e.g. unit-tests, lint, build)"`
@@ -141,13 +145,15 @@ func registerHandoffTools(s *mcp.Server, deps Dependencies) {
 			return nil, sourcefiles.HandoffState{}, err
 		}
 		state, err := deps.SourceFiles.UpdateHandoff(ctx, p.ID, scopeAuthor(ctx), sourcefiles.HandoffUpdate{
-			SessionID:  in.SessionID,
-			Goals:      in.Goals,
-			Progress:   in.Progress,
-			Tasks:      in.Tasks,
-			Blockers:   in.Blockers,
-			NextSteps:  in.NextSteps,
-			ReportRefs: in.ReportRefs,
+			ExpectedRevision:   in.ExpectedRevision,
+			ExpectedTreeDigest: in.ExpectedTreeDigest,
+			SessionID:          in.SessionID,
+			Goals:              in.Goals,
+			Progress:           in.Progress,
+			Tasks:              in.Tasks,
+			Blockers:           in.Blockers,
+			NextSteps:          in.NextSteps,
+			ReportRefs:         in.ReportRefs,
 		})
 		if err != nil {
 			return nil, sourcefiles.HandoffState{}, sourceToolErr(err)
@@ -169,25 +175,41 @@ func registerHandoffTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, sourceResumeOutput{}, sourceToolErr(err)
 		}
+		hs, ok, hErr := deps.SourceFiles.GetHandoff(ctx, p.ID)
+		if hErr != nil {
+			return nil, sourceResumeOutput{}, sourceToolErr(hErr)
+		}
 		var handoffPtr *sourcefiles.HandoffState
-		if hs, ok, hErr := deps.SourceFiles.GetHandoff(ctx, p.ID); hErr == nil && ok {
+		handoffStatus := "none"
+		handoffStale := false
+		if ok {
 			handoffPtr = &hs
+			if hs.Revision == tree.Revision && hs.TreeDigest == tree.TreeDigest {
+				handoffStatus = "current"
+			} else {
+				handoffStatus = "stale"
+				handoffStale = true
+			}
 		}
 		includeReports := in.IncludeReports == nil || *in.IncludeReports
 		var reports []sourcefiles.AgentReport
 		if includeReports {
-			if list, rErr := deps.SourceFiles.ListReports(ctx, p.ID, tree.Revision, 20); rErr == nil {
-				reports = list
+			list, rErr := deps.SourceFiles.ListReports(ctx, p.ID, tree.Revision, 20)
+			if rErr != nil {
+				return nil, sourceResumeOutput{}, sourceToolErr(rErr)
 			}
+			reports = list
 		}
 		return nil, sourceResumeOutput{
-			Project:    summarizeProject(*p),
-			Revision:   tree.Revision,
-			TreeDigest: tree.TreeDigest,
-			FileCount:  tree.FileCount,
-			TotalBytes: tree.TotalBytes,
-			Handoff:    handoffPtr,
-			Reports:    reports,
+			Project:       summarizeProject(*p),
+			Revision:      tree.Revision,
+			TreeDigest:    tree.TreeDigest,
+			FileCount:     tree.FileCount,
+			TotalBytes:    tree.TotalBytes,
+			HandoffStatus: handoffStatus,
+			HandoffStale:  handoffStale,
+			Handoff:       handoffPtr,
+			Reports:       reports,
 			Capabilities: map[string]string{
 				"sourceEditing":       "available",
 				"bulkCheckout":        "available",
