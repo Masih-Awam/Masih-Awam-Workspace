@@ -31,6 +31,8 @@ type Store struct {
 	locks       map[string]*sync.Mutex
 }
 
+var promoteRevalidateHook func()
+
 // NewStore creates an artifact store rooted at projectsDir.
 func NewStore(projectsDir string, projects ProjectStore) *Store {
 	return &Store{
@@ -156,55 +158,6 @@ func (s *Store) PersistAndPromote(
 		}
 	}
 
-	// Optimistic compare-and-promote: verify current model & dependencies still match snapshot.
-	stale := false
-	if revalidate != nil && snap.SnapshotDigest != "" {
-		curDigest, rErr := revalidate(ctx)
-		if rErr != nil {
-			_ = os.RemoveAll(tmpDir)
-			return art, rErr
-		}
-		if curDigest == "" || curDigest != snap.SnapshotDigest {
-			stale = true
-		}
-	} else if s.projects != nil && snap.ModelDigest != "" {
-		curProj, pErr := s.projects.ProjectByID(ctx, projectID)
-		if pErr != nil {
-			_ = os.RemoveAll(tmpDir)
-			return art, pErr
-		}
-		if curProj == nil || sha256Hex([]byte(curProj.Data)) != snap.ModelDigest {
-			stale = true
-		}
-	}
-
-	if stale {
-		art.Stale = true
-		art.PublishReady = false
-		art.VerificationStatus = string(StateStale)
-		art.ArtifactState = StateStale
-		if art.VerificationReceipt != nil {
-			art.VerificationReceipt.Applied = false
-		}
-		rawMeta, err := json.MarshalIndent(art, "", "  ")
-		if err != nil {
-			_ = os.RemoveAll(tmpDir)
-			return art, err
-		}
-		if err := writeFileAtomic(filepath.Join(tmpDir, "artifact.json"), rawMeta, 0o600); err != nil {
-			_ = os.RemoveAll(tmpDir)
-			return art, err
-		}
-		if err := os.Rename(tmpDir, finalGenDir); err != nil {
-			_ = os.RemoveAll(tmpDir)
-			return art, err
-		}
-		if err := syncDir(gensDir); err != nil {
-			return art, err
-		}
-		return art, nil
-	}
-
 	if art.VerificationReceipt != nil {
 		art.VerificationReceipt.Applied = true
 	}
@@ -225,6 +178,43 @@ func (s *Store) PersistAndPromote(
 		return art, err
 	}
 
+	// Authoritative compare-and-promote right before advancing current.json (no intervening writes).
+	if promoteRevalidateHook != nil {
+		promoteRevalidateHook()
+	}
+	stale := false
+	if revalidate != nil && snap.SnapshotDigest != "" {
+		curDigest, rErr := revalidate(ctx)
+		if rErr != nil {
+			return art, rErr
+		}
+		if curDigest == "" || curDigest != snap.SnapshotDigest {
+			stale = true
+		}
+	} else if s.projects != nil && snap.ModelDigest != "" {
+		curProj, pErr := s.projects.ProjectByID(ctx, projectID)
+		if pErr != nil {
+			return art, pErr
+		}
+		if curProj == nil || sha256Hex([]byte(curProj.Data)) != snap.ModelDigest {
+			stale = true
+		}
+	}
+
+	if stale {
+		art.Stale = true
+		art.PublishReady = false
+		art.VerificationStatus = string(StateStale)
+		art.ArtifactState = StateStale
+		if art.VerificationReceipt != nil {
+			art.VerificationReceipt.Applied = false
+		}
+		if staleMeta, mErr := json.MarshalIndent(art, "", "  "); mErr == nil {
+			_ = writeFileAtomic(filepath.Join(finalGenDir, "artifact.json"), staleMeta, 0o600)
+		}
+		return art, nil
+	}
+
 	ptr := CurrentPointer{
 		GenerationID:   genID,
 		SnapshotDigest: snap.SnapshotDigest,
@@ -236,19 +226,14 @@ func (s *Store) PersistAndPromote(
 	if err != nil {
 		return art, err
 	}
-	// Keep top-level compatibility files in sync atomically before advancing current.json.
-	if err := writeFileAtomic(filepath.Join(base, "artifact.json"), rawMeta, 0o600); err != nil {
-		return art, err
-	}
-	if err := writeFileAtomic(filepath.Join(base, "source.zip"), zipBytes, 0o600); err != nil {
-		return art, err
-	}
-	if _, err := codegen.SyncDirectory(filepath.Join(base, "source"), filepath.Join(base, "manifest.json"), files); err != nil {
-		return art, err
-	}
+	// Advance current.json atomically as the single authoritative promotion point.
 	if err := writeFileAtomic(filepath.Join(base, "current.json"), rawPtr, 0o600); err != nil {
 		return art, err
 	}
+	// Best-effort sync of top-level compatibility files after current.json is committed.
+	_ = writeFileAtomic(filepath.Join(base, "artifact.json"), rawMeta, 0o600)
+	_ = writeFileAtomic(filepath.Join(base, "source.zip"), zipBytes, 0o600)
+	_, _ = codegen.SyncDirectory(filepath.Join(base, "source"), filepath.Join(base, "manifest.json"), files)
 
 	return art, nil
 }

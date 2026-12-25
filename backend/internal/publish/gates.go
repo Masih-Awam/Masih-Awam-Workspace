@@ -2,6 +2,7 @@ package publish
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -261,12 +262,24 @@ func EvaluateGates(
 			securityCheck = CheckResult{ID: "security", Name: "security", Status: CheckPassed, Required: true}
 		}
 	} else if len(auditSteps) > 0 {
-		securityCheck = classifyStep("security", "security", true, auditSteps, "")
+		for _, st := range auditSteps {
+			if !st.OK {
+				securityCheck = CheckResult{
+					ID:       "security",
+					Name:     "security",
+					Status:   CheckFailed,
+					Required: true,
+					Detail:   "Dependency vulnerability audit step failed without structured report.",
+				}
+				break
+			}
+		}
 	}
 
 	var browserErrors, viewports []string
 	browserVerified := false
 	var missingRoutes []string
+	missingMobileOrDesktop := false
 	if verifyRes.Browser != nil {
 		viewports = verifyRes.Browser.Viewports
 		browserErrors = append(browserErrors, verifyRes.Browser.Errors...)
@@ -281,8 +294,10 @@ func EvaluateGates(
 				}
 			}
 		}
+		hasViewports := hasDesktopAndMobileViewports(verifyRes.Browser.Viewports)
+		missingMobileOrDesktop = !hasViewports
 		browserVerified = verifyRes.Browser.OK &&
-			len(verifyRes.Browser.Viewports) > 0 &&
+			hasViewports &&
 			len(verifyRes.Browser.Routes) > 0 &&
 			len(missingRoutes) == 0 &&
 			len(verifyRes.Browser.Errors) == 0
@@ -298,6 +313,9 @@ func EvaluateGates(
 		browserFail = strings.Join(browserErrors, "; ")
 	} else if len(missingRoutes) > 0 {
 		browserFail = "Headless browser verification missed expected routes: " + strings.Join(missingRoutes, ", ")
+		browserErrors = append(browserErrors, browserFail)
+	} else if verifyRes.Browser != nil && missingMobileOrDesktop {
+		browserFail = "Headless browser verification requires both desktop and mobile viewports."
 		browserErrors = append(browserErrors, browserFail)
 	} else if verifyRes.Browser != nil && (!verifyRes.Browser.OK || len(verifyRes.Browser.Viewports) == 0 || len(verifyRes.Browser.Routes) == 0) {
 		browserFail = "Headless browser verification requires non-empty viewports, routes, and passing render."
@@ -388,4 +406,28 @@ func EvaluateGates(
 		Viewports:               viewports,
 		UnavailableCapabilities: unavailable,
 	}
+}
+
+func hasDesktopAndMobileViewports(viewports []string) bool {
+	hasDesktop, hasMobile := false, false
+	for _, vp := range viewports {
+		norm := strings.ToLower(strings.TrimSpace(vp))
+		switch {
+		case norm == "desktop":
+			hasDesktop = true
+		case norm == "mobile":
+			hasMobile = true
+		case strings.Contains(norm, "x"):
+			parts := strings.SplitN(norm, "x", 2)
+			w, err := strconv.Atoi(strings.TrimSpace(parts[0]))
+			if err == nil && w > 0 {
+				if w >= 1024 {
+					hasDesktop = true
+				} else if w <= 480 {
+					hasMobile = true
+				}
+			}
+		}
+	}
+	return hasDesktop && hasMobile
 }

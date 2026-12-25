@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,6 +143,17 @@ func TestFileProjectStoreFailedCommitNotRecovered(t *testing.T) {
 	}
 
 	t.Cleanup(func() { commitFailHook = nil })
+	bus := studio.NewEventBus()
+	ch, cancelSub := bus.Subscribe("p-fail")
+	defer cancelSub()
+	w := NewProjectWatcher(dir, bus, 10*time.Millisecond)
+	w.PollOnce()
+	select {
+	case <-ch:
+	default:
+	}
+
+	// 1. Failures BEFORE .revision.json must fail the save, keep v1 on reload, keep OCC at v1, and emit no SSE event.
 	for _, stage := range []string{"before_top_model", "before_revision_marker"} {
 		commitFailHook = func(got string) error {
 			if got == stage {
@@ -169,9 +181,21 @@ func TestFileProjectStoreFailedCommitNotRecovered(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, "p-fail", revisionsDirName, "v2", committedFileName)); !os.IsNotExist(err) {
 			t.Fatalf("stage %s: uncommitted v2 must not have committed.json", stage)
 		}
+		w.PollOnce()
+		select {
+		case ev := <-ch:
+			t.Fatalf("stage %s: unexpected SSE event for failed save: %+v", stage, ev)
+		default:
+		}
 	}
 
-	// Next valid save with expectedVersion=1 must still succeed cleanly to v2.
+	// 2. Failure AFTER .revision.json (post-commit bookkeeping) must still return success v2, reload v2, advance OCC to v2, and emit SSE v2.
+	commitFailHook = func(got string) error {
+		if got == "after_revision_marker" {
+			return os.ErrPermission
+		}
+		return nil
+	}
 	v1 := int64(1)
 	saved, newVer, err := st.SaveProjectWithRevision(ctx, domain.Project{
 		ID:      "p-fail",
@@ -180,7 +204,38 @@ func TestFileProjectStoreFailedCommitNotRecovered(t *testing.T) {
 		StackID: "react",
 		Data:    `{"id":"p-fail","name":"ValidV2","kind":"frontend","stackId":"react","version":1,"elements":[]}`,
 	}, &v1)
+	commitFailHook = nil
 	if err != nil || newVer != 2 || saved.Name != "ValidV2" {
-		t.Fatalf("expected clean save to v2 after failed attempts, got ver=%d err=%v proj=%+v", newVer, err, saved)
+		t.Fatalf("expected save to succeed when only post-commit bookkeeping fails, got ver=%d err=%v proj=%+v", newVer, err, saved)
+	}
+	reloadedV2, err := st.ProjectByID(ctx, "p-fail")
+	if err != nil || reloadedV2.Name != "ValidV2" {
+		t.Fatalf("expected ValidV2 on reload, got proj=%+v err=%v", reloadedV2, err)
+	}
+	// Stale OCC with v1 must now fail; v2 must succeed.
+	if _, _, staleErr := st.SaveProjectWithRevision(ctx, *reloadedV2, &v1); staleErr == nil || !strings.Contains(staleErr.Error(), "version conflict") {
+		t.Fatalf("expected OCC version conflict for stale v1 after v2 commit, got %v", staleErr)
+	}
+	w.PollOnce()
+	select {
+	case ev := <-ch:
+		if ev.Version != 2 {
+			t.Fatalf("expected SSE event version 2, got %+v", ev)
+		}
+	default:
+		t.Fatal("expected SSE event for committed v2")
+	}
+
+	// 3. Corrupted .revision.json with .revisions/ present must recover coherent committed v1 and NEVER fall through to torn top-level model.yaml.
+	projDir := filepath.Join(dir, "p-fail")
+	if err := os.WriteFile(filepath.Join(projDir, revisionFileName), []byte("{corrupt-json"), 0o600); err != nil {
+		t.Fatalf("corrupt .revision.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, modelFileName), []byte("id: p-fail\nname: TornTopLevel\nkind: frontend\nstackId: react\nversion: 99\n"), 0o600); err != nil {
+		t.Fatalf("write torn top-level model.yaml: %v", err)
+	}
+	recovered, err := st.ProjectByID(ctx, "p-fail")
+	if err != nil || recovered.Name != "V1App" {
+		t.Fatalf("expected recovery to coherent committed V1App (never TornTopLevel), got proj=%+v err=%v", recovered, err)
 	}
 }

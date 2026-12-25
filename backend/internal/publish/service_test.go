@@ -99,7 +99,7 @@ func TestPublishGateRejectsSecurityVulnAndMissingBrowser(t *testing.T) {
 				},
 				Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
 				Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2, CaseAssertions: map[string]int{"c-1": 1, "c-2": 1}},
-				Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: []string{"/"}},
+				Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"1440x900", "390x844"}, Routes: []string{"/"}},
 				Audit:    &toolchain.DependencyAuditReport{OK: false, Vulnerabilities: []toolchain.DependencyVulnerability{{Package: "lodash", Severity: "high"}}},
 			}, nil
 		}},
@@ -128,7 +128,7 @@ func TestPublishGateRejectsSecurityVulnAndMissingBrowser(t *testing.T) {
 				},
 				Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
 				Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2, CaseAssertions: map[string]int{"c-1": 1, "c-2": 1}},
-				Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: []string{"/"}},
+				Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"1440x900", "390x844"}, Routes: []string{"/"}},
 				Audit:    &toolchain.DependencyAuditReport{OK: false},
 			}, nil
 		}},
@@ -182,7 +182,7 @@ func TestPublishConcurrentEditMarksStaleAndPreservesLastValid(t *testing.T) {
 			},
 			Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
 			Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2, CaseAssertions: map[string]int{"c-1": 1, "c-2": 1}},
-			Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: []string{"/"}},
+			Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"1440x900", "390x844"}, Routes: []string{"/"}},
 			Audit:    &toolchain.DependencyAuditReport{OK: true},
 		}
 	}
@@ -255,7 +255,7 @@ func TestPublishConcurrentEditMarksStaleAndPreservesLastValid(t *testing.T) {
 		ProjectsDir: projectsDir,
 		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
 			res := passingRes(files)
-			res.Browser = &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: []string{"/other"}}
+			res.Browser = &toolchain.BrowserCheck{OK: true, Viewports: []string{"1440x900", "390x844"}, Routes: []string{"/other"}}
 			return res, nil
 		}},
 	})
@@ -302,5 +302,93 @@ func TestPublishConcurrentEditMarksStaleAndPreservesLastValid(t *testing.T) {
 	})
 	if staleErr != nil || !staleArt.Stale || staleArt.PublishReady {
 		t.Fatalf("expected LoadLatest to fail closed as stale on revalidation error, got art=%+v err=%v", staleArt, staleErr)
+	}
+}
+
+func TestPublishPromotionWindowAndGateCompleteness(t *testing.T) {
+	projectsDir := t.TempDir()
+	store := &memProjectStore{projects: map[string]domain.Project{
+		"p-win": {ID: "p-win", Name: "WinApp", Kind: "frontend", StackID: "react", Data: validFrontendProjectJSON("p-win", "V1")},
+	}}
+
+	fullRes := func(files []toolchain.File) toolchain.VerifyResult {
+		return toolchain.VerifyResult{
+			OK:    true,
+			Files: files,
+			Steps: []toolchain.VerifyStep{
+				{Name: "Biome Lint", OK: true},
+				{Name: "Vite Build", OK: true},
+				{Name: "Vitest", OK: true},
+				{Name: "Playwright Browser", OK: true},
+			},
+			Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
+			Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2, CaseAssertions: map[string]int{"c-1": 1, "c-2": 1}},
+			Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"1440x900", "390x844"}, Routes: []string{"/"}},
+			Audit:    &toolchain.DependencyAuditReport{OK: true},
+		}
+	}
+
+	// 1. Desktop-only browser report must block publish.
+	svcDeskOnly := NewService(Dependencies{
+		Projects:    store,
+		ProjectsDir: projectsDir,
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			res := fullRes(files)
+			res.Browser = &toolchain.BrowserCheck{OK: true, Viewports: []string{"1440x900"}, Routes: []string{"/"}}
+			return res, nil
+		}},
+	})
+	deskArt, err := svcDeskOnly.Publish(context.Background(), Request{ProjectID: "p-win", AccountID: "u1", Trigger: "studio"})
+	if err != nil || deskArt.Verified || deskArt.PublishReady {
+		t.Fatalf("expected desktop-only browser check to block publish, got err=%v art=%+v", err, deskArt)
+	}
+
+	// 2. Missing structured Audit (even with passing Audit step) must block publish.
+	svcNoAudit := NewService(Dependencies{
+		Projects:    store,
+		ProjectsDir: projectsDir,
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			res := fullRes(files)
+			res.Audit = nil
+			res.Steps = append(res.Steps, toolchain.VerifyStep{Name: "Dependency Audit", OK: true})
+			return res, nil
+		}},
+	})
+	noAuditArt, err := svcNoAudit.Publish(context.Background(), Request{ProjectID: "p-win", AccountID: "u1", Trigger: "studio"})
+	if err != nil || noAuditArt.Verified || noAuditArt.PublishReady {
+		t.Fatalf("expected missing structured Audit to block publish, got err=%v art=%+v", err, noAuditArt)
+	}
+
+	// 3. First valid publish promotes V1.
+	svc := NewService(Dependencies{
+		Projects:    store,
+		ProjectsDir: projectsDir,
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			return fullRes(files), nil
+		}},
+	})
+	v1Art, err := svc.Publish(context.Background(), Request{ProjectID: "p-win", AccountID: "u1", Trigger: "studio"})
+	if err != nil || !v1Art.Verified || !v1Art.PublishReady {
+		t.Fatalf("v1 publish failed: err=%v art=%+v", err, v1Art)
+	}
+
+	// 4. Concurrent edit right at promotion boundary (after staging, before current.json) must mark V2 stale and preserve V1.
+	t.Cleanup(func() { promoteRevalidateHook = nil })
+	promoteRevalidateHook = func() {
+		store.set(domain.Project{ID: "p-win", Name: "WinApp", Kind: "frontend", StackID: "react", Data: validFrontendProjectJSON("p-win", "V2-raced")})
+	}
+	v2Art, err := svc.Publish(context.Background(), Request{ProjectID: "p-win", AccountID: "u1", Trigger: "studio"})
+	promoteRevalidateHook = nil
+	if err != nil || !v2Art.Stale || v2Art.PublishReady || (v2Art.VerificationReceipt != nil && v2Art.VerificationReceipt.Applied) {
+		t.Fatalf("expected stale non-applied artifact on promotion-window race, got err=%v art=%+v", err, v2Art)
+	}
+	rawPtr, err := os.ReadFile(filepath.Join(projectsDir, "p-win", "published", "current.json"))
+	if err != nil {
+		t.Fatalf("read current.json: %v", err)
+	}
+	var ptr CurrentPointer
+	_ = json.Unmarshal(rawPtr, &ptr)
+	if ptr.GenerationID != v1Art.GenerationID {
+		t.Fatalf("expected current.json to remain at v1 %q, got %q", v1Art.GenerationID, ptr.GenerationID)
 	}
 }

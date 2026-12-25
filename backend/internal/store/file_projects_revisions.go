@@ -122,6 +122,10 @@ func commitRevision(projDir, projectID string, version int64, modelYAML, layoutJ
 		return err
 	}
 
+	// Post-commit bookkeeping: .revision.json is already durably committed, so failures here must NOT report a save error.
+	if commitFailHook != nil && commitFailHook("after_revision_marker") != nil {
+		return nil
+	}
 	committed := committedManifest{
 		ProjectID:    projectID,
 		Version:      version,
@@ -129,13 +133,9 @@ func commitRevision(projDir, projectID string, version int64, modelYAML, layoutJ
 		LayoutDigest: layoutDigest,
 		CommittedAt:  committedAt,
 	}
-	committedBytes, err := json.Marshal(committed)
-	if err != nil {
-		return err
-	}
-	committedBytes = append(committedBytes, '\n')
-	if err := writeAtomic(filepath.Join(finalRevDir, committedFileName), committedBytes); err != nil {
-		return err
+	if committedBytes, mErr := json.Marshal(committed); mErr == nil {
+		committedBytes = append(committedBytes, '\n')
+		_ = writeAtomic(filepath.Join(finalRevDir, committedFileName), committedBytes)
 	}
 	pruneOldRevisionDirs(revsDir, maxRetainedRevs)
 	return nil

@@ -96,7 +96,7 @@ func (f *fakeSandbox) VerifyToolchain(_ context.Context, _ string, files []toolc
 		{ID: "audit", Name: "Dependency Security Audit", OK: true},
 	}
 	if len(routes) > 0 {
-		browser = &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: routes}
+		browser = &toolchain.BrowserCheck{OK: true, Viewports: []string{"1440x900", "390x844"}, Routes: routes}
 		steps = append(steps, toolchain.VerifyStep{ID: "browser", Name: "Playwright Browser Check", OK: true})
 	}
 	return toolchain.VerifyResult{

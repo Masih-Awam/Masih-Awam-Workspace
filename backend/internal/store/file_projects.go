@@ -414,6 +414,13 @@ func (s *FileProjectStore) readProjectUnlocked(id string) (*domain.Project, erro
 		}
 		return nil, domain.ErrInvalidProject
 	}
+	// If .revision.json exists (even if corrupted/unparseable), never fall through to torn compatibility files.
+	if _, revFileErr := os.Stat(filepath.Join(projDir, revisionFileName)); revFileErr == nil {
+		if recovered, rErr := recoverLatestCoherentRevision(projDir); rErr == nil {
+			return recovered, nil
+		}
+		return nil, domain.ErrInvalidProject
+	}
 	modelBytes, err := os.ReadFile(filepath.Join(projDir, modelFileName))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

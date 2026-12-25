@@ -160,7 +160,7 @@ func TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E(t *testing.T) {
 			CaseAssertions: map[string]int{"case-screen": 1, "case-flow": 1},
 		},
 		Audit:   &toolchain.DependencyAuditReport{OK: true},
-		Browser: &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: []string{"/"}},
+		Browser: &toolchain.BrowserCheck{OK: true, Viewports: []string{"1440x900", "390x844"}, Routes: []string{"/"}},
 	})
 	complete := mustCallTool(t, env.httpMCP, "project_verify_publish", map[string]any{"projectId": pid})
 	completeStatuses := publishStatuses(t, complete)
@@ -202,7 +202,7 @@ func TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E(t *testing.T) {
 		Cases:    []toolchain.TestCaseOutcome{{SuiteID: "fullstack-suite", CaseID: "fullstack-case", Status: "passed"}},
 		Coverage: &toolchain.FlowCoverageRun{Assertions: 1, CaseAssertions: map[string]int{"fullstack-case": 1}},
 		Audit:    &toolchain.DependencyAuditReport{OK: true},
-		Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: []string{"/"}},
+		Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"1440x900", "390x844"}, Routes: []string{"/"}},
 	})
 	fullstack := mustCallTool(t, env.httpMCP, "project_verify_publish", map[string]any{"projectId": "publish-fullstack"})
 	if fullstack["verified"] != true || fullstack["publishReady"] != true {
