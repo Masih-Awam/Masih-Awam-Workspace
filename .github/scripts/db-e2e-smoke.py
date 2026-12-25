@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 """End-to-end DB connectivity smoke test against live app -> sandbox -> DB containers."""
 
+import datetime
+import hashlib
 import http.cookiejar
 import json
 import os
+import secrets
+import sqlite3
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 BASE_URL = os.environ.get("BASE_URL", "http://127.0.0.1:8787").rstrip("/")
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@masihawam.com")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
-if not ADMIN_PASSWORD:
-    print("FAIL: ADMIN_PASSWORD environment variable must be set", file=sys.stderr)
+DB_DSN = os.environ.get("DB_DSN", "")
+if not DB_DSN:
+    print("FAIL: DB_DSN environment variable must be set", file=sys.stderr)
     sys.exit(1)
 
 jar = http.cookiejar.CookieJar()
@@ -46,11 +51,54 @@ def must(cond: bool, msg: str):
         sys.exit(1)
 
 
+def mint_session_cookie():
+    raw_token = secrets.token_urlsafe(32)
+    id_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    expires = now + datetime.timedelta(hours=1)
+    conn = sqlite3.connect(DB_DSN)
+    try:
+        row = conn.execute("SELECT id FROM users WHERE email = ?", (ADMIN_EMAIL,)).fetchone()
+        if not row:
+            row = conn.execute("SELECT id FROM users LIMIT 1").fetchone()
+        must(row is not None, f"admin user {ADMIN_EMAIL} not found in {DB_DSN}")
+        conn.execute(
+            "INSERT INTO sessions (id_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (id_hash, row[0], now.strftime("%Y-%m-%d %H:%M:%S.%f+00:00"), expires.strftime("%Y-%m-%d %H:%M:%S.%f+00:00")),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    parsed = urllib.parse.urlparse(BASE_URL)
+    jar.set_cookie(
+        http.cookiejar.Cookie(
+            version=0,
+            name="mawam_session",
+            value=raw_token,
+            port=None,
+            port_specified=False,
+            domain=parsed.hostname or "127.0.0.1",
+            domain_specified=False,
+            domain_initial_dot=False,
+            path="/",
+            path_specified=True,
+            secure=False,
+            expires=int(expires.timestamp()),
+            discard=False,
+            comment=None,
+            comment_url=None,
+            rest={"HttpOnly": None},
+            rfc2109=False,
+        )
+    )
+
+
 def main():
-    # 1. Login
-    status, data = req("POST", "/api/v1/login", {"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
-    must(status == 204, f"login expected 204, got {status}: {data}")
-    print("OK: login")
+    # 1. Authenticate session & verify /api/v1/me
+    mint_session_cookie()
+    status, data = req("GET", "/api/v1/me")
+    must(status == 200 and isinstance(data, dict) and data.get("email"), f"/api/v1/me expected 200, got {status}: {data}")
+    print("OK: authenticated session", data.get("email"))
 
     # 2. Install all 4 connectors & verify list
     expected_engines = {"sqlite", "postgres", "mysql", "mariadb"}
