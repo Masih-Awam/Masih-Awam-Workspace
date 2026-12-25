@@ -9,6 +9,7 @@ import { simulatePublish } from "@/domain/publish";
 import { databaseConnectionKey, databaseSchemaSignature, projectPublishSignature, resolvePublishButtonState } from "@/domain/publish-state";
 import { techLabel } from "@/domain/project";
 import { syncBackendServiceEnvs } from "@/domain/service-env";
+import { subscribeProjectEvents } from "@/adapters/projects-api";
 import { getRuntimeStatusApi, listRuntimeStatusesApi, runAppApi } from "@/adapters/runtime-api";
 import { tabsFor } from "@/domain/tree";
 import { validateProject } from "@/domain/validate";
@@ -130,6 +131,19 @@ export function StudioPage() {
     // Undo history starts fresh for each project session.
     useProjectsStore.temporal.getState().clear();
   }, [enter, projectId, kind]);
+
+  const hasProject = Boolean(project);
+  useEffect(() => {
+    if (!hasProject || !projectId) return;
+    return subscribeProjectEvents(projectId, {
+      onUpdated: (version) => {
+        void useProjectsStore.getState().handleRemoteProjectEvent(projectId, { type: "updated", version });
+      },
+      onDeleted: () => {
+        void useProjectsStore.getState().handleRemoteProjectEvent(projectId, { type: "deleted" });
+      },
+    });
+  }, [hasProject, projectId]);
 
   // Auto-sync connected backend service URL & random port into FE Environments on open
   const serviceImportCount = project?.serviceImports?.length ?? 0;

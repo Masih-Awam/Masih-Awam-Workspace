@@ -60,7 +60,12 @@ describe("studio shell primitives", () => {
         pending: { p1: baseProj },
         saving: [],
         saveError: { p1: "Save failed" },
+        conflicts: {},
+        remoteVersion: {},
+        remoteDeleted: {},
         saveProject,
+        reloadProject: vi.fn().mockResolvedValue({ ok: true }),
+        forceSaveProject: vi.fn().mockResolvedValue({ ok: true }),
         cancelProject,
       }),
     );
@@ -76,5 +81,41 @@ describe("studio shell primitives", () => {
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     expect(cancelProject).toHaveBeenCalledWith("p1");
+  });
+
+  it("renders UnsavedBar conflict banner with Reload latest and Overwrite actions", () => {
+    const reloadProject = vi.fn().mockResolvedValue({ ok: true });
+    const forceSaveProject = vi.fn().mockResolvedValue({ ok: true });
+    const baseProj = { id: "p1", name: "App", version: 1, elements: [] } as unknown as Project;
+    const editedProj = { id: "p1", name: "App Local", version: 1, elements: [] } as unknown as Project;
+
+    mockProjectsStore.mockImplementation((sel: (s: unknown) => unknown) =>
+      sel({
+        pending: { p1: baseProj },
+        saving: [],
+        saveError: {},
+        conflicts: {
+          p1: {
+            message: "This project was updated elsewhere. Reload the latest version or overwrite to resolve the conflict.",
+            currentVersion: 3,
+          },
+        },
+        remoteVersion: {},
+        remoteDeleted: {},
+        saveProject: vi.fn(),
+        reloadProject,
+        forceSaveProject,
+        cancelProject: vi.fn(),
+      }),
+    );
+
+    render(<UnsavedBar project={editedProj} />);
+    expect(screen.getByRole("alert").textContent).toContain("Server version: v3");
+
+    fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
+    expect(forceSaveProject).toHaveBeenCalledWith("p1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Reload latest" }));
+    expect(reloadProject).toHaveBeenCalledWith("p1");
   });
 });

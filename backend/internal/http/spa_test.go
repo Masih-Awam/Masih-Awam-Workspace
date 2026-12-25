@@ -85,8 +85,8 @@ func TestAPIRoutesWinOverTheSPA(t *testing.T) {
 	if r.StatusCode != 200 || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		t.Fatalf("jwks: %d %q", r.StatusCode, r.Header.Get("Content-Type"))
 	}
-	if r := e.do("GET", "/oidc/login", nil, nil); !strings.Contains(readBody(r), `action="/oidc/login"`) {
-		t.Fatal("the hosted login page must come from the backend, not the SPA")
+	if r := e.do("GET", "/api/v1/auth/status", nil, nil); !strings.Contains(readBody(r), `"sso":true`) {
+		t.Fatal("the auth status endpoint must come from the backend, not the SPA")
 	}
 	if r := e.do("GET", "/healthz", nil, nil); readBody(r) != "ok" {
 		t.Fatal("healthz must not be the SPA")
@@ -100,9 +100,9 @@ func TestSPAAndIdPGetTheirOwnPolicies(t *testing.T) {
 	if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe-eval") || !strings.Contains(csp, "frame-ancestors 'none'") {
 		t.Errorf("SPA CSP: %q", csp)
 	}
-	idp := e.do("GET", "/oidc/login", nil, nil)
-	if !strings.Contains(idp.Header.Get("Content-Security-Policy"), "default-src 'none'") || idp.Header.Get("Cache-Control") != "no-store" {
-		t.Errorf("IdP pages must be strict and uncached: %q %q", idp.Header.Get("Content-Security-Policy"), idp.Header.Get("Cache-Control"))
+	status := e.do("GET", "/api/v1/auth/status", nil, nil)
+	if status.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("auth status must be uncached: %q", status.Header.Get("Cache-Control"))
 	}
 }
 

@@ -152,7 +152,15 @@ func wrapCmdWithBwrap(cmd *exec.Cmd, spec shimSpec) error {
 		roBindIfExists(sysDir)
 	}
 	if spec.ToolchainDir != "" {
-		roBindIfExists(spec.ToolchainDir)
+		if source, sourceErr := toolchainBindSource(spec.ToolchainDir); sourceErr != nil {
+			return fmt.Errorf("resolve toolchain directory for sandbox: %w", sourceErr)
+		} else if source != "" {
+			toolchainPath := filepath.Clean(spec.ToolchainDir)
+			if !bound[toolchainPath] {
+				args = append(args, "--ro-bind", source, toolchainPath)
+				bound[toolchainPath] = true
+			}
+		}
 	}
 	for _, extra := range spec.ExtraReadPaths {
 		roBindIfExists(extra)
@@ -176,6 +184,54 @@ func wrapCmdWithBwrap(cmd *exec.Cmd, spec shimSpec) error {
 	cmd.Path = bwrapBin
 	cmd.Args = args
 	return nil
+}
+
+// toolchainBindSource returns the host-side directory to bind at the stable
+// ToolchainDir path inside bwrap. Node toolchains use an atomic symlink from
+// toolchains/nodejs to toolchains/nodejs-revisions/<revision>; binding the
+// symlink itself leaves its target unavailable in bwrap.
+func toolchainBindSource(toolchainDir string) (string, error) {
+	toolchainDir = filepath.Clean(toolchainDir)
+	info, err := os.Lstat(toolchainDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		if !info.IsDir() {
+			return "", fmt.Errorf("toolchain path is not a directory")
+		}
+		return toolchainDir, nil
+	}
+
+	root, err := filepath.EvalSymlinks(filepath.Dir(toolchainDir))
+	if err != nil {
+		return "", fmt.Errorf("resolve toolchain root: %w", err)
+	}
+	source, err := filepath.EvalSymlinks(toolchainDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve toolchain link: %w", err)
+	}
+	info, err = os.Stat(source)
+	if err != nil {
+		return "", fmt.Errorf("stat toolchain target: %w", err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("toolchain target is not a directory")
+	}
+	rel, err := filepath.Rel(root, source)
+	if err != nil {
+		return "", fmt.Errorf("check toolchain target: %w", err)
+	}
+	if rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("toolchain target escapes managed toolchain root")
+	}
+	if filepath.Base(toolchainDir) == "nodejs" && filepath.Dir(rel) != "nodejs-revisions" {
+		return "", fmt.Errorf("node.js toolchain target is outside nodejs-revisions")
+	}
+	return source, nil
 }
 
 func execTarget(target string, args []string, env []string) error {

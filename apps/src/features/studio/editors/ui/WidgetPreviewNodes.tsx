@@ -128,7 +128,7 @@ function editAttrs(widget: Widget, parentId: string | null, index: number, ctx: 
       event.stopPropagation();
       const position = calculateDropPosition(event, isContainer);
       ctx.setDropTarget(null);
-      if (position === "inside" && isContainer) ctx.place(event.dataTransfer, widget.id, widget.children.length);
+      if (position === "inside" && isContainer) ctx.place(event.dataTransfer, widget.id, widget.children?.length ?? 0);
       else if (position === "before") ctx.place(event.dataTransfer, parentId, index);
       else ctx.place(event.dataTransfer, parentId, index + 1);
     },
@@ -211,8 +211,8 @@ export function Node({
 }) {
   // A folder is only for the List View: it draws what it holds, with nothing of its own around it.
   if (widget.type === "folder") {
-    if (widget.children.length === 0 && ctx.mode === "preview") return null;
-    return <WidgetList widgets={widget.children} parentId={widget.id} scope={scope} ctx={ctx} depth={depth} bare />;
+    if ((widget.children?.length ?? 0) === 0 && ctx.mode === "preview") return null;
+    return <WidgetList widgets={widget.children ?? []} parentId={widget.id} scope={scope} ctx={ctx} depth={depth} bare />;
   }
   const shown = isShown(widget.props.visible, scope);
   if (!shown && ctx.mode === "preview") return null;
@@ -223,7 +223,7 @@ export function Node({
   const domEditProps = withDomPreviewProps(editAttrs(widget, parentId, index, ctx, shown), p.domId || undefined, p.onClick, ctx.mode === "preview", widget.id);
   const fullCls = cls;
   const children = (inner: Scope = scope) => (
-    <WidgetList widgets={widget.children} parentId={widget.id} scope={inner} ctx={ctx} depth={depth} bare />
+    <WidgetList widgets={widget.children ?? []} parentId={widget.id} scope={inner} ctx={ctx} depth={depth} bare />
   );
 
   const shadcnSlug = componentOf(widget, ctx.project.elements)?.shadcn ?? p.shadcn;
@@ -240,7 +240,7 @@ export function Node({
       mode: ctx.mode,
       portalContainer: ctx.portalContainer,
       children: children(),
-      hasChildren: widget.children.length > 0,
+      hasChildren: (widget.children?.length ?? 0) > 0,
       currentValue: p.variable ? showValue(p.variable, scope).text : undefined,
       listData,
       onChangeValue: (val) => {
@@ -270,7 +270,7 @@ export function Node({
   switch (widget.type) {
     case "container": {
       if (p.shellRole === "brand") {
-        return <StudioBrandView props={r} domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} project={ctx.project} scope={scope} extraChildren={widget.children.length > 0 ? children() : null} />;
+        return <StudioBrandView props={r} domId={p.domId || undefined} className={fullCls} domEditProps={domEditProps} project={ctx.project} scope={scope} extraChildren={(widget.children?.length ?? 0) > 0 ? children() : null} />;
       }
       if (p.shellRole === "user-menu") {
         return (
@@ -539,7 +539,7 @@ export function Node({
             }
           }}
         >
-          {widget.children.length > 0 ? (
+          {(widget.children?.length ?? 0) > 0 ? (
             children()
           ) : r.icon?.trim() ? (
             <>
@@ -599,7 +599,7 @@ export function Node({
             ctx.open(p.screenId, passedInputs);
           }}
         >
-          {widget.children.length > 0 ? children() : r.label}
+          {(widget.children?.length ?? 0) > 0 ? children() : r.label}
         </button>
       );
     case "input": {

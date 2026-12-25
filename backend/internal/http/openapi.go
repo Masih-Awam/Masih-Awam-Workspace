@@ -88,7 +88,7 @@ func buildOpenAPIDocument() map[string]any {
 					"type":        "apiKey",
 					"in":          "cookie",
 					"name":        sessionCookie,
-					"description": "HttpOnly session cookie set after signing in at /api/login or /oidc/login.",
+					"description": "HttpOnly sealed BFF session cookie set after signing in via Masih Awam Nexus OIDC SSO.",
 				},
 				"bearerAuth": map[string]any{
 					"type":         "http",

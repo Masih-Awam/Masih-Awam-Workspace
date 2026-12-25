@@ -124,9 +124,16 @@ func newSandboxEnv(t *testing.T) (*env, *fakeSandbox) {
 
 func (e *env) signedIn() {
 	e.t.Helper()
-	if r := e.apiCall("POST", "/api/v1/login", loginBody(configEmail, configPassword), nil); r.StatusCode != 204 {
-		e.t.Fatalf("login: %d", r.StatusCode)
+	ctx := context.Background()
+	user, err := e.svc.Authenticate(ctx, configEmail, configPassword)
+	if err != nil {
+		e.t.Fatalf("signedIn authenticate: %v", err)
 	}
+	raw, _, err := e.svc.CreateSession(ctx, user.ID)
+	if err != nil {
+		e.t.Fatalf("signedIn create session: %v", err)
+	}
+	e.jar["mawam_session"] = raw
 }
 
 func (e *env) post(path, body string, hdr map[string]string) (int, map[string]any) {

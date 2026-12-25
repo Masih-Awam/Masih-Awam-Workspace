@@ -3,12 +3,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-const { mockUseAuthStore } = vi.hoisted(() => ({
+const { mockUseAuthStore, mockEnsureMcpToken, mockRevokeMcpToken } = vi.hoisted(() => ({
   mockUseAuthStore: vi.fn(),
+  mockEnsureMcpToken: vi.fn(),
+  mockRevokeMcpToken: vi.fn(),
 }));
 
 vi.mock("@/store/auth-store", () => ({
   useAuthStore: (selector: (s: unknown) => unknown) => mockUseAuthStore(selector),
+}));
+
+vi.mock("@/adapters/mcp-api", () => ({
+  ensureMcpToken: () => mockEnsureMcpToken(),
+  revokeMcpToken: () => mockRevokeMcpToken(),
 }));
 
 import { WorkspaceSettingsDialog } from "@/components/WorkspaceSettingsDialog";
@@ -20,6 +27,16 @@ describe("WorkspaceSettingsDialog", () => {
   const originalSecure = window.isSecureContext;
 
   beforeEach(() => {
+    vi.clearAllMocks();
+    mockEnsureMcpToken.mockResolvedValue({
+      active: true,
+      id: "tok-1",
+      token: "mawam_mcp_active_24h_token_1234",
+      createdAt: "2026-12-25T10:00:00.000Z",
+      expiresAt: "2026-12-26T10:00:00.000Z",
+      ttlSeconds: 86400,
+    });
+    mockRevokeMcpToken.mockResolvedValue(undefined);
     mockUseAuthStore.mockImplementation(
       (sel: (s: { user: { email: string } | null; logout: () => Promise<void> }) => unknown) =>
         sel({ user: { email: "dev@example.com" }, logout: vi.fn() }),
@@ -34,7 +51,7 @@ describe("WorkspaceSettingsDialog", () => {
     Object.defineProperty(window, "isSecureContext", { value: originalSecure, configurable: true });
   });
 
-  it("opens Workspace Settings from UserMenu, shows endpoint bar + prompt header, and copies", async () => {
+  it("opens Workspace Settings from UserMenu, loads 24h Bearer token into prompt, and copies", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -51,13 +68,50 @@ describe("WorkspaceSettingsDialog", () => {
 
     expect(screen.getByRole("heading", { name: /Workspace Settings/i })).toBeTruthy();
     expect(screen.getByText("MCP Endpoint")).toBeTruthy();
+    expect(screen.getByText("Streamable HTTP · Bearer (24h)")).toBeTruthy();
     expect(screen.getByText("Agent Setup Prompt")).toBeTruthy();
     expect(screen.queryByRole("tab", { name: /stdio/i })).toBeNull();
+
+    await waitFor(() => {
+      expect(mockEnsureMcpToken).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledTimes(1);
+      expect(writeText.mock.calls[0]?.[0]).toContain("Authorization: Bearer mawam_mcp_active_24h_token_1234");
       expect(screen.getByRole("button", { name: "Copied prompt" })).toBeTruthy();
+    });
+  });
+
+  it("revokes the Bearer token and regenerates a new 24h token on demand", async () => {
+    render(<WorkspaceSettingsDialog open onClose={vi.fn()} />);
+
+    const revokeBtn = await screen.findByRole("button", { name: "Revoke" });
+    fireEvent.click(revokeBtn);
+
+    await waitFor(() => {
+      expect(mockRevokeMcpToken).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/Bearer token revoked\./i)).toBeTruthy();
+    });
+
+    const copyBtn = screen.getByRole("button", { name: "Copy prompt" }) as HTMLButtonElement;
+    expect(copyBtn.disabled).toBe(true);
+
+    mockEnsureMcpToken.mockResolvedValueOnce({
+      active: true,
+      id: "tok-2",
+      token: "mawam_mcp_regenerated_token_5678",
+      createdAt: "2026-12-25T10:05:00.000Z",
+      expiresAt: "2026-12-26T10:05:00.000Z",
+      ttlSeconds: 86400,
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Token \(24h\)/i }));
+
+    await waitFor(() => {
+      expect(mockEnsureMcpToken).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
     });
   });
 
@@ -81,29 +135,16 @@ describe("WorkspaceSettingsDialog", () => {
     });
 
     render(<WorkspaceSettingsDialog open onClose={vi.fn()} />);
+    await screen.findByRole("button", { name: "Revoke" });
     fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }));
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Copied prompt" })).toBeTruthy();
     });
     expect(mountedInsideDialog).toBe(true);
-    expect(copiedText).toContain("/.well-known/oauth-protected-resource");
+    expect(copiedText).toContain("Authorization: Bearer mawam_mcp_active_24h_token_1234");
     expect(copiedText).toContain("/api/v1/skills/bundle.tar.gz");
     expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("copies via navigator.clipboard in secure contexts", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-
-    render(<WorkspaceSettingsDialog open onClose={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }));
-
-    await waitFor(() => {
-      expect(writeText).toHaveBeenCalledTimes(1);
-    });
-    expect(writeText.mock.calls[0]?.[0]).toContain("/mcp");
   });
 
   it("shows fallback alert when clipboard write fails", async () => {
@@ -114,6 +155,7 @@ describe("WorkspaceSettingsDialog", () => {
     });
 
     render(<WorkspaceSettingsDialog open={true} onClose={vi.fn()} />);
+    await screen.findByRole("button", { name: "Revoke" });
 
     fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }));
     await waitFor(() => {

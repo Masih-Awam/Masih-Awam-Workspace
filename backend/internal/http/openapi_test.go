@@ -23,6 +23,43 @@ func normalizeFiberPath(p string) string {
 	return fiberParamRe.ReplaceAllString(p, `{$1}`)
 }
 
+func TestProjectRevisionAndValidationOpenAPI(t *testing.T) {
+	paths := openapiPathsCore()
+	collection := paths["/api/v1/projects"].(oaMap)
+	create := collection["post"].(oaMap)
+	if _, ok := create["responses"].(oaMap)["422"]; !ok {
+		t.Fatal("project creation must document hard validation errors as 422")
+	}
+	if _, ok := create["responses"].(oaMap)["201"].(oaMap)["headers"].(oaMap)["ETag"]; !ok {
+		t.Fatal("project creation must document its ETag response header")
+	}
+
+	project := paths["/api/v1/projects/{project}"].(oaMap)
+	get := project["get"].(oaMap)
+	if _, ok := get["responses"].(oaMap)["200"].(oaMap)["headers"].(oaMap)["ETag"]; !ok {
+		t.Fatal("project retrieval must document its ETag response header")
+	}
+	put := project["put"].(oaMap)
+	foundIfMatch := false
+	for _, raw := range put["parameters"].([]oaMap) {
+		if raw["in"] == "header" && raw["name"] == "If-Match" && raw["required"] == false {
+			foundIfMatch = true
+		}
+	}
+	if !foundIfMatch {
+		t.Fatal("project save must document optional If-Match header")
+	}
+	responses := put["responses"].(oaMap)
+	for _, status := range []string{"200", "400", "409", "422"} {
+		if _, ok := responses[status]; !ok {
+			t.Fatalf("project save must document %s response", status)
+		}
+	}
+	if _, ok := responses["200"].(oaMap)["headers"].(oaMap)["ETag"]; !ok {
+		t.Fatal("project save must document its ETag response header")
+	}
+}
+
 func TestOpenAPIAndScalarContract(t *testing.T) {
 	db, err := store.Open("sqlite", t.TempDir()+"/openapi.db")
 	if err != nil {
@@ -329,7 +366,7 @@ func TestWorkspaceAPI4xx5xxUseRFC9457(t *testing.T) {
 	}
 
 	checkProblem(http.MethodGet, "/api/v1/me", "", http.StatusUnauthorized)
-	checkProblem(http.MethodPost, "/api/v1/login", `{"email":"nobody@example.com","password":"wrong"}`, http.StatusUnauthorized)
+	checkProblem(http.MethodGet, "/api/v1/auth/me", "", http.StatusUnauthorized)
 	checkProblem(http.MethodGet, "/api/v1/projects/bad!id", "", http.StatusUnauthorized)
 	checkProblem(http.MethodPost, "/api/v1/crypto", `{bad`, http.StatusUnauthorized)
 }

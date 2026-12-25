@@ -45,6 +45,43 @@ func (c *Connector) resolve(file string) (string, string) {
 	return full, ""
 }
 
+// ensureDatabaseParent creates missing directories for an explicit new database apply.
+// Root.MkdirAll follows only symlinks that stay within the configured projects directory.
+func (c *Connector) ensureDatabaseParent(path string) (string, error) {
+	root, err := filepath.Abs(c.cfg.Dir)
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	parent, err := filepath.Abs(filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, parent)
+	if err != nil || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errors.New("database parent is outside the projects directory")
+	}
+	rootDir, err := os.OpenRoot(root)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rootDir.Close() }()
+	if err := rootDir.MkdirAll(rel, 0o750); err != nil {
+		return "", err
+	}
+	resolvedParent, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", err
+	}
+	resolvedRel, err := filepath.Rel(root, resolvedParent)
+	if err != nil || resolvedRel == ".." || filepath.IsAbs(resolvedRel) || strings.HasPrefix(resolvedRel, ".."+string(filepath.Separator)) {
+		return "", errors.New("database parent is outside the projects directory")
+	}
+	return filepath.Join(resolvedParent, filepath.Base(path)), nil
+}
+
 // Test checks that the file can be opened read-only, or that a new one could be created. It never creates it.
 func (c *Connector) Test(ctx context.Context, req projectdb.Request) projectdb.Result {
 	path, problem := c.resolve(req.Database)

@@ -4,15 +4,19 @@ import { buildAgentSkillInstallPrompt, normalizeWorkspaceOrigin } from "@/domain
 const VENDOR_NAMES = ["claude", "cursor", "windsurf", "copilot", "codex", "gemini"];
 
 describe("buildAgentSkillInstallPrompt", () => {
-  it("defaults to OAuth 2.1 / OIDC discovery with HTTP skill bundle", () => {
+  it("embeds the active 24h Bearer token directly with HTTP skill bundle", () => {
     const prompt = buildAgentSkillInstallPrompt({
       origin: " https://studio.example.com/// ",
+      bearerToken: "mawam_mcp_testtoken123",
+      expiresAt: "2026-12-26T10:00:00.000Z",
     });
     expect(prompt).toContain("Streamable HTTP");
     expect(prompt).toContain("https://studio.example.com/mcp");
-    expect(prompt).toContain("OAuth 2.1 / OIDC");
-    expect(prompt).toContain("https://studio.example.com/.well-known/oauth-protected-resource");
-    expect(prompt).toContain("https://studio.example.com/.well-known/oauth-authorization-server");
+    expect(prompt).toContain("Authorization: Bearer mawam_mcp_testtoken123");
+    expect(prompt).toContain("2026-12-26T10:00:00.000Z");
+    expect(prompt).toContain("no browser login or OAuth flow required");
+    expect(prompt).not.toContain("oauth-protected-resource");
+    expect(prompt).not.toContain("oauth-authorization-server");
     expect(prompt).toContain("https://studio.example.com/api/v1/skills/bundle.tar.gz");
     expect(prompt).toContain("https://studio.example.com/api/v1/skills");
     expect(prompt).toContain("Install or update");
@@ -27,7 +31,6 @@ describe("buildAgentSkillInstallPrompt", () => {
     expect(prompt).toContain("workspace://catalogs/stacks");
     expect(prompt).toContain("workspace://catalogs/widgets");
     expect(prompt).toContain("workspace://catalogs/flow-nodes");
-    expect(prompt).toContain("tailored to your own agent/harness");
     expect(prompt).toContain("bullet points");
     expect(prompt).not.toContain("e.g. `/mcp`");
 
@@ -38,9 +41,11 @@ describe("buildAgentSkillInstallPrompt", () => {
     }
   });
 
-  it("falls back to default origin when omitted or blank", () => {
+  it("falls back to default origin and placeholder when omitted or blank", () => {
     expect(normalizeWorkspaceOrigin()).toBe("http://localhost:8787");
-    expect(buildAgentSkillInstallPrompt()).toContain("http://localhost:8787/mcp");
+    const fallback = buildAgentSkillInstallPrompt();
+    expect(fallback).toContain("http://localhost:8787/mcp");
+    expect(fallback).toContain("<generate-token-in-workspace-settings>");
     expect(buildAgentSkillInstallPrompt({ origin: "   " })).toContain("http://localhost:8787/api/v1/skills/bundle.tar.gz");
   });
 });

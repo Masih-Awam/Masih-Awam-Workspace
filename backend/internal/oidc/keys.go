@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -30,6 +31,22 @@ type Keys struct {
 	active *rsa.PrivateKey
 	kid    string
 	public map[string]*rsa.PublicKey
+}
+
+// SealKey derives a deterministic 32-byte AES-256 key from the active signing key so sealed
+// MCP Bearer tokens persist across server restarts without storing plaintext tokens in SQLite.
+func (k *Keys) SealKey() [32]byte {
+	k.mu.RLock()
+	active := k.active
+	k.mu.RUnlock()
+	h := sha256.New()
+	_, _ = h.Write([]byte("mawam-mcp-bearer-seal-v1:"))
+	if active != nil {
+		_, _ = h.Write(x509.MarshalPKCS1PrivateKey(active))
+	}
+	var out [32]byte
+	copy(out[:], h.Sum(nil))
+	return out
 }
 
 // LoadKeys reads the stored keys and creates the first one on a fresh install.

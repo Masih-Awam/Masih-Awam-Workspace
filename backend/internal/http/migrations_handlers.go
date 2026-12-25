@@ -13,6 +13,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/security"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
 // MigrationStore persists per-project 1-Click Publish migration journals.
@@ -572,7 +573,22 @@ func (s *server) rollbackMigration(c *fiber.Ctx) error {
 	if body.RestoreModel {
 		var snap migrationSnapshot
 		if json.Unmarshal([]byte(journal.SnapshotJSON), &snap) == nil && (snap.PreviousElements != nil || snap.PreviousSchemas != nil) {
-			if proj, err := s.opt.Projects.ProjectByID(c.UserContext(), id); err == nil {
+			if atomic, ok := s.opt.Projects.(AtomicProjectStore); ok {
+				if updated, nextVer, err := atomic.MutateProject(c.UserContext(), id, nil, func(current domain.Project) (domain.Project, error) {
+					nextData, err := applySnapshotToProjectData(current.Data, snap.PreviousSchemas, snap.PreviousElements)
+					if err != nil {
+						return domain.Project{}, err
+					}
+					current.Data = nextData
+					current.UpdatedAt = now
+					return current, nil
+				}); err == nil {
+					restoredProject = json.RawMessage(updated.Data)
+					if s.events != nil {
+						s.events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: id, Version: nextVer, Source: "http"})
+					}
+				}
+			} else if proj, err := s.opt.Projects.ProjectByID(c.UserContext(), id); err == nil {
 				if nextData, err := applySnapshotToProjectData(proj.Data, snap.PreviousSchemas, snap.PreviousElements); err == nil {
 					proj.Data = nextData
 					proj.UpdatedAt = now

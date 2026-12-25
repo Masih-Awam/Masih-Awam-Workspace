@@ -19,4 +19,20 @@ func TestBiomeConfigDoesNotSpellOutTheDeprecatedRecommendedField(t *testing.T) {
 	if linter["enabled"] != true {
 		t.Fatalf("the linter stays enabled: %v", linter)
 	}
+	if parsed["$schema"] != "https://biomejs.dev/schemas/1.9.4/schema.json" {
+		t.Fatalf("generated Biome schema must match the pinned CLI: %v", parsed["$schema"])
+	}
+	files, _ := parsed["files"].(map[string]any)
+	if _, ok := files["includes"]; ok {
+		t.Fatal("Biome 2 files.includes must not be emitted for the pinned 1.9.4 CLI")
+	}
+	if _, ok := files["ignore"]; !ok {
+		t.Fatal("expected Biome 1.9-compatible files.ignore")
+	}
+	if strings.Contains(cfg, `"tailwindDirectives"`) || strings.Contains(cfg, `"noDescendingSpecificity"`) || strings.Contains(cfg, `"noImportantStyles"`) {
+		t.Fatalf("generated config contains Biome 2-only settings:\n%s", cfg)
+	}
+	if strings.Contains(cfg, `"noStaticElementInteractions"`) {
+		t.Fatalf("generated config contains a11y rule unavailable in Biome 1.9:\n%s", cfg)
+	}
 }

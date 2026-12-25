@@ -426,7 +426,10 @@ func (c *Connector) apply(ctx context.Context, path string, fileExists bool, req
 		return projectdb.DataResult{OK: true, Message: fmt.Sprintf("%d table%s will be created.", creates, plural(creates)), Statements: plan}
 	}
 	if !fileExists {
-		var err error
+		path, err = c.ensureDatabaseParent(path)
+		if err != nil {
+			return dataFail("The database folder could not be created safely.")
+		}
 		if db, err = sql.Open("sqlite", fileURI(path, "rwc")); err != nil {
 			return dataFail("The file cannot be created.")
 		}
@@ -587,6 +590,10 @@ func (c *Connector) sync(ctx context.Context, path string, fileExists bool, req 
 	}
 	if !fileExists {
 		var err error
+		path, err = c.ensureDatabaseParent(path)
+		if err != nil {
+			return dataFail("The database folder could not be created safely.")
+		}
 		if db, err = sql.Open("sqlite", fileURI(path, "rwc")); err != nil {
 			return dataFail("The file cannot be created.")
 		}
@@ -595,7 +602,7 @@ func (c *Connector) sync(ctx context.Context, path string, fileExists bool, req 
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return projectdb.DataResult{Message: "The database did not start a transaction.", Statements: plan}
+		return sqliteSchemaTransactionFailure(err, plan)
 	}
 	for _, s := range plan {
 		if _, err := tx.ExecContext(ctx, s.SQL); err != nil {
@@ -607,6 +614,62 @@ func (c *Connector) sync(ctx context.Context, path string, fileExists bool, req 
 		return projectdb.DataResult{Message: "The database could not save the changes, so nothing was applied.", Statements: plan}
 	}
 	return projectdb.DataResult{OK: true, Applied: true, Message: fmt.Sprintf("Applied %d schema change%s.", len(plan), plural(len(plan))), Statements: plan}
+}
+
+type sqliteCodedError interface {
+	error
+	Code() int
+}
+
+// sqliteSchemaTransactionFailure returns only a classified SQLite error code
+// and safe explanation. Driver error strings can contain filesystem paths, so
+// they are not copied into the response or migration journal.
+func sqliteSchemaTransactionFailure(err error, plan []projectdb.Statement) projectdb.DataResult {
+	cause := "the database driver rejected the transaction"
+	var coded sqliteCodedError
+	if errors.As(err, &coded) {
+		code := coded.Code()
+		primary := code & 0xff
+		switch primary {
+		case 1:
+			cause = "SQLite reported a general error"
+		case 5:
+			cause = "the database is busy"
+		case 6:
+			cause = "the database is locked"
+		case 7:
+			cause = "SQLite could not allocate memory"
+		case 8:
+			cause = "the database is read-only"
+		case 9:
+			cause = "the operation was interrupted"
+		case 10:
+			cause = "a database I/O operation failed"
+		case 11, 26:
+			cause = "the database is corrupt or is not a SQLite database"
+		case 13:
+			cause = "the database is full"
+		case 14:
+			cause = "the database file could not be opened"
+		default:
+			cause = "SQLite reported an unclassified error"
+		}
+		return projectdb.DataResult{
+			Message:    fmt.Sprintf("The database did not start a transaction (SQLite error code %d: %s).", code, cause),
+			Statements: plan,
+		}
+	}
+	if errors.Is(err, context.Canceled) {
+		cause = "the request was cancelled"
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		cause = "the transaction request timed out"
+	} else if errors.Is(err, sql.ErrConnDone) {
+		cause = "the database connection is unavailable"
+	}
+	return projectdb.DataResult{
+		Message:    "The database did not start a transaction (" + cause + ").",
+		Statements: plan,
+	}
 }
 
 func (c *Connector) rollback(ctx context.Context, path string, fileExists bool, req projectdb.DataRequest) projectdb.DataResult {

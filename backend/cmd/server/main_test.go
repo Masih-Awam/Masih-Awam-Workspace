@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 )
 
 func serveOn(t *testing.T, status int) string {
@@ -104,12 +102,16 @@ func TestRunWithContextServerAndResetAdmin(t *testing.T) {
 			t.Fatalf("runWithContext exited early: %v", err)
 		default:
 		}
-		resp, err := http.Get("http://127.0.0.1:" + port + "/healthz")
+		healthReq, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+port+"/healthz", nil)
 		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				ok = true
-				break
+			healthReq.Close = true
+			resp, err := http.DefaultClient.Do(healthReq)
+			if err == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					ok = true
+					break
+				}
 			}
 		}
 		time.Sleep(30 * time.Millisecond)
@@ -120,34 +122,23 @@ func TestRunWithContextServerAndResetAdmin(t *testing.T) {
 	if _, err := os.Stat(bootFile); !os.IsNotExist(err) {
 		t.Fatalf("expected no bootstrap password file on unconfigured start, got err=%v", err)
 	}
-	setupReq, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+port+"/api/v1/auth/setup",
-		strings.NewReader(`{"email":"`+config.DefaultAdminEmail+`","password":"InitialStrongPassword!2026","confirmPassword":"InitialStrongPassword!2026"}`))
+	statusReq, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+port+"/api/v1/auth/status", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	setupReq.Header.Set("Content-Type", "application/json")
-	setupReq.Header.Set("Origin", "http://127.0.0.1:"+port)
-	setupResp, err := http.DefaultClient.Do(setupReq)
+	statusReq.Close = true
+	statusResp, err := http.DefaultClient.Do(statusReq)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = setupResp.Body.Close()
-	if setupResp.StatusCode != http.StatusNoContent {
-		t.Fatalf("interactive setup status = %d, want 204", setupResp.StatusCode)
+	_ = statusResp.Body.Close()
+	if statusResp.StatusCode != http.StatusOK {
+		t.Fatalf("auth status = %d, want 200", statusResp.StatusCode)
 	}
+	http.DefaultClient.CloseIdleConnections()
 	cancel()
 	if err := <-errc; err != nil {
 		t.Fatalf("runWithContext server returned error: %v", err)
-	}
-
-	// Reset admin password now succeeds and deletes bootstrap file
-	t.Setenv("ADMIN_PASSWORD_FILE", "")
-	t.Setenv("ADMIN_PASSWORD", "NewStrongPassword!2026")
-	if err := runWithContext(context.Background(), true); err != nil {
-		t.Fatalf("resetAdmin failed: %v", err)
-	}
-	if _, err := os.Stat(bootFile); !os.IsNotExist(err) {
-		t.Fatalf("expected bootstrap file removed after reset-admin-password")
 	}
 
 	// Conflicting ADMIN_PASSWORD + ADMIN_PASSWORD_FILE fails before DB open
@@ -155,6 +146,7 @@ func TestRunWithContextServerAndResetAdmin(t *testing.T) {
 	if err := os.WriteFile(pwFile, []byte("FileStrongPassword!2026\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("ADMIN_PASSWORD", "NewStrongPassword!2026")
 	t.Setenv("ADMIN_PASSWORD_FILE", pwFile)
 	if err := runWithContext(context.Background(), true); err == nil || !strings.Contains(err.Error(), "conflicting password sources") {
 		t.Fatalf("expected conflict error when both ADMIN_PASSWORD and ADMIN_PASSWORD_FILE are set, got: %v", err)

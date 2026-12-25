@@ -78,30 +78,62 @@ func (s *server) updateProjectDependencyOverrides(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &body); err != nil {
 		return writeProblem(c, http.StatusBadRequest, "Invalid JSON", err.Error())
 	}
-	p, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID)
-	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return writeProblem(c, http.StatusNotFound, "Not Found", err.Error())
-		}
-		return writeProblem(c, http.StatusInternalServerError, "Load Project Failed", err.Error())
-	}
-	doc, err := studio.ParseDocument(p.Data)
-	if err != nil {
-		return writeProblem(c, http.StatusBadRequest, "Invalid Document", err.Error())
-	}
 	if body.Overrides == nil {
 		body.Overrides = map[string]string{}
 	}
-	if err := studio.UpdateProjectSettings(doc, studio.UpdateSettingsInput{DependencyOverrides: body.Overrides}); err != nil {
-		return writeProblem(c, http.StatusBadRequest, "Invalid Overrides", err.Error())
+	var nextVer int64
+	if atomic, ok := s.opt.Projects.(AtomicProjectStore); ok {
+		_, ver, err := atomic.MutateProject(c.UserContext(), projectID, nil, func(current domain.Project) (domain.Project, error) {
+			doc, err := studio.ParseDocument(current.Data)
+			if err != nil {
+				return domain.Project{}, err
+			}
+			if err := studio.UpdateProjectSettings(doc, studio.UpdateSettingsInput{DependencyOverrides: body.Overrides}); err != nil {
+				return domain.Project{}, err
+			}
+			raw, err := json.Marshal(doc)
+			if err != nil {
+				return domain.Project{}, err
+			}
+			current.Data = string(raw)
+			return current, nil
+		})
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return writeProblem(c, http.StatusNotFound, "Not Found", err.Error())
+			}
+			if errors.Is(err, studio.ErrInvalidDocument) || errors.Is(err, domain.ErrInvalidProject) {
+				return writeProblem(c, http.StatusBadRequest, "Invalid Overrides", err.Error())
+			}
+			return projectError(c, err)
+		}
+		nextVer = ver
+	} else {
+		p, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return writeProblem(c, http.StatusNotFound, "Not Found", err.Error())
+			}
+			return writeProblem(c, http.StatusInternalServerError, "Load Project Failed", err.Error())
+		}
+		doc, err := studio.ParseDocument(p.Data)
+		if err != nil {
+			return writeProblem(c, http.StatusBadRequest, "Invalid Document", err.Error())
+		}
+		if err := studio.UpdateProjectSettings(doc, studio.UpdateSettingsInput{DependencyOverrides: body.Overrides}); err != nil {
+			return writeProblem(c, http.StatusBadRequest, "Invalid Overrides", err.Error())
+		}
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			return writeProblem(c, http.StatusInternalServerError, "Marshal Failed", err.Error())
+		}
+		p.Data = string(raw)
+		if err := s.opt.Projects.SaveProject(c.UserContext(), p); err != nil {
+			return writeProblem(c, http.StatusInternalServerError, "Save Failed", err.Error())
+		}
 	}
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		return writeProblem(c, http.StatusInternalServerError, "Marshal Failed", err.Error())
-	}
-	p.Data = string(raw)
-	if err := s.opt.Projects.SaveProject(c.UserContext(), p); err != nil {
-		return writeProblem(c, http.StatusInternalServerError, "Save Failed", err.Error())
+	if nextVer > 0 && s.events != nil {
+		s.events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: projectID, Version: nextVer, Source: "http"})
 	}
 	rep, err := s.auditProjectDependencies(c.UserContext(), projectID)
 	if err != nil {

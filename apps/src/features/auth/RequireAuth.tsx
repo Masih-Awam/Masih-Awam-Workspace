@@ -1,11 +1,13 @@
 import { useEffect } from "react";
-import { Navigate, Outlet } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { AlertTriangle, RotateCw } from "lucide-react";
 import { PageShellSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
+import { safeReturnTo } from "@/domain/auth";
 import { useAuthStore } from "@/store/auth-store";
 
 export function RequireAuth() {
+  const location = useLocation();
   const user = useAuthStore((state) => state.user);
   const checked = useAuthStore((state) => state.checked);
   const sessionStatus = useAuthStore((state) => state.sessionStatus);
@@ -41,5 +43,6 @@ export function RequireAuth() {
       </div>
     );
   }
-  return <Navigate to="/login" replace />;
+  const returnTo = safeReturnTo(`${location.pathname}${location.search}`);
+  return <Navigate to={`/login?return_to=${encodeURIComponent(returnTo)}`} replace />;
 }

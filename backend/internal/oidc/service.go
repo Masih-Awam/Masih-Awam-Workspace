@@ -35,6 +35,11 @@ type Repository interface {
 	CreateRefreshToken(ctx context.Context, t *domain.RefreshToken) error
 	ConsumeRefreshToken(ctx context.Context, hash string) (*domain.RefreshToken, error)
 	RevokeFamily(ctx context.Context, familyID string) error
+	ActiveMCPTokenByUser(ctx context.Context, userID string, now time.Time) (*domain.MCPToken, error)
+	CreateMCPToken(ctx context.Context, tok *domain.MCPToken) error
+	MCPTokenByHash(ctx context.Context, hash string) (*domain.MCPToken, error)
+	RevokeUserMCPTokens(ctx context.Context, userID string, now time.Time) (int64, error)
+	TouchMCPTokenLastUsed(ctx context.Context, id string, now time.Time) error
 }
 
 type Options struct {

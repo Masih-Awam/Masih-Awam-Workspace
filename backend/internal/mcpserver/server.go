@@ -13,9 +13,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
+
+// atomicProjectStore is optionally implemented by stores (such as *store.FileProjectStore)
+// that serialize read-modify-write mutations under an exclusive cross-process lock.
+type atomicProjectStore interface {
+	MutateProject(ctx context.Context, id string, expectedVersion *int64, fn func(current domain.Project) (domain.Project, error)) (domain.Project, int64, error)
+}
 
 // ProjectStore defines the persistence operations required by the MCP server.
 type ProjectStore interface {
@@ -171,10 +178,13 @@ type deleteProjectInput struct {
 const publishGateReminder = "MANDATORY BEFORE FINISHING: Run project_validate (0 errors, 0 warnings), project_verify_publish (publishReady=true, verified=true, coveragePercent>90, 0 vulnerabilities), and ui_preview_screenshot(fullPage=true) on desktop & mobile after your final edit."
 
 type mutationOutput struct {
-	ProjectID   string `json:"projectId"`
-	Version     int64  `json:"version"`
-	Status      string `json:"status"`
-	PublishGate string `json:"publishGate,omitempty"`
+	ProjectID       string              `json:"projectId"`
+	Version         int64               `json:"version"`
+	Status          string              `json:"status"`
+	PublishGate     string              `json:"publishGate,omitempty"`
+	DiagnosticCount int                 `json:"diagnosticCount,omitempty"`
+	WarningCount    int                 `json:"warningCount,omitempty"`
+	Diagnostics     []studio.Diagnostic `json:"diagnostics,omitempty"`
 }
 
 type validateOutput struct {
@@ -273,6 +283,8 @@ func registerResources(s *mcp.Server, deps Dependencies) {
 	}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		return jsonResource(req.Params.URI, studio.StackCatalog())
 	})
+
+	registerExpressionCatalogResource(s)
 
 	s.AddResourceTemplate(&mcp.ResourceTemplate{
 		URITemplate: "workspace://projects/{id}/outline",
@@ -604,35 +616,74 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 }
 
 func mutateProject(ctx context.Context, deps Dependencies, projectID string, expected *int64, fn func(doc map[string]any) error) (*mcp.CallToolResult, mutationOutput, error) {
-	p, err := loadValidProject(ctx, deps.Projects, projectID)
-	if err != nil {
-		return nil, mutationOutput{}, actionableErr(err)
+	if !domain.ValidProjectID(projectID) {
+		return nil, mutationOutput{}, actionableErr(domain.ErrInvalidProject)
 	}
-	doc, err := studio.ParseDocument(p.Data)
-	if err != nil {
-		return nil, mutationOutput{}, actionableErr(err)
+	var updatedID string
+	var nextVer int64
+	var draftDiags []studio.Diagnostic
+	var warnCount int
+
+	applyAndValidate := func(current domain.Project) (map[string]any, *domain.Project, error) {
+		doc, err := studio.ParseDocument(current.Data)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := fn(doc); err != nil {
+			return nil, nil, err
+		}
+		encoded, err := studio.EncodeProject(doc, current)
+		if err != nil {
+			return nil, nil, err
+		}
+		hard, draft, warns := studio.PartitionSaveDiagnostics(studio.ValidateProject(*encoded))
+		if len(hard) > 0 {
+			return nil, nil, studio.FormatHardValidationError(hard)
+		}
+		draftDiags, warnCount = draft, warns
+		return doc, encoded, nil
 	}
-	if err := fn(doc); err != nil {
-		return nil, mutationOutput{}, actionableErr(err)
+
+	if atomicStore, ok := deps.Projects.(atomicProjectStore); ok {
+		updated, ver, err := atomicStore.MutateProject(ctx, projectID, expected, func(current domain.Project) (domain.Project, error) {
+			_, encoded, err := applyAndValidate(current)
+			if err != nil {
+				return domain.Project{}, err
+			}
+			return *encoded, nil
+		})
+		if err != nil {
+			return nil, mutationOutput{}, actionableErr(err)
+		}
+		updatedID, nextVer = updated.ID, ver
+	} else {
+		p, err := deps.Projects.ProjectByID(ctx, projectID)
+		if err != nil {
+			return nil, mutationOutput{}, actionableErr(err)
+		}
+		doc, _, err := applyAndValidate(*p)
+		if err != nil {
+			return nil, mutationOutput{}, actionableErr(err)
+		}
+		if nextVer, err = studio.BumpVersion(doc, expected); err != nil {
+			return nil, mutationOutput{}, actionableErr(err)
+		}
+		updated, err := studio.EncodeProject(doc, *p)
+		if err != nil {
+			return nil, mutationOutput{}, actionableErr(err)
+		}
+		if err := deps.Projects.SaveProject(ctx, updated); err != nil {
+			return nil, mutationOutput{}, actionableErr(err)
+		}
+		updatedID = updated.ID
 	}
-	nextVer, err := studio.BumpVersion(doc, expected)
-	if err != nil {
-		return nil, mutationOutput{}, actionableErr(err)
+
+	deps.Events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: updatedID, Version: nextVer, Source: "mcp"})
+	diagCount := len(draftDiags)
+	if len(draftDiags) > 25 {
+		draftDiags = draftDiags[:25]
 	}
-	updated, err := studio.EncodeProject(doc, *p)
-	if err != nil {
-		return nil, mutationOutput{}, actionableErr(err)
-	}
-	if err := deps.Projects.SaveProject(ctx, updated); err != nil {
-		return nil, mutationOutput{}, actionableErr(err)
-	}
-	deps.Events.Publish(studio.ProjectEvent{
-		Type:      "project.updated",
-		ProjectID: updated.ID,
-		Version:   nextVer,
-		Source:    "mcp",
-	})
-	return nil, mutationOutput{ProjectID: updated.ID, Version: nextVer, Status: "updated", PublishGate: publishGateReminder}, nil
+	return nil, mutationOutput{ProjectID: updatedID, Version: nextVer, Status: "updated", PublishGate: publishGateReminder, DiagnosticCount: diagCount, WarningCount: warnCount, Diagnostics: draftDiags}, nil
 }
 
 func loadValidProject(ctx context.Context, store ProjectStore, id string) (*domain.Project, error) {
@@ -677,8 +728,15 @@ func jsonResource(uri string, payload any) (*mcp.ReadResourceResult, error) {
 }
 
 func actionableErr(err error) error {
+	var vc *store.VersionConflictError
+	if errors.As(err, &vc) {
+		return fmt.Errorf("version conflict (OCC) on project %q: expected version %d, current version %d — re-read project_get_outline and retry", vc.ProjectID, vc.Expected, vc.Current)
+	}
 	switch {
 	case errors.Is(err, domain.ErrInvalidProject):
+		if err != domain.ErrInvalidProject {
+			return fmt.Errorf("invalid project input: %w", err)
+		}
 		return fmt.Errorf("invalid project input: check id format, non-empty name, and valid action/parameters")
 	case errors.Is(err, domain.ErrUnsupportedStack):
 		return fmt.Errorf("unsupported kind/stack/framework: read workspace://catalogs/stacks for valid combinations")

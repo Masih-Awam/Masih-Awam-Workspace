@@ -27,33 +27,33 @@ type updateDesignTokensMCPInput struct {
 }
 
 type upsertScreenMCPInput struct {
-	ProjectID       string            `json:"projectId" jsonschema:"The unique project identifier"`
-	ExpectedVersion *int64            `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
-	ID              string            `json:"id,omitempty" jsonschema:"Screen ID (omit to generate; provide existing ID to update)"`
-	Name            string            `json:"name" jsonschema:"Screen display name (e.g. Home, OpnameSessions)"`
-	Route           string            `json:"route" jsonschema:"URL route starting with / (e.g. /, /sessions)"`
-	Access          string            `json:"access,omitempty" jsonschema:"Access policy: anyone or signedIn"`
-	ColorMode       string            `json:"colorMode,omitempty" jsonschema:"Optional per-screen theme polarity override: light or dark"`
-	FolderID        string            `json:"folderId,omitempty" jsonschema:"Optional interface folder ID"`
-	Inputs          []map[string]any  `json:"inputs,omitempty" jsonschema:"Optional screen input parameters"`
-	Locals          []map[string]any  `json:"locals,omitempty" jsonschema:"Optional screen local variables"`
-	Handlers        map[string]string `json:"handlers,omitempty" jsonschema:"Lifecycle event to clientAction ID map"`
-	Style           map[string]any    `json:"style,omitempty" jsonschema:"Optional root screen BlockStyle"`
-	Widgets         []map[string]any  `json:"widgets,omitempty" jsonschema:"Canonical Studio widget tree (omit when updating an existing screen to preserve existing widgets)"`
+	ProjectID       string             `json:"projectId" jsonschema:"The unique project identifier"`
+	ExpectedVersion *int64             `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
+	ID              string             `json:"id,omitempty" jsonschema:"Screen ID (omit to generate; provide existing ID to partially update)"`
+	Name            *string            `json:"name,omitempty" jsonschema:"Screen display name (required on create; omit on update to preserve)"`
+	Route           *string            `json:"route,omitempty" jsonschema:"URL route starting with / (required on create; omit on update to preserve)"`
+	Access          *string            `json:"access,omitempty" jsonschema:"Access policy: anyone or signedIn (omit on update to preserve)"`
+	ColorMode       *string            `json:"colorMode,omitempty" jsonschema:"Optional per-screen theme polarity override: light or dark (empty string clears; omit to preserve)"`
+	FolderID        *string            `json:"folderId,omitempty" jsonschema:"Optional interface folder ID (empty string clears; omit to preserve)"`
+	Inputs          *[]map[string]any  `json:"inputs,omitempty" jsonschema:"Optional screen input parameters (empty array clears; omit to preserve)"`
+	Locals          *[]map[string]any  `json:"locals,omitempty" jsonschema:"Optional screen local variables (empty array clears; omit to preserve)"`
+	Handlers        *map[string]string `json:"handlers,omitempty" jsonschema:"Lifecycle event to clientAction ID patch map (empty map clears all; empty string value deletes that key; omit to preserve)"`
+	Style           *map[string]any    `json:"style,omitempty" jsonschema:"Optional root screen BlockStyle (empty object clears; omit to preserve)"`
+	Widgets         []map[string]any   `json:"widgets,omitempty" jsonschema:"Canonical Studio widget tree (omit when updating an existing screen to preserve existing widgets)"`
 }
 
 type upsertBlockMCPInput struct {
-	ProjectID       string            `json:"projectId" jsonschema:"The unique project identifier"`
-	ExpectedVersion *int64            `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
-	ID              string            `json:"id,omitempty" jsonschema:"Block ID (omit to generate; provide existing ID to update)"`
-	Name            string            `json:"name" jsonschema:"Reusable block display name"`
-	FolderID        string            `json:"folderId,omitempty" jsonschema:"Optional interface folder ID"`
-	Inputs          []map[string]any  `json:"inputs,omitempty" jsonschema:"Optional block input parameters"`
-	Locals          []map[string]any  `json:"locals,omitempty" jsonschema:"Optional block local variables"`
-	Events          []map[string]any  `json:"events,omitempty" jsonschema:"Optional block event definitions"`
-	Handlers        map[string]string `json:"handlers,omitempty" jsonschema:"Lifecycle event to clientAction ID map"`
-	Style           map[string]any    `json:"style,omitempty" jsonschema:"Optional root block BlockStyle"`
-	Widgets         []map[string]any  `json:"widgets,omitempty" jsonschema:"Canonical Studio widget tree (omit when updating an existing block to preserve existing widgets)"`
+	ProjectID       string             `json:"projectId" jsonschema:"The unique project identifier"`
+	ExpectedVersion *int64             `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
+	ID              string             `json:"id,omitempty" jsonschema:"Block ID (omit to generate; provide existing ID to partially update)"`
+	Name            *string            `json:"name,omitempty" jsonschema:"Reusable block display name (required on create; omit on update to preserve)"`
+	FolderID        *string            `json:"folderId,omitempty" jsonschema:"Optional interface folder ID (empty string clears; omit to preserve)"`
+	Inputs          *[]map[string]any  `json:"inputs,omitempty" jsonschema:"Optional block input parameters (empty array clears; omit to preserve)"`
+	Locals          *[]map[string]any  `json:"locals,omitempty" jsonschema:"Optional block local variables (empty array clears; omit to preserve)"`
+	Events          *[]map[string]any  `json:"events,omitempty" jsonschema:"Optional block event definitions (empty array clears; omit to preserve)"`
+	Handlers        *map[string]string `json:"handlers,omitempty" jsonschema:"Lifecycle event to clientAction ID patch map (empty map clears all; empty string value deletes that key; omit to preserve)"`
+	Style           *map[string]any    `json:"style,omitempty" jsonschema:"Optional root block BlockStyle (empty object clears; omit to preserve)"`
+	Widgets         []map[string]any   `json:"widgets,omitempty" jsonschema:"Canonical Studio widget tree (omit when updating an existing block to preserve existing widgets)"`
 }
 
 type mutateWidgetTreeMCPInput struct {
@@ -67,16 +67,44 @@ type mutateWidgetTreeMCPInput struct {
 	WidgetID        string                `json:"widgetId,omitempty" jsonschema:"Target widget ID for update, move, or delete"`
 	PatternID       string                `json:"patternId,omitempty" jsonschema:"Built-in Studio template ID for action=insert_pattern (e.g. dashboard-page, login-screen, stat-cards, page-header, data-table-card)"`
 	Widget          map[string]any        `json:"widget,omitempty" jsonschema:"Widget definition for insert"`
-	Patch           *studio.WidgetPatchIn `json:"patch,omitempty" jsonschema:"Partial widget updates for update"`
+	Patch           *studio.WidgetPatchIn `json:"patch,omitempty" jsonschema:"Partial widget updates for update (supports name, props, classes, componentId, and structured style patch)"`
 }
 
 type uiMutationOutput struct {
-	ProjectID    string            `json:"projectId"`
-	ElementID    string            `json:"elementId"`
-	Version      int64             `json:"version"`
-	Status       string            `json:"status"`
-	NamedWidgets map[string]string `json:"namedWidgets,omitempty"`
-	PublishGate  string            `json:"publishGate,omitempty"`
+	ProjectID       string              `json:"projectId"`
+	ElementID       string              `json:"elementId"`
+	Version         int64               `json:"version"`
+	Status          string              `json:"status"`
+	NamedWidgets    map[string]string   `json:"namedWidgets,omitempty"`
+	PublishGate     string              `json:"publishGate,omitempty"`
+	DiagnosticCount int                 `json:"diagnosticCount,omitempty"`
+	WarningCount    int                 `json:"warningCount,omitempty"`
+	Diagnostics     []studio.Diagnostic `json:"diagnostics,omitempty"`
+}
+
+func uiOutputFromMutation(res mutationOutput, elementID string) uiMutationOutput {
+	return uiMutationOutput{
+		ProjectID:       res.ProjectID,
+		ElementID:       elementID,
+		Version:         res.Version,
+		Status:          res.Status,
+		PublishGate:     res.PublishGate,
+		DiagnosticCount: res.DiagnosticCount,
+		WarningCount:    res.WarningCount,
+		Diagnostics:     res.Diagnostics,
+	}
+}
+
+type upsertComponentMCPInput struct {
+	ProjectID       string            `json:"projectId" jsonschema:"The unique project identifier"`
+	ExpectedVersion *int64            `json:"expectedVersion,omitempty" jsonschema:"Optional OCC version for safe concurrent edits"`
+	ID              string            `json:"id,omitempty" jsonschema:"Component ID (omit to generate; provide existing ID to partially update)"`
+	Name            string            `json:"name,omitempty" jsonschema:"Reusable component display name (required on create; omit on update to preserve)"`
+	FolderID        *string           `json:"folderId,omitempty" jsonschema:"Optional interface folder ID (empty string clears; omit to preserve)"`
+	Widget          string            `json:"widget,omitempty" jsonschema:"Backing canonical widget primitive (required on create; omit on update to preserve)"`
+	Shadcn          *string           `json:"shadcn,omitempty" jsonschema:"Optional shadcn/ui registry slug (empty string clears; omit to preserve)"`
+	Props           map[string]string `json:"props,omitempty" jsonschema:"Default widget props (omit on update to preserve)"`
+	Classes         *string           `json:"classes,omitempty" jsonschema:"Default Tailwind utility classes using semantic tokens (omit on update to preserve)"`
 }
 
 func registerUITools(s *mcp.Server, deps Dependencies) {
@@ -108,7 +136,7 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status, PublishGate: res.PublishGate}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -144,7 +172,7 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status, PublishGate: res.PublishGate}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -178,7 +206,7 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: elementID, Version: res.Version, Status: res.Status, PublishGate: res.PublishGate}, nil
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -216,7 +244,37 @@ func registerUITools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, uiMutationOutput{}, uiActionableErr(err)
 		}
-		return nil, uiMutationOutput{ProjectID: res.ProjectID, ElementID: widgetID, Version: res.Version, Status: res.Status, NamedWidgets: namedWidgets, PublishGate: res.PublishGate}, nil
+		out := uiOutputFromMutation(res, widgetID)
+		out.NamedWidgets = namedWidgets
+		return nil, out, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "ui_upsert_component",
+		Title:       "Upsert Reusable UI Component",
+		Description: "Create or partially update a reusable uiComponent definition (widget primitive, shadcn slug, props, and semantic Tailwind classes).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in upsertComponentMCPInput) (*mcp.CallToolResult, uiMutationOutput, error) {
+		var elementID string
+		_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
+			el, err := studio.UpsertUIComponent(doc, studio.UIComponentInput{
+				ID:       in.ID,
+				Name:     in.Name,
+				FolderID: in.FolderID,
+				Widget:   in.Widget,
+				Shadcn:   in.Shadcn,
+				Props:    in.Props,
+				Classes:  in.Classes,
+			})
+			if err != nil {
+				return err
+			}
+			elementID, _ = el["id"].(string)
+			return nil
+		})
+		if err != nil {
+			return nil, uiMutationOutput{}, uiActionableErr(err)
+		}
+		return nil, uiOutputFromMutation(res, elementID), nil
 	})
 }
 
@@ -258,11 +316,11 @@ func uiActionableErr(err error) error {
 	case errors.Is(err, studio.ErrInvalidWidgetType):
 		return fmt.Errorf("%v: read workspace://catalogs/widgets for valid Studio widget types", err)
 	case errors.Is(err, studio.ErrNonContainerParent):
-		return fmt.Errorf("%v: only container, folder, form, dialog, list, and if widgets accept children", err)
+		return err
 	case errors.Is(err, studio.ErrWidgetNotFound):
 		return fmt.Errorf("widget not found: inspect the screen/block via project_get_element first")
 	case errors.Is(err, studio.ErrInvalidWidgetAction):
-		return fmt.Errorf("invalid widget tree action: use insert, update, move, or delete")
+		return fmt.Errorf("invalid widget tree action: use insert, insert_pattern, update, move, or delete")
 	default:
 		return err
 	}

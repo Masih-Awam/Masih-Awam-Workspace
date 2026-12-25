@@ -14,17 +14,29 @@ func emitNextConfig(proj ir.IRProject) []toolchain.File {
 		pkgName = "workspace-fullstack"
 	}
 
-	dbDep := ""
+	dbDeps := []string{}
 	switch strings.ToLower(proj.DatabaseEngine) {
 	case "mysql", "mariadb":
-		dbDep = `    "mysql2": "latest",` + "\n"
+		dbDeps = append(dbDeps, "mysql2")
 	default:
-		dbDep = `    "pg": "latest",` + "\n"
+		dbDeps = append(dbDeps, "pg")
 	}
-	redisDeps := ""
+	redisDeps := []string{}
 	if proj.RedisEnabled {
-		redisDeps = `    "bullmq": "latest",` + "\n" + `    "ioredis": "latest",` + "\n"
+		redisDeps = []string{"bullmq", "ioredis"}
 	}
+	prodDeps := []string{
+		"next", "react", "react-dom", "lucide-react", "@iconify/react", "radix-ui",
+		"class-variance-authority", "clsx", "tailwind-merge", "jose", "zod",
+	}
+	prodDeps = append(prodDeps, dbDeps...)
+	prodDeps = append(prodDeps, redisDeps...)
+	devDeps := []string{
+		"@biomejs/biome", "@vitejs/plugin-react", "@tailwindcss/postcss", "@types/pg",
+		"@types/react", "@types/react-dom", "postcss", "tailwindcss", "typescript", "vitest",
+	}
+	prodDepsJSON := toolchain.PackageJSONDeps(false, prodDeps)
+	devDepsJSON := toolchain.PackageJSONDeps(true, devDeps)
 
 	pkgJSON := fmt.Sprintf(`{
   "name": %q,
@@ -39,37 +51,22 @@ func emitNextConfig(proj ir.IRProject) []toolchain.File {
     "test": "vitest run"
   },
   "dependencies": {
-    "next": "latest",
-    "react": "latest",
-    "react-dom": "latest",
-    "lucide-react": "latest",
-    "@iconify/react": "latest",
-    "radix-ui": "latest",
-    "class-variance-authority": "latest",
-    "clsx": "latest",
-    "tailwind-merge": "latest",
-    "jose": "latest",
-%s%s    "zod": "latest"
+%s
   },
   "devDependencies": {
-    "@biomejs/biome": "latest",
-    "@tailwindcss/postcss": "latest",
-    "@types/node": "%s",
-    "@types/pg": "latest",
-    "@types/react": "latest",
-    "@types/react-dom": "latest",
-    "postcss": "latest",
-    "tailwindcss": "latest",
-    "typescript": "latest",
-    "vitest": "latest"
+%s
   }
 }
-`, pkgName, dbDep, redisDeps, toolchain.NodeTypesVersion())
+`, pkgName, prodDepsJSON, devDepsJSON)
 
 	nextConfig := `import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  webpack(config) {
+    config.resolve.extensionAlias = { ...config.resolve.extensionAlias, ".js": [".js", ".ts", ".tsx"] };
+    return config;
+  },
   images: {
     unoptimized: true,
   },

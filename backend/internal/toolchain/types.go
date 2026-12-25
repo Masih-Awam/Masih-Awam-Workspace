@@ -34,7 +34,8 @@ var (
 		"@playwright/test",
 	}
 	NodeFullstackPackages = []string{
-		"next", "@tailwindcss/postcss", "postcss", "zod",
+		"next", "@tailwindcss/postcss", "postcss", "zod", "jose", "pg", "@types/pg", "mysql2",
+		"bullmq", "ioredis",
 	}
 )
 

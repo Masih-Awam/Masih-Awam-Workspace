@@ -3,6 +3,8 @@ package httpapi
 func openapiPathsCore() map[string]any {
 	p := oaMap{}
 	sec := oaSession()
+	projectETag := oaMap{"ETag": oaMap{"description": "Strong project revision token, such as `\"v3\"`.", "schema": oaMap{"type": "string"}}}
+	ifMatch := oaMap{"name": "If-Match", "in": "header", "required": false, "description": "Optional strong ETag from a prior project response. A stale token rejects the save with 409.", "schema": oaMap{"type": "string"}}
 
 	p["/healthz"] = oaMap{
 		"get": oaMap{
@@ -25,35 +27,6 @@ func openapiPathsCore() map[string]any {
 			"responses": oaMap{"200": oaMap{"description": "OpenID Provider metadata.", "content": oaJSON(oaRef("OIDCDiscovery"))}},
 		},
 	}
-	p["/.well-known/oauth-protected-resource"] = oaMap{
-		"get": oaMap{
-			"tags":      []string{"OIDC"},
-			"summary":   "OAuth 2.1 Protected Resource Metadata (RFC 9728)",
-			"responses": oaMap{"200": oaMap{"description": "Protected resource metadata for /mcp.", "content": oaJSON(oaMap{"type": "object"})}},
-		},
-	}
-	p["/.well-known/oauth-protected-resource/mcp"] = oaMap{
-		"get": oaMap{
-			"tags":      []string{"OIDC"},
-			"summary":   "OAuth 2.1 Protected Resource Metadata for /mcp",
-			"responses": oaMap{"200": oaMap{"description": "Protected resource metadata for /mcp.", "content": oaJSON(oaMap{"type": "object"})}},
-		},
-	}
-	p["/.well-known/oauth-authorization-server"] = oaMap{
-		"get": oaMap{
-			"tags":      []string{"OIDC"},
-			"summary":   "OAuth 2.1 Authorization Server Metadata (RFC 8414)",
-			"responses": oaMap{"200": oaMap{"description": "Authorization server metadata including loopback DCR.", "content": oaJSON(oaMap{"type": "object"})}},
-		},
-	}
-	p["/oauth/register"] = oaMap{
-		"post": oaMap{
-			"tags":        []string{"OIDC"},
-			"summary":     "Dynamic Client Registration (RFC 7591, loopback/native PKCE only)",
-			"requestBody": oaMap{"required": true, "content": oaJSON(oaMap{"type": "object"})},
-			"responses":   oaMap{"201": oaMap{"description": "Registered public PKCE client.", "content": oaJSON(oaMap{"type": "object"})}, "400": oaProblem("Invalid redirect_uri or client metadata.")},
-		},
-	}
 	p["/oidc/jwks"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"OIDC"},
@@ -65,7 +38,7 @@ func openapiPathsCore() map[string]any {
 		"get": oaMap{
 			"tags":        []string{"OIDC"},
 			"summary":     "OIDC authorization endpoint",
-			"description": "Starts an OIDC authorization code + PKCE flow; redirects to `/oidc/login` or back to the client.",
+			"description": "Starts an OIDC authorization code + PKCE flow; redirects to `/api/v1/auth/login` or back to the client.",
 			"parameters": []oaMap{
 				oaQueryParam("client_id", "Registered OIDC client id.", true, oaMap{"type": "string"}),
 				oaQueryParam("redirect_uri", "Registered callback URI.", true, oaMap{"type": "string"}),
@@ -83,31 +56,6 @@ func openapiPathsCore() map[string]any {
 			"summary":    "OIDC end-session endpoint",
 			"parameters": []oaMap{oaQueryParam("post_logout_redirect_uri", "Where to redirect after sign-out.", false, oaMap{"type": "string"})},
 			"responses":  oaMap{"303": oaRedirect("Redirect after ending session."), "200": oaHTML("Signed out page.")},
-		},
-	}
-	p["/oidc/login"] = oaMap{
-		"get": oaMap{
-			"tags":       []string{"OIDC"},
-			"summary":    "Hosted login page",
-			"parameters": []oaMap{oaQueryParam("next", "Safe relative return path.", false, oaMap{"type": "string"})},
-			"responses":  oaMap{"200": oaHTML("Sign-in HTML form.")},
-		},
-		"post": oaMap{
-			"tags":    []string{"OIDC"},
-			"summary": "Submit hosted login form",
-			"requestBody": oaMap{
-				"required": true,
-				"content": oaMap{
-					"application/x-www-form-urlencoded": oaMap{
-						"schema": oaMap{
-							"type":       "object",
-							"required":   []string{"email", "password", "csrf"},
-							"properties": oaMap{"email": oaMap{"type": "string"}, "password": oaMap{"type": "string"}, "csrf": oaMap{"type": "string"}, "next": oaMap{"type": "string"}},
-						},
-					},
-				},
-			},
-			"responses": oaMap{"303": oaRedirect("Redirect on successful sign-in."), "401": oaHTML("Invalid credentials."), "403": oaHTML("Expired CSRF form."), "429": oaProblemRetry("Too many login attempts.")},
 		},
 	}
 	p["/oidc/token"] = oaMap{
@@ -140,85 +88,62 @@ func openapiPathsCore() map[string]any {
 	p["/api/v1/auth/status"] = oaMap{
 		"get": oaMap{
 			"tags":    []string{"Session"},
-			"summary": "Check whether initial administrator setup is still pending",
+			"summary": "Nexus OIDC SSO configuration status",
 			"responses": oaMap{
 				"200": oaMap{
-					"description": "Setup status.",
+					"description": "SSO status.",
 					"content": oaJSON(oaMap{
 						"type":     "object",
-						"required": []string{"setupRequired"},
+						"required": []string{"sso", "provider", "issuer", "configured", "loginUrl"},
 						"properties": oaMap{
-							"setupRequired": oaMap{"type": "boolean"},
+							"sso":        oaMap{"type": "boolean"},
+							"provider":   oaMap{"type": "string"},
+							"issuer":     oaMap{"type": "string"},
+							"configured": oaMap{"type": "boolean"},
+							"loginUrl":   oaMap{"type": "string"},
 						},
 					}),
 				},
 			},
 		},
 	}
-
-	p["/api/v1/auth/check-email"] = oaMap{
-		"post": oaMap{
-			"tags":        []string{"Session"},
-			"summary":     "Check whether initial setup or password sign-in is needed for email step",
-			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("CheckEmailRequest"))},
-			"responses": oaMap{
-				"200": oaMap{"description": "Email check result.", "content": oaJSON(oaRef("CheckEmailResponse"))},
-				"422": oaProblem("Invalid email address."),
-				"429": oaProblemRetry("Too many attempts."),
-			},
-		},
-	}
-	p["/api/v1/auth/setup"] = oaMap{
-		"post": oaMap{
-			"tags":        []string{"Session"},
-			"summary":     "Create the initial administrator account and sign in",
-			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("SetupAdminRequest"))},
-			"responses": oaMap{
-				"204": oaMap{"description": "Administrator created; HttpOnly session cookie set."},
-				"409": oaProblem("Administrator account already exists."),
-				"422": oaProblem("Invalid email, weak password, or password mismatch."),
-				"429": oaProblemRetry("Too many setup attempts."),
-			},
-		},
-	}
-	p["/api/v1/auth/change-password"] = oaMap{
-		"post": oaMap{
-			"tags":        []string{"Session"},
-			"summary":     "Change signed-in user password",
-			"security":    sec,
-			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("ChangePasswordRequest"))},
-			"responses": oaMap{
-				"204": oaMap{"description": "Password updated and existing sessions revoked."},
-				"401": oaProblem("Not signed in or current password is incorrect."),
-				"422": oaProblem("Validation failed."),
-				"429": oaProblemRetry("Too many attempts."),
-			},
-		},
-	}
-	p["/api/v1/login"] = oaMap{
-		"post": oaMap{
-			"tags":        []string{"Session"},
-			"summary":     "Sign in to Workspace",
-			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("LoginRequest"))},
-			"responses":   oaMap{"200": oaMap{"description": "Signed in; session cookie set.", "content": oaJSON(oaRef("Me"))}, "401": oaProblem("Invalid credentials."), "429": oaProblemRetry("Too many login attempts.")},
-		},
-	}
-	p["/api/v1/logout"] = oaMap{
-		"post": oaMap{
-			"tags":      []string{"Session"},
-			"summary":   "Sign out",
-			"security":  sec,
-			"responses": oaMap{"204": oaMap{"description": "Signed out."}},
-		},
-	}
-	p["/api/v1/me"] = oaMap{
+	p["/api/v1/auth/login"] = oaMap{
 		"get": oaMap{
-			"tags":      []string{"Session"},
-			"summary":   "Current signed-in user",
-			"security":  sec,
-			"responses": oaMap{"200": oaMap{"description": "Account profile.", "content": oaJSON(oaRef("Me"))}, "401": oaProblem("Not signed in.")},
+			"tags":       []string{"Session"},
+			"summary":    "Start Masih Awam Nexus OIDC SSO login (Authorization Code + PKCE S256)",
+			"parameters": []oaMap{oaQueryParam("return_to", "Safe relative return path.", false, oaMap{"type": "string"})},
+			"responses":  oaMap{"303": oaRedirect("Redirect to Nexus OIDC authorization endpoint.")},
 		},
 	}
+	p["/api/v1/auth/callback"] = oaMap{
+		"get": oaMap{
+			"tags":    []string{"Session"},
+			"summary": "OIDC SSO callback (exchanges code, verifies ID token, sets sealed HttpOnly session cookie)",
+			"parameters": []oaMap{
+				oaQueryParam("code", "Authorization code.", false, oaMap{"type": "string"}),
+				oaQueryParam("state", "Opaque CSRF state.", false, oaMap{"type": "string"}),
+				oaQueryParam("iss", "Issuer parameter (RFC 9700).", false, oaMap{"type": "string"}),
+			},
+			"responses": oaMap{"303": oaRedirect("Redirect to return_to or /login?auth_error=...")},
+		},
+	}
+	logoutOp := oaMap{
+		"tags":        []string{"Session"},
+		"summary":     "Sign out and build Nexus RP-Initiated Logout URL",
+		"security":    sec,
+		"requestBody": oaMap{"required": false, "content": oaJSON(oaMap{"type": "object"})},
+		"responses":   oaMap{"200": oaMap{"description": "Signed out; returns end_session_url.", "content": oaJSON(oaMap{"type": "object", "properties": oaMap{"end_session_url": oaMap{"type": "string"}}})}},
+	}
+	p["/api/v1/auth/logout"] = oaMap{"post": logoutOp}
+	p["/api/v1/logout"] = oaMap{"post": logoutOp}
+	meOp := oaMap{
+		"tags":      []string{"Session"},
+		"summary":   "Current signed-in user",
+		"security":  sec,
+		"responses": oaMap{"200": oaMap{"description": "Account profile.", "content": oaJSON(oaRef("Me"))}, "401": oaProblem("Not signed in.")},
+	}
+	p["/api/v1/auth/me"] = oaMap{"get": meOp}
+	p["/api/v1/me"] = oaMap{"get": meOp}
 	p["/api/v1/skills"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Session"},
@@ -326,7 +251,12 @@ func openapiPathsCore() map[string]any {
 			"summary":     "Create a project",
 			"security":    sec,
 			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("ProjectDocument"))},
-			"responses":   oaMap{"201": oaMap{"description": "Created project.", "content": oaJSON(oaRef("ProjectDocument"))}, "401": oaProblem("Not signed in."), "409": oaProblem("Project already exists.")},
+			"responses": oaMap{
+				"201": oaMap{"description": "Created project.", "headers": projectETag, "content": oaJSON(oaRef("ProjectDocument"))},
+				"401": oaProblem("Not signed in."),
+				"409": oaProblem("Project already exists."),
+				"422": oaProblem("Project contains hard structural validation errors."),
+			},
 		},
 	}
 	p["/api/v1/projects/{project}"] = oaMap{
@@ -335,15 +265,21 @@ func openapiPathsCore() map[string]any {
 			"summary":    "Get a project",
 			"security":   sec,
 			"parameters": []oaMap{projParam},
-			"responses":  oaMap{"200": oaMap{"description": "Full project document.", "content": oaJSON(oaRef("ProjectDocument"))}, "404": oaProblem("Project not found.")},
+			"responses":  oaMap{"200": oaMap{"description": "Full project document.", "headers": projectETag, "content": oaJSON(oaRef("ProjectDocument"))}, "404": oaProblem("Project not found.")},
 		},
 		"put": oaMap{
 			"tags":        []string{"Projects"},
 			"summary":     "Save a project",
 			"security":    sec,
-			"parameters":  []oaMap{projParam},
+			"parameters":  []oaMap{projParam, ifMatch},
 			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("ProjectDocument"))},
-			"responses":   oaMap{"200": oaMap{"description": "Saved project.", "content": oaJSON(oaRef("ProjectDocument"))}, "404": oaProblem("Project not found."), "409": oaProblem("Revision conflict.")},
+			"responses": oaMap{
+				"200": oaMap{"description": "Saved project.", "headers": projectETag, "content": oaJSON(oaRef("ProjectDocument"))},
+				"400": oaProblem("Malformed If-Match ETag."),
+				"404": oaProblem("Project not found."),
+				"409": oaProblem("Stale If-Match revision."),
+				"422": oaProblem("Project contains hard structural validation errors."),
+			},
 		},
 		"delete": oaMap{
 			"tags":       []string{"Projects"},
@@ -367,25 +303,58 @@ func openapiPathsCore() map[string]any {
 			},
 		},
 	}
+	p["/api/v1/mcp/token"] = oaMap{
+		"get": oaMap{
+			"tags":     []string{"MCP"},
+			"summary":  "Get active 24h MCP Bearer token",
+			"security": []oaMap{{"sessionCookie": []string{}}},
+			"responses": oaMap{
+				"200": oaMap{"description": "Active MCP Bearer token state.", "content": oaJSON(oaMap{"type": "object"})},
+				"401": oaProblem("Authentication required."),
+			},
+		},
+		"post": oaMap{
+			"tags":        []string{"MCP"},
+			"summary":     "Ensure active 24h MCP Bearer token",
+			"security":    []oaMap{{"sessionCookie": []string{}}},
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaMap{"type": "object"})},
+			"responses": oaMap{
+				"200": oaMap{"description": "Active or newly minted 24h MCP Bearer token.", "content": oaJSON(oaMap{"type": "object"})},
+				"401": oaProblem("Authentication required."),
+			},
+		},
+	}
+	p["/api/v1/mcp/token/revoke"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"MCP"},
+			"summary":     "Revoke active MCP Bearer token",
+			"security":    []oaMap{{"sessionCookie": []string{}}},
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaMap{"type": "object"})},
+			"responses": oaMap{
+				"200": oaMap{"description": "Revocation confirmation.", "content": oaJSON(oaMap{"type": "object"})},
+				"401": oaProblem("Authentication required."),
+			},
+		},
+	}
 	p["/mcp"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"MCP"},
-			"summary":     "Model Context Protocol (Streamable HTTP)",
-			"security":    []oaMap{{"bearerAuth": []string{"openid"}}, {"sessionCookie": []string{}}},
+			"summary":     "Model Context Protocol (Streamable HTTP, 24h Bearer token auth)",
+			"security":    []oaMap{{"bearerAuth": []string{}}, {"sessionCookie": []string{}}},
 			"requestBody": oaMap{"required": true, "content": oaJSON(oaMap{"type": "object"})},
 			"responses": oaMap{
 				"200": oaMap{"description": "JSON-RPC 2.0 response or SSE stream.", "content": oaJSON(oaMap{"type": "object"})},
-				"401": oaProblem("Authentication required."),
+				"401": oaProblem("Valid Bearer token required."),
 				"500": oaProblem("Internal server error."),
 			},
 		},
 		"get": oaMap{
 			"tags":     []string{"MCP"},
 			"summary":  "Model Context Protocol SSE stream",
-			"security": []oaMap{{"bearerAuth": []string{"openid"}}, {"sessionCookie": []string{}}},
+			"security": []oaMap{{"bearerAuth": []string{}}, {"sessionCookie": []string{}}},
 			"responses": oaMap{
 				"200": oaMap{"description": "MCP SSE stream.", "content": oaMap{"text/event-stream": oaMap{"schema": oaMap{"type": "string"}}}},
-				"401": oaProblem("Authentication required."),
+				"401": oaProblem("Valid Bearer token required."),
 				"405": oaProblem("Method not allowed in stateless mode."),
 				"500": oaProblem("Internal server error."),
 			},

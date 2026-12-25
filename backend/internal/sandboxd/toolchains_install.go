@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,12 +107,54 @@ func buildNpmInstallEnv(runtimeBinDir, homeDir, cacheDir string, ignoreScripts b
 		"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
 		"HOME=" + homeDir,
 		"NPM_CONFIG_CACHE=" + cacheDir,
+		"NPM_CONFIG_STRICT_SSL=true",
 		"NO_COLOR=1",
 	}
 	if ignoreScripts {
 		env = append(env, "NPM_CONFIG_IGNORE_SCRIPTS=true")
+		// npm downloads run in this isolated installer process, so only the trusted
+		// daemon's proxy settings are forwarded. Authenticated proxies are rejected.
+		if p, err := toolchainProxyForURL(mustToolchainURL("https://registry.npmjs.org/")); err == nil && p != nil {
+			env = append(env, "HTTPS_PROXY="+p.String(), "https_proxy="+p.String())
+		}
+		for _, key := range []string{"NO_PROXY", "no_proxy"} {
+			if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+				env = append(env, key+"="+value)
+			}
+		}
+	}
+	for _, key := range []string{"SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "NPM_CONFIG_CAFILE"} {
+		value := strings.TrimSpace(os.Getenv(key))
+		if value == "" {
+			continue
+		}
+		if st, err := os.Stat(value); err == nil && st.Mode().IsRegular() && filepath.IsAbs(value) {
+			env = append(env, key+"="+value)
+		}
 	}
 	return env
+}
+
+func mustToolchainURL(raw string) *url.URL { u, _ := url.Parse(raw); return u }
+
+func trustedNpmCAReadPaths() []string {
+	var paths []string
+	for _, key := range []string{"SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "NPM_CONFIG_CAFILE"} {
+		p := strings.TrimSpace(os.Getenv(key))
+		if !filepath.IsAbs(p) {
+			continue
+		}
+		st, err := os.Stat(p)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		clean := filepath.Clean(p)
+		if strings.HasPrefix(clean, "/etc/") || clean == "/etc" || strings.HasPrefix(clean, "/usr/") || clean == "/usr" {
+			continue
+		}
+		paths = append(paths, clean)
+	}
+	return paths
 }
 
 // toolchainInstallLimits gives npm ci enough file-size and memory headroom to extract large
@@ -136,10 +179,11 @@ func applyNpmInstallIsolation(workDir, cacheDir, runtimeDir string, cmd *exec.Cm
 		return nil, fmt.Errorf("%w: WORKLOAD_REQUIRE_OS_SANDBOX=true requires bwrap, Linux Landlock, or macOS sandbox-exec (active driver: %s)", ErrToolchainIsolationRequired, caps.ActiveDriver)
 	}
 	cleanup, err := prepareIsolatedWorkloadWithOptions("toolchain-npm-install", workDir, cmd, SandboxOptions{
-		ToolchainDir: runtimeDir,
-		TmpDir:       cacheDir,
-		IsolateNet:   false,
-		Limits:       toolchainInstallLimits(),
+		ToolchainDir:   runtimeDir,
+		TmpDir:         cacheDir,
+		IsolateNet:     false,
+		ExtraReadPaths: trustedNpmCAReadPaths(),
+		Limits:         toolchainInstallLimits(),
 	})
 	if err != nil {
 		if strictRequired || !caps.StrictReady() {

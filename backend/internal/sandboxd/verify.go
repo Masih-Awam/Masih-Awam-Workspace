@@ -94,6 +94,9 @@ func runToolStepWithOptions(ctx context.Context, dir, runtimeBinDir, name string
 type VerifyOptions struct {
 	// Routes are the app's screen routes for the headless-browser check.
 	Routes []string
+	// Stack selects the production build and browser preview command. It is "nextjs"
+	// for generated full-stack projects and uses Vite for the React SPA otherwise.
+	Stack string
 	// BrowserToolchainDir is the installed Chromium (video) toolchain; empty skips the browser check.
 	BrowserToolchainDir string
 }
@@ -171,8 +174,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 
 	// 3. Vitest Unit Tests (the JSON report gives per-case outcomes; the generated tests write flow coverage)
 	reportPath := filepath.Join(tmpDir, ".vitest-report.json")
-	vitestStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "Vitest Unit Tests", vitestBin, "run", "--pool=threads", "--no-isolate",
-		"--fsModuleCache=false", "--reporter=default", "--reporter=json", "--outputFile.json="+reportPath)
+	vitestStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "Vitest Unit Tests", vitestBin, vitestVerifyArgs(reportPath)...)
 	steps = append(steps, vitestStep)
 	cases, _ := readVitestCases(reportPath)
 	coverage := readCoverageRun(filepath.Join(tmpDir, coverageReportFile))
@@ -195,7 +197,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 	// 5. Production build + headless-browser render of every route (only when unit & security checks passed).
 	var browser *toolchain.BrowserCheck
 	if allOK && opts.BrowserToolchainDir != "" && len(opts.Routes) > 0 {
-		browserSteps, check := runBrowserCheck(runCtx, tmpDir, toolchainDir, opts.BrowserToolchainDir, opts.Routes)
+		browserSteps, check := runBrowserCheck(runCtx, tmpDir, toolchainDir, opts.BrowserToolchainDir, opts.Routes, opts.Stack == "nextjs")
 		steps = append(steps, browserSteps...)
 		browser = check
 		for _, st := range browserSteps {
@@ -332,7 +334,7 @@ func RunNodeJSTests(ctx context.Context, toolchainDir string, files []toolchain.
 	vitestBin := filepath.Join(toolchainDir, "node_modules", ".bin", "vitest")
 	reportPath := filepath.Join(tmpDir, ".vitest-report.json")
 
-	args := []string{"run", "--pool=threads", "--no-isolate", "--fsModuleCache=false", "--reporter=json", "--outputFile=" + reportPath}
+	args := vitestTestArgs(reportPath)
 	if strings.TrimSpace(nameRegex) != "" {
 		args = append(args, "-t", nameRegex)
 	}
@@ -355,4 +357,12 @@ func RunNodeJSTests(ctx context.Context, toolchainDir string, files []toolchain.
 	res.OK = parsed.Success && step.OK
 	res.Cases = cases
 	return res, nil
+}
+
+func vitestVerifyArgs(reportPath string) []string {
+	return []string{"run", "--pool=threads", "--no-isolate", "--reporter=default", "--reporter=json", "--outputFile.json=" + reportPath}
+}
+
+func vitestTestArgs(reportPath string) []string {
+	return []string{"run", "--pool=threads", "--no-isolate", "--reporter=json", "--outputFile=" + reportPath}
 }

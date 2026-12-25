@@ -66,6 +66,12 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
   - NEVER use raw Unicode emoji icons in UI.
   - NEVER allow gibberish text, fake runes, or illegible scribbles inside generated illustrations.
 
+### Browser Automation for Visual Authoring
+
+- When `mcp__cua_repl` browser automation fails with `gaas-browser node_repl sandbox cannot be disabled`, use Python Playwright with the installed Chromium as a browser-control fallback. Keep the browser context/session alive across incremental steps where possible.
+- Playwright must interact with the rendered, visible UI controls. Do not replace visual authoring with REST/MCP calls, database manipulation, or injected screen, widget, binding, or flow definitions.
+- This fallback was exercised in the Studio visual-authoring work for Issue #3 after the CUA browser runtime failed; it allowed the work to continue through actual Studio controls.
+
 ## 3. Mandatory Pre-Merge Quality Gates
 
 **When to run (keep the dev loop light):**

@@ -210,7 +210,8 @@ func (e *env) getJSON(path string) (int, map[string]any) {
 
 func (e *env) doJSONRaw(method, path, body string) *http.Response {
 	e.t.Helper()
-	req := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Host = "localhost"
 	req.Header.Set("Origin", "http://localhost")
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range e.jar {

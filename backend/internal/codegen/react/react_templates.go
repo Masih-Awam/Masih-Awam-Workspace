@@ -737,12 +737,12 @@ func emitReactScreenFile(sc ir.IRScreen, compName, filePath string) string {
 	return b.String()
 }
 
-func emitReactPagesIndex(metas []generatedScreenMeta) string {
+func emitReactPagesIndex(proj ir.IRProject, metas []generatedScreenMeta) string {
 	var b strings.Builder
 	b.WriteString(ir.GeneratedHeader)
 	b.WriteString("import type { JSX } from \"react\";\n")
 	for _, m := range metas {
-		rel := ir.RelativeImport("src/pages/index.ts", strings.TrimSuffix(m.FilePath, ".tsx")+".js")
+		rel := ir.RelativeImport("src/"+screenDirectory(proj)+"/index.ts", strings.TrimSuffix(m.FilePath, ".tsx")+".js")
 		fmt.Fprintf(&b, "import { %s } from %q;\n", m.CompName, rel)
 	}
 	b.WriteString("\nexport interface ScreenEntry {\n")
@@ -761,10 +761,9 @@ func emitReactPagesIndex(metas []generatedScreenMeta) string {
 }
 
 func emitReactAppTSX(proj ir.IRProject, metas []generatedScreenMeta) string {
-	_ = proj
 	_ = metas
 	return ir.GeneratedHeader + `import { MODEL } from "./model";
-import { SCREENS } from "./pages";
+import { SCREENS } from "./` + screenDirectory(proj) + `";
 import { ModelApp } from "./shared/runtime/app";
 
 export function App() {

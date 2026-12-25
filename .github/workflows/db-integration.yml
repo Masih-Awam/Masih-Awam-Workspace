@@ -257,4 +257,4 @@ jobs:
           done
           curl -sf http://127.0.0.1:8787/healthz >/dev/null
 
-          ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" python3 .github/scripts/db-e2e-smoke.py
+          DB_DSN=/tmp/e2e/app.db ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" python3 .github/scripts/db-e2e-smoke.py

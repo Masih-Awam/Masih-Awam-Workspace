@@ -107,6 +107,11 @@ func Run(ctx context.Context, opts ServeOptions) error {
 		}
 	}
 
+	events := opts.Events
+	if events == nil {
+		events = studio.NewEventBus()
+	}
+
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
 	app := httpapi.New(svc, httpapi.Options{
 		SecureCookies:      cfg.SecureCookies(),
@@ -115,7 +120,7 @@ func Run(ctx context.Context, opts ServeOptions) error {
 		FrameAncestors:     cfg.FrameAncestors,
 		Sandbox:            sbx,
 		Projects:           fileProjects,
-		Events:             opts.Events,
+		Events:             events,
 		Migrations:         repo,
 		QueryHistory:       repo,
 		ProjectsDir:        cfg.ProjectsDir,
@@ -126,17 +131,22 @@ func Run(ctx context.Context, opts ServeOptions) error {
 	if purgeInterval <= 0 {
 		purgeInterval = time.Hour
 	}
-	purgeCtx, purgeCancel := context.WithCancel(context.Background())
-	var purgeWG sync.WaitGroup
-	purgeWG.Add(1)
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	var bgWG sync.WaitGroup
+	bgWG.Add(2)
 	go func() {
-		defer purgeWG.Done()
-		purgeLoop(purgeCtx, repo, purgeInterval)
+		defer bgWG.Done()
+		purgeLoop(bgCtx, repo, purgeInterval)
 	}()
-	// Deferred AFTER store.Close so LIFO order guarantees purgeLoop exits before DB closes.
+	go func() {
+		defer bgWG.Done()
+		watcher := store.NewProjectWatcher(cfg.ProjectsDir, events, 0)
+		watcher.Start(bgCtx)
+	}()
+	// Deferred AFTER store.Close so LIFO order guarantees background loops exit before DB closes.
 	defer func() {
-		purgeCancel()
-		purgeWG.Wait()
+		bgCancel()
+		bgWG.Wait()
 	}()
 
 	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.BindHost, cfg.Port))

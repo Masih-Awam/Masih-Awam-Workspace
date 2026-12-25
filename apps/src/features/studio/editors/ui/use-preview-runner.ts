@@ -24,6 +24,7 @@ export function useLocalPreviewRuntime(
   const [state, setState] = useState<Map<string, unknown>>(() => new Map());
   const [tick, setTick] = useState(0);
   const stateRef = useRef<Map<string, unknown>>(new Map());
+  const lastReadyActionRef = useRef<string | null>(null);
 
   const seedSig = useMemo(
     () =>
@@ -91,6 +92,11 @@ export function useLocalPreviewRuntime(
             onFeedback: (_kind, text) => {
               if (text) onFeedback(text);
             },
+            onResult: (res) => {
+              if (!res.ok) {
+                onFeedback(res.errorMessage ?? (res.response ? `HTTP ${res.response.status}` : "Action failed"));
+              }
+            },
             onTriggerEvent: (eventId) => {
               triggeredEventId = eventId;
             },
@@ -110,6 +116,24 @@ export function useLocalPreviewRuntime(
     },
     [onFeedback, onOpenScreen, persistGlobals, project, projects],
   );
+
+  // The in-app designer owns its preview lifecycle (unlike the standalone preview page).
+  // Initialize the active screen after the state map has been hydrated for this owner.
+  useEffect(() => {
+    if (!enabled || owner.kind !== "screen") {
+      lastReadyActionRef.current = null;
+      return;
+    }
+    const actionId = owner.handlers?.onReady ?? owner.handlers?.onInitialize;
+    if (!actionId) {
+      lastReadyActionRef.current = null;
+      return;
+    }
+    const key = `${project.id}:${owner.id}:${actionId}`;
+    if (lastReadyActionRef.current === key) return;
+    lastReadyActionRef.current = key;
+    void runAction(actionId);
+  }, [enabled, owner, project.id, runAction]);
 
   const changeInput = useCallback(
     (variableExpr: string, rawValue: string, inputType?: string) => {

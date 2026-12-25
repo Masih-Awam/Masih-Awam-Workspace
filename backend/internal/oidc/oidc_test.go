@@ -27,6 +27,7 @@ type memRepo struct {
 	sessions   map[string]*domain.Session
 	codes      map[string]*domain.AuthCode
 	refreshes  map[string]*domain.RefreshToken
+	mcpTokens  map[string]*domain.MCPToken
 	revokedFam []string
 	keys       []domain.SigningKey
 
@@ -49,6 +50,7 @@ func newMemRepo() *memRepo {
 		sessions:  map[string]*domain.Session{},
 		codes:     map[string]*domain.AuthCode{},
 		refreshes: map[string]*domain.RefreshToken{},
+		mcpTokens: map[string]*domain.MCPToken{},
 	}
 }
 
@@ -57,6 +59,56 @@ func (m *memRepo) SigningKeys(context.Context) ([]domain.SigningKey, error) {
 		return nil, m.errSigningKeys
 	}
 	return m.keys, nil
+}
+
+func (m *memRepo) ActiveMCPTokenByUser(_ context.Context, userID string, now time.Time) (*domain.MCPToken, error) {
+	var best *domain.MCPToken
+	for _, t := range m.mcpTokens {
+		if t.UserID == userID && t.RevokedAt == nil && now.Before(t.ExpiresAt) {
+			if best == nil || t.CreatedAt.After(best.CreatedAt) {
+				best = t
+			}
+		}
+	}
+	if best == nil {
+		return nil, domain.ErrNotFound
+	}
+	return best, nil
+}
+
+func (m *memRepo) CreateMCPToken(_ context.Context, tok *domain.MCPToken) error {
+	m.mcpTokens[tok.TokenHash] = tok
+	return nil
+}
+
+func (m *memRepo) MCPTokenByHash(_ context.Context, hash string) (*domain.MCPToken, error) {
+	tok, ok := m.mcpTokens[hash]
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	return tok, nil
+}
+
+func (m *memRepo) RevokeUserMCPTokens(_ context.Context, userID string, now time.Time) (int64, error) {
+	var count int64
+	for _, t := range m.mcpTokens {
+		if t.UserID == userID && t.RevokedAt == nil {
+			ts := now
+			t.RevokedAt = &ts
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (m *memRepo) TouchMCPTokenLastUsed(_ context.Context, id string, now time.Time) error {
+	for _, t := range m.mcpTokens {
+		if t.ID == id {
+			ts := now
+			t.LastUsedAt = &ts
+		}
+	}
+	return nil
 }
 
 func (m *memRepo) CreateSigningKey(_ context.Context, k *domain.SigningKey) error {

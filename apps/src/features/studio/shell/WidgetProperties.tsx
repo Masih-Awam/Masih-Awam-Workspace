@@ -6,10 +6,10 @@ import { SearchableSelect } from "@/components/searchable-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { scopeForWidget } from "@/domain/expression-catalog";
-import type { AssetElement, BlockElement, UiElement, Widget } from "@/domain/model";
+import type { AssetElement, BlockElement, ClientActionElement, UiElement, Widget } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { handlerChoices } from "@/domain/ui";
-import { WIDGET_DEFS, blockReaches, blockUses, classesOf, componentOf, instanceHandler, instanceInput, patchWidget, propsOf, resetToComponent, type WidgetField } from "@/domain/widgets";
+import { WIDGET_DEFS, blockReaches, blockUses, classesOf, componentOf, instanceHandler, instanceInput, patchWidget, propsOf, resetToComponent, widgetActionInput, type WidgetField } from "@/domain/widgets";
 import { shadcnFieldsFor } from "@/domain/shadcn-props";
 import { ContainerLayoutControls } from "./ContainerLayoutControls";
 import { ContainerContentsEditor } from "./ContainerContentsEditor";
@@ -624,14 +624,39 @@ export function WidgetProperties({ project: own, owner, widget, settingsOnly = f
           seenKeys.add(f.key);
           mergedFields.push(f);
         }
-        return mergedFields;
-      })()
-        .filter((field) => !(field.manualOnly && (widget.classes !== undefined || widget.componentId)))
-        .map((field) => (
-          <Row key={field.key} label={field.label} stacked>
-            {control(field)}
-          </Row>
-        ))}
+        const visibleFields = mergedFields.filter((field) => !(field.manualOnly && (widget.classes !== undefined || widget.componentId)));
+        const boundActions = visibleFields.flatMap((field) => {
+          if (field.kind !== "clientAction") return [];
+          const action = project.elements.find((element): element is ClientActionElement => element.kind === "clientAction" && element.id === props[field.key]);
+          return action?.inputs.length ? [{ field, action }] : [];
+        });
+        return (
+          <>
+            {visibleFields.map((field) => (
+              <Row key={field.key} label={field.label} stacked>
+                {control(field)}
+              </Row>
+            ))}
+            {boundActions.map(({ field, action }) => (
+              <div key={`${field.key}:${action.id}`} className="grid gap-2.5 border-b border-border/70 px-4 py-3">
+                <div className="flex items-center gap-1 text-xs font-semibold text-foreground">
+                  {field.label} Inputs
+                  <InfoTip label="About action inputs">Expressions here are passed to this Client Action when the widget event runs. List row values such as Current are available inside a List.</InfoTip>
+                </div>
+                {action.inputs.map((input) => {
+                  const binding = widgetActionInput(input, props);
+                  return (
+                    <div key={input.id} className="grid gap-1.5">
+                      <span className="text-[11px] font-medium text-muted-foreground">{input.name}</span>
+                      <ExpressionField label={`${field.label} ${input.name} input`} value={binding.value} scope={scope} onChange={(next) => setProp(binding.key, next)} />
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </>
+        );
+      })()}
       {widget.type === "container" && !component?.shadcn && widget.children.length > 0 && props.shellRole !== "brand" && props.shellRole !== "user-menu" && props.shellRole !== "password-group" && props.patternId !== "data-table-card" && props.shellRole !== "data-table-card" && props.patternId !== "activity-feed" && props.shellRole !== "activity-feed" && props.patternId !== "notification-center" && props.shellRole !== "notification-center" && (
         <ContainerContentsEditor
           projectId={project.id}

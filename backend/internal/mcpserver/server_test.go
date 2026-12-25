@@ -110,13 +110,13 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools failed: %v", err)
 	}
-	if len(toolsRes.Tools) != 30 {
-		t.Fatalf("expected 30 tools, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 36 {
+		t.Fatalf("expected 36 tools, got %d", len(toolsRes.Tools))
 	}
 
 	resList, err := session.ListResources(ctx, nil)
-	if err != nil || len(resList.Resources) != 5 {
-		t.Fatalf("expected 5 static resources, got %v (err=%v)", len(resList.Resources), err)
+	if err != nil || len(resList.Resources) != 6 {
+		t.Fatalf("expected 6 static resources, got %v (err=%v)", len(resList.Resources), err)
 	}
 
 	tplList, err := session.ListResourceTemplates(ctx, nil)
@@ -131,6 +131,7 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 		"workspace://catalogs/patterns",
 		"workspace://catalogs/flow-nodes",
 		"workspace://catalogs/stacks",
+		"workspace://catalogs/expressions",
 	} {
 		rr, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri})
 		if err != nil || len(rr.Contents) == 0 {
@@ -301,6 +302,15 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 	if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "workspace://projects/missing/outline"}); err == nil {
 		t.Fatal("expected error for missing project outline resource")
 	}
+
+	// Remove intentionally broken act-bad fixture so save-time validation (LC-B06) allows subsequent edits.
+	_ = store.SaveProject(ctx, &domain.Project{
+		ID:      "demo-api",
+		Name:    "Demo API v2",
+		Kind:    "backend",
+		StackID: "nodejs",
+		Data:    `{"id":"demo-api","name":"Demo API v2","kind":"backend","stackId":"nodejs","version":4,"elements":[{"id":"ent-1","kind":"entity","name":"Order","attributes":[]}]}`,
+	})
 
 	// 7b. UI Canvas Tools (ui_update_design_tokens, ui_upsert_screen, ui_upsert_block, ui_mutate_widget_tree)
 	tokRes, err := session.CallTool(ctx, &mcp.CallToolParams{
@@ -487,5 +497,53 @@ func TestStreamableHTTPHandler(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK from StreamableHTTPHandler, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMCPFlowGraphErrorsKeepTargetedPointer(t *testing.T) {
+	projects := newMemStore()
+	session := connectTestSession(t, Dependencies{Projects: projects, Events: studio.NewEventBus(), Version: "test"})
+	ctx := context.Background()
+
+	created, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "project_create",
+		Arguments: map[string]any{
+			"id": "graph-diag", "name": "Graph diagnostics", "kind": "backend", "stackId": "nodejs", "frameworkId": "express",
+		},
+	})
+	if err != nil || created.IsError {
+		t.Fatalf("project_create failed: %s (err=%v)", toolText(t, created), err)
+	}
+
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "logic_upsert_flow",
+		Arguments: map[string]any{
+			"projectId": "graph-diag", "id": "flow-switch", "kind": "serverAction", "name": "Switch action",
+			"nodes": []any{
+				map[string]any{"id": "start", "type": "start", "name": "Start"},
+				map[string]any{"id": "switch", "type": "switch", "name": "Switch", "props": map[string]any{"cases": `[{"id":"active","condition":"Active"}]`}},
+				map[string]any{"id": "end", "type": "end", "name": "End"},
+			},
+			"edges": []any{
+				map[string]any{"id": "e-start", "from": "start", "to": "switch"},
+				map[string]any{"id": "e-switch", "from": "switch", "port": "case:missing", "to": "end"},
+			},
+		},
+	})
+	if err != nil || !res.IsError {
+		t.Fatalf("expected invalid flow graph error, result=%+v err=%v", res, err)
+	}
+	msg := toolText(t, res)
+	if !strings.Contains(msg, "invalid_edge_port") || !strings.Contains(msg, "/edges/1/port") || !strings.Contains(msg, "case:active, otherwise") {
+		t.Fatalf("expected targeted switch-port diagnostic, got %q", msg)
+	}
+
+	stored, err := projects.ProjectByID(ctx, "graph-diag")
+	if err != nil {
+		t.Fatalf("ProjectByID: %v", err)
+	}
+	doc, err := studio.ParseDocument(stored.Data)
+	if err != nil || studio.VersionOf(doc) != 1 {
+		t.Fatalf("failed graph mutation should not change revision (version=%d err=%v)", studio.VersionOf(doc), err)
 	}
 }

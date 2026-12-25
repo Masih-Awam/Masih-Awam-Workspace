@@ -3,6 +3,7 @@ import { temporal } from "zundo";
 import {
   createProjectRequest,
   deleteProjectRequest,
+  fetchProject,
   fetchProjects,
   saveProjectRequest,
   type DeleteProjectResult,
@@ -27,6 +28,15 @@ import { upgradeProjects } from "@/domain/migrate";
 import { revertPending, snapshotProject, withoutPending, type PendingEdits } from "@/domain/pending";
 import { leadingThrottle } from "@/lib/throttle";
 
+export interface ProjectConflict {
+  message: string;
+  currentVersion?: number;
+}
+
+export type RemoteProjectEvent =
+  | { type: "updated"; version: number }
+  | { type: "deleted" };
+
 interface ProjectsState {
   projects: Project[];
   /** Projects with edits that are not saved yet, as they were when last saved. Cancel restores them. */
@@ -35,10 +45,19 @@ interface ProjectsState {
   error: string | null;
   saving: readonly string[];
   saveError: Record<string, string>;
+  conflicts: Record<string, ProjectConflict | undefined>;
+  remoteVersion: Record<string, number | undefined>;
+  remoteDeleted: Record<string, boolean | undefined>;
   load: (force?: boolean) => Promise<void>;
   reset: () => void;
   /** Saves the edits of a project to the backend. */
   saveProject: (projectId: string) => Promise<ProjectResult>;
+  /** Fetches the latest server version of a single project, replacing only that project and clearing its local conflict/pending state. */
+  reloadProject: (projectId: string) => Promise<ProjectResult>;
+  /** Fetches the latest server version number and saves local edits on top of it. */
+  forceSaveProject: (projectId: string) => Promise<ProjectResult>;
+  /** Applies an incoming SSE project event without clobbering dirty edits or other projects' pending state. */
+  handleRemoteProjectEvent: (projectId: string, evt: RemoteProjectEvent) => Promise<void>;
   /** Puts a project back the way it was when last saved. */
   cancelProject: (projectId: string) => void;
   createProject: (input: NewProjectInput) => Promise<ProjectResult>;
@@ -107,9 +126,69 @@ interface ProjectsState {
   setMotionScript: (projectId: string, script: string) => void;
 }
 
-function withoutSaveError(errors: Record<string, string>, projectId: string): Record<string, string> {
-  if (!(projectId in errors)) return errors;
-  return Object.fromEntries(Object.entries(errors).filter(([id]) => id !== projectId));
+function withoutKey<T>(record: Record<string, T>, projectId: string): Record<string, T> {
+  if (!(projectId in record)) return record;
+  return Object.fromEntries(Object.entries(record).filter(([id]) => id !== projectId));
+}
+
+function clearProjectSyncState(state: ProjectsState, projectId: string) {
+  return {
+    saveError: withoutKey(state.saveError, projectId),
+    conflicts: withoutKey(state.conflicts, projectId),
+    remoteVersion: withoutKey(state.remoteVersion, projectId),
+    remoteDeleted: withoutKey(state.remoteDeleted, projectId),
+  };
+}
+
+function highestVersion(...versions: (number | undefined)[]): number | undefined {
+  const present = versions.filter((version): version is number => version !== undefined);
+  return present.length > 0 ? Math.max(...present) : undefined;
+}
+
+/** Applies a successful write without replacing local edits made after the request started. */
+function applySaveSuccess(
+  state: ProjectsState,
+  projectId: string,
+  requestProject: Project,
+  savedProject: Project,
+  submittedProject: Project = requestProject,
+): Partial<ProjectsState> {
+  const current = state.projects.find((project) => project.id === projectId);
+  const editedDuringSave = current !== undefined && current !== requestProject;
+  const remoteVersion = state.remoteVersion[projectId];
+  const nextRemoteVersion = remoteVersion !== undefined && savedProject.version !== undefined && remoteVersion > savedProject.version
+    ? remoteVersion
+    : undefined;
+  const preservedCurrent = editedDuringSave && current
+    ? Object.fromEntries(Object.entries(current).map(([key, value]) => {
+        const baseValue = requestProject[key as keyof Project];
+        const submittedValue = submittedProject[key as keyof Project];
+        const saveChangedField = JSON.stringify(baseValue) !== JSON.stringify(submittedValue);
+        const userChangedField = JSON.stringify(baseValue) !== JSON.stringify(value);
+        return [key, saveChangedField && !userChangedField ? savedProject[key as keyof Project] : value];
+      })) as unknown as Project
+    : undefined;
+  return {
+    projects: state.projects.map((project) =>
+      project.id === projectId && editedDuringSave
+        ? { ...preservedCurrent!, version: savedProject.version ?? project.version }
+        : project.id === projectId
+          ? savedProject
+          : project,
+    ),
+    pending: editedDuringSave
+      ? { ...state.pending, [projectId]: savedProject }
+      : withoutPending(state.pending, [projectId]),
+    saveError: withoutKey(state.saveError, projectId),
+    conflicts: withoutKey(state.conflicts, projectId),
+    remoteVersion: nextRemoteVersion === undefined
+      ? withoutKey(state.remoteVersion, projectId)
+      : { ...state.remoteVersion, [projectId]: nextRemoteVersion },
+    // A deletion event received while the write was in flight must remain visible.
+    remoteDeleted: state.remoteDeleted[projectId]
+      ? state.remoteDeleted
+      : withoutKey(state.remoteDeleted, projectId),
+  };
 }
 
 /** Applies an edit to one project and remembers its saved state, so the edit can be cancelled. */
@@ -123,7 +202,7 @@ function edit(
     projects: state.projects.map((project) =>
       project.id === projectId ? { ...change(project), updatedAt: Date.now() } : project,
     ),
-    saveError: withoutSaveError(state.saveError, projectId),
+    saveError: withoutKey(state.saveError, projectId),
   };
 }
 
@@ -139,6 +218,9 @@ export const useProjectsStore = create<ProjectsState>()(
       error: null,
       saving: [],
       saveError: {},
+      conflicts: {},
+      remoteVersion: {},
+      remoteDeleted: {},
       load: (force = false) => {
         if (!force && get().status === "ready") return Promise.resolve();
         loading ??= (async () => {
@@ -146,7 +228,16 @@ export const useProjectsStore = create<ProjectsState>()(
           const result = await fetchProjects();
           if (result.ok) {
             const projects = upgradeProjects(result.projects, false);
-            set({ projects, pending: {}, status: "ready", error: null, saveError: {} });
+            set({
+              projects,
+              pending: {},
+              status: "ready",
+              error: null,
+              saveError: {},
+              conflicts: {},
+              remoteVersion: {},
+              remoteDeleted: {},
+            });
             useProjectsStore.temporal.getState().clear();
           } else {
             set({ status: "error", error: result.message });
@@ -157,7 +248,17 @@ export const useProjectsStore = create<ProjectsState>()(
         return loading;
       },
       reset: () => {
-        set({ projects: [], pending: {}, status: "unknown", error: null, saving: [], saveError: {} });
+        set({
+          projects: [],
+          pending: {},
+          status: "unknown",
+          error: null,
+          saving: [],
+          saveError: {},
+          conflicts: {},
+          remoteVersion: {},
+          remoteDeleted: {},
+        });
         useProjectsStore.temporal.getState().clear();
       },
       saveProject: async (projectId) => {
@@ -168,14 +269,25 @@ export const useProjectsStore = create<ProjectsState>()(
         if (!current) {
           return { ok: false, message: "Project not found." };
         }
+        const expectedVersion = get().pending[projectId]?.version ?? current.version;
         set((state) => ({
           saving: [...state.saving, projectId],
-          saveError: withoutSaveError(state.saveError, projectId),
+          saveError: withoutKey(state.saveError, projectId),
         }));
-        const result = await saveProjectRequest(current);
+        const result = await saveProjectRequest(current, expectedVersion);
         set((state) => {
           const saving = state.saving.filter((id) => id !== projectId);
           if (!result.ok) {
+            if (result.conflict) {
+              return {
+                saving,
+                conflicts: {
+                  ...state.conflicts,
+                  [projectId]: { message: result.message, currentVersion: result.currentVersion },
+                },
+                saveError: withoutKey(state.saveError, projectId),
+              };
+            }
             return {
               saving,
               saveError: { ...state.saveError, [projectId]: result.message },
@@ -183,17 +295,171 @@ export const useProjectsStore = create<ProjectsState>()(
           }
           return {
             saving,
-            projects: state.projects.map((p) => (p.id === projectId ? result.project : p)),
-            pending: withoutPending(state.pending, [projectId]),
+            ...applySaveSuccess(state, projectId, current, result.project),
           };
         });
         return result;
+      },
+      reloadProject: async (projectId) => {
+        const requestProject = get().projects.find((project) => project.id === projectId);
+        const result = await fetchProject(projectId);
+        if (!result.ok) {
+          set((state) => ({
+            saveError: { ...state.saveError, [projectId]: result.message },
+          }));
+          return result;
+        }
+        set((state) => {
+          const exists = state.projects.some((p) => p.id === projectId);
+          const current = state.projects.find((project) => project.id === projectId);
+          const changedDuringReload = requestProject !== undefined && current !== requestProject && Boolean(state.pending[projectId]);
+          const fetchedBehindRemote = state.remoteVersion[projectId] !== undefined && result.project.version !== undefined && state.remoteVersion[projectId]! > result.project.version;
+          const fetchedBehindCurrent = current?.version !== undefined && result.project.version !== undefined && current.version > result.project.version;
+          const localBaseVersion = state.pending[projectId]?.version ?? current?.version;
+          const candidateRemoteVersion = highestVersion(state.remoteVersion[projectId], result.project.version);
+          const usefulRemoteVersion = candidateRemoteVersion !== undefined && localBaseVersion !== undefined && candidateRemoteVersion > localBaseVersion
+            ? candidateRemoteVersion
+            : undefined;
+          if (requestProject !== undefined && !current) {
+            return {
+              projects: state.projects,
+              pending: withoutPending(state.pending, [projectId]),
+              ...clearProjectSyncState(state, projectId),
+            };
+          }
+          if (changedDuringReload || fetchedBehindRemote || fetchedBehindCurrent) {
+            return {
+              projects: state.projects,
+              // A reload does not merge the fetched model into the user's edits, so it cannot
+              // advance the saved base used by the next If-Match write.
+              pending: state.pending,
+              remoteVersion: usefulRemoteVersion === undefined
+                ? withoutKey(state.remoteVersion, projectId)
+                : { ...state.remoteVersion, [projectId]: usefulRemoteVersion },
+            };
+          }
+          return {
+            projects: exists
+              ? state.projects.map((p) => (p.id === projectId ? result.project : p))
+              : [result.project, ...state.projects],
+            pending: withoutPending(state.pending, [projectId]),
+            ...clearProjectSyncState(state, projectId),
+          };
+        });
+        return result;
+      },
+      forceSaveProject: async (projectId) => {
+        if (get().saving.includes(projectId)) {
+          return { ok: false, message: "Save is already in progress." };
+        }
+        const current = get().projects.find((p) => p.id === projectId);
+        if (!current) {
+          return { ok: false, message: "Project not found." };
+        }
+        set((state) => ({
+          saving: [...state.saving, projectId],
+          saveError: withoutKey(state.saveError, projectId),
+        }));
+        const latest = await fetchProject(projectId);
+        if (!latest.ok) {
+          set((state) => ({
+            saving: state.saving.filter((id) => id !== projectId),
+            saveError: { ...state.saveError, [projectId]: latest.message },
+          }));
+          return latest;
+        }
+        const currentAfterFetch = get().projects.find((project) => project.id === projectId);
+        if (!currentAfterFetch) {
+          set((state) => ({ saving: state.saving.filter((id) => id !== projectId) }));
+          return { ok: false, message: "Project not found." };
+        }
+        const result = await saveProjectRequest(currentAfterFetch, latest.project.version);
+        set((state) => {
+          const saving = state.saving.filter((id) => id !== projectId);
+          if (!result.ok) {
+            if (result.conflict) {
+              return {
+                saving,
+                conflicts: {
+                  ...state.conflicts,
+                  [projectId]: { message: result.message, currentVersion: result.currentVersion },
+                },
+                saveError: withoutKey(state.saveError, projectId),
+              };
+            }
+            return {
+              saving,
+              saveError: { ...state.saveError, [projectId]: result.message },
+            };
+          }
+          return {
+            saving,
+            ...applySaveSuccess(state, projectId, currentAfterFetch, result.project),
+          };
+        });
+        return result;
+      },
+      handleRemoteProjectEvent: async (projectId, evt) => {
+        if (evt.type === "deleted") {
+          set((state) => ({
+            remoteDeleted: { ...state.remoteDeleted, [projectId]: true },
+          }));
+          return;
+        }
+        const current = get().projects.find((p) => p.id === projectId);
+        if (!current) return;
+        const stateAtStart = get();
+        const localVersion = stateAtStart.pending[projectId]?.version ?? current.version ?? 0;
+        if (evt.version <= localVersion) return;
+        if (stateAtStart.pending[projectId] || stateAtStart.saving.includes(projectId)) {
+          set((state) => ({
+            remoteVersion: {
+              ...state.remoteVersion,
+              [projectId]: highestVersion(state.remoteVersion[projectId], evt.version),
+            },
+          }));
+          return;
+        }
+        let result = await fetchProject(projectId);
+        if (result.ok && result.project.version !== undefined && result.project.version < evt.version) {
+          result = await fetchProject(projectId);
+        }
+        if (!result.ok) return;
+        set((state) => {
+          const currentNow = state.projects.find((project) => project.id === projectId);
+          const fetchedVersion = result.project.version ?? evt.version;
+          const latestKnownVersion = highestVersion(state.remoteVersion[projectId], evt.version);
+          if (state.pending[projectId] || state.saving.includes(projectId)) {
+            return {
+              remoteVersion: {
+                ...state.remoteVersion,
+                [projectId]: highestVersion(latestKnownVersion, fetchedVersion),
+              },
+            };
+          }
+          if (
+            (fetchedVersion < evt.version) ||
+            (currentNow?.version !== undefined && fetchedVersion < currentNow.version)
+          ) {
+            return currentNow?.version !== undefined && currentNow.version >= (latestKnownVersion ?? 0)
+              ? { remoteVersion: withoutKey(state.remoteVersion, projectId) }
+              : state;
+          }
+          const syncedProject = result.project.version === undefined
+            ? { ...result.project, version: fetchedVersion }
+            : result.project;
+          return {
+            projects: state.projects.map((p) => (p.id === projectId ? syncedProject : p)),
+            ...clearProjectSyncState(state, projectId),
+          };
+        });
       },
       cancelProject: (projectId) =>
         set((state) => ({
           projects: revertPending(state.projects, state.pending, [projectId]),
           pending: withoutPending(state.pending, [projectId]),
-          saveError: withoutSaveError(state.saveError, projectId),
+          saveError: withoutKey(state.saveError, projectId),
+          conflicts: withoutKey(state.conflicts, projectId),
         })),
       createProject: async (input) => {
         const draft = createProject(input);
@@ -208,11 +474,28 @@ export const useProjectsStore = create<ProjectsState>()(
         if (!current) return { ok: false, message: "Project not found." };
         const trimmed = name.trim();
         const updated: Project = { ...current, name: trimmed, updatedAt: Date.now() };
-        const result = await saveProjectRequest(updated);
+        const expectedVersion = get().pending[projectId]?.version ?? current.version;
+        if (get().saving.includes(projectId)) return { ok: false, message: "Save is already in progress." };
+        set((state) => ({ saving: [...state.saving, projectId], saveError: withoutKey(state.saveError, projectId) }));
+        const result = await saveProjectRequest(updated, expectedVersion);
         if (result.ok) {
           set((state) => ({
-            projects: state.projects.map((p) => (p.id === projectId ? result.project : p)),
-            pending: withoutPending(state.pending, [projectId]),
+            saving: state.saving.filter((id) => id !== projectId),
+            ...applySaveSuccess(state, projectId, current, result.project, updated),
+          }));
+        } else if (result.conflict) {
+          set((state) => ({
+            saving: state.saving.filter((id) => id !== projectId),
+            conflicts: {
+              ...state.conflicts,
+              [projectId]: { message: result.message, currentVersion: result.currentVersion },
+            },
+            saveError: withoutKey(state.saveError, projectId),
+          }));
+        } else {
+          set((state) => ({
+            saving: state.saving.filter((id) => id !== projectId),
+            saveError: { ...state.saveError, [projectId]: result.message },
           }));
         }
         return result;
@@ -241,6 +524,7 @@ export const useProjectsStore = create<ProjectsState>()(
           set((state) => ({
             projects: state.projects.filter((p) => p.id !== projectId),
             pending: withoutPending(state.pending, [projectId]),
+            ...clearProjectSyncState(state, projectId),
           }));
         }
         return result;
@@ -427,7 +711,7 @@ export const useProjectsStore = create<ProjectsState>()(
         set((state) => ({
           projects: state.projects.map((p) => (p.id === project.id ? project : p)),
           pending: withoutPending(state.pending, [project.id]),
-          saveError: withoutSaveError(state.saveError, project.id),
+          ...clearProjectSyncState(state, project.id),
         })),
       applyFrontendModel: (projectId, spec, extras) => {
         const project = get().projects.find((p) => p.id === projectId);

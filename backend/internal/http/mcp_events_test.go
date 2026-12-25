@@ -30,10 +30,24 @@ func TestProjectOCCETagAndIfMatch(t *testing.T) {
 		t.Fatalf("expected 400 for invalid If-Match, got %d", bad.StatusCode)
 	}
 
-	// Stale If-Match -> 409 Conflict
+	// Stale If-Match -> 409 Conflict with RFC 9457 Problem Details extensions
 	stale := e.apiCall("PUT", "/api/v1/projects/occ-proj", body, map[string]string{"Origin": issuer, "If-Match": `"v99"`})
+	staleBody := readBody(stale)
 	if stale.StatusCode != 409 {
-		t.Fatalf("expected 409 for stale If-Match, got %d %s", stale.StatusCode, readBody(stale))
+		t.Fatalf("expected 409 for stale If-Match, got %d %s", stale.StatusCode, staleBody)
+	}
+	if ct := stale.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/problem+json") {
+		t.Fatalf("expected application/problem+json Content-Type, got %q", ct)
+	}
+	var problem map[string]any
+	if err := json.Unmarshal([]byte(staleBody), &problem); err != nil {
+		t.Fatalf("invalid problem JSON: %v (%s)", err, staleBody)
+	}
+	if problem["code"] != "version_conflict" {
+		t.Fatalf("expected code version_conflict, got %v", problem["code"])
+	}
+	if problem["currentVersion"] != float64(1) || problem["expectedVersion"] != float64(99) {
+		t.Fatalf("expected currentVersion=1 and expectedVersion=99, got %#v", problem)
 	}
 
 	// Matching If-Match -> 200 and ETag advances to "v2"

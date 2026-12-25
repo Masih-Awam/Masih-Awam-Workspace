@@ -247,7 +247,7 @@ func (l *LocalSandbox) VerifyToolchain(ctx context.Context, stack string, files 
 	case <-ctx.Done():
 		return toolchain.VerifyResult{}, ctx.Err()
 	}
-	res, err := VerifyNodeJS(ctx, toolchainDir, files, l.daemon.toolchains.verifyOptions(routes))
+	res, err := VerifyNodeJS(ctx, toolchainDir, files, l.daemon.toolchains.verifyOptions(stack, routes))
 	if err != nil {
 		return toolchain.VerifyResult{}, fmt.Errorf("%w: %s", sandbox.ErrBadRequest, err.Error())
 	}

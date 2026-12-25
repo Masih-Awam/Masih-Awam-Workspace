@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,68 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 )
+
+type sqliteCodedTestError struct {
+	code   int
+	detail string
+}
+
+func (e sqliteCodedTestError) Error() string { return e.detail }
+func (e sqliteCodedTestError) Code() int     { return e.code }
+
+func TestSQLiteSchemaTransactionFailureReturnsSafeDriverReason(t *testing.T) {
+	plan := []projectdb.Statement{{Action: "create table", Table: "Inventory"}}
+	err := sqliteCodedTestError{
+		code:   5,
+		detail: "SQLITE_BUSY: database locked at /private/app.db?password=should-not-leak",
+	}
+	result := sqliteSchemaTransactionFailure(err, plan)
+
+	if result.OK || result.Applied || len(result.Statements) != 1 {
+		t.Fatalf("expected a failed transaction result with its plan, got %+v", result)
+	}
+	if !strings.Contains(result.Message, "SQLite error code 5") || !strings.Contains(result.Message, "the database is busy") {
+		t.Fatalf("safe SQLite cause missing from result: %q", result.Message)
+	}
+	if strings.Contains(result.Message, "/private") || strings.Contains(result.Message, "password") || strings.Contains(result.Message, "should-not-leak") {
+		t.Fatalf("driver details leaked into result: %q", result.Message)
+	}
+}
+
+func TestSQLiteSchemaTransactionFailureClassifiesContextErrors(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{context.Canceled, "the request was cancelled"},
+		{context.DeadlineExceeded, "the transaction request timed out"},
+	} {
+		if got := sqliteSchemaTransactionFailure(tc.err, nil).Message; !strings.Contains(got, tc.want) {
+			t.Errorf("%v: expected %q in %q", tc.err, tc.want, got)
+		}
+	}
+}
+
+func TestSQLiteSchemaTransactionFailureKeepsSafeCodeForAdditionalErrors(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		want string
+	}{
+		{1, "SQLite reported a general error"},
+		{10, "a database I/O operation failed"},
+		{13, "the database is full"},
+		{14, "the database file could not be opened"},
+		{767, "SQLite reported an unclassified error"},
+	} {
+		got := sqliteSchemaTransactionFailure(sqliteCodedTestError{code: tc.code, detail: "/secret/path?password=hidden"}, nil).Message
+		if !strings.Contains(got, fmt.Sprintf("SQLite error code %d", tc.code)) || !strings.Contains(got, tc.want) {
+			t.Errorf("code %d: expected safe code and cause in %q", tc.code, got)
+		}
+		if strings.Contains(got, "/secret") || strings.Contains(got, "password") {
+			t.Errorf("code %d leaked driver text: %q", tc.code, got)
+		}
+	}
+}
 
 type rig struct {
 	t    *testing.T
@@ -114,6 +177,105 @@ func TestCreatingTablesNeverHappensOnPreview(t *testing.T) {
 	extra := append(sampleTables(), projectdb.Table{Name: "Region", Columns: []projectdb.Column{col("Name", "text")}})
 	if res := r.data(projectdb.DataRequest{Action: projectdb.ActionApply, Tables: extra}); !res.Applied || !strings.Contains(res.Message, "Created 1 table.") {
 		t.Fatalf("only the new table: %+v", res)
+	}
+}
+
+func TestApplyCreatesOnlySafeMissingDatabaseParents(t *testing.T) {
+	r := newRig(t)
+	request := projectdb.DataRequest{
+		Connection: projectdb.Request{Engine: "sqlite", Database: "nested/data/app.db"},
+		Action:     projectdb.ActionApply,
+		Tables:     sampleTables(),
+	}
+	previewRequest := request
+	previewRequest.DryRun = true
+	preview := r.c.Data(context.Background(), previewRequest)
+	if !preview.OK || preview.Applied {
+		t.Fatalf("nested preview failed: %+v", preview)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "nested")); !os.IsNotExist(err) {
+		t.Fatalf("preview created a parent directory: %v", err)
+	}
+	created := r.c.Data(context.Background(), request)
+	if !created.OK || !created.Applied {
+		t.Fatalf("nested database apply failed: %+v", created)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "nested", "data", "app.db")); err != nil {
+		t.Fatalf("nested apply did not create database: %v", err)
+	}
+
+	if err := os.Mkdir(filepath.Join(r.dir, "existing"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	request.Connection.Database = "existing/app.db"
+	if existing := r.c.Data(context.Background(), request); !existing.OK || !existing.Applied {
+		t.Fatalf("apply with an existing parent failed: %+v", existing)
+	}
+
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(r.dir, "escape")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	request.Connection.Database = "escape/new/deep/app.db"
+	blocked := r.c.Data(context.Background(), request)
+	if blocked.OK || blocked.Applied {
+		t.Fatalf("database path through outside symlink was accepted: %+v", blocked)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "new")); !os.IsNotExist(err) {
+		t.Fatalf("outside directory was created through symlink: %v", err)
+	}
+}
+
+func TestSyncCreatesNestedDatabaseOnlyAfterConfirmedPreview(t *testing.T) {
+	r := newRig(t)
+	request := projectdb.DataRequest{
+		Connection: projectdb.Request{Engine: "sqlite", Database: "nested/data/app.db"},
+		Action:     projectdb.ActionSync,
+		Tables:     sampleTables(),
+	}
+
+	previewRequest := request
+	previewRequest.DryRun = true
+	preview := r.c.Data(context.Background(), previewRequest)
+	if !preview.OK || preview.Applied || preview.PlanFingerprint == "" {
+		t.Fatalf("nested schema preview failed: %+v", preview)
+	}
+	nestedDir := filepath.Join(r.dir, "nested")
+	if _, err := os.Stat(nestedDir); !os.IsNotExist(err) {
+		t.Fatalf("schema preview created a parent directory: %v", err)
+	}
+	databasePath := filepath.Join(r.dir, "nested", "data", "app.db")
+	if _, err := os.Stat(databasePath); !os.IsNotExist(err) {
+		t.Fatalf("schema preview created a database file: %v", err)
+	}
+
+	staleRequest := request
+	staleRequest.ExpectedPlanFingerprint = "stale-plan"
+	stale := r.c.Data(context.Background(), staleRequest)
+	if stale.OK || stale.Applied || !stale.PlanMismatch {
+		t.Fatalf("stale schema plan was not rejected: %+v", stale)
+	}
+	if _, err := os.Stat(nestedDir); !os.IsNotExist(err) {
+		t.Fatalf("stale plan created a parent directory: %v", err)
+	}
+
+	request.ExpectedPlanFingerprint = preview.PlanFingerprint
+	applied := r.c.Data(context.Background(), request)
+	if !applied.OK || !applied.Applied {
+		t.Fatalf("confirmed nested schema sync failed: %+v", applied)
+	}
+	if _, err := os.Stat(databasePath); err != nil {
+		t.Fatalf("confirmed sync did not create the database: %v", err)
+	}
+	for _, table := range []string{"Country", "Customer", "Invoice"} {
+		result := r.c.Data(context.Background(), projectdb.DataRequest{
+			Action:     projectdb.ActionTable,
+			Table:      table,
+			Connection: request.Connection,
+		})
+		if !result.OK || !result.Exists {
+			t.Fatalf("table %q was not created by confirmed sync: %+v", table, result)
+		}
 	}
 }
 

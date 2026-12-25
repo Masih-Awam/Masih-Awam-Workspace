@@ -1,0 +1,167 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+)
+
+const defaultWatcherInterval = 250 * time.Millisecond
+
+// ProjectWatcher polls per-project revision markers on disk for projects with active
+// EventBus subscribers and publishes external updates or deletions onto the EventBus.
+type ProjectWatcher struct {
+	dir      string
+	bus      *studio.EventBus
+	interval time.Duration
+	lastSeen map[string]int64
+}
+
+// NewProjectWatcher creates a cross-process revision watcher rooted at projectsDir.
+// If interval <= 0, it defaults to 250ms.
+func NewProjectWatcher(projectsDir string, bus *studio.EventBus, interval time.Duration) *ProjectWatcher {
+	if interval <= 0 {
+		interval = defaultWatcherInterval
+	}
+	return &ProjectWatcher{
+		dir:      projectsDir,
+		bus:      bus,
+		interval: interval,
+		lastSeen: make(map[string]int64),
+	}
+}
+
+// Start runs the polling loop until ctx is canceled.
+func (w *ProjectWatcher) Start(ctx context.Context) {
+	if w == nil || w.bus == nil || w.dir == "" {
+		return
+	}
+	ticker := time.NewTicker(w.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			w.PollOnce()
+		}
+	}
+}
+
+// PollOnce checks all currently subscribed projects for external revision bumps or deletions.
+func (w *ProjectWatcher) PollOnce() {
+	if w == nil || w.bus == nil || w.dir == "" {
+		return
+	}
+	subscribed := w.bus.SubscribedProjects()
+	active := make(map[string]struct{}, len(subscribed))
+	for _, id := range subscribed {
+		if !domain.ValidProjectID(id) {
+			continue
+		}
+		active[id] = struct{}{}
+		w.checkProject(id)
+	}
+	for id := range w.lastSeen {
+		if _, ok := active[id]; !ok {
+			delete(w.lastSeen, id)
+		}
+	}
+}
+
+func (w *ProjectWatcher) checkProject(id string) {
+	ver, exists, err := w.readProjectRevision(id)
+	if err != nil {
+		return
+	}
+
+	prev, seen := w.lastSeen[id]
+	if !seen {
+		if !exists {
+			w.lastSeen[id] = -1
+			return
+		}
+		busVer := w.bus.LastVersion(id)
+		if busVer > ver {
+			ver = busVer
+		}
+		w.lastSeen[id] = ver
+		if busVer < ver {
+			w.bus.Publish(studio.ProjectEvent{
+				Type:      "project.updated",
+				ProjectID: id,
+				Version:   ver,
+				Source:    "external",
+			})
+		}
+		return
+	}
+
+	if !exists {
+		if prev > 0 {
+			w.lastSeen[id] = -1
+			w.bus.Publish(studio.ProjectEvent{
+				Type:      "project.deleted",
+				ProjectID: id,
+				Source:    "external",
+			})
+		}
+		return
+	}
+
+	if ver > prev {
+		w.lastSeen[id] = ver
+		if w.bus.LastVersion(id) < ver {
+			w.bus.Publish(studio.ProjectEvent{
+				Type:      "project.updated",
+				ProjectID: id,
+				Version:   ver,
+				Source:    "external",
+			})
+		}
+	}
+}
+
+func (w *ProjectWatcher) readProjectRevision(id string) (int64, bool, error) {
+	projDir := filepath.Join(w.dir, id)
+	if info, err := os.Stat(projDir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	} else if !info.IsDir() {
+		return 0, false, nil
+	}
+
+	// Fast path: read the small atomic .revision.json marker written on every commit.
+	markerPath := filepath.Join(projDir, revisionFileName)
+	if data, err := os.ReadFile(markerPath); err == nil {
+		var marker revisionMarker
+		if json.Unmarshal(data, &marker) == nil && marker.Version > 0 {
+			return marker.Version, true, nil
+		}
+	}
+
+	// Fallback: parse version directly from model.yaml.
+	modelPath := filepath.Join(projDir, modelFileName)
+	modelBytes, err := os.ReadFile(modelPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(modelBytes, &doc); err != nil || doc == nil {
+		return 0, true, err
+	}
+	return studio.VersionOf(doc), true, nil
+}

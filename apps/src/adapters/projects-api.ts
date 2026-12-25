@@ -1,25 +1,115 @@
 import type { Project } from "@/domain/project";
-import { parseProject, parseProjects, projectFailureMessage } from "@/domain/projects-api";
+import { parseProject, parseProjects, projectFailureMessage, type ProjectValidationIssue } from "@/domain/projects-api";
 
 export type ProjectsResult = { ok: true; projects: Project[] } | { ok: false; message: string };
-export type ProjectResult = { ok: true; project: Project } | { ok: false; message: string };
+export type ProjectResult =
+  | { ok: true; project: Project }
+  | {
+      ok: false;
+      message: string;
+      status?: number;
+      code?: string;
+      conflict?: boolean;
+      currentVersion?: number;
+    };
 export type DeleteProjectResult = { ok: true } | { ok: false; message: string };
+
+export interface ProjectEventHandlers {
+  onUpdated?: (version: number) => void;
+  onDeleted?: () => void;
+  onError?: () => void;
+}
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
-async function readErrorCode(response: Response): Promise<string> {
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
+/** Parses strong (`"v3"`) or weak (`W/"v3"`) ETag revision headers into a positive integer version. */
+export function parseETagVersion(etag: string | null): number | undefined {
+  if (!etag) return undefined;
+  const match = /^(?:W\/)?"v([1-9]\d*)"$/.exec(etag.trim());
+  if (!match) return undefined;
+  const parsed = Number(match[1]);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function applyETagVersion(project: Project, response: Response): Project {
+  const etagVersion = parseETagVersion(response.headers.get("ETag"));
+  if (etagVersion === undefined) return project;
+  return { ...project, version: etagVersion };
+}
+
+function sanitizeValidationDetail(value: string): string {
+  return Array.from(value, (character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return codePoint <= 0x1f || codePoint === 0x7f ? " " : character;
+  })
+    .join("")
+    .slice(0, 240);
+}
+
+async function readErrorInfo(response: Response): Promise<{ code: string; currentVersion?: number; issues: ProjectValidationIssue[] }> {
+  const etagVersion = parseETagVersion(response.headers.get("ETag"));
   try {
-    return ((await response.json()) as { error?: string }).error ?? "";
+    const body = (await response.json()) as {
+      code?: unknown;
+      error?: unknown;
+      currentVersion?: unknown;
+      errors?: unknown;
+    };
+    const code =
+      typeof body.code === "string" && body.code
+        ? body.code
+        : typeof body.error === "string"
+          ? body.error
+          : "";
+    const currentVersion = isPositiveInt(body.currentVersion) ? body.currentVersion : etagVersion;
+    const issues = Array.isArray(body.errors)
+      ? body.errors.flatMap((issue): ProjectValidationIssue[] => {
+          if (typeof issue !== "object" || issue === null || Array.isArray(issue)) return [];
+          const record = issue as Record<string, unknown>;
+          return typeof record.pointer === "string" && typeof record.detail === "string"
+            ? [{ pointer: record.pointer.slice(0, 180), detail: sanitizeValidationDetail(record.detail) }]
+            : [];
+        }).slice(0, 20)
+      : [];
+    return { code, currentVersion, issues };
   } catch {
-    return "";
+    return { code: "", currentVersion: etagVersion, issues: [] };
   }
 }
 
 export async function fetchProjects(): Promise<ProjectsResult> {
   try {
     const response = await fetch("/api/v1/projects", { cache: "no-store" });
-    if (!response.ok) return { ok: false, message: projectFailureMessage(response.status, await readErrorCode(response)) };
+    if (!response.ok) {
+      const { code, issues } = await readErrorInfo(response);
+      return { ok: false, message: projectFailureMessage(response.status, code, issues) };
+    }
     return { ok: true, projects: parseProjects(await response.json()) };
+  } catch {
+    return { ok: false, message: projectFailureMessage(0) };
+  }
+}
+
+export async function fetchProject(projectId: string): Promise<ProjectResult> {
+  try {
+    const response = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}`, { cache: "no-store" });
+    if (!response.ok) {
+      const { code, issues } = await readErrorInfo(response);
+      return {
+        ok: false,
+        message: projectFailureMessage(response.status, code, issues),
+        status: response.status,
+        ...(code ? { code } : {}),
+      };
+    }
+    const parsed = parseProject(await response.json());
+    if (!parsed) return { ok: false, message: projectFailureMessage(0) };
+    const project = parsed.version === undefined ? applyETagVersion(parsed, response) : parsed;
+    return { ok: true, project };
   } catch {
     return { ok: false, message: projectFailureMessage(0) };
   }
@@ -32,24 +122,50 @@ export async function createProjectRequest(project: Project): Promise<ProjectRes
       headers: JSON_HEADERS,
       body: JSON.stringify(project),
     });
-    if (!response.ok) return { ok: false, message: projectFailureMessage(response.status, await readErrorCode(response)) };
+    if (!response.ok) {
+      const { code, issues } = await readErrorInfo(response);
+      return {
+        ok: false,
+        message: projectFailureMessage(response.status, code, issues),
+        status: response.status,
+        ...(code ? { code } : {}),
+      };
+    }
     const saved = parseProject(await response.json());
-    return saved ? { ok: true, project: saved } : { ok: false, message: projectFailureMessage(0) };
+    return saved
+      ? { ok: true, project: applyETagVersion(saved, response) }
+      : { ok: false, message: projectFailureMessage(0) };
   } catch {
     return { ok: false, message: projectFailureMessage(0) };
   }
 }
 
-export async function saveProjectRequest(project: Project): Promise<ProjectResult> {
+export async function saveProjectRequest(project: Project, expectedVersion?: number): Promise<ProjectResult> {
   try {
+    const headers: Record<string, string> = isPositiveInt(expectedVersion)
+      ? { ...JSON_HEADERS, "If-Match": `"v${expectedVersion}"` }
+      : { ...JSON_HEADERS };
     const response = await fetch(`/api/v1/projects/${encodeURIComponent(project.id)}`, {
       method: "PUT",
-      headers: JSON_HEADERS,
+      headers,
       body: JSON.stringify(project),
     });
-    if (!response.ok) return { ok: false, message: projectFailureMessage(response.status, await readErrorCode(response)) };
+    if (!response.ok) {
+      const { code, currentVersion, issues } = await readErrorInfo(response);
+      const conflict = response.status === 409 && code === "version_conflict";
+      return {
+        ok: false,
+        message: projectFailureMessage(response.status, code, issues),
+        status: response.status,
+        ...(code ? { code } : {}),
+        ...(conflict ? { conflict: true } : {}),
+        ...(conflict && currentVersion !== undefined ? { currentVersion } : {}),
+      };
+    }
     const saved = parseProject(await response.json());
-    return saved ? { ok: true, project: saved } : { ok: false, message: projectFailureMessage(0) };
+    return saved
+      ? { ok: true, project: applyETagVersion(saved, response) }
+      : { ok: false, message: projectFailureMessage(0) };
   } catch {
     return { ok: false, message: projectFailureMessage(0) };
   }
@@ -62,9 +178,48 @@ export async function deleteProjectRequest(projectId: string): Promise<DeletePro
       headers: JSON_HEADERS,
       body: "{}",
     });
-    if (!response.ok) return { ok: false, message: projectFailureMessage(response.status, await readErrorCode(response)) };
+    if (!response.ok) {
+      const { code } = await readErrorInfo(response);
+      return { ok: false, message: projectFailureMessage(response.status, code) };
+    }
     return { ok: true };
   } catch {
     return { ok: false, message: projectFailureMessage(0) };
   }
+}
+
+/** Subscribes to Server-Sent Events for a single project's updates and deletion. */
+export function subscribeProjectEvents(projectId: string, handlers: ProjectEventHandlers): () => void {
+  if (typeof EventSource === "undefined") {
+    return () => {};
+  }
+  const source = new EventSource(`/api/v1/projects/${encodeURIComponent(projectId)}/events`);
+  const onUpdatedEvent = (event: Event) => {
+    const raw = (event as MessageEvent<string>).data;
+    try {
+      const payload = JSON.parse(raw) as { version?: unknown };
+      if (isPositiveInt(payload.version)) {
+        handlers.onUpdated?.(payload.version);
+      }
+    } catch {
+      // Ignore malformed SSE payloads.
+    }
+  };
+  const onDeletedEvent = () => {
+    handlers.onDeleted?.();
+  };
+  const onErrorEvent = () => {
+    handlers.onError?.();
+  };
+  source.addEventListener("project.updated", onUpdatedEvent);
+  source.addEventListener("connected", onUpdatedEvent);
+  source.addEventListener("project.deleted", onDeletedEvent);
+  source.addEventListener("error", onErrorEvent);
+  return () => {
+    source.removeEventListener("project.updated", onUpdatedEvent);
+    source.removeEventListener("connected", onUpdatedEvent);
+    source.removeEventListener("project.deleted", onDeletedEvent);
+    source.removeEventListener("error", onErrorEvent);
+    source.close();
+  };
 }

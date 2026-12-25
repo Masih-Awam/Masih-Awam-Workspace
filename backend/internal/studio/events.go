@@ -16,15 +16,17 @@ type ProjectEvent struct {
 
 // EventBus broadcasts ProjectEvents to per-project SSE subscribers in memory.
 type EventBus struct {
-	mu   sync.RWMutex
-	subs map[string]map[uint64]chan ProjectEvent
-	seq  uint64
+	mu           sync.RWMutex
+	subs         map[string]map[uint64]chan ProjectEvent
+	lastVersions map[string]int64
+	seq          uint64
 }
 
 // NewEventBus creates an empty thread-safe EventBus.
 func NewEventBus() *EventBus {
 	return &EventBus{
-		subs: make(map[string]map[uint64]chan ProjectEvent),
+		subs:         make(map[string]map[uint64]chan ProjectEvent),
+		lastVersions: make(map[string]int64),
 	}
 }
 
@@ -59,6 +61,32 @@ func (b *EventBus) Subscribe(projectID string) (<-chan ProjectEvent, func()) {
 	return ch, cancel
 }
 
+// SubscribedProjects returns all project IDs that currently have at least one active subscriber.
+func (b *EventBus) SubscribedProjects() []string {
+	if b == nil {
+		return nil
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	ids := make([]string, 0, len(b.subs))
+	for projectID, m := range b.subs {
+		if len(m) > 0 {
+			ids = append(ids, projectID)
+		}
+	}
+	return ids
+}
+
+// LastVersion returns the highest version published for projectID on this bus, or 0 if none.
+func (b *EventBus) LastVersion(projectID string) int64 {
+	if b == nil {
+		return 0
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.lastVersions[projectID]
+}
+
 // Close closes all active subscriber channels, unblocking any waiting SSE streams.
 func (b *EventBus) Close() {
 	if b == nil {
@@ -83,8 +111,19 @@ func (b *EventBus) Publish(evt ProjectEvent) {
 	if evt.Timestamp == "" {
 		evt.Timestamp = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	}
-	b.mu.RLock()
-	defer b.mu.RUnlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.lastVersions == nil {
+		b.lastVersions = make(map[string]int64)
+	}
+	switch evt.Type {
+	case "project.updated":
+		if evt.Version > b.lastVersions[evt.ProjectID] {
+			b.lastVersions[evt.ProjectID] = evt.Version
+		}
+	case "project.deleted":
+		delete(b.lastVersions, evt.ProjectID)
+	}
 	for _, ch := range b.subs[evt.ProjectID] {
 		select {
 		case ch <- evt:

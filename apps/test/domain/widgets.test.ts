@@ -82,6 +82,27 @@ describe("the tree of widgets", () => {
     expect(moveWidget(third.owner, first.widget.id, null, 2).widgets.map((widget) => widget.type)).toEqual(["button", "image", "text"]);
     expect(moveWidget(third.owner, third.widget.id, null, 0).widgets.map((widget) => widget.type)).toEqual(["image", "text", "button"]);
   });
+  it("handles widgets loaded from REST/MCP without a children array", () => {
+    const owner = {
+      ...screen("Remote"),
+      widgets: [
+        {
+          id: "w-root",
+          type: "container" as const,
+          name: "Root",
+          props: {},
+          children: [
+            { id: "w-leaf", type: "button" as const, name: "Save", props: { label: '"Save"' } } as unknown as ScreenElement["widgets"][number],
+          ],
+        },
+      ],
+    };
+    expect(walkWidgets(owner.widgets).map((entry) => entry.widget.id)).toEqual(["w-root", "w-leaf"]);
+    expect(widgetPath(owner.widgets, "w-leaf").map((entry) => entry.id)).toEqual(["w-root", "w-leaf"]);
+    const patched = patchWidget(owner, "w-leaf", { props: { label: '"Updated"' } });
+    expect(findWidget(patched.widgets, "w-leaf")?.props.label).toBe('"Updated"');
+    expect(widgetProblems(owner, [owner])).toEqual([]);
+  });
 });
 
 describe("how a widget looks", () => {
