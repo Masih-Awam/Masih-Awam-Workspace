@@ -211,10 +211,6 @@ func UpsertStructure(doc map[string]any, in UpsertStructureInput) (map[string]an
 	attrs := make([]any, 0, len(rawAttrs))
 	for _, raw := range rawAttrs {
 		if m, ok := raw.(map[string]any); ok {
-			// "Id" primary key is added automatically by Studio & DB connectors.
-			if strings.EqualFold(strings.TrimSpace(strField(m, "name")), "id") {
-				continue
-			}
 			if strField(m, "id") == "" {
 				m["id"] = uuid.NewString()
 			}

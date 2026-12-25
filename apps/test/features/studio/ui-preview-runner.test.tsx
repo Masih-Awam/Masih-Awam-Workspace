@@ -43,4 +43,30 @@ describe("useLocalPreviewRuntime", () => {
 
     await waitFor(() => expect(result.current.state.get(loaded.id)).toBe("loaded"));
   });
+
+  it("surfaces runFlow errorMessage via onFeedback when an action fails", async () => {
+    const project = createProject({ name: "Inventory", description: "", kind: "frontend", stackId: "react", colorId: "emerald" });
+    const screenElement: ScreenElement = {
+      ...(buildElement("screen", "StockList") as ScreenElement),
+      id: "stock-list",
+    };
+    const failingAction: ClientActionElement = {
+      ...(buildElement("clientAction", "SaveItem") as ClientActionElement),
+      id: "save-item",
+      nodes: [
+        { id: "start", type: "start", name: "Start", x: 0, y: 0, props: {}, assignments: [] },
+        { id: "raise", type: "raiseException", name: "Fail", x: 100, y: 0, props: { message: '"Save failed"' }, assignments: [] },
+      ],
+      edges: [{ id: "start-raise", from: "start", port: "out", to: "raise" }],
+    };
+    project.elements.push(screenElement, failingAction);
+
+    const onFeedback = vi.fn();
+    const { result } = renderHook(() =>
+      useLocalPreviewRuntime(project, screenElement, [project], true, onFeedback, vi.fn()),
+    );
+
+    await result.current.runAction("save-item");
+    await waitFor(() => expect(onFeedback).toHaveBeenCalledWith("Save failed"));
+  });
 });

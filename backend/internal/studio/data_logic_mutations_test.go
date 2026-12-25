@@ -70,10 +70,13 @@ func TestDataAndLogicMutations(t *testing.T) {
 		ID:         "st-data",
 		Name:       "DataModel",
 		Layer:      "data",
-		Attributes: []map[string]any{{"name": "Label", "dataType": "text"}},
+		Attributes: []map[string]any{{"name": "Id", "dataType": "integer"}, {"name": "Label", "dataType": "text"}},
 	})
 	if err != nil || stData["layer"] != "data" {
 		t.Fatalf("UpsertStructure(data) failed: %+v (err=%v)", stData, err)
+	}
+	if attrs, ok := stData["attributes"].([]any); !ok || len(attrs) != 2 {
+		t.Fatalf("UpsertStructure must preserve Id attribute, got %+v", stData["attributes"])
 	}
 	st, err := UpsertStructure(doc, UpsertStructureInput{
 		ID:         "st-session",

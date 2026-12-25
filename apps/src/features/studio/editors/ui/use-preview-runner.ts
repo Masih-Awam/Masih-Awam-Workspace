@@ -92,6 +92,11 @@ export function useLocalPreviewRuntime(
             onFeedback: (_kind, text) => {
               if (text) onFeedback(text);
             },
+            onResult: (res) => {
+              if (!res.ok) {
+                onFeedback(res.errorMessage ?? (res.response ? `HTTP ${res.response.status}` : "Action failed"));
+              }
+            },
             onTriggerEvent: (eventId) => {
               triggeredEventId = eventId;
             },

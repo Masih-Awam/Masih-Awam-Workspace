@@ -159,9 +159,9 @@ func (s *server) proxyRuntime(c *fiber.Ctx) error {
 	}
 	tail := "/" + strings.TrimPrefix(c.Params("*"), "/")
 	hdrs := make(http.Header)
-	c.Request().Header.VisitAll(func(k, v []byte) {
+	for k, v := range c.Request().Header.All() {
 		hdrs.Add(string(k), string(v))
-	})
+	}
 	resp, err := s.opt.Sandbox.ProxyRuntime(
 		c.UserContext(),
 		projectID,
