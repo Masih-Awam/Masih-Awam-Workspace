@@ -390,6 +390,9 @@ func (s *Service) commitChangesetWithExtraLocked(
 				}
 			}
 		}
+		if err := reconcileRevSidecarsLocked(srcRoot, projectID, marker.Revision, marker.TreeDigest); err != nil {
+			return RevisionMeta{}, err
+		}
 	}
 	if !allowZeroInit && req.ExpectedRevision != currentRev {
 		return RevisionMeta{}, &RevisionConflictError{
@@ -639,6 +642,6 @@ func (s *Service) commitChangesetWithExtraLocked(
 		}
 	}
 
-	pruneOldRevisions(revsDir, MaxRetainedRevisions)
+	pruneOldRevisionsWithReconcile(srcRoot, projectID, revsDir, MaxRetainedRevisions)
 	return meta, nil
 }

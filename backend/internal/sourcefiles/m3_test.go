@@ -3,6 +3,7 @@ package sourcefiles
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,7 +151,8 @@ func TestCheckpointIdempotencyDigestsHandoffAndReports(t *testing.T) {
 
 func TestCheckpointInterruptedBeforeSidecarsAndReplayAfterNewerCommit(t *testing.T) {
 	ctx := context.Background()
-	svc := NewService(t.TempDir(), nil)
+	rootDir := t.TempDir()
+	svc := NewService(rootDir, nil)
 	if _, err := svc.InitBlank(ctx, "proj-crash", "Crash", "agent-a"); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +169,7 @@ func TestCheckpointInterruptedBeforeSidecarsAndReplayAfterNewerCommit(t *testing
 		},
 	}
 
-	// Simulate crash right after .revision.json advances but before .checkpoints/ and .handoff.json sidecars are written.
+	// 1. Interrupt r2 right after .revision.json advances but before .checkpoints/ and .handoff.json sidecars are written.
 	checkpointFailHook = func(stage string) error {
 		if stage == "after_commit_before_sidecars" {
 			return errors.New("simulated crash before sidecars")
@@ -192,41 +194,104 @@ func TestCheckpointInterruptedBeforeSidecarsAndReplayAfterNewerCommit(t *testing
 		t.Fatalf("expected GetHandoff to recover r2 handoff, got hs=%+v ok=%v err=%v", hs, ok, err)
 	}
 
-	// Retry exact same checkpoint: must replay r2 and heal sidecars.
+	// 2. Recreate service (no in-memory state).
+	svc = NewService(rootDir, nil)
+
+	// 3. Advance to r3 via ordinary ApplyChangeset WITHOUT retrying r2 and WITHOUT a replacement handoff.
+	meta3, err := svc.ApplyChangeset(ctx, "proj-crash", ChangesetRequest{
+		ExpectedRevision: 2,
+		Message:          "ordinary r3 commit",
+		Author:           "agent-b",
+		Ops:              []ChangeOp{{Op: "upsert", Path: "other.go", Content: "package app\n"}},
+	})
+	if err != nil || meta3.Revision != 3 {
+		t.Fatalf("expected ordinary r3 commit, got meta=%+v err=%v", meta3, err)
+	}
+
+	// 4. Resume/GetHandoff must retain r2 handoff (stale relative to r3 head).
+	hsAfterR3, ok, err := svc.GetHandoff(ctx, "proj-crash")
+	if err != nil || !ok || hsAfterR3.Revision != 2 || hsAfterR3.Progress != "r2 progress" {
+		t.Fatalf("expected r2 handoff retained at r3, got hs=%+v ok=%v err=%v", hsAfterR3, ok, err)
+	}
+
+	// 5. Retry identical r2 checkpoint: must return r2 ack without another commit; tree stays at r3.
 	ackReplay, err := svc.ApplyCheckpoint(ctx, "proj-crash", req1)
 	if err != nil || !ackReplay.Replayed || ackReplay.CommittedRevision != 2 {
 		t.Fatalf("expected replay at rev 2, got ack=%+v err=%v", ackReplay, err)
 	}
+	treeAfterReplay, err := svc.Tree(ctx, "proj-crash")
+	if err != nil || treeAfterReplay.Revision != 3 {
+		t.Fatalf("expected tree revision to remain 3, got %+v err=%v", treeAfterReplay, err)
+	}
 
-	// Commit r3 with a newer handoff.
-	appFile, err := svc.ReadFile(ctx, "proj-crash", "app.go", 0)
+	// 6. Advance MaxRetainedRevisions + 2 revisions via ordinary ApplyChangeset so .revisions/r2 is pruned.
+	curRev := treeAfterReplay.Revision
+	for i := 0; i < MaxRetainedRevisions+2; i++ {
+		nextMeta, cErr := svc.ApplyChangeset(ctx, "proj-crash", ChangesetRequest{
+			ExpectedRevision: curRev,
+			Message:          fmt.Sprintf("advance %d", i),
+			Ops:              []ChangeOp{{Op: "upsert", Path: "counter.txt", Content: fmt.Sprintf("%d", i)}},
+		})
+		if cErr != nil {
+			t.Fatalf("advance %d failed: %v", i, cErr)
+		}
+		curRev = nextMeta.Revision
+	}
+	if _, statErr := os.Stat(filepath.Join(srcRoot, revisionsDirName, revDirName(2))); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected .revisions/r2 to be pruned after retention, statErr=%v", statErr)
+	}
+
+	// GetHandoff and identical retry must STILL work after .revisions/r2 was pruned.
+	hsPostPrune, ok, err := svc.GetHandoff(ctx, "proj-crash")
+	if err != nil || !ok || hsPostPrune.Revision != 2 || hsPostPrune.Progress != "r2 progress" {
+		t.Fatalf("expected r2 handoff preserved after pruning, got hs=%+v ok=%v err=%v", hsPostPrune, ok, err)
+	}
+	ackPostPrune, err := svc.ApplyCheckpoint(ctx, "proj-crash", req1)
+	if err != nil || !ackPostPrune.Replayed || ackPostPrune.CommittedRevision != 2 {
+		t.Fatalf("expected replay of r2 after pruning, got ack=%+v err=%v", ackPostPrune, err)
+	}
+
+	// 7. Persist a newer handoff at current revision, replay req1, and verify newer handoff is preserved.
+	treeNow, err := svc.Tree(ctx, "proj-crash")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ack3, err := svc.ApplyCheckpoint(ctx, "proj-crash", CheckpointRequest{
-		IdempotencyKey:      "cp-crash-2",
-		ExpectedRevision:    2,
-		ExpectedBaseDigests: map[string]string{"app.go": appFile.SHA256},
-		Message:             "update app.go",
-		Author:              "agent-b",
-		Ops:                 []ChangeOp{{Op: "upsert", Path: "app.go", Content: "package app\nfunc V() int { return 2 }\n"}},
-		Handoff: &HandoffUpdate{
-			SessionID: "sess-2",
-			Progress:  "r3 progress",
-		},
-	})
-	if err != nil || ack3.CommittedRevision != 3 {
-		t.Fatalf("expected r3 commit, got ack=%+v err=%v", ack3, err)
+	if _, err := svc.UpdateHandoff(ctx, "proj-crash", "agent-b", HandoffUpdate{
+		ExpectedRevision:   treeNow.Revision,
+		ExpectedTreeDigest: treeNow.TreeDigest,
+		SessionID:          "sess-b",
+		Progress:           "newer handoff progress",
+	}); err != nil {
+		t.Fatalf("UpdateHandoff failed: %v", err)
+	}
+	if _, err := svc.ApplyCheckpoint(ctx, "proj-crash", req1); err != nil {
+		t.Fatalf("replay req1 after newer handoff failed: %v", err)
+	}
+	hsNewer, ok, err := svc.GetHandoff(ctx, "proj-crash")
+	if err != nil || !ok || hsNewer.Revision != treeNow.Revision || hsNewer.Progress != "newer handoff progress" {
+		t.Fatalf("expected newer handoff preserved, got hs=%+v ok=%v err=%v", hsNewer, ok, err)
 	}
 
-	// Replaying cp-crash-1 after r3 must still return r2 ack without overwriting r3 handoff.
-	ackOldReplay, err := svc.ApplyCheckpoint(ctx, "proj-crash", req1)
-	if err != nil || !ackOldReplay.Replayed || ackOldReplay.CommittedRevision != 2 {
-		t.Fatalf("expected r2 replay after r3 commit, got ack=%+v err=%v", ackOldReplay, err)
+	// 8. Prepared/uncommitted r<N+1> dir with handoff.json must never be promoted by GetHandoff,
+	//    and corrupt .checkpoints/<hash>.json must fail closed with ErrCorruptState.
+	uncommittedRevDir := filepath.Join(srcRoot, revisionsDirName, revDirName(treeNow.Revision+1))
+	if err := os.MkdirAll(uncommittedRevDir, 0o750); err != nil {
+		t.Fatal(err)
 	}
-	hsAfter, ok, err := svc.GetHandoff(ctx, "proj-crash")
-	if err != nil || !ok || hsAfter.Revision != 3 || hsAfter.Progress != "r3 progress" {
-		t.Fatalf("expected r3 handoff preserved, got hs=%+v ok=%v err=%v", hsAfter, ok, err)
+	if err := os.WriteFile(filepath.Join(uncommittedRevDir, revHandoffFileName), []byte(`{"projectId":"proj-crash","revision":999,"progress":"uncommitted"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hsNoPromo, ok, err := svc.GetHandoff(ctx, "proj-crash")
+	if err != nil || !ok || hsNoPromo.Revision != treeNow.Revision || hsNoPromo.Progress != "newer handoff progress" {
+		t.Fatalf("expected uncommitted handoff not to be promoted, got hs=%+v ok=%v err=%v", hsNoPromo, ok, err)
+	}
+
+	cpPath := filepath.Join(srcRoot, checkpointsDirName, sha256Hex([]byte(req1.IdempotencyKey))+".json")
+	if err := os.WriteFile(cpPath, []byte("{corrupt-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ApplyCheckpoint(ctx, "proj-crash", req1); !errors.Is(err, ErrCorruptState) {
+		t.Fatalf("expected ErrCorruptState for corrupt checkpoint sidecar, got %v", err)
 	}
 }
 

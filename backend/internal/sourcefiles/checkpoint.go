@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -177,6 +178,103 @@ func writeHandoffLocked(srcRoot, projectID string, rev int64, treeDigest, author
 	return state, nil
 }
 
+func reconcileRevSidecarsLocked(srcRoot, projectID string, rev int64, expectedDigest string) error {
+	curRevDir := filepath.Join(srcRoot, revisionsDirName, revDirName(rev))
+
+	cpFile := filepath.Join(curRevDir, checkpointFileName)
+	if rawCP, err := os.ReadFile(cpFile); err == nil {
+		var rec checkpointRecord
+		if json.Unmarshal(rawCP, &rec) != nil ||
+			rec.Ack.ProjectID != projectID ||
+			rec.Ack.CommittedRevision != rev ||
+			rec.Ack.TreeDigest != expectedDigest ||
+			rec.Ack.IdempotencyKey == "" ||
+			rec.PayloadDigest == "" {
+			return ErrCorruptState
+		}
+		cpDir := filepath.Join(srcRoot, checkpointsDirName)
+		cpPath := filepath.Join(cpDir, sha256Hex([]byte(rec.Ack.IdempotencyKey))+".json")
+		if _, statErr := os.Stat(cpPath); errors.Is(statErr, os.ErrNotExist) {
+			if mkErr := os.MkdirAll(cpDir, 0o750); mkErr != nil {
+				return mkErr
+			}
+			if wErr := writeAtomic(cpPath, rawCP, 0o600); wErr != nil {
+				return wErr
+			}
+		} else if statErr != nil {
+			return statErr
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	hoFile := filepath.Join(curRevDir, revHandoffFileName)
+	if rawHO, err := os.ReadFile(hoFile); err == nil {
+		var revState HandoffState
+		if json.Unmarshal(rawHO, &revState) != nil ||
+			revState.ProjectID != projectID ||
+			revState.Revision != rev ||
+			revState.TreeDigest != expectedDigest {
+			return ErrCorruptState
+		}
+		handoffPath := filepath.Join(srcRoot, handoffFileName)
+		shouldWrite := true
+		if rawCur, rErr := os.ReadFile(handoffPath); rErr == nil {
+			var curHS HandoffState
+			if json.Unmarshal(rawCur, &curHS) != nil {
+				return ErrCorruptState
+			}
+			if curHS.Revision >= revState.Revision {
+				shouldWrite = false
+			}
+		} else if !errors.Is(rErr, os.ErrNotExist) {
+			return rErr
+		}
+		if shouldWrite {
+			if wErr := writeAtomic(handoffPath, rawHO, 0o600); wErr != nil {
+				return wErr
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func pruneOldRevisionsWithReconcile(srcRoot, projectID, revsDir string, keep int) {
+	if keep <= 0 {
+		return
+	}
+	entries, err := os.ReadDir(revsDir)
+	if err != nil {
+		return
+	}
+	var revs []int64
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if v, ok := parseRevDirName(entry.Name()); ok {
+			revs = append(revs, v)
+		}
+	}
+	if len(revs) <= keep {
+		return
+	}
+	sort.Slice(revs, func(i, j int) bool { return revs[i] < revs[j] })
+	toDelete := len(revs) - keep
+	for i := 0; i < toDelete; i++ {
+		v := revs[i]
+		if cm, ok := verifyProvablyCommitted(srcRoot, v); ok {
+			if err := reconcileRevSidecarsLocked(srcRoot, projectID, v, cm.TreeDigest); err != nil {
+				// Preserve this revision directory if its recovery sidecars could not be reconciled.
+				continue
+			}
+		}
+		_ = os.RemoveAll(filepath.Join(revsDir, revDirName(v)))
+	}
+}
+
 func findCommittedCheckpointLocked(srcRoot, projectID, key, payloadDigest string, expectedRev int64, marker revisionMarker, hasMarker bool) (CheckpointAck, *HandoffState, bool, error) {
 	revsDir := filepath.Join(srcRoot, revisionsDirName)
 	dirEntries, err := os.ReadDir(revsDir)
@@ -187,31 +285,43 @@ func findCommittedCheckpointLocked(srcRoot, projectID, key, payloadDigest string
 		return CheckpointAck{}, nil, false, err
 	}
 	for _, de := range dirEntries {
-		if !de.IsDir() || !strings.HasPrefix(de.Name(), "r") {
+		if !de.IsDir() {
 			continue
 		}
+		dirRev, ok := parseRevDirName(de.Name())
+		if !ok {
+			continue
+		}
+		// Ensure this revision dir is actually committed before reading its metadata.
+		var expectedRevDigest string
+		if hasMarker && dirRev == marker.Revision {
+			cm, ok := verifyPreparedOrCommitted(srcRoot, dirRev, marker.TreeDigest)
+			if !ok {
+				continue
+			}
+			expectedRevDigest = cm.TreeDigest
+		} else {
+			cm, ok := verifyProvablyCommitted(srcRoot, dirRev)
+			if !ok {
+				continue
+			}
+			expectedRevDigest = cm.TreeDigest
+		}
+
 		revDir := filepath.Join(revsDir, de.Name())
 		rawCP, rErr := os.ReadFile(filepath.Join(revDir, checkpointFileName))
-		if rErr != nil {
+		if errors.Is(rErr, os.ErrNotExist) {
 			continue
+		}
+		if rErr != nil {
+			return CheckpointAck{}, nil, false, rErr
 		}
 		var rec checkpointRecord
-		if json.Unmarshal(rawCP, &rec) != nil || rec.Ack.IdempotencyKey != key {
-			continue
+		if json.Unmarshal(rawCP, &rec) != nil || rec.Ack.CommittedRevision != dirRev || rec.Ack.TreeDigest != expectedRevDigest {
+			return CheckpointAck{}, nil, false, ErrCorruptState
 		}
-		// Ensure this revision dir is actually committed (not an orphaned prepared dir).
-		rev := rec.Ack.CommittedRevision
-		if rev <= 0 {
+		if rec.Ack.IdempotencyKey != key {
 			continue
-		}
-		if hasMarker && rev == marker.Revision {
-			if _, ok := verifyPreparedOrCommitted(srcRoot, rev, marker.TreeDigest); !ok {
-				continue
-			}
-		} else {
-			if _, ok := verifyProvablyCommitted(srcRoot, rev); !ok {
-				continue
-			}
 		}
 		if rec.Ack.ProjectID != projectID || rec.Ack.BaseRevision != expectedRev || rec.PayloadDigest != payloadDigest {
 			return CheckpointAck{}, nil, false, ErrIdempotencyConflict
@@ -219,9 +329,12 @@ func findCommittedCheckpointLocked(srcRoot, projectID, key, payloadDigest string
 		var handoffPtr *HandoffState
 		if rawHO, hErr := os.ReadFile(filepath.Join(revDir, revHandoffFileName)); hErr == nil {
 			var hs HandoffState
-			if json.Unmarshal(rawHO, &hs) == nil {
-				handoffPtr = &hs
+			if json.Unmarshal(rawHO, &hs) != nil || hs.ProjectID != projectID || hs.Revision != dirRev || hs.TreeDigest != expectedRevDigest {
+				return CheckpointAck{}, nil, false, ErrCorruptState
 			}
+			handoffPtr = &hs
+		} else if !errors.Is(hErr, os.ErrNotExist) {
+			return CheckpointAck{}, nil, false, hErr
 		}
 		return rec.Ack, handoffPtr, true, nil
 	}
@@ -363,17 +476,20 @@ func (s *Service) ApplyCheckpoint(ctx context.Context, projectID string, req Che
 		cpPath := filepath.Join(cpDir, sha256Hex([]byte(key))+".json")
 		if rawCP, rErr := os.ReadFile(cpPath); rErr == nil {
 			var rec checkpointRecord
-			if json.Unmarshal(rawCP, &rec) == nil {
-				if rec.Ack.ProjectID == projectID &&
-					rec.Ack.BaseRevision == req.ExpectedRevision &&
-					rec.PayloadDigest == payloadDigest {
-					out = rec.Ack
-					out.Replayed = true
-					replayed = true
-					return nil
-				}
-				return ErrIdempotencyConflict
+			if json.Unmarshal(rawCP, &rec) != nil {
+				return ErrCorruptState
 			}
+			if rec.Ack.ProjectID == projectID &&
+				rec.Ack.BaseRevision == req.ExpectedRevision &&
+				rec.PayloadDigest == payloadDigest {
+				out = rec.Ack
+				out.Replayed = true
+				replayed = true
+				return nil
+			}
+			return ErrIdempotencyConflict
+		} else if !errors.Is(rErr, os.ErrNotExist) {
+			return rErr
 		}
 
 		marker, exists, mErr := resolveCommittedMarker(srcRoot)
@@ -397,9 +513,14 @@ func (s *Service) ApplyCheckpoint(ctx context.Context, projectID string, req Che
 				shouldHealHandoff := true
 				if rawCur, curErr := os.ReadFile(handoffPath); curErr == nil {
 					var curHS HandoffState
-					if json.Unmarshal(rawCur, &curHS) == nil && curHS.Revision >= revHandoff.Revision {
+					if json.Unmarshal(rawCur, &curHS) != nil {
+						return ErrCorruptState
+					}
+					if curHS.Revision >= revHandoff.Revision {
 						shouldHealHandoff = false
 					}
+				} else if !errors.Is(curErr, os.ErrNotExist) {
+					return curErr
 				}
 				if shouldHealHandoff {
 					if rawHO, mErr := json.MarshalIndent(revHandoff, "", "  "); mErr == nil {
@@ -577,8 +698,8 @@ func (s *Service) GetHandoff(ctx context.Context, projectID string) (HandoffStat
 	err = withFileLock(srcRoot, false, func() error {
 		raw, rErr := os.ReadFile(filepath.Join(srcRoot, handoffFileName))
 		if rErr == nil {
-			if uErr := json.Unmarshal(raw, &out); uErr != nil {
-				return uErr
+			if json.Unmarshal(raw, &out) != nil {
+				return ErrCorruptState
 			}
 			found = true
 		} else if !errors.Is(rErr, os.ErrNotExist) {
@@ -590,15 +711,57 @@ func (s *Service) GetHandoff(ctx context.Context, projectID string) (HandoffStat
 			return mErr
 		}
 		if exists {
-			revHandoffPath := filepath.Join(srcRoot, revisionsDirName, revDirName(marker.Revision), revHandoffFileName)
-			if revRaw, revErr := os.ReadFile(revHandoffPath); revErr == nil {
-				var revState HandoffState
-				if uErr := json.Unmarshal(revRaw, &revState); uErr == nil {
-					if !found || revState.Revision > out.Revision {
-						out = revState
-						found = true
-					}
+			revsDir := filepath.Join(srcRoot, revisionsDirName)
+			entries, dirErr := os.ReadDir(revsDir)
+			if dirErr != nil && !errors.Is(dirErr, os.ErrNotExist) {
+				return dirErr
+			}
+			var revs []int64
+			for _, de := range entries {
+				if !de.IsDir() {
+					continue
 				}
+				if r, ok := parseRevDirName(de.Name()); ok && r <= marker.Revision {
+					revs = append(revs, r)
+				}
+			}
+			sort.Slice(revs, func(i, j int) bool { return revs[i] > revs[j] })
+			for _, rev := range revs {
+				if found && out.Revision >= rev {
+					break
+				}
+				var expectedRevDigest string
+				if rev == marker.Revision {
+					cm, ok := verifyPreparedOrCommitted(srcRoot, rev, marker.TreeDigest)
+					if !ok {
+						continue
+					}
+					expectedRevDigest = cm.TreeDigest
+				} else {
+					cm, ok := verifyProvablyCommitted(srcRoot, rev)
+					if !ok {
+						continue
+					}
+					expectedRevDigest = cm.TreeDigest
+				}
+				revHandoffPath := filepath.Join(revsDir, revDirName(rev), revHandoffFileName)
+				revRaw, revErr := os.ReadFile(revHandoffPath)
+				if errors.Is(revErr, os.ErrNotExist) {
+					continue
+				}
+				if revErr != nil {
+					return revErr
+				}
+				var revState HandoffState
+				if json.Unmarshal(revRaw, &revState) != nil ||
+					revState.ProjectID != projectID ||
+					revState.Revision != rev ||
+					revState.TreeDigest != expectedRevDigest {
+					return ErrCorruptState
+				}
+				out = revState
+				found = true
+				break
 			}
 		}
 		return nil
