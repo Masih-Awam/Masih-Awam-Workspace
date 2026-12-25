@@ -321,7 +321,9 @@ func upsertImageAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 			if err := os.MkdirAll(assetsDir, 0o750); err != nil {
 				return err
 			}
-			if err := os.WriteFile(filepath.Join(assetsDir, storageKey), data, 0o640); err != nil {
+			dstPath := filepath.Join(assetsDir, storageKey)
+			if err := os.WriteFile(dstPath, data, 0o640); err != nil {
+				_ = os.Remove(dstPath)
 				return err
 			}
 			wroteFile = true
@@ -331,7 +333,7 @@ func upsertImageAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 	})
 	if err != nil {
 		if wroteFile && storageKey != "" {
-			_ = os.Remove(filepath.Join(deps.ProjectsDir, in.ProjectID, "assets", storageKey))
+			cleanupUnreferencedAssetFile(ctx, deps, in.ProjectID, storageKey)
 		}
 		return upsertImageAssetOutput{}, err
 	}
@@ -614,7 +616,9 @@ func upsertModelAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 			if err := os.MkdirAll(assetsDir, 0o750); err != nil {
 				return err
 			}
-			if err := os.WriteFile(filepath.Join(assetsDir, storageKey), data, 0o640); err != nil {
+			dstPath := filepath.Join(assetsDir, storageKey)
+			if err := os.WriteFile(dstPath, data, 0o640); err != nil {
+				_ = os.Remove(dstPath)
 				return err
 			}
 			wroteFile = true
@@ -624,7 +628,7 @@ func upsertModelAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 	})
 	if err != nil {
 		if wroteFile && storageKey != "" {
-			_ = os.Remove(filepath.Join(deps.ProjectsDir, in.ProjectID, "assets", storageKey))
+			cleanupUnreferencedAssetFile(ctx, deps, in.ProjectID, storageKey)
 		}
 		return upsertImageAssetOutput{}, err
 	}
@@ -695,4 +699,33 @@ func detectSafeModelMime(data []byte, hintExt string) (string, string, bool) {
 func stringProp(m map[string]any, key string) string {
 	s, _ := m[key].(string)
 	return s
+}
+
+func cleanupUnreferencedAssetFile(ctx context.Context, deps Dependencies, projectID, storageKey string) {
+	if storageKey == "" || strings.TrimSpace(deps.ProjectsDir) == "" || deps.Projects == nil {
+		return
+	}
+	removeIfUnreferenced := func(proj *domain.Project, err error) {
+		// Conservative retention: if the project cannot be read or already references
+		// storageKey (e.g., ambiguous post-commit sync error), never unlink the asset file.
+		if err != nil || proj == nil || strings.Contains(proj.Data, storageKey) {
+			return
+		}
+		_ = os.Remove(filepath.Join(deps.ProjectsDir, projectID, "assets", storageKey))
+	}
+	if locker, ok := deps.Projects.(interface {
+		WithProjectsCommitLock(context.Context, []string, func(map[string]*domain.Project) error) error
+	}); ok {
+		_ = locker.WithProjectsCommitLock(ctx, []string{projectID}, func(locked map[string]*domain.Project) error {
+			p := locked[projectID]
+			if p == nil {
+				return nil
+			}
+			removeIfUnreferenced(p, nil)
+			return nil
+		})
+		return
+	}
+	p, err := deps.Projects.ProjectByID(ctx, projectID)
+	removeIfUnreferenced(p, err)
 }

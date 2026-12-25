@@ -158,6 +158,7 @@ func registerAssetFileTool(s *mcp.Server, deps Dependencies) {
 				return err
 			}
 			if err := os.WriteFile(dstPath, raw, 0o640); err != nil {
+				_ = os.Remove(dstPath)
 				return err
 			}
 			wroteFile = true
@@ -166,7 +167,7 @@ func registerAssetFileTool(s *mcp.Server, deps Dependencies) {
 		})
 		if err != nil {
 			if wroteFile {
-				_ = os.Remove(dstPath)
+				cleanupUnreferencedAssetFile(ctx, deps, in.ProjectID, storageKey)
 			}
 			return nil, upsertFileAssetOutput{}, err
 		}
