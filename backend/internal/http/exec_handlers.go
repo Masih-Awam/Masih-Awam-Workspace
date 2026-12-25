@@ -311,7 +311,7 @@ func (s *server) postIDELSPDefinition(c *fiber.Ctx) error {
 }
 
 func (s *server) listIDEGrants(c *fiber.Ctx) error {
-	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
 	if !ok {
 		return err
 	}
@@ -319,10 +319,15 @@ func (s *server) listIDEGrants(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "grants_unavailable", "Grant store is not configured.")
 	}
 	limit, _ := strconv.Atoi(c.Query("limit"))
+	creds, err := s.svc.ListProjectMCPCredentials(c.UserContext(), user.ID, p.ID)
+	if err != nil {
+		return writeProblem(c, fiber.StatusInternalServerError, "credentials_lookup_failed", "Failed to list active agent credentials.")
+	}
 	return c.JSON(fiber.Map{
-		"projectId": p.ID,
-		"grants":    s.grants.List(p.ID),
-		"audit":     s.grants.ListAudit(p.ID, limit),
+		"projectId":   p.ID,
+		"grants":      s.grants.List(p.ID),
+		"audit":       s.grants.ListAudit(p.ID, limit),
+		"credentials": creds,
 	})
 }
 
@@ -342,6 +347,29 @@ func (s *server) issueIDEGrant(c *fiber.Ctx) error {
 	if strings.TrimSpace(req.ActorID) == "" {
 		req.ActorID = user.ID
 	}
+	credID := strings.TrimSpace(req.CredentialID)
+	if credID == "" {
+		return writeProblem(c, fiber.StatusForbidden, "policy_denied", "Execution grant requires an explicit target credentialId.")
+	}
+	if strings.HasPrefix(credID, "mcp:") {
+		creds, cErr := s.svc.ListProjectMCPCredentials(c.UserContext(), user.ID, p.ID)
+		if cErr != nil {
+			return writeProblem(c, fiber.StatusInternalServerError, "credentials_lookup_failed", "Failed to validate target agent credential.")
+		}
+		found := false
+		for _, cr := range creds {
+			if cr.CredentialID == credID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return writeProblem(c, fiber.StatusForbidden, "policy_denied", "Target agent credential is not active or not authorized for this project.")
+		}
+	} else if credID != "session:"+user.ID {
+		return writeProblem(c, fiber.StatusForbidden, "policy_denied", "Execution grant credentialId must reference an active project MCP credential or owner session.")
+	}
+	req.CredentialID = credID
 	grant, err := s.grants.Issue(c.UserContext(), user.ID, req)
 	if err != nil {
 		return execBrokerError(c, err)

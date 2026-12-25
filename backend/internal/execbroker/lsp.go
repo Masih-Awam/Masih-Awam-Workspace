@@ -92,9 +92,10 @@ type lspSession struct {
 	credentialID string
 	projectID    string
 	language     string
-	serverName   string
-	grantID      string
-	revision     int64
+	serverName     string
+	grantID        string
+	grantExpiresAt time.Time
+	revision       int64
 	treeDigest   string
 	workDir      string
 	cacheDir     string
@@ -329,10 +330,45 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, credID, pro
 	if existing != nil {
 		existing.mu.Lock()
 		isStale := existing.closed || existing.revision != tree.Revision || existing.treeDigest != tree.TreeDigest
+		if !isStale && !isOwner {
+			if existing.grantID == "" || (grantID != "" && existing.grantID != grantID) || (!existing.grantExpiresAt.IsZero() && !time.Now().UTC().Before(existing.grantExpiresAt)) {
+				isStale = true
+			}
+		}
 		if !isStale {
 			existing.lastUsed = time.Now()
 		}
 		existing.mu.Unlock()
+		if !isStale && !isOwner {
+			m.mu.Unlock()
+			if m.grants == nil {
+				existing.close()
+				m.mu.Lock()
+				delete(m.sessions, key)
+				m.mu.Unlock()
+				return nil, fmt.Errorf("%w: grant store is not configured", ErrPolicyDenied)
+			}
+			if _, aErr := m.grants.Authorize(ctx, AuthorizeGrantRequest{
+				GrantID:           existing.grantID,
+				ActorID:           actorID,
+				CredentialID:      credID,
+				ProjectID:         projectID,
+				Capability:        CapabilitySandboxDev,
+				TaskID:            "lsp",
+				ExecutionLocation: ExecutionModeWorkspaceSandbox,
+				Revision:          tree.Revision,
+				TreeDigest:        tree.TreeDigest,
+			}); aErr != nil {
+				m.mu.Lock()
+				if m.sessions[key] == existing {
+					delete(m.sessions, key)
+				}
+				m.mu.Unlock()
+				existing.close()
+				return nil, aErr
+			}
+			return existing, nil
+		}
 		if !isStale {
 			m.mu.Unlock()
 			return existing, nil
@@ -498,15 +534,20 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, credID, pro
 		return nil, err
 	}
 
+	var grantExp time.Time
+	if lease != nil {
+		grantExp = lease.Deadline
+	}
 	sess := &lspSession{
-		key:          key,
-		actorID:      actorID,
-		credentialID: credID,
-		projectID:    projectID,
-		language:     spec.language,
-		serverName:   spec.serverName,
-		grantID:      gid,
-		revision:     rev,
+		key:            key,
+		actorID:        actorID,
+		credentialID:   credID,
+		projectID:      projectID,
+		language:       spec.language,
+		serverName:     spec.serverName,
+		grantID:        gid,
+		grantExpiresAt: grantExp,
+		revision:       rev,
 		treeDigest:   digest,
 		workDir:      workDir,
 		cacheDir:     cacheDir,

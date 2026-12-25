@@ -163,7 +163,7 @@ func TestExecBrokerHTTPAndMCP(t *testing.T) {
 		}
 	}
 
-	// MCP scoped tools check
+	// MCP scoped tools check: mint two distinct MCP credentials under the same owner
 	owner, err := e.svc.Authenticate(ctx, configEmail, configPassword)
 	if err != nil {
 		t.Fatal(err)
@@ -172,8 +172,12 @@ func TestExecBrokerHTTPAndMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tokAgentB, err := e.svc.CreateScopedMCPToken(ctx, owner.ID, []string{"hc-exec"})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	callMCP := func(name string, args map[string]any) (int, string) {
+	callMCPWith := func(bearer, name string, args map[string]any) (int, string) {
 		payload, _ := json.Marshal(map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
@@ -182,9 +186,41 @@ func TestExecBrokerHTTPAndMCP(t *testing.T) {
 		})
 		r := e.apiCall(http.MethodPost, "/mcp", string(payload), map[string]string{
 			"Accept":        "application/json, text/event-stream",
-			"Authorization": "Bearer " + tok.Token,
+			"Authorization": "Bearer " + bearer,
 		})
 		return r.StatusCode, readBody(r)
+	}
+	callMCP := func(name string, args map[string]any) (int, string) {
+		return callMCPWith(tok.Token, name, args)
+	}
+
+	// GET /ide/grants returns non-secret metadata for both active project-authorized credentials
+	initGrantsRes := e.apiCall(http.MethodGet, "/api/v1/projects/hc-exec/ide/grants", "", nil)
+	initGrantsBody := readBody(initGrantsRes)
+	if initGrantsRes.StatusCode != http.StatusOK || !strings.Contains(initGrantsBody, `"mcp:`+tok.ID+`"`) || !strings.Contains(initGrantsBody, `"mcp:`+tokAgentB.ID+`"`) {
+		t.Fatalf("expected both active MCP credentials in GET /ide/grants, got %d body=%s", initGrantsRes.StatusCode, initGrantsBody)
+	}
+	if strings.Contains(initGrantsBody, tok.Token) || strings.Contains(initGrantsBody, tokAgentB.Token) {
+		t.Fatalf("GET /ide/grants leaked raw MCP bearer token")
+	}
+
+	// Issuing grant without credentialId or with unknown credentialId is rejected (403)
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-exec/ide/grants", `{"kind":"dev_session","capability":"sandbox.dev","tasks":["go_test"],"ttlSeconds":300}`, sameOrigin); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for missing credentialId, got %d body=%s", r.StatusCode, readBody(r))
+	}
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-exec/ide/grants", `{"kind":"dev_session","credentialId":"mcp:nonexistent","capability":"sandbox.dev","tasks":["go_test"],"ttlSeconds":300}`, sameOrigin); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for unknown mcp credentialId, got %d body=%s", r.StatusCode, readBody(r))
+	}
+
+	// Owner-only session grant must NOT authorize MCP agent tokens
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-exec/ide/grants", `{"kind":"dev_session","credentialId":"session:`+owner.ID+`","capability":"sandbox.dev","tasks":["go_test","lsp"],"ttlSeconds":300}`, sameOrigin); r.StatusCode != http.StatusCreated {
+		t.Fatalf("issue owner session grant: %d body=%s", r.StatusCode, readBody(r))
+	}
+	if _, body := callMCP("source_job_start", map[string]any{"projectId": "hc-exec", "taskId": "go_test", "executionMode": "workspace_sandbox"}); !strings.Contains(body, "no active scoped grant") {
+		t.Fatalf("expected owner-only grant to deny MCP token A, got body=%s", body)
+	}
+	if _, body := callMCPWith(tokAgentB.Token, "source_job_start", map[string]any{"projectId": "hc-exec", "taskId": "go_test", "executionMode": "workspace_sandbox"}); !strings.Contains(body, "no active scoped grant") {
+		t.Fatalf("expected owner-only grant to deny MCP token B, got body=%s", body)
 	}
 	if code, body := callMCP("source_capabilities", map[string]any{"projectId": "hc-exec"}); code != http.StatusOK || !strings.Contains(body, "agent_first") {
 		t.Fatalf("MCP source_capabilities failed: code=%d body=%s", code, body)
@@ -246,8 +282,8 @@ func TestExecBrokerHTTPAndMCP(t *testing.T) {
 		}
 	}
 
-	// Owner issues a reusable dev_session grant via HTTP
-	grantRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-exec/ide/grants", `{"kind":"dev_session","capability":"sandbox.dev","tasks":["go_test","lsp"],"ttlSeconds":300}`, sameOrigin)
+	// Owner issues a reusable dev_session grant bound explicitly to tok's credentialId
+	grantRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-exec/ide/grants", `{"kind":"dev_session","credentialId":"mcp:`+tok.ID+`","capability":"sandbox.dev","tasks":["go_test","lsp"],"ttlSeconds":300}`, sameOrigin)
 	grantBody := readBody(grantRes)
 	if grantRes.StatusCode != http.StatusCreated {
 		t.Fatalf("issue dev_session grant: %d body=%s", grantRes.StatusCode, grantBody)
@@ -255,17 +291,25 @@ func TestExecBrokerHTTPAndMCP(t *testing.T) {
 	var issuedGrant execbroker.ExecutionGrant
 	_ = json.Unmarshal([]byte(grantBody), &issuedGrant)
 
-	// Now MCP source_job_start & source_lsp_diagnostics are authorized by the dev_session
+	// Token B (same owner, different MCP credential) MUST be denied for tokA's dev_session before any job slot is occupied
+	if _, bodyB := callMCPWith(tokAgentB.Token, "source_job_start", map[string]any{"projectId": "hc-exec", "taskId": "go_test", "executionMode": "workspace_sandbox"}); !strings.Contains(bodyB, "no active scoped grant") {
+		t.Fatalf("expected tokB to be denied for tokA's dev_session, got body=%s", bodyB)
+	}
+
+	// Token A is authorized by its bound dev_session
 	if capPayload.Capabilities.StrictReady && capPayload.Capabilities.Toolchains["go"].Status == execbroker.StatusSupported {
 		code, body := callMCP("source_job_start", map[string]any{"projectId": "hc-exec", "taskId": "go_test", "executionMode": "workspace_sandbox"})
 		if code != http.StatusOK || strings.Contains(body, `"isError":true`) {
-			t.Fatalf("expected authorized MCP source_job_start to succeed, got code=%d body=%s", code, body)
+			t.Fatalf("expected authorized MCP source_job_start for tokA to succeed, got code=%d body=%s", code, body)
 		}
 	}
 	if capPayload.Capabilities.StrictReady && capPayload.Capabilities.LSPs["gopls"].Status == execbroker.StatusSupported {
 		code, body := callMCP("source_lsp_diagnostics", map[string]any{"projectId": "hc-exec", "language": "go", "path": "main.go", "content": "package main\nfunc main() { _ = missingSym }\n"})
 		if code != http.StatusOK || strings.Contains(body, `"isError":true`) || !strings.Contains(body, "missingSym") {
-			t.Fatalf("expected authorized MCP source_lsp_diagnostics to return diagnostic, got code=%d body=%s", code, body)
+			t.Fatalf("expected authorized MCP source_lsp_diagnostics for tokA, got code=%d body=%s", code, body)
+		}
+		if _, bodyB := callMCPWith(tokAgentB.Token, "source_lsp_diagnostics", map[string]any{"projectId": "hc-exec", "language": "go", "path": "main.go", "content": "package main\n"}); !strings.Contains(bodyB, "no active scoped grant") {
+			t.Fatalf("expected tokB to be denied on source_lsp_diagnostics, got body=%s", bodyB)
 		}
 	}
 

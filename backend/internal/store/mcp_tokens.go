@@ -23,6 +23,18 @@ func (r *Repo) ActiveMCPTokenByUser(ctx context.Context, userID string, now time
 	return &tok, nil
 }
 
+func (r *Repo) ListActiveMCPTokensByUser(ctx context.Context, userID string, now time.Time) ([]domain.MCPToken, error) {
+	var toks []domain.MCPToken
+	err := r.q(ctx).
+		Where("user_id = ? AND revoked_at IS NULL AND expires_at > ?", userID, now).
+		Order("created_at DESC").
+		Find(&toks).Error
+	if err != nil {
+		return nil, err
+	}
+	return toks, nil
+}
+
 func (r *Repo) CreateMCPToken(ctx context.Context, tok *domain.MCPToken) error {
 	return r.q(ctx).Create(tok).Error
 }

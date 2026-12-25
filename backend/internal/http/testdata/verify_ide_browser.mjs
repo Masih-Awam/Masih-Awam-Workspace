@@ -297,11 +297,11 @@ try {
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Problems")).click()`);
   await waitFor(`document.body?.innerText?.includes("undefinedSymbol") && document.body?.innerText?.includes("error")`, 15000);
 
-  // Verify Owner Grant/Session Management UI (issue dev_session + audit + revoke)
+  // Verify Owner Grant/Session Management UI (credential selector + issue dev_session + audit + revoke)
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Grants")).click()`);
-  await waitFor(`document.body?.innerText?.includes("Start Dev Session")`);
+  await waitFor(`document.body?.innerText?.includes("Start Dev Session") && (document.querySelector("select[aria-label='Target agent credential']")?.value || "").startsWith("mcp:")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Start Dev Session")).click()`);
-  await waitFor(`document.body?.innerText?.includes("dev_session") && document.body?.innerText?.includes("active") && document.body?.innerText?.includes("issued")`, 10000);
+  await waitFor(`document.body?.innerText?.includes("dev_session") && document.body?.innerText?.includes("mcp:") && document.body?.innerText?.includes("active") && document.body?.innerText?.includes("issued")`, 10000);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Revoke").click()`);
   await waitFor(`document.body?.innerText?.includes("revoked")`, 10000);
 

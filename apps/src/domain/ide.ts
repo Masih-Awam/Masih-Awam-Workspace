@@ -341,3 +341,14 @@ export interface IdeGrantAuditEvent {
   revision?: number;
   reason?: string;
 }
+
+export interface IdeMCPCredential {
+  credentialId: string;
+  tokenId: string;
+  label: string;
+  scope: "project" | "owner_wide";
+  allowedProjects?: string[];
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt?: string;
+}

@@ -135,18 +135,30 @@ describe("IdeJobsPanel", () => {
           },
         ]}
         startingJob={false}
+        credentials={[
+          {
+            credentialId: "mcp:tok-1",
+            tokenId: "tok-1",
+            label: "MCP Token tok-1 (project)",
+            scope: "project",
+            createdAt: "2026-12-25T00:00:00Z",
+            expiresAt: "2026-12-26T00:00:00Z",
+          },
+        ]}
+        selectedCredentialId="mcp:tok-1"
         grants={[
           {
             id: "grant-1",
             kind: "dev_session",
             actorId: "owner",
+            credentialId: "mcp:tok-1",
             issuedBy: "owner",
             projectId: "p1",
             capability: "sandbox.dev",
             tasks: ["go_test", "lsp"],
             executionLocation: "workspace_sandbox",
             issuedAt: "2026-12-25T00:00:00Z",
-            expiresAt: "2026-12-25T00:15:00Z",
+            expiresAt: "2099-12-25T00:15:00Z",
           },
         ]}
         grantAudit={[
@@ -187,10 +199,12 @@ describe("IdeJobsPanel", () => {
     expect(screen.getByText(/rust-analyzer: unavailable/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /grants/i }));
+    expect(screen.getByLabelText(/target agent credential/i)).toHaveValue("mcp:tok-1");
+    expect(screen.getByText(/mcp:tok-1/i)).toBeInTheDocument();
     expect(screen.getByText(/dev_session/i)).toBeInTheDocument();
     expect(screen.getByText(/issued · sandbox\.dev/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /start dev session/i }));
-    expect(onStartDevSession).toHaveBeenCalledWith(["go_test", "lsp"]);
+    expect(onStartDevSession).toHaveBeenCalledWith(["go_test", "lsp"], "mcp:tok-1");
     fireEvent.click(screen.getByRole("button", { name: /revoke/i }));
     expect(onRevokeGrant).toHaveBeenCalledWith("grant-1");
   });

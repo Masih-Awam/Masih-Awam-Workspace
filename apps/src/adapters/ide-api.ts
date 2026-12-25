@@ -11,6 +11,7 @@ import type {
   IdeLSPDiagnostic,
   IdeLSPLocation,
   IdeLSPServerStatus,
+  IdeMCPCredential,
   IdeRevisionMeta,
   IdeSearchMatch,
   IdeSnapshotSummary,
@@ -392,13 +393,24 @@ export async function getIdeLspDefinitionApi(
 export async function listIdeGrantsApi(
   projectId: string,
   signal?: AbortSignal,
-): Promise<ApiResult<{ grants: IdeExecutionGrant[]; audit: IdeGrantAuditEvent[] }>> {
-  const res = await fetchJSON<{ grants: IdeExecutionGrant[]; audit: IdeGrantAuditEvent[] }>(
+): Promise<ApiResult<{ grants: IdeExecutionGrant[]; audit: IdeGrantAuditEvent[]; credentials: IdeMCPCredential[] }>> {
+  const res = await fetchJSON<{
+    grants: IdeExecutionGrant[];
+    audit: IdeGrantAuditEvent[];
+    credentials?: IdeMCPCredential[];
+  }>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/ide/grants`,
     { signal },
   );
   if (!res.ok) return res;
-  return { ok: true, data: { grants: res.data.grants ?? [], audit: res.data.audit ?? [] } };
+  return {
+    ok: true,
+    data: {
+      grants: res.data.grants ?? [],
+      audit: res.data.audit ?? [],
+      credentials: res.data.credentials ?? [],
+    },
+  };
 }
 
 export async function issueIdeGrantApi(
@@ -406,7 +418,7 @@ export async function issueIdeGrantApi(
   payload: {
     kind: "single_shot" | "dev_session";
     actorId?: string;
-    credentialId?: string;
+    credentialId: string;
     capability: string;
     tasks: string[];
     ttlSeconds?: number;

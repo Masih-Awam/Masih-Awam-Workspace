@@ -123,7 +123,10 @@ export function ProjectIdePage() {
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [revealLine, setRevealLine] = useState<{ path: string; line: number } | null>(null);
   const [diffLayout, setDiffLayout] = useState<"split" | "unified">("split");
-  const { grants, audit, grantBusy, startDevSession, revokeGrant } = useIdeGrants(project?.id, mode === "highcode");
+  const {
+    grants, audit, credentials, selectedCredentialId, setSelectedCredentialId,
+    grantBusy, startDevSession, revokeGrant,
+  } = useIdeGrants(project?.id, mode === "highcode");
 
   useEffect(() => {
     if (projectsStatus === "unknown") {
@@ -723,6 +726,8 @@ export function ProjectIdePage() {
           diagnostics={diagnostics}
           grants={grants}
           grantAudit={audit}
+          credentials={credentials}
+          selectedCredentialId={selectedCredentialId}
           grantBusy={grantBusy}
           startingJob={startingJob}
           onStartTask={(taskId) => {
@@ -750,6 +755,7 @@ export function ProjectIdePage() {
             });
           }}
           onEvictCache={() => void evictIdeCacheApi(project.id)}
+          onSelectCredential={setSelectedCredentialId}
           onStartDevSession={startDevSession}
           onRevokeGrant={revokeGrant}
           onSelectDiagnostic={(p, line) => {

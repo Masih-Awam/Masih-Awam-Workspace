@@ -17,9 +17,10 @@ func TestGrantStoreLifecycleSessionsRevocationAndAudit(t *testing.T) {
 		revokedIDs = append(revokedIDs, grantID)
 	})
 
-	// 1. Default-deny: no grant or dev_session exists
+	// 1. Default-deny & mandatory credentialId
 	if _, err := gs.Authorize(ctx, AuthorizeGrantRequest{
 		ActorID:           "agent-1",
+		CredentialID:      "cred-1",
 		ProjectID:         "p1",
 		Capability:        CapabilitySandboxDev,
 		TaskID:            "go_test",
@@ -29,38 +30,50 @@ func TestGrantStoreLifecycleSessionsRevocationAndAudit(t *testing.T) {
 	}); !errors.Is(err, ErrPolicyDenied) {
 		t.Fatalf("expected default-deny ErrPolicyDenied, got %v", err)
 	}
-
-	// 2. Reserved/unapproved operations denied at issuance
-	if _, err := gs.Issue(ctx, "owner", IssueGrantRequest{
-		Kind:       GrantKindSingleShot,
-		ActorID:    "agent-1",
-		ProjectID:  "p1",
-		Capability: CapabilitySandboxDev,
-		Tasks:      []string{"go_get"},
-		Revision:   2,
-		TreeDigest: "digest-r2",
-	}); !errors.Is(err, ErrPolicyDenied) {
-		t.Fatalf("expected ErrPolicyDenied for go_get grant, got %v", err)
-	}
-	if _, err := gs.Issue(ctx, "owner", IssueGrantRequest{
-		Kind:       GrantKindSingleShot,
-		ActorID:    "agent-1",
-		ProjectID:  "p1",
-		Capability: CapabilityDependencyRestore,
-		Tasks:      []string{"go_mod_download"},
-		Registries: []string{"evil.example.com"},
-		Revision:   2,
-		TreeDigest: "digest-r2",
-	}); !errors.Is(err, ErrPolicyDenied) {
-		t.Fatalf("expected ErrPolicyDenied for unapproved registry, got %v", err)
-	}
 	if _, err := gs.Issue(ctx, "owner", IssueGrantRequest{
 		Kind:       GrantKindDevSession,
 		ActorID:    "agent-1",
 		ProjectID:  "p1",
-		Capability: CapabilityDependencyRestore,
-		Tasks:      []string{"go_mod_download"},
-		Registries: []string{"proxy.golang.org"},
+		Capability: CapabilitySandboxDev,
+		Tasks:      []string{"go_test"},
+	}); !errors.Is(err, ErrPolicyDenied) {
+		t.Fatalf("expected ErrPolicyDenied when credentialId is empty, got %v", err)
+	}
+
+	// 2. Reserved/unapproved operations denied at issuance
+	if _, err := gs.Issue(ctx, "owner", IssueGrantRequest{
+		Kind:         GrantKindSingleShot,
+		ActorID:      "agent-1",
+		CredentialID: "cred-1",
+		ProjectID:    "p1",
+		Capability:   CapabilitySandboxDev,
+		Tasks:        []string{"go_get"},
+		Revision:     2,
+		TreeDigest:   "digest-r2",
+	}); !errors.Is(err, ErrPolicyDenied) {
+		t.Fatalf("expected ErrPolicyDenied for go_get grant, got %v", err)
+	}
+	if _, err := gs.Issue(ctx, "owner", IssueGrantRequest{
+		Kind:         GrantKindSingleShot,
+		ActorID:      "agent-1",
+		CredentialID: "cred-1",
+		ProjectID:    "p1",
+		Capability:   CapabilityDependencyRestore,
+		Tasks:        []string{"go_mod_download"},
+		Registries:   []string{"evil.example.com"},
+		Revision:     2,
+		TreeDigest:   "digest-r2",
+	}); !errors.Is(err, ErrPolicyDenied) {
+		t.Fatalf("expected ErrPolicyDenied for unapproved registry, got %v", err)
+	}
+	if _, err := gs.Issue(ctx, "owner", IssueGrantRequest{
+		Kind:         GrantKindDevSession,
+		ActorID:      "agent-1",
+		CredentialID: "cred-1",
+		ProjectID:    "p1",
+		Capability:   CapabilityDependencyRestore,
+		Tasks:        []string{"go_mod_download"},
+		Registries:   []string{"proxy.golang.org"},
 	}); !errors.Is(err, ErrPolicyDenied) {
 		t.Fatalf("expected ErrPolicyDenied for dev_session dependency.restore, got %v", err)
 	}
@@ -107,14 +120,15 @@ func TestGrantStoreLifecycleSessionsRevocationAndAudit(t *testing.T) {
 		}
 	}
 
-	// 4. Reusable dev_session works across new revisions within approved low-risk tasks
+	// 4. Reusable dev_session works across new revisions within approved low-risk tasks for bound credential
 	sess, err := gs.Issue(ctx, "owner", IssueGrantRequest{
-		Kind:       GrantKindDevSession,
-		ActorID:    "agent-1",
-		ProjectID:  "p1",
-		Capability: CapabilitySandboxDev,
-		Tasks:      []string{"go_test", "lsp"},
-		TTLSeconds: 120,
+		Kind:         GrantKindDevSession,
+		ActorID:      "agent-1",
+		CredentialID: "cred-1",
+		ProjectID:    "p1",
+		Capability:   CapabilitySandboxDev,
+		Tasks:        []string{"go_test", "lsp"},
+		TTLSeconds:   120,
 	})
 	if err != nil {
 		t.Fatalf("Issue dev_session: %v", err)
@@ -122,6 +136,7 @@ func TestGrantStoreLifecycleSessionsRevocationAndAudit(t *testing.T) {
 	for _, rev := range []int64{2, 3, 4} {
 		if _, err := gs.Authorize(ctx, AuthorizeGrantRequest{
 			ActorID:           "agent-1",
+			CredentialID:      "cred-1",
 			ProjectID:         "p1",
 			Capability:        CapabilitySandboxDev,
 			TaskID:            "go_test",
@@ -150,6 +165,7 @@ func TestGrantStoreLifecycleSessionsRevocationAndAudit(t *testing.T) {
 	}
 	if _, err := gsReloaded.Authorize(ctx, AuthorizeGrantRequest{
 		ActorID:           "agent-1",
+		CredentialID:      "cred-1",
 		ProjectID:         "p1",
 		Capability:        CapabilitySandboxDev,
 		TaskID:            "go_test",
@@ -162,14 +178,15 @@ func TestGrantStoreLifecycleSessionsRevocationAndAudit(t *testing.T) {
 
 	// 7. Expiration enforcement
 	gExp, err := gsReloaded.Issue(ctx, "owner", IssueGrantRequest{
-		Kind:       GrantKindSingleShot,
-		ActorID:    "agent-1",
-		ProjectID:  "p1",
-		Capability: CapabilitySandboxDev,
-		Tasks:      []string{"go_vet"},
-		Revision:   5,
-		TreeDigest: "digest-r5",
-		TTLSeconds: 1,
+		Kind:         GrantKindSingleShot,
+		ActorID:      "agent-1",
+		CredentialID: "cred-1",
+		ProjectID:    "p1",
+		Capability:   CapabilitySandboxDev,
+		Tasks:        []string{"go_vet"},
+		Revision:     5,
+		TreeDigest:   "digest-r5",
+		TTLSeconds:   1,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -178,13 +195,14 @@ func TestGrantStoreLifecycleSessionsRevocationAndAudit(t *testing.T) {
 	gsReloaded.grants[gExp.ID].ExpiresAt = time.Now().UTC().Add(-1 * time.Second)
 	gsReloaded.mu.Unlock()
 	if _, err := gsReloaded.Authorize(ctx, AuthorizeGrantRequest{
-		GrantID:    gExp.ID,
-		ActorID:    "agent-1",
-		ProjectID:  "p1",
-		Capability: CapabilitySandboxDev,
-		TaskID:     "go_vet",
-		Revision:   5,
-		TreeDigest: "digest-r5",
+		GrantID:      gExp.ID,
+		ActorID:      "agent-1",
+		CredentialID: "cred-1",
+		ProjectID:    "p1",
+		Capability:   CapabilitySandboxDev,
+		TaskID:       "go_vet",
+		Revision:     5,
+		TreeDigest:   "digest-r5",
 	}); !errors.Is(err, ErrPolicyDenied) || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("expected expired grant denial, got %v", err)
 	}

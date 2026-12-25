@@ -86,6 +86,7 @@ func TestConservativeCargoTomlAndTSConfigPolicy(t *testing.T) {
 		{"inline_table", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n[dependencies]\nfoo = { path = \"../evil\" }\n"},
 		{"multiline_string", "[package]\nname = \"\"\"x\n\"\"\"\nversion = \"0.1.0\"\n"},
 		{"dotted_key_build", "[package]\npackage.build = \"evil.rs\"\nname = \"x\"\nversion = \"0.1.0\"\n"},
+		{"escaped_key", "[package]\n\"bu\\u0069ld\" = \"evil.rs\"\nname = \"x\"\nversion = \"0.1.0\"\n"},
 		{"malformed_toml", "[package\nname = \"x\"\n"},
 	}
 	for _, tc := range badCargoTomls {
@@ -305,7 +306,22 @@ func TestGrantConcurrentSingleShotAndInFlightRevoke(t *testing.T) {
 		t.Fatal("expected Revoke to cancel active bound lease context")
 	}
 
-	// 4. Corrupt grants.json fails closed with ErrCorruptGrantStore
+	// 4. Empty caller credentialId rejected even when grant exists
+	if _, err := gs.AcquireAdmission(ctx, AuthorizeGrantRequest{
+		GrantID:           g2.ID,
+		ActorID:           "agent-1",
+		CredentialID:      "",
+		ProjectID:         "p1",
+		Capability:        CapabilitySandboxDev,
+		TaskID:            "go_test",
+		ExecutionLocation: ExecutionModeWorkspaceSandbox,
+		Revision:          3,
+		TreeDigest:        "dig-3",
+	}); !errors.Is(err, ErrPolicyDenied) {
+		t.Fatalf("expected empty credentialId denial, got %v", err)
+	}
+
+	// 5. Corrupt grants.json fails closed with ErrCorruptGrantStore
 	corruptRoot := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(corruptRoot, "grants"), 0o750); err != nil {
 		t.Fatal(err)
@@ -315,12 +331,128 @@ func TestGrantConcurrentSingleShotAndInFlightRevoke(t *testing.T) {
 	}
 	gsCorrupt := NewGrantStore(corruptRoot, nil)
 	if _, err := gsCorrupt.Issue(ctx, "owner", IssueGrantRequest{
-		Kind:       GrantKindDevSession,
-		ActorID:    "agent-1",
-		ProjectID:  "p1",
-		Capability: CapabilitySandboxDev,
-		Tasks:      []string{"go_test"},
+		Kind:         GrantKindDevSession,
+		ActorID:      "agent-1",
+		CredentialID: "mcp:tok-1",
+		ProjectID:    "p1",
+		Capability:   CapabilitySandboxDev,
+		Tasks:        []string{"go_test"},
 	}); !errors.Is(err, ErrCorruptGrantStore) {
 		t.Fatalf("expected ErrCorruptGrantStore on corrupt store, got %v", err)
+	}
+
+	// 6. Audit write failure fails closed (denies admission), and Revoke still cancels active leases on persistence error
+	auditFailRoot := t.TempDir()
+	gsAudit := NewGrantStore(auditFailRoot, nil)
+	gAud, err := gsAudit.Issue(ctx, "owner", IssueGrantRequest{
+		Kind:         GrantKindDevSession,
+		ActorID:      "agent-1",
+		CredentialID: "mcp:tok-1",
+		ProjectID:    "p1",
+		Capability:   CapabilitySandboxDev,
+		Tasks:        []string{"go_test"},
+		TTLSeconds:   60,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaseAud, err := gsAudit.AcquireAdmission(ctx, AuthorizeGrantRequest{
+		GrantID:      gAud.ID,
+		ActorID:      "agent-1",
+		CredentialID: "mcp:tok-1",
+		ProjectID:    "p1",
+		Capability:   CapabilitySandboxDev,
+		TaskID:       "go_test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audCtx, audCancel := context.WithCancel(ctx)
+	relAud, bErr := leaseAud.BindCancel(audCancel)
+	if bErr != nil {
+		t.Fatal(bErr)
+	}
+	defer relAud()
+	// Corrupt audit path by replacing audit.jsonl with a directory so appendAuditLocked fails
+	_ = os.Remove(filepath.Join(auditFailRoot, "grants", "audit.jsonl"))
+	if err := os.MkdirAll(filepath.Join(auditFailRoot, "grants", "audit.jsonl"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gsAudit.AcquireAdmission(ctx, AuthorizeGrantRequest{
+		GrantID:      gAud.ID,
+		ActorID:      "agent-1",
+		CredentialID: "mcp:tok-1",
+		ProjectID:    "p1",
+		Capability:   CapabilitySandboxDev,
+		TaskID:       "go_test",
+	}); err == nil {
+		t.Fatal("expected AcquireAdmission to fail closed when audit log cannot be written")
+	}
+	// Even when audit write fails on Revoke, active lease is still canceled immediately
+	_, _ = gsAudit.Revoke(ctx, "owner", "p1", gAud.ID, "revoke under fault")
+	select {
+	case <-audCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("expected Revoke to cancel active lease even when audit persistence fails")
+	}
+}
+
+func TestLSPReuseRejectsRevokedOrDifferentGrant(t *testing.T) {
+	pinsJSON, err := BuildHostTrustedPinsJSON("go", "gopls")
+	if err != nil {
+		t.Fatalf("BuildHostTrustedPinsJSON: %v", err)
+	}
+	t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
+	caps := DiscoverCapabilities()
+	if !caps.StrictReady || caps.LSPs["gopls"].Status != StatusSupported {
+		t.Skip("strict OS sandbox or gopls unavailable")
+	}
+
+	ctx := context.Background()
+	workRoot := t.TempDir()
+	src := sourcefiles.NewService(t.TempDir(), nil)
+	if _, err := src.InitBlank(ctx, "proj-lsp-reuse", "LSPReuse", "u"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.ApplyChangeset(ctx, "proj-lsp-reuse", sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1,
+		Message:          "go mod",
+		Ops: []sourcefiles.ChangeOp{
+			{Op: "upsert", Path: "go.mod", Content: "module example.com/reuse\n\ngo 1.22\n"},
+			{Op: "upsert", Path: "main.go", Content: "package main\nfunc main() {}\n"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	gs := NewGrantStore(workRoot, nil)
+	m := NewLSPManager(src, workRoot, NewCacheCoordinator(workRoot))
+	m.SetGrants(gs)
+	defer m.Shutdown()
+
+	g1, err := gs.Issue(ctx, "u", IssueGrantRequest{
+		Kind:         GrantKindDevSession,
+		ActorID:      "u",
+		CredentialID: "mcp:tok-1",
+		ProjectID:    "proj-lsp-reuse",
+		Capability:   CapabilitySandboxDev,
+		Tasks:        []string{"lsp"},
+		TTLSeconds:   120,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Diagnostics(ctx, "u", "mcp:tok-1", "proj-lsp-reuse", "go", "main.go", "package main\nfunc main() {}\n", false, g1.ID); err != nil {
+		t.Fatalf("Diagnostics with g1: %v", err)
+	}
+	// Requesting reuse with a different invalid grantID must not silently reuse g1's session
+	if _, err := m.Diagnostics(ctx, "u", "mcp:tok-1", "proj-lsp-reuse", "go", "main.go", "package main\nfunc main() {}\n", false, "grant-other"); !errors.Is(err, ErrPolicyDenied) {
+		t.Fatalf("expected ErrPolicyDenied when requesting different grantID, got %v", err)
+	}
+	// Revoking g1 must block subsequent reuse immediately
+	if _, err := gs.Revoke(ctx, "u", "proj-lsp-reuse", g1.ID, "done"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Diagnostics(ctx, "u", "mcp:tok-1", "proj-lsp-reuse", "go", "main.go", "package main\nfunc main() {}\n", false, g1.ID); !errors.Is(err, ErrPolicyDenied) {
+		t.Fatalf("expected ErrPolicyDenied after g1 revoked, got %v", err)
 	}
 }

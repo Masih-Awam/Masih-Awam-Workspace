@@ -230,20 +230,23 @@ func (gs *GrantStore) persistLocked() error {
 	return os.Rename(tmp, gs.grantsFile())
 }
 
-func (gs *GrantStore) appendAuditLocked(ev GrantAuditEvent) {
+func (gs *GrantStore) appendAuditLocked(ev GrantAuditEvent) error {
 	if err := os.MkdirAll(filepath.Dir(gs.auditFile()), 0o750); err != nil {
-		return
+		return err
 	}
 	line, err := json.Marshal(ev)
 	if err != nil {
-		return
+		return err
 	}
 	f, err := os.OpenFile(gs.auditFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return
+		return err
 	}
 	defer f.Close()
-	_, _ = f.Write(append(line, '\n'))
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		return err
+	}
+	return nil
 }
 
 // Issue creates a least-privilege execution grant or reusable development session.
@@ -259,10 +262,14 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 		return ExecutionGrant{}, fmt.Errorf("%w: invalid grant kind %q", ErrPolicyDenied, kind)
 	}
 	actorID := strings.TrimSpace(req.ActorID)
+	credID := strings.TrimSpace(req.CredentialID)
 	projectID := strings.TrimSpace(req.ProjectID)
 	capName := strings.TrimSpace(req.Capability)
 	if actorID == "" || projectID == "" {
 		return ExecutionGrant{}, fmt.Errorf("%w: actorId and projectId are required", ErrPolicyDenied)
+	}
+	if credID == "" {
+		return ExecutionGrant{}, fmt.Errorf("%w: credentialId is required for execution grants", ErrPolicyDenied)
 	}
 	if capName != CapabilitySandboxDev && capName != CapabilityDependencyRestore {
 		return ExecutionGrant{}, fmt.Errorf("%w: unsupported capability %q", ErrPolicyDenied, capName)
@@ -336,7 +343,7 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 		ID:                "grant-" + uuid.NewString()[:12],
 		Kind:              kind,
 		ActorID:           actorID,
-		CredentialID:      strings.TrimSpace(req.CredentialID),
+		CredentialID:      credID,
 		IssuedBy:          issuerID,
 		ProjectID:         projectID,
 		Capability:        capName,
@@ -359,7 +366,7 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 		delete(gs.grants, grant.ID)
 		return ExecutionGrant{}, err
 	}
-	gs.appendAuditLocked(GrantAuditEvent{
+	if err := gs.appendAuditLocked(GrantAuditEvent{
 		Timestamp:  now,
 		Action:     "issued",
 		GrantID:    grant.ID,
@@ -368,7 +375,11 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 		Capability: grant.Capability,
 		Revision:   grant.Revision,
 		Reason:     grant.Kind,
-	})
+	}); err != nil {
+		delete(gs.grants, grant.ID)
+		_ = gs.persistLocked()
+		return ExecutionGrant{}, err
+	}
 	return grant, nil
 }
 
@@ -401,7 +412,7 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 	}
 
 	deny := func(err error, grantID, action, reason string) (*AdmissionLease, error) {
-		gs.appendAuditLocked(GrantAuditEvent{
+		_ = gs.appendAuditLocked(GrantAuditEvent{
 			Timestamp:  now,
 			Action:     action,
 			GrantID:    grantID,
@@ -415,6 +426,11 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 		return nil, fmt.Errorf("%w: %s", err, reason)
 	}
 
+	callerCredID := strings.TrimSpace(req.CredentialID)
+	if callerCredID == "" {
+		return deny(ErrPolicyDenied, strings.TrimSpace(req.GrantID), "denied", "caller credentialId is required")
+	}
+
 	var candidate *ExecutionGrant
 	if strings.TrimSpace(req.GrantID) != "" {
 		g, ok := gs.grants[strings.TrimSpace(req.GrantID)]
@@ -423,12 +439,12 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 		}
 		candidate = g
 	} else {
-		// Look for an active reusable dev_session matching actor, credential, project, capability, and task.
+		// Look for an active reusable dev_session matching actor, exact credential, project, capability, and task.
 		for _, g := range gs.grants {
 			if g.Kind != GrantKindDevSession || g.ProjectID != req.ProjectID || g.ActorID != req.ActorID || g.Capability != req.Capability {
 				continue
 			}
-			if g.CredentialID != "" && g.CredentialID != req.CredentialID {
+			if g.CredentialID == "" || g.CredentialID != callerCredID {
 				continue
 			}
 			if g.RevokedAt != nil || !now.Before(g.ExpiresAt) {
@@ -453,7 +469,7 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 	if candidate.ActorID != req.ActorID {
 		return deny(ErrPolicyDenied, candidate.ID, "denied", "actor mismatch")
 	}
-	if candidate.CredentialID != "" && candidate.CredentialID != req.CredentialID {
+	if candidate.CredentialID == "" || candidate.CredentialID != callerCredID {
 		return deny(ErrPolicyDenied, candidate.ID, "denied", "credential mismatch")
 	}
 	if candidate.ProjectID != req.ProjectID {
@@ -468,6 +484,7 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 	if !slices.Contains(candidate.Tasks, taskID) {
 		return deny(ErrPolicyDenied, candidate.ID, "denied", "task not in grant scope")
 	}
+	var consumedNow bool
 	if candidate.Kind == GrantKindSingleShot || candidate.Capability == CapabilityDependencyRestore {
 		if candidate.Revision != req.Revision || candidate.TreeDigest != req.TreeDigest {
 			return deny(ErrPolicyDenied, candidate.ID, "denied", "grant revision/treeDigest mismatch")
@@ -482,10 +499,11 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 				candidate.ConsumedAt = nil
 				return nil, err
 			}
+			consumedNow = true
 		}
 	}
 
-	gs.appendAuditLocked(GrantAuditEvent{
+	if err := gs.appendAuditLocked(GrantAuditEvent{
 		Timestamp:  now,
 		Action:     "used",
 		GrantID:    candidate.ID,
@@ -495,7 +513,13 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 		TaskID:     taskID,
 		Revision:   req.Revision,
 		Reason:     candidate.Kind,
-	})
+	}); err != nil {
+		if consumedNow {
+			candidate.ConsumedAt = nil
+			_ = gs.persistLocked()
+		}
+		return nil, err
+	}
 	return &AdmissionLease{
 		Grant:    *candidate,
 		Deadline: candidate.ExpiresAt,
@@ -520,15 +544,15 @@ func (gs *GrantStore) Revoke(ctx context.Context, actorID, projectID, grantID, r
 		gs.mu.Unlock()
 		return ExecutionGrant{}, fmt.Errorf("%w: grant not found", ErrGrantDenied)
 	}
+	var persistErr error
 	if g.RevokedAt == nil {
 		g.RevokedAt = &now
 		g.RevokedBy = actorID
 		g.RevokeReason = strings.TrimSpace(reason)
 		if err := gs.persistLocked(); err != nil {
-			gs.mu.Unlock()
-			return ExecutionGrant{}, err
+			persistErr = err
 		}
-		gs.appendAuditLocked(GrantAuditEvent{
+		if aErr := gs.appendAuditLocked(GrantAuditEvent{
 			Timestamp:  now,
 			Action:     "revoked",
 			GrantID:    g.ID,
@@ -537,7 +561,9 @@ func (gs *GrantStore) Revoke(ctx context.Context, actorID, projectID, grantID, r
 			Capability: g.Capability,
 			Revision:   g.Revision,
 			Reason:     g.RevokeReason,
-		})
+		}); aErr != nil && persistErr == nil {
+			persistErr = aErr
+		}
 	}
 	var cancels []context.CancelFunc
 	for _, fn := range gs.activeLeases[grantID] {
@@ -553,6 +579,9 @@ func (gs *GrantStore) Revoke(ctx context.Context, actorID, projectID, grantID, r
 	}
 	if cb != nil {
 		cb(grantID)
+	}
+	if persistErr != nil {
+		return ExecutionGrant{}, persistErr
 	}
 	return out, nil
 }

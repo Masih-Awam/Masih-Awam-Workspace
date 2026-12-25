@@ -260,6 +260,9 @@ func validateCargoTomlSemantic(src string) string {
 			return "unrecognized/multi-line Cargo.toml statement rejected by conservative policy"
 		}
 		rawKey := strings.TrimSpace(line[:eq])
+		if strings.Contains(rawKey, `\`) {
+			return "escaped TOML keys are rejected by conservative Cargo.toml policy"
+		}
 		if strings.Contains(rawKey, ".") {
 			return "dotted TOML keys are rejected by conservative Cargo.toml policy"
 		}

@@ -4,11 +4,13 @@ import {
   listIdeGrantsApi,
   revokeIdeGrantApi,
 } from "@/adapters/ide-api";
-import type { IdeExecutionGrant, IdeGrantAuditEvent } from "@/domain/ide";
+import type { IdeExecutionGrant, IdeGrantAuditEvent, IdeMCPCredential } from "@/domain/ide";
 
 export function useIdeGrants(projectId: string | undefined, enabled: boolean) {
   const [grants, setGrants] = useState<IdeExecutionGrant[]>([]);
   const [audit, setAudit] = useState<IdeGrantAuditEvent[]>([]);
+  const [credentials, setCredentials] = useState<IdeMCPCredential[]>([]);
+  const [selectedCredentialId, setSelectedCredentialId] = useState("");
   const [grantBusy, setGrantBusy] = useState(false);
 
   const refreshGrants = useCallback(
@@ -18,6 +20,13 @@ export function useIdeGrants(projectId: string | undefined, enabled: boolean) {
         if (res.ok) {
           setGrants(res.data.grants);
           setAudit(res.data.audit);
+          setCredentials(res.data.credentials);
+          setSelectedCredentialId((prev) => {
+            if (prev && res.data.credentials.some((c) => c.credentialId === prev)) {
+              return prev;
+            }
+            return res.data.credentials[0]?.credentialId ?? "";
+          });
         }
       });
     },
@@ -32,11 +41,13 @@ export function useIdeGrants(projectId: string | undefined, enabled: boolean) {
   }, [projectId, enabled, refreshGrants]);
 
   const startDevSession = useCallback(
-    (tasks: string[]) => {
-      if (!projectId) return;
+    (tasks: string[], credentialId?: string) => {
+      const targetCred = credentialId || selectedCredentialId;
+      if (!projectId || !targetCred) return;
       setGrantBusy(true);
       void issueIdeGrantApi(projectId, {
         kind: "dev_session",
+        credentialId: targetCred,
         capability: "sandbox.dev",
         tasks: tasks.length > 0 ? tasks : ["go_test", "go_vet", "node_test", "lsp"],
         ttlSeconds: 900,
@@ -45,7 +56,7 @@ export function useIdeGrants(projectId: string | undefined, enabled: boolean) {
         if (res.ok) refreshGrants();
       });
     },
-    [projectId, refreshGrants],
+    [projectId, selectedCredentialId, refreshGrants],
   );
 
   const revokeGrant = useCallback(
@@ -60,5 +71,14 @@ export function useIdeGrants(projectId: string | undefined, enabled: boolean) {
     [projectId, refreshGrants],
   );
 
-  return { grants, audit, grantBusy, startDevSession, revokeGrant };
+  return {
+    grants,
+    audit,
+    credentials,
+    selectedCredentialId,
+    setSelectedCredentialId,
+    grantBusy,
+    startDevSession,
+    revokeGrant,
+  };
 }

@@ -10,6 +10,7 @@ import type {
   IdeJobRecord,
   IdeLSPDiagnostic,
   IdeLSPServerStatus,
+  IdeMCPCredential,
 } from "@/domain/ide";
 
 interface IdeJobsPanelProps {
@@ -20,13 +21,16 @@ interface IdeJobsPanelProps {
   diagnostics: IdeLSPDiagnostic[];
   grants?: IdeExecutionGrant[];
   grantAudit?: IdeGrantAuditEvent[];
+  credentials?: IdeMCPCredential[];
+  selectedCredentialId?: string;
   grantBusy?: boolean;
   startingJob: boolean;
   onStartTask: (taskId: string) => void;
   onSelectJob: (jobId: string) => void;
   onCancelJob: (jobId: string) => void;
   onEvictCache: () => void;
-  onStartDevSession?: (tasks: string[]) => void;
+  onSelectCredential?: (credentialId: string) => void;
+  onStartDevSession?: (tasks: string[], credentialId?: string) => void;
   onRevokeGrant?: (grantId: string) => void;
   onSelectDiagnostic: (path: string, line: number) => void;
   onClose: () => void;
@@ -40,12 +44,15 @@ export function IdeJobsPanel({
   diagnostics,
   grants = [],
   grantAudit = [],
+  credentials = [],
+  selectedCredentialId = "",
   grantBusy = false,
   startingJob,
   onStartTask,
   onSelectJob,
   onCancelJob,
   onEvictCache,
+  onSelectCredential,
   onStartDevSession,
   onRevokeGrant,
   onSelectDiagnostic,
@@ -268,15 +275,34 @@ export function IdeJobsPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-foreground">Execution Grants &amp; Dev Sessions</span>
             {onStartDevSession && (
-              <Button
-                type="button"
-                size="xs"
-                variant="secondary"
-                disabled={grantBusy}
-                onClick={() => onStartDevSession([...supportedTasks.map((t) => t.id), "lsp"])}
-              >
-                Start Dev Session (15m)
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  aria-label="Target agent credential"
+                  className="h-6 rounded border border-border bg-background px-1.5 text-[11px] text-foreground"
+                  value={selectedCredentialId}
+                  onChange={(e) => onSelectCredential?.(e.target.value)}
+                  disabled={grantBusy || credentials.length === 0}
+                >
+                  {credentials.length === 0 ? (
+                    <option value="">No active MCP credential</option>
+                  ) : (
+                    credentials.map((c) => (
+                      <option key={c.credentialId} value={c.credentialId}>
+                        {c.label}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="secondary"
+                  disabled={grantBusy || !selectedCredentialId}
+                  onClick={() => onStartDevSession([...supportedTasks.map((t) => t.id), "lsp"], selectedCredentialId)}
+                >
+                  Start Dev Session (15m)
+                </Button>
+              </div>
             )}
           </div>
           {grants.length === 0 ? (
@@ -284,13 +310,22 @@ export function IdeJobsPanel({
           ) : (
             <div className="space-y-1">
               {grants.map((g) => {
-                const status = g.revokedAt ? "revoked" : g.consumedAt ? "consumed" : "active";
+                const expMs = Date.parse(g.expiresAt);
+                const status = g.revokedAt
+                  ? "revoked"
+                  : g.consumedAt
+                    ? "consumed"
+                    : Number.isFinite(expMs) && expMs <= Date.now()
+                      ? "expired"
+                      : "active";
                 return (
                   <div key={g.id} className="flex items-center justify-between gap-2 rounded border border-border px-2 py-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <Badge variant={status === "active" ? "secondary" : "outline"}>{status}</Badge>
                       <span className="font-mono">{g.kind}</span>
+                      <span className="font-mono text-[11px] text-foreground">{g.credentialId || "unassigned"}</span>
                       <span className="text-muted-foreground">{g.tasks.join(", ")}</span>
+                      <span className="text-[11px] text-muted-foreground">exp {new Date(g.expiresAt).toLocaleTimeString()}</span>
                     </div>
                     {status === "active" && onRevokeGrant && (
                       <Button type="button" size="xs" variant="ghost" disabled={grantBusy} onClick={() => onRevokeGrant(g.id)}>
@@ -306,7 +341,7 @@ export function IdeJobsPanel({
             <div className="border-t border-border pt-2">
               <p className="mb-1 font-medium text-foreground">Recent Grant Audit ({grantAudit.length})</p>
               <div className="space-y-0.5 font-mono text-[11px] text-muted-foreground">
-                {grantAudit.slice(-5).reverse().map((ev, i) => (
+                {grantAudit.slice(0, 5).map((ev, i) => (
                   <div key={`${ev.timestamp}-${i}`}>
                     {ev.action} · {ev.capability} {ev.taskId ? `(${ev.taskId})` : ""} · {ev.actorId}
                   </div>
