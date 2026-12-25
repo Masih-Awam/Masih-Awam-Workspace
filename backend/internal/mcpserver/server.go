@@ -644,8 +644,9 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 	registerDependencyTools(s, deps)
 	registerTestTools(s, deps)
 	registerScreenshotTool(s, deps)
-	registerSkillsTools(s)
+	registerSkillsTools(s, deps)
 	registerSourceTools(s, deps)
+	registerHandoffTools(s, deps)
 }
 
 func mutateProject(ctx context.Context, deps Dependencies, projectID string, expected *int64, fn func(doc map[string]any) error) (*mcp.CallToolResult, mutationOutput, error) {

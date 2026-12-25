@@ -9,18 +9,47 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/webui"
 )
 
 type skillsRouteInput struct {
-	Task   string   `json:"task" jsonschema:"Short description of the user's request or feature being built (e.g. 'clone linear.app homepage' or 'IoT telemetry dashboard in Fluent style')"`
-	Topics []string `json:"topics,omitempty" jsonschema:"Optional explicit skill topics: landing, dashboard, svg, motion, 3d, video, design-tokens, layout, copy, data-logic, a11y, qa, research, scoping, images, all"`
+	Task          string   `json:"task" jsonschema:"Short description of the user's request or feature being built"`
+	Topics        []string `json:"topics,omitempty" jsonschema:"Optional explicit skill topics"`
+	ProjectID     string   `json:"projectId,omitempty" jsonschema:"Optional project ID for mode-aware skill routing (lowcode vs highcode)"`
+	AuthoringMode string   `json:"authoringMode,omitempty" jsonschema:"Optional explicit authoring mode override (lowcode or highcode)"`
 }
 
 type skillsRouteOutput struct {
-	RoutedSkills []string `json:"routedSkills"`
-	Count        int      `json:"count"`
-	Instructions string   `json:"instructions"`
+	AuthoringMode string   `json:"authoringMode"`
+	RoutedSkills  []string `json:"routedSkills"`
+	Count         int      `json:"count"`
+	Instructions  string   `json:"instructions"`
+}
+
+type skillsListInput struct {
+	AuthoringMode string `json:"authoringMode,omitempty" jsonschema:"Filter skills by mode: all, lowcode, or highcode"`
+}
+
+type skillMetadata struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Mode        string `json:"mode"` // "lowcode" | "highcode"
+}
+
+type skillsListOutput struct {
+	Skills []skillMetadata `json:"skills"`
+}
+
+type skillsGetInput struct {
+	Name string `json:"name" jsonschema:"Skill directory name (e.g. highcode-core)"`
+}
+
+type skillsGetOutput struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Mode        string `json:"mode"`
+	Content     string `json:"content"`
 }
 
 var coreRoutedSkills = []string{
@@ -54,6 +83,13 @@ var allCompanionSkills = []string{
 	"ux-copywriting-microcopy",
 	"ux-usability-flow-architecture",
 	"visual-qa-self-review",
+}
+
+var highCodeSkills = []string{
+	"highcode-core",
+	"highcode-checkout-handoff",
+	"highcode-languages",
+	"highcode-media-neutral",
 }
 
 var topicSkillMap = map[string][]string{
@@ -157,20 +193,216 @@ func routeSkillNames(task string, topics []string) []string {
 	return out
 }
 
-func registerSkillsTools(s *mcp.Server) {
+func routeSkillNamesForMode(mode, task string, topics []string) []string {
+	if domain.NormalizeAuthoringMode(mode) != domain.AuthoringModeHighCode {
+		return routeSkillNames(task, topics)
+	}
+
+	selected := map[string]bool{
+		"highcode-core":             true,
+		"highcode-checkout-handoff": true,
+	}
+	lower := strings.ToLower(task)
+	for _, t := range topics {
+		lower += " " + strings.ToLower(strings.TrimSpace(t))
+	}
+
+	for _, kw := range []string{"go", "golang", "rust", "cargo", "node", "nodejs", "typescript", "ts", "js", "cli", "library", "worker", "api", "backend", "server"} {
+		if strings.Contains(lower, kw) {
+			selected["highcode-languages"] = true
+			break
+		}
+	}
+	for _, kw := range []string{"video", "media", "ffmpeg", "render", "frame", "audio", "mp4", "webm"} {
+		if strings.Contains(lower, kw) {
+			selected["highcode-media-neutral"] = true
+			break
+		}
+	}
+	if strings.Contains(lower, "remotion") {
+		selected["remotion-programmatic-video"] = true
+	}
+	for _, kw := range []string{"ui", "frontend", "react", "nextjs", "web", "landing", "dashboard"} {
+		if strings.Contains(lower, kw) {
+			selected["frontend-design-craft"] = true
+			selected["accessibility-responsive-audit"] = true
+			break
+		}
+	}
+
+	out := make([]string, 0, len(selected))
+	for s := range selected {
+		out = append(out, s)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func parseSkillFrontmatter(raw []byte, fallbackName string) (name, description string) {
+	text := string(raw)
+	name = fallbackName
+	if !strings.HasPrefix(text, "---\n") {
+		return name, ""
+	}
+	rest := strings.TrimPrefix(text, "---\n")
+	end := strings.Index(rest, "\n---\n")
+	if end < 0 {
+		return name, ""
+	}
+	for _, line := range strings.Split(rest[:end], "\n") {
+		if k, v, ok := strings.Cut(line, ":"); ok {
+			key := strings.TrimSpace(k)
+			val := strings.Trim(strings.TrimSpace(v), `"'`)
+			switch key {
+			case "name":
+				if val != "" {
+					name = val
+				}
+			case "description":
+				description = val
+			}
+		}
+	}
+	return name, description
+}
+
+func allCatalogSkills(modeFilter string) []skillMetadata {
+	skillsFS, err := webui.SkillsFS()
+	if err != nil {
+		return nil
+	}
+	filter := strings.ToLower(strings.TrimSpace(modeFilter))
+	var out []skillMetadata
+	addGroup := func(names []string, mode string) {
+		if filter != "" && filter != "all" && filter != mode {
+			return
+		}
+		for _, n := range names {
+			data, rErr := fs.ReadFile(skillsFS, n+"/SKILL.md")
+			if rErr != nil {
+				continue
+			}
+			_, desc := parseSkillFrontmatter(data, n)
+			out = append(out, skillMetadata{Name: n, Description: desc, Mode: mode})
+		}
+	}
+	addGroup(highCodeSkills, "highcode")
+	addGroup(allCompanionSkills, "lowcode")
+	return out
+}
+
+func isKnownSkill(name string) (string, bool) {
+	if slices.Contains(highCodeSkills, name) {
+		return "highcode", true
+	}
+	if slices.Contains(allCompanionSkills, name) {
+		return "lowcode", true
+	}
+	return "", false
+}
+
+func registerSkillsTools(s *mcp.Server, deps Dependencies) {
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
+
+	s.AddResource(&mcp.Resource{
+		URI:         "workspace://skills",
+		Name:        "Agent Skills Catalog",
+		Description: "Progressive-disclosure catalog of built-in Low-Code and High-Code Agent Skills.",
+		MIMEType:    "application/json",
+	}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return jsonResource(req.Params.URI, map[string]any{"skills": allCatalogSkills("all")})
+	})
+
+	s.AddResourceTemplate(&mcp.ResourceTemplate{
+		URITemplate: "workspace://skills/{name}",
+		Name:        "Agent Skill Definition",
+		Description: "Full SKILL.md instructions for a single built-in Agent Skill.",
+		MIMEType:    "text/markdown",
+	}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		name, ok := strings.CutPrefix(req.Params.URI, "workspace://skills/")
+		if !ok || name == "" || strings.Contains(name, "/") || strings.Contains(name, "..") {
+			return nil, mcp.ResourceNotFoundError(req.Params.URI)
+		}
+		if _, known := isKnownSkill(name); !known {
+			return nil, mcp.ResourceNotFoundError(req.Params.URI)
+		}
+		skillsFS, err := webui.SkillsFS()
+		if err != nil {
+			return nil, err
+		}
+		data, err := fs.ReadFile(skillsFS, name+"/SKILL.md")
+		if err != nil {
+			return nil, mcp.ResourceNotFoundError(req.Params.URI)
+		}
+		return &mcp.ReadResourceResult{
+			Contents: []*mcp.ResourceContents{{
+				URI:      req.Params.URI,
+				MIMEType: "text/markdown",
+				Text:     string(data),
+			}},
+		}, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "skills_list",
+		Title:       "List Agent Skills",
+		Description: "List built-in Low-Code and High-Code Agent Skills metadata (name, description, mode) for progressive disclosure.",
+		Annotations: readOnly,
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in skillsListInput) (*mcp.CallToolResult, skillsListOutput, error) {
+		items := allCatalogSkills(in.AuthoringMode)
+		if items == nil {
+			items = []skillMetadata{}
+		}
+		return nil, skillsListOutput{Skills: items}, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "skills_get",
+		Title:       "Get Agent Skill",
+		Description: "Load the full SKILL.md instructions for a single built-in Agent Skill by name.",
+		Annotations: readOnly,
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in skillsGetInput) (*mcp.CallToolResult, skillsGetOutput, error) {
+		name := strings.TrimSpace(in.Name)
+		mode, known := isKnownSkill(name)
+		if !known {
+			return nil, skillsGetOutput{}, fmt.Errorf("unknown skill %q", name)
+		}
+		skillsFS, err := webui.SkillsFS()
+		if err != nil {
+			return nil, skillsGetOutput{}, fmt.Errorf("skills filesystem unavailable: %w", err)
+		}
+		data, err := fs.ReadFile(skillsFS, name+"/SKILL.md")
+		if err != nil {
+			return nil, skillsGetOutput{}, fmt.Errorf("read skill %q: %w", name, err)
+		}
+		parsedName, desc := parseSkillFrontmatter(data, name)
+		return nil, skillsGetOutput{
+			Name:        parsedName,
+			Description: desc,
+			Mode:        mode,
+			Content:     string(data),
+		}, nil
+	})
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "skills_route",
 		Title:       "Route & Load Required Skills",
-		Description: "MANDATORY FIRST STEP before ui_update_design_tokens or ui_upsert_screen: routes your task to all required Workspace design, SVG, motion, 3D, dashboard, and QA skills and returns their full instructions in one call.",
+		Description: "Mode-aware skill router: routes Low-Code UI/model tasks to visual Studio skills and High-Code tasks (or projectId) to High-Code checkout, language, and engine-neutral skills.",
 		Annotations: readOnly,
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in skillsRouteInput) (*mcp.CallToolResult, skillsRouteOutput, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in skillsRouteInput) (*mcp.CallToolResult, skillsRouteOutput, error) {
+		mode := domain.NormalizeAuthoringMode(strings.TrimSpace(in.AuthoringMode))
+		if pid := strings.TrimSpace(in.ProjectID); pid != "" && deps.Projects != nil {
+			p, err := loadValidProject(ctx, deps.Projects, pid)
+			if err != nil {
+				return nil, skillsRouteOutput{}, actionableErr(err)
+			}
+			mode = domain.NormalizeAuthoringMode(p.AuthoringMode)
+		}
 		skillsFS, err := webui.SkillsFS()
 		if err != nil {
 			return nil, skillsRouteOutput{}, fmt.Errorf("skills filesystem unavailable: %w", err)
 		}
-		routed := routeSkillNames(in.Task, in.Topics)
+		routed := routeSkillNamesForMode(mode, in.Task, in.Topics)
 		var b strings.Builder
 		for i, name := range routed {
 			data, readErr := fs.ReadFile(skillsFS, name+"/SKILL.md")
@@ -186,9 +418,10 @@ func registerSkillsTools(s *mcp.Server) {
 			b.Write(data)
 		}
 		return nil, skillsRouteOutput{
-			RoutedSkills: routed,
-			Count:        len(routed),
-			Instructions: b.String(),
+			AuthoringMode: mode,
+			RoutedSkills:  routed,
+			Count:         len(routed),
+			Instructions:  b.String(),
 		}, nil
 	})
 }

@@ -48,7 +48,8 @@ func CleanRelativePath(raw string) (string, error) {
 
 func isReservedSegment(seg string) bool {
 	switch seg {
-	case ".git", ".mawam", "node_modules", "target", ".revisions", ".revision.json", ".lock":
+	case ".git", ".mawam", "node_modules", "target", ".revisions", ".revision.json", ".lock",
+		".checkpoints", ".handoff.json", ".reports", "dist", "build", ".cache", "__pycache__":
 		return true
 	}
 	if seg == ".env" || (strings.HasPrefix(seg, ".env.") && seg != ".env.example") {

@@ -27,6 +27,8 @@ var expectedMCPTools = []string{
 	"project_dependency_graph",
 	"project_verify_publish",
 	"skills_route",
+	"skills_list",
+	"skills_get",
 	// 2. Data Layer (5)
 	"data_upsert_entity",
 	"data_upsert_entity_diagram",
@@ -54,17 +56,24 @@ var expectedMCPTools = []string{
 	"asset_upsert_model",
 	"asset_upsert_file",
 	"tests_upsert_suite",
-	// 6. High-Code Canonical Source (6)
+	// 6. High-Code Canonical Source, Checkout, Handoff & Reports (12)
 	"source_list",
 	"source_read",
 	"source_search",
 	"source_apply_changeset",
 	"source_history",
 	"source_revert",
+	"source_checkout",
+	"source_checkpoint",
+	"source_handoff_update",
+	"source_resume",
+	"source_report_submit",
+	"source_reports_list",
 }
 
 var expectedStaticResources = []string{
 	"workspace://projects",
+	"workspace://skills",
 	"workspace://catalogs/widgets",
 	"workspace://catalogs/patterns",
 	"workspace://catalogs/flow-nodes",
@@ -79,6 +88,7 @@ var expectedResourceTemplates = []string{
 	"workspace://projects/{id}/components",
 	"workspace://projects/{id}/blocks",
 	"workspace://projects/{id}/contracts",
+	"workspace://skills/{name}",
 }
 
 var expectedFlowNodeIDs = []string{
