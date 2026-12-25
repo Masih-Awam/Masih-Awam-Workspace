@@ -52,10 +52,8 @@ func validateWorkloadAdmission(caps SandboxCapabilities, opts SandboxOptions) er
 		}
 		return errors.New(msg)
 	}
-	if opts.IsolateNet && strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_OS_SANDBOX")), "true") &&
-		!strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_ALLOW_UNSAFE_BASIC")), "true") &&
-		!caps.NetworkIsolation {
-		return fmt.Errorf("workload requires network isolation under WORKLOAD_REQUIRE_OS_SANDBOX=true, but active driver %q does not enforce network isolation", caps.ActiveDriver)
+	if opts.IsolateNet && requireOSSandbox() && !caps.NetworkIsolation {
+		return fmt.Errorf("workload requires network isolation under strict OS sandbox policy, but active driver %q does not enforce network isolation", caps.ActiveDriver)
 	}
 	return nil
 }

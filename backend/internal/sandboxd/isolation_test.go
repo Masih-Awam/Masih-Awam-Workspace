@@ -395,3 +395,64 @@ func TestBwrapCanaryEnforcesFilesystemIsolation(t *testing.T) {
 		t.Fatalf("expected bwrap --unshare-net to block connection to host %s", srv.URL)
 	}
 }
+
+func TestValidateWorkloadAdmissionPolicyConsistency(t *testing.T) {
+	bwrapFull := SandboxCapabilities{
+		ActiveDriver:        DriverBwrap,
+		BwrapAvailable:      true,
+		FilesystemIsolation: true,
+		ProcessIsolation:    true,
+		NetworkIsolation:    true,
+	}
+	landlockNoNet := SandboxCapabilities{
+		ActiveDriver:        DriverLandlock,
+		LandlockABI:         3,
+		FilesystemIsolation: true,
+		NetworkIsolation:    false,
+	}
+	basicCaps := SandboxCapabilities{
+		ActiveDriver:  DriverBasic,
+		DegradedMode:  true,
+		BlockedReason: "no kernel sandbox",
+	}
+
+	// 1. Default/unset env: strict-by-default blocks basic/degraded and missing network isolation.
+	t.Setenv("WORKLOAD_REQUIRE_OS_SANDBOX", "")
+	t.Setenv("WORKLOAD_ALLOW_UNSAFE_BASIC", "")
+	if err := validateWorkloadAdmission(basicCaps, SandboxOptions{}); err == nil {
+		t.Fatal("expected default strict policy to block DriverBasic")
+	}
+	if err := validateWorkloadAdmission(landlockNoNet, SandboxOptions{IsolateNet: true}); err == nil {
+		t.Fatal("expected default strict policy to block IsolateNet when NetworkIsolation=false")
+	}
+	if err := validateWorkloadAdmission(bwrapFull, SandboxOptions{IsolateNet: true}); err != nil {
+		t.Fatalf("expected bwrapFull to pass default strict policy, got: %v", err)
+	}
+
+	// 2. Explicit WORKLOAD_REQUIRE_OS_SANDBOX=true matches default strict policy.
+	t.Setenv("WORKLOAD_REQUIRE_OS_SANDBOX", "true")
+	if err := validateWorkloadAdmission(basicCaps, SandboxOptions{}); err == nil {
+		t.Fatal("expected explicit strict policy to block DriverBasic")
+	}
+	if err := validateWorkloadAdmission(landlockNoNet, SandboxOptions{IsolateNet: true}); err == nil {
+		t.Fatal("expected explicit strict policy to block IsolateNet when NetworkIsolation=false")
+	}
+
+	// 3. Explicit degraded authorization allows DriverBasic and missing NetworkIsolation.
+	t.Setenv("WORKLOAD_ALLOW_UNSAFE_BASIC", "true")
+	if err := validateWorkloadAdmission(basicCaps, SandboxOptions{}); err != nil {
+		t.Fatalf("expected WORKLOAD_ALLOW_UNSAFE_BASIC=true to allow DriverBasic, got: %v", err)
+	}
+	if err := validateWorkloadAdmission(landlockNoNet, SandboxOptions{IsolateNet: true}); err != nil {
+		t.Fatalf("expected WORKLOAD_ALLOW_UNSAFE_BASIC=true to allow IsolateNet without NetworkIsolation, got: %v", err)
+	}
+
+	t.Setenv("WORKLOAD_ALLOW_UNSAFE_BASIC", "")
+	t.Setenv("WORKLOAD_REQUIRE_OS_SANDBOX", "false")
+	if err := validateWorkloadAdmission(basicCaps, SandboxOptions{}); err != nil {
+		t.Fatalf("expected WORKLOAD_REQUIRE_OS_SANDBOX=false to allow DriverBasic, got: %v", err)
+	}
+	if err := validateWorkloadAdmission(landlockNoNet, SandboxOptions{IsolateNet: true}); err != nil {
+		t.Fatalf("expected WORKLOAD_REQUIRE_OS_SANDBOX=false to allow IsolateNet without NetworkIsolation, got: %v", err)
+	}
+}

@@ -164,7 +164,7 @@ func (s *Store) PersistAndPromote(
 			_ = os.RemoveAll(tmpDir)
 			return art, rErr
 		}
-		if curDigest != "" && curDigest != snap.SnapshotDigest {
+		if curDigest == "" || curDigest != snap.SnapshotDigest {
 			stale = true
 		}
 	} else if s.projects != nil && snap.ModelDigest != "" {
@@ -173,7 +173,7 @@ func (s *Store) PersistAndPromote(
 			_ = os.RemoveAll(tmpDir)
 			return art, pErr
 		}
-		if curProj != nil && sha256Hex([]byte(curProj.Data)) != snap.ModelDigest {
+		if curProj == nil || sha256Hex([]byte(curProj.Data)) != snap.ModelDigest {
 			stale = true
 		}
 	}
@@ -283,19 +283,81 @@ func (s *Store) LoadLatest(ctx context.Context, projectID string, revalidate fun
 		art.PublishReady = false
 	}
 	if revalidate != nil && art.Snapshot != nil && art.Snapshot.SnapshotDigest != "" {
-		if curDigest, rErr := revalidate(ctx); rErr == nil && curDigest != "" && curDigest != art.Snapshot.SnapshotDigest {
+		curDigest, rErr := revalidate(ctx)
+		if rErr != nil || curDigest == "" || curDigest != art.Snapshot.SnapshotDigest {
 			art.Stale = true
 			art.PublishReady = false
+			art.VerificationStatus = string(StateStale)
+			art.ArtifactState = StateStale
 		}
 	} else if s.projects != nil && art.Snapshot != nil && art.Snapshot.ModelDigest != "" {
-		if curProj, pErr := s.projects.ProjectByID(ctx, projectID); pErr == nil && curProj != nil {
-			if sha256Hex([]byte(curProj.Data)) != art.Snapshot.ModelDigest {
-				art.Stale = true
-				art.PublishReady = false
-			}
+		curProj, pErr := s.projects.ProjectByID(ctx, projectID)
+		if pErr != nil || curProj == nil || sha256Hex([]byte(curProj.Data)) != art.Snapshot.ModelDigest {
+			art.Stale = true
+			art.PublishReady = false
+			art.VerificationStatus = string(StateStale)
+			art.ArtifactState = StateStale
 		}
 	}
 	return art, raw, nil
+}
+
+// LoadLatestForRuntime atomically loads the active generation's artifact and its bound runtime-env.json under the project lock.
+func (s *Store) LoadLatestForRuntime(ctx context.Context, projectID string, revalidate func(context.Context) (string, error)) (Artifact, RuntimeEnvSnapshot, bool, error) {
+	base := s.BaseDir(projectID)
+	if base == "" {
+		return Artifact{}, RuntimeEnvSnapshot{}, false, os.ErrNotExist
+	}
+	unlock := s.lockProject(projectID)
+	defer unlock()
+
+	ptr, err := s.readPointer(base)
+	if err != nil || ptr.GenerationID == "" {
+		art, _, lErr := s.LoadLatest(ctx, projectID, revalidate)
+		return art, RuntimeEnvSnapshot{}, false, lErr
+	}
+	genDir := filepath.Join(base, "generations", ptr.GenerationID)
+	rawArt, err := os.ReadFile(filepath.Join(genDir, "artifact.json"))
+	if err != nil {
+		return Artifact{}, RuntimeEnvSnapshot{}, false, err
+	}
+	var art Artifact
+	if err := json.Unmarshal(rawArt, &art); err != nil {
+		return Artifact{}, RuntimeEnvSnapshot{}, false, err
+	}
+	if revalidate != nil && art.Snapshot != nil && art.Snapshot.SnapshotDigest != "" {
+		curDigest, rErr := revalidate(ctx)
+		if rErr != nil || curDigest == "" || curDigest != art.Snapshot.SnapshotDigest {
+			art.Stale = true
+			art.PublishReady = false
+			art.VerificationStatus = string(StateStale)
+			art.ArtifactState = StateStale
+		}
+	} else if s.projects != nil && art.Snapshot != nil && art.Snapshot.ModelDigest != "" {
+		curProj, pErr := s.projects.ProjectByID(ctx, projectID)
+		if pErr != nil || curProj == nil || sha256Hex([]byte(curProj.Data)) != art.Snapshot.ModelDigest {
+			art.Stale = true
+			art.PublishReady = false
+			art.VerificationStatus = string(StateStale)
+			art.ArtifactState = StateStale
+		}
+	}
+
+	rawEnv, envErr := os.ReadFile(filepath.Join(genDir, "runtime-env.json"))
+	if envErr != nil {
+		return art, RuntimeEnvSnapshot{}, false, nil
+	}
+	var envSnap RuntimeEnvSnapshot
+	if err := json.Unmarshal(rawEnv, &envSnap); err != nil {
+		return art, RuntimeEnvSnapshot{}, false, nil
+	}
+	if envSnap.AllEnv == nil {
+		envSnap.AllEnv = map[string]string{}
+	}
+	if envSnap.PublicEnv == nil {
+		envSnap.PublicEnv = map[string]string{}
+	}
+	return art, envSnap, true, nil
 }
 
 // LoadZip returns the current promoted source.zip bytes.

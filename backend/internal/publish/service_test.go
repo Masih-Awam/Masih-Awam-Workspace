@@ -289,4 +289,18 @@ func TestPublishConcurrentEditMarksStaleAndPreservesLastValid(t *testing.T) {
 	if !okEnv || allEnv["API_MODE"] != "v1-verified" {
 		t.Fatalf("expected bound runtime env API_MODE=v1-verified, got ok=%v env=%+v", okEnv, allEnv)
 	}
+
+	// LoadLatestForRuntime returns bound artifact + env atomically, and LoadLatest fails closed on revalidation errors.
+	rArt, rEnv, hasEnv, rErr := svcEnv.Store().LoadLatestForRuntime(context.Background(), "p-env", func(context.Context) (string, error) {
+		return envArt.Snapshot.SnapshotDigest, nil
+	})
+	if rErr != nil || !hasEnv || !rArt.Verified || rArt.Stale || rEnv.AllEnv["API_MODE"] != "v1-verified" {
+		t.Fatalf("expected LoadLatestForRuntime to return verified bound snapshot, got art=%+v env=%+v hasEnv=%v err=%v", rArt, rEnv, hasEnv, rErr)
+	}
+	staleArt, _, staleErr := svcEnv.Store().LoadLatest(context.Background(), "p-env", func(context.Context) (string, error) {
+		return "", os.ErrNotExist
+	})
+	if staleErr != nil || !staleArt.Stale || staleArt.PublishReady {
+		t.Fatalf("expected LoadLatest to fail closed as stale on revalidation error, got art=%+v err=%v", staleArt, staleErr)
+	}
 }

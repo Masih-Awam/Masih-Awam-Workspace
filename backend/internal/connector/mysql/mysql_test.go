@@ -168,6 +168,79 @@ func runLiveSuite(t *testing.T, c *Connector, conn projectdb.Request, table stri
 	if !qInj.OK || len(qInj.Rows) != 0 {
 		t.Fatalf("expected 0 rows for parameterized SQL injection payload, got: %+v", qInj)
 	}
+
+	// Verify schema and data remain unchanged after blocked read-only statements.
+	qVerify := c.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "SELECT `Code` FROM `" + table + "`",
+		ReadOnly:   true,
+	})
+	if !qVerify.OK || len(qVerify.Rows) != 1 || *qVerify.Rows[0][0] != "ACME" {
+		t.Fatalf("expected table %s to remain unchanged with 1 row ACME, got: %+v", table, qVerify)
+	}
+	qNoROTable := c.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "SHOW TABLES LIKE '" + table + "_ro'",
+		ReadOnly:   true,
+	})
+	if !qNoROTable.OK || len(qNoROTable.Rows) != 0 {
+		t.Fatalf("expected %s_ro not to be created, got: %+v", table, qNoROTable)
+	}
+
+	// Verify allowed non-read-only write & cleanup succeed when ReadOnly=false.
+	wIns := c.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "INSERT INTO `" + table + "` (`Code`, `IsActive`) VALUES ('ALLOW', 1)",
+		ReadOnly:   false,
+	})
+	if !wIns.OK || wIns.RowsAffected != 1 {
+		t.Fatalf("expected ReadOnly=false INSERT to succeed, got: %+v", wIns)
+	}
+	wDel := c.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "DELETE FROM `" + table + "` WHERE `Code` = 'ALLOW'",
+		ReadOnly:   false,
+	})
+	if !wDel.OK || wDel.RowsAffected != 1 {
+		t.Fatalf("expected ReadOnly=false DELETE cleanup to succeed, got: %+v", wDel)
+	}
+}
+
+func TestMySQLReadOnlyStatementGuard(t *testing.T) {
+	allowed := []string{
+		"SELECT 1",
+		"  /* comment */ SELECT `Code` FROM `Users` WHERE `Name` = 'CREATE TABLE; DROP TABLE'",
+		"SHOW TABLES",
+		"EXPLAIN SELECT * FROM `Users`",
+		"WITH cte AS (SELECT 1) SELECT * FROM cte;",
+	}
+	for _, q := range allowed {
+		if !isReadOnlySQLStatement(q) {
+			t.Fatalf("expected statement to be allowed in read-only mode: %q", q)
+		}
+	}
+
+	blocked := []string{
+		"CREATE TABLE `evil` (`id` INT)",
+		"DROP TABLE `Users`",
+		"ALTER TABLE `Users` ADD COLUMN `x` INT",
+		"INSERT INTO `Users` (`Code`) VALUES ('x')",
+		"UPDATE `Users` SET `Code` = 'x'",
+		"DELETE FROM `Users`",
+		"SELECT 1; DROP TABLE `Users`",
+		"SELECT * FROM `Users` FOR UPDATE",
+		"SELECT * FROM `Users` LOCK IN SHARE MODE",
+		"SELECT * FROM `Users` INTO OUTFILE '/tmp/out.txt'",
+	}
+	for _, q := range blocked {
+		if isReadOnlySQLStatement(q) {
+			t.Fatalf("expected statement to be blocked in read-only mode: %q", q)
+		}
+	}
 }
 
 func TestLiveMySQL(t *testing.T) {

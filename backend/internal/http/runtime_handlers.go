@@ -82,7 +82,7 @@ func (s *server) startRuntime(c *fiber.Ctx) error {
 	if len(c.Body()) > 0 {
 		_ = json.Unmarshal(c.Body(), &startReq)
 	}
-	art, _, err := store.LoadLatest(c.UserContext(), projectID, svc.RevalidateFunc(projectID))
+	art, envSnap, hasBoundEnv, err := store.LoadLatestForRuntime(c.UserContext(), projectID, svc.RevalidateFunc(projectID))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			msg := "Publish the backend first with 1-Click Publish."
@@ -102,18 +102,22 @@ func (s *server) startRuntime(c *fiber.Ctx) error {
 		msg := "Published artifact is stale relative to the current model or dependencies. Re-run 1-Click Publish or pass allowHistorical=true to run the previous verified generation."
 		return writeProblemWithExtensions(c, fiber.StatusConflict, "artifact_stale", msg, map[string]any{"message": msg, "verificationStatus": "stale"})
 	}
-
-	allEnv, publicEnv, hasBoundEnv := store.LoadRuntimeEnv(projectID)
 	if !hasBoundEnv {
-		allEnv, publicEnv = extractRuntimeEnvs(proj.Data)
+		msg := "Published artifact is missing snapshot-bound runtime configuration. Re-run 1-Click Publish before starting runtime."
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "runtime_env_missing", msg, map[string]any{"message": msg})
+	}
+
+	stack := art.Stack
+	if stack == "" {
+		stack = proj.StackID
 	}
 	runtimeReq := toolchain.RuntimeStartRequest{
-		Stack:     proj.StackID,
+		Stack:     stack,
 		Files:     art.Files,
-		PublicEnv: publicEnv,
+		PublicEnv: envSnap.PublicEnv,
 	}
-	if proj.StackID != "react" {
-		runtimeReq.Env = allEnv
+	if stack != "react" {
+		runtimeReq.Env = envSnap.AllEnv
 	}
 	st, err := s.opt.Sandbox.StartRuntime(c.UserContext(), projectID, runtimeReq)
 	if err != nil {

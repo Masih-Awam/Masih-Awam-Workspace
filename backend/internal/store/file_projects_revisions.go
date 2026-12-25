@@ -17,6 +17,8 @@ import (
 
 const committedFileName = "committed.json"
 
+var commitFailHook func(stage string) error
+
 type committedManifest struct {
 	ProjectID    string `json:"projectId"`
 	Version      int64  `json:"version"`
@@ -65,42 +67,35 @@ func commitRevision(projDir, projectID string, version int64, modelYAML, layoutJ
 		_ = os.RemoveAll(tmpRevDir)
 		return err
 	}
-	modelDigest := sha256HexBytes(modelYAML)
-	layoutDigest := sha256HexBytes(layoutJSON)
-	committed := committedManifest{
-		ProjectID:    projectID,
-		Version:      version,
-		ModelDigest:  modelDigest,
-		LayoutDigest: layoutDigest,
-		CommittedAt:  time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
-	}
-	committedBytes, err := json.Marshal(committed)
-	if err != nil {
-		_ = os.RemoveAll(tmpRevDir)
-		return err
-	}
-	committedBytes = append(committedBytes, '\n')
-	if err := writeAtomic(filepath.Join(tmpRevDir, committedFileName), committedBytes); err != nil {
-		_ = os.RemoveAll(tmpRevDir)
-		return err
-	}
 	_ = os.RemoveAll(finalRevDir)
 	if err := os.Rename(tmpRevDir, finalRevDir); err != nil {
 		_ = os.RemoveAll(tmpRevDir)
 		return err
 	}
 	if err := syncDir(revsDir); err != nil {
+		_ = os.RemoveAll(finalRevDir)
 		return err
 	}
 
 	// Update top-level compatibility files BEFORE advancing .revision.json so .revision.json is the single atomic commit point.
 	if err := writeAtomic(filepath.Join(projDir, layoutFileName), layoutJSON); err != nil {
+		_ = os.RemoveAll(finalRevDir)
 		return err
 	}
+	if commitFailHook != nil {
+		if err := commitFailHook("before_top_model"); err != nil {
+			_ = os.RemoveAll(finalRevDir)
+			return err
+		}
+	}
 	if err := writeAtomic(filepath.Join(projDir, modelFileName), modelYAML); err != nil {
+		_ = os.RemoveAll(finalRevDir)
 		return err
 	}
 
+	modelDigest := sha256HexBytes(modelYAML)
+	layoutDigest := sha256HexBytes(layoutJSON)
+	committedAt := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	marker := revisionMarker{
 		Type:         "project.updated",
 		ProjectID:    projectID,
@@ -108,14 +103,38 @@ func commitRevision(projDir, projectID string, version int64, modelYAML, layoutJ
 		RevisionDir:  revName,
 		ModelDigest:  modelDigest,
 		LayoutDigest: layoutDigest,
-		Timestamp:    committed.CommittedAt,
+		Timestamp:    committedAt,
 	}
 	data, err := json.Marshal(marker)
 	if err != nil {
+		_ = os.RemoveAll(finalRevDir)
 		return err
 	}
 	data = append(data, '\n')
+	if commitFailHook != nil {
+		if err := commitFailHook("before_revision_marker"); err != nil {
+			_ = os.RemoveAll(finalRevDir)
+			return err
+		}
+	}
 	if err := writeAtomic(filepath.Join(projDir, revisionFileName), data); err != nil {
+		_ = os.RemoveAll(finalRevDir)
+		return err
+	}
+
+	committed := committedManifest{
+		ProjectID:    projectID,
+		Version:      version,
+		ModelDigest:  modelDigest,
+		LayoutDigest: layoutDigest,
+		CommittedAt:  committedAt,
+	}
+	committedBytes, err := json.Marshal(committed)
+	if err != nil {
+		return err
+	}
+	committedBytes = append(committedBytes, '\n')
+	if err := writeAtomic(filepath.Join(finalRevDir, committedFileName), committedBytes); err != nil {
 		return err
 	}
 	pruneOldRevisionDirs(revsDir, maxRetainedRevs)
@@ -192,8 +211,7 @@ func writeAtomic(path string, data []byte) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	_ = syncDir(dir)
-	return nil
+	return syncDir(dir)
 }
 
 func syncDir(dir string) error {

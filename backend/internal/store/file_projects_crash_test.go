@@ -122,3 +122,65 @@ func TestFileProjectStoreCrashRecoveryAndLegacyMigration(t *testing.T) {
 		t.Fatalf("expected recovery to coherent v1, got proj=%+v err=%v", recovered, err)
 	}
 }
+
+func TestFileProjectStoreFailedCommitNotRecovered(t *testing.T) {
+	dir := t.TempDir()
+	st, err := NewFileProjectStore(dir)
+	if err != nil {
+		t.Fatalf("NewFileProjectStore: %v", err)
+	}
+	ctx := context.Background()
+	p := &domain.Project{
+		ID:      "p-fail",
+		Name:    "V1App",
+		Kind:    "frontend",
+		StackID: "react",
+		Data:    `{"id":"p-fail","name":"V1App","kind":"frontend","stackId":"react","version":1,"elements":[]}`,
+	}
+	if err := st.CreateProject(ctx, p); err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+
+	t.Cleanup(func() { commitFailHook = nil })
+	for _, stage := range []string{"before_top_model", "before_revision_marker"} {
+		commitFailHook = func(got string) error {
+			if got == stage {
+				return os.ErrPermission
+			}
+			return nil
+		}
+		v1 := int64(1)
+		_, _, saveErr := st.SaveProjectWithRevision(ctx, domain.Project{
+			ID:      "p-fail",
+			Name:    "FailedV2",
+			Kind:    "frontend",
+			StackID: "react",
+			Data:    `{"id":"p-fail","name":"FailedV2","kind":"frontend","stackId":"react","version":1,"elements":[]}`,
+		}, &v1)
+		if saveErr == nil {
+			t.Fatalf("expected save failure at stage %s", stage)
+		}
+		commitFailHook = nil
+
+		reloaded, err := st.ProjectByID(ctx, "p-fail")
+		if err != nil || reloaded.Name != "V1App" {
+			t.Fatalf("stage %s: expected V1App after failed save, got proj=%+v err=%v", stage, reloaded, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "p-fail", revisionsDirName, "v2", committedFileName)); !os.IsNotExist(err) {
+			t.Fatalf("stage %s: uncommitted v2 must not have committed.json", stage)
+		}
+	}
+
+	// Next valid save with expectedVersion=1 must still succeed cleanly to v2.
+	v1 := int64(1)
+	saved, newVer, err := st.SaveProjectWithRevision(ctx, domain.Project{
+		ID:      "p-fail",
+		Name:    "ValidV2",
+		Kind:    "frontend",
+		StackID: "react",
+		Data:    `{"id":"p-fail","name":"ValidV2","kind":"frontend","stackId":"react","version":1,"elements":[]}`,
+	}, &v1)
+	if err != nil || newVer != 2 || saved.Name != "ValidV2" {
+		t.Fatalf("expected clean save to v2 after failed attempts, got ver=%d err=%v proj=%+v", newVer, err, saved)
+	}
+}
