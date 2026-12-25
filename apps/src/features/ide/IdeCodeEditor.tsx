@@ -1,18 +1,23 @@
 import { useEffect, useRef } from "react";
-import { autocompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { autocompletion, closeBrackets, closeBracketsKeymap, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, syntaxHighlighting } from "@codemirror/language";
+import { bracketMatching, foldGutter, foldKeymap } from "@codemirror/language";
+import { workspaceSyntaxHighlighting } from "@/lib/codemirror-highlight";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
+  crosshairCursor,
   Decoration,
   type DecorationSet,
+  drawSelection,
+  dropCursor,
   EditorView,
   highlightActiveLine,
   highlightActiveLineGutter,
   hoverTooltip,
   keymap,
   lineNumbers,
+  rectangularSelection,
 } from "@codemirror/view";
 import type { IdeLanguageId, IdeLSPCompletionItem, IdeLSPDiagnostic } from "@/domain/ide";
 
@@ -112,8 +117,30 @@ const editorTheme = EditorView.theme({
   ".cm-activeLine": {
     backgroundColor: "color-mix(in oklab, var(--accent) 45%, transparent)",
   },
-  ".cm-cursor": {
-    borderLeftColor: "var(--ring)",
+  ".cm-content": {
+    caretColor: "var(--primary)",
+  },
+  "&.cm-focused .cm-cursor, .cm-cursor": {
+    borderLeftColor: "var(--primary)",
+    borderLeftWidth: "2px",
+  },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground": {
+    backgroundColor: "color-mix(in oklab, var(--primary) 28%, transparent)",
+  },
+  ".cm-matchingBracket": {
+    backgroundColor: "color-mix(in oklab, var(--accent) 85%, transparent)",
+    outline: "1px solid var(--border)",
+    color: "var(--foreground)",
+  },
+  ".cm-selectionMatch": {
+    backgroundColor: "color-mix(in oklab, var(--primary) 16%, transparent)",
+  },
+  ".cm-foldPlaceholder": {
+    backgroundColor: "var(--accent)",
+    color: "var(--muted-foreground)",
+    border: "1px solid var(--border)",
+    borderRadius: "4px",
+    padding: "0 4px",
   },
   "&.cm-focused": {
     outline: "none",
@@ -316,10 +343,15 @@ export function IdeCodeEditor({
         foldGutter(),
         highlightActiveLineGutter(),
         highlightActiveLine(),
+        drawSelection({ cursorBlinkRate: 1100 }),
+        dropCursor(),
+        rectangularSelection(),
+        crosshairCursor(),
         highlightSelectionMatches(),
         history(),
         bracketMatching(),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        closeBrackets(),
+        workspaceSyntaxHighlighting,
         diagnosticsField,
         lspHover,
         lspCompletion,
@@ -329,7 +361,7 @@ export function IdeCodeEditor({
           EditorView.editable.of(!readOnly),
         ]),
         saveKeymap,
-        keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap, ...foldKeymap, ...searchKeymap]),
+        keymap.of([indentWithTab, ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...foldKeymap, ...searchKeymap]),
         updateListener,
         editorTheme,
       ],

@@ -26,11 +26,11 @@ type shimSpec struct {
 	TmpfsSizeBytes   int64          `json:"tmpfsSizeBytes,omitempty"`
 	QuotaScratchDirs []string       `json:"quotaScratchDirs,omitempty"`
 	ToolchainDir     string         `json:"toolchainDir,omitempty"`
-	ExtraReadPaths []string       `json:"extraReadPaths,omitempty"`
-	IsolateNet     bool           `json:"isolateNet,omitempty"`
-	BindPort       int            `json:"bindPort,omitempty"`
-	Limits         WorkloadLimits `json:"limits"`
-	ApplyLandlock  bool           `json:"applyLandlock,omitempty"`
+	ExtraReadPaths   []string       `json:"extraReadPaths,omitempty"`
+	IsolateNet       bool           `json:"isolateNet,omitempty"`
+	BindPort         int            `json:"bindPort,omitempty"`
+	Limits           WorkloadLimits `json:"limits"`
+	ApplyLandlock    bool           `json:"applyLandlock,omitempty"`
 }
 
 func init() {
@@ -107,11 +107,11 @@ func buildShimSpec(workDir string, cmd *exec.Cmd, opts SandboxOptions, applyLand
 		TmpfsSizeBytes:   opts.TmpfsSizeBytes,
 		QuotaScratchDirs: append([]string(nil), opts.QuotaScratchDirs...),
 		ToolchainDir:     absOrEmpty(opts.ToolchainDir),
-		ExtraReadPaths: extraRead,
-		IsolateNet:     opts.IsolateNet,
-		BindPort:       opts.BindPort,
-		Limits:         opts.Limits,
-		ApplyLandlock:  applyLandlock,
+		ExtraReadPaths:   extraRead,
+		IsolateNet:       opts.IsolateNet,
+		BindPort:         opts.BindPort,
+		Limits:           opts.Limits,
+		ApplyLandlock:    applyLandlock,
 	}, nil
 }
 

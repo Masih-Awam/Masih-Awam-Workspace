@@ -47,14 +47,14 @@ type WorkloadDescriptor struct {
 }
 
 type workspaceManifest struct {
-	SchemaVersion         int      `json:"schemaVersion"`
-	Profile               string   `json:"profile"`
-	WorkloadKind          string   `json:"workloadKind"`
-	Language              string   `json:"language"`
-	DependenciesInstalled *bool    `json:"dependenciesInstalled"`
-	OpenAPIPath           string   `json:"openapiPath"`
-	SQLDir                string   `json:"sqlDir"`
-	MediaSpec             string   `json:"mediaSpec"`
+	SchemaVersion         int    `json:"schemaVersion"`
+	Profile               string `json:"profile"`
+	WorkloadKind          string `json:"workloadKind"`
+	Language              string `json:"language"`
+	DependenciesInstalled *bool  `json:"dependenciesInstalled"`
+	OpenAPIPath           string `json:"openapiPath"`
+	SQLDir                string `json:"sqlDir"`
+	MediaSpec             string `json:"mediaSpec"`
 	Preview               *struct {
 		Tool string   `json:"tool"`
 		Args []string `json:"args"`
@@ -201,6 +201,16 @@ func buildWorkloadDescriptor(projectID string, rev int64, digest string, has map
 				if desc.WorkloadKind == "blank" {
 					desc.WorkloadKind = "api"
 				}
+			}
+		case has["package.json"] && has["index.html"] && (has["vite.config.ts"] || has["vite.config.js"] || has["vite.config.mjs"]):
+			desc.Preview = PreviewSpec{Supported: true, Tool: "vite", Args: []string{"build"}}
+			if desc.WorkloadKind == "blank" {
+				desc.WorkloadKind = "web"
+			}
+		case has["index.html"]:
+			desc.Preview = PreviewSpec{Supported: true, Tool: "static", Args: []string{"."}}
+			if desc.WorkloadKind == "blank" {
+				desc.WorkloadKind = "web"
 			}
 		case desc.Profile == "rust_axum" || has["Cargo.toml"]:
 			desc.Preview = PreviewSpec{Supported: false, Reason: "Rust Axum/Tokio crate preview is BLOCKED pending registry egress proxy"}

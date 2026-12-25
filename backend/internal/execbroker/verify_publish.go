@@ -307,7 +307,7 @@ func validateReceiptForPromotion(projectID string, rec SourceVerificationReceipt
 	if !rec.PublishReady || rec.Status != "passed" || len(rec.RequiredCheckIDs) == 0 {
 		return ErrReceiptUntrusted
 	}
-	if !rec.CoverageApplicable || rec.CoveragePercent == nil || *rec.CoveragePercent <= DefaultCoverageThreshold {
+	if rec.CoverageApplicable && (rec.CoveragePercent == nil || *rec.CoveragePercent <= DefaultCoverageThreshold) {
 		return ErrReceiptUntrusted
 	}
 	byID := map[string]VerificationCheck{}

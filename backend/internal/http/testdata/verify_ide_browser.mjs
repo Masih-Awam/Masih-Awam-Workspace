@@ -155,6 +155,9 @@ try {
   await waitFor(`document.body?.innerText?.includes("High-Code Workspace")`);
   await evalJS(`Array.from(document.querySelectorAll("[role='radio']")).find(el => el.textContent.includes("High-Code Workspace")).click()`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Continue").click()`);
+  // Database step (default SQLite) -> Continue to Details
+  await waitFor(`Array.from(document.querySelectorAll("button")).some(b => b.textContent.trim() === "Continue")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Continue").click()`);
   await waitFor(`document.getElementById("project-name") !== null`);
   await evalJS(`(() => {
     const input = document.getElementById("project-name");
@@ -309,21 +312,18 @@ try {
   console.log("STEP 7 PASS: M4 capabilities, sandboxed go_test job, gopls diagnostics, and owner Grants UI verified in Chromium");
 
   // 8. M5 Preview, Viewport Switcher, Agentation Pick Bridge, Opaque Origin Check, and OpenAPI Contract Verify
+  const fsProjectId = "browser-m5-fullstack";
   await cdp("Page.navigate", { url: `${baseUrl}/projects` });
   await waitFor(`document.body?.innerText?.includes("New Project")`);
-  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("New Project")).click()`);
-  await waitFor(`document.body?.innerText?.includes("High-Code Workspace")`);
-  await evalJS(`Array.from(document.querySelectorAll("[role='radio']")).find(el => el.textContent.includes("High-Code Workspace")).click()`);
-  await evalJS(`Array.from(document.querySelectorAll("[role='radio'] [role='radio'], [aria-label='High-Code starter'] button, [aria-label='High-Code starter'] [role='radio']")).find(el => el.textContent.includes("Offline Full-Stack")).click()`);
-  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Continue").click()`);
-  await waitFor(`document.getElementById("project-name") !== null`);
-  await evalJS(`(() => {
-    const input = document.getElementById("project-name");
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-    setter.call(input, "Browser M5 FullStack");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  })()`);
-  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Create & Open")).click()`);
+  const createFsRes = await evalJS(`fetch("/api/v1/projects", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "${fsProjectId}", name: "Browser M5 FullStack", kind: "general", stackId: "fullstack_offline", authoringMode: "highcode", colorId: "blue", elements: [] })
+  }).then(r => ({ ok: r.ok, status: r.status }))`);
+  if (!createFsRes.ok) {
+    throw new Error(`Failed to create FullStack fixture: ${JSON.stringify(createFsRes)}`);
+  }
+  await cdp("Page.navigate", { url: `${baseUrl}/projects/${fsProjectId}/code` });
   await waitFor(`document.body?.innerText?.includes("PREVIEW") && document.body?.innerText?.includes("API")`, 15000);
 
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "PREVIEW").click()`);

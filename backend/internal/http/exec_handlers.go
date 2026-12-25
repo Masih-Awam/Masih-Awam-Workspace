@@ -81,6 +81,25 @@ func (s *server) getIDECapabilities(c *fiber.Ctx) error {
 	})
 }
 
+func (s *server) getIDEMakefile(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	file, targets, err := execbroker.DiscoverProjectMakefile(c.UserContext(), s.sourceFiles, p.ID)
+	if err != nil {
+		return execBrokerError(c, err)
+	}
+	if targets == nil {
+		targets = []execbroker.MakefileTarget{}
+	}
+	return c.JSON(fiber.Map{
+		"projectId": p.ID,
+		"file":      file,
+		"targets":   targets,
+	})
+}
+
 func (s *server) listIDEJobs(c *fiber.Ctx) error {
 	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
 	if !ok {

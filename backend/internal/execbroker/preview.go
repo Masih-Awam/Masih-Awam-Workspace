@@ -297,10 +297,22 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 		}
 		return PreviewStatus{}, fmt.Errorf("%w: %s", ErrPreviewBlocked, reason)
 	}
-	probe, err := VerifyTrustedAdmission(caps, desc.Preview.Tool, false)
-	if err != nil {
-		failClean()
-		return PreviewStatus{}, err
+	isWebPreview := isWebStaticPreviewTool(desc.Preview.Tool)
+	var probe ToolProbe
+	var webServeRoot string
+	var webExtraRO []string
+	if isWebPreview {
+		probe, webServeRoot, webExtraRO, err = buildAndPrepareWebPreview(ctx, caps, workDir, desc.Preview.Tool, m.activeQuotaBytes)
+		if err != nil {
+			failClean()
+			return PreviewStatus{}, err
+		}
+	} else {
+		probe, err = VerifyTrustedAdmission(caps, desc.Preview.Tool, false)
+		if err != nil {
+			failClean()
+			return PreviewStatus{}, err
+		}
 	}
 
 	var lease *AdmissionLease
@@ -365,7 +377,14 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 	}
 
 	limits := sandboxd.DefaultRuntimeLimits()
-	cmd := exec.CommandContext(runCtx, probe.BinaryPath, desc.Preview.Args...)
+	var cmd *exec.Cmd
+	extraRO := probe.ReadOnlyPaths
+	if isWebPreview {
+		cmd = exec.CommandContext(runCtx, probe.BinaryPath, "-e", previewStaticServerScript)
+		extraRO = webExtraRO
+	} else {
+		cmd = exec.CommandContext(runCtx, probe.BinaryPath, desc.Preview.Args...)
+	}
 	cmd.Dir = workDir
 	quotaBytes := m.activeQuotaBytes
 	if quotaBytes <= 0 {
@@ -373,6 +392,9 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 	}
 	env := buildSanitizedToolEnv(probe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
 	env = append(env, "MAWAM_PREVIEW_SOCKET=/sandbox-sock/preview.sock")
+	if isWebPreview {
+		env = append(env, "MAWAM_PREVIEW_ROOT="+webServeRoot)
+	}
 	cmd.Env = env
 
 	entry := &previewEntry{
@@ -400,7 +422,7 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 
 	cleanup, err := sandboxd.PrepareIsolatedWorkload("preview-"+projectID, workDir, cmd, sandboxd.SandboxOptions{
 		ToolchainDir:     filepath.Dir(probe.BinaryPath),
-		ExtraReadPaths:   probe.ReadOnlyPaths,
+		ExtraReadPaths:   extraRO,
 		TmpDir:           "/sandbox-rw/tmp",
 		SocketBindDir:    sockDir,
 		ReadOnlyWorkDir:  true,

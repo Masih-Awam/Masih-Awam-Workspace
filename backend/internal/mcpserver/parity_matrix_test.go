@@ -75,6 +75,16 @@ var expectedMCPTools = []string{
 	"source_job_get",
 	"source_job_cancel",
 	"source_lsp_diagnostics",
+	// 8. High-Code Workloads, Preview, Annotations, Media, Verify & Publish (9)
+	"source_workload_describe",
+	"source_preview_start",
+	"source_preview_stop",
+	"source_preview_status",
+	"source_annotation_update",
+	"source_annotations_list",
+	"source_media_render",
+	"source_verify",
+	"source_publish_status",
 }
 
 var expectedStaticResources = []string{
@@ -186,8 +196,8 @@ func TestLCB12ParityMatrixToolsResourcesCatalogsAndDocs(t *testing.T) {
 
 	wantTools := slices.Clone(expectedMCPTools)
 	sort.Strings(wantTools)
-	if len(gotTools) != 36 {
-		t.Fatalf("expected 36 registered MCP tools, got %d: %v", len(gotTools), gotTools)
+	if len(gotTools) != len(wantTools) {
+		t.Fatalf("expected %d registered MCP tools, got %d: %v", len(wantTools), len(gotTools), gotTools)
 	}
 	if !slices.Equal(gotTools, wantTools) {
 		t.Fatalf("MCP tool parity mismatch:\n  got:  %v\n  want: %v", gotTools, wantTools)
@@ -205,8 +215,8 @@ func TestLCB12ParityMatrixToolsResourcesCatalogsAndDocs(t *testing.T) {
 	sort.Strings(gotResources)
 	wantResources := slices.Clone(expectedStaticResources)
 	sort.Strings(wantResources)
-	if len(gotResources) != 6 {
-		t.Fatalf("expected 6 static MCP resources, got %d: %v", len(gotResources), gotResources)
+	if len(gotResources) != len(wantResources) {
+		t.Fatalf("expected %d static MCP resources, got %d: %v", len(wantResources), len(gotResources), gotResources)
 	}
 	if !slices.Equal(gotResources, wantResources) {
 		t.Fatalf("static resource parity mismatch:\n  got:  %v\n  want: %v", gotResources, wantResources)
@@ -224,8 +234,8 @@ func TestLCB12ParityMatrixToolsResourcesCatalogsAndDocs(t *testing.T) {
 	sort.Strings(gotTemplates)
 	wantTemplates := slices.Clone(expectedResourceTemplates)
 	sort.Strings(wantTemplates)
-	if len(gotTemplates) != 6 {
-		t.Fatalf("expected 6 MCP resource templates, got %d: %v", len(gotTemplates), gotTemplates)
+	if len(gotTemplates) != len(wantTemplates) {
+		t.Fatalf("expected %d MCP resource templates, got %d: %v", len(wantTemplates), len(gotTemplates), gotTemplates)
 	}
 	if !slices.Equal(gotTemplates, wantTemplates) {
 		t.Fatalf("resource template parity mismatch:\n  got:  %v\n  want: %v", gotTemplates, wantTemplates)

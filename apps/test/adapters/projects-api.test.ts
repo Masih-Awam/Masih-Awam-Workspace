@@ -17,6 +17,7 @@ const sample: Project = {
   kind: "frontend",
   stackId: "react",
   colorId: "amber",
+  authoringMode: "lowcode",
   updatedAt: 1000,
   elements: [],
 };

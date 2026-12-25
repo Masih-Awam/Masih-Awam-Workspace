@@ -209,14 +209,14 @@ func containsUnquoted(line string, ch1, ch2 byte) bool {
 }
 
 var allowedCargoSections = map[string]bool{
-	"package":         true,
-	"lib":             true,
-	"bin":             true,
-	"dependencies":    true,
+	"package":          true,
+	"lib":              true,
+	"bin":              true,
+	"dependencies":     true,
 	"dev-dependencies": true,
-	"profile.dev":     true,
-	"profile.test":    true,
-	"profile.release": true,
+	"profile.dev":      true,
+	"profile.test":     true,
+	"profile.release":  true,
 }
 
 // validateCargoTomlSemantic implements a strict conservative supported-subset TOML validator.

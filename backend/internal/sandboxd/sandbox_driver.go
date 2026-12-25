@@ -21,17 +21,17 @@ const (
 
 // SandboxCapabilities describes the unprivileged OS isolation mechanisms available on this host.
 type SandboxCapabilities struct {
-	ActiveDriver        SandboxDriver `json:"activeDriver"`
-	BwrapAvailable      bool          `json:"bwrapAvailable"`
-	LandlockABI         int           `json:"landlockAbi"`
-	Seatbelt            bool          `json:"seatbelt"`
-	FilesystemIsolation bool          `json:"filesystemIsolation"`
-	ProcessIsolation    bool          `json:"processIsolation"`
+	ActiveDriver          SandboxDriver `json:"activeDriver"`
+	BwrapAvailable        bool          `json:"bwrapAvailable"`
+	LandlockABI           int           `json:"landlockAbi"`
+	Seatbelt              bool          `json:"seatbelt"`
+	FilesystemIsolation   bool          `json:"filesystemIsolation"`
+	ProcessIsolation      bool          `json:"processIsolation"`
 	NetworkIsolation      bool          `json:"networkIsolation"`
 	ResourceLimits        bool          `json:"resourceLimits"`
 	StorageQuotaIsolation bool          `json:"storageQuotaIsolation"`
 	DegradedMode          bool          `json:"degradedMode"`
-	BlockedReason       string        `json:"blockedReason,omitempty"`
+	BlockedReason         string        `json:"blockedReason,omitempty"`
 }
 
 func requireOSSandbox() bool {

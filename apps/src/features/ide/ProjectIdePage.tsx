@@ -29,6 +29,7 @@ import {
   detectLanguage,
   formatBytes,
   hasUnsavedChanges,
+  isPreviewableDocPath,
   isTabDirty,
   type IdeCapabilityReport,
   type IdeJobDetail,
@@ -45,10 +46,10 @@ import { IdeCodeEditor } from "./IdeCodeEditor";
 import { IdeDiffView } from "./IdeDiffView";
 import { IdeFileExplorer } from "./IdeFileExplorer";
 import { IdeJobsPanel } from "./IdeJobsPanel";
+import { IdeDocViewToggle, IdeMarkdownPreview, type DocViewMode } from "./IdeMarkdownPreview";
 import { IdePreviewPanel } from "./IdePreviewPanel";
 import { IdeHistoryPanel, IdeSearchPanel } from "./IdeSidePanels";
 import { IdeApiTab, IdeMediaTab, IdeSqlTab } from "./IdeWorkloadTabs";
-import { useIdeGrants } from "./useIdeGrants";
 import { QuickOpenDialog } from "./QuickOpenDialog";
 
 export function ProjectIdePage() {
@@ -115,18 +116,15 @@ export function ProjectIdePage() {
   const [jobs, setJobs] = useState<IdeJobRecord[]>([]);
   const [activeJob, setActiveJob] = useState<IdeJobDetail | null>(null);
   const [startingJob, setStartingJob] = useState(false);
-  const [lspEnabled, setLspEnabled] = useState(false);
   const [diagnostics, setDiagnostics] = useState<IdeLSPDiagnostic[]>([]);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [revealLine, setRevealLine] = useState<{ path: string; line: number } | null>(null);
   const [diffLayout, setDiffLayout] = useState<"split" | "unified">("split");
+  const [docView, setDocView] = useState<DocViewMode>("code");
   const [workload, setWorkload] = useState<IdeWorkloadDescriptor | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<"code" | "preview" | "api" | "sql" | "media">("code");
-  const {
-    grants, audit, credentials, selectedCredentialId, setSelectedCredentialId,
-    grantBusy, startDevSession, revokeGrant,
-  } = useIdeGrants(project?.id, mode === "highcode");
+  const [previewAutoStartNonce, setPreviewAutoStartNonce] = useState(0);
 
   useEffect(() => {
     if (projectsStatus === "unknown") {
@@ -134,18 +132,20 @@ export function ProjectIdePage() {
     }
   }, [projectsStatus, loadProjects]);
 
+  const activeProjectId = project?.id;
+
   useEffect(() => {
-    if (!project) return;
-    void enterProject(project.id, mode);
+    if (!activeProjectId) return;
+    void enterProject(activeProjectId, mode);
     return () => {
       disposeProject();
     };
-  }, [project?.id, mode, enterProject, disposeProject]);
+  }, [activeProjectId, mode, enterProject, disposeProject]);
 
   useEffect(() => {
-    if (!project) return;
+    if (!activeProjectId) return;
     let sawError = false;
-    const unsub = subscribeProjectEvents(project.id, {
+    const unsub = subscribeProjectEvents(activeProjectId, {
       onConnected: () => {
         setSseStatus("connected");
         if (sawError) {
@@ -165,30 +165,30 @@ export function ProjectIdePage() {
       },
     });
     return () => unsub();
-  }, [project?.id, setSseStatus, handleSourceUpdated, reconcileRemote, navigate]);
+  }, [activeProjectId, setSseStatus, handleSourceUpdated, reconcileRemote, navigate]);
 
   useEffect(() => {
-    if (!project || mode !== "highcode") return;
+    if (!activeProjectId || mode !== "highcode") return;
     const ac = new AbortController();
-    void getIdeCapabilitiesApi(project.id, ac.signal).then((res) => {
+    void getIdeCapabilitiesApi(activeProjectId, ac.signal).then((res) => {
       if (res.ok) setCapabilities(res.data.capabilities);
     });
-    void getIdeLspStatusApi(project.id, ac.signal).then((res) => {
+    void getIdeLspStatusApi(activeProjectId, ac.signal).then((res) => {
       if (res.ok) setLspServers(res.data);
     });
-    void listIdeJobsApi(project.id, ac.signal).then((res) => {
+    void listIdeJobsApi(activeProjectId, ac.signal).then((res) => {
       if (res.ok) setJobs(res.data);
     });
-    void getIdeWorkloadApi(project.id, ac.signal).then((res) => {
+    void getIdeWorkloadApi(activeProjectId, ac.signal).then((res) => {
       if (res.ok) setWorkload(res.data);
     });
     return () => ac.abort();
-  }, [project?.id, mode]);
+  }, [activeProjectId, mode]);
 
   useEffect(() => {
-    if (!project || !activeJob || activeJob.done) return;
+    if (!activeProjectId || !activeJob || activeJob.done) return;
     const timer = window.setInterval(() => {
-      void getIdeJobApi(project.id, activeJob.job.id, 0).then((res) => {
+      void getIdeJobApi(activeProjectId, activeJob.job.id, 0).then((res) => {
         if (res.ok) {
           setActiveJob(res.data);
           setJobs((prev) => prev.map((j) => (j.id === res.data.job.id ? res.data.job : j)));
@@ -196,7 +196,7 @@ export function ProjectIdePage() {
       });
     }, 600);
     return () => window.clearInterval(timer);
-  }, [project?.id, activeJob]);
+  }, [activeProjectId, activeJob]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -222,19 +222,15 @@ export function ProjectIdePage() {
   const activeTabContentForLsp = activeTab?.content ?? "";
   const activeTabBinaryForLsp = activeTab?.binary ?? true;
 
+  const lspEligible = Boolean(activeProjectId && mode === "highcode" && activeTabPathForLsp && !activeTabBinaryForLsp);
+
   useEffect(() => {
-    if (!project || mode !== "highcode" || !lspEnabled || !activeTabPathForLsp || activeTabBinaryForLsp) {
-      setDiagnostics([]);
-      return;
-    }
+    if (!activeProjectId || !lspEligible) return;
     const lang = detectLanguage(activeTabPathForLsp);
-    if (lang !== "go" && lang !== "rust" && lang !== "typescript") {
-      setDiagnostics([]);
-      return;
-    }
+    if (lang !== "go" && lang !== "rust" && lang !== "typescript") return;
     const ac = new AbortController();
     const timer = window.setTimeout(() => {
-      void getIdeLspDiagnosticsApi(project.id, lang, activeTabPathForLsp, activeTabContentForLsp, ac.signal).then((res) => {
+      void getIdeLspDiagnosticsApi(activeProjectId, lang, activeTabPathForLsp, activeTabContentForLsp, ac.signal).then((res) => {
         if (res.ok) setDiagnostics(res.data);
       });
     }, 500);
@@ -242,7 +238,9 @@ export function ProjectIdePage() {
       window.clearTimeout(timer);
       ac.abort();
     };
-  }, [project?.id, mode, lspEnabled, activeTabPathForLsp, activeTabContentForLsp, activeTabBinaryForLsp]);
+  }, [activeProjectId, lspEligible, activeTabPathForLsp, activeTabContentForLsp]);
+
+  const visibleDiagnostics = lspEligible ? diagnostics : [];
   const activeSnapshot = useMemo(
     () => snapshots.find((s) => s.generationId === selectedGenerationId) ?? null,
     [snapshots, selectedGenerationId],
@@ -348,27 +346,16 @@ export function ProjectIdePage() {
 
         <div className="ml-auto flex items-center gap-1.5">
           {mode === "highcode" && (
-            <>
-              <Button
-                type="button"
-                variant={lspEnabled ? "secondary" : "outline"}
-                size="sm"
-                onClick={() => setLspEnabled((v) => !v)}
-                className="h-7 px-2 text-xs"
-              >
-                {lspEnabled ? "LSP: On" : "Enable LSP"}
-              </Button>
-              <Button
-                type="button"
-                variant={showBottomPanel ? "secondary" : "outline"}
-                size="sm"
-                onClick={() => setShowBottomPanel((v) => !v)}
-                className="h-7 gap-1 px-2 text-xs"
-              >
-                <Terminal className="size-3.5" />
-                <span className="hidden sm:inline">Run &amp; Diagnostics</span>
-              </Button>
-            </>
+            <Button
+              type="button"
+              variant={showBottomPanel ? "secondary" : "outline"}
+              size="sm"
+              onClick={() => setShowBottomPanel((v) => !v)}
+              className="h-7 gap-1 px-2 text-xs"
+            >
+              <Terminal className="size-3.5" />
+              <span className="hidden sm:inline">Terminal &amp; Diagnostics</span>
+            </Button>
           )}
           <Button
             type="button"
@@ -521,7 +508,7 @@ export function ProjectIdePage() {
             </div>
           )}
           {workspaceTab === "preview" && mode === "highcode" && (
-            <IdePreviewPanel projectId={project.id} revision={revision} previewSupported={Boolean(workload?.preview.supported)} blockedReason={workload?.preview.reason} />
+            <IdePreviewPanel projectId={project.id} revision={revision} previewSupported={Boolean(workload?.preview.supported)} blockedReason={workload?.preview.reason} autoStartNonce={previewAutoStartNonce} />
           )}
           {workspaceTab === "api" && mode === "highcode" && <IdeApiTab projectId={project.id} />}
           {workspaceTab === "sql" && mode === "highcode" && <IdeSqlTab projectId={project.id} />}
@@ -598,6 +585,9 @@ export function ProjectIdePage() {
                   <span className="text-[11px]">({formatBytes(activeTab.size)})</span>
                 </div>
                 <div className="flex items-center gap-1">
+                  {!activeTab.binary && isPreviewableDocPath(activeTab.path) && (
+                    <IdeDocViewToggle value={docView} onChange={setDocView} />
+                  )}
                   {mode === "highcode" && isTabDirty(activeTab) && !activeTab.conflict && (
                     <Button
                       type="button"
@@ -660,8 +650,10 @@ export function ProjectIdePage() {
                   <p className="font-medium text-foreground">Binary file ({formatBytes(activeTab.size)})</p>
                   <p>Binary files are not editable in the text editor.</p>
                 </div>
+              ) : docView === "preview" && isPreviewableDocPath(activeTab.path) ? (
+                <div className="min-h-0 flex-1"><IdeMarkdownPreview path={activeTab.path} content={activeTab.content} /></div>
               ) : (
-                <div className="min-h-0 flex-1">
+                <div className={docView === "split" && isPreviewableDocPath(activeTab.path) ? "grid min-h-0 flex-1 grid-cols-2 divide-x divide-border" : "min-h-0 flex-1"}>
                   <IdeCodeEditor
                     filePath={activeTab.path}
                     value={activeTab.content}
@@ -670,9 +662,9 @@ export function ProjectIdePage() {
                     onChange={(next) => updateDraft(activeTab.path, next)}
                     onSave={() => void saveTab(activeTab.path)}
                     onCursorChange={(line, col) => setCursorPos({ line, col })}
-                    diagnostics={diagnostics.filter((d) => d.path === activeTab.path)}
+                    diagnostics={visibleDiagnostics.filter((d) => d.path === activeTab.path)}
                     onHover={
-                      mode === "highcode" && lspEnabled && !activeTab.binary
+                      mode === "highcode" && !activeTab.binary
                         ? async (line, col) => {
                             const lang = detectLanguage(activeTab.path);
                             if (lang !== "go" && lang !== "rust" && lang !== "typescript") return null;
@@ -682,7 +674,7 @@ export function ProjectIdePage() {
                         : undefined
                     }
                     onComplete={
-                      mode === "highcode" && lspEnabled && !activeTab.binary
+                      mode === "highcode" && !activeTab.binary
                         ? async (line, col) => {
                             const lang = detectLanguage(activeTab.path);
                             if (lang !== "go" && lang !== "rust" && lang !== "typescript") return [];
@@ -692,7 +684,7 @@ export function ProjectIdePage() {
                         : undefined
                     }
                     onDefinition={
-                      mode === "highcode" && lspEnabled && !activeTab.binary
+                      mode === "highcode" && !activeTab.binary
                         ? async (line, col) => {
                             const lang = detectLanguage(activeTab.path);
                             if (lang !== "go" && lang !== "rust" && lang !== "typescript") return;
@@ -707,6 +699,9 @@ export function ProjectIdePage() {
                     }
                     revealLine={revealLine?.path === activeTab.path ? revealLine.line : undefined}
                   />
+                  {docView === "split" && isPreviewableDocPath(activeTab.path) && (
+                    <IdeMarkdownPreview path={activeTab.path} content={activeTab.content} />
+                  )}
                 </div>
               )}
             </div>
@@ -738,8 +733,7 @@ export function ProjectIdePage() {
       {mode === "highcode" && showBottomPanel && (
         <IdeJobsPanel
           projectId={project.id} revision={revision}
-          capabilities={capabilities} lspServers={lspServers} jobs={jobs} activeJob={activeJob} diagnostics={diagnostics}
-          grants={grants} grantAudit={audit} credentials={credentials} selectedCredentialId={selectedCredentialId} grantBusy={grantBusy}
+          jobs={jobs} activeJob={activeJob} diagnostics={visibleDiagnostics}
           startingJob={startingJob}
           onStartTask={(taskId) => {
             setStartingJob(true);
@@ -754,9 +748,8 @@ export function ProjectIdePage() {
           onSelectJob={(jobId) => void getIdeJobApi(project.id, jobId, 0).then((res) => { if (res.ok) setActiveJob(res.data); })}
           onCancelJob={(jobId) => void cancelIdeJobApi(project.id, jobId).then((res) => { if (res.ok) void getIdeJobApi(project.id, jobId, 0).then((det) => { if (det.ok) setActiveJob(det.data); }); })}
           onEvictCache={() => void evictIdeCacheApi(project.id)}
-          onSelectCredential={setSelectedCredentialId} onStartDevSession={startDevSession} onRevokeGrant={revokeGrant}
-          onSelectDiagnostic={(p, line) => { void openFile(p); setRevealLine({ path: p, line }); }}
-          onClose={() => setShowBottomPanel(false)}
+          onPublished={() => { if (workload?.preview.supported) { setPreviewAutoStartNonce((n) => n + 1); setWorkspaceTab("preview"); } }}
+          onSelectDiagnostic={(p, line) => { void openFile(p); setRevealLine({ path: p, line }); }} onClose={() => setShowBottomPanel(false)}
         />
       )}
 

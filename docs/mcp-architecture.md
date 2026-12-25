@@ -245,3 +245,18 @@ sequenceDiagram
 - **Agent Skills Open Standard**: [agentskills.io](https://agentskills.io/) (`SKILL.md` progressive disclosure & `allowed-tools`)
 - **Error & Patch Standards**: RFC 9457 (Problem Details for HTTP APIs), RFC 6902 (JSON Patch)
 - **Tool Design Guidelines**: Anthropic Engineering — *Writing effective tools for agents* (`inputSchema`, `outputSchema`, `ToolAnnotations`, eval-driven iteration)
+
+## 10. High-Code Source, Execution, Preview, Verify & Skills Tools
+
+- **Skills Discovery & Resources**:
+  - Tools: `skills_list`, `skills_get`, `skills_route`
+  - Resources: `workspace://skills`, `workspace://skills/{name}`
+- **Canonical Source, Checkout, Handoff & Reports**:
+  - `source_list`, `source_read`, `source_search`, `source_apply_changeset`, `source_history`, `source_revert`
+  - `source_checkout`, `source_checkpoint`, `source_handoff_update`, `source_resume`, `source_report_submit`, `source_reports_list`
+- **Toolchain Capabilities, Sandbox Execution & LSP**:
+  - `source_capabilities`, `source_job_start`, `source_job_get`, `source_job_cancel`, `source_lsp_diagnostics`
+- **Workloads, Preview, Annotations, Media, Verify & Publish**:
+  - `source_workload_describe`, `source_preview_start`, `source_preview_stop`, `source_preview_status`
+  - `source_annotation_update`, `source_annotations_list`, `source_media_render`
+  - `source_verify`, `source_publish_status`

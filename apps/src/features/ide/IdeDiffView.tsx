@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
-import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { workspaceSyntaxHighlighting } from "@/lib/codemirror-highlight";
 import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
 
@@ -37,7 +37,7 @@ export function IdeDiffView({ original, modified, layout = "split" }: IdeDiffVie
 
     const baseExts = [
       lineNumbers(),
-      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+      workspaceSyntaxHighlighting,
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
       diffTheme,

@@ -20,12 +20,12 @@ type sourceCheckoutInput struct {
 }
 
 type sourceCheckpointInput struct {
-	ProjectID           string                    `json:"projectId" jsonschema:"The unique project identifier"`
-	IdempotencyKey      string                    `json:"idempotencyKey" jsonschema:"Unique key for idempotent checkpoint retries"`
-	ExpectedRevision    int64                     `json:"expectedRevision" jsonschema:"Expected base revision for OCC"`
-	ExpectedBaseDigests map[string]string         `json:"expectedBaseDigests,omitempty" jsonschema:"Optional map of path -> expected SHA-256 hex (empty string means file must not exist)"`
-	Message             string                    `json:"message" jsonschema:"Short commit/checkpoint summary"`
-	Ops                 []sourcefiles.ChangeOp    `json:"ops" jsonschema:"Atomic file operations (upsert, delete, rename)"`
+	ProjectID           string                     `json:"projectId" jsonschema:"The unique project identifier"`
+	IdempotencyKey      string                     `json:"idempotencyKey" jsonschema:"Unique key for idempotent checkpoint retries"`
+	ExpectedRevision    int64                      `json:"expectedRevision" jsonschema:"Expected base revision for OCC"`
+	ExpectedBaseDigests map[string]string          `json:"expectedBaseDigests,omitempty" jsonschema:"Optional map of path -> expected SHA-256 hex (empty string means file must not exist)"`
+	Message             string                     `json:"message" jsonschema:"Short commit/checkpoint summary"`
+	Ops                 []sourcefiles.ChangeOp     `json:"ops" jsonschema:"Atomic file operations (upsert, delete, rename)"`
 	Handoff             *sourcefiles.HandoffUpdate `json:"handoff,omitempty" jsonschema:"Optional persistent handoff update committed with this checkpoint"`
 }
 
@@ -230,15 +230,15 @@ func registerHandoffTools(s *mcp.Server, deps Dependencies) {
 			Handoff:       handoffPtr,
 			Reports:       reports,
 			Capabilities: map[string]string{
-				"sourceEditing":       "available",
-				"bulkCheckout":        "available",
-				"idempotentCheckpoint":"available",
-				"handoffResume":       "available",
-				"agentReports":        "available (untrusted AGENT_REPORTED only)",
-				"sandboxExecution":    sbStatus,
-				"lsp":                 lspAvail,
-				"runtimePreview":      "unavailable (deferred to Milestone 5+)",
-				"trustedVerification": "unavailable (deferred to Milestone 7+)",
+				"sourceEditing":        "available",
+				"bulkCheckout":         "available",
+				"idempotentCheckpoint": "available",
+				"handoffResume":        "available",
+				"agentReports":         "available (untrusted AGENT_REPORTED only)",
+				"sandboxExecution":     sbStatus,
+				"lsp":                  lspAvail,
+				"runtimePreview":       "unavailable (deferred to Milestone 5+)",
+				"trustedVerification":  "unavailable (deferred to Milestone 7+)",
 			},
 		}, nil
 	})

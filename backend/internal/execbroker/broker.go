@@ -211,28 +211,64 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 	if strings.TrimSpace(req.ExecutionMode) != ExecutionModeWorkspaceSandbox {
 		return JobRecord{}, ErrExecutionModeOptIn
 	}
-	profile, err := LookupTaskProfile(req.TaskID)
-	if err != nil {
-		return JobRecord{}, err
-	}
-	if profile.Category == "restore" && profile.RequiresLockfile {
-		if strings.TrimSpace(req.GrantID) == "" {
-			return JobRecord{}, fmt.Errorf("%w: cold registry dependency restore requires an owner-approved dependency.restore grant", ErrPolicyDenied)
+	isMakeTask := strings.HasPrefix(req.TaskID, "make:")
+	makeTarget := ""
+	var profile TaskProfile
+	var toolProbe ToolProbe
+	var makeBin string
+	var makeROPaths []string
+	var makePathEnv string
+
+	if isMakeTask {
+		makeTarget = strings.TrimPrefix(req.TaskID, "make:")
+		if !ValidMakeTarget(makeTarget) {
+			return JobRecord{}, fmt.Errorf("%w: invalid Makefile target %q", ErrPolicyDenied, makeTarget)
 		}
-		return JobRecord{}, fmt.Errorf("%w: controlled registry egress proxy not provisioned; offline-only", ErrSandboxBlocked)
+		caps := DiscoverCapabilities()
+		if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
+			return JobRecord{}, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
+		}
+		var mErr error
+		makeBin, makeROPaths, makePathEnv, mErr = resolveMakeEnvironment()
+		if mErr != nil {
+			return JobRecord{}, mErr
+		}
+		profile = TaskProfile{
+			ID:       req.TaskID,
+			Language: "make",
+			Title:    "make " + makeTarget,
+			Category: "make",
+			Tool:     "make",
+			Args:     []string{"--", makeTarget},
+		}
+	} else {
+		var err error
+		profile, err = LookupTaskProfile(req.TaskID)
+		if err != nil {
+			return JobRecord{}, err
+		}
+		if profile.Category == "restore" && profile.RequiresLockfile {
+			if strings.TrimSpace(req.GrantID) == "" {
+				return JobRecord{}, fmt.Errorf("%w: cold registry dependency restore requires an owner-approved dependency.restore grant", ErrPolicyDenied)
+			}
+			return JobRecord{}, fmt.Errorf("%w: controlled registry egress proxy not provisioned; offline-only", ErrSandboxBlocked)
+		}
+		if err := b.caches.CheckQuota(projectID); err != nil {
+			return JobRecord{}, err
+		}
+		caps := DiscoverCapabilities()
+		if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
+			return JobRecord{}, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
+		}
+		toolProbe, err = VerifyTrustedAdmission(caps, profile.Tool, false)
+		if err != nil {
+			return JobRecord{}, err
+		}
 	}
 	if err := b.caches.CheckQuota(projectID); err != nil {
 		return JobRecord{}, err
 	}
-
 	caps := DiscoverCapabilities()
-	if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
-		return JobRecord{}, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
-	}
-	toolProbe, err := VerifyTrustedAdmission(caps, profile.Tool, false)
-	if err != nil {
-		return JobRecord{}, err
-	}
 
 	timeout := defaultJobTimeout
 	if req.TimeoutSeconds > 0 {
@@ -292,15 +328,30 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		failCleanup()
 		return JobRecord{}, err
 	}
-	for _, reqFile := range profile.RequiredFiles {
-		if _, sErr := os.Stat(filepath.Join(workDir, filepath.FromSlash(reqFile))); sErr != nil {
+	if isMakeTask {
+		_, targets, mErr := readMakefileTargetsFromDir(workDir)
+		if mErr != nil {
 			failCleanup()
-			return JobRecord{}, fmt.Errorf("%w: %s is required for %s", ErrMissingLockfile, reqFile, profile.ID)
+			return JobRecord{}, mErr
 		}
-	}
-	if err := enforceLanguagePolicy(profile, workDir); err != nil {
-		failCleanup()
-		return JobRecord{}, err
+		if !hasMakefileTarget(targets, makeTarget) {
+			failCleanup()
+			return JobRecord{}, ErrUnknownTask
+		}
+		if _, pErr := os.Stat(filepath.Join(workDir, "package.json")); pErr == nil {
+			linkManagedNodeModules(workDir)
+		}
+	} else {
+		for _, reqFile := range profile.RequiredFiles {
+			if _, sErr := os.Stat(filepath.Join(workDir, filepath.FromSlash(reqFile))); sErr != nil {
+				failCleanup()
+				return JobRecord{}, fmt.Errorf("%w: %s is required for %s", ErrMissingLockfile, reqFile, profile.ID)
+			}
+		}
+		if err := enforceLanguagePolicy(profile, workDir); err != nil {
+			failCleanup()
+			return JobRecord{}, err
+		}
 	}
 
 	b.mu.Lock()
@@ -354,14 +405,34 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		}
 	}
 
-	cmd := exec.CommandContext(jobCtx, toolProbe.BinaryPath, profile.Args...)
-	cmd.Dir = workDir
+	var cmd *exec.Cmd
 	limits := sandboxd.DefaultBuildLimits()
-	cmd.Env = buildSanitizedToolEnv(toolProbe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
+	extraReadPaths := toolProbe.ReadOnlyPaths
+	readOnlyWorkDir := true
+	if isMakeTask {
+		cmd = exec.CommandContext(jobCtx, makeBin, "--", makeTarget)
+		cmd.Dir = workDir
+		extraReadPaths = makeROPaths
+		readOnlyWorkDir = false
+		cmd.Env = []string{
+			"PATH=" + makePathEnv,
+			"HOME=/sandbox-rw/home",
+			"TMPDIR=/sandbox-rw/tmp",
+			"GOCACHE=/sandbox-rw/gocache",
+			"GOPATH=/sandbox-rw/gopath",
+			"CARGO_HOME=/sandbox-rw/cargo",
+			"npm_config_cache=/sandbox-rw/npm",
+			"LANG=C.UTF-8",
+		}
+	} else {
+		cmd = exec.CommandContext(jobCtx, toolProbe.BinaryPath, profile.Args...)
+		cmd.Dir = workDir
+		cmd.Env = buildSanitizedToolEnv(toolProbe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
+	}
 
 	cleanup, sbErr := sandboxd.PrepareIsolatedWorkload(jobID, workDir, cmd, sandboxd.SandboxOptions{
-		ExtraReadPaths:   toolProbe.ReadOnlyPaths,
-		ReadOnlyWorkDir:  true,
+		ExtraReadPaths:   extraReadPaths,
+		ReadOnlyWorkDir:  readOnlyWorkDir,
 		TmpfsSizeBytes:   activeQuota,
 		QuotaScratchDirs: sandboxQuotaDirs,
 		IsolateNet:       true,

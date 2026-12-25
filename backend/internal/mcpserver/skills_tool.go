@@ -90,6 +90,7 @@ var highCodeSkills = []string{
 	"highcode-checkout-handoff",
 	"highcode-languages",
 	"highcode-media-neutral",
+	"highcode-verify-before-publish",
 }
 
 var topicSkillMap = map[string][]string{
@@ -193,41 +194,95 @@ func routeSkillNames(task string, topics []string) []string {
 	return out
 }
 
+func tokenizeKeywords(text string) map[string]bool {
+	words := make(map[string]bool)
+	for _, w := range strings.FieldsFunc(text, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+	}) {
+		words[w] = true
+	}
+	return words
+}
+
+func hasAnyKeyword(words map[string]bool, keywords ...string) bool {
+	for _, kw := range keywords {
+		if words[kw] {
+			return true
+		}
+	}
+	return false
+}
+
 func routeSkillNamesForMode(mode, task string, topics []string) []string {
 	if domain.NormalizeAuthoringMode(mode) != domain.AuthoringModeHighCode {
 		return routeSkillNames(task, topics)
 	}
 
 	selected := map[string]bool{
-		"highcode-core":             true,
-		"highcode-checkout-handoff": true,
+		"highcode-core":                  true,
+		"highcode-checkout-handoff":      true,
+		"highcode-verify-before-publish": true,
+		"product-scoping-requirements":   true,
 	}
+	for _, t := range topics {
+		if strings.EqualFold(strings.TrimSpace(t), "all") {
+			for _, s := range highCodeSkills {
+				selected[s] = true
+			}
+			for _, s := range allCompanionSkills {
+				selected[s] = true
+			}
+		}
+	}
+
 	lower := strings.ToLower(task)
 	for _, t := range topics {
 		lower += " " + strings.ToLower(strings.TrimSpace(t))
 	}
+	words := tokenizeKeywords(lower)
 
-	for _, kw := range []string{"go", "golang", "rust", "cargo", "node", "nodejs", "typescript", "ts", "js", "cli", "library", "worker", "api", "backend", "server"} {
-		if strings.Contains(lower, kw) {
-			selected["highcode-languages"] = true
-			break
-		}
+	if hasAnyKeyword(words, "go", "golang", "rust", "cargo", "node", "nodejs", "typescript", "ts", "js", "cli", "library", "worker", "api", "backend", "server", "db", "sql", "database") {
+		selected["highcode-languages"] = true
+		selected["data-logic-architecture"] = true
 	}
-	for _, kw := range []string{"video", "media", "ffmpeg", "render", "frame", "audio", "mp4", "webm"} {
-		if strings.Contains(lower, kw) {
-			selected["highcode-media-neutral"] = true
-			break
-		}
+	if hasAnyKeyword(words, "video", "media", "ffmpeg", "render", "frame", "audio", "mp4", "webm") {
+		selected["highcode-media-neutral"] = true
 	}
-	if strings.Contains(lower, "remotion") {
+	if words["remotion"] {
 		selected["remotion-programmatic-video"] = true
 	}
-	for _, kw := range []string{"ui", "frontend", "react", "nextjs", "web", "landing", "dashboard"} {
-		if strings.Contains(lower, kw) {
-			selected["frontend-design-craft"] = true
-			selected["accessibility-responsive-audit"] = true
-			break
+	if hasAnyKeyword(words, "ui", "frontend", "react", "nextjs", "web", "landing", "hero", "clone", "website", "dashboard", "admin", "erp", "app", "shadcn", "tailwind", "css", "design", "page", "screen", "component") {
+		for _, s := range []string{
+			"competitive-research-teardown",
+			"anti-ai-slop",
+			"design-system-tokens",
+			"ui-layout-composition",
+			"frontend-design-craft",
+			"ux-copywriting-microcopy",
+			"ux-usability-flow-architecture",
+			"accessibility-responsive-audit",
+			"visual-qa-self-review",
+		} {
+			selected[s] = true
 		}
+	}
+	if hasAnyKeyword(words, "landing", "hero", "clone", "website", "image", "photo", "art") {
+		selected["art-direction-image-prompting"] = true
+		selected["svg-design-mastery"] = true
+		selected["gsap-motion"] = true
+	}
+	if hasAnyKeyword(words, "dashboard", "admin", "erp", "iot", "chart", "analytics", "table", "tables", "kpi") {
+		selected["data-visualization-dashboards"] = true
+		selected["data-logic-architecture"] = true
+	}
+	if hasAnyKeyword(words, "motion", "gsap", "animate", "animation", "scroll", "parallax") {
+		selected["gsap-motion"] = true
+	}
+	if hasAnyKeyword(words, "3d", "three", "threejs", "webgl", "webgpu", "canvas", "glb") {
+		selected["threejs-3d-scenes"] = true
+	}
+	if hasAnyKeyword(words, "svg", "vector", "icon", "diagram", "logo") {
+		selected["svg-design-mastery"] = true
 	}
 
 	out := make([]string, 0, len(selected))

@@ -266,6 +266,7 @@ func openapiPathsIDE() map[string]any {
 	rndParam := oaPathParam("renderId", "Media render ID.")
 	for _, r := range []struct{ path, method, summary string }{
 		{"/api/v1/projects/{project}/ide/workload", "get", "Describe High-Code workload profile and applicable tabs"},
+		{"/api/v1/projects/{project}/ide/makefile", "get", "Discover Makefile targets for High-Code project"},
 		{"/api/v1/projects/{project}/ide/preview/start", "post", "Start isolated High-Code preview server"},
 		{"/api/v1/projects/{project}/ide/preview/stop", "post", "Stop isolated High-Code preview server"},
 		{"/api/v1/projects/{project}/ide/preview/status", "get", "Get isolated preview status"},

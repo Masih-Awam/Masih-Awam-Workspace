@@ -87,22 +87,22 @@ var lspSpecs = map[string]lspServerSpec{
 }
 
 type lspSession struct {
-	key          string
-	actorID      string
-	credentialID string
-	projectID    string
-	language     string
+	key            string
+	actorID        string
+	credentialID   string
+	projectID      string
+	language       string
 	serverName     string
 	grantID        string
 	grantExpiresAt time.Time
 	revision       int64
-	treeDigest   string
-	workDir      string
-	cacheDir     string
-	cacheRelease func()
-	leaseRelease func()
-	expiryTimer  *time.Timer
-	onClose      func()
+	treeDigest     string
+	workDir        string
+	cacheDir       string
+	cacheRelease   func()
+	leaseRelease   func()
+	expiryTimer    *time.Timer
+	onClose        func()
 
 	cmd     *exec.Cmd
 	cancel  context.CancelFunc
@@ -548,11 +548,11 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, credID, pro
 		grantID:        gid,
 		grantExpiresAt: grantExp,
 		revision:       rev,
-		treeDigest:   digest,
-		workDir:      workDir,
-		cacheDir:     cacheDir,
-		cacheRelease: cacheRelease,
-		leaseRelease: leaseRelease,
+		treeDigest:     digest,
+		workDir:        workDir,
+		cacheDir:       cacheDir,
+		cacheRelease:   cacheRelease,
+		leaseRelease:   leaseRelease,
 		onClose: func() {
 			m.caches.EnforceLimit(projectID)
 		},

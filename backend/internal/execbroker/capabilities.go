@@ -389,47 +389,54 @@ func probeBinary(name, language, role string, extraCandidates []string, rustSysr
 		Role:     role,
 		Status:   StatusUnavailable,
 	}
-	binPath := pinnedEnvPath(name)
+	var candidates []string
 	provSource := "owner_pinned"
-	if binPath == "" {
+	if pinned := pinnedEnvPath(name); pinned != "" {
+		candidates = []string{pinned}
+	} else {
 		provSource = "host_discovered"
+		candidates = append(candidates, extraCandidates...)
 		if rustSysroot != "" {
-			cand := filepath.Join(rustSysroot, "bin", name)
-			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
-				binPath = cand
-			}
+			candidates = append(candidates, filepath.Join(rustSysroot, "bin", name))
 		}
-		if binPath == "" {
-			if p, err := exec.LookPath(name); err == nil {
-				binPath = p
-			} else {
-				for _, cand := range extraCandidates {
-					if cand == "" {
-						continue
-					}
-					if info, sErr := os.Stat(cand); sErr == nil && !info.IsDir() {
-						binPath = cand
-						break
-					}
-				}
-			}
+		if p, err := exec.LookPath(name); err == nil {
+			candidates = append(candidates, p)
 		}
-	}
-	if binPath == "" {
-		probe.Reason = name + " not found"
-		return probe
 	}
 
-	out, runErr := runBoundedProbe(binPath, probeSanitizedEnv(rustSysroot), args...)
-	if runErr != nil {
-		msg := out
+	var binPath, out, lastErrReason string
+	env := probeSanitizedEnv(rustSysroot)
+	seen := make(map[string]bool, len(candidates))
+	for _, cand := range candidates {
+		if cand == "" || seen[cand] {
+			continue
+		}
+		seen[cand] = true
+		info, err := os.Stat(cand)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		probeOut, runErr := runBoundedProbe(cand, env, args...)
+		if runErr == nil {
+			binPath = cand
+			out = probeOut
+			break
+		}
+		msg := probeOut
 		if idx := strings.IndexByte(msg, '\n'); idx >= 0 {
 			msg = msg[:idx]
 		}
 		if msg == "" {
 			msg = runErr.Error()
 		}
-		probe.Reason = name + " unusable: " + msg
+		lastErrReason = name + " unusable: " + msg
+	}
+	if binPath == "" {
+		if lastErrReason != "" {
+			probe.Reason = lastErrReason
+		} else {
+			probe.Reason = name + " not found"
+		}
 		return probe
 	}
 
@@ -478,10 +485,18 @@ func collectReadOnlyPaths(binPath, name, rustSysroot string) []string {
 			seen[valid] = true
 		}
 	}
+	addNodeModules := func(p string) {
+		marker := string(os.PathSeparator) + "node_modules" + string(os.PathSeparator)
+		if idx := strings.Index(p, marker); idx >= 0 {
+			add(p[:idx+len(marker)-1])
+		}
+	}
 	add(filepath.Dir(binPath))
+	addNodeModules(binPath)
 	if resolved, err := filepath.EvalSymlinks(binPath); err == nil {
 		dir := filepath.Dir(resolved)
 		add(dir)
+		addNodeModules(resolved)
 		if filepath.Base(dir) == "bin" {
 			add(filepath.Dir(dir))
 		}
@@ -511,6 +526,38 @@ func isWithinAnyRoot(target string, roots []string) bool {
 		}
 	}
 	return false
+}
+
+func managedToolchainCandidates(name string) []string {
+	var roots []string
+	if d := strings.TrimSpace(os.Getenv("SANDBOX_TOOLCHAINS_DIR")); d != "" {
+		roots = append(roots, d)
+	}
+	if d := strings.TrimSpace(os.Getenv("SANDBOX_STATE_DIR")); d != "" {
+		roots = append(roots, d)
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); xdg != "" {
+		roots = append(roots, filepath.Join(xdg, "mawam", "sandbox"))
+	} else if home, err := os.UserHomeDir(); err == nil {
+		roots = append(roots, filepath.Join(home, ".local", "state", "mawam", "sandbox"))
+	}
+	var out []string
+	for _, root := range roots {
+		switch name {
+		case "tsc":
+			out = append(out,
+				filepath.Join(root, "toolchains", "nodejs", "node_modules", ".bin", "tsc"),
+				filepath.Join(root, "toolchains", "ts-lsp", "node_modules", ".bin", "tsc"),
+			)
+		case "typescript-language-server":
+			out = append(out, filepath.Join(root, "toolchains", "ts-lsp", "node_modules", ".bin", "typescript-language-server"))
+		case "rust-analyzer":
+			out = append(out, filepath.Join(root, "toolchains", "rust-lsp", "bin", "rust-analyzer"))
+		case "gopls":
+			out = append(out, filepath.Join(root, "toolchains", "go-lsp", "bin", "gopls"))
+		}
+	}
+	return out
 }
 
 func probeWithPins(name, language, role string, extraCandidates []string, rustSysroot string, pins map[string]TrustedToolchainPin, pinsActive bool, pinErr error, args ...string) ToolProbe {
@@ -655,14 +702,14 @@ func DiscoverCapabilities() CapabilityReport {
 	}
 
 	goProbe := probeWithPins("go", "go", "toolchain", nil, "", pins, pinsActive, pinErr, "version")
-	goplsProbe := probeWithPins("gopls", "go", "lsp", goplsCandidates(goProbe), "", pins, pinsActive, pinErr, "version")
+	goplsProbe := probeWithPins("gopls", "go", "lsp", append(goplsCandidates(goProbe), managedToolchainCandidates("gopls")...), "", pins, pinsActive, pinErr, "version")
 	rustcProbe := probeWithPins("rustc", "rust", "toolchain", nil, rustSysroot, pins, pinsActive, pinErr, "--version")
 	cargoProbe := probeWithPins("cargo", "rust", "toolchain", nil, rustSysroot, pins, pinsActive, pinErr, "--version")
-	raProbe := probeWithPins("rust-analyzer", "rust", "lsp", nil, rustSysroot, pins, pinsActive, pinErr, "--version")
+	raProbe := probeWithPins("rust-analyzer", "rust", "lsp", managedToolchainCandidates("rust-analyzer"), rustSysroot, pins, pinsActive, pinErr, "--version")
 	nodeProbe := probeWithPins("node", "node", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
 	npmProbe := probeWithPins("npm", "node", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
-	tscProbe := probeWithPins("tsc", "typescript", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
-	tsLSPProbe := probeWithPins("typescript-language-server", "typescript", "lsp", nil, "", pins, pinsActive, pinErr, "--version")
+	tscProbe := probeWithPins("tsc", "typescript", "toolchain", managedToolchainCandidates("tsc"), "", pins, pinsActive, pinErr, "--version")
+	tsLSPProbe := probeWithPins("typescript-language-server", "typescript", "lsp", managedToolchainCandidates("typescript-language-server"), "", pins, pinsActive, pinErr, "--version")
 	ffmpegProbe := probeWithPins("ffmpeg", "media", "toolchain", nil, "", pins, pinsActive, pinErr, "-version")
 	ffprobeProbe := probeWithPins("ffprobe", "media", "toolchain", nil, "", pins, pinsActive, pinErr, "-version")
 

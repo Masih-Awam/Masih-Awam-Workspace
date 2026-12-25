@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, FileCode2, FilePlus2, Folder, FolderOpen, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,6 +36,8 @@ export function IdeFileExplorer({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [createOpen, setCreateOpen] = useState(false);
   const [newPath, setNewPath] = useState("");
+  const [highlightIdx, setHighlightIdx] = useState(0);
+  const createInputRef = useRef<HTMLInputElement>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState("");
   const [deletingPath, setDeletingPath] = useState<string | null>(null);
@@ -49,6 +51,45 @@ export function IdeFileExplorer({
   }, [entries, filter]);
 
   const tree = useMemo(() => buildFileTree(filteredEntries), [filteredEntries]);
+
+  const existingFolders = useMemo(() => {
+    const dirs = new Set<string>();
+    for (const e of entries) {
+      const parts = e.path.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        dirs.add(parts.slice(0, i).join("/"));
+      }
+    }
+    return Array.from(dirs).sort((a, b) => a.localeCompare(b));
+  }, [entries]);
+
+  const folderSuggestions = useMemo(() => {
+    const q = newPath.trim().toLowerCase().replace(/^\/+/, "");
+    if (!q) return existingFolders.slice(0, 8);
+    if (q.endsWith("/")) {
+      const prefix = q.slice(0, -1);
+      return existingFolders
+        .filter((d) => d.toLowerCase().startsWith(`${prefix}/`) && !d.slice(prefix.length + 1).includes("/"))
+        .slice(0, 8);
+    }
+    const prefixMatches = existingFolders.filter((d) => d.toLowerCase().startsWith(q) && `${d.toLowerCase()}/` !== q);
+    const subMatches = existingFolders.filter((d) => !d.toLowerCase().startsWith(q) && d.toLowerCase().includes(q));
+    return [...prefixMatches, ...subMatches].slice(0, 8);
+  }, [existingFolders, newPath]);
+
+  const newParentDir = useMemo(() => {
+    const trimmed = newPath.trim().replace(/^\/+/, "");
+    const idx = trimmed.lastIndexOf("/");
+    if (idx <= 0) return null;
+    const dir = trimmed.slice(0, idx);
+    return existingFolders.includes(dir) ? null : dir;
+  }, [existingFolders, newPath]);
+
+  const pickFolderSuggestion = (dir: string) => {
+    setNewPath(`${dir}/`);
+    setHighlightIdx(0);
+    setTimeout(() => createInputRef.current?.focus(), 0);
+  };
 
   const toggleDir = (dirPath: string) => {
     setExpanded((prev) => ({ ...prev, [dirPath]: !(prev[dirPath] ?? true) }));
@@ -99,16 +140,34 @@ export function IdeFileExplorer({
       const isOpen = filter.trim() ? true : (expanded[node.path] ?? true);
       return (
         <div key={node.path}>
-          <button
-            type="button"
-            onClick={() => toggleDir(node.path)}
-            style={{ paddingLeft: `${depth * 12 + 8}px` }}
-            className="flex w-full items-center gap-1.5 rounded py-1 pr-2 text-left text-xs text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-          >
-            {isOpen ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
-            {isOpen ? <FolderOpen className="size-3.5 shrink-0 text-amber-500" /> : <Folder className="size-3.5 shrink-0 text-amber-500" />}
-            <span className="truncate font-medium">{node.name}</span>
-          </button>
+          <div className="group flex items-center rounded pr-1 hover:bg-accent/60">
+            <button
+              type="button"
+              onClick={() => toggleDir(node.path)}
+              style={{ paddingLeft: `${depth * 12 + 8}px` }}
+              className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pr-1 text-left text-xs text-muted-foreground group-hover:text-foreground"
+            >
+              {isOpen ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
+              {isOpen ? <FolderOpen className="size-3.5 shrink-0 text-amber-500" /> : <Folder className="size-3.5 shrink-0 text-amber-500" />}
+              <span className="truncate font-medium">{node.name}</span>
+            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                aria-label={`New file in ${node.path}`}
+                title={`New file in ${node.path}/`}
+                onClick={() => {
+                  setActionError(null);
+                  setNewPath(`${node.path}/`);
+                  setHighlightIdx(0);
+                  setCreateOpen(true);
+                }}
+                className="hidden rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground group-hover:block group-focus-within:block"
+              >
+                <FilePlus2 className="size-3" />
+              </button>
+            )}
+          </div>
           {isOpen && node.children?.map((child) => renderNode(child, depth + 1))}
         </div>
       );
@@ -205,15 +264,80 @@ export function IdeFileExplorer({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Create File</DialogTitle>
-            <DialogDescription>Enter a project-relative file path (e.g., src/main.ts).</DialogDescription>
+            <DialogDescription>
+              Type a path (e.g., <span className="font-mono">src/main.ts</span>). New folders are created automatically.
+            </DialogDescription>
           </DialogHeader>
-          <Input
-            value={newPath}
-            onChange={(e) => setNewPath(e.target.value)}
-            placeholder="src/index.ts"
-            autoFocus
-            onKeyDown={(e) => e.key === "Enter" && void submitCreate()}
-          />
+          <div className="relative">
+            <Input
+              ref={createInputRef}
+              value={newPath}
+              onChange={(e) => {
+                setNewPath(e.target.value);
+                setHighlightIdx(0);
+              }}
+              placeholder="src/index.ts"
+              autoFocus
+              onKeyDown={(e) => {
+                if (folderSuggestions.length > 0) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setHighlightIdx((i) => (i + 1) % folderSuggestions.length);
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setHighlightIdx((i) => (i - 1 + folderSuggestions.length) % folderSuggestions.length);
+                    return;
+                  }
+                  if (e.key === "Tab") {
+                    e.preventDefault();
+                    pickFolderSuggestion(folderSuggestions[highlightIdx] ?? folderSuggestions[0]);
+                    return;
+                  }
+                }
+                if (e.key === "Enter") {
+                  void submitCreate();
+                }
+              }}
+            />
+            {folderSuggestions.length > 0 && (
+              <div
+                role="listbox"
+                aria-label="Folder suggestions"
+                className="mt-1.5 max-h-40 overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-sm"
+              >
+                {folderSuggestions.map((dir, idx) => (
+                  <button
+                    key={dir}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === highlightIdx}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      pickFolderSuggestion(dir);
+                    }}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-xs",
+                      idx === highlightIdx ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                    )}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 truncate font-mono">
+                      <Folder className="size-3.5 shrink-0 text-amber-500" />
+                      <span className="truncate">{dir}/</span>
+                    </span>
+                    <span className="shrink-0 rounded border border-border px-1 text-[10px] text-muted-foreground">Tab</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {newParentDir && (
+              <p className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground">
+                <Folder className="size-3 text-amber-500" />
+                New folder: <span className="font-mono text-foreground">{newParentDir}/</span>
+              </p>
+            )}
+          </div>
           {actionError && <p className="text-xs text-destructive">{actionError}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>

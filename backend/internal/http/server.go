@@ -308,6 +308,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/projects/:project/files/diff", s.getSourceDiff)
 	v1.Post("/projects/:project/files/revert", s.sameOriginJSON, projectLimit, s.revertSourceRevision)
 	v1.Get("/projects/:project/ide/capabilities", s.getIDECapabilities)
+	v1.Get("/projects/:project/ide/makefile", s.getIDEMakefile)
 	v1.Get("/projects/:project/ide/jobs", s.listIDEJobs)
 	v1.Post("/projects/:project/ide/jobs", s.sameOriginJSON, projectLimit, s.startIDEJob)
 	v1.Get("/projects/:project/ide/jobs/:jobId", s.getIDEJob)

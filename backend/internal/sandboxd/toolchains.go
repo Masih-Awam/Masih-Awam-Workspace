@@ -46,6 +46,24 @@ var toolchainCatalog = map[string]ToolchainSpec{
 		Version: "4.0",
 		Tools:   []string{"remotion", "chromium", "ffmpeg", "playwright"},
 	},
+	"ts-lsp": {
+		Stack:   "ts-lsp",
+		Name:    "TypeScript Language Server",
+		Version: "latest",
+		Tools:   []string{"typescript-language-server", "tsc"},
+	},
+	"rust-lsp": {
+		Stack:   "rust-lsp",
+		Name:    "Rust Analyzer (LSP)",
+		Version: "latest",
+		Tools:   []string{"rust-analyzer"},
+	},
+	"go-lsp": {
+		Stack:   "go-lsp",
+		Name:    "Go Language Server (gopls)",
+		Version: "latest",
+		Tools:   []string{"gopls"},
+	},
 }
 
 type toolchainState struct {
@@ -378,6 +396,9 @@ func (s *ToolchainStore) isInstalledOnDisk(stack string, st toolchainState) bool
 		}
 		return true
 	}
+	if isLSPStack(stack) {
+		return s.isLSPInstalledOnDisk(stack)
+	}
 	return false
 }
 
@@ -515,7 +536,9 @@ func (s *ToolchainStore) resolveTargetVersion(ctx context.Context, stack string,
 func (s *ToolchainStore) itemWithLatest(stack string, spec ToolchainSpec, st toolchainState, latest string) toolchain.Item {
 	installed := ""
 	var profiles []string
-	if s.isInstalledOnDisk(stack, st) {
+	if isLSPStack(stack) {
+		installed = s.resolveLSPInstalledVersion(stack, st)
+	} else if s.isInstalledOnDisk(stack, st) {
 		installed = s.installedVersionOnDisk(stack, st)
 		if len(st.Profiles) > 0 {
 			profiles = append([]string(nil), st.Profiles...)
@@ -687,6 +710,10 @@ func (s *ToolchainStore) InstallWithProfiles(ctx context.Context, stack string, 
 		}
 	} else if stack == "video" {
 		if err := s.installVideoToolchain(ctx, targetVer); err != nil {
+			return toolchain.Item{}, err
+		}
+	} else if isLSPStack(stack) {
+		if err := s.installLSPToolchain(ctx, stack); err != nil {
 			return toolchain.Item{}, err
 		}
 	}

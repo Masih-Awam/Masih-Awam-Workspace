@@ -194,7 +194,7 @@ func (s *VerifyService) evaluateServerOwnedGates(
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "workload_support", Name: "Supported Language Verification Plan", Status: "blocked", Required: true, Detail: "no verifiable Go or Node.js source files discovered"})
 	}
 	if dt.Languages["typescript"] {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "blocked", Required: true, Detail: "tsc compiler is not provisioned in sandbox"})
+		evaluateTypeScriptGate(ctx, rec, caps, workDir, strictOK)
 	}
 	if dt.Languages["rust"] {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "rust_coverage", Name: "Rust Build, Clippy & Coverage", Status: "blocked", Required: true, Detail: "cargo-llvm-cov/tarpaulin not provisioned in sandbox"})
@@ -224,6 +224,50 @@ func (s *VerifyService) evaluateServerOwnedGates(
 		}
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sql_engine_exec", Name: "Engine SQL Migration Verification", Status: "blocked", Required: true, Detail: "raw SQL migration execution is BLOCKED by AGENTS.md §6"})
 	}
+}
+
+func evaluateTypeScriptGate(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, workDir string, strictOK bool) {
+	if !strictOK {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "blocked", Required: true, Detail: "strict sandbox unavailable"})
+		return
+	}
+	tscProbe := caps.Toolchains["tsc"]
+	if tscProbe.Status != StatusSupported || tscProbe.BinaryPath == "" {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "blocked", Required: true, Detail: "tsc compiler is not provisioned in sandbox"})
+		return
+	}
+	if nodeProbe := caps.Toolchains["node"]; nodeProbe.Status == StatusSupported {
+		seen := make(map[string]bool, len(tscProbe.ReadOnlyPaths))
+		for _, p := range tscProbe.ReadOnlyPaths {
+			seen[p] = true
+		}
+		for _, p := range nodeProbe.ReadOnlyPaths {
+			if !seen[p] {
+				tscProbe.ReadOnlyPaths = append(tscProbe.ReadOnlyPaths, p)
+				seen[p] = true
+			}
+		}
+	}
+	if nm := linkManagedNodeModules(workDir); nm != "" {
+		if valid, vErr := validateApprovedRoot(nm); vErr == nil {
+			seen := false
+			for _, p := range tscProbe.ReadOnlyPaths {
+				if p == valid {
+					seen = true
+					break
+				}
+			}
+			if !seen {
+				tscProbe.ReadOnlyPaths = append(tscProbe.ReadOnlyPaths, valid)
+			}
+		}
+	}
+	out, _, err := runSandboxedVerifyCmd(ctx, tscProbe, workDir, []string{"--noEmit"}, "")
+	if err != nil {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "failed", Required: true, Detail: sanitizeWorkDirText(out, workDir)})
+		return
+	}
+	rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "passed", Required: true, Detail: "tsc --noEmit passed"})
 }
 
 func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool) {

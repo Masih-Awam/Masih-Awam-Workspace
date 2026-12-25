@@ -77,4 +77,31 @@ func TestHighCodeSkillRouting(t *testing.T) {
 	if slices.Contains(vid, "remotion-programmatic-video") {
 		t.Fatalf("generic video must not force remotion-programmatic-video: %v", vid)
 	}
+
+	// High-Code React + GSAP + Three.js frontend task routes full design, UX, motion, and 3D skills
+	fe3d := routeSkillNamesForMode("highcode", "Build React frontend with GSAP motion and Three.js 3D", nil)
+	for _, want := range []string{
+		"highcode-core",
+		"highcode-verify-before-publish",
+		"anti-ai-slop",
+		"frontend-design-craft",
+		"ui-layout-composition",
+		"ux-copywriting-microcopy",
+		"accessibility-responsive-audit",
+		"gsap-motion",
+		"threejs-3d-scenes",
+		"visual-qa-self-review",
+	} {
+		if !slices.Contains(fe3d, want) {
+			t.Fatalf("highcode frontend+3D missing %q: %v", want, fe3d)
+		}
+	}
+
+	// High-Code ERP/dashboard task routes dashboard, usability, and data-logic skills
+	dash := routeSkillNamesForMode("highcode", "Build an ERP analytics dashboard with tables", nil)
+	for _, want := range []string{"data-visualization-dashboards", "ux-usability-flow-architecture", "data-logic-architecture"} {
+		if !slices.Contains(dash, want) {
+			t.Fatalf("highcode dashboard missing %q: %v", want, dash)
+		}
+	}
 }

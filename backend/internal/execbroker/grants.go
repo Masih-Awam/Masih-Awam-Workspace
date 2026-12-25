@@ -22,10 +22,10 @@ const (
 	GrantKindSingleShot = "single_shot"
 	GrantKindDevSession = "dev_session"
 
-	DefaultGrantTTLSeconds     = 900
-	MaxDevSessionTTLSeconds    = 3600
-	maxStoredGrantsPerProject  = 100
-	maxAuditEventsReturned     = 100
+	DefaultGrantTTLSeconds    = 900
+	MaxDevSessionTTLSeconds   = 3600
+	maxStoredGrantsPerProject = 100
+	maxAuditEventsReturned    = 100
 )
 
 var (
@@ -36,10 +36,10 @@ var (
 )
 
 var approvedRestoreRegistries = map[string]bool{
-	"proxy.golang.org":  true,
-	"sum.golang.org":    true,
-	"index.crates.io":   true,
-	"static.crates.io":  true,
+	"proxy.golang.org":   true,
+	"sum.golang.org":     true,
+	"index.crates.io":    true,
+	"static.crates.io":   true,
 	"registry.npmjs.org": true,
 }
 

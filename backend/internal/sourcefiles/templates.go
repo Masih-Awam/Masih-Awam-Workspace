@@ -10,13 +10,13 @@ import (
 
 // StarterProfile describes a curated High-Code project starter template or offline smoke fixture.
 type StarterProfile struct {
-	ID             string   `json:"id"`
-	Title          string   `json:"title"`
-	WorkloadKind   string   `json:"workloadKind"` // "blank" | "web" | "api" | "fullstack" | "cli" | "library" | "worker" | "sql" | "media"
-	Language       string   `json:"language"`
-	OfflineReady   bool     `json:"offlineReady"`
-	Summary        string   `json:"summary"`
-	Tabs           []string `json:"tabs"`
+	ID           string   `json:"id"`
+	Title        string   `json:"title"`
+	WorkloadKind string   `json:"workloadKind"` // "blank" | "web" | "api" | "fullstack" | "cli" | "library" | "worker" | "sql" | "media"
+	Language     string   `json:"language"`
+	OfflineReady bool     `json:"offlineReady"`
+	Summary      string   `json:"summary"`
+	Tabs         []string `json:"tabs"`
 }
 
 var starterCatalog = []StarterProfile{

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Code2, Database, Globe, Layers, Loader2, Palette, RotateCw, Server, Upload, Wrench, X } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, Code2, Database, Globe, Layers, Loader2, Palette, RotateCw, Server, ShieldCheck, Terminal, Upload, Wrench, X } from "lucide-react";
 import { fetchToolchainsApi, installToolchainApi, type FetchToolchainsResult, type ToolchainItem } from "@/adapters/codegen-api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -45,7 +45,6 @@ interface Props {
 
 export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, onClose }: Props) {
   const [authoringMode, setAuthoringMode] = useState<AuthoringMode>("lowcode");
-  const [highCodeStack, setHighCodeStack] = useState<string>("blank");
   const [step, setStep] = useState(0);
   const [database, setDatabase] = useState<DbConnection>(defaultConnection());
   const [dbPassword, setDbPassword] = useState("");
@@ -123,11 +122,11 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
     reader.readAsDataURL(file);
   };
 
-  const hasDatabase = authoringMode === "lowcode" && kind !== null && kind !== "frontend" && kind !== "design";
+  const hasDatabase = authoringMode === "highcode" || (kind !== null && kind !== "frontend" && kind !== "design");
   // A Database project has no language or framework, so it skips the Stack step, and so does Design System.
   const steps =
     authoringMode === "highcode"
-      ? (["Type", "Details"] as const)
+      ? (["Type", "Database", "Details"] as const)
       : kind === "design"
         ? (["Type", "Details"] as const)
         : kind === "database"
@@ -138,7 +137,7 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
   // The engine stands in for the stack of a Database project.
   const chosenStackId =
     authoringMode === "highcode"
-      ? highCodeStack
+      ? "blank"
       : kind === "database"
         ? database.engine
         : kind === "design"
@@ -184,7 +183,6 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
     setStep(0);
     if (nextMode === "highcode") {
       setKind("general");
-      setHighCodeStack("blank");
     } else {
       setKind(null);
       setStackId(null);
@@ -224,7 +222,7 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
               ? { enabled: true, host: "redis", port: 6379 }
               : undefined,
           },
-          authoringMode === "highcode" ? "" : dbPassword,
+          hasDatabase ? dbPassword : "",
         );
         if (outcome.kind === "error") {
           setCreateError(outcome.message);
@@ -345,43 +343,16 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
             </div>
 
             {authoringMode === "highcode" ? (
-              <div className="grid gap-3 rounded-lg border border-border bg-muted/20 p-3 text-xs">
-                <div className="grid gap-1.5">
-                  <Label>Starter Profile</Label>
-                  <div role="radiogroup" aria-label="High-Code starter" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {[
-                      { id: "blank", label: "Blank / Custom" },
-                      { id: "go_stdlib_api", label: "Go Stdlib API (Offline)" },
-                      { id: "node_stdlib_api", label: "Node Stdlib API (Offline)" },
-                      { id: "web_static_preview", label: "Static Web (Offline)" },
-                      { id: "fullstack_offline", label: "Offline Full-Stack" },
-                      { id: "go_fiber", label: "Go Fiber Starter" },
-                      { id: "rust_axum", label: "Rust Axum Starter" },
-                      { id: "node_express", label: "Node Express Starter" },
-                      { id: "node_nestjs", label: "Node NestJS Starter" },
-                      { id: "react_vite", label: "React + Vite Starter" },
-                      { id: "nextjs", label: "Next.js Starter" },
-                      { id: "fullstack_react_api", label: "React + Fiber Starter" },
-                      { id: "cli", label: "CLI (Offline)" },
-                      { id: "library", label: "Go Library (Offline)" },
-                      { id: "worker", label: "Worker (Offline)" },
-                      { id: "sql", label: "SQL Migrations" },
-                      { id: "media", label: "Media (FFmpeg)" },
-                    ].map((opt) => (
-                      <OptionCard
-                        key={opt.id}
-                        selected={highCodeStack === opt.id}
-                        onClick={() => setHighCodeStack(opt.id)}
-                        className="p-2.5 text-center font-medium"
-                      >
-                        {opt.label}
-                      </OptionCard>
-                    ))}
-                  </div>
+              <div className="grid gap-2.5 rounded-lg border border-border bg-muted/20 p-3 text-xs">
+                <span className="font-medium text-foreground">Blank Workspace</span>
+                <div className="grid grid-cols-2 gap-2 text-muted-foreground sm:grid-cols-3">
+                  <span className="flex items-center gap-1.5"><Code2 className="size-3.5 text-primary" /> Source &amp; Revisions</span>
+                  <span className="flex items-center gap-1.5"><Bot className="size-3.5 text-primary" /> Scoped MCP</span>
+                  <span className="flex items-center gap-1.5"><Terminal className="size-3.5 text-primary" /> Sandboxed Run</span>
+                  <span className="flex items-center gap-1.5"><Globe className="size-3.5 text-primary" /> Preview &amp; OpenAPI</span>
+                  <span className="flex items-center gap-1.5"><Database className="size-3.5 text-primary" /> SQL &amp; Media</span>
+                  <span className="flex items-center gap-1.5"><ShieldCheck className="size-3.5 text-primary" /> Trusted Verify</span>
                 </div>
-                <p className="text-muted-foreground">
-                  Creates a persistent canonical source tree with revision history and OCC/SSE. Sandboxed execution, LSP, and framework provisioning belong to later milestones.
-                </p>
               </div>
             ) : (
               <div role="radiogroup" aria-label="Project type" className="grid gap-3 sm:grid-cols-2">

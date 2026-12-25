@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, Download, Rocket, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,24 +10,26 @@ import {
 } from "@/adapters/ide-workloads-api";
 import type { IdePublishedArtifact, IdeVerificationReceipt } from "@/domain/ide";
 
-export function IdeVerifyTab({ projectId, revision }: { projectId: string; revision: number }) {
+export function IdeVerifyTab({ projectId, revision, diagnosticIssues = 0, onPublished }: { projectId: string; revision: number; diagnosticIssues?: number; onPublished?: () => void }) {
   const [receipts, setReceipts] = useState<IdeVerificationReceipt[]>([]);
   const [published, setPublished] = useState<IdePublishedArtifact | null>(null);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    const [recRes, pubRes] = await Promise.all([
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
       listIdeReceiptsApi(projectId),
       getIdeCurrentPublishedApi(projectId),
-    ]);
-    if (recRes.ok) setReceipts(recRes.data.receipts);
-    if (pubRes.ok) setPublished(pubRes.data.published);
-  }, [projectId]);
-
-  useEffect(() => {
-    void load();
-  }, [load, revision]);
+    ]).then(([recRes, pubRes]) => {
+      if (cancelled) return;
+      if (recRes.ok) setReceipts(recRes.data.receipts);
+      if (pubRes.ok) setPublished(pubRes.data.published);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, revision]);
 
   const handleVerify = async () => {
     setBusy(true);
@@ -53,9 +55,37 @@ export function IdeVerifyTab({ projectId, revision }: { projectId: string; revis
     }
     setPublished(res.data);
     setStatusMsg(`Published r${res.data.revision} (${res.data.generationId})`);
+    onPublished?.();
   };
 
-  const latestPass = receipts.find((r) => !r.stale && r.publishReady && r.status === "passed" && r.revision === revision);
+  const currentReceipts = receipts.filter((r) => !r.stale && r.revision === revision);
+  const staleReceipts = receipts.filter((r) => r.stale || r.revision !== revision);
+  const latestPass = currentReceipts.find((r) => r.publishReady && r.status === "passed");
+  const latestCurrent = currentReceipts[0];
+  const hasIssues = diagnosticIssues > 0;
+
+  const renderReceiptRow = (r: IdeVerificationReceipt) => {
+    const issueDetail = r.checks.find((c) => c.status === "blocked" || c.status === "failed")?.detail;
+    const displayStatus = r.stale || r.revision !== revision ? "stale" : r.status;
+    return (
+      <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border px-2 py-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge variant={displayStatus === "passed" ? "secondary" : "outline"}>{displayStatus}</Badge>
+          <span className="font-mono text-[11px]">r{r.revision}</span>
+          <span className="font-mono text-[11px] text-muted-foreground">{r.provenance}</span>
+          {typeof r.coveragePercent === "number" && (
+            <span className="text-[11px] text-muted-foreground">cov {r.coveragePercent.toFixed(1)}%</span>
+          )}
+          {issueDetail && <span className="text-[11px] text-destructive">{issueDetail}</span>}
+        </div>
+        {displayStatus === "passed" && r.publishReady && !hasIssues && (
+          <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void handlePublish(r.id)}>
+            Promote
+          </Button>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3 text-xs">
@@ -64,7 +94,7 @@ export function IdeVerifyTab({ projectId, revision }: { projectId: string; revis
           <Button type="button" size="xs" disabled={busy} onClick={() => void handleVerify()}>
             <ShieldCheck className="size-3" /> Run Trusted Verify
           </Button>
-          {latestPass && (
+          {latestPass && !hasIssues && (
             <Button type="button" size="xs" variant="secondary" disabled={busy} onClick={() => void handlePublish(latestPass.id)}>
               <Rocket className="size-3" /> Publish Verified r{latestPass.revision}
             </Button>
@@ -82,34 +112,22 @@ export function IdeVerifyTab({ projectId, revision }: { projectId: string; revis
           </Badge>
         )}
       </div>
+      {latestPass && hasIssues && (
+        <p className="text-[11px] text-destructive">Cannot publish: {diagnosticIssues} error/warning(s) in Problems.</p>
+      )}
       {statusMsg && <p className="text-[11px] text-muted-foreground">{statusMsg}</p>}
-      {receipts.length === 0 ? (
-        <p className="text-muted-foreground">No trusted verification receipts yet for r{revision}.</p>
+      {latestCurrent ? (
+        <div className="space-y-1">{renderReceiptRow(latestCurrent)}</div>
       ) : (
-        <div className="space-y-1">
-          {receipts.slice(0, 8).map((r) => {
-            const issueDetail = r.checks.find((c) => c.status === "blocked" || c.status === "failed")?.detail;
-            const displayStatus = r.stale ? "stale" : r.status;
-            return (
-              <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border px-2 py-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant={displayStatus === "passed" ? "secondary" : "outline"}>{displayStatus}</Badge>
-                  <span className="font-mono text-[11px]">r{r.revision}</span>
-                  <span className="font-mono text-[11px] text-muted-foreground">{r.provenance}</span>
-                  {typeof r.coveragePercent === "number" && (
-                    <span className="text-[11px] text-muted-foreground">cov {r.coveragePercent.toFixed(1)}%</span>
-                  )}
-                  {issueDetail && <span className="text-[11px] text-destructive">{issueDetail}</span>}
-                </div>
-                {!r.stale && r.publishReady && r.status === "passed" && r.revision === revision && (
-                  <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void handlePublish(r.id)}>
-                    Promote
-                  </Button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <p className="text-muted-foreground">No trusted verification receipts yet for r{revision}.</p>
+      )}
+      {staleReceipts.length > 0 && (
+        <details className="text-[11px] text-muted-foreground">
+          <summary className="cursor-pointer select-none hover:text-foreground">
+            Previous revisions ({staleReceipts.length})
+          </summary>
+          <div className="mt-1 space-y-1">{staleReceipts.slice(0, 6).map(renderReceiptRow)}</div>
+        </details>
       )}
     </div>
   );

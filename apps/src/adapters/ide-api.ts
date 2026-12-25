@@ -11,6 +11,7 @@ import type {
   IdeLSPDiagnostic,
   IdeLSPLocation,
   IdeLSPServerStatus,
+  IdeMakefileResponse,
   IdeMCPCredential,
   IdeRevisionMeta,
   IdeSearchMatch,
@@ -446,5 +447,15 @@ export async function revokeIdeGrantApi(
       headers: JSON_HEADERS,
       body: JSON.stringify(reason ? { reason } : {}),
     },
+  );
+}
+
+export async function getIdeMakefileApi(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<IdeMakefileResponse>> {
+  return fetchJSON<IdeMakefileResponse>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/makefile`,
+    { signal },
   );
 }

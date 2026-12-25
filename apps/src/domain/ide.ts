@@ -11,6 +11,16 @@ export type IdeLanguageId =
   | "markdown"
   | "text";
 
+export function isPreviewableDocPath(path: string): boolean {
+  const low = path.toLowerCase();
+  return low.endsWith(".md") || low.endsWith(".markdown") || low.endsWith(".mdx") || low.endsWith(".mmd") || low.endsWith(".mermaid");
+}
+
+export function isMermaidDocPath(path: string): boolean {
+  const low = path.toLowerCase();
+  return low.endsWith(".mmd") || low.endsWith(".mermaid");
+}
+
 export interface IdeSnapshotSummary {
   generationId: string;
   kind: "verified" | "historical" | "draft";
@@ -514,4 +524,17 @@ export interface IdePublishedArtifact {
   publishedBy: string;
   publishedAt: string;
   fileCount: number;
+}
+
+export interface IdeMakefileTarget {
+  name: string;
+  description?: string;
+  category?: string;
+  phony: boolean;
+}
+
+export interface IdeMakefileResponse {
+  projectId: string;
+  file: string;
+  targets: IdeMakefileTarget[];
 }

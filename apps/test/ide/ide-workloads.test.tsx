@@ -1,13 +1,20 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IdePreviewPanel } from "@/features/ide/IdePreviewPanel";
 import { IdeApiTab, IdeMediaTab, IdeSqlTab } from "@/features/ide/IdeWorkloadTabs";
 import * as api from "@/adapters/ide-workloads-api";
 
 describe("M5 Preview & Workloads UI", () => {
-  it("renders sandboxed preview iframe without allow-same-origin, viewport switcher, and Agentation feedback", async () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+  it("renders sandboxed preview iframe without allow-same-origin, viewport switcher, and fullscreen toggle without Agentation", async () => {
     vi.spyOn(api, "getIdePreviewStatusApi").mockResolvedValue({
       ok: true,
       data: {
@@ -19,27 +26,6 @@ describe("M5 Preview & Workloads UI", () => {
         proxyBaseUrl: "/api/v1/projects/p1/ide/preview/proxy/",
       },
     });
-    vi.spyOn(api, "getIdePreviewLogsApi").mockResolvedValue({
-      ok: true,
-      data: { logs: "listening", nextOffset: 9, truncated: false },
-    });
-    vi.spyOn(api, "listIdeAnnotationsApi").mockResolvedValue({
-      ok: true,
-      data: [
-        {
-          id: "ann-1",
-          projectId: "p1",
-          revision: 2,
-          route: "/",
-          viewport: "mobile",
-          selector: "#cta",
-          comment: "Check contrast",
-          status: "open",
-          createdBy: "owner",
-          createdAt: "2026-12-25T00:00:00Z",
-        },
-      ],
-    });
 
     render(<IdePreviewPanel projectId="p1" revision={2} previewSupported />);
     const iframe = await screen.findByTitle("Isolated project preview");
@@ -48,7 +34,51 @@ describe("M5 Preview & Workloads UI", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /mobile viewport/i }));
     expect(iframe).toHaveStyle({ width: "375px" });
-    expect(screen.getByText("Check contrast")).toBeInTheDocument();
+    expect(screen.queryByText(/Agentation Feedback/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /fullscreen preview/i }));
+    expect(screen.getByRole("button", { name: /exit fullscreen/i })).toBeInTheDocument();
+  });
+
+  it("keeps preview stopped after clicking Stop Preview and starts only on Start Preview", async () => {
+    vi.spyOn(api, "getIdePreviewStatusApi").mockResolvedValue({
+      ok: true,
+      data: {
+        projectId: "p1",
+        running: true,
+        stale: false,
+        revision: 2,
+        latestRevision: 2,
+        proxyBaseUrl: "/api/v1/projects/p1/ide/preview/proxy/",
+      },
+    });
+    const stopSpy = vi.spyOn(api, "stopIdePreviewApi").mockResolvedValue({
+      ok: true,
+      data: { stopped: true },
+    });
+    const startSpy = vi.spyOn(api, "startIdePreviewApi").mockResolvedValue({
+      ok: true,
+      data: {
+        projectId: "p1",
+        running: true,
+        stale: false,
+        revision: 2,
+        latestRevision: 2,
+        proxyBaseUrl: "/api/v1/projects/p1/ide/preview/proxy/",
+      },
+    });
+
+    render(<IdePreviewPanel projectId="p1" revision={2} previewSupported />);
+    const stopBtn = await screen.findByRole("button", { name: /stop preview/i });
+    fireEvent.click(stopBtn);
+
+    await waitFor(() => expect(stopSpy).toHaveBeenCalledWith("p1"));
+    const startBtn = await screen.findByRole("button", { name: /start preview/i });
+    expect(startSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(startBtn);
+    await waitFor(() => expect(startSpy).toHaveBeenCalledWith("p1"));
+    expect(await screen.findByRole("button", { name: /stop preview/i })).toBeInTheDocument();
   });
 
   it("renders OpenAPI, SQL ERD + AGENTS.md §6 block, and Media render metadata", async () => {

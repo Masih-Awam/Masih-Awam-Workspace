@@ -1,87 +1,58 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { IdeJobsPanel } from "@/features/ide/IdeJobsPanel";
-import type { IdeCapabilityReport } from "@/domain/ide";
+import { WorkspaceToolchainsTab } from "@/components/WorkspaceToolchainsTab";
+import * as workloadsApi from "@/adapters/ide-workloads-api";
 
-const sampleCaps: IdeCapabilityReport = {
-  os: "linux",
-  arch: "amd64",
-  discoveredAt: "2026-12-25T00:00:00Z",
-  strictReady: true,
-  sandbox: {
-    activeDriver: "bwrap",
-    bwrapAvailable: true,
-    landlockAbi: 5,
-    networkIsolation: true,
-    degradedMode: false,
-  },
-  toolchains: {
-    go: { name: "go", language: "go", role: "toolchain", status: "supported", version: "go1.27.3" },
-    tsc: { name: "tsc", language: "typescript", role: "toolchain", status: "unavailable", reason: "tsc not found" },
-  },
-  lsps: {
-    gopls: { name: "gopls", language: "go", role: "lsp", status: "supported", version: "v0.18.0" },
-    "rust-analyzer": { name: "rust-analyzer", language: "rust", role: "lsp", status: "unavailable", reason: "not installed" },
-  },
-  tasks: [
-    {
-      id: "go_test",
-      language: "go",
-      title: "Go Test",
-      category: "test",
-      tool: "go",
-      args: ["test", "./..."],
-      offlineOnly: true,
-      status: "supported",
-    },
-    {
-      id: "go_mod_download",
-      language: "go",
-      title: "Go Cold Restore",
-      category: "restore",
-      tool: "go",
-      args: ["mod", "download"],
-      requiresLockfile: true,
-      offlineOnly: true,
-      status: "blocked",
-      reason: "cold restore requires owner grant",
-    },
-  ],
-  policy: {
-    defaultExecutionMode: "agent_first",
-    workspaceJobsOptIn: true,
-    networkDefault: "deny",
-    reservedOwnerPolicies: {},
-  },
-};
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("IdeJobsPanel", () => {
-  it("renders supported tasks, sanitized job output, problems jump, and truthful capabilities", () => {
+  it("lists Makefile targets in Tasks, streams output, and supports Problems, Logs, Verify", async () => {
     const onStartTask = vi.fn();
+    const onSelectJob = vi.fn();
     const onSelectDiagnostic = vi.fn();
     const onCancelJob = vi.fn();
-    const onStartDevSession = vi.fn();
-    const onRevokeGrant = vi.fn();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            projectId: "p1",
+            file: "Makefile",
+            targets: [
+              { name: "build", description: "Compile binary", category: "Build", phony: true },
+              { name: "test", description: "Run tests", category: "Build", phony: true },
+            ],
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+    vi.spyOn(workloadsApi, "getIdePreviewLogsApi").mockResolvedValue({
+      ok: true,
+      data: { logs: "Preview server listening on unix socket", nextOffset: 40, truncated: false },
+    });
 
     render(
       <IdeJobsPanel
-        capabilities={sampleCaps}
-        lspServers={[
-          { language: "go", server: "gopls", status: "supported", version: "v0.18.0", active: false },
-          { language: "rust", server: "rust-analyzer", status: "unavailable", active: false },
-        ]}
+        projectId="p1"
+        revision={2}
         jobs={[
           {
             id: "job-1",
             projectId: "p1",
             revision: 2,
             treeDigest: "abc",
-            taskId: "go_test",
+            taskId: "make:test",
             language: "go",
-            tool: "go",
-            args: ["test", "./..."],
+            tool: "make",
+            args: ["test"],
             executionMode: "workspace_sandbox",
             executionLocation: "workspace_sandbox",
             provenance: "WORKSPACE_SANDBOX_DEV",
@@ -92,7 +63,7 @@ describe("IdeJobsPanel", () => {
             exitCode: 0,
             startedAt: "2026-12-25T00:00:00Z",
             durationMs: 100,
-            outputBytes: 12,
+            outputBytes: 14,
             outputTruncated: false,
           },
         ]}
@@ -102,10 +73,10 @@ describe("IdeJobsPanel", () => {
             projectId: "p1",
             revision: 2,
             treeDigest: "abc",
-            taskId: "go_test",
+            taskId: "make:test",
             language: "go",
-            tool: "go",
-            args: ["test", "./..."],
+            tool: "make",
+            args: ["test"],
             executionMode: "workspace_sandbox",
             executionLocation: "workspace_sandbox",
             provenance: "WORKSPACE_SANDBOX_DEV",
@@ -116,7 +87,7 @@ describe("IdeJobsPanel", () => {
             exitCode: 0,
             startedAt: "2026-12-25T00:00:00Z",
             durationMs: 100,
-            outputBytes: 12,
+            outputBytes: 14,
             outputTruncated: false,
           },
           output: "=== RUN TestOK",
@@ -135,57 +106,34 @@ describe("IdeJobsPanel", () => {
           },
         ]}
         startingJob={false}
-        credentials={[
-          {
-            credentialId: "mcp:tok-1",
-            tokenId: "tok-1",
-            label: "MCP Token tok-1 (project)",
-            scope: "project",
-            createdAt: "2026-12-25T00:00:00Z",
-            expiresAt: "2026-12-26T00:00:00Z",
-          },
-        ]}
-        selectedCredentialId="mcp:tok-1"
-        grants={[
-          {
-            id: "grant-1",
-            kind: "dev_session",
-            actorId: "owner",
-            credentialId: "mcp:tok-1",
-            issuedBy: "owner",
-            projectId: "p1",
-            capability: "sandbox.dev",
-            tasks: ["go_test", "lsp"],
-            executionLocation: "workspace_sandbox",
-            issuedAt: "2026-12-25T00:00:00Z",
-            expiresAt: "2099-12-25T00:15:00Z",
-          },
-        ]}
-        grantAudit={[
-          {
-            timestamp: "2026-12-25T00:00:00Z",
-            action: "issued",
-            grantId: "grant-1",
-            actorId: "owner",
-            projectId: "p1",
-            capability: "sandbox.dev",
-          },
-        ]}
         onStartTask={onStartTask}
-        onSelectJob={vi.fn()}
+        onSelectJob={onSelectJob}
         onCancelJob={onCancelJob}
         onEvictCache={vi.fn()}
-        onStartDevSession={onStartDevSession}
-        onRevokeGrant={onRevokeGrant}
         onSelectDiagnostic={onSelectDiagnostic}
         onClose={vi.fn()}
       />,
     );
 
-    // Only supported tasks appear as run buttons (go_mod_download is blocked)
-    expect(screen.getByRole("button", { name: /^go_test$/i })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /go_mod_download/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /sandbox jobs/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /capabilities/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /problems/i })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /tasks \(2\)/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /logs/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /verify & publish/i })).toBeInTheDocument();
+
     expect(screen.getByText("=== RUN TestOK")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^run make build$/i }));
+    expect(onStartTask).toHaveBeenCalledWith("make:build");
+
+    fireEvent.click(screen.getByText("Run tests"));
+    expect(onSelectJob).toHaveBeenCalledWith("job-1");
+
+    const filterInput = screen.getByLabelText(/filter makefile targets/i);
+    fireEvent.change(filterInput, { target: { value: "test" } });
+    expect(screen.queryByText("Compile binary")).toBeNull();
+    expect(screen.getByText("Run tests")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
     expect(onCancelJob).toHaveBeenCalledWith("job-1");
@@ -194,18 +142,32 @@ describe("IdeJobsPanel", () => {
     fireEvent.click(screen.getByText(/undefined: missing/i));
     expect(onSelectDiagnostic).toHaveBeenCalledWith("main.go", 4);
 
-    fireEvent.click(screen.getByRole("button", { name: /capabilities/i }));
-    expect(screen.getByText(/gopls: supported/i)).toBeInTheDocument();
-    expect(screen.getByText(/rust-analyzer: unavailable/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /logs/i }));
+    expect(await screen.findByText(/Preview server listening on unix socket/i)).toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: /grants/i }));
-    expect(screen.getByLabelText(/target agent credential/i)).toHaveValue("mcp:tok-1");
-    expect(screen.getByText(/mcp:tok-1/i)).toBeInTheDocument();
-    expect(screen.getByText(/dev_session/i)).toBeInTheDocument();
-    expect(screen.getByText(/issued · sandbox\.dev/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /start dev session/i }));
-    expect(onStartDevSession).toHaveBeenCalledWith(["go_test", "lsp"], "mcp:tok-1");
-    fireEvent.click(screen.getByRole("button", { name: /revoke/i }));
-    expect(onRevokeGrant).toHaveBeenCalledWith("grant-1");
+  it("renders WorkspaceToolchainsTab with 1-click install for missing LSP/toolchain", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify([
+            {
+              stack: "go-lsp",
+              name: "Go Language Server (gopls)",
+              tools: ["gopls"],
+              bundled: "v0.18.0",
+              installed: null,
+              supported: true,
+            },
+          ]),
+          { status: 200 },
+        ),
+      ),
+    );
+    render(<WorkspaceToolchainsTab />);
+    expect(await screen.findByText("Go Language Server (gopls)")).toBeInTheDocument();
+    expect(screen.getByText("Not installed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /install/i })).toBeInTheDocument();
   });
 });

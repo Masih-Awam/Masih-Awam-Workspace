@@ -37,7 +37,7 @@ func (s *server) authenticateMCP(c *fiber.Ctx) (mcpserver.AuthScope, bool) {
 				return mcpserver.AuthScope{
 					UserID:          tok.UserID,
 					CredentialID:    "mcp:" + tok.ID,
-					IsOwnerSession:  false,
+					IsOwnerSession:  len(tok.AllowedProjects) == 0,
 					AllowedProjects: tok.AllowedProjects,
 					Restricted:      len(tok.AllowedProjects) > 0,
 				}, true

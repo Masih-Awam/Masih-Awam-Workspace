@@ -65,6 +65,7 @@ func TestDaemonReadinessTruthfulStates(t *testing.T) {
 	t.Run("no installed toolchain is ready but not executionReady", func(t *testing.T) {
 		ts := mustTestToolchains(t, t.TempDir())
 		ts.lookupFunc = func(context.Context, string) (string, error) { return toolchain.NodeJSVersion, nil }
+		ts.installFunc = func(context.Context, string) error { return nil }
 		d := New(Config{Token: "tok"}, mustTestStore(t), mustTestConns(t))
 		d.SetToolchains(ts)
 

@@ -17,7 +17,7 @@ describe("ProjectIdePage and High-Code NewProjectWizard", () => {
     vi.restoreAllMocks();
   });
 
-  it("creates a High-Code blank project without DB/toolchain steps", async () => {
+  it("creates a High-Code blank project with default SQLite database step", async () => {
     const onCreate = vi.fn(async (_input: unknown) => ({ kind: "created" as const }));
     vi.stubGlobal(
       "fetch",
@@ -33,6 +33,8 @@ describe("ProjectIdePage and High-Code NewProjectWizard", () => {
 
     fireEvent.click(screen.getByText("High-Code Workspace"));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    // Database step defaults to SQLite; continue to Details
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
 
     const nameInput = await screen.findByLabelText("Name");
     fireEvent.change(nameInput, { target: { value: "My HighCode CLI" } });
@@ -46,6 +48,7 @@ describe("ProjectIdePage and High-Code NewProjectWizard", () => {
       kind: "general",
       stackId: "blank",
       authoringMode: "highcode",
+      database: { engine: "sqlite" },
     });
   });
 

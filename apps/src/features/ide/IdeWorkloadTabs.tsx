@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ExternalLink, Film, Play, ShieldAlert, Square } from "lucide-react";
 import {
   cancelIdeMediaApi,
@@ -197,17 +197,18 @@ export function IdeMediaTab({ projectId }: { projectId: string }) {
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState("");
 
-  const refresh = useCallback(async () => {
-    const res = await getIdeMediaApi(projectId);
-    if (res.ok) {
-      setSpec(res.data.spec);
-      setRenders(res.data.renders);
-    }
-  }, [projectId]);
-
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let cancelled = false;
+    void getIdeMediaApi(projectId).then((res) => {
+      if (!cancelled && res.ok) {
+        setSpec(res.data.spec);
+        setRenders(res.data.renders);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
 
   const handleRender = async () => {
     setBusy(true);
@@ -218,7 +219,11 @@ export function IdeMediaTab({ projectId }: { projectId: string }) {
       setErrMsg(res.message);
       return;
     }
-    await refresh();
+    const refreshed = await getIdeMediaApi(projectId);
+    if (refreshed.ok) {
+      setSpec(refreshed.data.spec);
+      setRenders(refreshed.data.renders);
+    }
   };
 
   const latest = renders[0] ?? null;

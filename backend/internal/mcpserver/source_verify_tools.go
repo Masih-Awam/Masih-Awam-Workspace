@@ -17,8 +17,8 @@ type sourceVerifyInput struct {
 }
 
 type sourcePublishStatusOutput struct {
-	ProjectID string                             `json:"projectId"`
-	Published *execbroker.PublishedSourceArtifact `json:"published,omitempty"`
+	ProjectID string                                 `json:"projectId"`
+	Published *execbroker.PublishedSourceArtifact    `json:"published,omitempty"`
 	Receipts  []execbroker.SourceVerificationReceipt `json:"receipts"`
 }
 
