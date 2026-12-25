@@ -240,6 +240,7 @@ func upsertImageAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 		sizeBytes  int64
 		assetURL   string
 		previewURL string
+		data       []byte
 	)
 
 	if hasURL {
@@ -264,7 +265,9 @@ func upsertImageAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 		if strings.TrimSpace(deps.ProjectsDir) == "" {
 			return upsertImageAssetOutput{}, errors.New("asset storage (ProjectsDir) is not configured on this server")
 		}
-		data, hintExt, err := readImageSourceBytes(in)
+		var hintExt string
+		var err error
+		data, hintExt, err = readImageSourceBytes(in)
 		if err != nil {
 			return upsertImageAssetOutput{}, err
 		}
@@ -288,15 +291,7 @@ func upsertImageAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 			}
 		}
 
-		// Write to the exact same directory HTTP uploads use so Studio & 1-Click Publish serve it natively.
-		assetsDir := filepath.Join(deps.ProjectsDir, in.ProjectID, "assets")
-		if err := os.MkdirAll(assetsDir, 0o750); err != nil {
-			return upsertImageAssetOutput{}, err
-		}
-		dstPath := filepath.Join(assetsDir, storageKey)
-		if err := os.WriteFile(dstPath, data, 0o640); err != nil {
-			return upsertImageAssetOutput{}, err
-		}
+		// Write under mutateProject's exclusive lock to the exact same directory HTTP uploads use.
 		previewURL = fmt.Sprintf("/api/v1/projects/%s/assets/%s", url.PathEscape(in.ProjectID), url.PathEscape(storageKey))
 	}
 
@@ -320,6 +315,15 @@ func upsertImageAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 	}
 
 	_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
+		if storageKey != "" {
+			assetsDir := filepath.Join(deps.ProjectsDir, in.ProjectID, "assets")
+			if err := os.MkdirAll(assetsDir, 0o750); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(assetsDir, storageKey), data, 0o640); err != nil {
+				return err
+			}
+		}
 		upsertAssetElement(doc, el)
 		return nil
 	})
@@ -542,6 +546,7 @@ func upsertModelAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 
 	var mimeType, fileName, storageKey, assetURL, previewURL string
 	var sizeBytes int64
+	var data []byte
 	if hasURL {
 		parsed, err := url.ParseRequestURI(strings.TrimSpace(in.SourceURL))
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
@@ -561,7 +566,9 @@ func upsertModelAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 		if strings.TrimSpace(deps.ProjectsDir) == "" {
 			return upsertImageAssetOutput{}, errors.New("asset storage (ProjectsDir) is not configured on this server")
 		}
-		data, ext, err := readModelSourceBytes(in, maxModelBytes)
+		var ext string
+		var err error
+		data, ext, err = readModelSourceBytes(in, maxModelBytes)
 		if err != nil {
 			return upsertImageAssetOutput{}, err
 		}
@@ -582,13 +589,6 @@ func upsertModelAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 		} else {
 			fileName = filepath.Base(fileName)
 		}
-		assetsDir := filepath.Join(deps.ProjectsDir, in.ProjectID, "assets")
-		if err := os.MkdirAll(assetsDir, 0o750); err != nil {
-			return upsertImageAssetOutput{}, err
-		}
-		if err := os.WriteFile(filepath.Join(assetsDir, storageKey), data, 0o640); err != nil {
-			return upsertImageAssetOutput{}, err
-		}
 		previewURL = fmt.Sprintf("/api/v1/projects/%s/assets/%s", url.PathEscape(in.ProjectID), url.PathEscape(storageKey))
 	}
 
@@ -606,6 +606,15 @@ func upsertModelAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 		el["folderId"] = fid
 	}
 	_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
+		if storageKey != "" {
+			assetsDir := filepath.Join(deps.ProjectsDir, in.ProjectID, "assets")
+			if err := os.MkdirAll(assetsDir, 0o750); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(assetsDir, storageKey), data, 0o640); err != nil {
+				return err
+			}
+		}
 		upsertAssetElement(doc, el)
 		return nil
 	})

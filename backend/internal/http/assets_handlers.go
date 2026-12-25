@@ -379,7 +379,9 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 
 	storedName := uuid.NewString() + "-" + safeFileName
 	dstPath := filepath.Join(assetsDir, storedName)
-	if err := os.Rename(tmpPath, dstPath); err != nil {
+	if err := s.withProjectCommitLock(c.UserContext(), projectID, func() error {
+		return os.Rename(tmpPath, dstPath)
+	}); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}
@@ -443,7 +445,12 @@ func (s *server) deleteProjectAsset(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid asset filename.")
 	}
 	if assetsDir := s.projectAssetsDir(projectID); assetsDir != "" {
-		if err := os.Remove(filepath.Join(assetsDir, key)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := s.withProjectCommitLock(c.UserContext(), projectID, func() error {
+			if err := os.Remove(filepath.Join(assetsDir, key)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			return nil
+		}); err != nil {
 			return err
 		}
 	}

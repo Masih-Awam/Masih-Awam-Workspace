@@ -134,13 +134,7 @@ func registerAssetFileTool(s *mcp.Server, deps Dependencies) {
 		}
 		storageKey := assetID + ext
 		assetsDir := filepath.Join(deps.ProjectsDir, in.ProjectID, "assets")
-		if err := os.MkdirAll(assetsDir, 0o750); err != nil {
-			return nil, upsertFileAssetOutput{}, err
-		}
 		dstPath := filepath.Join(assetsDir, storageKey)
-		if err := os.WriteFile(dstPath, raw, 0o640); err != nil {
-			return nil, upsertFileAssetOutput{}, err
-		}
 
 		el := map[string]any{
 			"id":         assetID,
@@ -157,6 +151,12 @@ func registerAssetFileTool(s *mcp.Server, deps Dependencies) {
 		}
 
 		_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
+			if err := os.MkdirAll(assetsDir, 0o750); err != nil {
+				return err
+			}
+			if err := os.WriteFile(dstPath, raw, 0o640); err != nil {
+				return err
+			}
 			upsertAssetElement(doc, el)
 			return nil
 		})

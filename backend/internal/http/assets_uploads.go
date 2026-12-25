@@ -341,7 +341,10 @@ func (s *server) patchAssetUpload(c *fiber.Ctx) error {
 	// The last piece: the file is whole. Store it where a single upload would have.
 	safeFileName := storedFileName(meta.FileName, meta.MimeType)
 	storedName := uuid.NewString() + "-" + safeFileName
-	if err := os.Rename(partPath, filepath.Join(assetsDir, storedName)); err != nil {
+	projectID := c.Params("project")
+	if err := s.withProjectCommitLock(c.UserContext(), projectID, func() error {
+		return os.Rename(partPath, filepath.Join(assetsDir, storedName))
+	}); err != nil {
 		return err
 	}
 	_ = os.Remove(metaPath)
