@@ -30,7 +30,7 @@ func (s *server) authorize(c *fiber.Ctx) error {
 	}
 	sess, err := s.svc.SessionFor(ctx, c.Cookies(sessionCookie))
 	if errors.Is(err, domain.ErrNotFound) {
-		return c.Redirect("/oidc/login?next="+url.QueryEscape(c.OriginalURL()), fiber.StatusFound)
+		return c.Redirect("/api/v1/auth/login?return_to="+url.QueryEscape(c.OriginalURL()), fiber.StatusFound)
 	}
 	if err != nil {
 		return err

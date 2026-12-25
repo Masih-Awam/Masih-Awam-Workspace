@@ -169,7 +169,8 @@ func TestWorkspaceEndToEndLifecycle(t *testing.T) {
 	}
 	baseURL := "http://" + ln.Addr().String()
 
-	app := httpapi.New(oidc.NewService(repo, keys, oidc.DefaultOptions(baseURL)), httpapi.Options{
+	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(baseURL))
+	app := httpapi.New(svc, httpapi.Options{
 		WebDir:       webDir,
 		Sandbox:      sandboxd.NewLocalSandbox(daemon),
 		Projects:     fileProjects,
@@ -219,18 +220,21 @@ func TestWorkspaceEndToEndLifecycle(t *testing.T) {
 		t.Fatalf("SPA asset failed: code=%d cache=%q", code, hdr.Get("Cache-Control"))
 	}
 
-	// 2. Auth login, /me, OIDC PKCE end-to-end over real TCP
+	// 2. Auth session, /me, OIDC PKCE end-to-end over real TCP
 	code, _, _ = doJSON(t, client, "GET", baseURL+"/api/v1/me", "", nil)
 	if code != 401 {
 		t.Fatalf("unauthenticated /me: got %d, want 401", code)
 	}
-	code, _, raw = doJSON(t, client, "POST", baseURL+"/api/v1/login", baseURL, map[string]string{
-		"email":    config.DefaultAdminEmail,
-		"password": adminPass,
-	})
-	if code != 204 {
-		t.Fatalf("login failed: %d %s", code, raw)
+	u, err := svc.Authenticate(ctx, config.DefaultAdminEmail, adminPass)
+	if err != nil {
+		t.Fatalf("authenticate: %v", err)
 	}
+	sessRaw, _, err := svc.CreateSession(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	baseParsed, _ := url.Parse(baseURL)
+	jar.SetCookies(baseParsed, []*http.Cookie{{Name: "mawam_session", Value: sessRaw, Path: "/"}})
 	code, _, raw = doJSON(t, client, "GET", baseURL+"/api/v1/me", "", nil)
 	if code != 200 || !strings.Contains(string(raw), config.DefaultAdminEmail) {
 		t.Fatalf("/me failed: %d %s", code, raw)
@@ -418,7 +422,7 @@ func TestWorkspaceEndToEndLifecycle(t *testing.T) {
 
 	// Logout kills session
 	code, _, _ = doJSON(t, client, "POST", baseURL+"/api/v1/logout", baseURL, map[string]any{})
-	if code != 204 {
+	if code != 200 {
 		t.Fatalf("logout failed: %d", code)
 	}
 	code, _, _ = doJSON(t, client, "GET", baseURL+"/api/v1/me", "", nil)

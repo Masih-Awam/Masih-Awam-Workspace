@@ -23,6 +23,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
@@ -32,7 +33,6 @@ var templateFS embed.FS
 
 const (
 	sessionCookie = "mawam_session"
-	csrfCookie    = "mawam_csrf"
 )
 
 // Options configures the HTTP layer.
@@ -67,12 +67,15 @@ type Options struct {
 	// AdminBootstrapFile is deleted on the first successful sign-in so generated bootstrap
 	// credentials remain single-use.
 	AdminBootstrapFile string
+	// OIDCRP is the Masih Awam Nexus OIDC Relying Party BFF client. When nil, it is initialized from env.
+	OIDCRP *oidcclient.Client
 }
 
 type server struct {
-	svc *oidc.Service
-	opt Options
-	tpl *template.Template
+	svc    *oidc.Service
+	oidcRP *oidcclient.Client
+	opt    Options
+	tpl    *template.Template
 	// origin is scheme://host of the issuer, which is what a browser sends as Origin.
 	origin string
 	// publishLocks serializes concurrent 1-Click Publish / migration runs per project.
@@ -123,8 +126,13 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	if events == nil {
 		events = studio.NewEventBus()
 	}
+	oidcRP := opt.OIDCRP
+	if oidcRP == nil {
+		oidcRP, _ = oidcclient.NewClient(oidcclient.LoadConfigFromEnv(svc.Issuer()), nil)
+	}
 	s := &server{
 		svc:    svc,
+		oidcRP: oidcRP,
 		opt:    opt,
 		tpl:    template.Must(template.ParseFS(templateFS, "templates/*.html")),
 		events: events,
@@ -189,28 +197,15 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	app.Get("/openapi.json", s.openapiSpec)
 	app.Get("/docs", s.scalarDocs)
 	app.Get("/.well-known/openid-configuration", s.discovery)
-	app.Get("/.well-known/oauth-protected-resource", s.oauthProtectedResource)
-	app.Get("/.well-known/oauth-protected-resource/mcp", s.oauthProtectedResource)
-	app.Get("/.well-known/oauth-authorization-server", s.oauthAuthorizationServer)
-	dcrLimit := opt.LoginLimit
-	if dcrLimit > 0 && dcrLimit < 30 {
-		dcrLimit = 30
-	}
-	app.Post("/oauth/register", byIP(dcrLimit), s.oauthRegisterClient)
 	app.Get("/oidc/jwks", s.jwks)
 	app.Get("/oidc/authorize", s.authorize)
 	app.Get("/oidc/logout", s.logout)
-	app.Get("/oidc/login", s.loginPage)
-	// One counter for both ways of submitting a password.
-	loginLimit := byIP(opt.LoginLimit)
-	app.Post("/oidc/login", loginLimit, s.loginSubmit)
 	v1 := app.Group("/api/v1")
-	// The origin check runs first so a forged cross-site request cannot burn the victim's attempt counter.
 	v1.Get("/auth/status", s.apiAuthStatus)
-	v1.Post("/auth/check-email", s.sameOriginJSON, loginLimit, s.apiCheckEmail)
-	v1.Post("/auth/setup", s.sameOriginJSON, loginLimit, s.apiSetup)
-	v1.Post("/auth/change-password", s.sameOriginJSON, loginLimit, s.apiChangePassword)
-	v1.Post("/login", s.sameOriginJSON, loginLimit, s.apiLogin)
+	v1.Get("/auth/login", s.ssoLogin)
+	v1.Get("/auth/callback", s.ssoCallback)
+	v1.Post("/auth/logout", s.sameOriginJSON, s.apiLogout)
+	v1.Get("/auth/me", s.apiMe)
 	v1.Post("/logout", s.sameOriginJSON, s.apiLogout)
 	v1.Get("/me", s.apiMe)
 	v1.Post("/crypto", s.sameOriginJSON, byIP(opt.DataLimit), s.cryptoOp)
@@ -262,6 +257,9 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/skills", s.listSkills)
 	v1.Get("/skills/bundle.tar.gz", s.downloadSkillsBundle)
 	v1.Get("/skills/*", s.getSkillFile)
+	v1.Get("/mcp/token", s.getMCPToken)
+	v1.Post("/mcp/token", s.sameOriginJSON, s.ensureMCPToken)
+	v1.Post("/mcp/token/revoke", s.sameOriginJSON, s.revokeMCPToken)
 	app.Post("/oidc/token", byIP(opt.TokenLimit), s.token)
 	app.Get("/oidc/userinfo", s.userinfo)
 	app.Post("/oidc/userinfo", s.userinfo)

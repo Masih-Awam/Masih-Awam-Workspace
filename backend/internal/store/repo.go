@@ -202,7 +202,7 @@ func (r *Repo) CreateSigningKey(ctx context.Context, k *domain.SigningKey) error
 // PurgeExpired removes spent and expired rows.
 func (r *Repo) PurgeExpired(ctx context.Context, now time.Time) error {
 	return r.q(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, m := range []any{&domain.AuthCode{}, &domain.Session{}, &domain.RefreshToken{}} {
+		for _, m := range []any{&domain.AuthCode{}, &domain.Session{}, &domain.RefreshToken{}, &domain.MCPToken{}} {
 			if err := tx.Where("expires_at < ?", now).Delete(m).Error; err != nil {
 				return err
 			}

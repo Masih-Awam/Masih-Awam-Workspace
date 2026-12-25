@@ -2,177 +2,157 @@ package oidc
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
-	"net/url"
-	"os"
-	"slices"
+	"io"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/security"
 )
 
-// MCPClientRepo is an optional extension of Repository implemented by store.Repo.
-type MCPClientRepo interface {
-	CreateClient(ctx context.Context, c *domain.Client) error
+const (
+	// MCPTokenTTL defines the 1-day (24h) lifetime for generated MCP Bearer tokens.
+	MCPTokenTTL    = 24 * time.Hour
+	MCPTokenPrefix = "mawam_mcp_"
+)
+
+// ActiveMCPToken represents an unsealed, active MCP Bearer token for display in Workspace Settings.
+type ActiveMCPToken struct {
+	ID         string     `json:"id"`
+	Token      string     `json:"token"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	ExpiresAt  time.Time  `json:"expiresAt"`
+	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
 }
 
-// OAuthAuthorizationServerMetadata returns RFC 8414 metadata for MCP OAuth 2.1 clients,
-// advertising PKCE S256 and loopback Dynamic Client Registration without altering OIDC discovery.
-func (s *Service) OAuthAuthorizationServerMetadata() map[string]any {
-	doc := s.Discovery()
-	doc["registration_endpoint"] = s.opt.Issuer + "/oauth/register"
-	doc["token_endpoint_auth_methods_supported"] = []string{"none", "client_secret_basic", "client_secret_post"}
-	doc["code_challenge_methods_supported"] = []string{"S256"}
-	return doc
+func sealMCPToken(key [32]byte, plaintext string) (string, error) {
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return "", err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return "", err
+	}
+	ct := aead.Seal(nonce, nonce, []byte(plaintext), nil)
+	return base64.RawURLEncoding.EncodeToString(ct), nil
 }
 
-// RegisterMCPClient registers a public PKCE-only OAuth 2.1 client restricted to loopback
-// HTTP callbacks (RFC 8252) or native app custom URI schemes.
-func (s *Service) RegisterMCPClient(ctx context.Context, name string, redirectURIs []string) (*domain.Client, error) {
-	r, ok := s.repo.(MCPClientRepo)
-	if !ok {
-		return nil, errors.New("mcp client registration unavailable")
+func openMCPToken(key [32]byte, sealed string) (string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(sealed)
+	if err != nil {
+		return "", err
 	}
-	if len(redirectURIs) == 0 || len(redirectURIs) > 10 {
-		return nil, errors.New("redirect_uris must contain 1 to 10 entries")
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return "", err
 	}
-	cleaned := make([]string, 0, len(redirectURIs))
-	for _, raw := range redirectURIs {
-		trimmed := strings.TrimSpace(raw)
-		if !isAllowedMCPRedirectURI(trimmed) {
-			return nil, errors.New("redirect_uris must use http://127.0.0.1, http://localhost, http://[::1], a native app scheme, or an allowlisted HTTPS MCP client callback")
-		}
-		cleaned = append(cleaned, trimmed)
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
 	}
-	label := strings.TrimSpace(name)
-	if label == "" {
-		label = "MCP Client"
+	ns := aead.NonceSize()
+	if len(raw) < ns {
+		return "", errors.New("ciphertext too short")
 	}
-	if len(label) > 120 {
-		label = label[:120]
+	pt, err := aead.Open(nil, raw[:ns], raw[ns:], nil)
+	if err != nil {
+		return "", err
 	}
+	return string(pt), nil
+}
+
+// GetActiveMCPToken returns the user's current non-revoked, non-expired MCP Bearer token, if any.
+func (s *Service) GetActiveMCPToken(ctx context.Context, userID string) (*ActiveMCPToken, error) {
 	now := s.opt.Now()
-	client := &domain.Client{
-		ID:           "mcp_" + uuid.NewString(),
-		Name:         label,
-		SecretHash:   "",
-		RedirectURIs: cleaned,
-		CreatedAt:    now,
-		UpdatedAt:    now,
-	}
-	if err := r.CreateClient(ctx, client); err != nil {
+	row, err := s.repo.ActiveMCPTokenByUser(ctx, userID, now)
+	if err != nil {
 		return nil, err
 	}
-	return client, nil
+	if row.RevokedAt != nil || !now.Before(row.ExpiresAt) {
+		return nil, domain.ErrNotFound
+	}
+	token, err := openMCPToken(s.keys.SealKey(), row.EncryptedToken)
+	if err != nil {
+		return nil, domain.ErrNotFound
+	}
+	return &ActiveMCPToken{
+		ID:         row.ID,
+		Token:      token,
+		CreatedAt:  row.CreatedAt,
+		ExpiresAt:  row.ExpiresAt,
+		LastUsedAt: row.LastUsedAt,
+	}, nil
 }
 
-func isAllowedMCPRedirectURI(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Fragment != "" {
-		return false
+// EnsureActiveMCPToken returns the user's existing active 24h Bearer token, or mints a new one if none exists.
+func (s *Service) EnsureActiveMCPToken(ctx context.Context, userID string) (*ActiveMCPToken, error) {
+	if existing, err := s.GetActiveMCPToken(ctx, userID); err == nil {
+		return existing, nil
 	}
-	scheme := strings.ToLower(u.Scheme)
-	if scheme == "http" {
-		host := strings.ToLower(u.Hostname())
-		return host == "127.0.0.1" || host == "localhost" || host == "::1"
+	if strings.TrimSpace(userID) == "" {
+		return nil, errors.New("user id is required")
 	}
-	if scheme == "https" {
-		return isAllowedTrustedHTTPSRedirect(u)
+	rnd := make([]byte, 32)
+	if _, err := io.ReadFull(rand.Reader, rnd); err != nil {
+		return nil, err
 	}
-	switch scheme {
-	case "javascript", "data", "vbscript", "file", "ftp", "ftps", "ws", "wss", "blob", "about", "filesystem", "mailto", "tel":
-		return false
+	rawToken := MCPTokenPrefix + base64.RawURLEncoding.EncodeToString(rnd)
+	sealed, err := sealMCPToken(s.keys.SealKey(), rawToken)
+	if err != nil {
+		return nil, err
 	}
-	if len(scheme) < 2 || scheme[0] < 'a' || scheme[0] > 'z' {
-		return false
+	now := s.opt.Now()
+	row := &domain.MCPToken{
+		ID:             uuid.NewString(),
+		UserID:         userID,
+		TokenHash:      security.HashToken(rawToken),
+		EncryptedToken: sealed,
+		CreatedAt:      now,
+		ExpiresAt:      now.Add(MCPTokenTTL),
 	}
-	for i := 1; i < len(scheme); i++ {
-		c := scheme[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '+' && c != '-' && c != '.' {
-			return false
-		}
+	if err := s.repo.CreateMCPToken(ctx, row); err != nil {
+		return nil, err
 	}
-	return u.Host != "" || u.Path != ""
+	return &ActiveMCPToken{
+		ID:        row.ID,
+		Token:     rawToken,
+		CreatedAt: row.CreatedAt,
+		ExpiresAt: row.ExpiresAt,
+	}, nil
 }
 
-var trustedHTTPSMCPRedirects = map[string][]string{
-	// Google Antigravity (CLI, IDE, Remote Agents)
-	"antigravity.google":     {"/oauth-callback", "/oauth/callback"},
-	"antigravity.google.com": {"/oauth/callback", "/oauth-callback"},
-	"antigravity.com":        {"/oauth/callback", "/oauth-callback"},
-	// Anthropic Claude (claude.ai, Claude Desktop, Claude Code)
-	"claude.ai":  {"/api/mcp/auth_callback"},
-	"claude.com": {"/api/mcp/auth_callback"},
-	// OpenAI ChatGPT / Codex
-	"chatgpt.com":         {"/connector_platform_oauth_redirect"},
-	"platform.openai.com": {"/mcp/oauth/callback"},
-	// VS Code & GitHub Copilot
-	"vscode.dev":          {"/redirect"},
-	"insiders.vscode.dev": {"/redirect"},
-	// Cursor
-	"cursor.com":     {"/agents/mcp/oauth/callback"},
-	"www.cursor.com": {"/agents/mcp/oauth/callback"},
-	// Windsurf (Codeium) & Kilo Code
-	"windsurf.com":     {"/oauth/callback", "/mcp/oauth/callback"},
-	"www.windsurf.com": {"/oauth/callback", "/mcp/oauth/callback"},
-	"kilocode.ai":      {"/oauth/callback", "/api/mcp/callback"},
-	"app.kilocode.ai":  {"/oauth/callback", "/api/mcp/callback"},
-	// Global self-hosted / open agent platforms
-	"cloud.dify.ai": {"/oauth/callback", "/console/api/mcp/oauth/callback"},
-	"lobechat.com":  {"/oauth/callback", "/api/mcp/callback"},
+// RevokeMCPTokens revokes all active MCP Bearer tokens for the given user.
+func (s *Service) RevokeMCPTokens(ctx context.Context, userID string) error {
+	_, err := s.repo.RevokeUserMCPTokens(ctx, userID, s.opt.Now())
+	return err
 }
 
-var standardHarnessCallbackPaths = []string{
-	"/oauth/callback",
-	"/oauth-callback",
-	"/api/mcp/auth_callback",
-	"/api/mcp/callback",
-	"/mcp/oauth/callback",
-	"/auth/callback",
-	"/callback",
-}
-
-var chinaAndGlobalHarnessHosts = []string{
-	// ByteDance Trae & Coze
-	"trae.ai", "www.trae.ai", "trae.com.cn",
-	"coze.com", "www.coze.com", "coze.cn", "www.coze.cn",
-	// MiniMax
-	"minimaxi.com", "agent.minimaxi.com", "minimax.io", "agent.minimax.io",
-	// DeepSeek
-	"deepseek.com", "chat.deepseek.com", "platform.deepseek.com",
-	// Alibaba Qwen / Tongyi / ModelScope
-	"qwen.ai", "chat.qwen.ai", "tongyi.aliyun.com", "modelscope.cn",
-	// Moonshot Kimi
-	"kimi.moonshot.cn", "kimi.ai", "kimi.com",
-	// Zhipu GLM / Z.ai
-	"chatglm.cn", "bigmodel.cn", "z.ai",
-}
-
-func isAllowedTrustedHTTPSRedirect(u *url.URL) bool {
-	if u.User != nil || u.Port() != "" || strings.Contains(u.Path, "..") {
-		return false
+// AuthenticateMCPToken verifies a raw MCP Bearer token and updates its last-used timestamp.
+func (s *Service) AuthenticateMCPToken(ctx context.Context, rawToken string) (*domain.MCPToken, error) {
+	trimmed := strings.TrimSpace(rawToken)
+	if !strings.HasPrefix(trimmed, MCPTokenPrefix) {
+		return nil, domain.ErrInvalidCredentials
 	}
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-	if paths, ok := trustedHTTPSMCPRedirects[host]; ok {
-		if slices.Contains(paths, u.Path) {
-			return true
-		}
+	tok, err := s.repo.MCPTokenByHash(ctx, security.HashToken(trimmed))
+	if err != nil {
+		return nil, domain.ErrInvalidCredentials
 	}
-	if host == "chatgpt.com" && strings.HasPrefix(u.Path, "/connector/oauth/") {
-		suffix := strings.TrimPrefix(u.Path, "/connector/oauth/")
-		return suffix != "" && !strings.Contains(suffix, "/")
+	now := s.opt.Now()
+	if tok.RevokedAt != nil || !now.Before(tok.ExpiresAt) {
+		return nil, domain.ErrInvalidCredentials
 	}
-	if slices.Contains(chinaAndGlobalHarnessHosts, host) && slices.Contains(standardHarnessCallbackPaths, u.Path) {
-		return true
-	}
-	if extra := strings.TrimSpace(os.Getenv("MAWAM_MCP_ALLOWED_REDIRECT_HOSTS")); extra != "" && u.Path != "" && u.Path != "/" {
-		for _, item := range strings.Split(extra, ",") {
-			if strings.ToLower(strings.TrimSpace(item)) == host {
-				return true
-			}
-		}
-	}
-	return false
+	_ = s.repo.TouchMCPTokenLastUsed(ctx, tok.ID, now)
+	return tok, nil
 }

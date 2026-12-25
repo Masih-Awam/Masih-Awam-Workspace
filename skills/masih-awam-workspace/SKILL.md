@@ -1,7 +1,7 @@
 ---
 name: masih-awam-workspace
 description: Operates Masih Awam Workspace projects via its native MCP server (Streamable HTTP) with full parity to Studio drag-and-drop. Use when creating, inspecting, modeling, validating, generating code for, testing, or publishing Workspace projects.
-compatibility: Requires mawam MCP server (Streamable HTTP /mcp with OAuth 2.1 / OIDC).
+compatibility: Requires mawam MCP server (Streamable HTTP /mcp with Bearer token authentication).
 metadata:
   author: masih-awam
   version: "0.15.0"

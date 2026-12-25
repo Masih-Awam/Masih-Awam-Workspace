@@ -366,7 +366,7 @@ func TestWorkspaceAPI4xx5xxUseRFC9457(t *testing.T) {
 	}
 
 	checkProblem(http.MethodGet, "/api/v1/me", "", http.StatusUnauthorized)
-	checkProblem(http.MethodPost, "/api/v1/login", `{"email":"nobody@example.com","password":"wrong"}`, http.StatusUnauthorized)
+	checkProblem(http.MethodGet, "/api/v1/auth/me", "", http.StatusUnauthorized)
 	checkProblem(http.MethodGet, "/api/v1/projects/bad!id", "", http.StatusUnauthorized)
 	checkProblem(http.MethodPost, "/api/v1/crypto", `{bad`, http.StatusUnauthorized)
 }

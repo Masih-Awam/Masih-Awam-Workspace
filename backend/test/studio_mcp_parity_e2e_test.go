@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,7 +90,8 @@ func startParityEnvWithSandbox(t *testing.T, sandbox httpapi.Sandbox) *parityEnv
 	}
 	baseURL := "http://" + ln.Addr().String()
 
-	app := httpapi.New(oidc.NewService(repo, keys, oidc.DefaultOptions(baseURL)), httpapi.Options{
+	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(baseURL))
+	app := httpapi.New(svc, httpapi.Options{
 		Sandbox:      sandbox,
 		Projects:     fileProjects,
 		Events:       bus,
@@ -109,13 +111,16 @@ func startParityEnvWithSandbox(t *testing.T, sandbox httpapi.Sandbox) *parityEnv
 	}
 	httpClient := &http.Client{Jar: jar, Timeout: 10 * time.Second}
 
-	code, _, body := doJSON(t, httpClient, http.MethodPost, baseURL+"/api/v1/login", baseURL, map[string]any{
-		"email":    config.DefaultAdminEmail,
-		"password": adminPass,
-	})
-	if code != 204 && code != 200 {
-		t.Fatalf("login failed: %d %s", code, body)
+	u, err := svc.Authenticate(ctx, config.DefaultAdminEmail, adminPass)
+	if err != nil {
+		t.Fatalf("authenticate: %v", err)
 	}
+	sessRaw, _, err := svc.CreateSession(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	baseParsed, _ := url.Parse(baseURL)
+	jar.SetCookies(baseParsed, []*http.Cookie{{Name: "mawam_session", Value: sessRaw, Path: "/"}})
 
 	// Connect Streamable HTTP MCP client using the authenticated session cookie.
 	httpMCPClient := mcp.NewClient(&mcp.Implementation{Name: "studio-parity-http", Version: "1.0.0"}, nil)

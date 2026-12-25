@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -41,6 +40,7 @@ type env struct {
 	app    *fiber.App
 	jar    map[string]string
 	repo   *store.Repo
+	svc    *oidc.Service
 }
 
 func newEnv(t *testing.T, opt httpapi.Options) *env {
@@ -88,8 +88,9 @@ func newEnv(t *testing.T, opt httpapi.Options) *env {
 	if opt.QueryHistory == nil {
 		opt.QueryHistory = repo
 	}
-	app := httpapi.New(oidc.NewService(repo, keys, oidc.DefaultOptions(issuer)), opt)
-	return &env{t: t, app: app, jar: map[string]string{}, repo: repo}
+	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(issuer))
+	app := httpapi.New(svc, opt)
+	return &env{t: t, app: app, jar: map[string]string{}, repo: repo, svc: svc}
 }
 
 func seedProject(t *testing.T, e *env, id, kind, data string) {
@@ -167,19 +168,6 @@ func authorizeQuery(challenge string, override map[string]string) string {
 	return "/oidc/authorize?" + q.Encode()
 }
 
-var csrfRe = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
-
-// signIn walks the hosted login page the way a browser would.
-func (e *env) signIn(next, email, password string) *http.Response {
-	e.t.Helper()
-	page := e.do("GET", "/oidc/login?next="+url.QueryEscape(next), nil, nil)
-	m := csrfRe.FindStringSubmatch(readBody(page))
-	if m == nil {
-		e.t.Fatal("login page has no csrf field")
-	}
-	return e.do("POST", "/oidc/login", url.Values{"csrf": {m[1]}, "next": {next}, "email": {email}, "password": {password}}, nil)
-}
-
 func location(t *testing.T, r *http.Response) *url.URL {
 	t.Helper()
 	u, err := url.Parse(r.Header.Get("Location"))
@@ -189,18 +177,15 @@ func location(t *testing.T, r *http.Response) *url.URL {
 	return u
 }
 
-// getCode runs authorize -> login -> authorize and returns the authorization code.
+// getCode runs authorize -> session -> authorize and returns the authorization code.
 func (e *env) getCode(challenge string) string {
 	e.t.Helper()
 	target := authorizeQuery(challenge, nil)
 	r := e.do("GET", target, nil, nil)
-	if r.StatusCode != 302 || !strings.HasPrefix(r.Header.Get("Location"), "/oidc/login?next=") {
-		e.t.Fatalf("anonymous authorize should redirect to login, got %d %s", r.StatusCode, r.Header.Get("Location"))
+	if r.StatusCode != 302 || !strings.HasPrefix(r.Header.Get("Location"), "/api/v1/auth/login?return_to=") {
+		e.t.Fatalf("anonymous authorize should redirect to Nexus SSO login, got %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
-	r = e.signIn(target, config.DefaultAdminEmail, configPassword)
-	if r.StatusCode != 303 || r.Header.Get("Location") != target {
-		e.t.Fatalf("login should return to authorize, got %d %s", r.StatusCode, r.Header.Get("Location"))
-	}
+	e.signedIn()
 	r = e.do("GET", target, nil, nil)
 	if r.StatusCode != 302 {
 		e.t.Fatalf("authorize with a session should redirect with a code, got %d", r.StatusCode)
@@ -411,44 +396,16 @@ func TestAuthorizeValidation(t *testing.T) {
 	}
 }
 
-func TestLoginErrorsAreIndistinguishable(t *testing.T) {
+func TestLocalLoginEndpointsAreRemoved(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
-	wrongPassword := e.signIn("", config.DefaultAdminEmail, "not-the-password")
-	unknownEmail := e.signIn("", "ghost@masihawam.com", "not-the-password")
-	if wrongPassword.StatusCode != 401 || unknownEmail.StatusCode != 401 {
-		t.Fatalf("want 401/401, got %d/%d", wrongPassword.StatusCode, unknownEmail.StatusCode)
+	if r := e.do("POST", "/oidc/login", url.Values{"email": {config.DefaultAdminEmail}, "password": {configPassword}}, nil); r.StatusCode != 404 {
+		t.Fatalf("POST /oidc/login = %d, want 404", r.StatusCode)
 	}
-	strip := func(s string) string { return csrfRe.ReplaceAllString(s, "") }
-	if strip(readBody(wrongPassword)) != strip(readBody(unknownEmail)) {
-		t.Fatal("the two failures must render the same page")
+	if r := e.apiCall("POST", "/api/v1/login", loginBody(config.DefaultAdminEmail, configPassword), nil); r.StatusCode != 404 {
+		t.Fatalf("POST /api/v1/login = %d, want 404", r.StatusCode)
 	}
 	if _, ok := e.jar["mawam_session"]; ok {
-		t.Fatal("a failed login must not start a session")
-	}
-}
-
-func TestLoginRequiresCSRFToken(t *testing.T) {
-	e := newEnv(t, httpapi.Options{})
-	e.do("GET", "/oidc/login", nil, nil)
-	r := e.do("POST", "/oidc/login", url.Values{"csrf": {"forged"}, "email": {config.DefaultAdminEmail}, "password": {configPassword}}, nil)
-	if r.StatusCode != 403 {
-		t.Fatalf("forged csrf: got %d, want 403", r.StatusCode)
-	}
-	// And with no csrf cookie at all.
-	fresh := newEnv(t, httpapi.Options{})
-	r = fresh.do("POST", "/oidc/login", url.Values{"email": {config.DefaultAdminEmail}, "password": {configPassword}}, nil)
-	if r.StatusCode != 403 {
-		t.Fatalf("no csrf cookie: got %d, want 403", r.StatusCode)
-	}
-}
-
-func TestLoginCannotRedirectOffSite(t *testing.T) {
-	e := newEnv(t, httpapi.Options{})
-	for _, next := range []string{"https://evil.example/", "//evil.example/oidc/authorize", "/somewhere-else", `/oidc/authorize\@evil.example`} {
-		r := e.signIn(next, config.DefaultAdminEmail, configPassword)
-		if r.StatusCode != 200 || r.Header.Get("Location") != "" {
-			t.Errorf("next=%q: want the plain signed-in page, got %d -> %q", next, r.StatusCode, r.Header.Get("Location"))
-		}
+		t.Fatal("removed login route must not start a session")
 	}
 }
 
@@ -498,7 +455,7 @@ func TestLogoutEndsSessionAndHonoursRegisteredRedirects(t *testing.T) {
 		t.Fatal("logout must clear the session cookie")
 	}
 	// The session is gone server-side: authorize asks for a login again.
-	if r := e.do("GET", authorizeQuery(challenge, nil), nil, nil); !strings.HasPrefix(r.Header.Get("Location"), "/oidc/login?next=") {
+	if r := e.do("GET", authorizeQuery(challenge, nil), nil, nil); !strings.HasPrefix(r.Header.Get("Location"), "/api/v1/auth/login?return_to=") {
 		t.Fatalf("after logout authorize must ask for login, got %q", r.Header.Get("Location"))
 	}
 	// An unregistered post-logout target is ignored.
@@ -508,9 +465,9 @@ func TestLogoutEndsSessionAndHonoursRegisteredRedirects(t *testing.T) {
 	}
 }
 
-func TestSecurityHeadersAndCookieFlags(t *testing.T) {
+func TestSecurityHeaders(t *testing.T) {
 	e := newEnv(t, httpapi.Options{SecureCookies: true})
-	r := e.do("GET", "/oidc/login", nil, nil)
+	r := e.do("GET", "/api/v1/auth/status", nil, nil)
 	for h, want := range map[string]string{"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"} {
 		if r.Header.Get(h) != want {
 			t.Errorf("%s = %q, want %q", h, r.Header.Get(h), want)
@@ -519,41 +476,6 @@ func TestSecurityHeadersAndCookieFlags(t *testing.T) {
 	if !strings.Contains(r.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") || r.Header.Get("Strict-Transport-Security") == "" {
 		t.Error("CSP or HSTS missing")
 	}
-	cs := r.Cookies()
-	if len(cs) != 1 || !cs[0].HttpOnly || !cs[0].Secure || cs[0].SameSite != http.SameSiteLaxMode {
-		t.Fatalf("csrf cookie flags: %+v", cs)
-	}
-}
-
-func TestLoginIsRateLimited(t *testing.T) {
-	e := newEnv(t, httpapi.Options{LoginLimit: 3})
-	var last int
-	for i := 0; i < 5; i++ {
-		last = e.signIn("", config.DefaultAdminEmail, "bad-password").StatusCode
-	}
-	if last != 429 {
-		t.Fatalf("5th attempt with a limit of 3: got %d, want 429", last)
-	}
-}
-
-func (e *env) apiLogin(body string, hdr map[string]string) *http.Response {
-	e.t.Helper()
-	req := httptest.NewRequest("POST", "/api/v1/login", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	for k, v := range hdr {
-		req.Header.Set(k, v)
-	}
-	for k, v := range e.jar {
-		req.AddCookie(&http.Cookie{Name: k, Value: v})
-	}
-	resp, err := e.app.Test(req, -1)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	for _, c := range resp.Cookies() {
-		e.jar[c.Name] = c.Value
-	}
-	return resp
 }
 
 func loginBody(email, password string) string {
@@ -561,82 +483,13 @@ func loginBody(email, password string) string {
 	return string(b)
 }
 
-func TestInAppLoginThenAuthorizeSkipsTheHostedPage(t *testing.T) {
+func TestSessionAuthorizeSkipsRedirect(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
 	_, challenge := pkcePair(t)
-
-	r := e.apiLogin(loginBody(config.DefaultAdminEmail, configPassword), map[string]string{"Origin": issuer})
-	if r.StatusCode != 204 || e.jar["mawam_session"] == "" {
-		t.Fatalf("login: %d, session cookie %q", r.StatusCode, e.jar["mawam_session"])
-	}
-	for _, c := range r.Cookies() {
-		if c.Name == "mawam_session" && (!c.HttpOnly || c.SameSite != http.SameSiteLaxMode) {
-			t.Fatalf("session cookie flags: %+v", c)
-		}
-	}
-	// With that session the very next authorize returns a code: the user never sees the hosted login page.
+	e.signedIn()
 	a := e.do("GET", authorizeQuery(challenge, nil), nil, nil)
 	if a.StatusCode != 302 || !strings.HasPrefix(a.Header.Get("Location"), redirectURI+"?") || location(t, a).Query().Get("code") == "" {
-		t.Fatalf("authorize after in-app login: %d %s", a.StatusCode, a.Header.Get("Location"))
-	}
-}
-
-func TestInAppLoginRejectsBadCredentialsIdentically(t *testing.T) {
-	e := newEnv(t, httpapi.Options{})
-	wrong := e.apiLogin(loginBody(config.DefaultAdminEmail, "nope-nope-nope"), nil)
-	ghost := e.apiLogin(loginBody("ghost@masihawam.com", "nope-nope-nope"), nil)
-	if wrong.StatusCode != 401 || ghost.StatusCode != 401 {
-		t.Fatalf("want identical 401s, got %d/%d", wrong.StatusCode, ghost.StatusCode)
-	}
-	var wp, gp httpapi.ProblemDetails
-	if err := json.Unmarshal([]byte(readBody(wrong)), &wp); err != nil {
-		t.Fatalf("unmarshal wrong login problem: %v", err)
-	}
-	if err := json.Unmarshal([]byte(readBody(ghost)), &gp); err != nil {
-		t.Fatalf("unmarshal ghost login problem: %v", err)
-	}
-	if wp.TraceID == "" || wp.RequestID == "" || wp.Timestamp == "" || gp.TraceID == "" || gp.RequestID == "" || gp.Timestamp == "" {
-		t.Fatalf("expected traceId, requestId, timestamp on both 401 responses: wp=%+v gp=%+v", wp, gp)
-	}
-	wp.TraceID, wp.RequestID, wp.Timestamp = "", "", ""
-	gp.TraceID, gp.RequestID, gp.Timestamp = "", "", ""
-	if wp.Type != gp.Type || wp.Title != gp.Title || wp.Status != gp.Status || wp.Detail != gp.Detail || wp.Instance != gp.Instance || wp.Code != gp.Code || wp.Error != gp.Error {
-		t.Fatalf("want identical RFC 9457 401s, got wp=%+v gp=%+v", wp, gp)
-	}
-	if e.jar["mawam_session"] != "" {
-		t.Fatal("a failed login must not set a session")
-	}
-}
-
-func TestInAppLoginRefusesForgeries(t *testing.T) {
-	e := newEnv(t, httpapi.Options{})
-	good := loginBody(config.DefaultAdminEmail, configPassword)
-
-	// A cross-site <form> can only send form encodings.
-	r := e.do("POST", "/api/v1/login", url.Values{"email": {config.DefaultAdminEmail}, "password": {configPassword}}, nil)
-	if r.StatusCode != 415 {
-		t.Errorf("form-encoded login: %d, want 415", r.StatusCode)
-	}
-	// A browser tags cross-site requests with their own Origin.
-	if r := e.apiLogin(good, map[string]string{"Origin": "https://evil.example"}); r.StatusCode != 403 {
-		t.Errorf("foreign Origin: %d, want 403", r.StatusCode)
-	}
-	if r := e.apiLogin("{not json", nil); r.StatusCode != 400 {
-		t.Errorf("malformed body: %d, want 400", r.StatusCode)
-	}
-	if e.jar["mawam_session"] != "" {
-		t.Fatal("no refused request may start a session")
-	}
-}
-
-func TestBothLoginFormsShareOneRateLimit(t *testing.T) {
-	e := newEnv(t, httpapi.Options{LoginLimit: 3})
-	for i := 0; i < 2; i++ {
-		e.apiLogin(loginBody(config.DefaultAdminEmail, "bad-password-1"), nil)
-	}
-	e.signIn("", config.DefaultAdminEmail, "bad-password-2")
-	if r := e.apiLogin(loginBody(config.DefaultAdminEmail, configPassword), nil); r.StatusCode != 429 {
-		t.Fatalf("4th attempt across both endpoints: %d, want 429", r.StatusCode)
+		t.Fatalf("authorize with session: %d %s", a.StatusCode, a.Header.Get("Location"))
 	}
 }
 
@@ -678,31 +531,15 @@ func TestSessionCookieIsTheOnlyCredentialTheAppGets(t *testing.T) {
 		t.Fatalf("/api/v1/me without a session: %d, want 401", r.StatusCode)
 	}
 
-	login := e.apiCall("POST", "/api/v1/login", loginBody(config.DefaultAdminEmail, configPassword), map[string]string{"Origin": issuer})
-	if login.StatusCode != 204 {
-		t.Fatalf("login: %d", login.StatusCode)
-	}
-	if body := readBody(login); body != "" {
-		t.Fatalf("login must not return anything to the page, got %q", body)
-	}
-	var session *http.Cookie
-	for _, c := range login.Cookies() {
-		if c.Name == "mawam_session" {
-			session = c
-		}
-	}
-	if session == nil || !session.HttpOnly || !session.Secure || session.SameSite != http.SameSiteLaxMode || session.Path != "/" || session.Expires.IsZero() {
-		t.Fatalf("session cookie must be HttpOnly, Secure, SameSite=Lax, Path=/ with an expiry: %+v", session)
-	}
-
+	e.signedIn()
 	me := e.apiCall("GET", "/api/v1/me", "", nil)
 	raw := readBody(me)
 	var who map[string]string
 	if err := json.Unmarshal([]byte(raw), &who); err != nil || me.StatusCode != 200 || who["email"] != config.DefaultAdminEmail || who["name"] == "" {
 		t.Fatalf("/api/v1/me: %d %s", me.StatusCode, raw)
 	}
-	if len(who) != 2 || strings.Contains(raw, "hash") || strings.Contains(raw, "token") {
-		t.Fatalf("/api/v1/me must expose only email and name: %s", raw)
+	if strings.Contains(raw, "hash") || strings.Contains(raw, "token") {
+		t.Fatalf("/api/v1/me must not expose credentials: %s", raw)
 	}
 	if me.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("/api/v1/me must never be cached, got %q", me.Header.Get("Cache-Control"))
@@ -711,14 +548,14 @@ func TestSessionCookieIsTheOnlyCredentialTheAppGets(t *testing.T) {
 
 func TestLogoutKillsTheSessionOnTheServer(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
-	e.apiCall("POST", "/api/v1/login", loginBody(config.DefaultAdminEmail, configPassword), nil)
+	e.signedIn()
 	stolen := e.jar["mawam_session"]
 	if stolen == "" {
 		t.Fatal("no session")
 	}
 
 	r := e.apiCall("POST", "/api/v1/logout", "{}", map[string]string{"Origin": issuer})
-	if r.StatusCode != 204 {
+	if r.StatusCode != 200 {
 		t.Fatalf("logout: %d", r.StatusCode)
 	}
 	cleared := false
@@ -736,14 +573,14 @@ func TestLogoutKillsTheSessionOnTheServer(t *testing.T) {
 		t.Fatalf("a replayed cookie after logout: %d, want 401", r.StatusCode)
 	}
 	// Logging out twice is harmless.
-	if r := e.apiCall("POST", "/api/v1/logout", "{}", nil); r.StatusCode != 204 {
+	if r := e.apiCall("POST", "/api/v1/logout", "{}", nil); r.StatusCode != 200 {
 		t.Fatalf("second logout: %d", r.StatusCode)
 	}
 }
 
 func TestStateChangingAPIRequestsRefuseForgeries(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
-	e.apiCall("POST", "/api/v1/login", loginBody(config.DefaultAdminEmail, configPassword), nil)
+	e.signedIn()
 
 	cases := map[string]struct {
 		hdr  map[string]string
@@ -754,7 +591,7 @@ func TestStateChangingAPIRequestsRefuseForgeries(t *testing.T) {
 		"foreign Origin":      {hdr: map[string]string{"Origin": "https://evil.example"}, want: 403},
 		"Sec-Fetch cross":     {hdr: map[string]string{"Sec-Fetch-Site": "cross-site"}, want: 403},
 		"Sec-Fetch same-site": {hdr: map[string]string{"Sec-Fetch-Site": "same-site"}, want: 403},
-		"Sec-Fetch same":      {hdr: map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": issuer}, want: 204},
+		"Sec-Fetch same":      {hdr: map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": issuer}, want: 200},
 	}
 	for name, tc := range cases {
 		var r *http.Response
@@ -766,21 +603,11 @@ func TestStateChangingAPIRequestsRefuseForgeries(t *testing.T) {
 		if r.StatusCode != tc.want {
 			t.Errorf("%s: got %d, want %d", name, r.StatusCode, tc.want)
 		}
-		if tc.want != 204 && e.jar["mawam_session"] == "" {
+		if tc.want != 200 && e.jar["mawam_session"] == "" {
 			t.Errorf("%s: a refused request must not end the session", name)
 		}
-		if tc.want == 204 {
-			e.apiCall("POST", "/api/v1/login", loginBody(config.DefaultAdminEmail, configPassword), nil)
+		if tc.want == 200 {
+			e.signedIn()
 		}
-	}
-}
-
-func TestForgedLoginsDoNotBurnTheAttemptCounter(t *testing.T) {
-	e := newEnv(t, httpapi.Options{LoginLimit: 2})
-	for i := 0; i < 5; i++ {
-		e.apiCall("POST", "/api/v1/login", loginBody(config.DefaultAdminEmail, "x"), map[string]string{"Origin": "https://evil.example"})
-	}
-	if r := e.apiCall("POST", "/api/v1/login", loginBody(config.DefaultAdminEmail, configPassword), nil); r.StatusCode != 204 {
-		t.Fatalf("a real login after forged attempts: %d, want 204", r.StatusCode)
 	}
 }

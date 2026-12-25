@@ -101,6 +101,7 @@ func Migrate(db *gorm.DB) error {
 		&domain.Session{},
 		&domain.RefreshToken{},
 		&domain.SigningKey{},
+		&domain.MCPToken{},
 		&domain.Project{},
 		&domain.MigrationJournal{},
 		&domain.QueryHistory{},
