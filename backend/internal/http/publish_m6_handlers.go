@@ -43,7 +43,14 @@ func (s *server) verifyIDESource(c *fiber.Ctx) error {
 	if len(c.Body()) > 0 {
 		_ = json.Unmarshal(c.Body(), &body)
 	}
-	receipt, err := s.verifySvc.Verify(c.UserContext(), p.ID, user.ID, body.ExpectedRevision, body.ExpectedDigest)
+	receipt, err := s.verifySvc.Verify(c.UserContext(), execbroker.VerifyRequest{
+		ProjectID:        p.ID,
+		ActorID:          user.ID,
+		CredentialID:     "session:" + user.ID,
+		IsOwner:          true,
+		ExpectedRevision: body.ExpectedRevision,
+		ExpectedDigest:   body.ExpectedDigest,
+	})
 	if err != nil {
 		return verifyPublishError(c, err)
 	}

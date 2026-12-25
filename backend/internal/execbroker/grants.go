@@ -57,6 +57,7 @@ var lowRiskDevSessionTasks = map[string]bool{
 	"lsp":          true,
 	"preview":      true,
 	"media_render": true,
+	"verify":       true,
 }
 
 // ExecutionGrant represents a server-enforced, time- and scope-bound execution permission.

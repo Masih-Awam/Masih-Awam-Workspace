@@ -11,6 +11,7 @@ import (
 
 type sourceVerifyInput struct {
 	ProjectID        string `json:"projectId" jsonschema:"The unique project identifier"`
+	GrantID          string `json:"grantId,omitempty" jsonschema:"Optional explicit scoped grant ID (if omitted, requires an active reusable dev_session)"`
 	ExpectedRevision int64  `json:"expectedRevision,omitempty" jsonschema:"Optional expected source revision"`
 	ExpectedDigest   string `json:"expectedDigest,omitempty" jsonschema:"Optional expected source tree digest"`
 }
@@ -36,8 +37,16 @@ func registerSourceVerifyTools(s *mcp.Server, deps Dependencies) {
 		if deps.VerifyService == nil {
 			return nil, execbroker.SourceVerificationReceipt{}, errors.New("verification service is not configured")
 		}
-		actorID, _, _ := scopeIdentity(ctx)
-		receipt, err := deps.VerifyService.Verify(ctx, p.ID, actorID, in.ExpectedRevision, in.ExpectedDigest)
+		actorID, credID, isOwner := scopeIdentity(ctx)
+		receipt, err := deps.VerifyService.Verify(ctx, execbroker.VerifyRequest{
+			ProjectID:        p.ID,
+			ActorID:          actorID,
+			CredentialID:     credID,
+			GrantID:          in.GrantID,
+			IsOwner:          isOwner,
+			ExpectedRevision: in.ExpectedRevision,
+			ExpectedDigest:   in.ExpectedDigest,
+		})
 		if err != nil {
 			return nil, execbroker.SourceVerificationReceipt{}, err
 		}

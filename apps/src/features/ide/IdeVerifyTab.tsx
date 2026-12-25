@@ -55,7 +55,7 @@ export function IdeVerifyTab({ projectId, revision }: { projectId: string; revis
     setStatusMsg(`Published r${res.data.revision} (${res.data.generationId})`);
   };
 
-  const latestPass = receipts.find((r) => r.publishReady && r.status === "passed" && r.revision === revision);
+  const latestPass = receipts.find((r) => !r.stale && r.publishReady && r.status === "passed" && r.revision === revision);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3 text-xs">
@@ -89,10 +89,11 @@ export function IdeVerifyTab({ projectId, revision }: { projectId: string; revis
         <div className="space-y-1">
           {receipts.slice(0, 8).map((r) => {
             const issueDetail = r.checks.find((c) => c.status === "blocked" || c.status === "failed")?.detail;
+            const displayStatus = r.stale ? "stale" : r.status;
             return (
               <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border px-2 py-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant={r.status === "passed" ? "secondary" : "outline"}>{r.status}</Badge>
+                  <Badge variant={displayStatus === "passed" ? "secondary" : "outline"}>{displayStatus}</Badge>
                   <span className="font-mono text-[11px]">r{r.revision}</span>
                   <span className="font-mono text-[11px] text-muted-foreground">{r.provenance}</span>
                   {typeof r.coveragePercent === "number" && (
@@ -100,7 +101,7 @@ export function IdeVerifyTab({ projectId, revision }: { projectId: string; revis
                   )}
                   {issueDetail && <span className="text-[11px] text-destructive">{issueDetail}</span>}
                 </div>
-                {r.publishReady && r.status === "passed" && r.revision === revision && (
+                {!r.stale && r.publishReady && r.status === "passed" && r.revision === revision && (
                   <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void handlePublish(r.id)}>
                     Promote
                   </Button>

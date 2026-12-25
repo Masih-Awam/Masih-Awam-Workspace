@@ -481,6 +481,7 @@ export interface IdeVerifyCheckResult {
 
 export interface IdeVerificationReceipt {
   schemaVersion: number;
+  policyVersion?: string;
   id: string;
   projectId: string;
   revision: number;
@@ -490,11 +491,14 @@ export interface IdeVerificationReceipt {
   profile: string;
   provenance: string;
   status: "passed" | "failed" | "blocked" | "stale";
+  stale?: boolean;
   publishReady: boolean;
   coveragePercent?: number;
   coverageApplicable: boolean;
   coverageThreshold: number;
+  requiredCheckIds?: string[];
   checks: IdeVerifyCheckResult[];
+  receiptDigest?: string;
   issuedBy: string;
   issuedAt: string;
 }

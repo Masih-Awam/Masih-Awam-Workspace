@@ -4,19 +4,61 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	_ "github.com/glebarez/go-sqlite"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 )
+
+func startRealSQLiteSandbox(t *testing.T, projectsDir string) *sandbox.Client {
+	t.Helper()
+	bundleDir := t.TempDir()
+	sqliteDir := filepath.Join(bundleDir, "sqlite")
+	if err := os.MkdirAll(sqliteDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	buildCmd := exec.Command("go", "build", "-o", filepath.Join(sqliteDir, "connector"), "../../cmd/connector-sqlite")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("build connector-sqlite: %v\n%s", err, string(out))
+	}
+	stateDir := t.TempDir()
+	bundled, err := sandboxd.Scan(context.Background(), bundleDir)
+	if err != nil {
+		t.Fatalf("sandboxd.Scan: %v", err)
+	}
+	cStore, err := sandboxd.NewStore(stateDir, bundled)
+	if err != nil {
+		t.Fatalf("sandboxd.NewStore: %v", err)
+	}
+	if _, err := cStore.Install("sqlite"); err != nil {
+		t.Fatalf("install sqlite connector: %v", err)
+	}
+	conns, err := sandboxd.NewConnections(stateDir)
+	if err != nil {
+		t.Fatalf("sandboxd.NewConnections: %v", err)
+	}
+	const sbxToken = "test-real-sandbox-token-32bytes-minimum-len"
+	t.Setenv("PROJECT_DB_DIR", projectsDir)
+	d := sandboxd.New(sandboxd.Config{Token: sbxToken}, cStore, conns)
+	srv := httptest.NewServer(d.Handler())
+	t.Cleanup(srv.Close)
+	return sandbox.New(srv.URL, "", sbxToken)
+}
 
 func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 	if pinsJSON, err := execbroker.BuildHostTrustedPinsJSON("go", "node"); err == nil {
@@ -28,35 +70,7 @@ func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Mock sandboxed connector enforcing AGENTS.md §§5-6 project isolation & read-only check
-	var seenProjects []string
-	mockSbx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/projects/hc-sql/data" && r.Method == http.MethodPost {
-			var req projectdb.DataRequest
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			seenProjects = append(seenProjects, "hc-sql")
-			if !req.ReadOnly {
-				w.WriteHeader(http.StatusBadRequest)
-				_, _ = w.Write([]byte(`{"ok":false,"message":"readOnly=true required"}`))
-				return
-			}
-			if strings.Contains(strings.ToUpper(req.SQL), "INSERT") {
-				_ = json.NewEncoder(w).Encode(projectdb.DataResult{OK: false, Message: "AGENTS.md §6: read-only connector rejected mutation"})
-				return
-			}
-			val := "sandbox-row-a"
-			_ = json.NewEncoder(w).Encode(projectdb.DataResult{
-				OK:      true,
-				Columns: []projectdb.ColumnInfo{{Name: "body"}},
-				Rows:    [][]*string{{&val}},
-			})
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer mockSbx.Close()
-
-	sbxClient := sandbox.New(mockSbx.URL, "", "test-sandbox-token-32bytes-minimum-len")
+	sbxClient := startRealSQLiteSandbox(t, dir)
 	e := newEnv(t, httpapi.Options{Projects: projStore, ProjectsDir: dir, Sandbox: sbxClient})
 	e.signedIn()
 	sameOrigin := map[string]string{"Origin": issuer}
@@ -64,6 +78,7 @@ func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 	for _, p := range []struct{ id, kind, mode, stack string }{
 		{"lc-m6", "frontend", "lowcode", "react"},
 		{"hc-sql", "general", "highcode", "sql"},
+		{"hc-sql-b", "general", "highcode", "sql"},
 		{"hc-m6", "general", "highcode", "fullstack_offline"},
 		{"hc-m6-cli", "general", "highcode", "cli"},
 	} {
@@ -83,22 +98,38 @@ func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 		}
 	}
 
-	// 2. Sandboxed SQL inspection routes through s.opt.Sandbox.Data with ReadOnly=true
+	// 2. Real connector-sqlite sandboxed SQL inspection & two-project isolation
+	ctx := context.Background()
+	for _, pair := range []struct{ id, val string }{{"hc-sql", "real-connector-proj-a"}, {"hc-sql-b", "real-connector-proj-b"}} {
+		dbPath := filepath.Join(dir, pair.id, "app.db")
+		dbConn, dErr := sql.Open("sqlite", dbPath)
+		if dErr != nil {
+			t.Fatal(dErr)
+		}
+		if _, eErr := dbConn.Exec("PRAGMA journal_mode=WAL; CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes (id, body) VALUES (1, ?)", pair.val); eErr != nil {
+			t.Fatal(eErr)
+		}
+		_ = dbConn.Close()
+		if _, err := sbxClient.SaveConnection(ctx, pair.id, projectdb.SaveConnection{
+			Request: projectdb.Request{Engine: "sqlite", Database: pair.id + "/app.db"},
+			Schema:  "main",
+		}); err != nil {
+			t.Fatalf("SaveConnection %s: %v", pair.id, err)
+		}
+	}
 	qRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-sql/ide/sql/query", `{"sql":"SELECT body FROM notes"}`, sameOrigin)
-	if qRes.StatusCode != http.StatusOK || !strings.Contains(readBody(qRes), "sandbox-row-a") {
-		t.Fatalf("expected sandboxed SQL response, got %d body=%s", qRes.StatusCode, readBody(qRes))
+	qBody := readBody(qRes)
+	if qRes.StatusCode != http.StatusOK || !strings.Contains(qBody, "real-connector-proj-a") || strings.Contains(qBody, "real-connector-proj-b") {
+		t.Fatalf("expected real sandboxed SQL isolation, got %d body=%s", qRes.StatusCode, qBody)
 	}
-	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-sql/ide/sql/query", `{"sql":"INSERT INTO notes VALUES (1,'x')"}`, sameOrigin); r.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected 400 on rejected SQL mutation, got %d", r.StatusCode)
-	}
-	if len(seenProjects) != 2 {
-		t.Fatalf("expected 2 sandbox connector calls, got %d", len(seenProjects))
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-sql/ide/sql/query", `{"sql":"INSERT INTO notes VALUES (2,'x')"}`, sameOrigin); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on SQL write via real connector, got %d", r.StatusCode)
 	}
 
-	// 3. Trusted Verify + Publish + Export ZIP
+	// 3. Trusted Verify + Publish + MCP Scoped Grant Admission
 	caps := execbroker.DiscoverCapabilities()
 	if caps.StrictReady && caps.Toolchains["node"].Status == execbroker.StatusSupported {
-		// fullstack_offline starter has ~48.5% coverage -> must fail 90% gate & refuse publish
+		// fullstack_offline starter (<90% coverage) -> fails 90% gate & refuses publish
 		vLow := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6/ide/verify", `{"expectedRevision":1}`, sameOrigin)
 		if vLow.StatusCode != http.StatusOK {
 			t.Fatalf("verify fullstack_offline failed: %d body=%s", vLow.StatusCode, readBody(vLow))
@@ -113,26 +144,34 @@ func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 			t.Fatalf("expected 422 verification_untrusted on <90%% receipt, got %d", r.StatusCode)
 		}
 
-		// cli starter has 100% coverage -> passes TRUSTED_VERIFIED and publishes atomically
+		// MCP source_verify without scoped grant MUST be denied
+		owner, _ := e.svc.Authenticate(ctx, configEmail, configPassword)
+		tokA, _ := e.svc.CreateScopedMCPToken(ctx, owner.ID, []string{"hc-m6-cli"})
+		mcpPayload, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "source_verify", "arguments": map[string]any{"projectId": "hc-m6-cli"}},
+		})
+		mcpRes := e.apiCall(http.MethodPost, "/mcp", string(mcpPayload), map[string]string{
+			"Accept": "application/json, text/event-stream", "Authorization": "Bearer " + tokA.Token,
+		})
+		if mcpBody := readBody(mcpRes); !strings.Contains(mcpBody, "requires explicit owner-approved scoped grant") && !strings.Contains(mcpBody, "isError") {
+			t.Fatalf("expected MCP source_verify to fail without scoped grant, got %s", mcpBody)
+		}
+
+		// Owner verifies & publishes cli starter (>90% coverage)
 		vRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6-cli/ide/verify", `{"expectedRevision":1}`, sameOrigin)
-		vBody := readBody(vRes)
 		if vRes.StatusCode != http.StatusOK {
-			t.Fatalf("verify failed: %d body=%s", vRes.StatusCode, vBody)
+			t.Fatalf("verify failed: %d body=%s", vRes.StatusCode, readBody(vRes))
 		}
 		var receipt execbroker.SourceVerificationReceipt
-		_ = json.Unmarshal([]byte(vBody), &receipt)
+		_ = json.Unmarshal([]byte(readBody(vRes)), &receipt)
 		if receipt.Status != "passed" || !receipt.PublishReady || receipt.Provenance != execbroker.ProvenanceTrustedVerified {
 			t.Fatalf("expected passed TRUSTED_VERIFIED receipt, got %+v", receipt)
 		}
-
-		// Publish succeeds with valid receipt
 		pubBody, _ := json.Marshal(map[string]string{"receiptId": receipt.ID})
-		pRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6-cli/ide/publish", string(pubBody), sameOrigin)
-		if pRes.StatusCode != http.StatusOK {
+		if pRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6-cli/ide/publish", string(pubBody), sameOrigin); pRes.StatusCode != http.StatusOK {
 			t.Fatalf("publish failed: %d body=%s", pRes.StatusCode, readBody(pRes))
 		}
-
-		// AGENT_REPORTED or bogus receipt cannot be promoted
 		if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6-cli/ide/publish", `{"receiptId":"agent-reported-fake"}`, sameOrigin); r.StatusCode != http.StatusUnprocessableEntity && r.StatusCode != http.StatusNotFound {
 			t.Fatalf("expected 422/404 on unknown/untrusted receipt, got %d", r.StatusCode)
 		}
@@ -151,7 +190,6 @@ func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 	}
 
 	// 5. Cross-user authorization enforced
-	ctx := context.Background()
 	userB := &domain.User{ID: "other-user", Email: "other@example.com", Name: "Other", PasswordHash: "hash"}
 	if err := e.repo.CreateUser(ctx, userB); err != nil {
 		t.Fatal(err)

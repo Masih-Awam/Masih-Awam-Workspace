@@ -414,8 +414,8 @@ try {
     throw new Error(`Expected r2 preview proxy to render 'Fixed Preview Action', got: ${verifyHtml.slice(0, 300)}`);
   }
 
-  // NOW resolve the dom_pick annotation with r2 evidence
-  await fetch(`${baseUrl}/mcp`, {
+  // NOW resolve the dom_pick annotation with r2 evidence and assert MCP resolution succeeds
+  const resolveRes = await fetch(`${baseUrl}/mcp`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${mcpToken}` },
     body: JSON.stringify({
@@ -423,19 +423,27 @@ try {
       params: { name: "source_annotation_update", arguments: { projectId: m5ProjectId, annotationId: annMatch[0], status: "resolved", resolvedRevision: 2, resolutionNote: "Verified Fixed Preview Action at r2" } },
     }),
   });
+  const resolveText = await resolveRes.text();
+  if (!resolveRes.ok || resolveText.includes(`"isError":true`) || !resolveText.includes("resolved")) {
+    throw new Error(`Expected MCP annotation resolution to succeed, got status=${resolveRes.status} body=${resolveText}`);
+  }
 
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "API").click()`);
   await waitFor(`document.body?.innerText?.includes("OpenAPI 3.1.0") && document.body?.innerText?.includes("Verify OpenAPI Contract")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Verify OpenAPI Contract")).click()`);
   await waitFor(`document.body?.innerText?.includes("PASS")`, 10000);
 
-  // Verify & Publish tab check (M6)
+  // Verify & Publish tab check (M6): fullstack_offline (<90% cov) shows failed & denies Publish button
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Run & Diagnostics")).click()`);
   await waitFor(`document.body?.innerText?.includes("Verify & Publish")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Verify & Publish")).click()`);
   await waitFor(`document.body?.innerText?.includes("Run Trusted Verify")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Run Trusted Verify")).click()`);
-  await waitFor(`document.body?.innerText?.includes("TRUSTED_VERIFIED")`, 20000);
+  await waitFor(`document.body?.innerText?.includes("failed") && document.body?.innerText?.includes("TRUSTED_VERIFIED")`, 20000);
+  const hasPublishOnFail = await evalJS(`Array.from(document.querySelectorAll("button")).some(b => b.textContent.includes("Publish Verified"))`);
+  if (hasPublishOnFail) {
+    throw new Error("Expected Publish Verified button to be hidden/denied when verification failed");
+  }
   await screenshot("06-m5-preview-agentation-api.png");
 
   // Direct top-level navigation to preview proxy URL MUST be forced into opaque origin ("null") by response CSP sandbox
@@ -445,6 +453,42 @@ try {
   const directOrigin = await evalJS(`window.origin`);
   if (directOrigin !== "null") {
     throw new Error(`Expected direct preview URL to have opaque origin 'null', got ${directOrigin}`);
+  }
+
+  // Create a supported CLI project (>90% aggregate coverage), run Verify -> Publish -> Export ZIP in Chromium
+  const cliProjectId = "browser-m6-cli";
+  await cdp("Page.navigate", { url: `${baseUrl}/projects` });
+  await waitFor(`document.body?.innerText?.includes("New Project")`);
+  const createRes = await evalJS(`fetch("/api/v1/projects", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "${cliProjectId}", name: "Browser M6 CLI", kind: "general", stackId: "cli", authoringMode: "highcode", colorId: "blue", elements: [] })
+  }).then(r => ({ ok: r.ok, status: r.status }))`);
+  if (!createRes.ok) {
+    throw new Error(`Failed to create CLI project: ${JSON.stringify(createRes)}`);
+  }
+  await cdp("Page.navigate", { url: `${baseUrl}/projects/${cliProjectId}/code` });
+  await waitFor(`document.body?.innerText?.includes("Run & Diagnostics") && document.body?.innerText?.includes("r1")`, 15000);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Run & Diagnostics")).click()`);
+  await waitFor(`document.body?.innerText?.includes("Verify & Publish")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Verify & Publish")).click()`);
+  await waitFor(`document.body?.innerText?.includes("No trusted verification receipts yet for r1")`);
+  await evalJS(`(() => {
+    const btn = Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Run Trusted Verify"));
+    if (!btn) throw new Error("Run Trusted Verify button missing");
+    btn.click();
+  })()`);
+  try {
+    await waitFor(`document.body?.innerText?.includes("passed") && document.body?.innerText?.includes("Publish Verified")`, 45000);
+  } catch (e) {
+    const btnDisabled = await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Run Trusted Verify"))?.disabled`).catch(() => null);
+    throw new Error(`${e.message}\nRunTrustedVerifyDisabled=${btnDisabled}`);
+  }
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Publish Verified")).click()`);
+  await waitFor(`document.body?.innerText?.includes("Published r1 (TRUSTED_VERIFIED)")`, 15000);
+  const expStatus = await evalJS(`fetch("/api/v1/projects/${cliProjectId}/ide/export.zip").then(r => ({ ok: r.ok, status: r.status, sha: r.headers.get("X-Export-SHA256") }))`);
+  if (!expStatus.ok || expStatus.status !== 200 || !expStatus.sha) {
+    throw new Error(`Expected export.zip 200 with X-Export-SHA256, got ${JSON.stringify(expStatus)}`);
   }
   console.log("STEP 8 PASS: M5 isolated Preview iframe, opaque direct origin, mobile viewport, Agentation feedback, and OpenAPI contract verify passed in Chromium");
 

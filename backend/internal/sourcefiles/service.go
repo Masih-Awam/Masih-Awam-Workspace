@@ -63,6 +63,28 @@ func (s *Service) lockWrite(projectID string) func() {
 	return mu.Unlock
 }
 
+// WithProjectWriteLock runs fn under the project's authoritative source revision write lock,
+// passing the current committed revision and tree digest.
+func (s *Service) WithProjectWriteLock(ctx context.Context, projectID string, fn func(currentRev int64, currentDigest string) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	srcRoot, err := s.sourceRoot(projectID)
+	if err != nil {
+		return err
+	}
+	unlock := s.lockWrite(projectID)
+	defer unlock()
+	marker, exists, rErr := resolveCommittedMarker(srcRoot)
+	if rErr != nil {
+		return rErr
+	}
+	if !exists || marker.Revision <= 0 {
+		return ErrNotFound
+	}
+	return fn(marker.Revision, marker.TreeDigest)
+}
+
 func (s *Service) sourceRoot(projectID string) (string, error) {
 	if s.projectsDir == "" || !domain.ValidProjectID(projectID) {
 		return "", domain.ErrInvalidProject

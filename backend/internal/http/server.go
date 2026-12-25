@@ -162,11 +162,13 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 			lspManager.CloseByGrant(grantID)
 			previewMgr.CloseByGrant(grantID)
 			mediaMgr.CloseByGrant(grantID)
+			verifySvc.CancelByGrant(grantID)
 		})
 		execBroker.SetGrants(grants)
 		lspManager.SetGrants(grants)
 		previewMgr.SetGrants(grants)
 		mediaMgr.SetGrants(grants)
+		verifySvc.SetGrants(grants)
 	}
 	s := &server{
 		svc:         svc,
