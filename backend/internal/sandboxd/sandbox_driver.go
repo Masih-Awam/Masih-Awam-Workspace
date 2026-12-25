@@ -27,9 +27,10 @@ type SandboxCapabilities struct {
 	Seatbelt            bool          `json:"seatbelt"`
 	FilesystemIsolation bool          `json:"filesystemIsolation"`
 	ProcessIsolation    bool          `json:"processIsolation"`
-	NetworkIsolation    bool          `json:"networkIsolation"`
-	ResourceLimits      bool          `json:"resourceLimits"`
-	DegradedMode        bool          `json:"degradedMode"`
+	NetworkIsolation      bool          `json:"networkIsolation"`
+	ResourceLimits        bool          `json:"resourceLimits"`
+	StorageQuotaIsolation bool          `json:"storageQuotaIsolation"`
+	DegradedMode          bool          `json:"degradedMode"`
 	BlockedReason       string        `json:"blockedReason,omitempty"`
 }
 
@@ -65,13 +66,16 @@ func (c SandboxCapabilities) StrictReady() bool {
 
 // SandboxOptions configures OS-level isolation for a single workload command.
 type SandboxOptions struct {
-	ToolchainDir   string
-	ExtraReadPaths []string
-	TmpDir         string
-	IsolateNet     bool
-	BindPort       int
-	Limits         WorkloadLimits
-	Driver         SandboxDriver
+	ToolchainDir     string
+	ExtraReadPaths   []string
+	TmpDir           string
+	ReadOnlyWorkDir  bool
+	TmpfsSizeBytes   int64
+	QuotaScratchDirs []string
+	IsolateNet       bool
+	BindPort         int
+	Limits           WorkloadLimits
+	Driver           SandboxDriver
 }
 
 // DetectCapabilities probes the host OS for supported unprivileged sandboxing features

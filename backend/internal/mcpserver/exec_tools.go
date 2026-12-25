@@ -3,7 +3,6 @@ package mcpserver
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -37,6 +36,13 @@ type sourceLSPDiagnosticsInput struct {
 	GrantID   string `json:"grantId,omitempty" jsonschema:"Optional explicit scoped grant ID (if omitted, requires an active reusable dev_session)"`
 }
 
+func scopeIdentity(ctx context.Context) (actorID, credID string, isOwner bool) {
+	if scope, ok := AuthScopeFromContext(ctx); ok && scope.UserID != "" {
+		return scope.UserID, scope.CredentialID, scope.IsOwnerSession
+	}
+	return "mcp", "", false
+}
+
 func registerExecTools(s *mcp.Server, deps Dependencies) {
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 
@@ -61,39 +67,16 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, execbroker.JobRecord{}, err
 		}
-		if deps.ExecBroker == nil || deps.Grants == nil {
-			return nil, execbroker.JobRecord{}, errors.New("execution broker or grant store is not configured")
+		if deps.ExecBroker == nil {
+			return nil, execbroker.JobRecord{}, errors.New("execution broker is not configured")
 		}
-		profile, err := execbroker.LookupTaskProfile(in.TaskID)
-		if err != nil {
-			return nil, execbroker.JobRecord{}, err
-		}
-		capability := execbroker.CapabilitySandboxDev
-		if profile.Category == "restore" {
-			capability = execbroker.CapabilityDependencyRestore
-		}
-		tree, err := deps.SourceFiles.Tree(ctx, p.ID)
-		if err != nil {
-			return nil, execbroker.JobRecord{}, err
-		}
-		actorID := scopeAuthor(ctx)
-		grant, err := deps.Grants.Authorize(ctx, execbroker.AuthorizeGrantRequest{
-			GrantID:           in.GrantID,
-			ActorID:           actorID,
-			ProjectID:         p.ID,
-			Capability:        capability,
-			TaskID:            in.TaskID,
-			ExecutionLocation: in.ExecutionMode,
-			Revision:          tree.Revision,
-			TreeDigest:        tree.TreeDigest,
-		})
-		if err != nil {
-			return nil, execbroker.JobRecord{}, fmt.Errorf("%w", err)
-		}
+		actorID, credID, isOwner := scopeIdentity(ctx)
 		rec, err := deps.ExecBroker.StartJob(ctx, p.ID, actorID, execbroker.StartJobRequest{
 			TaskID:         in.TaskID,
 			ExecutionMode:  in.ExecutionMode,
-			GrantID:        grant.ID,
+			GrantID:        in.GrantID,
+			CredentialID:   credID,
+			IsOwnerSession: isOwner,
 			TimeoutSeconds: in.TimeoutSeconds,
 		})
 		if err != nil {
@@ -125,7 +108,7 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "source_job_cancel",
 		Title:       "Cancel Owned Sandbox Job",
-		Description: "Cancel an active High-Code sandbox job owned by the caller and terminate its process tree.",
+		Description: "Cancel an active High-Code sandbox job owned by the caller's identity/credential and terminate its process tree.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceJobCancelInput) (*mcp.CallToolResult, execbroker.JobRecord, error) {
 		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
 		if err != nil {
@@ -134,7 +117,8 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 		if deps.ExecBroker == nil {
 			return nil, execbroker.JobRecord{}, errors.New("execution broker is not configured")
 		}
-		rec, err := deps.ExecBroker.CancelJob(p.ID, in.JobID, scopeAuthor(ctx), false)
+		actorID, credID, isOwner := scopeIdentity(ctx)
+		rec, err := deps.ExecBroker.CancelJob(p.ID, in.JobID, actorID, credID, isOwner)
 		if err != nil {
 			return nil, execbroker.JobRecord{}, err
 		}
@@ -151,28 +135,11 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, nil, err
 		}
-		if deps.LSPManager == nil || deps.Grants == nil {
-			return nil, nil, errors.New("LSP manager or grant store is not configured")
+		if deps.LSPManager == nil {
+			return nil, nil, errors.New("LSP manager is not configured")
 		}
-		tree, err := deps.SourceFiles.Tree(ctx, p.ID)
-		if err != nil {
-			return nil, nil, err
-		}
-		actorID := scopeAuthor(ctx)
-		grant, err := deps.Grants.Authorize(ctx, execbroker.AuthorizeGrantRequest{
-			GrantID:           in.GrantID,
-			ActorID:           actorID,
-			ProjectID:         p.ID,
-			Capability:        execbroker.CapabilitySandboxDev,
-			TaskID:            "lsp",
-			ExecutionLocation: execbroker.ExecutionModeWorkspaceSandbox,
-			Revision:          tree.Revision,
-			TreeDigest:        tree.TreeDigest,
-		})
-		if err != nil {
-			return nil, nil, err
-		}
-		diags, err := deps.LSPManager.Diagnostics(ctx, actorID, p.ID, in.Language, in.Path, in.Content, grant.ID)
+		actorID, credID, isOwner := scopeIdentity(ctx)
+		diags, err := deps.LSPManager.Diagnostics(ctx, actorID, credID, p.ID, in.Language, in.Path, in.Content, isOwner, in.GrantID)
 		if err != nil {
 			return nil, nil, err
 		}

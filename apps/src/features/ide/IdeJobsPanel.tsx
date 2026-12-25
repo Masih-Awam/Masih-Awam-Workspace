@@ -1,9 +1,11 @@
 import { useState } from "react";
-import { AlertCircle, CheckCircle2, Play, Square, Terminal, Trash2, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Play, ShieldCheck, Square, Terminal, Trash2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type {
   IdeCapabilityReport,
+  IdeExecutionGrant,
+  IdeGrantAuditEvent,
   IdeJobDetail,
   IdeJobRecord,
   IdeLSPDiagnostic,
@@ -16,11 +18,16 @@ interface IdeJobsPanelProps {
   jobs: IdeJobRecord[];
   activeJob: IdeJobDetail | null;
   diagnostics: IdeLSPDiagnostic[];
+  grants?: IdeExecutionGrant[];
+  grantAudit?: IdeGrantAuditEvent[];
+  grantBusy?: boolean;
   startingJob: boolean;
   onStartTask: (taskId: string) => void;
   onSelectJob: (jobId: string) => void;
   onCancelJob: (jobId: string) => void;
   onEvictCache: () => void;
+  onStartDevSession?: (tasks: string[]) => void;
+  onRevokeGrant?: (grantId: string) => void;
   onSelectDiagnostic: (path: string, line: number) => void;
   onClose: () => void;
 }
@@ -31,15 +38,20 @@ export function IdeJobsPanel({
   jobs,
   activeJob,
   diagnostics,
+  grants = [],
+  grantAudit = [],
+  grantBusy = false,
   startingJob,
   onStartTask,
   onSelectJob,
   onCancelJob,
   onEvictCache,
+  onStartDevSession,
+  onRevokeGrant,
   onSelectDiagnostic,
   onClose,
 }: IdeJobsPanelProps) {
-  const [tab, setTab] = useState<"jobs" | "problems" | "capabilities">("jobs");
+  const [tab, setTab] = useState<"jobs" | "problems" | "capabilities" | "grants">("jobs");
   const supportedTasks = (capabilities?.tasks ?? []).filter((t) => t.status === "supported");
 
   return (
@@ -72,6 +84,14 @@ export function IdeJobsPanel({
             onClick={() => setTab("capabilities")}
           >
             Capabilities &amp; LSP
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant={tab === "grants" ? "secondary" : "ghost"}
+            onClick={() => setTab("grants")}
+          >
+            <ShieldCheck className="size-3" /> Grants ({grants.length})
           </Button>
         </div>
 
@@ -240,6 +260,60 @@ export function IdeJobsPanel({
           <p className="mt-2.5 text-[11px] text-muted-foreground">
             Policy: agent-first default · network deny · dependency mutation &amp; raw shell/PTY denied pending owner grant approval.
           </p>
+        </div>
+      )}
+
+      {tab === "grants" && (
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-foreground">Execution Grants &amp; Dev Sessions</span>
+            {onStartDevSession && (
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                disabled={grantBusy}
+                onClick={() => onStartDevSession([...supportedTasks.map((t) => t.id), "lsp"])}
+              >
+                Start Dev Session (15m)
+              </Button>
+            )}
+          </div>
+          {grants.length === 0 ? (
+            <p className="text-muted-foreground">No execution grants issued for this project.</p>
+          ) : (
+            <div className="space-y-1">
+              {grants.map((g) => {
+                const status = g.revokedAt ? "revoked" : g.consumedAt ? "consumed" : "active";
+                return (
+                  <div key={g.id} className="flex items-center justify-between gap-2 rounded border border-border px-2 py-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <Badge variant={status === "active" ? "secondary" : "outline"}>{status}</Badge>
+                      <span className="font-mono">{g.kind}</span>
+                      <span className="text-muted-foreground">{g.tasks.join(", ")}</span>
+                    </div>
+                    {status === "active" && onRevokeGrant && (
+                      <Button type="button" size="xs" variant="ghost" disabled={grantBusy} onClick={() => onRevokeGrant(g.id)}>
+                        Revoke
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {grantAudit.length > 0 && (
+            <div className="border-t border-border pt-2">
+              <p className="mb-1 font-medium text-foreground">Recent Grant Audit ({grantAudit.length})</p>
+              <div className="space-y-0.5 font-mono text-[11px] text-muted-foreground">
+                {grantAudit.slice(-5).reverse().map((ev, i) => (
+                  <div key={`${ev.timestamp}-${i}`}>
+                    {ev.action} · {ev.capability} {ev.taskId ? `(${ev.taskId})` : ""} · {ev.actorId}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </section>

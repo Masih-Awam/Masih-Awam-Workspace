@@ -36,6 +36,8 @@ func (s *server) authenticateMCP(c *fiber.Ctx) (mcpserver.AuthScope, bool) {
 			if tok, err := s.svc.AuthenticateMCPToken(c.UserContext(), strings.TrimSpace(auth[len(prefix):])); err == nil {
 				return mcpserver.AuthScope{
 					UserID:          tok.UserID,
+					CredentialID:    "mcp:" + tok.ID,
+					IsOwnerSession:  false,
 					AllowedProjects: tok.AllowedProjects,
 					Restricted:      len(tok.AllowedProjects) > 0,
 				}, true
@@ -51,7 +53,11 @@ func (s *server) authenticateMCP(c *fiber.Ctx) (mcpserver.AuthScope, bool) {
 	if err != nil {
 		return mcpserver.AuthScope{}, false
 	}
-	return mcpserver.AuthScope{UserID: user.ID}, true
+	return mcpserver.AuthScope{
+		UserID:         user.ID,
+		CredentialID:   "session:" + user.ID,
+		IsOwnerSession: true,
+	}, true
 }
 
 func mcpTokenPayload(tok *oidc.ActiveMCPToken) fiber.Map {

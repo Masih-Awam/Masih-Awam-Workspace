@@ -92,11 +92,15 @@ func TestBrokerDenialsAndPolicy(t *testing.T) {
 	}); !errors.Is(err, ErrPolicyDenied) {
 		t.Fatalf("expected ErrPolicyDenied for cold restore go_mod_download, got %v", err)
 	}
+	if pinsJSON, pErr := BuildHostTrustedPinsJSON("cargo", "rustc"); pErr == nil {
+		t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
+	}
 	caps := DiscoverCapabilities()
 	if caps.StrictReady && caps.Toolchains["cargo"].Status == StatusSupported {
 		if _, err := b.StartJob(ctx, "proj-deny", "u", StartJobRequest{
-			TaskID:        "cargo_check",
-			ExecutionMode: ExecutionModeWorkspaceSandbox,
+			TaskID:         "cargo_check",
+			ExecutionMode:  ExecutionModeWorkspaceSandbox,
+			IsOwnerSession: true,
 		}); !errors.Is(err, ErrMissingLockfile) {
 			t.Fatalf("expected ErrMissingLockfile, got %v", err)
 		}
@@ -114,6 +118,12 @@ func TestBrokerDenialsAndPolicy(t *testing.T) {
 }
 
 func TestBrokerGoRustNodeSandboxedExecutionAndCacheEviction(t *testing.T) {
+	pinsJSON, err := BuildHostTrustedPinsJSON("go", "node", "cargo", "rustc")
+	if err != nil {
+		t.Fatalf("BuildHostTrustedPinsJSON: %v", err)
+	}
+	t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
+
 	caps := DiscoverCapabilities()
 	if !caps.StrictReady {
 		t.Skipf("strict OS sandbox unavailable on host: %s", caps.Sandbox.BlockedReason)
@@ -144,8 +154,9 @@ func TestBrokerGoRustNodeSandboxedExecutionAndCacheEviction(t *testing.T) {
 			t.Fatal(err)
 		}
 		job, err := b.StartJob(ctx, "proj-go", "u", StartJobRequest{
-			TaskID:        "go_test",
-			ExecutionMode: ExecutionModeWorkspaceSandbox,
+			TaskID:         "go_test",
+			ExecutionMode:  ExecutionModeWorkspaceSandbox,
+			IsOwnerSession: true,
 		})
 		if err != nil {
 			t.Fatalf("StartJob go_test: %v", err)
@@ -169,8 +180,9 @@ func TestBrokerGoRustNodeSandboxedExecutionAndCacheEviction(t *testing.T) {
 			t.Fatalf("expected cache dir removed, got %v", err)
 		}
 		job2, err := b.StartJob(ctx, "proj-go", "u", StartJobRequest{
-			TaskID:        "go_vet",
-			ExecutionMode: ExecutionModeWorkspaceSandbox,
+			TaskID:         "go_vet",
+			ExecutionMode:  ExecutionModeWorkspaceSandbox,
+			IsOwnerSession: true,
 		})
 		if err != nil {
 			t.Fatalf("StartJob go_vet after cache eviction: %v", err)
@@ -197,8 +209,9 @@ func TestBrokerGoRustNodeSandboxedExecutionAndCacheEviction(t *testing.T) {
 			t.Fatal(err)
 		}
 		job, err := b.StartJob(ctx, "proj-node", "u", StartJobRequest{
-			TaskID:        "node_test",
-			ExecutionMode: ExecutionModeWorkspaceSandbox,
+			TaskID:         "node_test",
+			ExecutionMode:  ExecutionModeWorkspaceSandbox,
+			IsOwnerSession: true,
 		})
 		if err != nil {
 			t.Fatalf("StartJob node_test: %v", err)
@@ -228,8 +241,9 @@ func TestBrokerGoRustNodeSandboxedExecutionAndCacheEviction(t *testing.T) {
 			t.Fatal(err)
 		}
 		job, err := b.StartJob(ctx, "proj-rust", "u", StartJobRequest{
-			TaskID:        "cargo_test",
-			ExecutionMode: ExecutionModeWorkspaceSandbox,
+			TaskID:         "cargo_test",
+			ExecutionMode:  ExecutionModeWorkspaceSandbox,
+			IsOwnerSession: true,
 		})
 		if err != nil {
 			t.Fatalf("StartJob cargo_test: %v", err)
@@ -242,6 +256,12 @@ func TestBrokerGoRustNodeSandboxedExecutionAndCacheEviction(t *testing.T) {
 }
 
 func TestBrokerCancellation(t *testing.T) {
+	pinsJSON, err := BuildHostTrustedPinsJSON("go")
+	if err != nil {
+		t.Fatalf("BuildHostTrustedPinsJSON: %v", err)
+	}
+	t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
+
 	caps := DiscoverCapabilities()
 	if !caps.StrictReady || caps.Toolchains["go"].Status != StatusSupported {
 		t.Skip("strict sandbox or Go toolchain unavailable")
@@ -251,7 +271,7 @@ func TestBrokerCancellation(t *testing.T) {
 	if _, err := src.InitBlank(ctx, "proj-cancel", "Cancel", "u"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := src.ApplyChangeset(ctx, "proj-cancel", sourcefiles.ChangesetRequest{
+	_, err = src.ApplyChangeset(ctx, "proj-cancel", sourcefiles.ChangesetRequest{
 		ExpectedRevision: 1,
 		Message:          "slow test",
 		Ops: []sourcefiles.ChangeOp{
@@ -266,16 +286,17 @@ func TestBrokerCancellation(t *testing.T) {
 	b := NewBroker(src, t.TempDir())
 	defer b.Shutdown()
 	job, err := b.StartJob(ctx, "proj-cancel", "u", StartJobRequest{
-		TaskID:        "go_test",
-		ExecutionMode: ExecutionModeWorkspaceSandbox,
+		TaskID:         "go_test",
+		ExecutionMode:  ExecutionModeWorkspaceSandbox,
+		IsOwnerSession: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.CancelJob("proj-cancel", job.ID, "other-user", false); !errors.Is(err, ErrPolicyDenied) {
+	if _, err := b.CancelJob("proj-cancel", job.ID, "other-user", "session:other-user", false); !errors.Is(err, ErrPolicyDenied) {
 		t.Fatalf("expected ErrPolicyDenied for cross-actor cancel, got %v", err)
 	}
-	if _, err := b.CancelJob("proj-cancel", job.ID, "u", false); err != nil {
+	if _, err := b.CancelJob("proj-cancel", job.ID, "u", "session:u", false); err != nil {
 		t.Fatalf("CancelJob: %v", err)
 	}
 	detail := waitForJobDone(t, b, "proj-cancel", job.ID)
@@ -309,6 +330,11 @@ func TestStrictAdmissionIgnoresLegacyUnsafeOverrides(t *testing.T) {
 }
 
 func TestRustBuildScriptAndProcMacroDenied(t *testing.T) {
+	pinsJSON, err := BuildHostTrustedPinsJSON("cargo", "rustc")
+	if err != nil {
+		t.Fatalf("BuildHostTrustedPinsJSON: %v", err)
+	}
+	t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
 	caps := DiscoverCapabilities()
 	if !caps.StrictReady || caps.Toolchains["cargo"].Status != StatusSupported {
 		t.Skip("strict sandbox or cargo unavailable")
@@ -322,7 +348,7 @@ func TestRustBuildScriptAndProcMacroDenied(t *testing.T) {
 	if _, err := src.InitBlank(ctx, "proj-buildrs", "BuildRS", "u"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := src.ApplyChangeset(ctx, "proj-buildrs", sourcefiles.ChangesetRequest{
+	_, err = src.ApplyChangeset(ctx, "proj-buildrs", sourcefiles.ChangesetRequest{
 		ExpectedRevision: 1,
 		Message:          "build.rs",
 		Ops: []sourcefiles.ChangeOp{
@@ -336,8 +362,9 @@ func TestRustBuildScriptAndProcMacroDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := b.StartJob(ctx, "proj-buildrs", "u", StartJobRequest{
-		TaskID:        "cargo_test",
-		ExecutionMode: ExecutionModeWorkspaceSandbox,
+		TaskID:         "cargo_test",
+		ExecutionMode:  ExecutionModeWorkspaceSandbox,
+		IsOwnerSession: true,
 	}); !errors.Is(err, ErrPolicyDenied) {
 		t.Fatalf("expected ErrPolicyDenied for build.rs, got %v", err)
 	}
@@ -358,14 +385,20 @@ func TestRustBuildScriptAndProcMacroDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := b.StartJob(ctx, "proj-procmacro", "u", StartJobRequest{
-		TaskID:        "cargo_check",
-		ExecutionMode: ExecutionModeWorkspaceSandbox,
+		TaskID:         "cargo_check",
+		ExecutionMode:  ExecutionModeWorkspaceSandbox,
+		IsOwnerSession: true,
 	}); !errors.Is(err, ErrPolicyDenied) {
 		t.Fatalf("expected ErrPolicyDenied for proc-macro, got %v", err)
 	}
 }
 
 func TestAtomicConcurrencyAndActiveCacheProtection(t *testing.T) {
+	pinsJSON, err := BuildHostTrustedPinsJSON("go")
+	if err != nil {
+		t.Fatalf("BuildHostTrustedPinsJSON: %v", err)
+	}
+	t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
 	caps := DiscoverCapabilities()
 	if !caps.StrictReady || caps.Toolchains["go"].Status != StatusSupported {
 		t.Skip("strict sandbox or Go unavailable")
@@ -375,7 +408,7 @@ func TestAtomicConcurrencyAndActiveCacheProtection(t *testing.T) {
 	if _, err := src.InitBlank(ctx, "proj-conc", "Conc", "u"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := src.ApplyChangeset(ctx, "proj-conc", sourcefiles.ChangesetRequest{
+	_, err = src.ApplyChangeset(ctx, "proj-conc", sourcefiles.ChangesetRequest{
 		ExpectedRevision: 1,
 		Message:          "slow test",
 		Ops: []sourcefiles.ChangeOp{
@@ -391,23 +424,23 @@ func TestAtomicConcurrencyAndActiveCacheProtection(t *testing.T) {
 	b := NewBroker(src, workRoot)
 	defer b.Shutdown()
 
-	j1, err := b.StartJob(ctx, "proj-conc", "u", StartJobRequest{TaskID: "go_test", ExecutionMode: ExecutionModeWorkspaceSandbox})
+	j1, err := b.StartJob(ctx, "proj-conc", "u", StartJobRequest{TaskID: "go_test", ExecutionMode: ExecutionModeWorkspaceSandbox, IsOwnerSession: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	j2, err := b.StartJob(ctx, "proj-conc", "u", StartJobRequest{TaskID: "go_test", ExecutionMode: ExecutionModeWorkspaceSandbox})
+	j2, err := b.StartJob(ctx, "proj-conc", "u", StartJobRequest{TaskID: "go_test", ExecutionMode: ExecutionModeWorkspaceSandbox, IsOwnerSession: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.StartJob(ctx, "proj-conc", "u", StartJobRequest{TaskID: "go_test", ExecutionMode: ExecutionModeWorkspaceSandbox}); !errors.Is(err, ErrConcurrencyLimit) {
+	if _, err := b.StartJob(ctx, "proj-conc", "u", StartJobRequest{TaskID: "go_test", ExecutionMode: ExecutionModeWorkspaceSandbox, IsOwnerSession: true}); !errors.Is(err, ErrConcurrencyLimit) {
 		t.Fatalf("expected ErrConcurrencyLimit on 3rd concurrent project job, got %v", err)
 	}
 	if err := b.EvictProjectCache("proj-conc"); !errors.Is(err, ErrCacheInUse) {
 		t.Fatalf("expected ErrCacheInUse while jobs active, got %v", err)
 	}
 
-	_, _ = b.CancelJob("proj-conc", j1.ID, "u", true)
-	_, _ = b.CancelJob("proj-conc", j2.ID, "u", true)
+	_, _ = b.CancelJob("proj-conc", j1.ID, "u", "", true)
+	_, _ = b.CancelJob("proj-conc", j2.ID, "u", "", true)
 	_ = waitForJobDone(t, b, "proj-conc", j1.ID)
 	_ = waitForJobDone(t, b, "proj-conc", j2.ID)
 

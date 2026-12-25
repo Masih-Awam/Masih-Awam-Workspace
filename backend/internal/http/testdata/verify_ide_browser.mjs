@@ -104,7 +104,8 @@ async function waitFor(fnExpr, timeoutMs = 10000) {
     if (ok) return ok;
     await new Promise((r) => setTimeout(r, 150));
   }
-  throw new Error(`Timed out waiting for: ${fnExpr}`);
+  const panelText = await evalJS(`document.querySelector("[aria-label='Execution and diagnostics panel']")?.innerText || ""`).catch(() => "");
+  throw new Error(`Timed out waiting for: ${fnExpr}\nPanel text: ${panelText}`);
 }
 
 async function screenshot(name) {
@@ -136,22 +137,22 @@ try {
 
   // 1. Projects page
   await cdp("Page.navigate", { url: `${baseUrl}/projects` });
-  await waitFor(`document.body.innerText.includes("Projects") && document.body.innerText.includes("New Project")`);
+  await waitFor(`document.body?.innerText?.includes("Projects") && document.body?.innerText?.includes("New Project")`);
   console.log("STEP 1 PASS: Projects page loaded");
 
   // 2. Low-Code read-only IDE + draft snapshot generation
   await cdp("Page.navigate", { url: `${baseUrl}/projects/lc-browser-1/code` });
-  await waitFor(`document.body.innerText.includes("Low-Code (Read-Only)") && document.body.innerText.includes("Generate Draft Snapshot")`);
+  await waitFor(`document.body?.innerText?.includes("Low-Code (Read-Only)") && document.body?.innerText?.includes("Generate Draft Snapshot")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Generate Draft Snapshot")).click()`);
-  await waitFor(`document.body.innerText.includes("package.json")`);
+  await waitFor(`document.body?.innerText?.includes("package.json")`);
   await screenshot("01-lowcode-ide-readonly.png");
   console.log("STEP 2 PASS: Low-Code draft snapshot generated and inspected read-only");
 
   // 3. Create blank High-Code project via Wizard
   await cdp("Page.navigate", { url: `${baseUrl}/projects` });
-  await waitFor(`document.body.innerText.includes("New Project")`);
+  await waitFor(`document.body?.innerText?.includes("New Project")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("New Project")).click()`);
-  await waitFor(`document.body.innerText.includes("High-Code Workspace")`);
+  await waitFor(`document.body?.innerText?.includes("High-Code Workspace")`);
   await evalJS(`Array.from(document.querySelectorAll("[role='radio']")).find(el => el.textContent.includes("High-Code Workspace")).click()`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Continue").click()`);
   await waitFor(`document.getElementById("project-name") !== null`);
@@ -162,7 +163,7 @@ try {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Create & Open")).click()`);
-  await waitFor(`document.body.innerText.includes("High-Code") && document.body.innerText.includes("README.md")`);
+  await waitFor(`document.body?.innerText?.includes("High-Code") && document.body?.innerText?.includes("README.md")`);
   console.log("STEP 3 PASS: Created blank High-Code project via Wizard and opened Shared IDE");
 
   const hcUrl = await evalJS(`window.location.href`);
@@ -179,7 +180,7 @@ try {
   await evalJS(`document.querySelector("[data-testid='ide-save-all']").click()`);
   await waitFor(`document.querySelector("[data-testid='ide-revision-badge']")?.textContent?.includes("r2")`);
   await cdp("Page.reload", { ignoreCache: true });
-  await waitFor(`document.body.innerText.includes("Edited in browser.")`);
+  await waitFor(`document.body?.innerText?.includes("Edited in browser.")`);
   await screenshot("02-highcode-saved-reloaded.png");
   console.log("STEP 4 PASS: High-Code edit saved (r2) and persisted across reload");
 
@@ -216,7 +217,7 @@ try {
     throw new Error(`MCP call failed: ${mcpRes.status} ${await mcpRes.text()}`);
   }
 
-  await waitFor(`document.body.innerText.includes("Conflict: remote updated to r3") && document.body.innerText.includes("UNSAVED_LOCAL_LINE")`);
+  await waitFor(`document.body?.innerText?.includes("Conflict: remote updated to r3") && document.body?.innerText?.includes("UNSAVED_LOCAL_LINE")`);
   const saveDisabledDuringConflict = await evalJS(`document.querySelector("[data-testid='ide-save-all']").disabled`);
   if (!saveDisabledDuringConflict) {
     throw new Error("Expected Save button to be disabled while conflict is unresolved");
@@ -229,12 +230,12 @@ try {
   // 6. Close diff, resolve conflict, verify History & Revert to r4
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Close Diff")).click()`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Reload Remote")).click()`);
-  await waitFor(`document.body.innerText.includes("From MCP r3")`);
+  await waitFor(`document.body?.innerText?.includes("From MCP r3")`);
 
   await evalJS(`document.querySelector("button[aria-label='Revision History']").click()`);
-  await waitFor(`document.body.innerText.includes("MCP concurrent edit")`);
+  await waitFor(`document.body?.innerText?.includes("MCP concurrent edit")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Revert")).click()`);
-  await waitFor(`document.body.innerText.includes("Confirm Revert")`);
+  await waitFor(`document.body?.innerText?.includes("Confirm Revert")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Confirm Revert")).click()`);
   await waitFor(`document.querySelector("[data-testid='ide-revision-badge']")?.textContent?.includes("r4")`);
   await screenshot("04-highcode-reverted.png");
@@ -276,17 +277,17 @@ try {
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Run & Diagnostics")).click()`);
   await waitFor(`document.querySelector("[aria-label='Execution and diagnostics panel']") !== null`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Capabilities & LSP")).click()`);
-  await waitFor(`document.body.innerText.includes("go: supported") && document.body.innerText.includes("rust-analyzer: unavailable")`);
+  await waitFor(`document.body?.innerText?.includes("go: supported") && document.body?.innerText?.includes("rust-analyzer: blocked")`);
 
   // Explicitly start go_test inside strict sandbox
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "go_test").click()`);
-  await waitFor(`document.body.innerText.includes("succeeded") && document.body.innerText.includes("WORKSPACE_SANDBOX_DEV")`, 25000);
+  await waitFor(`document.body?.innerText?.includes("succeeded") && document.body?.innerText?.includes("WORKSPACE_SANDBOX_DEV")`, 25000);
 
   // Open app.go, introduce an unsaved undefined symbol, and explicitly opt in to supervised LSP
   await evalJS(`document.querySelector("button[aria-label='Explorer']").click()`);
-  await waitFor(`document.body.innerText.includes("app.go")`);
+  await waitFor(`document.body?.innerText?.includes("app.go")`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "app.go").click()`);
-  await waitFor(`document.body.innerText.includes("func Ok()")`);
+  await waitFor(`document.body?.innerText?.includes("func Ok()")`);
   await evalJS(`(() => {
     const cm = document.querySelector("[data-testid='ide-code-editor'] .cm-content");
     cm.focus();
@@ -294,9 +295,18 @@ try {
   })()`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Enable LSP")).click()`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Problems")).click()`);
-  await waitFor(`document.body.innerText.includes("undefinedSymbol") && document.body.innerText.includes("error")`, 15000);
+  await waitFor(`document.body?.innerText?.includes("undefinedSymbol") && document.body?.innerText?.includes("error")`, 15000);
+
+  // Verify Owner Grant/Session Management UI (issue dev_session + audit + revoke)
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Grants")).click()`);
+  await waitFor(`document.body?.innerText?.includes("Start Dev Session")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Start Dev Session")).click()`);
+  await waitFor(`document.body?.innerText?.includes("dev_session") && document.body?.innerText?.includes("active") && document.body?.innerText?.includes("issued")`, 10000);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Revoke").click()`);
+  await waitFor(`document.body?.innerText?.includes("revoked")`, 10000);
+
   await screenshot("05-m4-jobs-lsp.png");
-  console.log("STEP 7 PASS: M4 capabilities (supported/unavailable), sandboxed go_test job, and explicit gopls diagnostics verified in Chromium");
+  console.log("STEP 7 PASS: M4 capabilities, sandboxed go_test job, gopls diagnostics, and owner Grants UI verified in Chromium");
 
   if (consoleErrors.length > 0 || pageErrors.length > 0) {
     throw new Error(`Browser errors detected: console=${JSON.stringify(consoleErrors)} page=${JSON.stringify(pageErrors)}`);

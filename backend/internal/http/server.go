@@ -149,6 +149,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 			execBroker.CancelByGrant(grantID)
 			lspManager.CloseByGrant(grantID)
 		})
+		execBroker.SetGrants(grants)
+		lspManager.SetGrants(grants)
 	}
 	s := &server{
 		svc:         svc,

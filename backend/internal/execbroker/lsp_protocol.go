@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -418,4 +420,183 @@ func (s *lspSession) removeDiagWaiter(cleanRel string, ch chan error) {
 	} else {
 		s.diagWait[cleanRel] = kept
 	}
+}
+
+// Hover returns hover documentation for (line, col) in relPath.
+func (m *LSPManager) Hover(ctx context.Context, actorID, credID, projectID, language, relPath, content string, line, col int, isOwner bool) (LSPHoverResult, error) {
+	clean, err := sourcefiles.CleanRelativePath(relPath)
+	if err != nil {
+		return LSPHoverResult{}, err
+	}
+	sess, err := m.getOrStartSession(ctx, actorID, credID, projectID, language, "", isOwner)
+	if err != nil {
+		return LSPHoverResult{}, err
+	}
+	if _, _, err := sess.syncDocument(clean, content); err != nil {
+		return LSPHoverResult{}, err
+	}
+	raw, err := sess.call(ctx, "textDocument/hover", map[string]any{
+		"textDocument": map[string]any{"uri": sess.docURI(clean)},
+		"position":     map[string]any{"line": max(0, line), "character": max(0, col)},
+	})
+	if err != nil || len(raw) == 0 || string(raw) == "null" {
+		return LSPHoverResult{Found: false}, err
+	}
+	var resp struct {
+		Contents any `json:"contents"`
+	}
+	if json.Unmarshal(raw, &resp) != nil || resp.Contents == nil {
+		return LSPHoverResult{Found: false}, nil
+	}
+	text := sess.sanitizeText(extractHoverText(resp.Contents))
+	return LSPHoverResult{Found: text != "", Contents: text}, nil
+}
+
+// Completion returns bounded autocomplete items for (line, col) in relPath.
+func (m *LSPManager) Completion(ctx context.Context, actorID, credID, projectID, language, relPath, content string, line, col int, isOwner bool) ([]LSPCompletionItem, error) {
+	clean, err := sourcefiles.CleanRelativePath(relPath)
+	if err != nil {
+		return nil, err
+	}
+	sess, err := m.getOrStartSession(ctx, actorID, credID, projectID, language, "", isOwner)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := sess.syncDocument(clean, content); err != nil {
+		return nil, err
+	}
+	raw, err := sess.call(ctx, "textDocument/completion", map[string]any{
+		"textDocument": map[string]any{"uri": sess.docURI(clean)},
+		"position":     map[string]any{"line": max(0, line), "character": max(0, col)},
+	})
+	if err != nil || len(raw) == 0 || string(raw) == "null" {
+		return []LSPCompletionItem{}, err
+	}
+	type rawItem struct {
+		Label  string `json:"label"`
+		Kind   int    `json:"kind"`
+		Detail string `json:"detail"`
+	}
+	var items []rawItem
+	var list struct {
+		Items []rawItem `json:"items"`
+	}
+	if json.Unmarshal(raw, &list) == nil && len(list.Items) > 0 {
+		items = list.Items
+	} else {
+		_ = json.Unmarshal(raw, &items)
+	}
+	out := make([]LSPCompletionItem, 0, min(len(items), maxLSPCompletions))
+	for _, it := range items {
+		if len(out) >= maxLSPCompletions {
+			break
+		}
+		if it.Label == "" {
+			continue
+		}
+		out = append(out, LSPCompletionItem{
+			Label:  it.Label,
+			Kind:   lspCompletionKindName(it.Kind),
+			Detail: sess.sanitizeText(it.Detail),
+		})
+	}
+	return out, nil
+}
+
+// Definition returns sanitized project-relative go-to-definition locations for (line, col).
+func (m *LSPManager) Definition(ctx context.Context, actorID, credID, projectID, language, relPath, content string, line, col int, isOwner bool) ([]LSPLocation, error) {
+	clean, err := sourcefiles.CleanRelativePath(relPath)
+	if err != nil {
+		return nil, err
+	}
+	sess, err := m.getOrStartSession(ctx, actorID, credID, projectID, language, "", isOwner)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := sess.syncDocument(clean, content); err != nil {
+		return nil, err
+	}
+	raw, err := sess.call(ctx, "textDocument/definition", map[string]any{
+		"textDocument": map[string]any{"uri": sess.docURI(clean)},
+		"position":     map[string]any{"line": max(0, line), "character": max(0, col)},
+	})
+	if err != nil || len(raw) == 0 || string(raw) == "null" {
+		return []LSPLocation{}, err
+	}
+	return sess.parseLocations(raw), nil
+}
+
+func mergeUniqueStrings(a, b []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range append(append([]string(nil), a...), b...) {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func lspInitOptions(language string) map[string]any {
+	switch language {
+	case "go":
+		return map[string]any{
+			"allowModfileModifications":  false,
+			"allowImplicitNetworkAccess": false,
+		}
+	case "rust":
+		return map[string]any{
+			"cargo": map[string]any{
+				"buildScripts":         map[string]any{"enable": false},
+				"loadOutDirsFromCheck": false,
+			},
+			"procMacro": map[string]any{"enable": false},
+		}
+	case "typescript":
+		return map[string]any{
+			"plugins": []any{},
+			"preferences": map[string]any{
+				"disableAutomaticTypingAcquisition": true,
+			},
+		}
+	default:
+		return map[string]any{}
+	}
+}
+
+func enforceLSPWorkspacePolicy(language, workDir string) error {
+	if language == "typescript" {
+		raw, err := os.ReadFile(filepath.Join(workDir, "tsconfig.json"))
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		clean := stripJSONCComments(string(raw))
+		var cfg struct {
+			Extends         string `json:"extends"`
+			CompilerOptions struct {
+				Plugins []any `json:"plugins"`
+			} `json:"compilerOptions"`
+			TypeAcquisition *struct {
+				Enable bool `json:"enable"`
+			} `json:"typeAcquisition"`
+		}
+		if err := json.Unmarshal([]byte(clean), &cfg); err != nil {
+			return fmt.Errorf("%w: unparseable tsconfig.json rejected by conservative LSP policy", ErrPolicyDenied)
+		}
+		if strings.TrimSpace(cfg.Extends) != "" {
+			return fmt.Errorf("%w: tsconfig.json extends is denied in supervised LSP", ErrPolicyDenied)
+		}
+		if len(cfg.CompilerOptions.Plugins) > 0 {
+			return fmt.Errorf("%w: TypeScript compilerOptions.plugins are denied in supervised LSP", ErrPolicyDenied)
+		}
+		if cfg.TypeAcquisition != nil && cfg.TypeAcquisition.Enable {
+			return fmt.Errorf("%w: TypeScript automatic typeAcquisition is denied in supervised LSP", ErrPolicyDenied)
+		}
+	}
+	return nil
 }

@@ -192,34 +192,83 @@ func stripTOMLComment(line string) string {
 	return line
 }
 
+func containsUnquoted(line string, ch1, ch2 byte) bool {
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+		} else if c == '"' && !inSingle && (i == 0 || line[i-1] != '\\') {
+			inDouble = !inDouble
+		} else if !inSingle && !inDouble && (c == ch1 || c == ch2) {
+			return true
+		}
+	}
+	return false
+}
+
+var allowedCargoSections = map[string]bool{
+	"package":         true,
+	"lib":             true,
+	"bin":             true,
+	"dependencies":    true,
+	"dev-dependencies": true,
+	"profile.dev":     true,
+	"profile.test":    true,
+	"profile.release": true,
+}
+
+// validateCargoTomlSemantic implements a strict conservative supported-subset TOML validator.
+// Any unknown section, multi-line string, inline table, dotted key, malformed line, or native/build directive fails closed.
 func validateCargoTomlSemantic(src string) string {
+	if strings.Contains(src, `"""`) || strings.Contains(src, `'''`) {
+		return "multi-line TOML strings are rejected by conservative Cargo.toml policy"
+	}
 	section := ""
 	for _, rawLine := range strings.Split(src, "\n") {
 		line := strings.TrimSpace(stripTOMLComment(rawLine))
 		if line == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+		if strings.HasPrefix(line, "[") {
+			if !strings.HasSuffix(line, "]") {
+				return "malformed TOML section header rejected by conservative Cargo.toml policy"
+			}
+			isArray := strings.HasPrefix(line, "[[") && strings.HasSuffix(line, "]]")
 			sec := strings.ToLower(strings.TrimSpace(strings.Trim(line, "[]")))
-			section = sec
 			if sec == "build-dependencies" || strings.HasSuffix(sec, ".build-dependencies") {
 				return "Cargo [build-dependencies] is denied without owner-approved native-build grant"
 			}
 			if strings.HasPrefix(sec, "patch.") || sec == "patch" || sec == "replace" || strings.HasPrefix(sec, "replace.") {
 				return "Cargo [patch]/[replace] overrides are denied without owner-approved dependency grant"
 			}
+			if !allowedCargoSections[sec] || (isArray && sec != "bin") {
+				return fmt.Sprintf("unsupported Cargo.toml section [%s] rejected by conservative policy", sec)
+			}
+			section = sec
 			continue
+		}
+		if section == "" {
+			return "top-level Cargo.toml key outside allowed section rejected by conservative policy"
+		}
+		if containsUnquoted(line, '{', '}') {
+			return "inline TOML tables are rejected by conservative Cargo.toml policy"
 		}
 		eq := strings.IndexByte(line, '=')
 		if eq <= 0 {
-			continue
+			return "unrecognized/multi-line Cargo.toml statement rejected by conservative policy"
 		}
-		key := strings.ToLower(strings.TrimSpace(line[:eq]))
+		rawKey := strings.TrimSpace(line[:eq])
+		if strings.Contains(rawKey, ".") {
+			return "dotted TOML keys are rejected by conservative Cargo.toml policy"
+		}
+		key := strings.ToLower(strings.Trim(rawKey, `"'`))
 		val := strings.ToLower(strings.TrimSpace(line[eq+1:]))
 		if section == "package" && key == "build" && val != "false" {
 			return "Cargo package.build script is denied without owner-approved native-build grant"
 		}
-		if section == "lib" && key == "proc-macro" && val == "true" {
+		if key == "proc-macro" && val != "false" {
 			return "Cargo proc-macro=true is denied without owner-approved native-build grant"
 		}
 	}

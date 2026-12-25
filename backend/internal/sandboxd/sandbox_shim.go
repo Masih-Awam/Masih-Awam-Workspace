@@ -16,11 +16,14 @@ const (
 )
 
 type shimSpec struct {
-	Target         string         `json:"target"`
-	Args           []string       `json:"args"`
-	WorkDir        string         `json:"workDir,omitempty"`
-	TmpDir         string         `json:"tmpDir,omitempty"`
-	ToolchainDir   string         `json:"toolchainDir,omitempty"`
+	Target           string         `json:"target"`
+	Args             []string       `json:"args"`
+	WorkDir          string         `json:"workDir,omitempty"`
+	TmpDir           string         `json:"tmpDir,omitempty"`
+	ReadOnlyWorkDir  bool           `json:"readOnlyWorkDir,omitempty"`
+	TmpfsSizeBytes   int64          `json:"tmpfsSizeBytes,omitempty"`
+	QuotaScratchDirs []string       `json:"quotaScratchDirs,omitempty"`
+	ToolchainDir     string         `json:"toolchainDir,omitempty"`
 	ExtraReadPaths []string       `json:"extraReadPaths,omitempty"`
 	IsolateNet     bool           `json:"isolateNet,omitempty"`
 	BindPort       int            `json:"bindPort,omitempty"`
@@ -92,11 +95,14 @@ func buildShimSpec(workDir string, cmd *exec.Cmd, opts SandboxOptions, applyLand
 		}
 	}
 	return shimSpec{
-		Target:         target,
-		Args:           args,
-		WorkDir:        absOrEmpty(workDir),
-		TmpDir:         absOrEmpty(opts.TmpDir),
-		ToolchainDir:   absOrEmpty(opts.ToolchainDir),
+		Target:           target,
+		Args:             args,
+		WorkDir:          absOrEmpty(workDir),
+		TmpDir:           absOrEmpty(opts.TmpDir),
+		ReadOnlyWorkDir:  opts.ReadOnlyWorkDir,
+		TmpfsSizeBytes:   opts.TmpfsSizeBytes,
+		QuotaScratchDirs: append([]string(nil), opts.QuotaScratchDirs...),
+		ToolchainDir:     absOrEmpty(opts.ToolchainDir),
 		ExtraReadPaths: extraRead,
 		IsolateNet:     opts.IsolateNet,
 		BindPort:       opts.BindPort,

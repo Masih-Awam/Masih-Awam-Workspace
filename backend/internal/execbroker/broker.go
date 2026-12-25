@@ -3,16 +3,11 @@ package execbroker
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -32,115 +27,20 @@ const (
 	maxJobsPerProject             = 50
 	maxOutputBytes                = 256 * 1024
 	defaultMaxProjectCacheBytes   = 256 * 1024 * 1024
+	defaultActiveQuotaBytes       = 128 * 1024 * 1024
 	defaultJobTimeout             = 60 * time.Second
 	maxJobTimeout                 = 120 * time.Second
 )
 
-var ErrStorageQuotaExceeded = errors.New("project writable cache/workload storage quota exceeded")
-
-// CacheCoordinator protects active job/LSP caches from eviction and enforces bounded cache storage.
-type CacheCoordinator struct {
-	workRoot string
-	maxBytes int64
-	mu       sync.Mutex
-	leases   map[string]int
-}
-
-// NewCacheCoordinator creates a coordinator rooted at workRoot.
-func NewCacheCoordinator(workRoot string) *CacheCoordinator {
-	return &CacheCoordinator{
-		workRoot: workRoot,
-		maxBytes: defaultMaxProjectCacheBytes,
-		leases:   make(map[string]int),
-	}
-}
-
-// SetMaxBytesForTest overrides the per-project cache byte budget in tests.
-func (c *CacheCoordinator) SetMaxBytesForTest(n int64) {
-	c.mu.Lock()
-	c.maxBytes = n
-	c.mu.Unlock()
-}
-
-// Acquire takes a lease on projectID's cache and returns an idempotent release func.
-func (c *CacheCoordinator) Acquire(projectID string) func() {
-	c.mu.Lock()
-	c.leases[projectID]++
-	c.mu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			c.mu.Lock()
-			if c.leases[projectID] > 1 {
-				c.leases[projectID]--
-			} else {
-				delete(c.leases, projectID)
-			}
-			c.mu.Unlock()
-		})
-	}
-}
-
-// Evict removes projectID's cache directory if no active job or LSP session holds a lease.
-func (c *CacheCoordinator) Evict(projectID string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.leases[projectID] > 0 {
-		return ErrCacheInUse
-	}
-	return os.RemoveAll(filepath.Join(c.workRoot, "caches", projectID))
-}
-
-// EnforceLimit prunes projectID's cache directory if idle and exceeding maxBytes.
-func (c *CacheCoordinator) EnforceLimit(projectID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.leases[projectID] > 0 || c.maxBytes <= 0 {
-		return
-	}
-	cacheDir := filepath.Join(c.workRoot, "caches", projectID)
-	var total int64
-	_ = filepath.WalkDir(cacheDir, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		if info, iErr := d.Info(); iErr == nil {
-			total += info.Size()
-		}
-		return nil
-	})
-	if total > c.maxBytes {
-		_ = os.RemoveAll(cacheDir)
-	}
-}
-
-// CheckQuota enforces active bounded storage across project caches and active job workdirs without evicting active data.
-func (c *CacheCoordinator) CheckQuota(projectID string) error {
-	c.mu.Lock()
-	maxB := c.maxBytes
-	c.mu.Unlock()
-	if maxB <= 0 {
-		return nil
-	}
-	var total int64
-	for _, dir := range []string{
-		filepath.Join(c.workRoot, "caches", projectID),
-		filepath.Join(c.workRoot, "jobs", projectID),
-	} {
-		_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
-			}
-			if info, iErr := d.Info(); iErr == nil {
-				total += info.Size()
-			}
-			return nil
-		})
-	}
-	if total > maxB {
-		return fmt.Errorf("%w: used %d bytes (limit %d)", ErrStorageQuotaExceeded, total, maxB)
-	}
-	return nil
+var sandboxQuotaDirs = []string{
+	"/sandbox-rw/home",
+	"/sandbox-rw/tmp",
+	"/sandbox-rw/go-build",
+	"/sandbox-rw/go-mod",
+	"/sandbox-rw/gopath",
+	"/sandbox-rw/cargo",
+	"/sandbox-rw/cargo-target",
+	"/sandbox-rw/npm",
 }
 
 // StartJobRequest requests an explicit opt-in sandboxed execution job.
@@ -148,6 +48,8 @@ type StartJobRequest struct {
 	TaskID         string `json:"taskId"`
 	ExecutionMode  string `json:"executionMode"`
 	GrantID        string `json:"grantId,omitempty"`
+	CredentialID   string `json:"-"`
+	IsOwnerSession bool   `json:"-"`
 	TimeoutSeconds int    `json:"timeoutSeconds,omitempty"`
 }
 
@@ -164,6 +66,7 @@ type JobRecord struct {
 	ExecutionMode     string     `json:"executionMode"`
 	ExecutionLocation string     `json:"executionLocation"`
 	GrantID           string     `json:"grantId,omitempty"`
+	CredentialID      string     `json:"credentialId,omitempty"`
 	Provenance        string     `json:"provenance"`
 	TrustedForPublish bool       `json:"trustedForPublish"`
 	SandboxDriver     string     `json:"sandboxDriver"`
@@ -242,9 +145,11 @@ func (e *jobEntry) notifyAllLocked() {
 
 // Broker supervises scoped, non-shell sandboxed jobs over committed High-Code source.
 type Broker struct {
-	src      *sourcefiles.Service
-	workRoot string
-	caches   *CacheCoordinator
+	src              *sourcefiles.Service
+	workRoot         string
+	caches           *CacheCoordinator
+	grants           *GrantStore
+	activeQuotaBytes int64
 
 	mu           sync.Mutex
 	activeGlobal int
@@ -257,13 +162,28 @@ type Broker struct {
 // NewBroker constructs a Broker rooted at workRoot.
 func NewBroker(src *sourcefiles.Service, workRoot string) *Broker {
 	return &Broker{
-		src:          src,
-		workRoot:     workRoot,
-		caches:       NewCacheCoordinator(workRoot),
-		activeByProj: make(map[string]int),
-		jobs:         make(map[string]*jobEntry),
-		byProj:       make(map[string][]string),
+		src:              src,
+		workRoot:         workRoot,
+		caches:           NewCacheCoordinator(workRoot),
+		activeQuotaBytes: defaultActiveQuotaBytes,
+		activeByProj:     make(map[string]int),
+		jobs:             make(map[string]*jobEntry),
+		byProj:           make(map[string][]string),
 	}
+}
+
+// SetGrants attaches a GrantStore for end-to-end grant admission and revocation binding.
+func (b *Broker) SetGrants(gs *GrantStore) {
+	b.mu.Lock()
+	b.grants = gs
+	b.mu.Unlock()
+}
+
+// SetActiveQuotaBytesForTest overrides the kernel tmpfs active writable quota in tests.
+func (b *Broker) SetActiveQuotaBytesForTest(n int64) {
+	b.mu.Lock()
+	b.activeQuotaBytes = n
+	b.mu.Unlock()
 }
 
 // CacheCoordinator returns the shared cache coordinator for LSP integration and tests.
@@ -309,13 +229,9 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 	if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
 		return JobRecord{}, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
 	}
-	toolProbe, ok := caps.Toolchains[profile.Tool]
-	if !ok || toolProbe.Status != StatusSupported || toolProbe.BinaryPath == "" {
-		reason := "not found"
-		if ok && toolProbe.Reason != "" {
-			reason = toolProbe.Reason
-		}
-		return JobRecord{}, fmt.Errorf("%w: %s (%s)", ErrToolchainUnavailable, profile.Tool, reason)
+	toolProbe, err := VerifyTrustedAdmission(caps, profile.Tool, false)
+	if err != nil {
+		return JobRecord{}, err
 	}
 
 	timeout := defaultJobTimeout
@@ -387,31 +303,73 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		return JobRecord{}, err
 	}
 
-	homeDir, _, err := sandboxd.PrepareWorkloadDirs(workDir)
-	if err != nil {
-		failCleanup()
-		return JobRecord{}, err
-	}
-	tmpDir := filepath.Join(cacheDir, "tmp")
-	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
-		failCleanup()
-		return JobRecord{}, err
+	b.mu.Lock()
+	gs := b.grants
+	activeQuota := b.activeQuotaBytes
+	b.mu.Unlock()
+
+	var lease *AdmissionLease
+	leaseRelease := func() {}
+	grantID := strings.TrimSpace(req.GrantID)
+	if !req.IsOwnerSession || grantID != "" {
+		if gs == nil {
+			failCleanup()
+			return JobRecord{}, fmt.Errorf("%w: grant store is not configured", ErrPolicyDenied)
+		}
+		capName := CapabilitySandboxDev
+		if profile.Category == "restore" {
+			capName = CapabilityDependencyRestore
+		}
+		var aErr error
+		lease, aErr = gs.AcquireAdmission(ctx, AuthorizeGrantRequest{
+			GrantID:           grantID,
+			ActorID:           actor,
+			CredentialID:      req.CredentialID,
+			ProjectID:         projectID,
+			Capability:        capName,
+			TaskID:            profile.ID,
+			ExecutionLocation: ExecutionModeWorkspaceSandbox,
+			Revision:          rev,
+			TreeDigest:        digest,
+		})
+		if aErr != nil {
+			failCleanup()
+			return JobRecord{}, aErr
+		}
+		grantID = lease.Grant.ID
 	}
 
-	jobCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	deadline := time.Now().Add(timeout)
+	if lease != nil && lease.Deadline.Before(deadline) {
+		deadline = lease.Deadline
+	}
+	jobCtx, cancel := context.WithDeadline(context.Background(), deadline)
+	if lease != nil {
+		var bErr error
+		leaseRelease, bErr = lease.BindCancel(cancel)
+		if bErr != nil {
+			cancel()
+			failCleanup()
+			return JobRecord{}, bErr
+		}
+	}
+
 	cmd := exec.CommandContext(jobCtx, toolProbe.BinaryPath, profile.Args...)
 	cmd.Dir = workDir
 	limits := sandboxd.DefaultBuildLimits()
-	cmd.Env = buildSanitizedToolEnv(toolProbe, homeDir, tmpDir, cacheDir, limits.MemoryMB)
+	cmd.Env = buildSanitizedToolEnv(toolProbe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
 
 	cleanup, sbErr := sandboxd.PrepareIsolatedWorkload(jobID, workDir, cmd, sandboxd.SandboxOptions{
-		ExtraReadPaths: toolProbe.ReadOnlyPaths,
-		TmpDir:         cacheDir,
-		IsolateNet:     true,
-		Limits:         limits,
-		Driver:         caps.Sandbox.ActiveDriver,
+		ExtraReadPaths:   toolProbe.ReadOnlyPaths,
+		ReadOnlyWorkDir:  true,
+		TmpfsSizeBytes:   activeQuota,
+		QuotaScratchDirs: sandboxQuotaDirs,
+		IsolateNet:       true,
+		Limits:           limits,
+		Driver:           caps.Sandbox.ActiveDriver,
 	})
 	if sbErr != nil {
+		leaseRelease()
 		cancel()
 		failCleanup()
 		return JobRecord{}, sbErr
@@ -429,7 +387,8 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		Args:              append([]string(nil), profile.Args...),
 		ExecutionMode:     ExecutionModeWorkspaceSandbox,
 		ExecutionLocation: ExecutionModeWorkspaceSandbox,
-		GrantID:           strings.TrimSpace(req.GrantID),
+		GrantID:           grantID,
+		CredentialID:      req.CredentialID,
 		Provenance:        ProvenanceWorkspaceSandboxDev,
 		TrustedForPublish: false,
 		SandboxDriver:     string(caps.Sandbox.ActiveDriver),
@@ -451,6 +410,7 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 
 	if err := cmd.Start(); err != nil {
 		cleanup()
+		leaseRelease()
 		cancel()
 		failCleanup()
 		return JobRecord{}, err
@@ -474,7 +434,7 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 	b.mu.Unlock()
 
 	b.wg.Add(1)
-	go b.waitJob(entry, cmd, jobCtx, cancel, cleanup, cacheRelease, releaseSlot)
+	go b.waitJob(entry, cmd, jobCtx, cancel, cleanup, leaseRelease, cacheRelease, releaseSlot)
 
 	return rec, nil
 }
@@ -485,12 +445,14 @@ func (b *Broker) waitJob(
 	jobCtx context.Context,
 	cancel context.CancelFunc,
 	cleanup func(),
+	leaseRelease func(),
 	cacheRelease func(),
 	releaseSlot func(),
 ) {
 	defer b.wg.Done()
 	defer func() {
 		cleanup()
+		leaseRelease()
 		cancel()
 		_ = os.RemoveAll(entry.workDir)
 		cacheRelease()
@@ -580,8 +542,8 @@ func (b *Broker) ListJobs(projectID string, limit int) []JobRecord {
 	return out
 }
 
-// CancelJob cancels a running job in projectID if caller is owner or the job's actor.
-func (b *Broker) CancelJob(projectID, jobID, callerActorID string, isOwner bool) (JobRecord, error) {
+// CancelJob cancels a running job in projectID if caller is owner or the job's actor+credential.
+func (b *Broker) CancelJob(projectID, jobID, callerActorID, callerCredID string, isOwner bool) (JobRecord, error) {
 	b.mu.Lock()
 	entry, ok := b.jobs[jobID]
 	b.mu.Unlock()
@@ -593,9 +555,9 @@ func (b *Broker) CancelJob(projectID, jobID, callerActorID string, isOwner bool)
 		entry.mu.Unlock()
 		return JobRecord{}, ErrJobNotFound
 	}
-	if !isOwner && entry.record.Actor != callerActorID {
+	if !isOwner && (entry.record.Actor != callerActorID || (entry.record.CredentialID != "" && entry.record.CredentialID != callerCredID)) {
 		entry.mu.Unlock()
-		return JobRecord{}, fmt.Errorf("%w: cannot cancel job owned by another actor", ErrPolicyDenied)
+		return JobRecord{}, fmt.Errorf("%w: cannot cancel job owned by another actor/credential", ErrPolicyDenied)
 	}
 	cancel := entry.cancel
 	rec := entry.record
@@ -670,109 +632,4 @@ func (b *Broker) Shutdown() {
 	}
 	b.mu.Unlock()
 	b.wg.Wait()
-}
-
-func checkoutToWorkDir(ctx context.Context, src *sourcefiles.Service, projectID, workDir string) (int64, string, error) {
-	var rev int64
-	var digest string
-	var cursor string
-	var expectedTotal int
-	materialized := 0
-	for {
-		page, err := src.Checkout(ctx, projectID, sourcefiles.CheckoutRequest{
-			Revision: rev,
-			Cursor:   cursor,
-		})
-		if err != nil {
-			return 0, "", err
-		}
-		if rev == 0 {
-			rev = page.Revision
-			digest = page.TreeDigest
-			expectedTotal = page.TotalFiles
-		} else if page.Revision != rev || page.TreeDigest != digest {
-			return 0, "", errors.New("checkout revision/digest changed during pagination")
-		}
-		for _, f := range page.Files {
-			if f.Size > sourcefiles.MaxFileBytes {
-				return 0, "", sourcefiles.ErrFileTooLarge
-			}
-			target, jErr := sourcefiles.SafeJoin(workDir, f.Path)
-			if jErr != nil {
-				return 0, "", jErr
-			}
-			var raw []byte
-			if f.Encoding == "base64" {
-				raw, err = base64.StdEncoding.DecodeString(f.Content)
-			} else {
-				raw = []byte(f.Content)
-			}
-			if err != nil {
-				return 0, "", err
-			}
-			sum := sha256.Sum256(raw)
-			if hex.EncodeToString(sum[:]) != f.SHA256 {
-				return 0, "", fmt.Errorf("checkout digest mismatch for %s", f.Path)
-			}
-			if mkErr := os.MkdirAll(filepath.Dir(target), 0o750); mkErr != nil {
-				return 0, "", mkErr
-			}
-			if wErr := os.WriteFile(target, raw, 0o600); wErr != nil {
-				return 0, "", wErr
-			}
-			materialized++
-		}
-		if !page.HasMore || page.NextCursor == "" {
-			break
-		}
-		cursor = page.NextCursor
-	}
-	if materialized != expectedTotal {
-		return 0, "", fmt.Errorf("incomplete checkout materialization: got %d files, expected %d", materialized, expectedTotal)
-	}
-	return rev, digest, nil
-}
-
-func buildSanitizedToolEnv(probe ToolProbe, homeDir, tmpDir, cacheDir string, memMB int) []string {
-	var binDirs []string
-	seen := map[string]bool{}
-	addDir := func(d string) {
-		if d != "" && !seen[d] {
-			seen[d] = true
-			binDirs = append(binDirs, d)
-		}
-	}
-	addDir(filepath.Dir(probe.BinaryPath))
-	for _, p := range probe.ReadOnlyPaths {
-		if filepath.Base(p) == "bin" {
-			addDir(p)
-		} else {
-			cand := filepath.Join(p, "bin")
-			if info, err := os.Stat(cand); err == nil && info.IsDir() {
-				addDir(cand)
-			}
-		}
-	}
-	sort.Strings(binDirs)
-	pathVal := strings.Join(append(binDirs, "/usr/local/bin", "/usr/bin", "/bin"), ":")
-
-	base := []string{
-		"PATH=" + pathVal,
-		"HOME=" + homeDir,
-		"TMPDIR=" + tmpDir,
-		"LANG=C.UTF-8",
-		"GOCACHE=" + filepath.Join(cacheDir, "go-build"),
-		"GOMODCACHE=" + filepath.Join(cacheDir, "go-mod"),
-		"GOPATH=" + filepath.Join(cacheDir, "gopath"),
-		"GOPROXY=off",
-		"GOSUMDB=off",
-		"CARGO_HOME=" + filepath.Join(cacheDir, "cargo"),
-		"CARGO_NET_OFFLINE=true",
-		"CARGO_TARGET_DIR=" + filepath.Join(cacheDir, "cargo-target"),
-		"CARGO_INCREMENTAL=0",
-		"npm_config_cache=" + filepath.Join(cacheDir, "npm"),
-		"npm_config_offline=true",
-		"npm_config_ignore_scripts=true",
-	}
-	return sandboxd.BuildWorkloadEnv(base, nil, memMB)
 }

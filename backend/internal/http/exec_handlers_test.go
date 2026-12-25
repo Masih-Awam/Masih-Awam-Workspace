@@ -15,6 +15,9 @@ import (
 )
 
 func TestExecBrokerHTTPAndMCP(t *testing.T) {
+	if pinsJSON, pErr := execbroker.BuildHostTrustedPinsJSON("go", "gopls", "node"); pErr == nil {
+		t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
+	}
 	dir := t.TempDir()
 	projStore, err := store.NewFileProjectStore(dir)
 	if err != nil {
@@ -195,6 +198,52 @@ func TestExecBrokerHTTPAndMCP(t *testing.T) {
 	}
 	if _, body := callMCP("source_lsp_diagnostics", map[string]any{"projectId": "hc-exec", "language": "go", "path": "main.go", "content": "package main"}); !strings.Contains(body, "no active scoped grant") {
 		t.Fatalf("expected MCP source_lsp_diagnostics denied without grant, got body=%s", body)
+	}
+
+	// Owner issues a single_shot grant bound to tok's CredentialID + exact revision/treeDigest -> 1st call succeeds, 2nd call rejected
+	var hcRev struct {
+		Revision   int64  `json:"revision"`
+		TreeDigest string `json:"treeDigest"`
+	}
+	if histRes := e.apiCall(http.MethodGet, "/api/v1/projects/hc-exec/files/history", "", nil); histRes.StatusCode == http.StatusOK {
+		var h struct {
+			Revisions []struct {
+				Revision   int64  `json:"revision"`
+				TreeDigest string `json:"treeDigest"`
+			} `json:"revisions"`
+		}
+		_ = json.Unmarshal([]byte(readBody(histRes)), &h)
+		if len(h.Revisions) > 0 {
+			hcRev.Revision = h.Revisions[0].Revision
+			hcRev.TreeDigest = h.Revisions[0].TreeDigest
+		}
+	}
+	ssPayload, _ := json.Marshal(map[string]any{
+		"kind":         "single_shot",
+		"credentialId": "mcp:" + tok.ID,
+		"capability":   "sandbox.dev",
+		"tasks":        []string{"go_test"},
+		"revision":     hcRev.Revision,
+		"treeDigest":   hcRev.TreeDigest,
+		"ttlSeconds":   120,
+	})
+	ssRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-exec/ide/grants", string(ssPayload), sameOrigin)
+	ssBody := readBody(ssRes)
+	if ssRes.StatusCode != http.StatusCreated {
+		t.Fatalf("issue single_shot grant: %d body=%s", ssRes.StatusCode, ssBody)
+	}
+	var ssGrant execbroker.ExecutionGrant
+	if err := json.Unmarshal([]byte(ssBody), &ssGrant); err != nil {
+		t.Fatalf("unmarshal single_shot grant: %v body=%s", err, ssBody)
+	}
+	if capPayload.Capabilities.StrictReady && capPayload.Capabilities.Toolchains["go"].Status == execbroker.StatusSupported {
+		code, body := callMCP("source_job_start", map[string]any{"projectId": "hc-exec", "taskId": "go_test", "executionMode": "workspace_sandbox", "grantId": ssGrant.ID})
+		if code != http.StatusOK || strings.Contains(body, `"isError":true`) {
+			t.Fatalf("expected 1st single_shot MCP source_job_start to succeed, got code=%d body=%s", code, body)
+		}
+		if _, body2 := callMCP("source_job_start", map[string]any{"projectId": "hc-exec", "taskId": "go_test", "executionMode": "workspace_sandbox", "grantId": ssGrant.ID}); !strings.Contains(body2, "consumed") && !strings.Contains(body2, "no active scoped grant") {
+			t.Fatalf("expected 2nd single_shot MCP call to be rejected as consumed, got body=%s", body2)
+		}
 	}
 
 	// Owner issues a reusable dev_session grant via HTTP

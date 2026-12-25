@@ -1,8 +1,10 @@
 import type {
   IdeCapabilityReport,
   IdeDiffResponse,
+  IdeExecutionGrant,
   IdeFileContent,
   IdeFileEntry,
+  IdeGrantAuditEvent,
   IdeJobDetail,
   IdeJobRecord,
   IdeLSPCompletionItem,
@@ -385,4 +387,52 @@ export async function getIdeLspDefinitionApi(
   );
   if (!res.ok) return res;
   return { ok: true, data: res.data.locations ?? [] };
+}
+
+export async function listIdeGrantsApi(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<{ grants: IdeExecutionGrant[]; audit: IdeGrantAuditEvent[] }>> {
+  const res = await fetchJSON<{ grants: IdeExecutionGrant[]; audit: IdeGrantAuditEvent[] }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/grants`,
+    { signal },
+  );
+  if (!res.ok) return res;
+  return { ok: true, data: { grants: res.data.grants ?? [], audit: res.data.audit ?? [] } };
+}
+
+export async function issueIdeGrantApi(
+  projectId: string,
+  payload: {
+    kind: "single_shot" | "dev_session";
+    actorId?: string;
+    credentialId?: string;
+    capability: string;
+    tasks: string[];
+    ttlSeconds?: number;
+  },
+): Promise<ApiResult<IdeExecutionGrant>> {
+  return fetchJSON<IdeExecutionGrant>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/grants`,
+    {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function revokeIdeGrantApi(
+  projectId: string,
+  grantId: string,
+  reason?: string,
+): Promise<ApiResult<IdeExecutionGrant>> {
+  return fetchJSON<IdeExecutionGrant>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/grants/${encodeURIComponent(grantId)}/revoke`,
+    {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(reason ? { reason } : {}),
+    },
+  );
 }

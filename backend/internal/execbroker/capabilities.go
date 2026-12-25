@@ -31,6 +31,7 @@ var (
 	ErrUnknownTask          = errors.New("unknown allowlisted task profile")
 	ErrSandboxBlocked       = errors.New("strict OS sandbox is required and unavailable on this host")
 	ErrToolchainUnavailable = errors.New("required toolchain is unavailable on this host")
+	ErrToolchainUntrusted   = errors.New("trusted operator toolchain pin required for execution")
 	ErrExecutionModeOptIn   = errors.New("workspace execution requires explicit executionMode=workspace_sandbox")
 	ErrConcurrencyLimit     = errors.New("sandbox job or LSP concurrency limit reached")
 	ErrJobNotFound          = errors.New("sandbox job not found")
@@ -230,7 +231,7 @@ var reservedPolicyTasks = map[string]string{
 	"arbitrary_exec": "arbitrary executables/commands are denied; use allowlisted task profiles",
 }
 
-// StrictExecutionReady unconditionally enforces filesystem, process, network, and resource isolation,
+// StrictExecutionReady unconditionally enforces filesystem, process, network, resource, and storage quota isolation,
 // ignoring legacy WORKLOAD_ALLOW_UNSAFE_BASIC / WORKLOAD_REQUIRE_OS_SANDBOX overrides.
 func StrictExecutionReady(caps sandboxd.SandboxCapabilities) (bool, string) {
 	if caps.ActiveDriver == sandboxd.DriverBasic || caps.DegradedMode {
@@ -240,10 +241,37 @@ func StrictExecutionReady(caps sandboxd.SandboxCapabilities) (bool, string) {
 		}
 		return false, reason
 	}
-	if !caps.FilesystemIsolation || !caps.ProcessIsolation || !caps.NetworkIsolation || !caps.ResourceLimits {
-		return false, fmt.Sprintf("driver %q lacks full fs/pid/net/rlimit isolation", caps.ActiveDriver)
+	if !caps.FilesystemIsolation || !caps.ProcessIsolation || !caps.NetworkIsolation || !caps.ResourceLimits || !caps.StorageQuotaIsolation {
+		return false, fmt.Sprintf("driver %q lacks full fs/pid/net/rlimit/storage-quota isolation", caps.ActiveDriver)
 	}
 	return true, ""
+}
+
+// VerifyTrustedAdmission requires an operator-pinned, digest-verified toolchain/LSP for execution.
+// Host PATH discovery alone is informational and never admitted for execution.
+func VerifyTrustedAdmission(caps CapabilityReport, name string, isLSP bool) (ToolProbe, error) {
+	m := caps.Toolchains
+	if isLSP {
+		m = caps.LSPs
+	}
+	probe, ok := m[name]
+	if !ok {
+		return ToolProbe{}, fmt.Errorf("%w: %s", ErrToolchainUntrusted, name)
+	}
+	if !probe.Trusted {
+		reason := "unpinned host discovery is not trusted for execution"
+		if probe.Reason != "" {
+			reason = probe.Reason
+		}
+		return ToolProbe{}, fmt.Errorf("%w: %s (%s)", ErrToolchainUntrusted, name, reason)
+	}
+	if probe.Status != StatusSupported || probe.BinaryPath == "" {
+		if isLSP {
+			return ToolProbe{}, fmt.Errorf("%w: %s (%s)", ErrLSPUnavailable, name, probe.Reason)
+		}
+		return ToolProbe{}, fmt.Errorf("%w: %s (%s)", ErrToolchainUnavailable, name, probe.Reason)
+	}
+	return probe, nil
 }
 
 // LookupTaskProfile checks allowlisted task profiles and returns ErrPolicyDenied for reserved operations.
@@ -454,6 +482,17 @@ func collectReadOnlyPaths(binPath, name, rustSysroot string) []string {
 	return paths
 }
 
+func isWithinAnyRoot(target string, roots []string) bool {
+	cleanTarget := filepath.Clean(target)
+	for _, r := range roots {
+		cleanRoot := filepath.Clean(r)
+		if cleanTarget == cleanRoot || strings.HasPrefix(cleanTarget, cleanRoot+string(os.PathSeparator)) {
+			return true
+		}
+	}
+	return false
+}
+
 func probeWithPins(name, language, role string, extraCandidates []string, rustSysroot string, pins map[string]TrustedToolchainPin, pinsActive bool, pinErr error, args ...string) ToolProbe {
 	if pinErr != nil {
 		return ToolProbe{
@@ -475,7 +514,64 @@ func probeWithPins(name, language, role string, extraCandidates []string, rustSy
 				Reason:   name + " not configured in trusted toolchain pins",
 			}
 		}
-		out, runErr := runBoundedProbe(pin.BinaryPath, probeSanitizedEnv(rustSysroot), args...)
+		realBin, rErr := filepath.EvalSymlinks(pin.BinaryPath)
+		if rErr != nil {
+			return ToolProbe{
+				Name:            name,
+				Language:        language,
+				Role:            role,
+				Status:          StatusBlocked,
+				ProvisionSource: "owner_pinned",
+				Reason:          fmt.Sprintf("%s pinned binary unreadable: %v", name, rErr),
+			}
+		}
+		if !isWithinAnyRoot(realBin, pin.ApprovedRoots) {
+			return ToolProbe{
+				Name:            name,
+				Language:        language,
+				Role:            role,
+				Status:          StatusBlocked,
+				ProvisionSource: "owner_pinned",
+				Reason:          fmt.Sprintf("%s binary lies outside approvedRoots", name),
+			}
+		}
+		// Verify SHA-256 integrity BEFORE invoking any probe command!
+		actualSHA := fileSHA256Hex(realBin)
+		if actualSHA == "" || !strings.EqualFold(actualSHA, strings.TrimSpace(pin.ExpectedSHA256)) {
+			return ToolProbe{
+				Name:            name,
+				Language:        language,
+				Role:            role,
+				Status:          StatusBlocked,
+				ProvisionSource: "owner_pinned",
+				Reason:          fmt.Sprintf("%s pinned SHA-256 mismatch", name),
+			}
+		}
+		for _, comp := range pin.CompanionTools {
+			compPin, hasComp := pins[comp]
+			if !hasComp {
+				return ToolProbe{
+					Name:            name,
+					Language:        language,
+					Role:            role,
+					Status:          StatusBlocked,
+					ProvisionSource: "owner_pinned",
+					Reason:          fmt.Sprintf("%s missing required companion pin %q", name, comp),
+				}
+			}
+			compReal, cErr := filepath.EvalSymlinks(compPin.BinaryPath)
+			if cErr != nil || !isWithinAnyRoot(compReal, compPin.ApprovedRoots) || !strings.EqualFold(fileSHA256Hex(compReal), strings.TrimSpace(compPin.ExpectedSHA256)) {
+				return ToolProbe{
+					Name:            name,
+					Language:        language,
+					Role:            role,
+					Status:          StatusBlocked,
+					ProvisionSource: "owner_pinned",
+					Reason:          fmt.Sprintf("%s companion %q failed pin verification", name, comp),
+				}
+			}
+		}
+		out, runErr := runBoundedProbe(realBin, probeSanitizedEnv(rustSysroot), args...)
 		if runErr != nil {
 			return ToolProbe{
 				Name:            name,
@@ -488,17 +584,6 @@ func probeWithPins(name, language, role string, extraCandidates []string, rustSy
 		}
 		if idx := strings.IndexByte(out, '\n'); idx >= 0 {
 			out = strings.TrimSpace(out[:idx])
-		}
-		actualSHA := fileSHA256Hex(pin.BinaryPath)
-		if !strings.EqualFold(actualSHA, strings.TrimSpace(pin.ExpectedSHA256)) {
-			return ToolProbe{
-				Name:            name,
-				Language:        language,
-				Role:            role,
-				Status:          StatusBlocked,
-				ProvisionSource: "owner_pinned",
-				Reason:          fmt.Sprintf("%s pinned SHA-256 mismatch", name),
-			}
 		}
 		if pin.ExpectedVersion != "" && !strings.HasPrefix(out, pin.ExpectedVersion) {
 			return ToolProbe{
@@ -519,7 +604,7 @@ func probeWithPins(name, language, role string, extraCandidates []string, rustSy
 			BinarySHA256:    actualSHA,
 			Trusted:         true,
 			ProvisionSource: "owner_pinned",
-			BinaryPath:      pin.BinaryPath,
+			BinaryPath:      realBin,
 			ReadOnlyPaths:   append([]string(nil), pin.ApprovedRoots...),
 		}
 	}

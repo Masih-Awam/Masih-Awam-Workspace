@@ -308,3 +308,36 @@ export interface IdeLSPLocation {
   line: number;
   col: number;
 }
+
+export interface IdeExecutionGrant {
+  id: string;
+  kind: "single_shot" | "dev_session";
+  actorId: string;
+  credentialId?: string;
+  issuedBy: string;
+  projectId: string;
+  capability: string;
+  tasks: string[];
+  executionLocation: string;
+  revision?: number;
+  treeDigest?: string;
+  issuedAt: string;
+  expiresAt: string;
+  consumedAt?: string;
+  revokedAt?: string;
+  revokedBy?: string;
+  revokeReason?: string;
+}
+
+export interface IdeGrantAuditEvent {
+  timestamp: string;
+  action: string;
+  grantId?: string;
+  kind?: string;
+  actorId: string;
+  projectId: string;
+  capability?: string;
+  taskId?: string;
+  revision?: number;
+  reason?: string;
+}

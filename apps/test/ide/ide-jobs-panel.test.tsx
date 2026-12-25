@@ -62,6 +62,8 @@ describe("IdeJobsPanel", () => {
     const onStartTask = vi.fn();
     const onSelectDiagnostic = vi.fn();
     const onCancelJob = vi.fn();
+    const onStartDevSession = vi.fn();
+    const onRevokeGrant = vi.fn();
 
     render(
       <IdeJobsPanel
@@ -133,10 +135,36 @@ describe("IdeJobsPanel", () => {
           },
         ]}
         startingJob={false}
+        grants={[
+          {
+            id: "grant-1",
+            kind: "dev_session",
+            actorId: "owner",
+            issuedBy: "owner",
+            projectId: "p1",
+            capability: "sandbox.dev",
+            tasks: ["go_test", "lsp"],
+            executionLocation: "workspace_sandbox",
+            issuedAt: "2026-12-25T00:00:00Z",
+            expiresAt: "2026-12-25T00:15:00Z",
+          },
+        ]}
+        grantAudit={[
+          {
+            timestamp: "2026-12-25T00:00:00Z",
+            action: "issued",
+            grantId: "grant-1",
+            actorId: "owner",
+            projectId: "p1",
+            capability: "sandbox.dev",
+          },
+        ]}
         onStartTask={onStartTask}
         onSelectJob={vi.fn()}
         onCancelJob={onCancelJob}
         onEvictCache={vi.fn()}
+        onStartDevSession={onStartDevSession}
+        onRevokeGrant={onRevokeGrant}
         onSelectDiagnostic={onSelectDiagnostic}
         onClose={vi.fn()}
       />,
@@ -157,5 +185,13 @@ describe("IdeJobsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /capabilities/i }));
     expect(screen.getByText(/gopls: supported/i)).toBeInTheDocument();
     expect(screen.getByText(/rust-analyzer: unavailable/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /grants/i }));
+    expect(screen.getByText(/dev_session/i)).toBeInTheDocument();
+    expect(screen.getByText(/issued · sandbox\.dev/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /start dev session/i }));
+    expect(onStartDevSession).toHaveBeenCalledWith(["go_test", "lsp"]);
+    fireEvent.click(screen.getByRole("button", { name: /revoke/i }));
+    expect(onRevokeGrant).toHaveBeenCalledWith("grant-1");
   });
 });

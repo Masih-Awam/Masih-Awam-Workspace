@@ -29,9 +29,10 @@ const (
 )
 
 var (
-	ErrGrantDenied  = errors.New("execution grant denied")
-	ErrGrantExpired = errors.New("execution grant expired")
-	ErrGrantRevoked = errors.New("execution grant revoked")
+	ErrGrantDenied       = errors.New("execution grant denied")
+	ErrGrantExpired      = errors.New("execution grant expired")
+	ErrGrantRevoked      = errors.New("execution grant revoked")
+	ErrCorruptGrantStore = errors.New("corrupt execution grant store")
 )
 
 var approvedRestoreRegistries = map[string]bool{
@@ -70,6 +71,7 @@ type ExecutionGrant struct {
 	Registries        []string   `json:"registries,omitempty"`
 	IssuedAt          time.Time  `json:"issuedAt"`
 	ExpiresAt         time.Time  `json:"expiresAt"`
+	ConsumedAt        *time.Time `json:"consumedAt,omitempty"`
 	RevokedAt         *time.Time `json:"revokedAt,omitempty"`
 	RevokedBy         string     `json:"revokedBy,omitempty"`
 	RevokeReason      string     `json:"revokeReason,omitempty"`
@@ -120,16 +122,60 @@ type GrantStore struct {
 	workRoot string
 	onRevoke func(grantID string)
 
-	mu     sync.Mutex
-	grants map[string]*ExecutionGrant
+	mu           sync.Mutex
+	grants       map[string]*ExecutionGrant
+	activeLeases map[string]map[string]context.CancelFunc
+	loadErr      error
+}
+
+// AdmissionLease binds an in-flight or active workload to a validated ExecutionGrant.
+type AdmissionLease struct {
+	Grant    ExecutionGrant
+	Deadline time.Time
+	store    *GrantStore
+	leaseID  string
+}
+
+// BindCancel registers an active cancellation handle under the grant lease so revocation immediately cancels it.
+func (l *AdmissionLease) BindCancel(cancel context.CancelFunc) (func(), error) {
+	if l == nil || l.store == nil {
+		return func() {}, nil
+	}
+	gs := l.store
+	gs.mu.Lock()
+	g, ok := gs.grants[l.Grant.ID]
+	if !ok || g.RevokedAt != nil || !time.Now().UTC().Before(g.ExpiresAt) {
+		gs.mu.Unlock()
+		return nil, fmt.Errorf("%w: grant revoked or expired during startup", ErrPolicyDenied)
+	}
+	if gs.activeLeases[l.Grant.ID] == nil {
+		gs.activeLeases[l.Grant.ID] = make(map[string]context.CancelFunc)
+	}
+	gs.activeLeases[l.Grant.ID][l.leaseID] = cancel
+	gs.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			gs.mu.Lock()
+			if m := gs.activeLeases[l.Grant.ID]; m != nil {
+				delete(m, l.leaseID)
+				if len(m) == 0 {
+					delete(gs.activeLeases, l.Grant.ID)
+				}
+			}
+			gs.mu.Unlock()
+		})
+	}, nil
 }
 
 // NewGrantStore initializes a GrantStore and loads persisted grants from disk.
 func NewGrantStore(workRoot string, onRevoke func(grantID string)) *GrantStore {
 	gs := &GrantStore{
-		workRoot: workRoot,
-		onRevoke: onRevoke,
-		grants:   make(map[string]*ExecutionGrant),
+		workRoot:     workRoot,
+		onRevoke:     onRevoke,
+		grants:       make(map[string]*ExecutionGrant),
+		activeLeases: make(map[string]map[string]context.CancelFunc),
 	}
 	gs.loadLocked()
 	return gs
@@ -146,10 +192,14 @@ func (gs *GrantStore) auditFile() string {
 func (gs *GrantStore) loadLocked() {
 	raw, err := os.ReadFile(gs.grantsFile())
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			gs.loadErr = fmt.Errorf("%w: %v", ErrCorruptGrantStore, err)
+		}
 		return
 	}
 	var list []ExecutionGrant
-	if json.Unmarshal(raw, &list) != nil {
+	if err := json.Unmarshal(raw, &list); err != nil {
+		gs.loadErr = fmt.Errorf("%w: %v", ErrCorruptGrantStore, err)
 		return
 	}
 	for i := range list {
@@ -301,6 +351,9 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 
 	gs.mu.Lock()
 	defer gs.mu.Unlock()
+	if gs.loadErr != nil {
+		return ExecutionGrant{}, gs.loadErr
+	}
 	gs.grants[grant.ID] = &grant
 	if err := gs.persistLocked(); err != nil {
 		delete(gs.grants, grant.ID)
@@ -319,10 +372,23 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 	return grant, nil
 }
 
-// Authorize verifies an active grant (or matching dev_session) and logs used/denied/expired audit events.
+// Authorize verifies an active grant (or matching dev_session) without consuming single_shot grants.
 func (gs *GrantStore) Authorize(ctx context.Context, req AuthorizeGrantRequest) (ExecutionGrant, error) {
-	if err := ctx.Err(); err != nil {
+	lease, err := gs.admit(ctx, req, false)
+	if err != nil {
 		return ExecutionGrant{}, err
+	}
+	return lease.Grant, nil
+}
+
+// AcquireAdmission atomically validates, consumes single_shot grants, and returns a revocable AdmissionLease.
+func (gs *GrantStore) AcquireAdmission(ctx context.Context, req AuthorizeGrantRequest) (*AdmissionLease, error) {
+	return gs.admit(ctx, req, true)
+}
+
+func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, consumeSingleShot bool) (*AdmissionLease, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	now := time.Now().UTC()
 	taskID := strings.ToLower(strings.TrimSpace(req.TaskID))
@@ -330,7 +396,11 @@ func (gs *GrantStore) Authorize(ctx context.Context, req AuthorizeGrantRequest) 
 	gs.mu.Lock()
 	defer gs.mu.Unlock()
 
-	deny := func(err error, grantID, action, reason string) (ExecutionGrant, error) {
+	if gs.loadErr != nil {
+		return nil, gs.loadErr
+	}
+
+	deny := func(err error, grantID, action, reason string) (*AdmissionLease, error) {
 		gs.appendAuditLocked(GrantAuditEvent{
 			Timestamp:  now,
 			Action:     action,
@@ -342,7 +412,7 @@ func (gs *GrantStore) Authorize(ctx context.Context, req AuthorizeGrantRequest) 
 			Revision:   req.Revision,
 			Reason:     reason,
 		})
-		return ExecutionGrant{}, fmt.Errorf("%w: %s", err, reason)
+		return nil, fmt.Errorf("%w: %s", err, reason)
 	}
 
 	var candidate *ExecutionGrant
@@ -402,6 +472,17 @@ func (gs *GrantStore) Authorize(ctx context.Context, req AuthorizeGrantRequest) 
 		if candidate.Revision != req.Revision || candidate.TreeDigest != req.TreeDigest {
 			return deny(ErrPolicyDenied, candidate.ID, "denied", "grant revision/treeDigest mismatch")
 		}
+		if candidate.ConsumedAt != nil {
+			return deny(ErrPolicyDenied, candidate.ID, "denied", "single_shot grant already consumed")
+		}
+		if consumeSingleShot {
+			consumed := now
+			candidate.ConsumedAt = &consumed
+			if err := gs.persistLocked(); err != nil {
+				candidate.ConsumedAt = nil
+				return nil, err
+			}
+		}
 	}
 
 	gs.appendAuditLocked(GrantAuditEvent{
@@ -415,7 +496,12 @@ func (gs *GrantStore) Authorize(ctx context.Context, req AuthorizeGrantRequest) 
 		Revision:   req.Revision,
 		Reason:     candidate.Kind,
 	})
-	return *candidate, nil
+	return &AdmissionLease{
+		Grant:    *candidate,
+		Deadline: candidate.ExpiresAt,
+		store:    gs,
+		leaseID:  uuid.NewString()[:8],
+	}, nil
 }
 
 // Revoke immediately revokes a grant, records audit trail, and notifies active workload cleanup.
@@ -425,6 +511,10 @@ func (gs *GrantStore) Revoke(ctx context.Context, actorID, projectID, grantID, r
 	}
 	now := time.Now().UTC()
 	gs.mu.Lock()
+	if gs.loadErr != nil {
+		gs.mu.Unlock()
+		return ExecutionGrant{}, gs.loadErr
+	}
 	g, ok := gs.grants[grantID]
 	if !ok || g.ProjectID != projectID {
 		gs.mu.Unlock()
@@ -449,10 +539,18 @@ func (gs *GrantStore) Revoke(ctx context.Context, actorID, projectID, grantID, r
 			Reason:     g.RevokeReason,
 		})
 	}
+	var cancels []context.CancelFunc
+	for _, fn := range gs.activeLeases[grantID] {
+		cancels = append(cancels, fn)
+	}
+	delete(gs.activeLeases, grantID)
 	out := *g
 	cb := gs.onRevoke
 	gs.mu.Unlock()
 
+	for _, fn := range cancels {
+		fn()
+	}
 	if cb != nil {
 		cb(grantID)
 	}

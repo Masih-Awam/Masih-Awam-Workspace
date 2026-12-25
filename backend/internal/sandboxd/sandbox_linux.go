@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -56,7 +57,7 @@ func probeBwrap() bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bwrap", "--unshare-pid", "--ro-bind", "/", "/", "--", "true")
+	cmd := exec.CommandContext(ctx, "bwrap", "--unshare-pid", "--size", "1048576", "--tmpfs", "/tmp", "--ro-bind", "/", "/", "--", "true")
 	return cmd.Run() == nil
 }
 
@@ -96,6 +97,7 @@ func detectOSCapabilities(requested SandboxDriver) SandboxCapabilities {
 		caps.ProcessIsolation = true
 		caps.NetworkIsolation = true
 		caps.ResourceLimits = true
+		caps.StorageQuotaIsolation = true
 	case DriverLandlock:
 		caps.FilesystemIsolation = true
 		caps.ResourceLimits = true
@@ -141,7 +143,19 @@ func wrapCmdWithBwrap(cmd *exec.Cmd, spec shimSpec) error {
 	if spec.IsolateNet {
 		args = append(args, "--unshare-net")
 	}
-	args = append(args, "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp")
+	args = append(args, "--dev", "/dev", "--proc", "/proc")
+	if spec.TmpfsSizeBytes > 0 {
+		sizeArg := strconv.FormatInt(spec.TmpfsSizeBytes, 10)
+		args = append(args, "--size", sizeArg, "--tmpfs", "/tmp")
+		if len(spec.QuotaScratchDirs) > 0 {
+			args = append(args, "--size", sizeArg, "--tmpfs", "/sandbox-rw")
+			for _, dir := range spec.QuotaScratchDirs {
+				args = append(args, "--dir", dir)
+			}
+		}
+	} else {
+		args = append(args, "--tmpfs", "/tmp")
+	}
 
 	bound := map[string]bool{}
 	roBindIfExists := func(p string) {
@@ -187,9 +201,13 @@ func wrapCmdWithBwrap(cmd *exec.Cmd, spec shimSpec) error {
 		roBindIfExists(filepath.Dir(spec.Target))
 	}
 	if spec.WorkDir != "" {
-		args = append(args, "--bind", spec.WorkDir, spec.WorkDir, "--chdir", spec.WorkDir)
+		if spec.ReadOnlyWorkDir {
+			args = append(args, "--ro-bind", spec.WorkDir, spec.WorkDir, "--chdir", spec.WorkDir)
+		} else {
+			args = append(args, "--bind", spec.WorkDir, spec.WorkDir, "--chdir", spec.WorkDir)
+		}
 	}
-	if spec.TmpDir != "" && !strings.HasPrefix(spec.TmpDir, spec.WorkDir+string(os.PathSeparator)) && spec.TmpDir != spec.WorkDir {
+	if spec.TmpDir != "" && !(spec.ReadOnlyWorkDir && spec.TmpfsSizeBytes > 0) && !strings.HasPrefix(spec.TmpDir, spec.WorkDir+string(os.PathSeparator)) && spec.TmpDir != spec.WorkDir {
 		args = append(args, "--bind", spec.TmpDir, spec.TmpDir)
 	}
 

@@ -16,6 +16,8 @@ type authScopeKey struct{}
 // AuthScope carries the authenticated caller's user identity and optional project-level grant list.
 type AuthScope struct {
 	UserID          string
+	CredentialID    string
+	IsOwnerSession  bool
 	AllowedProjects []string
 	Restricted      bool
 }

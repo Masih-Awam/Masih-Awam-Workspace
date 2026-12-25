@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
@@ -18,6 +19,9 @@ import (
 func TestBrowserIDEFlows(t *testing.T) {
 	if os.Getenv("MAWAM_BROWSER_VERIFY") != "1" {
 		t.Skip("set MAWAM_BROWSER_VERIFY=1 to run headless Chromium browser verification")
+	}
+	if pinsJSON, pErr := execbroker.BuildHostTrustedPinsJSON("go", "gopls", "node"); pErr == nil {
+		t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
 	}
 	scriptPath := os.Getenv("MAWAM_BROWSER_SCRIPT")
 	if scriptPath == "" {

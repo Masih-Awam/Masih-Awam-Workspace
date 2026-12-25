@@ -1,20 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle,
-  ArrowLeft,
-  Check,
-  Code2,
-  Copy,
-  Download,
-  Files,
-  GitCompare,
-  History,
-  Lock,
-  Save,
-  Search,
-  Sparkles,
-  Terminal,
-  X,
+  AlertTriangle, ArrowLeft, Check, Code2, Copy, Download, Files,
+  GitCompare, History, Lock, Save, Search, Sparkles, Terminal, X,
 } from "lucide-react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
@@ -63,6 +50,7 @@ import { IdeDiffView } from "./IdeDiffView";
 import { IdeFileExplorer } from "./IdeFileExplorer";
 import { IdeJobsPanel } from "./IdeJobsPanel";
 import { IdeHistoryPanel, IdeSearchPanel } from "./IdeSidePanels";
+import { useIdeGrants } from "./useIdeGrants";
 import { QuickOpenDialog } from "./QuickOpenDialog";
 
 export function ProjectIdePage() {
@@ -135,6 +123,7 @@ export function ProjectIdePage() {
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [revealLine, setRevealLine] = useState<{ path: string; line: number } | null>(null);
   const [diffLayout, setDiffLayout] = useState<"split" | "unified">("split");
+  const { grants, audit, grantBusy, startDevSession, revokeGrant } = useIdeGrants(project?.id, mode === "highcode");
 
   useEffect(() => {
     if (projectsStatus === "unknown") {
@@ -732,6 +721,9 @@ export function ProjectIdePage() {
           jobs={jobs}
           activeJob={activeJob}
           diagnostics={diagnostics}
+          grants={grants}
+          grantAudit={audit}
+          grantBusy={grantBusy}
           startingJob={startingJob}
           onStartTask={(taskId) => {
             setStartingJob(true);
@@ -758,6 +750,8 @@ export function ProjectIdePage() {
             });
           }}
           onEvictCache={() => void evictIdeCacheApi(project.id)}
+          onStartDevSession={startDevSession}
+          onRevokeGrant={revokeGrant}
           onSelectDiagnostic={(p, line) => {
             void openFile(p);
             setRevealLine({ path: p, line });

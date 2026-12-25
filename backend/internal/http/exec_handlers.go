@@ -41,6 +41,10 @@ func execBrokerError(c *fiber.Ctx, err error) error {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "sandbox_blocked", err.Error())
 	case errors.Is(err, execbroker.ErrToolchainUnavailable):
 		return writeProblem(c, fiber.StatusServiceUnavailable, "toolchain_unavailable", err.Error())
+	case errors.Is(err, execbroker.ErrToolchainUntrusted):
+		return writeProblem(c, fiber.StatusServiceUnavailable, "toolchain_untrusted", err.Error())
+	case errors.Is(err, execbroker.ErrCorruptGrantStore):
+		return writeProblem(c, fiber.StatusInternalServerError, "corrupt_grant_store", err.Error())
 	case errors.Is(err, execbroker.ErrLSPUnavailable):
 		return writeProblem(c, fiber.StatusServiceUnavailable, "lsp_unavailable", err.Error())
 	case errors.Is(err, execbroker.ErrConcurrencyLimit):
@@ -102,7 +106,9 @@ func (s *server) startIDEJob(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid job request payload.")
 	}
-	rec, err := s.execBroker.StartJob(c.UserContext(), p.ID, user.Email, req)
+	req.CredentialID = "session:" + user.ID
+	req.IsOwnerSession = true
+	rec, err := s.execBroker.StartJob(c.UserContext(), p.ID, user.ID, req)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -188,7 +194,7 @@ func (s *server) cancelIDEJob(c *fiber.Ctx) error {
 	if s.execBroker == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "broker_unavailable", "Execution broker is not configured.")
 	}
-	rec, err := s.execBroker.CancelJob(p.ID, c.Params("jobId"), user.ID, true)
+	rec, err := s.execBroker.CancelJob(p.ID, c.Params("jobId"), user.ID, "session:"+user.ID, true)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -240,7 +246,7 @@ func (s *server) postIDELSPDiagnostics(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid LSP diagnostics request.")
 	}
-	diags, err := s.lspManager.Diagnostics(c.UserContext(), user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content)
+	diags, err := s.lspManager.Diagnostics(c.UserContext(), user.ID, "session:"+user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, true)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -259,7 +265,7 @@ func (s *server) postIDELSPHover(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid LSP hover request.")
 	}
-	res, err := s.lspManager.Hover(c.UserContext(), user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col)
+	res, err := s.lspManager.Hover(c.UserContext(), user.ID, "session:"+user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col, true)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -278,7 +284,7 @@ func (s *server) postIDELSPCompletion(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid LSP completion request.")
 	}
-	items, err := s.lspManager.Completion(c.UserContext(), user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col)
+	items, err := s.lspManager.Completion(c.UserContext(), user.ID, "session:"+user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col, true)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -297,7 +303,7 @@ func (s *server) postIDELSPDefinition(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid LSP definition request.")
 	}
-	locs, err := s.lspManager.Definition(c.UserContext(), user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col)
+	locs, err := s.lspManager.Definition(c.UserContext(), user.ID, "session:"+user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col, true)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
