@@ -5,7 +5,11 @@ package sandboxd
 import "os/exec"
 
 func detectOSCapabilities(_ SandboxDriver) SandboxCapabilities {
-	return SandboxCapabilities{ActiveDriver: DriverBasic}
+	return SandboxCapabilities{
+		ActiveDriver:  DriverBasic,
+		DegradedMode:  true,
+		BlockedReason: "OS-level workload sandboxing is not supported on this platform.",
+	}
 }
 
 func applyOSSandbox(_ string, _ *exec.Cmd, _ SandboxOptions, _ SandboxDriver) (func(), error) {

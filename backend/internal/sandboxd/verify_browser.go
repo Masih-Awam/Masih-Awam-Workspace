@@ -205,6 +205,7 @@ func runBrowserCheck(ctx context.Context, dir, toolchainDir, videoDir string, ro
 		buildBin = filepath.Join(toolchainDir, "node_modules", ".bin", "next")
 	}
 	buildStep := runToolStepWithOptions(ctx, dir, runtimeBinDir, buildName, []string{"NEXT_TELEMETRY_DISABLED=1"}, nil, DefaultBuildLimits(), buildBin, buildArgs...)
+	buildStep.ID = "build"
 	if !buildStep.OK {
 		return []toolchain.VerifyStep{buildStep}, nil
 	}
@@ -229,7 +230,7 @@ func runBrowserCheck(ctx context.Context, dir, toolchainDir, videoDir string, ro
 
 	scriptPath := filepath.Join(dir, ".mawam-browser-check.mjs")
 	if err := os.WriteFile(scriptPath, []byte(browserCheckScript), 0o644); err != nil {
-		return []toolchain.VerifyStep{buildStep, {Name: "Playwright Browser Check", OK: false, Output: err.Error()}}, nil
+		return []toolchain.VerifyStep{buildStep, {ID: "browser", Name: "Playwright Browser Check", OK: false, Output: err.Error()}}, nil
 	}
 	sysrootDir := filepath.Join(videoDir, "sysroot")
 	lim := DefaultBuildLimits()
@@ -247,6 +248,7 @@ func runBrowserCheck(ctx context.Context, dir, toolchainDir, videoDir string, ro
 		"ROUTES=" + string(routesJSON),
 		"VIEWPORTS=" + string(vpJSON),
 	}, videoSysrootFontEnv(sysrootDir)...), []string{videoDir}, lim, filepath.Join(runtimeBinDir, "node"), scriptPath)
+	step.ID = "browser"
 
 	check := &toolchain.BrowserCheck{OK: false, Viewports: browserCheckViewports, Routes: concrete}
 	if i := strings.LastIndex(step.Output, browserResultMarker); i >= 0 {

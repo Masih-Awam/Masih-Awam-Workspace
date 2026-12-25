@@ -1,8 +1,10 @@
 package workspace_e2e_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"sync"
 	"testing"
 
@@ -140,22 +142,25 @@ func TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E(t *testing.T) {
 		OK:      true,
 		Message: "All checks passed.",
 		Steps: []toolchain.VerifyStep{
-			{Name: "Biome Format & Lint", OK: true},
-			{Name: "TypeScript Typecheck", OK: true},
-			{Name: "Vitest Unit Tests", OK: true},
-			{Name: "Vite Production Build", OK: true},
-			{Name: "Playwright Browser Check", OK: true},
+			{ID: "lint", Name: "Biome Format & Lint", OK: true},
+			{ID: "typecheck", Name: "TypeScript Typecheck", OK: true},
+			{ID: "tests", Name: "Vitest Unit Tests", OK: true},
+			{ID: "build", Name: "Vite Production Build", OK: true},
+			{ID: "audit", Name: "Dependency Security Audit", OK: true},
+			{ID: "browser", Name: "Playwright Browser Check", OK: true},
 		},
 		Cases: []toolchain.TestCaseOutcome{
 			{SuiteID: "suite-publish-screen", CaseID: "case-screen", Status: "passed"},
 			{SuiteID: "suite-publish-flow", CaseID: "case-flow", Status: "passed"},
 		},
 		Coverage: &toolchain.FlowCoverageRun{
-			Nodes:      map[string][]string{"act-publish-init": {"n-start", "n-ready", "n-end"}},
-			Edges:      map[string][]string{},
-			Assertions: 2,
+			Nodes:          map[string][]string{"act-publish-init": {"n-start", "n-ready", "n-end"}},
+			Edges:          map[string][]string{},
+			Assertions:     2,
+			CaseAssertions: map[string]int{"case-screen": 1, "case-flow": 1},
 		},
-		Browser: &toolchain.BrowserCheck{OK: true},
+		Audit:   &toolchain.DependencyAuditReport{OK: true},
+		Browser: &toolchain.BrowserCheck{OK: true, Viewports: []string{"1440x900", "390x844"}, Routes: []string{"/"}},
 	})
 	complete := mustCallTool(t, env.httpMCP, "project_verify_publish", map[string]any{"projectId": pid})
 	completeStatuses := publishStatuses(t, complete)
@@ -187,15 +192,17 @@ func TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E(t *testing.T) {
 		OK:      true,
 		Message: "Next.js verification passed.",
 		Steps: []toolchain.VerifyStep{
-			{Name: "Biome Format & Lint", OK: true},
-			{Name: "TypeScript Typecheck", OK: true},
-			{Name: "Vitest Unit Tests", OK: true},
-			{Name: "Next.js Production Build", OK: true},
-			{Name: "Playwright Browser Check", OK: true},
+			{ID: "lint", Name: "Biome Format & Lint", OK: true},
+			{ID: "typecheck", Name: "TypeScript Typecheck", OK: true},
+			{ID: "tests", Name: "Vitest Unit Tests", OK: true},
+			{ID: "build", Name: "Next.js Production Build", OK: true},
+			{ID: "audit", Name: "Dependency Security Audit", OK: true},
+			{ID: "browser", Name: "Playwright Browser Check", OK: true},
 		},
 		Cases:    []toolchain.TestCaseOutcome{{SuiteID: "fullstack-suite", CaseID: "fullstack-case", Status: "passed"}},
-		Coverage: &toolchain.FlowCoverageRun{Assertions: 1},
-		Browser:  &toolchain.BrowserCheck{OK: true},
+		Coverage: &toolchain.FlowCoverageRun{Assertions: 1, CaseAssertions: map[string]int{"fullstack-case": 1}},
+		Audit:    &toolchain.DependencyAuditReport{OK: true},
+		Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"1440x900", "390x844"}, Routes: []string{"/"}},
 	})
 	fullstack := mustCallTool(t, env.httpMCP, "project_verify_publish", map[string]any{"projectId": "publish-fullstack"})
 	if fullstack["verified"] != true || fullstack["publishReady"] != true {
@@ -204,6 +211,74 @@ func TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E(t *testing.T) {
 	verifyCalls, lastStack, lastRoutes = sandbox.snapshot()
 	if verifyCalls != 4 || lastStack != "nextjs" || len(lastRoutes) != 1 || lastRoutes[0] != "/" {
 		t.Fatalf("HTTP full-stack publish did not use Next.js verification with the generated root route: calls=%d stack=%q routes=%v", verifyCalls, lastStack, lastRoutes)
+	}
+}
+
+func TestStudioAndHTTPMCPPublishParityE2E(t *testing.T) {
+	sandbox := &publishSandboxStub{}
+	env := startParityEnvWithSandbox(t, sandbox)
+
+	// Create an imported database project
+	mustCallTool(t, env.httpMCP, "project_create", map[string]any{
+		"id": "parity-db", "name": "Parity DB", "kind": "database", "stackId": "postgres", "frameworkId": "postgres",
+	})
+	mustCallTool(t, env.httpMCP, "data_upsert_entity", map[string]any{
+		"projectId": "parity-db", "id": "ent-order", "name": "Order",
+		"attributes": []any{
+			map[string]any{"id": "a-id", "name": "id", "dataType": "uuid", "primaryKey": true},
+			map[string]any{"id": "a-code", "name": "code", "dataType": "text"},
+		},
+	})
+
+	// Create a backend Node.js project importing parity-db
+	const pid = "parity-backend"
+	mustCallTool(t, env.httpMCP, "project_create", map[string]any{
+		"id": pid, "name": "Parity Backend", "kind": "backend", "stackId": "nodejs", "frameworkId": "express",
+	})
+	mustCallTool(t, env.httpMCP, "project_manage_imports", map[string]any{
+		"projectId": pid, "action": "add_table", "sourceProjectId": "parity-db", "targetId": "ent-order",
+	})
+
+	sandbox.setResult(toolchain.VerifyResult{
+		OK:      true,
+		Message: "Backend verification passed.",
+		Steps: []toolchain.VerifyStep{
+			{ID: "lint", Name: "Biome Format & Lint", OK: true},
+			{ID: "build", Name: "TypeScript Typecheck", OK: true},
+			{ID: "tests", Name: "Vitest Unit Tests", OK: true},
+			{ID: "audit", Name: "Dependency Security Audit", OK: true},
+		},
+		Audit: &toolchain.DependencyAuditReport{OK: true},
+	})
+
+	mcpOut := mustCallTool(t, env.httpMCP, "project_verify_publish", map[string]any{"projectId": pid})
+	httpReq, err := http.NewRequest(http.MethodPost, env.baseURL+"/api/v1/projects/"+pid+"/codegen", bytes.NewBufferString("{}"))
+	if err != nil {
+		t.Fatalf("new studio codegen request: %v", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Origin", env.baseURL)
+	httpResp, err := env.httpClient.Do(httpReq)
+	if err != nil {
+		t.Fatalf("studio codegen request: %v", err)
+	}
+	defer func() { _ = httpResp.Body.Close() }()
+	var restOut map[string]any
+	if err := json.NewDecoder(httpResp.Body).Decode(&restOut); err != nil {
+		t.Fatalf("decode studio codegen response: %v", err)
+	}
+	if httpResp.StatusCode != 200 {
+		t.Fatalf("studio codegen status=%d body=%+v", httpResp.StatusCode, restOut)
+	}
+	if mcpOut["verified"] != true || restOut["verified"] != true {
+		t.Fatalf("expected both MCP and REST verified=true: mcp=%+v rest=%+v", mcpOut, restOut)
+	}
+	if mcpOut["verificationStatus"] != restOut["verificationStatus"] {
+		t.Fatalf("status mismatch: mcp=%v rest=%v", mcpOut["verificationStatus"], restOut["verificationStatus"])
+	}
+	snapMap, _ := restOut["snapshot"].(map[string]any)
+	if mcpOut["snapshotDigest"] != snapMap["snapshotDigest"] {
+		t.Fatalf("snapshotDigest mismatch: mcp=%v rest=%v", mcpOut["snapshotDigest"], snapMap["snapshotDigest"])
 	}
 }
 

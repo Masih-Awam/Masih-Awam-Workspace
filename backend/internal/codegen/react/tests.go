@@ -44,7 +44,7 @@ func emitReactVitestTests(proj ir.IRProject, screens []generatedScreenMeta) []to
 	b.WriteString(ir.GeneratedHeader)
 	b.WriteString("import { createElement } from \"react\";\n")
 	b.WriteString("import { renderToString } from \"react-dom/server\";\n")
-	b.WriteString("import { writeFileSync } from \"node:fs\";\n")
+	b.WriteString("import { mkdirSync, renameSync, writeFileSync } from \"node:fs\";\n")
 	b.WriteString("import { afterAll, beforeEach, describe, expect, it } from \"vitest\";\n")
 	if hasCases {
 		b.WriteString("import { runActionIsolated } from \"../src/shared/runtime/headless\";\n")

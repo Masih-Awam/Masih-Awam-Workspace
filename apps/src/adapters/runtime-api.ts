@@ -123,7 +123,14 @@ export async function runAppApi(
   if (!saved.ok) return { ok: false, message: saved.message || "Could not save the project." };
   const built = await runCodegenApi(projectId);
   if (!built.ok) return { ok: false, code: built.code, message: built.message };
-  if (!built.artifact.ok) {
+  if (built.artifact.stale) {
+    return {
+      ok: false,
+      artifact: built.artifact,
+      message: "Project changed during verification. The completed build was saved as historical only; publish again to run the latest revision.",
+    };
+  }
+  if (!built.artifact.ok || built.artifact.verified === false || built.artifact.publishReady === false) {
     const failed = built.artifact.steps?.find((step) => !step.ok);
     return {
       ok: false,

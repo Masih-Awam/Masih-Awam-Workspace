@@ -24,7 +24,7 @@ var (
 	// NodeToolPackages are the core shared verification tools installed by default for the nodejs toolchain.
 	NodeToolPackages    = []string{"@biomejs/biome", "typescript", "vitest", "@types/node"}
 	NodeBackendPackages = []string{
-		"express", "@types/express", "fastify", "@nestjs/common", "@nestjs/core", "reflect-metadata",
+		"express", "@types/express", "fastify", "@nestjs/common", "@nestjs/core", "@nestjs/platform-express", "reflect-metadata",
 		"@hapi/hapi", "bullmq", "ioredis", "jose", "pg", "@types/pg", "mysql2",
 	}
 	NodeFrontendPackages = []string{
@@ -141,6 +141,7 @@ type VerifyRequest struct {
 
 // VerifyStep records the outcome of one pipeline stage (format/lint, typecheck, unit tests).
 type VerifyStep struct {
+	ID         string `json:"id,omitempty"`
 	Name       string `json:"name"`
 	OK         bool   `json:"ok"`
 	Warning    bool   `json:"warning,omitempty"`
@@ -167,9 +168,10 @@ type VerifyResult struct {
 
 // FlowCoverageRun is what one generated test run executed, keyed by client action id.
 type FlowCoverageRun struct {
-	Nodes      map[string][]string `json:"nodes"`
-	Edges      map[string][]string `json:"edges"`
-	Assertions int                 `json:"assertions"`
+	Nodes          map[string][]string `json:"nodes"`
+	Edges          map[string][]string `json:"edges"`
+	Assertions     int                 `json:"assertions"`
+	CaseAssertions map[string]int      `json:"caseAssertions,omitempty"`
 }
 
 // BrowserCheck is the outcome of rendering each route at each viewport in headless Chromium.

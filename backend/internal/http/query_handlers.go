@@ -87,12 +87,34 @@ func stripSQLCommentsAndLiterals(sql string) string {
 			}
 			continue
 		}
+		// PostgreSQL dollar-quoted strings ($$...$$ or $tag$...$tag$)
+		if ch == '$' {
+			endTag := i + 1
+			for endTag < n && (sql[endTag] == '_' || (sql[endTag] >= 'a' && sql[endTag] <= 'z') || (sql[endTag] >= 'A' && sql[endTag] <= 'Z') || (sql[endTag] >= '0' && sql[endTag] <= '9')) {
+				endTag++
+			}
+			if endTag < n && sql[endTag] == '$' {
+				tag := sql[i : endTag+1]
+				b.WriteByte(' ')
+				closeIdx := strings.Index(sql[endTag+1:], tag)
+				if closeIdx >= 0 {
+					i = endTag + 1 + closeIdx + len(tag)
+				} else {
+					i = n
+				}
+				continue
+			}
+		}
 		// 'string', "identifier", or `mysql_identifier`
 		if ch == '\'' || ch == '"' || ch == '`' {
 			quote := ch
 			b.WriteByte(' ')
 			i++
 			for i < n {
+				if sql[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
 				if sql[i] == quote {
 					if i+1 < n && sql[i+1] == quote {
 						i += 2
@@ -129,14 +151,27 @@ func stripSQLCommentsAndLiterals(sql string) string {
 }
 
 var (
-	reDrop     = regexp.MustCompile(`(?i)\bDROP\b`)
-	reTruncate = regexp.MustCompile(`(?i)\bTRUNCATE\b`)
-	reAlter    = regexp.MustCompile(`(?i)\bALTER\b`)
-	reDelete   = regexp.MustCompile(`(?i)\bDELETE\b`)
-	reUpdate   = regexp.MustCompile(`(?i)\bUPDATE\b`)
-	reSet      = regexp.MustCompile(`(?i)\bSET\b`)
-	reWhere    = regexp.MustCompile(`(?i)\bWHERE\b`)
+	reDrop         = regexp.MustCompile(`(?i)\bDROP\b`)
+	reTruncate     = regexp.MustCompile(`(?i)\bTRUNCATE\b`)
+	reAlter        = regexp.MustCompile(`(?i)\bALTER\b`)
+	reReplace      = regexp.MustCompile(`(?i)\bREPLACE\b`)
+	reMerge        = regexp.MustCompile(`(?i)\bMERGE\b`)
+	reGrantRevoke  = regexp.MustCompile(`(?i)\b(GRANT|REVOKE)\b`)
+	reAttachDetach = regexp.MustCompile(`(?i)\b(ATTACH|DETACH)\b`)
+	reBulkIO       = regexp.MustCompile(`(?i)\b(COPY|LOAD\s+DATA)\b`)
+	reDoBlock      = regexp.MustCompile(`(?i)^\s*DO\b`)
+	reWritePragma  = regexp.MustCompile(`(?i)^\s*PRAGMA\s+[A-Za-z0-9_.]+\s*=`)
+	reDelete       = regexp.MustCompile(`(?i)\bDELETE\b`)
+	reUpdate       = regexp.MustCompile(`(?i)\bUPDATE\b`)
+	reSet          = regexp.MustCompile(`(?i)\bSET\b`)
+	reWhere        = regexp.MustCompile(`(?i)\bWHERE\b`)
+	reTautology    = regexp.MustCompile(`(?i)\bWHERE\s+(1\s*=\s*1|TRUE|NOT\s+FALSE)\s*$`)
+	reSecretLit    = regexp.MustCompile(`(?i)(\b(?:PASSWORD|IDENTIFIED\s+BY|SECRET|TOKEN|API_KEY)\b\s*(?:=|\s)\s*)(?:'[^']*'|"[^"]*")`)
 )
+
+func redactSensitiveSQL(sqlText string) string {
+	return reSecretLit.ReplaceAllString(sqlText, "${1}'[REDACTED]'")
+}
 
 func detectDestructiveSQL(sqlText string) []string {
 	cleaned := stripSQLCommentsAndLiterals(sqlText)
@@ -147,11 +182,13 @@ func detectDestructiveSQL(sqlText string) []string {
 			reasons = append(reasons, r)
 		}
 	}
+	nonEmpty := 0
 	for _, stmt := range stmts {
 		s := strings.TrimSpace(stmt)
 		if s == "" {
 			continue
 		}
+		nonEmpty++
 		if reDrop.MatchString(s) {
 			add("Contains DROP statement")
 		}
@@ -161,12 +198,36 @@ func detectDestructiveSQL(sqlText string) []string {
 		if reAlter.MatchString(s) {
 			add("Contains ALTER statement")
 		}
-		if reDelete.MatchString(s) && !reWhere.MatchString(s) {
-			add("Contains DELETE without WHERE clause")
+		if reReplace.MatchString(s) {
+			add("Contains REPLACE statement")
 		}
-		if reUpdate.MatchString(s) && reSet.MatchString(s) && !reWhere.MatchString(s) {
-			add("Contains UPDATE without WHERE clause")
+		if reMerge.MatchString(s) {
+			add("Contains MERGE statement")
 		}
+		if reGrantRevoke.MatchString(s) {
+			add("Contains GRANT/REVOKE privilege statement")
+		}
+		if reAttachDetach.MatchString(s) {
+			add("Contains ATTACH/DETACH database statement")
+		}
+		if reBulkIO.MatchString(s) {
+			add("Contains COPY/LOAD DATA bulk statement")
+		}
+		if reDoBlock.MatchString(s) {
+			add("Contains anonymous DO block")
+		}
+		if reWritePragma.MatchString(s) {
+			add("Contains mutating PRAGMA statement")
+		}
+		if reDelete.MatchString(s) && (!reWhere.MatchString(s) || reTautology.MatchString(s)) {
+			add("Contains DELETE without selective WHERE clause")
+		}
+		if reUpdate.MatchString(s) && reSet.MatchString(s) && (!reWhere.MatchString(s) || reTautology.MatchString(s)) {
+			add("Contains UPDATE without selective WHERE clause")
+		}
+	}
+	if nonEmpty > 1 {
+		add("Contains multiple SQL statements")
 	}
 	return reasons
 }
@@ -285,7 +346,7 @@ func (s *server) executeQuery(c *fiber.Ctx) error {
 			ExecutedBy:   user.Email,
 			Engine:       engine,
 			Schema:       strings.TrimSpace(body.Schema),
-			SQL:          body.SQL,
+			SQL:          redactSensitiveSQL(body.SQL),
 			ReadOnly:     readOnly,
 			Status:       status,
 			RowCount:     len(res.Rows),

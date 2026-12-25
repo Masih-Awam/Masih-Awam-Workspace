@@ -86,6 +86,12 @@ func emitVitestTests(proj ir.IRProject) []toolchain.File {
 	}
 
 	// 4. Studio TestSuites mapped 1:1 by target element sub-layer + folder
+	if len(proj.TestSuites) > 0 {
+		files = append(files, toolchain.File{
+			Path:    "tests/coverage-probe.ts",
+			Content: emitNodeCoverageProbeTS(),
+		})
+	}
 	for _, suite := range proj.TestSuites {
 		baseDir, folderID := resolveSuiteTestLocation(suite, repoActionsByID, serverActionsByID, workflowsByID, handlersByID)
 		testPath := ir.JoinFilePath(baseDir, proj.FolderPath(folderID), ir.ToKebab(suite.Name)+".test.ts")
@@ -526,4 +532,54 @@ describe("Workflow :: %s", () => {
   });
 });
 `, engineImport, startFn, wfImport, wf.Name, wf.Name, startFn, wf.Name, startFn, wf.Name, startFn)
+}
+
+func emitNodeCoverageProbeTS() string {
+	return ir.GeneratedHeader + `import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setFlowProbe } from "../src/infra/index.js";
+
+const SHARD_DIR = ".mawam-coverage";
+const shardId = ` + "`node-${process.pid}-${Math.random().toString(36).slice(2, 10)}`" + `;
+const coveredNodes = new Map<string, Set<string>>();
+const coveredEdges = new Map<string, Set<string>>();
+const localCaseAssertions = new Map<string, number>();
+
+function record(into: Map<string, Set<string>>, actionId: string, key: string): void {
+  if (!actionId || !key) return;
+  const set = into.get(actionId) ?? new Set<string>();
+  set.add(key);
+  into.set(actionId, set);
+}
+
+setFlowProbe({
+  node: (actionId, nodeId) => record(coveredNodes, actionId, nodeId),
+  edge: (actionId, fromNodeId, port) => record(coveredEdges, actionId, ` + "`${fromNodeId}:${port}`" + `),
+});
+
+export function recordCaseAssertion(caseId: string): void {
+  if (!caseId) return;
+  localCaseAssertions.set(caseId, (localCaseAssertions.get(caseId) ?? 0) + 1);
+  flushCoverageReport();
+}
+
+export function flushCoverageReport(): void {
+  mkdirSync(SHARD_DIR, { recursive: true });
+  const asObject = (m: Map<string, Set<string>>) => Object.fromEntries([...m].map(([k, v]) => [k, [...v]]));
+  const caseAssertions = Object.fromEntries(localCaseAssertions);
+  const totalAssertions = Object.values(caseAssertions).reduce((sum, n) => sum + n, 0);
+  const tmpPath = join(SHARD_DIR, ` + "`.tmp-${shardId}.json`" + `);
+  const finalPath = join(SHARD_DIR, ` + "`${shardId}.json`" + `);
+  writeFileSync(
+    tmpPath,
+    JSON.stringify({
+      nodes: asObject(coveredNodes),
+      edges: asObject(coveredEdges),
+      assertions: totalAssertions,
+      caseAssertions,
+    }),
+  );
+  renameSync(tmpPath, finalPath);
+}
+`
 }

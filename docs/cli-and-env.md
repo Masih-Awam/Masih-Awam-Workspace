@@ -58,13 +58,13 @@ npm run build
 - **CLI (`mawam`)**: supported on **Linux, macOS, and Windows**.
 - **Native sandbox Node.js provisioning & OS isolation**: supported on **Linux and macOS**.
 
-| Platform | Driver (`SANDBOX_DRIVER`) | Mechanisms |
-| --- | --- | --- |
-| Linux | `auto` (prefers `bwrap`, falls back to `landlock` -> `basic`) | Unprivileged namespaces (`--unshare-pid/ipc/uts`, `--unshare-net` for builds/tests), Linux Landlock LSM (`V5` paths + `V4` network), `PR_SET_NO_NEW_PRIVS`, `SYS_PRLIMIT64`, `Setpgid`, `Pdeathsig` |
-| macOS | `seatbelt` | Apple `/usr/bin/sandbox-exec` profile (deny network for builds/tests, restrict filesystem writes to project workspace), `setrlimit`, `Setpgid` |
-| Windows | `basic` | CLI commands and local server; OS-level sandboxing and native sandbox Node.js provisioning require Linux or macOS |
+| Platform | Driver (`SANDBOX_DRIVER`) | Capabilities (`FS` / `PID` / `Net` / `RLimit`) | Mechanisms |
+| --- | --- | --- | --- |
+| Linux | `auto` (`bwrap` preferred) | `bwrap`: Yes / Yes / Yes / Yes; `landlock`: Yes / No / No / Yes | Unprivileged namespaces (`--unshare-pid/ipc/uts`, `--unshare-net` for builds/tests), Linux Landlock LSM, `PR_SET_NO_NEW_PRIVS`, `SYS_PRLIMIT64`, `Setpgid`, `Pdeathsig` |
+| macOS | `seatbelt` | Yes / No / Yes / Yes | Apple `/usr/bin/sandbox-exec` profile (deny network for builds/tests, restrict filesystem writes to project workspace), `setrlimit`, `Setpgid` |
+| Windows / `basic` | `basic` (`degradedMode: true`) | No / No / No / Basic | CLI commands and local server; OS-level sandboxing and native sandbox Node.js provisioning require Linux or macOS |
 
-Set `WORKLOAD_REQUIRE_OS_SANDBOX=true` to fail closed unless `bwrap`, Landlock, or `sandbox-exec` is active.
+Set `WORKLOAD_REQUIRE_OS_SANDBOX` (defaults to `true`) to fail closed unless `bwrap`, Landlock, or `sandbox-exec` is active (and fail closed on `IsolateNet` workloads when `WORKLOAD_REQUIRE_OS_SANDBOX=true` if the active driver lacks `networkIsolation`). Set `WORKLOAD_ALLOW_UNSAFE_BASIC=true` only for explicit local development opt-in.
 
 ## XDG Directories & Environment Variables
 

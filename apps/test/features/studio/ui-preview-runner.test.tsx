@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import { renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildElement, createProject } from "@/domain/factories";
 import type { ClientActionElement, ScreenElement, VariableElement } from "@/domain/model";
 import { useLocalPreviewRuntime } from "@/features/studio/editors/ui/use-preview-runner";
 
 describe("useLocalPreviewRuntime", () => {
+  afterEach(() => {
+    cleanup();
+  });
   it("runs a screen lifecycle action when in-app preview starts", async () => {
     const project = createProject({ name: "Inventory", description: "", kind: "frontend", stackId: "react", colorId: "emerald" });
     const loaded = { ...(buildElement("clientVariable", "Loaded") as VariableElement), id: "loaded-var" };
@@ -37,11 +40,12 @@ describe("useLocalPreviewRuntime", () => {
     };
     project.elements.push(screenElement, loaded, action);
 
-    const { result } = renderHook(() =>
+    const { result, unmount } = renderHook(() =>
       useLocalPreviewRuntime(project, screenElement, [project], true, vi.fn(), vi.fn()),
     );
 
     await waitFor(() => expect(result.current.state.get(loaded.id)).toBe("loaded"));
+    unmount();
   });
 
   it("surfaces runFlow errorMessage via onFeedback when an action fails", async () => {
@@ -62,11 +66,14 @@ describe("useLocalPreviewRuntime", () => {
     project.elements.push(screenElement, failingAction);
 
     const onFeedback = vi.fn();
-    const { result } = renderHook(() =>
+    const { result, unmount } = renderHook(() =>
       useLocalPreviewRuntime(project, screenElement, [project], true, onFeedback, vi.fn()),
     );
 
-    await result.current.runAction("save-item");
+    await act(async () => {
+      await result.current.runAction("save-item");
+    });
     await waitFor(() => expect(onFeedback).toHaveBeenCalledWith("Save failed"));
+    unmount();
   });
 });

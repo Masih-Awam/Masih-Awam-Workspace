@@ -70,12 +70,19 @@ func (s *server) startRuntime(c *fiber.Ctx) error {
 		return err
 	}
 
-	_, metaPath, _ := s.artifactPaths(projectID)
-	if metaPath == "" {
+	svc := s.publishService()
+	store := svc.Store()
+	if store.BaseDir(projectID) == "" {
 		msg := "Publish the backend first with 1-Click Publish."
 		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "no_published_artifact", msg, map[string]any{"message": msg})
 	}
-	rawMeta, err := os.ReadFile(metaPath)
+	var startReq struct {
+		AllowHistorical bool `json:"allowHistorical"`
+	}
+	if len(c.Body()) > 0 {
+		_ = json.Unmarshal(c.Body(), &startReq)
+	}
+	art, envSnap, hasBoundEnv, err := store.LoadLatestForRuntime(c.UserContext(), projectID, svc.RevalidateFunc(projectID))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			msg := "Publish the backend first with 1-Click Publish."
@@ -83,20 +90,34 @@ func (s *server) startRuntime(c *fiber.Ctx) error {
 		}
 		return err
 	}
-	var art codegenArtifact
-	if err := json.Unmarshal(rawMeta, &art); err != nil || len(art.Files) == 0 {
+	if len(art.Files) == 0 {
 		msg := "Published artifact has no files."
 		return writeProblemWithExtensions(c, fiber.StatusBadRequest, "no_published_artifact", msg, map[string]any{"message": msg})
 	}
-
-	allEnv, publicEnv := extractRuntimeEnvs(proj.Data)
-	runtimeReq := toolchain.RuntimeStartRequest{
-		Stack:     proj.StackID,
-		Files:     art.Files,
-		PublicEnv: publicEnv,
+	if !art.Verified {
+		msg := "Latest artifact is not verified. Fix verification failures and run 1-Click Publish before starting runtime."
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "artifact_not_verified", msg, map[string]any{"message": msg, "verificationStatus": art.VerificationStatus})
 	}
-	if proj.StackID != "react" {
-		runtimeReq.Env = allEnv
+	if art.Stale && !startReq.AllowHistorical {
+		msg := "Published artifact is stale relative to the current model or dependencies. Re-run 1-Click Publish or pass allowHistorical=true to run the previous verified generation."
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "artifact_stale", msg, map[string]any{"message": msg, "verificationStatus": "stale"})
+	}
+	if !hasBoundEnv {
+		msg := "Published artifact is missing snapshot-bound runtime configuration. Re-run 1-Click Publish before starting runtime."
+		return writeProblemWithExtensions(c, fiber.StatusConflict, "runtime_env_missing", msg, map[string]any{"message": msg})
+	}
+
+	stack := art.Stack
+	if stack == "" {
+		stack = proj.StackID
+	}
+	runtimeReq := toolchain.RuntimeStartRequest{
+		Stack:     stack,
+		Files:     art.Files,
+		PublicEnv: envSnap.PublicEnv,
+	}
+	if stack != "react" {
+		runtimeReq.Env = envSnap.AllEnv
 	}
 	st, err := s.opt.Sandbox.StartRuntime(c.UserContext(), projectID, runtimeReq)
 	if err != nil {

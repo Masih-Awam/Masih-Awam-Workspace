@@ -132,15 +132,11 @@ func registerAssetFileTool(s *mcp.Server, deps Dependencies) {
 		if assetID == "" {
 			assetID = uuid.NewString()
 		}
-		storageKey := assetID + ext
+		// Stage under a unique storageKey per write so an update to an existing assetID
+		// never overwrites or deletes the committed asset file if revision/OCC validation fails.
+		storageKey := uuid.NewString() + ext
 		assetsDir := filepath.Join(deps.ProjectsDir, in.ProjectID, "assets")
-		if err := os.MkdirAll(assetsDir, 0o750); err != nil {
-			return nil, upsertFileAssetOutput{}, err
-		}
 		dstPath := filepath.Join(assetsDir, storageKey)
-		if err := os.WriteFile(dstPath, raw, 0o640); err != nil {
-			return nil, upsertFileAssetOutput{}, err
-		}
 
 		el := map[string]any{
 			"id":         assetID,
@@ -156,12 +152,23 @@ func registerAssetFileTool(s *mcp.Server, deps Dependencies) {
 			el["folderId"] = fid
 		}
 
+		wroteFile := false
 		_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
+			if err := os.MkdirAll(assetsDir, 0o750); err != nil {
+				return err
+			}
+			if err := os.WriteFile(dstPath, raw, 0o640); err != nil {
+				_ = os.Remove(dstPath)
+				return err
+			}
+			wroteFile = true
 			upsertAssetElement(doc, el)
 			return nil
 		})
 		if err != nil {
-			_ = os.Remove(dstPath)
+			if wroteFile {
+				cleanupUnreferencedAssetFile(ctx, deps, in.ProjectID, storageKey)
+			}
 			return nil, upsertFileAssetOutput{}, err
 		}
 

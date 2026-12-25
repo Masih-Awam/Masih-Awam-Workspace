@@ -240,6 +240,7 @@ func upsertImageAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 		sizeBytes  int64
 		assetURL   string
 		previewURL string
+		data       []byte
 	)
 
 	if hasURL {
@@ -264,7 +265,9 @@ func upsertImageAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 		if strings.TrimSpace(deps.ProjectsDir) == "" {
 			return upsertImageAssetOutput{}, errors.New("asset storage (ProjectsDir) is not configured on this server")
 		}
-		data, hintExt, err := readImageSourceBytes(in)
+		var hintExt string
+		var err error
+		data, hintExt, err = readImageSourceBytes(in)
 		if err != nil {
 			return upsertImageAssetOutput{}, err
 		}
@@ -288,15 +291,7 @@ func upsertImageAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 			}
 		}
 
-		// Write to the exact same directory HTTP uploads use so Studio & 1-Click Publish serve it natively.
-		assetsDir := filepath.Join(deps.ProjectsDir, in.ProjectID, "assets")
-		if err := os.MkdirAll(assetsDir, 0o750); err != nil {
-			return upsertImageAssetOutput{}, err
-		}
-		dstPath := filepath.Join(assetsDir, storageKey)
-		if err := os.WriteFile(dstPath, data, 0o640); err != nil {
-			return upsertImageAssetOutput{}, err
-		}
+		// Write under mutateProject's exclusive lock to the exact same directory HTTP uploads use.
 		previewURL = fmt.Sprintf("/api/v1/projects/%s/assets/%s", url.PathEscape(in.ProjectID), url.PathEscape(storageKey))
 	}
 
@@ -319,13 +314,26 @@ func upsertImageAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 		el["folderId"] = fid
 	}
 
+	wroteFile := false
 	_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
+		if storageKey != "" {
+			assetsDir := filepath.Join(deps.ProjectsDir, in.ProjectID, "assets")
+			if err := os.MkdirAll(assetsDir, 0o750); err != nil {
+				return err
+			}
+			dstPath := filepath.Join(assetsDir, storageKey)
+			if err := os.WriteFile(dstPath, data, 0o640); err != nil {
+				_ = os.Remove(dstPath)
+				return err
+			}
+			wroteFile = true
+		}
 		upsertAssetElement(doc, el)
 		return nil
 	})
 	if err != nil {
-		if storageKey != "" {
-			_ = os.Remove(filepath.Join(deps.ProjectsDir, in.ProjectID, "assets", storageKey))
+		if wroteFile && storageKey != "" {
+			cleanupUnreferencedAssetFile(ctx, deps, in.ProjectID, storageKey)
 		}
 		return upsertImageAssetOutput{}, err
 	}
@@ -542,6 +550,7 @@ func upsertModelAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 
 	var mimeType, fileName, storageKey, assetURL, previewURL string
 	var sizeBytes int64
+	var data []byte
 	if hasURL {
 		parsed, err := url.ParseRequestURI(strings.TrimSpace(in.SourceURL))
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
@@ -561,7 +570,9 @@ func upsertModelAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 		if strings.TrimSpace(deps.ProjectsDir) == "" {
 			return upsertImageAssetOutput{}, errors.New("asset storage (ProjectsDir) is not configured on this server")
 		}
-		data, ext, err := readModelSourceBytes(in, maxModelBytes)
+		var ext string
+		var err error
+		data, ext, err = readModelSourceBytes(in, maxModelBytes)
 		if err != nil {
 			return upsertImageAssetOutput{}, err
 		}
@@ -582,13 +593,6 @@ func upsertModelAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 		} else {
 			fileName = filepath.Base(fileName)
 		}
-		assetsDir := filepath.Join(deps.ProjectsDir, in.ProjectID, "assets")
-		if err := os.MkdirAll(assetsDir, 0o750); err != nil {
-			return upsertImageAssetOutput{}, err
-		}
-		if err := os.WriteFile(filepath.Join(assetsDir, storageKey), data, 0o640); err != nil {
-			return upsertImageAssetOutput{}, err
-		}
 		previewURL = fmt.Sprintf("/api/v1/projects/%s/assets/%s", url.PathEscape(in.ProjectID), url.PathEscape(storageKey))
 	}
 
@@ -605,13 +609,26 @@ func upsertModelAsset(ctx context.Context, deps Dependencies, in upsertImageAsse
 	if fid := strings.TrimSpace(in.FolderID); fid != "" {
 		el["folderId"] = fid
 	}
+	wroteFile := false
 	_, res, err := mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
+		if storageKey != "" {
+			assetsDir := filepath.Join(deps.ProjectsDir, in.ProjectID, "assets")
+			if err := os.MkdirAll(assetsDir, 0o750); err != nil {
+				return err
+			}
+			dstPath := filepath.Join(assetsDir, storageKey)
+			if err := os.WriteFile(dstPath, data, 0o640); err != nil {
+				_ = os.Remove(dstPath)
+				return err
+			}
+			wroteFile = true
+		}
 		upsertAssetElement(doc, el)
 		return nil
 	})
 	if err != nil {
-		if storageKey != "" {
-			_ = os.Remove(filepath.Join(deps.ProjectsDir, in.ProjectID, "assets", storageKey))
+		if wroteFile && storageKey != "" {
+			cleanupUnreferencedAssetFile(ctx, deps, in.ProjectID, storageKey)
 		}
 		return upsertImageAssetOutput{}, err
 	}
@@ -682,4 +699,33 @@ func detectSafeModelMime(data []byte, hintExt string) (string, string, bool) {
 func stringProp(m map[string]any, key string) string {
 	s, _ := m[key].(string)
 	return s
+}
+
+func cleanupUnreferencedAssetFile(ctx context.Context, deps Dependencies, projectID, storageKey string) {
+	if storageKey == "" || strings.TrimSpace(deps.ProjectsDir) == "" || deps.Projects == nil {
+		return
+	}
+	removeIfUnreferenced := func(proj *domain.Project, err error) {
+		// Conservative retention: if the project cannot be read or already references
+		// storageKey (e.g., ambiguous post-commit sync error), never unlink the asset file.
+		if err != nil || proj == nil || strings.Contains(proj.Data, storageKey) {
+			return
+		}
+		_ = os.Remove(filepath.Join(deps.ProjectsDir, projectID, "assets", storageKey))
+	}
+	if locker, ok := deps.Projects.(interface {
+		WithProjectsCommitLock(context.Context, []string, func(map[string]*domain.Project) error) error
+	}); ok {
+		_ = locker.WithProjectsCommitLock(ctx, []string{projectID}, func(locked map[string]*domain.Project) error {
+			p := locked[projectID]
+			if p == nil {
+				return nil
+			}
+			removeIfUnreferenced(p, nil)
+			return nil
+		})
+		return
+	}
+	p, err := deps.Projects.ProjectByID(ctx, projectID)
+	removeIfUnreferenced(p, err)
 }

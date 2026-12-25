@@ -49,6 +49,106 @@ func queryReturnsRows(sqlText string) bool {
 	return false
 }
 
+// isReadOnlySQLStatement enforces read-only semantics before executing a query on MySQL/MariaDB,
+// closing the implicit-commit loophole where DDL (CREATE/DROP/ALTER) breaks out of START TRANSACTION READ ONLY.
+func isReadOnlySQLStatement(sqlText string) bool {
+	if !queryReturnsRows(sqlText) {
+		return false
+	}
+	var tokens []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			tokens = append(tokens, strings.ToUpper(cur.String()))
+			cur.Reset()
+		}
+	}
+
+	i := 0
+	seenSemicolon := false
+	for i < len(sqlText) {
+		ch := sqlText[i]
+		// Skip line comments (-- or #).
+		if (ch == '-' && i+1 < len(sqlText) && sqlText[i+1] == '-') || ch == '#' {
+			flush()
+			for i < len(sqlText) && sqlText[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		// Skip block comments (/* ... */).
+		if ch == '/' && i+1 < len(sqlText) && sqlText[i+1] == '*' {
+			flush()
+			if end := strings.Index(sqlText[i+2:], "*/"); end >= 0 {
+				i += 2 + end + 2
+			} else {
+				return false
+			}
+			continue
+		}
+		// Skip quoted strings and backtick-quoted identifiers.
+		if ch == '\'' || ch == '"' || ch == '`' {
+			flush()
+			if seenSemicolon {
+				return false
+			}
+			quote := ch
+			i++
+			for i < len(sqlText) {
+				if sqlText[i] == '\\' && quote != '`' && i+1 < len(sqlText) {
+					i += 2
+					continue
+				}
+				if sqlText[i] == quote {
+					if i+1 < len(sqlText) && sqlText[i+1] == quote {
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if ch == ';' {
+			flush()
+			seenSemicolon = true
+			i++
+			continue
+		}
+		if unicode.IsSpace(rune(ch)) {
+			flush()
+			i++
+			continue
+		}
+		if seenSemicolon {
+			return false
+		}
+		if unicode.IsLetter(rune(ch)) || unicode.IsDigit(rune(ch)) || ch == '_' {
+			cur.WriteByte(ch)
+		} else {
+			flush()
+		}
+		i++
+	}
+	flush()
+
+	for idx := 0; idx < len(tokens); idx++ {
+		tok := tokens[idx]
+		if tok == "FOR" && idx+1 < len(tokens) && (tokens[idx+1] == "UPDATE" || tokens[idx+1] == "SHARE") {
+			return false
+		}
+		if tok == "INTO" && idx+1 < len(tokens) && (tokens[idx+1] == "OUTFILE" || tokens[idx+1] == "DUMPFILE") {
+			return false
+		}
+		if tok == "LOCK" && idx+3 < len(tokens) && tokens[idx+1] == "IN" && tokens[idx+2] == "SHARE" && tokens[idx+3] == "MODE" {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *Connector) Query(ctx context.Context, req projectdb.DataRequest) projectdb.DataResult {
 	sqlText := strings.TrimSpace(req.SQL)
 	if sqlText == "" {
@@ -80,6 +180,9 @@ func (c *Connector) Query(ctx context.Context, req projectdb.DataRequest) projec
 	} = db
 
 	if req.ReadOnly {
+		if !isReadOnlySQLStatement(sqlText) {
+			return dataFail("Cannot execute write or DDL statement in a read-only query.")
+		}
 		tx, err := db.BeginTx(runCtx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return dataFail("Could not start a read-only transaction.")

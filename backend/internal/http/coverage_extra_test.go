@@ -148,8 +148,17 @@ func TestCodegenToolchainsArchiveAndTestRunnerEndpoints(t *testing.T) {
 	}
 
 	// Create a React frontend project + run codegen to populate ProjectsDir artifacts
-	projBody := sampleProjectJSON("p-react-1", "Storefront", "frontend", "react", "vite", "")
-	if code, _ := e.post("/api/v1/projects", projBody, nil); code != 201 && code != 200 {
+	reactModel, _ := json.Marshal(map[string]any{
+		"id": "p-react-1", "name": "Storefront", "description": "Desc", "kind": "frontend", "stackId": "react", "frameworkId": "vite", "colorId": "amber", "updatedAt": 1000,
+		"elements": []any{
+			map[string]any{"id": "ent-item", "kind": "entity", "name": "Item", "attributes": []any{map[string]any{"id": "a-id", "name": "id", "dataType": "uuid", "primaryKey": true}}},
+			map[string]any{"id": "act-init", "kind": "clientAction", "name": "Init", "nodes": []any{map[string]any{"id": "n-1", "type": "start", "name": "Start"}, map[string]any{"id": "n-msg", "type": "feedbackMessage", "name": "Msg", "props": map[string]any{"message": `"Ready"`, "severity": "info"}}, map[string]any{"id": "n-2", "type": "end", "name": "End"}}, "edges": []any{map[string]any{"id": "e-1", "from": "n-1", "port": "out", "to": "n-msg"}, map[string]any{"id": "e-2", "from": "n-msg", "port": "out", "to": "n-2"}}},
+			map[string]any{"id": "scr-home", "kind": "screen", "name": "Home", "route": "/", "widgets": []any{map[string]any{"id": "w-1", "type": "text", "name": "Title", "props": map[string]any{"text": `"Hi"`}}}},
+			map[string]any{"id": "su-home", "kind": "testSuite", "name": "Home", "layer": "interface", "targetId": "scr-home", "cases": []any{map[string]any{"id": "c-1", "name": "renders", "steps": []any{map[string]any{"action": "expectText", "target": "Hi"}}}}},
+			map[string]any{"id": "su-act", "kind": "testSuite", "name": "Init", "layer": "logic", "targetId": "act-init", "cases": []any{map[string]any{"id": "c-2", "name": "runs", "assertions": []any{map[string]any{"kind": "feedbackContains", "target": "message", "expected": "Ready"}}}}},
+		},
+	})
+	if code, _ := e.post("/api/v1/projects", string(reactModel), nil); code != 201 && code != 200 {
 		t.Fatalf("create react project: %d", code)
 	}
 	if code, res := e.post("/api/v1/projects/p-react-1/codegen", "{}", nil); code != 200 || res["ok"] != true {

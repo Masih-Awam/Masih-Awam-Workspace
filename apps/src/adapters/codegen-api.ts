@@ -35,16 +35,50 @@ export interface CodegenSyncReport {
   unchanged: number;
 }
 
+export interface CodegenCheckResult {
+  id: string;
+  name: string;
+  status: "passed" | "failed" | "skipped" | "unavailable" | "not_applicable";
+  required: boolean;
+  detail?: string;
+}
+
+export interface CodegenSnapshot {
+  projectId: string;
+  projectVersion?: number;
+  modelDigest: string;
+  dependencyDigests?: Record<string, string>;
+  snapshotDigest: string;
+  kind: string;
+  stack: string;
+  framework: string;
+  capturedAt: string;
+}
+
 export interface CodegenArtifact {
   ok: boolean;
+  generated?: boolean;
+  verified?: boolean;
+  publishReady?: boolean;
+  stale?: boolean;
+  verificationStatus?: string;
+  artifactState?: string;
+  generationId?: string;
+  artifactDigest?: string;
+  snapshot?: CodegenSnapshot;
   stack: string;
   framework: string;
   steps: CodegenStep[];
+  checks?: CodegenCheckResult[];
   files: CodegenFile[];
   sync?: CodegenSyncReport;
   hasZip: boolean;
   generatedAt: string;
   message?: string;
+  coveragePercent?: number;
+  coverageWarning?: string;
+  browserErrors?: string[];
+  verification_receipt?: Record<string, unknown>;
 }
 
 export type CodegenRunResult =

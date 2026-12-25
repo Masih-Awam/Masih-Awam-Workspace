@@ -29,11 +29,17 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
    - Proceed ONLY when visibility is confirmed `PUBLIC`. If `PRIVATE`, `INTERNAL`, unexpected, or unverifiable, **STOP immediately** and report the exact repository and blocker to the owner.
    - Never create, use, or push Workspace contributions to private remote repositories; never automatically change repository visibility; never publish credentials or secrets.
    - Preserve `LICENSE` and `NOTICE` unchanged. This public-remote gate is a Workspace contribution policy; AGPL-3.0-only obligations remain governed by `LICENSE` (including Sections 5, 6, and 13).
-2. **Two-Branch Workflow (`main` + `dev`)**:
-   - **Owner**: works, commits, and pushes **directly on `dev`** (no per-task feature branch or PR required during owner development). When releasing, open a PR from `dev` → `main` so `main`'s required CI checks (`Frontend Fast Check`, `Backend Fast Check`) and non-bypassable rulesets are satisfied.
+2. **Two-Branch Workflow (`main` + `dev`) — Review-First, CI-Last**:
+   - **STRICTLY FORBIDDEN before explicit independent implementation review approval**:
+     - Opening or reopening a release PR (`dev` → `main`).
+     - Triggering CI workflows or manually dispatching GitHub Actions.
+     - Running the full release quality-gate suite.
+     - Pushing intermediate changes to a branch that has an open release PR triggering CI (temporarily close an existing release PR without merging if rework is needed).
+   - **During owner development**: run **focused tests only**, commit and push **directly to `dev`**, keep release PRs closed, update the original linked GitHub issue handoff (`CONTRIBUTOR — READY FOR REVIEW`) with the exact commit SHA and focused test results, and await independent implementation review.
+   - **Only after explicit implementation approval**: run all mandatory final quality gates (§3 and §6), open or reopen the release PR (`dev` → `main`), verify CI results on the exact approved candidate SHA, obtain final independent merge approval (`REVIEWER — APPROVED`), merge, and close completed issues.
    - **External / non-owner contributors**: MUST fork/branch from `dev` (`feat/<issue>-slug`, `fix/<issue>-slug`, or `docs/<issue>-slug`) and open a PR targeting **`dev`** with `Closes #<number>`, passing CI + local quality gates, `CONTRIBUTOR — READY FOR REVIEW` handoff comment, formal GitHub PR approval, and independent `REVIEWER — APPROVED` comment on the linked issue for the exact head SHA before merge.
    - **Issues**: still record meaningful features, changes, and bugs in GitHub issues (one primary issue per coherent change).
-   - **Protected `main` rules**: NEVER commit directly on `main`, push/force-push `main`, or bypass non-bypassable `main` rulesets (`id: 29077342`). Owner release PRs (`dev` → `main`) may use the narrow approval-only PR-only bypass (`actor_id: 5`, `bypass_mode: "pull_request"`) once CI and local quality gates pass.
+   - **Protected `main` rules**: NEVER commit directly on `main`, push/force-push `main`, or bypass non-bypassable `main` rulesets (`id: 29077342`). Owner release PRs (`dev` → `main`) may use the narrow approval-only PR-only bypass (`actor_id: 5`, `bypass_mode: "pull_request"`) once CI, local gates, and independent approvals pass.
    - **Post-merge branch cleanup**: Once an external PR is merged into `dev`, delete the merged head branch immediately (`delete_branch_on_merge` + `git branch -d <branch>` + `git fetch --prune`). Keep only `main` and `dev` long-lived.
 3. **GitHub Issue Documentation Standard**:
    - Write in concise English, **general to details, diagram first**: `Overview` → `Execution order — read first` → `Diagram` → `Scope and technical details` → `Acceptance criteria` → `Progress and verification`.
@@ -74,9 +80,9 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
 
 ## 3. Mandatory Pre-Merge Quality Gates
 
-**When to run (keep the dev loop light):**
-- **During development / trial-and-error** (local fixes, commits, intermediate pushes to a feature branch): do NOT run the full gate suite. Run only what directly checks the change — the relevant test file(s) and, if types were touched, a typecheck of the affected app. Skip `npm audit`, full lint, `go vet`, `golangci-lint`, `govulncheck`, `go test -race ./...`, full builds and infra/container rebuilds unless the change needs them to be verified.
-- **Before a PR is merged into `main`**: ALL gates below (and the Go gates in Section 6) MUST pass cleanly with zero exceptions, on the final head SHA.
+**When to run (Review-First, CI-Last — keep the dev loop light):**
+- **During development (before explicit implementation review approval)**: do **NOT** run the full release quality-gate suite, open/reopen a release PR, trigger CI workflows, manually dispatch GitHub Actions, or push to a branch with an active CI-triggering release PR. Run only focused tests that directly verify the change (plus a targeted typecheck if types changed), push to `dev` with release PRs closed, update the linked issue handoff with the exact SHA and focused test results, and await independent implementation review.
+- **Only after explicit implementation approval (before releasing into `main`)**: ALL gates below (and the Go gates in Section 6) MUST pass cleanly with zero exceptions on the final approved candidate SHA, then open/reopen the release PR (`dev` → `main`), verify CI results on that exact SHA, and obtain final independent merge approval (`REVIEWER — APPROVED`).
 
 The full gates:
 
@@ -103,7 +109,7 @@ The full gates:
 - **State is Zustand.** One store per domain; components read the store through selectors.
 - **UI language is English only.** No i18n library. The app supports **dark and light** mode.
 - `web/` is the landing page and docs. Product code lives in `apps/`, never in `web/`.
-- **Containers.** `compose.yaml` runs two small distroless images (no shell, non-root, read-only): `app` (the root `Dockerfile`: the backend with the built `apps/` inside) and `sandbox` (`Dockerfile.sandbox`: the connector runtime, plus the workload runner as a second process under `SANDBOX_ROLE=all`; owner decision 2026-12-10). Keep it at two containers: isolate untrusted workloads inside `sandbox` (per-workload UID, cgroup, network namespace, iptables owner rule), never with a third service. The app never opens a project's database: it asks the sandbox. New engines, languages or toolchains belong in the sandbox as connectors that are bundled but not installed by default, never in the app image.
+- **Native Runtime & OS Sandbox Isolation.** The Workspace runs as a native Go single binary (`cmd/mawam`) serving the embedded `apps/` SPA and API together, paired with an in-process/OS-isolated workload sandbox (`internal/sandboxd`: unprivileged Bubblewrap user namespaces / Linux Landlock or macOS Seatbelt with strict-by-default fail-closed admission; no mandatory two-Docker-container topology). Untrusted builds, tests, browser checks, renders, and generated runtimes execute under least-privilege filesystem, process, network, credential, and resource isolation; unsupported or missing required controls fail closed rather than silently degrading. The Workspace app never opens a project's database directly: it delegates through the sandbox to separate per-engine connector binaries (`cmd/connector-<engine>`) speaking `internal/connector/protocol`, with toolchains and engines installed on demand inside the sandbox rather than bundled into the app.
 - **One port.** `apps/` is built as a static SPA (`npm run build`) and the Go backend in `backend/` serves it together with the API. Never give `apps/` its own server, container or port outside local `vite` development, and never point the app at a second origin: it uses its own origin as the identity provider.
 
 ## 6. Backend Rules (`backend/`)

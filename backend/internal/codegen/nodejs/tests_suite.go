@@ -114,6 +114,8 @@ func emitSuiteTestFile(
 	var b strings.Builder
 	b.WriteString(ir.GeneratedHeader)
 	b.WriteString("import { describe, expect, it } from \"vitest\";\n")
+	probeRel := ir.RelativeImport(testPath, "tests/coverage-probe.js")
+	fmt.Fprintf(&b, "import { recordCaseAssertion } from %q;\n", probeRel)
 	if needCtx {
 		infraRel := ir.RelativeImport(testPath, "src/infra/index.js")
 		fmt.Fprintf(&b, "import type { ActionExecutionContext } from %q;\n", infraRel)
@@ -152,6 +154,10 @@ func emitSuiteTestFile(
 			ctxBlock := buildCaseContextTS(proj, tc)
 			dbDecl := buildCaseDBTS(tc)
 			if tcExpectsError(tc) {
+				errAsserts := buildErrorAssertionsTS(tc)
+				if errAsserts != "" || tcExpectsError(tc) {
+					errAsserts += fmt.Sprintf("    recordCaseAssertion(%q);\n", tc.ID)
+				}
 				fmt.Fprintf(&b, `  it(%q, async () => {
 %s%s    const input = %s as unknown as Parameters<typeof %s>[1];
     let caught: unknown;
@@ -162,14 +168,18 @@ func emitSuiteTestFile(
     }
     expect(caught).toBeInstanceOf(Error);
 %s  });
-`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, buildErrorAssertionsTS(tc))
+`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, errAsserts)
 			} else {
+				okAsserts := buildSuccessAssertionsTS(tc)
+				if okAsserts != "" {
+					okAsserts += fmt.Sprintf("    recordCaseAssertion(%q);\n", tc.ID)
+				}
 				fmt.Fprintf(&b, `  it(%q, async () => {
 %s%s    const input = %s as unknown as Parameters<typeof %s>[1];
     const result = await %s(db, input, ctx);
     expect(result).toBeDefined();
 %s  });
-`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, buildSuccessAssertionsTS(tc))
+`, caseTitle, dbDecl, ctxBlock, inputJSON, fn, fn, okAsserts)
 			}
 		case "serverAction":
 			fn := ir.ToCamel(fl.Name)
@@ -190,6 +200,10 @@ func emitSuiteTestFile(
 				authCall = fmt.Sprintf("      await %s(%s as unknown as Parameters<typeof %s>[0], ctx);\n", authFn, authJSON, authFn)
 			}
 			if tcExpectsError(tc) {
+				errAsserts := buildErrorAssertionsTS(tc)
+				if errAsserts != "" || tcExpectsError(tc) {
+					errAsserts += fmt.Sprintf("    recordCaseAssertion(%q);\n", tc.ID)
+				}
 				fmt.Fprintf(&b, `  it(%q, async () => {
 %s    const input = %s as unknown as Parameters<typeof %s>[0];
     let caught: unknown;
@@ -200,15 +214,19 @@ func emitSuiteTestFile(
     }
     expect(caught).toBeInstanceOf(Error);
 %s  });
-`, caseTitle, ctxBlock, effectiveInputJSON, fn, authCall, fn, buildErrorAssertionsTS(tc))
+`, caseTitle, ctxBlock, effectiveInputJSON, fn, authCall, fn, errAsserts)
 			} else {
 				authDirect := strings.ReplaceAll(authCall, "      await ", "    await ")
+				okAsserts := buildSuccessAssertionsTS(tc)
+				if okAsserts != "" {
+					okAsserts += fmt.Sprintf("    recordCaseAssertion(%q);\n", tc.ID)
+				}
 				fmt.Fprintf(&b, `  it(%q, async () => {
 %s    const input = %s as unknown as Parameters<typeof %s>[0];
 %s%s    const result = await %s(input, ctx);
     expect(result).toBeDefined();
 %s  });
-`, caseTitle, ctxBlock, effectiveInputJSON, fn, tokenFallback, authDirect, fn, buildSuccessAssertionsTS(tc))
+`, caseTitle, ctxBlock, effectiveInputJSON, fn, tokenFallback, authDirect, fn, okAsserts)
 			}
 		case "workflow":
 			startFn := "start" + ir.ToPascal(fl.Name)
@@ -227,22 +245,24 @@ func emitSuiteTestFile(
 `, caseTitle, startFn, inputJSON)
 			switch {
 			case strings.Contains(lowerName, "reject") || strings.Contains(lowerName, "cancel") || strings.Contains(lowerName, "fail"):
-				b.WriteString(`    const firstTask = pending[0];
+				fmt.Fprintf(&b, `    const firstTask = pending[0];
     const decided = await engine.decideTask(firstTask.id, "rejected", "reviewer");
     expect(decided?.status).toBe("rejected");
     expect(queue.scheduled.has(firstTask.id)).toBe(false);
     expect(engine.getRun(run.id)?.status).toBe("cancelled");
+    recordCaseAssertion(%q);
   });
-`)
+`, tc.ID)
 			case strings.Contains(lowerName, "timeout") || strings.Contains(lowerName, "sla") || strings.Contains(lowerName, "overdue") || strings.Contains(lowerName, "expire"):
-				b.WriteString(`    const firstTask = pending[0];
+				fmt.Fprintf(&b, `    const firstTask = pending[0];
     expect(queue.scheduled.has(firstTask.id)).toBe(true);
     const timedOut = await engine.timeoutTask(firstTask.id);
     expect(timedOut?.status).toBe("timeout");
     expect(queue.scheduled.has(firstTask.id)).toBe(false);
     expect(engine.getRun(run.id)?.status).toBe("cancelled");
+    recordCaseAssertion(%q);
   });
-`)
+`, tc.ID)
 			case strings.Contains(lowerName, "event") || strings.Contains(lowerName, "activate"):
 				evName := "workflow_event"
 				if len(events) > 0 {
@@ -256,13 +276,14 @@ func emitSuiteTestFile(
       expect(queue.scheduled.has(task.id)).toBe(false);
     }
     expect(engine.getRun(run.id)?.status).toBe("completed");
+    recordCaseAssertion(%q);
   });
-`, evName)
+`, evName, tc.ID)
 			default:
 				for _, r := range roles {
 					fmt.Fprintf(&b, "    expect((await engine.listTasks(%q)).length).toBeGreaterThan(0);\n", r)
 				}
-				b.WriteString(`    for (const task of pending) {
+				fmt.Fprintf(&b, `    for (const task of pending) {
       expect(queue.scheduled.get(task.id)).toBeGreaterThan(0);
       const decided = await engine.decideTask(task.id, "approved", "tester");
       expect(decided?.status).toBe("approved");
@@ -270,8 +291,9 @@ func emitSuiteTestFile(
     }
     expect(engine.getRun(run.id)?.status).toBe("completed");
     expect(await engine.decideTask(pending[0].id, "approved", "tester")).toBeNull();
+    recordCaseAssertion(%q);
   });
-`)
+`, tc.ID)
 			}
 		case "handler":
 			if len(h.Ops) == 0 {
@@ -294,16 +316,24 @@ func emitSuiteTestFile(
 			}
 			dispatchTS := buildHandlerDispatchTS(proj, h, targetOp, tc, inputJSON)
 			if tcExpectsError(tc) {
+				errAsserts := buildHandlerErrorAssertionsTS(tc)
+				if errAsserts != "" || tcExpectsError(tc) {
+					errAsserts += fmt.Sprintf("    recordCaseAssertion(%q);\n", tc.ID)
+				}
 				fmt.Fprintf(&b, `  it(%q, async () => {
 %s    expect(response.status).toBeGreaterThanOrEqual(400);
 %s  });
-`, caseTitle, dispatchTS, buildHandlerErrorAssertionsTS(tc))
+`, caseTitle, dispatchTS, errAsserts)
 			} else {
+				okAsserts := buildHandlerSuccessAssertionsTS(tc)
+				if okAsserts != "" {
+					okAsserts += fmt.Sprintf("    recordCaseAssertion(%q);\n", tc.ID)
+				}
 				fmt.Fprintf(&b, `  it(%q, async () => {
 %s    const result = (response.body ?? {}) as Record<string, unknown>;
     expect(response.status).toBeLessThan(400);
 %s  });
-`, caseTitle, dispatchTS, buildHandlerSuccessAssertionsTS(tc))
+`, caseTitle, dispatchTS, okAsserts)
 			}
 		}
 	}

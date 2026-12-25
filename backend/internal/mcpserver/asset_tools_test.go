@@ -13,6 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
@@ -242,6 +243,188 @@ func TestAssetUpsertImageAndList(t *testing.T) {
 	}
 	if len(afterEntries) != len(beforeEntries) {
 		t.Fatalf("orphan asset file leaked on OCC conflict: before=%d after=%d", len(beforeEntries), len(afterEntries))
+	}
+}
+
+func TestAssetFileUpsertStaleVersionPreservesExistingBytes(t *testing.T) {
+	store := newMemStore()
+	projectsDir := t.TempDir()
+	session := connectTestSession(t, Dependencies{
+		Projects:    store,
+		ProjectsDir: projectsDir,
+		Events:      studio.NewEventBus(),
+		Version:     "test",
+	})
+
+	const pid = "file-stale-app"
+	if _, isErr := callJSONTool[createProjectOutput](t, session, "project_create", map[string]any{
+		"id":          pid,
+		"name":        "File Stale App",
+		"kind":        "frontend",
+		"stackId":     "react",
+		"frameworkId": "react",
+	}); isErr {
+		t.Fatal("project_create failed")
+	}
+
+	v1Res, isErr := callJSONTool[upsertFileAssetOutput](t, session, "asset_upsert_file", map[string]any{
+		"projectId": pid,
+		"assetId":   "doc-1",
+		"name":      "Spec",
+		"fileName":  "spec.json",
+		"content":   `{"v":1}`,
+	})
+	if isErr || v1Res.StorageKey == "" {
+		t.Fatalf("initial asset_upsert_file failed: err=%v res=%+v", isErr, v1Res)
+	}
+	v1Path := filepath.Join(projectsDir, pid, "assets", v1Res.StorageKey)
+	gotV1, err := os.ReadFile(v1Path)
+	if err != nil || string(gotV1) != `{"v":1}` {
+		t.Fatalf("expected {\"v\":1} on disk, got %q err=%v", string(gotV1), err)
+	}
+
+	// Attempt to update the existing assetId with a stale expectedVersion -> must fail WITHOUT deleting or overwriting v1Path.
+	if _, gotErr := callJSONTool[upsertFileAssetOutput](t, session, "asset_upsert_file", map[string]any{
+		"projectId":       pid,
+		"assetId":         "doc-1",
+		"name":            "Spec",
+		"fileName":        "spec.json",
+		"expectedVersion": v1Res.Version - 1,
+		"content":         `{"v":2}`,
+	}); !gotErr {
+		t.Fatal("expected OCC conflict error on stale asset_upsert_file update")
+	}
+
+	// Committed v1 bytes and model reference must remain completely intact, with no orphan files.
+	afterV1, err := os.ReadFile(v1Path)
+	if err != nil || string(afterV1) != `{"v":1}` {
+		t.Fatalf("stale update modified or deleted existing committed asset: got %q err=%v", string(afterV1), err)
+	}
+	entries, err := os.ReadDir(filepath.Join(projectsDir, pid, "assets"))
+	if err != nil || len(entries) != 1 || entries[0].Name() != v1Res.StorageKey {
+		t.Fatalf("expected only %q in assets dir after stale update, got %+v err=%v", v1Res.StorageKey, entries, err)
+	}
+	elemRes, isErr := callJSONTool[map[string]any](t, session, "project_get_element", map[string]any{
+		"projectId": pid,
+		"elementId": "doc-1",
+	})
+	if isErr {
+		t.Fatal("project_get_element(doc-1) failed")
+	}
+	if elemRes["storageKey"] != v1Res.StorageKey {
+		t.Fatalf("expected model to still reference %q, got %+v", v1Res.StorageKey, elemRes)
+	}
+}
+
+type ambiguousCommitStore struct {
+	*memProjectStore
+	failAfterCommit bool
+}
+
+func (a *ambiguousCommitStore) SaveProject(ctx context.Context, p *domain.Project) error {
+	if err := a.memProjectStore.SaveProject(ctx, p); err != nil {
+		return err
+	}
+	if a.failAfterCommit {
+		return os.ErrPermission
+	}
+	return nil
+}
+
+func (a *ambiguousCommitStore) MutateProject(ctx context.Context, id string, expectedVersion *int64, fn func(current domain.Project) (domain.Project, error)) (domain.Project, int64, error) {
+	cur, err := a.ProjectByID(ctx, id)
+	if err != nil {
+		return domain.Project{}, 0, err
+	}
+	next, err := fn(*cur)
+	if err != nil {
+		return domain.Project{}, 0, err
+	}
+	if err := a.memProjectStore.SaveProject(ctx, &next); err != nil {
+		return domain.Project{}, 0, err
+	}
+	if a.failAfterCommit {
+		return domain.Project{}, 0, os.ErrPermission
+	}
+	return next, 1, nil
+}
+
+func TestAssetUpsertRetainsBytesOnAmbiguousPostCommitError(t *testing.T) {
+	store := &ambiguousCommitStore{memProjectStore: newMemStore()}
+	tinyGLB := append([]byte("glTF"), []byte{0x02, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00}...)
+	projectsDir := t.TempDir()
+	session := connectTestSession(t, Dependencies{
+		Projects:    store,
+		ProjectsDir: projectsDir,
+		Events:      studio.NewEventBus(),
+		Version:     "test",
+	})
+
+	const pid = "ambig-asset-app"
+	if _, isErr := callJSONTool[createProjectOutput](t, session, "project_create", map[string]any{
+		"id":          pid,
+		"name":        "Ambiguous Asset App",
+		"kind":        "frontend",
+		"stackId":     "react",
+		"frameworkId": "react",
+	}); isErr {
+		t.Fatal("project_create failed")
+	}
+
+	// Simulate post-rename syncDir failure where the model save commits the new revision
+	// before returning an ambiguous error.
+	store.failAfterCommit = true
+
+	if _, gotErr := callJSONTool[upsertFileAssetOutput](t, session, "asset_upsert_file", map[string]any{
+		"projectId": pid,
+		"assetId":   "amb-file",
+		"name":      "Spec",
+		"fileName":  "spec.json",
+		"content":   `{"committed":true}`,
+	}); !gotErr {
+		t.Fatal("expected ambiguous save error on asset_upsert_file")
+	}
+	if _, gotErr := callJSONTool[upsertImageAssetOutput](t, session, "asset_upsert_image", map[string]any{
+		"projectId":  pid,
+		"assetId":    "amb-img",
+		"name":       "Logo",
+		"base64Data": base64.StdEncoding.EncodeToString(tinyPNG),
+	}); !gotErr {
+		t.Fatal("expected ambiguous save error on asset_upsert_image")
+	}
+	if _, gotErr := callJSONTool[upsertImageAssetOutput](t, session, "asset_upsert_model", map[string]any{
+		"projectId":  pid,
+		"assetId":    "amb-glb",
+		"name":       "Model",
+		"base64Data": base64.StdEncoding.EncodeToString(tinyGLB),
+	}); !gotErr {
+		t.Fatal("expected ambiguous save error on asset_upsert_model")
+	}
+
+	// Every committed asset referenced by the persisted model must still have its bytes on disk.
+	for _, tc := range []struct {
+		id   string
+		want []byte
+	}{
+		{id: "amb-file", want: []byte(`{"committed":true}`)},
+		{id: "amb-img", want: tinyPNG},
+		{id: "amb-glb", want: tinyGLB},
+	} {
+		elemRes, isErr := callJSONTool[map[string]any](t, session, "project_get_element", map[string]any{
+			"projectId": pid,
+			"elementId": tc.id,
+		})
+		if isErr {
+			t.Fatalf("project_get_element(%s) failed", tc.id)
+		}
+		sk, _ := elemRes["storageKey"].(string)
+		if sk == "" {
+			t.Fatalf("expected committed storageKey for %s, got %+v", tc.id, elemRes)
+		}
+		gotBytes, rErr := os.ReadFile(filepath.Join(projectsDir, pid, "assets", sk))
+		if rErr != nil || string(gotBytes) != string(tc.want) {
+			t.Fatalf("committed asset %s (%s) missing or altered after ambiguous error: err=%v len=%d", tc.id, sk, rErr, len(gotBytes))
+		}
 	}
 }
 

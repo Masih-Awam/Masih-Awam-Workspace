@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, dev]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -80,7 +80,7 @@ jobs:
         working-directory: backend
         run: go vet ./...
       - name: GolangCI-Lint
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16.0
           working-directory: backend
@@ -92,3 +92,38 @@ jobs:
         run: go build -ldflags "-X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${{ github.sha }}" -o ../bin/mawam ./cmd/mawam
       - name: Smoke check CLI
         run: ./bin/mawam version && ./bin/mawam doctor --json
+
+  release-gates:
+    name: Release Security & Coverage Gates
+    if: github.event_name == 'workflow_dispatch' || github.base_ref == 'main'
+    needs: [test-frontend, test-backend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            apps/package-lock.json
+            web/package-lock.json
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Audit apps dependencies
+        working-directory: apps
+        run: npm ci --workspaces=false --ignore-scripts && npm audit --workspaces=false
+      - name: Audit web dependencies
+        working-directory: web
+        run: npm ci --workspaces=false --ignore-scripts && npm audit --workspaces=false
+      - name: Build embedded Studio SPA for Go tests
+        working-directory: apps
+        run: npm run build
+      - run: node scripts/sync-webui.mjs
+      - name: Run govulncheck
+        working-directory: backend
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Measure Go package coverage
+        working-directory: backend
+        run: go test -coverprofile=coverage.out ./... && go tool cover -func=coverage.out | tail -n 1

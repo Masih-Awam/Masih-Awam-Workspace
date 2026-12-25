@@ -101,4 +101,31 @@ func TestExecuteQueryGuardrailsAndHistoryLifecycle(t *testing.T) {
 	if err := json.Unmarshal([]byte(readBody(listResp3)), &history3); err != nil || len(history3) != 0 {
 		t.Fatalf("expected history to remain empty when recordHistory=false, got %d %v", listResp3.StatusCode, history3)
 	}
+
+	// 7. Destructive dialect/tautology/multi-statement checks require confirmation
+	for _, unsafeSQL := range []string{
+		"DELETE FROM users WHERE 1=1",
+		"UPDATE users SET role='admin' WHERE true",
+		"GRANT ALL PRIVILEGES ON TABLE users TO public",
+		"ATTACH DATABASE '/tmp/x.db' AS x",
+		"PRAGMA writable_schema = ON",
+		"SELECT 1; DELETE FROM users WHERE id = 1",
+		"DO $$ BEGIN DROP TABLE users; END $$",
+	} {
+		body, _ := json.Marshal(map[string]any{"sql": unsafeSQL, "readOnly": false, "confirmDestructive": false})
+		st, r := e.post("/api/v1/projects/pg-q/query", string(body), nil)
+		if st != 400 || r["error"] != "confirmation_required" {
+			t.Fatalf("expected confirmation_required for %q, got %d %v", unsafeSQL, st, r)
+		}
+	}
+
+	// 8. Sensitive literals are redacted in recorded query history
+	st, r := e.post("/api/v1/projects/pg-q/query", `{"sql":"SELECT 1 AS val -- PASSWORD 'synthetic-secret'","readOnly":true}`, nil)
+	if st != 200 || r["ok"] != true {
+		t.Fatalf("expected redacted query to succeed, got %d %v", st, r)
+	}
+	hMap, _ := r["history"].(map[string]any)
+	if sqlHist, _ := hMap["sql"].(string); strings.Contains(sqlHist, "synthetic-secret") || !strings.Contains(sqlHist, "[REDACTED]") {
+		t.Fatalf("expected sensitive literal redacted in history, got %q", sqlHist)
+	}
 }

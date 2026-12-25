@@ -23,6 +23,8 @@ const (
 	modelFileName    = "model.yaml"
 	layoutFileName   = "layout.json"
 	revisionFileName = ".revision.json"
+	revisionsDirName = ".revisions"
+	maxRetainedRevs  = 5
 )
 
 // ErrVersionConflict is returned when an optimistic concurrency revision check fails.
@@ -45,10 +47,13 @@ func (e *VersionConflictError) Unwrap() error {
 }
 
 type revisionMarker struct {
-	Type      string `json:"type"`
-	ProjectID string `json:"projectId"`
-	Version   int64  `json:"version"`
-	Timestamp string `json:"timestamp"`
+	Type         string `json:"type"`
+	ProjectID    string `json:"projectId"`
+	Version      int64  `json:"version"`
+	RevisionDir  string `json:"revisionDir,omitempty"`
+	ModelDigest  string `json:"modelDigest,omitempty"`
+	LayoutDigest string `json:"layoutDigest,omitempty"`
+	Timestamp    string `json:"timestamp"`
 }
 
 // ProjectLayout stores pure UI canvas coordinates and diagram routing metadata separately from semantic model.yaml.
@@ -215,13 +220,7 @@ func (s *FileProjectStore) CreateProject(ctx context.Context, p *domain.Project)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := writeAtomic(filepath.Join(projDir, layoutFileName), layoutJSON); err != nil {
-			return err
-		}
-		if err := writeAtomic(modelPath, modelYAML); err != nil {
-			return err
-		}
-		return writeRevisionMarker(projDir, p.ID, initialVer)
+		return commitRevision(projDir, p.ID, initialVer, modelYAML, layoutJSON)
 	})
 }
 
@@ -255,6 +254,69 @@ func (s *FileProjectStore) SaveProjectWithRevision(ctx context.Context, p domain
 	return s.MutateProject(ctx, p.ID, expectedVersion, func(domain.Project) (domain.Project, error) {
 		return p, nil
 	})
+}
+
+// WithProjectsCommitLock executes fn while holding exclusive per-project mutation locks
+// (in-process RWMutex + cross-process advisory flock) in sorted ID order across all given
+// project IDs, preventing deadlocks and ensuring full snapshot validation + promotion cannot
+// interleave with SaveProjectWithRevision or MutateProject on primary or dependency projects.
+func (s *FileProjectStore) WithProjectsCommitLock(ctx context.Context, ids []string, fn func(locked map[string]*domain.Project) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	seen := make(map[string]bool, len(ids))
+	unique := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			continue
+		}
+		if !domain.ValidProjectID(id) {
+			return domain.ErrInvalidProject
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	sort.Strings(unique)
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	unlocks := make([]func(), 0, len(unique))
+	for _, id := range unique {
+		unlocks = append(unlocks, s.lockProjectWrite(id))
+	}
+	defer func() {
+		for i := len(unlocks) - 1; i >= 0; i-- {
+			unlocks[i]()
+		}
+	}()
+
+	locked := make(map[string]*domain.Project, len(unique))
+	var acquireFileLocks func(idx int) error
+	acquireFileLocks = func(idx int) error {
+		if idx >= len(unique) {
+			return fn(locked)
+		}
+		id := unique[idx]
+		projDir := filepath.Join(s.dir, id)
+		if _, statErr := os.Stat(projDir); errors.Is(statErr, os.ErrNotExist) {
+			locked[id] = nil
+			return acquireFileLocks(idx + 1)
+		}
+		return withFileLock(projDir, false, func() error {
+			p, err := s.readProjectUnlocked(id)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) || errors.Is(err, domain.ErrNotFound) {
+					locked[id] = nil
+					return acquireFileLocks(idx + 1)
+				}
+				return err
+			}
+			locked[id] = p
+			return acquireFileLocks(idx + 1)
+		})
+	}
+	return acquireFileLocks(0)
 }
 
 // MutateProject reads the latest project document under an exclusive per-project lock
@@ -332,13 +394,7 @@ func (s *FileProjectStore) MutateProject(
 		if err != nil {
 			return err
 		}
-		if err := writeAtomic(filepath.Join(projDir, layoutFileName), layoutJSON); err != nil {
-			return err
-		}
-		if err := writeAtomic(filepath.Join(projDir, modelFileName), modelYAML); err != nil {
-			return err
-		}
-		if err := writeRevisionMarker(projDir, id, nextVer); err != nil {
+		if err := commitRevision(projDir, id, nextVer, modelYAML, layoutJSON); err != nil {
 			return err
 		}
 		result = next
@@ -406,6 +462,28 @@ func (s *FileProjectStore) readProjectLocked(id string) (*domain.Project, error)
 
 func (s *FileProjectStore) readProjectUnlocked(id string) (*domain.Project, error) {
 	projDir := filepath.Join(s.dir, id)
+	if marker, err := readRevisionMarker(projDir); err == nil && isSafeRevisionDir(marker.RevisionDir) {
+		revDir := filepath.Join(projDir, revisionsDirName, marker.RevisionDir)
+		modelBytes, mErr := os.ReadFile(filepath.Join(revDir, modelFileName))
+		layoutBytes, lErr := os.ReadFile(filepath.Join(revDir, layoutFileName))
+		if mErr == nil && lErr == nil &&
+			(marker.ModelDigest == "" || sha256HexBytes(modelBytes) == marker.ModelDigest) &&
+			(marker.LayoutDigest == "" || sha256HexBytes(layoutBytes) == marker.LayoutDigest) {
+			return mergeProjectDocument(modelBytes, layoutBytes)
+		}
+		// Active revision pointer was damaged: scan .revisions/v* descending for the latest valid coherent revision.
+		if recovered, rErr := recoverLatestCoherentRevision(projDir); rErr == nil {
+			return recovered, nil
+		}
+		return nil, domain.ErrInvalidProject
+	}
+	// If .revision.json exists (even if corrupted/unparseable), never fall through to torn compatibility files.
+	if _, revFileErr := os.Stat(filepath.Join(projDir, revisionFileName)); revFileErr == nil {
+		if recovered, rErr := recoverLatestCoherentRevision(projDir); rErr == nil {
+			return recovered, nil
+		}
+		return nil, domain.ErrInvalidProject
+	}
 	modelBytes, err := os.ReadFile(filepath.Join(projDir, modelFileName))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -418,47 +496,6 @@ func (s *FileProjectStore) readProjectUnlocked(id string) (*domain.Project, erro
 		return nil, err
 	}
 	return mergeProjectDocument(modelBytes, layoutBytes)
-}
-
-func writeRevisionMarker(projDir, projectID string, version int64) error {
-	marker := revisionMarker{
-		Type:      "project.updated",
-		ProjectID: projectID,
-		Version:   version,
-		Timestamp: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
-	}
-	data, err := json.Marshal(marker)
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	return writeAtomic(filepath.Join(projDir, revisionFileName), data)
-}
-
-func writeAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Chmod(0o640); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return os.Rename(tmpName, path)
 }
 
 func normalizeJSONNumbers(v any) any {

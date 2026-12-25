@@ -21,18 +21,46 @@ const (
 
 // SandboxCapabilities describes the unprivileged OS isolation mechanisms available on this host.
 type SandboxCapabilities struct {
-	ActiveDriver   SandboxDriver `json:"activeDriver"`
-	BwrapAvailable bool          `json:"bwrapAvailable"`
-	LandlockABI    int           `json:"landlockAbi"`
-	Seatbelt       bool          `json:"seatbelt"`
+	ActiveDriver        SandboxDriver `json:"activeDriver"`
+	BwrapAvailable      bool          `json:"bwrapAvailable"`
+	LandlockABI         int           `json:"landlockAbi"`
+	Seatbelt            bool          `json:"seatbelt"`
+	FilesystemIsolation bool          `json:"filesystemIsolation"`
+	ProcessIsolation    bool          `json:"processIsolation"`
+	NetworkIsolation    bool          `json:"networkIsolation"`
+	ResourceLimits      bool          `json:"resourceLimits"`
+	DegradedMode        bool          `json:"degradedMode"`
+	BlockedReason       string        `json:"blockedReason,omitempty"`
+}
+
+func requireOSSandbox() bool {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_ALLOW_UNSAFE_BASIC")), "true") {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_OS_SANDBOX")), "false") {
+		return false
+	}
+	return true
+}
+
+// validateWorkloadAdmission enforces the effective OS sandbox policy across readiness and execution.
+func validateWorkloadAdmission(caps SandboxCapabilities, opts SandboxOptions) error {
+	if requireOSSandbox() && (caps.ActiveDriver == DriverBasic || caps.DegradedMode) {
+		msg := "OS sandbox required (WORKLOAD_REQUIRE_OS_SANDBOX=true by default; requires bwrap, Linux Landlock, or macOS sandbox-exec)"
+		if caps.BlockedReason != "" {
+			msg += ": " + caps.BlockedReason
+		}
+		return errors.New(msg)
+	}
+	if opts.IsolateNet && requireOSSandbox() && !caps.NetworkIsolation {
+		return fmt.Errorf("workload requires network isolation under strict OS sandbox policy, but active driver %q does not enforce network isolation", caps.ActiveDriver)
+	}
+	return nil
 }
 
 // StrictReady reports whether a kernel-enforced or namespace OS sandbox is active when required.
 func (c SandboxCapabilities) StrictReady() bool {
-	if !strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_OS_SANDBOX")), "true") {
-		return true
-	}
-	return c.ActiveDriver == DriverBwrap || c.ActiveDriver == DriverLandlock || c.ActiveDriver == DriverSeatbelt
+	return validateWorkloadAdmission(c, SandboxOptions{}) == nil
 }
 
 // SandboxOptions configures OS-level isolation for a single workload command.
@@ -80,8 +108,8 @@ func prepareIsolatedWorkloadWithOptions(workloadKey, workDir string, cmd *exec.C
 		opts.TmpDir = workDir + string(os.PathSeparator) + ".tmp"
 	}
 	caps := detectOSCapabilities(opts.Driver)
-	if !caps.StrictReady() {
-		return nil, errors.New("WORKLOAD_REQUIRE_OS_SANDBOX=true requires bwrap, Linux Landlock, or macOS sandbox-exec")
+	if err := validateWorkloadAdmission(caps, opts); err != nil {
+		return nil, err
 	}
 
 	configureWorkloadCmd(cmd, opts.IsolateNet)

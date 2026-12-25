@@ -29,18 +29,73 @@ func TestLivePostgresQuery(t *testing.T) {
 		t.Fatalf("unexpected rows: %+v", res.Rows)
 	}
 
-	// 2. ReadOnly blocks DDL / writes at the database transaction level.
-	roWrite := tester.Data(ctx, projectdb.DataRequest{
+	// 2. ReadOnly blocks DDL / DML writes at the database transaction level against a real disposable table.
+	t.Cleanup(func() {
+		_ = tester.Data(ctx, projectdb.DataRequest{
+			Action:     projectdb.ActionQuery,
+			Connection: conn,
+			SQL:        "DROP TABLE IF EXISTS public._ro_blocked_test",
+			ReadOnly:   false,
+		})
+	})
+	setup := tester.Data(ctx, projectdb.DataRequest{
 		Action:     projectdb.ActionQuery,
 		Connection: conn,
-		SQL:        "CREATE TABLE public._ro_blocked_test (id int)",
+		SQL:        "CREATE TABLE IF NOT EXISTS public._ro_blocked_test (id int primary key, label text)",
+		ReadOnly:   false,
+	})
+	if !setup.OK {
+		t.Fatalf("setup disposable table failed: %+v", setup)
+	}
+	seed := tester.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "INSERT INTO public._ro_blocked_test (id, label) VALUES (1, 'seed') ON CONFLICT (id) DO UPDATE SET label = 'seed'",
+		ReadOnly:   false,
+	})
+	if !seed.OK {
+		t.Fatalf("seed disposable table failed: %+v", seed)
+	}
+
+	for _, blocked := range []string{
+		"CREATE TABLE public._ro_blocked_test_2 (id int)",
+		"DROP TABLE public._ro_blocked_test",
+		"ALTER TABLE public._ro_blocked_test ADD COLUMN x int",
+		"INSERT INTO public._ro_blocked_test (id, label) VALUES (2, 'nope')",
+		"UPDATE public._ro_blocked_test SET label = 'nope'",
+		"DELETE FROM public._ro_blocked_test",
+	} {
+		roWrite := tester.Data(ctx, projectdb.DataRequest{
+			Action:     projectdb.ActionQuery,
+			Connection: conn,
+			SQL:        blocked,
+			ReadOnly:   true,
+		})
+		if roWrite.OK {
+			t.Fatalf("expected %q to fail in read-only mode, got: %+v", blocked, roWrite)
+		}
+		if !strings.Contains(strings.ToLower(roWrite.Message), "read-only") {
+			t.Fatalf("expected read-only error message for %q, got: %q", blocked, roWrite.Message)
+		}
+	}
+
+	verifyData := tester.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "SELECT id, label FROM public._ro_blocked_test ORDER BY id",
 		ReadOnly:   true,
 	})
-	if roWrite.OK {
-		t.Fatalf("expected CREATE TABLE to fail in read-only mode, got: %+v", roWrite)
+	if !verifyData.OK || len(verifyData.Rows) != 1 || *verifyData.Rows[0][0] != "1" || *verifyData.Rows[0][1] != "seed" {
+		t.Fatalf("expected _ro_blocked_test to remain unchanged with (1, 'seed'), got: %+v", verifyData)
 	}
-	if !strings.Contains(strings.ToLower(roWrite.Message), "read-only") {
-		t.Fatalf("expected read-only error message, got: %q", roWrite.Message)
+	verifyNoTable := tester.Data(ctx, projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: conn,
+		SQL:        "SELECT to_regclass('public._ro_blocked_test_2')::text",
+		ReadOnly:   true,
+	})
+	if !verifyNoTable.OK || len(verifyNoTable.Rows) != 1 || verifyNoTable.Rows[0][0] != nil {
+		t.Fatalf("expected _ro_blocked_test_2 not to exist, got: %+v", verifyNoTable)
 	}
 
 	// 3. Row truncation cap.
