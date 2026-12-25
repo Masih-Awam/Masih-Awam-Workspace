@@ -23,6 +23,7 @@ const (
 	revisionFileName  = ".revision.json"
 	manifestFileName  = "manifest.json"
 	metaFileName      = "meta.json"
+	preparedFileName  = "prepared.json"
 	committedFileName = "committed.json"
 )
 
@@ -147,9 +148,9 @@ func readRevisionMarker(srcRoot string) (revisionMarker, error) {
 	return m, nil
 }
 
-func readCommittedManifest(revDir string) (committedManifest, error) {
+func readRevisionManifest(revDir, fileName string) (committedManifest, error) {
 	var cm committedManifest
-	raw, err := os.ReadFile(filepath.Join(revDir, committedFileName))
+	raw, err := os.ReadFile(filepath.Join(revDir, fileName))
 	if err != nil {
 		return cm, err
 	}
@@ -157,39 +158,59 @@ func readCommittedManifest(revDir string) (committedManifest, error) {
 		return cm, err
 	}
 	if cm.Revision <= 0 || cm.TreeDigest == "" {
-		return cm, errors.New("invalid committed manifest")
+		return cm, errors.New("invalid revision manifest")
 	}
 	return cm, nil
 }
 
-func verifyCommittedRevision(srcRoot string, rev int64, expectedDigest string) (committedManifest, bool) {
-	revDir := filepath.Join(srcRoot, revisionsDirName, revDirName(rev))
-	cm, err := readCommittedManifest(revDir)
-	if err != nil || cm.Revision != rev {
+// verifyPreparedOrCommitted verifies rev against expectedDigest (required non-empty) using either
+// committed.json or prepared.json. Only valid when .revision.json is intact and authoritative.
+func verifyPreparedOrCommitted(srcRoot string, rev int64, expectedDigest string) (committedManifest, bool) {
+	if rev <= 0 || expectedDigest == "" {
 		return committedManifest{}, false
 	}
-	if expectedDigest != "" && cm.TreeDigest != expectedDigest {
+	revDir := filepath.Join(srcRoot, revisionsDirName, revDirName(rev))
+	cm, err := readRevisionManifest(revDir, committedFileName)
+	if err != nil {
+		cm, err = readRevisionManifest(revDir, preparedFileName)
+	}
+	if err != nil || cm.Revision != rev || cm.TreeDigest != expectedDigest {
 		return committedManifest{}, false
 	}
 	entries, _, err := scanTreeEntries(filepath.Join(revDir, treeDirName))
-	if err != nil {
+	if err != nil || computeTreeDigest(entries) != expectedDigest {
 		return committedManifest{}, false
 	}
-	if computeTreeDigest(entries) != cm.TreeDigest {
+	return cm, true
+}
+
+// verifyProvablyCommitted requires committed.json (never prepared.json) and a matching tree digest.
+// Used for damaged/missing .revision.json recovery and historical revision checks.
+func verifyProvablyCommitted(srcRoot string, rev int64) (committedManifest, bool) {
+	if rev <= 0 {
+		return committedManifest{}, false
+	}
+	revDir := filepath.Join(srcRoot, revisionsDirName, revDirName(rev))
+	cm, err := readRevisionManifest(revDir, committedFileName)
+	if err != nil || cm.Revision != rev {
+		return committedManifest{}, false
+	}
+	entries, _, err := scanTreeEntries(filepath.Join(revDir, treeDirName))
+	if err != nil || computeTreeDigest(entries) != cm.TreeDigest {
 		return committedManifest{}, false
 	}
 	return cm, true
 }
 
 // resolveCommittedMarker returns the authoritative committed revision marker.
-// If .revision.json is missing or damaged, it recovers the highest verified committed
-// revision in .revisions/ or fails closed with ErrCorruptState if existing state is corrupt.
+// If .revision.json is missing or damaged, it recovers only provably committed revisions
+// (having committed.json) or fails closed with ErrCorruptState.
 func resolveCommittedMarker(srcRoot string) (revisionMarker, bool, error) {
 	markerPath := filepath.Join(srcRoot, revisionFileName)
 	revsDir := filepath.Join(srcRoot, revisionsDirName)
 
 	if m, err := readRevisionMarker(srcRoot); err == nil {
-		if cm, ok := verifyCommittedRevision(srcRoot, m.Revision, m.TreeDigest); ok {
+		if cm, ok := verifyPreparedOrCommitted(srcRoot, m.Revision, m.TreeDigest); ok {
 			return revisionMarker{
 				ProjectID:   cm.ProjectID,
 				Revision:    cm.Revision,
@@ -217,7 +238,7 @@ func resolveCommittedMarker(srcRoot string) (revisionMarker, bool, error) {
 		}
 		sort.Slice(revs, func(i, j int) bool { return revs[i] > revs[j] })
 		for _, v := range revs {
-			if cm, ok := verifyCommittedRevision(srcRoot, v, ""); ok {
+			if cm, ok := verifyProvablyCommitted(srcRoot, v); ok {
 				return revisionMarker{
 					ProjectID:   cm.ProjectID,
 					Revision:    cm.Revision,

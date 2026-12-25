@@ -67,7 +67,11 @@ func (s *Service) History(ctx context.Context, projectID string, limit int) ([]R
 				continue
 			}
 			revDir := filepath.Join(revsDir, entry.Name())
-			if _, cErr := readCommittedManifest(revDir); cErr != nil {
+			if revNum == marker.Revision {
+				if _, ok := verifyPreparedOrCommitted(srcRoot, revNum, marker.TreeDigest); !ok {
+					continue
+				}
+			} else if _, ok := verifyProvablyCommitted(srcRoot, revNum); !ok {
 				continue
 			}
 			if meta, mErr := readRevisionMeta(revDir); mErr == nil {
@@ -119,7 +123,11 @@ func (s *Service) Diff(ctx context.Context, projectID string, fromRev, toRev int
 		if toRev > marker.Revision {
 			return ErrNotFound
 		}
-		if _, ok := verifyCommittedRevision(srcRoot, toRev, ""); !ok {
+		if toRev == marker.Revision {
+			if _, ok := verifyPreparedOrCommitted(srcRoot, toRev, marker.TreeDigest); !ok {
+				return ErrNotFound
+			}
+		} else if _, ok := verifyProvablyCommitted(srcRoot, toRev); !ok {
 			return ErrNotFound
 		}
 		if fromRev <= 0 {
@@ -133,7 +141,11 @@ func (s *Service) Diff(ctx context.Context, projectID string, fromRev, toRev int
 			if fromRev > marker.Revision {
 				return ErrNotFound
 			}
-			if _, ok := verifyCommittedRevision(srcRoot, fromRev, ""); !ok {
+			if fromRev == marker.Revision {
+				if _, ok := verifyPreparedOrCommitted(srcRoot, fromRev, marker.TreeDigest); !ok {
+					return ErrNotFound
+				}
+			} else if _, ok := verifyProvablyCommitted(srcRoot, fromRev); !ok {
 				return ErrNotFound
 			}
 		}
@@ -271,7 +283,11 @@ func (s *Service) Revert(ctx context.Context, projectID string, targetRev, expec
 		if targetRev > marker.Revision {
 			return ErrNotFound
 		}
-		if _, ok := verifyCommittedRevision(srcRoot, targetRev, ""); !ok {
+		if targetRev == marker.Revision {
+			if _, ok := verifyPreparedOrCommitted(srcRoot, targetRev, marker.TreeDigest); !ok {
+				return ErrNotFound
+			}
+		} else if _, ok := verifyProvablyCommitted(srcRoot, targetRev); !ok {
 			return ErrNotFound
 		}
 

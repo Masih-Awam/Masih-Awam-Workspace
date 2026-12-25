@@ -84,10 +84,14 @@ func BumpVersion(doc map[string]any, expected *int64) (int64, error) {
 	return next, nil
 }
 
-// EncodeProject marshals doc back into a domain.Project ready for persistence.
+// EncodeProject marshals doc back into a domain.Project ready for persistence,
+// preserving server-controlled ownership metadata from existing.
 func EncodeProject(doc map[string]any, existing domain.Project) (*domain.Project, error) {
 	if doc == nil {
 		return nil, ErrInvalidDocument
+	}
+	if existing.OwnerID != "" {
+		doc["ownerId"] = existing.OwnerID
 	}
 	encoded, err := json.Marshal(doc)
 	if err != nil {
@@ -106,12 +110,17 @@ func EncodeProject(doc map[string]any, existing domain.Project) (*domain.Project
 	if stackID == "" {
 		stackID = existing.StackID
 	}
+	ownerID := existing.OwnerID
+	if ownerID == "" {
+		ownerID = strField(doc, "ownerId")
+	}
 	return &domain.Project{
 		ID:            existing.ID,
 		Name:          name,
 		Kind:          kind,
 		StackID:       stackID,
 		AuthoringMode: domain.NormalizeAuthoringMode(strField(doc, "authoringMode")),
+		OwnerID:       ownerID,
 		Data:          string(encoded),
 		CreatedAt:     existing.CreatedAt,
 		UpdatedAt:     now,

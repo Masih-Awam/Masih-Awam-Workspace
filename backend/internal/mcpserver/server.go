@@ -5,16 +5,14 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
@@ -252,7 +250,9 @@ func registerResources(s *mcp.Server, deps Dependencies) {
 		}
 		summaries := make([]projectSummary, 0, len(items))
 		for _, p := range items {
-			summaries = append(summaries, summarizeProject(p))
+			if AuthorizeProject(ctx, &p) == nil {
+				summaries = append(summaries, summarizeProject(p))
+			}
 		}
 		return jsonResource(req.Params.URI, summaries)
 	})
@@ -435,7 +435,9 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 		}
 		out := listProjectsOutput{Projects: make([]projectSummary, 0, len(items))}
 		for _, p := range items {
-			out.Projects = append(out.Projects, summarizeProject(p))
+			if AuthorizeProject(ctx, &p) == nil {
+				out.Projects = append(out.Projects, summarizeProject(p))
+			}
 		}
 		return nil, out, nil
 	})
@@ -448,6 +450,20 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 		p, err := studio.CreateProjectDocument(in)
 		if err != nil {
 			return nil, createProjectOutput{}, actionableErr(err)
+		}
+		if scope, ok := AuthScopeFromContext(ctx); ok {
+			if scope.Restricted && !slices.Contains(scope.AllowedProjects, p.ID) {
+				return nil, createProjectOutput{}, ErrProjectAccessDenied
+			}
+			if scope.UserID != "" {
+				if doc, dErr := studio.ParseDocument(p.Data); dErr == nil {
+					doc["ownerId"] = scope.UserID
+					if encoded, mErr := json.Marshal(doc); mErr == nil {
+						p.Data = string(encoded)
+						p.OwnerID = scope.UserID
+					}
+				}
+			}
 		}
 		if err := deps.Projects.CreateProject(ctx, p); err != nil {
 			return nil, createProjectOutput{}, actionableErr(err)
@@ -573,8 +589,8 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 		if !in.Confirm {
 			return nil, mutationOutput{}, actionableErr(studio.ErrConfirmationRequired)
 		}
-		if !domain.ValidProjectID(in.ProjectID) {
-			return nil, mutationOutput{}, actionableErr(domain.ErrInvalidProject)
+		if _, err := loadValidProject(ctx, deps.Projects, in.ProjectID); err != nil {
+			return nil, mutationOutput{}, actionableErr(err)
 		}
 		if err := deps.Projects.DeleteProject(ctx, in.ProjectID); err != nil {
 			return nil, mutationOutput{}, actionableErr(err)
@@ -663,6 +679,9 @@ func mutateProject(ctx context.Context, deps Dependencies, projectID string, exp
 
 	if atomicStore, ok := deps.Projects.(atomicProjectStore); ok {
 		updated, ver, err := atomicStore.MutateProject(ctx, projectID, expected, func(current domain.Project) (domain.Project, error) {
+			if err := AuthorizeProject(ctx, &current); err != nil {
+				return domain.Project{}, err
+			}
 			_, encoded, err := applyAndValidate(current)
 			if err != nil {
 				return domain.Project{}, err
@@ -676,6 +695,9 @@ func mutateProject(ctx context.Context, deps Dependencies, projectID string, exp
 	} else {
 		p, err := deps.Projects.ProjectByID(ctx, projectID)
 		if err != nil {
+			return nil, mutationOutput{}, actionableErr(err)
+		}
+		if err := AuthorizeProject(ctx, p); err != nil {
 			return nil, mutationOutput{}, actionableErr(err)
 		}
 		doc, _, err := applyAndValidate(*p)
@@ -707,7 +729,14 @@ func loadValidProject(ctx context.Context, store ProjectStore, id string) (*doma
 	if !domain.ValidProjectID(id) {
 		return nil, domain.ErrInvalidProject
 	}
-	return store.ProjectByID(ctx, id)
+	p, err := store.ProjectByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := AuthorizeProject(ctx, p); err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 func summarizeProject(p domain.Project) projectSummary {
@@ -728,50 +757,4 @@ func parseProjectResourceURI(uri string) ([]string, bool) {
 		return nil, false
 	}
 	return strings.Split(rest, "/"), true
-}
-
-func jsonResource(uri string, payload any) (*mcp.ReadResourceResult, error) {
-	raw, err := json.MarshalIndent(payload, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	return &mcp.ReadResourceResult{
-		Contents: []*mcp.ResourceContents{{
-			URI:      uri,
-			MIMEType: "application/json",
-			Text:     string(raw),
-		}},
-	}, nil
-}
-
-func actionableErr(err error) error {
-	var vc *store.VersionConflictError
-	if errors.As(err, &vc) {
-		return fmt.Errorf("version conflict (OCC) on project %q: expected version %d, current version %d — re-read project_get_outline and retry", vc.ProjectID, vc.Expected, vc.Current)
-	}
-	switch {
-	case errors.Is(err, domain.ErrInvalidProject):
-		if err != domain.ErrInvalidProject {
-			return fmt.Errorf("invalid project input: %w", err)
-		}
-		return fmt.Errorf("invalid project input: check id format, non-empty name, and valid action/parameters")
-	case errors.Is(err, domain.ErrUnsupportedStack):
-		return fmt.Errorf("unsupported kind/stack/framework: read workspace://catalogs/stacks for valid combinations")
-	case errors.Is(err, domain.ErrConflict):
-		return fmt.Errorf("project already exists: choose a different project id")
-	case errors.Is(err, domain.ErrNotFound):
-		return fmt.Errorf("project not found: call project_list to inspect existing project IDs")
-	case errors.Is(err, studio.ErrElementNotFound):
-		return fmt.Errorf("element or folder not found: inspect workspace://projects/{id}/outline first")
-	case errors.Is(err, studio.ErrVersionConflict):
-		return fmt.Errorf("version conflict (OCC): re-read project_get_outline to get the latest version and retry")
-	case errors.Is(err, studio.ErrFolderDepthExceeded):
-		return fmt.Errorf("folder depth exceeds maximum of 2 levels: choose a top-level folder as parentId")
-	case errors.Is(err, studio.ErrConfirmationRequired):
-		return fmt.Errorf("destructive operation refused: pass confirm=true after obtaining explicit user confirmation")
-	case errors.Is(err, studio.ErrHardcodedColor):
-		return err
-	default:
-		return err
-	}
 }

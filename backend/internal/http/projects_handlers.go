@@ -131,6 +131,7 @@ func parseProjectPayload(raw []byte, expectedID string, requireAvailable bool) (
 
 	now := time.Now().UTC()
 	doc["name"] = name
+	delete(doc, "ownerId")
 	if rawMode != "" {
 		doc["authoringMode"] = mode
 	}
@@ -152,7 +153,6 @@ func parseProjectPayload(raw []byte, expectedID string, requireAvailable bool) (
 		Kind:          kind,
 		StackID:       stackID,
 		AuthoringMode: mode,
-		OwnerID:       str("ownerId"),
 		Data:          string(encoded),
 		CreatedAt:     now,
 		UpdatedAt:     now,
@@ -205,24 +205,44 @@ func sendRawJSON(c *fiber.Ctx, status int, raw string) error {
 	return c.SendString(raw)
 }
 
+func canAccessProject(user *domain.User, p *domain.Project) bool {
+	if p == nil {
+		return false
+	}
+	if p.OwnerID == "" {
+		return true
+	}
+	return user != nil && p.OwnerID == user.ID
+}
+
 func (s *server) listProjects(c *fiber.Ctx) error {
-	if ok, err := s.requireProjects(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
+	}
+	if s.opt.Projects == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	items, err := s.opt.Projects.ListProjects(c.UserContext())
 	if err != nil {
 		return err
 	}
 	out := make([]json.RawMessage, 0, len(items))
-	for _, item := range items {
-		out = append(out, json.RawMessage(item.Data))
+	for i := range items {
+		if canAccessProject(user, &items[i]) {
+			out = append(out, json.RawMessage(items[i].Data))
+		}
 	}
 	return c.JSON(out)
 }
 
 func (s *server) getProject(c *fiber.Ctx) error {
-	if ok, err := s.requireProjects(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
+	}
+	if s.opt.Projects == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
@@ -231,6 +251,9 @@ func (s *server) getProject(c *fiber.Ctx) error {
 	p, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
 	if err != nil {
 		return projectError(c, err)
+	}
+	if !canAccessProject(user, p) {
+		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
 	}
 	if doc, err := studio.ParseDocument(p.Data); err == nil {
 		c.Set("ETag", formatProjectETag(studio.VersionOf(doc)))
@@ -276,8 +299,12 @@ func (s *server) createProject(c *fiber.Ctx) error {
 }
 
 func (s *server) saveProject(c *fiber.Ctx) error {
-	if ok, err := s.requireProjects(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
+	}
+	if s.opt.Projects == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
@@ -302,6 +329,23 @@ func (s *server) saveProject(c *fiber.Ctx) error {
 	if p.AuthoringMode != domain.AuthoringModeHighCode {
 		if rejected, err := rejectHardProjectDiagnostics(c, *p); rejected {
 			return err
+		}
+	}
+
+	existing, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
+	if err != nil {
+		return projectError(c, err)
+	}
+	if !canAccessProject(user, existing) {
+		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
+	}
+	if existing.OwnerID != "" {
+		p.OwnerID = existing.OwnerID
+		if doc, dErr := studio.ParseDocument(p.Data); dErr == nil {
+			doc["ownerId"] = existing.OwnerID
+			if encoded, mErr := json.Marshal(doc); mErr == nil {
+				p.Data = string(encoded)
+			}
 		}
 	}
 
@@ -387,12 +431,23 @@ func parseProjectETag(raw string) (int64, bool, error) {
 }
 
 func (s *server) deleteProject(c *fiber.Ctx) error {
-	if ok, err := s.requireProjects(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
+	}
+	if s.opt.Projects == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
+	}
+	existing, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
+	if err != nil {
+		return projectError(c, err)
+	}
+	if !canAccessProject(user, existing) {
+		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
 	}
 	if err := s.opt.Projects.DeleteProject(c.UserContext(), id); err != nil {
 		return projectError(c, err)

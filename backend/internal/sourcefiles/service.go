@@ -200,7 +200,11 @@ func (s *Service) ReadFile(ctx context.Context, projectID, relPath string, revis
 			if revision > marker.Revision {
 				return ErrNotFound
 			}
-			if _, ok := verifyCommittedRevision(srcRoot, revision, ""); !ok {
+			if revision == marker.Revision {
+				if _, ok := verifyPreparedOrCommitted(srcRoot, marker.Revision, marker.TreeDigest); !ok {
+					return ErrNotFound
+				}
+			} else if _, ok := verifyProvablyCommitted(srcRoot, revision); !ok {
 				return ErrNotFound
 			}
 			targetRev = revision
@@ -530,7 +534,8 @@ func (s *Service) commitChangesetLocked(srcRoot, projectID string, req Changeset
 		_ = os.RemoveAll(tmpRevDir)
 		return RevisionMeta{}, err
 	}
-	if err := writeAtomic(filepath.Join(tmpRevDir, committedFileName), append(committedBytes, '\n'), 0o600); err != nil {
+	preparedBytes := append(committedBytes, '\n')
+	if err := writeAtomic(filepath.Join(tmpRevDir, preparedFileName), preparedBytes, 0o600); err != nil {
 		_ = os.RemoveAll(tmpRevDir)
 		return RevisionMeta{}, err
 	}
@@ -568,6 +573,17 @@ func (s *Service) commitChangesetLocked(srcRoot, projectID string, req Changeset
 		return RevisionMeta{}, err
 	}
 	if err := writeAtomic(filepath.Join(srcRoot, revisionFileName), append(markerBytes, '\n'), 0o600); err != nil {
+		return RevisionMeta{}, err
+	}
+
+	if commitFailHook != nil {
+		if err := commitFailHook("after_marker_before_commit_receipt"); err != nil {
+			return RevisionMeta{}, err
+		}
+	}
+
+	// Write committed.json AFTER .revision.json has advanced so damaged-marker recovery never promotes a prepared revision.
+	if err := writeAtomic(filepath.Join(finalRevDir, committedFileName), preparedBytes, 0o600); err != nil {
 		return RevisionMeta{}, err
 	}
 

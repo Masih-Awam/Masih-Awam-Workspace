@@ -146,12 +146,15 @@ func TestIDEScopeAuthorization(t *testing.T) {
 	}
 	e.jar["mawam_session"] = tokB
 
-	// User B is denied 403 across HTTP IDE, source, and SSE routes for User A's project hc-a
+	// User B is denied 403 across HTTP project lifecycle, IDE, source, and SSE routes for User A's project hc-a
 	for _, tc := range []struct {
 		method string
 		path   string
 		body   string
 	}{
+		{http.MethodGet, "/api/v1/projects/hc-a", ""},
+		{http.MethodPut, "/api/v1/projects/hc-a", `{"id":"hc-a","name":"Hijack","kind":"general","stackId":"blank","authoringMode":"highcode","colorId":"green","elements":[]}`},
+		{http.MethodDelete, "/api/v1/projects/hc-a", `{}`},
 		{http.MethodGet, "/api/v1/projects/hc-a/files/tree", ""},
 		{http.MethodGet, "/api/v1/projects/hc-a/files/content?path=README.md", ""},
 		{http.MethodGet, "/api/v1/projects/hc-a/files/search?q=High", ""},
@@ -168,11 +171,31 @@ func TestIDEScopeAuthorization(t *testing.T) {
 		}
 	}
 
-	// Owner A mints a restricted MCP token scoped ONLY to ["hc-a"]
+	// User B's project listing omits User A's owned projects
+	listRes := e.apiCall(http.MethodGet, "/api/v1/projects", "", nil)
+	if listRes.StatusCode != http.StatusOK {
+		t.Fatalf("User B listProjects: %d", listRes.StatusCode)
+	}
+	if listBody := readBody(listRes); listBody != "[]" {
+		t.Fatalf("expected empty project list for User B, got %s", listBody)
+	}
+
+	// User A PUT with spoofed ownerId preserves server-controlled ownerId == userA.ID
+	e.signedIn()
 	userA, err := e.svc.Authenticate(ctx, configEmail, configPassword)
 	if err != nil {
 		t.Fatalf("auth userA: %v", err)
 	}
+	spoofBody := `{"id":"hc-a","name":"hc-a updated","kind":"general","stackId":"blank","authoringMode":"highcode","ownerId":"user-b","colorId":"green","elements":[]}`
+	if r := e.apiCall(http.MethodPut, "/api/v1/projects/hc-a", spoofBody, sameOrigin); r.StatusCode != http.StatusOK {
+		t.Fatalf("User A save with spoofed ownerId: %d", r.StatusCode)
+	}
+	savedA, err := projStore.ProjectByID(ctx, "hc-a")
+	if err != nil || savedA.OwnerID != userA.ID {
+		t.Fatalf("expected OwnerID=%q preserved, got %q (err=%v)", userA.ID, savedA.OwnerID, err)
+	}
+
+	// Owner A mints a restricted MCP token scoped ONLY to ["hc-a"]
 	scopedTok, err := e.svc.CreateScopedMCPToken(ctx, userA.ID, []string{"hc-a"})
 	if err != nil {
 		t.Fatalf("CreateScopedMCPToken: %v", err)
@@ -192,12 +215,23 @@ func TestIDEScopeAuthorization(t *testing.T) {
 		return r.StatusCode, readBody(r)
 	}
 
-	// Scoped token succeeds on hc-a and is denied on hc-b
+	// Scoped token succeeds on hc-a and is denied on hc-b (both source_* and project_* tools)
 	if code, body := callMCP(scopedTok.Token, "source_list", map[string]any{"projectId": "hc-a"}); code != http.StatusOK || json.Valid([]byte(body)) && containsError(body) {
 		t.Fatalf("scoped token on hc-a failed: code=%d body=%s", code, body)
 	}
-	if _, body := callMCP(scopedTok.Token, "source_list", map[string]any{"projectId": "hc-b"}); !containsError(body) {
-		t.Fatalf("expected scoped token denial on hc-b, got body=%s", body)
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"source_list", map[string]any{"projectId": "hc-b"}},
+		{"project_get_outline", map[string]any{"projectId": "hc-b"}},
+		{"project_update_settings", map[string]any{"projectId": "hc-b", "name": "Hijacked"}},
+		{"project_delete", map[string]any{"projectId": "hc-b", "confirm": true}},
+		{"project_create", map[string]any{"id": "hc-c", "name": "hc-c", "kind": "general", "stackId": "blank", "authoringMode": "highcode"}},
+	} {
+		if _, body := callMCP(scopedTok.Token, tc.tool, tc.args); !containsError(body) {
+			t.Fatalf("expected scoped token denial on %s, got body=%s", tc.tool, body)
+		}
 	}
 
 	// User B's owner-wide MCP token is denied on User A's hc-a

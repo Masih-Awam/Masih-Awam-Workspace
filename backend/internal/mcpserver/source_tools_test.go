@@ -244,9 +244,59 @@ func TestMCPSourceScopeAuthorization(t *testing.T) {
 		{"source_apply_changeset", map[string]any{"projectId": "hc-2", "expectedRevision": 1, "message": "x", "ops": []map[string]any{{"op": "upsert", "path": "a.txt", "content": "1"}}}},
 		{"source_history", map[string]any{"projectId": "hc-2"}},
 		{"source_revert", map[string]any{"projectId": "hc-2", "targetRevision": 1, "expectedRevision": 1}},
+		{"project_get_outline", map[string]any{"projectId": "hc-2"}},
+		{"project_update_settings", map[string]any{"projectId": "hc-2", "name": "Hijacked"}},
+		{"project_delete", map[string]any{"projectId": "hc-2", "confirm": true}},
+		{"project_create", map[string]any{"id": "hc-3", "name": "hc-3", "kind": "general", "stackId": "blank", "authoringMode": "highcode"}},
 	} {
 		if callScoped(tool.name, tool.args) {
-			t.Fatalf("expected %s on hc-2 to be denied under scoped grant", tool.name)
+			t.Fatalf("expected %s on hc-2/hc-3 to be denied under scoped grant", tool.name)
 		}
+	}
+
+	// MCP project_create under User A stamps OwnerID == "user-a", and User B is denied
+	callAs := func(userID, tool string, args map[string]any) bool {
+		body, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": tool, "arguments": args},
+		})
+		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req = req.WithContext(WithAuthScope(req.Context(), AuthScope{UserID: userID}))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		var parsed map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+			return false
+		}
+		if _, hasErr := parsed["error"]; hasErr {
+			return false
+		}
+		if res, ok := parsed["result"].(map[string]any); ok {
+			if isErr, _ := res["isError"].(bool); isErr {
+				return false
+			}
+		}
+		return rec.Code == http.StatusOK
+	}
+
+	if !callAs("user-a", "project_create", map[string]any{
+		"id":            "hc-owned",
+		"name":          "Owned",
+		"kind":          "general",
+		"stackId":       "blank",
+		"authoringMode": "highcode",
+	}) {
+		t.Fatal("expected user-a project_create to succeed")
+	}
+	ownedProj, err := projStore.ProjectByID(ctx, "hc-owned")
+	if err != nil || ownedProj.OwnerID != "user-a" {
+		t.Fatalf("expected OwnerID=user-a, got %q (err=%v)", ownedProj.OwnerID, err)
+	}
+	if callAs("user-b", "project_get_outline", map[string]any{"projectId": "hc-owned"}) {
+		t.Fatal("expected user-b to be denied project_get_outline on hc-owned")
 	}
 }

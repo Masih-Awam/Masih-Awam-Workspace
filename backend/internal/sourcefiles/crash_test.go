@@ -131,3 +131,101 @@ func TestDamagedMarkerRecoversOrFailsClosed(t *testing.T) {
 		t.Fatalf("expected InitBlank to refuse overwriting corrupt state, got %v", err)
 	}
 }
+
+func TestPreMarkerCrashPlusCorruptMarkerDoesNotPromotePrepared(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	svc := NewService(dir, nil)
+	if _, err := svc.InitBlank(ctx, "proj-prep", "Prep", "u"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate crash after rename of r2 (r2/prepared.json exists, r2/committed.json does NOT)
+	sentinel := errors.New("crash before marker")
+	commitFailHook = func(stage string) error {
+		if stage == "after_rename_before_marker" {
+			return sentinel
+		}
+		return nil
+	}
+	_, err := svc.ApplyChangeset(ctx, "proj-prep", ChangesetRequest{
+		ExpectedRevision: 1,
+		Message:          "prepared only r2",
+		Ops:              []ChangeOp{{Op: "upsert", Path: "README.md", Content: "prepared-only-r2"}},
+	})
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("expected sentinel, got %v", err)
+	}
+	commitFailHook = nil
+
+	// Now ALSO corrupt .revision.json: recovery must pick r1 (provably committed), NEVER prepared-only r2.
+	srcRoot := filepath.Join(dir, "proj-prep", sourceDirName)
+	if err := os.WriteFile(filepath.Join(srcRoot, revisionFileName), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := svc.Tree(ctx, "proj-prep")
+	if err != nil || tree.Revision != 1 {
+		t.Fatalf("expected recovery to r1 (not prepared r2), got %+v (err=%v)", tree, err)
+	}
+	fc, err := svc.ReadFile(ctx, "proj-prep", "README.md", 0)
+	if err != nil || fc.Content == "prepared-only-r2" {
+		t.Fatalf("ReadFile promoted prepared-only r2: %+v (err=%v)", fc, err)
+	}
+
+	// Subsequent commit at expectedRevision=1 cleanly commits r2
+	rev2, err := svc.ApplyChangeset(ctx, "proj-prep", ChangesetRequest{
+		ExpectedRevision: 1,
+		Message:          "clean r2",
+		Ops:              []ChangeOp{{Op: "upsert", Path: "README.md", Content: "clean-r2"}},
+	})
+	if err != nil || rev2.Revision != 2 {
+		t.Fatalf("expected clean r2, got %+v (err=%v)", rev2, err)
+	}
+}
+
+func TestAmbiguousPostCommitBeforeReceipt(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	svc := NewService(dir, nil)
+	if _, err := svc.InitBlank(ctx, "proj-ambig", "Ambig", "u"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate ambiguous error AFTER .revision.json advanced to r2, BEFORE r2/committed.json is written.
+	ambigErr := errors.New("ambiguous post-commit io error")
+	commitFailHook = func(stage string) error {
+		if stage == "after_marker_before_commit_receipt" {
+			return ambigErr
+		}
+		return nil
+	}
+	_, err := svc.ApplyChangeset(ctx, "proj-ambig", ChangesetRequest{
+		ExpectedRevision: 1,
+		Message:          "r2",
+		Ops:              []ChangeOp{{Op: "upsert", Path: "README.md", Content: "committed-r2"}},
+	})
+	if !errors.Is(err, ambigErr) {
+		t.Fatalf("expected ambiguous post-commit error, got %v", err)
+	}
+	commitFailHook = nil
+
+	// Intact .revision.json + r2/prepared.json makes r2 authoritative and readable.
+	tree, err := svc.Tree(ctx, "proj-ambig")
+	if err != nil || tree.Revision != 2 {
+		t.Fatalf("expected committed r2 to be visible, got %+v (err=%v)", tree, err)
+	}
+	fc, err := svc.ReadFile(ctx, "proj-ambig", "README.md", 0)
+	if err != nil || fc.Content != "committed-r2" {
+		t.Fatalf("expected committed-r2, got %+v (err=%v)", fc, err)
+	}
+
+	// Next commit at expectedRevision=2 advances cleanly to r3.
+	rev3, err := svc.ApplyChangeset(ctx, "proj-ambig", ChangesetRequest{
+		ExpectedRevision: 2,
+		Message:          "r3",
+		Ops:              []ChangeOp{{Op: "upsert", Path: "README.md", Content: "committed-r3"}},
+	})
+	if err != nil || rev3.Revision != 3 {
+		t.Fatalf("expected r3, got %+v (err=%v)", rev3, err)
+	}
+}
