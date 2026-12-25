@@ -224,5 +224,15 @@ func openapiPathsIDE() map[string]any {
 			"responses":   oaMap{"200": oaMap{"description": "LSP completions.", "content": oaJSON(obj)}},
 		},
 	}
+	p["/api/v1/projects/{project}/ide/lsp/definition"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Codegen & Runtime"},
+			"summary":     "Get sanitized LSP go-to-definition locations for a High-Code file position",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{"required": true, "content": oaJSON(obj)},
+			"responses":   oaMap{"200": oaMap{"description": "LSP definition locations.", "content": oaJSON(obj)}},
+		},
+	}
 	return p
 }

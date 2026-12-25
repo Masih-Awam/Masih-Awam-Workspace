@@ -45,6 +45,8 @@ func execBrokerError(c *fiber.Ctx, err error) error {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "lsp_unavailable", err.Error())
 	case errors.Is(err, execbroker.ErrConcurrencyLimit):
 		return writeProblem(c, fiber.StatusTooManyRequests, "concurrency_limit", err.Error())
+	case errors.Is(err, execbroker.ErrCacheInUse):
+		return writeProblem(c, fiber.StatusConflict, "cache_in_use", err.Error())
 	case errors.Is(err, execbroker.ErrJobNotFound):
 		return writeProblem(c, fiber.StatusNotFound, "job_not_found", err.Error())
 	case errors.Is(err, sourcefiles.ErrInvalidPath), errors.Is(err, sourcefiles.ErrPathEscape):
@@ -221,7 +223,7 @@ type lspRequest struct {
 }
 
 func (s *server) postIDELSPDiagnostics(c *fiber.Ctx) error {
-	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
 	if !ok {
 		return err
 	}
@@ -232,7 +234,7 @@ func (s *server) postIDELSPDiagnostics(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid LSP diagnostics request.")
 	}
-	diags, err := s.lspManager.Diagnostics(c.UserContext(), p.ID, strings.TrimSpace(req.Language), req.Path, req.Content)
+	diags, err := s.lspManager.Diagnostics(c.UserContext(), user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -240,7 +242,7 @@ func (s *server) postIDELSPDiagnostics(c *fiber.Ctx) error {
 }
 
 func (s *server) postIDELSPHover(c *fiber.Ctx) error {
-	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
 	if !ok {
 		return err
 	}
@@ -251,7 +253,7 @@ func (s *server) postIDELSPHover(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid LSP hover request.")
 	}
-	res, err := s.lspManager.Hover(c.UserContext(), p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col)
+	res, err := s.lspManager.Hover(c.UserContext(), user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -259,7 +261,7 @@ func (s *server) postIDELSPHover(c *fiber.Ctx) error {
 }
 
 func (s *server) postIDELSPCompletion(c *fiber.Ctx) error {
-	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
 	if !ok {
 		return err
 	}
@@ -270,9 +272,28 @@ func (s *server) postIDELSPCompletion(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid LSP completion request.")
 	}
-	items, err := s.lspManager.Completion(c.UserContext(), p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col)
+	items, err := s.lspManager.Completion(c.UserContext(), user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
 	return c.JSON(fiber.Map{"items": items})
+}
+
+func (s *server) postIDELSPDefinition(c *fiber.Ctx) error {
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.lspManager == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "lsp_unavailable", "LSP manager is not configured.")
+	}
+	var req lspRequest
+	if err := json.Unmarshal(c.Body(), &req); err != nil {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid LSP definition request.")
+	}
+	locs, err := s.lspManager.Definition(c.UserContext(), user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col)
+	if err != nil {
+		return execBrokerError(c, err)
+	}
+	return c.JSON(fiber.Map{"locations": locs})
 }

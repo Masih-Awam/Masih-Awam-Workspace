@@ -302,3 +302,9 @@ export interface IdeLSPCompletionItem {
   kind?: string;
   detail?: string;
 }
+
+export interface IdeLSPLocation {
+  path: string;
+  line: number;
+  col: number;
+}

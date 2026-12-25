@@ -147,6 +147,17 @@ func TestExecBrokerHTTPAndMCP(t *testing.T) {
 		if len(dp.Diagnostics) == 0 || dp.Diagnostics[0].Severity != "error" || dp.Diagnostics[0].Path != "main.go" {
 			t.Fatalf("expected error diagnostic on main.go, got %+v", dp.Diagnostics)
 		}
+
+		// Active LSP session protects project cache from eviction (409 Conflict)
+		if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-exec/ide/cache/evict", `{}`, sameOrigin); r.StatusCode != http.StatusConflict {
+			t.Fatalf("expected 409 Conflict on cache evict while LSP active, got %d", r.StatusCode)
+		}
+
+		// Go-to-definition via HTTP
+		defRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-exec/ide/lsp/definition", `{"language":"go","path":"main.go","content":"package main\nfunc helper() {}\nfunc main() { helper() }\n","line":2,"col":15}`, sameOrigin)
+		if defRes.StatusCode != http.StatusOK {
+			t.Fatalf("lsp definition: %d body=%s", defRes.StatusCode, readBody(defRes))
+		}
 	}
 
 	// MCP scoped tools check
@@ -177,5 +188,12 @@ func TestExecBrokerHTTPAndMCP(t *testing.T) {
 	}
 	if code, body := callMCP("source_capabilities", map[string]any{"projectId": "lc-exec"}); code == http.StatusOK && !strings.Contains(body, "isError") {
 		t.Fatalf("expected MCP out-of-scope project denial, got code=%d body=%s", code, body)
+	}
+	// Agent-initiated execution and LSP remain denied pending owner-approved scoped grant
+	if _, body := callMCP("source_job_start", map[string]any{"projectId": "hc-exec", "taskId": "go_test", "executionMode": "workspace_sandbox"}); !strings.Contains(body, "owner-approved scoped grant") {
+		t.Fatalf("expected MCP source_job_start denied pending grant, got body=%s", body)
+	}
+	if _, body := callMCP("source_lsp_diagnostics", map[string]any{"projectId": "hc-exec", "language": "go", "path": "main.go", "content": "package main"}); !strings.Contains(body, "owner-approved scoped grant") {
+		t.Fatalf("expected MCP source_lsp_diagnostics denied pending grant, got body=%s", body)
 	}
 }

@@ -240,6 +240,64 @@ try {
   await screenshot("04-highcode-reverted.png");
   console.log("STEP 6 PASS: History and Revert to r4 verified");
 
+  // 7. Milestone 4: Commit Go module + test + undefined symbol, verify Capabilities, Sandbox Job, and explicit LSP diagnostics
+  const goRes = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Authorization: `Bearer ${mcpToken}`,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "source_apply_changeset",
+        arguments: {
+          projectId: hcProjectId,
+          expectedRevision: 4,
+          message: "Add Go files for M4 job & LSP browser check",
+          ops: [
+            { op: "upsert", path: "go.mod", content: "module example.com/browserm4\n\ngo 1.22\n" },
+            { op: "upsert", path: "app.go", content: "package browserm4\n\nfunc Ok() int {\n\treturn 1\n}\n" },
+            { op: "upsert", path: "ok_test.go", content: "package browserm4\n\nimport \"testing\"\n\nfunc TestBrowserSandboxOK(t *testing.T) {}\n" },
+          ],
+        },
+      },
+    }),
+  });
+  if (!goRes.ok) {
+    throw new Error(`MCP Go setup failed: ${goRes.status} ${await goRes.text()}`);
+  }
+  await waitFor(`document.querySelector("[data-testid='ide-revision-badge']")?.textContent?.includes("r5")`);
+
+  // Open Run & Diagnostics panel and inspect Capabilities & LSP
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Run & Diagnostics")).click()`);
+  await waitFor(`document.querySelector("[aria-label='Execution and diagnostics panel']") !== null`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Capabilities & LSP")).click()`);
+  await waitFor(`document.body.innerText.includes("go: supported") && document.body.innerText.includes("rust-analyzer: unavailable")`);
+
+  // Explicitly start go_test inside strict sandbox
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "go_test").click()`);
+  await waitFor(`document.body.innerText.includes("succeeded") && document.body.innerText.includes("WORKSPACE_SANDBOX_DEV")`, 25000);
+
+  // Open app.go, introduce an unsaved undefined symbol, and explicitly opt in to supervised LSP
+  await evalJS(`document.querySelector("button[aria-label='Explorer']").click()`);
+  await waitFor(`document.body.innerText.includes("app.go")`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "app.go").click()`);
+  await waitFor(`document.body.innerText.includes("func Ok()")`);
+  await evalJS(`(() => {
+    const cm = document.querySelector("[data-testid='ide-code-editor'] .cm-content");
+    cm.focus();
+    document.execCommand("insertText", false, "\\nfunc Broken() int { return undefinedSymbol }\\n");
+  })()`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Enable LSP")).click()`);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Problems")).click()`);
+  await waitFor(`document.body.innerText.includes("undefinedSymbol") && document.body.innerText.includes("error")`, 15000);
+  await screenshot("05-m4-jobs-lsp.png");
+  console.log("STEP 7 PASS: M4 capabilities (supported/unavailable), sandboxed go_test job, and explicit gopls diagnostics verified in Chromium");
+
   if (consoleErrors.length > 0 || pageErrors.length > 0) {
     throw new Error(`Browser errors detected: console=${JSON.stringify(consoleErrors)} page=${JSON.stringify(pageErrors)}`);
   }

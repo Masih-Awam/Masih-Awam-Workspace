@@ -3,8 +3,11 @@ package execbroker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +23,7 @@ const (
 	StatusSupported   = "supported"
 	StatusUnavailable = "unavailable"
 	StatusBlocked     = "blocked"
+	maxProbeOutBytes  = 4096
 )
 
 var (
@@ -28,37 +32,40 @@ var (
 	ErrSandboxBlocked       = errors.New("strict OS sandbox is required and unavailable on this host")
 	ErrToolchainUnavailable = errors.New("required toolchain is unavailable on this host")
 	ErrExecutionModeOptIn   = errors.New("workspace execution requires explicit executionMode=workspace_sandbox")
-	ErrConcurrencyLimit     = errors.New("sandbox job concurrency limit reached")
+	ErrConcurrencyLimit     = errors.New("sandbox job or LSP concurrency limit reached")
 	ErrJobNotFound          = errors.New("sandbox job not found")
 	ErrMissingLockfile      = errors.New("required manifest or lockfile is missing in committed source")
 	ErrLSPUnavailable       = errors.New("language server is unavailable on this host")
+	ErrCacheInUse           = errors.New("project cache is currently in use by an active job or LSP session")
 )
 
 // ToolProbe describes one discovered compiler, runtime, or language server binary.
 type ToolProbe struct {
-	Name          string   `json:"name"`
-	Language      string   `json:"language"`
-	Role          string   `json:"role"` // "toolchain" | "lsp"
-	Status        string   `json:"status"`
-	Version       string   `json:"version,omitempty"`
-	BinaryPath    string   `json:"-"`
-	ReadOnlyPaths []string `json:"-"`
-	Reason        string   `json:"reason,omitempty"`
+	Name            string   `json:"name"`
+	Language        string   `json:"language"`
+	Role            string   `json:"role"` // "toolchain" | "lsp"
+	Status          string   `json:"status"`
+	Version         string   `json:"version,omitempty"`
+	BinarySHA256    string   `json:"binarySha256,omitempty"`
+	ProvisionSource string   `json:"provisionSource,omitempty"` // "owner_pinned" | "host_discovered"
+	BinaryPath      string   `json:"-"`
+	ReadOnlyPaths   []string `json:"-"`
+	Reason          string   `json:"reason,omitempty"`
 }
 
 // TaskProfile defines one allowlisted, non-shell executable+argv job profile.
 type TaskProfile struct {
-	ID                string   `json:"id"`
-	Language          string   `json:"language"`
-	Title             string   `json:"title"`
-	Category          string   `json:"category"` // "test" | "build" | "check" | "restore"
-	Tool              string   `json:"tool"`
-	Args              []string `json:"args"`
-	RequiredFiles     []string `json:"requiredFiles,omitempty"`
-	RequiresLockfile  bool     `json:"requiresLockfile,omitempty"`
-	OfflineOnly       bool     `json:"offlineOnly"`
-	Status            string   `json:"status"`
-	Reason            string   `json:"reason,omitempty"`
+	ID               string   `json:"id"`
+	Language         string   `json:"language"`
+	Title            string   `json:"title"`
+	Category         string   `json:"category"` // "test" | "build" | "check" | "restore"
+	Tool             string   `json:"tool"`
+	Args             []string `json:"args"`
+	RequiredFiles    []string `json:"requiredFiles,omitempty"`
+	RequiresLockfile bool     `json:"requiresLockfile,omitempty"`
+	OfflineOnly      bool     `json:"offlineOnly"`
+	Status           string   `json:"status"`
+	Reason           string   `json:"reason,omitempty"`
 }
 
 // ProposedGrantContract documents the minimal scoped grant schema reserved for owner approval.
@@ -128,7 +135,7 @@ var baseTaskProfiles = []TaskProfile{
 	{
 		ID:               "go_mod_download",
 		Language:         "go",
-		Title:            "Go Module Restore (cache-only)",
+		Title:            "Go Module Cold Restore",
 		Category:         "restore",
 		Tool:             "go",
 		Args:             []string{"mod", "download"},
@@ -172,7 +179,7 @@ var baseTaskProfiles = []TaskProfile{
 	{
 		ID:               "cargo_fetch",
 		Language:         "rust",
-		Title:            "Cargo Fetch (offline locked)",
+		Title:            "Cargo Cold Dependency Restore",
 		Category:         "restore",
 		Tool:             "cargo",
 		Args:             []string{"fetch", "--offline", "--locked"},
@@ -203,7 +210,7 @@ var baseTaskProfiles = []TaskProfile{
 	{
 		ID:               "npm_ci",
 		Language:         "node",
-		Title:            "npm ci (offline, ignore-scripts)",
+		Title:            "npm ci Cold Dependency Restore",
 		Category:         "restore",
 		Tool:             "npm",
 		Args:             []string{"ci", "--ignore-scripts", "--offline"},
@@ -222,6 +229,22 @@ var reservedPolicyTasks = map[string]string{
 	"arbitrary_exec": "arbitrary executables/commands are denied; use allowlisted task profiles",
 }
 
+// StrictExecutionReady unconditionally enforces filesystem, process, network, and resource isolation,
+// ignoring legacy WORKLOAD_ALLOW_UNSAFE_BASIC / WORKLOAD_REQUIRE_OS_SANDBOX overrides.
+func StrictExecutionReady(caps sandboxd.SandboxCapabilities) (bool, string) {
+	if caps.ActiveDriver == sandboxd.DriverBasic || caps.DegradedMode {
+		reason := "strict OS isolation required; basic/degraded mode is rejected"
+		if caps.BlockedReason != "" {
+			reason = caps.BlockedReason
+		}
+		return false, reason
+	}
+	if !caps.FilesystemIsolation || !caps.ProcessIsolation || !caps.NetworkIsolation || !caps.ResourceLimits {
+		return false, fmt.Sprintf("driver %q lacks full fs/pid/net/rlimit isolation", caps.ActiveDriver)
+	}
+	return true, ""
+}
+
 // LookupTaskProfile checks allowlisted task profiles and returns ErrPolicyDenied for reserved operations.
 func LookupTaskProfile(taskID string) (TaskProfile, error) {
 	id := strings.ToLower(strings.TrimSpace(taskID))
@@ -236,39 +259,121 @@ func LookupTaskProfile(taskID string) (TaskProfile, error) {
 	return TaskProfile{}, ErrUnknownTask
 }
 
-func probeBinary(name, language, role string, extraCandidates []string, args ...string) ToolProbe {
+func pinnedEnvPath(name string) string {
+	key := "MAWAM_TOOLCHAIN_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" || !filepath.IsAbs(val) {
+		return ""
+	}
+	if info, err := os.Stat(val); err == nil && !info.IsDir() {
+		return val
+	}
+	return ""
+}
+
+func probeSanitizedEnv(rustSysroot string) []string {
+	env := []string{
+		"PATH=" + strings.TrimSpace(os.Getenv("PATH")),
+		"LANG=C.UTF-8",
+	}
+	if rustSysroot != "" {
+		env = append(env, "RUSTUP_TOOLCHAIN="+rustSysroot)
+	}
+	if rh := strings.TrimSpace(os.Getenv("RUSTUP_HOME")); rh != "" {
+		env = append(env, "RUSTUP_HOME="+rh)
+	} else if home, err := os.UserHomeDir(); err == nil {
+		cand := filepath.Join(home, ".rustup")
+		if info, sErr := os.Stat(cand); sErr == nil && info.IsDir() {
+			env = append(env, "RUSTUP_HOME="+cand)
+		}
+	}
+	return env
+}
+
+func fileSHA256Hex(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func runBoundedProbe(binPath string, env []string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binPath, args...)
+	cmd.Env = env
+	var buf limitedBuffer
+	buf.limit = maxProbeOutBytes
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	err := cmd.Run()
+	return strings.TrimSpace(buf.b.String()), err
+}
+
+type limitedBuffer struct {
+	b     bytes.Buffer
+	limit int
+}
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	rem := l.limit - l.b.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			l.b.Write(p[:rem])
+		} else {
+			l.b.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func probeBinary(name, language, role string, extraCandidates []string, rustSysroot string, args ...string) ToolProbe {
 	probe := ToolProbe{
 		Name:     name,
 		Language: language,
 		Role:     role,
 		Status:   StatusUnavailable,
 	}
-	binPath, err := exec.LookPath(name)
-	if err != nil {
-		for _, cand := range extraCandidates {
-			if cand == "" {
-				continue
-			}
-			if info, sErr := os.Stat(cand); sErr == nil && !info.IsDir() {
+	binPath := pinnedEnvPath(name)
+	provSource := "owner_pinned"
+	if binPath == "" {
+		provSource = "host_discovered"
+		if rustSysroot != "" {
+			cand := filepath.Join(rustSysroot, "bin", name)
+			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
 				binPath = cand
-				err = nil
-				break
+			}
+		}
+		if binPath == "" {
+			if p, err := exec.LookPath(name); err == nil {
+				binPath = p
+			} else {
+				for _, cand := range extraCandidates {
+					if cand == "" {
+						continue
+					}
+					if info, sErr := os.Stat(cand); sErr == nil && !info.IsDir() {
+						binPath = cand
+						break
+					}
+				}
 			}
 		}
 	}
-	if err != nil || binPath == "" {
-		probe.Reason = name + " not found in PATH"
+	if binPath == "" {
+		probe.Reason = name + " not found"
 		return probe
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, binPath, args...)
-	var outBuf bytes.Buffer
-	cmd.Stdout = &outBuf
-	cmd.Stderr = &outBuf
-	if runErr := cmd.Run(); runErr != nil {
-		msg := strings.TrimSpace(outBuf.String())
+	out, runErr := runBoundedProbe(binPath, probeSanitizedEnv(rustSysroot), args...)
+	if runErr != nil {
+		msg := out
 		if idx := strings.IndexByte(msg, '\n'); idx >= 0 {
 			msg = msg[:idx]
 		}
@@ -279,18 +384,41 @@ func probeBinary(name, language, role string, extraCandidates []string, args ...
 		return probe
 	}
 
-	ver := strings.TrimSpace(outBuf.String())
-	if idx := strings.IndexByte(ver, '\n'); idx >= 0 {
-		ver = strings.TrimSpace(ver[:idx])
+	if idx := strings.IndexByte(out, '\n'); idx >= 0 {
+		out = strings.TrimSpace(out[:idx])
 	}
 	probe.Status = StatusSupported
-	probe.Version = ver
+	probe.Version = out
+	probe.ProvisionSource = provSource
 	probe.BinaryPath = binPath
-	probe.ReadOnlyPaths = collectReadOnlyPaths(binPath, name)
+	probe.BinarySHA256 = fileSHA256Hex(binPath)
+	probe.ReadOnlyPaths = collectReadOnlyPaths(binPath, name, rustSysroot)
 	return probe
 }
 
-func collectReadOnlyPaths(binPath, name string) []string {
+func resolveRustSysroot() string {
+	rustcBin := pinnedEnvPath("rustc")
+	if rustcBin == "" {
+		var err error
+		rustcBin, err = exec.LookPath("rustc")
+		if err != nil {
+			return ""
+		}
+	}
+	out, err := runBoundedProbe(rustcBin, probeSanitizedEnv(""), "--print", "sysroot")
+	if err != nil {
+		return ""
+	}
+	sysroot := strings.TrimSpace(out)
+	if info, sErr := os.Stat(sysroot); sErr == nil && info.IsDir() {
+		return sysroot
+	}
+	return ""
+}
+
+// collectReadOnlyPaths returns ONLY minimal runtime/toolchain read-only roots.
+// Host credential/config directories (~/.cargo, ~/.npmrc, ~/.ssh, ~/.config) are NEVER mounted.
+func collectReadOnlyPaths(binPath, name, rustSysroot string) []string {
 	seen := map[string]bool{}
 	add := func(p string) {
 		p = filepath.Clean(p)
@@ -310,23 +438,12 @@ func collectReadOnlyPaths(binPath, name string) []string {
 		}
 	}
 	if name == "go" {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		if out, err := exec.CommandContext(ctx, binPath, "env", "GOROOT").Output(); err == nil {
-			add(strings.TrimSpace(string(out)))
+		if out, err := runBoundedProbe(binPath, probeSanitizedEnv(""), "env", "GOROOT"); err == nil && out != "" {
+			add(out)
 		}
 	}
-	if name == "cargo" || name == "rustc" || name == "rust-analyzer" {
-		if rh := strings.TrimSpace(os.Getenv("RUSTUP_HOME")); rh != "" {
-			add(rh)
-		}
-		if ch := strings.TrimSpace(os.Getenv("CARGO_HOME")); ch != "" {
-			add(ch)
-		}
-		if home, err := os.UserHomeDir(); err == nil {
-			add(filepath.Join(home, ".rustup"))
-			add(filepath.Join(home, ".cargo"))
-		}
+	if (name == "cargo" || name == "rustc" || name == "rust-analyzer") && rustSysroot != "" {
+		add(rustSysroot)
 	}
 	paths := make([]string, 0, len(seen))
 	for p := range seen {
@@ -339,13 +456,8 @@ func collectReadOnlyPaths(binPath, name string) []string {
 func goplsCandidates(goProbe ToolProbe) []string {
 	var cands []string
 	if goProbe.Status == StatusSupported && goProbe.BinaryPath != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		if out, err := exec.CommandContext(ctx, goProbe.BinaryPath, "env", "GOPATH").Output(); err == nil {
-			gp := strings.TrimSpace(string(out))
-			if gp != "" {
-				cands = append(cands, filepath.Join(gp, "bin", "gopls"))
-			}
+		if gp, err := runBoundedProbe(goProbe.BinaryPath, probeSanitizedEnv(""), "env", "GOPATH"); err == nil && gp != "" {
+			cands = append(cands, filepath.Join(gp, "bin", "gopls"))
 		}
 	}
 	if home, err := os.UserHomeDir(); err == nil {
@@ -357,17 +469,18 @@ func goplsCandidates(goProbe ToolProbe) []string {
 // DiscoverCapabilities probes host sandbox isolation and real Go, Rust, and Node/TS toolchains and LSPs.
 func DiscoverCapabilities() CapabilityReport {
 	sb := sandboxd.DetectCapabilities()
-	strict := sb.StrictReady()
+	strict, strictReason := StrictExecutionReady(sb)
+	rustSysroot := resolveRustSysroot()
 
-	goProbe := probeBinary("go", "go", "toolchain", nil, "version")
-	goplsProbe := probeBinary("gopls", "go", "lsp", goplsCandidates(goProbe), "version")
-	rustcProbe := probeBinary("rustc", "rust", "toolchain", nil, "--version")
-	cargoProbe := probeBinary("cargo", "rust", "toolchain", nil, "--version")
-	raProbe := probeBinary("rust-analyzer", "rust", "lsp", nil, "--version")
-	nodeProbe := probeBinary("node", "node", "toolchain", nil, "--version")
-	npmProbe := probeBinary("npm", "node", "toolchain", nil, "--version")
-	tscProbe := probeBinary("tsc", "typescript", "toolchain", nil, "--version")
-	tsLSPProbe := probeBinary("typescript-language-server", "typescript", "lsp", nil, "--version")
+	goProbe := probeBinary("go", "go", "toolchain", nil, "", "version")
+	goplsProbe := probeBinary("gopls", "go", "lsp", goplsCandidates(goProbe), "", "version")
+	rustcProbe := probeBinary("rustc", "rust", "toolchain", nil, rustSysroot, "--version")
+	cargoProbe := probeBinary("cargo", "rust", "toolchain", nil, rustSysroot, "--version")
+	raProbe := probeBinary("rust-analyzer", "rust", "lsp", nil, rustSysroot, "--version")
+	nodeProbe := probeBinary("node", "node", "toolchain", nil, "", "--version")
+	npmProbe := probeBinary("npm", "node", "toolchain", nil, "", "--version")
+	tscProbe := probeBinary("tsc", "typescript", "toolchain", nil, "", "--version")
+	tsLSPProbe := probeBinary("typescript-language-server", "typescript", "lsp", nil, "", "--version")
 
 	toolchains := map[string]ToolProbe{
 		"go":    goProbe,
@@ -390,7 +503,10 @@ func DiscoverCapabilities() CapabilityReport {
 		switch {
 		case !strict:
 			item.Status = StatusBlocked
-			item.Reason = "strict OS sandbox unavailable: " + sb.BlockedReason
+			item.Reason = "strict OS sandbox unavailable: " + strictReason
+		case item.Category == "restore" && item.RequiresLockfile:
+			item.Status = StatusBlocked
+			item.Reason = "cold registry dependency restore requires owner-approved registry egress grant (offline cache-only mode cannot fetch uncached dependencies)"
 		case tool.Status != StatusSupported:
 			item.Status = StatusUnavailable
 			item.Reason = tool.Reason
@@ -410,14 +526,15 @@ func DiscoverCapabilities() CapabilityReport {
 		LSPs:         lsps,
 		Tasks:        tasks,
 		Policy: ExecutionPolicy{
-			DefaultExecutionMode: "agent_first",
+			DefaultExecutionMode: ExecutionModeAgentFirst,
 			WorkspaceJobsOptIn:   true,
 			NetworkDefault:       "deny",
 			ReservedOwnerPolicies: map[string]string{
 				"dependencyMutation": "DENIED (requires owner-approved dependency-change grant & lockfile diff review)",
-				"lifecycleScripts":   "DENIED (npm --ignore-scripts enforced; build.rs/proc-macros offline-only)",
+				"lifecycleScripts":   "DENIED (npm --ignore-scripts enforced; Rust build.rs/proc-macros/build-dependencies blocked)",
 				"rawShellOrPTY":      "DENIED (disabled by default; allowlisted non-shell task profiles only)",
-				"registryEgress":     "DENIED (offline/cache-only by default; registry egress grant reserved for owner)",
+				"registryEgress":     "DENIED (offline/cache-only by default; cold restore blocked pending owner egress grant)",
+				"agentExecution":     "DENIED (MCP-initiated jobs & auto-LSP blocked pending owner-approved scoped grant)",
 				"trustedPublish":     "DEFERRED (dev execution produces WORKSPACE_SANDBOX_DEV only; trustedForPublish=false)",
 			},
 			ProposedGrantContract: ProposedGrantContract{
@@ -427,7 +544,7 @@ func DiscoverCapabilities() CapabilityReport {
 				RequiresUserConfirm: true,
 				Auditable:           true,
 				Revocable:           true,
-				Note:                "Proposed minimal backend-enforced grant contract for dependency changes or registry egress; inactive until owner approval.",
+				Note:                "Proposed minimal backend-enforced grant contract for agent execution, dependency changes, or registry egress; inactive until owner approval.",
 			},
 		},
 	}

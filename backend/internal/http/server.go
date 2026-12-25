@@ -142,7 +142,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		srcSvc = sourcefiles.NewService(opt.ProjectsDir, events)
 		execRoot := filepath.Join(opt.ProjectsDir, ".execbroker")
 		execBroker = execbroker.NewBroker(srcSvc, execRoot)
-		lspManager = execbroker.NewLSPManager(srcSvc, execRoot)
+		lspManager = execbroker.NewLSPManager(srcSvc, execRoot, execBroker.CacheCoordinator())
 	}
 	s := &server{
 		svc:         svc,
@@ -282,6 +282,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/projects/:project/ide/lsp/diagnostics", s.sameOriginJSON, projectLimit, s.postIDELSPDiagnostics)
 	v1.Post("/projects/:project/ide/lsp/hover", s.sameOriginJSON, projectLimit, s.postIDELSPHover)
 	v1.Post("/projects/:project/ide/lsp/completion", s.sameOriginJSON, projectLimit, s.postIDELSPCompletion)
+	v1.Post("/projects/:project/ide/lsp/definition", s.sameOriginJSON, projectLimit, s.postIDELSPDefinition)
 	v1.Post("/projects/:project/runtime/start", s.sameOriginJSON, projectLimit, s.startRuntime)
 	v1.Post("/projects/:project/runtime/stop", s.sameOriginJSON, projectLimit, s.stopRuntime)
 	v1.Get("/projects/:project/runtime/status", s.getRuntimeStatus)

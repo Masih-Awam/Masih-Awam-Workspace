@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -34,6 +35,8 @@ type sourceLSPDiagnosticsInput struct {
 	Content   string `json:"content" jsonschema:"Current file buffer contents"`
 }
 
+var errAgentGrantPending = fmt.Errorf("%w: agent-initiated sandbox execution and LSP require an owner-approved scoped grant, which is pending owner approval", execbroker.ErrPolicyDenied)
+
 func registerExecTools(s *mcp.Server, deps Dependencies) {
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 
@@ -52,24 +55,12 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "source_job_start",
 		Title:       "Start Scoped Sandbox Job",
-		Description: "Explicitly opt in to running an allowlisted, non-shell task profile inside the project's strict OS sandbox.",
+		Description: "Denied by default for MCP agents until an owner-approved scoped execution grant is activated.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceJobStartInput) (*mcp.CallToolResult, execbroker.JobRecord, error) {
-		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
-		if err != nil {
+		if _, err := loadHighCodeProject(ctx, deps, in.ProjectID); err != nil {
 			return nil, execbroker.JobRecord{}, err
 		}
-		if deps.ExecBroker == nil {
-			return nil, execbroker.JobRecord{}, errors.New("execution broker is not configured")
-		}
-		rec, err := deps.ExecBroker.StartJob(ctx, p.ID, scopeAuthor(ctx), execbroker.StartJobRequest{
-			TaskID:         in.TaskID,
-			ExecutionMode:  in.ExecutionMode,
-			TimeoutSeconds: in.TimeoutSeconds,
-		})
-		if err != nil {
-			return nil, execbroker.JobRecord{}, err
-		}
-		return nil, rec, nil
+		return nil, execbroker.JobRecord{}, errAgentGrantPending
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -95,39 +86,23 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "source_job_cancel",
 		Title:       "Cancel Running Sandbox Job",
-		Description: "Cancel an active High-Code sandbox job and terminate its process tree.",
+		Description: "Denied by default for MCP agents until an owner-approved scoped execution grant is activated.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceJobCancelInput) (*mcp.CallToolResult, execbroker.JobRecord, error) {
-		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
-		if err != nil {
+		if _, err := loadHighCodeProject(ctx, deps, in.ProjectID); err != nil {
 			return nil, execbroker.JobRecord{}, err
 		}
-		if deps.ExecBroker == nil {
-			return nil, execbroker.JobRecord{}, errors.New("execution broker is not configured")
-		}
-		rec, err := deps.ExecBroker.CancelJob(p.ID, in.JobID)
-		if err != nil {
-			return nil, execbroker.JobRecord{}, err
-		}
-		return nil, rec, nil
+		return nil, execbroker.JobRecord{}, errAgentGrantPending
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "source_lsp_diagnostics",
 		Title:       "Get Sandboxed LSP Diagnostics",
-		Description: "Query a supervised sandboxed language server (gopls, rust-analyzer, or typescript-language-server) for sanitized diagnostics.",
+		Description: "Denied by default for MCP agents until an owner-approved scoped execution grant is activated.",
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceLSPDiagnosticsInput) (*mcp.CallToolResult, map[string]any, error) {
-		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
-		if err != nil {
+		if _, err := loadHighCodeProject(ctx, deps, in.ProjectID); err != nil {
 			return nil, nil, err
 		}
-		if deps.LSPManager == nil {
-			return nil, nil, errors.New("LSP manager is not configured")
-		}
-		diags, err := deps.LSPManager.Diagnostics(ctx, p.ID, in.Language, in.Path, in.Content)
-		if err != nil {
-			return nil, nil, err
-		}
-		return nil, map[string]any{"projectId": p.ID, "path": in.Path, "diagnostics": diags}, nil
+		return nil, nil, errAgentGrantPending
 	})
 }

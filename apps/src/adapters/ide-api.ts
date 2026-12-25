@@ -7,6 +7,7 @@ import type {
   IdeJobRecord,
   IdeLSPCompletionItem,
   IdeLSPDiagnostic,
+  IdeLSPLocation,
   IdeLSPServerStatus,
   IdeRevisionMeta,
   IdeSearchMatch,
@@ -364,4 +365,24 @@ export async function getIdeLspCompletionApi(
   );
   if (!res.ok) return res;
   return { ok: true, data: res.data.items ?? [] };
+}
+
+export async function getIdeLspDefinitionApi(
+  projectId: string,
+  language: string,
+  path: string,
+  content: string,
+  line: number,
+  col: number,
+): Promise<ApiResult<IdeLSPLocation[]>> {
+  const res = await fetchJSON<{ locations: IdeLSPLocation[] }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/lsp/definition`,
+    {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ language, path, content, line, col }),
+    },
+  );
+  if (!res.ok) return res;
+  return { ok: true, data: res.data.locations ?? [] };
 }

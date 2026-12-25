@@ -23,6 +23,7 @@ import {
   getIdeCapabilitiesApi,
   getIdeJobApi,
   getIdeLspCompletionApi,
+  getIdeLspDefinitionApi,
   getIdeLspDiagnosticsApi,
   getIdeLspHoverApi,
   getIdeLspStatusApi,
@@ -128,6 +129,7 @@ export function ProjectIdePage() {
   const [jobs, setJobs] = useState<IdeJobRecord[]>([]);
   const [activeJob, setActiveJob] = useState<IdeJobDetail | null>(null);
   const [startingJob, setStartingJob] = useState(false);
+  const [lspEnabled, setLspEnabled] = useState(false);
   const [diagnostics, setDiagnostics] = useState<IdeLSPDiagnostic[]>([]);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
@@ -201,32 +203,6 @@ export function ProjectIdePage() {
     return () => window.clearInterval(timer);
   }, [project?.id, activeJob]);
 
-  const activeTabPathForLsp = activeTab?.path ?? "";
-  const activeTabContentForLsp = activeTab?.content ?? "";
-  const activeTabBinaryForLsp = activeTab?.binary ?? true;
-
-  useEffect(() => {
-    if (!project || mode !== "highcode" || !activeTabPathForLsp || activeTabBinaryForLsp) {
-      setDiagnostics([]);
-      return;
-    }
-    const lang = detectLanguage(activeTabPathForLsp);
-    if (lang !== "go" && lang !== "rust" && lang !== "typescript") {
-      setDiagnostics([]);
-      return;
-    }
-    const ac = new AbortController();
-    const timer = window.setTimeout(() => {
-      void getIdeLspDiagnosticsApi(project.id, lang, activeTabPathForLsp, activeTabContentForLsp, ac.signal).then((res) => {
-        if (res.ok) setDiagnostics(res.data);
-      });
-    }, 500);
-    return () => {
-      window.clearTimeout(timer);
-      ac.abort();
-    };
-  }, [project?.id, mode, activeTabPathForLsp, activeTabContentForLsp, activeTabBinaryForLsp]);
-
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -247,6 +223,31 @@ export function ProjectIdePage() {
     () => openTabs.find((t) => t.path === activeTabPath) ?? null,
     [openTabs, activeTabPath],
   );
+  const activeTabPathForLsp = activeTab?.path ?? "";
+  const activeTabContentForLsp = activeTab?.content ?? "";
+  const activeTabBinaryForLsp = activeTab?.binary ?? true;
+
+  useEffect(() => {
+    if (!project || mode !== "highcode" || !lspEnabled || !activeTabPathForLsp || activeTabBinaryForLsp) {
+      setDiagnostics([]);
+      return;
+    }
+    const lang = detectLanguage(activeTabPathForLsp);
+    if (lang !== "go" && lang !== "rust" && lang !== "typescript") {
+      setDiagnostics([]);
+      return;
+    }
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => {
+      void getIdeLspDiagnosticsApi(project.id, lang, activeTabPathForLsp, activeTabContentForLsp, ac.signal).then((res) => {
+        if (res.ok) setDiagnostics(res.data);
+      });
+    }, 500);
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
+  }, [project?.id, mode, lspEnabled, activeTabPathForLsp, activeTabContentForLsp, activeTabBinaryForLsp]);
   const activeSnapshot = useMemo(
     () => snapshots.find((s) => s.generationId === selectedGenerationId) ?? null,
     [snapshots, selectedGenerationId],
@@ -352,16 +353,27 @@ export function ProjectIdePage() {
 
         <div className="ml-auto flex items-center gap-1.5">
           {mode === "highcode" && (
-            <Button
-              type="button"
-              variant={showBottomPanel ? "secondary" : "outline"}
-              size="sm"
-              onClick={() => setShowBottomPanel((v) => !v)}
-              className="h-7 gap-1 px-2 text-xs"
-            >
-              <Terminal className="size-3.5" />
-              <span className="hidden sm:inline">Run &amp; Diagnostics</span>
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant={lspEnabled ? "secondary" : "outline"}
+                size="sm"
+                onClick={() => setLspEnabled((v) => !v)}
+                className="h-7 px-2 text-xs"
+              >
+                {lspEnabled ? "LSP: On" : "Enable LSP"}
+              </Button>
+              <Button
+                type="button"
+                variant={showBottomPanel ? "secondary" : "outline"}
+                size="sm"
+                onClick={() => setShowBottomPanel((v) => !v)}
+                className="h-7 gap-1 px-2 text-xs"
+              >
+                <Terminal className="size-3.5" />
+                <span className="hidden sm:inline">Run &amp; Diagnostics</span>
+              </Button>
+            </>
           )}
           <Button
             type="button"
@@ -650,7 +662,7 @@ export function ProjectIdePage() {
                     onCursorChange={(line, col) => setCursorPos({ line, col })}
                     diagnostics={diagnostics.filter((d) => d.path === activeTab.path)}
                     onHover={
-                      mode === "highcode" && !activeTab.binary
+                      mode === "highcode" && lspEnabled && !activeTab.binary
                         ? async (line, col) => {
                             const lang = detectLanguage(activeTab.path);
                             if (lang !== "go" && lang !== "rust" && lang !== "typescript") return null;
@@ -660,12 +672,26 @@ export function ProjectIdePage() {
                         : undefined
                     }
                     onComplete={
-                      mode === "highcode" && !activeTab.binary
+                      mode === "highcode" && lspEnabled && !activeTab.binary
                         ? async (line, col) => {
                             const lang = detectLanguage(activeTab.path);
                             if (lang !== "go" && lang !== "rust" && lang !== "typescript") return [];
                             const res = await getIdeLspCompletionApi(project.id, lang, activeTab.path, activeTab.content, line, col);
                             return res.ok ? res.data : [];
+                          }
+                        : undefined
+                    }
+                    onDefinition={
+                      mode === "highcode" && lspEnabled && !activeTab.binary
+                        ? async (line, col) => {
+                            const lang = detectLanguage(activeTab.path);
+                            if (lang !== "go" && lang !== "rust" && lang !== "typescript") return;
+                            const res = await getIdeLspDefinitionApi(project.id, lang, activeTab.path, activeTab.content, line, col);
+                            if (res.ok && res.data.length > 0) {
+                              const loc = res.data[0];
+                              await openFile(loc.path);
+                              setRevealLine({ path: loc.path, line: loc.line + 1 });
+                            }
                           }
                         : undefined
                     }

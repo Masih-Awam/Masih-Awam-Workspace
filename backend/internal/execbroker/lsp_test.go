@@ -17,7 +17,7 @@ func TestLSPManagerStatusAndPathTraversalRejected(t *testing.T) {
 	if _, err := src.InitBlank(ctx, "proj-lsp", "LSP", "u"); err != nil {
 		t.Fatal(err)
 	}
-	m := NewLSPManager(src, t.TempDir())
+	m := NewLSPManager(src, t.TempDir(), nil)
 	defer m.Shutdown()
 
 	statuses := m.Status("proj-lsp")
@@ -25,7 +25,7 @@ func TestLSPManagerStatusAndPathTraversalRejected(t *testing.T) {
 		t.Fatalf("expected 3 LSP statuses, got %d", len(statuses))
 	}
 
-	if _, err := m.Diagnostics(ctx, "proj-lsp", "go", "../escape.go", "package main"); !errors.Is(err, sourcefiles.ErrPathEscape) && !errors.Is(err, sourcefiles.ErrInvalidPath) {
+	if _, err := m.Diagnostics(ctx, "actor-1", "proj-lsp", "go", "../escape.go", "package main"); !errors.Is(err, sourcefiles.ErrPathEscape) && !errors.Is(err, sourcefiles.ErrInvalidPath) {
 		t.Fatalf("expected path escape/invalid error, got %v", err)
 	}
 }
@@ -54,11 +54,12 @@ func TestLSPManagerGoplsDiagnosticsHoverCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := NewLSPManager(src, workRoot)
+	caches := NewCacheCoordinator(workRoot)
+	m := NewLSPManager(src, workRoot, caches)
 
 	// 1. Intentional undefined symbol produces sanitized diagnostic bound to relative path.
 	badSrc := "package main\n\nfunc main() {\n\t_ = undefinedSymbol\n}\n"
-	diags, err := m.Diagnostics(ctx, "proj-gopls", "go", "main.go", badSrc)
+	diags, err := m.Diagnostics(ctx, "actor-1", "proj-gopls", "go", "main.go", badSrc)
 	if err != nil {
 		t.Fatalf("Diagnostics: %v", err)
 	}
@@ -72,23 +73,35 @@ func TestLSPManagerGoplsDiagnosticsHoverCompletion(t *testing.T) {
 		t.Fatalf("diagnostic leaked host workRoot: %s", diags[0].Message)
 	}
 
-	// 2. Valid source supports hover and completion.
-	goodSrc := "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"ok\")\n}\n"
-	if _, err := m.Diagnostics(ctx, "proj-gopls", "go", "main.go", goodSrc); err != nil {
+	// Active LSP session protects project cache from eviction.
+	if err := caches.Evict("proj-gopls"); !errors.Is(err, ErrCacheInUse) {
+		t.Fatalf("expected ErrCacheInUse while LSP active, got %v", err)
+	}
+
+	// 2. Valid source supports hover, completion, and go-to-definition.
+	goodSrc := "package main\n\nimport \"fmt\"\n\nfunc helper() string { return \"ok\" }\n\nfunc main() {\n\tfmt.Println(helper())\n}\n"
+	if _, err := m.Diagnostics(ctx, "actor-1", "proj-gopls", "go", "main.go", goodSrc); err != nil {
 		t.Fatalf("Diagnostics goodSrc: %v", err)
 	}
-	hov, err := m.Hover(ctx, "proj-gopls", "go", "main.go", goodSrc, 5, 7)
+	hov, err := m.Hover(ctx, "actor-1", "proj-gopls", "go", "main.go", goodSrc, 7, 7)
 	if err != nil || !hov.Found || !strings.Contains(hov.Contents, "Println") {
 		t.Fatalf("expected hover for fmt.Println, got hov=%+v err=%v", hov, err)
 	}
-	items, err := m.Completion(ctx, "proj-gopls", "go", "main.go", "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Pri\n}\n", 5, 8)
+	items, err := m.Completion(ctx, "actor-1", "proj-gopls", "go", "main.go", "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Pri\n}\n", 5, 8)
 	if err != nil || len(items) == 0 {
 		t.Fatalf("expected completion items for fmt.Pri, got items=%+v err=%v", items, err)
 	}
+	locs, err := m.Definition(ctx, "actor-1", "proj-gopls", "go", "main.go", goodSrc, 7, 14)
+	if err != nil || len(locs) == 0 || locs[0].Path != "main.go" || locs[0].Line != 4 {
+		t.Fatalf("expected definition at main.go line 4, got locs=%+v err=%v", locs, err)
+	}
 
-	// 3. Shutdown cleans up disposable LSP workspace.
+	// 3. Shutdown cleans up disposable LSP workspace and releases cache lease.
 	m.Shutdown()
-	if _, statErr := os.Stat(filepath.Join(workRoot, "lsp", "proj-gopls-go")); !errors.Is(statErr, os.ErrNotExist) {
+	if _, statErr := os.Stat(filepath.Join(workRoot, "lsp", "actor-1-proj-gopls-go")); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("expected LSP workDir cleaned up on Shutdown, got %v", statErr)
+	}
+	if err := caches.Evict("proj-gopls"); err != nil {
+		t.Fatalf("expected cache eviction to succeed after LSP Shutdown: %v", err)
 	}
 }

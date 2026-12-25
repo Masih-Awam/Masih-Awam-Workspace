@@ -27,6 +27,7 @@ interface IdeCodeEditorProps {
   onCursorChange?: (line: number, col: number) => void;
   onHover?: (line: number, col: number) => Promise<string | null>;
   onComplete?: (line: number, col: number) => Promise<IdeLSPCompletionItem[]>;
+  onDefinition?: (line: number, col: number) => Promise<void>;
   revealLine?: number;
 }
 
@@ -193,6 +194,7 @@ export function IdeCodeEditor({
   onCursorChange,
   onHover,
   onComplete,
+  onDefinition,
   revealLine,
 }: IdeCodeEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -204,6 +206,7 @@ export function IdeCodeEditor({
   const onCursorRef = useRef(onCursorChange);
   const onHoverRef = useRef(onHover);
   const onCompleteRef = useRef(onComplete);
+  const onDefinitionRef = useRef(onDefinition);
   const diagnosticsRef = useRef<IdeLSPDiagnostic[]>(diagnostics);
 
   useEffect(() => {
@@ -212,7 +215,8 @@ export function IdeCodeEditor({
     onCursorRef.current = onCursorChange;
     onHoverRef.current = onHover;
     onCompleteRef.current = onComplete;
-  }, [onChange, onSave, onCursorChange, onHover, onComplete]);
+    onDefinitionRef.current = onDefinition;
+  }, [onChange, onSave, onCursorChange, onHover, onComplete, onDefinition]);
 
   useEffect(() => {
     diagnosticsRef.current = diagnostics;
@@ -232,6 +236,16 @@ export function IdeCodeEditor({
         key: "Mod-s",
         run: () => {
           onSaveRef.current?.();
+          return true;
+        },
+      },
+      {
+        key: "F12",
+        run: (view) => {
+          if (!onDefinitionRef.current) return false;
+          const head = view.state.selection.main.head;
+          const line = view.state.doc.lineAt(head);
+          void onDefinitionRef.current(line.number - 1, head - line.from);
           return true;
         },
       },

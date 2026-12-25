@@ -14,6 +14,16 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
 
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type rpcResponse struct {
+	Result json.RawMessage
+	Err    *rpcError
+}
+
 func (s *lspSession) writeRPC(payload any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -42,7 +52,7 @@ func (s *lspSession) notify(method string, params any) error {
 
 func (s *lspSession) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	id := s.nextID.Add(1)
-	ch := make(chan json.RawMessage, 1)
+	ch := make(chan rpcResponse, 1)
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -68,7 +78,10 @@ func (s *lspSession) call(ctx context.Context, method string, params any) (json.
 		if !ok {
 			return nil, errors.New("LSP session terminated")
 		}
-		return res, nil
+		if res.Err != nil {
+			return nil, fmt.Errorf("lsp protocol error %d: %s", res.Err.Code, s.sanitizeText(res.Err.Message))
+		}
+		return res.Result, nil
 	case <-ctx.Done():
 		s.mu.Lock()
 		delete(s.pending, id)
@@ -111,6 +124,7 @@ func (s *lspSession) readLoop(stdout io.Reader) {
 			ID     *int64          `json:"id"`
 			Method string          `json:"method"`
 			Result json.RawMessage `json:"result"`
+			Error  *rpcError       `json:"error"`
 			Params json.RawMessage `json:"params"`
 		}
 		if json.Unmarshal(buf, &msg) != nil {
@@ -122,7 +136,7 @@ func (s *lspSession) readLoop(stdout io.Reader) {
 			delete(s.pending, *msg.ID)
 			s.mu.Unlock()
 			if ch != nil {
-				ch <- msg.Result
+				ch <- rpcResponse{Result: msg.Result, Err: msg.Error}
 			}
 		} else if msg.Method == "textDocument/publishDiagnostics" {
 			s.handlePublishDiagnostics(msg.Params)
@@ -133,6 +147,7 @@ func (s *lspSession) readLoop(stdout io.Reader) {
 func (s *lspSession) handlePublishDiagnostics(raw json.RawMessage) {
 	var params struct {
 		URI         string `json:"uri"`
+		Version     *int   `json:"version"`
 		Diagnostics []struct {
 			Range struct {
 				Start struct {
@@ -184,15 +199,86 @@ func (s *lspSession) handlePublishDiagnostics(raw json.RawMessage) {
 	}
 	s.mu.Lock()
 	s.diags[relPath] = diags
-	waiters := s.diagWait[relPath]
-	delete(s.diagWait, relPath)
+	ver := 0
+	if params.Version != nil {
+		ver = *params.Version
+	} else if cur, ok := s.docs[relPath]; ok {
+		ver = cur
+	}
+	s.diagVersions[relPath] = ver
+	var remaining []diagWaiter
+	var notify []chan error
+	for _, w := range s.diagWait[relPath] {
+		if ver >= w.minVersion {
+			notify = append(notify, w.ch)
+		} else {
+			remaining = append(remaining, w)
+		}
+	}
+	if len(remaining) == 0 {
+		delete(s.diagWait, relPath)
+	} else {
+		s.diagWait[relPath] = remaining
+	}
 	s.mu.Unlock()
-	for _, ch := range waiters {
+	for _, ch := range notify {
 		select {
-		case ch <- struct{}{}:
+		case ch <- nil:
 		default:
 		}
 	}
+}
+
+func (s *lspSession) parseLocations(raw json.RawMessage) []LSPLocation {
+	type rawLoc struct {
+		URI   string `json:"uri"`
+		Range struct {
+			Start struct {
+				Line      int `json:"line"`
+				Character int `json:"character"`
+			} `json:"start"`
+		} `json:"range"`
+		TargetURI   string `json:"targetUri"`
+		TargetRange *struct {
+			Start struct {
+				Line      int `json:"line"`
+				Character int `json:"character"`
+			} `json:"start"`
+		} `json:"targetSelectionRange"`
+	}
+	var list []rawLoc
+	if json.Unmarshal(raw, &list) != nil {
+		var single rawLoc
+		if json.Unmarshal(raw, &single) == nil {
+			list = []rawLoc{single}
+		}
+	}
+	prefix := "file://" + filepath.ToSlash(s.workDir) + "/"
+	var out []LSPLocation
+	for _, item := range list {
+		uri := item.URI
+		line := item.Range.Start.Line
+		col := item.Range.Start.Character
+		if uri == "" && item.TargetURI != "" {
+			uri = item.TargetURI
+			if item.TargetRange != nil {
+				line = item.TargetRange.Start.Line
+				col = item.TargetRange.Start.Character
+			}
+		}
+		if !strings.HasPrefix(uri, prefix) {
+			continue
+		}
+		relPath, err := sourcefiles.CleanRelativePath(strings.TrimPrefix(uri, prefix))
+		if err != nil {
+			continue
+		}
+		out = append(out, LSPLocation{Path: relPath, Line: line, Col: col})
+	}
+	if out == nil {
+		return []LSPLocation{}
+	}
+	return out
 }
 
 func extractHoverText(v any) string {
