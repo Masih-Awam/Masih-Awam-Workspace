@@ -54,6 +54,13 @@ var expectedMCPTools = []string{
 	"asset_upsert_model",
 	"asset_upsert_file",
 	"tests_upsert_suite",
+	// 6. High-Code Canonical Source (6)
+	"source_list",
+	"source_read",
+	"source_search",
+	"source_apply_changeset",
+	"source_history",
+	"source_revert",
 }
 
 var expectedStaticResources = []string{

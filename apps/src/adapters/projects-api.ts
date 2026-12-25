@@ -14,9 +14,17 @@ export type ProjectResult =
     };
 export type DeleteProjectResult = { ok: true } | { ok: false; message: string };
 
+export interface SourceUpdatedEventPayload {
+  revision: number;
+  source: string;
+  changedPaths?: string[];
+}
+
 export interface ProjectEventHandlers {
   onUpdated?: (version: number) => void;
+  onSourceUpdated?: (payload: SourceUpdatedEventPayload) => void;
   onDeleted?: () => void;
+  onConnected?: () => void;
   onError?: () => void;
 }
 
@@ -205,6 +213,32 @@ export function subscribeProjectEvents(projectId: string, handlers: ProjectEvent
       // Ignore malformed SSE payloads.
     }
   };
+  const onConnectedEvent = (event: Event) => {
+    handlers.onConnected?.();
+    onUpdatedEvent(event);
+  };
+  const onSourceUpdatedEvent = (event: Event) => {
+    const raw = (event as MessageEvent<string>).data;
+    try {
+      const payload = JSON.parse(raw) as {
+        revision?: unknown;
+        source?: unknown;
+        changedPaths?: unknown;
+      };
+      if (isPositiveInt(payload.revision)) {
+        const changedPaths = Array.isArray(payload.changedPaths)
+          ? payload.changedPaths.filter((p): p is string => typeof p === "string")
+          : undefined;
+        handlers.onSourceUpdated?.({
+          revision: payload.revision,
+          source: typeof payload.source === "string" ? payload.source : "http",
+          changedPaths,
+        });
+      }
+    } catch {
+      // Ignore malformed SSE payloads.
+    }
+  };
   const onDeletedEvent = () => {
     handlers.onDeleted?.();
   };
@@ -212,12 +246,14 @@ export function subscribeProjectEvents(projectId: string, handlers: ProjectEvent
     handlers.onError?.();
   };
   source.addEventListener("project.updated", onUpdatedEvent);
-  source.addEventListener("connected", onUpdatedEvent);
+  source.addEventListener("connected", onConnectedEvent);
+  source.addEventListener("source.updated", onSourceUpdatedEvent);
   source.addEventListener("project.deleted", onDeletedEvent);
   source.addEventListener("error", onErrorEvent);
   return () => {
     source.removeEventListener("project.updated", onUpdatedEvent);
-    source.removeEventListener("connected", onUpdatedEvent);
+    source.removeEventListener("connected", onConnectedEvent);
+    source.removeEventListener("source.updated", onSourceUpdatedEvent);
     source.removeEventListener("project.deleted", onDeletedEvent);
     source.removeEventListener("error", onErrorEvent);
     source.close();

@@ -1,0 +1,195 @@
+export type IdeLanguageId =
+  | "typescript"
+  | "javascript"
+  | "go"
+  | "rust"
+  | "sql"
+  | "json"
+  | "html"
+  | "css"
+  | "yaml"
+  | "markdown"
+  | "text";
+
+export interface IdeSnapshotSummary {
+  generationId: string;
+  kind: "verified" | "historical" | "draft";
+  active: boolean;
+  verified: boolean;
+  publishReady: boolean;
+  stale: boolean;
+  snapshotDigest?: string;
+  modelDigest?: string;
+  artifactDigest?: string;
+  projectVersion?: number;
+  generatedAt: string;
+  fileCount: number;
+}
+
+export interface IdeFileEntry {
+  path: string;
+  size: number;
+  sha256?: string;
+  binary?: boolean;
+  updatedAt?: string;
+}
+
+export interface IdeFileContent {
+  path: string;
+  content: string;
+  binary: boolean;
+  truncated: boolean;
+  size: number;
+  sha256?: string;
+  revision?: number;
+  generationId?: string;
+}
+
+export interface IdeSearchMatch {
+  path: string;
+  line: number;
+  column: number;
+  preview: string;
+}
+
+export interface IdeRevisionMeta {
+  revision: number;
+  treeDigest: string;
+  message: string;
+  author?: string;
+  source?: string;
+  changedPaths?: string[];
+  fileCount: number;
+  totalBytes: number;
+  committedAt: string;
+}
+
+export interface IdeFileDiff {
+  path: string;
+  status: "added" | "modified" | "deleted";
+  binary?: boolean;
+  unified?: string;
+  beforeHash?: string;
+  afterHash?: string;
+}
+
+export interface IdeDiffResponse {
+  projectId: string;
+  fromRevision: number;
+  toRevision: number;
+  files: IdeFileDiff[];
+}
+
+export interface IdeTabConflict {
+  remoteRevision: number;
+  remoteContent: string;
+  remoteSha256?: string;
+}
+
+export interface IdeTabState {
+  path: string;
+  content: string;
+  savedContent: string;
+  binary: boolean;
+  truncated: boolean;
+  size: number;
+  sha256?: string;
+  loading: boolean;
+  error?: string | null;
+  conflict?: IdeTabConflict | null;
+}
+
+export interface IdeTreeNode {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size?: number;
+  binary?: boolean;
+  children?: IdeTreeNode[];
+}
+
+/** Builds a sorted directory-first tree from flat project-relative file entries. */
+export function buildFileTree(entries: readonly IdeFileEntry[]): IdeTreeNode[] {
+  interface MutableDir {
+    name: string;
+    path: string;
+    dirs: Map<string, MutableDir>;
+    files: IdeTreeNode[];
+  }
+
+  const root: MutableDir = { name: "", path: "", dirs: new Map(), files: [] };
+  for (const entry of entries) {
+    const parts = entry.path.split("/").filter(Boolean);
+    if (parts.length === 0) continue;
+    let cur = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i];
+      const dirPath = cur.path ? `${cur.path}/${seg}` : seg;
+      let next = cur.dirs.get(seg);
+      if (!next) {
+        next = { name: seg, path: dirPath, dirs: new Map(), files: [] };
+        cur.dirs.set(seg, next);
+      }
+      cur = next;
+    }
+    cur.files.push({
+      name: parts[parts.length - 1],
+      path: entry.path,
+      isDir: false,
+      size: entry.size,
+      binary: entry.binary,
+    });
+  }
+
+  const toNodes = (dir: MutableDir): IdeTreeNode[] => {
+    const dirNodes: IdeTreeNode[] = Array.from(dir.dirs.values())
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((sub) => ({
+        name: sub.name,
+        path: sub.path,
+        isDir: true,
+        children: toNodes(sub),
+      }));
+    const fileNodes = [...dir.files].sort((a, b) => a.name.localeCompare(b.name));
+    return [...dirNodes, ...fileNodes];
+  };
+
+  return toNodes(root);
+}
+
+/** Maps a file path extension to a lazy-loaded CodeMirror language identifier. */
+export function detectLanguage(filePath: string): IdeLanguageId {
+  const lower = filePath.toLowerCase();
+  const base = lower.split("/").pop() ?? lower;
+  if (base === "dockerfile") return "text";
+  if (lower.endsWith(".ts") || lower.endsWith(".tsx") || lower.endsWith(".mts") || lower.endsWith(".cts")) {
+    return "typescript";
+  }
+  if (lower.endsWith(".js") || lower.endsWith(".jsx") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) {
+    return "javascript";
+  }
+  if (lower.endsWith(".go")) return "go";
+  if (lower.endsWith(".rs")) return "rust";
+  if (lower.endsWith(".sql")) return "sql";
+  if (lower.endsWith(".json") || lower.endsWith(".jsonc")) return "json";
+  if (lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".svg")) return "html";
+  if (lower.endsWith(".css") || lower.endsWith(".scss")) return "css";
+  if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return "yaml";
+  if (lower.endsWith(".md") || lower.endsWith(".mdx")) return "markdown";
+  return "text";
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
+export function isTabDirty(tab: Pick<IdeTabState, "content" | "savedContent">): boolean {
+  return tab.content !== tab.savedContent;
+}
+
+export function hasUnsavedChanges(tabs: readonly IdeTabState[]): boolean {
+  return tabs.some(isTabDirty);
+}

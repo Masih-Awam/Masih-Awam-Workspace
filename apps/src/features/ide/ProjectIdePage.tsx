@@ -1,0 +1,592 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  Code2,
+  Copy,
+  Download,
+  Files,
+  GitCompare,
+  History,
+  Lock,
+  Save,
+  Search,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { subscribeProjectEvents } from "@/adapters/projects-api";
+import { StudioShellSkeleton } from "@/components/PageSkeletons";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { UserMenu } from "@/components/user-menu";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { detectLanguage, formatBytes, hasUnsavedChanges, isTabDirty } from "@/domain/ide";
+import { authoringModeOf, kindLabel, techLabel } from "@/domain/project";
+import { PanelResizeHandle } from "@/features/studio/frontend/PanelResizeHandle";
+import { useIdeStore } from "@/store/ide-store";
+import { useProjectsStore } from "@/store/projects-store";
+import { IdeCodeEditor } from "./IdeCodeEditor";
+import { IdeDiffView } from "./IdeDiffView";
+import { IdeFileExplorer } from "./IdeFileExplorer";
+import { IdeHistoryPanel, IdeSearchPanel } from "./IdeSidePanels";
+import { QuickOpenDialog } from "./QuickOpenDialog";
+
+export function ProjectIdePage() {
+  const { projectId = "" } = useParams();
+  const navigate = useNavigate();
+
+  const projects = useProjectsStore((s) => s.projects);
+  const projectsStatus = useProjectsStore((s) => s.status);
+  const loadProjects = useProjectsStore((s) => s.load);
+
+  const project = projects.find((p) => p.id === projectId);
+  const mode = authoringModeOf(project);
+
+  const {
+    loading,
+    error,
+    snapshots,
+    selectedGenerationId,
+    generatingDraft,
+    revision,
+    history,
+    saving,
+    tree,
+    openTabs,
+    activeTabPath,
+    sidebarTab,
+    searchQuery,
+    searchResults,
+    searching,
+    diffView,
+    sseStatus,
+    bannerMessage,
+    enterProject,
+    disposeProject,
+    setSidebarTab,
+    setSseStatus,
+    clearBanner,
+    selectSnapshot,
+    generateDraftSnapshot,
+    openFile,
+    closeTab,
+    setActiveTab,
+    updateDraft,
+    saveTab,
+    saveAllDirty,
+    createFile,
+    renameFile,
+    deleteFile,
+    revertRevision,
+    resolveConflict,
+    openConflictDiff,
+    openRevisionDiff,
+    closeDiffView,
+    runSearch,
+    handleSourceUpdated,
+  } = useIdeStore();
+
+  const [sidebarWidth, setSidebarWidth] = useState(260);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
+  const [revealLine, setRevealLine] = useState<{ path: string; line: number } | null>(null);
+  const [diffLayout, setDiffLayout] = useState<"split" | "unified">("split");
+
+  useEffect(() => {
+    if (projectsStatus === "unknown") {
+      void loadProjects();
+    }
+  }, [projectsStatus, loadProjects]);
+
+  useEffect(() => {
+    if (!project) return;
+    void enterProject(project.id, mode);
+    return () => {
+      disposeProject();
+    };
+  }, [project?.id, mode, enterProject, disposeProject]);
+
+  useEffect(() => {
+    if (!project) return;
+    const unsub = subscribeProjectEvents(project.id, {
+      onConnected: () => setSseStatus("connected"),
+      onError: () => setSseStatus("error"),
+      onSourceUpdated: (payload) => {
+        void handleSourceUpdated(payload.revision, payload.changedPaths);
+      },
+      onDeleted: () => {
+        navigate("/projects");
+      },
+    });
+    return () => unsub();
+  }, [project?.id, setSseStatus, handleSourceUpdated, navigate]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      if (e.key.toLowerCase() === "p" && !e.shiftKey) {
+        e.preventDefault();
+        setQuickOpen(true);
+      } else if (e.key.toLowerCase() === "f" && e.shiftKey) {
+        e.preventDefault();
+        setSidebarTab("search");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [setSidebarTab]);
+
+  const activeTab = useMemo(
+    () => openTabs.find((t) => t.path === activeTabPath) ?? null,
+    [openTabs, activeTabPath],
+  );
+  const activeSnapshot = useMemo(
+    () => snapshots.find((s) => s.generationId === selectedGenerationId) ?? null,
+    [snapshots, selectedGenerationId],
+  );
+  const dirty = hasUnsavedChanges(openTabs);
+
+  if (!project) {
+    if (projectsStatus === "unknown" || projectsStatus === "loading") {
+      return <StudioShellSkeleton label="Loading Project IDE..." />;
+    }
+    return <Navigate to="/projects" replace />;
+  }
+
+  const readOnly = mode !== "highcode";
+
+  const handleProjectSwitch = (nextId: string) => {
+    if (nextId === project.id) return;
+    const nextProj = projects.find((p) => p.id === nextId);
+    if (!nextProj) return;
+    if (authoringModeOf(nextProj) === "highcode") {
+      navigate(`/projects/${nextId}`);
+    } else {
+      navigate(`/projects/${nextId}/code`);
+    }
+  };
+
+  const handleCopyFile = async () => {
+    if (!activeTab || activeTab.binary) return;
+    try {
+      await navigator.clipboard.writeText(activeTab.content);
+      setCopiedPath(activeTab.path);
+      window.setTimeout(() => setCopiedPath(null), 1500);
+    } catch {
+      // Clipboard unavailable in restricted context
+    }
+  };
+
+  const handleDownloadFile = () => {
+    if (!activeTab || activeTab.binary) return;
+    const blob = new Blob([activeTab.content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = activeTab.path.split("/").pop() || "file.txt";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="flex h-dvh flex-col bg-background text-foreground">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card/85 px-2.5 backdrop-blur-md">
+        <Button variant="ghost" size="sm" asChild aria-label="Projects">
+          <Link to="/projects">
+            <ArrowLeft className="size-4" />
+            <span className="hidden md:inline">Projects</span>
+          </Link>
+        </Button>
+
+        {mode === "lowcode" && (
+          <Button variant="outline" size="sm" asChild className="h-7 gap-1 px-2 text-xs">
+            <Link to={`/projects/${project.id}`}>
+              <Code2 className="size-3.5" />
+              <span className="hidden sm:inline">Visual Studio</span>
+            </Link>
+          </Button>
+        )}
+
+        <Select value={project.id} onValueChange={handleProjectSwitch}>
+          <SelectTrigger aria-label="Select project" className="h-8 w-44 text-xs sm:w-56">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {projects.map((p) => (
+              <SelectItem key={p.id} value={p.id}>
+                <span className="flex items-center gap-1.5">
+                  <span className="truncate">{p.name}</span>
+                  <span className="text-[10px] text-muted-foreground">
+                    ({authoringModeOf(p) === "highcode" ? "High-Code" : "Low-Code"})
+                  </span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Badge variant={mode === "highcode" ? "default" : "secondary"} className="hidden md:inline-flex">
+          {mode === "highcode" ? "High-Code" : "Low-Code (Read-Only)"}
+        </Badge>
+        <Badge variant="outline" className="hidden lg:inline-flex">
+          {kindLabel(project.kind)} · {techLabel(project)}
+        </Badge>
+
+        {mode === "highcode" ? (
+          <Badge variant="outline" className="hidden font-mono text-[11px] sm:inline-flex" data-testid="ide-revision-badge">
+            r{revision}
+          </Badge>
+        ) : activeSnapshot ? (
+          <Badge variant={activeSnapshot.stale ? "destructive" : "outline"} className="hidden text-[11px] sm:inline-flex">
+            {activeSnapshot.kind}
+            {activeSnapshot.stale ? " (stale)" : ""}
+          </Badge>
+        ) : null}
+
+        <div className="ml-auto flex items-center gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setQuickOpen(true)}
+            className="h-7 gap-1 px-2 text-xs"
+            title="Quick Open (Ctrl+P)"
+          >
+            <Search className="size-3.5" />
+            <span className="hidden sm:inline">Quick Open</span>
+          </Button>
+
+          {mode === "highcode" && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={!dirty || saving}
+              onClick={() => void saveAllDirty()}
+              className="h-7 gap-1 px-2.5 text-xs"
+              data-testid="ide-save-all"
+            >
+              <Save className="size-3.5" />
+              <span>{saving ? "Saving..." : "Save"}</span>
+            </Button>
+          )}
+
+          <ThemeToggle />
+          <UserMenu />
+        </div>
+      </header>
+
+      {bannerMessage && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-300"
+        >
+          <span className="flex items-center gap-1.5">
+            <AlertTriangle className="size-3.5 shrink-0" />
+            {bannerMessage}
+          </span>
+          <button type="button" onClick={clearBanner} aria-label="Dismiss notice" className="rounded p-0.5 hover:bg-amber-500/20">
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div role="alert" className="border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+          {error}
+        </div>
+      )}
+
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <nav
+          aria-label="IDE sidebar sections"
+          className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-border bg-card py-2"
+        >
+          <Button
+            type="button"
+            variant={sidebarTab === "explorer" ? "secondary" : "ghost"}
+            size="icon-sm"
+            aria-label="Explorer"
+            title="Explorer"
+            onClick={() => setSidebarTab("explorer")}
+          >
+            <Files className="size-4" />
+          </Button>
+          <Button
+            type="button"
+            variant={sidebarTab === "search" ? "secondary" : "ghost"}
+            size="icon-sm"
+            aria-label="Search"
+            title="Search (Ctrl+Shift+F)"
+            onClick={() => setSidebarTab("search")}
+          >
+            <Search className="size-4" />
+          </Button>
+          <Button
+            type="button"
+            variant={sidebarTab === "history" ? "secondary" : "ghost"}
+            size="icon-sm"
+            aria-label={mode === "highcode" ? "Revision History" : "Snapshots"}
+            title={mode === "highcode" ? "Revision History" : "Snapshots"}
+            onClick={() => setSidebarTab("history")}
+          >
+            <History className="size-4" />
+          </Button>
+        </nav>
+
+        <aside style={{ width: sidebarWidth }} className="flex min-h-0 shrink-0 flex-col border-r border-border bg-card/40">
+          {sidebarTab === "explorer" && (
+            <IdeFileExplorer
+              entries={tree}
+              activePath={activeTabPath}
+              readOnly={readOnly}
+              onSelectFile={(p) => void openFile(p)}
+              onCreateFile={(p) => createFile(p)}
+              onRenameFile={(oldP, newP) => renameFile(oldP, newP)}
+              onDeleteFile={(p) => deleteFile(p)}
+            />
+          )}
+          {sidebarTab === "search" && (
+            <IdeSearchPanel
+              query={searchQuery}
+              results={searchResults}
+              searching={searching}
+              onSearch={(q) => void runSearch(q)}
+              onSelectMatch={(p, line) => {
+                setRevealLine({ path: p, line });
+                void openFile(p);
+              }}
+            />
+          )}
+          {sidebarTab === "history" && (
+            <IdeHistoryPanel
+              mode={mode}
+              snapshots={snapshots}
+              selectedGenerationId={selectedGenerationId}
+              generatingDraft={generatingDraft}
+              onSelectSnapshot={(id) => void selectSnapshot(id)}
+              onGenerateDraft={() => void generateDraftSnapshot()}
+              revision={revision}
+              history={history}
+              onOpenDiff={(fromRev, toRev) => void openRevisionDiff(fromRev, toRev)}
+              onRevert={(targetRev) => revertRevision(targetRev)}
+            />
+          )}
+        </aside>
+
+        <PanelResizeHandle
+          side="left"
+          label="Resize file explorer"
+          width={sidebarWidth}
+          min={180}
+          max={480}
+          onResize={setSidebarWidth}
+          onCommit={setSidebarWidth}
+          onReset={() => setSidebarWidth(260)}
+        />
+
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {openTabs.length > 0 && (
+            <div className="flex h-9 shrink-0 items-center overflow-x-auto border-b border-border bg-card/60">
+              {openTabs.map((tab) => {
+                const selected = tab.path === activeTabPath && !diffView;
+                const tabDirty = isTabDirty(tab);
+                return (
+                  <div
+                    key={tab.path}
+                    className={`group flex h-full shrink-0 items-center gap-1.5 border-r border-border px-3 text-xs ${
+                      selected ? "bg-background font-medium text-foreground" : "text-muted-foreground hover:bg-accent/40"
+                    }`}
+                  >
+                    <button type="button" onClick={() => setActiveTab(tab.path)} className="flex items-center gap-1.5">
+                      <span className="max-w-44 truncate font-mono">{tab.path.split("/").pop()}</span>
+                      {tabDirty && <span className="size-1.5 rounded-full bg-amber-500" title="Unsaved changes" />}
+                      {tab.conflict && <AlertTriangle className="size-3 text-destructive" />}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Close ${tab.path}`}
+                      onClick={() => closeTab(tab.path)}
+                      className="rounded p-0.5 opacity-60 hover:bg-accent hover:opacity-100"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {diffView ? (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex items-center justify-between gap-2 border-b border-border bg-card/40 px-3 py-1.5 text-xs">
+                <span className="flex items-center gap-1.5 font-medium">
+                  <GitCompare className="size-3.5" /> {diffView.title}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={diffLayout === "split" ? "secondary" : "ghost"}
+                    onClick={() => setDiffLayout("split")}
+                  >
+                    Split
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={diffLayout === "unified" ? "secondary" : "ghost"}
+                    onClick={() => setDiffLayout("unified")}
+                  >
+                    Unified
+                  </Button>
+                  <Button type="button" size="xs" variant="outline" onClick={closeDiffView}>
+                    Close Diff
+                  </Button>
+                </div>
+              </div>
+              <div className="min-h-0 flex-1">
+                <IdeDiffView original={diffView.original} modified={diffView.modified} layout={diffLayout} />
+              </div>
+            </div>
+          ) : activeTab ? (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card/30 px-3 py-1 text-xs text-muted-foreground">
+                <div className="flex min-w-0 items-center gap-1.5 font-mono">
+                  {readOnly && <Lock className="size-3 shrink-0" />}
+                  <span className="truncate">{activeTab.path}</span>
+                  <span className="text-[11px]">({formatBytes(activeTab.size)})</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  {mode === "highcode" && isTabDirty(activeTab) && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="secondary"
+                      disabled={saving}
+                      onClick={() => void saveTab(activeTab.path)}
+                    >
+                      Save File
+                    </Button>
+                  )}
+                  <Button type="button" size="xs" variant="ghost" onClick={() => void handleCopyFile()} disabled={activeTab.binary}>
+                    {copiedPath === activeTab.path ? <Check className="size-3" /> : <Copy className="size-3" />}
+                    <span className="hidden sm:inline">Copy</span>
+                  </Button>
+                  <Button type="button" size="xs" variant="ghost" onClick={handleDownloadFile} disabled={activeTab.binary}>
+                    <Download className="size-3" />
+                    <span className="hidden sm:inline">Download</span>
+                  </Button>
+                </div>
+              </div>
+
+              {activeTab.conflict && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs"
+                >
+                  <span className="font-medium text-destructive">
+                    Conflict: remote updated to r{activeTab.conflict.remoteRevision}. Your unsaved buffer is preserved.
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Button type="button" size="xs" variant="outline" onClick={() => openConflictDiff(activeTab.path)}>
+                      View Diff
+                    </Button>
+                    <Button type="button" size="xs" variant="outline" onClick={() => resolveConflict(activeTab.path, "reload")}>
+                      Reload Remote
+                    </Button>
+                    <Button type="button" size="xs" variant="default" onClick={() => resolveConflict(activeTab.path, "keep-local")}>
+                      Keep Local & Retry Save
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {activeTab.truncated && (
+                <div className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+                  File exceeds 1 MiB preview cap; opened read-only and truncated.
+                </div>
+              )}
+
+              {activeTab.loading ? (
+                <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">Loading file...</div>
+              ) : activeTab.error ? (
+                <div className="flex flex-1 items-center justify-center text-xs text-destructive">{activeTab.error}</div>
+              ) : activeTab.binary ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
+                  <Lock className="size-6 opacity-60" />
+                  <p className="font-medium text-foreground">Binary file ({formatBytes(activeTab.size)})</p>
+                  <p>Binary files are not editable in the text editor.</p>
+                </div>
+              ) : (
+                <div className="min-h-0 flex-1">
+                  <IdeCodeEditor
+                    filePath={activeTab.path}
+                    value={activeTab.content}
+                    language={detectLanguage(activeTab.path)}
+                    readOnly={readOnly || activeTab.truncated}
+                    onChange={(next) => updateDraft(activeTab.path, next)}
+                    onSave={() => void saveTab(activeTab.path)}
+                    onCursorChange={(line, col) => setCursorPos({ line, col })}
+                    revealLine={revealLine?.path === activeTab.path ? revealLine.line : undefined}
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+              {loading ? (
+                <p className="text-xs text-muted-foreground">Loading project files...</p>
+              ) : mode === "lowcode" && snapshots.length === 0 ? (
+                <>
+                  <Sparkles className="size-8 text-muted-foreground" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium">No generated code snapshots yet</p>
+                    <p className="max-w-md text-xs text-muted-foreground">
+                      Generate an unverified draft snapshot from your saved Low-Code model to inspect generated files read-only.
+                    </p>
+                  </div>
+                  <Button size="sm" disabled={generatingDraft} onClick={() => void generateDraftSnapshot()}>
+                    {generatingDraft ? "Generating Draft..." : "Generate Draft Snapshot"}
+                  </Button>
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">Select a file from the explorer or press Ctrl+P to quick open.</p>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      <footer className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-card px-3 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-3">
+          <span>{mode === "highcode" ? `High-Code · r${revision}` : "Low-Code · Read-Only Inspection"}</span>
+          <span className="hidden sm:inline">SSE: {sseStatus}</span>
+          <span className="hidden md:inline">LSP &amp; Sandbox Execution: Deferred to Milestones 3–4</span>
+        </div>
+        {activeTab && !activeTab.binary && (
+          <span className="font-mono">
+            Ln {cursorPos.line}, Col {cursorPos.col}
+          </span>
+        )}
+      </footer>
+
+      <QuickOpenDialog
+        open={quickOpen}
+        files={tree}
+        onOpenChange={setQuickOpen}
+        onSelect={(p) => void openFile(p)}
+      />
+    </div>
+  );
+}

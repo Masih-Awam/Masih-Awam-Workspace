@@ -60,6 +60,9 @@ func buildOpenAPIDocument() map[string]any {
 	for k, v := range openapiPathsRuntimeAndAI() {
 		paths[k] = v
 	}
+	for k, v := range openapiPathsIDE() {
+		paths[k] = v
+	}
 	applyStandardOpenAPIErrors(paths)
 	return map[string]any{
 		"openapi": "3.1.0",

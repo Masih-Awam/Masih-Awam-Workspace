@@ -25,6 +25,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
@@ -84,6 +85,7 @@ type server struct {
 	// uploadLocks serializes the pieces of one chunked asset upload (see assets_uploads.go), keyed by upload id.
 	uploadLocks sync.Map
 	events      *studio.EventBus
+	sourceFiles *sourcefiles.Service
 	mcpHTTP     http.Handler
 }
 
@@ -130,18 +132,24 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	if oidcRP == nil {
 		oidcRP, _ = oidcclient.NewClient(oidcclient.LoadConfigFromEnv(svc.Issuer()), nil)
 	}
+	var srcSvc *sourcefiles.Service
+	if strings.TrimSpace(opt.ProjectsDir) != "" {
+		srcSvc = sourcefiles.NewService(opt.ProjectsDir, events)
+	}
 	s := &server{
-		svc:    svc,
-		oidcRP: oidcRP,
-		opt:    opt,
-		tpl:    template.Must(template.ParseFS(templateFS, "templates/*.html")),
-		events: events,
+		svc:         svc,
+		oidcRP:      oidcRP,
+		opt:         opt,
+		tpl:         template.Must(template.ParseFS(templateFS, "templates/*.html")),
+		events:      events,
+		sourceFiles: srcSvc,
 	}
 	if opt.Projects != nil {
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
 			Projects:            opt.Projects,
 			Events:              events,
 			ProjectsDir:         opt.ProjectsDir,
+			SourceFiles:         srcSvc,
 			Version:             buildinfo.Revision,
 			Screenshot:          s.captureProjectScreenshot,
 			ReferenceScreenshot: s.captureReferenceScreenshot,
@@ -239,6 +247,18 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/projects/:project/codegen", s.sameOriginJSON, projectLimit, s.runCodegen)
 	v1.Get("/projects/:project/codegen/latest", s.getLatestCodegen)
 	v1.Get("/projects/:project/codegen/download", s.downloadCodegen)
+	v1.Get("/projects/:project/ide/snapshots", s.listIDESnapshots)
+	v1.Post("/projects/:project/ide/snapshots/draft", s.sameOriginJSON, projectLimit, s.generateIDEDraftSnapshot)
+	v1.Get("/projects/:project/ide/snapshots/:generation/tree", s.getIDESnapshotTree)
+	v1.Get("/projects/:project/ide/snapshots/:generation/file", s.getIDESnapshotFile)
+	v1.Get("/projects/:project/ide/snapshots/:generation/search", s.searchIDESnapshot)
+	v1.Get("/projects/:project/files/tree", s.getSourceTree)
+	v1.Get("/projects/:project/files/content", s.getSourceFile)
+	v1.Get("/projects/:project/files/search", s.searchSourceFiles)
+	v1.Post("/projects/:project/files/changeset", s.sameOriginJSON, projectLimit, s.applySourceChangeset)
+	v1.Get("/projects/:project/files/history", s.getSourceHistory)
+	v1.Get("/projects/:project/files/diff", s.getSourceDiff)
+	v1.Post("/projects/:project/files/revert", s.sameOriginJSON, projectLimit, s.revertSourceRevision)
 	v1.Post("/projects/:project/runtime/start", s.sameOriginJSON, projectLimit, s.startRuntime)
 	v1.Post("/projects/:project/runtime/stop", s.sameOriginJSON, projectLimit, s.stopRuntime)
 	v1.Get("/projects/:project/runtime/status", s.getRuntimeStatus)

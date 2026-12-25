@@ -110,8 +110,8 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools failed: %v", err)
 	}
-	if len(toolsRes.Tools) != 36 {
-		t.Fatalf("expected 36 tools, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 42 {
+		t.Fatalf("expected 42 tools, got %d", len(toolsRes.Tools))
 	}
 
 	resList, err := session.ListResources(ctx, nil)

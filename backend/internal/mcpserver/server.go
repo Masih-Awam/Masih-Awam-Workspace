@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -101,6 +102,7 @@ type Dependencies struct {
 	Projects            ProjectStore
 	Events              *studio.EventBus
 	ProjectsDir         string
+	SourceFiles         *sourcefiles.Service
 	Version             string
 	Screenshot          ScreenshotFunc
 	ReferenceScreenshot ReferenceScreenshotFunc
@@ -441,7 +443,7 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "project_create",
 		Title:       "Create Project",
-		Description: "Create a new Workspace project (frontend, backend, fullstack, or database) with canonical initial state. Backend/fullstack projects default to SQLite unless external database settings are supplied.",
+		Description: "Create a new Workspace project (lowcode or highcode) with canonical initial state. Backend/fullstack Low-Code projects default to SQLite unless external database settings are supplied.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in studio.CreateProjectInput) (*mcp.CallToolResult, createProjectOutput, error) {
 		p, err := studio.CreateProjectDocument(in)
 		if err != nil {
@@ -450,10 +452,17 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 		if err := deps.Projects.CreateProject(ctx, p); err != nil {
 			return nil, createProjectOutput{}, actionableErr(err)
 		}
+		if p.AuthoringMode == domain.AuthoringModeHighCode && deps.SourceFiles != nil {
+			_, _ = deps.SourceFiles.InitBlank(ctx, p.ID, p.Name, "mcp")
+		}
 		deps.Events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: p.ID, Version: 1, Source: "mcp"})
+		next := "Call skills_route(task: <your user request>) FIRST, complete visual resource gathering (web search + web_reference_screenshot on 1-2 real references), confirm scope with the user unless already fully specified, and only then call ui_update_design_tokens or ui_upsert_screen."
+		if p.AuthoringMode == domain.AuthoringModeHighCode {
+			next = "Use source_list, source_read, source_search, source_apply_changeset, source_history, and source_revert to manage High-Code canonical source files."
+		}
 		return nil, createProjectOutput{
 			Project:          summarizeProject(*p),
-			NextRequiredStep: "Call skills_route(task: <your user request>) FIRST, complete visual resource gathering (web search + web_reference_screenshot on 1-2 real references), confirm scope with the user unless already fully specified, and only then call ui_update_design_tokens or ui_upsert_screen.",
+			NextRequiredStep: next,
 		}, nil
 	})
 
@@ -620,6 +629,7 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 	registerTestTools(s, deps)
 	registerScreenshotTool(s, deps)
 	registerSkillsTools(s)
+	registerSourceTools(s, deps)
 }
 
 func mutateProject(ctx context.Context, deps Dependencies, projectID string, expected *int64, fn func(doc map[string]any) error) (*mcp.CallToolResult, mutationOutput, error) {

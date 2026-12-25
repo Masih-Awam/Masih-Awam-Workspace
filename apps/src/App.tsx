@@ -26,6 +26,10 @@ const StudioPage = lazy(() =>
   import("@/features/studio/StudioPage").then((module) => ({ default: module.StudioPage })),
 );
 
+const ProjectIdePage = lazy(() =>
+  import("@/features/ide/ProjectIdePage").then((module) => ({ default: module.ProjectIdePage })),
+);
+
 const StandalonePreviewPage = lazy(() =>
   import("@/features/studio/editors/ui/StandalonePreviewPage").then((module) => ({ default: module.StandalonePreviewPage })),
 );
@@ -68,6 +72,14 @@ export function App() {
                 element={
                   <Suspense fallback={<StudioShellSkeleton />}>
                     <StudioPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/projects/:projectId/code"
+                element={
+                  <Suspense fallback={<StudioShellSkeleton label="Loading Project IDE..." />}>
+                    <ProjectIdePage />
                   </Suspense>
                 }
               />
