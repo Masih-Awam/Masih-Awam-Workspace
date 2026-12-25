@@ -33,6 +33,7 @@ type flowCompileCtx struct {
 	needErrClass bool
 	needToErr    bool
 	needENV      bool
+	needProbe    bool
 	calleeRefs   map[string]calleeRef
 }
 
@@ -126,6 +127,8 @@ func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRep
 	var tryBody strings.Builder
 	tryTerminated := false
 	if startNode, ok := fc.findStartNode("start"); ok {
+		fc.needProbe = true
+		fmt.Fprintf(&tryBody, "    probeFlowNode(%q, %q);\n", fc.flow.ID, startNode.ID)
 		firstEdges := fc.edgesByFrom[startNode.ID]
 		if len(firstEdges) > 0 {
 			tryTerminated = fc.compileFrom(firstEdges[0].To, "    ", map[string]bool{startNode.ID: true}, 0, false, &tryBody)
@@ -135,6 +138,8 @@ func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRep
 	var catchBody strings.Builder
 	catchTerminated := false
 	if ehNode, ok := fc.findStartNode("exceptionHandler"); ok {
+		fc.needProbe = true
+		fmt.Fprintf(&catchBody, "    probeFlowNode(%q, %q);\n", fc.flow.ID, ehNode.ID)
 		ehEdges := fc.edgesByFrom[ehNode.ID]
 		if len(ehEdges) > 0 {
 			catchTerminated = fc.compileFrom(ehEdges[0].To, "    ", map[string]bool{ehNode.ID: true}, 0, true, &catchBody)
@@ -206,6 +211,9 @@ func compileFlowAction(proj ir.IRProject, filePath string, flow ir.IRFlow, isRep
 	}
 	if fc.needIterable {
 		infraSpecs = append(infraSpecs, "toIterable")
+	}
+	if fc.needProbe {
+		infraSpecs = append(infraSpecs, "probeFlowEdge", "probeFlowNode")
 	}
 	sort.Strings(infraSpecs)
 	fmt.Fprintf(&b, "import { %s } from %q;\n", strings.Join(infraSpecs, ", "), infraImport)
@@ -336,6 +344,8 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 	}
 	nextVisited := fc.copyVisited(visited, nodeID)
 	edges := fc.edgesByFrom[nodeID]
+	fc.needProbe = true
+	fmt.Fprintf(b, "%sprobeFlowNode(%q, %q);\n", indent, fc.flow.ID, nodeID)
 
 	switch n.Type {
 	case "end":
@@ -439,16 +449,19 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 		fmt.Fprintf(b, "%sif (asTruthy(evalStudioExpr(%q, scope))) {\n", indent, cond)
 		trueTerm := false
 		if hasTrue {
+			fmt.Fprintf(b, "%s  probeFlowEdge(%q, %q, %q);\n", indent, fc.flow.ID, nodeID, trueEdge.Port)
 			trueTerm = fc.compileFrom(trueEdge.To, indent+"  ", nextVisited, depth+1, inCatch, b)
 		}
 		falseTerm := false
 		if hasFalse {
 			if trueTerm {
 				b.WriteString(indent + "}\n")
+				fmt.Fprintf(b, "%sprobeFlowEdge(%q, %q, %q);\n", indent, fc.flow.ID, nodeID, falseEdge.Port)
 				falseTerm = fc.compileFrom(falseEdge.To, indent, nextVisited, depth+1, inCatch, b)
 				return falseTerm
 			}
 			b.WriteString(indent + "} else {\n")
+			fmt.Fprintf(b, "%s  probeFlowEdge(%q, %q, %q);\n", indent, fc.flow.ID, nodeID, falseEdge.Port)
 			falseTerm = fc.compileFrom(falseEdge.To, indent+"  ", nextVisited, depth+1, inCatch, b)
 		}
 		b.WriteString(indent + "}\n")
@@ -461,16 +474,19 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 		fmt.Fprintf(b, "%sif ((ctx?.roles ?? []).includes(%q)) {\n", indent, roleName)
 		grantTerm := false
 		if hasGranted {
+			fmt.Fprintf(b, "%s  probeFlowEdge(%q, %q, %q);\n", indent, fc.flow.ID, nodeID, grantedEdge.Port)
 			grantTerm = fc.compileFrom(grantedEdge.To, indent+"  ", nextVisited, depth+1, inCatch, b)
 		}
 		denyTerm := false
 		if hasDenied {
 			if grantTerm {
 				b.WriteString(indent + "}\n")
+				fmt.Fprintf(b, "%sprobeFlowEdge(%q, %q, %q);\n", indent, fc.flow.ID, nodeID, deniedEdge.Port)
 				denyTerm = fc.compileFrom(deniedEdge.To, indent, nextVisited, depth+1, inCatch, b)
 				return denyTerm
 			}
 			b.WriteString(indent + "} else {\n")
+			fmt.Fprintf(b, "%s  probeFlowEdge(%q, %q, %q);\n", indent, fc.flow.ID, nodeID, deniedEdge.Port)
 			denyTerm = fc.compileFrom(deniedEdge.To, indent+"  ", nextVisited, depth+1, inCatch, b)
 		}
 		b.WriteString(indent + "}\n")
@@ -497,6 +513,7 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 				}
 				fmt.Fprintf(b, "%s%s (asTruthy(evalStudioExpr(%q, scope))) {\n", indent, kw, cond)
 				if ce, ok := fc.findEdgeByPorts(edges, "case:"+c.ID, c.ID, strconv.Itoa(i)); ok {
+					fmt.Fprintf(b, "%s  probeFlowEdge(%q, %q, %q);\n", indent, fc.flow.ID, nodeID, ce.Port)
 					if !fc.compileFrom(ce.To, indent+"  ", nextVisited, depth+1, inCatch, b) {
 						allTerm = false
 					}
@@ -506,6 +523,7 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 			}
 			if oe, ok := fc.findEdgeByPorts(edges, "otherwise", "default", "out"); ok {
 				b.WriteString(indent + "} else {\n")
+				fmt.Fprintf(b, "%s  probeFlowEdge(%q, %q, %q);\n", indent, fc.flow.ID, nodeID, oe.Port)
 				if !fc.compileFrom(oe.To, indent+"  ", nextVisited, depth+1, inCatch, b) {
 					allTerm = false
 				}
@@ -529,10 +547,12 @@ func (fc *flowCompileCtx) compileFrom(nodeID, indent string, visited map[string]
 		fmt.Fprintf(b, "%sfor (const _item_%d of toIterable(evalStudioExpr(%q, scope))) {\n", indent, seq, src)
 		fmt.Fprintf(b, "%s  %s = { Current: _item_%d, current: _item_%d };\n", indent, propAccess("scope", n.Name), seq, seq)
 		if hasEach {
+			fmt.Fprintf(b, "%s  probeFlowEdge(%q, %q, %q);\n", indent, fc.flow.ID, nodeID, eachEdge.Port)
 			fc.compileFrom(eachEdge.To, indent+"  ", nextVisited, depth+1, inCatch, b)
 		}
 		b.WriteString(indent + "}\n")
 		if hasDone {
+			fmt.Fprintf(b, "%sprobeFlowEdge(%q, %q, %q);\n", indent, fc.flow.ID, nodeID, doneEdge.Port)
 			return fc.compileFrom(doneEdge.To, indent, nextVisited, depth+1, inCatch, b)
 		}
 		return false

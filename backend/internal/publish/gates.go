@@ -155,6 +155,7 @@ func EvaluateGates(
 	prep *PreparedBuild,
 	verifyRes toolchain.VerifyResult,
 	covCheck CheckResult,
+	expectedRoutes []string,
 	toolchainStatus ArtifactState,
 	toolchainMsg string,
 ) GateEvaluation {
@@ -265,12 +266,25 @@ func EvaluateGates(
 
 	var browserErrors, viewports []string
 	browserVerified := false
+	var missingRoutes []string
 	if verifyRes.Browser != nil {
 		viewports = verifyRes.Browser.Viewports
 		browserErrors = append(browserErrors, verifyRes.Browser.Errors...)
+		if len(expectedRoutes) > 0 {
+			seenRoute := make(map[string]bool, len(verifyRes.Browser.Routes))
+			for _, r := range verifyRes.Browser.Routes {
+				seenRoute[r] = true
+			}
+			for _, exp := range expectedRoutes {
+				if !seenRoute[exp] {
+					missingRoutes = append(missingRoutes, exp)
+				}
+			}
+		}
 		browserVerified = verifyRes.Browser.OK &&
 			len(verifyRes.Browser.Viewports) > 0 &&
 			len(verifyRes.Browser.Routes) > 0 &&
+			len(missingRoutes) == 0 &&
 			len(verifyRes.Browser.Errors) == 0
 	}
 	for _, st := range browserSteps {
@@ -282,6 +296,9 @@ func EvaluateGates(
 	browserFail := ""
 	if len(browserErrors) > 0 {
 		browserFail = strings.Join(browserErrors, "; ")
+	} else if len(missingRoutes) > 0 {
+		browserFail = "Headless browser verification missed expected routes: " + strings.Join(missingRoutes, ", ")
+		browserErrors = append(browserErrors, browserFail)
 	} else if verifyRes.Browser != nil && (!verifyRes.Browser.OK || len(verifyRes.Browser.Viewports) == 0 || len(verifyRes.Browser.Routes) == 0) {
 		browserFail = "Headless browser verification requires non-empty viewports, routes, and passing render."
 	}

@@ -43,12 +43,26 @@ func requireOSSandbox() bool {
 	return true
 }
 
+// validateWorkloadAdmission enforces the effective OS sandbox policy across readiness and execution.
+func validateWorkloadAdmission(caps SandboxCapabilities, opts SandboxOptions) error {
+	if requireOSSandbox() && (caps.ActiveDriver == DriverBasic || caps.DegradedMode) {
+		msg := "OS sandbox required (WORKLOAD_REQUIRE_OS_SANDBOX=true by default; requires bwrap, Linux Landlock, or macOS sandbox-exec)"
+		if caps.BlockedReason != "" {
+			msg += ": " + caps.BlockedReason
+		}
+		return errors.New(msg)
+	}
+	if opts.IsolateNet && strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_OS_SANDBOX")), "true") &&
+		!strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_ALLOW_UNSAFE_BASIC")), "true") &&
+		!caps.NetworkIsolation {
+		return fmt.Errorf("workload requires network isolation under WORKLOAD_REQUIRE_OS_SANDBOX=true, but active driver %q does not enforce network isolation", caps.ActiveDriver)
+	}
+	return nil
+}
+
 // StrictReady reports whether a kernel-enforced or namespace OS sandbox is active when required.
 func (c SandboxCapabilities) StrictReady() bool {
-	if !requireOSSandbox() {
-		return true
-	}
-	return c.ActiveDriver == DriverBwrap || c.ActiveDriver == DriverLandlock || c.ActiveDriver == DriverSeatbelt
+	return validateWorkloadAdmission(c, SandboxOptions{}) == nil
 }
 
 // SandboxOptions configures OS-level isolation for a single workload command.
@@ -96,17 +110,8 @@ func prepareIsolatedWorkloadWithOptions(workloadKey, workDir string, cmd *exec.C
 		opts.TmpDir = workDir + string(os.PathSeparator) + ".tmp"
 	}
 	caps := detectOSCapabilities(opts.Driver)
-	if !caps.StrictReady() {
-		msg := "OS sandbox required (WORKLOAD_REQUIRE_OS_SANDBOX=true by default; requires bwrap, Linux Landlock, or macOS sandbox-exec)"
-		if caps.BlockedReason != "" {
-			msg += ": " + caps.BlockedReason
-		}
-		return nil, errors.New(msg)
-	}
-	if opts.IsolateNet && strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_OS_SANDBOX")), "true") &&
-		!strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_ALLOW_UNSAFE_BASIC")), "true") &&
-		!caps.NetworkIsolation {
-		return nil, fmt.Errorf("workload requires network isolation under WORKLOAD_REQUIRE_OS_SANDBOX=true, but active driver %q does not enforce network isolation", caps.ActiveDriver)
+	if err := validateWorkloadAdmission(caps, opts); err != nil {
+		return nil, err
 	}
 
 	configureWorkloadCmd(cmd, opts.IsolateNet)

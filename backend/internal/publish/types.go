@@ -180,3 +180,9 @@ type Dependencies struct {
 	AssetsDir      func(projectID string) string
 	ProjectVersion func(ctx context.Context, projectID string) int64
 }
+
+// RuntimeEnvSnapshot holds server-private and public runtime env vars bound to a verified artifact generation.
+type RuntimeEnvSnapshot struct {
+	AllEnv    map[string]string `json:"allEnv"`
+	PublicEnv map[string]string `json:"publicEnv"`
+}

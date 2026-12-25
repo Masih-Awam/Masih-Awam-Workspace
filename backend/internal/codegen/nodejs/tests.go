@@ -535,10 +535,27 @@ describe("Workflow :: %s", () => {
 }
 
 func emitNodeCoverageProbeTS() string {
-	return ir.GeneratedHeader + `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+	return ir.GeneratedHeader + `import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setFlowProbe } from "../src/infra/index.js";
 
-const COVERAGE_FILE = ".mawam-coverage.json";
+const SHARD_DIR = ".mawam-coverage";
+const shardId = ` + "`node-${process.pid}-${Math.random().toString(36).slice(2, 10)}`" + `;
+const coveredNodes = new Map<string, Set<string>>();
+const coveredEdges = new Map<string, Set<string>>();
 const localCaseAssertions = new Map<string, number>();
+
+function record(into: Map<string, Set<string>>, actionId: string, key: string): void {
+  if (!actionId || !key) return;
+  const set = into.get(actionId) ?? new Set<string>();
+  set.add(key);
+  into.set(actionId, set);
+}
+
+setFlowProbe({
+  node: (actionId, nodeId) => record(coveredNodes, actionId, nodeId),
+  edge: (actionId, fromNodeId, port) => record(coveredEdges, actionId, ` + "`${fromNodeId}:${port}`" + `),
+});
 
 export function recordCaseAssertion(caseId: string): void {
   if (!caseId) return;
@@ -547,28 +564,22 @@ export function recordCaseAssertion(caseId: string): void {
 }
 
 export function flushCoverageReport(): void {
-  let existing: { nodes?: Record<string, string[]>; edges?: Record<string, string[]>; assertions?: number; caseAssertions?: Record<string, number> } = {};
-  if (existsSync(COVERAGE_FILE)) {
-    try {
-      existing = JSON.parse(readFileSync(COVERAGE_FILE, "utf8")) as typeof existing;
-    } catch {
-      existing = {};
-    }
-  }
-  const mergedCases: Record<string, number> = { ...(existing.caseAssertions ?? {}) };
-  for (const [id, count] of localCaseAssertions) {
-    mergedCases[id] = (mergedCases[id] ?? 0) + count;
-  }
-  const totalAssertions = Object.values(mergedCases).reduce((sum, n) => sum + n, 0);
+  mkdirSync(SHARD_DIR, { recursive: true });
+  const asObject = (m: Map<string, Set<string>>) => Object.fromEntries([...m].map(([k, v]) => [k, [...v]]));
+  const caseAssertions = Object.fromEntries(localCaseAssertions);
+  const totalAssertions = Object.values(caseAssertions).reduce((sum, n) => sum + n, 0);
+  const tmpPath = join(SHARD_DIR, ` + "`.tmp-${shardId}.json`" + `);
+  const finalPath = join(SHARD_DIR, ` + "`${shardId}.json`" + `);
   writeFileSync(
-    COVERAGE_FILE,
+    tmpPath,
     JSON.stringify({
-      nodes: existing.nodes ?? {},
-      edges: existing.edges ?? {},
+      nodes: asObject(coveredNodes),
+      edges: asObject(coveredEdges),
       assertions: totalAssertions,
-      caseAssertions: mergedCases,
+      caseAssertions,
     }),
   );
+  renameSync(tmpPath, finalPath);
 }
 `
 }

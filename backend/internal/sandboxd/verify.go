@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -180,7 +181,7 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 	vitestStep.ID = "tests"
 	steps = append(steps, vitestStep)
 	cases, _ := readVitestCases(reportPath)
-	coverage := readCoverageRun(filepath.Join(tmpDir, coverageReportFile))
+	coverage := ReadCoverageReport(tmpDir)
 
 	allOK := biomeStep.OK && tscStep.OK && vitestStep.OK
 
@@ -222,6 +223,93 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 		Browser:  browser,
 		Audit:    auditPtr,
 	}, nil
+}
+
+// ReadCoverageReport deterministically merges .mawam-coverage/*.json shards (and legacy .mawam-coverage.json)
+// written by generated React, Next.js, Express, and NestJS test runners.
+func ReadCoverageReport(dir string) *toolchain.FlowCoverageRun {
+	var runs []*toolchain.FlowCoverageRun
+	shardDir := filepath.Join(dir, ".mawam-coverage")
+	if entries, err := os.ReadDir(shardDir); err == nil {
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") && !strings.HasPrefix(entry.Name(), ".tmp-") {
+				names = append(names, entry.Name())
+			}
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if r := readCoverageRun(filepath.Join(shardDir, name)); r != nil {
+				runs = append(runs, r)
+			}
+		}
+	}
+	if len(runs) == 0 {
+		if r := readCoverageRun(filepath.Join(dir, coverageReportFile)); r != nil {
+			runs = append(runs, r)
+		}
+	}
+	if len(runs) == 0 {
+		return nil
+	}
+	merged := &toolchain.FlowCoverageRun{
+		Nodes:          make(map[string][]string),
+		Edges:          make(map[string][]string),
+		CaseAssertions: make(map[string]int),
+	}
+	nodeSets := make(map[string]map[string]bool)
+	edgeSets := make(map[string]map[string]bool)
+	for _, r := range runs {
+		for actionID, nodes := range r.Nodes {
+			if nodeSets[actionID] == nil {
+				nodeSets[actionID] = make(map[string]bool)
+			}
+			for _, n := range nodes {
+				nodeSets[actionID][n] = true
+			}
+		}
+		for actionID, edges := range r.Edges {
+			if edgeSets[actionID] == nil {
+				edgeSets[actionID] = make(map[string]bool)
+			}
+			for _, e := range edges {
+				edgeSets[actionID][e] = true
+			}
+		}
+		for caseID, cnt := range r.CaseAssertions {
+			if cnt > merged.CaseAssertions[caseID] {
+				merged.CaseAssertions[caseID] = cnt
+			}
+		}
+	}
+	for actionID, set := range nodeSets {
+		list := make([]string, 0, len(set))
+		for k := range set {
+			list = append(list, k)
+		}
+		sort.Strings(list)
+		merged.Nodes[actionID] = list
+	}
+	for actionID, set := range edgeSets {
+		list := make([]string, 0, len(set))
+		for k := range set {
+			list = append(list, k)
+		}
+		sort.Strings(list)
+		merged.Edges[actionID] = list
+	}
+	if len(merged.CaseAssertions) > 0 {
+		for _, cnt := range merged.CaseAssertions {
+			merged.Assertions += cnt
+		}
+	} else {
+		for _, r := range runs {
+			if r.Assertions > merged.Assertions {
+				merged.Assertions = r.Assertions
+			}
+		}
+	}
+	return merged
 }
 
 // readCoverageRun reads the flow coverage the generated tests wrote; nil when the run wrote none.

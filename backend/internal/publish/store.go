@@ -85,6 +85,7 @@ func (s *Store) PersistAndPromote(
 	art Artifact,
 	files []toolchain.File,
 	zipBytes []byte,
+	runtimeEnv RuntimeEnvSnapshot,
 	revalidate func(context.Context) (string, error),
 ) (Artifact, error) {
 	base := s.BaseDir(projectID)
@@ -147,6 +148,12 @@ func (s *Store) PersistAndPromote(
 	if err := writeFileAtomic(filepath.Join(tmpDir, "source.zip"), zipBytes, 0o600); err != nil {
 		_ = os.RemoveAll(tmpDir)
 		return art, err
+	}
+	if rawEnv, envErr := json.Marshal(runtimeEnv); envErr == nil {
+		if err := writeFileAtomic(filepath.Join(tmpDir, "runtime-env.json"), rawEnv, 0o600); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return art, err
+		}
 	}
 
 	// Optimistic compare-and-promote: verify current model & dependencies still match snapshot.
@@ -303,6 +310,33 @@ func (s *Store) LoadZip(projectID string) ([]byte, error) {
 		}
 	}
 	return os.ReadFile(filepath.Join(base, "source.zip"))
+}
+
+// LoadRuntimeEnv returns the environment variables bound to the active verified generation.
+func (s *Store) LoadRuntimeEnv(projectID string) (allEnv, publicEnv map[string]string, ok bool) {
+	base := s.BaseDir(projectID)
+	if base == "" {
+		return nil, nil, false
+	}
+	ptr, err := s.readPointer(base)
+	if err != nil || ptr.GenerationID == "" {
+		return nil, nil, false
+	}
+	raw, err := os.ReadFile(filepath.Join(base, "generations", ptr.GenerationID, "runtime-env.json"))
+	if err != nil {
+		return nil, nil, false
+	}
+	var envSnap RuntimeEnvSnapshot
+	if err := json.Unmarshal(raw, &envSnap); err != nil {
+		return nil, nil, false
+	}
+	if envSnap.AllEnv == nil {
+		envSnap.AllEnv = map[string]string{}
+	}
+	if envSnap.PublicEnv == nil {
+		envSnap.PublicEnv = map[string]string{}
+	}
+	return envSnap.AllEnv, envSnap.PublicEnv, true
 }
 
 func (s *Store) readPointer(base string) (CurrentPointer, error) {

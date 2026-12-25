@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
@@ -25,12 +26,32 @@ type PreparedBuild struct {
 	Project       domain.Project
 	IR            codegen.IRProject
 	Snapshot      Snapshot
+	RuntimeEnv    RuntimeEnvSnapshot
 	Diagnostics   []studio.Diagnostic
 	MissingAssets []string
 	VerifyStack   string
 	IsFrontend    bool
 	IsFullstack   bool
 	IsBackend     bool
+}
+
+func extractSnapshotRuntimeEnvs(proj codegen.IRProject) RuntimeEnvSnapshot {
+	allEnv := make(map[string]string)
+	publicEnv := make(map[string]string)
+	for _, ev := range proj.Environments {
+		name := strings.TrimSpace(ev.Name)
+		if name == "" {
+			continue
+		}
+		allEnv[name] = ev.Value
+		if snake := strings.ToUpper(ir.ToSnake(name)); snake != "" && snake != name {
+			allEnv[snake] = ev.Value
+		}
+		if ir.NormalizeEnvVisibility(string(ev.Visibility), name, proj.Kind) == ir.EnvVisibilityPublic {
+			publicEnv[name] = ev.Value
+		}
+	}
+	return RuntimeEnvSnapshot{AllEnv: allEnv, PublicEnv: publicEnv}
 }
 
 // sha256Hex returns the lowercase hex SHA-256 digest of b.
@@ -283,6 +304,7 @@ func CaptureSnapshot(ctx context.Context, deps Dependencies, projectID string) (
 		Project:       *proj,
 		IR:            ir,
 		Snapshot:      snap,
+		RuntimeEnv:    extractSnapshotRuntimeEnvs(ir),
 		Diagnostics:   diags,
 		MissingAssets: missingAssets,
 		VerifyStack:   verifyStack,

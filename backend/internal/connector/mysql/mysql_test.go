@@ -137,15 +137,36 @@ func runLiveSuite(t *testing.T, c *Connector, conn projectdb.Request, table stri
 		t.Fatalf("Query SELECT failed: %+v", qOK)
 	}
 
-	qRO := c.Data(ctx, projectdb.DataRequest{
+	for _, blocked := range []string{
+		"INSERT INTO `" + table + "` (`Code`, `IsActive`) VALUES ('NOPE', 1)",
+		"UPDATE `" + table + "` SET `Code` = 'NOPE'",
+		"DELETE FROM `" + table + "`",
+		"CREATE TABLE `" + table + "_ro` (`Id` INT)",
+		"DROP TABLE `" + table + "`",
+		"ALTER TABLE `" + table + "` ADD COLUMN `Extra` INT",
+	} {
+		qRO := c.Data(ctx, projectdb.DataRequest{
+			Action:     projectdb.ActionQuery,
+			Connection: conn,
+			SQL:        blocked,
+			ReadOnly:   true,
+		})
+		msg := strings.ToLower(qRO.Message)
+		if qRO.OK || (!strings.Contains(msg, "read only") && !strings.Contains(msg, "read-only")) {
+			t.Fatalf("expected read-only error for %q, got: %+v", blocked, qRO)
+		}
+	}
+
+	inj := "' OR '1'='1"
+	qInj := c.Data(ctx, projectdb.DataRequest{
 		Action:     projectdb.ActionQuery,
 		Connection: conn,
-		SQL:        "INSERT INTO `" + table + "` (`Code`, `IsActive`) VALUES ('NOPE', 1)",
+		SQL:        "SELECT `Code` FROM `" + table + "` WHERE `Code` = ?",
+		Params:     []*string{&inj},
 		ReadOnly:   true,
 	})
-	msg := strings.ToLower(qRO.Message)
-	if qRO.OK || (!strings.Contains(msg, "read only") && !strings.Contains(msg, "read-only")) {
-		t.Fatalf("expected read-only error, got: %+v", qRO)
+	if !qInj.OK || len(qInj.Rows) != 0 {
+		t.Fatalf("expected 0 rows for parameterized SQL injection payload, got: %+v", qInj)
 	}
 }
 

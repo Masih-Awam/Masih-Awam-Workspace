@@ -248,4 +248,45 @@ func TestPublishConcurrentEditMarksStaleAndPreservesLastValid(t *testing.T) {
 	if ptr2.GenerationID != v1Art.GenerationID {
 		t.Fatalf("failed build overwrote current.json: got %q, want %q", ptr2.GenerationID, v1Art.GenerationID)
 	}
+
+	// Missing expected route in Browser.Routes must block publish.
+	svcMissingRoute := NewService(Dependencies{
+		Projects:    store,
+		ProjectsDir: projectsDir,
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			res := passingRes(files)
+			res.Browser = &toolchain.BrowserCheck{OK: true, Viewports: []string{"desktop"}, Routes: []string{"/other"}}
+			return res, nil
+		}},
+	})
+	missingRouteArt, err := svcMissingRoute.Publish(context.Background(), Request{ProjectID: "p-conc", AccountID: "u1", Trigger: "studio"})
+	if err != nil || missingRouteArt.Verified || missingRouteArt.PublishReady {
+		t.Fatalf("expected missing expected route to block publish, got err=%v art=%+v", err, missingRouteArt)
+	}
+
+	// Bound RuntimeEnvSnapshot must reflect verified snapshot even after live project env changes.
+	envStore := &memProjectStore{projects: map[string]domain.Project{
+		"p-env": {ID: "p-env", Name: "EnvApp", Kind: "backend", StackID: "nodejs", Data: `{"id":"p-env","name":"EnvApp","kind":"backend","stackId":"nodejs","frameworkId":"express","elements":[{"id":"ev-1","kind":"siteProperty","name":"API_MODE","value":"v1-verified","visibility":"private"}]}`},
+	}}
+	svcEnv := NewService(Dependencies{
+		Projects:    envStore,
+		ProjectsDir: projectsDir,
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			return toolchain.VerifyResult{
+				OK:    true,
+				Files: files,
+				Steps: []toolchain.VerifyStep{{ID: "lint", Name: "Lint", OK: true}, {ID: "build", Name: "Build", OK: true}, {ID: "tests", Name: "Tests", OK: true}, {ID: "audit", Name: "Audit", OK: true}},
+				Audit: &toolchain.DependencyAuditReport{OK: true},
+			}, nil
+		}},
+	})
+	envArt, err := svcEnv.Publish(context.Background(), Request{ProjectID: "p-env", AccountID: "u1", Trigger: "studio"})
+	if err != nil || !envArt.Verified {
+		t.Fatalf("envArt publish failed: err=%v art=%+v", err, envArt)
+	}
+	envStore.set(domain.Project{ID: "p-env", Name: "EnvApp", Kind: "backend", StackID: "nodejs", Data: `{"id":"p-env","name":"EnvApp","kind":"backend","stackId":"nodejs","frameworkId":"express","elements":[{"id":"ev-1","kind":"siteProperty","name":"API_MODE","value":"v2-unverified","visibility":"private"}]}`})
+	allEnv, _, okEnv := svcEnv.Store().LoadRuntimeEnv("p-env")
+	if !okEnv || allEnv["API_MODE"] != "v1-verified" {
+		t.Fatalf("expected bound runtime env API_MODE=v1-verified, got ok=%v env=%+v", okEnv, allEnv)
+	}
 }

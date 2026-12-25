@@ -510,6 +510,25 @@ export interface ActionExecutionContext {
     startRun(workflowName: string, input?: Record<string, unknown>): Promise<unknown>;
   };
 }
+
+export interface FlowProbe {
+  node(actionId: string, nodeId: string): void;
+  edge(actionId: string, fromNodeId: string, port: string): void;
+}
+
+let activeFlowProbe: FlowProbe | null = null;
+
+export function setFlowProbe(probe: FlowProbe | null): void {
+  activeFlowProbe = probe;
+}
+
+export function probeFlowNode(actionId: string, nodeId: string): void {
+  activeFlowProbe?.node(actionId, nodeId);
+}
+
+export function probeFlowEdge(actionId: string, fromNodeId: string, port: string): void {
+  activeFlowProbe?.edge(actionId, fromNodeId, port);
+}
 `
 }
 

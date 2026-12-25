@@ -101,7 +101,19 @@ func TestFileProjectStoreCrashRecoveryAndLegacyMigration(t *testing.T) {
 	default:
 	}
 
-	// Corrupt v2 revision falls back to coherent v1 rather than torn top-level files
+	// Uncommitted .revisions/v3 (missing committed.json) must be ignored during recovery
+	uncommittedV3 := filepath.Join(projDir, revisionsDirName, "v3")
+	if err := os.MkdirAll(uncommittedV3, 0o750); err != nil {
+		t.Fatalf("mkdir uncommitted v3: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(uncommittedV3, modelFileName), []byte("id: p-crash\nname: UncommittedV3\nkind: frontend\nstackId: react\nversion: 3\n"), 0o600); err != nil {
+		t.Fatalf("write uncommitted v3 model: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(uncommittedV3, layoutFileName), []byte(`{"version":3}`), 0o600); err != nil {
+		t.Fatalf("write uncommitted v3 layout: %v", err)
+	}
+
+	// Corrupt v2 revision falls back to coherent committed v1 (ignoring uncommitted v3 and torn top-level files)
 	if err := os.WriteFile(filepath.Join(projDir, revisionsDirName, "v2", modelFileName), []byte(":::\n\t["), 0o600); err != nil {
 		t.Fatalf("corrupt v2 model: %v", err)
 	}

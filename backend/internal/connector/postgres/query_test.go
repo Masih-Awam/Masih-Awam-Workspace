@@ -29,18 +29,27 @@ func TestLivePostgresQuery(t *testing.T) {
 		t.Fatalf("unexpected rows: %+v", res.Rows)
 	}
 
-	// 2. ReadOnly blocks DDL / writes at the database transaction level.
-	roWrite := tester.Data(ctx, projectdb.DataRequest{
-		Action:     projectdb.ActionQuery,
-		Connection: conn,
-		SQL:        "CREATE TABLE public._ro_blocked_test (id int)",
-		ReadOnly:   true,
-	})
-	if roWrite.OK {
-		t.Fatalf("expected CREATE TABLE to fail in read-only mode, got: %+v", roWrite)
-	}
-	if !strings.Contains(strings.ToLower(roWrite.Message), "read-only") {
-		t.Fatalf("expected read-only error message, got: %q", roWrite.Message)
+	// 2. ReadOnly blocks DDL / DML writes at the database transaction level.
+	for _, blocked := range []string{
+		"CREATE TABLE public._ro_blocked_test (id int)",
+		"DROP TABLE IF EXISTS public._ro_blocked_test",
+		"ALTER TABLE public._ro_blocked_test ADD COLUMN x int",
+		"INSERT INTO public._ro_blocked_test (id) VALUES (1)",
+		"UPDATE public._ro_blocked_test SET id = 2",
+		"DELETE FROM public._ro_blocked_test",
+	} {
+		roWrite := tester.Data(ctx, projectdb.DataRequest{
+			Action:     projectdb.ActionQuery,
+			Connection: conn,
+			SQL:        blocked,
+			ReadOnly:   true,
+		})
+		if roWrite.OK {
+			t.Fatalf("expected %q to fail in read-only mode, got: %+v", blocked, roWrite)
+		}
+		if !strings.Contains(strings.ToLower(roWrite.Message), "read-only") {
+			t.Fatalf("expected read-only error message for %q, got: %q", blocked, roWrite.Message)
+		}
 	}
 
 	// 3. Row truncation cap.

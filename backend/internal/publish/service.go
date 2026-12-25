@@ -68,7 +68,9 @@ func (s *Service) Publish(ctx context.Context, req Request) (Artifact, error) {
 	}
 
 	if (req.Bind.ExpectedDigest != "" && req.Bind.ExpectedDigest != prep.Snapshot.ModelDigest && req.Bind.ExpectedDigest != prep.Snapshot.SnapshotDigest) ||
-		(req.Bind.ExpectedRevision != "" && req.Bind.ExpectedRevision != prep.Snapshot.SnapshotDigest && req.Bind.ExpectedRevision != strconv.FormatInt(prep.Snapshot.ProjectVersion, 10)) {
+		(req.Bind.ExpectedRevision != "" && req.Bind.ExpectedRevision != prep.Snapshot.SnapshotDigest && req.Bind.ExpectedRevision != strconv.FormatInt(prep.Snapshot.ProjectVersion, 10)) ||
+		(req.Bind.BaseRevision != "" && req.Bind.BaseRevision != prep.Snapshot.SnapshotDigest && req.Bind.BaseRevision != prep.Project.ID && req.Bind.BaseRevision != strconv.FormatInt(prep.Snapshot.ProjectVersion, 10)) ||
+		(req.Bind.CandidateDigest != "" && req.Bind.CandidateDigest != prep.Snapshot.ModelDigest && req.Bind.CandidateDigest != prep.Snapshot.SnapshotDigest) {
 		return Artifact{
 			OK:                 false,
 			Generated:          false,
@@ -157,7 +159,7 @@ func (s *Service) Publish(ctx context.Context, req Request) (Artifact, error) {
 	}
 
 	covEv, covPct, covWarn, covStep, covCheck := EvaluateCoverage(prep.IR, verifyRes)
-	gates := EvaluateGates(prep, verifyRes, covCheck, toolchainState, toolchainMsg)
+	gates := EvaluateGates(prep, verifyRes, covCheck, routes, toolchainState, toolchainMsg)
 
 	allSteps := append([]toolchain.VerifyStep{genStep}, verifyRes.Steps...)
 	allSteps = append(allSteps, covStep)
@@ -269,7 +271,7 @@ func (s *Service) Publish(ctx context.Context, req Request) (Artifact, error) {
 		VerificationReceipt: &receipt,
 	}
 
-	art, persistErr := s.store.PersistAndPromote(ctx, prep.Project.ID, prep.Snapshot, art, finalFiles, zipBytes, s.RevalidateFunc(prep.Project.ID))
+	art, persistErr := s.store.PersistAndPromote(ctx, prep.Project.ID, prep.Snapshot, art, finalFiles, zipBytes, prep.RuntimeEnv, s.RevalidateFunc(prep.Project.ID))
 	if persistErr != nil {
 		return art, persistErr
 	}

@@ -353,4 +353,45 @@ func TestBwrapCanaryEnforcesFilesystemIsolation(t *testing.T) {
 	if _, statErr := os.Stat(outsideFile); !os.IsNotExist(statErr) {
 		t.Fatalf("canary file %s should not exist outside sandbox", outsideFile)
 	}
+
+	// 2. Credential/env isolation canary: host secrets must not leak into bwrap workload
+	t.Setenv("SANDBOX_TOKEN", "canary-secret-tok")
+	t.Setenv("RUNNER_TOKEN", "canary-runner-tok")
+	envCmd := exec.CommandContext(t.Context(), "sh", "-c", `env`)
+	envCmd.Env = buildWorkloadEnv([]string{"PATH=/usr/bin:/bin", "HOME=" + workDir}, nil, 256)
+	envCleanup, err := prepareIsolatedWorkloadWithOptions("canary-env", workDir, envCmd, SandboxOptions{
+		Driver:     DriverBwrap,
+		IsolateNet: true,
+		Limits:     DefaultBuildLimits(),
+	})
+	if err != nil {
+		t.Fatalf("prepareIsolatedWorkloadWithOptions(bwrap env): %v", err)
+	}
+	defer envCleanup()
+	envOut, err := envCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("bwrap env canary failed: %v\n%s", err, string(envOut))
+	}
+	if strings.Contains(string(envOut), "canary-secret-tok") || strings.Contains(string(envOut), "canary-runner-tok") {
+		t.Fatalf("host secret leaked into bwrap workload env:\n%s", string(envOut))
+	}
+
+	// 3. Network isolation canary: IsolateNet=true blocks connecting to host loopback server
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	netCmd := exec.CommandContext(t.Context(), "sh", "-c", fmt.Sprintf("exec 3<>/dev/tcp/%s 2>/dev/null || exit 1", strings.TrimPrefix(srv.URL, "http://")))
+	netCleanup, err := prepareIsolatedWorkloadWithOptions("canary-net", workDir, netCmd, SandboxOptions{
+		Driver:     DriverBwrap,
+		IsolateNet: true,
+		Limits:     DefaultBuildLimits(),
+	})
+	if err != nil {
+		t.Fatalf("prepareIsolatedWorkloadWithOptions(bwrap net): %v", err)
+	}
+	defer netCleanup()
+	if err := netCmd.Run(); err == nil {
+		t.Fatalf("expected bwrap --unshare-net to block connection to host %s", srv.URL)
+	}
 }

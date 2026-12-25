@@ -15,6 +15,16 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
 
+const committedFileName = "committed.json"
+
+type committedManifest struct {
+	ProjectID    string `json:"projectId"`
+	Version      int64  `json:"version"`
+	ModelDigest  string `json:"modelDigest"`
+	LayoutDigest string `json:"layoutDigest"`
+	CommittedAt  string `json:"committedAt"`
+}
+
 func sha256HexBytes(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -55,6 +65,25 @@ func commitRevision(projDir, projectID string, version int64, modelYAML, layoutJ
 		_ = os.RemoveAll(tmpRevDir)
 		return err
 	}
+	modelDigest := sha256HexBytes(modelYAML)
+	layoutDigest := sha256HexBytes(layoutJSON)
+	committed := committedManifest{
+		ProjectID:    projectID,
+		Version:      version,
+		ModelDigest:  modelDigest,
+		LayoutDigest: layoutDigest,
+		CommittedAt:  time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+	}
+	committedBytes, err := json.Marshal(committed)
+	if err != nil {
+		_ = os.RemoveAll(tmpRevDir)
+		return err
+	}
+	committedBytes = append(committedBytes, '\n')
+	if err := writeAtomic(filepath.Join(tmpRevDir, committedFileName), committedBytes); err != nil {
+		_ = os.RemoveAll(tmpRevDir)
+		return err
+	}
 	_ = os.RemoveAll(finalRevDir)
 	if err := os.Rename(tmpRevDir, finalRevDir); err != nil {
 		_ = os.RemoveAll(tmpRevDir)
@@ -77,9 +106,9 @@ func commitRevision(projDir, projectID string, version int64, modelYAML, layoutJ
 		ProjectID:    projectID,
 		Version:      version,
 		RevisionDir:  revName,
-		ModelDigest:  sha256HexBytes(modelYAML),
-		LayoutDigest: sha256HexBytes(layoutJSON),
-		Timestamp:    time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+		ModelDigest:  modelDigest,
+		LayoutDigest: layoutDigest,
+		Timestamp:    committed.CommittedAt,
 	}
 	data, err := json.Marshal(marker)
 	if err != nil {
@@ -198,9 +227,20 @@ func recoverLatestCoherentRevision(projDir string) (*domain.Project, error) {
 	sort.Slice(revs, func(i, j int) bool { return revs[i].ver > revs[j].ver })
 	for _, rev := range revs {
 		revDir := filepath.Join(revsDir, rev.name)
+		rawCommitted, cErr := os.ReadFile(filepath.Join(revDir, committedFileName))
+		if cErr != nil {
+			continue
+		}
+		var cm committedManifest
+		if json.Unmarshal(rawCommitted, &cm) != nil || cm.Version != rev.ver {
+			continue
+		}
 		modelBytes, mErr := os.ReadFile(filepath.Join(revDir, modelFileName))
 		layoutBytes, lErr := os.ReadFile(filepath.Join(revDir, layoutFileName))
 		if mErr != nil || lErr != nil {
+			continue
+		}
+		if cm.ModelDigest != sha256HexBytes(modelBytes) || cm.LayoutDigest != sha256HexBytes(layoutBytes) {
 			continue
 		}
 		if p, pErr := mergeProjectDocument(modelBytes, layoutBytes); pErr == nil {

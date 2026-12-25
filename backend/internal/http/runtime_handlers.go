@@ -103,7 +103,10 @@ func (s *server) startRuntime(c *fiber.Ctx) error {
 		return writeProblemWithExtensions(c, fiber.StatusConflict, "artifact_stale", msg, map[string]any{"message": msg, "verificationStatus": "stale"})
 	}
 
-	allEnv, publicEnv := extractRuntimeEnvs(proj.Data)
+	allEnv, publicEnv, hasBoundEnv := store.LoadRuntimeEnv(projectID)
+	if !hasBoundEnv {
+		allEnv, publicEnv = extractRuntimeEnvs(proj.Data)
+	}
 	runtimeReq := toolchain.RuntimeStartRequest{
 		Stack:     proj.StackID,
 		Files:     art.Files,
