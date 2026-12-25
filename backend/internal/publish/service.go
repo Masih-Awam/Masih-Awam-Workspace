@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -39,6 +40,39 @@ func (s *Service) Store() *Store {
 func (s *Service) RevalidateFunc(projectID string) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		prep, _, _, err := CaptureSnapshot(ctx, s.deps, projectID)
+		if err != nil {
+			return "", err
+		}
+		return prep.Snapshot.SnapshotDigest, nil
+	}
+}
+
+type lockedProjectStore struct {
+	base   ProjectStore
+	locked map[string]*domain.Project
+}
+
+func (l lockedProjectStore) ProjectByID(ctx context.Context, id string) (*domain.Project, error) {
+	if p, ok := l.locked[id]; ok {
+		if p == nil {
+			return nil, domain.ErrNotFound
+		}
+		return p, nil
+	}
+	if l.base == nil {
+		return nil, domain.ErrNotFound
+	}
+	return l.base.ProjectByID(ctx, id)
+}
+
+// RevalidateLockedFunc captures the full snapshot digest using pre-locked project snapshots
+// so PersistAndPromote can verify primary model, imported DBs, design systems, migrations,
+// and external assets inside WithProjectsCommitLock without re-acquiring store locks.
+func (s *Service) RevalidateLockedFunc(projectID string) func(context.Context, map[string]*domain.Project) (string, error) {
+	return func(ctx context.Context, locked map[string]*domain.Project) (string, error) {
+		lockedDeps := s.deps
+		lockedDeps.Projects = lockedProjectStore{base: s.deps.Projects, locked: locked}
+		prep, _, _, err := CaptureSnapshot(ctx, lockedDeps, projectID)
 		if err != nil {
 			return "", err
 		}
@@ -271,7 +305,7 @@ func (s *Service) Publish(ctx context.Context, req Request) (Artifact, error) {
 		VerificationReceipt: &receipt,
 	}
 
-	art, persistErr := s.store.PersistAndPromote(ctx, prep.Project.ID, prep.Snapshot, art, finalFiles, zipBytes, prep.RuntimeEnv, s.RevalidateFunc(prep.Project.ID))
+	art, persistErr := s.store.PersistAndPromote(ctx, prep.Project.ID, prep.Snapshot, art, finalFiles, zipBytes, prep.RuntimeEnv, s.RevalidateLockedFunc(prep.Project.ID))
 	if persistErr != nil {
 		return art, persistErr
 	}

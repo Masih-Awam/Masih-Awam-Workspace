@@ -92,7 +92,7 @@ func (s *Store) PersistAndPromote(
 	files []toolchain.File,
 	zipBytes []byte,
 	runtimeEnv RuntimeEnvSnapshot,
-	revalidate func(context.Context) (string, error),
+	revalidateLocked func(context.Context, map[string]*domain.Project) (string, error),
 ) (Artifact, error) {
 	base := s.BaseDir(projectID)
 	if base == "" {
@@ -183,21 +183,13 @@ func (s *Store) PersistAndPromote(
 	}
 
 	// Authoritative compare-and-promote right before advancing current.json.
-	// When the project store implements ProjectLockCoordinator, hold the project's exclusive
-	// mutation lock across both the model digest check and the atomic current.json write.
+	// When the project store implements ProjectLockCoordinator, hold exclusive mutation locks
+	// across the primary project and all imported/design dependencies while re-validating
+	// the full snapshot (models, migrations, external assets) and writing current.json.
 	if promoteRevalidateHook != nil {
 		promoteRevalidateHook()
 	}
 	stale := false
-	if revalidate != nil && snap.SnapshotDigest != "" {
-		curDigest, rErr := revalidate(ctx)
-		if rErr != nil {
-			return art, rErr
-		}
-		if curDigest == "" || curDigest != snap.SnapshotDigest {
-			stale = true
-		}
-	}
 
 	ptr := CurrentPointer{
 		GenerationID:   genID,
@@ -211,37 +203,53 @@ func (s *Store) PersistAndPromote(
 		return art, err
 	}
 
-	if !stale {
-		if coord, ok := s.projects.(ProjectLockCoordinator); ok {
-			if lockErr := coord.WithProjectCommitLock(ctx, projectID, func(current *domain.Project) error {
-				if current == nil || (snap.ModelDigest != "" && sha256Hex([]byte(current.Data)) != snap.ModelDigest) {
+	if coord, ok := s.projects.(ProjectLockCoordinator); ok {
+		lockIDs := collectSnapshotLockIDs(projectID, snap)
+		if lockErr := coord.WithProjectsCommitLock(ctx, lockIDs, func(locked map[string]*domain.Project) error {
+			if revalidateLocked != nil && snap.SnapshotDigest != "" {
+				curDigest, rErr := revalidateLocked(ctx, locked)
+				if rErr != nil {
+					return rErr
+				}
+				if curDigest == "" || curDigest != snap.SnapshotDigest {
 					stale = true
 					return nil
 				}
-				if promoteAfterCheckHook != nil {
-					promoteAfterCheckHook()
-				}
-				return writeFileAtomic(filepath.Join(base, "current.json"), rawPtr, 0o600)
-			}); lockErr != nil {
-				return art, lockErr
+			} else if cur := locked[projectID]; cur == nil || (snap.ModelDigest != "" && sha256Hex([]byte(cur.Data)) != snap.ModelDigest) {
+				stale = true
+				return nil
 			}
-		} else {
-			if s.projects != nil && snap.ModelDigest != "" {
-				curProj, pErr := s.projects.ProjectByID(ctx, projectID)
-				if pErr != nil {
-					return art, pErr
-				}
-				if curProj == nil || sha256Hex([]byte(curProj.Data)) != snap.ModelDigest {
-					stale = true
-				}
+			if promoteAfterCheckHook != nil {
+				promoteAfterCheckHook()
 			}
-			if !stale {
-				if promoteAfterCheckHook != nil {
-					promoteAfterCheckHook()
-				}
-				if err := writeFileAtomic(filepath.Join(base, "current.json"), rawPtr, 0o600); err != nil {
-					return art, err
-				}
+			return writeFileAtomic(filepath.Join(base, "current.json"), rawPtr, 0o600)
+		}); lockErr != nil {
+			return art, lockErr
+		}
+	} else {
+		if revalidateLocked != nil && snap.SnapshotDigest != "" {
+			curDigest, rErr := revalidateLocked(ctx, nil)
+			if rErr != nil {
+				return art, rErr
+			}
+			if curDigest == "" || curDigest != snap.SnapshotDigest {
+				stale = true
+			}
+		} else if s.projects != nil && snap.ModelDigest != "" {
+			curProj, pErr := s.projects.ProjectByID(ctx, projectID)
+			if pErr != nil {
+				return art, pErr
+			}
+			if curProj == nil || sha256Hex([]byte(curProj.Data)) != snap.ModelDigest {
+				stale = true
+			}
+		}
+		if !stale {
+			if promoteAfterCheckHook != nil {
+				promoteAfterCheckHook()
+			}
+			if err := writeFileAtomic(filepath.Join(base, "current.json"), rawPtr, 0o600); err != nil {
+				return art, err
 			}
 		}
 	}
@@ -472,6 +480,25 @@ func syncDir(dir string) error {
 	}
 	defer func() { _ = d.Close() }()
 	return d.Sync()
+}
+
+func collectSnapshotLockIDs(projectID string, snap Snapshot) []string {
+	seen := map[string]bool{projectID: true}
+	ids := []string{projectID}
+	for k := range snap.DependencyDigests {
+		var depID string
+		switch {
+		case strings.HasPrefix(k, "import:"):
+			depID = strings.TrimPrefix(k, "import:")
+		case strings.HasPrefix(k, "design:"):
+			depID = strings.TrimPrefix(k, "design:")
+		}
+		if depID != "" && !seen[depID] {
+			seen[depID] = true
+			ids = append(ids, depID)
+		}
+	}
+	return ids
 }
 
 func cleanupStaleTemps(dir string) {

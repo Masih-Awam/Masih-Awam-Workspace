@@ -469,3 +469,172 @@ func TestPublishCoordinatesWithFileProjectStoreMutationLock(t *testing.T) {
 		t.Fatalf("expected v1 artifact to be marked stale after concurrent v2 save, got err=%v art=%+v", err, latest)
 	}
 }
+
+type memMigrationStore struct {
+	mu       sync.Mutex
+	journals map[string][]domain.MigrationJournal
+}
+
+func (m *memMigrationStore) ListMigrations(_ context.Context, projectID string) ([]domain.MigrationJournal, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]domain.MigrationJournal, len(m.journals[projectID]))
+	copy(out, m.journals[projectID])
+	return out, nil
+}
+
+func (m *memMigrationStore) set(projectID string, list []domain.MigrationJournal) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.journals[projectID] = list
+}
+
+func TestPublishCoordinatesMutableDependencySnapshot(t *testing.T) {
+	projectsDir := t.TempDir()
+	assetsRoot := t.TempDir()
+	fps, err := store.NewFileProjectStore(projectsDir)
+	if err != nil {
+		t.Fatalf("NewFileProjectStore: %v", err)
+	}
+	ctx := context.Background()
+
+	dbDataV1 := `{"id":"db-dep","name":"InventoryDB","kind":"database","stackId":"sqlite","frameworkId":"sqlite","version":1,"elements":[{"id":"ent-db","kind":"entity","name":"Ledger","attributes":[{"id":"a-db-id","name":"id","dataType":"uuid","primaryKey":true}]}]}`
+	dsDataV1 := `{"id":"ds-dep","name":"BrandTokens","kind":"design","stackId":"react","frameworkId":"react","version":1,"elements":[]}`
+	assetDir := filepath.Join(assetsRoot, "p-deps")
+	if err := os.MkdirAll(assetDir, 0o755); err != nil {
+		t.Fatalf("mkdir assetDir: %v", err)
+	}
+	assetPath := filepath.Join(assetDir, "logo.png")
+	if err := os.WriteFile(assetPath, []byte("asset-v1"), 0o644); err != nil {
+		t.Fatalf("write asset: %v", err)
+	}
+	primaryData := `{
+		"id":"p-deps","name":"FullApp","kind":"frontend","stackId":"react","frameworkId":"react","version":1,
+		"imports":[{"projectId":"db-dep","entityId":"ent-db"}],
+		"designSystemId":"ds-dep",
+		"elements":[
+			{"id":"ent-item","kind":"entity","name":"Item","attributes":[{"id":"a-id","name":"id","dataType":"uuid","primaryKey":true}]},
+			{"id":"asset-logo","kind":"asset","name":"Logo","storageKey":"logo.png","mimeType":"image/png"},
+			{"id":"act-init","kind":"clientAction","name":"Init","nodes":[{"id":"n-1","type":"start","name":"Start","x":0,"y":100},{"id":"n-msg","type":"feedbackMessage","name":"Msg","x":260,"y":100,"props":{"message":"\"Ready\"","severity":"info"}},{"id":"n-2","type":"end","name":"End","x":520,"y":100}],"edges":[{"id":"e-1","from":"n-1","port":"out","to":"n-msg"},{"id":"e-2","from":"n-msg","port":"out","to":"n-2"}]},
+			{"id":"scr-home","kind":"screen","name":"Home","route":"/","widgets":[{"id":"w-1","type":"text","name":"Title","props":{"text":"\"Hello\""}}]},
+			{"id":"su-home","kind":"testSuite","name":"Home","layer":"interface","targetId":"scr-home","cases":[{"id":"c-1","name":"renders","steps":[{"action":"expectText","target":"Hello"}]}]},
+			{"id":"su-act","kind":"testSuite","name":"Init","layer":"logic","targetId":"act-init","cases":[{"id":"c-2","name":"runs","assertions":[{"kind":"feedbackContains","target":"message","expected":"Ready"}]}]}
+		]
+	}`
+
+	for _, p := range []*domain.Project{
+		{ID: "db-dep", Name: "InventoryDB", Kind: "database", StackID: "sqlite", Data: dbDataV1},
+		{ID: "ds-dep", Name: "BrandTokens", Kind: "design", StackID: "react", Data: dsDataV1},
+		{ID: "p-deps", Name: "FullApp", Kind: "frontend", StackID: "react", Data: primaryData},
+	} {
+		if err := fps.CreateProject(ctx, p); err != nil {
+			t.Fatalf("CreateProject(%s): %v", p.ID, err)
+		}
+	}
+
+	migStore := &memMigrationStore{journals: map[string][]domain.MigrationJournal{
+		"db-dep": {{ID: "m1", ProjectID: "db-dep", Version: 1, Status: "applied", Summary: "init", Engine: "sqlite", StatementsJSON: `[{"upSql":"CREATE TABLE ledger(id TEXT PRIMARY KEY);"}]`}},
+	}}
+
+	svc := NewService(Dependencies{
+		Projects:    fps,
+		Migrations:  migStore,
+		ProjectsDir: projectsDir,
+		AssetsDir:   func(projectID string) string { return filepath.Join(assetsRoot, projectID) },
+		Sandbox: &stubSandbox{fn: func(_ context.Context, _ string, files []toolchain.File, _ []string) (toolchain.VerifyResult, error) {
+			return toolchain.VerifyResult{
+				OK:    true,
+				Files: files,
+				Steps: []toolchain.VerifyStep{
+					{Name: "Biome Lint", OK: true},
+					{Name: "Vite Build", OK: true},
+					{Name: "Vitest", OK: true},
+					{Name: "Playwright Browser", OK: true},
+				},
+				Cases:    []toolchain.TestCaseOutcome{{SuiteID: "su-home", CaseID: "c-1", Status: "passed"}, {SuiteID: "su-act", CaseID: "c-2", Status: "passed"}},
+				Coverage: &toolchain.FlowCoverageRun{Nodes: map[string][]string{"act-init": {"n-1", "n-msg", "n-2"}}, Assertions: 2, CaseAssertions: map[string]int{"c-1": 1, "c-2": 1}},
+				Browser:  &toolchain.BrowserCheck{OK: true, Viewports: []string{"1440x900", "390x844"}, Routes: []string{"/"}},
+				Audit:    &toolchain.DependencyAuditReport{OK: true},
+			}, nil
+		}},
+	})
+
+	// 1. Baseline publish succeeds and promotes v1.
+	v1Art, err := svc.Publish(ctx, Request{ProjectID: "p-deps", AccountID: "u1", Trigger: "studio"})
+	if err != nil || !v1Art.Verified || !v1Art.PublishReady {
+		t.Fatalf("v1 publish failed: err=%v art=%+v", err, v1Art)
+	}
+
+	// 2. Imported DB dependency changes before promotion lock (primary project untouched) -> must mark stale and preserve v1.
+	t.Cleanup(func() { promoteRevalidateHook = nil })
+	dbVer := int64(1)
+	promoteRevalidateHook = func() {
+		dbDataV2 := `{"id":"db-dep","name":"InventoryDB","kind":"database","stackId":"sqlite","frameworkId":"sqlite","version":1,"elements":[{"id":"ent-db","kind":"entity","name":"LedgerV2","attributes":[{"id":"a-db-id","name":"id","dataType":"uuid","primaryKey":true}]}]}`
+		if _, nv, sErr := fps.SaveProjectWithRevision(ctx, domain.Project{ID: "db-dep", Name: "InventoryDB", Kind: "database", StackID: "sqlite", Data: dbDataV2}, &dbVer); sErr != nil {
+			t.Fatalf("save db-dep v2: %v", sErr)
+		} else {
+			dbVer = nv
+		}
+	}
+	staleDBArt, err := svc.Publish(ctx, Request{ProjectID: "p-deps", AccountID: "u1", Trigger: "studio"})
+	promoteRevalidateHook = nil
+	if err != nil || !staleDBArt.Stale || staleDBArt.PublishReady || (staleDBArt.VerificationReceipt != nil && staleDBArt.VerificationReceipt.Applied) {
+		t.Fatalf("expected stale artifact when imported DB changed, got err=%v art=%+v", err, staleDBArt)
+	}
+
+	// 3. Migration journal + external asset change before promotion lock -> must also mark stale.
+	promoteRevalidateHook = func() {
+		if wErr := os.WriteFile(assetPath, []byte("asset-v2"), 0o644); wErr != nil {
+			t.Fatalf("write asset-v2: %v", wErr)
+		}
+		migStore.set("db-dep", []domain.MigrationJournal{
+			{ID: "m1", ProjectID: "db-dep", Version: 1, Status: "applied", Summary: "init", Engine: "sqlite", StatementsJSON: `[{"upSql":"CREATE TABLE ledger(id TEXT PRIMARY KEY);"}]`},
+			{ID: "m2", ProjectID: "db-dep", Version: 2, Status: "applied", Summary: "add col", Engine: "sqlite", StatementsJSON: `[{"upSql":"ALTER TABLE ledger ADD COLUMN note TEXT;"}]`},
+		})
+	}
+	staleAssetArt, err := svc.Publish(ctx, Request{ProjectID: "p-deps", AccountID: "u1", Trigger: "studio"})
+	promoteRevalidateHook = nil
+	if err != nil || !staleAssetArt.Stale || staleAssetArt.PublishReady {
+		t.Fatalf("expected stale artifact when asset/migration changed, got err=%v art=%+v", err, staleAssetArt)
+	}
+
+	// Verify current.json still points to v1.
+	rawPtr, err := os.ReadFile(filepath.Join(projectsDir, "p-deps", "published", "current.json"))
+	if err != nil {
+		t.Fatalf("read current.json: %v", err)
+	}
+	var ptr CurrentPointer
+	_ = json.Unmarshal(rawPtr, &ptr)
+	if ptr.GenerationID != v1Art.GenerationID {
+		t.Fatalf("expected current.json to stay at v1 %q, got %q", v1Art.GenerationID, ptr.GenerationID)
+	}
+
+	// 4. Concurrent dependency mutation AFTER full snapshot revalidation and BEFORE current.json write
+	// must block on WithProjectsCommitLock (no deadlock, no interleaving), and afterwards LoadLatest sees stale.
+	t.Cleanup(func() { promoteAfterCheckHook = nil })
+	depSaveDone := make(chan error, 1)
+	depSaveStarted := make(chan struct{})
+	promoteAfterCheckHook = func() {
+		close(depSaveStarted)
+		go func() {
+			dbDataV3 := `{"id":"db-dep","name":"InventoryDB","kind":"database","stackId":"sqlite","frameworkId":"sqlite","version":2,"elements":[{"id":"ent-db","kind":"entity","name":"LedgerV3","attributes":[{"id":"a-db-id","name":"id","dataType":"uuid","primaryKey":true}]}]}`
+			_, _, sErr := fps.SaveProjectWithRevision(ctx, domain.Project{ID: "db-dep", Name: "InventoryDB", Kind: "database", StackID: "sqlite", Data: dbDataV3}, &dbVer)
+			depSaveDone <- sErr
+		}()
+	}
+
+	v4Art, err := svc.Publish(ctx, Request{ProjectID: "p-deps", AccountID: "u1", Trigger: "studio"})
+	promoteAfterCheckHook = nil
+	if err != nil || !v4Art.Verified || !v4Art.PublishReady {
+		t.Fatalf("expected v4 publish to promote atomically under multi-project lock, got err=%v art=%+v", err, v4Art)
+	}
+	<-depSaveStarted
+	if sErr := <-depSaveDone; sErr != nil {
+		t.Fatalf("concurrent db-dep save after lock release failed: %v", sErr)
+	}
+
+	latest, _, err := svc.Store().LoadLatest(ctx, "p-deps", svc.RevalidateFunc("p-deps"))
+	if err != nil || !latest.Stale || latest.PublishReady {
+		t.Fatalf("expected v4 artifact to be marked stale after concurrent db-dep save, got err=%v art=%+v", err, latest)
+	}
+}

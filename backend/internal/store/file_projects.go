@@ -256,33 +256,67 @@ func (s *FileProjectStore) SaveProjectWithRevision(ctx context.Context, p domain
 	})
 }
 
-// WithProjectCommitLock executes fn while holding the exclusive per-project mutation lock
-// (in-process RWMutex + cross-process advisory flock) so external committers such as publish
-// promotion cannot interleave with SaveProjectWithRevision or MutateProject.
-func (s *FileProjectStore) WithProjectCommitLock(ctx context.Context, id string, fn func(current *domain.Project) error) error {
+// WithProjectsCommitLock executes fn while holding exclusive per-project mutation locks
+// (in-process RWMutex + cross-process advisory flock) in sorted ID order across all given
+// project IDs, preventing deadlocks and ensuring full snapshot validation + promotion cannot
+// interleave with SaveProjectWithRevision or MutateProject on primary or dependency projects.
+func (s *FileProjectStore) WithProjectsCommitLock(ctx context.Context, ids []string, fn func(locked map[string]*domain.Project) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !domain.ValidProjectID(id) {
-		return domain.ErrInvalidProject
+	seen := make(map[string]bool, len(ids))
+	unique := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			continue
+		}
+		if !domain.ValidProjectID(id) {
+			return domain.ErrInvalidProject
+		}
+		seen[id] = true
+		unique = append(unique, id)
 	}
+	sort.Strings(unique)
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	unlock := s.lockProjectWrite(id)
-	defer unlock()
-
-	projDir := filepath.Join(s.dir, id)
-	return withFileLock(projDir, false, func() error {
-		p, err := s.readProjectUnlocked(id)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return domain.ErrNotFound
-			}
-			return err
+	unlocks := make([]func(), 0, len(unique))
+	for _, id := range unique {
+		unlocks = append(unlocks, s.lockProjectWrite(id))
+	}
+	defer func() {
+		for i := len(unlocks) - 1; i >= 0; i-- {
+			unlocks[i]()
 		}
-		return fn(p)
-	})
+	}()
+
+	locked := make(map[string]*domain.Project, len(unique))
+	var acquireFileLocks func(idx int) error
+	acquireFileLocks = func(idx int) error {
+		if idx >= len(unique) {
+			return fn(locked)
+		}
+		id := unique[idx]
+		projDir := filepath.Join(s.dir, id)
+		if _, statErr := os.Stat(projDir); errors.Is(statErr, os.ErrNotExist) {
+			locked[id] = nil
+			return acquireFileLocks(idx + 1)
+		}
+		return withFileLock(projDir, false, func() error {
+			p, err := s.readProjectUnlocked(id)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) || errors.Is(err, domain.ErrNotFound) {
+					locked[id] = nil
+					return acquireFileLocks(idx + 1)
+				}
+				return err
+			}
+			locked[id] = p
+			return acquireFileLocks(idx + 1)
+		})
+	}
+	return acquireFileLocks(0)
 }
 
 // MutateProject reads the latest project document under an exclusive per-project lock
