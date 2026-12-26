@@ -194,25 +194,27 @@ func (s *Service) Tree(ctx context.Context, projectID string) (TreeResponse, err
 }
 
 // ReadFile reads a single bounded file from the current canonical tree (revision == 0) or a historical revision.
-func (s *Service) ReadFile(ctx context.Context, projectID, relPath string, revision int64) (FileContent, error) {
+// ReadRawFile returns raw bounded file bytes and revision for relPath at revision (0 means current).
+func (s *Service) ReadRawFile(ctx context.Context, projectID, relPath string, revision int64) ([]byte, FileContent, error) {
 	if err := ctx.Err(); err != nil {
-		return FileContent{}, err
+		return nil, FileContent{}, err
 	}
 	srcRoot, err := s.sourceRoot(projectID)
 	if err != nil {
-		return FileContent{}, err
+		return nil, FileContent{}, err
 	}
 	clean, err := CleanRelativePath(relPath)
 	if err != nil {
-		return FileContent{}, err
+		return nil, FileContent{}, err
 	}
 	unlock := s.lockRead(projectID)
 	defer unlock()
 
 	if _, statErr := os.Stat(srcRoot); errors.Is(statErr, os.ErrNotExist) {
-		return FileContent{}, ErrNotFound
+		return nil, FileContent{}, ErrNotFound
 	}
 
+	var rawBytes []byte
 	var out FileContent
 	err = withFileLock(srcRoot, false, func() error {
 		marker, exists, rErr := resolveCommittedMarker(srcRoot)
@@ -262,6 +264,7 @@ func (s *Service) ReadFile(ctx context.Context, projectID, relPath string, revis
 		if truncated {
 			raw = raw[:MaxFileBytes]
 		}
+		rawBytes = raw
 		binary := isBinaryBytes(raw)
 		content := ""
 		if !binary {
@@ -278,7 +281,13 @@ func (s *Service) ReadFile(ctx context.Context, projectID, relPath string, revis
 		}
 		return nil
 	})
-	return out, err
+	return rawBytes, out, err
+}
+
+// ReadFile returns bounded file content for relPath at revision (0 means current).
+func (s *Service) ReadFile(ctx context.Context, projectID, relPath string, revision int64) (FileContent, error) {
+	_, fc, err := s.ReadRawFile(ctx, projectID, relPath, revision)
+	return fc, err
 }
 
 // Search performs a bounded case-insensitive text search across the canonical source tree.

@@ -1,0 +1,199 @@
+import { useEffect, useState } from "react";
+import { GitBranch, RefreshCw } from "lucide-react";
+import {
+  importGitHubRepositoryApi,
+  listGitHubInstallationsApi,
+  listGitHubRepositoriesApi,
+} from "@/adapters/github-api";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
+import {
+  buildGitHubOAuthStartUrl,
+  type GitHubInstallation,
+  type GitHubRepository,
+} from "@/domain/github";
+import { useGitHubStore } from "@/store/github-store";
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  onImported: (projectId: string) => void;
+}
+
+export function GitHubImportDialog({ open, onClose, onImported }: Props) {
+  const connection = useGitHubStore((s) => s.connection);
+  const loadConnection = useGitHubStore((s) => s.loadConnection);
+
+  const [installations, setInstallations] = useState<GitHubInstallation[]>([]);
+  const [selectedInst, setSelectedInst] = useState("");
+  const [repos, setRepos] = useState<GitHubRepository[]>([]);
+  const [selectedRepo, setSelectedRepo] = useState("");
+  const [branch, setBranch] = useState("");
+  const [authoringMode, setAuthoringMode] = useState<"highcode" | "lowcode">("highcode");
+  const [projectName, setProjectName] = useState("");
+  const [query, setQuery] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    void loadConnection();
+  }, [open, loadConnection]);
+
+  useEffect(() => {
+    if (!open || !connection?.connected) return;
+    void listGitHubInstallationsApi()
+      .then((list) => {
+        setInstallations(list);
+        if (list.length > 0 && !selectedInst) setSelectedInst(String(list[0].id));
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load installations."));
+  }, [open, connection?.connected, selectedInst]);
+
+  useEffect(() => {
+    if (!open || !selectedInst) return;
+    void listGitHubRepositoriesApi(Number(selectedInst), query)
+      .then((list) => {
+        setRepos(list);
+        if (list.length > 0 && !list.some((r) => r.fullName === selectedRepo)) {
+          setSelectedRepo(list[0].fullName);
+          setBranch(list[0].defaultBranch);
+        }
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load repositories."));
+  }, [open, selectedInst, query, selectedRepo]);
+
+  const handleImport = async () => {
+    const repo = repos.find((r) => r.fullName === selectedRepo);
+    if (!repo) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await importGitHubRepositoryApi({
+        installationId: Number(selectedInst),
+        owner: repo.owner,
+        repo: repo.name,
+        branch: branch.trim() || repo.defaultBranch,
+        authoringMode,
+        projectName: projectName.trim() || undefined,
+      });
+      onImported(res.project.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Import failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-base">
+            <GitBranch className="size-4 text-primary" />
+            Import from GitHub
+          </DialogTitle>
+          <DialogDescription>
+            Create a Workspace project from an authorized GitHub repository at its current branch commit.
+          </DialogDescription>
+        </DialogHeader>
+
+        {error && (
+          <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {error}
+          </div>
+        )}
+
+        {!connection?.configured ? (
+          <p className="text-xs text-muted-foreground">GitHub App integration is not configured on this server.</p>
+        ) : !connection.connected ? (
+          <div className="space-y-3 py-2">
+            <p className="text-xs text-muted-foreground">Connect your GitHub account first to browse and import repositories.</p>
+            <Button type="button" size="sm" onClick={() => window.location.assign(buildGitHubOAuthStartUrl("/projects"))}>
+              <GitBranch className="size-3.5" /> Connect GitHub
+            </Button>
+          </div>
+        ) : (
+          <div className="space-y-3 text-xs">
+            <div className="space-y-1">
+              <Label className="text-[11px]">Installation / Account</Label>
+              <Select value={selectedInst} onValueChange={setSelectedInst}>
+                <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Select installation" /></SelectTrigger>
+                <SelectContent>
+                  {installations.map((i) => (
+                    <SelectItem key={i.id} value={String(i.id)}>{i.account} ({i.accountType})</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-[11px]">Filter Repositories</Label>
+              <Input placeholder="Search repositories..." value={query} onChange={(e) => setQuery(e.target.value)} className="h-8 text-xs" />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-[11px]">Repository</Label>
+              <Select value={selectedRepo} onValueChange={(v) => {
+                setSelectedRepo(v);
+                const found = repos.find((r) => r.fullName === v);
+                if (found) setBranch(found.defaultBranch);
+              }}>
+                <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Select repository" /></SelectTrigger>
+                <SelectContent>
+                  {repos.map((r) => (
+                    <SelectItem key={r.id} value={r.fullName}>{r.fullName} {r.private ? "(Private)" : "(Public)"}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label className="text-[11px]">Branch</Label>
+                <Input value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="main" className="h-8 text-xs" />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[11px]">Authoring Mode</Label>
+                <Select value={authoringMode} onValueChange={(v) => setAuthoringMode(v as "highcode" | "lowcode")}>
+                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="highcode">High-Code (Source)</SelectItem>
+                    <SelectItem value="lowcode">Low-Code (Bundle)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-[11px]">Workspace Project Name (Optional)</Label>
+              <Input value={projectName} onChange={(e) => setProjectName(e.target.value)} placeholder="Defaults to repository name" className="h-8 text-xs" />
+            </div>
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button type="button" variant="outline" size="sm" onClick={onClose}>Cancel</Button>
+          {connection?.connected && (
+            <Button type="button" size="sm" disabled={busy || !selectedRepo} onClick={() => void handleImport()}>
+              {busy && <RefreshCw className="size-3.5 animate-spin" />}
+              Import Repository
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

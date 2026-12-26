@@ -105,5 +105,8 @@ func Migrate(db *gorm.DB) error {
 		&domain.Project{},
 		&domain.MigrationJournal{},
 		&domain.QueryHistory{},
+		&domain.GitHubConnection{},
+		&domain.GitHubProjectBinding{},
+		&domain.GitHubOperationAudit{},
 	)
 }

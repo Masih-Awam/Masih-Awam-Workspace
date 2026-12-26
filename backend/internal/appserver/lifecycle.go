@@ -11,8 +11,10 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
+	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
@@ -113,6 +115,8 @@ func Run(ctx context.Context, opts ServeOptions) error {
 	}
 
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(cfg.Issuer))
+	srcSvc := sourcefiles.NewService(cfg.ProjectsDir, events)
+	ghSvc := githubsvc.NewService(cfg.GitHub, nil, repo, fileProjects, srcSvc, cfg.ProjectsDir, keys.GitHubSealKey())
 	app := httpapi.New(svc, httpapi.Options{
 		SecureCookies:      cfg.SecureCookies(),
 		WebDir:             opts.WebDir,
@@ -125,6 +129,7 @@ func Run(ctx context.Context, opts ServeOptions) error {
 		QueryHistory:       repo,
 		ProjectsDir:        cfg.ProjectsDir,
 		AdminBootstrapFile: cfg.AdminBootstrapFile,
+		GitHub:             ghSvc,
 	})
 
 	purgeInterval := opts.PurgeInterval

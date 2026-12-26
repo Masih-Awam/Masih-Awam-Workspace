@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Check, Copy, KeyRound, RefreshCw, ShieldCheck, Trash2, Wrench } from "lucide-react";
+import { Bot, Check, Copy, GitBranch, KeyRound, RefreshCw, ShieldCheck, Trash2, Wrench } from "lucide-react";
 import { ensureMcpToken, revokeMcpToken, type McpTokenState } from "@/adapters/mcp-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScopedGrantsCard } from "@/components/ScopedGrantsCard";
+import { WorkspaceGitHubTab } from "@/components/WorkspaceGitHubTab";
 import { WorkspaceToolchainsTab } from "@/components/WorkspaceToolchainsTab";
 import { buildAgentSkillInstallPrompt, normalizeWorkspaceOrigin } from "@/domain/agent-skill-setup";
 import { useAuthStore } from "@/store/auth-store";
@@ -28,7 +29,7 @@ function formatExpiry(iso?: string): string {
   return `Expires ${d.toLocaleString()}`;
 }
 
-export type WorkspaceSettingsTab = "agent" | "toolchains" | "security";
+export type WorkspaceSettingsTab = "agent" | "github" | "toolchains" | "security";
 
 export function WorkspaceSettingsDialog({
   open,
@@ -166,10 +167,14 @@ export function WorkspaceSettingsDialog({
         </DialogHeader>
 
         <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as WorkspaceSettingsTab)} className="min-w-0">
-          <TabsList className="grid w-full grid-cols-3">
+          <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="agent" className="gap-1.5 text-xs">
               <Bot className="size-3.5" />
               Agent &amp; MCP
+            </TabsTrigger>
+            <TabsTrigger value="github" className="gap-1.5 text-xs">
+              <GitBranch className="size-3.5" />
+              GitHub
             </TabsTrigger>
             <TabsTrigger value="toolchains" className="gap-1.5 text-xs">
               <Wrench className="size-3.5" />
@@ -287,6 +292,10 @@ export function WorkspaceSettingsDialog({
 
               <ScopedGrantsCard />
             </div>
+          </TabsContent>
+
+          <TabsContent value="github" className="mt-3">
+            <WorkspaceGitHubTab />
           </TabsContent>
 
           <TabsContent value="toolchains" className="mt-3">

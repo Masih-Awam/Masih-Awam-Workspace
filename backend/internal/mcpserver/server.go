@@ -13,6 +13,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
+	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -109,6 +110,8 @@ type Dependencies struct {
 	Annotations         *execbroker.AnnotationStore
 	MediaManager        *execbroker.MediaManager
 	VerifyService       *execbroker.VerifyService
+	GitHub              *githubsvc.Service
+	GitHubGrants        *execbroker.GitHubGrantStore
 	Version             string
 	Screenshot          ScreenshotFunc
 	ReferenceScreenshot ReferenceScreenshotFunc
@@ -654,6 +657,7 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 	registerScreenshotTool(s, deps)
 	registerSkillsTools(s, deps)
 	registerSourceTools(s, deps)
+	registerGitHubTools(s, deps)
 	registerHandoffTools(s, deps)
 	registerExecTools(s, deps)
 	registerPreviewTools(s, deps)

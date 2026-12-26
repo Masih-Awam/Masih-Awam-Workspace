@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { GitBranch, Plus, Search } from "lucide-react";
 import { saveConnection } from "@/adapters/data-api";
 import { listRuntimeStatusesApi, stopRuntimeApi, type RuntimeStatus } from "@/adapters/runtime-api";
 import { useNavigate } from "react-router-dom";
@@ -26,6 +26,9 @@ const NewProjectWizard = lazy(() =>
 const DatabaseDialog = lazy(() =>
   import("@/features/studio/shell/DatabaseDialog").then((module) => ({ default: module.DatabaseDialog })),
 );
+const GitHubImportDialog = lazy(() =>
+  import("./GitHubImportDialog").then((module) => ({ default: module.GitHubImportDialog })),
+);
 
 type Filter = "all" | "running" | ProjectKind;
 
@@ -48,6 +51,7 @@ export function ProjectsPage() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [githubImportOpen, setGithubImportOpen] = useState(false);
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
@@ -163,12 +167,21 @@ export function ProjectsPage() {
                 </p>
               )}
             </div>
-            <Button
-              onClick={() => setWizardOpen(true)}
-              className="relative z-10 rounded-full bg-[#DDFCC5] px-5 font-medium text-[#020202] hover:bg-[#EAFFD8] dark:bg-[#DDFCC5] dark:text-[#020202]"
-            >
-              <Plus className="size-4" /> New Project
-            </Button>
+            <div className="relative z-10 flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                onClick={() => setGithubImportOpen(true)}
+                className="rounded-full border-white/25 bg-white/10 px-4 text-white hover:bg-white/20"
+              >
+                <GitBranch className="size-4" /> Import from GitHub
+              </Button>
+              <Button
+                onClick={() => setWizardOpen(true)}
+                className="rounded-full bg-[#DDFCC5] px-5 font-medium text-[#020202] hover:bg-[#EAFFD8] dark:bg-[#DDFCC5] dark:text-[#020202]"
+              >
+                <Plus className="size-4" /> New Project
+              </Button>
+            </div>
           </div>
 
           <div className="mb-6 flex flex-wrap items-center gap-3">
@@ -323,6 +336,18 @@ export function ProjectsPage() {
                 return next;
               });
               setConfiguringDb(null);
+            }}
+          />
+        </Suspense>
+      )}
+      {githubImportOpen && (
+        <Suspense fallback={<DialogOverlaySkeleton />}>
+          <GitHubImportDialog
+            open={githubImportOpen}
+            onClose={() => setGithubImportOpen(false)}
+            onImported={(id) => {
+              setGithubImportOpen(false);
+              void load().then(() => navigate(`/projects/${id}`));
             }}
           />
         </Suspense>

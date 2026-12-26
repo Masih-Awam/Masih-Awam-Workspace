@@ -1,0 +1,225 @@
+import type {
+  GitHubBranch,
+  GitHubConnectionStatus,
+  GitHubInstallation,
+  GitHubProjectBinding,
+  GitHubProjectStatus,
+  GitHubRepository,
+  GitHubSnapshotWarning,
+} from "@/domain/github";
+
+export class GitHubApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(message: string, status: number, code = "github_error") {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function parseJsonOrThrow<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  let body: Record<string, unknown> = {};
+  if (text) {
+    try {
+      body = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      body = {};
+    }
+  }
+  if (!res.ok) {
+    const detail =
+      (typeof body.detail === "string" && body.detail) ||
+      (typeof body.message === "string" && body.message) ||
+      `Request failed (${res.status})`;
+    const code = (typeof body.code === "string" && body.code) || "github_error";
+    throw new GitHubApiError(detail, res.status, code);
+  }
+  return body as T;
+}
+
+export async function getGitHubStatusApi(): Promise<GitHubConnectionStatus> {
+  const res = await fetch("/api/v1/github/status", { credentials: "same-origin" });
+  return parseJsonOrThrow<GitHubConnectionStatus>(res);
+}
+
+export async function disconnectGitHubApi(): Promise<void> {
+  const res = await fetch("/api/v1/github/disconnect", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  await parseJsonOrThrow<{ disconnected: boolean }>(res);
+}
+
+export async function listGitHubInstallationsApi(): Promise<GitHubInstallation[]> {
+  const res = await fetch("/api/v1/github/installations", { credentials: "same-origin" });
+  const data = await parseJsonOrThrow<{ installations: GitHubInstallation[] }>(res);
+  return data.installations ?? [];
+}
+
+export async function listGitHubRepositoriesApi(
+  installationId: number,
+  query = "",
+): Promise<GitHubRepository[]> {
+  const params = new URLSearchParams({ installationId: String(installationId) });
+  if (query.trim()) params.set("q", query.trim());
+  const res = await fetch(`/api/v1/github/repositories?${params.toString()}`, {
+    credentials: "same-origin",
+  });
+  const data = await parseJsonOrThrow<{ repositories: GitHubRepository[] }>(res);
+  return data.repositories ?? [];
+}
+
+export async function createGitHubRepositoryApi(input: {
+  projectId?: string;
+  owner?: string;
+  ownerType?: "user" | "org";
+  name: string;
+  description?: string;
+  private: boolean;
+  branch?: string;
+}): Promise<{ repository: GitHubRepository; linked: boolean; warning?: string }> {
+  const res = await fetch("/api/v1/github/repositories", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function importGitHubRepositoryApi(input: {
+  installationId: number;
+  owner: string;
+  repo: string;
+  branch?: string;
+  authoringMode: "highcode" | "lowcode";
+  projectName?: string;
+}): Promise<{
+  project: { id: string; name: string; authoringMode: string };
+  commitSha: string;
+  warnings?: GitHubSnapshotWarning[];
+  unsupported?: GitHubSnapshotWarning[];
+}> {
+  const res = await fetch("/api/v1/github/import", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function getProjectGitHubStatusApi(projectId: string): Promise<GitHubProjectStatus> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github`, {
+    credentials: "same-origin",
+  });
+  return parseJsonOrThrow<GitHubProjectStatus>(res);
+}
+
+export async function linkProjectGitHubApi(
+  projectId: string,
+  input: { installationId: number; owner: string; repo: string; branch?: string },
+): Promise<GitHubProjectBinding> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/link`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow<GitHubProjectBinding>(res);
+}
+
+export async function unlinkProjectGitHubApi(projectId: string): Promise<void> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/unlink`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  await parseJsonOrThrow(res);
+}
+
+export async function listProjectGitHubBranchesApi(projectId: string): Promise<GitHubBranch[]> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/branches`, {
+    credentials: "same-origin",
+  });
+  const data = await parseJsonOrThrow<{ branches: GitHubBranch[] }>(res);
+  return data.branches ?? [];
+}
+
+export async function createProjectGitHubBranchApi(
+  projectId: string,
+  branch: string,
+  fromBranch?: string,
+): Promise<GitHubBranch> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/branches`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ branch, fromBranch }),
+  });
+  return parseJsonOrThrow<GitHubBranch>(res);
+}
+
+export async function switchProjectGitHubBranchApi(
+  projectId: string,
+  branch: string,
+  dirtyLocal: boolean,
+): Promise<GitHubProjectBinding> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/branch`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ branch, dirtyLocal }),
+  });
+  return parseJsonOrThrow<GitHubProjectBinding>(res);
+}
+
+export async function commitPushGitHubApi(
+  projectId: string,
+  input: { message: string; expectedLocalRevision: number; expectedRemoteHead: string },
+): Promise<{ commitSha: string; htmlUrl?: string; localRevision: number }> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/commit-push`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function pullGitHubApi(
+  projectId: string,
+  input: {
+    expectedLocalRevision: number;
+    expectedRemoteHead?: string;
+    dirtyLocal: boolean;
+    resolution?: "overwrite_local";
+  },
+): Promise<{ commitSha: string; localRevision: number }> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/pull`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function createGitHubPullRequestApi(
+  projectId: string,
+  input: { title: string; body?: string; head?: string; base?: string },
+): Promise<{ number: number; title: string; htmlUrl: string }> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/pull-requests`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow(res);
+}

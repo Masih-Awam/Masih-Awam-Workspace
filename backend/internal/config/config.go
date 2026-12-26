@@ -27,6 +27,20 @@ type ExtraClient struct {
 	PostLogoutURIs []string `json:"post_logout_uris"`
 }
 
+// GitHubConfig holds the operator-provisioned GitHub App OAuth settings.
+// ClientSecret is server-side only and must never be exposed to browsers, logs, or exports.
+type GitHubConfig struct {
+	ClientID     string
+	ClientSecret string
+	AppSlug      string
+	CallbackURL  string
+}
+
+// Configured reports whether a GitHub App is configured for per-user OAuth.
+func (g GitHubConfig) Configured() bool {
+	return strings.TrimSpace(g.ClientID) != "" && strings.TrimSpace(g.ClientSecret) != ""
+}
+
 type Config struct {
 	BindHost string
 	Port     string
@@ -48,6 +62,7 @@ type Config struct {
 	AdminPassword      string
 	AdminBootstrapFile string
 	ExtraClients       []ExtraClient
+	GitHub             GitHubConfig
 }
 
 // ResolveEffectivePort resolves the HTTP listen port using the standard precedence:
@@ -124,6 +139,16 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("OIDC_CLIENTS must be a JSON array: %w", err)
 		}
 	}
+	ghSecret, err := secret("GITHUB_APP_CLIENT_SECRET", "")
+	if err != nil {
+		return nil, err
+	}
+	c.GitHub = GitHubConfig{
+		ClientID:     strings.TrimSpace(os.Getenv("GITHUB_APP_CLIENT_ID")),
+		ClientSecret: strings.TrimSpace(ghSecret),
+		AppSlug:      strings.TrimSpace(os.Getenv("GITHUB_APP_SLUG")),
+		CallbackURL:  strings.TrimSpace(get("GITHUB_APP_CALLBACK_URL", c.Issuer+"/api/v1/github/callback")),
+	}
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
@@ -174,6 +199,12 @@ func (c *Config) validate() error {
 	}
 	if strings.ContainsAny(c.FrameAncestors, ";\r\n") {
 		return fmt.Errorf("FRAME_ANCESTORS must not contain semicolons or newlines")
+	}
+	if c.GitHub.Configured() {
+		cb, err := url.Parse(c.GitHub.CallbackURL)
+		if err != nil || cb.Host == "" || cb.RawQuery != "" || cb.Fragment != "" || (cb.Scheme != "https" && (cb.Scheme != "http" || !isLoopback(cb.Hostname()))) {
+			return fmt.Errorf("GITHUB_APP_CALLBACK_URL must be https (http only for localhost) without query or fragment, got %q", c.GitHub.CallbackURL)
+		}
 	}
 	return nil
 }

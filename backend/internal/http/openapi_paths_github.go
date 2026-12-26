@@ -1,0 +1,40 @@
+package httpapi
+
+func openapiPathsGitHub() map[string]any {
+	p := oaMap{}
+	sec := oaSession()
+	projectParam := oaPathParam("project", "Project identifier.")
+	grantParam := oaPathParam("grantId", "GitHub grant identifier.")
+	okJSON := oaMap{"200": oaMap{"description": "Success.", "content": oaJSON(oaMap{"type": "object"})}}
+	createdJSON := oaMap{"201": oaMap{"description": "Created.", "content": oaJSON(oaMap{"type": "object"})}}
+	objBody := oaMap{"required": false, "content": oaJSON(oaMap{"type": "object"})}
+
+	p["/api/v1/github/status"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "GitHub OAuth connection status", "security": sec, "responses": okJSON}}
+	p["/api/v1/github/oauth/start"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "Start GitHub App OAuth PKCE flow", "security": sec, "responses": oaMap{"303": oaMap{"description": "Redirect to GitHub authorization."}}}}
+	p["/api/v1/github/callback"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "Handle GitHub App OAuth callback", "security": sec, "responses": oaMap{"303": oaMap{"description": "Redirect back to Workspace."}}}}
+	p["/api/v1/github/disconnect"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Disconnect GitHub account", "security": sec, "requestBody": objBody, "responses": okJSON}}
+	p["/api/v1/github/installations"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "List accessible GitHub App installations", "security": sec, "responses": okJSON}}
+	p["/api/v1/github/repositories"] = oaMap{
+		"get":  oaMap{"tags": []string{"GitHub"}, "summary": "List accessible GitHub repositories", "security": sec, "responses": okJSON},
+		"post": oaMap{"tags": []string{"GitHub"}, "summary": "Create a GitHub repository", "security": sec, "requestBody": objBody, "responses": createdJSON},
+	}
+	p["/api/v1/github/import"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Import a GitHub repository into Workspace", "security": sec, "requestBody": objBody, "responses": createdJSON}}
+
+	p["/api/v1/projects/{project}/github"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "Get project GitHub source control status and diffs", "security": sec, "parameters": []oaMap{projectParam}, "responses": okJSON}}
+	p["/api/v1/projects/{project}/github/link"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Link project to a GitHub repository", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": okJSON}}
+	p["/api/v1/projects/{project}/github/unlink"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Unlink project from GitHub repository", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": okJSON}}
+	p["/api/v1/projects/{project}/github/branches"] = oaMap{
+		"get":  oaMap{"tags": []string{"GitHub"}, "summary": "List branches on linked GitHub repository", "security": sec, "parameters": []oaMap{projectParam}, "responses": okJSON},
+		"post": oaMap{"tags": []string{"GitHub"}, "summary": "Create a branch on linked GitHub repository", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": createdJSON},
+	}
+	p["/api/v1/projects/{project}/github/branch"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Switch bound GitHub branch", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": okJSON}}
+	p["/api/v1/projects/{project}/github/commit-push"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Commit and push Workspace revision to GitHub", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": okJSON}}
+	p["/api/v1/projects/{project}/github/pull"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Pull pinned GitHub commit into Workspace", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": okJSON}}
+	p["/api/v1/projects/{project}/github/pull-requests"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Open a GitHub pull request", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": createdJSON}}
+	p["/api/v1/projects/{project}/github/grants"] = oaMap{
+		"get":  oaMap{"tags": []string{"GitHub"}, "summary": "List scoped GitHub MCP grants", "security": sec, "parameters": []oaMap{projectParam}, "responses": okJSON},
+		"post": oaMap{"tags": []string{"GitHub"}, "summary": "Issue a scoped GitHub MCP grant", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": createdJSON},
+	}
+	p["/api/v1/projects/{project}/github/grants/{grantId}/revoke"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Revoke a scoped GitHub MCP grant", "security": sec, "parameters": []oaMap{projectParam, grantParam}, "requestBody": objBody, "responses": okJSON}}
+	return p
+}

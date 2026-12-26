@@ -14,6 +14,7 @@ import {
 import { getIdeWorkloadApi } from "@/adapters/ide-workloads-api";
 import { subscribeProjectEvents } from "@/adapters/projects-api";
 import { StudioShellSkeleton } from "@/components/PageSkeletons";
+import { GitHubToolbarButton } from "@/components/GitHubToolbarButton";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
 import { Badge } from "@/components/ui/badge";
@@ -393,6 +394,7 @@ export function ProjectIdePage() {
             </Button>
           )}
 
+          <GitHubToolbarButton projectId={project.id} dirtyLocal={dirty} onSynced={() => void enterProject(project.id, mode)} />
           <ThemeToggle />
           <UserMenu />
         </div>
