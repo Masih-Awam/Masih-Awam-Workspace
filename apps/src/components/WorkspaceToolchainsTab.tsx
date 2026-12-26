@@ -36,6 +36,12 @@ export function WorkspaceToolchainsTab({ onChanged }: { onChanged?: () => void }
     setItems(res.items);
   }, []);
 
+  const cancelLoad = useCallback(() => {
+    genRef.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void Promise.resolve().then(() => {
@@ -43,9 +49,9 @@ export function WorkspaceToolchainsTab({ onChanged }: { onChanged?: () => void }
     });
     return () => {
       cancelled = true;
-      abortRef.current?.abort();
+      cancelLoad();
     };
-  }, [load]);
+  }, [load, cancelLoad]);
 
   const handleInstall = async (stack: string) => {
     setInstalling(stack);

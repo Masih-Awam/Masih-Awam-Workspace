@@ -119,6 +119,12 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
     }
   }, []);
 
+  const cancelInst = useCallback(() => {
+    instGenRef.current++;
+    instAbortRef.current?.abort();
+    instAbortRef.current = null;
+  }, []);
+
   useEffect(() => {
     if (!open || !connection?.connected) return;
     let cancelled = false;
@@ -127,9 +133,9 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
     });
     return () => {
       cancelled = true;
-      instAbortRef.current?.abort();
+      cancelInst();
     };
-  }, [open, connection?.connected, loadInstallations]);
+  }, [open, connection?.connected, loadInstallations, cancelInst]);
 
   const loadRepos = useCallback(async (instId: string) => {
     if (!instId) return;
@@ -166,6 +172,12 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
     }
   }, []);
 
+  const cancelRepos = useCallback(() => {
+    repoGenRef.current++;
+    repoAbortRef.current?.abort();
+    repoAbortRef.current = null;
+  }, []);
+
   useEffect(() => {
     if (!open || !selectedInst) return;
     let cancelled = false;
@@ -174,9 +186,9 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
     });
     return () => {
       cancelled = true;
-      repoAbortRef.current?.abort();
+      cancelRepos();
     };
-  }, [open, selectedInst, loadRepos]);
+  }, [open, selectedInst, loadRepos, cancelRepos]);
 
   const loadBranches = useCallback(async (instId: string, repo: GitHubRepository) => {
     const gen = ++branchGenRef.current;
@@ -208,6 +220,12 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
     }
   }, []);
 
+  const cancelBranches = useCallback(() => {
+    branchGenRef.current++;
+    branchAbortRef.current?.abort();
+    branchAbortRef.current = null;
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void Promise.resolve().then(() => {
@@ -224,9 +242,9 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
     });
     return () => {
       cancelled = true;
-      branchAbortRef.current?.abort();
+      cancelBranches();
     };
-  }, [open, selectedInst, selectedRepo, repos, loadBranches]);
+  }, [open, selectedInst, selectedRepo, repos, loadBranches, cancelBranches]);
 
   const detectMode = useCallback(async (instId: string, repo: GitHubRepository, targetBranch: string) => {
     const gen = ++modeGenRef.current;
@@ -253,6 +271,12 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
     }
   }, []);
 
+  const cancelMode = useCallback(() => {
+    modeGenRef.current++;
+    modeAbortRef.current?.abort();
+    modeAbortRef.current = null;
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void Promise.resolve().then(() => {
@@ -270,9 +294,9 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
     });
     return () => {
       cancelled = true;
-      modeAbortRef.current?.abort();
+      cancelMode();
     };
-  }, [open, selectedInst, selectedRepo, branch, repos, detectMode]);
+  }, [open, selectedInst, selectedRepo, branch, repos, detectMode, cancelMode]);
 
   const activeRepo = repos.find((r) => r.fullName === selectedRepo);
   const currentBranchKey = selectedInst && selectedRepo ? `${selectedInst}:${selectedRepo}` : null;

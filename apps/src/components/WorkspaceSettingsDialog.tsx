@@ -98,6 +98,10 @@ export function WorkspaceSettingsDialog({
     }
   }, []);
 
+  const cancelTokenLoad = useCallback(() => {
+    tokenGenRef.current++;
+  }, []);
+
   useEffect(() => {
     if (!open || activeTab !== "agent") return;
     let active = true;
@@ -106,8 +110,9 @@ export function WorkspaceSettingsDialog({
     });
     return () => {
       active = false;
+      cancelTokenLoad();
     };
-  }, [open, activeTab, loadToken]);
+  }, [open, activeTab, loadToken, cancelTokenLoad]);
 
   useEffect(() => {
     if (!copied) return;

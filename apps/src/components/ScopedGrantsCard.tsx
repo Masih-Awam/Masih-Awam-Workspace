@@ -75,19 +75,23 @@ export function ScopedGrantsCard() {
     );
   }, []);
 
+  const cancelGrantsLoad = useCallback(() => {
+    genRef.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
+
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
-    const ac = abortRef.current;
     void Promise.resolve().then(() => {
       if (!cancelled) void loadGrants(projectId);
     });
     return () => {
       cancelled = true;
-      ac?.abort();
-      abortRef.current?.abort();
+      cancelGrantsLoad();
     };
-  }, [projectId, loadGrants]);
+  }, [projectId, loadGrants, cancelGrantsLoad]);
 
   if (highCodeProjects.length === 0) return null;
 

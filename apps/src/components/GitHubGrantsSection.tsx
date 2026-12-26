@@ -57,6 +57,10 @@ export function GitHubGrantsSection({ projectId, branch, localRevision, remoteHe
     }
   }, [projectId]);
 
+  const cancelLoad = useCallback(() => {
+    genRef.current++;
+  }, []);
+
   useEffect(() => {
     if (!expanded) return;
     let cancelled = false;
@@ -65,8 +69,9 @@ export function GitHubGrantsSection({ projectId, branch, localRevision, remoteHe
     });
     return () => {
       cancelled = true;
+      cancelLoad();
     };
-  }, [expanded, load]);
+  }, [expanded, load, cancelLoad]);
 
   const handleIssue = async () => {
     if (!selectedCred) return;

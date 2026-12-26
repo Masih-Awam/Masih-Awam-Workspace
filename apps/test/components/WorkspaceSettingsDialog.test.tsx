@@ -185,4 +185,25 @@ describe("WorkspaceSettingsDialog", () => {
       expect(mockEnsureMcpToken).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("ignores delayed MCP token response when dialog closes or switches tab before resolution", async () => {
+    let resolveToken!: (v: unknown) => void;
+    mockEnsureMcpToken.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveToken = resolve; }),
+    );
+    const { rerender } = render(
+      <WorkspaceSettingsDialog open={true} initialTab="agent" onClose={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(mockEnsureMcpToken).toHaveBeenCalledTimes(1);
+    });
+
+    // Switch away to GitHub tab before delayed response arrives.
+    rerender(<WorkspaceSettingsDialog open={true} initialTab="github" onClose={vi.fn()} />);
+    resolveToken({ ok: true, token: "mawam_stale_token_never_apply", mcpUrl: "https://example.test/mcp" });
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(screen.queryByDisplayValue("mawam_stale_token_never_apply")).toBeNull();
+  });
 });

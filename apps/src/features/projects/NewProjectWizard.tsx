@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Bot, CheckCircle2, Code2, Database, Globe, Layers, Loader2, Palette, RotateCw, Server, ShieldCheck, Terminal, Upload, Wrench, X } from "lucide-react";
 import { fetchToolchainsApi, installToolchainApi, type FetchToolchainsResult, type ToolchainItem } from "@/adapters/codegen-api";
 import { InlineStatusSkeleton } from "@/components/PageSkeletons";
@@ -110,6 +110,12 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
   const current = steps[step];
   const needsNodeToolchain = authoringMode === "lowcode" && (stackId === "nodejs" || kind === "frontend" || kind === "fullstack");
 
+  const cancelToolchains = useCallback(() => {
+    toolchainGenRef.current++;
+    toolchainAbortRef.current?.abort();
+    toolchainAbortRef.current = null;
+  }, []);
+
   useEffect(() => {
     if (!open || current !== "Stack" || !needsNodeToolchain || toolchainStatus === "ready") return;
     let cancelled = false;
@@ -118,10 +124,10 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
     });
     return () => {
       cancelled = true;
-      toolchainAbortRef.current?.abort();
+      cancelToolchains();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, current, needsNodeToolchain]);
+  }, [open, current, needsNodeToolchain, cancelToolchains]);
 
   const retryToolchains = async () => {
     await loadToolchains();

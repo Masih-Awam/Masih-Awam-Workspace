@@ -88,6 +88,12 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
     }
   }, [project.id]);
 
+  const cancelGraph = useCallback(() => {
+    genRef.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void Promise.resolve().then(() => {
@@ -95,9 +101,9 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
     });
     return () => {
       cancelled = true;
-      abortRef.current?.abort();
+      cancelGraph();
     };
-  }, [loadGraph]);
+  }, [loadGraph, cancelGraph]);
 
   const saveOverrides = async (nextOverrides: Record<string, string>) => {
     setSavingOv(true);

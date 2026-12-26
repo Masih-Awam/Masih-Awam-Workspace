@@ -78,12 +78,19 @@ export function GitHubGraphBody({
     setDetailError(null);
   }
 
-  useEffect(() => {
-    const ac = detailAbortRef.current;
-    return () => {
-      ac?.abort();
-    };
-  }, [projectId, scope, branch]);
+  const cancelDetail = useCallback(() => {
+    detailGenRef.current++;
+    detailAbortRef.current?.abort();
+    detailAbortRef.current = null;
+  }, []);
+
+  const cancelHistory = useCallback(() => {
+    genRef.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
+
+  useEffect(() => () => cancelDetail(), [projectId, scope, branch, cancelDetail]);
 
   const loadHistory = useCallback(async (
     targetBranch: string,
@@ -145,9 +152,9 @@ export function GitHubGraphBody({
     });
     return () => {
       cancelled = true;
-      abortRef.current?.abort();
+      cancelHistory();
     };
-  }, [branch, scope, refreshKey, loadHistory]);
+  }, [branch, scope, refreshKey, loadHistory, cancelHistory]);
 
   const layout = useMemo(() => computeGitGraphLayout(commits), [commits]);
   const graphWidth = GRAPH_PAD_X * 2 + Math.max(0, layout.laneCount - 1) * LANE_WIDTH;

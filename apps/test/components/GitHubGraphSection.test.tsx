@@ -224,4 +224,97 @@ describe("GitHubGraphSection", () => {
     });
     expect(requestedUrls.some((u) => u.includes("refs=main%3Asha_1"))).toBe(true);
   });
+
+  it("aborts in-flight commit detail request and ignores stale response on scope switch", async () => {
+    let detailSignal: AbortSignal | null | undefined;
+    let resolveDetail!: (v: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/github/history")) {
+          return new Response(
+            JSON.stringify({
+              branch: "main",
+              scope: url.includes("scope=branch") ? "branch" : "all",
+              page: 1,
+              perPage: 20,
+              hasMore: false,
+              commits: [
+                {
+                  sha: "sha_1",
+                  shortSha: "sha_1",
+                  message: "feat: active commit",
+                  authorName: "Alice",
+                  timestamp: "2026-01-01T00:00:00Z",
+                  parents: [],
+                  refs: ["HEAD", "origin/main"],
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/github/commits/sha_1")) {
+          detailSignal = init?.signal;
+          return new Promise<Response>((resolve) => {
+            resolveDetail = resolve;
+          });
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    const { rerender } = render(
+      <GitHubGraphSection
+        projectId="proj-1"
+        currentBranch="main"
+        branches={[{ name: "main", commitSha: "sha_1", protected: false }]}
+        refreshKey="main:sha_1:0"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Source Control Graph/i }));
+    await waitFor(() => {
+      expect(screen.getByText("feat: active commit")).toBeTruthy();
+    });
+
+    // Click commit to start in-flight detail fetch.
+    fireEvent.click(screen.getByText("feat: active commit"));
+    await waitFor(() => {
+      expect(detailSignal).toBeDefined();
+    });
+    expect(detailSignal?.aborted).toBe(false);
+
+    // Switch project -> must abort the live detail controller and clear selection.
+    rerender(
+      <GitHubGraphSection
+        projectId="proj-2"
+        currentBranch="main"
+        branches={[{ name: "main", commitSha: "sha_1", protected: false }]}
+        refreshKey="main:sha_1:0"
+      />,
+    );
+    await waitFor(() => {
+      expect(detailSignal?.aborted).toBe(true);
+    });
+
+    // Resolving the stale delayed promise must not reopen or render the stale detail.
+    resolveDetail(
+      new Response(
+        JSON.stringify({
+          sha: "sha_1",
+          shortSha: "sha_1",
+          message: "feat: active commit",
+          authorName: "Alice",
+          timestamp: "2026-01-01T00:00:00Z",
+          parents: [],
+          files: [{ path: "stale-file.ts", status: "modified", additions: 1, deletions: 0 }],
+        }),
+        { status: 200 },
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByText("stale-file.ts")).toBeNull();
+  });
 });
