@@ -267,6 +267,10 @@ sequenceDiagram
   - Required repository permissions: `Contents: Read & Write` (snapshots, commits, branch refs via atomic GraphQL `updateRefs`), `Pull requests: Read & Write` (listing, details, creation, reviews), `Issues: Read & Write` (listing, details, comments), `Checks: Read-only` (`github_check_status`; never dispatches workflows or `Actions: Write`).
   - Installations must explicitly grant these scopes in the GitHub App installation consent flow; the server never silently expands permissions.
   - Note: automated tests use an in-process `httptest.Server` GitHub API mock unless a live GitHub App installation is configured.
+- **Sync Recovery & Safe Manual Resolution (#58)**:
+  - If a branch switch or revert is interrupted, `GET /api/v1/projects/{projectId}/github` reports `syncState: "recovery_required"`, and conflicting GitHub writes fail closed.
+  - Owners resolve recovery via `POST /api/v1/projects/{projectId}/github/recovery/reconcile` with `{"confirm": true}` (and for uncertain `remote_pending` reverts, after inspecting GitHub branch history, `confirmResolution`: `"confirm_remote_not_applied"` or `"confirm_remote_applied"` plus pinned `expectedRemoteHead`).
+  - **Never** delete `.github-sync-journals/` files manually or discard local drafts blindly; diverged local edits are preserved and block automatic overwrite.
 - **Governance Trust Boundary (#60)**:
   - Automated agent callers (authenticated via `mawam_mcp_...` Bearer tokens, MCP HTTP/stdio, or `X-Mawam-*` agent headers) MUST pass explicit `X-Mawam-Task-Id` / `AuthScope.TaskID` and valid research evidence; implicit active-task fallback is disabled.
   - Browser cookie sessions without agent headers/Bearer tokens remain permitted for human Studio draft repair.

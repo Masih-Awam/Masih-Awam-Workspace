@@ -183,7 +183,8 @@ func (s *Service) SwitchBranchAndSync(ctx context.Context, userID, projectID str
 	newRev, newDigest, applyErr := s.applyRemoteFilesToLocal(ctx, p, binding, localFiles, remoteFiles, localRev,
 		fmt.Sprintf("Switch branch to %s (%s)", targetBranch, headSHA[:min(8, len(headSHA))]), actorOrUser(req.ActorID, userID), isLowCode, parsedProj)
 	if applyErr != nil {
-		_ = s.clearSyncJournal(projectID)
+		journal.Error = applyErr.Error()
+		_ = s.writeSyncJournal(projectID, journal)
 		return SwitchBranchAndSyncResult{}, applyErr
 	}
 
@@ -542,7 +543,7 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 		_ = s.writeSyncJournal(projectID, journal)
 		return CommitResult{}, &ProviderError{
 			Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_revert_recovery_required",
-			Message: fmt.Sprintf("Remote revert outcome is ambiguous (%v); run ReconcileSyncJournal before retrying.", err),
+			Message: fmt.Sprintf("Remote revert outcome is ambiguous (%v). Inspect GitHub branch history and resolve via POST /api/v1/projects/%s/github/recovery/reconcile.", err, projectID),
 		}
 	}
 	journal.Phase = "remote_committed"
@@ -550,7 +551,7 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 	if jErr := s.writeSyncJournal(projectID, journal); jErr != nil {
 		return CommitResult{}, &ProviderError{
 			Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_revert_recovery_required",
-			Message: fmt.Sprintf("Remote revert commit %s succeeded, but journal update failed (%v). Run ReconcileSyncJournal.", res.CommitSHA, jErr),
+			Message: fmt.Sprintf("Remote revert commit %s succeeded, but journal update failed (%v). Resolve via POST /api/v1/projects/%s/github/recovery/reconcile.", res.CommitSHA, jErr, projectID),
 		}
 	}
 	var newRev int64

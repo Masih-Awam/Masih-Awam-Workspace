@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
@@ -132,23 +133,36 @@ func (s *Service) ensureNoSyncRecoveryRequired(projectID string) error {
 	}
 	return &ProviderError{
 		Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_sync_recovery_required",
-		Message: detail + ". Run ReconcileSyncJournal before mutating.",
+		Message: detail + ". Inspect GET /api/v1/projects/" + projectID + "/github and resolve via POST /api/v1/projects/" + projectID + "/github/recovery/reconcile before mutating.",
 	}
+}
+
+// ReconcileSyncRequest configures owner-authorized recovery of an interrupted branch switch or revert.
+type ReconcileSyncRequest struct {
+	Confirm            bool   `json:"confirm"`
+	ExpectedRemoteHead string `json:"expectedRemoteHead,omitempty"`
+	ConfirmResolution  string `json:"confirmResolution,omitempty"` // "" | "confirm_remote_not_applied" | "confirm_remote_applied"
 }
 
 // ReconcilePendingRevert finishes local Workspace & binding reconciliation for a durably recorded revert journal.
 func (s *Service) ReconcilePendingRevert(ctx context.Context, userID, projectID string) (CommitResult, error) {
-	return s.ReconcileSyncJournal(ctx, userID, projectID)
+	return s.ReconcileSyncJournal(ctx, userID, projectID, ReconcileSyncRequest{Confirm: true})
 }
 
 // ReconcileSyncJournal deterministically reconciles an interrupted switch_branch or revert_commit
 // without replaying ambiguous remote writes or overwriting diverged local edits/draft repairs.
-func (s *Service) ReconcileSyncJournal(ctx context.Context, userID, projectID string) (CommitResult, error) {
+func (s *Service) ReconcileSyncJournal(ctx context.Context, userID, projectID string, req ReconcileSyncRequest) (CommitResult, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
 	defer cancel()
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
+	if !req.Confirm {
+		return CommitResult{}, &ProviderError{
+			Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_recovery_confirm_required",
+			Message: "confirm=true is required to reconcile sync recovery state.",
+		}
+	}
 	j, err := s.readSyncJournal(projectID)
 	if err != nil {
 		return CommitResult{}, err
@@ -191,7 +205,7 @@ func (s *Service) ReconcileSyncJournal(ctx context.Context, userID, projectID st
 	isLowCode := domain.NormalizeAuthoringMode(p.AuthoringMode) == domain.AuthoringModeLowCode
 	switch j.Op {
 	case "revert_commit":
-		return s.reconcileRevertJournal(ctx, userID, p, binding, tok, j, localFiles, localRev, localDigest, isLowCode)
+		return s.reconcileRevertJournal(ctx, userID, p, binding, tok, j, req, localFiles, localRev, localDigest, isLowCode)
 	case "switch_branch":
 		return s.reconcileSwitchJournal(ctx, userID, p, binding, tok, j, localRev, localDigest, isLowCode)
 	default:
@@ -209,6 +223,7 @@ func (s *Service) reconcileRevertJournal(
 	binding *domain.GitHubProjectBinding,
 	tok string,
 	j *syncOpJournal,
+	req ReconcileSyncRequest,
 	localFiles map[string][]byte,
 	localRev int64,
 	localDigest string,
@@ -216,23 +231,60 @@ func (s *Service) reconcileRevertJournal(
 ) (CommitResult, error) {
 	remoteSHA := j.RemoteNewSHA
 	if j.Phase == "remote_pending" && remoteSHA == "" {
-		headSHA, err := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, j.TargetBranch)
-		if err != nil {
-			return CommitResult{}, err
-		}
-		if headSHA == j.OriginalHead {
+		// Never auto-clear or auto-attribute on a single head read or tree match alone when remote outcome is uncertain.
+		expHead := strings.TrimSpace(req.ExpectedRemoteHead)
+		switch strings.TrimSpace(req.ConfirmResolution) {
+		case "confirm_remote_not_applied":
+			if expHead == "" || expHead != j.OriginalHead {
+				return CommitResult{}, &ProviderError{
+					Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_sync_recovery_ambiguous",
+					Message: fmt.Sprintf("confirm_remote_not_applied requires expectedRemoteHead=%q.", j.OriginalHead),
+				}
+			}
+			headSHA, err := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, j.TargetBranch)
+			if err != nil {
+				return CommitResult{}, err
+			}
+			if headSHA != j.OriginalHead {
+				return CommitResult{}, &ProviderError{
+					Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_sync_recovery_ambiguous",
+					Message: fmt.Sprintf("Remote branch head is now %q (expected %q); verify remote history before reconciling.", headSHA, j.OriginalHead),
+				}
+			}
 			if localDigest != j.OriginalDigest {
 				return CommitResult{}, &ProviderError{
 					Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_sync_recovery_local_diverged",
-					Message: "Remote revert did not land, but local workspace changed; resolve manually.",
+					Message: "Remote revert did not land, but local workspace changed; preserve edits and resolve manually.",
 				}
 			}
 			if cErr := s.clearSyncJournal(p.ID); cErr != nil {
 				return CommitResult{}, cErr
 			}
 			return CommitResult{LocalRevision: localRev}, nil
+		case "confirm_remote_applied":
+			if expHead == "" || expHead == j.OriginalHead {
+				return CommitResult{}, &ProviderError{
+					Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_sync_recovery_ambiguous",
+					Message: "confirm_remote_applied requires expectedRemoteHead set to the verified remote revert commit SHA.",
+				}
+			}
+			headSHA, err := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, j.TargetBranch)
+			if err != nil {
+				return CommitResult{}, err
+			}
+			if headSHA != expHead {
+				return CommitResult{}, &ProviderError{
+					Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_sync_recovery_ambiguous",
+					Message: fmt.Sprintf("Remote branch head is %q, not expected %q.", headSHA, expHead),
+				}
+			}
+			remoteSHA = expHead
+		default:
+			return CommitResult{}, &ProviderError{
+				Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_sync_recovery_ambiguous",
+				Message: fmt.Sprintf("Remote revert outcome for branch %q (base %s) is uncertain. Inspect GitHub branch history and submit confirmResolution (confirm_remote_not_applied or confirm_remote_applied) with expectedRemoteHead.", j.TargetBranch, j.OriginalHead),
+			}
 		}
-		remoteSHA = headSHA
 	}
 	if remoteSHA == "" {
 		return CommitResult{}, &ProviderError{

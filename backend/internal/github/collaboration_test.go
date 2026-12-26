@@ -611,9 +611,14 @@ func TestCollaborationWriteAheadAndAlternateMutationsBlocked(t *testing.T) {
 		t.Fatalf("expected UnlinkProject blocked, got %v", err)
 	}
 
-	// 3. Ambiguous remote head with non-matching digest remains blocked on ReconcileSyncJournal!
+	// 3. Ambiguous remote_pending MUST stay blocked without explicit confirmResolution, and mismatched digest stays blocked!
+	if _, err := svc.ReconcileSyncJournal(ctx, "user-1", pid, ReconcileSyncRequest{Confirm: true}); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_ambiguous" {
+		t.Fatalf("expected github_sync_recovery_ambiguous without confirmResolution, got %v", err)
+	}
 	remoteHead = "head-other"
-	if _, err := svc.ReconcileSyncJournal(ctx, "user-1", pid); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_ambiguous" {
+	if _, err := svc.ReconcileSyncJournal(ctx, "user-1", pid, ReconcileSyncRequest{
+		Confirm: true, ConfirmResolution: "confirm_remote_applied", ExpectedRemoteHead: "head-other",
+	}); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_ambiguous" {
 		t.Fatalf("expected github_sync_recovery_ambiguous for mismatched remote snapshot, got %v", err)
 	}
 	remoteHead = "head-feat"
@@ -625,7 +630,9 @@ func TestCollaborationWriteAheadAndAlternateMutationsBlocked(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ReconcileSyncJournal(ctx, "user-1", pid); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_local_diverged" {
+	if _, err := svc.ReconcileSyncJournal(ctx, "user-1", pid, ReconcileSyncRequest{
+		Confirm: true, ConfirmResolution: "confirm_remote_not_applied", ExpectedRemoteHead: "head-feat",
+	}); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_local_diverged" {
 		t.Fatalf("expected github_sync_recovery_local_diverged preserving human draft, got %v", err)
 	}
 	if fc, err := srcSvc.ReadFile(ctx, pid, "new.txt", 0); err != nil || fc.Content != "draft\n" {

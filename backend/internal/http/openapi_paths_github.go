@@ -42,6 +42,7 @@ func openapiPathsGitHub() map[string]any {
 	p["/api/v1/projects/{project}/github/branch"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Switch bound GitHub branch", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": okJSON}}
 	p["/api/v1/projects/{project}/github/commit-push"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Commit and push Workspace revision to GitHub", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": okJSON}}
 	p["/api/v1/projects/{project}/github/pull"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Pull pinned GitHub commit into Workspace", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": okJSON}}
+	p["/api/v1/projects/{project}/github/recovery/reconcile"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Owner-authorized GitHub sync journal recovery reconciliation", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": okJSON}}
 	p["/api/v1/projects/{project}/github/pull-requests"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Open a GitHub pull request", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": createdJSON}}
 	p["/api/v1/projects/{project}/github/grants"] = oaMap{
 		"get":  oaMap{"tags": []string{"GitHub"}, "summary": "List scoped GitHub MCP grants", "security": sec, "parameters": []oaMap{projectParam}, "responses": okJSON},

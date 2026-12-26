@@ -341,6 +341,29 @@ func (s *server) projectGitHubFileDiff(c *fiber.Ctx) error {
 	return c.JSON(diff)
 }
 
+func (s *server) projectGitHubReconcileRecovery(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	p, user, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
+		return err
+	}
+	if s.github == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
+	}
+	var req githubsvc.ReconcileSyncRequest
+	if err := json.Unmarshal(c.Body(), &req); err != nil {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
+	}
+	if !req.Confirm {
+		return writeProblem(c, fiber.StatusBadRequest, "github_recovery_confirm_required", "confirm=true is required to reconcile sync recovery state.")
+	}
+	res, err := s.github.ReconcileSyncJournal(c.UserContext(), user.ID, p.ID, req)
+	if err != nil {
+		return githubProblem(c, err)
+	}
+	return c.JSON(res)
+}
+
 func githubProblem(c *fiber.Ctx, err error) error {
 	var pe *githubsvc.ProviderError
 	if errors.As(err, &pe) {
