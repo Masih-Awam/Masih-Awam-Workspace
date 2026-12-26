@@ -127,43 +127,43 @@ export function GitHubBranchBar({
 
         <Button
           type="button"
-          size="xs"
-          variant={showNewBranch ? "secondary" : "outline"}
+          size="icon-xs"
+          variant={showNewBranch ? "secondary" : "ghost"}
           disabled={busy}
           onClick={() => {
             setShowNewBranch((v) => !v);
             setShowCreatePR(false);
           }}
-          title="Create new branch"
-          className="h-7 px-2 text-[11px]"
+          title="New branch"
+          aria-label="New branch"
+          className="h-7 w-7 shrink-0"
         >
-          <Plus className="size-3" />
-          <span className="hidden sm:inline">Branch</span>
+          <Plus className="size-3.5" />
         </Button>
 
         <Button
           type="button"
-          size="xs"
-          variant={showCreatePR ? "secondary" : "outline"}
+          size="icon-xs"
+          variant={showCreatePR ? "secondary" : "ghost"}
           disabled={busy}
           onClick={() => {
             setShowCreatePR((v) => !v);
             setShowNewBranch(false);
           }}
-          title="Create Pull Request"
-          className="h-7 px-2 text-[11px]"
+          title="Open PR"
+          aria-label="Open PR"
+          className="h-7 w-7 shrink-0"
         >
-          <GitPullRequest className="size-3" />
-          <span className="hidden sm:inline">PR</span>
+          <GitPullRequest className="size-3.5" />
         </Button>
       </div>
 
       {showNewBranch && (
-        <div className="flex items-center gap-1.5 rounded-md border border-border bg-muted/30 p-1.5">
+        <div className="flex items-center gap-1.5 pt-0.5">
           <Input
             value={newBranchName}
             onChange={(e) => setNewBranchName(e.target.value)}
-            placeholder="feature/my-branch"
+            placeholder="Branch name"
             className="h-7 font-mono text-xs"
           />
           <Button type="button" size="xs" disabled={busy || !newBranchName.trim()} onClick={() => void handleCreateBranchSubmit()}>
@@ -173,11 +173,11 @@ export function GitHubBranchBar({
       )}
 
       {showCreatePR && (
-        <div className="space-y-1.5 rounded-md border border-border bg-muted/30 p-2">
+        <div className="space-y-1.5 pt-0.5">
           <Input
             value={prTitle}
             onChange={(e) => setPrTitle(e.target.value)}
-            placeholder="Pull request title"
+            placeholder="PR title"
             className="h-7 text-xs"
           />
           <div className="flex items-center gap-1.5">

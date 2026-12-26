@@ -16,7 +16,6 @@ import {
   switchProjectGitHubBranchApi,
   unlinkProjectGitHubApi,
 } from "@/adapters/github-api";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -371,35 +370,58 @@ export function GitHubSourceControlPanel({
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               Source Control
             </span>
-            {linked && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                onClick={() => void refresh()}
-                disabled={busy || loading}
-                title="Fetch & refresh status"
-              >
-                <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
-              </Button>
+            {linked && binding && (
+              <div className="flex items-center gap-0.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => void refresh()}
+                  disabled={busy || loading}
+                  title="Fetch & refresh"
+                >
+                  <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
+                </Button>
+                <Button type="button" variant="ghost" size="icon-xs" asChild title="Open on GitHub">
+                  <a href={`https://github.com/${binding.fullName}`} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="ghost" size="icon-xs" title="More actions">
+                      <MoreHorizontal className="size-3.5" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-48">
+                    <DropdownMenuItem onSelect={() => setGrantsOpen(true)}>
+                      <Shield className="size-3.5" /> MCP Agent Grants
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" onSelect={() => void handleUnlink()}>
+                      <Unlink className="size-3.5" /> Unlink Repository
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
             )}
           </div>
         )}
 
         {actionError && (
-          <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+          <div role="alert" className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[11px] text-destructive">
             {actionError}
           </div>
         )}
         {actionNotice && (
-          <div role="status" className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-700 dark:text-emerald-300">
+          <div role="status" className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-700 dark:text-emerald-300">
             {actionNotice}
           </div>
         )}
         {dirtyLocal && (
-          <div role="status" className="flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
-            <AlertTriangle className="size-3.5 shrink-0" />
-            <span>Unsaved editor changes detected. Save or discard before pulling or switching branches.</span>
+          <div role="status" className="flex items-center gap-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+            <AlertTriangle className="size-3 shrink-0" />
+            <span>Unsaved editor changes detected.</span>
           </div>
         )}
 
@@ -446,55 +468,59 @@ export function GitHubSourceControlPanel({
             onCreateRepo={handleCreateRepo}
           />
         ) : binding ? (
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-1.5 rounded-md border border-border bg-card px-2.5 py-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate font-mono text-xs font-medium">{binding.fullName}</span>
-                  <Badge variant={status.syncState === "diverged" ? "destructive" : "secondary"} className="h-4 px-1.5 text-[10px]">
-                    {syncStateLabel(status.syncState)}
-                  </Badge>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  r{status.localRevision}
-                  {status.remoteHeadSha ? ` · ${status.remoteHeadSha.slice(0, 7)}` : " · empty remote"}
-                </p>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span
+                  className={`size-2 shrink-0 rounded-full ${
+                    status.syncState === "in_sync"
+                      ? "bg-emerald-500"
+                      : status.syncState === "diverged"
+                        ? "bg-destructive"
+                        : "bg-amber-500"
+                  }`}
+                  title={syncStateLabel(status.syncState)}
+                />
+                <span className="truncate font-mono text-[11px] font-medium" title={binding.fullName}>
+                  {binding.fullName}
+                </span>
               </div>
-
-              <div className="flex shrink-0 items-center gap-0.5">
-                {!isSidebar && (
+              <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                r{status.localRevision}
+                {status.remoteHeadSha ? ` · ${status.remoteHeadSha.slice(0, 7)}` : ""}
+              </span>
+              {!isSidebar && (
+                <div className="flex shrink-0 items-center gap-0.5">
                   <Button type="button" variant="ghost" size="icon-xs" onClick={() => void refresh()} disabled={busy} title="Refresh">
                     <RefreshCw className="size-3.5" />
                   </Button>
-                )}
-                <Button type="button" variant="ghost" size="icon-xs" asChild title="Open on GitHub">
-                  <a href={`https://github.com/${binding.fullName}`} target="_blank" rel="noopener noreferrer">
-                    <ExternalLink className="size-3.5" />
-                  </a>
-                </Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="ghost" size="icon-xs" title="Repository options">
-                      <MoreHorizontal className="size-3.5" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-48">
-                    <DropdownMenuItem onSelect={() => setGrantsOpen(true)}>
-                      <Shield className="size-3.5" /> MCP Agent Grants
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="destructive" onSelect={() => void handleUnlink()}>
-                      <Unlink className="size-3.5" /> Unlink Repository
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
+                  <Button type="button" variant="ghost" size="icon-xs" asChild title="Open on GitHub">
+                    <a href={`https://github.com/${binding.fullName}`} target="_blank" rel="noopener noreferrer">
+                      <ExternalLink className="size-3.5" />
+                    </a>
+                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button type="button" variant="ghost" size="icon-xs" title="More actions">
+                        <MoreHorizontal className="size-3.5" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-48">
+                      <DropdownMenuItem onSelect={() => setGrantsOpen(true)}>
+                        <Shield className="size-3.5" /> MCP Agent Grants
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onSelect={() => void handleUnlink()}>
+                        <Unlink className="size-3.5" /> Unlink Repository
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              )}
             </div>
 
             {status.statusMessage && (
-              <p className="rounded border border-border bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                {status.statusMessage}
-              </p>
+              <p className="px-0.5 text-[11px] text-muted-foreground">{status.statusMessage}</p>
             )}
 
             <GitHubBranchBar
@@ -512,9 +538,9 @@ export function GitHubSourceControlPanel({
               <Textarea
                 value={commitMessage}
                 onChange={(e) => setCommitMessage(e.target.value)}
-                placeholder="Commit message (e.g. feat: update project)"
+                placeholder="Message"
                 rows={2}
-                className="min-h-14 resize-y text-xs"
+                className="min-h-12 resize-y text-xs"
               />
               <div className="flex items-center gap-1.5">
                 <Button
@@ -522,6 +548,7 @@ export function GitHubSourceControlPanel({
                   size="xs"
                   className="flex-1"
                   disabled={busy || !commitMessage.trim() || status.syncState === "denied"}
+                  title={status.publishPolicyNote}
                   onClick={() => void handleCommitPush()}
                 >
                   <ArrowUpFromLine className="size-3" />
@@ -552,19 +579,19 @@ export function GitHubSourceControlPanel({
             </div>
 
             {hasDeletions && (
-              <div className="flex items-center gap-2 rounded border border-destructive/30 bg-destructive/5 p-2">
+              <div className="flex items-center gap-2 pt-0.5">
                 <Checkbox id="gh-confirm-del" checked={confirmDeletions} onCheckedChange={(v) => setConfirmDeletions(Boolean(v))} />
                 <Label htmlFor="gh-confirm-del" className="text-[11px] text-destructive">
-                  Confirm deleting tracked remote file(s)
+                  Confirm file deletions
                 </Label>
               </div>
             )}
 
             {needsNonEmptyConfirm && (
-              <div className="flex items-center gap-2 rounded border border-amber-500/30 bg-amber-500/10 p-2">
+              <div className="flex items-center gap-2 pt-0.5">
                 <Checkbox id="gh-confirm-nonempty" checked={allowNonEmptyRemote} onCheckedChange={(v) => setAllowNonEmptyRemote(Boolean(v))} />
-                <Label htmlFor="gh-confirm-nonempty" className="text-[11px] text-amber-700 dark:text-amber-300">
-                  Remote branch is non-empty; confirm exporting over it
+                <Label htmlFor="gh-confirm-nonempty" className="text-[11px] text-amber-600 dark:text-amber-400">
+                  Confirm overwrite remote
                 </Label>
               </div>
             )}
@@ -585,8 +612,6 @@ export function GitHubSourceControlPanel({
               onResolveConflict={onResolveConflict}
               onDiscardFile={onDiscardFile ? (p) => void onDiscardFile(p) : undefined}
             />
-
-            <p className="text-[10px] leading-relaxed text-muted-foreground">{status.publishPolicyNote}</p>
           </div>
         ) : null}
       </div>

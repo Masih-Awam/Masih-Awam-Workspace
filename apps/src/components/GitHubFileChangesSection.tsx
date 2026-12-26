@@ -47,7 +47,7 @@ export function GitHubFileChangesSection({
   const [conflictsOpen, setConflictsOpen] = useState(true);
   const [stagedOpen, setStagedOpen] = useState(true);
   const [changesOpen, setChangesOpen] = useState(true);
-  const [warningsOpen, setWarningsOpen] = useState(true);
+  const [warningsOpen, setWarningsOpen] = useState(false);
 
   const stagedSet = new Set(stagedPaths);
   const stagedDiffs = diffs.filter((d) => stagedSet.has(d.path));
@@ -132,42 +132,42 @@ export function GitHubFileChangesSection({
   };
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2 pt-1">
       {diverged && diffs.length > 0 && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/5 p-1.5">
+        <div className="space-y-1 border-t border-destructive/30 pt-2">
           <button
             type="button"
             onClick={() => setConflictsOpen((v) => !v)}
-            className="flex w-full items-center justify-between text-xs font-medium text-destructive"
+            className="flex w-full items-center justify-between px-0.5 text-[11px] font-semibold uppercase tracking-wide text-destructive"
           >
             <span className="flex items-center gap-1">
-              {conflictsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-              Merge Conflicts
+              {conflictsOpen ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+              Conflicts
             </span>
             <Badge variant="destructive" className="h-4 px-1.5 text-[10px]">
               {diffs.length}
             </Badge>
           </button>
           {conflictsOpen && (
-            <div className="mt-1 max-h-32 space-y-0.5 overflow-y-auto">
+            <div className="max-h-32 space-y-0.5 overflow-y-auto">
               {diffs.map((d) => renderDiffRow(d, "conflict"))}
             </div>
           )}
         </div>
       )}
 
-      <div className="rounded-md border border-border/80 bg-background/40 p-1.5">
-        <div className="flex items-center justify-between px-1">
-          <button
-            type="button"
-            onClick={() => setStagedOpen((v) => !v)}
-            className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground"
-          >
-            {stagedOpen ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-            Staged Changes
-          </button>
-          <div className="flex items-center gap-1">
-            {stagedDiffs.length > 0 && (
+      {stagedDiffs.length > 0 && (
+        <div className="space-y-1 border-t border-border/60 pt-2">
+          <div className="flex items-center justify-between px-0.5">
+            <button
+              type="button"
+              onClick={() => setStagedOpen((v) => !v)}
+              className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
+            >
+              {stagedOpen ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+              Staged
+            </button>
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 disabled={busy}
@@ -178,97 +178,93 @@ export function GitHubFileChangesSection({
               >
                 <Minus className="size-3" />
               </button>
-            )}
-            <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
-              {stagedDiffs.length}
-            </Badge>
+              <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                {stagedDiffs.length}
+              </Badge>
+            </div>
           </div>
+          {stagedOpen && (
+            <div className="max-h-36 space-y-0.5 overflow-y-auto">
+              {stagedDiffs.map((d) => renderDiffRow(d, "staged"))}
+            </div>
+          )}
         </div>
-        {stagedOpen && (
-          <div className="mt-1 max-h-36 space-y-0.5 overflow-y-auto">
-            {stagedDiffs.length === 0 ? (
-              <p className="px-1.5 py-1 text-[11px] text-muted-foreground">
-                No staged files. Stage individual files or commit all changes.
-              </p>
-            ) : (
-              stagedDiffs.map((d) => renderDiffRow(d, "staged"))
-            )}
-          </div>
-        )}
-      </div>
+      )}
 
-      <div className="rounded-md border border-border/80 bg-background/40 p-1.5">
-        <div className="flex items-center justify-between px-1">
-          <button
-            type="button"
-            onClick={() => setChangesOpen((v) => !v)}
-            className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground"
-          >
-            {changesOpen ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-            Changes
-          </button>
-          <div className="flex items-center gap-1">
-            {unstagedDiffs.length > 0 && (
-              <button
-                type="button"
-                disabled={busy}
-                aria-label="Stage all"
-                title="Stage all"
-                onClick={onStageAll}
-                className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <Plus className="size-3" />
-              </button>
-            )}
-            <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
-              {unstagedDiffs.length}
-            </Badge>
+      {diffs.length === 0 ? (
+        <p className="border-t border-border/60 px-0.5 pt-2 text-[11px] text-muted-foreground">No changes</p>
+      ) : (
+        <div className="space-y-1 border-t border-border/60 pt-2">
+          <div className="flex items-center justify-between px-0.5">
+            <button
+              type="button"
+              onClick={() => setChangesOpen((v) => !v)}
+              className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
+            >
+              {changesOpen ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+              Changes
+            </button>
+            <div className="flex items-center gap-1">
+              {unstagedDiffs.length > 0 && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label="Stage all"
+                  title="Stage all"
+                  onClick={onStageAll}
+                  className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <Plus className="size-3" />
+                </button>
+              )}
+              <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                {unstagedDiffs.length}
+              </Badge>
+            </div>
           </div>
+          {changesOpen && unstagedDiffs.length > 0 && (
+            <div className="max-h-44 space-y-0.5 overflow-y-auto">
+              {unstagedDiffs.map((d) => renderDiffRow(d, "unstaged"))}
+            </div>
+          )}
         </div>
-        {changesOpen && (
-          <div className="mt-1 max-h-40 space-y-0.5 overflow-y-auto">
-            {unstagedDiffs.length === 0 ? (
-              <p className="px-1.5 py-1 text-[11px] text-muted-foreground">No unstaged file differences.</p>
-            ) : (
-              unstagedDiffs.map((d) => renderDiffRow(d, "unstaged"))
-            )}
-          </div>
-        )}
-      </div>
+      )}
 
       {warnings.length > 0 && (
-        <div className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2">
+        <div className="space-y-1 border-t border-border/60 pt-2">
           <button
             type="button"
             onClick={() => setWarningsOpen((v) => !v)}
-            className="flex w-full items-center justify-between text-xs font-medium text-amber-700 dark:text-amber-300"
+            className="flex w-full items-center justify-between px-0.5 text-[11px] text-amber-600 hover:text-amber-500 dark:text-amber-400"
           >
             <span className="flex items-center gap-1.5">
-              <AlertTriangle className="size-3.5 shrink-0" />
-              Sensitive Content Warnings ({warnings.length})
+              <AlertTriangle className="size-3 shrink-0" />
+              {warnings.length} {warnings.length === 1 ? "warning" : "warnings"}
             </span>
-            {warningsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+            {warningsOpen ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
           </button>
           {warningsOpen && (
-            <div className="max-h-24 space-y-1 overflow-y-auto rounded bg-background/60 p-1.5 text-[11px]">
-              {warnings.map((w, idx) => (
-                <div key={`${w.path}-${idx}`} className="flex flex-col border-b border-border/50 pb-1 last:border-b-0 last:pb-0">
-                  <span className="truncate font-mono font-medium">{w.path}</span>
-                  <span className="text-muted-foreground">{w.reason}</span>
-                </div>
-              ))}
+            <div className="space-y-1.5 pl-1 pt-0.5">
+              <div className="max-h-24 space-y-1 overflow-y-auto text-[11px]">
+                {warnings.map((w, idx) => (
+                  <div key={`${w.path}-${idx}`} className="flex flex-col">
+                    <span className="truncate font-mono">{w.path}</span>
+                    <span className="text-muted-foreground">{w.reason}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="gh-confirm-sensitive"
+                  checked={confirmSensitive}
+                  onCheckedChange={(v) => onConfirmSensitiveChange(Boolean(v))}
+                />
+                <Label htmlFor="gh-confirm-sensitive" className="text-[11px] text-amber-600 dark:text-amber-400">
+                  Confirm export
+                </Label>
+              </div>
             </div>
           )}
-          <div className="flex items-center gap-2 pt-0.5">
-            <Checkbox
-              id="gh-confirm-sensitive"
-              checked={confirmSensitive}
-              onCheckedChange={(v) => onConfirmSensitiveChange(Boolean(v))}
-            />
-            <Label htmlFor="gh-confirm-sensitive" className="text-[11px] text-amber-700 dark:text-amber-300">
-              I reviewed the {warnings.length} sensitive content warning(s) and confirm export
-            </Label>
-          </div>
         </div>
       )}
     </div>
