@@ -1,0 +1,389 @@
+package execbroker
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+const (
+	GitHubGrantTTLSeconds  = 600
+	maxGitHubGrantsPerProj = 100
+)
+
+// GitHubGrant is a server-enforced, single-use, actor- and revision-bound permission
+// for an MCP agent to perform a mutating GitHub operation on a specific project.
+type GitHubGrant struct {
+	ID                 string     `json:"id"`
+	ActorID            string     `json:"actorId"`
+	CredentialID       string     `json:"credentialId"`
+	IssuedBy           string     `json:"issuedBy"`
+	ProjectID          string     `json:"projectId"`
+	ConnectionUserID   string     `json:"connectionUserId"`
+	GitHubUserID       int64      `json:"githubUserId"`
+	InstallationID     int64      `json:"installationId"`
+	RepoID             int64      `json:"repoId"`
+	Branch             string     `json:"branch"`
+	BaseBranch         string     `json:"baseBranch,omitempty"`
+	Operation          string     `json:"operation"` // "link" | "create_branch" | "commit_push" | "pull" | "create_pr"
+	ExpectedLocalRev   int64      `json:"expectedLocalRevision,omitempty"`
+	ExpectedRemoteHead string     `json:"expectedRemoteHead,omitempty"`
+	ExpectEmptyRemote  bool       `json:"expectEmptyRemote,omitempty"`
+	IssuedAt           time.Time  `json:"issuedAt"`
+	ExpiresAt          time.Time  `json:"expiresAt"`
+	ConsumedAt         *time.Time `json:"consumedAt,omitempty"`
+	RevokedAt          *time.Time `json:"revokedAt,omitempty"`
+	RevokedBy          string     `json:"revokedBy,omitempty"`
+	RevokeReason       string     `json:"revokeReason,omitempty"`
+}
+
+// IssueGitHubGrantRequest requests a scoped GitHub mutation grant.
+type IssueGitHubGrantRequest struct {
+	ActorID            string `json:"actorId"`
+	CredentialID       string `json:"credentialId"`
+	ProjectID          string `json:"projectId"`
+	ConnectionUserID   string `json:"connectionUserId"`
+	GitHubUserID       int64  `json:"githubUserId"`
+	InstallationID     int64  `json:"installationId"`
+	RepoID             int64  `json:"repoId"`
+	Branch             string `json:"branch"`
+	BaseBranch         string `json:"baseBranch,omitempty"`
+	Operation          string `json:"operation"`
+	ExpectedLocalRev   int64  `json:"expectedLocalRevision,omitempty"`
+	ExpectedRemoteHead string `json:"expectedRemoteHead,omitempty"`
+	ExpectEmptyRemote  bool   `json:"expectEmptyRemote,omitempty"`
+	TTLSeconds         int    `json:"ttlSeconds,omitempty"`
+}
+
+// AuthorizeGitHubGrantRequest validates an MCP agent's GitHub mutation attempt.
+type AuthorizeGitHubGrantRequest struct {
+	GrantID            string
+	ActorID            string
+	CredentialID       string
+	ProjectID          string
+	ConnectionUserID   string
+	GitHubUserID       int64
+	InstallationID     int64
+	RepoID             int64
+	Branch             string
+	BaseBranch         string
+	Operation          string
+	ExpectedLocalRev   int64
+	ExpectedRemoteHead string
+	ExpectEmptyRemote  bool
+}
+
+type githubGrantAuditEntry struct {
+	Timestamp time.Time `json:"timestamp"`
+	Action    string    `json:"action"`
+	GrantID   string    `json:"grantId"`
+	ProjectID string    `json:"projectId"`
+	ActorID   string    `json:"actorId"`
+	Operation string    `json:"operation"`
+	Reason    string    `json:"reason,omitempty"`
+}
+
+// GitHubGrantStore persists and enforces scoped GitHub grants under workRoot/grants/github-grants.json.
+type GitHubGrantStore struct {
+	workRoot string
+	mu       sync.Mutex
+	grants   map[string]*GitHubGrant
+}
+
+// NewGitHubGrantStore loads or initializes a GitHubGrantStore under workRoot.
+func NewGitHubGrantStore(workRoot string) *GitHubGrantStore {
+	s := &GitHubGrantStore{
+		workRoot: workRoot,
+		grants:   make(map[string]*GitHubGrant),
+	}
+	s.loadLocked()
+	return s
+}
+
+func (s *GitHubGrantStore) grantsFile() string {
+	return filepath.Join(s.workRoot, "grants", "github-grants.json")
+}
+
+func (s *GitHubGrantStore) auditFile() string {
+	return filepath.Join(s.workRoot, "grants", "github-grants-audit.jsonl")
+}
+
+func (s *GitHubGrantStore) loadLocked() {
+	if strings.TrimSpace(s.workRoot) == "" {
+		return
+	}
+	raw, err := os.ReadFile(s.grantsFile())
+	if err != nil {
+		return
+	}
+	var list []*GitHubGrant
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return
+	}
+	for _, g := range list {
+		if g != nil && g.ID != "" {
+			s.grants[g.ID] = g
+		}
+	}
+}
+
+func (s *GitHubGrantStore) persistLocked() error {
+	if strings.TrimSpace(s.workRoot) == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(s.grantsFile()), 0o750); err != nil {
+		return err
+	}
+	list := make([]*GitHubGrant, 0, len(s.grants))
+	for _, g := range s.grants {
+		list = append(list, g)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].IssuedAt.After(list[j].IssuedAt) })
+	raw, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeGitHubGrantsAtomic(s.grantsFile(), append(raw, '\n'))
+}
+
+func (s *GitHubGrantStore) appendAuditLocked(action string, g *GitHubGrant, reason string) {
+	if strings.TrimSpace(s.workRoot) == "" || g == nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(s.auditFile()), 0o750)
+	line, err := json.Marshal(githubGrantAuditEntry{
+		Timestamp: time.Now().UTC(),
+		Action:    action,
+		GrantID:   g.ID,
+		ProjectID: g.ProjectID,
+		ActorID:   g.ActorID,
+		Operation: g.Operation,
+		Reason:    reason,
+	})
+	if err != nil {
+		return
+	}
+	if f, err := os.OpenFile(s.auditFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+		_, _ = f.Write(append(line, '\n'))
+		_ = f.Close()
+	}
+}
+
+func writeGitHubGrantsAtomic(target string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".gh-grants-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return os.Rename(tmpName, target)
+}
+
+func validGitHubGrantOp(op string) bool {
+	switch op {
+	case "link", "create_branch", "commit_push", "pull", "create_pr":
+		return true
+	default:
+		return false
+	}
+}
+
+// Issue creates a single-use, strictly bound GitHub mutation grant.
+func (s *GitHubGrantStore) Issue(req IssueGitHubGrantRequest, issuedBy string) (GitHubGrant, error) {
+	if strings.TrimSpace(req.ActorID) == "" || strings.TrimSpace(req.CredentialID) == "" || strings.TrimSpace(req.ProjectID) == "" || strings.TrimSpace(req.ConnectionUserID) == "" {
+		return GitHubGrant{}, fmt.Errorf("%w: actorId, credentialId, projectId, and connectionUserId are required", ErrGrantDenied)
+	}
+	if req.GitHubUserID <= 0 || req.InstallationID <= 0 || req.RepoID <= 0 || strings.TrimSpace(req.Branch) == "" {
+		return GitHubGrant{}, fmt.Errorf("%w: githubUserId, installationId, repoId, and branch are required", ErrGrantDenied)
+	}
+	if !validGitHubGrantOp(req.Operation) {
+		return GitHubGrant{}, fmt.Errorf("%w: unsupported github grant operation %q", ErrGrantDenied, req.Operation)
+	}
+	if (req.Operation == "create_branch" || req.Operation == "create_pr") && strings.TrimSpace(req.BaseBranch) == "" {
+		return GitHubGrant{}, fmt.Errorf("%w: baseBranch is required for %s", ErrGrantDenied, req.Operation)
+	}
+	if req.Operation == "commit_push" || req.Operation == "pull" {
+		if req.ExpectedLocalRev <= 0 || (strings.TrimSpace(req.ExpectedRemoteHead) == "" && !req.ExpectEmptyRemote) {
+			return GitHubGrant{}, fmt.Errorf("%w: expectedLocalRevision and expectedRemoteHead (or expectEmptyRemote) are required for %s", ErrGrantDenied, req.Operation)
+		}
+	}
+	ttl := req.TTLSeconds
+	if ttl <= 0 || ttl > 3600 {
+		ttl = GitHubGrantTTLSeconds
+	}
+	now := time.Now().UTC()
+	g := &GitHubGrant{
+		ID:                 "ghg-" + uuid.NewString()[:12],
+		ActorID:            strings.TrimSpace(req.ActorID),
+		CredentialID:       strings.TrimSpace(req.CredentialID),
+		IssuedBy:           issuedBy,
+		ProjectID:          req.ProjectID,
+		ConnectionUserID:   req.ConnectionUserID,
+		GitHubUserID:       req.GitHubUserID,
+		InstallationID:     req.InstallationID,
+		RepoID:             req.RepoID,
+		Branch:             strings.TrimSpace(req.Branch),
+		BaseBranch:         strings.TrimSpace(req.BaseBranch),
+		Operation:          req.Operation,
+		ExpectedLocalRev:   req.ExpectedLocalRev,
+		ExpectedRemoteHead: strings.TrimSpace(req.ExpectedRemoteHead),
+		ExpectEmptyRemote:  req.ExpectEmptyRemote,
+		IssuedAt:           now,
+		ExpiresAt:          now.Add(time.Duration(ttl) * time.Second),
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.grants[g.ID] = g
+	s.pruneProjectLocked(req.ProjectID)
+	if err := s.persistLocked(); err != nil {
+		return GitHubGrant{}, err
+	}
+	s.appendAuditLocked("issued", g, "")
+	return *g, nil
+}
+
+// AuthorizeAndConsume validates every strict binding on a GitHub grant and consumes it atomically.
+func (s *GitHubGrantStore) AuthorizeAndConsume(req AuthorizeGitHubGrantRequest) (GitHubGrant, error) {
+	if strings.TrimSpace(req.GrantID) == "" {
+		return GitHubGrant{}, fmt.Errorf("%w: grantId is required", ErrGrantDenied)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	g, ok := s.grants[req.GrantID]
+	if !ok {
+		return GitHubGrant{}, fmt.Errorf("%w: unknown grant", ErrGrantDenied)
+	}
+	if g.RevokedAt != nil {
+		s.appendAuditLocked("denied", g, "revoked")
+		return GitHubGrant{}, ErrGrantRevoked
+	}
+	now := time.Now().UTC()
+	if !now.Before(g.ExpiresAt) {
+		s.appendAuditLocked("denied", g, "expired")
+		return GitHubGrant{}, ErrGrantExpired
+	}
+	if g.ConsumedAt != nil {
+		s.appendAuditLocked("denied", g, "already_consumed")
+		return GitHubGrant{}, fmt.Errorf("%w: grant already consumed", ErrGrantDenied)
+	}
+	if g.ProjectID != req.ProjectID || g.ConnectionUserID != req.ConnectionUserID || g.ActorID != req.ActorID || g.CredentialID != req.CredentialID {
+		s.appendAuditLocked("denied", g, "actor_credential_or_project_mismatch")
+		return GitHubGrant{}, fmt.Errorf("%w: grant actor, credential, or project mismatch", ErrGrantDenied)
+	}
+	if g.GitHubUserID != req.GitHubUserID || g.InstallationID != req.InstallationID || g.RepoID != req.RepoID || g.Branch != req.Branch || g.Operation != req.Operation {
+		s.appendAuditLocked("denied", g, "target_identity_mismatch")
+		return GitHubGrant{}, fmt.Errorf("%w: grant GitHub account, installation, repository, branch, or operation mismatch", ErrGrantDenied)
+	}
+	if (g.Operation == "create_branch" || g.Operation == "create_pr") && g.BaseBranch != req.BaseBranch {
+		s.appendAuditLocked("denied", g, "base_branch_mismatch")
+		return GitHubGrant{}, fmt.Errorf("%w: grant base branch mismatch", ErrGrantDenied)
+	}
+	if g.Operation == "commit_push" || g.Operation == "pull" {
+		if req.ExpectedLocalRev != g.ExpectedLocalRev {
+			s.appendAuditLocked("denied", g, "local_revision_mismatch")
+			return GitHubGrant{}, fmt.Errorf("%w: grant local revision mismatch", ErrGrantDenied)
+		}
+		if g.ExpectEmptyRemote != req.ExpectEmptyRemote || (!g.ExpectEmptyRemote && req.ExpectedRemoteHead != g.ExpectedRemoteHead) {
+			s.appendAuditLocked("denied", g, "remote_head_mismatch")
+			return GitHubGrant{}, fmt.Errorf("%w: grant remote head mismatch", ErrGrantDenied)
+		}
+	}
+
+	g.ConsumedAt = &now
+	if err := s.persistLocked(); err != nil {
+		return GitHubGrant{}, err
+	}
+	s.appendAuditLocked("consumed", g, "")
+	return *g, nil
+}
+
+// ListByProject returns recent GitHub grants for projectID.
+func (s *GitHubGrantStore) ListByProject(projectID string) []GitHubGrant {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]GitHubGrant, 0)
+	for _, g := range s.grants {
+		if g.ProjectID == projectID {
+			out = append(out, *g)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].IssuedAt.After(out[j].IssuedAt) })
+	return out
+}
+
+// Revoke revokes grantID for projectID.
+func (s *GitHubGrantStore) Revoke(projectID, grantID, revokedBy, reason string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, ok := s.grants[grantID]
+	if !ok || g.ProjectID != projectID {
+		return fmt.Errorf("%w: grant not found", ErrGrantDenied)
+	}
+	if g.RevokedAt == nil {
+		now := time.Now().UTC()
+		g.RevokedAt = &now
+		g.RevokedBy = revokedBy
+		g.RevokeReason = reason
+		s.appendAuditLocked("revoked", g, reason)
+		return s.persistLocked()
+	}
+	return nil
+}
+
+// RevokeByUser revokes all active grants for userID (e.g., on GitHub disconnect or account switch).
+func (s *GitHubGrantStore) RevokeByUser(userID, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UTC()
+	changed := false
+	for _, g := range s.grants {
+		if g.ConnectionUserID == userID && g.RevokedAt == nil && g.ConsumedAt == nil {
+			g.RevokedAt = &now
+			g.RevokedBy = "system"
+			g.RevokeReason = reason
+			s.appendAuditLocked("revoked", g, reason)
+			changed = true
+		}
+	}
+	if changed {
+		_ = s.persistLocked()
+	}
+}
+
+func (s *GitHubGrantStore) pruneProjectLocked(projectID string) {
+	var items []*GitHubGrant
+	for _, g := range s.grants {
+		if g.ProjectID == projectID {
+			items = append(items, g)
+		}
+	}
+	if len(items) <= maxGitHubGrantsPerProj {
+		return
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].IssuedAt.After(items[j].IssuedAt) })
+	for _, old := range items[maxGitHubGrantsPerProj:] {
+		delete(s.grants, old.ID)
+	}
+}

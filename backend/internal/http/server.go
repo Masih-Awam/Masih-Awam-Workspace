@@ -22,6 +22,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
+	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
@@ -71,6 +72,8 @@ type Options struct {
 	AdminBootstrapFile string
 	// OIDCRP is the Masih Awam Nexus OIDC Relying Party BFF client. When nil, it is initialized from env.
 	OIDCRP *oidcclient.Client
+	// GitHub is the optional GitHub App OAuth & source control service.
+	GitHub *githubsvc.Service
 }
 
 type server struct {
@@ -84,17 +87,19 @@ type server struct {
 	publishMu    sync.Mutex
 	publishLocks map[string]*sync.Mutex
 	// uploadLocks serializes the pieces of one chunked asset upload (see assets_uploads.go), keyed by upload id.
-	uploadLocks sync.Map
-	events      *studio.EventBus
-	sourceFiles *sourcefiles.Service
-	execBroker  *execbroker.Broker
-	lspManager  *execbroker.LSPManager
-	grants      *execbroker.GrantStore
-	previewMgr  *execbroker.PreviewManager
-	annotations *execbroker.AnnotationStore
-	mediaMgr    *execbroker.MediaManager
-	verifySvc   *execbroker.VerifyService
-	mcpHTTP     http.Handler
+	uploadLocks  sync.Map
+	events       *studio.EventBus
+	sourceFiles  *sourcefiles.Service
+	execBroker   *execbroker.Broker
+	lspManager   *execbroker.LSPManager
+	grants       *execbroker.GrantStore
+	previewMgr   *execbroker.PreviewManager
+	annotations  *execbroker.AnnotationStore
+	mediaMgr     *execbroker.MediaManager
+	verifySvc    *execbroker.VerifyService
+	github       *githubsvc.Service
+	githubGrants *execbroker.GitHubGrantStore
+	mcpHTTP      http.Handler
 }
 
 func (s *server) lockProjectPublish(projectID string) func() {
@@ -148,6 +153,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	var annotations *execbroker.AnnotationStore
 	var mediaMgr *execbroker.MediaManager
 	var verifySvc *execbroker.VerifyService
+	var githubGrants *execbroker.GitHubGrantStore
 	if strings.TrimSpace(opt.ProjectsDir) != "" {
 		srcSvc = sourcefiles.NewService(opt.ProjectsDir, events)
 		execRoot := filepath.Join(opt.ProjectsDir, ".execbroker")
@@ -157,6 +163,12 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		annotations = execbroker.NewAnnotationStore(execRoot)
 		mediaMgr = execbroker.NewMediaManager(srcSvc, execRoot, execBroker.CacheCoordinator())
 		verifySvc = execbroker.NewVerifyService(srcSvc, opt.ProjectsDir, execRoot, execBroker.CacheCoordinator())
+		githubGrants = execbroker.NewGitHubGrantStore(execRoot)
+		if opt.GitHub != nil {
+			opt.GitHub.SetOnAuthRevoked(func(userID string) {
+				githubGrants.RevokeByUser(userID, "github_auth_changed")
+			})
+		}
 		grants = execbroker.NewGrantStore(execRoot, func(grantID string) {
 			execBroker.CancelByGrant(grantID)
 			lspManager.CloseByGrant(grantID)
@@ -171,19 +183,21 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		verifySvc.SetGrants(grants)
 	}
 	s := &server{
-		svc:         svc,
-		oidcRP:      oidcRP,
-		opt:         opt,
-		tpl:         template.Must(template.ParseFS(templateFS, "templates/*.html")),
-		events:      events,
-		sourceFiles: srcSvc,
-		execBroker:  execBroker,
-		lspManager:  lspManager,
-		grants:      grants,
-		previewMgr:  previewMgr,
-		annotations: annotations,
-		mediaMgr:    mediaMgr,
-		verifySvc:   verifySvc,
+		svc:          svc,
+		oidcRP:       oidcRP,
+		opt:          opt,
+		tpl:          template.Must(template.ParseFS(templateFS, "templates/*.html")),
+		events:       events,
+		sourceFiles:  srcSvc,
+		execBroker:   execBroker,
+		lspManager:   lspManager,
+		grants:       grants,
+		previewMgr:   previewMgr,
+		annotations:  annotations,
+		mediaMgr:     mediaMgr,
+		verifySvc:    verifySvc,
+		github:       opt.GitHub,
+		githubGrants: githubGrants,
 	}
 	if opt.Projects != nil {
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
@@ -198,6 +212,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 			Annotations:         annotations,
 			MediaManager:        mediaMgr,
 			VerifyService:       verifySvc,
+			GitHub:              opt.GitHub,
+			GitHubGrants:        githubGrants,
 			Version:             buildinfo.Revision,
 			Screenshot:          s.captureProjectScreenshot,
 			ReferenceScreenshot: s.captureReferenceScreenshot,
@@ -371,6 +387,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/mcp/token", s.getMCPToken)
 	v1.Post("/mcp/token", s.sameOriginJSON, s.ensureMCPToken)
 	v1.Post("/mcp/token/revoke", s.sameOriginJSON, s.revokeMCPToken)
+	registerGitHubRoutes(v1, s, projectLimit)
 	app.Post("/oidc/token", byIP(opt.TokenLimit), s.token)
 	app.Get("/oidc/userinfo", s.userinfo)
 	app.Post("/oidc/userinfo", s.userinfo)

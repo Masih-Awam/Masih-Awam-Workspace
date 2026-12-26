@@ -91,6 +91,7 @@ The full gates:
 3. **Zero Unused Code, Files, Assets, or Dependencies**: Audit and delete any unused code, exports, imports, files, `public/` assets, legacy folders, or npm packages before pushing.
 4. **Zero OWASP Security Violations**: Perform a security review of all changed and existing code against **OWASP Top 10** risks before every push — verify zero XSS/injection sinks (`dangerouslySetInnerHTML`, `innerHTML`, `document.write`, `eval`, `new Function`, unvalidated `javascript:` URLs), zero hardcoded secrets/tokens/API keys/credentials, safe external link attributes (`rel="noopener noreferrer"` with `target="_blank"`), strict input validation, and no broken access control or insecure data exposure. Fix every security finding before pushing.
 5. **Max File Length (800 Lines)**: Every source and test file MUST be **at most 800 lines** (physical line count, excluding lockfiles and binary assets). If a file approaches or exceeds 800 lines, split it into cohesive modules by responsibility. Enforced via ESLint `max-lines` (`max: 800, skipBlankLines: false, skipComments: false`) in TS/TSX and line-count gate in Go.
+6. **Performance & Async Loading-State Compliance**: Enforce all demand-driven loading, skeleton/error/refresh state, request cancellation/deduplication, visibility-aware polling, and regression/network-trace gates in **Section 5a** across `apps/`, `web/`, generated UI templates, and backend APIs serving UI.
 
 ## 4. Mandatory Code Architecture
 
@@ -111,6 +112,30 @@ The full gates:
 - `web/` is the landing page and docs. Product code lives in `apps/`, never in `web/`.
 - **Native Runtime & OS Sandbox Isolation.** The Workspace runs as a native Go single binary (`cmd/mawam`) serving the embedded `apps/` SPA and API together, paired with an in-process/OS-isolated workload sandbox (`internal/sandboxd`: unprivileged Bubblewrap user namespaces / Linux Landlock or macOS Seatbelt with strict-by-default fail-closed admission; no mandatory two-Docker-container topology). Untrusted builds, tests, browser checks, renders, and generated runtimes execute under least-privilege filesystem, process, network, credential, and resource isolation; unsupported or missing required controls fail closed rather than silently degrading. The Workspace app never opens a project's database directly: it delegates through the sandbox to separate per-engine connector binaries (`cmd/connector-<engine>`) speaking `internal/connector/protocol`, with toolchains and engines installed on demand inside the sandbox rather than bundled into the app.
 - **One port.** `apps/` is built as a static SPA (`npm run build`) and the Go backend in `backend/` serves it together with the API. Never give `apps/` its own server, container or port outside local `vite` development, and never point the app at a second origin: it uses its own origin as the identity provider.
+
+## 5a. Mandatory Performance, Demand-Driven Loading & Async State Rules
+
+1. **Demand-Driven by Default (`apps/`, `web/`, Generated UI & Backend APIs)**:
+   - Code-split and `React.lazy`-load heavyweight routes, editors, panels, dialogs, previews/media, and optional libraries; mount and fetch only when the active view or tab actually needs them.
+   - Never issue hidden-tab/offscreen eager fetches, expensive offscreen renders, or speculative installs/builds/credential issuances (e.g., do not mint MCP tokens when opening unrelated Settings tabs).
+   - Keep authentication, essential shell/navigation, immediately visible/LCP content (such as above-the-fold hero media with `fetchPriority="high"`), and mandatory safety/authorization prerequisites eager. Document any justified bounded prefetch or critical exception; avoid pointless micro-fragmentation.
+   - Use native `loading="lazy"` and `decoding="async"` on below-the-fold/offscreen images and iframes, and never eagerly mount hidden offscreen media layers.
+2. **Explicit Async States & Content-Shaped Skeletons**:
+   - Every async content surface MUST explicitly handle `idle`, initial `loading`, `success`, `empty`, `error` (with actionable Retry), and `refreshing` states.
+   - Use shared shadcn `Skeleton` primitives (`apps/src/components/PageSkeletons.tsx` / `ui/skeleton.tsx`) sized to the actual content layout during initial load (including nested `<Suspense>` boundaries and data fetches).
+   - Never leave a blank/stuck screen, indefinite spinner-only or text-only initial content, a loading state masquerading as empty/unavailable/blocked, or a full-page overlay blocking unrelated sections.
+   - Keep valid same-key content visible during background/manual refresh, preserve layout/focus/keyboard navigation/scroll/dirty editor buffers, and expose accessible `aria-busy` / `role="status"` and reduced-motion support. Action buttons may show scoped busy/progress state; long-running operations must surface real progress/status and cancellation where supported.
+3. **Request Lifecycle, Caching & Visibility-Aware Polling**:
+   - Key async requests and caches by authenticated user, project, revision, and active selection; deduplicate in-flight reads, cancel obsolete reads with `AbortController`, and reject stale responses via monotonic sequence/generation guards even when a transport cannot abort.
+   - Invalidate cached state on mutations, logout, account switch, and project switch. Use bounded timeouts, retry/backoff, and avoid overlapping polls or sequential network waterfalls.
+   - Pause nonessential background polling when `document.hidden` (`Page Visibility API`) or inactive, and resume cleanly when visible. Keep required SSE, auth, and active-operation tracking correct; never cancel committed writes simply because a view unmounts.
+4. **Backend API Performance (`backend/`)**:
+   - Separate bounded summary reads from heavy detail reads, paginate collections, and defer expensive local tree/bundle/audit/diff work until binding, connection, and fail-closed authorization checks pass.
+   - Propagate `context.Context` cancellation and deadlines across handlers and provider calls; never bypass security checks, persist partial/corrupt data, or weaken mandatory verification.
+5. **Verification & Release-Gate Enforcement**:
+   - Maintain a per-surface inventory covering routes, dialogs, tabs, editors, lists, media, and async endpoints with demand triggers, loading/error/refresh handling, request counts, and test evidence.
+   - Include focused Vitest/store/API and real headless Chromium regressions verifying: initial navigation excludes inactive feature requests/chunks, selecting a feature shows a local skeleton under delayed network and transitions to ready, errors offer working retry, refresh preserves valid content, rapid project/account/tab switches cancel stale responses, and hidden documents pause nonessential polling.
+   - Record reproducible before/after browser network request and chunk measurements on representative Low-Code, High-Code, and GitHub flows alongside the 800-line and existing quality gates.
 
 ## 6. Backend Rules (`backend/`)
 

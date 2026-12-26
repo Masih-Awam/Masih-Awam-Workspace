@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CircleAlert, History, Loader2, RefreshCw, RotateCcw } from "lucide-react";
+import { InlineStatusSkeleton, PanelListSkeleton } from "@/components/PageSkeletons";
 import { rollbackMigrationApi } from "@/adapters/migrations-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -39,18 +40,21 @@ export function MigrationsPanel({ project }: { project: Project }) {
   const [rollingBack, setRollingBack] = useState(false);
   const [restoreModel, setRestoreModel] = useState(true);
   const [rollbackError, setRollbackError] = useState<string | null>(null);
+  const rollbackGenRef = useRef(0);
 
   useEffect(() => {
     void load(project.id);
   }, [project.id, load]);
 
   const openRollback = async (entry: MigrationEntry) => {
+    const gen = ++rollbackGenRef.current;
     setTarget(entry);
     setPreviewStmts([]);
     setRollbackError(null);
     setRestoreModel(true);
     setPreviewLoading(true);
     const res = await rollbackMigrationApi(project.id, entry.id, { dryRun: true, restoreModel: true });
+    if (gen !== rollbackGenRef.current) return;
     setPreviewLoading(false);
     if (!res.ok) {
       setRollbackError(res.message);
@@ -114,7 +118,9 @@ export function MigrationsPanel({ project }: { project: Project }) {
         </p>
       )}
 
-      {!loading && items.length === 0 ? (
+      {loading && items.length === 0 ? (
+        <PanelListSkeleton rows={3} label="Loading migration journal..." />
+      ) : !loading && items.length === 0 ? (
         <p className="py-2 text-xs text-muted-foreground">
           No migrations recorded yet. Click 1-Click Publish to sync your database and create a journal entry.
         </p>
@@ -176,7 +182,7 @@ export function MigrationsPanel({ project }: { project: Project }) {
       )}
 
       {target && (
-        <Dialog open onOpenChange={(open) => !open && !rollingBack && setTarget(null)}>
+        <Dialog open onOpenChange={(open) => !open && !rollingBack && (rollbackGenRef.current++, setTarget(null))}>
           <DialogContent className="sm:max-w-xl">
             <DialogHeader>
               <DialogTitle>Rollback migration v{target.version}?</DialogTitle>
@@ -186,8 +192,8 @@ export function MigrationsPanel({ project }: { project: Project }) {
             </DialogHeader>
 
             {previewLoading ? (
-              <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" /> Loading rollback SQL...
+              <div className="py-4">
+                <InlineStatusSkeleton label="Loading rollback SQL..." />
               </div>
             ) : (
               <div className="grid max-h-64 gap-2 overflow-y-auto">

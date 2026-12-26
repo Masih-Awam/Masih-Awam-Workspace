@@ -254,6 +254,8 @@ export function AssetEditor({ project, element }: { project: Project; element: A
               <img
                 src={previewUrl}
                 alt={element.name}
+                loading="lazy"
+                decoding="async"
                 className="max-h-72 max-w-full rounded border bg-background object-contain shadow-xs"
               />
             ) : element.assetKind === "video" ? (

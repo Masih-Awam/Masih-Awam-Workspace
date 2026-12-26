@@ -27,6 +27,44 @@ type ExtraClient struct {
 	PostLogoutURIs []string `json:"post_logout_uris"`
 }
 
+// Built-in public GitHub App identity for zero-config Device Flow (RFC 8628).
+// Device Flow is a public client flow and requires no client_secret in binaries or .env.
+const (
+	DefaultGitHubAppClientID = "Iv23liSuEElWDaSzD78H"
+	DefaultGitHubAppSlug     = "masih-awam-workspace-connector"
+)
+
+// GitHubConfig holds direct GitHub App OAuth settings, centralized broker settings,
+// or built-in public ClientID Device Flow settings.
+// ClientSecret is server-side only and must never be exposed to browsers, logs, or exports.
+type GitHubConfig struct {
+	ClientID     string
+	ClientSecret string
+	AppSlug      string
+	CallbackURL  string
+	BrokerURL    string
+}
+
+// DirectConfigured reports whether direct GitHub App OAuth credentials are configured.
+func (g GitHubConfig) DirectConfigured() bool {
+	return strings.TrimSpace(g.ClientID) != "" && strings.TrimSpace(g.ClientSecret) != ""
+}
+
+// UseBroker reports whether GitHub OAuth should route through an explicit centralized broker.
+func (g GitHubConfig) UseBroker() bool {
+	return !g.DirectConfigured() && strings.TrimSpace(g.BrokerURL) != ""
+}
+
+// UseDeviceFlow reports whether GitHub integration uses built-in public-client Device Flow.
+func (g GitHubConfig) UseDeviceFlow() bool {
+	return strings.TrimSpace(g.ClientID) != "" && strings.TrimSpace(g.ClientSecret) == "" && strings.TrimSpace(g.BrokerURL) == ""
+}
+
+// Configured reports whether GitHub integration is configured (direct App, broker, or Device Flow).
+func (g GitHubConfig) Configured() bool {
+	return g.DirectConfigured() || g.UseBroker() || g.UseDeviceFlow()
+}
+
 type Config struct {
 	BindHost string
 	Port     string
@@ -48,6 +86,7 @@ type Config struct {
 	AdminPassword      string
 	AdminBootstrapFile string
 	ExtraClients       []ExtraClient
+	GitHub             GitHubConfig
 }
 
 // ResolveEffectivePort resolves the HTTP listen port using the standard precedence:
@@ -124,6 +163,27 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("OIDC_CLIENTS must be a JSON array: %w", err)
 		}
 	}
+	ghSecret, err := secret("GITHUB_APP_CLIENT_SECRET", "")
+	if err != nil {
+		return nil, err
+	}
+	ghClientID := strings.TrimSpace(os.Getenv("GITHUB_APP_CLIENT_ID"))
+	ghClientSecret := strings.TrimSpace(ghSecret)
+	ghAppSlug := strings.TrimSpace(os.Getenv("GITHUB_APP_SLUG"))
+	ghBrokerURL := resolveGitHubBrokerURL(ghClientID, ghClientSecret)
+	if ghClientID == "" && ghClientSecret == "" && ghBrokerURL == "" && os.Getenv("GITHUB_APP_DISABLE_DEFAULT") != "1" {
+		ghClientID = DefaultGitHubAppClientID
+		if ghAppSlug == "" {
+			ghAppSlug = DefaultGitHubAppSlug
+		}
+	}
+	c.GitHub = GitHubConfig{
+		ClientID:     ghClientID,
+		ClientSecret: ghClientSecret,
+		AppSlug:      ghAppSlug,
+		CallbackURL:  strings.TrimSpace(get("GITHUB_APP_CALLBACK_URL", c.Issuer+"/api/v1/github/callback")),
+		BrokerURL:    ghBrokerURL,
+	}
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
@@ -175,6 +235,18 @@ func (c *Config) validate() error {
 	if strings.ContainsAny(c.FrameAncestors, ";\r\n") {
 		return fmt.Errorf("FRAME_ANCESTORS must not contain semicolons or newlines")
 	}
+	if c.GitHub.BrokerURL != "" {
+		bu, err := url.Parse(c.GitHub.BrokerURL)
+		if err != nil || bu.Host == "" || bu.User != nil || bu.RawQuery != "" || bu.Fragment != "" || (bu.Scheme != "http" && bu.Scheme != "https") {
+			return fmt.Errorf("GITHUB_CONNECTOR_BROKER_URL must be an absolute http(s) URL without userinfo, query, or fragment, got %q", c.GitHub.BrokerURL)
+		}
+	}
+	if c.GitHub.DirectConfigured() || c.GitHub.UseBroker() {
+		cb, err := url.Parse(c.GitHub.CallbackURL)
+		if err != nil || cb.Host == "" || cb.RawQuery != "" || cb.Fragment != "" || (cb.Scheme != "https" && (cb.Scheme != "http" || !isLoopback(cb.Hostname()))) {
+			return fmt.Errorf("GITHUB_APP_CALLBACK_URL must be https (http only for localhost) without query or fragment, got %q", c.GitHub.CallbackURL)
+		}
+	}
 	return nil
 }
 
@@ -223,4 +295,11 @@ func get(key, def string) string {
 		return v
 	}
 	return def
+}
+
+func resolveGitHubBrokerURL(clientID, clientSecret string) string {
+	if clientID != "" && clientSecret != "" {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimSpace(os.Getenv("GITHUB_CONNECTOR_BROKER_URL")), "/")
 }

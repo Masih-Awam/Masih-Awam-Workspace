@@ -44,3 +44,20 @@ sequenceDiagram
 
 - **Encrypted DB Credentials & SQL Console Safety**: Project DB passwords are encrypted at rest (`AES-256-GCM`) inside the XDG sandbox state directory and never returned to the browser. SQL Console defaults to engine-native read-only transactions (`readOnly: true`), requires explicit confirmation for destructive/multi-statement writes, and redacts inline secret literals in recorded query history.
 - **Crash-Consistent Project Persistence**: `FileProjectStore` stages `model.yaml` and `layout.json` under `.revisions/v<N>/` with `fsync` + atomic rename before updating `.revision.json`, recovering cleanly from interrupted writes without losing the last committed revision.
+
+## Demand-Driven Loading & Async State Lifecycle
+
+```mermaid
+flowchart LR
+  V["Visible / Active Feature"] --> L["Lazy Chunk + Scoped Fetch (AbortController)"]
+  L --> S["Content-Shaped Skeleton (Initial)"]
+  S --> R["Ready / Empty / Error + Retry"]
+  R --> RF["Refresh (Keep Valid Data + Sequence Guard)"]
+  RF --> P["Pause Nonessential Polls on document.hidden"]
+```
+
+| Surface Layer | Rule |
+| --- | --- |
+| Routes, Heavy Editors & Drawers (`apps/`, `web/`) | `React.lazy` + local `<Suspense>` with `Skeleton` fallbacks; above-the-fold hero/auth stays eager |
+| Stores & Async Hooks (`apps/src/store/`, `apps/src/lib/`) | In-flight deduplication, `AbortController`, monotonic generation guards, `useVisibilityPoll` |
+| Backend Status & Sync (`backend/internal/github/`) | Defer local tree/audit computation until binding, connection, and repo/installation auth pass |

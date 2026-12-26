@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { DialogOverlaySkeleton } from "@/components/PageSkeletons";
+import { DialogOverlaySkeleton, PanelListSkeleton } from "@/components/PageSkeletons";
 import {
   ArrowLeft,
   FolderTree,
@@ -41,8 +41,11 @@ import { useStudioStore } from "@/store/studio-store";
 import { StructureEditor } from "../editors/StructureEditor";
 import { VariablesEditor } from "../editors/VariablesEditor";
 import { BottomPanel } from "../shell/BottomPanel";
-import { DependencyGraphPanel } from "../shell/DependencyGraphPanel";
 import type { ExternalPublishState } from "../shell/CodegenPublishPanel";
+
+const DependencyGraphPanel = lazy(() =>
+  import("../shell/DependencyGraphPanel").then((m) => ({ default: m.DependencyGraphPanel })),
+);
 import { ElementTreeList } from "../shell/ElementTree";
 import { UnsavedBar } from "../shell/UnsavedBar";
 
@@ -410,7 +413,9 @@ export function DataStudioShell({
                 </aside>
               )}
               {drawer === "dependencies" && (
-                <DependencyGraphPanel project={project} onClose={() => setDrawer(null)} />
+                <Suspense fallback={<PanelListSkeleton rows={5} label="Loading dependencies..." />}>
+                  <DependencyGraphPanel project={project} onClose={() => setDrawer(null)} />
+                </Suspense>
               )}
             </div>
             {!isCompact && (

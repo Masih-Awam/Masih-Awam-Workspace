@@ -58,8 +58,10 @@ export function DatabaseForm({ value, password, onChange, onPasswordChange }: Pr
   const connectorsStatus = useConnectorsStore((state) => state.status);
   const loadConnectors = useConnectorsStore((state) => state.load);
   useEffect(() => {
-    void loadConnectors();
-  }, [loadConnectors]);
+    if (connectorsStatus === "unknown") {
+      void loadConnectors();
+    }
+  }, [connectorsStatus, loadConnectors]);
   const connector = connectors.find((entry) => entry.engine === value.engine);
   // The form waits for the connector: install it first. If the sandbox cannot be reached the form stays usable.
   const showFields =

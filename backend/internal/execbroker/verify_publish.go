@@ -573,7 +573,7 @@ func ExportSourceZip(ctx context.Context, src *sourcefiles.Service, projectID st
 	var digest, cursor string
 	count := 0
 	for {
-		page, err := src.Checkout(ctx, projectID, sourcefiles.CheckoutRequest{Revision: revision, Cursor: cursor})
+		page, err := src.Checkout(ctx, projectID, sourcefiles.CheckoutRequest{Revision: revision, Cursor: cursor, MaxBytes: sourcefiles.MaxCheckoutBytes})
 		if err != nil {
 			return nil, "", 0, "", 0, err
 		}

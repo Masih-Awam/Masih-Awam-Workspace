@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, Trash2, TriangleAlert } from "lucide-react";
+import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -10,10 +11,18 @@ import { cn } from "@/lib/utils";
 import { useStudioStore, type BottomTab } from "@/store/studio-store";
 import { BottomResizeHandle } from "./BottomResizeHandle";
 import { clampBottomHeight, DEFAULT_BOTTOM_HEIGHT } from "./bottom-panel-height";
-import { CodegenPublishPanel, type ExternalPublishState } from "./CodegenPublishPanel";
+import type { ExternalPublishState } from "./CodegenPublishPanel";
 import { DebuggerPanel } from "./DebuggerPanel";
-import { MigrationsPanel } from "./MigrationsPanel";
-import { TestResultsPanel } from "./TestResultsPanel";
+
+const CodegenPublishPanel = lazy(() =>
+  import("./CodegenPublishPanel").then((m) => ({ default: m.CodegenPublishPanel })),
+);
+const MigrationsPanel = lazy(() =>
+  import("./MigrationsPanel").then((m) => ({ default: m.MigrationsPanel })),
+);
+const TestResultsPanel = lazy(() =>
+  import("./TestResultsPanel").then((m) => ({ default: m.TestResultsPanel })),
+);
 
 interface Props {
   project: Project;
@@ -183,14 +192,16 @@ export function BottomPanel({
       {open &&
         (bottomTab === "publish" ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2 text-sm">
-            <CodegenPublishPanel
-              project={project}
-              publishLog={publishLog}
-              codegenTrigger={codegenTrigger}
-              externalPublish={externalPublish}
-              onRetryAppPublish={onRetryAppPublish}
-              onMigrateDb={onMigrateDb}
-            />
+            <Suspense fallback={<PanelListSkeleton rows={3} label="Loading publish panel..." />}>
+              <CodegenPublishPanel
+                project={project}
+                publishLog={publishLog}
+                codegenTrigger={codegenTrigger}
+                externalPublish={externalPublish}
+                onRetryAppPublish={onRetryAppPublish}
+                onMigrateDb={onMigrateDb}
+              />
+            </Suspense>
           </div>
         ) : (
           <ScrollArea className="min-h-0 flex-1">
@@ -223,9 +234,17 @@ export function BottomPanel({
 
               {bottomTab === "debugger" && <DebuggerPanel project={project} showRun={embedded} />}
 
-              {bottomTab === "tests" && <TestResultsPanel project={project} onGenerateCode={onGenerateCode} />}
+              {bottomTab === "tests" && (
+                <Suspense fallback={<PanelListSkeleton rows={3} label="Loading test results..." />}>
+                  <TestResultsPanel project={project} onGenerateCode={onGenerateCode} />
+                </Suspense>
+              )}
 
-              {bottomTab === "migrations" && project.database && <MigrationsPanel project={project} />}
+              {bottomTab === "migrations" && project.database && (
+                <Suspense fallback={<PanelListSkeleton rows={3} label="Loading migrations..." />}>
+                  <MigrationsPanel project={project} />
+                </Suspense>
+              )}
             </div>
           </ScrollArea>
         ))}

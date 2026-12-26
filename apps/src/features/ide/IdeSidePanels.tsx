@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { GitCompare, History, Loader2, RotateCcw, Search, Sparkles } from "lucide-react";
+import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -56,7 +57,9 @@ export function IdeSearchPanel({
         </Button>
       </form>
       <div className="flex-1 overflow-y-auto p-1.5">
-        {results.length === 0 ? (
+        {searching && results.length === 0 ? (
+          <PanelListSkeleton rows={4} label="Searching project..." />
+        ) : results.length === 0 ? (
           <p className="px-2 py-4 text-center text-xs text-muted-foreground">
             {query ? "No matches found." : "Enter text and press Enter to search."}
           </p>
@@ -85,6 +88,7 @@ export function IdeSearchPanel({
 
 interface IdeHistoryPanelProps {
   mode: AuthoringMode;
+  loading?: boolean;
   snapshots: IdeSnapshotSummary[];
   selectedGenerationId: string | null;
   generatingDraft: boolean;
@@ -98,6 +102,7 @@ interface IdeHistoryPanelProps {
 
 export function IdeHistoryPanel({
   mode,
+  loading = false,
   snapshots,
   selectedGenerationId,
   generatingDraft,
@@ -129,7 +134,9 @@ export function IdeHistoryPanel({
           </Button>
         </div>
         <div className="flex-1 space-y-1.5 overflow-y-auto p-2">
-          {snapshots.length === 0 ? (
+          {loading && snapshots.length === 0 ? (
+            <PanelListSkeleton rows={4} label="Loading snapshots..." />
+          ) : snapshots.length === 0 ? (
             <p className="px-2 py-4 text-center text-xs text-muted-foreground">
               No generated snapshots yet. Generate a draft snapshot or run 1-Click Publish.
             </p>
@@ -175,7 +182,9 @@ export function IdeHistoryPanel({
         <span className="font-mono">Head r{revision}</span>
       </div>
       <div className="flex-1 space-y-1.5 overflow-y-auto p-2">
-        {history.length === 0 ? (
+        {loading && history.length === 0 ? (
+          <PanelListSkeleton rows={4} label="Loading revision history..." />
+        ) : history.length === 0 ? (
           <p className="px-2 py-4 text-center text-xs text-muted-foreground">No revisions yet.</p>
         ) : (
           history.map((rev) => (

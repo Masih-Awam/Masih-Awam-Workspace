@@ -65,9 +65,13 @@ import {
   MIN_RIGHT_WIDTH,
   useResizablePanels,
 } from "../frontend/use-resizable-panels";
+import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { BottomPanel } from "../shell/BottomPanel";
-import { DependencyGraphPanel } from "../shell/DependencyGraphPanel";
 import type { ExternalPublishState } from "../shell/CodegenPublishPanel";
+
+const DependencyGraphPanel = lazy(() =>
+  import("../shell/DependencyGraphPanel").then((m) => ({ default: m.DependencyGraphPanel })),
+);
 import { ElementTreeList } from "../shell/ElementTree";
 import { TestTreePanel } from "../shell/TestTreePanel";
 import { UnsavedBar } from "../shell/UnsavedBar";
@@ -593,7 +597,9 @@ export function WorkspaceStudioShell({
                 {effectiveDrawer === "nodes" && flowElement ? (
                   <LogicNodeDrawer project={project} action={flowElement} onClose={() => setDrawer(null)} />
                 ) : effectiveDrawer === "dependencies" ? (
-                  <DependencyGraphPanel project={project} onClose={() => setDrawer(null)} />
+                  <Suspense fallback={<PanelListSkeleton rows={5} label="Loading dependencies..." />}>
+                    <DependencyGraphPanel project={project} onClose={() => setDrawer(null)} />
+                  </Suspense>
                 ) : (
                   <aside aria-label={drawerTitle} className="flex h-full min-h-0 w-full min-w-0 flex-col bg-card">
                     <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">

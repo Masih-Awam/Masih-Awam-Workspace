@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, GitFork, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2, X } from "lucide-react";
+import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,52 +53,57 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
   const [ovVer, setOvVer] = useState("");
   const [savingOv, setSavingOv] = useState(false);
   const [showOvForm, setShowOvForm] = useState(false);
+  const genRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const loadGraph = useCallback(async () => {
+    const gen = ++genRef.current;
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/dependencies`, { cache: "no-store" });
+      const res = await fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/dependencies`, {
+        cache: "no-store",
+        signal: ac.signal,
+      });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { detail?: string; message?: string };
         throw new Error(body.detail || body.message || `HTTP ${res.status}`);
       }
-      setReport((await res.json()) as DepAuditReport);
+      const data = (await res.json()) as DepAuditReport;
+      if (!ac.signal.aborted && gen === genRef.current) {
+        setReport(data);
+        setError(null);
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load dependency graph.");
+      if (!ac.signal.aborted && gen === genRef.current) {
+        setError(e instanceof Error ? e.message : "Failed to load dependency graph.");
+      }
     } finally {
-      setLoading(false);
+      if (!ac.signal.aborted && gen === genRef.current) {
+        setLoading(false);
+      }
     }
   }, [project.id]);
 
+  const cancelGraph = useCallback(() => {
+    genRef.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
+
   useEffect(() => {
-    let active = true;
-    fetch(`/api/v1/projects/${encodeURIComponent(project.id)}/dependencies`, { cache: "no-store" })
-      .then(async (res) => {
-        if (!res.ok) {
-          const body = (await res.json().catch(() => ({}))) as { detail?: string; message?: string };
-          throw new Error(body.detail || body.message || `HTTP ${res.status}`);
-        }
-        return (await res.json()) as DepAuditReport;
-      })
-      .then((data) => {
-        if (active) {
-          setReport(data);
-          setError(null);
-        }
-      })
-      .catch((e) => {
-        if (active) {
-          setError(e instanceof Error ? e.message : "Failed to load dependency graph.");
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadGraph();
+    });
     return () => {
-      active = false;
+      cancelled = true;
+      cancelGraph();
     };
-  }, [project.id]);
+  }, [loadGraph, cancelGraph]);
 
   const saveOverrides = async (nextOverrides: Record<string, string>) => {
     setSavingOv(true);
@@ -232,7 +238,15 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col divide-y divide-border/60 p-2">
-          {error && <div className="rounded-md bg-destructive/10 p-2.5 text-xs text-destructive">{error}</div>}
+          {error && (
+            <div role="alert" className="flex items-center justify-between gap-2 rounded-md bg-destructive/10 p-2.5 text-xs text-destructive">
+              <span>{error}</span>
+              <Button type="button" size="xs" variant="ghost" onClick={() => void loadGraph()}>
+                Retry
+              </Button>
+            </div>
+          )}
+          {loading && !report && <PanelListSkeleton rows={5} label="Scanning dependencies..." />}
           {!loading && !error && filteredNodes.length === 0 && (
             <div className="p-4 text-center text-xs text-muted-foreground">No matching dependencies found.</div>
           )}

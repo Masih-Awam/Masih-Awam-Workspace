@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Download, Rocket, ShieldCheck } from "lucide-react";
+import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,23 +14,39 @@ import type { IdePublishedArtifact, IdeVerificationReceipt } from "@/domain/ide"
 export function IdeVerifyTab({ projectId, revision, diagnosticIssues = 0, onPublished }: { projectId: string; revision: number; diagnosticIssues?: number; onPublished?: () => void }) {
   const [receipts, setReceipts] = useState<IdeVerificationReceipt[]>([]);
   const [published, setPublished] = useState<IdePublishedArtifact | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
+  const loadVerifyState = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    setLoadError(null);
+    const [recRes, pubRes] = await Promise.all([
+      listIdeReceiptsApi(projectId, signal),
+      getIdeCurrentPublishedApi(projectId, signal),
+    ]);
+    if (signal?.aborted) return;
+    setLoading(false);
+    if (!recRes.ok) {
+      setLoadError(recRes.message);
+    } else {
+      setReceipts(recRes.data.receipts);
+    }
+    if (pubRes.ok) setPublished(pubRes.data.published);
+  }, [projectId]);
+
   useEffect(() => {
+    const ac = new AbortController();
     let cancelled = false;
-    void Promise.all([
-      listIdeReceiptsApi(projectId),
-      getIdeCurrentPublishedApi(projectId),
-    ]).then(([recRes, pubRes]) => {
-      if (cancelled) return;
-      if (recRes.ok) setReceipts(recRes.data.receipts);
-      if (pubRes.ok) setPublished(pubRes.data.published);
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadVerifyState(ac.signal);
     });
     return () => {
       cancelled = true;
+      ac.abort();
     };
-  }, [projectId, revision]);
+  }, [loadVerifyState, revision]);
 
   const handleVerify = async () => {
     setBusy(true);
@@ -56,6 +73,38 @@ export function IdeVerifyTab({ projectId, revision, diagnosticIssues = 0, onPubl
     setPublished(res.data);
     setStatusMsg(`Published r${res.data.revision} (${res.data.generationId})`);
     onPublished?.();
+  };
+
+  const handleExportZip = async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/ide/export.zip`, {
+        credentials: "same-origin",
+      });
+      const contentType = res.headers.get("content-type") ?? "";
+      if (!res.ok || !contentType.includes("application/zip")) {
+        const body = (await res.json().catch(() => null)) as { detail?: string; message?: string; error?: string } | null;
+        setStatusMsg(body?.detail ?? body?.message ?? body?.error ?? `Export ZIP failed (${res.status})`);
+        return;
+      }
+      const blob = await res.blob();
+      const disposition = res.headers.get("content-disposition") ?? "";
+      const match = /filename="([^"]+)"/.exec(disposition);
+      const filename = match?.[1] ?? `${projectId}-r${revision}-source.zip`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Export ZIP failed");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const currentReceipts = receipts.filter((r) => !r.stale && r.revision === revision);
@@ -99,12 +148,9 @@ export function IdeVerifyTab({ projectId, revision, diagnosticIssues = 0, onPubl
               <Rocket className="size-3" /> Publish Verified r{latestPass.revision}
             </Button>
           )}
-          <a
-            className="inline-flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] font-medium hover:bg-muted"
-            href={`/api/v1/projects/${encodeURIComponent(projectId)}/ide/export.zip`}
-          >
+          <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void handleExportZip()}>
             <Download className="size-3" /> Export Source ZIP
-          </a>
+          </Button>
         </div>
         {published && (
           <Badge variant="secondary" className="gap-1">
@@ -115,8 +161,18 @@ export function IdeVerifyTab({ projectId, revision, diagnosticIssues = 0, onPubl
       {latestPass && hasIssues && (
         <p className="text-[11px] text-destructive">Cannot publish: {diagnosticIssues} error/warning(s) in Problems.</p>
       )}
+      {loadError && (
+        <div role="alert" className="flex items-center justify-between gap-2 rounded border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+          <span>{loadError}</span>
+          <Button type="button" size="xs" variant="ghost" onClick={() => void loadVerifyState()}>
+            Retry
+          </Button>
+        </div>
+      )}
       {statusMsg && <p className="text-[11px] text-muted-foreground">{statusMsg}</p>}
-      {latestCurrent ? (
+      {loading && receipts.length === 0 ? (
+        <PanelListSkeleton rows={2} label="Loading verification receipts..." />
+      ) : latestCurrent ? (
         <div className="space-y-1">{renderReceiptRow(latestCurrent)}</div>
       ) : (
         <p className="text-muted-foreground">No trusted verification receipts yet for r{revision}.</p>

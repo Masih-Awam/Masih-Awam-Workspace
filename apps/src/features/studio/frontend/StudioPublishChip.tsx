@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { Check, CircleAlert, ExternalLink, Loader2, X } from "lucide-react";
 import { viewAppApi } from "@/adapters/runtime-api";
+import { GitHubToolbarButton } from "@/components/GitHubToolbarButton";
 import { Button } from "@/components/ui/button";
 import type { Project } from "@/domain/project";
 import type { PublishButtonState } from "@/domain/publish-state";
+import { useProjectsStore } from "@/store/projects-store";
 
 /**
  * Shared 1-Click Publish / Open App action pill + error toast used across Frontend
@@ -82,6 +84,8 @@ export function StudioPublishChip({
           <span>1-Click Publish</span>
         </Button>
       )}
+
+      <GitHubToolbarButton projectId={project.id} dirtyLocal={false} onSynced={() => void useProjectsStore.getState().load()} />
 
       {viewError && (
         <div

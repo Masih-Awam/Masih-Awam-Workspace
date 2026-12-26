@@ -26,6 +26,7 @@ import {
   runCodegenApi,
   type CodegenArtifact,
 } from "@/adapters/codegen-api";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import {
   appAddress,
   getRuntimeStatusApi,
@@ -203,21 +204,26 @@ export function CodegenPublishPanel({
     (project.kind === "frontend" && project.stackId === "react") ||
     (project.kind === "fullstack" && project.stackId === "nextjs");
 
+  const refreshRuntime = useCallback(async (signal?: AbortSignal) => {
+    if (!supportsCodegen) return;
+    const st = await getRuntimeStatusApi(project.id, signal);
+    if (!signal?.aborted && st) setRuntime(st);
+  }, [project.id, supportsCodegen]);
+
   useEffect(() => {
     if (!supportsCodegen) return;
-    let active = true;
-    const refresh = () => {
-      void getRuntimeStatusApi(project.id).then((st) => {
-        if (active && st) setRuntime(st);
-      });
-    };
-    refresh();
-    const timer = setInterval(refresh, 5000);
+    const ac = new AbortController();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void refreshRuntime(ac.signal);
+    });
     return () => {
-      active = false;
-      clearInterval(timer);
+      cancelled = true;
+      ac.abort();
     };
-  }, [project.id, supportsCodegen]);
+  }, [supportsCodegen, refreshRuntime]);
+
+  useVisibilityPoll(refreshRuntime, 5000, supportsCodegen);
 
   const toggleServer = useCallback(async () => {
     if (!supportsCodegen || runtimeBusy) return;

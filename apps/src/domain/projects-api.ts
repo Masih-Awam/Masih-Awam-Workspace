@@ -18,8 +18,6 @@ export function parseProject(raw: unknown): Project | null {
     typeof raw.name !== "string" ||
     typeof raw.kind !== "string" ||
     typeof raw.stackId !== "string" ||
-    typeof raw.colorId !== "string" ||
-    typeof raw.updatedAt !== "number" ||
     !Array.isArray(raw.elements)
   ) {
     return null;
@@ -32,6 +30,8 @@ export function parseProject(raw: unknown): Project | null {
   });
   const parsed: Project = {
     ...(raw as unknown as Project),
+    colorId: typeof raw.colorId === "string" && raw.colorId ? raw.colorId : "teal",
+    updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : Date.now(),
     authoringMode: raw.authoringMode === "highcode" ? "highcode" : "lowcode",
     description: typeof raw.description === "string" ? raw.description : "",
     elements: elements as Project["elements"],

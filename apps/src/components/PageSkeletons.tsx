@@ -176,6 +176,7 @@ export function DialogOverlaySkeleton() {
   return (
     <div
       role="status"
+      aria-busy="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
     >
       <span className="sr-only">Loading dialog...</span>
@@ -188,6 +189,46 @@ export function DialogOverlaySkeleton() {
           <Skeleton className="h-8 w-24 rounded-md" />
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Content-shaped skeleton for sidebars, drawers, settings tabs, and list panels. */
+export function PanelListSkeleton({ rows = 4, label = "Loading..." }: { rows?: number; label?: string }) {
+  return (
+    <div role="status" aria-busy="true" className="space-y-2.5 p-3">
+      <span className="sr-only">{label}</span>
+      <Skeleton className="h-4 w-32" />
+      {Array.from({ length: rows }, (_, i) => (
+        <Skeleton key={i} className="h-9 w-full rounded-md opacity-85" />
+      ))}
+    </div>
+  );
+}
+
+/** Compact inline skeleton for status bars, token rows, and branch/repo selectors. */
+export function InlineStatusSkeleton({ label = "Loading..." }: { label?: string }) {
+  return (
+    <div role="status" aria-busy="true" className="flex items-center gap-2 py-1">
+      <span className="sr-only">{label}</span>
+      <Skeleton className="h-4 w-4 rounded-full" />
+      <Skeleton className="h-4 flex-1 max-w-xs" />
+    </div>
+  );
+}
+
+/** Content-shaped skeleton for code/diff editors while file or chunk loads. */
+export function CodeEditorSkeleton({ label = "Loading editor..." }: { label?: string }) {
+  const widths = ["w-48", "w-72", "w-64", "w-80", "w-56", "w-68", "w-40", "w-72"];
+  return (
+    <div role="status" aria-busy="true" className="flex flex-1 flex-col gap-2.5 p-4">
+      <span className="sr-only">{label}</span>
+      {widths.map((w, i) => (
+        <div key={i} className="flex items-center gap-3">
+          <Skeleton className="h-3.5 w-6 shrink-0 opacity-60" />
+          <Skeleton className={`h-3.5 ${w}`} />
+        </div>
+      ))}
     </div>
   );
 }

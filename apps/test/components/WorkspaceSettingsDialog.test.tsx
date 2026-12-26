@@ -162,4 +162,48 @@ describe("WorkspaceSettingsDialog", () => {
       expect(screen.getByRole("alert").textContent).toContain("Could not access clipboard");
     });
   });
+
+  it("does not call ensureMcpToken when opened on github tab, and calls it only on agent tab", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ configured: true, connected: false, status: "disconnected" }), { status: 200 }),
+      ),
+    );
+
+    const { rerender } = render(
+      <WorkspaceSettingsDialog open={true} initialTab="github" onClose={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Workspace Settings/i)).toBeTruthy();
+    });
+    expect(mockEnsureMcpToken).not.toHaveBeenCalled();
+
+    rerender(<WorkspaceSettingsDialog open={true} initialTab="agent" onClose={vi.fn()} />);
+    await waitFor(() => {
+      expect(mockEnsureMcpToken).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("ignores delayed MCP token response when dialog closes or switches tab before resolution", async () => {
+    let resolveToken!: (v: unknown) => void;
+    mockEnsureMcpToken.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveToken = resolve; }),
+    );
+    const { rerender } = render(
+      <WorkspaceSettingsDialog open={true} initialTab="agent" onClose={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(mockEnsureMcpToken).toHaveBeenCalledTimes(1);
+    });
+
+    // Switch away to GitHub tab before delayed response arrives.
+    rerender(<WorkspaceSettingsDialog open={true} initialTab="github" onClose={vi.fn()} />);
+    resolveToken({ ok: true, token: "mawam_stale_token_never_apply", mcpUrl: "https://example.test/mcp" });
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(screen.queryByDisplayValue("mawam_stale_token_never_apply")).toBeNull();
+  });
 });

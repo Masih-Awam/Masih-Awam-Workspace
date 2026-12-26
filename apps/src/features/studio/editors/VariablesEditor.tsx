@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Braces, ChevronRight, Info, Lock, Plus, RefreshCw, Table2, Trash2 } from "lucide-react";
 import { listRuntimeStatusesApi, type RuntimeStatus } from "@/adapters/runtime-api";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -83,21 +84,25 @@ export function VariablesEditor({
     }
   }, [connectedBackends.length, project, projects, replaceProject, saveProject]);
 
+  const refreshRuntimes = useCallback(async (signal?: AbortSignal) => {
+    const statuses = await listRuntimeStatusesApi(signal);
+    if (!signal?.aborted) setRuntimeStatuses(statuses);
+  }, []);
+
   useEffect(() => {
     if (connectedBackends.length === 0) return;
-    let active = true;
-    const refresh = () => {
-      void listRuntimeStatusesApi().then((statuses) => {
-        if (active) setRuntimeStatuses(statuses);
-      });
-    };
-    refresh();
-    const timer = setInterval(refresh, 5000);
+    const ac = new AbortController();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void refreshRuntimes(ac.signal);
+    });
     return () => {
-      active = false;
-      clearInterval(timer);
+      cancelled = true;
+      ac.abort();
     };
-  }, [connectedBackends.length]);
+  }, [connectedBackends.length, refreshRuntimes]);
+
+  useVisibilityPoll(refreshRuntimes, 5000, connectedBackends.length > 0);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const dataStructures = useMemo(
     () => structuresFor(project, projects).filter((entry) => isStructureAllowedIn(entry.layer, "data")),

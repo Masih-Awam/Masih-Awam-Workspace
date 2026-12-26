@@ -1,4 +1,5 @@
 import { Loader2 } from "lucide-react";
+import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { connectorState, type Connector } from "@/domain/connectors";
 import { useConnectorsStore } from "@/store/connectors-store";
@@ -19,7 +20,7 @@ export function ConnectorPanel({ engine, label, connector }: Props) {
   const skip = useConnectorsStore((state) => state.skip);
 
   if (status === "unknown") {
-    return <p className="text-sm text-muted-foreground">Checking the {label} connector...</p>;
+    return <InlineStatusSkeleton label={`Checking the ${label} connector...`} />;
   }
   if (status === "unavailable") {
     return (

@@ -5,6 +5,7 @@ import {
   startIdePreviewApi,
   stopIdePreviewApi,
 } from "@/adapters/ide-workloads-api";
+import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +27,7 @@ const VIEWPORT_WIDTHS: Record<"desktop" | "tablet" | "mobile", string> = {
 
 export function IdePreviewPanel({ projectId, revision, previewSupported, blockedReason, autoStartNonce = 0 }: IdePreviewPanelProps) {
   const [status, setStatus] = useState<IdePreviewStatus | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
   const [route, setRoute] = useState("/");
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [fullscreen, setFullscreen] = useState(false);
@@ -35,12 +37,22 @@ export function IdePreviewPanel({ projectId, revision, previewSupported, blocked
   const [iframeLoaded, setIframeLoaded] = useState(false);
 
   useEffect(() => {
+    const ac = new AbortController();
     let cancelled = false;
-    void getIdePreviewStatusApi(projectId).then((stRes) => {
-      if (!cancelled && stRes.ok) setStatus(stRes.data);
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setStatusLoading(true);
+      void getIdePreviewStatusApi(projectId, ac.signal)
+        .then((stRes) => {
+          if (!ac.signal.aborted && stRes.ok) setStatus(stRes.data);
+        })
+        .finally(() => {
+          if (!ac.signal.aborted) setStatusLoading(false);
+        });
     });
     return () => {
       cancelled = true;
+      ac.abort();
     };
   }, [projectId, revision]);
 
@@ -187,7 +199,11 @@ export function IdePreviewPanel({ projectId, revision, previewSupported, blocked
           />
         ) : (
           <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-            Start isolated preview to render inside an opaque sandboxed origin without Studio credentials.
+            {statusLoading && !status ? (
+              <InlineStatusSkeleton label="Checking preview server status..." />
+            ) : (
+              "Start isolated preview to render inside an opaque sandboxed origin without Studio credentials."
+            )}
           </div>
         )}
       </div>

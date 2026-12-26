@@ -19,10 +19,30 @@ describe("Landing App, HeroSection, BentoSection, DeepDiveSection, and entrypoin
 
     const { default: DevApp } = await import("@/App");
     render(<DevApp />);
-    expect(screen.getByTestId("agentation-toolbar")).toBeInTheDocument();
+    expect(await screen.findByTestId("agentation-toolbar")).toBeInTheDocument();
   });
 
-  it("renders Better Stack-inspired sections, diagrams, generated images, and DeepDiveSection tabs", () => {
+  it("renders Better Stack-inspired sections, diagrams, generated images, and DeepDiveSection tabs", async () => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        private cb: IntersectionObserverCallback;
+        constructor(cb: IntersectionObserverCallback) {
+          this.cb = cb;
+        }
+        observe() {
+          this.cb([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+        }
+        disconnect() {}
+        unobserve() {}
+        takeRecords() {
+          return [];
+        }
+        root = null;
+        rootMargin = "";
+        thresholds = [];
+      },
+    );
     render(<App />);
 
     expect(
@@ -32,35 +52,40 @@ describe("Landing App, HeroSection, BentoSection, DeepDiveSection, and entrypoin
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { level: 2, name: "One connected workspace." }),
+      await screen.findByRole("heading", { level: 2, name: "One connected workspace." }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { level: 2, name: "Watch one app take shape." }),
+      await screen.findByRole("heading", { level: 2, name: "Watch one app take shape." }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { level: 2, name: "Questions & specs." }),
+      await screen.findByRole("heading", { level: 2, name: "Questions & specs." }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { level: 2, name: "Build in one workspace." }),
+      await screen.findByRole("heading", { level: 2, name: "Build in one workspace." }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/curl -fsSL https:\/\/workspace\.masihawam\.com\/install \| bash/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/All rights reserved\./)).toBeInTheDocument();
+    expect(await screen.findByText(/All rights reserved\./, {}, { timeout: 5000 })).toBeInTheDocument();
 
-    // Verify Hero interactive Earth zoom trigger and generated Earth images
-    expect(
-      screen.getByRole("button", { name: "Zoom into archipelago island" }),
-    ).toBeInTheDocument();
+    // Verify Hero interactive Earth zoom trigger mounts only LCP layer 0 initially, then mounts deeper layers on click
+    const trigger = screen.getByRole("button", { name: "Zoom into archipelago island" });
+    expect(trigger).toBeInTheDocument();
     expect(
       screen.getByAltText(/Planet Earth curved horizon from orbit at night/),
     ).toBeInTheDocument();
     expect(
+      screen.queryByAltText(/High-altitude nocturnal satellite view/),
+    ).toBeNull();
+    fireEvent.click(trigger);
+    expect(
       screen.getByAltText(/High-altitude nocturnal satellite view/),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Zoom/i }));
     expect(
       screen.getByAltText(/Night aerial view of a coastal city/),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Zoom/i }));
     expect(
       screen.getByAltText(/Close-up nocturnal top-down view/),
     ).toBeInTheDocument();
@@ -173,5 +198,81 @@ describe("Landing App, HeroSection, BentoSection, DeepDiveSection, and entrypoin
       "Zoom into archipelago island",
     );
     expect(globeTrigger).toHaveClass("cursor-pointer");
+  });
+
+  it("defers mounting below-fold ViewportSection children until IntersectionObserver fires", async () => {
+    const callbacks: IntersectionObserverCallback[] = [];
+    const disconnectMock = vi.fn();
+    class FakeObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        callbacks.push(cb);
+      }
+      observe() {}
+      disconnect() {
+        disconnectMock();
+      }
+      unobserve() {}
+      takeRecords() {
+        return [];
+      }
+      root = null;
+      rootMargin = "";
+      thresholds = [];
+    }
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+
+    const { ViewportSection } = await import("@/components/ViewportSection");
+    render(
+      <ViewportSection minHeightClass="min-h-[400px]">
+        <div data-testid="deferred-child">Loaded on scroll</div>
+      </ViewportSection>,
+    );
+
+    expect(screen.queryByTestId("deferred-child")).toBeNull();
+    callbacks[0]?.([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+    expect(screen.queryByTestId("deferred-child")).toBeNull();
+
+    callbacks[0]?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    expect(await screen.findByTestId("deferred-child")).toBeInTheDocument();
+    expect(disconnectMock).toHaveBeenCalled();
+
+    vi.unstubAllGlobals();
+  });
+
+  it("preserves #install and #walkthrough anchor targets before scroll and mounts without duplicate IDs on hash navigation", async () => {
+    window.location.hash = "";
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+        takeRecords() {
+          return [];
+        }
+        root = null;
+        rootMargin = "";
+        thresholds = [];
+      },
+    );
+
+    render(<App />);
+
+    // Both "Get started" (#install) and "See it work" (#walkthrough) exist in DOM before any scroll.
+    expect(document.querySelectorAll("#install")).toHaveLength(1);
+    expect(document.querySelectorAll("#walkthrough")).toHaveLength(1);
+
+    window.location.hash = "#install";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    expect(await screen.findByRole("heading", { level: 2, name: "Build in one workspace." })).toBeInTheDocument();
+    expect(document.querySelectorAll("#install")).toHaveLength(1);
+
+    window.location.hash = "#walkthrough";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    expect(await screen.findByRole("heading", { level: 2, name: "Watch one app take shape." })).toBeInTheDocument();
+    expect(document.querySelectorAll("#walkthrough")).toHaveLength(1);
+
+    window.location.hash = "";
+    vi.unstubAllGlobals();
   });
 });

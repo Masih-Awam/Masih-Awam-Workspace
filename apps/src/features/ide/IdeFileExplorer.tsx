@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, FileCode2, FilePlus2, Folder, FolderOpen, Pencil, Trash2 } from "lucide-react";
+import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,6 +16,7 @@ import { cn } from "@/lib/utils";
 
 interface IdeFileExplorerProps {
   entries: IdeFileEntry[];
+  loading?: boolean;
   activePath: string | null;
   readOnly: boolean;
   onSelectFile: (path: string) => void;
@@ -25,6 +27,7 @@ interface IdeFileExplorerProps {
 
 export function IdeFileExplorer({
   entries,
+  loading = false,
   activePath,
   readOnly,
   onSelectFile,
@@ -251,7 +254,9 @@ export function IdeFileExplorer({
         )}
       </div>
       <div className="flex-1 overflow-y-auto p-1.5">
-        {tree.length === 0 ? (
+        {loading && entries.length === 0 ? (
+          <PanelListSkeleton rows={6} label="Loading project files..." />
+        ) : tree.length === 0 ? (
           <p className="px-2 py-4 text-center text-xs text-muted-foreground">
             {entries.length === 0 ? "No files in this view." : "No matching files."}
           </p>

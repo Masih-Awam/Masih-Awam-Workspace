@@ -89,9 +89,9 @@ export type FetchToolchainsResult =
   | { ok: true; items: ToolchainItem[] }
   | { ok: false; message: string };
 
-export async function fetchToolchainsApi(): Promise<FetchToolchainsResult> {
+export async function fetchToolchainsApi(signal?: AbortSignal): Promise<FetchToolchainsResult> {
   try {
-    const res = await fetch("/api/v1/toolchains", { cache: "no-store" });
+    const res = await fetch("/api/v1/toolchains", { cache: "no-store", signal });
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as { message?: string; detail?: string; error?: string };
       return {

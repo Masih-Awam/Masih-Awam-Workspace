@@ -17,25 +17,30 @@ interface FetchedAsset {
   data: ArrayBuffer;
 }
 
-async function fetchAssets(urls: readonly string[], metaByUrl: ReadonlyMap<string, MotionAssetMeta>): Promise<FetchedAsset[]> {
-  const out: FetchedAsset[] = [];
-  for (const url of urls) {
-    try {
-      const response = await fetch(url);
-      if (!response.ok) continue;
-      const meta = metaByUrl.get(url);
-      out.push({
-        url,
-        name: meta?.name,
-        fileName: meta?.fileName,
-        type: response.headers.get("Content-Type") ?? "",
-        data: await response.arrayBuffer(),
-      });
-    } catch {
-      // An asset that cannot be read stays a broken link in the preview, as it would in the app.
-    }
-  }
-  return out;
+async function fetchAssets(
+  urls: readonly string[],
+  metaByUrl: ReadonlyMap<string, MotionAssetMeta>,
+  signal?: AbortSignal,
+): Promise<FetchedAsset[]> {
+  const results = await Promise.all(
+    urls.map(async (url): Promise<FetchedAsset | null> => {
+      try {
+        const response = await fetch(url, { signal });
+        if (!response.ok) return null;
+        const meta = metaByUrl.get(url);
+        return {
+          url,
+          name: meta?.name,
+          fileName: meta?.fileName,
+          type: response.headers.get("Content-Type") ?? "",
+          data: await response.arrayBuffer(),
+        };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return results.filter((a): a is FetchedAsset => a !== null);
 }
 
 /**

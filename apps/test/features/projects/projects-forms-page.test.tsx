@@ -205,6 +205,7 @@ describe("NewProjectWizard & ProjectsPage", () => {
 
     expect(screen.getByRole("status").textContent).toContain("Checking Node.js toolchain");
 
+    await waitFor(() => expect(resolveFetch).toBeTypeOf("function"));
     resolveFetch({ ok: false, message: "Sandbox unreachable" });
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Sandbox unreachable"));
     expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);

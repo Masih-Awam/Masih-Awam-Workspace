@@ -1,19 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, ArrowLeft, Check, Code2, Copy, Download, Files,
-  GitCompare, History, Lock, Save, Search, Sparkles, Terminal, X,
+  AlertTriangle, ArrowLeft, Check, Code2, Copy, Download,
+  GitCompare, Lock, Save, Search, Sparkles, Terminal, X,
 } from "lucide-react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
-  cancelIdeJobApi,
   evictIdeCacheApi,
-  getIdeCapabilitiesApi, getIdeJobApi, getIdeLspCompletionApi,
+  getIdeLspCompletionApi,
   getIdeLspDefinitionApi, getIdeLspDiagnosticsApi, getIdeLspHoverApi,
-  getIdeLspStatusApi, listIdeJobsApi, startIdeJobApi,
 } from "@/adapters/ide-api";
-import { getIdeWorkloadApi } from "@/adapters/ide-workloads-api";
 import { subscribeProjectEvents } from "@/adapters/projects-api";
-import { StudioShellSkeleton } from "@/components/PageSkeletons";
+import { CodeEditorSkeleton, PanelListSkeleton, StudioShellSkeleton } from "@/components/PageSkeletons";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
 import { Badge } from "@/components/ui/badge";
@@ -31,25 +28,32 @@ import {
   hasUnsavedChanges,
   isPreviewableDocPath,
   isTabDirty,
-  type IdeCapabilityReport,
-  type IdeJobDetail,
-  type IdeJobRecord,
   type IdeLSPDiagnostic,
-  type IdeLSPServerStatus,
-  type IdeWorkloadDescriptor,
 } from "@/domain/ide";
 import { authoringModeOf, kindLabel, techLabel } from "@/domain/project";
 import { PanelResizeHandle } from "@/features/studio/frontend/PanelResizeHandle";
+import { useGitHubStore } from "@/store/github-store";
 import { useIdeStore } from "@/store/ide-store";
 import { useProjectsStore } from "@/store/projects-store";
+import { IdeActivityBar } from "./IdeActivityBar";
+import { IdeFooter } from "./IdeFooter";
+import {
+  GitHubConflictResolver,
+  GitHubSourceControlPanel,
+  IdeApiTab,
+  IdeDiffView,
+  IdeJobsPanel,
+  IdeMarkdownPreview,
+  IdeMediaTab,
+  IdePreviewPanel,
+  IdeSqlTab,
+} from "./ide-lazy";
+import { useIdeGitHubActions } from "./useIdeGitHubActions";
+import { useIdeTelemetry } from "./useIdeTelemetry";
 import { IdeCodeEditor } from "./IdeCodeEditor";
-import { IdeDiffView } from "./IdeDiffView";
 import { IdeFileExplorer } from "./IdeFileExplorer";
-import { IdeJobsPanel } from "./IdeJobsPanel";
-import { IdeDocViewToggle, IdeMarkdownPreview, type DocViewMode } from "./IdeMarkdownPreview";
-import { IdePreviewPanel } from "./IdePreviewPanel";
+import { IdeDocViewToggle, type DocViewMode } from "./IdeDocViewToggle";
 import { IdeHistoryPanel, IdeSearchPanel } from "./IdeSidePanels";
-import { IdeApiTab, IdeMediaTab, IdeSqlTab } from "./IdeWorkloadTabs";
 import { QuickOpenDialog } from "./QuickOpenDialog";
 
 export function ProjectIdePage() {
@@ -71,6 +75,7 @@ export function ProjectIdePage() {
     generatingDraft,
     revision,
     history,
+    historyLoading,
     saving,
     tree,
     openTabs,
@@ -83,6 +88,7 @@ export function ProjectIdePage() {
     sseStatus,
     bannerMessage,
     enterProject,
+    loadHistory,
     disposeProject,
     setSidebarTab,
     setSseStatus,
@@ -108,31 +114,40 @@ export function ProjectIdePage() {
     reconcileRemote,
   } = useIdeStore();
 
+  const ghStatus = useGitHubStore((s) => s.projectStatuses[projectId]);
+  const ghChangeCount = ghStatus?.diffs?.length ?? 0;
+
   const [sidebarWidth, setSidebarWidth] = useState(260);
   const [quickOpen, setQuickOpen] = useState(false);
   const [showBottomPanel, setShowBottomPanel] = useState(false);
-  const [capabilities, setCapabilities] = useState<IdeCapabilityReport | null>(null);
-  const [lspServers, setLspServers] = useState<IdeLSPServerStatus[]>([]);
-  const [jobs, setJobs] = useState<IdeJobRecord[]>([]);
-  const [activeJob, setActiveJob] = useState<IdeJobDetail | null>(null);
-  const [startingJob, setStartingJob] = useState(false);
   const [diagState, setDiagState] = useState<{ key: string; items: IdeLSPDiagnostic[] }>({ key: "", items: [] });
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [revealLine, setRevealLine] = useState<{ path: string; line: number } | null>(null);
   const [diffLayout, setDiffLayout] = useState<"split" | "unified">("split");
   const [docView, setDocView] = useState<DocViewMode>("code");
-  const [workload, setWorkload] = useState<IdeWorkloadDescriptor | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<"code" | "preview" | "api" | "sql" | "media">("code");
   const [previewAutoStartNonce, setPreviewAutoStartNonce] = useState(0);
+
+  const activeProjectId = project?.id ?? "";
+  const {
+    capabilities,
+    lspServers,
+    workload,
+    jobs,
+    activeJob,
+    startingJob,
+    startTask,
+    selectJob,
+    cancelJob,
+    telemetryLoading,
+  } = useIdeTelemetry(activeProjectId, mode, showBottomPanel);
 
   useEffect(() => {
     if (projectsStatus === "unknown") {
       void loadProjects();
     }
   }, [projectsStatus, loadProjects]);
-
-  const activeProjectId = project?.id;
 
   useEffect(() => {
     if (!activeProjectId) return;
@@ -145,6 +160,14 @@ export function ProjectIdePage() {
   useEffect(() => {
     if (!activeProjectId) return;
     let sawError = false;
+    let ghRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleGitHubRefresh = () => {
+      if (!useGitHubStore.getState().projectStatuses[activeProjectId]) return;
+      if (ghRefreshTimer) clearTimeout(ghRefreshTimer);
+      ghRefreshTimer = setTimeout(() => {
+        void useGitHubStore.getState().loadProjectStatus(activeProjectId, true);
+      }, 350);
+    };
     const unsub = subscribeProjectEvents(activeProjectId, {
       onConnected: () => {
         setSseStatus("connected");
@@ -159,44 +182,23 @@ export function ProjectIdePage() {
       },
       onSourceUpdated: (payload) => {
         void handleSourceUpdated(payload.revision, payload.changedPaths);
+        scheduleGitHubRefresh();
       },
       onDeleted: () => {
         navigate("/projects");
       },
     });
-    return () => unsub();
+    return () => {
+      if (ghRefreshTimer) clearTimeout(ghRefreshTimer);
+      unsub();
+    };
   }, [activeProjectId, setSseStatus, handleSourceUpdated, reconcileRemote, navigate]);
 
   useEffect(() => {
-    if (!activeProjectId || mode !== "highcode") return;
-    const ac = new AbortController();
-    void getIdeCapabilitiesApi(activeProjectId, ac.signal).then((res) => {
-      if (res.ok) setCapabilities(res.data.capabilities);
-    });
-    void getIdeLspStatusApi(activeProjectId, ac.signal).then((res) => {
-      if (res.ok) setLspServers(res.data);
-    });
-    void listIdeJobsApi(activeProjectId, ac.signal).then((res) => {
-      if (res.ok) setJobs(res.data);
-    });
-    void getIdeWorkloadApi(activeProjectId, ac.signal).then((res) => {
-      if (res.ok) setWorkload(res.data);
-    });
-    return () => ac.abort();
-  }, [activeProjectId, mode]);
-
-  useEffect(() => {
-    if (!activeProjectId || !activeJob || activeJob.done) return;
-    const timer = window.setInterval(() => {
-      void getIdeJobApi(activeProjectId, activeJob.job.id, 0).then((res) => {
-        if (res.ok) {
-          setActiveJob(res.data);
-          setJobs((prev) => prev.map((j) => (j.id === res.data.job.id ? res.data.job : j)));
-        }
-      });
-    }, 600);
-    return () => window.clearInterval(timer);
-  }, [activeProjectId, activeJob]);
+    if (sidebarTab === "history" && mode === "highcode" && activeProjectId) {
+      void loadHistory(activeProjectId);
+    }
+  }, [sidebarTab, mode, activeProjectId, loadHistory]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -208,11 +210,23 @@ export function ProjectIdePage() {
       } else if (e.key.toLowerCase() === "f" && e.shiftKey) {
         e.preventDefault();
         setSidebarTab("search");
+      } else if (e.key.toLowerCase() === "g" && e.shiftKey) {
+        e.preventDefault();
+        setSidebarTab(sidebarTab === "source-control" ? "explorer" : "source-control");
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setSidebarTab]);
+  }, [setSidebarTab, sidebarTab]);
+
+  const dirty = hasUnsavedChanges(openTabs);
+  const {
+    conflictPath,
+    setConflictPath,
+    openFileDiff: handleOpenGitHubDiff,
+    discardFile: handleDiscardGitHubFile,
+    refreshAfterResolve,
+  } = useIdeGitHubActions(project?.id, mode, revision, dirty, () => setWorkspaceTab("code"));
 
   const activeTab = useMemo(
     () => openTabs.find((t) => t.path === activeTabPath) ?? null,
@@ -255,7 +269,6 @@ export function ProjectIdePage() {
     () => snapshots.find((s) => s.generationId === selectedGenerationId) ?? null,
     [snapshots, selectedGenerationId],
   );
-  const dirty = hasUnsavedChanges(openTabs);
 
   if (!project) {
     if (projectsStatus === "unknown" || projectsStatus === "loading") {
@@ -420,46 +433,18 @@ export function ProjectIdePage() {
       )}
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <nav
-          aria-label="IDE sidebar sections"
-          className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-border bg-card py-2"
-        >
-          <Button
-            type="button"
-            variant={sidebarTab === "explorer" ? "secondary" : "ghost"}
-            size="icon-sm"
-            aria-label="Explorer"
-            title="Explorer"
-            onClick={() => setSidebarTab("explorer")}
-          >
-            <Files className="size-4" />
-          </Button>
-          <Button
-            type="button"
-            variant={sidebarTab === "search" ? "secondary" : "ghost"}
-            size="icon-sm"
-            aria-label="Search"
-            title="Search (Ctrl+Shift+F)"
-            onClick={() => setSidebarTab("search")}
-          >
-            <Search className="size-4" />
-          </Button>
-          <Button
-            type="button"
-            variant={sidebarTab === "history" ? "secondary" : "ghost"}
-            size="icon-sm"
-            aria-label={mode === "highcode" ? "Revision History" : "Snapshots"}
-            title={mode === "highcode" ? "Revision History" : "Snapshots"}
-            onClick={() => setSidebarTab("history")}
-          >
-            <History className="size-4" />
-          </Button>
-        </nav>
+        <IdeActivityBar
+          sidebarTab={sidebarTab}
+          mode={mode}
+          changeCount={ghChangeCount}
+          onSelectTab={setSidebarTab}
+        />
 
         <aside style={{ width: sidebarWidth }} className="flex min-h-0 shrink-0 flex-col border-r border-border bg-card/40">
           {sidebarTab === "explorer" && (
             <IdeFileExplorer
               entries={tree}
+              loading={loading}
               activePath={activeTabPath}
               readOnly={readOnly}
               onSelectFile={(p) => void openFile(p)}
@@ -480,9 +465,23 @@ export function ProjectIdePage() {
               }}
             />
           )}
+          {sidebarTab === "source-control" && (
+            <Suspense fallback={<PanelListSkeleton rows={4} label="Loading source control..." />}>
+              <GitHubSourceControlPanel
+                variant="sidebar"
+                projectId={project.id}
+                dirtyLocal={dirty}
+                onSynced={() => void enterProject(project.id, mode)}
+                onOpenFileDiff={(p) => void handleOpenGitHubDiff(p)}
+                onResolveConflict={(p) => setConflictPath(p)}
+                onDiscardFile={mode === "highcode" ? handleDiscardGitHubFile : undefined}
+              />
+            </Suspense>
+          )}
           {sidebarTab === "history" && (
             <IdeHistoryPanel
               mode={mode}
+              loading={mode === "highcode" ? historyLoading : loading}
               snapshots={snapshots}
               selectedGenerationId={selectedGenerationId}
               generatingDraft={generatingDraft}
@@ -518,11 +517,25 @@ export function ProjectIdePage() {
             </div>
           )}
           {workspaceTab === "preview" && mode === "highcode" && (
-            <IdePreviewPanel projectId={project.id} revision={revision} previewSupported={Boolean(workload?.preview.supported)} blockedReason={workload?.preview.reason} autoStartNonce={previewAutoStartNonce} />
+            <Suspense fallback={<CodeEditorSkeleton label="Loading preview..." />}>
+              <IdePreviewPanel projectId={project.id} revision={revision} previewSupported={Boolean(workload?.preview.supported)} blockedReason={workload?.preview.reason} autoStartNonce={previewAutoStartNonce} />
+            </Suspense>
           )}
-          {workspaceTab === "api" && mode === "highcode" && <IdeApiTab projectId={project.id} />}
-          {workspaceTab === "sql" && mode === "highcode" && <IdeSqlTab projectId={project.id} />}
-          {workspaceTab === "media" && mode === "highcode" && <IdeMediaTab projectId={project.id} />}
+          {workspaceTab === "api" && mode === "highcode" && (
+            <Suspense fallback={<PanelListSkeleton rows={5} label="Loading API contract..." />}>
+              <IdeApiTab projectId={project.id} />
+            </Suspense>
+          )}
+          {workspaceTab === "sql" && mode === "highcode" && (
+            <Suspense fallback={<PanelListSkeleton rows={5} label="Loading SQL explorer..." />}>
+              <IdeSqlTab projectId={project.id} />
+            </Suspense>
+          )}
+          {workspaceTab === "media" && mode === "highcode" && (
+            <Suspense fallback={<PanelListSkeleton rows={4} label="Loading media renders..." />}>
+              <IdeMediaTab projectId={project.id} />
+            </Suspense>
+          )}
           {workspaceTab === "code" && openTabs.length > 0 && (
             <div className="flex h-9 shrink-0 items-center overflow-x-auto border-b border-border bg-card/60">
               {openTabs.map((tab) => {
@@ -583,7 +596,9 @@ export function ProjectIdePage() {
                 </div>
               </div>
               <div className="min-h-0 flex-1">
-                <IdeDiffView original={diffView.original} modified={diffView.modified} layout={diffLayout} />
+                <Suspense fallback={<CodeEditorSkeleton label="Loading diff view..." />}>
+                  <IdeDiffView original={diffView.original} modified={diffView.modified} layout={diffLayout} />
+                </Suspense>
               </div>
             </div>
           ) : workspaceTab === "code" && activeTab ? (
@@ -651,9 +666,12 @@ export function ProjectIdePage() {
               )}
 
               {activeTab.loading ? (
-                <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">Loading file...</div>
+                <CodeEditorSkeleton label={`Loading ${activeTab.path}...`} />
               ) : activeTab.error ? (
-                <div className="flex flex-1 items-center justify-center text-xs text-destructive">{activeTab.error}</div>
+                <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-destructive">
+                  <span>{activeTab.error}</span>
+                  <Button type="button" size="xs" variant="outline" onClick={() => void openFile(activeTab.path)}>Retry</Button>
+                </div>
               ) : activeTab.binary ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
                   <Lock className="size-6 opacity-60" />
@@ -661,7 +679,11 @@ export function ProjectIdePage() {
                   <p>Binary files are not editable in the text editor.</p>
                 </div>
               ) : docView === "preview" && isPreviewableDocPath(activeTab.path) ? (
-                <div className="min-h-0 flex-1"><IdeMarkdownPreview path={activeTab.path} content={activeTab.content} /></div>
+                <div className="min-h-0 flex-1">
+                  <Suspense fallback={<CodeEditorSkeleton label="Loading markdown preview..." />}>
+                    <IdeMarkdownPreview path={activeTab.path} content={activeTab.content} />
+                  </Suspense>
+                </div>
               ) : (
                 <div className={docView === "split" && isPreviewableDocPath(activeTab.path) ? "grid min-h-0 flex-1 grid-cols-2 divide-x divide-border" : "min-h-0 flex-1"}>
                   <IdeCodeEditor
@@ -710,16 +732,19 @@ export function ProjectIdePage() {
                     revealLine={revealLine?.path === activeTab.path ? revealLine.line : undefined}
                   />
                   {docView === "split" && isPreviewableDocPath(activeTab.path) && (
-                    <IdeMarkdownPreview path={activeTab.path} content={activeTab.content} />
+                    <Suspense fallback={<CodeEditorSkeleton label="Loading markdown preview..." />}>
+                      <IdeMarkdownPreview path={activeTab.path} content={activeTab.content} />
+                    </Suspense>
                   )}
                 </div>
               )}
             </div>
           ) : workspaceTab === "code" ? (
+            loading ? (
+              <CodeEditorSkeleton label="Loading project files..." />
+            ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-              {loading ? (
-                <p className="text-xs text-muted-foreground">Loading project files...</p>
-              ) : mode === "lowcode" && snapshots.length === 0 ? (
+              {mode === "lowcode" && snapshots.length === 0 ? (
                 <>
                   <Sparkles className="size-8 text-muted-foreground" />
                   <div className="space-y-1">
@@ -736,58 +761,38 @@ export function ProjectIdePage() {
                 <p className="text-xs text-muted-foreground">Select a file from the explorer or press Ctrl+P to quick open.</p>
               )}
             </div>
+          )
           ) : null}
         </main>
       </div>
 
       {mode === "highcode" && showBottomPanel && (
-        <IdeJobsPanel
-          projectId={project.id} revision={revision}
-          jobs={jobs} activeJob={activeJob} diagnostics={visibleDiagnostics}
-          startingJob={startingJob}
-          onStartTask={(taskId) => {
-            setStartingJob(true);
-            void startIdeJobApi(project.id, taskId).then((res) => {
-              setStartingJob(false);
-              if (res.ok) {
-                setJobs((prev) => [res.data, ...prev.filter((j) => j.id !== res.data.id)]);
-                setActiveJob({ job: res.data, output: "", nextOffset: 0, done: false });
-              }
-            });
-          }}
-          onSelectJob={(jobId) => void getIdeJobApi(project.id, jobId, 0).then((res) => { if (res.ok) setActiveJob(res.data); })}
-          onCancelJob={(jobId) => void cancelIdeJobApi(project.id, jobId).then((res) => { if (res.ok) void getIdeJobApi(project.id, jobId, 0).then((det) => { if (det.ok) setActiveJob(det.data); }); })}
-          onEvictCache={() => void evictIdeCacheApi(project.id)}
-          onPublished={() => { if (workload?.preview.supported) { setPreviewAutoStartNonce((n) => n + 1); setWorkspaceTab("preview"); } }}
-          onSelectDiagnostic={(p, line) => { void openFile(p); setRevealLine({ path: p, line }); }} onClose={() => setShowBottomPanel(false)}
-        />
+        <Suspense fallback={<PanelListSkeleton rows={3} label="Loading jobs panel..." />}>
+          <IdeJobsPanel
+            projectId={project.id} revision={revision}
+            jobs={jobs} activeJob={activeJob} diagnostics={visibleDiagnostics}
+            startingJob={startingJob}
+            onStartTask={(taskId) => void startTask(taskId)}
+            onSelectJob={(jobId) => void selectJob(jobId)}
+            onCancelJob={(jobId) => void cancelJob(jobId)}
+            onEvictCache={() => void evictIdeCacheApi(project.id)}
+            onPublished={() => { if (workload?.preview.supported) { setPreviewAutoStartNonce((n) => n + 1); setWorkspaceTab("preview"); } }}
+            onSelectDiagnostic={(p, line) => { void openFile(p); setRevealLine({ path: p, line }); }} onClose={() => setShowBottomPanel(false)}
+          />
+        </Suspense>
       )}
 
-      <footer className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-card px-3 text-[11px] text-muted-foreground">
-        <div className="flex items-center gap-3">
-          <span>{mode === "highcode" ? `High-Code · r${revision}` : "Low-Code · Read-Only Inspection"}</span>
-          <span className="hidden sm:inline">SSE: {sseStatus}</span>
-          <span className="hidden md:inline">
-            {mode === "highcode"
-              ? `Sandbox: ${capabilities?.strictReady ? capabilities.sandbox.activeDriver : "blocked"} · LSP: ${
-                  lspServers.filter((s) => s.status === "supported").map((s) => s.server).join(", ") || "unavailable"
-                }`
-              : "Read-only artifact browser"}
-          </span>
-        </div>
-        {activeTab && !activeTab.binary && (
-          <span className="font-mono">
-            Ln {cursorPos.line}, Col {cursorPos.col}
-          </span>
-        )}
-      </footer>
-
-      <QuickOpenDialog
-        open={quickOpen}
-        files={tree}
-        onOpenChange={setQuickOpen}
-        onSelect={(p) => void openFile(p)}
+      <IdeFooter
+        mode={mode} revision={revision} sseStatus={sseStatus} capabilities={capabilities}
+        lspServers={lspServers} telemetryLoading={telemetryLoading} activeTab={activeTab} cursorPos={cursorPos}
       />
+
+      <QuickOpenDialog open={quickOpen} files={tree} onOpenChange={setQuickOpen} onSelect={(p) => void openFile(p)} />
+      {conflictPath && (
+        <Suspense fallback={null}>
+          <GitHubConflictResolver open={Boolean(conflictPath)} projectId={project.id} filePath={conflictPath} revision={revision} dirtyLocal={dirty} authoringMode={mode} onClose={() => setConflictPath(null)} onResolved={refreshAfterResolve} />
+        </Suspense>
+      )}
     </div>
   );
 }

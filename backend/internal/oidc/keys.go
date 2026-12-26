@@ -36,11 +36,20 @@ type Keys struct {
 // SealKey derives a deterministic 32-byte AES-256 key from the active signing key so sealed
 // MCP Bearer tokens persist across server restarts without storing plaintext tokens in SQLite.
 func (k *Keys) SealKey() [32]byte {
+	return k.deriveSealKey("mawam-mcp-bearer-seal-v1:")
+}
+
+// GitHubSealKey derives a deterministic 32-byte AES-256 key for sealing per-user GitHub OAuth tokens.
+func (k *Keys) GitHubSealKey() [32]byte {
+	return k.deriveSealKey("mawam-github-token-seal-v1:")
+}
+
+func (k *Keys) deriveSealKey(domainPrefix string) [32]byte {
 	k.mu.RLock()
 	active := k.active
 	k.mu.RUnlock()
 	h := sha256.New()
-	_, _ = h.Write([]byte("mawam-mcp-bearer-seal-v1:"))
+	_, _ = h.Write([]byte(domainPrefix))
 	if active != nil {
 		_, _ = h.Write(x509.MarshalPKCS1PrivateKey(active))
 	}

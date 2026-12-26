@@ -100,6 +100,11 @@ func (s *server) userinfo(c *fiber.Ctx) error {
 
 func (s *server) logout(c *fiber.Ctx) error {
 	ctx := c.UserContext()
+	if s.github != nil {
+		if sessHash := s.activeSessionHash(c); sessHash != "" {
+			s.github.CancelDeviceFlowsForSession(sessHash)
+		}
+	}
 	if err := s.svc.EndSession(ctx, c.Cookies(sessionCookie)); err != nil {
 		return err
 	}

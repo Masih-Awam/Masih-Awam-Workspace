@@ -21,18 +21,22 @@ export function LoginShowcaseCarousel() {
       aria-label="Workspace highlights"
       className="relative hidden flex-col justify-between overflow-hidden border-r border-border bg-[#020202] p-10 text-white lg:col-span-6 lg:flex"
     >
-      {LOGIN_SHOWCASE_SLIDES.map((slide, index) => (
-        <img
-          key={slide.id}
-          src={slide.image}
-          alt=""
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute inset-0 size-full object-cover transition-opacity duration-700 motion-reduce:transition-none",
-            index === activeIndex ? "opacity-85" : "opacity-0",
-          )}
-        />
-      ))}
+      {LOGIN_SHOWCASE_SLIDES.map((slide, index) =>
+        index === activeIndex || index === 0 ? (
+          <img
+            key={slide.id}
+            src={slide.image}
+            alt=""
+            aria-hidden="true"
+            loading={index === 0 ? "eager" : "lazy"}
+            decoding="async"
+            className={cn(
+              "pointer-events-none absolute inset-0 size-full object-cover transition-opacity duration-700 motion-reduce:transition-none",
+              index === activeIndex ? "opacity-85" : "opacity-0",
+            )}
+          />
+        ) : null,
+      )}
 
       <div
         aria-hidden="true"

@@ -539,6 +539,11 @@ func asFloat64(v any) (float64, bool) {
 	}
 }
 
+// SplitProjectDocument splits a full Studio JSON document into semantic model.yaml and layout.json.
+func SplitProjectDocument(rawJSON string) ([]byte, []byte, error) {
+	return splitProjectDocument(rawJSON)
+}
+
 func splitProjectDocument(rawJSON string) ([]byte, []byte, error) {
 	dec := json.NewDecoder(strings.NewReader(rawJSON))
 	dec.UseNumber()
@@ -621,6 +626,11 @@ func splitProjectDocument(rawJSON string) ([]byte, []byte, error) {
 	}
 	layoutJSON = append(layoutJSON, '\n')
 	return yamlBuf.Bytes(), layoutJSON, nil
+}
+
+// MergeProjectDocument reconstructs a domain.Project from semantic model.yaml and layout.json.
+func MergeProjectDocument(modelYAML, layoutJSON []byte) (*domain.Project, error) {
+	return mergeProjectDocument(modelYAML, layoutJSON)
 }
 
 func mergeProjectDocument(modelYAML, layoutJSON []byte) (*domain.Project, error) {
