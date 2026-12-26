@@ -40,44 +40,52 @@ type LocalCommitSummary struct {
 	AuthorLogin     string `json:"authorLogin"`
 	FileCount       int    `json:"fileCount"`
 	ContentDigest   string `json:"contentDigest"`
-	Status          string `json:"status"`
-	RemoteCommitSHA string `json:"remoteCommitSha,omitempty"`
-	RemoteHTMLURL   string `json:"remoteHtmlUrl,omitempty"`
-	LastError       string `json:"lastError,omitempty"`
-	CreatedAt       string `json:"createdAt"`
+	Status                 string `json:"status"`
+	PushOpID               string `json:"pushOpId,omitempty"`
+	PushCandidateRemoteSHA string `json:"pushCandidateRemoteSha,omitempty"`
+	RemoteCommitSHA        string `json:"remoteCommitSha,omitempty"`
+	RemoteHTMLURL          string `json:"remoteHtmlUrl,omitempty"`
+	LastError              string `json:"lastError,omitempty"`
+	CreatedAt              string `json:"createdAt"`
 }
 
 // StageRequest stages specific paths or all unstaged changes into durable storage.
 type StageRequest struct {
-	Paths            []string `json:"paths,omitempty"`
-	StageAll         bool     `json:"stageAll,omitempty"`
-	ExpectedLocalRev int64    `json:"expectedLocalRevision,omitempty"`
-	ExpectedRepoID   int64    `json:"expectedRepoId,omitempty"`
-	ExpectedBranch   string   `json:"expectedBranch,omitempty"`
+	Paths                  []string `json:"paths,omitempty"`
+	StageAll               bool     `json:"stageAll,omitempty"`
+	ExpectedLocalRev       int64    `json:"expectedLocalRevision,omitempty"`
+	ExpectedRepoID         int64    `json:"expectedRepoId,omitempty"`
+	ExpectedBranch         string   `json:"expectedBranch,omitempty"`
+	ExpectedGitHubUserID   int64    `json:"expectedGitHubUserId,omitempty"`
+	ExpectedInstallationID int64    `json:"expectedInstallationId,omitempty"`
 }
 
 // LocalCommitRequest creates a durable local commit from staged entries without writing to GitHub.
 type LocalCommitRequest struct {
-	Message          string `json:"message"`
-	ExpectedDigest   string `json:"expectedStagedDigest,omitempty"`
-	ExpectedRepoID   int64  `json:"expectedRepoId,omitempty"`
-	ExpectedBranch   string `json:"expectedBranch,omitempty"`
-	ConfirmDeletions bool   `json:"confirmDeletions,omitempty"`
-	ConfirmSensitive bool   `json:"confirmSensitive,omitempty"`
+	Message                string `json:"message"`
+	ExpectedDigest         string `json:"expectedStagedDigest,omitempty"`
+	ExpectedRepoID         int64  `json:"expectedRepoId,omitempty"`
+	ExpectedBranch         string `json:"expectedBranch,omitempty"`
+	ExpectedGitHubUserID   int64  `json:"expectedGitHubUserId,omitempty"`
+	ExpectedInstallationID int64  `json:"expectedInstallationId,omitempty"`
+	ConfirmDeletions       bool   `json:"confirmDeletions,omitempty"`
+	ConfirmSensitive       bool   `json:"confirmSensitive,omitempty"`
 }
 
 // PushPendingRequest pushes all pending local commits in FIFO order to the bound GitHub branch.
 type PushPendingRequest struct {
-	ExpectedRemoteHead   string              `json:"expectedRemoteHead"`
-	ExpectEmptyRemote    bool                `json:"expectEmptyRemote,omitempty"`
-	ExpectedRepoID       int64               `json:"expectedRepoId,omitempty"`
-	ExpectedBranch       string              `json:"expectedBranch,omitempty"`
-	ExpectedPendingTipID string              `json:"expectedPendingTipId,omitempty"`
-	ExpectedPendingCount int                 `json:"expectedPendingCount,omitempty"`
-	AllowNonEmptyRemote  bool                `json:"allowNonEmptyRemote,omitempty"`
-	ActorID              string              `json:"-"`
-	CredentialID         string              `json:"-"`
-	Authorize            AuthorizeTargetFunc `json:"-"`
+	ExpectedRemoteHead     string              `json:"expectedRemoteHead"`
+	ExpectEmptyRemote      bool                `json:"expectEmptyRemote,omitempty"`
+	ExpectedRepoID         int64               `json:"expectedRepoId,omitempty"`
+	ExpectedBranch         string              `json:"expectedBranch,omitempty"`
+	ExpectedPendingTipID   string              `json:"expectedPendingTipId,omitempty"`
+	ExpectedPendingCount   int                 `json:"expectedPendingCount,omitempty"`
+	ExpectedGitHubUserID   int64               `json:"expectedGitHubUserId,omitempty"`
+	ExpectedInstallationID int64               `json:"expectedInstallationId,omitempty"`
+	AllowNonEmptyRemote    bool                `json:"allowNonEmptyRemote,omitempty"`
+	ActorID                string              `json:"-"`
+	CredentialID           string              `json:"-"`
+	Authorize              AuthorizeTargetFunc `json:"-"`
 }
 
 // PushPendingResult reports the pushed commit count and resolved remote head SHA.
@@ -100,12 +108,52 @@ func summarizeLocalCommit(c domain.GitHubLocalCommit) LocalCommitSummary {
 		AuthorLogin:     c.AuthorLogin,
 		FileCount:       c.FileCount,
 		ContentDigest:   c.ContentDigest,
-		Status:          c.Status,
-		RemoteCommitSHA: c.RemoteCommitSHA,
-		RemoteHTMLURL:   c.RemoteHTMLURL,
-		LastError:       c.LastError,
-		CreatedAt:       c.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
+		Status:                 c.Status,
+		PushOpID:               c.PushOpID,
+		PushCandidateRemoteSHA: c.PushCandidateRemoteSHA,
+		RemoteCommitSHA:        c.RemoteCommitSHA,
+		RemoteHTMLURL:          c.RemoteHTMLURL,
+		LastError:              c.LastError,
+		CreatedAt:              c.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
 	}
+}
+
+func validateTargetIdentity(
+	binding *domain.GitHubProjectBinding,
+	ghUID, instID int64,
+	expectedRepoID int64,
+	expectedBranch string,
+	expectedGHUID, expectedInstID int64,
+) error {
+	if expectedRepoID <= 0 || strings.TrimSpace(expectedBranch) == "" {
+		return &ProviderError{
+			Sentinel:   ErrInvalidInput,
+			StatusCode: http.StatusBadRequest,
+			Code:       "github_missing_target_guard",
+			Message:    "Expected repository ID and branch are required.",
+		}
+	}
+	if expectedRepoID != binding.RepoID {
+		return ErrRepoIdentityChanged
+	}
+	if expectedBranch != binding.Branch {
+		return &ProviderError{
+			Sentinel:   ErrConflict,
+			StatusCode: http.StatusConflict,
+			Code:       "github_branch_changed",
+			Message:    "Bound branch changed concurrently. Refresh and try again.",
+		}
+	}
+	if expectedGHUID > 0 && ghUID != 0 && expectedGHUID != ghUID {
+		return ErrAccountMismatch
+	}
+	if expectedInstID > 0 && binding.InstallationID > 0 && expectedInstID != binding.InstallationID {
+		return ErrRepoIdentityChanged
+	}
+	if binding.InstallationID > 0 && instID > 0 && instID != binding.InstallationID {
+		return ErrRepoIdentityChanged
+	}
+	return nil
 }
 
 func computeStagedDigest(entries []domain.GitHubStagedEntry) string {
@@ -164,7 +212,7 @@ func (s *Service) ensureNoStagedOrPending(ctx context.Context, userID, projectID
 			Message:    fmt.Sprintf("Unstage or commit staged changes before %s.", opLabel),
 		}
 	}
-	pending, err := s.repo.ListGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch, "pending")
+	pending, err := s.repo.ListUnresolvedGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch)
 	if err != nil {
 		return err
 	}
@@ -278,25 +326,34 @@ func (s *Service) StagePaths(ctx context.Context, userID, projectID string, req 
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
-	p, binding, tok, _, _, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
+	p, binding, tok, ghUID, instID, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return ProjectStatusDTO{}, err
 	}
-	if req.ExpectedRepoID > 0 && req.ExpectedRepoID != binding.RepoID {
-		return ProjectStatusDTO{}, ErrRepoIdentityChanged
-	}
-	if strings.TrimSpace(req.ExpectedBranch) != "" && req.ExpectedBranch != binding.Branch {
-		return ProjectStatusDTO{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_branch_changed", Message: "Bound branch changed concurrently. Refresh before staging."}
+	if err := validateTargetIdentity(binding, ghUID, instID, req.ExpectedRepoID, req.ExpectedBranch, req.ExpectedGitHubUserID, req.ExpectedInstallationID); err != nil {
+		return ProjectStatusDTO{}, err
 	}
 	localFiles, localRev, _, _, err := s.loadLocalPortableTree(ctx, p, binding.IncludeGenerated)
 	if err != nil {
 		return ProjectStatusDTO{}, err
 	}
-	if req.ExpectedLocalRev > 0 && req.ExpectedLocalRev != localRev {
+	if req.ExpectedLocalRev <= 0 {
+		return ProjectStatusDTO{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_local_revision_guard", Message: "Expected local revision is required."}
+	}
+	if req.ExpectedLocalRev != localRev {
 		return ProjectStatusDTO{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_stale_local_revision", Message: "Local project revision changed concurrently. Refresh before staging."}
 	}
 
 	pinnedBase := binding.LastSyncedCommitSHA
+	if pinnedBase == "" {
+		headSHA, hErr := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, binding.Branch)
+		if hErr != nil && !errors.Is(hErr, ErrEmptyRepo) {
+			return ProjectStatusDTO{}, hErr
+		}
+		if hErr == nil && headSHA != "" {
+			pinnedBase = headSHA
+		}
+	}
 	baseEntries := make(map[string]TreeEntryMeta)
 	if pinnedBase != "" {
 		if tp, ok := s.provider.(TreeMetadataProvider); ok {
@@ -316,7 +373,7 @@ func (s *Service) StagePaths(ctx context.Context, userID, projectID string, req 
 		}
 	}
 
-	pending, err := s.repo.ListGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch, "pending")
+	pending, err := s.repo.ListUnresolvedGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch)
 	if err != nil {
 		return ProjectStatusDTO{}, err
 	}
@@ -411,6 +468,18 @@ func (s *Service) UnstagePaths(ctx context.Context, userID, projectID string, re
 	if err != nil {
 		return ProjectStatusDTO{}, err
 	}
+	if err := validateTargetIdentity(binding, binding.GitHubUserID, binding.InstallationID, req.ExpectedRepoID, req.ExpectedBranch, req.ExpectedGitHubUserID, req.ExpectedInstallationID); err != nil {
+		return ProjectStatusDTO{}, err
+	}
+	if req.ExpectedLocalRev > 0 {
+		_, localRev, _, _, rErr := s.loadLocalPortableTree(ctx, p, binding.IncludeGenerated)
+		if rErr != nil {
+			return ProjectStatusDTO{}, rErr
+		}
+		if req.ExpectedLocalRev != localRev {
+			return ProjectStatusDTO{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_stale_local_revision", Message: "Local project revision changed concurrently. Refresh before unstaging."}
+		}
+	}
 	if req.StageAll || domain.NormalizeAuthoringMode(p.AuthoringMode) == domain.AuthoringModeLowCode {
 		if err := s.repo.ClearGitHubStagedEntries(ctx, projectID, userID, binding.RepoID, binding.Branch); err != nil {
 			return ProjectStatusDTO{}, err
@@ -441,13 +510,10 @@ func (s *Service) CommitLocal(ctx context.Context, userID, projectID string, req
 	if err != nil {
 		return LocalCommitSummary{}, err
 	}
-	if req.ExpectedRepoID > 0 && req.ExpectedRepoID != binding.RepoID {
-		return LocalCommitSummary{}, ErrRepoIdentityChanged
+	if err := validateTargetIdentity(binding, conn.GitHubUserID, binding.InstallationID, req.ExpectedRepoID, req.ExpectedBranch, req.ExpectedGitHubUserID, req.ExpectedInstallationID); err != nil {
+		return LocalCommitSummary{}, err
 	}
-	if strings.TrimSpace(req.ExpectedBranch) != "" && req.ExpectedBranch != binding.Branch {
-		return LocalCommitSummary{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_branch_changed", Message: "Bound branch changed concurrently. Refresh before committing."}
-	}
-	pending, err := s.repo.ListGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch, "pending")
+	pending, err := s.repo.ListUnresolvedGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch)
 	if err != nil {
 		return LocalCommitSummary{}, err
 	}
@@ -462,7 +528,10 @@ func (s *Service) CommitLocal(ctx context.Context, userID, projectID string, req
 		return LocalCommitSummary{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_nothing_staged", Message: "Stage at least one file before committing."}
 	}
 	digest := computeStagedDigest(staged)
-	if req.ExpectedDigest != "" && req.ExpectedDigest != digest {
+	if strings.TrimSpace(req.ExpectedDigest) == "" {
+		return LocalCommitSummary{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_staged_digest_guard", Message: "Expected staged digest is required."}
+	}
+	if req.ExpectedDigest != digest {
 		return LocalCommitSummary{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_staged_digest_mismatch", Message: "Staged changes updated concurrently. Refresh and review before committing."}
 	}
 
@@ -550,7 +619,7 @@ func (s *Service) populateStatusStagingAndWarnings(
 	if err != nil {
 		return 0, 0, err
 	}
-	pendingCommits, err := s.repo.ListGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch, "pending")
+	pendingCommits, err := s.repo.ListUnresolvedGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch)
 	if err != nil {
 		return 0, 0, err
 	}

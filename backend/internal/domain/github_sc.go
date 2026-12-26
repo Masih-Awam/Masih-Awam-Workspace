@@ -40,8 +40,11 @@ type GitHubLocalCommit struct {
 	FileCount       int        `gorm:"not null;default:0" json:"fileCount"`
 	ContentDigest   string     `gorm:"size:64;not null" json:"contentDigest"`
 	SourceRev       int64      `gorm:"not null;default:0" json:"sourceRevision"`
-	Status          string     `gorm:"size:16;not null;default:'pending'" json:"status"` // "pending" | "pushed" | "failed"
-	RemoteCommitSHA string     `gorm:"size:64;not null;default:''" json:"remoteCommitSha,omitempty"`
+	Status                 string     `gorm:"size:16;not null;default:'pending'" json:"status"` // "pending" | "pushing" | "recovery_required" | "pushed"
+	PushOpID               string     `gorm:"size:64;not null;default:''" json:"pushOpId,omitempty"`
+	PushBaseRemoteSHA      string     `gorm:"size:64;not null;default:''" json:"pushBaseRemoteSha,omitempty"`
+	PushCandidateRemoteSHA string     `gorm:"size:64;not null;default:''" json:"pushCandidateRemoteSha,omitempty"`
+	RemoteCommitSHA        string     `gorm:"size:64;not null;default:''" json:"remoteCommitSha,omitempty"`
 	RemoteHTMLURL   string     `gorm:"size:1024;not null;default:''" json:"remoteHtmlUrl,omitempty"`
 	LastError       string     `gorm:"type:text;not null;default:''" json:"lastError,omitempty"`
 	CreatedAt       time.Time  `json:"createdAt"`

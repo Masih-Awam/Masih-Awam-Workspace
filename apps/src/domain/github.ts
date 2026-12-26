@@ -89,6 +89,8 @@ export interface GitHubLocalCommitSummary {
   fileCount: number;
   contentDigest: string;
   status: string;
+  pushOpId?: string;
+  pushCandidateRemoteSha?: string;
   remoteCommitSha?: string;
   remoteHtmlUrl?: string;
   lastError?: string;
@@ -128,6 +130,8 @@ export interface GitHubCommitFileDiff {
   deletions: number;
   binary?: boolean;
   truncated?: boolean;
+  diffUnavailable?: boolean;
+  note?: string;
   patch?: string;
 }
 
@@ -152,6 +156,11 @@ export interface GitHubHistoryResponse {
   perPage: number;
   hasMore: boolean;
   ancestryTruncated?: boolean;
+  totalBranches?: number;
+  includedBranches?: string[];
+  omittedBranches?: string[];
+  failedBranches?: string[];
+  pinnedRefs?: Record<string, string>;
   remoteStatus?: "ok" | "empty" | "unavailable" | "denied";
   remoteUnavailable?: boolean;
   remoteError?: string;

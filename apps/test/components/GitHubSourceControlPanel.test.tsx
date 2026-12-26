@@ -255,4 +255,110 @@ describe("GitHubSourceControlPanel", () => {
       expect(screen.getByText("No unstaged changes.")).toBeTruthy();
     });
   });
+
+  it("sends mandatory target, revision, and digest guards on unstage and local commit", async () => {
+    const postedBodies: Record<string, unknown> = {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        if (url.endsWith("/github/unstage")) {
+          postedBodies.unstage = body;
+          return new Response(
+            JSON.stringify({
+              projectId: "proj-1",
+              authoringMode: "highcode",
+              connection: { configured: true, connected: true, status: "connected" },
+              linked: true,
+              binding: {
+                projectId: "proj-1", installationId: 1, repoId: 2, owner: "alice", repoName: "demo",
+                fullName: "alice/demo", private: true, defaultBranch: "main", branch: "main",
+                lastSyncedCommitSha: "abc1234", lastSyncedLocalRev: 1, status: "outgoing",
+              },
+              syncState: "outgoing",
+              localRevision: 2,
+              localDigest: "deadbeef",
+              remoteHeadSha: "abc1234",
+              hasLocalChanges: true,
+              hasRemoteChanges: false,
+              stagedDiffs: [{ path: "staged-only.ts", status: "modified" }],
+              unstagedDiffs: [],
+              pendingCommits: [],
+              stagedContentDigest: "digest-123",
+              outgoingWarnings: [],
+              unchangedWarnings: [],
+              publishPolicyNote: "note",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/github/commit")) {
+          postedBodies.commit = body;
+          return new Response(
+            JSON.stringify({ id: "local_1", seq: 1, message: "msg", authorName: "Alice", authorLogin: "alice", fileCount: 1, contentDigest: "digest-123", status: "pending", createdAt: "2026-01-01T00:00:00Z" }),
+            { status: 201 },
+          );
+        }
+        if (url.endsWith("/github")) {
+          return new Response(
+            JSON.stringify({
+              projectId: "proj-1",
+              authoringMode: "highcode",
+              connection: { configured: true, connected: true, status: "connected" },
+              linked: true,
+              binding: {
+                projectId: "proj-1", installationId: 1, repoId: 2, owner: "alice", repoName: "demo",
+                fullName: "alice/demo", private: true, defaultBranch: "main", branch: "main",
+                lastSyncedCommitSha: "abc1234", lastSyncedLocalRev: 1, status: "outgoing",
+              },
+              syncState: "outgoing",
+              localRevision: 2,
+              localDigest: "deadbeef",
+              remoteHeadSha: "abc1234",
+              hasLocalChanges: true,
+              hasRemoteChanges: false,
+              stagedDiffs: [{ path: "staged-only.ts", status: "modified" }],
+              unstagedDiffs: [],
+              pendingCommits: [],
+              stagedContentDigest: "digest-123",
+              outgoingWarnings: [],
+              unchangedWarnings: [],
+              publishPolicyNote: "note",
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ branches: [{ name: "main", commitSha: "abc1234", protected: false }] }), { status: 200 });
+      }),
+    );
+
+    render(<GitHubSourceControlPanel projectId="proj-1" dirtyLocal={false} />);
+    await waitFor(() => {
+      expect(screen.getByText("Commit (1)")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Unstage staged-only.ts" }));
+    await waitFor(() => {
+      expect(postedBodies.unstage).toEqual({
+        paths: ["staged-only.ts"],
+        expectedLocalRevision: 2,
+        expectedRepoId: 2,
+        expectedBranch: "main",
+      });
+    });
+
+    fireEvent.change(screen.getByPlaceholderText("Message"), { target: { value: "feat: guarded" } });
+    fireEvent.click(screen.getByRole("button", { name: "Commit (1)" }));
+    await waitFor(() => {
+      expect(postedBodies.commit).toEqual({
+        message: "feat: guarded",
+        expectedStagedDigest: "digest-123",
+        expectedRepoId: 2,
+        expectedBranch: "main",
+        confirmDeletions: false,
+        confirmSensitive: false,
+      });
+    });
+  });
 });

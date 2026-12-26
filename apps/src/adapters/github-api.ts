@@ -258,18 +258,21 @@ export interface GitHubFileDiff {
   localRevision: number;
   branch?: string;
   repoId?: number;
+  originalLabel?: string;
+  modifiedLabel?: string;
 }
 
 export async function getProjectGitHubFileDiffApi(
   projectId: string,
   path: string,
-  opts?: { expectedRemoteHead?: string; expectedLocalRevision?: number; signal?: AbortSignal },
+  opts?: { expectedRemoteHead?: string; expectedLocalRevision?: number; scope?: "remote" | "staged" | "working"; signal?: AbortSignal },
 ): Promise<GitHubFileDiff> {
   const params = new URLSearchParams({ path });
   if (opts?.expectedRemoteHead) params.set("expectedRemoteHead", opts.expectedRemoteHead);
   if (opts?.expectedLocalRevision && opts.expectedLocalRevision > 0) {
     params.set("expectedLocalRevision", String(opts.expectedLocalRevision));
   }
+  if (opts?.scope) params.set("scope", opts.scope);
   const res = await fetch(
     `/api/v1/projects/${encodeURIComponent(projectId)}/github/file-diff?${params.toString()}`,
     { credentials: "same-origin", signal: opts?.signal },
@@ -422,7 +425,13 @@ export async function stageGitHubPathsApi(
 
 export async function unstageGitHubPathsApi(
   projectId: string,
-  input: { paths?: string[]; stageAll?: boolean },
+  input: {
+    paths?: string[];
+    stageAll?: boolean;
+    expectedLocalRevision?: number;
+    expectedRepoId?: number;
+    expectedBranch?: string;
+  },
 ): Promise<GitHubProjectStatus> {
   const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/unstage`, {
     method: "POST",
@@ -476,13 +485,26 @@ export async function pushPendingGitHubApi(
 
 export async function getGitHubHistoryApi(
   projectId: string,
-  opts?: { branch?: string; scope?: "branch" | "all"; page?: number; perPage?: number; signal?: AbortSignal },
+  opts?: {
+    branch?: string;
+    scope?: "branch" | "all";
+    page?: number;
+    perPage?: number;
+    pinnedRefs?: Record<string, string>;
+    signal?: AbortSignal;
+  },
 ): Promise<GitHubHistoryResponse> {
   const params = new URLSearchParams();
   if (opts?.branch) params.set("branch", opts.branch);
   if (opts?.scope) params.set("scope", opts.scope);
   if (opts?.page) params.set("page", String(opts.page));
   if (opts?.perPage) params.set("per_page", String(opts.perPage));
+  if (opts?.pinnedRefs) {
+    const entries = Object.entries(opts.pinnedRefs).filter(([b, sha]) => b && sha);
+    if (entries.length > 0) {
+      params.set("refs", entries.map(([b, sha]) => `${b}:${sha}`).join(","));
+    }
+  }
   const qs = params.toString();
   const res = await fetch(
     `/api/v1/projects/${encodeURIComponent(projectId)}/github/history${qs ? `?${qs}` : ""}`,

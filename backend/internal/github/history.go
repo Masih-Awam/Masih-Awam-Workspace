@@ -51,14 +51,16 @@ type RemoteCommitDetail struct {
 
 // CommitFileDiffResponse is returned by GET /projects/:project/github/commits/:sha/file-diff.
 type CommitFileDiffResponse struct {
-	SHA       string `json:"sha"`
-	Path      string `json:"path"`
-	Status    string `json:"status"`
-	Additions int    `json:"additions"`
-	Deletions int    `json:"deletions"`
-	Binary    bool   `json:"binary,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
-	Patch     string `json:"patch,omitempty"`
+	SHA             string `json:"sha"`
+	Path            string `json:"path"`
+	Status          string `json:"status"`
+	Additions       int    `json:"additions"`
+	Deletions       int    `json:"deletions"`
+	Binary          bool   `json:"binary,omitempty"`
+	Truncated       bool   `json:"truncated,omitempty"`
+	DiffUnavailable bool   `json:"diffUnavailable,omitempty"`
+	Note            string `json:"note,omitempty"`
+	Patch           string `json:"patch,omitempty"`
 }
 
 // HistoryResponse is returned by GET /projects/:project/github/history.
@@ -70,6 +72,11 @@ type HistoryResponse struct {
 	PerPage           int                   `json:"perPage"`
 	HasMore           bool                  `json:"hasMore"`
 	AncestryTruncated bool                  `json:"ancestryTruncated,omitempty"`
+	TotalBranches     int                   `json:"totalBranches,omitempty"`
+	IncludedBranches  []string              `json:"includedBranches,omitempty"`
+	OmittedBranches   []string              `json:"omittedBranches,omitempty"`
+	FailedBranches    []string              `json:"failedBranches,omitempty"`
+	PinnedRefs        map[string]string     `json:"pinnedRefs,omitempty"`
 	RemoteStatus      string                `json:"remoteStatus,omitempty"` // "ok" | "empty" | "unavailable" | "denied"
 	RemoteUnavailable bool                  `json:"remoteUnavailable,omitempty"`
 	RemoteError       string                `json:"remoteError,omitempty"`

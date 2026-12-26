@@ -305,7 +305,8 @@ func (s *server) projectGitHubFileDiff(c *fiber.Ctx) error {
 	}
 	expectedRemoteHead := strings.TrimSpace(c.Query("expectedRemoteHead"))
 	expectedLocalRev, _ := strconv.ParseInt(strings.TrimSpace(c.Query("expectedLocalRevision")), 10, 64)
-	diff, err := s.github.ProjectFileDiffPinned(c.UserContext(), user.ID, p.ID, targetPath, expectedRemoteHead, expectedLocalRev)
+	scope := strings.TrimSpace(c.Query("scope"))
+	diff, err := s.github.ProjectFileDiffScoped(c.UserContext(), user.ID, p.ID, targetPath, expectedRemoteHead, expectedLocalRev, scope)
 	if err != nil {
 		return githubProblem(c, err)
 	}

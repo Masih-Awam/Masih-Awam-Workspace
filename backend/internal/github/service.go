@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -723,6 +724,18 @@ func (s *Service) UnlinkProject(ctx context.Context, userID, projectID string) e
 	}
 	if p.OwnerID != "" && p.OwnerID != userID {
 		return ErrForbidden
+	}
+	stagedCount, pendingCount, uErr := s.repo.HasUnresolvedGitHubScStateForProject(ctx, projectID)
+	if uErr != nil {
+		return uErr
+	}
+	if stagedCount > 0 || pendingCount > 0 {
+		return &ProviderError{
+			Sentinel:   ErrDirtyLocal,
+			StatusCode: http.StatusConflict,
+			Code:       "github_unresolved_source_control_state",
+			Message:    "Unstage, commit, or push/resolve pending Source Control changes before unlinking this repository.",
+		}
 	}
 	_ = s.recordAudit(ctx, projectID, userID, userID, "", "unlink", 0, "", 0, "", "", "ok", "Unlinked GitHub repository")
 	return s.repo.DeleteGitHubBindingAndScStateTx(ctx, projectID)

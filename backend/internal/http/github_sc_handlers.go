@@ -103,7 +103,16 @@ func (s *server) projectGitHubHistory(c *fiber.Ctx) error {
 	scope := strings.TrimSpace(c.Query("scope", "branch"))
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	perPage, _ := strconv.Atoi(c.Query("per_page", "25"))
-	res, err := s.github.GetHistory(c.UserContext(), user.ID, c.Params("project"), branch, scope, page, perPage)
+	var pinnedRefs map[string]string
+	if rawRefs := strings.TrimSpace(c.Query("refs")); rawRefs != "" {
+		pinnedRefs = make(map[string]string)
+		for _, pair := range strings.Split(rawRefs, ",") {
+			if b, sha, ok := strings.Cut(pair, ":"); ok && strings.TrimSpace(b) != "" && strings.TrimSpace(sha) != "" {
+				pinnedRefs[strings.TrimSpace(b)] = strings.TrimSpace(sha)
+			}
+		}
+	}
+	res, err := s.github.GetHistory(c.UserContext(), user.ID, c.Params("project"), branch, scope, page, perPage, pinnedRefs)
 	if err != nil {
 		return githubProblem(c, err)
 	}

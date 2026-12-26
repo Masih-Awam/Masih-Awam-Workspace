@@ -35,6 +35,9 @@ export function GitHubGraphBody({
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [ancestryTruncated, setAncestryTruncated] = useState(false);
+  const [omittedBranches, setOmittedBranches] = useState<string[]>([]);
+  const [failedBranches, setFailedBranches] = useState<string[]>([]);
+  const [pinnedRefs, setPinnedRefs] = useState<Record<string, string> | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [remoteError, setRemoteError] = useState<string | null>(null);
@@ -56,12 +59,34 @@ export function GitHubGraphBody({
 
   useEffect(() => {
     setBranch(currentBranch);
+  }, [currentBranch]);
+
+  useEffect(() => {
     setCommits([]);
     setPage(1);
     setHasMore(false);
-  }, [currentBranch, projectId, refreshKey]);
+    setOmittedBranches([]);
+    setFailedBranches([]);
+    setPinnedRefs(undefined);
+    detailGenRef.current++;
+    detailAbortRef.current?.abort();
+    setSelectedSha(null);
+    setDetail(null);
+    setDetailError(null);
+  }, [projectId, scope, branch]);
 
-  const loadHistory = useCallback(async (targetBranch: string, targetScope: "branch" | "all", targetPage: number, append: boolean) => {
+  useEffect(() => () => {
+    detailGenRef.current++;
+    detailAbortRef.current?.abort();
+  }, []);
+
+  const loadHistory = useCallback(async (
+    targetBranch: string,
+    targetScope: "branch" | "all",
+    targetPage: number,
+    append: boolean,
+    refsPin?: Record<string, string>,
+  ) => {
     if (!projectId || !targetBranch) return;
     const gen = ++genRef.current;
     abortRef.current?.abort();
@@ -76,6 +101,7 @@ export function GitHubGraphBody({
         scope: targetScope,
         page: targetPage,
         perPage: 20,
+        pinnedRefs: append ? refsPin : undefined,
         signal: ac.signal,
       });
       if (ac.signal.aborted || gen !== genRef.current) return;
@@ -91,6 +117,11 @@ export function GitHubGraphBody({
       setPage(res.page);
       setHasMore(res.hasMore);
       setAncestryTruncated(Boolean(res.ancestryTruncated));
+      setOmittedBranches(res.omittedBranches ?? []);
+      setFailedBranches(res.failedBranches ?? []);
+      if (!append || res.pinnedRefs) {
+        setPinnedRefs(res.pinnedRefs);
+      }
       if (res.remoteUnavailable && res.remoteError) {
         setRemoteError(res.remoteError);
       }
@@ -210,18 +241,20 @@ export function GitHubGraphBody({
         </select>
       )}
 
-      {error && commits.length === 0 ? (
-        <div role="alert" className="space-y-1.5 rounded border border-destructive/40 bg-destructive/10 p-2 text-[11px] text-destructive">
-          <p>{error}</p>
+      {error && (
+        <div role="alert" className="flex items-center justify-between gap-2 rounded border border-destructive/40 bg-destructive/10 p-2 text-[11px] text-destructive">
+          <span className="truncate">{error}</span>
           <Button type="button" size="xs" variant="outline" onClick={() => void loadHistory(branch, scope, 1, false)}>
             Retry
           </Button>
         </div>
-      ) : loading && commits.length === 0 ? (
+      )}
+
+      {loading && commits.length === 0 ? (
         <PanelListSkeleton rows={3} label="Loading commit graph..." />
-      ) : commits.length === 0 ? (
+      ) : commits.length === 0 && !error ? (
         <p className="px-1 text-[11px] text-muted-foreground">No commits on {branch} yet.</p>
-      ) : (
+      ) : commits.length > 0 ? (
         <div className="space-y-1.5">
           {remoteError && (
             <div role="status" className="flex items-center justify-between gap-2 rounded bg-amber-500/10 px-1.5 py-1 text-[10px] text-amber-700 dark:text-amber-300">
@@ -324,6 +357,12 @@ export function GitHubGraphBody({
             </div>
           </div>
 
+          {(omittedBranches.length > 0 || failedBranches.length > 0) && (
+            <p className="px-1 text-[10px] text-amber-600 dark:text-amber-400">
+              {omittedBranches.length > 0 ? `Omitted ${omittedBranches.length} extra branch(es). ` : ""}
+              {failedBranches.length > 0 ? `Failed to load branch(es): ${failedBranches.join(", ")}.` : ""}
+            </p>
+          )}
           {ancestryTruncated && (
             <p className="px-1 text-[10px] text-muted-foreground">
               Bounded history page shown; load more to inspect older ancestry.
@@ -336,13 +375,13 @@ export function GitHubGraphBody({
               variant="outline"
               className="w-full"
               disabled={loading}
-              onClick={() => void loadHistory(branch, scope, page + 1, true)}
+              onClick={() => void loadHistory(branch, scope, page + 1, true, pinnedRefs)}
             >
               {loading ? "Loading..." : "Load more"}
             </Button>
           )}
         </div>
-      )}
+      ) : null}
 
       <GitHubCommitDetailDialog
         projectId={projectId}

@@ -312,6 +312,18 @@ func (s *Service) ensureProjectUnlinkedForBinding(ctx context.Context, userID, p
 	if bErr != nil && !errors.Is(bErr, domain.ErrNotFound) {
 		return bErr
 	}
+	stagedCount, pendingCount, uErr := s.repo.HasUnresolvedGitHubScStateForProject(ctx, projectID)
+	if uErr != nil {
+		return uErr
+	}
+	if stagedCount > 0 || pendingCount > 0 {
+		return &ProviderError{
+			Sentinel:   ErrDirtyLocal,
+			StatusCode: http.StatusConflict,
+			Code:       "github_unresolved_source_control_state",
+			Message:    "Unstage, commit, or push/resolve pending Source Control changes before linking or rebinding this repository.",
+		}
+	}
 	return nil
 }
 
@@ -604,6 +616,8 @@ type FileDiffDTO struct {
 	LocalRevision int64  `json:"localRevision"`
 	Branch        string `json:"branch,omitempty"`
 	RepoID        int64  `json:"repoId,omitempty"`
+	OriginalLabel string `json:"originalLabel,omitempty"`
+	ModifiedLabel string `json:"modifiedLabel,omitempty"`
 }
 
 func isBinaryContent(b []byte) bool {

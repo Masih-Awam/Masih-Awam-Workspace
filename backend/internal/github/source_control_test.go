@@ -57,7 +57,9 @@ func TestPersistentStagingLocalCommitAndFIFOPush(t *testing.T) {
 	}
 
 	// Stage only main.go -> exact staged bytes must survive a subsequent edit to main.go.
-	st, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{Paths: []string{"main.go"}})
+	st, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
+		Paths: []string{"main.go"}, ExpectedLocalRev: 2, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,15 +85,22 @@ func TestPersistentStagingLocalCommitAndFIFOPush(t *testing.T) {
 
 	// Empty staging commit must fail closed.
 	_ = svc.repo.ClearGitHubStagedEntries(ctx, p.ID, "user-alice", st2.Binding.RepoID, "main")
-	if _, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{Message: "empty"}); !errors.Is(err, ErrInvalidInput) {
+	if _, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
+		Message: "empty", ExpectedRepoID: st2.Binding.RepoID, ExpectedBranch: "main", ExpectedDigest: "nonempty",
+	}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput on empty staging, got %v", err)
 	}
 
 	// Re-stage main.go (v2) and commit locally: must make ZERO GitHub commit calls.
-	if _, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{Paths: []string{"main.go"}}); err != nil {
+	stBeforeC1, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
+		Paths: []string{"main.go"}, ExpectedLocalRev: 3, ExpectedRepoID: st2.Binding.RepoID, ExpectedBranch: "main",
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	c1, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{Message: "local commit 1"})
+	c1, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
+		Message: "local commit 1", ExpectedRepoID: st2.Binding.RepoID, ExpectedBranch: "main", ExpectedDigest: stBeforeC1.StagedContentDigest,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,10 +115,15 @@ func TestPersistentStagingLocalCommitAndFIFOPush(t *testing.T) {
 	}
 
 	// Stage README.md and create a second pending local commit.
-	if _, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{Paths: []string{"README.md"}}); err != nil {
+	stBeforeC2, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
+		Paths: []string{"README.md"}, ExpectedLocalRev: 3, ExpectedRepoID: st2.Binding.RepoID, ExpectedBranch: "main",
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	c2, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{Message: "local commit 2"})
+	c2, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
+		Message: "local commit 2", ExpectedRepoID: st2.Binding.RepoID, ExpectedBranch: "main", ExpectedDigest: stBeforeC2.StagedContentDigest,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,9 +141,8 @@ func TestPersistentStagingLocalCommitAndFIFOPush(t *testing.T) {
 
 	// Push pending commits in FIFO order -> maps to real GitHub SHAs.
 	pushRes, err := svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
-		ExpectEmptyRemote: true,
-		ExpectedRepoID:    st2.Binding.RepoID,
-		ExpectedBranch:    "main",
+		ExpectEmptyRemote: true, ExpectedRepoID: st2.Binding.RepoID, ExpectedBranch: "main",
+		ExpectedPendingCount: 2, ExpectedPendingTipID: c2.ID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +222,10 @@ func TestRestartPersistencePostPushDirtyBaselineAndSecretBypassPrevention(t *tes
 	}
 
 	// Stage v1, then edit working tree to v2 (with a secret in an unstaged file!).
-	if _, err := svc1.StagePaths(ctx, "user-alice", p.ID, StageRequest{Paths: []string{"main.go"}}); err != nil {
+	stV1, err := svc1.StagePaths(ctx, "user-alice", p.ID, StageRequest{
+		Paths: []string{"main.go"}, ExpectedLocalRev: 2, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	rawAWS := "AKIA" + "IOSFODNN7EXAMPLE"
@@ -233,7 +249,7 @@ func TestRestartPersistencePostPushDirtyBaselineAndSecretBypassPrevention(t *tes
 
 	// CommitLocal of clean staged v1 MUST succeed even though unstaged working tree has rawAWS!
 	c1, err := svc1.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
-		Message: "commit v1", ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		Message: "commit v1", ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedDigest: stV1.StagedContentDigest,
 	})
 	if err != nil {
 		t.Fatalf("expected clean staged CommitLocal to succeed despite unstaged secret, got %v", err)
@@ -258,6 +274,7 @@ func TestRestartPersistencePostPushDirtyBaselineAndSecretBypassPrevention(t *tes
 	// Push pending v1 -> must succeed AND leave v2 working edits dirty (NOT marked in_sync!).
 	if _, err := svc2.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
 		ExpectEmptyRemote: true, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		ExpectedPendingCount: 1, ExpectedPendingTipID: c1.ID,
 	}); err != nil {
 		t.Fatal(err)
 	}

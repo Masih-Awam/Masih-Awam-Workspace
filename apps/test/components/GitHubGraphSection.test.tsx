@@ -128,4 +128,100 @@ describe("GitHubGraphSection", () => {
       expect(screen.getByText(/\+fmt\.Println\(\)/)).toBeTruthy();
     });
   });
+
+  it("preserves cached graph rows on refresh failure, discloses omitted/failed branches, and sends pinnedRefs on Load more", async () => {
+    let call = 0;
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url.includes("/github/history")) {
+          call++;
+          if (call === 1) {
+            return new Response(
+              JSON.stringify({
+                branch: "main",
+                scope: "all",
+                page: 1,
+                perPage: 20,
+                hasMore: true,
+                omittedBranches: ["extra-1"],
+                failedBranches: ["broken-1"],
+                pinnedRefs: { main: "sha_1" },
+                commits: [
+                  {
+                    sha: "sha_1",
+                    shortSha: "sha_1",
+                    message: "feat: cached commit",
+                    authorName: "Alice",
+                    timestamp: "2026-01-01T00:00:00Z",
+                    parents: [],
+                    refs: ["HEAD", "origin/main"],
+                  },
+                ],
+              }),
+              { status: 200 },
+            );
+          }
+          if (call === 2) {
+            return new Response(JSON.stringify({ title: "Refresh failed" }), { status: 503 });
+          }
+          return new Response(
+            JSON.stringify({
+              branch: "main",
+              scope: "all",
+              page: 2,
+              perPage: 20,
+              hasMore: false,
+              pinnedRefs: { main: "sha_1" },
+              commits: [
+                {
+                  sha: "sha_0",
+                  shortSha: "sha_0",
+                  message: "chore: older commit",
+                  authorName: "Alice",
+                  timestamp: "2025-12-31T00:00:00Z",
+                  parents: [],
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    render(
+      <GitHubGraphSection
+        projectId="proj-1"
+        currentBranch="main"
+        branches={[{ name: "main", commitSha: "sha_1", protected: false }]}
+        refreshKey="main:sha_1:0"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Source Control Graph/i }));
+    await waitFor(() => {
+      expect(screen.getByText("feat: cached commit")).toBeTruthy();
+      expect(screen.getByText(/Omitted 1 extra branch/i)).toBeTruthy();
+      expect(screen.getByText(/Failed to load branch\(es\): broken-1/i)).toBeTruthy();
+    });
+
+    // Trigger refresh failure -> cached rows MUST remain visible alongside the error banner.
+    fireEvent.click(screen.getByTitle("Refresh graph"));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toBeTruthy();
+      expect(screen.getByText("feat: cached commit")).toBeTruthy();
+    });
+
+    // Load more -> must send pinned refs=main:sha_1.
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() => {
+      expect(screen.getByText("chore: older commit")).toBeTruthy();
+    });
+    expect(requestedUrls.some((u) => u.includes("refs=main%3Asha_1"))).toBe(true);
+  });
 });

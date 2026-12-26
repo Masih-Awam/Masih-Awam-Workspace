@@ -15,8 +15,8 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
 
-// PushPendingCommits publishes all pending local commits in FIFO order to the bound GitHub branch
-// using strict expectedHeadOid checks and atomic per-commit durable advancement.
+// PushPendingCommits pushes all pending local commits in FIFO order to the bound GitHub branch
+// using strict expectedHeadOid checks, pre-write operation identity, and atomic durable advancement.
 func (s *Service) PushPendingCommits(ctx context.Context, userID, projectID string, req PushPendingRequest) (PushPendingResult, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
 	defer cancel()
@@ -27,24 +27,30 @@ func (s *Service) PushPendingCommits(ctx context.Context, userID, projectID stri
 	if err != nil {
 		return PushPendingResult{}, err
 	}
-	if req.ExpectedRepoID > 0 && req.ExpectedRepoID != binding.RepoID {
-		return PushPendingResult{}, ErrRepoIdentityChanged
+	if err := validateTargetIdentity(binding, ghUID, instID, req.ExpectedRepoID, req.ExpectedBranch, req.ExpectedGitHubUserID, req.ExpectedInstallationID); err != nil {
+		return PushPendingResult{}, err
 	}
-	if strings.TrimSpace(req.ExpectedBranch) != "" && req.ExpectedBranch != binding.Branch {
-		return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_branch_changed", Message: "Bound branch changed concurrently. Refresh before pushing."}
-	}
-	pending, err := s.repo.ListGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch, "pending")
+	pending, err := s.repo.ListUnresolvedGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch)
 	if err != nil {
 		return PushPendingResult{}, err
 	}
 	if len(pending) == 0 {
 		return PushPendingResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_no_pending_commits", Message: "No pending local commits to push."}
 	}
-	if req.ExpectedPendingCount > 0 && req.ExpectedPendingCount != len(pending) {
+	if req.ExpectedPendingCount <= 0 || strings.TrimSpace(req.ExpectedPendingTipID) == "" {
+		return PushPendingResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_pending_guard", Message: "Expected pending commit count and tip ID are required."}
+	}
+	if req.ExpectedPendingCount != len(pending) || pending[len(pending)-1].ID != req.ExpectedPendingTipID {
 		return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_pending_queue_changed", Message: "Pending local commit queue changed concurrently. Refresh before pushing."}
 	}
-	if req.ExpectedPendingTipID != "" && pending[len(pending)-1].ID != req.ExpectedPendingTipID {
-		return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_pending_queue_changed", Message: "Pending local commit queue changed concurrently. Refresh before pushing."}
+	if !req.ExpectEmptyRemote && strings.TrimSpace(req.ExpectedRemoteHead) == "" {
+		return PushPendingResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_remote_head_guard", Message: "Expected remote head SHA is required when remote is non-empty."}
+	}
+
+	if _, vErr := validatePendingLedgerChain(pending, func(id string) (*domain.GitHubLocalCommit, error) {
+		return s.repo.GetGitHubLocalCommit(ctx, projectID, userID, id)
+	}); vErr != nil {
+		return PushPendingResult{}, vErr
 	}
 
 	headSHA, hErr := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, binding.Branch)
@@ -61,10 +67,12 @@ func (s *Service) PushPendingCommits(ctx context.Context, userID, projectID stri
 	if !req.ExpectEmptyRemote && req.ExpectedRemoteHead != headSHA {
 		return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_conflict", Message: "Remote branch head changed concurrently. Pull or refresh before pushing."}
 	}
-	if binding.LastSyncedCommitSHA != "" && headSHA != binding.LastSyncedCommitSHA {
+
+	inRecovery := pending[0].Status == "pushing" || pending[0].Status == "recovery_required"
+	if !inRecovery && binding.LastSyncedCommitSHA != "" && headSHA != binding.LastSyncedCommitSHA {
 		return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_conflict", Message: "Remote branch has new commits not yet pulled locally."}
 	}
-	if !isEmpty && binding.LastSyncedCommitSHA == "" && !req.AllowNonEmptyRemote {
+	if !isEmpty && binding.LastSyncedCommitSHA == "" && !req.AllowNonEmptyRemote && !inRecovery {
 		return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_non_empty_remote_confirm_required", Message: "Remote branch is not empty. Confirm pushing over existing remote branch or pull first."}
 	}
 
@@ -81,10 +89,16 @@ func (s *Service) PushPendingCommits(ctx context.Context, userID, projectID stri
 		}
 	}
 
-	// Build exact committed baseline from remote head rather than mutable working tree.
+	// Build exact committed baseline from remote head (or PushBaseRemoteSHA during recovery).
+	baselineSHA := headSHA
+	if inRecovery && pending[0].PushBaseRemoteSHA != "" {
+		baselineSHA = pending[0].PushBaseRemoteSHA
+	} else if inRecovery && pending[0].PushBaseRemoteSHA == "" {
+		baselineSHA = ""
+	}
 	committedTree := make(map[string][]byte)
-	if headSHA != "" {
-		snap, sErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, headSHA)
+	if baselineSHA != "" {
+		snap, sErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, baselineSHA)
 		if sErr != nil {
 			return PushPendingResult{}, sErr
 		}
@@ -101,17 +115,50 @@ func (s *Service) PushPendingCommits(ctx context.Context, userID, projectID stri
 	currentHead := headSHA
 	var lastHTMLURL string
 	resolved := make([]LocalCommitSummary, 0, len(pending))
-	for _, lc := range pending {
+
+	for idx, lc := range pending {
 		var files []StagedCommitFile
 		if err := json.Unmarshal([]byte(lc.FilesJSON), &files); err != nil {
 			return PushPendingResult{}, fmt.Errorf("corrupt local commit %s: %w", lc.ID, err)
 		}
+
+		// Handle interrupted push recovery on the head of the queue.
+		if idx == 0 && (lc.Status == "pushing" || lc.Status == "recovery_required") {
+			reconciledHTMLURL, recErr := s.reconcileInterruptedPush(ctx, tok, binding, lc, headSHA, files)
+			if recErr != nil {
+				return PushPendingResult{}, recErr
+			}
+			for _, f := range files {
+				if f.ChangeKind == "deleted" {
+					delete(committedTree, f.Path)
+					delete(committedManaged, f.Path)
+				} else {
+					raw, _ := base64.StdEncoding.DecodeString(f.ContentB64)
+					committedTree[f.Path] = raw
+					committedManaged[f.Path] = struct{}{}
+				}
+			}
+			now := s.now()
+			s.advanceBindingFromTree(binding, mode, committedTree, committedManaged, headSHA, lc.SourceRev, now)
+			if txErr := s.repo.MarkCommitPushedAndAdvanceBindingTx(ctx, lc.ID, headSHA, reconciledHTMLURL, now, binding); txErr != nil {
+				_ = s.repo.MarkGitHubLocalCommitRecoveryRequired(ctx, lc.ID, headSHA, txErr.Error())
+				return PushPendingResult{}, &ProviderError{
+					Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_push_recovery_required",
+					Message: "Push succeeded remotely but local ledger update failed. Retry push to reconcile.",
+				}
+			}
+			currentHead = headSHA
+			lastHTMLURL = reconciledHTMLURL
+			lc.Status = "pushed"
+			lc.RemoteCommitSHA = headSHA
+			lc.RemoteHTMLURL = reconciledHTMLURL
+			resolved = append(resolved, summarizeLocalCommit(lc))
+			continue
+		}
+
 		additions := make([]CommitFileChange, 0, len(files))
 		deletions := make([]string, 0)
 		for _, f := range files {
-			if _, reason := ValidateExportPath(f.Path); reason != "" {
-				return PushPendingResult{}, &ProviderError{Sentinel: ErrPolicyBlocked, StatusCode: http.StatusUnprocessableEntity, Code: "github_policy_blocked", Message: fmt.Sprintf("%s: %s", f.Path, reason)}
-			}
 			if f.ChangeKind == "deleted" {
 				deletions = append(deletions, f.Path)
 				continue
@@ -120,21 +167,25 @@ func (s *Service) PushPendingCommits(ctx context.Context, userID, projectID stri
 			if decErr != nil {
 				return PushPendingResult{}, fmt.Errorf("corrupt local commit %s file %s: %w", lc.ID, f.Path, decErr)
 			}
-			for _, finding := range ScanContentFindings(f.Path, raw, "outgoing") {
-				if finding.Severity == "block" {
-					return PushPendingResult{}, &ProviderError{
-						Sentinel: ErrPolicyBlocked, StatusCode: http.StatusUnprocessableEntity, Code: "github_secret_blocked",
-						Message: fmt.Sprintf("Blocked push: %s (%s at line %d: %s).", finding.Path, finding.Reason, finding.Line, finding.RedactedSnippet),
-					}
-				}
-			}
 			additions = append(additions, CommitFileChange{Path: f.Path, Content: raw})
+		}
+
+		pushOpID := uuid.NewString()
+		if pErr := s.repo.MarkGitHubLocalCommitPushing(ctx, lc.ID, pushOpID, currentHead); pErr != nil {
+			return PushPendingResult{}, pErr
 		}
 
 		res, cErr := s.provider.CommitOnBranch(ctx, tok, binding.Owner, binding.RepoName, binding.Branch, currentHead, lc.Message, additions, deletions)
 		if cErr != nil {
-			_ = s.repo.MarkGitHubLocalCommitFailed(ctx, lc.ID, cErr.Error())
-			return PushPendingResult{}, cErr
+			if isDeterministicPreWriteError(cErr) {
+				_ = s.repo.MarkGitHubLocalCommitPendingWithError(ctx, lc.ID, cErr.Error())
+				return PushPendingResult{}, cErr
+			}
+			_ = s.repo.MarkGitHubLocalCommitRecoveryRequired(ctx, lc.ID, "", cErr.Error())
+			return PushPendingResult{}, &ProviderError{
+				Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_push_recovery_required",
+				Message: fmt.Sprintf("Push status is ambiguous after remote write error (%v). Local snapshots are preserved; refresh and retry push to reconcile.", cErr),
+			}
 		}
 
 		for _, add := range additions {
@@ -145,41 +196,18 @@ func (s *Service) PushPendingCommits(ctx context.Context, userID, projectID stri
 			delete(committedTree, del)
 			delete(committedManaged, del)
 		}
-		managedList := make([]string, 0, len(committedManaged))
-		for mp := range committedManaged {
-			if _, reason := ValidateExportPath(mp); reason == "" {
-				managedList = append(managedList, mp)
-			}
-		}
-		sort.Strings(managedList)
-		managedFiles := make(map[string][]byte, len(managedList))
-		for _, mp := range managedList {
-			if content, ok := committedTree[mp]; ok {
-				managedFiles[mp] = content
-			}
-		}
-		var digest string
-		if mode == domain.AuthoringModeLowCode {
-			digest = ComputeLowCodeCanonicalDigest(managedFiles)
-		} else {
-			digest = ComputeTreeDigest(managedFiles)
-		}
-
 		now := s.now()
-		currentHead = res.CommitSHA
-		lastHTMLURL = res.HTMLURL
-		binding.LastSyncedCommitSHA = res.CommitSHA
-		binding.LastSyncedLocalRev = lc.SourceRev
-		binding.LastSyncedDigest = digest
-		binding.ManagedPaths = managedList
-		binding.LastSyncedAt = &now
-		binding.Status = "in_sync"
-		binding.UpdatedAt = now
+		s.advanceBindingFromTree(binding, mode, committedTree, committedManaged, res.CommitSHA, lc.SourceRev, now)
 
 		if err := s.repo.MarkCommitPushedAndAdvanceBindingTx(ctx, lc.ID, res.CommitSHA, res.HTMLURL, now, binding); err != nil {
-			return PushPendingResult{}, err
+			_ = s.repo.MarkGitHubLocalCommitRecoveryRequired(ctx, lc.ID, res.CommitSHA, err.Error())
+			return PushPendingResult{}, &ProviderError{
+				Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_push_recovery_required",
+				Message: fmt.Sprintf("Remote commit %s succeeded, but local persistence failed. Local snapshots are preserved; retry push to reconcile.", res.CommitSHA),
+			}
 		}
-
+		currentHead = res.CommitSHA
+		lastHTMLURL = res.HTMLURL
 		lc.Status = "pushed"
 		lc.RemoteCommitSHA = res.CommitSHA
 		lc.RemoteHTMLURL = res.HTMLURL
@@ -204,7 +232,7 @@ func (s *Service) PushPendingCommits(ctx context.Context, userID, projectID stri
 }
 
 // GetHistory returns bounded GitHub commit history combined with local pending commits.
-func (s *Service) GetHistory(ctx context.Context, userID, projectID, branch, scope string, page, perPage int) (HistoryResponse, error) {
+func (s *Service) GetHistory(ctx context.Context, userID, projectID, branch, scope string, page, perPage int, pinnedRefs ...map[string]string) (HistoryResponse, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
 	defer cancel()
 
@@ -228,6 +256,10 @@ func (s *Service) GetHistory(ctx context.Context, userID, projectID, branch, sco
 	if perPage <= 0 || perPage > 50 {
 		perPage = 25
 	}
+	var refPins map[string]string
+	if len(pinnedRefs) > 0 && pinnedRefs[0] != nil {
+		refPins = pinnedRefs[0]
+	}
 	out := HistoryResponse{
 		Branch:       targetBranch,
 		Scope:        scope,
@@ -237,31 +269,43 @@ func (s *Service) GetHistory(ctx context.Context, userID, projectID, branch, sco
 		RemoteStatus: "ok",
 	}
 
+	resolveLocalParents := func(lc domain.GitHubLocalCommit) []string {
+		if lc.ParentLocalID != "" {
+			if prev, gErr := s.repo.GetGitHubLocalCommit(ctx, projectID, userID, lc.ParentLocalID); gErr == nil && prev.Status == "pushed" && prev.RemoteCommitSHA != "" {
+				return []string{prev.RemoteCommitSHA}
+			}
+			return []string{lc.ParentLocalID}
+		}
+		if binding.LastSyncedCommitSHA != "" {
+			return []string{binding.LastSyncedCommitSHA}
+		}
+		if lc.BaseRemoteSHA != "" {
+			return []string{lc.BaseRemoteSHA}
+		}
+		return nil
+	}
+
 	var pendingSummaries []RemoteCommitSummary
 	if page == 1 && (scope == "all" || targetBranch == binding.Branch) {
-		pending, pErr := s.repo.ListGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch, "pending")
+		pending, pErr := s.repo.ListUnresolvedGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch)
 		if pErr != nil {
 			return HistoryResponse{}, pErr
 		}
 		for i := len(pending) - 1; i >= 0; i-- {
 			lc := pending[i]
-			var parents []string
-			if lc.ParentLocalID != "" {
-				parents = []string{lc.ParentLocalID}
-			} else if binding.LastSyncedCommitSHA != "" {
-				parents = []string{binding.LastSyncedCommitSHA}
-			} else if lc.BaseRemoteSHA != "" {
-				parents = []string{lc.BaseRemoteSHA}
-			}
 			short := lc.ID
 			if len(short) > 12 {
 				short = short[:12]
+			}
+			refs := []string{"local/" + lc.Status}
+			if lc.Status == "pending" {
+				refs = []string{"local/pending"}
 			}
 			pendingSummaries = append(pendingSummaries, RemoteCommitSummary{
 				SHA: lc.ID, ShortSHA: short, Message: lc.Message,
 				AuthorName: lc.AuthorName, AuthorLogin: lc.AuthorLogin,
 				Timestamp: lc.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
-				Parents: parents, Refs: []string{"local/pending"}, Pending: true, LocalID: lc.ID,
+				Parents: resolveLocalParents(lc), Refs: refs, Pending: true, LocalID: lc.ID,
 			})
 		}
 	}
@@ -276,11 +320,15 @@ func (s *Service) GetHistory(ctx context.Context, userID, projectID, branch, sco
 	}
 
 	if scope == "branch" {
-		remoteCommits, hasMore, rErr := hp.ListCommits(ctx, tok, binding.Owner, binding.RepoName, targetBranch, page, perPage)
+		shaRef := targetBranch
+		if pin := strings.TrimSpace(refPins[targetBranch]); pin != "" {
+			shaRef = pin
+		}
+		remoteCommits, hasMore, rErr := hp.ListCommits(ctx, tok, binding.Owner, binding.RepoName, shaRef, page, perPage)
 		if rErr != nil {
 			out.Commits = pendingSummaries
 			switch {
-			case errors.Is(rErr, ErrEmptyRepo), errors.Is(rErr, ErrNotFound):
+			case errors.Is(rErr, ErrEmptyRepo):
 				out.RemoteStatus = "empty"
 			case errors.Is(rErr, ErrForbidden), errors.Is(rErr, ErrUnauthorized):
 				out.RemoteStatus = "denied"
@@ -305,27 +353,72 @@ func (s *Service) GetHistory(ctx context.Context, userID, projectID, branch, sco
 				remoteCommits[i].Refs = append(remoteCommits[i].Refs, "synced")
 			}
 		}
-		out.Commits = append(pendingSummaries, remoteCommits...)
+		if page == 1 && len(remoteCommits) > 0 {
+			out.PinnedRefs = map[string]string{targetBranch: remoteCommits[0].SHA}
+		}
+		out.Commits = append(pendingSummaries, topoSortCommits(remoteCommits)...)
 		out.HasMore = hasMore
 		out.AncestryTruncated = hasMore
 		return out, nil
 	}
 
-	// scope == "all": bounded multi-branch merge & deduplication across up to 8 authorized branches.
+	// scope == "all": bounded multi-branch merge & topological sort across up to 8 authorized branches.
 	branches, bErr := s.provider.ListBranches(ctx, tok, binding.Owner, binding.RepoName, 1, 20)
-	if bErr != nil || len(branches) == 0 {
-		return s.GetHistory(ctx, userID, projectID, targetBranch, "branch", page, perPage)
+	if bErr != nil {
+		if errors.Is(bErr, ErrEmptyRepo) {
+			out.Commits = pendingSummaries
+			out.RemoteStatus = "empty"
+			return out, nil
+		}
+		out.Commits = pendingSummaries
+		out.RemoteStatus = "unavailable"
+		out.RemoteUnavailable = true
+		out.RemoteError = bErr.Error()
+		return out, nil
 	}
+	if len(branches) == 0 {
+		out.Commits = pendingSummaries
+		out.RemoteStatus = "empty"
+		return out, nil
+	}
+	sort.SliceStable(branches, func(i, j int) bool {
+		if branches[i].Name == binding.Branch {
+			return true
+		}
+		if branches[j].Name == binding.Branch {
+			return false
+		}
+		return branches[i].Name < branches[j].Name
+	})
+	out.TotalBranches = len(branches)
 	if len(branches) > 8 {
+		for _, ob := range branches[8:] {
+			out.OmittedBranches = append(out.OmittedBranches, ob.Name)
+		}
 		branches = branches[:8]
 	}
+
 	bySHA := make(map[string]RemoteCommitSummary)
 	var order []string
 	anyHasMore := false
+	nextPins := make(map[string]string, len(branches))
 	for _, br := range branches {
-		rc, hm, lErr := hp.ListCommits(ctx, tok, binding.Owner, binding.RepoName, br.Name, page, perPage)
+		shaRef := br.Name
+		if pin := strings.TrimSpace(refPins[br.Name]); pin != "" {
+			shaRef = pin
+		} else if br.CommitSHA != "" {
+			shaRef = br.CommitSHA
+		}
+		rc, hm, lErr := hp.ListCommits(ctx, tok, binding.Owner, binding.RepoName, shaRef, page, perPage)
 		if lErr != nil {
+			out.FailedBranches = append(out.FailedBranches, br.Name)
 			continue
+		}
+		out.IncludedBranches = append(out.IncludedBranches, br.Name)
+		if shaRef != br.Name {
+			nextPins[br.Name] = shaRef
+		} else if len(rc) > 0 {
+			nextPins[br.Name] = rc[0].SHA
 		}
 		if hm {
 			anyHasMore = true
@@ -355,14 +448,19 @@ func (s *Service) GetHistory(ctx context.Context, userID, projectID, branch, sco
 			}
 		}
 	}
+	if len(out.IncludedBranches) == 0 && len(out.FailedBranches) > 0 {
+		out.Commits = pendingSummaries
+		out.RemoteStatus = "unavailable"
+		out.RemoteUnavailable = true
+		out.RemoteError = fmt.Sprintf("Failed to load history for branch(es): %s", strings.Join(out.FailedBranches, ", "))
+		return out, nil
+	}
 	merged := make([]RemoteCommitSummary, 0, len(order))
 	for _, sha := range order {
 		merged = append(merged, bySHA[sha])
 	}
-	sort.SliceStable(merged, func(i, j int) bool {
-		return merged[i].Timestamp > merged[j].Timestamp
-	})
-	out.Commits = append(pendingSummaries, merged...)
+	out.PinnedRefs = nextPins
+	out.Commits = append(pendingSummaries, topoSortCommits(merged)...)
 	out.HasMore = anyHasMore
 	out.AncestryTruncated = anyHasMore
 	return out, nil
@@ -405,7 +503,11 @@ func (s *Service) GetCommitDetail(ctx context.Context, userID, projectID, sha st
 		}
 		var parents []string
 		if lc.ParentLocalID != "" {
-			parents = []string{lc.ParentLocalID}
+			if prev, gErr := s.repo.GetGitHubLocalCommit(ctx, projectID, userID, lc.ParentLocalID); gErr == nil && prev.Status == "pushed" && prev.RemoteCommitSHA != "" {
+				parents = []string{prev.RemoteCommitSHA}
+			} else {
+				parents = []string{lc.ParentLocalID}
+			}
 		} else if lc.BaseRemoteSHA != "" {
 			parents = []string{lc.BaseRemoteSHA}
 		}
@@ -413,7 +515,7 @@ func (s *Service) GetCommitDetail(ctx context.Context, userID, projectID, sha st
 			SHA: lc.ID, ShortSHA: lc.ID, Message: lc.Message,
 			AuthorName: lc.AuthorName, AuthorLogin: lc.AuthorLogin,
 			Timestamp: lc.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
-			Parents: parents, Pending: lc.Status == "pending", Files: detailFiles,
+			Parents: parents, Pending: lc.Status != "pushed", Files: detailFiles,
 		}, nil
 	}
 
@@ -470,26 +572,43 @@ func (s *Service) GetCommitFileDiff(ctx context.Context, userID, projectID, sha,
 			if f.Binary {
 				return CommitFileDiffResponse{SHA: trimmedSHA, Path: f.Path, Status: status, Binary: true}, nil
 			}
-			if f.ChangeKind == "deleted" {
-				return CommitFileDiffResponse{SHA: trimmedSHA, Path: f.Path, Status: "removed", Patch: "--- a/" + f.Path + "\n+++ /dev/null\n(file deleted)"}, nil
+			oldBytes, parentFound, parentUnavailable := s.resolveLocalCommitParentFile(ctx, tok, binding, userID, projectID, lc, f.Path)
+			if parentUnavailable {
+				return CommitFileDiffResponse{
+					SHA:             trimmedSHA,
+					Path:            f.Path,
+					Status:          status,
+					DiffUnavailable: true,
+					Note:            "Parent revision content unavailable for exact diff.",
+				}, nil
 			}
-			raw, dErr := base64.StdEncoding.DecodeString(f.ContentB64)
-			if dErr != nil {
-				return CommitFileDiffResponse{}, dErr
+			var newBytes []byte
+			if f.ChangeKind != "deleted" {
+				raw, dErr := base64.StdEncoding.DecodeString(f.ContentB64)
+				if dErr != nil {
+					return CommitFileDiffResponse{}, dErr
+				}
+				newBytes = raw
 			}
-			lines := strings.Split(string(raw), "\n")
-			var b strings.Builder
-			b.WriteString(fmt.Sprintf("@@ -0,0 +1,%d @@\n", len(lines)))
-			for _, ln := range lines {
-				b.WriteString("+" + ln + "\n")
+			if !parentFound && f.ChangeKind == "modified" {
+				return CommitFileDiffResponse{
+					SHA:             trimmedSHA,
+					Path:            f.Path,
+					Status:          status,
+					DiffUnavailable: true,
+					Note:            "Parent revision content unavailable for exact diff.",
+				}, nil
 			}
-			patch := b.String()
-			truncated := false
-			if len(patch) > 64*1024 {
-				patch = patch[:64*1024]
-				truncated = true
-			}
-			return CommitFileDiffResponse{SHA: trimmedSHA, Path: f.Path, Status: status, Additions: len(lines), Truncated: truncated, Patch: patch}, nil
+			patch, additions, deletions, truncated := buildUnifiedDiff(f.Path, oldBytes, newBytes)
+			return CommitFileDiffResponse{
+				SHA:       trimmedSHA,
+				Path:      f.Path,
+				Status:    status,
+				Additions: additions,
+				Deletions: deletions,
+				Truncated: truncated,
+				Patch:     patch,
+			}, nil
 		}
 		return CommitFileDiffResponse{}, ErrNotFound
 	}
@@ -514,8 +633,81 @@ func (s *Service) GetCommitFileDiff(ctx context.Context, userID, projectID, sha,
 			Deletions: f.Deletions,
 			Binary:    f.Binary,
 			Truncated: strings.Contains(f.Patch, "(patch truncated)"),
+			Note:      "Loaded from GitHub commit detail payload (GitHub REST API returns commit-wide file patches).",
 			Patch:     f.Patch,
 		}, nil
 	}
 	return CommitFileDiffResponse{}, ErrNotFound
+}
+
+func (s *Service) resolveLocalCommitParentFile(
+	ctx context.Context,
+	tok string,
+	binding *domain.GitHubProjectBinding,
+	userID, projectID string,
+	lc *domain.GitHubLocalCommit,
+	targetPath string,
+) (oldBytes []byte, found bool, unavailable bool) {
+	// Walk backward through local parent chain first.
+	curParentID := lc.ParentLocalID
+	baseRemoteSHA := lc.BaseRemoteSHA
+	for steps := 0; curParentID != "" && steps < MaxPendingCommits; steps++ {
+		prev, err := s.repo.GetGitHubLocalCommit(ctx, projectID, userID, curParentID)
+		if err != nil {
+			return nil, false, true
+		}
+		var prevFiles []StagedCommitFile
+		if uErr := json.Unmarshal([]byte(prev.FilesJSON), &prevFiles); uErr != nil {
+			return nil, false, true
+		}
+		for _, pf := range prevFiles {
+			if pf.Path != targetPath {
+				continue
+			}
+			if pf.ChangeKind == "deleted" {
+				return nil, false, false
+			}
+			raw, dErr := base64.StdEncoding.DecodeString(pf.ContentB64)
+			if dErr != nil {
+				return nil, false, true
+			}
+			return raw, true, false
+		}
+		if prev.Status == "pushed" && prev.RemoteCommitSHA != "" {
+			baseRemoteSHA = prev.RemoteCommitSHA
+			break
+		}
+		curParentID = prev.ParentLocalID
+		if prev.BaseRemoteSHA != "" {
+			baseRemoteSHA = prev.BaseRemoteSHA
+		}
+	}
+	if baseRemoteSHA == "" {
+		return nil, false, false
+	}
+	if tp, ok := s.provider.(TreeMetadataProvider); ok {
+		treeSnap, tErr := tp.FetchTreeEntries(ctx, tok, binding.Owner, binding.RepoName, baseRemoteSHA)
+		if tErr != nil {
+			return nil, false, true
+		}
+		meta, exists := treeSnap.Entries[targetPath]
+		if !exists {
+			return nil, false, false
+		}
+		blob, bErr := tp.FetchBlob(ctx, tok, binding.Owner, binding.RepoName, meta.SHA)
+		if bErr != nil {
+			return nil, false, true
+		}
+		return blob, true, false
+	}
+	snap, sErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, baseRemoteSHA)
+	if sErr != nil {
+		return nil, false, true
+	}
+	for _, rf := range snap.Files {
+		if rf.Path == targetPath {
+			return rf.Content, true, false
+		}
+	}
+	return nil, false, false
 }

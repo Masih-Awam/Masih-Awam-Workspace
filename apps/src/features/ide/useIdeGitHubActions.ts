@@ -17,17 +17,21 @@ export function useIdeGitHubActions(
   const loadGitHubStatus = useGitHubStore((s) => s.loadProjectStatus);
   const [conflictPath, setConflictPath] = useState<string | null>(null);
 
-  const openFileDiff = async (targetPath: string) => {
+  const openFileDiff = async (targetPath: string, scope?: "staged" | "working") => {
     if (!projectId) return;
     const status = useGitHubStore.getState().projectStatuses[projectId];
     const diff = await getProjectGitHubFileDiffApi(projectId, targetPath, {
       expectedRemoteHead: status?.remoteHeadSha,
       expectedLocalRevision: status?.localRevision,
+      scope,
     });
     const headSuffix = diff.remoteHeadSha ? ` · ${diff.remoteHeadSha.slice(0, 7)}` : "";
+    const pairLabel = diff.originalLabel && diff.modifiedLabel
+      ? `${diff.originalLabel} ↔ ${diff.modifiedLabel}`
+      : `GitHub Remote${headSuffix} ↔ Local r${diff.localRevision}`;
     onOpenCodeTab();
     openCustomDiff({
-      title: `${targetPath} (GitHub Remote${headSuffix} ↔ Local r${diff.localRevision})`,
+      title: `${targetPath} (${pairLabel})`,
       path: targetPath,
       original: diff.binary ? "[Binary file]" : diff.remoteContent,
       modified: diff.binary ? "[Binary file]" : diff.localContent,

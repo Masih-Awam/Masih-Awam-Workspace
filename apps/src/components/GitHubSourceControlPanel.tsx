@@ -49,7 +49,7 @@ interface Props {
   dirtyLocal: boolean;
   variant?: "sidebar" | "drawer";
   onSynced?: () => void;
-  onOpenFileDiff?: (path: string) => void;
+  onOpenFileDiff?: (path: string, scope?: "staged" | "working") => void;
   onResolveConflict?: (path: string) => void;
   onDiscardFile?: (path: string) => Promise<void> | void;
 }
@@ -249,28 +249,27 @@ export function GitHubSourceControlPanel({
   };
 
   const handleUnstage = async (input: { paths?: string[]; stageAll?: boolean }) => {
-    setBusy(true);
-    setActionError(null);
-    setActionNotice(null);
+    setBusy(true); setActionError(null); setActionNotice(null);
     try {
-      const next = await unstageGitHubPathsApi(projectId, input);
+      const next = await unstageGitHubPathsApi(projectId, {
+        ...input,
+        expectedLocalRevision: status?.localRevision,
+        expectedRepoId: status?.binding?.repoId,
+        expectedBranch: status?.binding?.branch,
+      });
       applyStatusUpdate(next);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Failed to unstage changes.");
-    } finally {
-      setBusy(false);
-    }
+    } finally { setBusy(false); }
   };
 
   const handleCommitLocal = async (stageAllFirst = false) => {
     if (!status?.binding || !commitMessage.trim()) return;
-    setBusy(true);
-    setActionError(null);
-    setActionNotice(null);
+    setBusy(true); setActionError(null); setActionNotice(null);
     try {
       let currentStatus = status;
       if (stageAllFirst) {
-        currentStatus = await stageGitHubPathsApi(projectId, { stageAll: true });
+        currentStatus = await stageGitHubPathsApi(projectId, { stageAll: true, expectedLocalRevision: status.localRevision, expectedRepoId: status.binding.repoId, expectedBranch: status.binding.branch });
         applyStatusUpdate(currentStatus);
       }
       const stagedList = currentStatus.stagedDiffs ?? [];

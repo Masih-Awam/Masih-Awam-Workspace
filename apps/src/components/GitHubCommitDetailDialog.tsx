@@ -81,7 +81,7 @@ export function GitHubCommitDetailDialog({
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[85vh] overflow-y-auto overflow-x-hidden sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-sm">
             <GitCommitHorizontal className="size-4 text-primary" />
@@ -103,9 +103,9 @@ export function GitHubCommitDetailDialog({
             </Button>
           </div>
         ) : detail ? (
-          <div className="space-y-3 text-xs">
-            <div className="space-y-1 rounded-md border border-border bg-muted/20 p-2.5">
-              <p className="font-medium text-foreground whitespace-pre-wrap">{detail.message}</p>
+          <div className="min-w-0 space-y-3 text-xs">
+            <div className="min-w-0 space-y-1 rounded-md border border-border bg-muted/20 p-2.5">
+              <p className="font-medium text-foreground whitespace-pre-wrap break-words">{detail.message}</p>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
                 <span>{detail.authorName || detail.authorLogin || "Unknown"}</span>
                 <span>{detail.timestamp}</span>
@@ -125,20 +125,20 @@ export function GitHubCommitDetailDialog({
               </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                 Changed Files ({detail.files.length})
               </p>
               {detail.files.length === 0 ? (
                 <p className="text-[11px] text-muted-foreground">No file changes recorded.</p>
               ) : (
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-1.5">
                   {detail.files.map((f) => {
                     const isOpen = expandedFile === f.path;
                     const loaded = fileDiffs[f.path];
                     const err = fileErrors[f.path];
                     return (
-                      <div key={f.path} className="rounded-md border border-border bg-card">
+                      <div key={f.path} className="min-w-0 overflow-hidden rounded-md border border-border bg-card">
                         <button
                           type="button"
                           onClick={() => void toggleFileDiff(f.path)}
@@ -169,15 +169,38 @@ export function GitHubCommitDetailDialog({
                               </div>
                             ) : loaded?.binary ? (
                               <p className="text-[11px] text-muted-foreground">Binary file diff not shown.</p>
+                            ) : loaded?.diffUnavailable ? (
+                              <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                                {loaded.note || "Exact parent diff is unavailable for this revision."}
+                              </p>
                             ) : loaded?.patch ? (
-                              <div className="space-y-1">
-                                <pre className="max-h-56 overflow-x-auto font-mono text-[10px] leading-relaxed text-muted-foreground">
-                                  {loaded.patch}
-                                </pre>
+                              <div className="min-w-0 space-y-1">
+                                <div className="max-h-56 overflow-y-auto overflow-x-hidden rounded bg-muted/20 py-1 font-mono text-[10px] leading-relaxed">
+                                  {loaded.patch.split("\n").map((line, idx) => {
+                                    const isAdded = line.startsWith("+") && !line.startsWith("+++");
+                                    const isDeleted = line.startsWith("-") && !line.startsWith("---");
+                                    const isHunk = line.startsWith("@@");
+                                    const lineClass = isAdded
+                                      ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                                      : isDeleted
+                                        ? "bg-destructive/12 text-destructive dark:text-red-300"
+                                        : isHunk
+                                          ? "bg-muted/60 text-sky-700 dark:text-sky-300"
+                                          : "text-muted-foreground";
+                                    return (
+                                      <div key={idx} className={`whitespace-pre-wrap break-words [overflow-wrap:anywhere] px-1.5 ${lineClass}`}>
+                                        {line || "\u00A0"}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
                                 {loaded.truncated && (
                                   <p className="text-[10px] text-amber-600 dark:text-amber-400">
                                     Diff truncated for bounded display.
                                   </p>
+                                )}
+                                {loaded.note && (
+                                  <p className="text-[10px] text-muted-foreground">{loaded.note}</p>
                                 )}
                               </div>
                             ) : (

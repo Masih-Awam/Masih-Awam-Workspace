@@ -18,7 +18,7 @@ interface Props {
   onUnstageFile: (path: string) => void;
   onStageAll: () => void;
   onUnstageAll: () => void;
-  onOpenFileDiff?: (path: string) => void;
+  onOpenFileDiff?: (path: string, scope?: "staged" | "working") => void;
   onResolveConflict?: (path: string) => void;
   onDiscardFile?: (path: string) => void;
 }
@@ -61,7 +61,7 @@ export function GitHubFileChangesSection({
         onResolveConflict(d.path);
         return;
       }
-      onOpenFileDiff?.(d.path);
+      onOpenFileDiff?.(d.path, mode === "staged" ? "staged" : "working");
     };
 
     return (

@@ -91,17 +91,83 @@ func (r *Repo) CreateGitHubLocalCommit(ctx context.Context, commit *domain.GitHu
 	return r.q(ctx).Create(commit).Error
 }
 
+// ListUnresolvedGitHubLocalCommits lists pending, pushing, or recovery_required local commits ordered by ascending seq.
+func (r *Repo) ListUnresolvedGitHubLocalCommits(ctx context.Context, projectID, userID string, repoID int64, branch string) ([]domain.GitHubLocalCommit, error) {
+	var out []domain.GitHubLocalCommit
+	if err := r.q(ctx).
+		Where("project_id = ? AND user_id = ? AND repo_id = ? AND branch = ? AND status IN ?", projectID, userID, repoID, branch, []string{"pending", "pushing", "recovery_required"}).
+		Order("seq ASC").
+		Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// HasUnresolvedGitHubScStateForProject counts unresolved staged entries and unpushed local commits for projectID.
+func (r *Repo) HasUnresolvedGitHubScStateForProject(ctx context.Context, projectID string) (stagedCount int64, pendingCount int64, err error) {
+	if err := r.q(ctx).Model(&domain.GitHubStagedEntry{}).Where("project_id = ?", projectID).Count(&stagedCount).Error; err != nil {
+		return 0, 0, err
+	}
+	if err := r.q(ctx).Model(&domain.GitHubLocalCommit{}).Where("project_id = ? AND status != ?", projectID, "pushed").Count(&pendingCount).Error; err != nil {
+		return 0, 0, err
+	}
+	return stagedCount, pendingCount, nil
+}
+
+// MarkGitHubLocalCommitPushing records an in-flight push operation identity and base remote head before remote write.
+func (r *Repo) MarkGitHubLocalCommitPushing(ctx context.Context, commitID, pushOpID, baseRemoteSHA string) error {
+	return r.q(ctx).
+		Model(&domain.GitHubLocalCommit{}).
+		Where("id = ?", commitID).
+		Updates(map[string]any{
+			"status":                    "pushing",
+			"push_op_id":                pushOpID,
+			"push_base_remote_sha":      baseRemoteSHA,
+			"push_candidate_remote_sha": "",
+			"last_error":                "",
+		}).Error
+}
+
+// MarkGitHubLocalCommitRecoveryRequired records an explicit recovery_required state retaining local snapshots.
+func (r *Repo) MarkGitHubLocalCommitRecoveryRequired(ctx context.Context, commitID, candidateRemoteSHA, errMsg string) error {
+	return r.q(ctx).
+		Model(&domain.GitHubLocalCommit{}).
+		Where("id = ?", commitID).
+		Updates(map[string]any{
+			"status":                    "recovery_required",
+			"push_candidate_remote_sha": candidateRemoteSHA,
+			"last_error":                errMsg,
+		}).Error
+}
+
+// MarkGitHubLocalCommitPendingWithError resets a pre-write failed commit back to pending with its sanitized error.
+func (r *Repo) MarkGitHubLocalCommitPendingWithError(ctx context.Context, commitID, errMsg string) error {
+	return r.q(ctx).
+		Model(&domain.GitHubLocalCommit{}).
+		Where("id = ?", commitID).
+		Updates(map[string]any{
+			"status":                    "pending",
+			"push_op_id":                "",
+			"push_base_remote_sha":      "",
+			"push_candidate_remote_sha": "",
+			"last_error":                errMsg,
+		}).Error
+}
+
 // MarkGitHubLocalCommitPushed records the resolved GitHub commit SHA and URL after a successful remote push.
 func (r *Repo) MarkGitHubLocalCommitPushed(ctx context.Context, commitID, remoteSHA, remoteURL string, pushedAt time.Time) error {
 	return r.q(ctx).
 		Model(&domain.GitHubLocalCommit{}).
 		Where("id = ?", commitID).
 		Updates(map[string]any{
-			"status":            "pushed",
-			"remote_commit_sha": remoteSHA,
-			"remote_html_url":   remoteURL,
-			"last_error":        "",
-			"pushed_at":         pushedAt,
+			"status":                    "pushed",
+			"push_op_id":                "",
+			"push_base_remote_sha":      "",
+			"push_candidate_remote_sha": "",
+			"remote_commit_sha":         remoteSHA,
+			"remote_html_url":           remoteURL,
+			"last_error":                "",
+			"pushed_at":                 pushedAt,
 		}).Error
 }
 
