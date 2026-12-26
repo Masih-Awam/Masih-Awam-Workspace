@@ -72,8 +72,11 @@ func (s *Service) PushPendingCommits(ctx context.Context, userID, projectID stri
 	if !inRecovery && binding.LastSyncedCommitSHA != "" && headSHA != binding.LastSyncedCommitSHA {
 		return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_conflict", Message: "Remote branch has new commits not yet pulled locally."}
 	}
-	if !isEmpty && binding.LastSyncedCommitSHA == "" && !req.AllowNonEmptyRemote && !inRecovery {
-		return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_non_empty_remote_confirm_required", Message: "Remote branch is not empty. Confirm pushing over existing remote branch or pull first."}
+	if !inRecovery && pending[0].BaseRemoteSHA != "" && pending[0].BaseRemoteSHA != headSHA {
+		return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_conflict", Message: "Remote branch head changed since local commit was created. Pull or refresh before pushing."}
+	}
+	if !isEmpty && binding.LastSyncedCommitSHA == "" && !inRecovery {
+		return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_not_empty", Message: "Remote branch is not empty and was not synced before local commits. Pull first before pushing."}
 	}
 
 	if req.Authorize != nil {
@@ -124,7 +127,7 @@ func (s *Service) PushPendingCommits(ctx context.Context, userID, projectID stri
 
 		// Handle interrupted push recovery on the head of the queue.
 		if idx == 0 && (lc.Status == "pushing" || lc.Status == "recovery_required") {
-			reconciledHTMLURL, recErr := s.reconcileInterruptedPush(ctx, tok, binding, lc, headSHA, files)
+			reconciledHTMLURL, recErr := s.reconcileInterruptedPush(ctx, tok, binding, lc, headSHA, files, committedTree)
 			if recErr != nil {
 				return PushPendingResult{}, recErr
 			}

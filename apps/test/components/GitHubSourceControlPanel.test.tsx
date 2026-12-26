@@ -269,10 +269,10 @@ describe("GitHubSourceControlPanel", () => {
             JSON.stringify({
               projectId: "proj-1",
               authoringMode: "highcode",
-              connection: { configured: true, connected: true, status: "connected" },
+              connection: { configured: true, connected: true, status: "connected", user: { id: 77, login: "alice" } },
               linked: true,
               binding: {
-                projectId: "proj-1", installationId: 1, repoId: 2, owner: "alice", repoName: "demo",
+                projectId: "proj-1", githubUserId: 77, installationId: 1, repoId: 2, owner: "alice", repoName: "demo",
                 fullName: "alice/demo", private: true, defaultBranch: "main", branch: "main",
                 lastSyncedCommitSha: "abc1234", lastSyncedLocalRev: 1, status: "outgoing",
               },
@@ -305,10 +305,10 @@ describe("GitHubSourceControlPanel", () => {
             JSON.stringify({
               projectId: "proj-1",
               authoringMode: "highcode",
-              connection: { configured: true, connected: true, status: "connected" },
+              connection: { configured: true, connected: true, status: "connected", user: { id: 77, login: "alice" } },
               linked: true,
               binding: {
-                projectId: "proj-1", installationId: 1, repoId: 2, owner: "alice", repoName: "demo",
+                projectId: "proj-1", githubUserId: 77, installationId: 1, repoId: 2, owner: "alice", repoName: "demo",
                 fullName: "alice/demo", private: true, defaultBranch: "main", branch: "main",
                 lastSyncedCommitSha: "abc1234", lastSyncedLocalRev: 1, status: "outgoing",
               },
@@ -345,6 +345,9 @@ describe("GitHubSourceControlPanel", () => {
         expectedLocalRevision: 2,
         expectedRepoId: 2,
         expectedBranch: "main",
+        expectedStagedDigest: "digest-123",
+        expectedGitHubUserId: 77,
+        expectedInstallationId: 1,
       });
     });
 
@@ -356,6 +359,8 @@ describe("GitHubSourceControlPanel", () => {
         expectedStagedDigest: "digest-123",
         expectedRepoId: 2,
         expectedBranch: "main",
+        expectedGitHubUserId: 77,
+        expectedInstallationId: 1,
         confirmDeletions: false,
         confirmSensitive: false,
       });

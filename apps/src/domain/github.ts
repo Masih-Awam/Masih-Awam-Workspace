@@ -168,6 +168,7 @@ export interface GitHubHistoryResponse {
 
 export interface GitHubProjectBinding {
   projectId: string;
+  githubUserId?: number;
   installationId: number;
   repoId: number;
   owner: string;

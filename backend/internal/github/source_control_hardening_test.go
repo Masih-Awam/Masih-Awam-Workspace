@@ -130,13 +130,25 @@ func TestUnlinkRebindBlockedAndMandatoryGuardsEnforced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	initSt, err := svc.ProjectStatus(ctx, "user-alice", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghUID, instID := initSt.Binding.GitHubUserID, initSt.Binding.InstallationID
 
 	// Omitted/stale guards on StagePaths must fail closed.
 	if _, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{Paths: []string{"main.go"}}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput on omitted target guard, got %v", err)
 	}
+	// Omitted GitHubUserID guard must fail closed.
+	if _, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
+		Paths: []string{"main.go"}, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedLocalRev: 2,
+	}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput on omitted ExpectedGitHubUserID, got %v", err)
+	}
 	if _, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
 		Paths: []string{"main.go"}, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedLocalRev: 99,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
 	}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict on stale local revision, got %v", err)
 	}
@@ -144,6 +156,7 @@ func TestUnlinkRebindBlockedAndMandatoryGuardsEnforced(t *testing.T) {
 	// Stage v1, then edit working tree to v2.
 	st1, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
 		Paths: []string{"main.go"}, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedLocalRev: 2,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -168,20 +181,37 @@ func TestUnlinkRebindBlockedAndMandatoryGuardsEnforced(t *testing.T) {
 		t.Fatalf("expected ErrDirtyLocal on UnlinkProject with staged v1, got %v", err)
 	}
 
+	// Omitted/stale digest on UnstagePaths must fail closed.
+	if _, err := svc.UnstagePaths(ctx, "user-alice", p.ID, StageRequest{
+		Paths: []string{"main.go"}, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput on omitted staged digest during UnstagePaths, got %v", err)
+	}
+	if _, err := svc.UnstagePaths(ctx, "user-alice", p.ID, StageRequest{
+		Paths: []string{"main.go"}, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		ExpectedStagedDigest: "wrong", ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict on stale staged digest during UnstagePaths, got %v", err)
+	}
+
 	// Omitted/stale digest on CommitLocal must fail closed.
 	if _, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
 		Message: "missing digest", ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
 	}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput on omitted staged digest, got %v", err)
 	}
 	if _, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
 		Message: "stale digest", ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedDigest: "wrong",
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
 	}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict on stale staged digest, got %v", err)
 	}
 
 	if _, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
 		Message: "commit v1", ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedDigest: st1.StagedContentDigest,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -246,15 +276,22 @@ func TestInterruptedPushRecoveryAndLedgerValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	initSt, err := svc.ProjectStatus(ctx, "user-alice", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghUID, instID := initSt.Binding.GitHubUserID, initSt.Binding.InstallationID
 
 	st1, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
 		Paths: []string{"main.go"}, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedLocalRev: 2,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c1, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
 		Message: "commit 1", ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedDigest: st1.StagedContentDigest,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -265,12 +302,14 @@ func TestInterruptedPushRecoveryAndLedgerValidation(t *testing.T) {
 	})
 	st2, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
 		Paths: []string{"main.go"}, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedLocalRev: 3,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c2, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
 		Message: "commit 2", ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedDigest: st2.StagedContentDigest,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -285,6 +324,7 @@ func TestInterruptedPushRecoveryAndLedgerValidation(t *testing.T) {
 	_, err = svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
 		ExpectEmptyRemote: true, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
 		ExpectedPendingCount: 2, ExpectedPendingTipID: c2.ID,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
 	})
 	var pe *ProviderError
 	if !errors.As(err, &pe) || pe.Code != "github_push_recovery_required" {
@@ -311,6 +351,7 @@ func TestInterruptedPushRecoveryAndLedgerValidation(t *testing.T) {
 	pushRes, err := svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
 		ExpectedRemoteHead: stAfterFault.RemoteHeadSHA, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
 		ExpectedPendingCount: 2, ExpectedPendingTipID: c2.ID,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
 	})
 	if err != nil || pushRes.PushedCount != 2 {
 		t.Fatalf("expected recovery + remaining push to resolve 2 commits, got %+v err=%v", pushRes, err)
@@ -392,5 +433,184 @@ func TestHistoryTopologicalSortPartialCoverageAndPinnedRefs(t *testing.T) {
 	}
 	if missHist.RemoteStatus != "unavailable" || !missHist.RemoteUnavailable {
 		t.Fatalf("expected 404 branch to be unavailable (not empty), got %+v", missHist)
+	}
+}
+
+func TestExactRecoveryVerificationAndPostWriteDBFailure(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeGitHubServer(t)
+	dbPath := t.TempDir() + "/db-fail-rec.db"
+	projectsDir := t.TempDir() + "/projects"
+	cfg := config.GitHubConfig{ClientID: "Iv1.test", ClientSecret: "sec", CallbackURL: "http://localhost:8787/cb"}
+	var sealKey [32]byte
+	for i := range sealKey {
+		sealKey[i] = byte(i + 1)
+	}
+	fp := &faultCommitProvider{Client: NewTestClient(cfg, f.srv.URL, f.srv.URL, nil), failBranches: make(map[string]error)}
+	db, err := store.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(db) })
+	if err := store.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	repo := store.NewRepo(db)
+	src := sourcefiles.NewService(projectsDir, studio.NewEventBus())
+	svc := NewService(cfg, fp, repo, repo, src, projectsDir, sealKey)
+	_, _ = svc.CompleteOAuth(ctx, "user-alice", "code_alice", "v")
+
+	p := &domain.Project{
+		ID: "hc-dbfail-1", OwnerID: "user-alice", Name: "DBFail", Kind: "general",
+		StackID: "go", AuthoringMode: domain.AuthoringModeHighCode,
+		Data:      `{"id":"hc-dbfail-1","name":"DBFail","kind":"general","stackId":"go","authoringMode":"highcode","version":1,"elements":[]}`,
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}
+	_ = svc.projects.CreateProject(ctx, p)
+	_, _ = svc.sourceFiles.InitBlank(ctx, p.ID, "DBFail", "alice")
+	_, _ = svc.sourceFiles.ApplyChangeset(ctx, p.ID, sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1, Message: "v1",
+		Ops: []sourcefiles.ChangeOp{{Op: "upsert", Path: "main.go", Content: "package main\n// v1\n"}},
+	})
+	created, err := svc.CreateRepository(ctx, "user-alice", p.ID, CreateRepoRequest{Name: "dbfail-repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initSt, _ := svc.ProjectStatus(ctx, "user-alice", p.ID)
+	ghUID, instID := initSt.Binding.GitHubUserID, initSt.Binding.InstallationID
+
+	st1, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
+		Paths: []string{"main.go"}, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedLocalRev: 2,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
+		Message: "commit v1", ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedDigest: st1.StagedContentDigest,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Inject real SQLite post-write transaction failure when marking status = 'pushed'.
+	if err := db.Exec(`CREATE TRIGGER fail_pushed_tx BEFORE UPDATE ON git_hub_local_commits WHEN NEW.status = 'pushed' BEGIN SELECT RAISE(ABORT, 'injected_db_tx_failure'); END;`).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
+		ExpectEmptyRemote: true, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		ExpectedPendingCount: 1, ExpectedPendingTipID: c1.ID,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	var pe *ProviderError
+	if !errors.As(err, &pe) || pe.Code != "github_push_recovery_required" {
+		t.Fatalf("expected github_push_recovery_required on DB tx failure, got %v", err)
+	}
+	stored, _ := svc.repo.GetGitHubLocalCommit(ctx, p.ID, "user-alice", c1.ID)
+	if stored.Status != "recovery_required" || stored.PushCandidateRemoteSHA == "" {
+		t.Fatalf("expected recovery_required with PushCandidateRemoteSHA set, got %+v", stored)
+	}
+	origCandidate := stored.PushCandidateRemoteSHA
+
+	// Drop trigger, then test wrong candidate SHA (another actor pushed an unrelated commit after candidate).
+	if err := db.Exec(`DROP TRIGGER fail_pushed_tx;`).Error; err != nil {
+		t.Fatal(err)
+	}
+	tok, _, tErr := svc.getValidToken(ctx, "user-alice")
+	if tErr != nil {
+		t.Fatal(tErr)
+	}
+	_, _ = fp.CommitOnBranch(ctx, tok, "alice", "dbfail-repo", "main", origCandidate, "unrelated actor commit", []CommitFileChange{{Path: "extra.txt", Content: []byte("extra")}}, nil)
+	stDiverged, _ := svc.ProjectStatus(ctx, "user-alice", p.ID)
+	_, err = svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
+		ExpectedRemoteHead: stDiverged.RemoteHeadSHA, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		ExpectedPendingCount: 1, ExpectedPendingTipID: c1.ID,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	if !errors.As(err, &pe) || pe.Code != "github_push_recovery_required" {
+		t.Fatalf("expected fail-closed recovery_required on wrong candidate head, got %v", err)
+	}
+	// Known PushCandidateRemoteSHA MUST NOT be overwritten by unrelated head.
+	afterWrong, _ := svc.repo.GetGitHubLocalCommit(ctx, p.ID, "user-alice", c1.ID)
+	if afterWrong.PushCandidateRemoteSHA != origCandidate {
+		t.Fatalf("expected PushCandidateRemoteSHA %q preserved, got %q", origCandidate, afterWrong.PushCandidateRemoteSHA)
+	}
+}
+
+func TestInitialNonEmptyRemoteBaselineAndScopedDiffError(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeGitHubServer(t)
+	svc := newTestService(t, f)
+	_, _ = svc.CompleteOAuth(ctx, "user-alice", "code_alice", "v")
+
+	// Seed an existing non-empty remote repo (A).
+	fp := &faultCommitProvider{Client: NewTestClient(config.GitHubConfig{ClientID: "Iv1.test", ClientSecret: "sec", CallbackURL: "http://localhost:8787/cb"}, f.srv.URL, f.srv.URL, nil), failBranches: make(map[string]error)}
+	svc.provider = fp
+
+	p := &domain.Project{
+		ID: "hc-nonempty-1", OwnerID: "user-alice", Name: "NonEmpty", Kind: "general",
+		StackID: "go", AuthoringMode: domain.AuthoringModeHighCode,
+		Data:      `{"id":"hc-nonempty-1","name":"NonEmpty","kind":"general","stackId":"go","authoringMode":"highcode","version":1,"elements":[]}`,
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}
+	_ = svc.projects.CreateProject(ctx, p)
+	_, _ = svc.sourceFiles.InitBlank(ctx, p.ID, "NonEmpty", "alice")
+	_, _ = svc.sourceFiles.ApplyChangeset(ctx, p.ID, sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1, Message: "local",
+		Ops: []sourcefiles.ChangeOp{{Op: "upsert", Path: "main.go", Content: "package main\n"}},
+	})
+	created, err := svc.CreateRepository(ctx, "user-alice", p.ID, CreateRepoRequest{Name: "init-nonempty"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initSt, _ := svc.ProjectStatus(ctx, "user-alice", p.ID)
+	ghUID, instID := initSt.Binding.GitHubUserID, initSt.Binding.InstallationID
+
+	// Stage against proven empty remote, commit locally.
+	st1, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
+		Paths: []string{"main.go"}, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedLocalRev: 2,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
+		Message: "commit on empty", ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedDigest: st1.StagedContentDigest,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Remote concurrently receives commit B while binding LastSyncedCommitSHA is still empty:
+	// PushPendingCommits MUST fail closed even with AllowNonEmptyRemote=true!
+	tok, _, tErr := svc.getValidToken(ctx, "user-alice")
+	if tErr != nil {
+		t.Fatal(tErr)
+	}
+	resB, err := fp.CommitOnBranch(ctx, tok, "alice", "init-nonempty", "main", "", "concurrent B", []CommitFileChange{{Path: "other.txt", Content: []byte("B")}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
+		ExpectedRemoteHead: resB.CommitSHA, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		ExpectedPendingCount: 1, ExpectedPendingTipID: c1.ID, AllowNonEmptyRemote: true,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	var pe *ProviderError
+	if !errors.As(err, &pe) || pe.Code != "github_remote_not_empty" {
+		t.Fatalf("expected github_remote_not_empty when proven-empty commit hits non-empty remote B, got %v", err)
+	}
+
+	// Unsynced non-empty remote link MUST fail closed on StagePaths and ProjectFileDiffScoped(staged).
+	if _, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
+		Paths: []string{"main.go"}, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedLocalRev: 2,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	}); !errors.As(err, &pe) || pe.Code != "github_initial_sync_required" {
+		t.Fatalf("expected github_initial_sync_required on unsynced non-empty StagePaths, got %v", err)
+	}
+	if _, err := svc.ProjectFileDiffScoped(ctx, "user-alice", p.ID, "main.go", "", 2, "staged"); !errors.As(err, &pe) || pe.Code != "github_initial_sync_required" {
+		t.Fatalf("expected github_initial_sync_required on unsynced non-empty ProjectFileDiffScoped, got %v", err)
 	}
 }

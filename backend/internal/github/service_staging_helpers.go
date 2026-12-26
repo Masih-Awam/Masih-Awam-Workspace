@@ -294,17 +294,38 @@ func (s *Service) ProjectFileDiffScoped(ctx context.Context, userID, projectID, 
 	// Build HEAD bytes (remote LastSyncedCommitSHA + unresolved local commits).
 	var headBytes []byte
 	var hasHead bool
-	if binding.LastSyncedCommitSHA != "" {
-		if tp, ok := s.provider.(TreeMetadataProvider); ok {
-			if treeSnap, tErr := tp.FetchTreeEntries(ctx, tok, binding.Owner, binding.RepoName, binding.LastSyncedCommitSHA); tErr == nil {
-				if meta, exists := treeSnap.Entries[cleanPath]; exists {
-					if blob, bErr := tp.FetchBlob(ctx, tok, binding.Owner, binding.RepoName, meta.SHA); bErr == nil {
-						headBytes = blob
-						hasHead = true
-					}
-				}
+	if binding.LastSyncedCommitSHA == "" {
+		headSHA, hErr := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, binding.Branch)
+		if hErr != nil && !errors.Is(hErr, ErrEmptyRepo) {
+			return FileDiffDTO{}, hErr
+		}
+		if hErr == nil && headSHA != "" {
+			return FileDiffDTO{}, &ProviderError{
+				Sentinel:   ErrConflict,
+				StatusCode: http.StatusConflict,
+				Code:       "github_initial_sync_required",
+				Message:    "Remote branch is not empty and has not been synced yet. Pull the remote branch before inspecting staged diffs.",
 			}
-		} else if snap, sErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, binding.LastSyncedCommitSHA); sErr == nil {
+		}
+	} else {
+		if tp, ok := s.provider.(TreeMetadataProvider); ok {
+			treeSnap, tErr := tp.FetchTreeEntries(ctx, tok, binding.Owner, binding.RepoName, binding.LastSyncedCommitSHA)
+			if tErr != nil {
+				return FileDiffDTO{}, tErr
+			}
+			if meta, exists := treeSnap.Entries[cleanPath]; exists {
+				blob, bErr := tp.FetchBlob(ctx, tok, binding.Owner, binding.RepoName, meta.SHA)
+				if bErr != nil {
+					return FileDiffDTO{}, bErr
+				}
+				headBytes = blob
+				hasHead = true
+			}
+		} else {
+			snap, sErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, binding.LastSyncedCommitSHA)
+			if sErr != nil {
+				return FileDiffDTO{}, sErr
+			}
 			for _, f := range snap.Files {
 				if f.Path == cleanPath {
 					headBytes = f.Content
@@ -330,7 +351,11 @@ func (s *Service) ProjectFileDiffScoped(ctx context.Context, userID, projectID, 
 			if f.ChangeKind == "deleted" {
 				headBytes = nil
 				hasHead = false
-			} else if raw, dErr := base64.StdEncoding.DecodeString(f.ContentB64); dErr == nil {
+			} else {
+				raw, dErr := base64.StdEncoding.DecodeString(f.ContentB64)
+				if dErr != nil {
+					return FileDiffDTO{}, dErr
+				}
 				headBytes = raw
 				hasHead = true
 			}
@@ -455,9 +480,11 @@ func (s *Service) reconcileInterruptedPush(
 	lc domain.GitHubLocalCommit,
 	headSHA string,
 	files []StagedCommitFile,
+	committedTree map[string][]byte,
 ) (string, error) {
 	recoveryErr := func(msg string) error {
-		_ = s.repo.MarkGitHubLocalCommitRecoveryRequired(ctx, lc.ID, headSHA, msg)
+		// Never overwrite a known candidate SHA with an unrelated observed head on failed reconciliation.
+		_ = s.repo.MarkGitHubLocalCommitRecoveryRequired(ctx, lc.ID, lc.PushCandidateRemoteSHA, msg)
 		return &ProviderError{
 			Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_push_recovery_required",
 			Message: msg,
@@ -477,15 +504,35 @@ func (s *Service) reconcileInterruptedPush(
 	if err != nil {
 		return "", recoveryErr(fmt.Sprintf("Failed to inspect remote head %s during recovery: %v", headSHA, err))
 	}
-	if strings.TrimSpace(detail.Message) != strings.TrimSpace(lc.Message) {
+	if detail.Message != lc.Message {
 		return "", recoveryErr("Remote head commit message does not match interrupted local commit.")
 	}
+	if lc.AuthorLogin != "" && detail.AuthorLogin != "" && detail.AuthorLogin != lc.AuthorLogin {
+		return "", recoveryErr("Remote head commit author does not match interrupted local commit.")
+	}
 	if lc.PushBaseRemoteSHA == "" && len(detail.Parents) != 0 {
-		return "", recoveryErr("Remote head commit parent does not match empty base.")
+		return "", recoveryErr("Remote head commit parent list does not match empty base.")
 	}
-	if lc.PushBaseRemoteSHA != "" && (len(detail.Parents) == 0 || detail.Parents[0] != lc.PushBaseRemoteSHA) {
-		return "", recoveryErr("Remote head commit parent does not match expected base commit.")
+	if lc.PushBaseRemoteSHA != "" && (len(detail.Parents) != 1 || detail.Parents[0] != lc.PushBaseRemoteSHA) {
+		return "", recoveryErr("Remote head commit parent list does not match expected single base commit.")
 	}
+
+	expectedSHAs := make(map[string]string, len(committedTree)+len(files))
+	for p, content := range committedTree {
+		expectedSHAs[p] = gitBlobSHA1(content)
+	}
+	for _, f := range files {
+		if f.ChangeKind == "deleted" {
+			delete(expectedSHAs, f.Path)
+			continue
+		}
+		raw, dErr := base64.StdEncoding.DecodeString(f.ContentB64)
+		if dErr != nil {
+			return "", recoveryErr(fmt.Sprintf("Corrupt local commit %s file %s: %v", lc.ID, f.Path, dErr))
+		}
+		expectedSHAs[f.Path] = gitBlobSHA1(raw)
+	}
+
 	remoteSHAs := make(map[string]string)
 	if tp, ok := s.provider.(TreeMetadataProvider); ok {
 		treeSnap, tErr := tp.FetchTreeEntries(ctx, tok, binding.Owner, binding.RepoName, headSHA)
@@ -504,16 +551,12 @@ func (s *Service) reconcileInterruptedPush(
 			remoteSHAs[f.Path] = gitBlobSHA1(f.Content)
 		}
 	}
-	for _, f := range files {
-		if f.ChangeKind == "deleted" {
-			if _, exists := remoteSHAs[f.Path]; exists {
-				return "", recoveryErr(fmt.Sprintf("Remote tree still contains deleted path %s.", f.Path))
-			}
-			continue
-		}
-		raw, _ := base64.StdEncoding.DecodeString(f.ContentB64)
-		if remoteSHAs[f.Path] != gitBlobSHA1(raw) {
-			return "", recoveryErr(fmt.Sprintf("Remote tree content mismatch for %s at %s.", f.Path, headSHA))
+	if len(remoteSHAs) != len(expectedSHAs) {
+		return "", recoveryErr(fmt.Sprintf("Remote tree path count (%d) does not match expected complete tree (%d) at %s.", len(remoteSHAs), len(expectedSHAs), headSHA))
+	}
+	for p, expSHA := range expectedSHAs {
+		if remoteSHAs[p] != expSHA {
+			return "", recoveryErr(fmt.Sprintf("Remote tree content mismatch for %s at %s.", p, headSHA))
 		}
 	}
 	return detail.HTMLURL, nil

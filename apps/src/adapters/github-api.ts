@@ -412,6 +412,8 @@ export async function stageGitHubPathsApi(
     expectedLocalRevision?: number;
     expectedRepoId?: number;
     expectedBranch?: string;
+    expectedGitHubUserId?: number;
+    expectedInstallationId?: number;
   },
 ): Promise<GitHubProjectStatus> {
   const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/stage`, {
@@ -431,6 +433,9 @@ export async function unstageGitHubPathsApi(
     expectedLocalRevision?: number;
     expectedRepoId?: number;
     expectedBranch?: string;
+    expectedStagedDigest?: string;
+    expectedGitHubUserId?: number;
+    expectedInstallationId?: number;
   },
 ): Promise<GitHubProjectStatus> {
   const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/unstage`, {
@@ -449,6 +454,8 @@ export async function commitLocalGitHubApi(
     expectedStagedDigest?: string;
     expectedRepoId?: number;
     expectedBranch?: string;
+    expectedGitHubUserId?: number;
+    expectedInstallationId?: number;
     confirmDeletions?: boolean;
     confirmSensitive?: boolean;
   },
@@ -471,6 +478,8 @@ export async function pushPendingGitHubApi(
     expectedBranch?: string;
     expectedPendingTipId?: string;
     expectedPendingCount?: number;
+    expectedGitHubUserId?: number;
+    expectedInstallationId?: number;
     allowNonEmptyRemote?: boolean;
   },
 ): Promise<{ pushedCount: number; commitSha: string; htmlUrl?: string }> {

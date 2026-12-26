@@ -229,33 +229,31 @@ export function GitHubSourceControlPanel({
     }));
   }, [projectId]);
 
+  const targetGuard = (st: typeof status) => ({
+    expectedRepoId: st?.binding?.repoId,
+    expectedBranch: st?.binding?.branch,
+    expectedGitHubUserId: st?.binding?.githubUserId ?? st?.connection?.user?.id,
+    expectedInstallationId: st?.binding?.installationId,
+  });
+
   const handleStage = async (input: { paths?: string[]; stageAll?: boolean }) => {
-    setBusy(true);
-    setActionError(null);
-    setActionNotice(null);
+    setBusy(true); setActionError(null); setActionNotice(null);
     try {
       const next = await stageGitHubPathsApi(projectId, {
-        ...input,
-        expectedLocalRevision: status?.localRevision,
-        expectedRepoId: status?.binding?.repoId,
-        expectedBranch: status?.binding?.branch,
+        ...input, expectedLocalRevision: status?.localRevision, ...targetGuard(status),
       });
       applyStatusUpdate(next);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Failed to stage changes.");
-    } finally {
-      setBusy(false);
-    }
+    } finally { setBusy(false); }
   };
 
   const handleUnstage = async (input: { paths?: string[]; stageAll?: boolean }) => {
     setBusy(true); setActionError(null); setActionNotice(null);
     try {
       const next = await unstageGitHubPathsApi(projectId, {
-        ...input,
-        expectedLocalRevision: status?.localRevision,
-        expectedRepoId: status?.binding?.repoId,
-        expectedBranch: status?.binding?.branch,
+        ...input, expectedLocalRevision: status?.localRevision,
+        expectedStagedDigest: status?.stagedContentDigest, ...targetGuard(status),
       });
       applyStatusUpdate(next);
     } catch (err) {
@@ -269,7 +267,9 @@ export function GitHubSourceControlPanel({
     try {
       let currentStatus = status;
       if (stageAllFirst) {
-        currentStatus = await stageGitHubPathsApi(projectId, { stageAll: true, expectedLocalRevision: status.localRevision, expectedRepoId: status.binding.repoId, expectedBranch: status.binding.branch });
+        currentStatus = await stageGitHubPathsApi(projectId, {
+          stageAll: true, expectedLocalRevision: status.localRevision, ...targetGuard(status),
+        });
         applyStatusUpdate(currentStatus);
       }
       const stagedList = currentStatus.stagedDiffs ?? [];
@@ -296,8 +296,7 @@ export function GitHubSourceControlPanel({
       const created = await commitLocalGitHubApi(projectId, {
         message: commitMessage.trim(),
         expectedStagedDigest: currentStatus.stagedContentDigest,
-        expectedRepoId: currentStatus.binding?.repoId,
-        expectedBranch: currentStatus.binding?.branch,
+        ...targetGuard(currentStatus),
         confirmDeletions,
         confirmSensitive,
       });
@@ -308,9 +307,7 @@ export function GitHubSourceControlPanel({
       setActionNotice(`Committed locally (${created.id}). Ready to push.`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Local commit failed.");
-    } finally {
-      setBusy(false);
-    }
+    } finally { setBusy(false); }
   };
 
   const handlePushPending = async () => {
@@ -320,16 +317,13 @@ export function GitHubSourceControlPanel({
       setActionError("Confirm pushing over a non-empty remote branch.");
       return;
     }
-    setBusy(true);
-    setActionError(null);
-    setActionNotice(null);
+    setBusy(true); setActionError(null); setActionNotice(null);
     try {
       const pendingList = status.pendingCommits ?? [];
       const res = await pushPendingGitHubApi(projectId, {
         expectedRemoteHead: status.remoteHeadSha ?? "",
         expectEmptyRemote: !status.remoteHeadSha,
-        expectedRepoId: status.binding.repoId,
-        expectedBranch: status.binding.branch,
+        ...targetGuard(status),
         expectedPendingTipId: pendingList.length > 0 ? pendingList[pendingList.length - 1].id : undefined,
         expectedPendingCount: pendingList.length,
         allowNonEmptyRemote,

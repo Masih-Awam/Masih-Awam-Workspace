@@ -56,6 +56,7 @@ type StageRequest struct {
 	ExpectedLocalRev       int64    `json:"expectedLocalRevision,omitempty"`
 	ExpectedRepoID         int64    `json:"expectedRepoId,omitempty"`
 	ExpectedBranch         string   `json:"expectedBranch,omitempty"`
+	ExpectedStagedDigest   string   `json:"expectedStagedDigest,omitempty"`
 	ExpectedGitHubUserID   int64    `json:"expectedGitHubUserId,omitempty"`
 	ExpectedInstallationID int64    `json:"expectedInstallationId,omitempty"`
 }
@@ -144,14 +145,33 @@ func validateTargetIdentity(
 			Message:    "Bound branch changed concurrently. Refresh and try again.",
 		}
 	}
-	if expectedGHUID > 0 && ghUID != 0 && expectedGHUID != ghUID {
+	if binding.GitHubUserID > 0 {
+		if expectedGHUID <= 0 {
+			return &ProviderError{
+				Sentinel:   ErrInvalidInput,
+				StatusCode: http.StatusBadRequest,
+				Code:       "github_missing_target_guard",
+				Message:    "Expected GitHub account identity is required.",
+			}
+		}
+		if expectedGHUID != binding.GitHubUserID || (ghUID != 0 && ghUID != binding.GitHubUserID) {
+			return ErrAccountMismatch
+		}
+	} else if expectedGHUID > 0 && ghUID != 0 && expectedGHUID != ghUID {
 		return ErrAccountMismatch
 	}
-	if expectedInstID > 0 && binding.InstallationID > 0 && expectedInstID != binding.InstallationID {
-		return ErrRepoIdentityChanged
-	}
-	if binding.InstallationID > 0 && instID > 0 && instID != binding.InstallationID {
-		return ErrRepoIdentityChanged
+	if binding.InstallationID > 0 {
+		if expectedInstID <= 0 {
+			return &ProviderError{
+				Sentinel:   ErrInvalidInput,
+				StatusCode: http.StatusBadRequest,
+				Code:       "github_missing_target_guard",
+				Message:    "Expected GitHub installation identity is required.",
+			}
+		}
+		if expectedInstID != binding.InstallationID || (instID > 0 && instID != binding.InstallationID) {
+			return ErrRepoIdentityChanged
+		}
 	}
 	return nil
 }
@@ -351,7 +371,12 @@ func (s *Service) StagePaths(ctx context.Context, userID, projectID string, req 
 			return ProjectStatusDTO{}, hErr
 		}
 		if hErr == nil && headSHA != "" {
-			pinnedBase = headSHA
+			return ProjectStatusDTO{}, &ProviderError{
+				Sentinel:   ErrConflict,
+				StatusCode: http.StatusConflict,
+				Code:       "github_initial_sync_required",
+				Message:    "Remote branch is not empty and has not been synced yet. Pull the remote branch before staging local changes.",
+			}
 		}
 	}
 	baseEntries := make(map[string]TreeEntryMeta)
@@ -478,6 +503,18 @@ func (s *Service) UnstagePaths(ctx context.Context, userID, projectID string, re
 		}
 		if req.ExpectedLocalRev != localRev {
 			return ProjectStatusDTO{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_stale_local_revision", Message: "Local project revision changed concurrently. Refresh before unstaging."}
+		}
+	}
+	existingStaged, sErr := s.repo.ListGitHubStagedEntries(ctx, projectID, userID, binding.RepoID, binding.Branch)
+	if sErr != nil {
+		return ProjectStatusDTO{}, sErr
+	}
+	if len(existingStaged) > 0 {
+		if strings.TrimSpace(req.ExpectedStagedDigest) == "" {
+			return ProjectStatusDTO{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_staged_digest_guard", Message: "Expected staged digest is required when unstaging."}
+		}
+		if req.ExpectedStagedDigest != computeStagedDigest(existingStaged) {
+			return ProjectStatusDTO{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_staged_digest_mismatch", Message: "Staged changes updated concurrently. Refresh and review before unstaging."}
 		}
 	}
 	if req.StageAll || domain.NormalizeAuthoringMode(p.AuthoringMode) == domain.AuthoringModeLowCode {
