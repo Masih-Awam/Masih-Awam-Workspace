@@ -322,6 +322,27 @@ func TestGitHubRecoveryEndpointEndToEnd(t *testing.T) {
 		t.Fatalf("expected 403/404 for cross-user recovery attempt, got %d: %s", r.StatusCode, readBody(r))
 	}
 
+	// 1b. Automated agent credentials/contexts MUST be rejected (403 human_owner_required) even with confirm=true!
+	tokResp := eOwner.apiCall(http.MethodPost, "/api/v1/mcp/token", "{}", nil)
+	var tokOut struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal([]byte(readBody(tokResp)), &tokOut)
+	recBody := `{"confirm":true,"confirmResolution":"confirm_remote_not_applied","expectedRemoteHead":"head-2"}`
+	if r := eOwner.apiCall(http.MethodPost, "/api/v1/projects/"+pid+"/github/recovery/reconcile", recBody, map[string]string{
+		"Origin":        issuer,
+		"Authorization": "Bearer " + tokOut.Token,
+	}); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for MCP Bearer token on recovery endpoint, got %d: %s", r.StatusCode, readBody(r))
+	}
+	if r := eOwner.apiCall(http.MethodPost, "/api/v1/projects/"+pid+"/github/recovery/reconcile", recBody, map[string]string{
+		"Origin":          issuer,
+		"X-Mawam-Agent":   "true",
+		"X-Mawam-Task-Id": "t-agent",
+	}); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for agent headers on recovery endpoint, got %d: %s", r.StatusCode, readBody(r))
+	}
+
 	// 2. Missing confirm=true MUST fail (400).
 	if r := eOwner.apiCall(http.MethodPost, "/api/v1/projects/"+pid+"/github/recovery/reconcile", `{}`, map[string]string{"Origin": issuer}); r.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 when confirm=true omitted, got %d: %s", r.StatusCode, readBody(r))

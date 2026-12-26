@@ -347,6 +347,9 @@ func (s *server) projectGitHubReconcileRecovery(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
+	if _, _, isAgent := s.resolveGovernanceCaller(c, user); isAgent {
+		return writeProblem(c, fiber.StatusForbidden, "human_owner_required", "GitHub sync recovery reconciliation requires a direct human owner session; automated agent credentials or contexts are not permitted.")
+	}
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
 	}
