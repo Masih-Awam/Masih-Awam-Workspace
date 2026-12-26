@@ -16,7 +16,6 @@ import { subscribeProjectEvents } from "@/adapters/projects-api";
 import { GitHubConflictResolver } from "@/components/GitHubConflictResolver";
 import { GitHubSourceControlPanel } from "@/components/GitHubSourceControlPanel";
 import { StudioShellSkeleton } from "@/components/PageSkeletons";
-import { GitHubToolbarButton } from "@/components/GitHubToolbarButton";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
 import { Badge } from "@/components/ui/badge";
@@ -414,12 +413,6 @@ export function ProjectIdePage() {
             </Button>
           )}
 
-          <GitHubToolbarButton
-            projectId={project.id} dirtyLocal={dirty} active={sidebarTab === "source-control"}
-            changeCount={ghChangeCount} branchName={ghStatus?.binding?.branch}
-            onSynced={() => void enterProject(project.id, mode)}
-            onToggleSidebar={() => setSidebarTab(sidebarTab === "source-control" ? "explorer" : "source-control")}
-          />
           <ThemeToggle />
           <UserMenu />
         </div>
