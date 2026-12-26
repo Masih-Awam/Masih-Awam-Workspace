@@ -201,4 +201,33 @@ func TestMCPGitHubToolsScopedGrantsAndExternalClient(t *testing.T) {
 	if callRestricted("github_list_repositories", map[string]any{"installationId": 1}) {
 		t.Fatal("expected restricted project token to be denied github_list_repositories")
 	}
+
+	// 4. MCP agents cannot self-assert owner confirmation flags or overwrite_local
+	for _, flag := range []string{"confirmSensitive", "confirmDeletions", "allowNonEmptyRemote"} {
+		g, _ := grants.Issue(execbroker.IssueGitHubGrantRequest{
+			ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p1", ConnectionUserID: "user-1",
+			GitHubUserID: 505, RepoID: 77, Branch: "main", Operation: "commit_push", ExpectedLocalRev: 1, ExpectedRemoteHead: "commit111",
+		}, "user-1")
+		args := map[string]any{
+			"projectId": "mcp-p1", "grantId": g.ID, "message": "override",
+			"expectedLocalRevision": 1, "expectedRemoteHead": "commit111",
+			flag: true,
+		}
+		if res, cErr := session.CallTool(ctx, &mcp.CallToolParams{Name: "github_commit_push", Arguments: args}); cErr == nil && (res == nil || !res.IsError) {
+			t.Fatalf("expected MCP github_commit_push with %s=true to be denied", flag)
+		}
+	}
+	pullGrant, _ := grants.Issue(execbroker.IssueGitHubGrantRequest{
+		ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p1", ConnectionUserID: "user-1",
+		GitHubUserID: 505, RepoID: 77, Branch: "main", Operation: "pull", ExpectedLocalRev: 1, ExpectedRemoteHead: "commit111",
+	}, "user-1")
+	if pullRes, pErr := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "github_pull",
+		Arguments: map[string]any{
+			"projectId": "mcp-p1", "grantId": pullGrant.ID,
+			"expectedLocalRevision": 1, "expectedRemoteHead": "commit111", "resolution": "overwrite_local",
+		},
+	}); pErr == nil && (pullRes == nil || !pullRes.IsError) {
+		t.Fatal("expected MCP github_pull with overwrite_local to be denied")
+	}
 }

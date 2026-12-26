@@ -45,6 +45,13 @@ func (s *server) activeSessionHash(c *fiber.Ctx) string {
 	return ""
 }
 
+func (s *server) currentOIDCBearer(c *fiber.Ctx) string {
+	if sess, ok := s.readSSOSession(c); ok {
+		return strings.TrimSpace(sess.IDToken)
+	}
+	return ""
+}
+
 func (s *server) githubOAuthStart(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	user, ok, err := s.requireUser(c)
@@ -59,7 +66,7 @@ func (s *server) githubOAuthStart(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusUnauthorized, "unauthenticated", "Active browser session required for GitHub OAuth.")
 	}
 	returnTo := oidcclient.SafeReturnTo(c.Query("return_to"))
-	tx, authURL, err := s.github.StartOAuth(user.ID, returnTo)
+	tx, authURL, err := s.github.StartOAuthWithBearer(c.UserContext(), user.ID, s.currentOIDCBearer(c), returnTo)
 	if err != nil {
 		return githubProblem(c, err)
 	}
@@ -114,7 +121,7 @@ func (s *server) githubOAuthCallback(c *fiber.Ctx) error {
 	if code == "" {
 		return c.Redirect(appendQueryParam(returnTo, "github_error", "missing_code"), fiber.StatusSeeOther)
 	}
-	if _, err := s.github.CompleteOAuth(c.UserContext(), user.ID, code, tx.Verifier); err != nil {
+	if _, err := s.github.CompleteOAuthWithBearer(c.UserContext(), user.ID, s.currentOIDCBearer(c), code, tx.Verifier); err != nil {
 		return c.Redirect(appendQueryParam(returnTo, "github_error", "oauth_failed"), fiber.StatusSeeOther)
 	}
 	return c.Redirect(appendQueryParam(returnTo, "github", "connected"), fiber.StatusSeeOther)
@@ -158,7 +165,7 @@ func (s *server) githubDisconnect(c *fiber.Ctx) error {
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
 	}
-	if err := s.github.Disconnect(c.UserContext(), user.ID); err != nil {
+	if err := s.github.DisconnectWithBearer(c.UserContext(), user.ID, s.currentOIDCBearer(c)); err != nil {
 		return githubProblem(c, err)
 	}
 	return c.JSON(fiber.Map{"disconnected": true})

@@ -8,7 +8,7 @@ export interface GitHubUserProfile {
 export interface GitHubConnectionStatus {
   configured: boolean;
   connected: boolean;
-  status: "unconfigured" | "disconnected" | "connected" | "expired" | "revoked";
+  status: "unconfigured" | "unavailable" | "disconnected" | "connected" | "expired" | "revoked";
   appSlug?: string;
   installUrl?: string;
   user?: GitHubUserProfile;

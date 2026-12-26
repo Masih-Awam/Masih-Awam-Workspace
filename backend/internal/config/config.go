@@ -27,18 +27,30 @@ type ExtraClient struct {
 	PostLogoutURIs []string `json:"post_logout_uris"`
 }
 
-// GitHubConfig holds the operator-provisioned GitHub App OAuth settings.
+// GitHubConfig holds either direct operator-provisioned GitHub App OAuth settings
+// or the product-managed centralized OAuth broker URL (zero manual configuration).
 // ClientSecret is server-side only and must never be exposed to browsers, logs, or exports.
 type GitHubConfig struct {
 	ClientID     string
 	ClientSecret string
 	AppSlug      string
 	CallbackURL  string
+	BrokerURL    string
 }
 
-// Configured reports whether a GitHub App is configured for per-user OAuth.
-func (g GitHubConfig) Configured() bool {
+// DirectConfigured reports whether direct GitHub App OAuth credentials are configured.
+func (g GitHubConfig) DirectConfigured() bool {
 	return strings.TrimSpace(g.ClientID) != "" && strings.TrimSpace(g.ClientSecret) != ""
+}
+
+// UseBroker reports whether GitHub OAuth should route through the centralized product broker.
+func (g GitHubConfig) UseBroker() bool {
+	return !g.DirectConfigured() && strings.TrimSpace(g.BrokerURL) != ""
+}
+
+// Configured reports whether GitHub integration is configured (direct App or centralized broker).
+func (g GitHubConfig) Configured() bool {
+	return g.DirectConfigured() || g.UseBroker()
 }
 
 type Config struct {
@@ -148,6 +160,7 @@ func Load() (*Config, error) {
 		ClientSecret: strings.TrimSpace(ghSecret),
 		AppSlug:      strings.TrimSpace(os.Getenv("GITHUB_APP_SLUG")),
 		CallbackURL:  strings.TrimSpace(get("GITHUB_APP_CALLBACK_URL", c.Issuer+"/api/v1/github/callback")),
+		BrokerURL:    resolveGitHubBrokerURL(strings.TrimSpace(os.Getenv("GITHUB_APP_CLIENT_ID")), strings.TrimSpace(ghSecret)),
 	}
 	if err := c.validate(); err != nil {
 		return nil, err
@@ -199,6 +212,12 @@ func (c *Config) validate() error {
 	}
 	if strings.ContainsAny(c.FrameAncestors, ";\r\n") {
 		return fmt.Errorf("FRAME_ANCESTORS must not contain semicolons or newlines")
+	}
+	if c.GitHub.BrokerURL != "" {
+		bu, err := url.Parse(c.GitHub.BrokerURL)
+		if err != nil || bu.Host == "" || bu.User != nil || bu.RawQuery != "" || bu.Fragment != "" || (bu.Scheme != "http" && bu.Scheme != "https") {
+			return fmt.Errorf("GITHUB_CONNECTOR_BROKER_URL must be an absolute http(s) URL without userinfo, query, or fragment, got %q", c.GitHub.BrokerURL)
+		}
 	}
 	if c.GitHub.Configured() {
 		cb, err := url.Parse(c.GitHub.CallbackURL)
@@ -254,4 +273,20 @@ func get(key, def string) string {
 		return v
 	}
 	return def
+}
+
+func resolveGitHubBrokerURL(clientID, clientSecret string) string {
+	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("GITHUB_CONNECTOR_BROKER_URL")), "/"); v != "" {
+		return v
+	}
+	if clientID != "" && clientSecret != "" {
+		return ""
+	}
+	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("NEXUS_URL")), "/"); v != "" {
+		return v
+	}
+	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("OIDC_ISSUER")), "/"); v != "" {
+		return strings.TrimSuffix(v, "/oidc")
+	}
+	return ""
 }

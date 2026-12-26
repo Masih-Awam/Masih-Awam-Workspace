@@ -32,7 +32,7 @@ func pkceS256Challenge(verifier string) string {
 
 // StartAuth builds a PKCE S256 + state OAuth transaction and returns the GitHub authorization URL.
 func (c *Client) StartAuth(userID, returnTo string) (AuthTransaction, string, error) {
-	if !c.cfg.Configured() {
+	if !c.cfg.DirectConfigured() {
 		return AuthTransaction{}, "", &ProviderError{Sentinel: ErrUnconfigured, StatusCode: http.StatusServiceUnavailable, Code: "github_unconfigured", Message: "GitHub App integration is not configured on this Workspace server."}
 	}
 	state, err := randomBase64URL(32)
@@ -75,7 +75,7 @@ type oauthTokenResponse struct {
 
 // ExchangeCode exchanges an authorization code + PKCE verifier for expiring user tokens.
 func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier, redirectURI string) (OAuthTokens, error) {
-	if !c.cfg.Configured() {
+	if !c.cfg.DirectConfigured() {
 		return OAuthTokens{}, ErrUnconfigured
 	}
 	form := url.Values{}
@@ -93,7 +93,7 @@ func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier, redirectU
 
 // RefreshToken rotates an expiring user access token using the refresh token.
 func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (OAuthTokens, error) {
-	if !c.cfg.Configured() {
+	if !c.cfg.DirectConfigured() {
 		return OAuthTokens{}, ErrUnconfigured
 	}
 	if strings.TrimSpace(refreshToken) == "" {

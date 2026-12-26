@@ -95,6 +95,7 @@ type CreateRepoResult struct {
 type Service struct {
 	cfg           config.GitHubConfig
 	provider      Provider
+	broker        *BrokerClient
 	repo          *store.Repo
 	projects      ProjectStore
 	sourceFiles   *sourcefiles.Service
@@ -122,9 +123,14 @@ func NewService(
 	if provider == nil {
 		provider = NewClient(cfg, nil)
 	}
+	var broker *BrokerClient
+	if cfg.UseBroker() {
+		broker = NewBrokerClient(cfg.BrokerURL, "github.com", nil)
+	}
 	return &Service{
 		cfg:         cfg,
 		provider:    provider,
+		broker:      broker,
 		repo:        repo,
 		projects:    projects,
 		sourceFiles: sourceFiles,
@@ -134,6 +140,9 @@ func NewService(
 		txStore:     NewOAuthTxStore(),
 	}
 }
+
+// SetBrokerClient overrides the centralized OAuth broker client (used in tests).
+func (s *Service) SetBrokerClient(broker *BrokerClient) { s.broker = broker }
 
 func (s *Service) Config() config.GitHubConfig { return s.cfg }
 
@@ -237,28 +246,10 @@ func (s *Service) StartOAuth(userID, returnTo string) (AuthTransaction, string, 
 // CompleteOAuth exchanges the OAuth code, verifies the numeric GitHub user identity,
 // and stores encrypted access/refresh tokens for userID.
 func (s *Service) CompleteOAuth(ctx context.Context, userID, code, verifier string) (ConnectionStatusDTO, error) {
-	if !s.cfg.Configured() {
-		return ConnectionStatusDTO{}, ErrUnconfigured
-	}
-	unlock := s.lockUserRefresh(userID)
-	defer unlock()
+	return s.CompleteOAuthWithBearer(ctx, userID, "", code, verifier)
+}
 
-	prevConn, prevErr := s.repo.GetGitHubConnection(ctx, userID)
-
-	tokens, err := s.provider.ExchangeCode(ctx, code, verifier, s.cfg.CallbackURL)
-	if err != nil {
-		return ConnectionStatusDTO{}, err
-	}
-	profile, err := s.provider.GetAuthenticatedUser(ctx, tokens.AccessToken)
-	if err != nil {
-		return ConnectionStatusDTO{}, err
-	}
-	if prevErr == nil && prevConn.GitHubUserID != 0 && prevConn.GitHubUserID != profile.ID {
-		s.cancelUserOperations(userID)
-		if s.onAuthRevoked != nil {
-			s.onAuthRevoked(userID)
-		}
-	}
+func (s *Service) persistConnectionTokens(ctx context.Context, userID string, profile UserProfile, tokens OAuthTokens) (ConnectionStatusDTO, error) {
 	encAccess, err := s.seal(tokens.AccessToken)
 	if err != nil {
 		return ConnectionStatusDTO{}, err
@@ -294,7 +285,7 @@ func (s *Service) CompleteOAuth(ctx context.Context, userID, code, verifier stri
 	if err := s.repo.UpsertGitHubConnection(ctx, conn); err != nil {
 		return ConnectionStatusDTO{}, err
 	}
-	return s.statusFromConnection(conn), nil
+	return s.statusFromConnection(conn, s.cfg.AppSlug, s.installURL()), nil
 }
 
 // ConnectionStatus returns the non-secret connection status for userID.
@@ -302,20 +293,39 @@ func (s *Service) ConnectionStatus(ctx context.Context, userID string) (Connecti
 	if !s.cfg.Configured() {
 		return ConnectionStatusDTO{Configured: false, Connected: false, Status: "unconfigured"}, nil
 	}
+	appSlug := s.cfg.AppSlug
+	installURL := s.installURL()
+	if s.cfg.UseBroker() {
+		if s.broker == nil {
+			return ConnectionStatusDTO{Configured: false, Connected: false, Status: "unavailable"}, nil
+		}
+		meta, err := s.broker.Metadata(ctx)
+		if err != nil || !meta.Enabled {
+			return ConnectionStatusDTO{Configured: false, Connected: false, Status: "unavailable"}, nil
+		}
+		if meta.AppSlug != "" {
+			appSlug = meta.AppSlug
+		}
+		if meta.InstallURL != "" {
+			installURL = meta.InstallURL
+		} else if appSlug != "" {
+			installURL = "https://github.com/apps/" + appSlug + "/installations/new"
+		}
+	}
 	conn, err := s.repo.GetGitHubConnection(ctx, userID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return ConnectionStatusDTO{
 			Configured: true,
 			Connected:  false,
 			Status:     "disconnected",
-			AppSlug:    s.cfg.AppSlug,
-			InstallURL: s.installURL(),
+			AppSlug:    appSlug,
+			InstallURL: installURL,
 		}, nil
 	}
 	if err != nil {
 		return ConnectionStatusDTO{}, err
 	}
-	return s.statusFromConnection(conn), nil
+	return s.statusFromConnection(conn, appSlug, installURL), nil
 }
 
 func (s *Service) installURL() string {
@@ -325,14 +335,14 @@ func (s *Service) installURL() string {
 	return "https://github.com/apps/" + s.cfg.AppSlug + "/installations/new"
 }
 
-func (s *Service) statusFromConnection(conn *domain.GitHubConnection) ConnectionStatusDTO {
+func (s *Service) statusFromConnection(conn *domain.GitHubConnection, appSlug, installURL string) ConnectionStatusDTO {
 	connected := conn.Status == "connected"
 	return ConnectionStatusDTO{
 		Configured: s.cfg.Configured(),
 		Connected:  connected,
 		Status:     conn.Status,
-		AppSlug:    s.cfg.AppSlug,
-		InstallURL: s.installURL(),
+		AppSlug:    appSlug,
+		InstallURL: installURL,
 		User: &UserProfile{
 			ID:        conn.GitHubUserID,
 			Login:     conn.GitHubLogin,
@@ -344,22 +354,7 @@ func (s *Service) statusFromConnection(conn *domain.GitHubConnection) Connection
 
 // Disconnect cancels pending operations, revokes grants, best-effort revokes the GitHub token, and removes local credentials.
 func (s *Service) Disconnect(ctx context.Context, userID string) error {
-	unlock := s.lockUserRefresh(userID)
-	defer unlock()
-	s.cancelUserOperations(userID)
-	if s.onAuthRevoked != nil {
-		s.onAuthRevoked(userID)
-	}
-	conn, err := s.repo.GetGitHubConnection(ctx, userID)
-	if err == nil && conn.EncryptedAccessToken != "" {
-		if token, decErr := s.open(conn.EncryptedAccessToken); decErr == nil && token != "" {
-			_ = s.provider.RevokeToken(ctx, token)
-		}
-	}
-	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return err
-	}
-	return s.repo.DeleteGitHubConnection(ctx, userID)
+	return s.DisconnectWithBearer(ctx, userID, "")
 }
 
 func (s *Service) getValidToken(ctx context.Context, userID string) (string, *domain.GitHubConnection, error) {
@@ -407,7 +402,15 @@ func (s *Service) getValidToken(ctx context.Context, userID string) (string, *do
 		_ = s.repo.UpdateGitHubConnectionStatus(ctx, userID, "expired", now)
 		return "", nil, ErrUnauthorized
 	}
-	rotated, err := s.provider.RefreshToken(ctx, refreshPlain)
+	var rotated OAuthTokens
+	if s.cfg.UseBroker() {
+		if s.broker == nil {
+			return "", nil, ErrUnconfigured
+		}
+		rotated, err = s.broker.RefreshToken(ctx, "", refreshPlain)
+	} else {
+		rotated, err = s.provider.RefreshToken(ctx, refreshPlain)
+	}
 	if err != nil {
 		if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrForbidden) {
 			_ = s.repo.UpdateGitHubConnectionStatus(ctx, userID, "expired", now)

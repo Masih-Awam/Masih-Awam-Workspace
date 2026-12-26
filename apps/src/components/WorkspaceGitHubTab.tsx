@@ -39,17 +39,21 @@ export function WorkspaceGitHubTab() {
       )}
 
       {!connection?.configured ? (
-        <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-4">
+        <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <GitBranch className="size-4 text-muted-foreground" aria-hidden="true" />
-              <h3 className="text-sm font-semibold text-foreground">GitHub App Not Configured</h3>
+              <h3 className="text-sm font-semibold text-foreground">GitHub Connector Unavailable</h3>
             </div>
             <Badge variant="secondary" className="text-[11px]">Unavailable</Badge>
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Your Workspace operator has not configured a GitHub App client ID and secret on this server yet. No personal access tokens or SSH keys are needed once configured.
+            The Masih Awam GitHub connector service is currently unavailable. Local editing, preview, and workspace tools continue to work normally.
           </p>
+          <Button type="button" size="xs" variant="outline" disabled={loading} onClick={() => void loadConnection()}>
+            <RefreshCw className="size-3.5" />
+            Retry
+          </Button>
         </div>
       ) : connection.connected && connection.user ? (
         <div className="space-y-3 rounded-lg border border-border bg-card p-4">

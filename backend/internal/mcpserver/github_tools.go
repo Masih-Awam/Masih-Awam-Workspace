@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -219,6 +220,9 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if deps.GitHubGrants == nil {
 			return nil, githubsvc.CommitPushResult{}, execbroker.ErrGrantDenied
 		}
+		if in.ConfirmSensitive || in.ConfirmDeletions || in.AllowNonEmptyRemote {
+			return nil, githubsvc.CommitPushResult{}, execbroker.ErrGrantDenied
+		}
 		res, err := deps.GitHub.CommitAndPush(ctx, scope.UserID, in.ProjectID, githubsvc.CommitPushRequest{
 			Message:             in.Message,
 			ExpectedLocalRev:    in.ExpectedLocalRev,
@@ -263,6 +267,9 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 			return nil, githubsvc.PullResult{}, err
 		}
 		if deps.GitHubGrants == nil {
+			return nil, githubsvc.PullResult{}, execbroker.ErrGrantDenied
+		}
+		if strings.TrimSpace(in.Resolution) == "overwrite_local" {
 			return nil, githubsvc.PullResult{}, execbroker.ErrGrantDenied
 		}
 		res, err := deps.GitHub.Pull(ctx, scope.UserID, in.ProjectID, githubsvc.PullRequestParams{

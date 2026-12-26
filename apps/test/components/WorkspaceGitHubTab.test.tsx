@@ -11,11 +11,11 @@ describe("WorkspaceGitHubTab", () => {
     useGitHubStore.setState({ connection: null, connectionLoading: false, connectionError: null });
   });
 
-  it("shows truthful unavailable state when GitHub App is not configured", async () => {
+  it("shows truthful unavailable state when GitHub connector is unavailable", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ configured: false, connected: false, status: "unconfigured" }), {
+        new Response(JSON.stringify({ configured: false, connected: false, status: "unavailable" }), {
           status: 200,
         }),
       ),
@@ -23,7 +23,8 @@ describe("WorkspaceGitHubTab", () => {
 
     render(<WorkspaceGitHubTab />);
     await waitFor(() => {
-      expect(screen.getByText("GitHub App Not Configured")).toBeTruthy();
+      expect(screen.getByText("GitHub Connector Unavailable")).toBeTruthy();
+      expect(screen.getByRole("button", { name: /Retry/i })).toBeTruthy();
     });
   });
 
