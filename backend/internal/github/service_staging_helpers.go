@@ -480,7 +480,7 @@ func (s *Service) reconcileInterruptedPush(
 	lc domain.GitHubLocalCommit,
 	headSHA string,
 	files []StagedCommitFile,
-	committedTree map[string][]byte,
+	_ map[string][]byte,
 ) (string, error) {
 	recoveryErr := func(msg string) error {
 		// Never overwrite a known candidate SHA with an unrelated observed head on failed reconciliation.
@@ -490,10 +490,13 @@ func (s *Service) reconcileInterruptedPush(
 			Message: msg,
 		}
 	}
+	if lc.PushCandidateRemoteSHA == "" {
+		return "", recoveryErr("Automatic recovery requires a verified candidate remote commit SHA; lost-response commits stay in recovery_required for manual reconciliation.")
+	}
 	if headSHA == "" || headSHA == lc.PushBaseRemoteSHA {
 		return "", recoveryErr("Interrupted push requires explicit recovery; remote head has not advanced to a verified commit. Local snapshots are retained.")
 	}
-	if lc.PushCandidateRemoteSHA != "" && lc.PushCandidateRemoteSHA != headSHA {
+	if lc.PushCandidateRemoteSHA != headSHA {
 		return "", recoveryErr("Remote branch head changed beyond the candidate push commit; reconcile manually.")
 	}
 	hp, ok := s.provider.(HistoryProvider)
@@ -517,46 +520,54 @@ func (s *Service) reconcileInterruptedPush(
 		return "", recoveryErr("Remote head commit parent list does not match expected single base commit.")
 	}
 
-	expectedSHAs := make(map[string]string, len(committedTree)+len(files))
-	for p, content := range committedTree {
-		expectedSHAs[p] = gitBlobSHA1(content)
+	tp, ok := s.provider.(TreeMetadataProvider)
+	if !ok {
+		return "", recoveryErr("Cannot prove complete tree and file modes without tree metadata provider.")
+	}
+	expectedMeta := make(map[string]TreeEntryMeta)
+	if lc.PushBaseRemoteSHA != "" {
+		baseSnap, bErr := tp.FetchTreeEntries(ctx, tok, binding.Owner, binding.RepoName, lc.PushBaseRemoteSHA)
+		if bErr != nil {
+			return "", recoveryErr(fmt.Sprintf("Failed to inspect base tree at %s during recovery: %v", lc.PushBaseRemoteSHA, bErr))
+		}
+		if len(baseSnap.Unsupported) > 0 {
+			return "", recoveryErr("Base tree contains unsupported Git entries; cannot prove complete tree during recovery.")
+		}
+		for p, m := range baseSnap.Entries {
+			expectedMeta[p] = m
+		}
 	}
 	for _, f := range files {
 		if f.ChangeKind == "deleted" {
-			delete(expectedSHAs, f.Path)
+			delete(expectedMeta, f.Path)
 			continue
 		}
 		raw, dErr := base64.StdEncoding.DecodeString(f.ContentB64)
 		if dErr != nil {
 			return "", recoveryErr(fmt.Sprintf("Corrupt local commit %s file %s: %v", lc.ID, f.Path, dErr))
 		}
-		expectedSHAs[f.Path] = gitBlobSHA1(raw)
+		expectedMeta[f.Path] = TreeEntryMeta{
+			Path:       f.Path,
+			SHA:        gitBlobSHA1(raw),
+			Size:       int64(len(raw)),
+			Executable: false,
+		}
 	}
 
-	remoteSHAs := make(map[string]string)
-	if tp, ok := s.provider.(TreeMetadataProvider); ok {
-		treeSnap, tErr := tp.FetchTreeEntries(ctx, tok, binding.Owner, binding.RepoName, headSHA)
-		if tErr != nil {
-			return "", recoveryErr(fmt.Sprintf("Failed to verify remote tree at %s: %v", headSHA, tErr))
-		}
-		for p, m := range treeSnap.Entries {
-			remoteSHAs[p] = m.SHA
-		}
-	} else {
-		snap, sErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, headSHA)
-		if sErr != nil {
-			return "", recoveryErr(fmt.Sprintf("Failed to verify remote snapshot at %s: %v", headSHA, sErr))
-		}
-		for _, f := range snap.Files {
-			remoteSHAs[f.Path] = gitBlobSHA1(f.Content)
-		}
+	remoteSnap, tErr := tp.FetchTreeEntries(ctx, tok, binding.Owner, binding.RepoName, headSHA)
+	if tErr != nil {
+		return "", recoveryErr(fmt.Sprintf("Failed to verify remote tree at %s: %v", headSHA, tErr))
 	}
-	if len(remoteSHAs) != len(expectedSHAs) {
-		return "", recoveryErr(fmt.Sprintf("Remote tree path count (%d) does not match expected complete tree (%d) at %s.", len(remoteSHAs), len(expectedSHAs), headSHA))
+	if len(remoteSnap.Unsupported) > 0 {
+		return "", recoveryErr("Remote tree contains unsupported Git entries; cannot prove complete tree during recovery.")
 	}
-	for p, expSHA := range expectedSHAs {
-		if remoteSHAs[p] != expSHA {
-			return "", recoveryErr(fmt.Sprintf("Remote tree content mismatch for %s at %s.", p, headSHA))
+	if len(remoteSnap.Entries) != len(expectedMeta) {
+		return "", recoveryErr(fmt.Sprintf("Remote tree path count (%d) does not match expected complete tree (%d) at %s.", len(remoteSnap.Entries), len(expectedMeta), headSHA))
+	}
+	for p, exp := range expectedMeta {
+		got, exists := remoteSnap.Entries[p]
+		if !exists || got.SHA != exp.SHA || got.Executable != exp.Executable {
+			return "", recoveryErr(fmt.Sprintf("Remote tree entry or mode mismatch for %s at %s.", p, headSHA))
 		}
 	}
 	return detail.HTMLURL, nil

@@ -18,20 +18,29 @@ import (
 
 type faultCommitProvider struct {
 	*Client
-	mu             sync.Mutex
-	commitErrAfter bool
-	commitErr      error
-	failBranches   map[string]error
-	extraBranches  []Branch
-	branchCommits  map[string][]RemoteCommitSummary
-	commitDetails  map[string]RemoteCommitDetail
+	mu               sync.Mutex
+	commitCalls      int
+	failOnCommitCall int
+	commitErrAfter   bool
+	commitErr        error
+	failBranches     map[string]error
+	extraBranches    []Branch
+	branchCommits    map[string][]RemoteCommitSummary
+	commitDetails    map[string]RemoteCommitDetail
+	treeOverride     map[string]TreeSnapshot
 }
 
 func (p *faultCommitProvider) CommitOnBranch(ctx context.Context, tok, owner, repo, branch, expectedHead, msg string, adds []CommitFileChange, dels []string) (CommitResult, error) {
 	p.mu.Lock()
+	p.commitCalls++
+	callNum := p.commitCalls
+	failOn := p.failOnCommitCall
 	commitErrAfter := p.commitErrAfter
 	commitErr := p.commitErr
 	p.mu.Unlock()
+	if failOn > 0 && callNum == failOn {
+		return CommitResult{}, commitErr
+	}
 	if commitErrAfter {
 		res, err := p.Client.CommitOnBranch(ctx, tok, owner, repo, branch, expectedHead, msg, adds, dels)
 		if err != nil {
@@ -51,7 +60,7 @@ func (p *faultCommitProvider) CommitOnBranch(ctx context.Context, tok, owner, re
 		p.mu.Unlock()
 		return CommitResult{}, commitErr
 	}
-	if commitErr != nil {
+	if commitErr != nil && failOn == 0 {
 		return CommitResult{}, commitErr
 	}
 	res, err := p.Client.CommitOnBranch(ctx, tok, owner, repo, branch, expectedHead, msg, adds, dels)
@@ -70,6 +79,16 @@ func (p *faultCommitProvider) CommitOnBranch(ctx context.Context, tok, owner, re
 		p.mu.Unlock()
 	}
 	return res, err
+}
+
+func (p *faultCommitProvider) FetchTreeEntries(ctx context.Context, tok, owner, repo, commitSHA string) (TreeSnapshot, error) {
+	p.mu.Lock()
+	if ov, ok := p.treeOverride[commitSHA]; ok {
+		p.mu.Unlock()
+		return ov, nil
+	}
+	p.mu.Unlock()
+	return p.Client.FetchTreeEntries(ctx, tok, owner, repo, commitSHA)
 }
 
 func (p *faultCommitProvider) GetCommitDetail(ctx context.Context, tok, owner, repo, sha string) (RemoteCommitDetail, error) {
@@ -333,12 +352,12 @@ func TestInterruptedPushRecoveryAndLedgerValidation(t *testing.T) {
 
 	// Local commit c1 must be marked recovery_required and retained.
 	storedC1, gErr := svc.repo.GetGitHubLocalCommit(ctx, p.ID, "user-alice", c1.ID)
-	if gErr != nil || storedC1.Status != "recovery_required" {
-		t.Fatalf("expected c1 recovery_required, got %+v err=%v", storedC1, gErr)
+	if gErr != nil || storedC1.Status != "recovery_required" || storedC1.PushCandidateRemoteSHA != "" {
+		t.Fatalf("expected c1 recovery_required with unknown candidate SHA, got %+v err=%v", storedC1, gErr)
 	}
 
 	// Clear transport fault, refresh head, and retry PushPendingCommits:
-	// c1 must reconcile against remote head and c2 must push cleanly!
+	// when no candidate SHA was recorded (lost response), automatic recovery MUST fail closed.
 	fp.mu.Lock()
 	fp.commitErrAfter = false
 	fp.commitErr = nil
@@ -348,13 +367,13 @@ func TestInterruptedPushRecoveryAndLedgerValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pushRes, err := svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
+	_, err = svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
 		ExpectedRemoteHead: stAfterFault.RemoteHeadSHA, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
 		ExpectedPendingCount: 2, ExpectedPendingTipID: c2.ID,
 		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
 	})
-	if err != nil || pushRes.PushedCount != 2 {
-		t.Fatalf("expected recovery + remaining push to resolve 2 commits, got %+v err=%v", pushRes, err)
+	if !errors.As(err, &pe) || pe.Code != "github_push_recovery_required" {
+		t.Fatalf("expected fail-closed github_push_recovery_required for unknown candidate SHA, got %v", err)
 	}
 
 	// Unified diff on c2 must compare v1 -> v2 (1 addition, not all lines as additions!).
@@ -513,7 +532,7 @@ func TestExactRecoveryVerificationAndPostWriteDBFailure(t *testing.T) {
 	}
 	origCandidate := stored.PushCandidateRemoteSHA
 
-	// Drop trigger, then test wrong candidate SHA (another actor pushed an unrelated commit after candidate).
+	// Drop trigger, then test mode mismatch and unsupported entries BEFORE clean known-candidate recovery.
 	if err := db.Exec(`DROP TRIGGER fail_pushed_tx;`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -521,20 +540,58 @@ func TestExactRecoveryVerificationAndPostWriteDBFailure(t *testing.T) {
 	if tErr != nil {
 		t.Fatal(tErr)
 	}
-	_, _ = fp.CommitOnBranch(ctx, tok, "alice", "dbfail-repo", "main", origCandidate, "unrelated actor commit", []CommitFileChange{{Path: "extra.txt", Content: []byte("extra")}}, nil)
-	stDiverged, _ := svc.ProjectStatus(ctx, "user-alice", p.ID)
+	realSnap, rErr := fp.Client.FetchTreeEntries(ctx, tok, "alice", "dbfail-repo", origCandidate)
+	if rErr != nil {
+		t.Fatal(rErr)
+	}
+
+	// 1) Different file mode (Executable: true) must fail closed and preserve origCandidate.
+	execSnap := realSnap
+	execEntries := make(map[string]TreeEntryMeta, len(realSnap.Entries))
+	for k, v := range realSnap.Entries {
+		v.Executable = true
+		execEntries[k] = v
+	}
+	execSnap.Entries = execEntries
+	fp.mu.Lock()
+	fp.treeOverride = map[string]TreeSnapshot{origCandidate: execSnap}
+	fp.mu.Unlock()
 	_, err = svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
-		ExpectedRemoteHead: stDiverged.RemoteHeadSHA, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		ExpectedRemoteHead: origCandidate, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
 		ExpectedPendingCount: 1, ExpectedPendingTipID: c1.ID,
 		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
 	})
 	if !errors.As(err, &pe) || pe.Code != "github_push_recovery_required" {
-		t.Fatalf("expected fail-closed recovery_required on wrong candidate head, got %v", err)
+		t.Fatalf("expected fail-closed recovery_required on mode mismatch, got %v", err)
 	}
-	// Known PushCandidateRemoteSHA MUST NOT be overwritten by unrelated head.
-	afterWrong, _ := svc.repo.GetGitHubLocalCommit(ctx, p.ID, "user-alice", c1.ID)
-	if afterWrong.PushCandidateRemoteSHA != origCandidate {
-		t.Fatalf("expected PushCandidateRemoteSHA %q preserved, got %q", origCandidate, afterWrong.PushCandidateRemoteSHA)
+
+	// 2) Unsupported/omitted tree entry must fail closed and preserve origCandidate.
+	unsupSnap := realSnap
+	unsupSnap.Unsupported = []SnapshotWarning{{Path: "sub", Reason: "submodule"}}
+	fp.mu.Lock()
+	fp.treeOverride = map[string]TreeSnapshot{origCandidate: unsupSnap}
+	fp.mu.Unlock()
+	_, err = svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
+		ExpectedRemoteHead: origCandidate, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		ExpectedPendingCount: 1, ExpectedPendingTipID: c1.ID,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	if !errors.As(err, &pe) || pe.Code != "github_push_recovery_required" {
+		t.Fatalf("expected fail-closed recovery_required on unsupported entry, got %v", err)
+	}
+
+	// 3) Clear tree override: known-candidate recovery succeeds with ZERO duplicate CommitOnBranch calls!
+	fp.mu.Lock()
+	fp.treeOverride = nil
+	callsBeforeRec := fp.commitCalls
+	fp.mu.Unlock()
+	recRes, err := svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
+		ExpectedRemoteHead: origCandidate, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		ExpectedPendingCount: 1, ExpectedPendingTipID: c1.ID,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	if err != nil || recRes.PushedCount != 1 || fp.commitCalls != callsBeforeRec {
+		t.Fatalf("expected known-candidate recovery with 0 duplicate commits, got res=%+v err=%v calls=%d/%d", recRes, err, fp.commitCalls, callsBeforeRec)
 	}
 }
 
@@ -612,5 +669,122 @@ func TestInitialNonEmptyRemoteBaselineAndScopedDiffError(t *testing.T) {
 	}
 	if _, err := svc.ProjectFileDiffScoped(ctx, "user-alice", p.ID, "main.go", "", 2, "staged"); !errors.As(err, &pe) || pe.Code != "github_initial_sync_required" {
 		t.Fatalf("expected github_initial_sync_required on unsynced non-empty ProjectFileDiffScoped, got %v", err)
+	}
+}
+
+func TestPartialFIFOPushRetryOnNonEmptySyncedBranch(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeGitHubServer(t)
+	svc := newTestService(t, f)
+	cfg := config.GitHubConfig{ClientID: "Iv1.test", ClientSecret: "sec", CallbackURL: "http://localhost:8787/cb"}
+	fp := &faultCommitProvider{Client: NewTestClient(cfg, f.srv.URL, f.srv.URL, nil), failBranches: make(map[string]error)}
+	svc.provider = fp
+	_, _ = svc.CompleteOAuth(ctx, "user-alice", "code_alice", "v")
+
+	p := &domain.Project{
+		ID: "hc-fifo-1", OwnerID: "user-alice", Name: "FIFO", Kind: "general",
+		StackID: "go", AuthoringMode: domain.AuthoringModeHighCode,
+		Data:      `{"id":"hc-fifo-1","name":"FIFO","kind":"general","stackId":"go","authoringMode":"highcode","version":1,"elements":[]}`,
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}
+	_ = svc.projects.CreateProject(ctx, p)
+	_, _ = svc.sourceFiles.InitBlank(ctx, p.ID, "FIFO", "alice")
+	_, _ = svc.sourceFiles.ApplyChangeset(ctx, p.ID, sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1, Message: "A",
+		Ops: []sourcefiles.ChangeOp{{Op: "upsert", Path: "main.go", Content: "package main\n// A\n"}},
+	})
+	created, err := svc.CreateRepository(ctx, "user-alice", p.ID, CreateRepoRequest{Name: "fifo-repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initSt, _ := svc.ProjectStatus(ctx, "user-alice", p.ID)
+	ghUID, instID := initSt.Binding.GitHubUserID, initSt.Binding.InstallationID
+
+	// Push initial commit A so branch is non-empty and synced (LastSyncedCommitSHA == A).
+	stA, err := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
+		Paths: []string{"main.go"}, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedLocalRev: 2,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cA, err := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
+		Message: "A", ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedDigest: stA.StagedContentDigest,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushA, err := svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
+		ExpectEmptyRemote: true, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		ExpectedPendingCount: 1, ExpectedPendingTipID: cA.ID,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create two local commits C1 and C2 on top of non-empty synced branch A.
+	_, _ = svc.sourceFiles.ApplyChangeset(ctx, p.ID, sourcefiles.ChangesetRequest{
+		ExpectedRevision: 2, Message: "C1",
+		Ops: []sourcefiles.ChangeOp{{Op: "upsert", Path: "main.go", Content: "package main\n// C1\n"}},
+	})
+	st1, _ := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
+		Paths: []string{"main.go"}, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedLocalRev: 3,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	_, _ = svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
+		Message: "C1", ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedDigest: st1.StagedContentDigest,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	_, _ = svc.sourceFiles.ApplyChangeset(ctx, p.ID, sourcefiles.ChangesetRequest{
+		ExpectedRevision: 3, Message: "C2",
+		Ops: []sourcefiles.ChangeOp{{Op: "upsert", Path: "main.go", Content: "package main\n// C2\n"}},
+	})
+	st2, _ := svc.StagePaths(ctx, "user-alice", p.ID, StageRequest{
+		Paths: []string{"main.go"}, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedLocalRev: 4,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	c2, _ := svc.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
+		Message: "C2", ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main", ExpectedDigest: st2.StagedContentDigest,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+
+	// Fail the 2nd CommitOnBranch in this batch (C1 succeeds, C2 gets deterministic pre-write ErrForbidden).
+	fp.mu.Lock()
+	fp.commitCalls = 0
+	fp.failOnCommitCall = 2
+	fp.commitErr = &ProviderError{Sentinel: ErrForbidden, StatusCode: http.StatusForbidden, Code: "forbidden", Message: "denied"}
+	fp.mu.Unlock()
+
+	_, err = svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
+		ExpectedRemoteHead: pushA.CommitSHA, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		ExpectedPendingCount: 2, ExpectedPendingTipID: c2.ID,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden on 2nd commit in FIFO push, got %v", err)
+	}
+
+	// Clear fault, refresh status (head == C1), and retry PushPendingCommits for C2 -> MUST succeed!
+	fp.mu.Lock()
+	fp.failOnCommitCall = 0
+	fp.commitErr = nil
+	fp.mu.Unlock()
+
+	stRetry, err := svc.ProjectStatus(ctx, "user-alice", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stRetry.PendingCommits) != 1 || stRetry.PendingCommits[0].ID != c2.ID {
+		t.Fatalf("expected only C2 pending after partial FIFO push, got %+v", stRetry.PendingCommits)
+	}
+	retryRes, err := svc.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
+		ExpectedRemoteHead: stRetry.RemoteHeadSHA, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+		ExpectedPendingCount: 1, ExpectedPendingTipID: c2.ID,
+		ExpectedGitHubUserID: ghUID, ExpectedInstallationID: instID,
+	})
+	if err != nil || retryRes.PushedCount != 1 {
+		t.Fatalf("expected C2 retry push to succeed cleanly, got %+v err=%v", retryRes, err)
 	}
 }

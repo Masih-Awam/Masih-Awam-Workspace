@@ -72,8 +72,21 @@ func (s *Service) PushPendingCommits(ctx context.Context, userID, projectID stri
 	if !inRecovery && binding.LastSyncedCommitSHA != "" && headSHA != binding.LastSyncedCommitSHA {
 		return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_conflict", Message: "Remote branch has new commits not yet pulled locally."}
 	}
-	if !inRecovery && pending[0].BaseRemoteSHA != "" && pending[0].BaseRemoteSHA != headSHA {
-		return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_conflict", Message: "Remote branch head changed since local commit was created. Pull or refresh before pushing."}
+	if !inRecovery {
+		expectedBaseSHA := pending[0].BaseRemoteSHA
+		if pending[0].ParentLocalID != "" {
+			prev, pErr := s.repo.GetGitHubLocalCommit(ctx, projectID, userID, pending[0].ParentLocalID)
+			if pErr != nil || prev.Status != "pushed" || prev.RemoteCommitSHA == "" {
+				return PushPendingResult{}, &ProviderError{
+					Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_corrupt_ledger_chain",
+					Message: fmt.Sprintf("Pending commit %s references unpushed parent %q.", pending[0].ID, pending[0].ParentLocalID),
+				}
+			}
+			expectedBaseSHA = prev.RemoteCommitSHA
+		}
+		if expectedBaseSHA != "" && expectedBaseSHA != headSHA {
+			return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_conflict", Message: "Remote branch head changed since local commit was created. Pull or refresh before pushing."}
+		}
 	}
 	if !isEmpty && binding.LastSyncedCommitSHA == "" && !inRecovery {
 		return PushPendingResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_not_empty", Message: "Remote branch is not empty and was not synced before local commits. Pull first before pushing."}
