@@ -31,12 +31,8 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  buildGitHubOAuthStartUrl,
-  requiresDestructiveConfirm,
-  syncStateLabel,
-  type GitHubBranch,
-  type GitHubInstallation,
-  type GitHubRepository,
+  buildGitHubOAuthStartUrl, requiresDestructiveConfirm, syncStateLabel,
+  type GitHubBranch, type GitHubInstallation, type GitHubRepository,
 } from "@/domain/github";
 import { useGitHubStore } from "@/store/github-store";
 import { GitHubBranchBar } from "./GitHubBranchBar";
@@ -46,9 +42,7 @@ import { GitHubGrantsSection } from "./GitHubGrantsSection";
 import { GitHubLinkRepoCard } from "./GitHubLinkRepoCard";
 import { GitHubPendingCommitsSection } from "./GitHubPendingCommitsSection";
 
-const GitHubGraphSection = lazy(() =>
-  import("./GitHubGraphSection").then((m) => ({ default: m.GitHubGraphSection })),
-);
+const GitHubGraphSection = lazy(() => import("./GitHubGraphSection").then((m) => ({ default: m.GitHubGraphSection })));
 
 interface Props {
   projectId: string;
@@ -240,7 +234,12 @@ export function GitHubSourceControlPanel({
     setActionError(null);
     setActionNotice(null);
     try {
-      const next = await stageGitHubPathsApi(projectId, input);
+      const next = await stageGitHubPathsApi(projectId, {
+        ...input,
+        expectedLocalRevision: status?.localRevision,
+        expectedRepoId: status?.binding?.repoId,
+        expectedBranch: status?.binding?.branch,
+      });
       applyStatusUpdate(next);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Failed to stage changes.");
@@ -298,6 +297,8 @@ export function GitHubSourceControlPanel({
       const created = await commitLocalGitHubApi(projectId, {
         message: commitMessage.trim(),
         expectedStagedDigest: currentStatus.stagedContentDigest,
+        expectedRepoId: currentStatus.binding?.repoId,
+        expectedBranch: currentStatus.binding?.branch,
         confirmDeletions,
         confirmSensitive,
       });
@@ -324,11 +325,14 @@ export function GitHubSourceControlPanel({
     setActionError(null);
     setActionNotice(null);
     try {
+      const pendingList = status.pendingCommits ?? [];
       const res = await pushPendingGitHubApi(projectId, {
         expectedRemoteHead: status.remoteHeadSha ?? "",
         expectEmptyRemote: !status.remoteHeadSha,
         expectedRepoId: status.binding.repoId,
         expectedBranch: status.binding.branch,
+        expectedPendingTipId: pendingList.length > 0 ? pendingList[pendingList.length - 1].id : undefined,
+        expectedPendingCount: pendingList.length,
         allowNonEmptyRemote,
       });
       setAllowNonEmptyRemote(false);
@@ -458,7 +462,7 @@ export function GitHubSourceControlPanel({
 
   const { connection, linked, binding } = status;
   const stagedDiffs = status.stagedDiffs ?? [];
-  const unstagedDiffs = status.unstagedDiffs ?? status.diffs ?? [];
+  const unstagedDiffs = status.unstagedDiffs ?? [];
   const pendingCommits = status.pendingCommits ?? [];
   const outgoingWarnings = status.outgoingWarnings ?? status.warnings ?? [];
   const unchangedWarnings = status.unchangedWarnings ?? [];

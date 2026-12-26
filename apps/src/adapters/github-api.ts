@@ -1,5 +1,6 @@
 import type {
   GitHubBranch,
+  GitHubCommitFileDiff,
   GitHubConnectionStatus,
   GitHubDeviceFlowPoll,
   GitHubDeviceFlowStart,
@@ -402,7 +403,13 @@ export async function revokeProjectGitHubGrantApi(projectId: string, grantId: st
 
 export async function stageGitHubPathsApi(
   projectId: string,
-  input: { paths?: string[]; stageAll?: boolean },
+  input: {
+    paths?: string[];
+    stageAll?: boolean;
+    expectedLocalRevision?: number;
+    expectedRepoId?: number;
+    expectedBranch?: string;
+  },
 ): Promise<GitHubProjectStatus> {
   const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/stage`, {
     method: "POST",
@@ -431,6 +438,8 @@ export async function commitLocalGitHubApi(
   input: {
     message: string;
     expectedStagedDigest?: string;
+    expectedRepoId?: number;
+    expectedBranch?: string;
     confirmDeletions?: boolean;
     confirmSensitive?: boolean;
   },
@@ -451,6 +460,8 @@ export async function pushPendingGitHubApi(
     expectEmptyRemote?: boolean;
     expectedRepoId?: number;
     expectedBranch?: string;
+    expectedPendingTipId?: string;
+    expectedPendingCount?: number;
     allowNonEmptyRemote?: boolean;
   },
 ): Promise<{ pushedCount: number; commitSha: string; htmlUrl?: string }> {
@@ -465,10 +476,11 @@ export async function pushPendingGitHubApi(
 
 export async function getGitHubHistoryApi(
   projectId: string,
-  opts?: { branch?: string; page?: number; perPage?: number; signal?: AbortSignal },
+  opts?: { branch?: string; scope?: "branch" | "all"; page?: number; perPage?: number; signal?: AbortSignal },
 ): Promise<GitHubHistoryResponse> {
   const params = new URLSearchParams();
   if (opts?.branch) params.set("branch", opts.branch);
+  if (opts?.scope) params.set("scope", opts.scope);
   if (opts?.page) params.set("page", String(opts.page));
   if (opts?.perPage) params.set("per_page", String(opts.perPage));
   const qs = params.toString();
@@ -489,4 +501,18 @@ export async function getGitHubCommitDetailApi(
     { credentials: "same-origin", signal },
   );
   return parseJsonOrThrow<GitHubRemoteCommitDetail>(res);
+}
+
+export async function getGitHubCommitFileDiffApi(
+  projectId: string,
+  sha: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<GitHubCommitFileDiff> {
+  const params = new URLSearchParams({ path });
+  const res = await fetch(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/github/commits/${encodeURIComponent(sha)}/file-diff?${params.toString()}`,
+    { credentials: "same-origin", signal },
+  );
+  return parseJsonOrThrow<GitHubCommitFileDiff>(res);
 }

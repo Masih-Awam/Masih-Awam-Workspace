@@ -24,6 +24,7 @@ func registerGitHubRoutes(v1 fiber.Router, s *server, projectLimit fiber.Handler
 	v1.Post("/projects/:project/github/push", s.sameOriginJSON, projectLimit, s.projectGitHubPush)
 	v1.Get("/projects/:project/github/history", s.projectGitHubHistory)
 	v1.Get("/projects/:project/github/commits/:sha", s.projectGitHubCommitDetail)
+	v1.Get("/projects/:project/github/commits/:sha/file-diff", s.projectGitHubCommitFileDiff)
 	v1.Post("/projects/:project/github/link", s.sameOriginJSON, projectLimit, s.projectGitHubLink)
 	v1.Post("/projects/:project/github/unlink", s.sameOriginJSON, projectLimit, s.projectGitHubUnlink)
 	v1.Get("/projects/:project/github/branches", s.projectGitHubBranches)

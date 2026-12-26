@@ -51,6 +51,7 @@ describe("GitHubSourceControlPanel", () => {
               hasLocalChanges: true,
               hasRemoteChanges: false,
               diffs: [{ path: "main.go", status: "modified" }],
+              unstagedDiffs: [{ path: "main.go", status: "modified" }],
               publishPolicyNote: "GitHub push/PR is development source control and does not replace Publish Verified.",
             }),
             { status: 200 },
@@ -103,6 +104,7 @@ describe("GitHubSourceControlPanel", () => {
               hasLocalChanges: true,
               hasRemoteChanges: false,
               diffs: [{ path: "bin.png", status: "modified", binary: true }],
+              unstagedDiffs: [{ path: "bin.png", status: "modified", binary: true }],
               publishPolicyNote: "note",
             }),
             { status: 200 },
@@ -196,6 +198,61 @@ describe("GitHubSourceControlPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => {
       expect(screen.queryByText(/Temporary refresh error/i)).toBeNull();
+    });
+  });
+
+  it("does not fall back to status.diffs when unstagedDiffs is explicitly empty", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.endsWith("/branches")) {
+          return Promise.resolve(new Response(JSON.stringify({ branches: [] }), { status: 200 }));
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              projectId: "proj-1",
+              authoringMode: "highcode",
+              connection: { configured: true, connected: true, status: "connected" },
+              linked: true,
+              binding: {
+                projectId: "proj-1",
+                installationId: 1,
+                repoId: 2,
+                owner: "alice",
+                repoName: "demo",
+                fullName: "alice/demo",
+                private: true,
+                defaultBranch: "main",
+                branch: "main",
+                lastSyncedCommitSha: "abc1234",
+                lastSyncedLocalRev: 1,
+                status: "outgoing",
+              },
+              syncState: "outgoing",
+              localRevision: 2,
+              localDigest: "deadbeef",
+              remoteHeadSha: "abc1234",
+              hasLocalChanges: true,
+              hasRemoteChanges: false,
+              diffs: [{ path: "staged-only.ts", status: "modified" }],
+              stagedDiffs: [{ path: "staged-only.ts", status: "modified" }],
+              unstagedDiffs: [],
+              pendingCommits: [],
+              outgoingWarnings: [],
+              unchangedWarnings: [],
+              publishPolicyNote: "note",
+            }),
+            { status: 200 },
+          ),
+        );
+      }),
+    );
+
+    render(<GitHubSourceControlPanel projectId="proj-1" dirtyLocal={false} />);
+    await waitFor(() => {
+      expect(screen.getByText("Commit (1)")).toBeTruthy();
+      expect(screen.getByText("No unstaged changes.")).toBeTruthy();
     });
   });
 });

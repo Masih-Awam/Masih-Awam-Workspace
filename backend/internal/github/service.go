@@ -725,7 +725,7 @@ func (s *Service) UnlinkProject(ctx context.Context, userID, projectID string) e
 		return ErrForbidden
 	}
 	_ = s.recordAudit(ctx, projectID, userID, userID, "", "unlink", 0, "", 0, "", "", "ok", "Unlinked GitHub repository")
-	return s.repo.DeleteGitHubBinding(ctx, projectID)
+	return s.repo.DeleteGitHubBindingAndScStateTx(ctx, projectID)
 }
 
 func (s *Service) recordAudit(ctx context.Context, projectID, userID, actorID, credID, op string, repoID int64, branch string, localRev int64, headBefore, headAfter, status, msg string) error {

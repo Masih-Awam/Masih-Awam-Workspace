@@ -35,14 +35,14 @@ type ProjectStatusDTO struct {
 	RemoteHeadSHA     string                        `json:"remoteHeadSha,omitempty"`
 	HasLocalChanges   bool                          `json:"hasLocalChanges"`
 	HasRemoteChanges  bool                          `json:"hasRemoteChanges"`
-	Diffs               []DiffEntry                   `json:"diffs,omitempty"`
-	StagedDiffs         []DiffEntry                   `json:"stagedDiffs,omitempty"`
-	UnstagedDiffs       []DiffEntry                   `json:"unstagedDiffs,omitempty"`
-	PendingCommits      []LocalCommitSummary          `json:"pendingCommits,omitempty"`
+	Diffs               []DiffEntry                   `json:"diffs"`
+	StagedDiffs         []DiffEntry                   `json:"stagedDiffs"`
+	UnstagedDiffs       []DiffEntry                   `json:"unstagedDiffs"`
+	PendingCommits      []LocalCommitSummary          `json:"pendingCommits"`
 	StagedContentDigest string                        `json:"stagedContentDigest,omitempty"`
-	OutgoingWarnings    []SnapshotWarning             `json:"outgoingWarnings,omitempty"`
-	UnchangedWarnings   []SnapshotWarning             `json:"unchangedWarnings,omitempty"`
-	Warnings            []SnapshotWarning             `json:"warnings,omitempty"`
+	OutgoingWarnings    []SnapshotWarning             `json:"outgoingWarnings"`
+	UnchangedWarnings   []SnapshotWarning             `json:"unchangedWarnings"`
+	Warnings            []SnapshotWarning             `json:"warnings"`
 	Audits              []domain.GitHubOperationAudit `json:"audits,omitempty"`
 	PublishPolicyNote string                        `json:"publishPolicyNote"`
 	StatusMessage     string                        `json:"statusMessage,omitempty"`
@@ -199,14 +199,17 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 		out.SyncState = "empty_remote"
 		diffs := computeDiffs(localFiles, map[string][]byte{}, binding.ManagedPaths)
 		out.Diffs = diffs
-		stagedCnt, pendingCnt := s.populateStatusStagingAndWarnings(ctx, userID, projectID, binding, localFiles, map[string][]byte{}, diffs, &out)
+		stagedCnt, pendingCnt, sErr := s.populateStatusStagingAndWarnings(ctx, userID, projectID, binding, localFiles, map[string]TreeEntryMeta{}, diffs, &out)
+		if sErr != nil {
+			return ProjectStatusDTO{}, sErr
+		}
 		out.HasLocalChanges = len(localFiles) > 0 || stagedCnt > 0 || pendingCnt > 0
-		out.StatusMessage = "Remote repository is empty; Commit & Push will initialize it."
+		out.StatusMessage = "Remote repository is empty; stage and commit locally, then push to initialize it."
 		return out, nil
 	}
 	out.RemoteHeadSHA = remoteHead
 
-	remoteFiles := make(map[string][]byte)
+	remoteEntries := make(map[string]TreeEntryMeta)
 	var diffs []DiffEntry
 	if tp, ok := s.provider.(TreeMetadataProvider); ok {
 		treeSnap, tErr := tp.FetchTreeEntries(ctx, tok, binding.Owner, binding.RepoName, remoteHead)
@@ -215,35 +218,27 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 			return out, nil
 		}
 		out.Warnings = sortWarnings(append(out.Warnings, append(treeSnap.Warnings, treeSnap.Unsupported...)...))
+		remoteEntries = treeSnap.Entries
 		diffs = computeDiffsFromTreeSHAs(localFiles, treeSnap.Entries, binding.ManagedPaths)
-		// Hydrate remoteFiles lazily when staged or pending commits exist so staged/unstaged diffs stay exact.
-		if stagedEntries, sErr := s.repo.ListGitHubStagedEntries(ctx, projectID, userID, binding.RepoID, binding.Branch); sErr == nil && len(stagedEntries) > 0 {
-			if remoteSnap, rsErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, remoteHead); rsErr == nil {
-				for _, f := range remoteSnap.Files {
-					remoteFiles[f.Path] = f.Content
-				}
-			}
-		} else if pendingList, pErr := s.repo.ListGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch, "pending"); pErr == nil && len(pendingList) > 0 {
-			if remoteSnap, rsErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, remoteHead); rsErr == nil {
-				for _, f := range remoteSnap.Files {
-					remoteFiles[f.Path] = f.Content
-				}
-			}
-		}
 	} else {
 		remoteSnap, sErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, remoteHead)
 		if sErr != nil {
 			out.StatusMessage = sErr.Error()
 			return out, nil
 		}
+		remoteFiles := make(map[string][]byte, len(remoteSnap.Files))
 		for _, f := range remoteSnap.Files {
 			remoteFiles[f.Path] = f.Content
+			remoteEntries[f.Path] = TreeEntryMeta{Path: f.Path, SHA: gitBlobSHA1(f.Content), Size: f.Size}
 		}
 		out.Warnings = sortWarnings(append(out.Warnings, append(remoteSnap.Warnings, remoteSnap.Unsupported...)...))
 		diffs = computeDiffs(localFiles, remoteFiles, binding.ManagedPaths)
 	}
 
-	stagedCnt, pendingCnt := s.populateStatusStagingAndWarnings(ctx, userID, projectID, binding, localFiles, remoteFiles, diffs, &out)
+	stagedCnt, pendingCnt, sErr := s.populateStatusStagingAndWarnings(ctx, userID, projectID, binding, localFiles, remoteEntries, diffs, &out)
+	if sErr != nil {
+		return ProjectStatusDTO{}, sErr
+	}
 
 	hasLocal := binding.LastSyncedLocalRev == 0 || localDigest != binding.LastSyncedDigest || pendingCnt > 0 || stagedCnt > 0
 	hasRemote := binding.LastSyncedCommitSHA == "" || remoteHead != binding.LastSyncedCommitSHA
@@ -287,6 +282,9 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 	}
 	if req.Authorize == nil && req.ExpectedRepoID <= 0 {
 		return CommitPushResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_expected_repo", Message: "expectedRepoId is required for safe commit & push."}
+	}
+	if err := s.ensureNoStagedOrPending(ctx, userID, projectID, binding, "committing and pushing"); err != nil {
+		return CommitPushResult{}, err
 	}
 	if req.ExpectedRepoID > 0 && req.ExpectedRepoID != binding.RepoID {
 		return CommitPushResult{}, ErrRepoIdentityChanged
@@ -444,6 +442,11 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 			}
 		}
 	}
+	for _, w := range relevantWarnings {
+		if w.Severity == "block" {
+			return CommitPushResult{}, &ProviderError{Sentinel: ErrPolicyBlocked, StatusCode: http.StatusUnprocessableEntity, Code: "github_secret_blocked", Message: fmt.Sprintf("Blocked export: %s (%s).", w.Path, w.Reason)}
+		}
+	}
 	if len(relevantWarnings) > 0 && !req.ConfirmSensitive {
 		return CommitPushResult{}, &ProviderError{
 			Sentinel:   ErrPolicyBlocked,
@@ -527,6 +530,9 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 	if req.Authorize == nil && req.ExpectedRepoID <= 0 {
 		return PullResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_expected_repo", Message: "expectedRepoId is required for safe pull."}
 	}
+	if err := s.ensureNoStagedOrPending(ctx, userID, projectID, binding, "pulling"); err != nil {
+		return PullResult{}, err
+	}
 	if req.ExpectedRepoID > 0 && req.ExpectedRepoID != binding.RepoID {
 		return PullResult{}, ErrRepoIdentityChanged
 	}
@@ -541,21 +547,8 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 		return PullResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_stale_local_revision", Message: "Local project revision changed concurrently."}
 	}
 
-	if staged, sErr := s.repo.ListGitHubStagedEntries(ctx, projectID, userID, binding.RepoID, binding.Branch); sErr == nil && len(staged) > 0 {
-		return PullResult{}, &ProviderError{
-			Sentinel:   ErrDirtyLocal,
-			StatusCode: http.StatusConflict,
-			Code:       "github_staged_changes_exist",
-			Message:    "Unstage or commit staged changes before pulling.",
-		}
-	}
-	if pending, pErr := s.repo.ListGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch, "pending"); pErr == nil && len(pending) > 0 {
-		return PullResult{}, &ProviderError{
-			Sentinel:   ErrDirtyLocal,
-			StatusCode: http.StatusConflict,
-			Code:       "github_pending_commits_exist",
-			Message:    "Push or resolve pending local commits before pulling.",
-		}
+	if err := s.ensureNoStagedOrPending(ctx, userID, projectID, binding, "pulling"); err != nil {
+		return PullResult{}, err
 	}
 
 	headSHA, err := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, binding.Branch)

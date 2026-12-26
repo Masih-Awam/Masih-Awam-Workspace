@@ -209,11 +209,17 @@ try {
   await evalJS(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Push (1)').click()`);
   await waitForText("r1 · commit_");
 
-  // Expand Source Control Graph -> loads commit history and opens commit details.
+  // Expand Source Control Graph -> loads commit history, verifies continuous SVG graph, and loads file diff on demand.
   await evalJS(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Source Control Graph')).click()`);
   await waitForText("feat: initial commit");
+  const hasNode = await evalJS(`Boolean(document.querySelector('[data-testid="git-graph-scroll"] g[data-node-sha="commit_browser_1"]'))`);
+  if (!hasNode) {
+    throw new Error("Continuous Git Graph node for commit_browser_1 not rendered");
+  }
   await evalJS(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('feat: initial commit')).click()`);
   await waitForText("CHANGED FILES (1)");
+  await evalJS(`Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent.includes('README.md'))?.click()`);
+  await waitForText("+# HC Browser");
   await evalJS(`document.querySelector('[role="dialog"] button[aria-label="Close"], [role="dialog"] button:has(svg.lucide-x)')?.click()`);
   await new Promise((r) => setTimeout(r, 200));
 

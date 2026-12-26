@@ -9,9 +9,26 @@ describe("GitHubGraphSection", () => {
     vi.restoreAllMocks();
   });
 
-  it("fetches history only when expanded, supports pagination, commit details, and error Retry", async () => {
+  it("lazily mounts graph on expand, renders continuous parent-SHA SVG edges, and loads file diff on demand", async () => {
     let historyCalls = 0;
+    let fileDiffCalls = 0;
     const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/github/commits/sha_1/file-diff")) {
+        fileDiffCalls++;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              sha: "sha_1",
+              path: "main.go",
+              status: "modified",
+              additions: 2,
+              deletions: 0,
+              patch: "+fmt.Println()",
+            }),
+            { status: 200 },
+          ),
+        );
+      }
       if (url.includes("/github/commits/sha_1")) {
         return Promise.resolve(
           new Response(
@@ -21,8 +38,8 @@ describe("GitHubGraphSection", () => {
               message: "feat: first commit",
               authorName: "Alice",
               timestamp: "2026-12-26T00:00:00Z",
-              parents: [],
-              files: [{ path: "main.go", status: "modified", additions: 2, deletions: 0, patch: "+fmt.Println()" }],
+              parents: ["sha_0"],
+              files: [{ path: "main.go", status: "modified", additions: 2, deletions: 0, hasPatch: true }],
             }),
             { status: 200 },
           ),
@@ -37,6 +54,7 @@ describe("GitHubGraphSection", () => {
           new Response(
             JSON.stringify({
               branch: "main",
+              scope: "all",
               page: 1,
               perPage: 20,
               hasMore: false,
@@ -58,7 +76,7 @@ describe("GitHubGraphSection", () => {
                   authorName: "Alice",
                   timestamp: "2026-12-26T00:00:00Z",
                   parents: [],
-                  refs: ["origin/main"],
+                  refs: ["HEAD", "origin/main"],
                 },
               ],
             }),
@@ -93,10 +111,21 @@ describe("GitHubGraphSection", () => {
       expect(screen.getByText("feat: first commit")).toBeTruthy();
     });
 
+    // Verify continuous SVG edge connects local_abc -> sha_1 in shared scroll surface.
+    const edge = document.querySelector('path[data-from-sha="local_abc"][data-to-sha="sha_1"]');
+    expect(edge).toBeTruthy();
+
     fireEvent.click(screen.getByText("feat: first commit"));
     await waitFor(() => {
       expect(screen.getByText("Changed Files (1)")).toBeTruthy();
       expect(screen.getByText("main.go")).toBeTruthy();
+    });
+    expect(fileDiffCalls).toBe(0);
+
+    fireEvent.click(screen.getByRole("button", { name: /main\.go/i }));
+    await waitFor(() => {
+      expect(fileDiffCalls).toBe(1);
+      expect(screen.getByText(/\+fmt\.Println\(\)/)).toBeTruthy();
     });
   });
 });

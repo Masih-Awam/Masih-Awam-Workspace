@@ -100,9 +100,10 @@ func (s *server) projectGitHubHistory(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub integration is unavailable.")
 	}
 	branch := strings.TrimSpace(c.Query("branch"))
+	scope := strings.TrimSpace(c.Query("scope", "branch"))
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	perPage, _ := strconv.Atoi(c.Query("per_page", "25"))
-	res, err := s.github.GetHistory(c.UserContext(), user.ID, c.Params("project"), branch, page, perPage)
+	res, err := s.github.GetHistory(c.UserContext(), user.ID, c.Params("project"), branch, scope, page, perPage)
 	if err != nil {
 		return githubProblem(c, err)
 	}
@@ -120,6 +121,24 @@ func (s *server) projectGitHubCommitDetail(c *fiber.Ctx) error {
 	}
 	sha := strings.TrimSpace(c.Params("sha"))
 	res, err := s.github.GetCommitDetail(c.UserContext(), user.ID, c.Params("project"), sha)
+	if err != nil {
+		return githubProblem(c, err)
+	}
+	return c.JSON(res)
+}
+
+func (s *server) projectGitHubCommitFileDiff(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	user, ok, err := s.requireUser(c)
+	if !ok {
+		return err
+	}
+	if s.github == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub integration is unavailable.")
+	}
+	sha := strings.TrimSpace(c.Params("sha"))
+	filePath := strings.TrimSpace(c.Query("path"))
+	res, err := s.github.GetCommitFileDiff(c.UserContext(), user.ID, c.Params("project"), sha, filePath)
 	if err != nil {
 		return githubProblem(c, err)
 	}

@@ -10,30 +10,32 @@ import (
 
 // RemoteCommitSummary describes a commit returned by GitHub's commit history API.
 type RemoteCommitSummary struct {
-	SHA        string   `json:"sha"`
-	ShortSHA   string   `json:"shortSha"`
-	Message    string   `json:"message"`
-	AuthorName string   `json:"authorName"`
-	AuthorLogin string  `json:"authorLogin,omitempty"`
-	AvatarURL  string   `json:"avatarUrl,omitempty"`
-	Timestamp  string   `json:"timestamp"`
-	Parents    []string `json:"parents"`
-	HTMLURL    string   `json:"htmlUrl,omitempty"`
-	Refs       []string `json:"refs,omitempty"`
-	Pending    bool     `json:"pending,omitempty"`
-	LocalID    string   `json:"localId,omitempty"`
+	SHA         string   `json:"sha"`
+	ShortSHA    string   `json:"shortSha"`
+	Message     string   `json:"message"`
+	AuthorName  string   `json:"authorName"`
+	AuthorLogin string   `json:"authorLogin,omitempty"`
+	AvatarURL   string   `json:"avatarUrl,omitempty"`
+	Timestamp   string   `json:"timestamp"`
+	Parents     []string `json:"parents"`
+	HTMLURL     string   `json:"htmlUrl,omitempty"`
+	Refs        []string `json:"refs,omitempty"`
+	Pending     bool     `json:"pending,omitempty"`
+	LocalID     string   `json:"localId,omitempty"`
 }
 
-// RemoteCommitFile describes a changed file and bounded patch inside a commit detail view.
+// RemoteCommitFile describes a changed file inside a commit detail view (patches fetched lazily per file).
 type RemoteCommitFile struct {
 	Path      string `json:"path"`
 	Status    string `json:"status"` // "added" | "modified" | "removed" | "renamed"
 	Additions int    `json:"additions"`
 	Deletions int    `json:"deletions"`
+	HasPatch  bool   `json:"hasPatch,omitempty"`
+	Binary    bool   `json:"binary,omitempty"`
 	Patch     string `json:"patch,omitempty"`
 }
 
-// RemoteCommitDetail describes a single local or remote commit with its file list and patches.
+// RemoteCommitDetail describes a single local or remote commit with its changed file inventory.
 type RemoteCommitDetail struct {
 	SHA         string             `json:"sha"`
 	ShortSHA    string             `json:"shortSha"`
@@ -47,14 +49,28 @@ type RemoteCommitDetail struct {
 	Files       []RemoteCommitFile `json:"files"`
 }
 
+// CommitFileDiffResponse is returned by GET /projects/:project/github/commits/:sha/file-diff.
+type CommitFileDiffResponse struct {
+	SHA       string `json:"sha"`
+	Path      string `json:"path"`
+	Status    string `json:"status"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Binary    bool   `json:"binary,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Patch     string `json:"patch,omitempty"`
+}
+
 // HistoryResponse is returned by GET /projects/:project/github/history.
 type HistoryResponse struct {
 	Branch            string                `json:"branch"`
+	Scope             string                `json:"scope"` // "branch" | "all"
 	Commits           []RemoteCommitSummary `json:"commits"`
 	Page              int                   `json:"page"`
 	PerPage           int                   `json:"perPage"`
 	HasMore           bool                  `json:"hasMore"`
 	AncestryTruncated bool                  `json:"ancestryTruncated,omitempty"`
+	RemoteStatus      string                `json:"remoteStatus,omitempty"` // "ok" | "empty" | "unavailable" | "denied"
 	RemoteUnavailable bool                  `json:"remoteUnavailable,omitempty"`
 	RemoteError       string                `json:"remoteError,omitempty"`
 }
@@ -82,9 +98,9 @@ func (c *Client) ListCommits(ctx context.Context, accessToken, owner, repo, shaO
 	apiPath := fmt.Sprintf("/repos/%s/%s/commits?%s", url.PathEscape(owner), url.PathEscape(repo), q.Encode())
 
 	var raw []struct {
-		SHA    string `json:"sha"`
+		SHA     string `json:"sha"`
 		HTMLURL string `json:"html_url"`
-		Commit struct {
+		Commit  struct {
 			Message string `json:"message"`
 			Author  struct {
 				Name string `json:"name"`
@@ -137,7 +153,7 @@ func (c *Client) ListCommits(ctx context.Context, accessToken, owner, repo, shaO
 	return out, hasMore, nil
 }
 
-// GetCommitDetail fetches commit metadata and changed files/patches via GET /repos/{owner}/{repo}/commits/{sha}.
+// GetCommitDetail fetches commit metadata and changed files via GET /repos/{owner}/{repo}/commits/{sha}.
 func (c *Client) GetCommitDetail(ctx context.Context, accessToken, owner, repo, sha string) (RemoteCommitDetail, error) {
 	if strings.TrimSpace(sha) == "" {
 		return RemoteCommitDetail{}, ErrInvalidInput
@@ -187,6 +203,7 @@ func (c *Client) GetCommitDetail(ctx context.Context, accessToken, owner, repo, 
 			Status:    f.Status,
 			Additions: f.Additions,
 			Deletions: f.Deletions,
+			HasPatch:  f.Patch != "",
 			Patch:     patch,
 		})
 	}

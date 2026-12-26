@@ -115,6 +115,19 @@ export interface GitHubRemoteCommitFile {
   status: string;
   additions: number;
   deletions: number;
+  hasPatch?: boolean;
+  binary?: boolean;
+  patch?: string;
+}
+
+export interface GitHubCommitFileDiff {
+  sha: string;
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  binary?: boolean;
+  truncated?: boolean;
   patch?: string;
 }
 
@@ -133,11 +146,13 @@ export interface GitHubRemoteCommitDetail {
 
 export interface GitHubHistoryResponse {
   branch: string;
+  scope?: "branch" | "all";
   commits: GitHubRemoteCommitSummary[];
   page: number;
   perPage: number;
   hasMore: boolean;
   ancestryTruncated?: boolean;
+  remoteStatus?: "ok" | "empty" | "unavailable" | "denied";
   remoteUnavailable?: boolean;
   remoteError?: string;
 }

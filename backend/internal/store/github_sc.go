@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
@@ -120,4 +121,53 @@ func (r *Repo) DeleteGitHubScStateForProject(ctx context.Context, projectID stri
 		return err
 	}
 	return r.q(ctx).Where("project_id = ?", projectID).Delete(&domain.GitHubLocalCommit{}).Error
+}
+
+// StageEntriesTx atomically upserts all staged entries inside a single database transaction.
+func (r *Repo) StageEntriesTx(ctx context.Context, entries []*domain.GitHubStagedEntry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		txRepo := &Repo{db: tx}
+		for _, entry := range entries {
+			if err := txRepo.UpsertGitHubStagedEntry(ctx, entry); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// CommitLocalTx atomically persists a durable local commit and clears staged entries for its scope.
+func (r *Repo) CommitLocalTx(ctx context.Context, commit *domain.GitHubLocalCommit) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		txRepo := &Repo{db: tx}
+		if err := txRepo.CreateGitHubLocalCommit(ctx, commit); err != nil {
+			return err
+		}
+		return txRepo.ClearGitHubStagedEntries(ctx, commit.ProjectID, commit.UserID, commit.RepoID, commit.Branch)
+	})
+}
+
+// MarkCommitPushedAndAdvanceBindingTx atomically marks a local commit pushed and advances the project binding.
+func (r *Repo) MarkCommitPushedAndAdvanceBindingTx(ctx context.Context, commitID, remoteSHA, remoteURL string, pushedAt time.Time, binding *domain.GitHubProjectBinding) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		txRepo := &Repo{db: tx}
+		if err := txRepo.MarkGitHubLocalCommitPushed(ctx, commitID, remoteSHA, remoteURL, pushedAt); err != nil {
+			return err
+		}
+		return txRepo.UpsertGitHubBinding(ctx, binding)
+	})
+}
+
+// DeleteGitHubBindingAndScStateTx atomically deletes the project binding, staged entries, and local commits.
+func (r *Repo) DeleteGitHubBindingAndScStateTx(ctx context.Context, projectID string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		txRepo := &Repo{db: tx}
+		if err := txRepo.DeleteGitHubScStateForProject(ctx, projectID); err != nil {
+			return err
+		}
+		return txRepo.DeleteGitHubBinding(ctx, projectID)
+	})
 }

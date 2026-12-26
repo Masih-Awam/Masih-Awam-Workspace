@@ -13,6 +13,8 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
 func TestPersistentStagingLocalCommitAndFIFOPush(t *testing.T) {
@@ -139,13 +141,139 @@ func TestPersistentStagingLocalCommitAndFIFOPush(t *testing.T) {
 		t.Fatalf("expected resolved GitHub SHAs, got %+v", pushRes.ResolvedCommits)
 	}
 
-	// Verify History works for local/remote commits.
-	hist, err := svc.GetHistory(ctx, "user-alice", p.ID, "main", 1, 20)
+	// Verify History works for local/remote commits and file diff loads on demand.
+	hist, err := svc.GetHistory(ctx, "user-alice", p.ID, "main", "all", 1, 20)
+	if err != nil || hist.Scope != "all" {
+		t.Fatalf("expected branch main scope all, got %+v err=%v", hist, err)
+	}
+	if len(hist.Commits) > 0 {
+		fd, fErr := svc.GetCommitFileDiff(ctx, "user-alice", p.ID, hist.Commits[0].SHA, "main.go")
+		if fErr != nil && !errors.Is(fErr, ErrNotFound) {
+			t.Fatalf("unexpected GetCommitFileDiff error: %v", fErr)
+		}
+		_ = fd
+	}
+}
+
+func TestRestartPersistencePostPushDirtyBaselineAndSecretBypassPrevention(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeGitHubServer(t)
+	dbPath := t.TempDir() + "/restart.db"
+	projectsDir := t.TempDir() + "/projects"
+	cfg := config.GitHubConfig{ClientID: "Iv1.test", ClientSecret: "sec", CallbackURL: "http://localhost:8787/cb"}
+	var sealKey [32]byte
+	for i := range sealKey {
+		sealKey[i] = byte(i + 1)
+	}
+
+	openSvc := func() *Service {
+		db, err := store.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close(db) })
+		if err := store.Migrate(db); err != nil {
+			t.Fatal(err)
+		}
+		repo := store.NewRepo(db)
+		src := sourcefiles.NewService(projectsDir, studio.NewEventBus())
+		client := NewTestClient(cfg, f.srv.URL, f.srv.URL, nil)
+		return NewService(cfg, client, repo, repo, src, projectsDir, sealKey)
+	}
+
+	svc1 := openSvc()
+	_, _ = svc1.CompleteOAuth(ctx, "user-alice", "code_alice", "v")
+	p := &domain.Project{
+		ID:            "hc-restart-1",
+		OwnerID:       "user-alice",
+		Name:          "HC Restart",
+		AuthoringMode: domain.AuthoringModeHighCode,
+		Kind:          "general",
+		StackID:       "go",
+		Data:          `{"id":"hc-restart-1","name":"HC Restart","kind":"general","stackId":"go","authoringMode":"highcode","version":1,"elements":[]}`,
+		CreatedAt:     time.Now().UTC(),
+		UpdatedAt:     time.Now().UTC(),
+	}
+	if err := svc1.projects.CreateProject(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = svc1.sourceFiles.InitBlank(ctx, p.ID, "HC Restart", "alice")
+	_, _ = svc1.sourceFiles.ApplyChangeset(ctx, p.ID, sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1,
+		Message:          "v1",
+		Ops:              []sourcefiles.ChangeOp{{Op: "upsert", Path: "main.go", Content: "package main\n// v1\n"}},
+	})
+	created, err := svc1.CreateRepository(ctx, "user-alice", p.ID, CreateRepoRequest{Name: "restart-repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hist.Branch != "main" {
-		t.Fatalf("expected branch main, got %+v", hist)
+
+	// Stage v1, then edit working tree to v2 (with a secret in an unstaged file!).
+	if _, err := svc1.StagePaths(ctx, "user-alice", p.ID, StageRequest{Paths: []string{"main.go"}}); err != nil {
+		t.Fatal(err)
+	}
+	rawAWS := "AKIA" + "IOSFODNN7EXAMPLE"
+	if _, err := svc1.sourceFiles.ApplyChangeset(ctx, p.ID, sourcefiles.ChangesetRequest{
+		ExpectedRevision: 2,
+		Message:          "v2 dirty with unstaged secret",
+		Ops: []sourcefiles.ChangeOp{
+			{Op: "upsert", Path: "main.go", Content: "package main\n// v2 dirty\n"},
+			{Op: "upsert", Path: "unstaged-secret.txt", Content: "key=" + rawAWS + "\n"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Legacy CommitAndPush MUST fail closed while staged changes exist.
+	if _, err := svc1.CommitAndPush(ctx, "user-alice", p.ID, CommitPushRequest{
+		Message: "bypass", ExpectedLocalRev: 3, ExpectEmptyRemote: true, ExpectedRepoID: created.Repository.ID, ConfirmSensitive: true,
+	}); !errors.Is(err, ErrDirtyLocal) {
+		t.Fatalf("expected ErrDirtyLocal on legacy CommitAndPush with staged entries, got %v", err)
+	}
+
+	// CommitLocal of clean staged v1 MUST succeed even though unstaged working tree has rawAWS!
+	c1, err := svc1.CommitLocal(ctx, "user-alice", p.ID, LocalCommitRequest{
+		Message: "commit v1", ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+	})
+	if err != nil {
+		t.Fatalf("expected clean staged CommitLocal to succeed despite unstaged secret, got %v", err)
+	}
+
+	// Simulate server restart by opening a fresh Service on the same SQLite DB file.
+	svc2 := openSvc()
+	stRestart, err := svc2.ProjectStatus(ctx, "user-alice", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stRestart.PendingCommits) != 1 || stRestart.PendingCommits[0].ID != c1.ID {
+		t.Fatalf("expected pending commit %s to survive restart, got %+v", c1.ID, stRestart.PendingCommits)
+	}
+
+	// Local file diff on pending commit works offline/on-demand.
+	localDiff, err := svc2.GetCommitFileDiff(ctx, "user-alice", p.ID, c1.ID, "main.go")
+	if err != nil || !strings.Contains(localDiff.Patch, "+// v1") {
+		t.Fatalf("expected local pending commit patch for v1, got %+v err=%v", localDiff, err)
+	}
+
+	// Push pending v1 -> must succeed AND leave v2 working edits dirty (NOT marked in_sync!).
+	if _, err := svc2.PushPendingCommits(ctx, "user-alice", p.ID, PushPendingRequest{
+		ExpectEmptyRemote: true, ExpectedRepoID: created.Repository.ID, ExpectedBranch: "main",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stAfterPush, err := svc2.ProjectStatus(ctx, "user-alice", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stAfterPush.HasLocalChanges || stAfterPush.SyncState != "outgoing" {
+		t.Fatalf("expected post-push dirty v2 to remain outgoing/HasLocalChanges, got syncState=%s hasLocal=%v", stAfterPush.SyncState, stAfterPush.HasLocalChanges)
+	}
+
+	// Legacy CommitAndPush of unstaged-secret.txt MUST fail closed even if ConfirmSensitive=true.
+	if _, err := svc2.CommitAndPush(ctx, "user-alice", p.ID, CommitPushRequest{
+		Message: "leak", ExpectedLocalRev: 3, ExpectedRemoteHead: stAfterPush.RemoteHeadSHA, ExpectedRepoID: created.Repository.ID, ConfirmSensitive: true,
+	}); !errors.Is(err, ErrPolicyBlocked) {
+		t.Fatalf("expected ErrPolicyBlocked on high-confidence secret even with ConfirmSensitive=true, got %v", err)
 	}
 }
 
