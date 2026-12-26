@@ -19,12 +19,16 @@ interface Props {
   installUrl?: string;
   installations: GitHubInstallation[];
   installationsLoaded: boolean;
+  installationsError?: string | null;
+  onRetryInstallations?: () => void;
   selectedInst: string;
   onSelectInst: (id: string) => void;
   repos: GitHubRepository[];
   selectedRepo: string;
   onSelectRepo: (fullName: string) => void;
   reposLoading?: boolean;
+  reposError?: string | null;
+  onRetryRepos?: () => void;
   busy: boolean;
   onLinkExisting: () => Promise<void>;
   onCreateRepo: (input: { name: string; description: string; isPublic: boolean; confirmPublic: boolean }) => Promise<void>;
@@ -34,12 +38,16 @@ export function GitHubLinkRepoCard({
   installUrl,
   installations,
   installationsLoaded,
+  installationsError,
+  onRetryInstallations,
   selectedInst,
   onSelectInst,
   repos,
   selectedRepo,
   onSelectRepo,
   reposLoading = false,
+  reposError,
+  onRetryRepos,
   busy,
   onLinkExisting,
   onCreateRepo,
@@ -66,7 +74,16 @@ export function GitHubLinkRepoCard({
         </div>
       </div>
 
-      {!installationsLoaded ? (
+      {installationsError ? (
+        <div role="alert" className="space-y-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+          <p>{installationsError}</p>
+          {onRetryInstallations && (
+            <Button type="button" size="xs" variant="outline" onClick={onRetryInstallations}>
+              Retry
+            </Button>
+          )}
+        </div>
+      ) : !installationsLoaded ? (
         <PanelListSkeleton rows={2} label="Loading GitHub installations..." />
       ) : installations.length === 0 ? (
         <div className="space-y-2 rounded-md border border-dashed border-border p-3 text-center">
@@ -103,13 +120,24 @@ export function GitHubLinkRepoCard({
             <div className="space-y-2">
               <div className="space-y-1">
                 <Label className="text-[11px]">Repository</Label>
-                <GitHubRepoCombobox
-                  repos={repos}
-                  value={selectedRepo}
-                  onChange={onSelectRepo}
-                  loading={reposLoading}
-                  placeholder="Search and select repository..."
-                />
+                {reposError ? (
+                  <div role="alert" className="flex items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+                    <span className="truncate">{reposError}</span>
+                    {onRetryRepos && (
+                      <Button type="button" size="xs" variant="outline" onClick={onRetryRepos}>
+                        Retry
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <GitHubRepoCombobox
+                    repos={repos}
+                    value={selectedRepo}
+                    onChange={onSelectRepo}
+                    loading={reposLoading}
+                    placeholder="Search and select repository..."
+                  />
+                )}
               </div>
               <Button type="button" size="sm" className="w-full" disabled={busy || !selectedRepo} onClick={() => void onLinkExisting()}>
                 Link Repository

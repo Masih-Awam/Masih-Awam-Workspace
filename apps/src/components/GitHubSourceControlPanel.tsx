@@ -85,12 +85,15 @@ export function GitHubSourceControlPanel({
 
   const [branches, setBranches] = useState<GitHubBranch[]>([]);
   const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchesError, setBranchesError] = useState<string | null>(null);
   const [deviceConnectOpen, setDeviceConnectOpen] = useState(false);
   const [installations, setInstallations] = useState<GitHubInstallation[]>([]);
   const [installationsLoaded, setInstallationsLoaded] = useState(false);
+  const [installationsError, setInstallationsError] = useState<string | null>(null);
   const [selectedInst, setSelectedInst] = useState<string>("");
   const [repos, setRepos] = useState<GitHubRepository[]>([]);
   const [reposLoading, setReposLoading] = useState(false);
+  const [reposError, setReposError] = useState<string | null>(null);
   const [selectedRepo, setSelectedRepo] = useState<string>("");
 
   const refresh = useCallback(async () => {
@@ -108,6 +111,7 @@ export function GitHubSourceControlPanel({
   }, [status?.diffs]);
 
   const loadInstallations = useCallback(async (signal?: AbortSignal) => {
+    setInstallationsError(null);
     try {
       const list = await listGitHubInstallationsApi(signal);
       if (signal?.aborted) return;
@@ -116,10 +120,45 @@ export function GitHubSourceControlPanel({
       if (list.length > 0) {
         setSelectedInst((prev) => (prev && list.some((i) => String(i.id) === prev) ? prev : String(list[0].id)));
       }
-    } catch {
+    } catch (err) {
       if (signal?.aborted) return;
-      setInstallations([]);
-      setInstallationsLoaded(true);
+      setInstallationsError(err instanceof Error ? err.message : "Failed to load installations.");
+    }
+  }, []);
+
+  const loadBranches = useCallback(async (signal?: AbortSignal) => {
+    setBranchesLoading(true);
+    setBranchesError(null);
+    try {
+      const list = await listProjectGitHubBranchesApi(projectId, signal);
+      if (signal?.aborted) return;
+      setBranches(list);
+    } catch (err) {
+      if (signal?.aborted) return;
+      setBranchesError(err instanceof Error ? err.message : "Failed to load branches.");
+    } finally {
+      if (!signal?.aborted) setBranchesLoading(false);
+    }
+  }, [projectId]);
+
+  const loadRepos = useCallback(async (instId: string, signal?: AbortSignal) => {
+    if (!instId) return;
+    setReposLoading(true);
+    setReposError(null);
+    try {
+      const list = await listGitHubRepositoriesApi(Number(instId), "", signal);
+      if (signal?.aborted) return;
+      setRepos(list);
+      if (list.length > 0) {
+        setSelectedRepo((prev) => (prev && list.some((r) => r.fullName === prev) ? prev : list[0].fullName));
+      } else {
+        setSelectedRepo("");
+      }
+    } catch (err) {
+      if (signal?.aborted) return;
+      setReposError(err instanceof Error ? err.message : "Failed to load repositories.");
+    } finally {
+      if (!signal?.aborted) setReposLoading(false);
     }
   }, []);
 
@@ -127,45 +166,19 @@ export function GitHubSourceControlPanel({
     if (!status?.connection.connected) return;
     const ac = new AbortController();
     if (status.linked) {
-      setBranchesLoading(true);
-      void listProjectGitHubBranchesApi(projectId, ac.signal)
-        .then((list) => {
-          if (!ac.signal.aborted) setBranches(list);
-        })
-        .catch(() => {
-          if (!ac.signal.aborted) setBranches([]);
-        })
-        .finally(() => {
-          if (!ac.signal.aborted) setBranchesLoading(false);
-        });
+      void loadBranches(ac.signal);
       return () => ac.abort();
     }
     void loadInstallations(ac.signal);
     return () => ac.abort();
-  }, [loadInstallations, projectId, status?.connection.connected, status?.linked]);
+  }, [loadBranches, loadInstallations, status?.connection.connected, status?.linked]);
 
   useEffect(() => {
     if (!selectedInst || status?.linked) return;
     const ac = new AbortController();
-    setReposLoading(true);
-    void listGitHubRepositoriesApi(Number(selectedInst), "", ac.signal)
-      .then((list) => {
-        if (ac.signal.aborted) return;
-        setRepos(list);
-        if (list.length > 0) {
-          setSelectedRepo((prev) => (prev && list.some((r) => r.fullName === prev) ? prev : list[0].fullName));
-        } else {
-          setSelectedRepo("");
-        }
-      })
-      .catch(() => {
-        if (!ac.signal.aborted) setRepos([]);
-      })
-      .finally(() => {
-        if (!ac.signal.aborted) setReposLoading(false);
-      });
+    void loadRepos(selectedInst, ac.signal);
     return () => ac.abort();
-  }, [selectedInst, status?.linked]);
+  }, [loadRepos, selectedInst, status?.linked]);
 
   const handleConnect = () => {
     const returnTo = typeof window !== "undefined" ? window.location.pathname : `/projects/${projectId}`;
@@ -449,6 +462,14 @@ export function GitHubSourceControlPanel({
           </div>
         )}
 
+        {loadError && status && (
+          <div role="alert" className="flex items-center justify-between gap-2 rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[11px] text-destructive">
+            <span className="truncate">{loadError}</span>
+            <Button type="button" size="xs" variant="outline" onClick={() => void refresh()}>
+              Retry
+            </Button>
+          </div>
+        )}
         {actionError && (
           <div role="alert" className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[11px] text-destructive">
             {actionError}
@@ -499,10 +520,14 @@ export function GitHubSourceControlPanel({
             installUrl={connection.installUrl}
             installations={installations}
             installationsLoaded={installationsLoaded}
+            installationsError={installationsError}
+            onRetryInstallations={() => void loadInstallations()}
             selectedInst={selectedInst}
             onSelectInst={setSelectedInst}
             repos={repos}
             reposLoading={reposLoading}
+            reposError={reposError}
+            onRetryRepos={() => void loadRepos(selectedInst)}
             selectedRepo={selectedRepo}
             onSelectRepo={setSelectedRepo}
             busy={busy}
@@ -565,6 +590,14 @@ export function GitHubSourceControlPanel({
               <p className="px-0.5 text-[11px] text-muted-foreground">{status.statusMessage}</p>
             )}
 
+            {branchesError && (
+              <div role="alert" className="flex items-center justify-between gap-2 rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[11px] text-destructive">
+                <span className="truncate">{branchesError}</span>
+                <Button type="button" size="xs" variant="outline" onClick={() => void loadBranches()}>
+                  Retry
+                </Button>
+              </div>
+            )}
             <GitHubBranchBar
               currentBranch={binding.branch}
               defaultBranch={binding.defaultBranch}

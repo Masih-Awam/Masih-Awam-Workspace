@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useAuthStore } from "@/store/auth-store";
 import { useGitHubStore } from "@/store/github-store";
 
 describe("useGitHubStore", () => {
@@ -77,5 +78,52 @@ describe("useGitHubStore", () => {
     );
     await pending;
     expect(useGitHubStore.getState().projectStatuses["proj-1"]).toBeUndefined();
+  });
+
+  it("invalidates GitHub store on auth identity transition and logout", async () => {
+    useGitHubStore.setState({
+      connection: { configured: true, connected: true, status: "connected" },
+      projectStatuses: {
+        "proj-1": {
+          projectId: "proj-1",
+          authoringMode: "highcode",
+          connection: { configured: true, connected: true, status: "connected" },
+          linked: false,
+          syncState: "unlinked",
+          localRevision: 1,
+          localDigest: "abc",
+          hasLocalChanges: false,
+          hasRemoteChanges: false,
+          publishPolicyNote: "note",
+        },
+      },
+    });
+    useAuthStore.setState({
+      user: { sub: "user-1", email: "alice@example.com", name: "Alice" },
+      checked: true,
+      sessionStatus: "authenticated",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url === "/api/v1/me") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ sub: "user-2", email: "bob@example.com", name: "Bob" }), { status: 200 }),
+          );
+        }
+        return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+      }),
+    );
+
+    await useAuthStore.getState().check();
+    expect(useGitHubStore.getState().connection).toBeNull();
+    expect(useGitHubStore.getState().projectStatuses).toEqual({});
+
+    useGitHubStore.setState({
+      connection: { configured: true, connected: true, status: "connected" },
+    });
+    await useAuthStore.getState().logout();
+    expect(useGitHubStore.getState().connection).toBeNull();
   });
 });

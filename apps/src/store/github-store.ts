@@ -65,27 +65,46 @@ export const useGitHubStore = create<GitHubStoreState>((set, get) => ({
   },
 
   async disconnect() {
-    connectionGen++;
+    const gen = ++connectionGen;
     connectionController?.abort();
-    connectionController = null;
+    const ac = new AbortController();
+    connectionController = ac;
     connectionInFlight = null;
-    for (const [id, ac] of projectControllers.entries()) {
-      ac.abort();
+    for (const [id, projAc] of projectControllers.entries()) {
+      projAc.abort();
       projectControllers.delete(id);
       projectGens.set(id, (projectGens.get(id) ?? 0) + 1);
     }
     projectInFlight.clear();
 
-    set({ connectionLoading: true, connectionError: null });
+    set({
+      connectionLoading: true,
+      connectionError: null,
+      projectStatuses: {},
+      projectLoading: {},
+      projectErrors: {},
+    });
     try {
       await disconnectGitHubApi();
-      const connection = await getGitHubStatusApi();
-      set({ connection, connectionLoading: false, projectStatuses: {}, projectErrors: {} });
+      if (ac.signal.aborted || gen !== connectionGen) return;
+      const connection = await getGitHubStatusApi(ac.signal);
+      if (ac.signal.aborted || gen !== connectionGen) return;
+      set({
+        connection,
+        connectionLoading: false,
+        connectionError: null,
+        projectStatuses: {},
+        projectLoading: {},
+        projectErrors: {},
+      });
     } catch (err) {
+      if (ac.signal.aborted || gen !== connectionGen) return;
       set({
         connectionLoading: false,
         connectionError: err instanceof Error ? err.message : "Failed to disconnect GitHub.",
       });
+    } finally {
+      if (connectionController === ac) connectionController = null;
     }
   },
 
@@ -129,6 +148,9 @@ export const useGitHubStore = create<GitHubStoreState>((set, get) => ({
       } finally {
         if (projectControllers.get(projectId) === ac) projectControllers.delete(projectId);
         if (projectInFlight.get(projectId) === task) projectInFlight.delete(projectId);
+        if (projectGens.get(projectId) === gen && get().projectLoading[projectId]) {
+          set((s) => ({ projectLoading: { ...s.projectLoading, [projectId]: false } }));
+        }
       }
     })();
 

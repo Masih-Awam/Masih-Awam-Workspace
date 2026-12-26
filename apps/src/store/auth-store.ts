@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { fetchMe, signOut } from "@/adapters/auth-api";
 import type { User } from "@/domain/auth";
+import { useGitHubStore } from "./github-store";
 import { useMigrationsStore } from "./migrations-store";
 import { useProjectsStore } from "./projects-store";
 
@@ -21,17 +22,30 @@ let checking: Promise<void> | null = null;
 
 export const SSO_LOGGED_OUT_KEY = "mawam.sso.loggedOut";
 
+function resetAccountCaches() {
+  useGitHubStore.getState().invalidate();
+  useProjectsStore.getState().reset();
+  useMigrationsStore.getState().reset();
+}
+
 // Nothing here is persisted: the only credential is the HttpOnly cookie, which scripts cannot read.
-export const useAuthStore = create<AuthState>()((set) => ({
+export const useAuthStore = create<AuthState>()((set, get) => ({
   user: null,
   checked: false,
   sessionStatus: "unknown",
   check: () => {
     checking ??= fetchMe()
       .then((result) => {
+        const prevUser = get().user;
         if (result.kind === "user") {
+          if (prevUser && prevUser.sub !== result.user.sub) {
+            resetAccountCaches();
+          }
           set({ user: result.user, checked: true, sessionStatus: "authenticated" });
         } else if (result.kind === "anonymous") {
+          if (prevUser) {
+            resetAccountCaches();
+          }
           set({ user: null, checked: true, sessionStatus: "anonymous" });
         } else {
           set({ user: null, checked: true, sessionStatus: "unreachable" });
@@ -45,8 +59,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
   logout: async () => {
     const result = await signOut();
     if (result.ok) {
-      useProjectsStore.getState().reset();
-      useMigrationsStore.getState().reset();
+      resetAccountCaches();
       set({ user: null, sessionStatus: "anonymous" });
       if (typeof window !== "undefined") {
         try {

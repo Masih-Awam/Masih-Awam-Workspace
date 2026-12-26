@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GitHubSourceControlPanel } from "@/components/GitHubSourceControlPanel";
 import { useGitHubStore } from "@/store/github-store";
 
 describe("GitHubSourceControlPanel", () => {
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
     useGitHubStore.setState({ projectStatuses: {}, projectLoading: {}, projectErrors: {} });
   });
@@ -116,6 +117,85 @@ describe("GitHubSourceControlPanel", () => {
     screen.getByLabelText("Discard bin.png").click();
     await waitFor(() => {
       expect(screen.getByText(/Cannot discard binary file in the browser editor/i)).toBeTruthy();
+    });
+  });
+
+  it("preserves cached status on refresh failure and surfaces localized branch & refresh Retry", async () => {
+    let statusCalls = 0;
+    let branchCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.endsWith("/branches")) {
+          branchCalls++;
+          if (branchCalls === 1) {
+            return Promise.resolve(new Response(JSON.stringify({ detail: "Branches fetch failed" }), { status: 502 }));
+          }
+          return Promise.resolve(
+            new Response(JSON.stringify({ branches: [{ name: "main", commitSha: "abc1234", protected: false }] }), { status: 200 }),
+          );
+        }
+        statusCalls++;
+        if (statusCalls === 2) {
+          return Promise.resolve(new Response(JSON.stringify({ detail: "Temporary refresh error" }), { status: 503 }));
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              projectId: "proj-1",
+              authoringMode: "highcode",
+              connection: { configured: true, connected: true, status: "connected" },
+              linked: true,
+              binding: {
+                projectId: "proj-1",
+                installationId: 1,
+                repoId: 2,
+                owner: "alice",
+                repoName: "demo",
+                fullName: "alice/demo",
+                private: true,
+                defaultBranch: "main",
+                branch: "main",
+                lastSyncedCommitSha: "abc1234",
+                lastSyncedLocalRev: 1,
+                status: "in_sync",
+              },
+              syncState: "in_sync",
+              localRevision: 1,
+              localDigest: "deadbeef",
+              remoteHeadSha: "abc1234",
+              hasLocalChanges: false,
+              hasRemoteChanges: false,
+              diffs: [],
+              publishPolicyNote: "note",
+            }),
+            { status: 200 },
+          ),
+        );
+      }),
+    );
+
+    render(<GitHubSourceControlPanel projectId="proj-1" dirtyLocal={false} />);
+    await waitFor(() => {
+      expect(screen.getByText("alice/demo")).toBeTruthy();
+      expect(screen.getByText(/Branches fetch failed/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(screen.queryByText(/Branches fetch failed/i)).toBeNull();
+    });
+
+    fireEvent.click(screen.getByTitle("Refresh"));
+    await waitFor(() => {
+      expect(screen.getByText(/Temporary refresh error/i)).toBeTruthy();
+      // Valid cached status remains visible during refresh error.
+      expect(screen.getByText("alice/demo")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(screen.queryByText(/Temporary refresh error/i)).toBeNull();
     });
   });
 });

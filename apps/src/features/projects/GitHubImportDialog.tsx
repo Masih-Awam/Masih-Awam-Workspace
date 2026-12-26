@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, GitBranch, RefreshCw } from "lucide-react";
 import {
   detectGitHubRepoModeApi,
@@ -7,6 +7,7 @@ import {
   listGitHubRepoBranchesApi,
   listGitHubRepositoriesApi,
 } from "@/adapters/github-api";
+import { InlineStatusSkeleton, PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,16 +41,22 @@ interface Props {
 
 export function GitHubImportDialog({ open, onClose, onImported }: Props) {
   const connection = useGitHubStore((s) => s.connection);
+  const connectionLoading = useGitHubStore((s) => s.connectionLoading);
+  const connectionError = useGitHubStore((s) => s.connectionError);
   const loadConnection = useGitHubStore((s) => s.loadConnection);
 
   const [installations, setInstallations] = useState<GitHubInstallation[]>([]);
+  const [installationsLoading, setInstallationsLoading] = useState(false);
   const [installationsLoaded, setInstallationsLoaded] = useState(false);
+  const [installationsError, setInstallationsError] = useState<string | null>(null);
   const [selectedInst, setSelectedInst] = useState("");
   const [repos, setRepos] = useState<GitHubRepository[]>([]);
   const [reposLoading, setReposLoading] = useState(false);
+  const [reposError, setReposError] = useState<string | null>(null);
   const [selectedRepo, setSelectedRepo] = useState("");
   const [branches, setBranches] = useState<GitHubBranch[]>([]);
   const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchesError, setBranchesError] = useState<string | null>(null);
   const [branch, setBranch] = useState("");
   const [authoringMode, setAuthoringMode] = useState<"highcode" | "lowcode">("highcode");
   const [modeDetecting, setModeDetecting] = useState(false);
@@ -58,96 +65,170 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const instGenRef = useRef(0);
+  const instAbortRef = useRef<AbortController | null>(null);
+  const repoGenRef = useRef(0);
+  const repoAbortRef = useRef<AbortController | null>(null);
+  const branchGenRef = useRef(0);
+  const branchAbortRef = useRef<AbortController | null>(null);
+  const modeGenRef = useRef(0);
+  const modeAbortRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      instGenRef.current++;
+      instAbortRef.current?.abort();
+      repoGenRef.current++;
+      repoAbortRef.current?.abort();
+      branchGenRef.current++;
+      branchAbortRef.current?.abort();
+      modeGenRef.current++;
+      modeAbortRef.current?.abort();
+      return;
+    }
     void loadConnection();
   }, [open, loadConnection]);
 
   const loadInstallations = useCallback(async () => {
+    const gen = ++instGenRef.current;
+    instAbortRef.current?.abort();
+    const ac = new AbortController();
+    instAbortRef.current = ac;
+    setInstallationsLoading(true);
+    setInstallationsError(null);
     setError(null);
     try {
-      const list = await listGitHubInstallationsApi();
+      const list = await listGitHubInstallationsApi(ac.signal);
+      if (ac.signal.aborted || gen !== instGenRef.current) return;
       setInstallations(list);
       setInstallationsLoaded(true);
-      if (list.length > 0 && !selectedInst) setSelectedInst(String(list[0].id));
+      setSelectedInst((prev) => {
+        if (prev && list.some((i) => String(i.id) === prev)) return prev;
+        return list.length > 0 ? String(list[0].id) : "";
+      });
     } catch (err) {
-      setInstallationsLoaded(true);
-      setError(err instanceof Error ? err.message : "Failed to load installations.");
+      if (ac.signal.aborted || gen !== instGenRef.current) return;
+      setInstallationsError(err instanceof Error ? err.message : "Failed to load installations.");
+    } finally {
+      if (!ac.signal.aborted && gen === instGenRef.current) {
+        setInstallationsLoading(false);
+      }
     }
-  }, [selectedInst]);
+  }, []);
 
   useEffect(() => {
     if (!open || !connection?.connected) return;
     void loadInstallations();
+    return () => {
+      instGenRef.current++;
+      instAbortRef.current?.abort();
+    };
   }, [open, connection?.connected, loadInstallations]);
+
+  const loadRepos = useCallback(async (instId: string) => {
+    if (!instId) return;
+    const gen = ++repoGenRef.current;
+    repoAbortRef.current?.abort();
+    const ac = new AbortController();
+    repoAbortRef.current = ac;
+    setReposLoading(true);
+    setReposError(null);
+    setRepos([]);
+    setSelectedRepo("");
+    setBranches([]);
+    setBranchesError(null);
+    setBranch("");
+    try {
+      const list = await listGitHubRepositoriesApi(Number(instId), "", ac.signal);
+      if (ac.signal.aborted || gen !== repoGenRef.current) return;
+      setRepos(list);
+      if (list.length > 0) {
+        setSelectedRepo(list[0].fullName);
+        setBranch(list[0].defaultBranch);
+      }
+    } catch (err) {
+      if (ac.signal.aborted || gen !== repoGenRef.current) return;
+      setReposError(err instanceof Error ? err.message : "Failed to load repositories.");
+    } finally {
+      if (!ac.signal.aborted && gen === repoGenRef.current) {
+        setReposLoading(false);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     if (!open || !selectedInst) return;
-    setReposLoading(true);
-    void listGitHubRepositoriesApi(Number(selectedInst), "")
-      .then((list) => {
-        setRepos(list);
-        if (list.length > 0) {
-          setSelectedRepo((prev) => {
-            if (prev && list.some((r) => r.fullName === prev)) return prev;
-            setBranch(list[0].defaultBranch);
-            return list[0].fullName;
-          });
-        }
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load repositories."))
-      .finally(() => setReposLoading(false));
-  }, [open, selectedInst]);
+    void loadRepos(selectedInst);
+    return () => {
+      repoGenRef.current++;
+      repoAbortRef.current?.abort();
+    };
+  }, [open, selectedInst, loadRepos]);
+
+  const loadBranches = useCallback(async (repo: GitHubRepository) => {
+    const gen = ++branchGenRef.current;
+    branchAbortRef.current?.abort();
+    const ac = new AbortController();
+    branchAbortRef.current = ac;
+    setBranchesLoading(true);
+    setBranchesError(null);
+    try {
+      const list = await listGitHubRepoBranchesApi(repo.owner, repo.name, ac.signal);
+      if (ac.signal.aborted || gen !== branchGenRef.current) return;
+      setBranches(list);
+      setBranch((prev) => {
+        if (prev && list.some((b) => b.name === prev)) return prev;
+        if (list.some((b) => b.name === repo.defaultBranch)) return repo.defaultBranch;
+        return list[0]?.name || repo.defaultBranch;
+      });
+    } catch (err) {
+      if (ac.signal.aborted || gen !== branchGenRef.current) return;
+      setBranches([]);
+      setBranchesError(err instanceof Error ? err.message : "Failed to load branches.");
+    } finally {
+      if (!ac.signal.aborted && gen === branchGenRef.current) {
+        setBranchesLoading(false);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     if (!open || !selectedRepo) {
       setBranches([]);
+      setBranchesError(null);
       return;
     }
     const repo = repos.find((r) => r.fullName === selectedRepo);
     if (!repo) return;
-    let active = true;
-    setBranchesLoading(true);
-    void listGitHubRepoBranchesApi(repo.owner, repo.name)
-      .then((list) => {
-        if (!active) return;
-        setBranches(list);
-        setBranch((prev) => {
-          if (prev && list.some((b) => b.name === prev)) return prev;
-          if (list.some((b) => b.name === repo.defaultBranch)) return repo.defaultBranch;
-          return list[0]?.name || repo.defaultBranch;
-        });
-      })
-      .catch(() => {
-        if (!active) return;
-        setBranches([]);
-      })
-      .finally(() => {
-        if (active) setBranchesLoading(false);
-      });
+    void loadBranches(repo);
     return () => {
-      active = false;
+      branchGenRef.current++;
+      branchAbortRef.current?.abort();
     };
-  }, [open, selectedRepo, repos]);
+  }, [open, selectedRepo, repos, loadBranches]);
 
   useEffect(() => {
     if (!open || !selectedRepo) return;
     const repo = repos.find((r) => r.fullName === selectedRepo);
     if (!repo) return;
-    let active = true;
+    const gen = ++modeGenRef.current;
+    modeAbortRef.current?.abort();
+    const ac = new AbortController();
+    modeAbortRef.current = ac;
     setModeDetecting(true);
-    void detectGitHubRepoModeApi(repo.owner, repo.name, branch || repo.defaultBranch)
+    void detectGitHubRepoModeApi(repo.owner, repo.name, branch || repo.defaultBranch, ac.signal)
       .then((detected) => {
-        if (active) setAuthoringMode(detected);
+        if (!ac.signal.aborted && gen === modeGenRef.current) setAuthoringMode(detected);
       })
       .catch(() => {
-        if (active) setAuthoringMode("highcode");
+        if (!ac.signal.aborted && gen === modeGenRef.current) setAuthoringMode("highcode");
       })
       .finally(() => {
-        if (active) setModeDetecting(false);
+        if (!ac.signal.aborted && gen === modeGenRef.current) setModeDetecting(false);
       });
     return () => {
-      active = false;
+      modeGenRef.current++;
+      ac.abort();
     };
   }, [open, selectedRepo, branch, repos]);
 
@@ -192,7 +273,16 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
           </div>
         )}
 
-        {!connection?.configured ? (
+        {connectionLoading && !connection ? (
+          <PanelListSkeleton rows={3} label="Checking GitHub connection..." />
+        ) : connectionError && !connection ? (
+          <div role="alert" className="space-y-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+            <p>{connectionError}</p>
+            <Button type="button" size="xs" variant="outline" onClick={() => void loadConnection(true)}>
+              Retry
+            </Button>
+          </div>
+        ) : !connection?.configured ? (
           <div className="space-y-3 py-2">
             <p className="text-xs text-muted-foreground">
               {connection?.setupUrl
@@ -218,7 +308,7 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
             <GitHubDeviceConnectCard
               onConnected={() => {
                 setDeviceConnectOpen(false);
-                void loadConnection();
+                void loadConnection(true);
               }}
               onCancel={() => setDeviceConnectOpen(false)}
             />
@@ -240,6 +330,15 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
               </Button>
             </div>
           )
+        ) : installationsLoading && !installationsLoaded ? (
+          <PanelListSkeleton rows={3} label="Loading GitHub installations..." />
+        ) : installationsError && !installationsLoaded ? (
+          <div role="alert" className="space-y-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+            <p>{installationsError}</p>
+            <Button type="button" size="xs" variant="outline" onClick={() => void loadInstallations()}>
+              Retry
+            </Button>
+          </div>
         ) : installationsLoaded && installations.length === 0 ? (
           <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-4 text-xs">
             <p className="font-medium text-foreground">No GitHub repositories granted yet</p>
@@ -277,48 +376,78 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
 
             <div className="space-y-1">
               <Label className="text-[11px]">Repository</Label>
-              <GitHubRepoCombobox
-                repos={repos}
-                value={selectedRepo}
-                loading={reposLoading}
-                onChange={(v) => {
-                  setSelectedRepo(v);
-                  const found = repos.find((r) => r.fullName === v);
-                  if (found) setBranch(found.defaultBranch);
-                }}
-              />
+              {reposError ? (
+                <div role="alert" className="flex items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+                  <span className="truncate">{reposError}</span>
+                  <Button type="button" size="xs" variant="outline" onClick={() => void loadRepos(selectedInst)}>
+                    Retry
+                  </Button>
+                </div>
+              ) : (
+                <GitHubRepoCombobox
+                  repos={repos}
+                  value={selectedRepo}
+                  loading={reposLoading}
+                  onChange={(v) => {
+                    setSelectedRepo(v);
+                    const found = repos.find((r) => r.fullName === v);
+                    if (found) setBranch(found.defaultBranch);
+                  }}
+                />
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label className="text-[11px]">Branch</Label>
-                <Select
-                  value={branch}
-                  disabled={branchesLoading || branches.length === 0}
-                  onValueChange={setBranch}
-                >
-                  <SelectTrigger className="h-8 w-full text-xs">
-                    <SelectValue placeholder={branchesLoading ? "Loading branches..." : branch || "Select branch"} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {branches.map((b) => (
-                      <SelectItem key={b.name} value={b.name}>
-                        {b.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                {branchesError ? (
+                  <div role="alert" className="flex items-center justify-between gap-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1 text-[11px] text-destructive">
+                    <span className="truncate">{branchesError}</span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        const found = repos.find((r) => r.fullName === selectedRepo);
+                        if (found) void loadBranches(found);
+                      }}
+                    >
+                      Retry
+                    </Button>
+                  </div>
+                ) : (
+                  <Select
+                    value={branch}
+                    disabled={branchesLoading || branches.length === 0}
+                    onValueChange={setBranch}
+                  >
+                    <SelectTrigger className="h-8 w-full text-xs">
+                      <SelectValue placeholder={branchesLoading ? "Loading branches..." : branch || "Select branch"} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {branches.map((b) => (
+                        <SelectItem key={b.name} value={b.name}>
+                          {b.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
               </div>
               <div className="space-y-1">
                 <Label className="text-[11px]">Authoring Mode</Label>
-                <div className="flex h-8 items-center justify-between rounded-md border border-border bg-muted/30 px-2.5">
-                  <span className="text-xs text-foreground">
-                    {modeDetecting ? "Detecting..." : authoringMode === "lowcode" ? "Low-Code (Bundle)" : "High-Code (Source)"}
-                  </span>
-                  <Badge variant="outline" className="text-[10px] font-normal">
-                    {modeDetecting ? "..." : "Auto"}
-                  </Badge>
-                </div>
+                {modeDetecting ? (
+                  <InlineStatusSkeleton label="Detecting mode..." />
+                ) : (
+                  <div className="flex h-8 items-center justify-between rounded-md border border-border bg-muted/30 px-2.5">
+                    <span className="text-xs text-foreground">
+                      {authoringMode === "lowcode" ? "Low-Code (Bundle)" : "High-Code (Source)"}
+                    </span>
+                    <Badge variant="outline" className="text-[10px] font-normal">
+                      Auto
+                    </Badge>
+                  </div>
+                )}
               </div>
             </div>
 

@@ -23,6 +23,26 @@ describe("Landing App, HeroSection, BentoSection, DeepDiveSection, and entrypoin
   });
 
   it("renders Better Stack-inspired sections, diagrams, generated images, and DeepDiveSection tabs", async () => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        private cb: IntersectionObserverCallback;
+        constructor(cb: IntersectionObserverCallback) {
+          this.cb = cb;
+        }
+        observe() {
+          this.cb([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+        }
+        disconnect() {}
+        unobserve() {}
+        takeRecords() {
+          return [];
+        }
+        root = null;
+        rootMargin = "";
+        thresholds = [];
+      },
+    );
     render(<App />);
 
     expect(
@@ -178,5 +198,44 @@ describe("Landing App, HeroSection, BentoSection, DeepDiveSection, and entrypoin
       "Zoom into archipelago island",
     );
     expect(globeTrigger).toHaveClass("cursor-pointer");
+  });
+
+  it("defers mounting below-fold ViewportSection children until IntersectionObserver fires", async () => {
+    const callbacks: IntersectionObserverCallback[] = [];
+    const disconnectMock = vi.fn();
+    class FakeObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        callbacks.push(cb);
+      }
+      observe() {}
+      disconnect() {
+        disconnectMock();
+      }
+      unobserve() {}
+      takeRecords() {
+        return [];
+      }
+      root = null;
+      rootMargin = "";
+      thresholds = [];
+    }
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+
+    const { ViewportSection } = await import("@/components/ViewportSection");
+    render(
+      <ViewportSection minHeightClass="min-h-[400px]">
+        <div data-testid="deferred-child">Loaded on scroll</div>
+      </ViewportSection>,
+    );
+
+    expect(screen.queryByTestId("deferred-child")).toBeNull();
+    callbacks[0]?.([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+    expect(screen.queryByTestId("deferred-child")).toBeNull();
+
+    callbacks[0]?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    expect(await screen.findByTestId("deferred-child")).toBeInTheDocument();
+    expect(disconnectMock).toHaveBeenCalled();
+
+    vi.unstubAllGlobals();
   });
 });

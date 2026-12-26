@@ -1,6 +1,7 @@
 import { Suspense, lazy } from "react";
 import { Navbar } from "@/components/Navbar";
 import { HeroSection } from "@/components/HeroSection";
+import { ViewportSection } from "@/components/ViewportSection";
 
 const BentoSection = lazy(() =>
   import("@/components/BentoSection").then((m) => ({ default: m.BentoSection })),
@@ -27,16 +28,22 @@ export default function App() {
       <Navbar />
       <main>
         <HeroSection />
-        <Suspense fallback={<div className="min-h-[640px] bg-canvas" aria-hidden="true" />}>
+        <ViewportSection minHeightClass="min-h-[640px]">
           <BentoSection />
+        </ViewportSection>
+        <ViewportSection minHeightClass="min-h-[560px]">
           <WalkthroughSection />
+        </ViewportSection>
+        <ViewportSection minHeightClass="min-h-[480px]">
           <DeepDiveSection />
+        </ViewportSection>
+        <ViewportSection minHeightClass="min-h-[360px]">
           <ClosingSection />
-        </Suspense>
+        </ViewportSection>
       </main>
-      <Suspense fallback={<div className="min-h-[160px] bg-canvas" aria-hidden="true" />}>
+      <ViewportSection minHeightClass="min-h-[160px]">
         <Footer />
-      </Suspense>
+      </ViewportSection>
       {DevAgentation && (
         <Suspense fallback={null}>
           <DevAgentation />

@@ -81,6 +81,16 @@ ws.addEventListener("message", (ev) => {
     if (url && phaseRequests[currentPhase]) {
       phaseRequests[currentPhase].push(url);
     }
+  } else if (msg.method === "Fetch.requestPaused") {
+    const reqId = msg.params?.requestId;
+    if (reqId) {
+      void cdp("Fetch.fulfillRequest", {
+        requestId: reqId,
+        responseCode: 503,
+        responseHeaders: [{ name: "content-type", value: "application/json" }],
+        body: Buffer.from(JSON.stringify({ detail: "Injected refresh outage" })).toString("base64"),
+      });
+    }
   }
 });
 
@@ -188,6 +198,21 @@ try {
   await new Promise((r) => setTimeout(r, 1200));
   await evalJS(`document.querySelector('button[aria-label*="Source Control"], button[title*="Source Control"]')?.click()`);
   await waitForText("r1 · commit_");
+
+  // 2b. Delayed/error refresh while cached status is present -> preserves cached UI + Retry recovers
+  await cdp("Fetch.enable", { patterns: [{ urlPattern: "*/api/v1/projects/hc-browser-1/github" }] });
+  await evalJS(`document.querySelector('button[title="Fetch & refresh"], button[title="Refresh"]')?.click()`);
+  const errBody = await waitForText("Injected refresh outage");
+  if (!errBody.includes("alice/demo-app")) {
+    throw new Error("Cached GitHub status disappeared on refresh error");
+  }
+  await cdp("Fetch.disable");
+  await evalJS(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Retry')?.click()`);
+  await new Promise((r) => setTimeout(r, 350));
+  const recoveredBody = await evalJS("document.body ? document.body.innerText : ''");
+  if (recoveredBody.includes("Injected refresh outage")) {
+    throw new Error("Refresh error did not clear after Retry");
+  }
 
   // 3. Low-Code Studio page: shared GitHub Source Control trigger opens drawer in Low-Code mode
   currentPhase = "lc_studio_initial";
