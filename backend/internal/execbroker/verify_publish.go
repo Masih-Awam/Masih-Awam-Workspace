@@ -24,7 +24,7 @@ import (
 
 const (
 	ProvenanceTrustedVerified = "TRUSTED_VERIFIED"
-	VerifyPolicyVersion       = "m6-strict-v1"
+	VerifyPolicyVersion       = "m6-failclosed-v2"
 	DefaultCoverageThreshold  = 90.0
 	maxVerifyOutputBytes      = 128 * 1024
 	maxStoredReceiptsPerProj  = 30
@@ -511,6 +511,10 @@ func (s *VerifyService) ListReceipts(projectID string) ([]SourceVerificationRece
 		if raw, rErr := os.ReadFile(filepath.Join(dir, e.Name())); rErr == nil {
 			var r SourceVerificationReceipt
 			if json.Unmarshal(raw, &r) == nil {
+				if r.PolicyVersion != VerifyPolicyVersion {
+					r.Stale = true
+					r.PublishReady = false
+				}
 				if curRev > 0 && (r.Revision != curRev || r.TreeDigest != curDigest) {
 					r.Stale = true
 				}

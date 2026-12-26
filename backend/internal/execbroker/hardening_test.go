@@ -2,6 +2,7 @@ package execbroker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,24 +101,15 @@ func TestManagedNodeCompatibilityComparesVersionAndIntegrity(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(managedRoot, "package-lock.json"), []byte(`{"packages":{"node_modules/vite":{"version":"6.0.0","integrity":"sha512-abc"}}}`), 0o644)
 	_ = os.WriteFile(filepath.Join(nm, "vite", "package.json"), []byte(`{"name":"vite","version":"6.0.0"}`), 0o644)
 
-	_ = os.WriteFile(filepath.Join(workDir, "package.json"), []byte(`{"devDependencies":{"vite":"^6.0.0"}}`), 0o644)
-	if err := verifyManagedNodeCompatibility(workDir, nm); err == nil {
-		t.Fatalf("expected missing project package-lock.json to fail closed")
-	}
-
-	_ = os.WriteFile(filepath.Join(workDir, "package-lock.json"), []byte(`{"packages":{"node_modules/vite":{"version":"6.0.0","integrity":"sha512-wrong"}}}`), 0o644)
-	if err := verifyManagedNodeCompatibility(workDir, nm); err == nil {
-		t.Fatalf("expected mismatched integrity to fail closed")
-	}
-
-	_ = os.WriteFile(filepath.Join(workDir, "package-lock.json"), []byte(`{"packages":{"node_modules/vite":{"version":"6.1.0","integrity":"sha512-abc"}}}`), 0o644)
-	if err := verifyManagedNodeCompatibility(workDir, nm); err == nil {
-		t.Fatalf("expected mismatched version to fail closed")
-	}
-
-	_ = os.WriteFile(filepath.Join(workDir, "package-lock.json"), []byte(`{"packages":{"node_modules/vite":{"version":"6.0.0","integrity":"sha512-abc"}}}`), 0o644)
+	_ = os.WriteFile(filepath.Join(workDir, "package.json"), []byte(`{"name":"stdlib-only"}`), 0o644)
 	if err := verifyManagedNodeCompatibility(workDir, nm); err != nil {
-		t.Fatalf("expected exact version+integrity match to pass, got: %v", err)
+		t.Fatalf("expected zero-dep stdlib package.json to pass, got: %v", err)
+	}
+
+	_ = os.WriteFile(filepath.Join(workDir, "package.json"), []byte(`{"devDependencies":{"vite":"^6.0.0"}}`), 0o644)
+	_ = os.WriteFile(filepath.Join(workDir, "package-lock.json"), []byte(`{"packages":{"node_modules/vite":{"version":"6.0.0","integrity":"sha512-abc"}}}`), 0o644)
+	if err := verifyManagedNodeCompatibility(workDir, nm); err == nil {
+		t.Fatalf("expected shared node_modules execution with external dependency to fail closed")
 	}
 }
 
@@ -139,14 +131,10 @@ func TestVerifyEvidenceTamperRejectedAndPreviousPublishPreserved(t *testing.T) {
 	if _, err := src.InitWithTemplate(ctx, "tamper-proj", "tamper-proj", "cli", "owner-1"); err != nil {
 		t.Fatal(err)
 	}
-	rec1, err := vs.Verify(ctx, VerifyRequest{ProjectID: "tamper-proj", ActorID: "owner-1", IsOwner: true, ExpectedRevision: 1})
-	if err != nil || !rec1.PublishReady {
-		t.Fatalf("expected r1 verify to pass, got rec=%+v err=%v", rec1, err)
-	}
-	pub1, err := vs.Publish(ctx, "tamper-proj", "owner-1", rec1.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	pubDir := filepath.Join(projectsDir, "tamper-proj", "published")
+	priorGen := "20260101T000000.000000000Z-prior"
+	_ = os.MkdirAll(filepath.Join(pubDir, "generations", priorGen), 0o750)
+	_ = os.WriteFile(filepath.Join(pubDir, "current.json"), []byte(`{"generationId":"`+priorGen+`","projectId":"tamper-proj","revision":1}`), 0o600)
 
 	// Commit r2 whose test attempts to tamper with /sandbox-out
 	if _, err := src.ApplyChangeset(ctx, "tamper-proj", sourcefiles.ChangesetRequest{
@@ -168,8 +156,11 @@ func TestVerifyEvidenceTamperRejectedAndPreviousPublishPreserved(t *testing.T) {
 	if rec2.Status != "failed" || rec2.PublishReady {
 		t.Fatalf("expected tamper attempt at r2 to fail verification, got %+v", rec2)
 	}
-	if cur, cErr := vs.CurrentPublished("tamper-proj"); cErr != nil || cur == nil || cur.GenerationID != pub1.GenerationID {
-		t.Fatalf("expected previous publication %s preserved, got %+v err=%v", pub1.GenerationID, cur, cErr)
+	if _, pErr := vs.Publish(ctx, "tamper-proj", "owner-1", rec2.ID); !errors.Is(pErr, ErrReceiptUntrusted) {
+		t.Fatalf("expected ErrReceiptUntrusted for failed tamper receipt, got %v", pErr)
+	}
+	if cur, cErr := vs.CurrentPublished("tamper-proj"); cErr != nil || cur == nil || cur.GenerationID != priorGen {
+		t.Fatalf("expected previous publication %s preserved, got %+v err=%v", priorGen, cur, cErr)
 	}
 }
 

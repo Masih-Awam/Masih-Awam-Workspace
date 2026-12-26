@@ -142,16 +142,7 @@ func managedNodeModulesDir() string {
 	return ""
 }
 
-type npmLockPackage struct {
-	Version   string `json:"version"`
-	Integrity string `json:"integrity"`
-}
-
-type npmLockFile struct {
-	Packages map[string]npmLockPackage `json:"packages"`
-}
-
-func verifyManagedNodeCompatibility(workDir, nm string) error {
+func verifyManagedNodeCompatibility(workDir, _ string) error {
 	pkgRaw, err := os.ReadFile(filepath.Join(workDir, "package.json"))
 	if err != nil {
 		return fmt.Errorf("missing package.json: %w", err)
@@ -177,65 +168,7 @@ func verifyManagedNodeCompatibility(workDir, nm string) error {
 	if len(declared) == 0 {
 		return nil
 	}
-
-	projLockRaw, err := os.ReadFile(filepath.Join(workDir, "package-lock.json"))
-	if err != nil {
-		return fmt.Errorf("package-lock.json is required for external dependencies: %w", err)
-	}
-	var projLock npmLockFile
-	if err := json.Unmarshal(projLockRaw, &projLock); err != nil || len(projLock.Packages) == 0 {
-		return fmt.Errorf("invalid or unsupported package-lock.json")
-	}
-
-	if nm == "" {
-		return fmt.Errorf("managed node_modules is not provisioned")
-	}
-	managedRoot := filepath.Dir(nm)
-	revRaw, err := os.ReadFile(filepath.Join(managedRoot, ".revision.json"))
-	if err != nil {
-		return fmt.Errorf("managed .revision.json missing: %w", err)
-	}
-	var revMeta struct {
-		Version  string `json:"version"`
-		Revision string `json:"revision"`
-	}
-	if err := json.Unmarshal(revRaw, &revMeta); err != nil || strings.TrimSpace(revMeta.Version) == "" || strings.TrimSpace(revMeta.Revision) == "" {
-		return fmt.Errorf("invalid managed .revision.json")
-	}
-	managedLockRaw, err := os.ReadFile(filepath.Join(managedRoot, "package-lock.json"))
-	if err != nil {
-		return fmt.Errorf("managed package-lock.json missing: %w", err)
-	}
-	var managedLock npmLockFile
-	if err := json.Unmarshal(managedLockRaw, &managedLock); err != nil || len(managedLock.Packages) == 0 {
-		return fmt.Errorf("invalid managed package-lock.json")
-	}
-
-	for dep := range declared {
-		key := "node_modules/" + dep
-		pEntry, pOK := projLock.Packages[key]
-		if !pOK || strings.TrimSpace(pEntry.Version) == "" || strings.TrimSpace(pEntry.Integrity) == "" {
-			return fmt.Errorf("project lockfile missing version/integrity for %q", dep)
-		}
-		mEntry, mOK := managedLock.Packages[key]
-		if !mOK || strings.TrimSpace(mEntry.Version) == "" || strings.TrimSpace(mEntry.Integrity) == "" {
-			return fmt.Errorf("managed toolchain does not provision %q", dep)
-		}
-		if pEntry.Version != mEntry.Version || pEntry.Integrity != mEntry.Integrity {
-			return fmt.Errorf("dependency %q mismatch (project %s/%s vs managed %s/%s)", dep, pEntry.Version, pEntry.Integrity, mEntry.Version, mEntry.Integrity)
-		}
-		depPkgRaw, dErr := os.ReadFile(filepath.Join(nm, filepath.FromSlash(dep), "package.json"))
-		if dErr != nil {
-			return fmt.Errorf("managed dependency %q missing on disk: %w", dep, dErr)
-		}
-		var depPkg struct {
-			Version string `json:"version"`
-		}
-		if json.Unmarshal(depPkgRaw, &depPkg) != nil || depPkg.Version != mEntry.Version {
-			return fmt.Errorf("managed dependency %q disk version mismatch", dep)
-		}
-	}
-	return nil
+	return fmt.Errorf("shared managed node_modules execution blocked for external dependencies (%d declared): complete transitive lock-graph and installed file integrity proof is not provisioned", len(declared))
 }
 
 func linkManagedNodeModules(workDir string) string {

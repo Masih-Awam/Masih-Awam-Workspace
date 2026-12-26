@@ -279,9 +279,9 @@ func evaluateAPIRuntimeContractGate(
 	rec.Checks = append(rec.Checks, VerificationCheck{
 		ID:       "api_runtime_contract",
 		Name:     checkName,
-		Status:   "passed",
+		Status:   "blocked",
 		Required: true,
-		Detail:   fmt.Sprintf("%d static GET route(s) returned 2xx via isolated sandbox socket", len(getPaths)),
+		Detail:   fmt.Sprintf("static GET smoke check passed (%d route(s)), but full OpenAPI request/response schema contract verification is not provisioned", len(getPaths)),
 	})
 }
 

@@ -95,25 +95,51 @@ func TestTrustedVerifyPublishAndNegativeGates(t *testing.T) {
 			t.Fatalf("expected ErrPolicyDenied for ungranted agent verify, got %v", err)
 		}
 
-		// Owner verification passes with aggregate LCOV > 90% and publishes atomically
+		// Owner diagnostic verification runs >90% LCOV check, but High-Code promotion is fail-closed BLOCKED
+		// in the restricted development release until independent non-workload-writable provenance is provisioned.
 		rec1, err := vs.Verify(ctx, VerifyRequest{ProjectID: "hc-m6-cli", ActorID: "owner-1", IsOwner: true, ExpectedRevision: 1})
 		if err != nil {
 			t.Fatalf("Verify r1: %v", err)
 		}
-		if rec1.Status != "passed" || !rec1.PublishReady || rec1.ReceiptDigest == "" || rec1.CoveragePercent == nil || *rec1.CoveragePercent <= 90.0 {
-			t.Fatalf("expected passed TRUSTED_VERIFIED >90%%, got %+v", rec1)
+		if rec1.Status != "blocked" || rec1.PublishReady || rec1.PolicyVersion != VerifyPolicyVersion || rec1.ReceiptDigest == "" || rec1.CoveragePercent == nil || *rec1.CoveragePercent <= 90.0 {
+			t.Fatalf("expected fail-closed blocked receipt with >90%% diagnostic coverage, got %+v", rec1)
 		}
-		pub1, err := vs.Publish(ctx, "hc-m6-cli", "owner-1", rec1.ID)
-		if err != nil {
-			t.Fatalf("Publish r1: %v", err)
+		if _, err := vs.Publish(ctx, "hc-m6-cli", "owner-1", rec1.ID); !errors.Is(err, ErrReceiptUntrusted) {
+			t.Fatalf("expected ErrReceiptUntrusted when High-Code promotion is blocked, got %v", err)
 		}
 
-		// Clean export rebuild/test verification on supported Node CLI profile
+		// Clean export rebuild/test verification on supported Node CLI profile remains available
 		zipBytes, _, _, _, _, err := ExportSourceZip(ctx, src, "hc-m6-cli", 1)
 		if err != nil {
 			t.Fatalf("ExportSourceZip: %v", err)
 		}
 		extractAndTestNodeZip(t, zipBytes)
+
+		// Seed a previously published generation and a prior-policy ("m6-strict-v1") receipt;
+		// Publish MUST reject the outdated-policy receipt and preserve the previous published artifact.
+		pubDir := filepath.Join(projectsDir, "hc-m6-cli", "published")
+		priorGen := "20260101T000000.000000000Z-prior"
+		_ = os.MkdirAll(filepath.Join(pubDir, "generations", priorGen), 0o750)
+		priorArt := `{"generationId":"` + priorGen + `","projectId":"hc-m6-cli","revision":1,"treeDigest":"` + rec1.TreeDigest + `","artifactDigest":"abc","receiptId":"old-rec","receiptDigest":"def","provenance":"TRUSTED_VERIFIED","publishedBy":"owner-1","fileCount":3}`
+		_ = os.WriteFile(filepath.Join(pubDir, "current.json"), []byte(priorArt), 0o600)
+
+		oldRec := rec1
+		oldRec.ID = "ver-old-policy"
+		oldRec.PolicyVersion = "m6-strict-v1"
+		oldRec.Status = "passed"
+		oldRec.PublishReady = true
+		oldRec.Checks = []VerificationCheck{{ID: "sandbox_isolation", Name: "Strict OS Sandbox Isolation", Status: "passed", Required: true}}
+		oldRec.RequiredCheckIDs = []string{"sandbox_isolation"}
+		oldRec.ReceiptDigest = computeReceiptDigest(oldRec)
+		if err := vs.saveReceipt("hc-m6-cli", oldRec); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := vs.Publish(ctx, "hc-m6-cli", "owner-1", oldRec.ID); !errors.Is(err, ErrReceiptUntrusted) {
+			t.Fatalf("expected ErrReceiptUntrusted for outdated policy receipt, got %v", err)
+		}
+		if cur, err := vs.CurrentPublished("hc-m6-cli"); err != nil || cur == nil || cur.GenerationID != priorGen {
+			t.Fatalf("expected prior published generation %s preserved, got %+v err=%v", priorGen, cur, err)
+		}
 
 		// Tampered receipt digest MUST be rejected at promotion
 		recPath := filepath.Join(execRoot, "verify", "hc-m6-cli", rec1.ID+".json")
@@ -125,20 +151,15 @@ func TestTrustedVerifyPublishAndNegativeGates(t *testing.T) {
 		}
 		_ = os.WriteFile(recPath, origRaw, 0o600)
 
-		// Deterministic simultaneous ApplyChangeset + Publish race: beforeSwapHook commits r2 while r1 is staged!
-		vs.beforeSwapHook = func() {
-			_, _ = src.ApplyChangeset(ctx, "hc-m6-cli", sourcefiles.ChangesetRequest{
-				ExpectedRevision: 1, Author: "owner-1", Message: "Concurrent edit during publish",
-				Ops: []sourcefiles.ChangeOp{{Op: "upsert", Path: "unimported.mjs", Content: "export function extra(n) {\n" + strings.Repeat("  if (n > 0) return n;\n", 25) + "  return 0;\n}\n"}},
-			})
+		// Apply r2 with partial coverage: verify fails <=90% and preserves prior published artifact
+		if _, err := src.ApplyChangeset(ctx, "hc-m6-cli", sourcefiles.ChangesetRequest{
+			ExpectedRevision: 1, Author: "owner-1", Message: "Partial coverage r2",
+			Ops: []sourcefiles.ChangeOp{{Op: "upsert", Path: "unimported.mjs", Content: "export function extra(n) {\n" + strings.Repeat("  if (n > 0) return n;\n", 25) + "  return 0;\n}\n"}},
+		}); err != nil {
+			t.Fatal(err)
 		}
-		if _, err := vs.Publish(ctx, "hc-m6-cli", "owner-1", rec1.ID); !errors.Is(err, ErrReceiptStale) {
-			t.Fatalf("expected ErrReceiptStale on simultaneous edit/publish race, got %v", err)
-		}
-		vs.beforeSwapHook = nil
-		// Previous r1 artifact MUST remain intact!
-		if cur, err := vs.CurrentPublished("hc-m6-cli"); err != nil || cur == nil || cur.GenerationID != pub1.GenerationID {
-			t.Fatalf("expected pub1 preserved after concurrent race, got %+v err=%v", cur, err)
+		if cur, err := vs.CurrentPublished("hc-m6-cli"); err != nil || cur == nil || cur.GenerationID != priorGen {
+			t.Fatalf("expected prior generation preserved across source update, got %+v err=%v", cur, err)
 		}
 
 		// Partial coverage negative test: unimported.mjs at r2 drops aggregate LCOV below 90%!

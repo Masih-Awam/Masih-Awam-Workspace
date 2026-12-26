@@ -235,6 +235,14 @@ func (s *VerifyService) evaluateServerOwnedGates(
 		}
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sql_engine_exec", Name: "Engine SQL Migration Verification", Status: "blocked", Required: true, Detail: "raw SQL migration execution is BLOCKED by AGENTS.md §6"})
 	}
+
+	rec.Checks = append(rec.Checks, VerificationCheck{
+		ID:       "trusted_evidence_boundary",
+		Name:     "Independent Trusted Verification Provenance",
+		Status:   "blocked",
+		Required: true,
+		Detail:   "High-Code verified promotion is disabled in restricted development release: independent non-workload-writable instrumentation provenance is not provisioned",
+	})
 }
 
 func evaluateTypeScriptGate(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool) {

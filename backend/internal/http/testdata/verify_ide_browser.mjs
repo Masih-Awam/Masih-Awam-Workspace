@@ -394,7 +394,7 @@ try {
     throw new Error(`Expected direct preview URL to have opaque origin 'null', got ${directOrigin}`);
   }
 
-  // Create a supported CLI project (>90% aggregate coverage), run Verify -> Publish -> Export ZIP in Chromium
+  // Create a supported CLI project (>90% diagnostic coverage), verify fail-closed blocked promotion -> direct publish 422 -> Export ZIP 200 in Chromium
   const cliProjectId = "browser-m6-cli";
   await cdp("Page.navigate", { url: `${baseUrl}/projects` });
   await waitFor(`document.body?.innerText?.includes("New Project")`);
@@ -417,19 +417,27 @@ try {
     if (!btn) throw new Error("Run Trusted Verify button missing");
     btn.click();
   })()`);
-  try {
-    await waitFor(`document.body?.innerText?.includes("passed") && document.body?.innerText?.includes("Publish Verified")`, 45000);
-  } catch (e) {
-    const btnDisabled = await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Run Trusted Verify"))?.disabled`).catch(() => null);
-    throw new Error(`${e.message}\nRunTrustedVerifyDisabled=${btnDisabled}`);
+  await waitFor(`document.body?.innerText?.includes("blocked") && document.body?.innerText?.includes("TRUSTED_VERIFIED")`, 45000);
+  const hasPublishWhenBlocked = await evalJS(`Array.from(document.querySelectorAll("button")).some(b => b.textContent.includes("Publish Verified"))`);
+  if (hasPublishWhenBlocked) {
+    throw new Error("Expected Publish Verified button to be hidden/denied under fail-closed restricted release");
   }
-  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Publish Verified")).click()`);
-  await waitFor(`document.body?.innerText?.includes("Published r1 (TRUSTED_VERIFIED)")`, 15000);
+  const directPubDeny = await evalJS(`fetch("/api/v1/projects/${cliProjectId}/ide/verify/receipts").then(r => r.json()).then(d => {
+    const rid = d.receipts?.[0]?.id || "";
+    return fetch("/api/v1/projects/${cliProjectId}/ide/publish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ receiptId: rid })
+    }).then(pr => pr.status);
+  })`);
+  if (directPubDeny !== 422) {
+    throw new Error(`Expected direct POST /ide/publish to return 422 under fail-closed release, got ${directPubDeny}`);
+  }
   const expStatus = await evalJS(`fetch("/api/v1/projects/${cliProjectId}/ide/export.zip").then(r => ({ ok: r.ok, status: r.status, sha: r.headers.get("X-Export-SHA256") }))`);
   if (!expStatus.ok || expStatus.status !== 200 || !expStatus.sha) {
     throw new Error(`Expected export.zip 200 with X-Export-SHA256, got ${JSON.stringify(expStatus)}`);
   }
-  console.log("STEP 8 PASS: M5 isolated Preview iframe, opaque direct origin, mobile viewport, fullscreen toggle, OpenAPI contract verify, and M6 Verify/Publish/Export verified in Chromium (Agentation UI removed per frozen UX scope)");
+  console.log("STEP 8 PASS: M5 isolated Preview iframe, opaque direct origin, mobile viewport, fullscreen toggle, OpenAPI contract verify, fail-closed M6 Publish denial (422), and Export ZIP (200) verified in Chromium (Agentation UI removed per frozen UX scope)");
 
   if (consoleErrors.length > 0 || pageErrors.length > 0) {
     throw new Error(`Browser errors detected: console=${JSON.stringify(consoleErrors)} page=${JSON.stringify(pageErrors)}`);

@@ -158,19 +158,33 @@ func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 			t.Fatalf("expected MCP source_verify to fail without scoped grant, got %s", mcpBody)
 		}
 
-		// Owner verifies & publishes cli starter (>90% coverage)
+		// Owner verifies cli starter: diagnostic LCOV (>90%) runs, but High-Code promotion is fail-closed BLOCKED
 		vRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6-cli/ide/verify", `{"expectedRevision":1}`, sameOrigin)
 		if vRes.StatusCode != http.StatusOK {
 			t.Fatalf("verify failed: %d body=%s", vRes.StatusCode, readBody(vRes))
 		}
 		var receipt execbroker.SourceVerificationReceipt
 		_ = json.Unmarshal([]byte(readBody(vRes)), &receipt)
-		if receipt.Status != "passed" || !receipt.PublishReady || receipt.Provenance != execbroker.ProvenanceTrustedVerified {
-			t.Fatalf("expected passed TRUSTED_VERIFIED receipt, got %+v", receipt)
+		if receipt.Status != "blocked" || receipt.PublishReady || receipt.PolicyVersion != execbroker.VerifyPolicyVersion || receipt.Provenance != execbroker.ProvenanceTrustedVerified {
+			t.Fatalf("expected blocked receipt under %s, got %+v", execbroker.VerifyPolicyVersion, receipt)
 		}
 		pubBody, _ := json.Marshal(map[string]string{"receiptId": receipt.ID})
-		if pRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6-cli/ide/publish", string(pubBody), sameOrigin); pRes.StatusCode != http.StatusOK {
-			t.Fatalf("publish failed: %d body=%s", pRes.StatusCode, readBody(pRes))
+		if pRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6-cli/ide/publish", string(pubBody), sameOrigin); pRes.StatusCode != http.StatusUnprocessableEntity {
+			t.Fatalf("expected 422 when High-Code promotion is fail-closed blocked, got %d body=%s", pRes.StatusCode, readBody(pRes))
+		}
+		// Seed a prior published generation and outdated-policy ("m6-strict-v1") receipt; direct API MUST reject (422) and preserve current.json
+		pubDir := filepath.Join(dir, "hc-m6-cli", "published")
+		priorGen := "20260101T000000.000000000Z-prior"
+		_ = os.MkdirAll(filepath.Join(pubDir, "generations", priorGen), 0o750)
+		_ = os.WriteFile(filepath.Join(pubDir, "current.json"), []byte(`{"generationId":"`+priorGen+`","projectId":"hc-m6-cli","revision":1}`), 0o600)
+		oldVerifyDir := filepath.Join(dir, ".execbroker", "verify", "hc-m6-cli")
+		_ = os.MkdirAll(oldVerifyDir, 0o750)
+		_ = os.WriteFile(filepath.Join(oldVerifyDir, "ver-old-policy.json"), []byte(`{"schemaVersion":2,"policyVersion":"m6-strict-v1","id":"ver-old-policy","projectId":"hc-m6-cli","revision":1,"status":"passed","publishReady":true,"provenance":"TRUSTED_VERIFIED"}`), 0o600)
+		if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6-cli/ide/publish", `{"receiptId":"ver-old-policy"}`, sameOrigin); r.StatusCode != http.StatusUnprocessableEntity {
+			t.Fatalf("expected 422 on outdated-policy receipt, got %d body=%s", r.StatusCode, readBody(r))
+		}
+		if curRaw, rErr := os.ReadFile(filepath.Join(pubDir, "current.json")); rErr != nil || !strings.Contains(string(curRaw), priorGen) {
+			t.Fatalf("expected prior published generation %s preserved, got %q err=%v", priorGen, string(curRaw), rErr)
 		}
 		if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6-cli/ide/publish", `{"receiptId":"agent-reported-fake"}`, sameOrigin); r.StatusCode != http.StatusUnprocessableEntity && r.StatusCode != http.StatusNotFound {
 			t.Fatalf("expected 422/404 on unknown/untrusted receipt, got %d", r.StatusCode)
