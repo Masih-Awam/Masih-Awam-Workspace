@@ -11,6 +11,7 @@ export interface GitHubConnectionStatus {
   status: "unconfigured" | "unavailable" | "disconnected" | "connected" | "expired" | "revoked";
   appSlug?: string;
   installUrl?: string;
+  setupUrl?: string;
   user?: GitHubUserProfile;
 }
 

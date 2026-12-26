@@ -42,9 +42,10 @@ type atomicProjectStore interface {
 type ConnectionStatusDTO struct {
 	Configured bool         `json:"configured"`
 	Connected  bool         `json:"connected"`
-	Status     string       `json:"status"` // "unconfigured" | "disconnected" | "connected" | "expired" | "revoked"
+	Status     string       `json:"status"` // "unconfigured" | "unavailable" | "disconnected" | "connected" | "expired" | "revoked"
 	AppSlug    string       `json:"appSlug,omitempty"`
 	InstallURL string       `json:"installUrl,omitempty"`
+	SetupURL   string       `json:"setupUrl,omitempty"`
 	User       *UserProfile `json:"user,omitempty"`
 }
 
@@ -301,7 +302,12 @@ func (s *Service) ConnectionStatus(ctx context.Context, userID string) (Connecti
 		}
 		meta, err := s.broker.Metadata(ctx)
 		if err != nil || !meta.Enabled {
-			return ConnectionStatusDTO{Configured: false, Connected: false, Status: "unavailable"}, nil
+			return ConnectionStatusDTO{
+				Configured: false,
+				Connected:  false,
+				Status:     "unavailable",
+				SetupURL:   meta.SetupURL,
+			}, nil
 		}
 		if meta.AppSlug != "" {
 			appSlug = meta.AppSlug

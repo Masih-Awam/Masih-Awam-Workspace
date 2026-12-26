@@ -43,17 +43,33 @@ export function WorkspaceGitHubTab() {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <GitBranch className="size-4 text-muted-foreground" aria-hidden="true" />
-              <h3 className="text-sm font-semibold text-foreground">GitHub Connector Unavailable</h3>
+              <h3 className="text-sm font-semibold text-foreground">
+                {connection?.setupUrl ? "Connect GitHub via Nexus" : "GitHub Connector Unavailable"}
+              </h3>
             </div>
-            <Badge variant="secondary" className="text-[11px]">Unavailable</Badge>
+            <Badge variant="secondary" className="text-[11px]">
+              {connection?.setupUrl ? "Setup Required" : "Unavailable"}
+            </Badge>
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            The Masih Awam GitHub connector service is currently unavailable. Local editing, preview, and workspace tools continue to work normally.
+            {connection?.setupUrl
+              ? "Authorize the GitHub connector once on Masih Awam Nexus to enable GitHub sync across Workspace."
+              : "The Masih Awam GitHub connector service is currently unavailable. Local editing, preview, and workspace tools continue to work normally."}
           </p>
-          <Button type="button" size="xs" variant="outline" disabled={loading} onClick={() => void loadConnection()}>
-            <RefreshCw className="size-3.5" />
-            Retry
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {connection?.setupUrl && (
+              <Button type="button" size="sm" asChild>
+                <a href={connection.setupUrl}>
+                  <ExternalLink className="size-3.5" />
+                  Open Nexus Connector
+                </a>
+              </Button>
+            )}
+            <Button type="button" size="xs" variant="outline" disabled={loading} onClick={() => void loadConnection()}>
+              <RefreshCw className="size-3.5" />
+              Retry
+            </Button>
+          </div>
         </div>
       ) : connection.connected && connection.user ? (
         <div className="space-y-3 rounded-lg border border-border bg-card p-4">

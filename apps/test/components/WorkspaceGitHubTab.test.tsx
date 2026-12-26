@@ -11,6 +11,30 @@ describe("WorkspaceGitHubTab", () => {
     useGitHubStore.setState({ connection: null, connectionLoading: false, connectionError: null });
   });
 
+  it("shows Nexus connector setup link when setupUrl is returned", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            configured: false,
+            connected: false,
+            status: "unavailable",
+            setupUrl: "http://100.99.88.53:8790/api/connectors/github/admin/bootstrap",
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    render(<WorkspaceGitHubTab />);
+    await waitFor(() => {
+      expect(screen.getByText("Connect GitHub via Nexus")).toBeTruthy();
+      expect(screen.getByRole("link", { name: /Open Nexus Connector/i })).toBeTruthy();
+      expect(screen.getByRole("button", { name: /Retry/i })).toBeTruthy();
+    });
+  });
+
   it("shows truthful unavailable state when GitHub connector is unavailable", async () => {
     vi.stubGlobal(
       "fetch",

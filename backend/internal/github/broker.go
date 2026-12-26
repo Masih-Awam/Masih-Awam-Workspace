@@ -20,6 +20,7 @@ type BrokerMetadata struct {
 	Enabled    bool   `json:"enabled"`
 	AppSlug    string `json:"appSlug,omitempty"`
 	InstallURL string `json:"installUrl,omitempty"`
+	SetupURL   string `json:"setupUrl,omitempty"`
 }
 
 // BrokerStartRequest initiates a centralized GitHub App OAuth flow on behalf of an authenticated Workspace user.
