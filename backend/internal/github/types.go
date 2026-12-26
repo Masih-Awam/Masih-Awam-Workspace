@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -28,10 +29,27 @@ var (
 	ErrUnsupportedEntry = errors.New("github repository contains unsupported tree entry")
 	ErrDirtyLocal       = errors.New("local workspace has unsaved or uncommitted changes")
 	ErrDiverged         = errors.New("local and remote histories have diverged")
-	ErrInvalidBundle    = errors.New("repository does not contain a valid workspace low-code bundle")
-	ErrPolicyBlocked    = errors.New("file blocked by workspace export policy")
-	ErrInvalidInput     = errors.New("invalid github request")
+	ErrInvalidBundle       = errors.New("repository does not contain a valid workspace low-code bundle")
+	ErrPolicyBlocked       = errors.New("file blocked by workspace export policy")
+	ErrInvalidInput        = errors.New("invalid github request")
+	ErrAccountMismatch     = errors.New("github account does not match project binding")
+	ErrRepoIdentityChanged = errors.New("github repository identity changed")
+	ErrBootstrapPartial    = errors.New("github empty repository bootstrap partially succeeded")
 )
+
+// PartialBootstrapError reports that an initial empty-repo commit succeeded at CommitSHA
+// before a subsequent multi-file GraphQL commit failed.
+type PartialBootstrapError struct {
+	CommitSHA        string
+	BootstrappedPath string
+	Err              error
+}
+
+func (e *PartialBootstrapError) Error() string {
+	return fmt.Sprintf("empty repository bootstrap committed %s at %s, but remaining commit failed: %v", e.BootstrappedPath, e.CommitSHA, e.Err)
+}
+
+func (e *PartialBootstrapError) Unwrap() error { return ErrBootstrapPartial }
 
 // ProviderError wraps a GitHub API failure with HTTP status, actionable code, and sanitized message.
 type ProviderError struct {
@@ -56,11 +74,13 @@ func (e *ProviderError) Unwrap() error { return e.Sentinel }
 
 // AuthTransaction stores single-use PKCE/CSRF parameters for an in-flight OAuth flow.
 type AuthTransaction struct {
-	State     string    `json:"state"`
-	Verifier  string    `json:"verifier"`
-	UserID    string    `json:"userId"`
-	ReturnTo  string    `json:"returnTo"`
-	ExpiresAt time.Time `json:"expiresAt"`
+	TxID        string    `json:"txId"`
+	State       string    `json:"state"`
+	Verifier    string    `json:"verifier"`
+	UserID      string    `json:"userId"`
+	SessionHash string    `json:"sessionHash"`
+	ReturnTo    string    `json:"returnTo"`
+	ExpiresAt   time.Time `json:"expiresAt"`
 }
 
 // OAuthTokens holds tokens returned by GitHub OAuth endpoints. Internal use only; never serialize to API responses.

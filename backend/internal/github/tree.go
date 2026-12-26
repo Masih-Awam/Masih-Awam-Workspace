@@ -160,6 +160,8 @@ func (c *Client) CommitOnBranch(ctx context.Context, accessToken, owner, repo, b
 
 	headOID := strings.TrimSpace(expectedHeadOid)
 	var lastURL string
+	var bootstrapped bool
+	var bootPath string
 	if headOID == "" {
 		if len(sortedAdds) == 0 {
 			return CommitResult{}, ErrEmptyRepo
@@ -171,13 +173,23 @@ func (c *Client) CommitOnBranch(ctx context.Context, accessToken, owner, repo, b
 		}
 		headOID = bootSHA
 		lastURL = bootURL
+		bootstrapped = true
+		bootPath = first.Path
 		sortedAdds = sortedAdds[1:]
 		if len(sortedAdds) == 0 && len(sortedDels) == 0 {
 			return CommitResult{CommitSHA: headOID, HTMLURL: lastURL}, nil
 		}
 	}
 
-	return c.createCommitOnBranchGraphQL(ctx, accessToken, owner, repo, branch, headOID, message, sortedAdds, sortedDels)
+	res, err := c.createCommitOnBranchGraphQL(ctx, accessToken, owner, repo, branch, headOID, message, sortedAdds, sortedDels)
+	if err != nil && bootstrapped {
+		return CommitResult{}, &PartialBootstrapError{
+			CommitSHA:        headOID,
+			BootstrappedPath: bootPath,
+			Err:              err,
+		}
+	}
+	return res, err
 }
 
 func (c *Client) bootstrapEmptyRepoFile(ctx context.Context, accessToken, owner, repo, branch, message string, file CommitFileChange) (string, string, error) {

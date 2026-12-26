@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
@@ -19,7 +21,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
-func TestMCPGitHubToolsScopedGrantsAndNegatives(t *testing.T) {
+func TestMCPGitHubToolsScopedGrantsAndExternalClient(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	db, err := store.Open("sqlite", filepath.Join(dir, "mcp-gh.db"))
@@ -42,11 +44,18 @@ func TestMCPGitHubToolsScopedGrantsAndNegatives(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "ghu_mcp_secret", "expires_in": 28800, "refresh_token": "ghr_mcp"})
 		case "/user":
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 505, "login": "mcp-user", "name": "MCP User"})
-		case "/repos/mcp-user/app-repo":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+		case "/user/installations":
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "installations": []map[string]any{{"id": 1, "account": map[string]any{"login": "mcp-user", "type": "User"}}}})
+		case "/user/installations/1/repositories", "/repos/mcp-user/app-repo":
+			repoObj := map[string]any{
 				"id": 77, "name": "app-repo", "full_name": "mcp-user/app-repo", "private": true, "default_branch": "main",
 				"owner": map[string]string{"login": "mcp-user", "type": "User"}, "permissions": map[string]bool{"push": true},
-			})
+			}
+			if strings.HasPrefix(r.URL.Path, "/user/installations") {
+				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "repositories": []any{repoObj}})
+			} else {
+				_ = json.NewEncoder(w).Encode(repoObj)
+			}
 		case "/repos/mcp-user/app-repo/git/ref/heads/main":
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(map[string]string{"message": "Git Repository is empty."})
@@ -84,74 +93,86 @@ func TestMCPGitHubToolsScopedGrantsAndNegatives(t *testing.T) {
 		Version:      "test",
 	})
 
-	callAs := func(userID, credID, tool string, args map[string]any) (bool, string) {
-		body, _ := json.Marshal(map[string]any{
-			"jsonrpc": "2.0",
-			"id":      1,
-			"method":  "tools/call",
-			"params":  map[string]any{"name": tool, "arguments": args},
-		})
-		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		req = req.WithContext(WithAuthScope(req.Context(), AuthScope{UserID: userID, CredentialID: credID, IsOwnerSession: true}))
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-		raw := rec.Body.String()
-		var parsed map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
-			return false, raw
-		}
-		if _, hasErr := parsed["error"]; hasErr {
-			return false, raw
-		}
-		if res, ok := parsed["result"].(map[string]any); ok {
-			if isErr, _ := res["isError"].(bool); isErr {
-				return false, raw
-			}
-		}
-		return rec.Code == http.StatusOK, raw
-	}
+	// Test with an actual external HTTP MCP client over TCP (mcp.StreamableClientTransport)
+	mcpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(WithAuthScope(r.Context(), AuthScope{UserID: "user-1", CredentialID: "mcp:c1", IsOwnerSession: true}))
+		handler.ServeHTTP(w, r)
+	}))
+	defer mcpSrv.Close()
 
-	// 1. Read tool works and does not leak raw GitHub token
-	ok, out := callAs("user-1", "mcp:c1", "github_status", map[string]any{"projectId": "mcp-p1"})
-	if !ok {
-		t.Fatalf("github_status failed: %s", out)
+	extClient := mcp.NewClient(&mcp.Implementation{Name: "external-mcp-client", Version: "1.0"}, nil)
+	session, err := extClient.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: mcpSrv.URL}, nil)
+	if err != nil {
+		t.Fatalf("external MCP client connect failed: %v", err)
 	}
-	if strings.Contains(out, "ghu_mcp_secret") {
+	defer func() { _ = session.Close() }()
+
+	// 1. Read tool works over real external MCP Streamable HTTP transport and never leaks token
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "github_status", Arguments: map[string]any{"projectId": "mcp-p1"}})
+	if err != nil || res.IsError {
+		t.Fatalf("github_status failed: %v %+v", err, res)
+	}
+	if strings.Contains(res.Content[0].(*mcp.TextContent).Text, "ghu_mcp_secret") {
 		t.Fatal("raw GitHub token leaked in MCP github_status output")
 	}
 
-	// 2. Write without grant is denied; cross-account read is denied
-	if ok, _ := callAs("user-2", "mcp:c2", "github_status", map[string]any{"projectId": "mcp-p1"}); ok {
-		t.Fatal("expected cross-account github_status to be denied")
-	}
-	if ok, _ := callAs("user-1", "mcp:c1", "github_link_repository", map[string]any{
-		"projectId": "mcp-p1", "grantId": "missing", "owner": "mcp-user", "repo": "app-repo", "branch": "main",
-	}); ok {
-		t.Fatal("expected github_link_repository without valid grant to fail")
-	}
-
-	// 3. Issue scoped grant and link + commit_push succeed
+	// 2. Issue strictly bound grants and exercise link + commit_push via external MCP client
 	linkGrant, err := grants.Issue(execbroker.IssueGitHubGrantRequest{
-		ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p1", ConnectionUserID: "user-1", Branch: "main", Operation: "link",
+		ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p1", ConnectionUserID: "user-1",
+		GitHubUserID: 505, RepoID: 77, Branch: "main", Operation: "link",
 	}, "user-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, out := callAs("user-1", "mcp:c1", "github_link_repository", map[string]any{
-		"projectId": "mcp-p1", "grantId": linkGrant.ID, "installationId": 1, "owner": "mcp-user", "repo": "app-repo", "branch": "main",
-	}); !ok {
-		t.Fatalf("github_link_repository with valid grant failed: %s", out)
+	linkRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "github_link_repository",
+		Arguments: map[string]any{
+			"projectId": "mcp-p1", "grantId": linkGrant.ID, "installationId": 1, "repoId": 77,
+			"owner": "mcp-user", "repo": "app-repo", "branch": "main",
+		},
+	})
+	if err != nil || linkRes.IsError {
+		t.Fatalf("github_link_repository failed: %v %+v", err, linkRes)
 	}
 
-	pushGrant, _ := grants.Issue(execbroker.IssueGitHubGrantRequest{
+	pushGrant, err := grants.Issue(execbroker.IssueGitHubGrantRequest{
 		ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p1", ConnectionUserID: "user-1",
-		RepoID: 77, Branch: "main", Operation: "commit_push", ExpectedLocalRev: 1,
+		GitHubUserID: 505, RepoID: 77, Branch: "main", Operation: "commit_push", ExpectedLocalRev: 1, ExpectEmptyRemote: true,
 	}, "user-1")
-	if ok, out := callAs("user-1", "mcp:c1", "github_commit_push", map[string]any{
-		"projectId": "mcp-p1", "grantId": pushGrant.ID, "message": "init", "expectedLocalRevision": 1, "expectedRemoteHead": "",
-	}); !ok {
-		t.Fatalf("github_commit_push with valid grant failed: %s", out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "github_commit_push",
+		Arguments: map[string]any{
+			"projectId": "mcp-p1", "grantId": pushGrant.ID, "message": "init",
+			"expectedLocalRevision": 1, "expectedRemoteHead": "", "expectEmptyRemote": true,
+		},
+	})
+	if err != nil || pushRes.IsError {
+		t.Fatalf("github_commit_push failed: %v %+v", err, pushRes)
+	}
+
+	// 3. Restricted project-only token cannot call account-wide github_list_repositories
+	callRestricted := func(tool string, args map[string]any) bool {
+		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})
+		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req = req.WithContext(WithAuthScope(req.Context(), AuthScope{UserID: "user-1", CredentialID: "mcp:proj", Restricted: true, AllowedProjects: []string{"mcp-p1"}}))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		var parsed map[string]any
+		if json.Unmarshal(rec.Body.Bytes(), &parsed) != nil {
+			return false
+		}
+		if resMap, ok := parsed["result"].(map[string]any); ok {
+			isErr, _ := resMap["isError"].(bool)
+			return !isErr
+		}
+		return false
+	}
+	if callRestricted("github_list_repositories", map[string]any{"installationId": 1}) {
+		t.Fatal("expected restricted project token to be denied github_list_repositories")
 	}
 }

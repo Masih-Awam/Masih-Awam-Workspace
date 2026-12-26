@@ -77,6 +77,7 @@ type LinkProjectRequest struct {
 	Owner            string `json:"owner"`
 	Repo             string `json:"repo"`
 	Branch           string `json:"branch,omitempty"`
+	LinkIntent       string `json:"linkIntent,omitempty"` // "sync" | "export" | "import"
 	IncludeGenerated bool   `json:"includeGenerated,omitempty"`
 }
 
@@ -91,14 +92,16 @@ type CreateRepoResult struct {
 // Service coordinates per-user GitHub OAuth connections, repository discovery/creation/import,
 // and shared Low-Code / High-Code source control synchronization.
 type Service struct {
-	cfg         config.GitHubConfig
-	provider    Provider
-	repo        *store.Repo
-	projects    ProjectStore
-	sourceFiles *sourcefiles.Service
-	projectsDir string
-	sealKey     [32]byte
-	now         func() time.Time
+	cfg           config.GitHubConfig
+	provider      Provider
+	repo          *store.Repo
+	projects      ProjectStore
+	sourceFiles   *sourcefiles.Service
+	projectsDir   string
+	sealKey       [32]byte
+	now           func() time.Time
+	txStore       *OAuthTxStore
+	onAuthRevoked func(userID string)
 
 	refreshLocks sync.Map // userID -> *sync.Mutex
 	projectLocks sync.Map // projectID -> *sync.Mutex
@@ -127,10 +130,17 @@ func NewService(
 		projectsDir: strings.TrimSpace(projectsDir),
 		sealKey:     sealKey,
 		now:         func() time.Time { return time.Now().UTC() },
+		txStore:     NewOAuthTxStore(),
 	}
 }
 
 func (s *Service) Config() config.GitHubConfig { return s.cfg }
+
+// OAuthTxStore returns the server-side single-use OAuth transaction store.
+func (s *Service) OAuthTxStore() *OAuthTxStore { return s.txStore }
+
+// SetOnAuthRevoked registers a callback invoked when a user disconnects or switches GitHub accounts.
+func (s *Service) SetOnAuthRevoked(fn func(userID string)) { s.onAuthRevoked = fn }
 
 func (s *Service) lockUserRefresh(userID string) func() {
 	val, _ := s.refreshLocks.LoadOrStore(userID, &sync.Mutex{})
@@ -229,6 +239,11 @@ func (s *Service) CompleteOAuth(ctx context.Context, userID, code, verifier stri
 	if !s.cfg.Configured() {
 		return ConnectionStatusDTO{}, ErrUnconfigured
 	}
+	unlock := s.lockUserRefresh(userID)
+	defer unlock()
+
+	prevConn, prevErr := s.repo.GetGitHubConnection(ctx, userID)
+
 	tokens, err := s.provider.ExchangeCode(ctx, code, verifier, s.cfg.CallbackURL)
 	if err != nil {
 		return ConnectionStatusDTO{}, err
@@ -236,6 +251,12 @@ func (s *Service) CompleteOAuth(ctx context.Context, userID, code, verifier stri
 	profile, err := s.provider.GetAuthenticatedUser(ctx, tokens.AccessToken)
 	if err != nil {
 		return ConnectionStatusDTO{}, err
+	}
+	if prevErr == nil && prevConn.GitHubUserID != 0 && prevConn.GitHubUserID != profile.ID {
+		s.cancelUserOperations(userID)
+		if s.onAuthRevoked != nil {
+			s.onAuthRevoked(userID)
+		}
 	}
 	encAccess, err := s.seal(tokens.AccessToken)
 	if err != nil {
@@ -320,9 +341,14 @@ func (s *Service) statusFromConnection(conn *domain.GitHubConnection) Connection
 	}
 }
 
-// Disconnect cancels pending operations, best-effort revokes the GitHub token, and removes local credentials.
+// Disconnect cancels pending operations, revokes grants, best-effort revokes the GitHub token, and removes local credentials.
 func (s *Service) Disconnect(ctx context.Context, userID string) error {
+	unlock := s.lockUserRefresh(userID)
+	defer unlock()
 	s.cancelUserOperations(userID)
+	if s.onAuthRevoked != nil {
+		s.onAuthRevoked(userID)
+	}
 	conn, err := s.repo.GetGitHubConnection(ctx, userID)
 	if err == nil && conn.EncryptedAccessToken != "" {
 		if token, decErr := s.open(conn.EncryptedAccessToken); decErr == nil && token != "" {
@@ -430,86 +456,6 @@ func (s *Service) getValidToken(ctx context.Context, userID string) (string, *do
 	return rotated.AccessToken, conn, nil
 }
 
-// ListInstallations lists GitHub App installations accessible to userID.
-func (s *Service) ListInstallations(ctx context.Context, userID string, page, perPage int) ([]Installation, int, error) {
-	ctx, cancel := s.trackUserContext(ctx, userID)
-	defer cancel()
-	tok, _, err := s.getValidToken(ctx, userID)
-	if err != nil {
-		return nil, 0, err
-	}
-	return s.provider.ListInstallations(ctx, tok, page, perPage)
-}
-
-// ListRepositories lists accessible repositories for installationID, optionally filtered by query.
-func (s *Service) ListRepositories(ctx context.Context, userID string, installationID int64, query string, page, perPage int) ([]Repository, int, error) {
-	ctx, cancel := s.trackUserContext(ctx, userID)
-	defer cancel()
-	tok, _, err := s.getValidToken(ctx, userID)
-	if err != nil {
-		return nil, 0, err
-	}
-	repos, total, err := s.provider.ListInstallationRepos(ctx, tok, installationID, page, perPage)
-	if err != nil {
-		return nil, 0, err
-	}
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return repos, total, nil
-	}
-	filtered := make([]Repository, 0, len(repos))
-	for _, r := range repos {
-		if strings.Contains(strings.ToLower(r.FullName), q) || strings.Contains(strings.ToLower(r.Description), q) {
-			filtered = append(filtered, r)
-		}
-	}
-	return filtered, len(filtered), nil
-}
-
-// CreateRepository creates a personal or organization repository (private by default) and optionally links projectID.
-// If creation succeeds but linking fails, it returns the created repository so the caller can recover without duplicate creation.
-func (s *Service) CreateRepository(ctx context.Context, userID, projectID string, req CreateRepoRequest) (CreateRepoResult, error) {
-	ctx, cancel := s.trackUserContext(ctx, userID)
-	defer cancel()
-	tok, conn, err := s.getValidToken(ctx, userID)
-	if err != nil {
-		return CreateRepoResult{}, err
-	}
-	if strings.TrimSpace(req.Name) == "" {
-		return CreateRepoResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_invalid_repo_name", Message: "Repository name is required."}
-	}
-
-	var repo Repository
-	ownerType := strings.ToLower(strings.TrimSpace(req.OwnerType))
-	if ownerType == "org" || (req.Owner != "" && !strings.EqualFold(req.Owner, conn.GitHubLogin)) {
-		if strings.TrimSpace(req.Owner) == "" {
-			return CreateRepoResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_invalid_org", Message: "Organization login is required."}
-		}
-		repo, err = s.provider.CreateOrgRepo(ctx, tok, req.Owner, req)
-	} else {
-		repo, err = s.provider.CreateUserRepo(ctx, tok, req)
-	}
-	if err != nil {
-		return CreateRepoResult{}, err
-	}
-
-	res := CreateRepoResult{Repository: repo}
-	if projectID != "" {
-		branch := strings.TrimSpace(req.Branch)
-		if branch == "" {
-			branch = repo.DefaultBranch
-		}
-		binding, linkErr := s.linkResolvedRepo(ctx, userID, projectID, repo, branch, false)
-		if linkErr != nil {
-			res.Warning = fmt.Sprintf("Repository %s was created on GitHub, but linking failed: %s", repo.FullName, linkErr.Error())
-		} else {
-			res.Linked = true
-			res.Binding = &binding
-		}
-	}
-	return res, nil
-}
-
 // ImportRepository imports a compatible GitHub repository into a new Workspace project at the exact resolved commit SHA.
 func (s *Service) ImportRepository(ctx context.Context, userID string, req ImportRepoRequest) (ImportRepoResult, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
@@ -538,6 +484,18 @@ func (s *Service) ImportRepository(ctx context.Context, userID string, req Impor
 	snap, err := s.provider.FetchSnapshot(ctx, tok, repo.Owner, repo.Name, headSHA)
 	if err != nil {
 		return ImportRepoResult{}, err
+	}
+	if len(snap.Unsupported) > 0 {
+		return ImportRepoResult{}, &ProviderError{
+			Sentinel:   ErrUnsupportedEntry,
+			StatusCode: http.StatusUnprocessableEntity,
+			Code:       "github_incomplete_snapshot",
+			Message:    fmt.Sprintf("Repository snapshot contains %d unsupported entries (such as oversized files or Git LFS pointers) and cannot be imported losslessly.", len(snap.Unsupported)),
+		}
+	}
+	resolvedInstID, instErr := resolveInstallationID(ctx, s.provider, tok, repo.ID, req.InstallationID)
+	if instErr != nil {
+		return ImportRepoResult{}, instErr
 	}
 
 	fileMap := make(map[string][]byte, len(snap.Files))
@@ -641,11 +599,14 @@ func (s *Service) ImportRepository(ctx context.Context, userID string, req Impor
 	}
 
 	digest := ComputeTreeDigest(fileMap)
+	if mode == domain.AuthoringModeLowCode {
+		digest = ComputeLowCodeCanonicalDigest(fileMap)
+	}
 	binding := domain.GitHubProjectBinding{
 		ProjectID:           projectID,
 		UserID:              userID,
 		GitHubUserID:        conn.GitHubUserID,
-		InstallationID:      req.InstallationID,
+		InstallationID:      resolvedInstID,
 		RepoID:              repo.ID,
 		Owner:               repo.Owner,
 		RepoName:            repo.Name,
@@ -657,6 +618,8 @@ func (s *Service) ImportRepository(ctx context.Context, userID string, req Impor
 		LastSyncedLocalRev:  localRev,
 		LastSyncedDigest:    digest,
 		LastSyncedAt:        &now,
+		ManagedPaths:        sortedMapKeys(fileMap),
+		LinkIntent:          "import",
 		Status:              "in_sync",
 		CreatedAt:           now,
 		UpdatedAt:           now,
@@ -688,16 +651,27 @@ func (s *Service) LinkProject(ctx context.Context, userID, projectID string, req
 	if err != nil {
 		return domain.GitHubProjectBinding{}, err
 	}
-	repo.Installation = req.InstallationID
+	resolvedInstID, instErr := resolveInstallationID(ctx, s.provider, tok, repo.ID, req.InstallationID)
+	if instErr != nil {
+		return domain.GitHubProjectBinding{}, instErr
+	}
+	repo.Installation = resolvedInstID
 	branch := strings.TrimSpace(req.Branch)
 	if branch == "" {
 		branch = repo.DefaultBranch
 	}
-	return s.linkResolvedRepo(ctx, userID, projectID, repo, branch, req.IncludeGenerated)
+	return s.linkResolvedRepo(ctx, userID, projectID, repo, branch, req.LinkIntent, req.IncludeGenerated)
 }
 
-func (s *Service) linkResolvedRepo(ctx context.Context, userID, projectID string, repo Repository, branch string, includeGenerated bool) (domain.GitHubProjectBinding, error) {
+func (s *Service) linkResolvedRepo(ctx context.Context, userID, projectID string, repo Repository, branch, linkIntent string, includeGenerated bool) (domain.GitHubProjectBinding, error) {
 	if !ValidBranchName(branch) {
+		return domain.GitHubProjectBinding{}, ErrInvalidInput
+	}
+	intent := strings.TrimSpace(linkIntent)
+	if intent == "" {
+		intent = "sync"
+	}
+	if intent != "sync" && intent != "export" && intent != "import" {
 		return domain.GitHubProjectBinding{}, ErrInvalidInput
 	}
 	p, err := s.projects.ProjectByID(ctx, projectID)
@@ -724,6 +698,7 @@ func (s *Service) linkResolvedRepo(ctx context.Context, userID, projectID string
 		Private:          repo.Private,
 		DefaultBranch:    repo.DefaultBranch,
 		Branch:           branch,
+		LinkIntent:       intent,
 		IncludeGenerated: includeGenerated,
 		Status:           "linked",
 		CreatedAt:        now,

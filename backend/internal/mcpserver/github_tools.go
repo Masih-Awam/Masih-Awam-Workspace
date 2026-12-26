@@ -20,6 +20,7 @@ type githubLinkInput struct {
 	ProjectID      string `json:"projectId" jsonschema:"Workspace project ID"`
 	GrantID        string `json:"grantId" jsonschema:"Scoped github.write grant ID"`
 	InstallationID int64  `json:"installationId" jsonschema:"GitHub App installation ID"`
+	RepoID         int64  `json:"repoId" jsonschema:"Stable numeric GitHub repository ID"`
 	Owner          string `json:"owner" jsonschema:"Repository owner"`
 	Repo           string `json:"repo" jsonschema:"Repository name"`
 	Branch         string `json:"branch,omitempty" jsonschema:"Target branch"`
@@ -33,18 +34,22 @@ type githubCreateBranchInput struct {
 }
 
 type githubCommitPushInput struct {
-	ProjectID          string `json:"projectId" jsonschema:"Workspace project ID"`
-	GrantID            string `json:"grantId" jsonschema:"Scoped github.write grant ID"`
-	Message            string `json:"message" jsonschema:"Commit message"`
-	ExpectedLocalRev   int64  `json:"expectedLocalRevision" jsonschema:"Expected local project revision"`
-	ExpectedRemoteHead string `json:"expectedRemoteHead" jsonschema:"Expected remote branch head SHA"`
+	ProjectID           string `json:"projectId" jsonschema:"Workspace project ID"`
+	GrantID             string `json:"grantId" jsonschema:"Scoped github.write grant ID"`
+	Message             string `json:"message" jsonschema:"Commit message"`
+	ExpectedLocalRev    int64  `json:"expectedLocalRevision" jsonschema:"Expected local project revision"`
+	ExpectedRemoteHead  string `json:"expectedRemoteHead" jsonschema:"Expected remote branch head SHA"`
+	ExpectEmptyRemote   bool   `json:"expectEmptyRemote,omitempty" jsonschema:"True only when bootstrapping an empty remote branch"`
+	ConfirmDeletions    bool   `json:"confirmDeletions,omitempty" jsonschema:"Explicit confirmation for tracked file deletions"`
+	ConfirmSensitive    bool   `json:"confirmSensitive,omitempty" jsonschema:"Explicit confirmation for sensitive-content warnings"`
+	AllowNonEmptyRemote bool   `json:"allowNonEmptyRemote,omitempty" jsonschema:"Explicit confirmation for initial push to non-empty remote"`
 }
 
 type githubPullInput struct {
 	ProjectID          string `json:"projectId" jsonschema:"Workspace project ID"`
 	GrantID            string `json:"grantId" jsonschema:"Scoped github.write grant ID"`
 	ExpectedLocalRev   int64  `json:"expectedLocalRevision" jsonschema:"Expected local project revision"`
-	ExpectedRemoteHead string `json:"expectedRemoteHead,omitempty" jsonschema:"Expected remote branch head SHA"`
+	ExpectedRemoteHead string `json:"expectedRemoteHead" jsonschema:"Expected remote branch head SHA"`
 	Resolution         string `json:"resolution,omitempty" jsonschema:"Optional conflict resolution"`
 }
 
@@ -63,6 +68,13 @@ func requireGitHubActor(ctx context.Context) (AuthScope, error) {
 		return AuthScope{}, errors.New("unauthenticated: MCP caller identity is required for GitHub operations")
 	}
 	return scope, nil
+}
+
+func resolvedGitHubUserID(st githubsvc.ProjectStatusDTO) (int64, error) {
+	if !st.Connection.Connected || st.Connection.User == nil || st.Connection.User.ID <= 0 {
+		return 0, githubsvc.ErrNotConnected
+	}
+	return st.Connection.User.ID, nil
 }
 
 func registerGitHubTools(s *mcp.Server, deps Dependencies) {
@@ -91,12 +103,15 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "github_list_repositories",
 		Title:       "List Authorized GitHub Repositories",
-		Description: "List GitHub repositories accessible to the connected Workspace user under an installation.",
+		Description: "List GitHub repositories accessible to the connected Workspace owner session under an installation.",
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in githubListReposInput) (*mcp.CallToolResult, map[string]any, error) {
 		scope, err := requireGitHubActor(ctx)
 		if err != nil {
 			return nil, nil, err
+		}
+		if !scope.IsOwnerSession || scope.Restricted {
+			return nil, nil, ErrProjectAccessDenied
 		}
 		repos, total, err := deps.GitHub.ListRepositories(ctx, scope.UserID, in.InstallationID, in.Query, 1, 50)
 		if err != nil {
@@ -140,6 +155,14 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if deps.GitHubGrants == nil {
 			return nil, domain.GitHubProjectBinding{}, execbroker.ErrGrantDenied
 		}
+		st, err := deps.GitHub.ProjectStatus(ctx, scope.UserID, in.ProjectID)
+		if err != nil {
+			return nil, domain.GitHubProjectBinding{}, err
+		}
+		ghUID, err := resolvedGitHubUserID(st)
+		if err != nil {
+			return nil, domain.GitHubProjectBinding{}, err
+		}
 		branch := in.Branch
 		if branch == "" {
 			branch = "main"
@@ -150,6 +173,8 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 			CredentialID:     scope.CredentialID,
 			ProjectID:        in.ProjectID,
 			ConnectionUserID: scope.UserID,
+			GitHubUserID:     ghUID,
+			RepoID:           in.RepoID,
 			Branch:           branch,
 			Operation:        "link",
 		}); err != nil {
@@ -183,9 +208,12 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.Branch{}, err
 		}
-		var repoID int64
-		if st.Binding != nil {
-			repoID = st.Binding.RepoID
+		ghUID, err := resolvedGitHubUserID(st)
+		if err != nil {
+			return nil, githubsvc.Branch{}, err
+		}
+		if st.Binding == nil {
+			return nil, githubsvc.Branch{}, githubsvc.ErrNotFound
 		}
 		if _, err := deps.GitHubGrants.AuthorizeAndConsume(execbroker.AuthorizeGitHubGrantRequest{
 			GrantID:          in.GrantID,
@@ -193,7 +221,8 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 			CredentialID:     scope.CredentialID,
 			ProjectID:        in.ProjectID,
 			ConnectionUserID: scope.UserID,
-			RepoID:           repoID,
+			GitHubUserID:     ghUID,
+			RepoID:           st.Binding.RepoID,
 			Branch:           in.Branch,
 			Operation:        "create_branch",
 		}); err != nil {
@@ -222,6 +251,10 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.CommitPushResult{}, err
 		}
+		ghUID, err := resolvedGitHubUserID(st)
+		if err != nil {
+			return nil, githubsvc.CommitPushResult{}, err
+		}
 		if st.Binding == nil {
 			return nil, githubsvc.CommitPushResult{}, githubsvc.ErrNotFound
 		}
@@ -231,20 +264,27 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 			CredentialID:       scope.CredentialID,
 			ProjectID:          in.ProjectID,
 			ConnectionUserID:   scope.UserID,
+			GitHubUserID:       ghUID,
 			RepoID:             st.Binding.RepoID,
 			Branch:             st.Binding.Branch,
 			Operation:          "commit_push",
 			ExpectedLocalRev:   in.ExpectedLocalRev,
 			ExpectedRemoteHead: in.ExpectedRemoteHead,
+			ExpectEmptyRemote:  in.ExpectEmptyRemote,
 		}); err != nil {
 			return nil, githubsvc.CommitPushResult{}, err
 		}
 		res, err := deps.GitHub.CommitAndPush(ctx, scope.UserID, in.ProjectID, githubsvc.CommitPushRequest{
-			Message:            in.Message,
-			ExpectedLocalRev:   in.ExpectedLocalRev,
-			ExpectedRemoteHead: in.ExpectedRemoteHead,
-			ActorID:            scope.UserID,
-			CredentialID:       scope.CredentialID,
+			Message:             in.Message,
+			ExpectedLocalRev:    in.ExpectedLocalRev,
+			ExpectedRemoteHead:  in.ExpectedRemoteHead,
+			ExpectEmptyRemote:   in.ExpectEmptyRemote,
+			ExpectedRepoID:      st.Binding.RepoID,
+			ConfirmDeletions:    in.ConfirmDeletions,
+			ConfirmSensitive:    in.ConfirmSensitive,
+			AllowNonEmptyRemote: in.AllowNonEmptyRemote,
+			ActorID:             scope.UserID,
+			CredentialID:        scope.CredentialID,
 		})
 		return nil, res, err
 	})
@@ -268,6 +308,10 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.PullResult{}, err
 		}
+		ghUID, err := resolvedGitHubUserID(st)
+		if err != nil {
+			return nil, githubsvc.PullResult{}, err
+		}
 		if st.Binding == nil {
 			return nil, githubsvc.PullResult{}, githubsvc.ErrNotFound
 		}
@@ -277,6 +321,7 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 			CredentialID:       scope.CredentialID,
 			ProjectID:          in.ProjectID,
 			ConnectionUserID:   scope.UserID,
+			GitHubUserID:       ghUID,
 			RepoID:             st.Binding.RepoID,
 			Branch:             st.Binding.Branch,
 			Operation:          "pull",
@@ -288,6 +333,7 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		res, err := deps.GitHub.Pull(ctx, scope.UserID, in.ProjectID, githubsvc.PullRequestParams{
 			ExpectedLocalRev:   in.ExpectedLocalRev,
 			ExpectedRemoteHead: in.ExpectedRemoteHead,
+			ExpectedRepoID:     st.Binding.RepoID,
 			Resolution:         in.Resolution,
 			ActorID:            scope.UserID,
 			CredentialID:       scope.CredentialID,
@@ -314,6 +360,10 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.PullRequest{}, err
 		}
+		ghUID, err := resolvedGitHubUserID(st)
+		if err != nil {
+			return nil, githubsvc.PullRequest{}, err
+		}
 		if st.Binding == nil {
 			return nil, githubsvc.PullRequest{}, githubsvc.ErrNotFound
 		}
@@ -327,6 +377,7 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 			CredentialID:     scope.CredentialID,
 			ProjectID:        in.ProjectID,
 			ConnectionUserID: scope.UserID,
+			GitHubUserID:     ghUID,
 			RepoID:           st.Binding.RepoID,
 			Branch:           head,
 			Operation:        "create_pr",

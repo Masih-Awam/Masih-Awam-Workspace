@@ -35,6 +35,16 @@ func (s *server) githubStatus(c *fiber.Ctx) error {
 	return c.JSON(st)
 }
 
+func (s *server) activeSessionHash(c *fiber.Ctx) string {
+	if raw := c.Cookies(sessionCookie); raw != "" {
+		return githubsvc.HashSessionToken(raw)
+	}
+	if raw := c.Cookies(ssoSessionCookie); raw != "" {
+		return githubsvc.HashSessionToken(raw)
+	}
+	return ""
+}
+
 func (s *server) githubOAuthStart(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	user, ok, err := s.requireUser(c)
@@ -44,12 +54,21 @@ func (s *server) githubOAuthStart(c *fiber.Ctx) error {
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured on this server.")
 	}
+	sessHash := s.activeSessionHash(c)
+	if sessHash == "" {
+		return writeProblem(c, fiber.StatusUnauthorized, "unauthenticated", "Active browser session required for GitHub OAuth.")
+	}
 	returnTo := oidcclient.SafeReturnTo(c.Query("return_to"))
 	tx, authURL, err := s.github.StartOAuth(user.ID, returnTo)
 	if err != nil {
 		return githubProblem(c, err)
 	}
-	rawTx, err := json.Marshal(tx)
+	tx.SessionHash = sessHash
+	tx = s.github.OAuthTxStore().Store(tx)
+
+	rawTx, err := json.Marshal(struct {
+		TxID string `json:"txId"`
+	}{TxID: tx.TxID})
 	if err != nil {
 		return err
 	}
@@ -77,9 +96,14 @@ func (s *server) githubOAuthCallback(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Redirect("/projects?github_error=unauthenticated", fiber.StatusSeeOther)
 	}
-	tx, ok := s.readGitHubTransaction(c)
+	if s.github == nil {
+		return c.Redirect("/projects?github_error=unconfigured", fiber.StatusSeeOther)
+	}
+	txID, ok := s.readGitHubTransactionID(c)
 	state := strings.TrimSpace(c.Query("state"))
-	if !ok || state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(tx.State)) != 1 || time.Now().UTC().After(tx.ExpiresAt) || tx.UserID != user.ID {
+	sessHash := s.activeSessionHash(c)
+	tx, valid := s.github.OAuthTxStore().Consume(txID, state, user.ID, sessHash)
+	if !ok || !valid || subtle.ConstantTimeCompare([]byte(state), []byte(tx.State)) != 1 || time.Now().UTC().After(tx.ExpiresAt) {
 		return c.Redirect("/projects?github_error=invalid_state", fiber.StatusSeeOther)
 	}
 	returnTo := oidcclient.SafeReturnTo(tx.ReturnTo)
@@ -90,32 +114,31 @@ func (s *server) githubOAuthCallback(c *fiber.Ctx) error {
 	if code == "" {
 		return c.Redirect(appendQueryParam(returnTo, "github_error", "missing_code"), fiber.StatusSeeOther)
 	}
-	if s.github == nil {
-		return c.Redirect(appendQueryParam(returnTo, "github_error", "unconfigured"), fiber.StatusSeeOther)
-	}
 	if _, err := s.github.CompleteOAuth(c.UserContext(), user.ID, code, tx.Verifier); err != nil {
 		return c.Redirect(appendQueryParam(returnTo, "github_error", "oauth_failed"), fiber.StatusSeeOther)
 	}
 	return c.Redirect(appendQueryParam(returnTo, "github", "connected"), fiber.StatusSeeOther)
 }
 
-func (s *server) readGitHubTransaction(c *fiber.Ctx) (githubsvc.AuthTransaction, bool) {
+func (s *server) readGitHubTransactionID(c *fiber.Ctx) (string, bool) {
 	if s.oidcRP == nil {
-		return githubsvc.AuthTransaction{}, false
+		return "", false
 	}
 	raw := c.Cookies(githubTxCookieName)
 	if raw == "" {
-		return githubsvc.AuthTransaction{}, false
+		return "", false
 	}
 	plain, err := s.oidcRP.Open(raw)
 	if err != nil {
-		return githubsvc.AuthTransaction{}, false
+		return "", false
 	}
-	var tx githubsvc.AuthTransaction
-	if err := json.Unmarshal(plain, &tx); err != nil {
-		return githubsvc.AuthTransaction{}, false
+	var payload struct {
+		TxID string `json:"txId"`
 	}
-	return tx, true
+	if err := json.Unmarshal(plain, &payload); err != nil || payload.TxID == "" {
+		return "", false
+	}
+	return payload.TxID, true
 }
 
 func appendQueryParam(rawPath, key, val string) string {

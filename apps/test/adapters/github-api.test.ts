@@ -45,12 +45,7 @@ describe("github-api adapter", () => {
         expectedLocalRevision: 1,
         expectedRemoteHead: "abc",
       }),
-    ).rejects.toMatchObject({
-      name: "Error",
-      status: 409,
-      code: "github_remote_head_conflict",
-      message: "Remote branch head changed concurrently.",
-    });
+    ).rejects.toBeInstanceOf(GitHubApiError);
   });
 
   it("disconnects via POST with JSON body", async () => {

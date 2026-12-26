@@ -123,7 +123,7 @@ export async function getProjectGitHubStatusApi(projectId: string): Promise<GitH
 
 export async function linkProjectGitHubApi(
   projectId: string,
-  input: { installationId: number; owner: string; repo: string; branch?: string },
+  input: { installationId: number; owner: string; repo: string; branch?: string; linkIntent?: "sync" | "export" | "import" },
 ): Promise<GitHubProjectBinding> {
   const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/link`, {
     method: "POST",
@@ -182,8 +182,17 @@ export async function switchProjectGitHubBranchApi(
 
 export async function commitPushGitHubApi(
   projectId: string,
-  input: { message: string; expectedLocalRevision: number; expectedRemoteHead: string },
-): Promise<{ commitSha: string; htmlUrl?: string; localRevision: number }> {
+  input: {
+    message: string;
+    expectedLocalRevision: number;
+    expectedRemoteHead: string;
+    expectEmptyRemote?: boolean;
+    confirmDeletions?: boolean;
+    confirmSensitive?: boolean;
+    allowNonEmptyRemote?: boolean;
+    includeGenerated?: boolean;
+  },
+): Promise<{ commitSha: string; htmlUrl?: string; localRevision: number; reconciled?: boolean }> {
   const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/commit-push`, {
     method: "POST",
     credentials: "same-origin",
@@ -222,4 +231,70 @@ export async function createGitHubPullRequestApi(
     body: JSON.stringify(input),
   });
   return parseJsonOrThrow(res);
+}
+
+export interface GitHubGrantRecord {
+  id: string;
+  actorId: string;
+  credentialId: string;
+  projectId: string;
+  repoId: number;
+  branch: string;
+  operation: string;
+  expectedLocalRevision?: number;
+  expectedRemoteHead?: string;
+  expectEmptyRemote?: boolean;
+  issuedAt: string;
+  expiresAt: string;
+  consumedAt?: string;
+  revokedAt?: string;
+}
+
+export interface McpCredentialOption {
+  credentialId: string;
+  label: string;
+  scope: string;
+}
+
+export async function listProjectGitHubGrantsApi(projectId: string): Promise<{
+  grants: GitHubGrantRecord[];
+  credentials: McpCredentialOption[];
+}> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/grants`, {
+    credentials: "same-origin",
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function issueProjectGitHubGrantApi(
+  projectId: string,
+  input: {
+    credentialId: string;
+    operation: "commit_push" | "pull" | "create_branch" | "create_pr";
+    branch?: string;
+    expectedLocalRevision?: number;
+    expectedRemoteHead?: string;
+    expectEmptyRemote?: boolean;
+  },
+): Promise<GitHubGrantRecord> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/grants`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function revokeProjectGitHubGrantApi(projectId: string, grantId: string): Promise<void> {
+  const res = await fetch(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/github/grants/${encodeURIComponent(grantId)}/revoke`,
+    {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    },
+  );
+  await parseJsonOrThrow(res);
 }

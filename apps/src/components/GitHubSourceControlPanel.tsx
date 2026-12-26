@@ -33,6 +33,7 @@ import {
   type GitHubRepository,
 } from "@/domain/github";
 import { useGitHubStore } from "@/store/github-store";
+import { GitHubGrantsSection } from "./GitHubGrantsSection";
 
 interface Props {
   projectId: string;
@@ -51,6 +52,8 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
   const [confirmDeletions, setConfirmDeletions] = useState(false);
+  const [confirmSensitive, setConfirmSensitive] = useState(false);
+  const [allowNonEmptyRemote, setAllowNonEmptyRemote] = useState(false);
 
   const [branches, setBranches] = useState<GitHubBranch[]>([]);
   const [newBranchName, setNewBranchName] = useState("");
@@ -160,8 +163,19 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
 
   const handleCommitPush = async () => {
     if (!status?.binding || !commitMessage.trim()) return;
-    if (requiresDestructiveConfirm(status.diffs) && !confirmDeletions) {
+    const hasDeletions = requiresDestructiveConfirm(status.diffs);
+    const hasSensitive = Boolean(status.warnings && status.warnings.length > 0);
+    const needsInitialNonEmptyConfirm = !status.binding.lastSyncedCommitSha && Boolean(status.remoteHeadSha);
+    if (hasDeletions && !confirmDeletions) {
       setActionError("Confirm file deletions before committing and pushing.");
+      return;
+    }
+    if (hasSensitive && !confirmSensitive) {
+      setActionError("Review and confirm sensitive content warnings before committing and pushing.");
+      return;
+    }
+    if (needsInitialNonEmptyConfirm && !allowNonEmptyRemote) {
+      setActionError("Confirm exporting over a non-empty remote branch before committing and pushing.");
       return;
     }
     setBusy(true);
@@ -172,12 +186,22 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
         message: commitMessage.trim(),
         expectedLocalRevision: status.localRevision,
         expectedRemoteHead: status.remoteHeadSha ?? "",
+        expectEmptyRemote: !status.remoteHeadSha,
+        confirmDeletions,
+        confirmSensitive,
+        allowNonEmptyRemote,
       });
       setCommitMessage("");
       setConfirmDeletions(false);
+      setConfirmSensitive(false);
+      setAllowNonEmptyRemote(false);
       await refresh();
       onSynced?.();
-      setActionNotice(`Committed and pushed (${res.commitSha.slice(0, 7)}).`);
+      setActionNotice(
+        res.reconciled
+          ? `Reconciled sync state with remote (${res.commitSha.slice(0, 7)}).`
+          : `Committed and pushed (${res.commitSha.slice(0, 7)}).`,
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Commit & Push failed.";
       setActionError(msg);
@@ -456,6 +480,18 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
               Confirm pushing file deletions to GitHub
             </label>
           )}
+          {Boolean(status.warnings && status.warnings.length > 0) && (
+            <label className="flex items-center gap-2 text-[11px] text-amber-700 dark:text-amber-300">
+              <Checkbox checked={confirmSensitive} onCheckedChange={(v) => setConfirmSensitive(Boolean(v))} />
+              I reviewed the {status.warnings?.length} sensitive content warning(s) and confirm export
+            </label>
+          )}
+          {!status.binding?.lastSyncedCommitSha && Boolean(status.remoteHeadSha) && (
+            <label className="flex items-center gap-2 text-[11px] text-amber-700 dark:text-amber-300">
+              <Checkbox checked={allowNonEmptyRemote} onCheckedChange={(v) => setAllowNonEmptyRemote(Boolean(v))} />
+              Confirm initial push to non-empty remote branch ({status.remoteHeadSha?.slice(0, 7)})
+            </label>
+          )}
 
           <div className="space-y-2">
             <Input
@@ -479,6 +515,12 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
             </div>
           </div>
 
+          <GitHubGrantsSection
+            projectId={projectId}
+            branch={status.binding?.branch ?? "main"}
+            localRevision={status.localRevision}
+            remoteHeadSha={status.remoteHeadSha}
+          />
           <p className="text-[11px] text-muted-foreground">{status.publishPolicyNote}</p>
         </div>
       )}

@@ -164,6 +164,11 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		mediaMgr = execbroker.NewMediaManager(srcSvc, execRoot, execBroker.CacheCoordinator())
 		verifySvc = execbroker.NewVerifyService(srcSvc, opt.ProjectsDir, execRoot, execBroker.CacheCoordinator())
 		githubGrants = execbroker.NewGitHubGrantStore(execRoot)
+		if opt.GitHub != nil {
+			opt.GitHub.SetOnAuthRevoked(func(userID string) {
+				githubGrants.RevokeByUser(userID, "github_auth_changed")
+			})
+		}
 		grants = execbroker.NewGrantStore(execRoot, func(grantID string) {
 			execBroker.CancelByGrant(grantID)
 			lspManager.CloseByGrant(grantID)

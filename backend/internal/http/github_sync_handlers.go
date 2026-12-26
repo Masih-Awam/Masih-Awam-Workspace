@@ -113,13 +113,14 @@ func (s *server) projectGitHubSwitchBranch(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
 	}
 	var body struct {
-		Branch     string `json:"branch"`
-		DirtyLocal bool   `json:"dirtyLocal,omitempty"`
+		Branch        string `json:"branch"`
+		DirtyLocal    bool   `json:"dirtyLocal,omitempty"`
+		AllowUnsynced bool   `json:"allowUnsynced,omitempty"`
 	}
 	if err := json.Unmarshal(c.Body(), &body); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
 	}
-	binding, err := s.github.SwitchBranch(c.UserContext(), user.ID, p.ID, body.Branch, body.DirtyLocal)
+	binding, err := s.github.SwitchBranch(c.UserContext(), user.ID, p.ID, body.Branch, body.DirtyLocal, body.AllowUnsynced)
 	if err != nil {
 		return githubProblem(c, err)
 	}
@@ -190,14 +191,15 @@ func (s *server) projectGitHubCreatePR(c *fiber.Ctx) error {
 
 func (s *server) listGitHubGrants(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
-	p, _, ok, err := s.loadAuthorizedProject(c)
+	p, user, ok, err := s.loadAuthorizedProject(c)
 	if !ok {
 		return err
 	}
+	creds, _ := s.svc.ListProjectMCPCredentials(c.UserContext(), user.ID, p.ID)
 	if s.githubGrants == nil {
-		return c.JSON(fiber.Map{"grants": []execbroker.GitHubGrant{}})
+		return c.JSON(fiber.Map{"grants": []execbroker.GitHubGrant{}, "credentials": creds})
 	}
-	return c.JSON(fiber.Map{"grants": s.githubGrants.ListByProject(p.ID)})
+	return c.JSON(fiber.Map{"grants": s.githubGrants.ListByProject(p.ID), "credentials": creds})
 }
 
 func (s *server) issueGitHubGrant(c *fiber.Ctx) error {
@@ -206,18 +208,57 @@ func (s *server) issueGitHubGrant(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	if s.githubGrants == nil {
+	if s.githubGrants == nil || s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "grants_unavailable", "GitHub grant store is not configured.")
 	}
 	var req execbroker.IssueGitHubGrantRequest
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
 	}
-	req.ProjectID = p.ID
-	req.ConnectionUserID = user.ID
-	if strings.TrimSpace(req.ActorID) == "" {
-		req.ActorID = user.ID
+	// Validate recipient MCP credential against active credentials authorized for this user & project.
+	creds, credErr := s.svc.ListProjectMCPCredentials(c.UserContext(), user.ID, p.ID)
+	if credErr != nil {
+		return writeProblem(c, fiber.StatusInternalServerError, "credential_lookup_failed", "Failed to verify MCP credentials.")
 	}
+	validCred := false
+	for _, cr := range creds {
+		if cr.CredentialID == req.CredentialID {
+			validCred = true
+			break
+		}
+	}
+	if !validCred {
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_mcp_credential", "A valid active MCP credential for this project is required.")
+	}
+
+	st, stErr := s.github.ProjectStatus(c.UserContext(), user.ID, p.ID)
+	if stErr != nil {
+		return githubProblem(c, stErr)
+	}
+	if !st.Connection.Connected || st.Connection.User == nil {
+		return writeProblem(c, fiber.StatusPreconditionRequired, "github_not_connected", "Connect your GitHub account before issuing a GitHub grant.")
+	}
+	req.ProjectID = p.ID
+	req.ActorID = user.ID
+	req.ConnectionUserID = user.ID
+	req.GitHubUserID = st.Connection.User.ID
+	if st.Binding != nil {
+		req.RepoID = st.Binding.RepoID
+		if strings.TrimSpace(req.Branch) == "" {
+			req.Branch = st.Binding.Branch
+		}
+		if req.Operation == "commit_push" || req.Operation == "pull" {
+			if req.ExpectedLocalRev <= 0 {
+				req.ExpectedLocalRev = st.LocalRevision
+			}
+			if st.RemoteHeadSHA != "" && req.ExpectedRemoteHead == "" {
+				req.ExpectedRemoteHead = st.RemoteHeadSHA
+			} else if st.RemoteHeadSHA == "" && req.ExpectedRemoteHead == "" && req.Operation == "commit_push" {
+				req.ExpectEmptyRemote = true
+			}
+		}
+	}
+
 	g, err := s.githubGrants.Issue(req, user.ID)
 	if err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "github_grant_invalid", err.Error())
@@ -259,12 +300,16 @@ func githubProblem(c *fiber.Ctx, err error) error {
 		return writeProblem(c, fiber.StatusPreconditionRequired, "github_not_connected", err.Error())
 	case errors.Is(err, githubsvc.ErrUnauthorized):
 		return writeProblem(c, fiber.StatusUnauthorized, "github_unauthorized", err.Error())
-	case errors.Is(err, githubsvc.ErrForbidden):
+	case errors.Is(err, githubsvc.ErrForbidden), errors.Is(err, githubsvc.ErrAccountMismatch), errors.Is(err, githubsvc.ErrRepoIdentityChanged):
 		return writeProblem(c, fiber.StatusForbidden, "github_forbidden", err.Error())
 	case errors.Is(err, githubsvc.ErrNotFound):
 		return writeProblem(c, fiber.StatusNotFound, "github_not_found", err.Error())
-	case errors.Is(err, githubsvc.ErrConflict), errors.Is(err, githubsvc.ErrDirtyLocal), errors.Is(err, githubsvc.ErrDiverged):
+	case errors.Is(err, githubsvc.ErrConflict), errors.Is(err, githubsvc.ErrDirtyLocal), errors.Is(err, githubsvc.ErrDiverged), errors.Is(err, githubsvc.ErrBootstrapPartial):
 		return writeProblem(c, fiber.StatusConflict, "github_conflict", err.Error())
+	case errors.Is(err, githubsvc.ErrPolicyBlocked):
+		return writeProblem(c, fiber.StatusPreconditionRequired, "github_policy_blocked", err.Error())
+	case errors.Is(err, githubsvc.ErrUnsupportedEntry), errors.Is(err, githubsvc.ErrInvalidBundle):
+		return writeProblem(c, fiber.StatusUnprocessableEntity, "github_unprocessable", err.Error())
 	case errors.Is(err, githubsvc.ErrRateLimited):
 		c.Set("Retry-After", "60")
 		return writeProblem(c, fiber.StatusTooManyRequests, "github_rate_limited", err.Error())

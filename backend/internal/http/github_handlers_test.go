@@ -122,6 +122,26 @@ func TestGitHubHTTPHandlersUnconfiguredAndConnected(t *testing.T) {
 		t.Fatalf("unexpected project github status: %d", pResp.StatusCode)
 	}
 
+	// Verify OAuthTxStore enforces single-use and session binding
+	tx, authURL, err := ghService.StartOAuth(u2.ID, "/projects")
+	if err != nil || !strings.Contains(authURL, "code_challenge_method=S256") {
+		t.Fatalf("StartOAuth failed: %v", err)
+	}
+	tx.SessionHash = githubsvc.HashSessionToken(rawSess2)
+	tx = ghService.OAuthTxStore().Store(tx)
+	// Wrong session is rejected
+	if _, ok := ghService.OAuthTxStore().Consume(tx.TxID, tx.State, u2.ID, githubsvc.HashSessionToken("wrong-session")); ok {
+		t.Fatal("expected wrong session hash to be rejected")
+	}
+	// Replay is rejected after first consume
+	tx2 := ghService.OAuthTxStore().Store(tx)
+	if _, ok := ghService.OAuthTxStore().Consume(tx2.TxID, tx2.State, u2.ID, tx2.SessionHash); !ok {
+		t.Fatal("expected valid session-bound consume to succeed")
+	}
+	if _, ok := ghService.OAuthTxStore().Consume(tx2.TxID, tx2.State, u2.ID, tx2.SessionHash); ok {
+		t.Fatal("expected replay consume of single-use OAuth transaction to fail")
+	}
+
 	// Disconnect clears connection
 	dResp := e.apiCall("POST", "/api/v1/github/disconnect", "{}", nil)
 	if dResp.StatusCode != http.StatusOK {

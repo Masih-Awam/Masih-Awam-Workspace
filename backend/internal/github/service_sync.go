@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -26,48 +24,55 @@ type DiffEntry struct {
 
 // ProjectStatusDTO describes the complete source-control status for a Workspace project.
 type ProjectStatusDTO struct {
-	ProjectID         string                       `json:"projectId"`
-	AuthoringMode     string                       `json:"authoringMode"`
-	Connection        ConnectionStatusDTO          `json:"connection"`
-	Linked            bool                         `json:"linked"`
-	Binding           *domain.GitHubProjectBinding `json:"binding,omitempty"`
-	SyncState         string                       `json:"syncState"` // "unlinked" | "disconnected" | "denied" | "empty_remote" | "in_sync" | "outgoing" | "incoming" | "diverged" | "stale"
-	LocalRevision     int64                        `json:"localRevision"`
-	LocalDigest       string                       `json:"localDigest"`
-	RemoteHeadSHA     string                       `json:"remoteHeadSha,omitempty"`
-	HasLocalChanges   bool                         `json:"hasLocalChanges"`
-	HasRemoteChanges  bool                         `json:"hasRemoteChanges"`
-	Diffs             []DiffEntry                  `json:"diffs,omitempty"`
-	Warnings          []SnapshotWarning            `json:"warnings,omitempty"`
+	ProjectID         string                        `json:"projectId"`
+	AuthoringMode     string                        `json:"authoringMode"`
+	Connection        ConnectionStatusDTO           `json:"connection"`
+	Linked            bool                          `json:"linked"`
+	Binding           *domain.GitHubProjectBinding  `json:"binding,omitempty"`
+	SyncState         string                        `json:"syncState"` // "unlinked" | "disconnected" | "denied" | "empty_remote" | "in_sync" | "outgoing" | "incoming" | "diverged" | "stale"
+	LocalRevision     int64                         `json:"localRevision"`
+	LocalDigest       string                        `json:"localDigest"`
+	RemoteHeadSHA     string                        `json:"remoteHeadSha,omitempty"`
+	HasLocalChanges   bool                          `json:"hasLocalChanges"`
+	HasRemoteChanges  bool                          `json:"hasRemoteChanges"`
+	Diffs             []DiffEntry                   `json:"diffs,omitempty"`
+	Warnings          []SnapshotWarning             `json:"warnings,omitempty"`
 	Audits            []domain.GitHubOperationAudit `json:"audits,omitempty"`
-	PublishPolicyNote string                       `json:"publishPolicyNote"`
-	StatusMessage     string                       `json:"statusMessage,omitempty"`
+	PublishPolicyNote string                        `json:"publishPolicyNote"`
+	StatusMessage     string                        `json:"statusMessage,omitempty"`
 }
 
 // CommitPushRequest commits and pushes the current Workspace revision to the linked GitHub branch.
 type CommitPushRequest struct {
-	Message            string `json:"message"`
-	ExpectedLocalRev   int64  `json:"expectedLocalRevision"`
-	ExpectedRemoteHead string `json:"expectedRemoteHead"`
-	IncludeGenerated   bool   `json:"includeGenerated,omitempty"`
-	ActorID            string `json:"-"`
-	CredentialID       string `json:"-"`
+	Message             string `json:"message"`
+	ExpectedLocalRev    int64  `json:"expectedLocalRevision"`
+	ExpectedRemoteHead  string `json:"expectedRemoteHead"`
+	ExpectEmptyRemote   bool   `json:"expectEmptyRemote,omitempty"`
+	ExpectedRepoID      int64  `json:"expectedRepoId,omitempty"`
+	ConfirmDeletions    bool   `json:"confirmDeletions,omitempty"`
+	ConfirmSensitive    bool   `json:"confirmSensitive,omitempty"`
+	AllowNonEmptyRemote bool   `json:"allowNonEmptyRemote,omitempty"`
+	IncludeGenerated    bool   `json:"includeGenerated,omitempty"`
+	ActorID             string `json:"-"`
+	CredentialID        string `json:"-"`
 }
 
 // CommitPushResult reports the remote commit SHA and updated binding.
 type CommitPushResult struct {
-	CommitSHA  string                      `json:"commitSha"`
-	HTMLURL    string                      `json:"htmlUrl,omitempty"`
-	LocalRev   int64                       `json:"localRevision"`
-	Binding    domain.GitHubProjectBinding `json:"binding"`
-	PushedCount int                        `json:"pushedCount"`
-	DeletedCount int                       `json:"deletedCount"`
+	CommitSHA    string                      `json:"commitSha"`
+	HTMLURL      string                      `json:"htmlUrl,omitempty"`
+	LocalRev     int64                       `json:"localRevision"`
+	Binding      domain.GitHubProjectBinding `json:"binding"`
+	PushedCount  int                         `json:"pushedCount"`
+	DeletedCount int                         `json:"deletedCount"`
+	Reconciled   bool                        `json:"reconciled,omitempty"`
 }
 
 // PullRequestParams configures pulling a pinned remote commit into Workspace.
 type PullRequestParams struct {
 	ExpectedLocalRev   int64  `json:"expectedLocalRevision"`
-	ExpectedRemoteHead string `json:"expectedRemoteHead,omitempty"`
+	ExpectedRemoteHead string `json:"expectedRemoteHead"`
+	ExpectedRepoID     int64  `json:"expectedRepoId,omitempty"`
 	DirtyLocal         bool   `json:"dirtyLocal,omitempty"`
 	Resolution         string `json:"resolution,omitempty"` // "" | "overwrite_local"
 	ActorID            string `json:"-"`
@@ -134,6 +139,11 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 		out.StatusMessage = "Connect your GitHub account in Workspace Settings to sync."
 		return out, nil
 	}
+	if connStatus.User != nil && binding.GitHubUserID != 0 && connStatus.User.ID != binding.GitHubUserID {
+		out.SyncState = "denied"
+		out.StatusMessage = "Connected GitHub account does not match the account that bound this project. Reconnect or re-link explicitly."
+		return out, nil
+	}
 
 	tok, _, err := s.getValidToken(ctx, userID)
 	if err != nil {
@@ -144,11 +154,18 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 
 	remoteHead, hErr := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, binding.Branch)
 	if hErr != nil {
-		if errors.Is(hErr, ErrEmptyRepo) || errors.Is(hErr, ErrNotFound) {
+		if errors.Is(hErr, ErrEmptyRepo) {
 			out.SyncState = "empty_remote"
 			out.HasLocalChanges = len(localFiles) > 0
-			out.Diffs = computeDiffs(localFiles, map[string][]byte{})
-			out.StatusMessage = "Remote branch does not exist yet; Commit & Push will initialize it."
+			out.Diffs = computeDiffs(localFiles, map[string][]byte{}, binding.ManagedPaths)
+			out.StatusMessage = "Remote repository is empty; Commit & Push will initialize it."
+			return out, nil
+		}
+		if errors.Is(hErr, ErrNotFound) {
+			out.SyncState = "empty_remote"
+			out.HasLocalChanges = len(localFiles) > 0
+			out.Diffs = computeDiffs(localFiles, map[string][]byte{}, binding.ManagedPaths)
+			out.StatusMessage = fmt.Sprintf("Branch %q does not exist on remote yet.", binding.Branch)
 			return out, nil
 		}
 		if errors.Is(hErr, ErrForbidden) || errors.Is(hErr, ErrUnauthorized) {
@@ -169,7 +186,7 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 	for _, f := range remoteSnap.Files {
 		remoteFiles[f.Path] = f.Content
 	}
-	out.Warnings = sortWarnings(append(out.Warnings, remoteSnap.Warnings...))
+	out.Warnings = sortWarnings(append(out.Warnings, append(remoteSnap.Warnings, remoteSnap.Unsupported...)...))
 
 	hasLocal := binding.LastSyncedLocalRev == 0 || localDigest != binding.LastSyncedDigest
 	hasRemote := binding.LastSyncedCommitSHA == "" || remoteHead != binding.LastSyncedCommitSHA
@@ -186,7 +203,7 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 	default:
 		out.SyncState = "incoming"
 	}
-	out.Diffs = computeDiffs(localFiles, remoteFiles)
+	out.Diffs = computeDiffs(localFiles, remoteFiles, binding.ManagedPaths)
 	return out, nil
 }
 
@@ -200,16 +217,26 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 	if strings.TrimSpace(req.Message) == "" {
 		return CommitPushResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_commit_message", Message: "A commit message is required."}
 	}
+	if req.ExpectedLocalRev <= 0 {
+		return CommitPushResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_expected_revision", Message: "expectedLocalRevision is required for safe commit & push."}
+	}
+	if strings.TrimSpace(req.ExpectedRemoteHead) == "" && !req.ExpectEmptyRemote {
+		return CommitPushResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_expected_head", Message: "expectedRemoteHead (or expectEmptyRemote) is required for safe commit & push."}
+	}
 
 	p, binding, tok, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return CommitPushResult{}, err
 	}
-	localFiles, localRev, localDigest, _, err := s.loadLocalPortableTree(ctx, p, req.IncludeGenerated || binding.IncludeGenerated)
+	if req.ExpectedRepoID > 0 && req.ExpectedRepoID != binding.RepoID {
+		return CommitPushResult{}, ErrRepoIdentityChanged
+	}
+
+	localFiles, localRev, localDigest, localWarnings, err := s.loadLocalPortableTree(ctx, p, req.IncludeGenerated || binding.IncludeGenerated)
 	if err != nil {
 		return CommitPushResult{}, err
 	}
-	if req.ExpectedLocalRev > 0 && req.ExpectedLocalRev != localRev {
+	if req.ExpectedLocalRev != localRev {
 		return CommitPushResult{}, &ProviderError{
 			Sentinel:   ErrConflict,
 			StatusCode: http.StatusConflict,
@@ -226,7 +253,10 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 	if isEmpty {
 		headSHA = ""
 	}
-	if req.ExpectedRemoteHead != "" && req.ExpectedRemoteHead != headSHA {
+	if req.ExpectEmptyRemote && headSHA != "" {
+		return CommitPushResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_not_empty", Message: "Remote branch already has commits. Refresh before pushing."}
+	}
+	if !req.ExpectEmptyRemote && req.ExpectedRemoteHead != headSHA {
 		return CommitPushResult{}, &ProviderError{
 			Sentinel:   ErrConflict,
 			StatusCode: http.StatusConflict,
@@ -246,6 +276,40 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 		}
 	}
 
+	// Retry reconciliation: if remote already has our exact managed tree, reconcile binding without duplicate commit.
+	if headSHA != "" && binding.LastSyncedCommitSHA != headSHA && treesEqualForManaged(localFiles, remoteFiles, binding.ManagedPaths) {
+		now := s.now()
+		binding.LastSyncedCommitSHA = headSHA
+		binding.LastSyncedLocalRev = localRev
+		binding.LastSyncedDigest = localDigest
+		binding.LastSyncedAt = &now
+		binding.ManagedPaths = sortedMapKeys(localFiles)
+		binding.Status = "in_sync"
+		binding.LastError = ""
+		binding.UpdatedAt = now
+		if err := s.repo.UpsertGitHubBinding(ctx, binding); err != nil {
+			return CommitPushResult{}, err
+		}
+		return CommitPushResult{CommitSHA: headSHA, LocalRev: localRev, Binding: *binding, Reconciled: true}, nil
+	}
+
+	if binding.LastSyncedCommitSHA == "" && headSHA != "" && !req.AllowNonEmptyRemote {
+		return CommitPushResult{}, &ProviderError{
+			Sentinel:   ErrConflict,
+			StatusCode: http.StatusConflict,
+			Code:       "github_nonempty_remote_confirm",
+			Message:    "Remote branch already contains commits. Confirm exporting over non-empty remote or pull first.",
+		}
+	}
+	if binding.LastSyncedCommitSHA != "" && headSHA != binding.LastSyncedCommitSHA {
+		return CommitPushResult{}, &ProviderError{
+			Sentinel:   ErrDiverged,
+			StatusCode: http.StatusConflict,
+			Code:       "github_diverged",
+			Message:    "Remote branch has new commits since your last sync. Pull before pushing.",
+		}
+	}
+
 	additions := make([]CommitFileChange, 0)
 	for pathKey, content := range localFiles {
 		prev, exists := remoteFiles[pathKey]
@@ -253,16 +317,29 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 			additions = append(additions, CommitFileChange{Path: pathKey, Content: content})
 		}
 	}
-	// Only delete files that were part of Workspace-managed bundle or tracked high-code tree;
-	// preserve unrelated remote files (e.g. README.md, .github/workflows/*) unless managed.
+	// Only delete paths previously managed by Workspace; preserve all unrelated remote files.
 	deletions := make([]string, 0)
-	if domain.NormalizeAuthoringMode(p.AuthoringMode) == domain.AuthoringModeHighCode {
-		for pathKey := range remoteFiles {
-			if _, ok := localFiles[pathKey]; !ok {
-				if _, reason := ValidateExportPath(pathKey); reason == "" {
-					deletions = append(deletions, pathKey)
-				}
+	for _, managedPath := range binding.ManagedPaths {
+		if _, existsLocally := localFiles[managedPath]; !existsLocally {
+			if _, existsRemotely := remoteFiles[managedPath]; existsRemotely {
+				deletions = append(deletions, managedPath)
 			}
+		}
+	}
+	if len(deletions) > 0 && !req.ConfirmDeletions {
+		return CommitPushResult{}, &ProviderError{
+			Sentinel:   ErrPolicyBlocked,
+			StatusCode: http.StatusPreconditionRequired,
+			Code:       "github_confirm_deletions",
+			Message:    fmt.Sprintf("Confirm deletion of %d tracked file(s) before committing and pushing.", len(deletions)),
+		}
+	}
+	if len(localWarnings) > 0 && !req.ConfirmSensitive {
+		return CommitPushResult{}, &ProviderError{
+			Sentinel:   ErrPolicyBlocked,
+			StatusCode: http.StatusPreconditionRequired,
+			Code:       "github_confirm_sensitive",
+			Message:    fmt.Sprintf("Review and confirm %d sensitive content warning(s) before committing and pushing.", len(localWarnings)),
 		}
 	}
 	if len(additions) == 0 && len(deletions) == 0 {
@@ -271,6 +348,16 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 
 	commitRes, err := s.provider.CommitOnBranch(ctx, tok, binding.Owner, binding.RepoName, binding.Branch, headSHA, req.Message, additions, deletions)
 	if err != nil {
+		var pbe *PartialBootstrapError
+		if errors.As(err, &pbe) {
+			now := s.now()
+			binding.LastSyncedCommitSHA = pbe.CommitSHA
+			binding.ManagedPaths = []string{pbe.BootstrappedPath}
+			binding.Status = "partial_bootstrap"
+			binding.LastError = pbe.Error()
+			binding.UpdatedAt = now
+			_ = s.repo.UpsertGitHubBinding(ctx, binding)
+		}
 		_ = s.recordAudit(ctx, projectID, userID, actorOrUser(req.ActorID, userID), req.CredentialID, "commit_push", binding.RepoID, binding.Branch, localRev, headSHA, "", "failed", err.Error())
 		return CommitPushResult{}, err
 	}
@@ -280,6 +367,7 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 	binding.LastSyncedLocalRev = localRev
 	binding.LastSyncedDigest = localDigest
 	binding.LastSyncedAt = &now
+	binding.ManagedPaths = sortedMapKeys(localFiles)
 	binding.Status = "in_sync"
 	binding.LastError = ""
 	binding.UpdatedAt = now
@@ -308,16 +396,22 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 	if req.DirtyLocal {
 		return PullResult{}, &ProviderError{Sentinel: ErrDirtyLocal, StatusCode: http.StatusConflict, Code: "github_dirty_local", Message: "Save or discard unsaved editor buffers before pulling from GitHub."}
 	}
+	if req.ExpectedLocalRev <= 0 || strings.TrimSpace(req.ExpectedRemoteHead) == "" {
+		return PullResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_expected_state", Message: "expectedLocalRevision and expectedRemoteHead are required for safe pull."}
+	}
 
 	p, binding, tok, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return PullResult{}, err
 	}
+	if req.ExpectedRepoID > 0 && req.ExpectedRepoID != binding.RepoID {
+		return PullResult{}, ErrRepoIdentityChanged
+	}
 	localFiles, localRev, localDigest, _, err := s.loadLocalPortableTree(ctx, p, false)
 	if err != nil {
 		return PullResult{}, err
 	}
-	if req.ExpectedLocalRev > 0 && req.ExpectedLocalRev != localRev {
+	if req.ExpectedLocalRev != localRev {
 		return PullResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_stale_local_revision", Message: "Local project revision changed concurrently."}
 	}
 
@@ -325,7 +419,7 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 	if err != nil {
 		return PullResult{}, err
 	}
-	if req.ExpectedRemoteHead != "" && req.ExpectedRemoteHead != headSHA {
+	if req.ExpectedRemoteHead != headSHA {
 		return PullResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_conflict", Message: "Remote branch head changed concurrently."}
 	}
 
@@ -343,24 +437,38 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 	if err != nil {
 		return PullResult{}, err
 	}
+	if len(snap.Unsupported) > 0 {
+		return PullResult{}, &ProviderError{
+			Sentinel:   ErrUnsupportedEntry,
+			StatusCode: http.StatusUnprocessableEntity,
+			Code:       "github_incomplete_snapshot",
+			Message:    fmt.Sprintf("Remote snapshot contains %d unsupported entries and cannot be pulled losslessly.", len(snap.Unsupported)),
+		}
+	}
 	remoteFiles := make(map[string][]byte, len(snap.Files))
 	for _, f := range snap.Files {
 		remoteFiles[f.Path] = f.Content
 	}
 
 	var newRev int64
+	var newDigest string
 	if domain.NormalizeAuthoringMode(p.AuthoringMode) == domain.AuthoringModeLowCode {
 		parsedProj, assets, pErr := ParseLowCodeBundle(remoteFiles, projectID, p.OwnerID)
 		if pErr != nil {
 			return PullResult{}, pErr
 		}
+		commitAssets, cleanupAssets, stErr := stageLowCodeAssets(s.projectsDir, projectID, assets)
+		if stErr != nil {
+			return PullResult{}, stErr
+		}
+		defer cleanupAssets()
+
 		if as, ok := s.projects.(atomicProjectStore); ok {
 			exp := localRev
-			updated, rev, sErr := as.SaveProjectWithRevision(ctx, *parsedProj, &exp)
+			_, rev, sErr := as.SaveProjectWithRevision(ctx, *parsedProj, &exp)
 			if sErr != nil {
 				return PullResult{}, sErr
 			}
-			_ = updated
 			newRev = rev
 		} else {
 			if sErr := s.projects.SaveProject(ctx, parsedProj); sErr != nil {
@@ -368,24 +476,17 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 			}
 			newRev = localRev + 1
 		}
-		if len(assets) > 0 && s.projectsDir != "" {
-			assetsDir := filepath.Join(s.projectsDir, projectID, "assets")
-			if err := os.MkdirAll(assetsDir, 0o750); err != nil {
-				return PullResult{}, err
-			}
-			for name, blob := range assets {
-				if err := os.WriteFile(filepath.Join(assetsDir, name), blob, 0o600); err != nil {
-					return PullResult{}, err
-				}
-			}
+		if cErr := commitAssets(); cErr != nil {
+			return PullResult{}, cErr
 		}
+		newDigest = ComputeLowCodeCanonicalDigest(remoteFiles)
 	} else {
 		ops := make([]sourcefiles.ChangeOp, 0, len(remoteFiles)+len(localFiles))
 		for pathKey, content := range remoteFiles {
 			ops = append(ops, sourcefiles.ChangeOp{Op: "upsert", Path: pathKey, Content: string(content)})
 		}
 		for pathKey := range localFiles {
-			if _, ok := remoteFiles[pathKey]; !ok {
+			if _, ok := remoteFiles[pathKey]; !ok && isManagedPath(binding.ManagedPaths, pathKey) {
 				ops = append(ops, sourcefiles.ChangeOp{Op: "delete", Path: pathKey})
 			}
 		}
@@ -404,14 +505,16 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 		} else {
 			newRev = localRev
 		}
+		newDigest = ComputeTreeDigest(remoteFiles)
 	}
 
 	prevHead := binding.LastSyncedCommitSHA
 	now := s.now()
 	binding.LastSyncedCommitSHA = headSHA
 	binding.LastSyncedLocalRev = newRev
-	binding.LastSyncedDigest = ComputeTreeDigest(remoteFiles)
+	binding.LastSyncedDigest = newDigest
 	binding.LastSyncedAt = &now
+	binding.ManagedPaths = sortedMapKeys(remoteFiles)
 	binding.Status = "in_sync"
 	binding.LastError = ""
 	binding.UpdatedAt = now
@@ -424,7 +527,7 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 		CommitSHA: headSHA,
 		LocalRev:  newRev,
 		Binding:   *binding,
-		Warnings:  sortWarnings(append(snap.Warnings, snap.Unsupported...)),
+		Warnings:  sortWarnings(snap.Warnings),
 	}, nil
 }
 
@@ -439,7 +542,7 @@ func (s *Service) ListBranches(ctx context.Context, userID, projectID string) ([
 	return s.provider.ListBranches(ctx, tok, binding.Owner, binding.RepoName, 1, 100)
 }
 
-// CreateBranch creates a new branch on GitHub from the current branch head (or specified SHA) and switches the binding to it.
+// CreateBranch creates a new branch on GitHub from the current branch head and switches the binding to it.
 func (s *Service) CreateBranch(ctx context.Context, userID, projectID, newBranch, fromBranch, actorID, credID string) (Branch, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
 	defer cancel()
@@ -469,8 +572,8 @@ func (s *Service) CreateBranch(ctx context.Context, userID, projectID, newBranch
 	return br, nil
 }
 
-// SwitchBranch switches the project binding to another existing branch if no unsaved dirty buffers exist.
-func (s *Service) SwitchBranch(ctx context.Context, userID, projectID, branch string, dirtyLocal bool) (domain.GitHubProjectBinding, error) {
+// SwitchBranch switches the project binding to another existing branch if no dirty or unsynced changes exist.
+func (s *Service) SwitchBranch(ctx context.Context, userID, projectID, branch string, dirtyLocal, allowUnsynced bool) (domain.GitHubProjectBinding, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
 	defer cancel()
 	if dirtyLocal {
@@ -479,9 +582,21 @@ func (s *Service) SwitchBranch(ctx context.Context, userID, projectID, branch st
 	if !ValidBranchName(branch) {
 		return domain.GitHubProjectBinding{}, ErrInvalidInput
 	}
-	_, binding, tok, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
+	p, binding, tok, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return domain.GitHubProjectBinding{}, err
+	}
+	_, _, localDigest, _, err := s.loadLocalPortableTree(ctx, p, false)
+	if err != nil {
+		return domain.GitHubProjectBinding{}, err
+	}
+	if !allowUnsynced && binding.LastSyncedDigest != "" && localDigest != binding.LastSyncedDigest {
+		return domain.GitHubProjectBinding{}, &ProviderError{
+			Sentinel:   ErrDirtyLocal,
+			StatusCode: http.StatusConflict,
+			Code:       "github_unsynced_local",
+			Message:    "Local project has unsynced changes relative to the last synced baseline. Commit & push or confirm branch switch.",
+		}
 	}
 	if _, err := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, branch); err != nil {
 		return domain.GitHubProjectBinding{}, err
@@ -494,7 +609,7 @@ func (s *Service) SwitchBranch(ctx context.Context, userID, projectID, branch st
 	return *binding, nil
 }
 
-// CreatePullRequest opens a pull request on GitHub from head (defaults to current bound branch) into base (defaults to repo default branch).
+// CreatePullRequest opens a pull request on GitHub from head into base.
 func (s *Service) CreatePullRequest(ctx context.Context, userID, projectID string, req CreatePRRequest, actorID, credID string) (PullRequest, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
 	defer cancel()
@@ -531,39 +646,72 @@ func (s *Service) loadAuthorizedBoundProject(ctx context.Context, userID, projec
 	if err != nil {
 		return nil, nil, "", err
 	}
-	tok, _, err := s.getValidToken(ctx, userID)
+	tok, conn, err := s.getValidToken(ctx, userID)
 	if err != nil {
 		return nil, nil, "", err
+	}
+	if binding.GitHubUserID != 0 && conn.GitHubUserID != binding.GitHubUserID {
+		return nil, nil, "", ErrAccountMismatch
+	}
+	repo, err := s.provider.GetRepo(ctx, tok, binding.Owner, binding.RepoName)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if binding.RepoID != 0 && repo.ID != binding.RepoID {
+		return nil, nil, "", ErrRepoIdentityChanged
+	}
+	if repo.FullName != "" && repo.FullName != binding.FullName {
+		binding.Owner = repo.Owner
+		binding.RepoName = repo.Name
+		binding.FullName = repo.FullName
 	}
 	return p, binding, tok, nil
 }
 
 func (s *Service) loadLocalPortableTree(ctx context.Context, p *domain.Project, includeGenerated bool) (map[string][]byte, int64, string, []SnapshotWarning, error) {
 	if domain.NormalizeAuthoringMode(p.AuthoringMode) == domain.AuthoringModeHighCode {
-		return BuildHighCodeTree(ctx, s.sourceFiles, p.ID)
+		files, rev, _, warnings, err := BuildHighCodeTree(ctx, s.sourceFiles, p.ID)
+		if err != nil {
+			return nil, 0, "", nil, err
+		}
+		return files, rev, ComputeTreeDigest(files), warnings, nil
 	}
 	doc, err := studio.ParseDocument(p.Data)
 	if err != nil {
 		return nil, 0, "", nil, err
 	}
 	rev := studio.VersionOf(doc)
-	files, err := BuildLowCodeBundle(p, s.projectsDir, rev, nil)
+	var genFiles map[string][]byte
+	var genProv *GeneratedSourceProvenance
+	if includeGenerated {
+		genFiles, genProv, err = LoadGeneratedSnapshot(ctx, s.projectsDir, p.ID, s.projects)
+		if err != nil {
+			return nil, 0, "", nil, err
+		}
+	}
+	files, err := BuildLowCodeBundle(p, s.projectsDir, rev, genFiles, genProv)
 	if err != nil {
 		return nil, 0, "", nil, err
 	}
-	_ = includeGenerated
-	return files, rev, ComputeTreeDigest(files), nil, nil
+	var warnings []SnapshotWarning
+	for pathKey, content := range files {
+		if w := ScanContentWarnings(pathKey, content); w != "" {
+			warnings = append(warnings, SnapshotWarning{Path: pathKey, Reason: w})
+		}
+	}
+	return files, rev, ComputeLowCodeCanonicalDigest(files), warnings, nil
 }
 
-func computeDiffs(localFiles, remoteFiles map[string][]byte) []DiffEntry {
-	seen := make(map[string]bool, len(localFiles)+len(remoteFiles))
+func computeDiffs(localFiles, remoteFiles map[string][]byte, managedPaths []string) []DiffEntry {
+	seen := make(map[string]bool, len(localFiles)+len(managedPaths))
 	var paths []string
 	for p := range localFiles {
 		seen[p] = true
 		paths = append(paths, p)
 	}
-	for p := range remoteFiles {
+	for _, p := range managedPaths {
 		if !seen[p] {
+			seen[p] = true
 			paths = append(paths, p)
 		}
 	}
@@ -575,9 +723,9 @@ func computeDiffs(localFiles, remoteFiles map[string][]byte) []DiffEntry {
 		switch {
 		case lok && !rok:
 			out = append(out, DiffEntry{Path: p, Status: "added", Binary: isBinaryBytes(l), Warning: ScanContentWarnings(p, l)})
-		case !lok && rok:
+		case !lok && rok && isManagedPath(managedPaths, p):
 			out = append(out, DiffEntry{Path: p, Status: "deleted", Binary: isBinaryBytes(r)})
-		case !bytes.Equal(l, r):
+		case lok && rok && !bytes.Equal(l, r):
 			out = append(out, DiffEntry{Path: p, Status: "modified", Binary: isBinaryBytes(l) || isBinaryBytes(r), Warning: ScanContentWarnings(p, l)})
 		}
 	}

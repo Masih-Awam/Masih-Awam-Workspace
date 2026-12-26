@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/publish"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
@@ -26,22 +27,31 @@ const (
 	BundleAssetsDir     = "assets"
 )
 
+// GeneratedSourceProvenance records unverified derived codegen provenance when included in a Low-Code bundle.
+type GeneratedSourceProvenance struct {
+	Included       bool   `json:"included"`
+	GenerationID   string `json:"generationId,omitempty"`
+	SnapshotDigest string `json:"snapshotDigest,omitempty"`
+	Verified       bool   `json:"verified"`
+}
+
 // BundleManifest is the versioned, portable Low-Code Workspace bundle contract.
 type BundleManifest struct {
-	SchemaVersion int    `json:"schemaVersion"`
-	Format        string `json:"format"`
-	Name          string `json:"name"`
-	Kind          string `json:"kind"`
-	StackID       string `json:"stackId"`
-	FrameworkID   string `json:"frameworkId,omitempty"`
-	AuthoringMode string `json:"authoringMode"`
-	ModelFile     string `json:"modelFile"`
-	LayoutFile    string `json:"layoutFile"`
-	AssetsDir     string `json:"assetsDir"`
-	SourceRev     int64  `json:"sourceRevision"`
-	ModelDigest   string `json:"modelDigest"`
-	LayoutDigest  string `json:"layoutDigest"`
-	GeneratedDir  string `json:"generatedDir,omitempty"`
+	SchemaVersion   int                        `json:"schemaVersion"`
+	Format          string                     `json:"format"`
+	Name            string                     `json:"name"`
+	Kind            string                     `json:"kind"`
+	StackID         string                     `json:"stackId"`
+	FrameworkID     string                     `json:"frameworkId,omitempty"`
+	AuthoringMode   string                     `json:"authoringMode"`
+	ModelFile       string                     `json:"modelFile"`
+	LayoutFile      string                     `json:"layoutFile"`
+	AssetsDir       string                     `json:"assetsDir"`
+	SourceRev       int64                      `json:"sourceRevision"`
+	ModelDigest     string                     `json:"modelDigest"`
+	LayoutDigest    string                     `json:"layoutDigest"`
+	GeneratedDir    string                     `json:"generatedDir,omitempty"`
+	GeneratedSource *GeneratedSourceProvenance `json:"generatedSource,omitempty"`
 }
 
 func sha256Hex(b []byte) string {
@@ -66,9 +76,61 @@ func ComputeTreeDigest(files map[string][]byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// ComputeLowCodeCanonicalDigest computes a deterministic digest over semantic model.yaml,
+// layout.json, and assets/* (ignoring volatile manifest fields like sourceRevision).
+func ComputeLowCodeCanonicalDigest(files map[string][]byte) string {
+	canonical := make(map[string][]byte)
+	for k, v := range files {
+		if k == BundleModelFile || k == BundleLayoutFile || strings.HasPrefix(k, BundleAssetsDir+"/") {
+			canonical[k] = v
+		}
+	}
+	return ComputeTreeDigest(canonical)
+}
+
+// LoadGeneratedSnapshot loads the latest generated codegen snapshot files for projectID as an unverified derived payload.
+func LoadGeneratedSnapshot(ctx context.Context, projectsDir, projectID string, projects ProjectStore) (map[string][]byte, *GeneratedSourceProvenance, error) {
+	if strings.TrimSpace(projectsDir) == "" {
+		return nil, nil, ErrInvalidInput
+	}
+	ps := publish.NewStore(projectsDir, projects)
+	snaps, err := ps.ListSnapshots(ctx, projectID, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(snaps) == 0 {
+		return nil, nil, &ProviderError{
+			Sentinel:   ErrInvalidInput,
+			StatusCode: 409,
+			Code:       "github_no_generated_snapshot",
+			Message:    "No generated code snapshot exists yet. Generate a draft or publish snapshot first, or disable Include Generated Source.",
+		}
+	}
+	latest := snaps[0]
+	entries, err := ps.ReadSnapshotTree(ctx, projectID, latest.GenerationID)
+	if err != nil {
+		return nil, nil, err
+	}
+	files := make(map[string][]byte, len(entries))
+	for _, e := range entries {
+		fc, fErr := ps.ReadSnapshotFile(ctx, projectID, latest.GenerationID, e.Path)
+		if fErr != nil || fc.Binary {
+			continue
+		}
+		files[e.Path] = []byte(fc.Content)
+	}
+	prov := &GeneratedSourceProvenance{
+		Included:       true,
+		GenerationID:   latest.GenerationID,
+		SnapshotDigest: latest.SnapshotDigest,
+		Verified:       false,
+	}
+	return files, prov, nil
+}
+
 // BuildLowCodeBundle exports a Low-Code project into the portable versioned bundle format.
 // It strips ownerId and any secret-bearing internal metadata, and never marks derived code as verified.
-func BuildLowCodeBundle(project *domain.Project, projectsDir string, rev int64, generated map[string][]byte) (map[string][]byte, error) {
+func BuildLowCodeBundle(project *domain.Project, projectsDir string, rev int64, generated map[string][]byte, prov *GeneratedSourceProvenance) (map[string][]byte, error) {
 	if project == nil {
 		return nil, domain.ErrInvalidProject
 	}
@@ -77,6 +139,9 @@ func BuildLowCodeBundle(project *domain.Project, projectsDir string, rev int64, 
 		return nil, err
 	}
 	delete(doc, "ownerId")
+	delete(doc, "id")
+	delete(doc, "updatedAt")
+	delete(doc, "version")
 	sanitizedJSON, err := json.Marshal(doc)
 	if err != nil {
 		return nil, err
@@ -104,6 +169,11 @@ func BuildLowCodeBundle(project *domain.Project, projectsDir string, rev int64, 
 	}
 	if len(generated) > 0 {
 		manifest.GeneratedDir = "generated"
+		if prov != nil {
+			provCopy := *prov
+			provCopy.Verified = false
+			manifest.GeneratedSource = &provCopy
+		}
 	}
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -191,7 +261,16 @@ func ParseLowCodeBundle(files map[string][]byte, targetProjectID, ownerID string
 	if !ok {
 		return nil, nil, &ProviderError{Sentinel: ErrInvalidBundle, StatusCode: 422, Code: "github_missing_model", Message: "Low-Code bundle is missing model.yaml."}
 	}
-	layoutJSON := files[layoutFile]
+	layoutJSON, hasLayout := files[layoutFile]
+	if !hasLayout {
+		return nil, nil, &ProviderError{Sentinel: ErrInvalidBundle, StatusCode: 422, Code: "github_missing_layout", Message: "Low-Code bundle is missing layout.json."}
+	}
+	if manifest.ModelDigest != "" && manifest.ModelDigest != sha256Hex(modelYAML) {
+		return nil, nil, &ProviderError{Sentinel: ErrInvalidBundle, StatusCode: 422, Code: "github_bundle_digest_mismatch", Message: "Low-Code bundle modelDigest does not match model.yaml."}
+	}
+	if manifest.LayoutDigest != "" && manifest.LayoutDigest != sha256Hex(layoutJSON) {
+		return nil, nil, &ProviderError{Sentinel: ErrInvalidBundle, StatusCode: 422, Code: "github_bundle_digest_mismatch", Message: "Low-Code bundle layoutDigest does not match layout.json."}
+	}
 
 	proj, err := store.MergeProjectDocument(modelYAML, layoutJSON)
 	if err != nil {
@@ -228,6 +307,21 @@ func ParseLowCodeBundle(files map[string][]byte, targetProjectID, ownerID string
 			continue
 		}
 		assets[name] = content
+	}
+	if assetsRaw, ok := doc["assets"].([]any); ok {
+		for _, item := range assetsRaw {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			key, _ := m["storageKey"].(string)
+			key = strings.TrimSpace(key)
+			if key != "" {
+				if _, exists := assets[key]; !exists {
+					return nil, nil, &ProviderError{Sentinel: ErrInvalidBundle, StatusCode: 422, Code: "github_missing_bundle_asset", Message: fmt.Sprintf("Low-Code bundle references missing asset %q.", key)}
+				}
+			}
+		}
 	}
 	return proj, assets, nil
 }

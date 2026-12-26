@@ -25,8 +25,13 @@ flowchart TD
 Users never enter PATs, SSH keys, client IDs, or secrets. The Workspace operator registers one GitHub App once:
 
 1. Create a GitHub App on GitHub.com (`Settings -> Developer settings -> GitHub Apps -> New GitHub App`).
-2. Set **Callback URL** to `<ISSUER>/api/v1/github/callback` (e.g. `https://workspace.example.com/api/v1/github/callback` or `http://localhost:8787/api/v1/github/callback` for local dev).
-3. Enable **Expire user authorization tokens** (8-hour user access token + 6-month refresh token).
+2. Set **Homepage URL** to your Workspace origin (e.g. `https://arch.swordfish-terrapin.ts.net` or `http://localhost:8787`).
+3. Set **Callback URL** to `<ISSUER>/api/v1/github/callback` (e.g. `https://arch.swordfish-terrapin.ts.net/api/v1/github/callback` for QA or `http://localhost:8787/api/v1/github/callback` for local dev).
+4. Enable **Expire user authorization tokens** (8-hour user access token + 6-month refresh token) and **Request user authorization (OAuth) during installation**.
+5. Generate a **Client secret** and configure server environment variables (never in browser bundles, issues, or public source).
+6. For dedicated live-provider verification:
+   - Use two distinct GitHub test accounts and a dedicated disposable test repository (never production/customer repos).
+   - Verify: Connect -> Discover -> Create Private Repo -> Bootstrap/Push -> Pull -> Branch -> PR -> Disconnect/Reconnect.
 4. Configure minimal Repository Permissions:
 
 | Permission | Access | Purpose |
