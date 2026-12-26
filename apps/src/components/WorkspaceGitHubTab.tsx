@@ -58,7 +58,13 @@ export function WorkspaceGitHubTab() {
           </p>
           {connection?.setupUrl && (
             <Button type="button" size="sm" asChild>
-              <a href={connection.setupUrl}>
+              <a
+                href={
+                  typeof window !== "undefined"
+                    ? `${connection.setupUrl}${connection.setupUrl.includes("?") ? "&" : "?"}return_to=${encodeURIComponent(window.location.href)}`
+                    : connection.setupUrl
+                }
+              >
                 <ExternalLink className="size-3.5" />
                 Open Nexus Connector
               </a>
