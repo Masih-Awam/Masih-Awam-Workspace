@@ -258,6 +258,35 @@ func (s *Service) ListRepositoryBranches(ctx context.Context, userID, owner, rep
 	return s.provider.ListBranches(ctx, tok, strings.TrimSpace(owner), strings.TrimSpace(repo), 1, MaxReposPerPage)
 }
 
+type fileExistenceProvider interface {
+	HasFile(ctx context.Context, accessToken, owner, repo, branch, filePath string) (bool, error)
+}
+
+// DetectRepositoryMode detects whether owner/repo at branch is a Low-Code bundle ("lowcode")
+// or a regular source repository ("highcode").
+func (s *Service) DetectRepositoryMode(ctx context.Context, userID, owner, repo, branch string) (string, error) {
+	ctx, cancel := s.trackUserContext(ctx, userID)
+	defer cancel()
+	tok, _, err := s.getValidToken(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(owner) == "" || strings.TrimSpace(repo) == "" {
+		return "", ErrInvalidInput
+	}
+	if fp, ok := s.provider.(fileExistenceProvider); ok {
+		hasManifest, err := fp.HasFile(ctx, tok, strings.TrimSpace(owner), strings.TrimSpace(repo), strings.TrimSpace(branch), "mawam-workspace.json")
+		if err != nil {
+			return "", err
+		}
+		if hasManifest {
+			return "lowcode", nil
+		}
+		return "highcode", nil
+	}
+	return "highcode", nil
+}
+
 // CreateRepository creates a personal or organization repository (private by default) and optionally links projectID.
 // If creation succeeds but linking fails, it returns the created repository so the caller can recover without duplicate creation.
 func (s *Service) CreateRepository(ctx context.Context, userID, projectID string, req CreateRepoRequest) (CreateRepoResult, error) {

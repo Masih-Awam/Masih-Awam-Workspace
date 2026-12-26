@@ -21,6 +21,7 @@ func openapiPathsGitHub() map[string]any {
 		"post": oaMap{"tags": []string{"GitHub"}, "summary": "Create a GitHub repository", "security": sec, "requestBody": objBody, "responses": createdJSON},
 	}
 	p["/api/v1/github/repositories/branches"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "List branches for an accessible GitHub repository", "security": sec, "responses": okJSON}}
+	p["/api/v1/github/repositories/detect-mode"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "Detect authoring mode (lowcode/highcode) for a GitHub repository", "security": sec, "responses": okJSON}}
 	p["/api/v1/github/import"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Import a GitHub repository into Workspace", "security": sec, "requestBody": objBody, "responses": createdJSON}}
 
 	p["/api/v1/projects/{project}/github"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "Get project GitHub source control status and diffs", "security": sec, "parameters": []oaMap{projectParam}, "responses": okJSON}}

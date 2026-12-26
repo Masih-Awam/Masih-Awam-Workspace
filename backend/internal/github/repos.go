@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -247,6 +248,23 @@ func (c *Client) CreatePullRequest(ctx context.Context, accessToken, owner, repo
 		Head:    req.Head,
 		Base:    req.Base,
 	}, nil
+}
+
+// HasFile checks whether path exists on owner/repo at branch without fetching the full tree.
+func (c *Client) HasFile(ctx context.Context, accessToken, owner, repo, branch, filePath string) (bool, error) {
+	path := fmt.Sprintf("/repos/%s/%s/contents/%s", url.PathEscape(owner), url.PathEscape(repo), escapeRef(filePath))
+	if strings.TrimSpace(branch) != "" {
+		path += "?ref=" + url.QueryEscape(strings.TrimSpace(branch))
+	}
+	var out any
+	_, status, err := c.doAPIJSON(ctx, http.MethodGet, path, accessToken, nil, &out)
+	if err != nil {
+		if status == http.StatusNotFound || errors.Is(err, ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 func clampPagination(page, perPage int) (int, int) {

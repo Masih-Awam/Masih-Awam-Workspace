@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { ExternalLink, GitBranch, RefreshCw } from "lucide-react";
 import {
+  detectGitHubRepoModeApi,
   importGitHubRepositoryApi,
   listGitHubInstallationsApi,
   listGitHubRepoBranchesApi,
   listGitHubRepositoriesApi,
 } from "@/adapters/github-api";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -50,6 +52,7 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
   const [branchesLoading, setBranchesLoading] = useState(false);
   const [branch, setBranch] = useState("");
   const [authoringMode, setAuthoringMode] = useState<"highcode" | "lowcode">("highcode");
+  const [modeDetecting, setModeDetecting] = useState(false);
   const [projectName, setProjectName] = useState("");
   const [deviceConnectOpen, setDeviceConnectOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -126,6 +129,27 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
       active = false;
     };
   }, [open, selectedRepo, repos]);
+
+  useEffect(() => {
+    if (!open || !selectedRepo) return;
+    const repo = repos.find((r) => r.fullName === selectedRepo);
+    if (!repo) return;
+    let active = true;
+    setModeDetecting(true);
+    void detectGitHubRepoModeApi(repo.owner, repo.name, branch || repo.defaultBranch)
+      .then((detected) => {
+        if (active) setAuthoringMode(detected);
+      })
+      .catch(() => {
+        if (active) setAuthoringMode("highcode");
+      })
+      .finally(() => {
+        if (active) setModeDetecting(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, selectedRepo, branch, repos]);
 
   const handleImport = async () => {
     const repo = repos.find((r) => r.fullName === selectedRepo);
@@ -287,13 +311,14 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
               </div>
               <div className="space-y-1">
                 <Label className="text-[11px]">Authoring Mode</Label>
-                <Select value={authoringMode} onValueChange={(v) => setAuthoringMode(v as "highcode" | "lowcode")}>
-                  <SelectTrigger className="h-8 w-full text-xs"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="highcode">High-Code (Source)</SelectItem>
-                    <SelectItem value="lowcode">Low-Code (Bundle)</SelectItem>
-                  </SelectContent>
-                </Select>
+                <div className="flex h-8 items-center justify-between rounded-md border border-border bg-muted/30 px-2.5">
+                  <span className="text-xs text-foreground">
+                    {modeDetecting ? "Detecting..." : authoringMode === "lowcode" ? "Low-Code (Bundle)" : "High-Code (Source)"}
+                  </span>
+                  <Badge variant="outline" className="text-[10px] font-normal">
+                    {modeDetecting ? "..." : "Auto"}
+                  </Badge>
+                </div>
               </div>
             </div>
 

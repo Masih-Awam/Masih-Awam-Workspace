@@ -108,6 +108,20 @@ export async function listGitHubRepoBranchesApi(
   return data.branches ?? [];
 }
 
+export async function detectGitHubRepoModeApi(
+  owner: string,
+  repo: string,
+  branch: string,
+): Promise<"lowcode" | "highcode"> {
+  const params = new URLSearchParams({ owner, repo });
+  if (branch.trim()) params.set("branch", branch.trim());
+  const res = await fetch(`/api/v1/github/repositories/detect-mode?${params.toString()}`, {
+    credentials: "same-origin",
+  });
+  const data = await parseJsonOrThrow<{ authoringMode: "lowcode" | "highcode" }>(res);
+  return data.authoringMode === "lowcode" ? "lowcode" : "highcode";
+}
+
 export async function createGitHubRepositoryApi(input: {
   projectId?: string;
   owner?: string;
