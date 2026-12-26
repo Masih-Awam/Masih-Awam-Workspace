@@ -58,6 +58,38 @@ export function IdeVerifyTab({ projectId, revision, diagnosticIssues = 0, onPubl
     onPublished?.();
   };
 
+  const handleExportZip = async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/ide/export.zip`, {
+        credentials: "same-origin",
+      });
+      const contentType = res.headers.get("content-type") ?? "";
+      if (!res.ok || !contentType.includes("application/zip")) {
+        const body = (await res.json().catch(() => null)) as { detail?: string; message?: string; error?: string } | null;
+        setStatusMsg(body?.detail ?? body?.message ?? body?.error ?? `Export ZIP failed (${res.status})`);
+        return;
+      }
+      const blob = await res.blob();
+      const disposition = res.headers.get("content-disposition") ?? "";
+      const match = /filename="([^"]+)"/.exec(disposition);
+      const filename = match?.[1] ?? `${projectId}-r${revision}-source.zip`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Export ZIP failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const currentReceipts = receipts.filter((r) => !r.stale && r.revision === revision);
   const staleReceipts = receipts.filter((r) => r.stale || r.revision !== revision);
   const latestPass = currentReceipts.find((r) => r.publishReady && r.status === "passed");
@@ -99,12 +131,9 @@ export function IdeVerifyTab({ projectId, revision, diagnosticIssues = 0, onPubl
               <Rocket className="size-3" /> Publish Verified r{latestPass.revision}
             </Button>
           )}
-          <a
-            className="inline-flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] font-medium hover:bg-muted"
-            href={`/api/v1/projects/${encodeURIComponent(projectId)}/ide/export.zip`}
-          >
+          <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void handleExportZip()}>
             <Download className="size-3" /> Export Source ZIP
-          </a>
+          </Button>
         </div>
         {published && (
           <Badge variant="secondary" className="gap-1">

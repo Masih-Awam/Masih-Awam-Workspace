@@ -287,3 +287,48 @@ func TestSafeSourceExportExcludesSecretsAndCaches(t *testing.T) {
 		t.Fatalf("secrets leaked into export zip: %v", names)
 	}
 }
+
+func TestExportSourceZipHandlesLargeFileAboveDefaultCheckoutBudget(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	src := sourcefiles.NewService(dir, nil)
+	if _, err := src.InitBlank(ctx, "hc-large", "hc-large", "owner-1"); err != nil {
+		t.Fatal(err)
+	}
+	largeContent := strings.Repeat("a", 700*1024)
+	if _, err := src.ApplyChangeset(ctx, "hc-large", sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1,
+		Author:           "owner-1",
+		Message:          "Add large minified bundle above 512 KiB default checkout page",
+		Ops: []sourcefiles.ChangeOp{
+			{Op: "upsert", Path: "public/bundle.min.js", Content: largeContent},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, sha, rev, _, count, err := ExportSourceZip(ctx, src, "hc-large", 2)
+	if err != nil {
+		t.Fatalf("ExportSourceZip failed on large file: %v", err)
+	}
+	if rev != 2 || sha == "" || count == 0 {
+		t.Fatalf("unexpected export meta rev=%d sha=%s count=%d", rev, sha, count)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *zip.File
+	for _, f := range zr.File {
+		if f.Name == "public/bundle.min.js" {
+			found = f
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected public/bundle.min.js in export zip")
+	}
+	if found.UncompressedSize64 != uint64(len(largeContent)) {
+		t.Fatalf("expected size %d, got %d", len(largeContent), found.UncompressedSize64)
+	}
+}
