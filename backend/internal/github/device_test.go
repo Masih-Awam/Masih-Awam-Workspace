@@ -158,3 +158,109 @@ func TestDeviceFlowLifecycleCrossUserAndRefreshWithoutSecret(t *testing.T) {
 		t.Fatalf("expected disconnected after Disconnect, got %+v err=%v", stAfter, err)
 	}
 }
+
+func TestImportHighCodePersistsFrontendMetadata(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newDeviceTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/login/device/code":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_code":      "dc_import",
+				"user_code":        "IMPT-1234",
+				"verification_uri": "https://github.com/login/device",
+				"expires_in":       900,
+				"interval":         1,
+			})
+		case "/login/oauth/access_token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":             "ghu_import_1",
+				"refresh_token":            "ghr_import_1",
+				"expires_in":               28800,
+				"refresh_token_expires_in": 15811200,
+			})
+		case "/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 701, "login": "alice-device", "name": "Alice"})
+		case "/user/installations":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"installations": []any{map[string]any{"id": 99, "account": map[string]any{"login": "alice-device", "type": "User"}}},
+			})
+		case "/user/installations/99/repositories":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"repositories": []any{
+					map[string]any{
+						"id":             555,
+						"name":           "Masih-Awam-Scores",
+						"full_name":      "alice-device/Masih-Awam-Scores",
+						"description":    "Scores app",
+						"private":        true,
+						"default_branch": "main",
+						"owner":          map[string]any{"login": "alice-device"},
+					},
+				},
+			})
+		case "/repos/alice-device/Masih-Awam-Scores":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":             555,
+				"name":           "Masih-Awam-Scores",
+				"full_name":      "alice-device/Masih-Awam-Scores",
+				"description":    "Scores app",
+				"private":        true,
+				"default_branch": "main",
+				"owner":          map[string]any{"login": "alice-device"},
+			})
+		case "/repos/alice-device/Masih-Awam-Scores/git/ref/heads/main":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ref":    "refs/heads/main",
+				"object": map[string]any{"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			})
+		case "/repos/alice-device/Masih-Awam-Scores/git/trees/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sha":       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"truncated": false,
+				"tree":      []any{},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	start, err := svc.StartDeviceFlow(ctx, "user-alice")
+	if err != nil {
+		t.Fatalf("StartDeviceFlow failed: %v", err)
+	}
+	if _, err := svc.PollDeviceFlow(ctx, "user-alice", start.FlowID); err != nil {
+		t.Fatalf("PollDeviceFlow failed: %v", err)
+	}
+
+	res, err := svc.ImportRepository(ctx, "user-alice", githubsvc.ImportRepoRequest{
+		InstallationID: 99,
+		Owner:          "alice-device",
+		Repo:           "Masih-Awam-Scores",
+		Branch:         "main",
+		AuthoringMode:  "highcode",
+	})
+	if err != nil {
+		t.Fatalf("ImportRepository failed: %v", err)
+	}
+
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(res.Project.Data), &doc); err != nil {
+		t.Fatalf("unmarshal imported project data: %v", err)
+	}
+	if doc["colorId"] != "teal" {
+		t.Fatalf("expected colorId=teal, got %v", doc["colorId"])
+	}
+	if updatedAt, ok := doc["updatedAt"].(float64); !ok || updatedAt <= 0 {
+		t.Fatalf("expected updatedAt > 0, got %v", doc["updatedAt"])
+	}
+	if doc["ownerId"] != "user-alice" {
+		t.Fatalf("expected ownerId=user-alice, got %v", doc["ownerId"])
+	}
+	if doc["authoringMode"] != "highcode" {
+		t.Fatalf("expected authoringMode=highcode, got %v", doc["authoringMode"])
+	}
+	if elements, ok := doc["elements"].([]any); !ok || len(elements) != 0 {
+		t.Fatalf("expected empty elements slice, got %v", doc["elements"])
+	}
+}

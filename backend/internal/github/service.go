@@ -539,6 +539,7 @@ func (s *Service) ImportRepository(ctx context.Context, userID string, req Impor
 		if strings.TrimSpace(req.ProjectName) != "" {
 			parsedProj.Name = strings.TrimSpace(req.ProjectName)
 		}
+		parsedProj.OwnerID = userID
 		parsedProj.CreatedAt = now
 		parsedProj.UpdatedAt = now
 		if len(assets) > 0 && s.projectsDir != "" {
@@ -578,6 +579,10 @@ func (s *Service) ImportRepository(ctx context.Context, userID string, req Impor
 		if err := domain.ValidateHighCodeStack(kind, stackID); err != nil {
 			stackID = "blank"
 		}
+		docData, err := buildHighCodeProjectDoc(projectID, name, repo.Description, kind, stackID, userID, now.UnixMilli())
+		if err != nil {
+			return ImportRepoResult{}, err
+		}
 		project = &domain.Project{
 			ID:            projectID,
 			Name:          name,
@@ -585,7 +590,7 @@ func (s *Service) ImportRepository(ctx context.Context, userID string, req Impor
 			StackID:       stackID,
 			AuthoringMode: domain.AuthoringModeHighCode,
 			OwnerID:       userID,
-			Data:          fmt.Sprintf(`{"id":%q,"name":%q,"kind":%q,"stackId":%q,"authoringMode":"highcode","version":1,"elements":[]}`, projectID, name, kind, stackID),
+			Data:          docData,
 			CreatedAt:     now,
 			UpdatedAt:     now,
 		}

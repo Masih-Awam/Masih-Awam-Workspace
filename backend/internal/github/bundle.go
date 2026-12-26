@@ -313,3 +313,26 @@ func BuildHighCodeTree(ctx context.Context, src *sourcefiles.Service, projectID 
 	}
 	return out, treeResp.Revision, treeResp.TreeDigest, warnings, nil
 }
+
+// buildHighCodeProjectDoc constructs a canonical JSON document for an imported High-Code project
+// with all required frontend metadata fields (colorId, updatedAt, ownerId, description, elements).
+func buildHighCodeProjectDoc(id, name, description, kind, stackID, ownerID string, updatedAtMs int64) (string, error) {
+	doc := map[string]any{
+		"id":            id,
+		"name":          name,
+		"description":   description,
+		"kind":          kind,
+		"stackId":       stackID,
+		"colorId":       "teal",
+		"authoringMode": domain.AuthoringModeHighCode,
+		"ownerId":       ownerID,
+		"version":       1,
+		"updatedAt":     updatedAtMs,
+		"elements":      []any{},
+	}
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
