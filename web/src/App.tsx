@@ -28,16 +28,16 @@ export default function App() {
       <Navbar />
       <main>
         <HeroSection />
-        <ViewportSection minHeightClass="min-h-[640px]">
+        <ViewportSection anchorId="overview" minHeightClass="min-h-[640px]">
           <BentoSection />
         </ViewportSection>
-        <ViewportSection minHeightClass="min-h-[560px]">
+        <ViewportSection anchorId="walkthrough" minHeightClass="min-h-[560px]">
           <WalkthroughSection />
         </ViewportSection>
-        <ViewportSection minHeightClass="min-h-[480px]">
+        <ViewportSection anchorId="details" minHeightClass="min-h-[480px]">
           <DeepDiveSection />
         </ViewportSection>
-        <ViewportSection minHeightClass="min-h-[360px]">
+        <ViewportSection anchorId="install" minHeightClass="min-h-[360px]">
           <ClosingSection />
         </ViewportSection>
       </main>

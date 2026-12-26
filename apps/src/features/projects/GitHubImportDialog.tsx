@@ -58,8 +58,11 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
   const [branchesLoading, setBranchesLoading] = useState(false);
   const [branchesError, setBranchesError] = useState<string | null>(null);
   const [branch, setBranch] = useState("");
-  const [authoringMode, setAuthoringMode] = useState<"highcode" | "lowcode">("highcode");
+  const [resolvedBranchKey, setResolvedBranchKey] = useState<string | null>(null);
+  const [authoringMode, setAuthoringMode] = useState<"highcode" | "lowcode" | null>(null);
   const [modeDetecting, setModeDetecting] = useState(false);
+  const [modeError, setModeError] = useState<string | null>(null);
+  const [resolvedModeKey, setResolvedModeKey] = useState<string | null>(null);
   const [projectName, setProjectName] = useState("");
   const [deviceConnectOpen, setDeviceConnectOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -138,6 +141,10 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
     setBranches([]);
     setBranchesError(null);
     setBranch("");
+    setResolvedBranchKey(null);
+    setAuthoringMode(null);
+    setModeError(null);
+    setResolvedModeKey(null);
     try {
       const list = await listGitHubRepositoriesApi(Number(instId), "", ac.signal);
       if (ac.signal.aborted || gen !== repoGenRef.current) return;
@@ -165,13 +172,14 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
     };
   }, [open, selectedInst, loadRepos]);
 
-  const loadBranches = useCallback(async (repo: GitHubRepository) => {
+  const loadBranches = useCallback(async (instId: string, repo: GitHubRepository) => {
     const gen = ++branchGenRef.current;
     branchAbortRef.current?.abort();
     const ac = new AbortController();
     branchAbortRef.current = ac;
     setBranchesLoading(true);
     setBranchesError(null);
+    setResolvedBranchKey(null);
     try {
       const list = await listGitHubRepoBranchesApi(repo.owner, repo.name, ac.signal);
       if (ac.signal.aborted || gen !== branchGenRef.current) return;
@@ -181,9 +189,11 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
         if (list.some((b) => b.name === repo.defaultBranch)) return repo.defaultBranch;
         return list[0]?.name || repo.defaultBranch;
       });
+      setResolvedBranchKey(`${instId}:${repo.fullName}`);
     } catch (err) {
       if (ac.signal.aborted || gen !== branchGenRef.current) return;
       setBranches([]);
+      setResolvedBranchKey(null);
       setBranchesError(err instanceof Error ? err.message : "Failed to load branches.");
     } finally {
       if (!ac.signal.aborted && gen === branchGenRef.current) {
@@ -193,56 +203,91 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
   }, []);
 
   useEffect(() => {
-    if (!open || !selectedRepo) {
+    if (!open || !selectedInst || !selectedRepo) {
       setBranches([]);
       setBranchesError(null);
+      setResolvedBranchKey(null);
       return;
     }
     const repo = repos.find((r) => r.fullName === selectedRepo);
     if (!repo) return;
-    void loadBranches(repo);
+    void loadBranches(selectedInst, repo);
     return () => {
       branchGenRef.current++;
       branchAbortRef.current?.abort();
     };
-  }, [open, selectedRepo, repos, loadBranches]);
+  }, [open, selectedInst, selectedRepo, repos, loadBranches]);
 
-  useEffect(() => {
-    if (!open || !selectedRepo) return;
-    const repo = repos.find((r) => r.fullName === selectedRepo);
-    if (!repo) return;
+  const detectMode = useCallback(async (instId: string, repo: GitHubRepository, targetBranch: string) => {
     const gen = ++modeGenRef.current;
     modeAbortRef.current?.abort();
     const ac = new AbortController();
     modeAbortRef.current = ac;
+    const modeKey = `${instId}:${repo.fullName}:${targetBranch}`;
     setModeDetecting(true);
-    void detectGitHubRepoModeApi(repo.owner, repo.name, branch || repo.defaultBranch, ac.signal)
-      .then((detected) => {
-        if (!ac.signal.aborted && gen === modeGenRef.current) setAuthoringMode(detected);
-      })
-      .catch(() => {
-        if (!ac.signal.aborted && gen === modeGenRef.current) setAuthoringMode("highcode");
-      })
-      .finally(() => {
-        if (!ac.signal.aborted && gen === modeGenRef.current) setModeDetecting(false);
-      });
-    return () => {
-      modeGenRef.current++;
-      ac.abort();
-    };
-  }, [open, selectedRepo, branch, repos]);
+    setModeError(null);
+    setAuthoringMode(null);
+    setResolvedModeKey(null);
+    try {
+      const detected = await detectGitHubRepoModeApi(repo.owner, repo.name, targetBranch, ac.signal);
+      if (ac.signal.aborted || gen !== modeGenRef.current) return;
+      setAuthoringMode(detected);
+      setResolvedModeKey(modeKey);
+    } catch (err) {
+      if (ac.signal.aborted || gen !== modeGenRef.current) return;
+      setAuthoringMode(null);
+      setResolvedModeKey(null);
+      setModeError(err instanceof Error ? err.message : "Failed to detect authoring mode.");
+    } finally {
+      if (!ac.signal.aborted && gen === modeGenRef.current) setModeDetecting(false);
+    }
+  }, []);
 
-  const handleImport = async () => {
+  useEffect(() => {
+    if (!open || !selectedInst || !selectedRepo) {
+      setAuthoringMode(null);
+      setModeError(null);
+      setResolvedModeKey(null);
+      return;
+    }
     const repo = repos.find((r) => r.fullName === selectedRepo);
     if (!repo) return;
+    const targetBranch = branch || repo.defaultBranch;
+    void detectMode(selectedInst, repo, targetBranch);
+    return () => {
+      modeGenRef.current++;
+      modeAbortRef.current?.abort();
+    };
+  }, [open, selectedInst, selectedRepo, branch, repos, detectMode]);
+
+  const activeRepo = repos.find((r) => r.fullName === selectedRepo);
+  const currentBranchKey = selectedInst && selectedRepo ? `${selectedInst}:${selectedRepo}` : null;
+  const effectiveBranch = branch.trim() || activeRepo?.defaultBranch || "";
+  const currentModeKey =
+    selectedInst && selectedRepo && effectiveBranch ? `${selectedInst}:${selectedRepo}:${effectiveBranch}` : null;
+
+  const canImport =
+    !busy &&
+    Boolean(selectedInst && activeRepo && effectiveBranch && authoringMode) &&
+    !reposLoading &&
+    !branchesLoading &&
+    !modeDetecting &&
+    !reposError &&
+    !branchesError &&
+    !modeError &&
+    resolvedBranchKey === currentBranchKey &&
+    resolvedModeKey === currentModeKey;
+
+  const handleImport = async () => {
+    if (!canImport || !activeRepo || !authoringMode) return;
     setBusy(true);
     setError(null);
     try {
       const res = await importGitHubRepositoryApi({
         installationId: Number(selectedInst),
-        owner: repo.owner,
-        repo: repo.name,
-        branch: branch.trim() || repo.defaultBranch,
+        owner: activeRepo.owner,
+        repo: activeRepo.name,
+        branch: effectiveBranch,
         authoringMode,
         projectName: projectName.trim() || undefined,
       });
@@ -390,8 +435,14 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
                   loading={reposLoading}
                   onChange={(v) => {
                     setSelectedRepo(v);
+                    setBranches([]);
+                    setBranchesError(null);
+                    setResolvedBranchKey(null);
+                    setAuthoringMode(null);
+                    setModeError(null);
+                    setResolvedModeKey(null);
                     const found = repos.find((r) => r.fullName === v);
-                    if (found) setBranch(found.defaultBranch);
+                    setBranch(found ? found.defaultBranch : "");
                   }}
                 />
               )}
@@ -409,7 +460,7 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
                       variant="outline"
                       onClick={() => {
                         const found = repos.find((r) => r.fullName === selectedRepo);
-                        if (found) void loadBranches(found);
+                        if (found && selectedInst) void loadBranches(selectedInst, found);
                       }}
                     >
                       Retry
@@ -438,13 +489,61 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
                 <Label className="text-[11px]">Authoring Mode</Label>
                 {modeDetecting ? (
                   <InlineStatusSkeleton label="Detecting mode..." />
+                ) : modeError ? (
+                  <div role="alert" className="space-y-1.5 rounded-md border border-destructive/30 bg-destructive/10 p-2 text-[11px] text-destructive">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="truncate">{modeError}</span>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          if (activeRepo && selectedInst && effectiveBranch) {
+                            void detectMode(selectedInst, activeRepo, effectiveBranch);
+                          }
+                        }}
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          setAuthoringMode("highcode");
+                          setModeError(null);
+                          setResolvedModeKey(currentModeKey);
+                        }}
+                      >
+                        Use High-Code
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          setAuthoringMode("lowcode");
+                          setModeError(null);
+                          setResolvedModeKey(currentModeKey);
+                        }}
+                      >
+                        Use Low-Code
+                      </Button>
+                    </div>
+                  </div>
                 ) : (
                   <div className="flex h-8 items-center justify-between rounded-md border border-border bg-muted/30 px-2.5">
                     <span className="text-xs text-foreground">
-                      {authoringMode === "lowcode" ? "Low-Code (Bundle)" : "High-Code (Source)"}
+                      {authoringMode === "lowcode"
+                        ? "Low-Code (Bundle)"
+                        : authoringMode === "highcode"
+                          ? "High-Code (Source)"
+                          : "Pending"}
                     </span>
                     <Badge variant="outline" className="text-[10px] font-normal">
-                      Auto
+                      {authoringMode ? "Auto" : "Wait"}
                     </Badge>
                   </div>
                 )}
@@ -461,7 +560,7 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
         <DialogFooter>
           <Button type="button" variant="outline" size="sm" onClick={onClose}>Cancel</Button>
           {connection?.connected && (
-            <Button type="button" size="sm" disabled={busy || !selectedRepo} onClick={() => void handleImport()}>
+            <Button type="button" size="sm" disabled={!canImport} onClick={() => void handleImport()}>
               {busy && <RefreshCw className="size-3.5 animate-spin" />}
               Import Repository
             </Button>

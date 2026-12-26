@@ -5,11 +5,9 @@ import {
 } from "lucide-react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
-  cancelIdeJobApi,
   evictIdeCacheApi,
-  getIdeJobApi, getIdeLspCompletionApi,
+  getIdeLspCompletionApi,
   getIdeLspDefinitionApi, getIdeLspDiagnosticsApi, getIdeLspHoverApi,
-  startIdeJobApi,
 } from "@/adapters/ide-api";
 import { subscribeProjectEvents } from "@/adapters/projects-api";
 import { CodeEditorSkeleton, PanelListSkeleton, StudioShellSkeleton } from "@/components/PageSkeletons";
@@ -122,7 +120,6 @@ export function ProjectIdePage() {
   const [sidebarWidth, setSidebarWidth] = useState(260);
   const [quickOpen, setQuickOpen] = useState(false);
   const [showBottomPanel, setShowBottomPanel] = useState(false);
-  const [startingJob, setStartingJob] = useState(false);
   const [diagState, setDiagState] = useState<{ key: string; items: IdeLSPDiagnostic[] }>({ key: "", items: [] });
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
@@ -138,9 +135,11 @@ export function ProjectIdePage() {
     lspServers,
     workload,
     jobs,
-    setJobs,
     activeJob,
-    setActiveJob,
+    startingJob,
+    startTask,
+    selectJob,
+    cancelJob,
     telemetryLoading,
   } = useIdeTelemetry(activeProjectId, mode, showBottomPanel);
 
@@ -761,18 +760,9 @@ export function ProjectIdePage() {
             projectId={project.id} revision={revision}
             jobs={jobs} activeJob={activeJob} diagnostics={visibleDiagnostics}
             startingJob={startingJob}
-            onStartTask={(taskId) => {
-              setStartingJob(true);
-              void startIdeJobApi(project.id, taskId).then((res) => {
-                setStartingJob(false);
-                if (res.ok) {
-                  setJobs((prev) => [res.data, ...prev.filter((j) => j.id !== res.data.id)]);
-                  setActiveJob({ job: res.data, output: "", nextOffset: 0, done: false });
-                }
-              });
-            }}
-            onSelectJob={(jobId) => void getIdeJobApi(project.id, jobId, 0).then((res) => { if (res.ok) setActiveJob(res.data); })}
-            onCancelJob={(jobId) => void cancelIdeJobApi(project.id, jobId).then((res) => { if (res.ok) void getIdeJobApi(project.id, jobId, 0).then((det) => { if (det.ok) setActiveJob(det.data); }); })}
+            onStartTask={(taskId) => void startTask(taskId)}
+            onSelectJob={(jobId) => void selectJob(jobId)}
+            onCancelJob={(jobId) => void cancelJob(jobId)}
             onEvictCache={() => void evictIdeCacheApi(project.id)}
             onPublished={() => { if (workload?.preview.supported) { setPreviewAutoStartNonce((n) => n + 1); setWorkspaceTab("preview"); } }}
             onSelectDiagnostic={(p, line) => { void openFile(p); setRevealLine({ path: p, line }); }} onClose={() => setShowBottomPanel(false)}

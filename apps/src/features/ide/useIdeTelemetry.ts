@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  cancelIdeJobApi,
   getIdeCapabilitiesApi,
   getIdeJobApi,
   getIdeLspStatusApi,
   listIdeJobsApi,
+  startIdeJobApi,
 } from "@/adapters/ide-api";
 import { getIdeWorkloadApi } from "@/adapters/ide-workloads-api";
 import type {
@@ -25,10 +27,11 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
   const [workloadByProject, setWorkloadByProject] = useState<Record<string, IdeWorkloadDescriptor>>({});
   const [jobsByProject, setJobsByProject] = useState<Record<string, IdeJobRecord[]>>({});
   const [activeJobByProject, setActiveJobByProject] = useState<Record<string, IdeJobDetail | null>>({});
+  const [startingJobByProject, setStartingJobByProject] = useState<Record<string, boolean>>({});
   const [telemetryLoading, setTelemetryLoading] = useState(false);
 
-  const activeProjectRef = useRef(activeProjectId);
-  activeProjectRef.current = activeProjectId;
+  const jobOpSeqByProjectRef = useRef<Record<string, number>>({});
+  const selectJobAbortByProjectRef = useRef<Record<string, AbortController>>({});
 
   useEffect(() => {
     if (!activeProjectId || mode !== "highcode") {
@@ -75,26 +78,66 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
   const workload = activeProjectId ? (workloadByProject[activeProjectId] ?? null) : null;
   const jobs = activeProjectId ? (jobsByProject[activeProjectId] ?? EMPTY_JOBS) : EMPTY_JOBS;
   const activeJob = activeProjectId ? (activeJobByProject[activeProjectId] ?? null) : null;
+  const startingJob = activeProjectId ? (startingJobByProject[activeProjectId] ?? false) : false;
 
-  const setJobs = useCallback((action: SetStateAction<IdeJobRecord[]>) => {
-    const pid = activeProjectRef.current;
-    if (!pid) return;
-    setJobsByProject((prev) => {
-      const current = prev[pid] ?? EMPTY_JOBS;
-      const next = typeof action === "function" ? action(current) : action;
-      return { ...prev, [pid]: next };
-    });
-  }, []);
+  const startTask = useCallback(async (taskId: string) => {
+    const targetProjectId = activeProjectId;
+    if (!targetProjectId) return;
+    const seq = (jobOpSeqByProjectRef.current[targetProjectId] ?? 0) + 1;
+    jobOpSeqByProjectRef.current[targetProjectId] = seq;
+    selectJobAbortByProjectRef.current[targetProjectId]?.abort();
+    setStartingJobByProject((prev) => ({ ...prev, [targetProjectId]: true }));
+    try {
+      const res = await startIdeJobApi(targetProjectId, taskId);
+      if (!res.ok) return;
+      setJobsByProject((prev) => {
+        const list = prev[targetProjectId] ?? EMPTY_JOBS;
+        return { ...prev, [targetProjectId]: [res.data, ...list.filter((j) => j.id !== res.data.id)] };
+      });
+      if (jobOpSeqByProjectRef.current[targetProjectId] !== seq) return;
+      setActiveJobByProject((prev) => ({
+        ...prev,
+        [targetProjectId]: { job: res.data, output: "", nextOffset: 0, done: false },
+      }));
+    } finally {
+      setStartingJobByProject((prev) => ({ ...prev, [targetProjectId]: false }));
+    }
+  }, [activeProjectId]);
 
-  const setActiveJob = useCallback((action: SetStateAction<IdeJobDetail | null>) => {
-    const pid = activeProjectRef.current;
-    if (!pid) return;
+  const selectJob = useCallback(async (jobId: string) => {
+    const targetProjectId = activeProjectId;
+    if (!targetProjectId) return;
+    const seq = (jobOpSeqByProjectRef.current[targetProjectId] ?? 0) + 1;
+    jobOpSeqByProjectRef.current[targetProjectId] = seq;
+    selectJobAbortByProjectRef.current[targetProjectId]?.abort();
+    const ac = new AbortController();
+    selectJobAbortByProjectRef.current[targetProjectId] = ac;
+    const res = await getIdeJobApi(targetProjectId, jobId, 0, ac.signal);
+    if (!res.ok || ac.signal.aborted || jobOpSeqByProjectRef.current[targetProjectId] !== seq) return;
+    setActiveJobByProject((prev) => ({ ...prev, [targetProjectId]: res.data }));
+  }, [activeProjectId]);
+
+  const cancelJob = useCallback(async (jobId: string) => {
+    const targetProjectId = activeProjectId;
+    if (!targetProjectId) return;
+    const seq = jobOpSeqByProjectRef.current[targetProjectId] ?? 0;
+    const res = await cancelIdeJobApi(targetProjectId, jobId);
+    if (!res.ok) return;
+    const det = await getIdeJobApi(targetProjectId, jobId, 0);
+    if (!det.ok) return;
+    setJobsByProject((prev) => ({
+      ...prev,
+      [targetProjectId]: (prev[targetProjectId] ?? EMPTY_JOBS).map((j) =>
+        j.id === det.data.job.id ? det.data.job : j,
+      ),
+    }));
+    if (jobOpSeqByProjectRef.current[targetProjectId] !== seq) return;
     setActiveJobByProject((prev) => {
-      const current = prev[pid] ?? null;
-      const next = typeof action === "function" ? action(current) : action;
-      return { ...prev, [pid]: next };
+      const current = prev[targetProjectId];
+      if (current && current.job.id !== jobId) return prev;
+      return { ...prev, [targetProjectId]: det.data };
     });
-  }, []);
+  }, [activeProjectId]);
 
   const activeJobId = activeJob && !activeJob.done ? activeJob.job.id : "";
   const activeJobOffsetRef = useRef(0);
@@ -103,13 +146,15 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
   const pollActiveJob = useCallback(async (signal: AbortSignal) => {
     if (!activeProjectId || !activeJobId) return;
     const targetProjectId = activeProjectId;
+    const targetJobId = activeJobId;
+    const targetSeq = jobOpSeqByProjectRef.current[targetProjectId] ?? 0;
     const offset = activeJobOffsetRef.current;
-    const res = await getIdeJobApi(targetProjectId, activeJobId, offset, signal);
-    if (!res.ok || signal.aborted) return;
+    const res = await getIdeJobApi(targetProjectId, targetJobId, offset, signal);
+    if (!res.ok || signal.aborted || jobOpSeqByProjectRef.current[targetProjectId] !== targetSeq) return;
     setActiveJobByProject((prev) => {
       const current = prev[targetProjectId];
-      if (!current || current.job.id !== res.data.job.id) {
-        return { ...prev, [targetProjectId]: res.data };
+      if (!current || current.job.id !== targetJobId || res.data.job.id !== targetJobId) {
+        return prev;
       }
       return {
         ...prev,
@@ -134,9 +179,11 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
     lspServers,
     workload,
     jobs,
-    setJobs,
     activeJob,
-    setActiveJob,
+    startingJob,
+    startTask,
+    selectJob,
+    cancelJob,
     telemetryLoading,
   };
 }

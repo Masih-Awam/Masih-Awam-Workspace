@@ -238,4 +238,41 @@ describe("Landing App, HeroSection, BentoSection, DeepDiveSection, and entrypoin
 
     vi.unstubAllGlobals();
   });
+
+  it("preserves #install and #walkthrough anchor targets before scroll and mounts without duplicate IDs on hash navigation", async () => {
+    window.location.hash = "";
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+        takeRecords() {
+          return [];
+        }
+        root = null;
+        rootMargin = "";
+        thresholds = [];
+      },
+    );
+
+    render(<App />);
+
+    // Both "Get started" (#install) and "See it work" (#walkthrough) exist in DOM before any scroll.
+    expect(document.querySelectorAll("#install")).toHaveLength(1);
+    expect(document.querySelectorAll("#walkthrough")).toHaveLength(1);
+
+    window.location.hash = "#install";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    expect(await screen.findByRole("heading", { level: 2, name: "Build in one workspace." })).toBeInTheDocument();
+    expect(document.querySelectorAll("#install")).toHaveLength(1);
+
+    window.location.hash = "#walkthrough";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    expect(await screen.findByRole("heading", { level: 2, name: "Watch one app take shape." })).toBeInTheDocument();
+    expect(document.querySelectorAll("#walkthrough")).toHaveLength(1);
+
+    window.location.hash = "";
+    vi.unstubAllGlobals();
+  });
 });
