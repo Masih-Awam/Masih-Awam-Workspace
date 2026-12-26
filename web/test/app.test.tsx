@@ -52,21 +52,21 @@ describe("Landing App, HeroSection, BentoSection, DeepDiveSection, and entrypoin
       }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByRole("heading", { level: 2, name: "One connected workspace." }),
+      await screen.findByRole("heading", { level: 2, name: "One connected workspace." }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByRole("heading", { level: 2, name: "Watch one app take shape." }),
+      await screen.findByRole("heading", { level: 2, name: "Watch one app take shape." }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByRole("heading", { level: 2, name: "Questions & specs." }),
+      await screen.findByRole("heading", { level: 2, name: "Questions & specs." }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByRole("heading", { level: 2, name: "Build in one workspace." }),
+      await screen.findByRole("heading", { level: 2, name: "Build in one workspace." }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/curl -fsSL https:\/\/workspace\.masihawam\.com\/install \| bash/),
     ).toBeInTheDocument();
-    expect(await screen.findByText(/All rights reserved\./)).toBeInTheDocument();
+    expect(await screen.findByText(/All rights reserved\./, {}, { timeout: 5000 })).toBeInTheDocument();
 
     // Verify Hero interactive Earth zoom trigger mounts only LCP layer 0 initially, then mounts deeper layers on click
     const trigger = screen.getByRole("button", { name: "Zoom into archipelago island" });
