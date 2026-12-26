@@ -97,12 +97,13 @@ func buildAndPrepareWebPreview(ctx context.Context, caps CapabilityReport, workD
 	serveRoot := workDir
 
 	if tool == "vite" {
-		if !hasVerifiedNodeCompatibility(workDir) {
-			return ToolProbe{}, "", nil, fmt.Errorf("%w: Vite preview requires lockfile compatibility and verified managed Node.js dependencies", ErrPreviewBlocked)
+		nm := managedNodeModulesDir()
+		if err := verifyManagedNodeCompatibility(workDir, nm); err != nil {
+			return ToolProbe{}, "", nil, fmt.Errorf("%w: %v", ErrPreviewBlocked, err)
 		}
-		nm := linkManagedNodeModules(workDir)
-		if nm == "" || !managedNodeRevisionPresent(nm) {
-			return ToolProbe{}, "", nil, fmt.Errorf("%w: managed nodejs toolchain with verified .revision.json is required for Vite preview", ErrToolchainUnavailable)
+		nm = linkManagedNodeModules(workDir)
+		if nm == "" {
+			return ToolProbe{}, "", nil, fmt.Errorf("%w: managed nodejs toolchain is required for Vite preview", ErrToolchainUnavailable)
 		}
 		if valid, vErr := validateApprovedRoot(nm); vErr == nil {
 			extraRO = append(extraRO, valid)

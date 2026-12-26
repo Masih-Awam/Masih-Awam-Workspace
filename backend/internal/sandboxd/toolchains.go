@@ -500,6 +500,10 @@ func (s *ToolchainStore) itemWithLatest(stack string, spec ToolchainSpec, st too
 		supported = false
 		note = "BLOCKED: isolated checksum-verified gopls provisioning not configured"
 	}
+	if supported && stack == "ts-lsp" && installed == "" {
+		supported = false
+		note = "BLOCKED: reviewed locked dependency manifest and isolated probe not provisioned for ts-lsp " + pinnedTSLSPVersion
+	}
 	return toolchain.Item{
 		Stack:             stack,
 		Name:              spec.Name,

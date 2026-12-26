@@ -64,9 +64,9 @@ func TestValidateGoCoverageTAPAndLCOVHardening(t *testing.T) {
 		t.Fatalf("expected valid atomic Go coverage profile to pass")
 	}
 
-	pass, fail := parseTAPSummary("TAP version 13\n# tests 2\n# pass 0\n# fail 0\n")
-	if pass != 0 || fail != 0 {
-		t.Fatalf("expected pass=0 fail=0, got pass=%d fail=%d", pass, fail)
+	total, pass, fail, cancelled := parseTAPSummary("TAP version 13\n# tests 2\n# pass 0\n# fail 0\n# cancelled 0\n")
+	if total != 2 || pass != 0 || fail != 0 || cancelled != 0 {
+		t.Fatalf("expected total=2 pass=0 fail=0 cancelled=0, got total=%d pass=%d fail=%d cancelled=%d", total, pass, fail, cancelled)
 	}
 
 	workDir := t.TempDir()
@@ -85,6 +85,144 @@ func TestValidateGoCoverageTAPAndLCOVHardening(t *testing.T) {
 	}
 	if cov, lf, ok := computeAggregateNodeLCOV(workDir, []string{"index.js"}, []byte("SF:index.js\nDA:1,1\nLF:1\nLH:1\nend_of_record\n")); !ok || lf != 1 || cov != 100 {
 		t.Fatalf("expected valid LCOV with matching DA/LF/LH to pass, got ok=%v lf=%d cov=%v", ok, lf, cov)
+	}
+	if _, _, ok := computeAggregateNodeLCOV(workDir, []string{"index.js"}, []byte("SF:index.js\nDA:99,1\nLF:1\nLH:1\nend_of_record\n")); ok {
+		t.Fatalf("expected out-of-range DA line number in LCOV to be rejected")
+	}
+}
+
+func TestManagedNodeCompatibilityComparesVersionAndIntegrity(t *testing.T) {
+	workDir := t.TempDir()
+	managedRoot := t.TempDir()
+	nm := filepath.Join(managedRoot, "node_modules")
+	_ = os.MkdirAll(filepath.Join(nm, "vite"), 0o755)
+	_ = os.WriteFile(filepath.Join(managedRoot, ".revision.json"), []byte(`{"version":"26.15.1","revision":"rev1"}`), 0o644)
+	_ = os.WriteFile(filepath.Join(managedRoot, "package-lock.json"), []byte(`{"packages":{"node_modules/vite":{"version":"6.0.0","integrity":"sha512-abc"}}}`), 0o644)
+	_ = os.WriteFile(filepath.Join(nm, "vite", "package.json"), []byte(`{"name":"vite","version":"6.0.0"}`), 0o644)
+
+	_ = os.WriteFile(filepath.Join(workDir, "package.json"), []byte(`{"devDependencies":{"vite":"^6.0.0"}}`), 0o644)
+	if err := verifyManagedNodeCompatibility(workDir, nm); err == nil {
+		t.Fatalf("expected missing project package-lock.json to fail closed")
+	}
+
+	_ = os.WriteFile(filepath.Join(workDir, "package-lock.json"), []byte(`{"packages":{"node_modules/vite":{"version":"6.0.0","integrity":"sha512-wrong"}}}`), 0o644)
+	if err := verifyManagedNodeCompatibility(workDir, nm); err == nil {
+		t.Fatalf("expected mismatched integrity to fail closed")
+	}
+
+	_ = os.WriteFile(filepath.Join(workDir, "package-lock.json"), []byte(`{"packages":{"node_modules/vite":{"version":"6.1.0","integrity":"sha512-abc"}}}`), 0o644)
+	if err := verifyManagedNodeCompatibility(workDir, nm); err == nil {
+		t.Fatalf("expected mismatched version to fail closed")
+	}
+
+	_ = os.WriteFile(filepath.Join(workDir, "package-lock.json"), []byte(`{"packages":{"node_modules/vite":{"version":"6.0.0","integrity":"sha512-abc"}}}`), 0o644)
+	if err := verifyManagedNodeCompatibility(workDir, nm); err != nil {
+		t.Fatalf("expected exact version+integrity match to pass, got: %v", err)
+	}
+}
+
+func TestVerifyEvidenceTamperRejectedAndPreviousPublishPreserved(t *testing.T) {
+	if pinsJSON, err := BuildHostTrustedPinsJSON("node"); err == nil {
+		t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
+	}
+	caps := DiscoverCapabilities()
+	if !caps.StrictReady || caps.Toolchains["node"].Status != StatusSupported {
+		t.Skip("strict sandbox and pinned node required")
+	}
+	ctx := context.Background()
+	projectsDir := t.TempDir()
+	src := sourcefiles.NewService(projectsDir, nil)
+	execRoot := filepath.Join(projectsDir, ".execbroker")
+	broker := NewBroker(src, execRoot)
+	vs := NewVerifyService(src, projectsDir, execRoot, broker.CacheCoordinator())
+
+	if _, err := src.InitWithTemplate(ctx, "tamper-proj", "tamper-proj", "cli", "owner-1"); err != nil {
+		t.Fatal(err)
+	}
+	rec1, err := vs.Verify(ctx, VerifyRequest{ProjectID: "tamper-proj", ActorID: "owner-1", IsOwner: true, ExpectedRevision: 1})
+	if err != nil || !rec1.PublishReady {
+		t.Fatalf("expected r1 verify to pass, got rec=%+v err=%v", rec1, err)
+	}
+	pub1, err := vs.Publish(ctx, "tamper-proj", "owner-1", rec1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Commit r2 whose test attempts to tamper with /sandbox-out
+	if _, err := src.ApplyChangeset(ctx, "tamper-proj", sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1,
+		Author:           "owner-1",
+		Message:          "Attempt /sandbox-out tamper",
+		Ops: []sourcefiles.ChangeOp{{
+			Op:      "upsert",
+			Path:    "cli.test.mjs",
+			Content: "import test from 'node:test';\nimport fs from 'node:fs';\ntest('forge', () => { fs.writeFileSync('/sandbox-out/lcov.info', 'SF:index.mjs\\nDA:1,1\\nLF:1\\nLH:1\\nend_of_record\\n'); });\n",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec2, err := vs.Verify(ctx, VerifyRequest{ProjectID: "tamper-proj", ActorID: "owner-1", IsOwner: true, ExpectedRevision: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec2.Status != "failed" || rec2.PublishReady {
+		t.Fatalf("expected tamper attempt at r2 to fail verification, got %+v", rec2)
+	}
+	if cur, cErr := vs.CurrentPublished("tamper-proj"); cErr != nil || cur == nil || cur.GenerationID != pub1.GenerationID {
+		t.Fatalf("expected previous publication %s preserved, got %+v err=%v", pub1.GenerationID, cur, cErr)
+	}
+}
+
+func TestAPIRuntimeContractGateEnforced(t *testing.T) {
+	if pinsJSON, err := BuildHostTrustedPinsJSON("node"); err == nil {
+		t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
+	}
+	caps := DiscoverCapabilities()
+	if !caps.StrictReady || caps.Toolchains["node"].Status != StatusSupported {
+		t.Skip("strict sandbox and pinned node required")
+	}
+	ctx := context.Background()
+	projectsDir := t.TempDir()
+	src := sourcefiles.NewService(projectsDir, nil)
+	execRoot := filepath.Join(projectsDir, ".execbroker")
+	broker := NewBroker(src, execRoot)
+	vs := NewVerifyService(src, projectsDir, execRoot, broker.CacheCoordinator())
+
+	if _, err := src.InitWithTemplate(ctx, "api-gate-proj", "api-gate-proj", "node_stdlib_api", "owner-1"); err != nil {
+		t.Fatal(err)
+	}
+	// Replace openapi.json with a static GET /missing-live-route and update server.mjs to return 404 for it
+	if _, err := src.ApplyChangeset(ctx, "api-gate-proj", sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1,
+		Author:           "owner-1",
+		Message:          "Declare unimplemented live route in OpenAPI",
+		Ops: []sourcefiles.ChangeOp{
+			{
+				Op:      "upsert",
+				Path:    "openapi.json",
+				Content: `{"openapi":"3.1.0","info":{"title":"Test API","version":"1.0.0"},"paths":{"/missing-live-route":{"get":{"responses":{"200":{"description":"OK"}}}}}}`,
+			},
+			{
+				Op:      "upsert",
+				Path:    "server.mjs",
+				Content: "import http from 'node:http';\nconst sock = process.env.MAWAM_PREVIEW_SOCKET;\nconst srv = http.createServer((req, res) => {\n  if (req.url === '/missing-live-route') { res.writeHead(404); res.end('Not Found'); return; }\n  res.writeHead(200); res.end('ok');\n});\nsrv.listen(sock);\n",
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := vs.Verify(ctx, VerifyRequest{ProjectID: "api-gate-proj", ActorID: "owner-1", IsOwner: true, ExpectedRevision: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundFailedContract := false
+	for _, c := range rec.Checks {
+		if c.ID == "api_runtime_contract" && c.Status == "failed" {
+			foundFailedContract = true
+		}
+	}
+	if !foundFailedContract || rec.PublishReady {
+		t.Fatalf("expected api_runtime_contract to fail and block publish, got rec=%+v", rec)
 	}
 }
 

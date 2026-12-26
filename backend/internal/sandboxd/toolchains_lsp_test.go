@@ -23,8 +23,8 @@ func TestRustAnalyzerPinnedChecksumFailClosed(t *testing.T) {
 				t.Fatalf("expected rust-lsp Supported=false when checksum is unprovisioned")
 			}
 		}
-		if it.Stack == "go-lsp" && it.Installed == "" && it.Supported {
-			t.Fatalf("expected go-lsp Supported=false when isolated checksum-verified provisioning is unconfigured")
+		if (it.Stack == "go-lsp" || it.Stack == "ts-lsp") && it.Installed == "" && it.Supported {
+			t.Fatalf("expected %s Supported=false when isolated checksum-verified provisioning is unconfigured", it.Stack)
 		}
 	}
 }
@@ -34,8 +34,8 @@ func TestGoplsAndTypeScriptLSPFailClosedWithoutHostFallback(t *testing.T) {
 	if err := ts.installGoplsLSP(context.Background()); !errors.Is(err, ErrToolchainChecksum) {
 		t.Fatalf("expected ErrToolchainChecksum for go-lsp, got: %v", err)
 	}
-	if err := ts.installTypeScriptLSP(context.Background()); !errors.Is(err, ErrToolchainDownload) {
-		t.Fatalf("expected ErrToolchainDownload when managed Node.js runtime missing, got: %v", err)
+	if err := ts.installTypeScriptLSP(context.Background()); !errors.Is(err, ErrToolchainChecksum) {
+		t.Fatalf("expected ErrToolchainChecksum for ts-lsp when locked manifest missing, got: %v", err)
 	}
 }
 

@@ -75,83 +75,8 @@ func sanitizedLSPEnv(workDir, pathEnv string, extra ...string) []string {
 	return append(env, extra...)
 }
 
-func (s *ToolchainStore) installTypeScriptLSP(ctx context.Context) error {
-	runtimeDir := filepath.Join(s.stackDir("nodejs"), "runtime")
-	npmBin := filepath.Join(runtimeDir, "bin", "npm")
-	if _, err := os.Stat(npmBin); err != nil {
-		return fmt.Errorf("%w: managed Node.js runtime is required to install typescript-language-server (no host fallback)", ErrToolchainDownload)
-	}
-	targetDir := s.stackDir("ts-lsp")
-	toolchainsRoot := filepath.Dir(targetDir)
-	stagingDir := filepath.Join(toolchainsRoot, ".staging-ts-lsp-"+randHex(6))
-	scratchDir := filepath.Join(toolchainsRoot, ".tmp-ts-lsp-"+randHex(6))
-	defer func() {
-		_ = os.RemoveAll(scratchDir)
-	}()
-	for _, d := range []string{stagingDir, filepath.Join(scratchDir, "home"), filepath.Join(scratchDir, "tmp")} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			_ = os.RemoveAll(stagingDir)
-			return err
-		}
-	}
-	installCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
-	pathEnv := filepath.Join(runtimeDir, "bin") + ":/usr/local/bin:/usr/bin:/bin"
-	cmd := exec.CommandContext(
-		installCtx,
-		npmBin,
-		"install",
-		"--prefix", "/sandbox-rw",
-		"--ignore-scripts",
-		"--no-audit",
-		"--no-fund",
-		"typescript-language-server@"+pinnedTSLSPVersion,
-		"typescript@"+pinnedTSVersion,
-	)
-	cmd.Dir = stagingDir
-	cmd.Env = sanitizedLSPEnv(
-		"/sandbox-rw",
-		pathEnv,
-		"npm_config_ignore_scripts=true",
-		"npm_config_registry=https://registry.npmjs.org",
-		"npm_config_cache=/sandbox-cache",
-	)
-	cleanup, isoErr := applyNpmInstallIsolation(stagingDir, scratchDir, runtimeDir, cmd)
-	if isoErr != nil {
-		_ = os.RemoveAll(stagingDir)
-		return isoErr
-	}
-	out, runErr := runBoundedLSPCmd(cmd)
-	cleanup()
-	if runErr != nil {
-		_ = os.RemoveAll(stagingDir)
-		return fmt.Errorf("%w: isolated npm install typescript-language-server failed: %s", ErrToolchainDownload, strings.TrimSpace(out))
-	}
-	stagedBin := filepath.Join(stagingDir, "node_modules", ".bin", "typescript-language-server")
-	if _, ok := probeLSPBinaryVersion(stagedBin, "--version"); !ok {
-		_ = os.RemoveAll(stagingDir)
-		return fmt.Errorf("%w: typescript-language-server verification failed", ErrToolchainVerify)
-	}
-	backupDir := filepath.Join(toolchainsRoot, ".backup-ts-lsp-"+randHex(6))
-	hadExisting := false
-	if _, err := os.Lstat(targetDir); err == nil {
-		if err := os.Rename(targetDir, backupDir); err != nil {
-			_ = os.RemoveAll(stagingDir)
-			return err
-		}
-		hadExisting = true
-	}
-	if err := os.Rename(stagingDir, targetDir); err != nil {
-		if hadExisting {
-			_ = os.Rename(backupDir, targetDir)
-		}
-		_ = os.RemoveAll(stagingDir)
-		return err
-	}
-	if hadExisting {
-		_ = os.RemoveAll(backupDir)
-	}
-	return nil
+func (s *ToolchainStore) installTypeScriptLSP(_ context.Context) error {
+	return fmt.Errorf("%w: reviewed package-lock.json and isolated verification not provisioned for ts-lsp %s (installation disabled)", ErrToolchainChecksum, pinnedTSLSPVersion)
 }
 
 func rustAnalyzerAsset(goos, goarch string) (string, error) {

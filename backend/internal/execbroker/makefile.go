@@ -142,49 +142,105 @@ func managedNodeModulesDir() string {
 	return ""
 }
 
-func managedNodeRevisionPresent(nm string) bool {
-	if nm == "" {
-		return false
-	}
-	revFile := filepath.Join(filepath.Dir(nm), ".revision.json")
-	info, err := os.Stat(revFile)
-	return err == nil && !info.IsDir()
+type npmLockPackage struct {
+	Version   string `json:"version"`
+	Integrity string `json:"integrity"`
 }
 
-func hasVerifiedNodeCompatibility(workDir string) bool {
+type npmLockFile struct {
+	Packages map[string]npmLockPackage `json:"packages"`
+}
+
+func verifyManagedNodeCompatibility(workDir, nm string) error {
 	pkgRaw, err := os.ReadFile(filepath.Join(workDir, "package.json"))
 	if err != nil {
-		return false
+		return fmt.Errorf("missing package.json: %w", err)
 	}
 	var pkg struct {
 		Dependencies         map[string]string `json:"dependencies"`
 		DevDependencies      map[string]string `json:"devDependencies"`
 		OptionalDependencies map[string]string `json:"optionalDependencies"`
 	}
-	if json.Unmarshal(pkgRaw, &pkg) != nil {
-		return false
+	if err := json.Unmarshal(pkgRaw, &pkg); err != nil {
+		return fmt.Errorf("invalid package.json: %w", err)
 	}
-	extDeps := len(pkg.Dependencies) + len(pkg.DevDependencies) + len(pkg.OptionalDependencies)
-	if extDeps == 0 {
-		return true
+	declared := make(map[string]string)
+	for k, v := range pkg.Dependencies {
+		declared[k] = v
 	}
-	hasLock := false
-	for _, lf := range []string{"package-lock.json", "pnpm-lock.yaml", "yarn.lock"} {
-		if _, sErr := os.Stat(filepath.Join(workDir, lf)); sErr == nil {
-			hasLock = true
-			break
+	for k, v := range pkg.DevDependencies {
+		declared[k] = v
+	}
+	for k, v := range pkg.OptionalDependencies {
+		declared[k] = v
+	}
+	if len(declared) == 0 {
+		return nil
+	}
+
+	projLockRaw, err := os.ReadFile(filepath.Join(workDir, "package-lock.json"))
+	if err != nil {
+		return fmt.Errorf("package-lock.json is required for external dependencies: %w", err)
+	}
+	var projLock npmLockFile
+	if err := json.Unmarshal(projLockRaw, &projLock); err != nil || len(projLock.Packages) == 0 {
+		return fmt.Errorf("invalid or unsupported package-lock.json")
+	}
+
+	if nm == "" {
+		return fmt.Errorf("managed node_modules is not provisioned")
+	}
+	managedRoot := filepath.Dir(nm)
+	revRaw, err := os.ReadFile(filepath.Join(managedRoot, ".revision.json"))
+	if err != nil {
+		return fmt.Errorf("managed .revision.json missing: %w", err)
+	}
+	var revMeta struct {
+		Version  string `json:"version"`
+		Revision string `json:"revision"`
+	}
+	if err := json.Unmarshal(revRaw, &revMeta); err != nil || strings.TrimSpace(revMeta.Version) == "" || strings.TrimSpace(revMeta.Revision) == "" {
+		return fmt.Errorf("invalid managed .revision.json")
+	}
+	managedLockRaw, err := os.ReadFile(filepath.Join(managedRoot, "package-lock.json"))
+	if err != nil {
+		return fmt.Errorf("managed package-lock.json missing: %w", err)
+	}
+	var managedLock npmLockFile
+	if err := json.Unmarshal(managedLockRaw, &managedLock); err != nil || len(managedLock.Packages) == 0 {
+		return fmt.Errorf("invalid managed package-lock.json")
+	}
+
+	for dep := range declared {
+		key := "node_modules/" + dep
+		pEntry, pOK := projLock.Packages[key]
+		if !pOK || strings.TrimSpace(pEntry.Version) == "" || strings.TrimSpace(pEntry.Integrity) == "" {
+			return fmt.Errorf("project lockfile missing version/integrity for %q", dep)
+		}
+		mEntry, mOK := managedLock.Packages[key]
+		if !mOK || strings.TrimSpace(mEntry.Version) == "" || strings.TrimSpace(mEntry.Integrity) == "" {
+			return fmt.Errorf("managed toolchain does not provision %q", dep)
+		}
+		if pEntry.Version != mEntry.Version || pEntry.Integrity != mEntry.Integrity {
+			return fmt.Errorf("dependency %q mismatch (project %s/%s vs managed %s/%s)", dep, pEntry.Version, pEntry.Integrity, mEntry.Version, mEntry.Integrity)
+		}
+		depPkgRaw, dErr := os.ReadFile(filepath.Join(nm, filepath.FromSlash(dep), "package.json"))
+		if dErr != nil {
+			return fmt.Errorf("managed dependency %q missing on disk: %w", dep, dErr)
+		}
+		var depPkg struct {
+			Version string `json:"version"`
+		}
+		if json.Unmarshal(depPkgRaw, &depPkg) != nil || depPkg.Version != mEntry.Version {
+			return fmt.Errorf("managed dependency %q disk version mismatch", dep)
 		}
 	}
-	if !hasLock {
-		return false
-	}
-	nm := managedNodeModulesDir()
-	return managedNodeRevisionPresent(nm)
+	return nil
 }
 
 func linkManagedNodeModules(workDir string) string {
 	nm := managedNodeModulesDir()
-	if nm == "" || !hasVerifiedNodeCompatibility(workDir) {
+	if nm == "" || verifyManagedNodeCompatibility(workDir, nm) != nil {
 		return ""
 	}
 	target := filepath.Join(workDir, "node_modules")
@@ -257,13 +313,16 @@ func resolveMakeEnvironment(caps CapabilityReport, makeProbe ToolProbe) (makeBin
 			}
 		}
 	}
-	if nm := managedNodeModulesDir(); nm != "" && managedNodeRevisionPresent(nm) {
-		if valid, vErr := validateApprovedRoot(nm); vErr == nil {
-			roSet[valid] = true
+	if nm := managedNodeModulesDir(); nm != "" {
+		if _, sErr := os.Stat(filepath.Join(filepath.Dir(nm), ".revision.json")); sErr == nil {
+			if valid, vErr := validateApprovedRoot(nm); vErr == nil {
+				roSet[valid] = true
+			}
+			addDir(filepath.Join(nm, ".bin"))
 		}
-		addDir(filepath.Join(nm, ".bin"))
 	}
-	// POSIX /bin/sh runtime paths for Make recipe execution (validated by validateApprovedRoot).
+	// Convenience PATH lookup roots inside the OS sandbox (not an executable allowlist;
+	// Makefile recipes are explicitly authorized sandbox workloads bounded by OS isolation and writable tmpfs quota).
 	for _, sysDir := range []string{"/usr/bin", "/bin"} {
 		addDir(sysDir)
 	}
